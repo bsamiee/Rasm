@@ -17,12 +17,14 @@
     </ItemGroup>
 
     <ItemGroup Label="Testing">
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <PackageReference Include="Testcontainers" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data.S3/Rasm.Data.S3.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>

@@ -9,10 +9,10 @@ namespace Rasm.Data.Tests;
 public sealed class OperationTests {
     [Fact]
     public void OrdinalIgnoreCasePagingUsesOneOrderingAcrossTheCursorAndLimit()
-        => Gen.Select(Gen.Int[1, 24], Gen.Int[1, 5], Gen.Bool).Sample((cursor, limit, upper) => {
+        => Gen.Select(Gen.Int[0, 32], Gen.Int[1, 8], Gen.Bool).Sample((cursor, limit, upper) => {
             string[] rows = Enumerable.Range(0, 32).Reverse().Select(i => $"{((i % 2 == 0) == upper ? "A" : "a")}{i:D2}").Prepend("b00").ToArray();
             Page page = new("A", $"a{cursor:D2}", limit);
-            Assert.Equal(Enumerable.Range(cursor + 1, limit), page.Over(rows, static key => key, StringComparison.OrdinalIgnoreCase)
+            Assert.Equal(Enumerable.Range(0, rows.Length - 1).Skip(cursor + 1).Take(limit), page.Over(rows, static key => key, StringComparison.OrdinalIgnoreCase)
                 .Map(static key => int.Parse(key.AsSpan(1), System.Globalization.CultureInfo.InvariantCulture)));
         });
 
@@ -21,8 +21,8 @@ public sealed class OperationTests {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await new MemoryAddress(8).Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(token);
         TaskCompletionSource invoked = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Op<int> fill = Cache.GetOrAdd("counts", 1, () => IO.lift(() => { invoked.SetResult(); return 1; }));
-        Op<int> plan = (fill, Blob.Head("image")).Apply(static (value, _) => value).As();
+        Operation<int> fill = Cache.GetOrAdd("counts", 1, () => IO.lift(() => { invoked.SetResult(); return 1; }));
+        Operation<int> plan = Operation.Apply(fill.Map<Func<Option<BlobMeta>, int>>(static value => _ => value), Blob.Head("image")).As();
         _ = Expect.FailedReason(store.Check(plan), DataReason.Unsupported);
         _ = await Expect.FailReasonAsync(store.Run(plan), DataReason.Unsupported);
         Assert.False(invoked.Task.IsCompleted);
@@ -33,29 +33,53 @@ public sealed class OperationTests {
     [InlineData(false)]
     public async Task OneContendedAtomicChangeCanBeRetriedOnEitherSideOfAPureRead(bool first) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await new MemoryAddress(8).Open(IO.pure(Instant.FromUnixTimeSeconds(1)), new ExecutionPolicy(Retry: Schedule.recurs(1))).RunAsync(token);
-        TaskCompletionSource firstAttempt = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Op<int> write = Op.For<StoreInterpreter, int>(false, (_, _) => IO.lift(() => firstAttempt.TrySetResult()
-            ? IO.fail<int>(Fault.Of(DataReason.Contended, first))
-            : IO.pure(2)));
-        Op<int> read = Op.Pure(5).As();
-        Op<int> plan = first ? (write, read).Apply(static (x, y) => x - y).As() : (read, write).Apply(static (x, y) => y - x).As();
+        await using Store store = await new MemoryAddress(8).Open(IO.pure(Instant.FromUnixTimeSeconds(1)), new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1)))).RunAsync(token);
+        Atom<int> attempts = Atom(0);
+        Operation<int> write = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => attempts.SwapIO(static count => count + 1)
+            .Map(attempt => attempt == 1 ? IO.fail<int>(Fault.Of(DataReason.Contended, first)) : IO.pure(attempt)));
+        Operation<int> read = Operation.Pure(5).As();
+        Operation<int> plan = first
+            ? Operation.Apply(write.Map<Func<int, int>>(static x => y => x - y), read).As()
+            : Operation.Apply(read.Map<Func<int, int>>(static x => y => y - x), write).As();
         Assert.Equal(-3, await store.Run(plan).RunAsync(token));
     }
 
     [Fact]
     public async Task PartialSuccessOutsideATransactionPreventsReplayOfANonIdempotentChange() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await new MemoryAddress(8).Open(IO.pure(Instant.FromUnixTimeSeconds(1)), new ExecutionPolicy(Retry: Schedule.recurs(2))).RunAsync(token);
-        TaskCompletionSource applied = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Op<bool> first = Op.For<StoreInterpreter, bool>(false, (_, _) => IO.lift(() => {
-            applied.SetResult();
-            return IO.pure(true);
-        }));
-        Op<bool> second = Op.For<StoreInterpreter, bool>(false, (_, _) => IO.pure(IO.fail<bool>(Fault.Of(DataReason.Contended, 2))));
-        Op<bool> changes = (first, second).Apply(static (a, b) => a && b).As();
+        await using Store store = await new MemoryAddress(8).Open(IO.pure(Instant.FromUnixTimeSeconds(1)), new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(2)))).RunAsync(token);
+        Atom<int> applied = Atom(0);
+        Operation<bool> first = Operation.For<StoreInterpreter, bool>(Replay.Atomic, (_, _) => applied.SwapIO(static count => count + 1).Map(static _ => IO.pure(true)));
+        Operation<bool> second = Operation.For<StoreInterpreter, bool>(Replay.Atomic, (_, _) => IO.pure(IO.fail<bool>(Fault.Of(DataReason.Contended, 2))));
+        Operation<bool> changes = Operation.Apply(first.Map<Func<bool, bool>>(static a => b => a && b), second).As();
         _ = await Expect.FailReasonAsync(store.Run(changes), DataReason.Contended);
-        Assert.True(applied.Task.IsCompletedSuccessfully);
+        Assert.Equal(1, applied.Value);
+    }
+
+    [Fact]
+    public async Task ACustomRetryPredicateCannotReplayAnAmbiguousWrite() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(1)), RetryWhen: Some<Func<Error, bool>>(static _ => true));
+        await using Store store = await new MemoryAddress(8).Open(IO.pure(Instant.FromUnixTimeSeconds(1)), policy).RunAsync(token);
+        Atom<int> attempts = Atom(0);
+        Operation<int> change = Operation.For<StoreInterpreter, int>(Replay.Atomic, (_, _) => attempts.SwapIO(static value => value + 1)
+            .Map(static attempt => IO.fail<int>(Fault.Of(DataReason.Unavailable, attempt))));
+        _ = await Expect.FailReasonAsync(store.Run(change), DataReason.Unavailable);
+        Assert.Equal(1, attempts.Value);
+    }
+
+    [Fact]
+    public async Task ACustomRetryFindsALaterCauseAndStopsOnAnUnselectedTransientFailure() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        ExecutionPolicy policy = new(Retry: Some<Schedule>(Schedule.recurs(2)), RetryWhen: Some<Func<Error, bool>>(DataReason.TimedOut.IsCauseOf));
+        await using Store store = await new MemoryAddress(8).Open(IO.pure(Instant.FromUnixTimeSeconds(1)), policy).RunAsync(token);
+        Atom<int> attempts = Atom(0);
+        Operation<int> read = Operation.For<StoreInterpreter, int>(Replay.Idempotent, (_, _) => attempts.SwapIO(static value => value + 1)
+            .Map(static attempt => IO.fail<int>(attempt == 1
+                ? Error.Many(Seq<Error>(Fault.Of(DataReason.Invalid, attempt), Fault.Of(DataReason.TimedOut, attempt)))
+                : Fault.Of(DataReason.Unavailable, attempt))));
+        _ = await Expect.FailReasonAsync(store.Run(read), DataReason.Unavailable);
+        Assert.Equal(2, attempts.Value);
     }
 
     [Theory]
@@ -64,6 +88,10 @@ public sealed class OperationTests {
     [InlineData(ChangeKind.Renamed, false)]
     [InlineData(ChangeKind.Deleted, false)]
     [InlineData(ChangeKind.Upserted, false)]
-    public void OnlyChannelWideNoticesCrossAnOrdinalPrefixBoundary(ChangeKind kind, bool broadcast)
-        => Assert.Equal(broadcast, new ChangeNotice("drafts", "ABC", kind, None, Instant.FromUnixTimeSeconds(1)).Matches("ab"));
+    public void OnlyChannelWideNoticesCrossAnOrdinalPrefixBoundary(ChangeKind kind, bool broadcast) {
+        ChangeNotice notice = new("drafts", "ABC", kind, None, Instant.FromUnixTimeSeconds(1));
+        Assert.True(notice.Matches("AB"));
+        Assert.True(notice.Matches(None));
+        Assert.Equal(broadcast, notice.Matches("ab"));
+    }
 }

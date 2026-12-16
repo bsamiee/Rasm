@@ -3,6 +3,7 @@ namespace Rasm.Data;
 // --- [ERRORS] --------------------------------------------------------------------------
 
 [SmartEnum<string>]
+[TypeShape(Kind = TypeShapeKind.None)]
 public sealed partial class DataReason : IFaultReason {
     public static readonly DataReason NotFound = new(nameof(NotFound), "not found");
     public static readonly DataReason Taken = new(nameof(Taken), "already exists");
@@ -23,5 +24,9 @@ public sealed partial class DataReason : IFaultReason {
 
     public string Message { get; }
 
-    public bool IsCauseOf(Error error) => error.Filter<Fault<DataReason>>().Head is Fault<DataReason> fault && fault.Reason.Exists(held => held == this);
+    internal bool IsTransient => this == Contended || this == Unavailable || this == Throttled;
+
+    public bool IsCauseOf(Error error) => Any(error, reason => reason == this);
+
+    internal static bool Any(Error error, Func<DataReason, bool> predicate) => error.AsIterable().Exists(leaf => leaf is Fault<DataReason> fault && fault.Reason.Exists(predicate));
 }

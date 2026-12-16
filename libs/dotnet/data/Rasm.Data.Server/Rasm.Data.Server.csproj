@@ -3,7 +3,7 @@
 
     <PropertyGroup Label="Package Metadata">
         <Version>0.1.0</Version>
-        <Description>PostgreSQL, Valkey, and ClickHouse engines of Rasm.Data</Description>
+        <Description>PostgreSQL event and record storage, ClickHouse analytics, Valkey persistence, and tiered caching with FusionCache</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
@@ -18,7 +18,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="PolyType" />
     </ItemGroup>
 
     <ItemGroup Label="Time">
@@ -27,6 +27,10 @@
 
     <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
+    </ItemGroup>
+
+    <ItemGroup Label="Serialization">
+        <PackageReference Include="Nerdbank.MessagePack" PrivateAssets="analyzers" />
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">

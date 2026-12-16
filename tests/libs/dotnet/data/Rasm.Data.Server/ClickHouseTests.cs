@@ -28,16 +28,18 @@ public sealed class Analytics(IMessageSink sink) : ContainerFixture<ClickHouseBu
 
 public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics> {
     public sealed record Sample(int Id, ulong Version, long Value, Instant At);
+    public sealed record Charge(int Id, long Amount);
 
     private static readonly ColumnRef<Sample> s_id = ColumnRef.Of((Sample row) => row.Id);
     private static readonly MergeEngine<Sample> s_replacing = new MergeEngine<Sample>.Replacing(ColumnRef.Of((Sample row) => row.Version));
     private static readonly IO<Instant> s_now = IO.lift(SystemClock.Instance.GetCurrentInstant);
     private static readonly Instant s_at = Instant.FromUtc(2026, 1, 1, 12, 0) + NodaTime.Duration.FromTicks(1_234_567);
 
+    private static readonly StoreSchema s_samples = StoreSchema.Empty.Entity<Sample>(map => map
+        .HasAttribute(new TableAttribute("samples") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id));
+
     private static ClickHouseAddress Address(string connection, MergeEngine<Sample> engine)
-        => new ClickHouseAddress(connection, StoreSchema.Empty.Entity<Sample>(map => map
-                .HasAttribute(new TableAttribute("samples") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id)))
-            .WithTable(new TableStorage<Sample>(engine, [s_id]));
+        => new ClickHouseAddress(connection, s_samples).WithTable(new TableStorage<Sample>(engine, [s_id]));
 
     [Fact]
     public async Task ChangingEnginesRequiresConsentAndExchangesTheTableWithoutTruncatingFractionalSeconds() {
@@ -51,11 +53,12 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (1, 1, 7, '2026-01-01 12:00:00.1234567')");
         _ = await seed.ExecuteNonQueryAsync(token);
         await using Store store = await Address(connection, s_replacing).Open(s_now).RunAsync(token);
-        await Expect.FailReasonAsync(store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)), DataReason.SchemaBlocked);
-        await using DbCommand engine = raw.CreateCommand("SELECT engine FROM system.tables WHERE database = currentDatabase() AND name = 'samples'");
-        Assert.Equal("MergeTree", await engine.ExecuteScalarAsync(token));
+        await using DbCommand identity = raw.CreateCommand("SELECT uuid FROM system.tables WHERE database = currentDatabase() AND name = 'samples'");
+        Guid original = Assert.IsType<Guid>(await identity.ExecuteScalarAsync(token));
+        _ = await Expect.FailReasonAsync(store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)), DataReason.SchemaBlocked);
+        Assert.Equal(original, await identity.ExecuteScalarAsync(token));
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
-        Assert.Equal("ReplacingMergeTree", await engine.ExecuteScalarAsync(token));
+        Assert.NotEqual(original, Assert.IsType<Guid>(await identity.ExecuteScalarAsync(token)));
         await using DbCommand time = raw.CreateCommand("SELECT toUnixTimestamp64Nano(At) FROM samples FINAL");
         Assert.Equal(s_at.ToUnixTimeTicks() * 100, await time.ExecuteScalarAsync(token));
         Assert.Empty(await store.Run(StoreSchema.Reconcile(SchemaMode.PlanOnly)).RunAsync(token));
@@ -65,11 +68,43 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
 
     [Theory]
     [MemberData(nameof(Replacements))]
-    public async Task APlainMergeTreeRefusesRowReplacementBeforeItCanDeleteAnything(WriteMode mode) {
+    public async Task APlainMergeTreeRejectsReplacementWhenPlanning(WriteMode mode) {
         CancellationToken token = TestContext.Current.CancellationToken;
         string connection = await server.DatabaseAsync(token);
         await using Store store = await Address(connection, new MergeEngine<Sample>.MergeTree()).Open(s_now).RunAsync(token);
-        Expect.FailedReason(store.Check(Tables.Write<Sample>(mode, [new Sample(1, 2, 9, s_at)])), DataReason.Unsupported);
+        _ = Expect.FailedReason(store.Check(Tables.Write<Sample>(mode, [new Sample(1, 2, 9, s_at)])), DataReason.Unsupported);
+    }
+
+    [Theory]
+    [MemberData(nameof(Replacements))]
+    public async Task AReplacingSortKeyCannotSubstituteForAMissingPrimaryKey(WriteMode mode) {
+        string connection = await server.DatabaseAsync(TestContext.Current.CancellationToken);
+        StoreSchema unkeyed = StoreSchema.Empty.Entity<Sample>(map => map.HasAttribute(new TableAttribute("samples") { IsColumnAttributeRequired = false }));
+        ClickHouseAddress address = new ClickHouseAddress(connection, unkeyed).WithTable(new TableStorage<Sample>(s_replacing, [s_id]));
+        await using Store store = await address.Open(s_now).RunAsync(TestContext.Current.CancellationToken);
+        _ = Expect.FailedReason(store.Check(Tables.Write(mode, Seq(new Sample(1, 2, 9, s_at)))), DataReason.Invalid);
+    }
+
+    [Theory]
+    [InlineData(WriteMode.Upsert)]
+    [InlineData(WriteMode.Merge)]
+    public async Task AStaleReplacementCannotEraseANewerVersionEvenAfterFinalCompaction(WriteMode mode) {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        string connection = await server.DatabaseAsync(token);
+        await using Store store = await Address(connection, s_replacing).Open(s_now).RunAsync(token);
+        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
+        await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (1, 9, 27, now())");
+        _ = await seed.ExecuteNonQueryAsync(token);
+        _ = await store.Run(Tables.Write(mode, Seq(new Sample(1, 2, 6, s_at), new Sample(2, 1, 3, s_at)))).RunAsync(token);
+        _ = await store.Run(ClickHouseAddress.Optimize<Sample>(OptimizeMode.Final)).RunAsync(token);
+        await using DbCommand rows = raw.CreateCommand("SELECT Id, Value FROM samples ORDER BY Id");
+        await using DbDataReader reader = await rows.ExecuteReaderAsync(token);
+        Assert.True(await reader.ReadAsync(token));
+        Assert.Equal((1, 27L), (reader.GetInt32(0), reader.GetInt64(1)));
+        Assert.True(await reader.ReadAsync(token));
+        Assert.Equal((2, 3L), (reader.GetInt32(0), reader.GetInt64(1)));
+        Assert.False(await reader.ReadAsync(token));
     }
 
     [Theory]
@@ -86,7 +121,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (1, 1, 7, now())");
         _ = await seed.ExecuteNonQueryAsync(token);
         await using Store store = await Address(connection, s_replacing).Open(s_now).RunAsync(token);
-        await Expect.FailReasonAsync(store.Run(Tables.Write<Sample>(mode, [new Sample(1, 2, -1, s_at)])), DataReason.Invalid);
+        _ = await Expect.FailReasonAsync(store.Run(Tables.Write<Sample>(mode, [new Sample(1, 2, -1, s_at)])), DataReason.Invalid);
         await using DbCommand remaining = raw.CreateCommand("SELECT Value FROM samples FINAL WHERE Id = 1");
         Assert.Equal(7L, await remaining.ExecuteScalarAsync(token));
     }
@@ -100,32 +135,139 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
         await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (1, 1, 7, now()), (3, 1, 13, now())");
         _ = await seed.ExecuteNonQueryAsync(token);
-        long changed = await store.Run(Tables.Write<Sample>(WriteMode.Update, [
-            new Sample(1, 4, 33, s_at), new Sample(2, 1, 100, s_at), new Sample(1, 3, 25, s_at),
-        ])).RunAsync(token);
+        Seq<Sample> updates = [
+            new Sample(1, 4, 33, s_at),
+            .. Enumerable.Range(4, 1_000).Select(static id => new Sample(id, 1, 100, s_at)),
+            new Sample(1, 3, 25, s_at),
+        ];
+        long changed = await store.Run(Tables.Write(WriteMode.Update, updates)).RunAsync(token);
         Assert.Equal(1L, changed);
-        await using DbCommand result = raw.CreateCommand("SELECT sum(Value) FROM samples FINAL");
-        Assert.Equal(25L + 13, await result.ExecuteScalarAsync(token));
+        await using DbCommand result = raw.CreateCommand("""
+            SELECT count(), countIf(Id = 1 AND Version = 3 AND Value = 25), countIf(Id = 3 AND Version = 1 AND Value = 13)
+            FROM samples FINAL
+            """);
+        await using DbDataReader rows = await result.ExecuteReaderAsync(token);
+        Assert.True(await rows.ReadAsync(token));
+        Assert.Equal((2UL, 1UL, 1UL), (rows.GetFieldValue<ulong>(0), rows.GetFieldValue<ulong>(1), rows.GetFieldValue<ulong>(2)));
     }
 
     [Fact]
-    public async Task ABufferedReadRunsAfterTheFlushAndBatchedMutationsFailAtPlanning() {
+    public async Task AKeyedDeleteCountsOnlyExistingKeysEvenWhenPayloadsDifferAndKeysRepeat() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        string connection = await server.DatabaseAsync(token);
+        await using Store store = await Address(connection, new MergeEngine<Sample>.MergeTree()).Open(s_now).RunAsync(token);
+        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
+        await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (1, 1, 7, now()), (3, 1, 13, now())");
+        _ = await seed.ExecuteNonQueryAsync(token);
+        Seq<Sample> removals = [new(1, 2, 10, s_at), new(2, 1, 13, s_at), new(1, 1, 15, s_at)];
+        Assert.Equal(1L, await store.Run(Tables.Write(WriteMode.Delete, removals)).RunAsync(token));
+        await using DbCommand remaining = raw.CreateCommand("SELECT Id FROM samples");
+        await using DbDataReader rows = await remaining.ExecuteReaderAsync(token);
+        Assert.True(await rows.ReadAsync(token));
+        Assert.Equal(3, rows.GetInt32(0));
+        Assert.False(await rows.ReadAsync(token));
+    }
+
+    [Fact]
+    public async Task FilteredMutationsCountTheirOwnMatchesAndFinishBeforeTheNextRead() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        string connection = await server.DatabaseAsync(token);
+        await using Store store = await Address(connection, new MergeEngine<Sample>.MergeTree()).Open(s_now).RunAsync(token);
+        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
+        await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (1, 1, 7, now()), (2, 1, 11, now()), (3, 1, 13, now())");
+        _ = await seed.ExecuteNonQueryAsync(token);
+        Filter<Sample> firstTwo = Filter.Compare((Sample row) => row.Id, 3, CompareOp.Lt);
+        Assert.Equal(2L, await store.Run(Tables.Update(firstTwo, [FieldUpdate.Set((Sample row) => row.Value, -1L)])).RunAsync(token));
+        Operation<long> remove = Tables.Delete(Filter.Compare((Sample row) => row.Value, 0L, CompareOp.Lt));
+        Assert.Equal(2L, await store.Run(remove).RunAsync(token));
+        Assert.Equal(0L, await store.Run(remove).RunAsync(token));
+        await using DbCommand remaining = raw.CreateCommand("SELECT Id, Value FROM samples");
+        await using DbDataReader rows = await remaining.ExecuteReaderAsync(token);
+        Assert.True(await rows.ReadAsync(token));
+        Assert.Equal((3, 13L), (rows.GetInt32(0), rows.GetInt64(1)));
+        Assert.False(await rows.ReadAsync(token));
+    }
+
+    [Fact]
+    public async Task ARejectedBatchFlushLeavesOnlyTheTablesBeforeTheFailureInRequestOrder() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        string connection = await server.DatabaseAsync(token);
+        StoreSchema schema = s_samples
+            .Entity<Charge>(map => map.HasAttribute(new TableAttribute("charges") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id));
+        await using Store store = await new ClickHouseAddress(connection, schema).Open(s_now).RunAsync(token);
+        await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
+        await using DbCommand samples = raw.CreateCommand("""
+            CREATE TABLE samples (Id Int32, Version UInt64, Value Int64, At DateTime64(7, 'UTC')) ENGINE = MergeTree ORDER BY Id
+            """);
+        await using DbCommand charges = raw.CreateCommand("""
+            CREATE TABLE charges (Id Int32, Amount Int64, CONSTRAINT positive CHECK Amount > 0) ENGINE = MergeTree ORDER BY Id
+            """);
+        _ = await samples.ExecuteNonQueryAsync(token);
+        _ = await charges.ExecuteNonQueryAsync(token);
+        Operation<long> rejected = Tables.Write(WriteMode.Insert, Seq(new Charge(1, -1)));
+        Operation<long> earlier = Tables.Write(WriteMode.Insert, Seq(new Sample(1, 1, 7, s_at)));
+        Operation<long> later = Tables.Write(WriteMode.Insert, Seq(new Sample(2, 1, 9, s_at)));
+        _ = await Expect.FailReasonAsync(store.Run(Operation.Apply(earlier.Map<Func<long, long>>(x => y => x + y), rejected).As().In(new Scope.Batch())), DataReason.Invalid);
+        _ = await Expect.FailReasonAsync(store.Run(Operation.Apply(rejected.Map<Func<long, long>>(x => y => x + y), later).As().In(new Scope.Batch())), DataReason.Invalid);
+        await using DbCommand saved = raw.CreateCommand("SELECT Id FROM samples");
+        await using DbDataReader rows = await saved.ExecuteReaderAsync(token);
+        Assert.True(await rows.ReadAsync(token));
+        Assert.Equal(1, rows.GetInt32(0));
+        Assert.False(await rows.ReadAsync(token));
+    }
+
+    public static TheoryData<Operation<Seq<Sample>>> Reads => new() {
+        Tables.Select<Sample>(order: [(s_id, SortOrder.Ascending)]),
+        Tables.Query(static db => LinqToDB.DataExtensions.GetTable<Sample>(db).OrderBy(row => row.Id)),
+    };
+
+    [Theory]
+    [MemberData(nameof(Reads))]
+    public async Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush(Operation<Seq<Sample>> read) {
         CancellationToken token = TestContext.Current.CancellationToken;
         string connection = await server.DatabaseAsync(token);
         await using Store store = await Address(connection, s_replacing).Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Seq<Sample> rows = [new Sample(1, 1, 7, s_at), new Sample(2, 1, 11, s_at)];
-        Op<Seq<Sample>> batch = Op.Apply(Op.Map<Seq<Sample>, Func<long, Seq<Sample>>>(static read => _ => read,
-            Tables.Select<Sample>()), Tables.Write(WriteMode.Upsert, rows)).As().In(new Scope.Batch());
+        var writes = Operation.Apply(Tables.Write(WriteMode.Upsert, Seq(rows[0])).Map<Func<long, long>>(static x => y => x + y),
+            Tables.Write(WriteMode.Merge, Seq(rows[1])));
+        Operation<Seq<Sample>> batch = Operation.Apply(read.Map<Func<long, Seq<Sample>>>(static visible => _ => visible), writes).As().In(new Scope.Batch());
         Seq<Sample> visible = await store.Run(batch).RunAsync(token);
+        Assert.Equal(rows, visible);
         await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
-        await using DbCommand total = raw.CreateCommand("SELECT sum(Value) FROM samples");
-        Assert.Equal(visible.Sum(static row => row.Value), await total.ExecuteScalarAsync(token));
-        Assert.Equal(rows.Count, visible.Count);
-        Filter<Sample> matches = Filter.Compare((Sample row) => row.Id, 1);
-        Assert.All(new[] {
-            Tables.Write(WriteMode.Update, rows), Tables.Write(WriteMode.Delete, rows),
-            Tables.Update(matches, [FieldUpdate.Set((Sample row) => row.Value, 0L)]), Tables.Delete(matches),
-        }, operation => Expect.FailedReason(store.Check(operation.In(new Scope.Batch())), DataReason.Unsupported));
+        await using DbCommand saved = raw.CreateCommand("SELECT count() FROM samples WHERE (Id, Value) IN ((1, 7), (2, 11))");
+        Assert.Equal(2UL, await saved.ExecuteScalarAsync(token));
+    }
+
+    public static TheoryData<Operation<long>> Mutations {
+        get {
+            Seq<Sample> rows = [new Sample(1, 1, 7, s_at)];
+            Filter<Sample> matches = Filter.Compare((Sample row) => row.Id, 1);
+            return new() {
+                Tables.Write(WriteMode.Update, rows),
+                Tables.Write(WriteMode.Delete, rows),
+                Tables.Update(matches, [FieldUpdate.Set((Sample row) => row.Value, 0L)]),
+                Tables.Delete(matches),
+                ClickHouseAddress.Optimize<Sample>(OptimizeMode.Merge).Map(static _ => 0L),
+            };
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Mutations), DisableDiscoveryEnumeration = true)]
+    public async Task AForbiddenMutationAtTheEndOfABatchPreventsEarlierInserts(Operation<long> change) {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        string connection = await server.DatabaseAsync(token);
+        await using Store store = await Address(connection, s_replacing).Open(s_now).RunAsync(token);
+        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        Operation<long> insert = Tables.Write(WriteMode.BulkCopy, Seq(new Sample(1, 1, 7, s_at)));
+        var batch = Operation.Apply(insert.Map<Func<long, long>>(static x => y => x + y), change).As().In(new Scope.Batch());
+        _ = Expect.FailedReason(store.Check(batch), DataReason.Unsupported);
+        _ = await Expect.FailReasonAsync(store.Run(batch), DataReason.Unsupported);
+        await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
+        await using DbCommand saved = raw.CreateCommand("SELECT count() FROM samples");
+        Assert.Equal(0UL, await saved.ExecuteScalarAsync(token));
     }
 }

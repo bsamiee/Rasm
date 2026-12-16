@@ -1,22 +1,76 @@
+using System.Collections.Generic;
 using System.Data;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using LinqToDB;
-using LinqToDB.Async;
-using LinqToDB.Data;
-using LinqToDB.Mapping;
 using NodaTime;
-using Rasm.Data.Documents;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
 using Rasm.Telemetry;
-using Rasm.Traversals;
 
 namespace Rasm.Data;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Flags]
+public enum StoreCapabilities {
+    None = 0,
+    ReadTransaction = 1 << 0,
+    WriteTransaction = 1 << 1,
+    Batch = 1 << 2,
+    InteractiveTransaction = 1 << 3,
+    Documents = 1 << 4,
+    DeleteDocument = 1 << 5,
+    Values = 1 << 6,
+    Rows = 1 << 7,
+    MutateRows = 1 << 8,
+    Maintain = 1 << 9,
+    Events = 1 << 10,
+    Queues = 1 << 11,
+    Blobs = 1 << 12,
+    PresignBlob = 1 << 13,
+    Stages = 1 << 14,
+    Search = 1 << 15,
+    Cache = 1 << 16,
+    LocalCache = 1 << 17,
+    Watch = 1 << 18,
+    Follow = 1 << 19,
+    Publish = 1 << 20,
+    BatchMatching = 1 << 21,
+    BatchStreams = 1 << 22,
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record ExecutionPolicy(Option<Schedule> Retry = default, Option<Func<Error, bool>> RetryWhen = default, Option<ActivitySource> Trace = default);
+public sealed record Page(Option<string> Prefix = default, Option<string> After = default, Option<int> Limit = default) {
+    public IEnumerable<TRow> Ordered<TRow>(IEnumerable<TRow> rows, Func<TRow, string> key, StringComparison comparison = StringComparison.Ordinal) {
+        StringComparer comparer = StringComparer.FromComparison(comparison);
+        return rows
+            .Select(row => (Row: row, Key: key(row)))
+            .Where(row => Prefix.ForAll(prefix => row.Key.StartsWith(prefix, comparison)) && After.ForAll(after => comparer.Compare(row.Key, after) > 0))
+            .OrderBy(static row => row.Key, comparer)
+            .Select(static row => row.Row);
+    }
+
+    public Seq<TRow> Over<TRow>(IEnumerable<TRow> rows, Func<TRow, string> key, StringComparison comparison = StringComparison.Ordinal)
+        => toSeq(Limit.Fold(Ordered(rows, key, comparison), static (found, count) => found.Take(count))).Strict();
+
+    internal static Operation<Seq<TRow>> Listed<TRow>(Option<Page> page, Func<StoreInterpreter, Page, Fin<IO<IO<Seq<TRow>>>>> hook)
+        => Fault
+            .Unless(page.Bind(static held => held.Limit).ForAll(static limit => limit >= 1), DataReason.Invalid, page)
+            .Reading((target, _) => hook(target, page.IfNone(static () => new Page())));
+}
+
+public sealed record ExecutionPolicy(Option<Schedule> Retry = default, Option<Func<Error, bool>> RetryWhen = default, Option<ActivitySource> Trace = default) {
+    internal bool CanRetry<T>(Operation<T> operation, Error error)
+        => operation.Replay switch {
+            Replay.Once => false,
+            Replay.Atomic => DataReason.Contended.IsCauseOf(error),
+            Replay.Idempotent => RetryWhen.Match(
+                Some: retry => DataReason.Contended.IsCauseOf(error) || retry(error),
+                None: () => DataReason.Any(error, static reason => reason.IsTransient)),
+        };
+}
 
 public abstract record StoreAddress {
     public IO<Store> Open(IO<Instant> now, Option<ExecutionPolicy> policy = default) => Connect(now).Map(interpreter => new Store(interpreter, policy, None));
@@ -29,9 +83,6 @@ public abstract record StoreAddress {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Store : IAsyncDisposable {
-    private static readonly Func<Error, bool> s_contended = Caused(DataReason.Contended);
-    private static readonly Func<Error, bool> s_transient = Caused(DataReason.Contended, DataReason.Unavailable, DataReason.Throttled);
-
     private readonly Option<ExecutionPolicy> _policy;
     private readonly Option<Scope> _ambient;
 
@@ -39,20 +90,18 @@ public sealed class Store : IAsyncDisposable {
 
     internal StoreInterpreter Interpreter { get; }
 
-    public Fin<Unit> Check<T>(Op<T> op) => op.Plan(Interpreter, _ambient).Map(static _ => unit);
+    public Fin<Unit> Check<T>(Operation<T> op) => op.Plan(Interpreter, _ambient, _policy).Map(static _ => unit);
 
-    public IO<T> Run<T>(Op<T> op)
+    public IO<T> Run<T>(Operation<T> op)
         => _policy.Fold(
-            IO.lift(() => op.Plan(Interpreter, _ambient)).Flatten().Flatten(),
+            IO.lift(() => op.Plan(Interpreter, _ambient, _policy)).Flatten().Flatten(),
             (effect, policy) => policy.Trace.Fold(
                 policy.Retry.Filter(_ => _ambient.IsNone).Fold(effect, (once, schedule) => once.RetryWhile(
                     schedule,
-                    error => (op.IsAtomic && s_contended(error)) || (op.IsIdempotent && policy.RetryWhen.IfNone(s_transient)(error)))),
+                    error => policy.CanRetry(op, error))),
                 static (retried, source) => source.Span($"{nameof(Store)}.{nameof(Run)}", retried, ActivityKind.Client)));
 
     public ValueTask DisposeAsync() => _ambient.IsNone ? Interpreter.DisposeAsync() : ValueTask.CompletedTask;
-
-    private static Func<Error, bool> Caused(params Seq<DataReason> reasons) => error => toSeq(error.AsIterable()).Exists(leaf => reasons.Exists(reason => reason.IsCauseOf(leaf)));
 }
 
 public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
@@ -60,6 +109,8 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     // --- [LIFECYCLE]
 
     protected IO<Instant> Now { get; } = now;
+
+    protected internal virtual StoreCapabilities Capabilities => StoreCapabilities.None;
 
     public virtual ValueTask DisposeAsync() {
         GC.SuppressFinalize(this);
@@ -70,9 +121,19 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [SCOPES]
 
-    protected internal virtual Fin<Unit> Accepts(Scope scope) => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Scope: scope));
+    protected internal virtual Fin<Unit> Accepts(Scope scope)
+        => Fault.Unless(
+            scope switch {
+                Scope.ReadTransaction => Capabilities.HasFlag(StoreCapabilities.ReadTransaction),
+                Scope.WriteTransaction => Capabilities.HasFlag(StoreCapabilities.WriteTransaction),
+                Scope.Batch => Capabilities.HasFlag(StoreCapabilities.Batch),
+            },
+            DataReason.Unsupported,
+            (Engine: GetType(), Scope: scope));
 
     protected internal virtual IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan) => IO.lift(() => plan(this)).Flatten().Flatten();
+
+    protected internal virtual Fin<IO<IO<TResult>>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work) => Refused();
 
     // --- [DOCUMENTS]
 
@@ -97,80 +158,20 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [ROWS]
 
-    protected internal virtual MappingSchema Mapping => MappingSchema.Default;
-
-    protected internal virtual Fin<IO<DataConnection>> Connection(Option<Scope> scope) => Refused();
-
     protected internal virtual Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
-        Option<Scope> scope) where TRow : class
-        => (where.Traverse(filter => filter.Predicate(Mapping)).As(),
-                limit.Traverse(static count => Fault.Unless(count > 0, DataReason.Invalid, (Row: typeof(TRow), Limit: count)).Map(_ => count)).As())
-            .Apply(Func<DataConnection, IO<Seq<TRow>>> (predicate, taken) => db => Statement(typeof(TRow), token => taken
-                    .Fold(
-                        order.Fold(
-                            predicate.Fold(db.GetTable<TRow>().AsQueryable(), static (rows, filter) => rows.Where(filter)),
-                            static (rows, key) => key.Order switch {
-                                SortOrder.Ascending => rows.ThenOrBy(key.Column.Selector),
-                                SortOrder.Descending => rows.ThenOrByDescending(key.Column.Selector),
-                            }),
-                        static (rows, count) => rows.Take(count))
-                    .ToArrayAsync(token))
-                .Map(static found => toSeq(found)))
-            .As()
-            .Bind(body => Connected(SqlAccess.Read, None, scope, body));
+        Option<Scope> scope) where TRow : class => Refused();
 
-    protected internal virtual Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope) where TRow : class
-        => Fault
-            .Unless(
-                mode is WriteMode.Insert or WriteMode.BulkCopy || Mapping.GetEntityDescriptor(typeof(TRow)).Columns.Any(column => column.IsPrimaryKey && !(column.IsIdentity && mode is WriteMode.Upsert)),
-                DataReason.Invalid,
-                (Row: typeof(TRow), Mode: mode))
-            .Bind(_ => Connected(SqlAccess.Write, Some(IsolationLevel.ReadCommitted), scope, db => rows.IsEmpty ? IO.pure(0L) : Written(db, mode, rows)));
+    protected internal virtual Fin<IO<IO<Seq<TResult>>>> QueryRows<TResult>(Func<IDataContext, IQueryable<TResult>> build, Option<Scope> scope) => Refused();
 
-    protected internal virtual Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope) where TRow : class
-        => (where.Predicate(Mapping), updates.Traverse(update => update.Assignment(Mapping)).As())
-            .Apply(Func<DataConnection, IO<long>> (predicate, assignments) => db => assignments.IsEmpty
-                ? IO.pure(0L)
-                : Statement(
-                        typeof(TRow),
-                        token => assignments.Fold(db.GetTable<TRow>().Where(predicate).AsUpdatable(), static (updatable, assign) => assign(updatable)).UpdateAsync(token))
-                    .Map(static count => (long)count))
-            .As()
-            .Bind(body => Connected(SqlAccess.Write, None, scope, body));
+    protected internal virtual Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope) where TRow : class => Refused();
 
-    protected internal virtual Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope) where TRow : class
-        => where.Predicate(Mapping).Bind(predicate => Connected(
-            SqlAccess.Write,
-            None,
-            scope,
-            db => Statement(typeof(TRow), token => db.GetTable<TRow>().Where(predicate).DeleteAsync(token)).Map(static count => (long)count)));
+    protected internal virtual Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope) where TRow : class => Refused();
+
+    protected internal virtual Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope) where TRow : class => Refused();
 
     protected internal virtual Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => Refused();
 
     protected internal virtual Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention) => Refused();
-
-    internal virtual Fin<IO<IO<T>>> Connected<T>(SqlAccess access, Option<IsolationLevel> isolation, Option<Scope> scope, Func<DataConnection, IO<T>> body)
-        => Connection(scope).Map(open => (scope.IsSome ? open.Bind(body) : useAsync(open).Bind(body).Bracket()).Staged());
-
-    protected internal virtual IO<long> Written<TRow>(DataConnection db, WriteMode mode, Seq<TRow> rows) where TRow : class
-        => (mode, db.DataProvider.SqlProviderFlags.IsUpsertWithMergeLoweringSupported) switch {
-            (WriteMode.Insert or WriteMode.BulkCopy, _) => Statement(typeof(TRow), token => db.BulkCopyAsync(
-                    new BulkCopyOptions { BulkCopyType = mode is WriteMode.Insert ? BulkCopyType.MultipleRows : BulkCopyType.ProviderSpecific },
-                    rows,
-                    token))
-                .Map(static copied => copied.RowsCopied),
-            (WriteMode.Upsert or WriteMode.Merge, true) => Statement(typeof(TRow), token => db.GetTable<TRow>().UpsertAsync(rows, static spec => spec, token)).Map(static count => (long)count),
-            (WriteMode.Update, true) => Statement(typeof(TRow), token => db.GetTable<TRow>().UpsertAsync(rows, static spec => spec.SkipInsert(), token)).Map(static count => (long)count),
-            (WriteMode.Upsert or WriteMode.Merge, false) => Each(rows, (row, token) => db.GetTable<TRow>().UpsertAsync(row, token)),
-            (WriteMode.Update, false) => Each(rows, (row, token) => db.UpdateAsync(row, token: token)),
-            (WriteMode.Delete, _) => Each(rows, (row, token) => db.DeleteAsync(row, token: token)),
-        };
-
-    internal static IO<TResult> Statement<TResult>(Type row, Func<CancellationToken, Task<TResult>> run)
-        => IO.liftAsync(env => run(env.Token)).MapFail(error => error.HasException<LinqToDBException>() ? Fault.Of(DataReason.Invalid, row, inner: error) : error);
-
-    private static IO<long> Each<TRow>(Seq<TRow> rows, Func<TRow, CancellationToken, Task<int>> write)
-        => rows.MapM(row => Statement(typeof(TRow), token => write(row, token))).Map(static counts => counts.Sum(static count => (long)count));
 
     // --- [EVENTS]
 
@@ -210,15 +211,20 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
 
     // --- [STAGES]
 
-    protected internal virtual Fin<IO<IO<StageManifest>>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries) => Refused();
+    protected internal virtual StageBackend? Staging => null;
 
-    protected internal virtual Fin<IO<IO<StageManifest>>> SealStage(Guid stageId, string prefix, DigestKind digest) => Refused();
+    protected internal virtual Fin<IO<IO<StageManifest>>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
+        => Staging?.Prepare(stageId, prefix, entries) ?? Refused();
 
-    protected internal virtual Fin<IO<IO<StageManifest>>> CommitStage(Guid stageId, string prefix, Option<Precondition> when) => Refused();
+    protected internal virtual Fin<IO<IO<StageManifest>>> SealStage(Guid stageId, string prefix, DigestKind digest) => Staging?.Seal(stageId, prefix, digest) ?? Refused();
 
-    protected internal virtual Fin<IO<IO<Unit>>> DiscardStage(Guid stageId, string prefix) => Refused();
+    protected internal virtual Fin<IO<IO<StageManifest>>> CommitStage(Guid stageId, string prefix, Option<Precondition> when)
+        => Staging?.Commit(stageId, prefix, when) ?? Refused();
 
-    protected internal virtual Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, Option<Precondition> when, Option<NodaTime.Duration> staleAfter) => Refused();
+    protected internal virtual Fin<IO<IO<Unit>>> DiscardStage(Guid stageId, string prefix) => Staging?.Discard(stageId, prefix) ?? Refused();
+
+    protected internal virtual Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when)
+        => Staging?.Recover(prefix, staleAfter, when, Now) ?? Refused();
 
     // --- [SEARCH]
 
@@ -231,9 +237,16 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected internal virtual Fin<IO<IO<TValue>>> GetOrAdd<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec,
         Option<CacheEntryPolicy> policy) => Refused();
 
+    protected internal virtual Fin<IO<IO<TValue>>> GetOrAdd<TKey, TValue>(string region, TKey key, Func<IO<TValue>> factory, Option<CacheEntryPolicy> policy)
+        where TKey : notnull => Refused();
+
     protected internal virtual Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Refused();
 
+    protected internal virtual Fin<IO<IO<Unit>>> Evict<TKey>(string region, TKey key) where TKey : notnull => key is string text ? EvictKey(region, text) : Refused();
+
     protected internal virtual Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Refused();
+
+    protected internal virtual Fin<IO<IO<Unit>>> Retain<TKey>(string region, Func<TKey, bool> keep) where TKey : notnull => Refused();
 
     // --- [NOTICES]
 

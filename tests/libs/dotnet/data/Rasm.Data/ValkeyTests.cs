@@ -1,8 +1,8 @@
 using NodaTime;
+using Rasm.Data.Remote;
 using Rasm.Data.Server.Caching;
 using Rasm.Data.Tests.Contracts;
 using Rasm.Testing;
-using Testcontainers.Redis;
 using Xunit;
 
 namespace Rasm.Data.Tests;
@@ -10,22 +10,35 @@ namespace Rasm.Data.Tests;
 [CollectionDefinition]
 public sealed class ValkeyCollection : ICollectionFixture<ValkeyServers>;
 
-public sealed class ValkeyServers : IAsyncLifetime {
-    private readonly RedisContainer _durable = new RedisBuilder("valkey/valkey:latest").Build();
-    private readonly RedisContainer _evicting = new RedisBuilder("valkey/valkey:latest")
-        .WithCommand("valkey-server", "--maxmemory-policy", "allkeys-lru").Build();
-
-    public ValkeyAddress Durable => new(_durable.GetConnectionString(), new ValkeyMode.DurableKeyValue(), $"{Guid.NewGuid():N}:");
-    public ValkeyAddress Evicting => new(_evicting.GetConnectionString(), new ValkeyMode.Cache(), $"{Guid.NewGuid():N}:");
-
-    public async ValueTask InitializeAsync() => await Task.WhenAll(_durable.StartAsync(TestContext.Current.CancellationToken), _evicting.StartAsync(TestContext.Current.CancellationToken));
-
-    public async ValueTask DisposeAsync() => await Task.WhenAll(_durable.DisposeAsync().AsTask(), _evicting.DisposeAsync().AsTask());
-}
-
 [Collection<ValkeyCollection>]
 public sealed class ValkeyDocumentTests(ValkeyServers servers) : DocumentTests {
     protected override ValueTask<StoreAddress> AddressAsync() => ValueTask.FromResult<StoreAddress>(servers.Durable);
+}
+
+[Collection<ValkeyCollection>]
+public sealed class NoticeTests(ValkeyServers servers, Fixtures fixtures) {
+    [Fact(Timeout = 30000)]
+    public async Task ARemoteWatchStartsWithInvalidationAndFiltersChangesWithoutDroppingChannelMessages() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        IO<Instant> now = IO.pure(Instant.FromUnixTimeSeconds(1));
+        ValkeyAddress address = servers.Durable;
+        RemoteAddress endpoint = await Wire.ServeAsync(fixtures, address, now, RemoteCatalog.Empty);
+        await using Store remote = await endpoint.Open(now).RunAsync(token);
+        await using Store publisher = await address.Open(now).RunAsync(token);
+        Source<ChangeNotice> feed = await remote.Run(ChangeNotice.Watch("jobs", "pending")).RunAsync(token);
+        StoreCodec<int> codec = new StoreCodec<int>.MsgPack();
+        Seq<ChangeNotice> notices = await feed.ReduceIO(Seq<ChangeNotice>(), (seen, change) => seen.Count switch {
+            0 => from ignored in publisher.Run(Document.Put("jobs", "done", 1, codec))
+                 from match in publisher.Run(Document.Put("jobs", "pending-a", 2, codec))
+                 from message in publisher.Run(ChangeNotice.Publish("jobs", "finish"))
+                 select Reduced.Continue(seen.Add(change)),
+            1 => IO.pure(Reduced.Continue(seen.Add(change))),
+            _ => IO.pure(Reduced.Done(seen.Add(change))),
+        }).RunAsync(token);
+        Assert.Equal(Seq(ChangeKind.Invalidated, ChangeKind.Upserted, ChangeKind.Channel), notices.Map(static change => change.Kind));
+        Assert.Equal("pending-a", notices[1].Key);
+        Assert.Equal(Some("finish"), notices[2].Data);
+    }
 }
 
 [Collection<ValkeyCollection>]
@@ -36,32 +49,78 @@ public sealed class ValkeyValueTests(ValkeyServers servers) : ValueTests {
     public async Task AnEvictingServerCannotBeOpenedAsDurableStorageOrViceVersa() {
         ValkeyAddress durable = servers.Durable;
         ValkeyAddress cache = servers.Evicting;
-        IO<Instant> now = IO.pure(Instant.FromUnixTimeSeconds(1));
-        _ = await Expect.FailReasonAsync((durable with { Mode = cache.Mode }).Open(now), DataReason.Invalid);
-        _ = await Expect.FailReasonAsync((cache with { Mode = durable.Mode }).Open(now), DataReason.Invalid);
+        _ = await Expect.FailReasonAsync((durable with { Mode = cache.Mode }).Open(Now), DataReason.Invalid);
+        _ = await Expect.FailReasonAsync((cache with { Mode = durable.Mode }).Open(Now), DataReason.Invalid);
+    }
+
+    [Fact]
+    public async Task MatchingInABatchRefusesTheWholePlanBeforeAnEarlierWriteCanLand() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await using Store store = await servers.Durable.Open(Now).RunAsync(token);
+        Revision current = await store.Run(KeyValue.Set("counts", "held", 3, s_number)).RunAsync(token);
+        Operation<Revision> create = KeyValue.Set("counts", "new", 2, s_number);
+        Operation<Revision> conditional = KeyValue.Set("counts", "held", 7, s_number, new Precondition.Matching(current));
+        Operation<Revision> batch = Operation.Apply(create.Map<Func<Revision, Revision>>(static _ => static stamp => stamp), conditional).As().In(new Scope.Batch());
+        _ = Expect.FailedReason(store.Check(batch), DataReason.Unsupported);
+        _ = await Expect.FailReasonAsync(store.Run(batch), DataReason.Unsupported);
+        Assert.Equal(Seq("held"), await store.Run(KeyValue.Scan("counts")).RunAsync(token));
+        Assert.Equal((3, current), Assert.Single((await store.Run(KeyValue.Get("counts", "held", s_number)).RunAsync(token)).ToSeq()));
     }
 
     [Fact]
     public async Task ATransactionMergesPendingRemovalsAndInsertionsBeforeLimitingThePage() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await servers.Durable.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(token);
-        StoreCodec<int> codec = new StoreCodec<int>.MsgPack();
-        _ = await store.Run(KeyValue.Set("counts", "a", 1, codec)).RunAsync(token);
-        _ = await store.Run(KeyValue.Set("counts", "c", 3, codec)).RunAsync(token);
-        Seq<string> page = await store.Run(Op.Transaction(tx =>
+        await using Store store = await servers.Durable.Open(Now).RunAsync(token);
+        _ = await store.Run(Seq("a", "b", "e", "f").Traverse(key => KeyValue.Set("counts", key, 1, s_number)).As()).RunAsync(token);
+        Seq<string> page = await store.Run(Operation.Transaction(tx =>
             from removed in tx.Run(KeyValue.Remove("counts", "a"))
-            from inserted in tx.Run(KeyValue.Set("counts", "b", 2, codec))
-            from keys in tx.Run(KeyValue.Scan("counts", new Page(Limit: 1)))
+            from dropped in tx.Run(KeyValue.Remove("counts", "b"))
+            from inserted in tx.Run(KeyValue.Set("counts", "c", 2, s_number))
+            from keys in tx.Run(KeyValue.Scan("counts", new Page(Limit: 2)))
             select keys)).RunAsync(token);
 
-        Assert.Equal(Seq("b"), page);
-        Assert.Equal(Seq("b", "c"), await store.Run(KeyValue.Scan("counts")).RunAsync(token));
+        Assert.Equal(Seq("c", "e"), page);
+        Assert.Equal(Seq("c", "e", "f"), await store.Run(KeyValue.Scan("counts")).RunAsync(token));
     }
 }
 
 [Collection<ValkeyCollection>]
-public sealed class ValkeyCacheTests(ValkeyServers servers) : CacheTests {
+public sealed class DistributedTieredCacheTests(ValkeyServers servers) : CacheTests {
+    protected override StoreAddress Address {
+        get {
+            ValkeyAddress backend = servers.Evicting;
+            return new TieredCacheAddress(Guid.NewGuid().ToString("N"), (backend.Configuration, backend.KeyPrefix), backend.Configuration);
+        }
+    }
+
+    [Fact]
+    public async Task AJsonDistributedTierCannotPromiseToPreserveABinaryCodec() {
+        await using Store store = await Address.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(TestContext.Current.CancellationToken);
+        _ = Expect.FailedReason(store.Check(Cache.GetOrAdd("region", "entry", static () => IO.pure(1), new StoreCodec<int>.MsgPack())), DataReason.Unsupported);
+    }
+}
+
+[Collection<ValkeyCollection>]
+public sealed class ValkeyCacheTests(ValkeyServers servers, Fixtures fixtures) : CacheTests {
     protected override StoreAddress Address => servers.Evicting;
+
+    [Fact]
+    public async Task ARemoteCacheCanEvictStringKeysInABatchWithoutAcceptingTheCallersFactory() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        StoreAddress address = Address;
+        IO<Instant> now = IO.pure(Instant.FromUnixTimeSeconds(1));
+        RemoteAddress endpoint = await Wire.ServeAsync(fixtures, address, now, RemoteCatalog.Empty);
+        await using Store remote = await endpoint.Open(now).RunAsync(token);
+        await using Store local = await address.Open(now).RunAsync(token);
+        StoreCodec<int> codec = new StoreCodec<int>.MsgPack();
+        Operation<int> load = Cache.GetOrAdd("tiles", "one", static () => IO.pure(1), codec);
+        _ = await local.Run(load).RunAsync(token);
+        _ = Expect.FailedReason(local.Check(load.In(new Scope.Batch())), DataReason.Unsupported);
+        _ = Expect.FailedReason(remote.Check(load), DataReason.Unsupported);
+        _ = Expect.FailedReason(remote.Check(Cache.Evict("tiles", 1)), DataReason.Unsupported);
+        _ = await remote.Run(Cache.Evict("tiles", "one").In(new Scope.Batch())).RunAsync(token);
+        Assert.Equal(2, await local.Run(Cache.GetOrAdd("tiles", "one", static () => IO.pure(2), codec)).RunAsync(token));
+    }
 
     [Fact]
     public async Task DistributedBytesCannotBeDecodedUnderADifferentCodecOnAnotherConnection() {
@@ -72,7 +131,6 @@ public sealed class ValkeyCacheTests(ValkeyServers servers) : CacheTests {
             _ = await producer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(1), new StoreCodec<int>.MsgPack())).RunAsync(token);
         }
         await using Store consumer = await address.Open(now).RunAsync(token);
-        StoreCodec<int> json = StoreCodec.Json<int>(StoreCodec.JsonOptions(new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver()));
-        _ = await Expect.FailReasonAsync(consumer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(2), json)), DataReason.Unreadable);
+        _ = await Expect.FailReasonAsync(consumer.Run(Cache.GetOrAdd("region", "entry", static () => IO.pure(2), s_json)), DataReason.Unreadable);
     }
 }

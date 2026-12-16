@@ -9,15 +9,16 @@ namespace Rasm.Data.Tests;
 
 public abstract class CacheTests {
     protected abstract StoreAddress Address { get; }
+    protected static readonly StoreCodec<int> s_json = StoreCodec.Json<int>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
+    protected static IO<Instant> Now { get; } = IO.pure(Instant.FromUnixTimeSeconds(1));
 
     [Fact]
     public async Task TagEvictionIsOrdinalAndCannotCrossARegionBoundary() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await Address.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(token);
-        StoreCodec<int> codec = StoreCodec.Json<int>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
-        Op<int> Entry(string region, string key, string tag, int generation)
-            => Cache.GetOrAdd(region, key, () => IO.pure(generation), codec, new CacheEntryPolicy(Tags: [tag]));
-        Op<Seq<int>> Load(int generation) => Seq(Entry("mine", "a", "open", generation), Entry("mine", "b", "Open", generation), Entry("other", "a", "open", generation))
+        await using Store store = await Address.Open(Now).RunAsync(token);
+        Operation<int> Entry(string region, string key, string tag, int generation)
+            => Cache.GetOrAdd(region, key, () => IO.pure(generation), s_json, new CacheEntryPolicy(Tags: [tag]));
+        Operation<Seq<int>> Load(int generation) => Seq(Entry("mine", "a", "open", generation), Entry("mine", "b", "Open", generation), Entry("other", "a", "open", generation))
             .Traverse(static op => op).As();
 
         _ = await store.Run(Load(1)).RunAsync(token);
@@ -26,16 +27,26 @@ public abstract class CacheTests {
     }
 
     [Fact]
+    public async Task KeyEvictionLeavesTheSameKeyInOtherRegionsAndItsNeighborsIntact() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await using Store store = await Address.Open(Now).RunAsync(token);
+        Operation<Seq<int>> Read(int generation) => Seq(("a", "x"), ("a", "y"), ("b", "x")).Traverse(
+            pair => Cache.GetOrAdd(pair.Item1, pair.Item2, () => IO.pure(generation), s_json)).As();
+        _ = await store.Run(Read(1)).RunAsync(token);
+        _ = await store.Run(Cache.Evict("a", "x")).RunAsync(token);
+        Assert.Equal(Seq(2, 1, 1), await store.Run(Read(2)).RunAsync(token));
+    }
+
+    [Fact]
     public async Task AFailedFillDoesNotPoisonTheNextRequest() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await Address.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(token);
-        StoreCodec<int> codec = StoreCodec.Json<int>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
-        _ = await Expect.FailReasonAsync(store.Run(Cache.GetOrAdd("count", "k", static () => IO.fail<int>(Fault.Of(DataReason.Unavailable, 1)), codec)), DataReason.Unavailable);
-        Assert.Equal(2, await store.Run(Cache.GetOrAdd("count", "k", static () => IO.pure(2), codec)).RunAsync(token));
+        await using Store store = await Address.Open(Now).RunAsync(token);
+        _ = await Expect.FailReasonAsync(store.Run(Cache.GetOrAdd("count", "k", static () => IO.fail<int>(Fault.Of(DataReason.Unavailable, 1)), s_json)), DataReason.Unavailable);
+        Assert.Equal(2, await store.Run(Cache.GetOrAdd("count", "k", static () => IO.pure(2), s_json)).RunAsync(token));
     }
 
     public static TheoryData<CacheEntryPolicy> InvalidPolicies => new() {
-        new CacheEntryPolicy(Duration: NodaTime.Duration.Zero),
+        new CacheEntryPolicy(Expiry: NodaTime.Duration.Zero),
         new CacheEntryPolicy(SoftTimeout: NodaTime.Duration.FromTicks(-1)),
         new CacheEntryPolicy(HardTimeout: NodaTime.Duration.Zero),
         new CacheEntryPolicy(FailSafeMax: NodaTime.Duration.Zero),
@@ -48,9 +59,8 @@ public abstract class CacheTests {
     [Theory]
     [MemberData(nameof(InvalidPolicies), DisableDiscoveryEnumeration = true)]
     public async Task InvalidTimingIsRejectedBeforeAnyFillCanStart(CacheEntryPolicy policy) {
-        await using Store store = await Address.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(TestContext.Current.CancellationToken);
-        StoreCodec<int> codec = StoreCodec.Json<int>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
-        _ = Expect.FailedReason(store.Check(Cache.GetOrAdd("count", "k", static () => IO.pure(1), codec, policy)), DataReason.Invalid);
+        await using Store store = await Address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
+        _ = Expect.FailedReason(store.Check(Cache.GetOrAdd("count", "k", static () => IO.pure(1), s_json, policy)), DataReason.Invalid);
     }
 }
 
@@ -65,10 +75,10 @@ public sealed class MemoryCacheTests : CacheTests {
     public async Task CancellingTheFirstWaiterCannotCancelOrDuplicateTheSharedFill() {
         CancellationToken token = TestContext.Current.CancellationToken;
         using CancellationTokenSource first = CancellationTokenSource.CreateLinkedTokenSource(token);
-        await using Store store = await Address.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(token);
+        await using Store store = await Address.Open(Now).RunAsync(token);
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<int> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Op<int> load = Cache.GetOrAdd("mesh", 1, () => IO.liftAsync(env => {
+        Operation<int> load = Cache.GetOrAdd("mesh", 1, () => IO.liftAsync(env => {
             entered.SetResult();
             return release.Task.WaitAsync(env.Token);
         }));
@@ -88,10 +98,10 @@ public sealed class MemoryCacheTests : CacheTests {
     public Task RetainingASetInvalidatesExactlyItsComplementAcrossBothKindsOfLifetime()
         => Gen.Select(Gen.Bool.Array[12], Gen.Bool.Array[12]).SampleAsync(async (keep, expiring) => {
             CancellationToken token = TestContext.Current.CancellationToken;
-            await using Store store = await Address.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(token);
-            Op<Seq<int>> Load(int generation) => toSeq(Enumerable.Range(0, keep.Length))
+            await using Store store = await Address.Open(Now).RunAsync(token);
+            Operation<Seq<int>> Load(int generation) => toSeq(Enumerable.Range(0, keep.Length))
                 .Traverse(key => Cache.GetOrAdd("tiles", key, () => IO.pure(generation),
-                    expiring[key] ? Some(new CacheEntryPolicy(Duration: NodaTime.Duration.FromDays(1))) : None)).As();
+                    expiring[key] ? Some(new CacheEntryPolicy(Expiry: NodaTime.Duration.FromDays(1))) : None)).As();
 
             _ = await store.Run(Load(1)).RunAsync(token);
             _ = await store.Run(Cache.Retain<int>("tiles", key => keep[key])).RunAsync(token);
@@ -101,43 +111,69 @@ public sealed class MemoryCacheTests : CacheTests {
     [Fact]
     public async Task ExpiringAndPermanentEntriesShareOneCapacityBudget() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await new MemoryAddress(16, RegionCapacities: Map(("tiles", 4))).Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(token);
-        Op<Seq<bool>> Load(bool fresh) => toSeq(Enumerable.Range(0, 8)).Traverse(key => Cache.GetOrAdd("tiles", key, () => IO.pure(fresh),
-            key % 2 == 0 ? Some(new CacheEntryPolicy(Duration: NodaTime.Duration.FromDays(1))) : None)).As();
-        _ = await store.Run(Load(false)).RunAsync(token);
-        Assert.InRange((await store.Run(Load(true)).RunAsync(token)).Count(static fresh => fresh), 4, 8);
+        await using Store store = await new MemoryAddress(16, RegionCapacities: Map(("tiles", 4))).Open(Now).RunAsync(token);
+        Operation<Seq<int>> Fill(int start, int generation) => toSeq(Enumerable.Range(start, 4)).Traverse(key => Cache.GetOrAdd("tiles", key, () => IO.pure(generation),
+            key % 2 == 0 ? Some(new CacheEntryPolicy(Expiry: NodaTime.Duration.FromDays(1))) : None)).As();
+        _ = await store.Run(Fill(0, 1)).RunAsync(token);
+        Assert.Equal(Seq(1, 1, 1, 1), await store.Run(Fill(0, 2)).RunAsync(token));
+        _ = await store.Run(Fill(4, 3)).RunAsync(token);
+        Atom<ImmutableHashSet<int>> resident = Atom(ImmutableHashSet<int>.Empty);
+        _ = await store.Run(Cache.Retain<int>("tiles", key => resident.Swap(keys => keys.Add(key)).Contains(key))).RunAsync(token);
+        Assert.Equal(4, resident.Value.Count);
     }
 
-    [Fact]
+    [Fact(Timeout = 15000)]
     public async Task AnOldFillFailingAfterEvictionCannotRemoveTheReplacement() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await Address.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(token);
+        await using Store store = await Address.Open(Now).RunAsync(token);
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<int> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<int> pending = store.Run(Cache.GetOrAdd("tiles", 1, () => IO.liftAsync(env => {
+        TaskCompletionSource<Unit> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Operation<int> old = Cache.GetOrAdd("tiles", 1, () => IO.liftAsync(env => {
             entered.SetResult();
             return release.Task.WaitAsync(env.Token);
-        }))).RunAsync(token).AsTask();
+        }).Bind(static _ => IO.fail<int>(Fault.Of(DataReason.Unavailable, 1))));
+        Task<Fault<DataReason>> pending = Expect.FailReasonAsync(store.Run(old), DataReason.Unavailable);
         await entered.Task.WaitAsync(token);
         _ = await store.Run(Cache.Evict("tiles", 1)).RunAsync(token);
         _ = await store.Run(Cache.GetOrAdd("tiles", 1, static () => IO.pure(2))).RunAsync(token);
-        release.SetException(Fault.Of(DataReason.Unavailable, 1).ToErrorException());
-        _ = await Expect.FailReasonAsync(IO.liftAsync(() => pending), DataReason.Unavailable);
+        release.SetResult(unit);
+        _ = await pending;
         Assert.Equal(2, await store.Run(Cache.GetOrAdd("tiles", 1, static () => IO.pure(3))).RunAsync(token));
     }
 
-    [Fact]
-    public async Task LocalRegionsCannotPretendToHonorFailSafe() {
+    public static TheoryData<MemoryAddress> InvalidRegions => new() {
+        new MemoryAddress(0),
+        new MemoryAddress(8, RegionCapacities: Map(("tiles", 8), ("frames", -1))),
+        new MemoryAddress(8, DefaultExpiry: NodaTime.Duration.Zero),
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidRegions), DisableDiscoveryEnumeration = true)]
+    public async Task InvalidRegionalDefaultsAreRejectedBeforeAnyKeyIsRequested(MemoryAddress address)
+        => _ = await Expect.FailReasonAsync(address.Open(Now), DataReason.Invalid);
+
+    public static TheoryData<CacheEntryPolicy> DistributedPolicies => new() {
+        new CacheEntryPolicy(FailSafeMax: NodaTime.Duration.FromMinutes(1)),
+        new CacheEntryPolicy(SoftTimeout: NodaTime.Duration.FromSeconds(1)),
+        new CacheEntryPolicy(HardTimeout: NodaTime.Duration.FromSeconds(2)),
+        new CacheEntryPolicy(Jitter: NodaTime.Duration.FromSeconds(3)),
+        new CacheEntryPolicy(EagerRefresh: 0.5f),
+    };
+
+    [Theory]
+    [MemberData(nameof(DistributedPolicies), DisableDiscoveryEnumeration = true)]
+    public async Task LocalRegionsRefuseValidTimingOptionsTheyCannotHonor(CacheEntryPolicy policy) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await Address.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(token);
-        _ = Expect.FailedReason(store.Check(Cache.GetOrAdd("tiles", 1, static () => IO.pure(1), new CacheEntryPolicy(FailSafeMax: NodaTime.Duration.FromMinutes(1)))), DataReason.Unsupported);
+        await using Store store = await Address.Open(Now).RunAsync(token);
+        _ = Expect.FailedReason(store.Check(Cache.GetOrAdd("tiles", 1, static () => IO.pure(1), policy)), DataReason.Unsupported);
     }
 
     [Fact]
     public async Task EvictingWithADifferentKeyTypeCannotSilentlySucceed() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await Address.Open(IO.pure(Instant.FromUnixTimeSeconds(1))).RunAsync(token);
+        await using Store store = await Address.Open(Now).RunAsync(token);
         _ = await store.Run(Cache.GetOrAdd("tiles", 1, static () => IO.pure(1))).RunAsync(token);
         _ = await Expect.FailReasonAsync(store.Run(Cache.Evict("tiles", "1")), DataReason.Invalid);
+        Assert.Equal(1, await store.Run(Cache.GetOrAdd("tiles", 1, static () => IO.pure(2))).RunAsync(token));
     }
 }

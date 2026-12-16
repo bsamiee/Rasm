@@ -3,7 +3,7 @@
 
     <PropertyGroup Label="Package Metadata">
         <Version>0.1.0</Version>
-        <Description>Storage operations as values, run by one interpreter per engine</Description>
+        <Description>Composable storage operations for documents, records, blobs, staged files, and caches</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
@@ -11,8 +11,8 @@
         <TargetFrameworks>$(RepoTargetFramework);$(ToolTargetFramework)</TargetFrameworks>
     </PropertyGroup>
 
-    <PropertyGroup Label="Diagnostics">
-        <NoWarn>$(NoWarn);MsgPack019</NoWarn> <!-- StoreCodec.MessagePackOptions composes the generic surrogates the generator leaves unregistered -->
+    <PropertyGroup Label="Compiler">
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -28,6 +28,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="PolyType" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
     </ItemGroup>
@@ -43,11 +44,6 @@
 
     <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
-        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
-    </ItemGroup>
-
-    <ItemGroup Label="Processes and Platform">
-        <PackageReference Include="Mono.Unix" />
     </ItemGroup>
 
     <ItemGroup Label="Quantities">
@@ -59,44 +55,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Serialization">
-        <PackageReference Include="MessagePack" PrivateAssets="analyzers" />
+        <PackageReference Include="Nerdbank.MessagePack" PrivateAssets="analyzers" />
         <PackageReference Include="System.Formats.Cbor" />
-        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute"> <!-- Types the factory of StoreCodec.MessagePackOptions serves, which the MessagePack analyzer cannot see (MsgPack101) -->
-            <_Parameter1>typeof(LanguageExt.Option&lt;&gt;)</_Parameter1>
-            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
-            <_Parameter1>typeof(Rasm.Data.CodecKind)</_Parameter1>
-            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
-            <_Parameter1>typeof(Rasm.Data.ContentDigest)</_Parameter1>
-            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
-            <_Parameter1>typeof(Rasm.Data.DataReason)</_Parameter1>
-            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
-            <_Parameter1>typeof(Rasm.Data.Revision)</_Parameter1>
-            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
-            <_Parameter1>typeof(Rasm.Data.Records.ColumnRef&lt;&gt;)</_Parameter1>
-            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
-            <_Parameter1>typeof(Rasm.Data.Records.Filter&lt;&gt;)</_Parameter1>
-            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
-            <_Parameter1>typeof(Rasm.Data.Records.StreamKey)</_Parameter1>
-            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-        </AssemblyAttribute>
-        <AssemblyAttribute Include="MessagePack.MessagePackKnownTypeAttribute">
-            <_Parameter1>typeof(Rasm.Data.Records.WorkId)</_Parameter1>
-            <_Parameter1_IsLiteral>true</_Parameter1_IsLiteral>
-        </AssemblyAttribute>
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">

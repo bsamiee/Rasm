@@ -26,8 +26,17 @@
     </ItemGroup>
 
     <ItemGroup Label="Testing">
+        <Compile Include="../../../../support/dotnet/Data/ValkeyServers.cs" Link="ValkeyServers.cs" />
         <PackageReference Include="CsCheck" />
+        <PackageReference Include="Microsoft.Extensions.Caching.Abstractions" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
+        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
+        <PackageReference Include="Microsoft.Extensions.Hosting" />
+        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="NodaTime.Testing" />
+        <PackageReference Include="OpenTelemetry" />
+        <PackageReference Include="OpenTelemetry.Extensions.Hosting" />
         <PackageReference Include="Testcontainers" />
         <PackageReference Include="Testcontainers.ClickHouse" />
         <PackageReference Include="Testcontainers.PostgreSql" />
@@ -38,6 +47,7 @@
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data.Server/Rasm.Data.Server.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>
 </Project>

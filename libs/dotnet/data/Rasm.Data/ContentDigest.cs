@@ -16,17 +16,24 @@ namespace Rasm.Data;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum<string>]
+[TypeShape(Kind = TypeShapeKind.None)]
 public sealed partial class DigestKind {
     public static readonly DigestKind Xxh128 = new(
         JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Xxh128)),
         Unsafe.SizeOf<UInt128>(),
         static data => XxHash128.Hash(data),
+        static async (stream, token) => {
+            XxHash128 hash = new();
+            await hash.AppendAsync(stream, token).ConfigureAwait(false);
+            return hash.GetCurrentHash();
+        },
         static () => Incremental(new XxHash128()));
 
     public static readonly DigestKind Sha256 = new(
         JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Sha256)),
         SHA256.HashSizeInBytes,
         static data => SHA256.HashData(data),
+        static (stream, token) => SHA256.HashDataAsync(stream, token),
         static () => Incremental(IncrementalHash.CreateHash(HashAlgorithmName.SHA256)));
 
     internal int Size { get; }
@@ -35,18 +42,21 @@ public sealed partial class DigestKind {
     internal partial byte[] Hash(ReadOnlySpan<byte> data);
 
     [UseDelegateFromConstructor]
-    internal partial (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, Action Release) Start();
+    internal partial ValueTask<byte[]> HashAsync(Stream stream, CancellationToken cancellationToken);
 
-    private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, Action Release) Incremental(XxHash128 hash)
-        => (hash.Append, hash.GetCurrentHash, Thinktecture.Empty.Action);
+    [UseDelegateFromConstructor]
+    internal partial (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Start();
 
-    private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, Action Release) Incremental(IncrementalHash hash)
-        => (hash.AppendData, hash.GetCurrentHash, hash.Dispose);
+    private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Incremental(XxHash128 hash)
+        => (hash.Append, hash.GetCurrentHash, Thinktecture.Empty.Disposable());
+
+    private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Incremental(IncrementalHash hash) => (hash.AppendData, hash.GetCurrentHash, hash);
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]
 [ValidationError<Fault<DataReason>>]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
+[TypeShape(Kind = TypeShapeKind.None)]
 public sealed partial class ContentDigest {
     private const char Separator = ':';
 
@@ -63,17 +73,22 @@ public sealed partial class ContentDigest {
 
     public static ContentDigest Compute(DigestKind kind, ReadOnlySpan<byte> data) => Hashed(kind, kind.Hash(data));
 
+    public static IO<ContentDigest> Compute(DigestKind kind, Stream stream) => IO.liftVAsync(env => kind.HashAsync(stream, env.Token)).Map(bytes => Hashed(kind, bytes));
+
     public static Fault<DataReason>? Validate(string? value, IFormatProvider? provider, out ContentDigest? item) {
-        (Fault<DataReason>? rejection, item) = Fault.Validate(value, static Fin<ContentDigest> (text) => text.Split(Separator) switch {
-            [var name, var hex] when DigestKind.TryGet(name, out DigestKind? kind) => new byte[kind.Size] is var bytes
-                && Convert.FromHexString(hex, bytes, out _, out int written) is OperationStatus.Done && written == bytes.Length
-                    ? Hashed(kind, bytes)
-                    : Fault.Of(DataReason.Corrupt, (Kind: kind, Hex: hex)),
-            [var name, _] => Fault.Of(DataReason.Corrupt, (Kind: name, Text: text)),
-            _ => Fault.Of(DataReason.Corrupt, text),
-        }, DataReason.Corrupt);
+        (Fault<DataReason>? rejection, item) = Fault.Validate(value, Parsed, DataReason.Corrupt);
         return rejection;
     }
+
+    private static Fin<ContentDigest> Parsed(string text)
+        => text.IndexOf(Separator, StringComparison.Ordinal) is >= 0 and var separator
+            && DigestKind.TryGet(text.AsSpan(0, separator), out DigestKind? kind)
+            ? text.AsSpan(separator + 1) is var hex && hex.Length == kind.Size * 2
+                && new byte[kind.Size] is var bytes
+                && Convert.FromHexString(hex, bytes, out _, out int written) is OperationStatus.Done && written == bytes.Length
+                ? Hashed(kind, bytes)
+                : Fault.Of(DataReason.Corrupt, (Kind: kind, Text: text))
+            : Fault.Of(DataReason.Corrupt, text);
 
     public string ToValue() => $"{Kind.Key}{Separator}{Hex}";
 
@@ -89,9 +104,10 @@ internal sealed class ByteSequence : IEqualityComparerAccessor<ImmutableArray<by
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> limit = default, Option<ContentDigest> expected = default) : Stream {
-    private readonly (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, Action Release) _hash = kind.Start();
+    private readonly (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) _hash = kind.Start();
 
     private long _passed;
+    private int _disposed;
 
     public ContentDigest Digest => ContentDigest.Hashed(kind, _hash.Current());
 
@@ -105,26 +121,33 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
 
     public override long Position { get => _passed; set => throw new NotSupportedException(); }
 
-    public override int Read(Span<byte> buffer) => Passed(inner.Read(buffer[..Window(buffer.Length)]), buffer);
+    public override int Read(Span<byte> buffer)
+        => Window(buffer.Length) is var allowed and > 0
+            ? Passed(inner.Read(buffer[..allowed]), buffer)
+            : Passed(0, buffer);
 
     public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        => Passed(await inner.ReadAsync(buffer[..Window(buffer.Length)], cancellationToken).ConfigureAwait(false), buffer.Span);
+        => Window(buffer.Length) is var allowed and > 0
+            ? Passed(await inner.ReadAsync(buffer[..allowed], cancellationToken).ConfigureAwait(false), buffer.Span)
+            : Passed(0, buffer.Span);
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
         => ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
 
     public override void Write(ReadOnlySpan<byte> buffer) {
+        Admitted(buffer.Length);
         inner.Write(buffer);
-        _ = Passed(buffer.Length, buffer);
+        _ = Appended(buffer);
     }
 
     public override void Write(byte[] buffer, int offset, int count) => Write(buffer.AsSpan(offset, count));
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) {
+        Admitted(buffer.Length);
         await inner.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
-        _ = Passed(buffer.Length, buffer.Span);
+        _ = Appended(buffer.Span);
     }
 
     public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
@@ -139,25 +162,42 @@ public sealed class DigestStream(Stream inner, DigestKind kind, Option<long> lim
     public override void SetLength(long value) => throw new NotSupportedException();
 
     public override async ValueTask DisposeAsync() {
-        await inner.DisposeAsync().ConfigureAwait(false);
+        if (Interlocked.Exchange(ref _disposed, 1) is 0) {
+            _hash.Release.Dispose();
+            await inner.DisposeAsync().ConfigureAwait(false);
+        }
+
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
     protected override void Dispose(bool disposing) {
-        if (disposing)
-            (_hash.Release + inner.Dispose)();
+        if (disposing && Interlocked.Exchange(ref _disposed, 1) is 0) {
+            _hash.Release.Dispose();
+            inner.Dispose();
+        }
+
         base.Dispose(disposing);
     }
 
-    private int Window(int requested) => limit.Map(held => (int)long.Clamp(held - _passed, 0, requested)).IfNone(requested);
+    private int Window(int requested) => limit.Map(held => held <= _passed ? 0 : (int)Math.Min(held - _passed, requested)).IfNone(requested);
 
-    private int Passed(int count, ReadOnlySpan<byte> buffer) {
-        _hash.Append(buffer[..count]);
-        _passed += count;
-        return (count, buffer.IsEmpty) switch {
-            (0, false) when expected.Exists(held => held != Digest) => throw Fault.Of(DataReason.Corrupt, (Expected: expected, Actual: Digest)).ToErrorException(),
+    private void Admitted(int count) {
+        if (limit.Exists(held => held < _passed || held - _passed < count))
+            throw Fault.Of(DataReason.Invalid, (Limit: limit, Passed: _passed, Count: count)).ToErrorException();
+    }
+
+    private int Passed(int count, ReadOnlySpan<byte> buffer)
+        => count switch {
+            > 0 => Appended(buffer[..count]),
+            _ when !buffer.IsEmpty && expected.IsSome && Digest is var actual && expected != Some(actual)
+                => throw Fault.Of(DataReason.Corrupt, (Expected: expected, Actual: actual)).ToErrorException(),
             _ => count,
         };
+
+    private int Appended(ReadOnlySpan<byte> data) {
+        _hash.Append(data);
+        _passed += data.Length;
+        return data.Length;
     }
 }
 

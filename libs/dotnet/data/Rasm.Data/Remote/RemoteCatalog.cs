@@ -1,11 +1,4 @@
-using System.Collections.Generic;
-using System.Globalization;
 using System.IO.Pipelines;
-using System.Net.Http.Headers;
-using System.Reflection;
-using CommunityToolkit.HighPerformance.Buffers;
-using MessagePack;
-using Rasm.Data.Documents;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
 
@@ -13,139 +6,188 @@ namespace Rasm.Data.Remote;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[MessagePackObject(true)]
-[UnionTag<Hello>(0)]
-[UnionTag<Welcome>(1)]
-[UnionTag<Run>(2)]
-[UnionTag<Ran>(3)]
-[UnionTag<Open>(4)]
-[UnionTag<Chunk>(5)]
-[UnionTag<Noticed>(6)]
-[UnionTag<Closed>(7)]
-internal closed record RemoteFrame {
-    internal const int Protocol = 4;
+[TypeShape(InferClosedTypePolymorphism = true)]
+internal closed record FilterExpression {
+    internal sealed record All(Seq<FilterExpression> Terms) : FilterExpression;
 
-    internal static MessagePackSerializerOptions Options { get; } = StoreCodec.MessagePackOptions().WithFraming();
+    internal sealed record Any(Seq<FilterExpression> Terms) : FilterExpression;
 
-    internal static int ChunkBytes { get; } = (int)PipeOptions.Default.PauseWriterThreshold;
+    internal sealed record Not(FilterExpression Term) : FilterExpression;
 
-    internal static MediaTypeHeaderValue Media => new("application/x-msgpack");
+    internal sealed record Compare(string Column, CompareOp Op, FilterValue Value) : FilterExpression;
 
-    internal Fin<TFrame> Expect<TFrame>() where TFrame : RemoteFrame
-        => this switch {
-            TFrame expected => expected,
-            Closed { Refusals: var refusals } => RemoteRefusal.Raised(refusals),
-            Hello or Welcome or Run or Ran or Open or Chunk or Noticed => Fault.Of(DataReason.Unreadable, (Expected: typeof(TFrame), Frame: GetType())),
+    internal sealed record In(string Column, Seq<FilterValue> Values) : FilterExpression;
+
+    internal sealed record IsNull(string Column) : FilterExpression;
+
+    internal static FilterExpression From<T>(Filter<T> filter) where T : class
+        => filter switch {
+            Filter<T>.All { Terms: var terms } => new All(terms.Map(static term => From(term))),
+            Filter<T>.Any { Terms: var terms } => new Any(terms.Map(static term => From(term))),
+            Filter<T>.Not { Term: var term } => new Not(From(term)),
+            Filter<T>.Compare { Column: var column, Op: var op, Value: var value } => new Compare(column.MemberName, op, value),
+            Filter<T>.In { Column: var column, Values: var values } => new In(column.MemberName, values),
+            Filter<T>.IsNull { Column: var column } => new IsNull(column.MemberName),
         };
 
-    internal IO<bool> Written(PipeWriter output)
-        => IO.lift(() => MessagePackSerializer.Serialize(output, this, Options))
-            .Bind(_ => IO.liftVAsync(env => output.FlushAsync(env.Token)))
-            .Map(static flushed => !flushed.IsCompleted);
-
-    internal static IO<RemoteFrame> Read(PipeReader input) => IO.liftVAsync(env => MessagePackSerializer.DeserializeAsync<RemoteFrame>(input, Options, env.Token));
-
-    internal static Source<RemoteFrame> Received(PipeReader input)
-        => MonadIO.liftIO<Source, IAsyncEnumerable<Option<RemoteFrame>>>(IO.token.Map(token => MessagePackSerializer
-                .DeserializeMessagesAsync<RemoteFrame>(input, Options, token)
-                .Select(static frame => Some(frame))
-                .Append(Option<RemoteFrame>.None)
-                .TakeWhile(static frame => !frame.Exists(static held => held is Closed { Refusals.IsEmpty: true }))))
-            .As()
-            .Bind(static frames => Source.lift(frames))
-            .Bind(static frame => MonadIO.liftIO<Source, RemoteFrame>(IO.lift(frame
-                .ToFin(Fault.Of(DataReason.Unavailable, typeof(Closed)))
-                .Bind(static held => held switch {
-                    Closed { Refusals: var refusals } => Fin.Fail<RemoteFrame>(RemoteRefusal.Raised(refusals)),
-                    Hello or Welcome or Run or Ran or Open or Chunk or Noticed => held,
-                }))).As());
-
-    internal static IO<IAsyncEnumerable<RemoteFrame>> Chunks(Stream content)
-        => use(static () => MemoryOwner<byte>.Allocate(ChunkBytes)).Map(buffer => AsyncEnumerable.InfiniteSequence(0, 1)
-            .Select((_, token) => content.ReadAtLeastAsync(buffer.Memory, buffer.Length, throwOnEndOfStream: false, token))
-            .TakeWhile(static count => count > 0)
-            .Select(RemoteFrame (count) => new Chunk(buffer.Memory[..count])));
-
-    internal sealed record Hello(int Version) : RemoteFrame;
-
-    internal sealed record Welcome(Seq<string> Hooks, Seq<string> Types, Seq<Scope> Scopes) : RemoteFrame;
-
-    internal sealed record Run(Option<Scope> Scope, Seq<RemoteCall> Calls) : RemoteFrame;
-
-    internal sealed record Ran(Seq<RemoteReply> Replies) : RemoteFrame;
-
-    internal sealed record Open(RemoteCall Call) : RemoteFrame;
-
-    internal sealed record Chunk(ReadOnlyMemory<byte> Bytes) : RemoteFrame;
-
-    internal sealed record Noticed(ChangeNotice Notice) : RemoteFrame;
-
-    internal sealed record Closed(Seq<RemoteRefusal> Refusals) : RemoteFrame;
+    internal Fin<Filter<T>> Bind<T>() where T : class
+        => this switch {
+            All { Terms: var terms } => terms.Traverse(static term => term.Bind<T>()).As().Map<Filter<T>>(static bound => new Filter<T>.All(bound)),
+            Any { Terms: var terms } => terms.Traverse(static term => term.Bind<T>()).As().Map<Filter<T>>(static bound => new Filter<T>.Any(bound)),
+            Not { Term: var term } => term.Bind<T>().Map<Filter<T>>(static bound => new Filter<T>.Not(bound)),
+            Compare { Column: var column, Op: var op, Value: var value } => ColumnRef<T>.Named(column).Map<Filter<T>>(bound => new Filter<T>.Compare(bound, op, value)),
+            In { Column: var column, Values: var values } => ColumnRef<T>.Named(column).Map<Filter<T>>(bound => new Filter<T>.In(bound, values)),
+            IsNull { Column: var column } => ColumnRef<T>.Named(column).Map<Filter<T>>(static bound => new Filter<T>.IsNull(bound)),
+        };
 }
 
-[MessagePackObject(true)]
-internal sealed record RemoteCall(string Hook, Option<string> Type, ReadOnlyMemory<byte> Arguments);
+[TypeShape(InferClosedTypePolymorphism = true)]
+internal closed record Command {
+    internal sealed record GetDocument(string Collection, string Key) : Command;
 
-[MessagePackObject(true)]
-internal sealed record RemoteRefusal(DataReason Reason, string Subject, Option<int> Index) {
-    internal static Seq<RemoteRefusal> Of(Error error)
-        => toSeq(error.AsIterable()).Map(static leaf => leaf.Filter<Fault<DataReason>>().Head switch {
-            Fault<DataReason> fault => new RemoteRefusal(fault.Reason.IfNone(DataReason.Unavailable), string.Create(CultureInfo.InvariantCulture, $"{fault.Subject}"), fault.Index),
-            _ => new RemoteRefusal(leaf.HasException<MessagePackSerializationException>() ? DataReason.Unreadable : DataReason.Unavailable, leaf.Message, None),
-        });
+    internal sealed record PutDocument(string Collection, string Key, EncodedBytes Content, Option<int> Version, Option<Precondition> When) : Command;
 
-    internal static Error Raised(Seq<RemoteRefusal> refusals) => Error.Many(refusals.Map<Error>(static refusal => Fault.Of(refusal.Reason, refusal.Subject, refusal.Index)));
+    internal sealed record DeleteDocument(string Collection, string Key, Option<Precondition> When) : Command;
+
+    internal sealed record ListDocuments(string Collection, Page Page) : Command;
+
+    internal sealed record GetValue(string Keyspace, string Key) : Command;
+
+    internal sealed record SetValue(string Keyspace, string Key, EncodedBytes Value, Option<Precondition> When, Option<NodaTime.Duration> Expiry) : Command;
+
+    internal sealed record RemoveValue(string Keyspace, string Key, Option<Precondition> When) : Command;
+
+    internal sealed record ScanValues(string Keyspace, Page Page) : Command;
+
+    internal sealed record SelectRows(string Type, Option<FilterExpression> Where, Seq<(string Column, SortOrder Order)> Order, Option<int> Limit) : Command;
+
+    internal sealed record WriteRows(string Type, WriteMode Mode, Seq<EncodedBytes> Rows) : Command;
+
+    internal sealed record UpdateRows(string Type, FilterExpression Where, Seq<(string Column, Option<FilterValue> Value)> Updates) : Command;
+
+    internal sealed record DeleteRows(string Type, FilterExpression Where) : Command;
+
+    internal sealed record Reconcile(SchemaMode Mode) : Command;
+
+    internal sealed record Maintain(MaintenanceMode Mode, Retention Retention) : Command;
+
+    internal sealed record AppendEvents(string Type, StreamKey Stream, Seq<EncodedBytes> Events, Option<Precondition> When, Seq<(string Kind, string Value)> Tags) : Command;
+
+    internal sealed record ReadEvents(string Type, Option<StreamKey> Stream, Seq<(string Kind, string Value)> Tags, long FromSequence, Option<int> Limit) : Command;
+
+    internal sealed record Enqueue(string Queue, string Partition, EncodedBytes Data, int Priority, int MaxAttempts, Option<NodaTime.Duration> Delay, Option<Dedupe> Dedupe)
+        : Command;
+
+    internal sealed record Lease(string Queue, WorkerId Worker, NodaTime.Duration Duration, int Count, Option<string> Partition) : Command;
+
+    internal sealed record UpdateLease(string Queue, WorkId Id, DeliveryToken Token, LeaseAction Action) : Command;
+
+    internal sealed record Release(string Queue, WorkId Id, ReleaseAction Action) : Command;
+
+    internal sealed record Inspect(string Queue, WorkFilter Where) : Command;
+
+    internal sealed record HeadBlob(string Key) : Command;
+
+    internal sealed record WriteBlob(BlobTarget Target, ReadOnlyMemory<byte> Data, BlobHeaders Headers, Option<Precondition> When) : Command;
+
+    internal sealed record CopyBlob(BlobTarget Target, string SourceKey, BlobHeaders Headers, Option<Precondition> When) : Command;
+
+    internal sealed record DeleteBlob(string Key, Option<Precondition> When) : Command;
+
+    internal sealed record ListBlobs(Page Page) : Command;
+
+    internal sealed record PresignBlob(string Key, PresignMethod Method, NodaTime.Duration Expiry) : Command;
+
+    internal sealed record PrepareStage(Guid StageId, string Prefix, Seq<(string RelativeName, string DestinationKey)> Entries) : Command;
+
+    internal sealed record SealStage(Guid StageId, string Prefix, DigestKind Digest) : Command;
+
+    internal sealed record CommitStage(Guid StageId, string Prefix, Option<Precondition> When) : Command;
+
+    internal sealed record DiscardStage(Guid StageId, string Prefix) : Command;
+
+    internal sealed record RecoverStages(string Prefix, NodaTime.Duration StaleAfter, Option<Precondition> When) : Command;
+
+    internal sealed record QueryIndex(string Type, SearchMode Mode, Option<FilterExpression> Filter, int Limit) : Command;
+
+    internal sealed record RebuildIndex(string Type) : Command;
+
+    internal sealed record EvictKey(string Region, string Key) : Command;
+
+    internal sealed record EvictTag(string Region, string Tag) : Command;
+
+    internal sealed record Publish(string Channel, string Message) : Command;
 }
 
-[MessagePackObject(true)]
-[UnionTag<Done>(0)]
-[UnionTag<Refused>(1)]
-internal closed record RemoteReply {
-    internal sealed record Done(ReadOnlyMemory<byte> Value) : RemoteReply;
+[TypeShape(InferClosedTypePolymorphism = true)]
+internal closed record Reply {
+    internal static Fin<T> At<T>(Seq<Reply> values, int index) where T : Reply
+        => index >= 0 && index < values.Count && values[index] is T reply
+            ? reply
+            : Fault.Of(DataReason.Unreadable, (Expected: typeof(T), Index: index, Received: values.Count));
 
-    internal sealed record Refused(Seq<RemoteRefusal> Refusals) : RemoteReply;
-}
+    internal static Fin<RecordedEvent<TResult>> Convert<T, TResult>(RecordedEvent<T> recorded, Func<T, Fin<TResult>> convert)
+        where T : class where TResult : class
+        => convert(recorded.Data).Map(data => new RecordedEvent<TResult>(recorded.Stream, recorded.Version, recorded.Sequence, recorded.At, data, recorded.Tags));
 
-internal sealed record RemoteHook<TArgs, TResult>(string Name) {
-    internal Fin<RemoteCall> Call(TArgs arguments, Option<string> type)
-        => Try.lift(() => new RemoteCall(Name, type, MessagePackSerializer.Serialize(arguments, RemoteFrame.Options)))
-            .Run()
-            .MapFail(error => Fault.Of(DataReason.Invalid, (Hook: Name, Arguments: typeof(TArgs)), inner: error));
+    internal static Fin<Hit<TResult>> Convert<T, TResult>(Hit<T> hit, Func<T, Fin<TResult>> convert) where T : class where TResult : class
+        => convert(hit.Value).Map(value => new Hit<TResult>(value, hit.Score, hit.Highlights));
 
-    internal Fin<TResult> Read(Seq<RemoteReply> replies, int index)
-        => replies.At(index).ToFin(Fault.Of(DataReason.Unreadable, (Hook: Name, Index: index))).Bind(reply => reply switch {
-            RemoteReply.Done { Value: var value } => Decoded<TResult>(value),
-            RemoteReply.Refused { Refusals: var refusals } => RemoteRefusal.Raised(refusals),
-        });
+    internal sealed record Void : Reply;
 
-    internal RemoteFrame Done(TResult value) => new RemoteFrame.Ran([new RemoteReply.Done(Encoded(value))]);
+    internal sealed record Flag(bool Value) : Reply;
 
-    internal Op<TValue> Planned<TValue>(ReadOnlyMemory<byte> arguments, Func<StoreInterpreter, TArgs, Option<Scope>, Fin<IO<IO<TValue>>>> run)
-        => new Planned<TValue>(Idempotent: false, (target, scope) => Decoded<TArgs>(arguments).Bind(decoded => run(target, decoded, scope)));
+    internal sealed record Count(Option<long> Value) : Reply;
 
-    internal (string Name, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>> Serve) Served(Func<StoreInterpreter, TArgs, Option<Scope>, Fin<IO<IO<TResult>>>> run)
-        => (Name, arguments => Planned(arguments, run).Map(Encoded));
+    internal sealed record Revised(Revision Value) : Reply;
 
-    private ReadOnlyMemory<byte> Encoded(TResult value) => MessagePackSerializer.Serialize(value, RemoteFrame.Options);
+    internal sealed record Document(Option<Stored<EncodedBytes>> Value) : Reply;
 
-    private Fin<TValue> Decoded<TValue>(ReadOnlyMemory<byte> bytes)
-        => Try.lift(() => MessagePackSerializer.Deserialize<TValue>(bytes.Span, RemoteFrame.Options))
-            .Run()
-            .MapFail(error => Fault.Of(DataReason.Unreadable, (Hook: Name, Value: typeof(TValue)), inner: error));
+    internal sealed record Documents(Seq<Stored<Unit>> Value) : Reply;
+
+    internal sealed record Entry(Option<(EncodedBytes Value, Revision Revision)> Value) : Reply;
+
+    internal sealed record Strings(Seq<string> Value) : Reply;
+
+    internal sealed record Encoded(Seq<EncodedBytes> Value) : Reply;
+
+    internal sealed record SchemaSteps(Seq<SchemaStep> Value) : Reply;
+
+    internal sealed record MaintenanceSteps(Seq<MaintenanceStep> Value) : Reply;
+
+    internal sealed record Receipt(StreamReceipt Value) : Reply;
+
+    internal sealed record Events(Seq<RecordedEvent<EncodedBytes>> Value) : Reply;
+
+    internal sealed record Work(WriteOutcome<WorkId> Value) : Reply;
+
+    internal sealed record Leases(Seq<Lease<EncodedBytes, EncodedBytes>> Value) : Reply;
+
+    internal sealed record LeaseStatus(LeaseOutcome Value) : Reply;
+
+    internal sealed record WorkItems(Seq<WorkItem<EncodedBytes, EncodedBytes>> Value) : Reply;
+
+    internal sealed record Blobs(Seq<BlobMeta> Value) : Reply;
+
+    internal sealed record File(WriteOutcome<FileReceipt> Value) : Reply;
+
+    internal sealed record Link(Uri Value) : Reply;
+
+    internal sealed record Manifests(Seq<StageManifest> Value) : Reply;
+
+    internal sealed record Hits(Seq<Hit<EncodedBytes>> Value) : Reply;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class RemoteCatalog {
-    private static readonly Seq<Scope> s_scopes = [new Scope.ReadTransaction(), new Scope.WriteTransaction(), new Scope.Batch()];
+    internal const StoreCapabilities Forwarded = ~(StoreCapabilities.InteractiveTransaction | StoreCapabilities.LocalCache | StoreCapabilities.BatchStreams);
 
     private readonly HashMap<string, Entry> _entries;
 
     private RemoteCatalog(HashMap<string, Entry> entries) => _entries = entries;
 
     public static RemoteCatalog Empty { get; } = new(HashMap<string, Entry>());
-
-    internal Seq<string> Types => toSeq(_entries.Keys);
 
     public RemoteCatalog WithType<T>(StoreCodec<T> codec) where T : class => new(_entries.AddOrUpdate(Named<T>(), new Entry<T>(codec)));
 
@@ -154,192 +196,202 @@ public sealed class RemoteCatalog {
     internal Option<StoreCodec<T>> Codec<T>() where T : class => _entries.Find(Named<T>()).Bind(static entry => entry is Entry<T> typed ? Some(typed.Codec) : None);
 
     public IO<Unit> Handle(Store target, PipeReader input, PipeWriter output)
-        => RemoteFrame.Read(input)
-            .Bind(frame => Answered(target, frame, input, output))
-            .IfFail(error => new RemoteFrame.Closed(RemoteRefusal.Of(error)).Written(output))
+        => Frame.Read(input)
+            .Bind(frame => Dispatch(target, input, output, frame))
+            .IfFail(error => new Frame.Closed(Refusal.Of(error)).Written(output))
             .Map(static _ => unit);
 
-    private IO<bool> Answered(Store target, RemoteFrame frame, PipeReader input, PipeWriter output)
+    private IO<bool> Dispatch(Store target, PipeReader input, PipeWriter output, Frame frame)
         => frame switch {
-            RemoteFrame.Hello { Version: RemoteFrame.Protocol } => Welcomed(target.Interpreter).Written(output),
-            RemoteFrame.Run run => target.Run(run.Scope.Fold(run.Calls.Traverse(Planned).As(), static (calls, scope) => calls.In(scope)))
-                .Map(RemoteFrame (values) => new RemoteFrame.Ran(values.Map<RemoteReply>(static value => new RemoteReply.Done(value))))
-                .IfFail(error => new RemoteFrame.Ran(run.Calls.Map<RemoteReply>(_ => new RemoteReply.Refused(RemoteRefusal.Of(error)))))
-                .Bind(ran => ran.Written(output)),
-            RemoteFrame.Open { Call: var call } => IO.lift(RemoteHooks.Streamed.Find(call.Hook).ToFin(Fault.Of(DataReason.Unsupported, (call.Hook, call.Type))))
-                .Bind(open => open(target, call.Arguments, input, output)),
-            RemoteFrame.Hello or RemoteFrame.Welcome or RemoteFrame.Ran or RemoteFrame.Chunk or RemoteFrame.Noticed or RemoteFrame.Closed
-                => IO.fail<bool>(Fault.Of(DataReason.Unsupported, frame)),
+            Frame.Hello { Version: Frame.Protocol } => new Frame.Welcome(target.Interpreter.Capabilities & Forwarded, toSeq(_entries.Keys)).Written(output),
+            Frame.Run run => target.Run(run.Scope.Fold(run.Commands.Traverse(Planned).As(), static (commands, scope) => commands.In(scope)))
+                .Bind(values => new Frame.Ran(values).Written(output)),
+            Frame.Open { Stream: StreamRequest.ReadBlob read } => Streamed(target, Blob.Read(
+                    read.Key, (meta, content) => Ack(new Reply.Blobs([meta])).Streamed(output, writer => Frame.Pump(content, writer)), read.Read))
+                .Bind(found => Acknowledged(found, output)),
+            Frame.Open { Stream: StreamRequest.WriteBlob write } => Streamed(target, Blob.Write(
+                    write.Target, new BlobSource.Writer(destination => Frame.Received<Frame.Chunk>(input, identity)
+                        .ReduceIO(unit, (_, chunk) => IO.liftVAsync(env => destination.WriteAsync(chunk.Bytes, env.Token).ToUnit()).Map(static _ => Reduced.Unit))),
+                    Some(write.Headers), write.When))
+                .Bind(outcome => Ack(new Reply.File(outcome)).Written(output)),
+            Frame.Open { Stream: StreamRequest.Watch watch } => Notices(target.Run(ChangeNotice.Watch(watch.Channel, watch.Prefix)), output),
+            Frame.Open { Stream: StreamRequest.Follow follow } => Notices(target.Run(ChangeNotice.Follow(follow.Subscriber, follow.Channels)), output),
+            Frame.Hello or Frame.Welcome or Frame.Ran or Frame.Chunk or Frame.Noticed or Frame.Closed => IO.fail<bool>(Fault.Of(DataReason.Unsupported, frame)),
         };
 
-    private RemoteFrame.Welcome Welcomed(StoreInterpreter target)
-        => new(
-            toSeq(target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
-                .Filter(static method => method.DeclaringType != typeof(StoreInterpreter) && method.GetBaseDefinition().DeclaringType == typeof(StoreInterpreter))
-                .Bind(static method => method.Name is nameof(StoreInterpreter.Connection) or nameof(StoreInterpreter.Connected)
-                    ? Seq(nameof(StoreInterpreter.SelectRows), nameof(StoreInterpreter.WriteRows), nameof(StoreInterpreter.UpdateRows), nameof(StoreInterpreter.DeleteRows))
-                    : Seq(method.Name))
-                .Distinct(),
-            Types,
-            s_scopes.Filter(scope => target.Accepts(scope).IsSucc));
+    private static Frame.Ran Ack(Reply value) => new([value]);
 
-    private Op<ReadOnlyMemory<byte>> Planned(RemoteCall call)
-        => call.Type
-            .Match(Some: type => _entries.Find(type).Bind(entry => entry.Hooks.Find(call.Hook)), None: () => RemoteHooks.Served.Find(call.Hook))
-            .Map(serve => serve(call.Arguments))
-            .IfNone(() => new Planned<ReadOnlyMemory<byte>>(Idempotent: false, (_, _) => Fault.Of(DataReason.Unsupported, (call.Hook, call.Type))));
+    private static IO<bool> Acknowledged(Option<bool> found, PipeWriter output)
+        => found.Match(Some: static sent => IO.pure(sent), None: () => Ack(new Reply.Blobs([])).Written(output));
+
+    private static IO<T> Streamed<T>(Store target, Operation<T> operation) => target.Run(operation with { Replay = Replay.Once });
+
+    private static IO<bool> Notices(IO<Source<ChangeNotice>> notices, PipeWriter output) {
+        return notices.Bind(Send);
+
+        IO<bool> Send(Source<ChangeNotice> source)
+            => Ack(new Reply.Void()).Streamed(output, writer => source.ReduceIO(state: true, (_, notice) => new Frame.Noticed(notice).Written(writer)
+                .Map(static heard => heard ? Reduced.Continue(value: true) : Reduced.Done(value: false))));
+    }
+
+    private static Fin<IO<IO<Reply>>> Wrapped<T>(Fin<IO<IO<T>>> plan, Func<T, Reply> wrap) => plan.Map(stage => stage.Map(read => read.Map(wrap)));
+
+    private static Operation<Reply> Lift(Fin<Operation<Reply>> planned) => planned.IfFail(static error => new Operation<Reply>(Replay.Idempotent, (_, _, _) => error));
+
+    private static Operation<Reply> Encoded<T>(Operation<T> op, Func<T, Fin<Reply>> encode)
+        => new(op.Replay, (target, scope, policy) => op.Plan(target, scope, policy).Then(value => IO.lift(encode(value))));
+
+    private static Operation<Reply> Leased(Command.Lease lease) {
+        Operation<Reply> claim = Fault
+            .Unless(lease.Count >= 1 && lease.Duration > NodaTime.Duration.Zero, DataReason.Invalid, (lease.Queue, lease.Count, Lease: lease.Duration))
+            .Writing(Replay.Atomic, (target, _) => Wrapped(
+                target.Lease(lease.Queue, lease.Worker, lease.Duration, lease.Count, lease.Partition),
+                static leases => new Reply.Leases(leases)));
+        return new(Replay.Atomic, (target, scope, policy) => scope.IsNone && target.Capabilities.HasFlag(StoreCapabilities.WriteTransaction)
+            ? claim.In(new Scope.WriteTransaction()).Plan(target, scope, policy)
+            : claim.Plan(target, scope, policy));
+    }
+
+    private Operation<Reply> Typed(Command command, string type, Func<Entry, Operation<Reply>> run)
+        => Lift(_entries.Find(type).ToFin(Fault.Of(DataReason.Unsupported, (Command: command.GetType(), Type: type))).Map(run));
+
+    private Operation<Reply> Planned(Command command)
+        => command switch {
+            Command.GetDocument get => new Operation<Reply>(Replay.Idempotent, (target, _, _) => Wrapped(target.GetDocument(get.Collection, get.Key), static doc => new Reply.Document(doc))),
+            Command.PutDocument put => Document.Put(put.Collection, put.Key, put.Content, put.When, put.Version)
+                .Map<Reply>(static revision => new Reply.Revised(revision)),
+            Command.DeleteDocument delete => Document.Delete(delete.Collection, delete.Key, delete.When)
+                .Map<Reply>(static deleted => new Reply.Flag(deleted)),
+            Command.ListDocuments list => Document.List(list.Collection, Some(list.Page)).Map<Reply>(static docs => new Reply.Documents(docs)),
+            Command.GetValue get => new Operation<Reply>(Replay.Idempotent, (target, _, _) => Wrapped(target.GetValue(get.Keyspace, get.Key), static entry => new Reply.Entry(entry))),
+            Command.SetValue set => KeyValue.Set(set.Keyspace, set.Key, () => set.Value, set.When, set.Expiry)
+                .Map<Reply>(static revision => new Reply.Revised(revision)),
+            Command.RemoveValue remove => KeyValue.Remove(remove.Keyspace, remove.Key, remove.When).Map<Reply>(static removed => new Reply.Flag(removed)),
+            Command.ScanValues scan => KeyValue.Scan(scan.Keyspace, Some(scan.Page)).Map<Reply>(static keys => new Reply.Strings(keys)),
+            Command.SelectRows select => Typed(command, select.Type, entry => entry.Plan(select)),
+            Command.WriteRows write => Typed(command, write.Type, entry => entry.Plan(write)),
+            Command.UpdateRows update => Typed(command, update.Type, entry => entry.Plan(update)),
+            Command.DeleteRows delete => Typed(command, delete.Type, entry => entry.Plan(delete)),
+            Command.Reconcile reconcile => StoreSchema.Reconcile(reconcile.Mode).Map<Reply>(static steps => new Reply.SchemaSteps(steps)),
+            Command.Maintain maintain => Maintenance.Run(maintain.Mode, maintain.Retention).Map<Reply>(static steps => new Reply.MaintenanceSteps(steps)),
+            Command.AppendEvents append => Typed(command, append.Type, entry => entry.Plan(append)),
+            Command.ReadEvents read => Typed(command, read.Type, entry => entry.Plan(read)),
+            Command.Enqueue enqueue => Fault
+                .Unless(
+                    enqueue.MaxAttempts >= 1
+                        && enqueue.Delay.ForAll(static span => span >= NodaTime.Duration.Zero)
+                        && enqueue.Dedupe.ForAll(static held => !string.IsNullOrEmpty(held.Key) && held.For.ForAll(static span => span >= NodaTime.Duration.Zero)),
+                    DataReason.Invalid,
+                    (enqueue.Queue, enqueue.MaxAttempts, enqueue.Delay, enqueue.Dedupe))
+                .Writing(enqueue.Dedupe.IsSome ? Replay.Idempotent : Replay.Atomic, (target, _) => Wrapped(
+                    target.Enqueue(enqueue.Queue, enqueue.Partition, enqueue.Data, enqueue.Priority, enqueue.MaxAttempts, enqueue.Delay, enqueue.Dedupe),
+                    static work => new Reply.Work(work))),
+            Command.Lease lease => Leased(lease),
+            Command.UpdateLease update => Fault
+                .Unless(
+                    update.Action switch {
+                        LeaseAction.Renew { Extension: var extension } => extension > NodaTime.Duration.Zero,
+                        LeaseAction.Checkpoint => true,
+                        LeaseAction.Finish { Outcome: WorkOutcome.Retry { Delay: var delay } } => delay >= NodaTime.Duration.Zero,
+                        LeaseAction.Finish { Outcome: WorkOutcome.Complete or WorkOutcome.DeadLetter or WorkOutcome.Cancel } => true,
+                    },
+                    DataReason.Invalid,
+                    (update.Queue, update.Id, update.Action))
+                .Writing(update.Action.IsIdempotent ? Replay.Idempotent : Replay.Atomic, (target, _) => Wrapped(
+                    target.UpdateLease(update.Queue, update.Id, update.Token, update.Action),
+                    static outcome => new Reply.LeaseStatus(outcome))),
+            Command.Release release => Work.Release(release.Queue, release.Id, release.Action).Map<Reply>(static released => new Reply.Flag(released)),
+            Command.Inspect inspect => Fault
+                .Unless(
+                    inspect.Where.Limit.ForAll(static limit => limit >= 1) && inspect.Where.StaleAfter.ForAll(static span => span >= NodaTime.Duration.Zero),
+                    DataReason.Invalid,
+                    (inspect.Queue, inspect.Where))
+                .Reading((target, _) => Wrapped(target.Inspect(inspect.Queue, inspect.Where), static items => new Reply.WorkItems(items))),
+            Command.HeadBlob head => Blob.Head(head.Key).Map<Reply>(static found => new Reply.Blobs(found.ToSeq())),
+            Command.WriteBlob write => Blob.Write(write.Target, new BlobSource.Bytes(write.Data), Some(write.Headers), write.When)
+                .Map<Reply>(static file => new Reply.File(file)),
+            Command.CopyBlob copy => Blob.Write(copy.Target, new BlobSource.Stored(copy.SourceKey), Some(copy.Headers), copy.When)
+                .Map<Reply>(static file => new Reply.File(file)),
+            Command.DeleteBlob delete => Blob.Delete(delete.Key, delete.When).Map<Reply>(static deleted => new Reply.Flag(deleted)),
+            Command.ListBlobs list => Blob.List(Some(list.Page)).Map<Reply>(static blobs => new Reply.Blobs(blobs)),
+            Command.PresignBlob presign => Blob.Presign(presign.Key, presign.Method, presign.Expiry).Map<Reply>(static link => new Reply.Link(link)),
+            Command.PrepareStage prepare => StagedSet.Prepare(prepare.StageId, prepare.Prefix, prepare.Entries)
+                .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
+            Command.SealStage seal => Operation.Write(Replay.Idempotent, target => target.SealStage(seal.StageId, seal.Prefix, seal.Digest))
+                .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
+            Command.CommitStage commit => Operation.Write(Replay.Idempotent, target => target.CommitStage(commit.StageId, commit.Prefix, commit.When))
+                .Map<Reply>(static manifest => new Reply.Manifests([manifest])),
+            Command.DiscardStage discard => Operation.Write(Replay.Idempotent, target => target.DiscardStage(discard.StageId, discard.Prefix))
+                .Map<Reply>(static _ => new Reply.Void()),
+            Command.RecoverStages recover => StagedSet.Recover(recover.Prefix, recover.StaleAfter, recover.When)
+                .Map<Reply>(static manifests => new Reply.Manifests(manifests)),
+            Command.QueryIndex query => Typed(command, query.Type, entry => entry.Plan(query)),
+            Command.RebuildIndex rebuild => Typed(command, rebuild.Type, entry => entry.Plan(rebuild)),
+            Command.EvictKey evict => Cache.Evict(evict.Region, evict.Key).Map<Reply>(static _ => new Reply.Void()),
+            Command.EvictTag evict => Cache.EvictTag(evict.Region, evict.Tag).Map<Reply>(static _ => new Reply.Void()),
+            Command.Publish publish => ChangeNotice.Publish(publish.Channel, publish.Message).Map<Reply>(static count => new Reply.Count(count)),
+        };
 
     private abstract record Entry {
-        internal abstract HashMap<string, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>>> Hooks { get; }
+        internal abstract Operation<Reply> Plan(Command.SelectRows select);
+
+        internal abstract Operation<Reply> Plan(Command.WriteRows write);
+
+        internal abstract Operation<Reply> Plan(Command.UpdateRows update);
+
+        internal abstract Operation<Reply> Plan(Command.DeleteRows delete);
+
+        internal abstract Operation<Reply> Plan(Command.AppendEvents append);
+
+        internal abstract Operation<Reply> Plan(Command.ReadEvents read);
+
+        internal abstract Operation<Reply> Plan(Command.QueryIndex query);
+
+        internal abstract Operation<Reply> Plan(Command.RebuildIndex rebuild);
     }
 
     private sealed record Entry<T>(StoreCodec<T> Codec) : Entry where T : class {
-        internal override HashMap<string, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>>> Hooks { get; } = toHashMap(Seq(
-            RemoteHooks.SelectRows<T>().Served((target, arguments, scope) => target
-                .SelectRows(arguments.Where, arguments.Order, arguments.Limit, scope)
-                .Then(rows => IO.lift(rows.Traverse(Codec.Encode).As()))),
-            RemoteHooks.WriteRows.Served((target, arguments, scope) => arguments.Rows.Traverse(Codec.Decode).As().Bind(rows => target.WriteRows(arguments.Mode, rows, scope))),
-            RemoteHooks.UpdateRows<T>().Served(static (target, arguments, scope) => target.UpdateRows(arguments.Where, arguments.Updates, scope)),
-            RemoteHooks.DeleteRows<T>().Served(static (target, where, scope) => target.DeleteRows(where, scope)),
-            RemoteHooks.AppendEvents.Served((target, arguments, _) => arguments.Events
-                .Traverse(Codec.Decode)
-                .As()
-                .Bind(events => target.AppendEvents(arguments.Stream, events, arguments.When, arguments.Tags))),
-            RemoteHooks.ReadEvents.Served((target, arguments, _) => target
-                .ReadEvents<T>(arguments.Stream, arguments.Tags, arguments.FromSequence, arguments.Limit)
-                .Then(events => IO.lift(events
-                    .Traverse(recorded => Codec.Encode(recorded.Data).Map(data => new RecordedEvent<EncodedBytes>(recorded.Stream, recorded.Version, recorded.Sequence, recorded.At, data, recorded.Tags)))
-                    .As()))),
-            RemoteHooks.QueryIndex<T>().Served((target, arguments, _) => target
-                .QueryIndex(arguments.Mode, arguments.Filter, arguments.Limit)
-                .Then(hits => IO.lift(hits
-                    .Traverse(hit => Codec.Encode(hit.Value).Map(value => new Hit<EncodedBytes>(value, hit.Score, hit.Highlights)))
-                    .As()))),
-            RemoteHooks.RebuildIndex.Served(static (target, _, _) => target.RebuildIndex<T>())));
+        internal override Operation<Reply> Plan(Command.SelectRows select)
+            => Lift((
+                    select.Where.Traverse(static filter => filter.Bind<T>()).As(),
+                    select.Order.Traverse(Order).As())
+                .Apply((bound, ordered) => Encoded(
+                    Tables.Select(bound, ordered, select.Limit),
+                    rows => rows.Traverse(Codec.Encode).As().Map<Reply>(static encoded => new Reply.Encoded(encoded))))
+                .As());
+
+        internal override Operation<Reply> Plan(Command.WriteRows write)
+            => Lift(write.Rows.Traverse(Codec.Decode).As().Map(decoded => Tables.Write(write.Mode, decoded).Map<Reply>(Count)));
+
+        internal override Operation<Reply> Plan(Command.UpdateRows update)
+            => Lift((update.Where.Bind<T>(), update.Updates.Traverse(Field).As())
+                .Apply(static (bound, fields) => Tables.Update(bound, fields).Map<Reply>(Count))
+                .As());
+
+        internal override Operation<Reply> Plan(Command.DeleteRows delete) => Lift(delete.Where.Bind<T>().Map(static bound => Tables.Delete(bound).Map<Reply>(Count)));
+
+        internal override Operation<Reply> Plan(Command.AppendEvents append)
+            => Lift(append.Events.Traverse(Codec.Decode).As()
+                .Map(decoded => Events.Append(append.Stream, decoded, append.When, append.Tags).Map<Reply>(static receipt => new Reply.Receipt(receipt))));
+
+        internal override Operation<Reply> Plan(Command.ReadEvents read)
+            => Encoded(
+                Events.Read<T>(read.Stream, read.Tags, read.FromSequence, read.Limit),
+                events => events.Traverse(recorded => Reply.Convert(recorded, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Events(encoded)));
+
+        internal override Operation<Reply> Plan(Command.QueryIndex query)
+            => Lift(query.Filter.Traverse(static held => held.Bind<T>()).As().Map(bound => Encoded(
+                SearchIndex.Query(query.Mode, query.Limit, bound),
+                hits => hits.Traverse(hit => Reply.Convert(hit, Codec.Encode)).As().Map<Reply>(static encoded => new Reply.Hits(encoded)))));
+
+        internal override Operation<Reply> Plan(Command.RebuildIndex rebuild) => SearchIndex.Rebuild<T>().Map<Reply>(static _ => new Reply.Void());
+
+        private static Fin<(ColumnRef<T> Column, SortOrder Order)> Order((string Column, SortOrder Order) item)
+            => ColumnRef<T>.Named(item.Column).Map(column => (Column: column, item.Order));
+
+        private static Fin<FieldUpdate<T>> Field((string Column, Option<FilterValue> Value) item)
+            => ColumnRef<T>.Named(item.Column).Map(column => new FieldUpdate<T>(column, item.Value));
+
+        private static Reply Count(long rows) => new Reply.Count(Some(rows));
     }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-internal static class RemoteHooks {
-    internal static RemoteHook<(string Collection, string Key), Option<Stored<EncodedBytes>>> GetDocument { get; } = new(nameof(StoreInterpreter.GetDocument));
-    internal static RemoteHook<(string Collection, string Key, EncodedBytes Content, Option<int> Version, Option<Precondition> When), Revision> PutDocument { get; } =
-        new(nameof(StoreInterpreter.PutDocument));
-    internal static RemoteHook<(string Collection, string Key, Option<Precondition> When), bool> DeleteDocument { get; } = new(nameof(StoreInterpreter.DeleteDocument));
-    internal static RemoteHook<(string Collection, Page Page), Seq<Stored<Unit>>> ListDocuments { get; } = new(nameof(StoreInterpreter.ListDocuments));
-    internal static RemoteHook<(string Keyspace, string Key), Option<(EncodedBytes Value, Revision Revision)>> GetValue { get; } = new(nameof(StoreInterpreter.GetValue));
-    internal static RemoteHook<(string Keyspace, string Key, EncodedBytes Value, Option<Precondition> When, Option<NodaTime.Duration> Expiry), Revision> SetValue { get; } =
-        new(nameof(StoreInterpreter.SetValue));
-    internal static RemoteHook<(string Keyspace, string Key, Option<Precondition> When), bool> RemoveValue { get; } = new(nameof(StoreInterpreter.RemoveValue));
-    internal static RemoteHook<(string Keyspace, Page Page), Seq<string>> ScanValues { get; } = new(nameof(StoreInterpreter.ScanValues));
-    internal static RemoteHook<(WriteMode Mode, Seq<EncodedBytes> Rows), long> WriteRows { get; } = new(nameof(StoreInterpreter.WriteRows));
-    internal static RemoteHook<SchemaMode, Seq<SchemaStep>> Reconcile { get; } = new(nameof(StoreInterpreter.Reconcile));
-    internal static RemoteHook<(MaintenanceMode Mode, Retention Retention), Seq<MaintenanceStep>> Maintain { get; } = new(nameof(StoreInterpreter.Maintain));
-    internal static RemoteHook<(StreamKey Stream, Seq<EncodedBytes> Events, Option<Precondition> When, Seq<(string Kind, string Value)> Tags), StreamReceipt> AppendEvents { get; } =
-        new(nameof(StoreInterpreter.AppendEvents));
-    internal static RemoteHook<(Option<StreamKey> Stream, Seq<(string Kind, string Value)> Tags, long FromSequence, Option<int> Limit), Seq<RecordedEvent<EncodedBytes>>> ReadEvents { get; } =
-        new(nameof(StoreInterpreter.ReadEvents));
-    internal static RemoteHook<(string Queue, string Partition, EncodedBytes Data, int Priority, int MaxAttempts, Option<NodaTime.Duration> Delay, Option<Dedupe> Dedupe),
-        WriteOutcome<WorkId>> Enqueue { get; } = new(nameof(StoreInterpreter.Enqueue));
-    internal static RemoteHook<(string Queue, WorkerId Worker, NodaTime.Duration Lease, int Count, Option<string> Partition), Seq<Lease<EncodedBytes, EncodedBytes>>> Lease { get; } =
-        new(nameof(StoreInterpreter.Lease));
-    internal static RemoteHook<(string Queue, WorkId Id, DeliveryToken Token, LeaseAction Action), LeaseOutcome> UpdateLease { get; } = new(nameof(StoreInterpreter.UpdateLease));
-    internal static RemoteHook<(string Queue, WorkId Id, ReleaseAction Action), bool> Release { get; } = new(nameof(StoreInterpreter.Release));
-    internal static RemoteHook<(string Queue, WorkFilter Where), Seq<WorkItem<EncodedBytes, EncodedBytes>>> Inspect { get; } = new(nameof(StoreInterpreter.Inspect));
-    internal static RemoteHook<string, Option<BlobMeta>> HeadBlob { get; } = new(nameof(StoreInterpreter.HeadBlob));
-    internal static RemoteHook<(string Key, BlobRead Read), Option<BlobMeta>> ReadBlob { get; } = new(nameof(StoreInterpreter.ReadBlob));
-    internal static RemoteHook<(BlobTarget Target, Option<ReadOnlyMemory<byte>> Data, Option<string> Stored, BlobHeaders Headers, Option<Precondition> When), WriteOutcome<FileReceipt>>
-        WriteBlob { get; } = new(nameof(StoreInterpreter.WriteBlob));
-    internal static RemoteHook<(string Key, Option<Precondition> When), bool> DeleteBlob { get; } = new(nameof(StoreInterpreter.DeleteBlob));
-    internal static RemoteHook<Page, Seq<BlobMeta>> ListBlobs { get; } = new(nameof(StoreInterpreter.ListBlobs));
-    internal static RemoteHook<(string Key, PresignMethod Method, NodaTime.Duration Expiry), Uri> PresignBlob { get; } = new(nameof(StoreInterpreter.PresignBlob));
-    internal static RemoteHook<(Guid StageId, string Prefix, Seq<(string RelativeName, string DestinationKey)> Entries), StageManifest> PrepareStage { get; } =
-        new(nameof(StoreInterpreter.PrepareStage));
-    internal static RemoteHook<(Guid StageId, string Prefix, DigestKind Digest), StageManifest> SealStage { get; } = new(nameof(StoreInterpreter.SealStage));
-    internal static RemoteHook<(Guid StageId, string Prefix, Option<Precondition> When), StageManifest> CommitStage { get; } = new(nameof(StoreInterpreter.CommitStage));
-    internal static RemoteHook<(Guid StageId, string Prefix), Unit> DiscardStage { get; } = new(nameof(StoreInterpreter.DiscardStage));
-    internal static RemoteHook<(string Prefix, Option<Precondition> When, Option<NodaTime.Duration> StaleAfter), Seq<StageManifest>> RecoverStages { get; } =
-        new(nameof(StoreInterpreter.RecoverStages));
-    internal static RemoteHook<Unit, Unit> RebuildIndex { get; } = new(nameof(StoreInterpreter.RebuildIndex));
-    internal static RemoteHook<(string Region, string Key), Unit> EvictKey { get; } = new(nameof(StoreInterpreter.EvictKey));
-    internal static RemoteHook<(string Region, string Tag), Unit> EvictTag { get; } = new(nameof(StoreInterpreter.EvictTag));
-    internal static RemoteHook<(string Channel, Option<string> Prefix), Unit> Watch { get; } = new(nameof(StoreInterpreter.Watch));
-    internal static RemoteHook<(string Channel, string Message), Option<long>> Publish { get; } = new(nameof(StoreInterpreter.Publish));
-
-    internal static HashMap<string, Func<ReadOnlyMemory<byte>, Op<ReadOnlyMemory<byte>>>> Served { get; } = toHashMap(Seq(
-        GetDocument.Served(static (target, arguments, _) => target.GetDocument(arguments.Collection, arguments.Key)),
-        PutDocument.Served(static (target, arguments, _) => target.PutDocument(arguments.Collection, arguments.Key, arguments.Content, arguments.Version, arguments.When)),
-        DeleteDocument.Served(static (target, arguments, _) => target.DeleteDocument(arguments.Collection, arguments.Key, arguments.When)),
-        ListDocuments.Served(static (target, arguments, _) => target.ListDocuments(arguments.Collection, arguments.Page)),
-        GetValue.Served(static (target, arguments, _) => target.GetValue(arguments.Keyspace, arguments.Key)),
-        SetValue.Served(static (target, arguments, _) => target.SetValue(arguments.Keyspace, arguments.Key, arguments.Value, arguments.When, arguments.Expiry)),
-        RemoveValue.Served(static (target, arguments, _) => target.RemoveValue(arguments.Keyspace, arguments.Key, arguments.When)),
-        ScanValues.Served(static (target, arguments, _) => target.ScanValues(arguments.Keyspace, arguments.Page)),
-        Reconcile.Served(static (target, mode, _) => target.Reconcile(mode)),
-        Maintain.Served(static (target, arguments, _) => target.Maintain(arguments.Mode, arguments.Retention)),
-        Enqueue.Served(static (target, arguments, _) => target.Enqueue(
-            arguments.Queue, arguments.Partition, arguments.Data, arguments.Priority, arguments.MaxAttempts, arguments.Delay, arguments.Dedupe)),
-        Lease.Served(static (target, arguments, _) => target.Lease(arguments.Queue, arguments.Worker, arguments.Lease, arguments.Count, arguments.Partition)),
-        UpdateLease.Served(static (target, arguments, _) => target.UpdateLease(arguments.Queue, arguments.Id, arguments.Token, arguments.Action)),
-        Release.Served(static (target, arguments, _) => target.Release(arguments.Queue, arguments.Id, arguments.Action)),
-        Inspect.Served(static (target, arguments, _) => target.Inspect(arguments.Queue, arguments.Where)),
-        HeadBlob.Served(static (target, key, _) => target.HeadBlob(key)),
-        WriteBlob.Served(static (target, arguments, _) => (arguments.Data.Map<BlobSource>(static data => new BlobSource.Bytes(data))
-                || arguments.Stored.Map<BlobSource>(static key => new BlobSource.Stored(key)))
-            .ToFin(Fault.Of(DataReason.Unsupported, (Hook: WriteBlob.Name, Source: typeof(BlobSource.Writer))))
-            .Bind(source => target.WriteBlob(arguments.Target, source, arguments.Headers, arguments.When))),
-        DeleteBlob.Served(static (target, arguments, _) => target.DeleteBlob(arguments.Key, arguments.When)),
-        ListBlobs.Served(static (target, page, _) => target.ListBlobs(page)),
-        PresignBlob.Served(static (target, arguments, _) => target.PresignBlob(arguments.Key, arguments.Method, arguments.Expiry)),
-        PrepareStage.Served(static (target, arguments, _) => target.PrepareStage(arguments.StageId, arguments.Prefix, arguments.Entries)),
-        SealStage.Served(static (target, arguments, _) => target.SealStage(arguments.StageId, arguments.Prefix, arguments.Digest)),
-        CommitStage.Served(static (target, arguments, _) => target.CommitStage(arguments.StageId, arguments.Prefix, arguments.When)),
-        DiscardStage.Served(static (target, arguments, _) => target.DiscardStage(arguments.StageId, arguments.Prefix)),
-        RecoverStages.Served(static (target, arguments, _) => target.RecoverStages(arguments.Prefix, arguments.When, arguments.StaleAfter)),
-        EvictKey.Served(static (target, arguments, _) => target.EvictKey(arguments.Region, arguments.Key)),
-        EvictTag.Served(static (target, arguments, _) => target.EvictTag(arguments.Region, arguments.Tag)),
-        Publish.Served(static (target, arguments, _) => target.Publish(arguments.Channel, arguments.Message))));
-
-    internal static HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<bool>>> Streamed { get; } =
-        HashMap<string, Func<Store, ReadOnlyMemory<byte>, PipeReader, PipeWriter, IO<bool>>>(
-            (Watch.Name, static (target, arguments, _, output) => target
-                .Run(Watch.Planned(arguments, static (interpreter, watched, _) => interpreter.Watch(watched.Channel, watched.Prefix)))
-                .Bind(source => Watch.Done(unit).Written(output)
-                    .Bind(listening => source.ReduceIO(listening, (_, notice) => new RemoteFrame.Noticed(notice).Written(output)
-                        .Map(static heard => heard ? Reduced.Continue(heard) : Reduced.Done(heard))))
-                    .Bind(_ => new RemoteFrame.Closed([]).Written(output)))),
-            (ReadBlob.Name, static (target, arguments, _, output) => target
-                .Run(ReadBlob.Planned(arguments, static (interpreter, read, _) => interpreter.ReadBlob(read.Key, read.Read)))
-                .Bind(found => found.Match(
-                    Some: held => (from content in useAsync(IO.pure(held.Content))
-                                   from chunks in RemoteFrame.Chunks(content)
-                                   from replied in ReadBlob.Done(Some(held.Meta)).Written(output)
-                                   from streamed in IO.liftAsync(env => MessagePackSerializer
-                                       .SerializeMessagesAsync(
-                                           output,
-                                           chunks.Append(new RemoteFrame.Closed([])),
-                                           RemoteFrame.Options,
-                                           env.Token)
-                                       .ToUnit())
-                                   select replied).Bracket(),
-                    None: () => ReadBlob.Done(None).Written(output)))),
-            (WriteBlob.Name, static (target, arguments, input, output) => target
-                .Run(WriteBlob.Planned(arguments, (interpreter, written, _) => interpreter.WriteBlob(
-                    written.Target,
-                    new BlobSource.Writer(destination => RemoteFrame.Received(input).ReduceIO(unit, (_, frame) => IO.lift(frame.Expect<RemoteFrame.Chunk>())
-                        .Bind(chunk => IO.liftVAsync(env => destination.WriteAsync(chunk.Bytes, env.Token).ToUnit()))
-                        .Map(static held => Reduced.Continue(held)))),
-                    written.Headers,
-                    written.When)))
-                .Bind(outcome => WriteBlob.Done(outcome).Written(output))));
-
-    internal static RemoteHook<(Option<Filter<T>> Where, Seq<(ColumnRef<T> Column, SortOrder Order)> Order, Option<int> Limit), Seq<EncodedBytes>> SelectRows<T>() where T : class
-        => new(nameof(StoreInterpreter.SelectRows));
-
-    internal static RemoteHook<(Filter<T> Where, Seq<FieldUpdate<T>> Updates), long> UpdateRows<T>() where T : class => new(nameof(StoreInterpreter.UpdateRows));
-
-    internal static RemoteHook<Filter<T>, long> DeleteRows<T>() where T : class => new(nameof(StoreInterpreter.DeleteRows));
-
-    internal static RemoteHook<(SearchMode Mode, Option<Filter<T>> Filter, int Limit), Seq<Hit<EncodedBytes>>> QueryIndex<T>() where T : class
-        => new(nameof(StoreInterpreter.QueryIndex));
 }

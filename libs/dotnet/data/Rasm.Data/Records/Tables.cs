@@ -1,11 +1,8 @@
-using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Reflection;
 using LinqToDB;
-using LinqToDB.Async;
 using LinqToDB.Linq;
 using LinqToDB.Mapping;
-using MessagePack;
 
 namespace Rasm.Data.Records;
 
@@ -27,27 +24,23 @@ public enum WriteMode {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[MessagePackObject(true)]
 public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Value) where T : class {
-    private static readonly MethodInfo s_assign = ((Func<ColumnRef<T>, Func<IUpdatable<T>, Expression, IUpdatable<T>>>)Assign<object>).Method.GetGenericMethodDefinition();
-    private static readonly FrozenDictionary<string, Func<IUpdatable<T>, Expression, IUpdatable<T>>> s_setters = typeof(T)
-        .GetProperties(BindingFlags.Instance | BindingFlags.Public)
-        .Where(static property => property.GetIndexParameters() is [])
-        .DistinctBy(static property => property.Name, StringComparer.Ordinal)
+    private static readonly MethodInfo s_assign = StoreCodec.Family(Assign<object>);
+    private static readonly FrozenDictionary<Type, Func<ColumnRef<T>, Expression, Func<IUpdatable<T>, IUpdatable<T>>>> s_setters = ColumnRef<T>.Properties
+        .Select(static property => property.PropertyType)
+        .Distinct()
         .ToFrozenDictionary(
-            static property => property.Name,
-            static property => s_assign.MakeGenericMethod(property.PropertyType).CreateDelegate<Func<ColumnRef<T>, Func<IUpdatable<T>, Expression, IUpdatable<T>>>>()(new(property)),
-            StringComparer.Ordinal);
+            static type => type,
+            static type => StoreCodec.Closed<Func<ColumnRef<T>, Expression, Func<IUpdatable<T>, IUpdatable<T>>>>(s_assign, [type]));
 
     internal Fin<Func<IUpdatable<T>, IUpdatable<T>>> Assignment(MappingSchema mapping)
-        => (Column.Constant(Value, mapping), Optional(s_setters.GetValueOrDefault(Column.MemberName)).ToFin(Fault.Of(DataReason.Invalid, (Row: typeof(T), Column: Column.MemberName))))
-            .Apply(static (constant, setter) => (Func<IUpdatable<T>, IUpdatable<T>>)(updatable => setter(updatable, constant)))
-            .As();
+        => Column.Constant(Value, mapping).Map(value => s_setters[Column.Member.PropertyType](Column, value));
 
-    private static Func<IUpdatable<T>, Expression, IUpdatable<T>> Assign<TV>(ColumnRef<T> column) {
-        ParameterExpression row = Expression.Parameter(typeof(T), "row");
-        Expression<Func<T, TV>> extract = Expression.Lambda<Func<T, TV>>(column.Access(row), row);
-        return (updatable, value) => updatable.Set(extract, Expression.Lambda<Func<TV>>(value));
+    private static Func<IUpdatable<T>, IUpdatable<T>> Assign<TValue>(ColumnRef<T> column, Expression value) {
+        ParameterExpression row = column.Selector.Parameters[0];
+        Expression<Func<T, TValue>> extract = Expression.Lambda<Func<T, TValue>>(column.Access(row), row);
+        Expression<Func<TValue>> assigned = Expression.Lambda<Func<TValue>>(value);
+        return updatable => updatable.Set(extract, assigned);
     }
 }
 
@@ -61,21 +54,19 @@ public static class FieldUpdate {
 }
 
 public static class Tables {
-    public static Op<Seq<T>> Select<T>(Option<Filter<T>> where = default, Seq<(ColumnRef<T> Column, SortOrder Order)> order = default, Option<int> limit = default)
-        where T : class => new Planned<Seq<T>>(Idempotent: true, (target, scope) => target.SelectRows(where, order, limit, scope));
+    public static Operation<Seq<T>> Select<T>(Option<Filter<T>> where = default, Seq<(ColumnRef<T> Column, SortOrder Order)> order = default, Option<int> limit = default)
+        where T : class => new(Replay.Idempotent, (target, scope, _) => target.SelectRows(where, order, limit, scope));
 
-    public static Op<Seq<TResult>> Query<TResult>(Func<IDataContext, IQueryable<TResult>> build)
-        => new Planned<Seq<TResult>>(Idempotent: true, (target, scope) => target.Connected(
-            SqlAccess.Read,
-            None,
-            scope,
-            db => StoreInterpreter.Statement(typeof(TResult), token => build(db).ToArrayAsync(token)).Map(static rows => toSeq(rows))));
+    public static Operation<Seq<TResult>> Query<TResult>(Func<IDataContext, IQueryable<TResult>> build)
+        => new(Replay.Idempotent, (target, scope, _) => target.QueryRows(build, scope));
 
-    public static Op<long> Write<T>(WriteMode mode, Seq<T> rows) where T : class
-        => new Planned<long>(mode is not (WriteMode.Insert or WriteMode.BulkCopy), (target, scope) => target.WriteRows(mode, rows, scope));
+    public static Operation<long> Write<T>(WriteMode mode, Seq<T> rows) where T : class
+        => new(mode is WriteMode.Insert or WriteMode.BulkCopy ? Replay.Atomic : Replay.Idempotent,
+            (target, scope, _) => Scope.Writable(scope).Bind(_ => target.WriteRows(mode, rows, scope)));
 
-    public static Op<long> Update<T>(Filter<T> where, Seq<FieldUpdate<T>> updates) where T : class
-        => new Planned<long>(Idempotent: true, (target, scope) => target.UpdateRows(where, updates, scope));
+    public static Operation<long> Update<T>(Filter<T> where, Seq<FieldUpdate<T>> updates) where T : class
+        => new(Replay.Idempotent, (target, scope, _) => Scope.Writable(scope).Bind(_ => target.UpdateRows(where, updates, scope)));
 
-    public static Op<long> Delete<T>(Filter<T> where) where T : class => new Planned<long>(Idempotent: true, (target, scope) => target.DeleteRows(where, scope));
+    public static Operation<long> Delete<T>(Filter<T> where) where T : class
+        => new(Replay.Idempotent, (target, scope, _) => Scope.Writable(scope).Bind(_ => target.DeleteRows(where, scope)));
 }

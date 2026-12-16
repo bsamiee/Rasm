@@ -11,6 +11,7 @@ namespace Rasm.Data.Files;
 [ValidationError<Fault<DataReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
+[TypeShape(Kind = TypeShapeKind.None)]
 public sealed partial class NamePart : DomainType<NamePart, string> {
     internal static readonly SearchValues<char> s_reserved = SearchValues.Create([.. """*/:<"?>\|""", .. Enumerable.Sequence('\u0000', '\u001F', '\u0001')]);
 
@@ -31,6 +32,7 @@ public sealed partial class NamePart : DomainType<NamePart, string> {
 [ValidationError<Fault<DataReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
+[TypeShape(Kind = TypeShapeKind.None)]
 public sealed partial class FileExtension : DomainType<FileExtension, string> {
     internal const char Mark = '.';
 
@@ -52,18 +54,19 @@ public sealed partial class FileExtension : DomainType<FileExtension, string> {
 [ValidationError<Fault<DataReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
+[TypeShape(Kind = TypeShapeKind.None)]
 public sealed partial class FilePath : DomainType<FilePath, string> {
+    private static readonly FileStreamOptions s_sequential = new() { Options = FileOptions.Asynchronous | FileOptions.SequentialScan };
+
     public Option<FileExtension> Extension => FileExtension.From(Path.GetExtension(_value)).ToOption();
 
-    public FolderPath Folder => FolderPath.Create(Path.GetDirectoryName(_value.AsSpan()).ToString());
+    public FolderPath Folder => FolderPath.Of(Path.GetDirectoryName(_value.AsSpan()).ToString());
 
     public FilePath With(FileExtension extension) => new(Path.ChangeExtension(_value, extension.To()));
 
-    internal IO<FileStream> Opened()
-        => use(() => new FileStream(_value, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }))
-            | @catch(
-                static error => error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>(),
-                error => IO.fail<FileStream>(Fault.Of(DataReason.NotFound, this, inner: error)));
+    internal FileStream OpenRead(long offset = 0) => offset > 0 ? new(_value, s_sequential) { Position = offset } : new(_value, s_sequential);
+
+    internal IO<FileStream> Opened() => FilePublication.Answered(this, use(() => OpenRead()));
 
     public static Fin<FilePath> Of(Assembly installed, string relative)
         => installed.Location switch {
@@ -78,7 +81,10 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
     public string To() => _value;
 
     static partial void ValidateFactoryArguments(ref Fault<DataReason>? validationError, ref string value)
-        => (validationError, value) = !value.Contains('\0', StringComparison.Ordinal) && Path.IsPathFullyQualified(value) && Path.GetFullPath(value) is var full && !Path.GetFileName(full.AsSpan()).IsEmpty
+        => (validationError, value) = !value.Contains('\0', StringComparison.Ordinal)
+            && Path.IsPathFullyQualified(value)
+            && Path.GetFullPath(value) is var full
+            && !Path.GetFileName(full.AsSpan()).IsEmpty
             ? (null, full)
             : (Fault.Of(DataReason.Invalid, (Type: typeof(FilePath), Value: value)), value);
 }
@@ -87,18 +93,23 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
 [ValidationError<Fault<DataReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
+[TypeShape(Kind = TypeShapeKind.None)]
 public sealed partial class FolderPath : DomainType<FolderPath, string> {
     public FilePath this[NamePart name, FileExtension extension] => FilePath.Joined(this, name, extension);
 
-    public IO<Seq<FilePath>> Files(Seq<FileExtension> extensions, SearchOption scope = SearchOption.TopDirectoryOnly)
-        => IO.lift(() => toSeq(Directory.EnumerateFiles(_value, "*", scope)
-                    .Where(path => extensions.IsEmpty || extensions.Exists(extension => Path.GetExtension(path.AsSpan()).Equals(extension.To(), StringComparison.OrdinalIgnoreCase)))
+    public IO<Seq<FilePath>> Files(Seq<FileExtension> extensions, SearchOption scope = SearchOption.TopDirectoryOnly) {
+        FrozenSet<string> suffixes = extensions.Map(static extension => extension.To()).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        return FilePublication.Answered(this, IO.lift(() => toSeq(Directory.EnumerateFiles(_value, "*", scope)
+                    .Where(path => suffixes.Count is 0 || suffixes.GetAlternateLookup<ReadOnlySpan<char>>().Contains(Path.GetExtension(path.AsSpan())))
                     .Order(StringComparer.Ordinal))
                 .Traverse(FilePath.From)
                 .As())
-            .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<FilePath>()));
+            .Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<FilePath>())));
+    }
 
     public static Fin<FolderPath> From(string value) => TryCreate(value, out FolderPath? folder, out Fault<DataReason>? fault) ? folder : fault;
+
+    internal static FolderPath Of(string path) => new(Path.TrimEndingDirectorySeparator(path));
 
     public string To() => _value;
 

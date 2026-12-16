@@ -1,3 +1,4 @@
+using LinqToDB;
 using LinqToDB.Mapping;
 using Microsoft.Data.Sqlite;
 using NodaTime;
@@ -10,8 +11,11 @@ namespace Rasm.Data.Sqlite.Tests;
 
 public sealed class SchemaTests(Fixtures fixtures) {
     public sealed record Invoice(int Id, string Reference, decimal Amount);
+    public sealed record Charge(int Id, int InvoiceId);
     public sealed record Summary(int Id, decimal Amount);
     public sealed record Legacy(int Id, long Amount);
+    public sealed record Balance(int Id, Option<decimal> Price, ulong? Serial);
+    public sealed record Payment(int Id, string Memo, decimal Amount);
 
     private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(1));
     private static readonly StoreSchema s_invoices = StoreSchema.Empty.Entity<Invoice>(static map => map
@@ -20,12 +24,12 @@ public sealed class SchemaTests(Fixtures fixtures) {
     [Fact]
     public async Task BackupIncludesCommittedWalPagesAndRemainsIndependentAfterTruncation() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FilePath path = FilePath.From(Path.Join(folder.FullName, "live.db")).ThrowIfFail();
-        FilePath snapshot = FilePath.From(Path.Join(folder.FullName, "copy.db")).ThrowIfFail();
+        FilePath path = FilePath.From(await fixtures.PathAsync("live.db")).ThrowIfFail();
+        FilePath snapshot = FilePath.From(await fixtures.PathAsync("copy.db")).ThrowIfFail();
         SqliteAddress database = new(path, s_invoices);
         await using (Store store = await database.Open(s_now).RunAsync(token)) {
             _ = await store.Run(Tables.Write<Invoice>(WriteMode.Insert, [new(1, "first", 9007199254740993.01m), new(2, "second", -0.01m)])).RunAsync(token);
+            Assert.True(new FileInfo(path.To() + "-wal").Length > 0);
             _ = await store.Run(SqliteAddress.Backup(snapshot)).RunAsync(token);
             _ = await store.Run(Tables.Delete(Filter.Compare(static (Invoice row) => row.Id, 1))).RunAsync(token);
             _ = await store.Run(SqliteAddress.Checkpoint(SqliteCheckpoint.Truncate)).RunAsync(token);
@@ -34,22 +38,44 @@ public sealed class SchemaTests(Fixtures fixtures) {
 
         await using SqliteConnection copy = new(new SqliteConnectionStringBuilder { DataSource = snapshot.To(), Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString);
         await copy.OpenAsync(token);
-        await using SqliteCommand query = new("SELECT Amount FROM invoices ORDER BY Id", copy);
+        await using SqliteCommand query = new("SELECT Id, Amount FROM invoices ORDER BY Id", copy);
         await using SqliteDataReader reader = await query.ExecuteReaderAsync(token);
         Assert.True(await reader.ReadAsync(token));
-        decimal first = reader.GetDecimal(0);
+        Assert.Equal((1, 9007199254740993.01m), (reader.GetInt32(0), reader.GetDecimal(1)));
         Assert.True(await reader.ReadAsync(token));
-        Assert.Equal(9007199254740993m, first + reader.GetDecimal(0));
+        Assert.Equal((2, -0.01m), (reader.GetInt32(0), reader.GetDecimal(1)));
         Assert.False(await reader.ReadAsync(token));
         await using Store reopened = await database.Open(s_now).RunAsync(token);
-        Assert.Equal(2, Assert.Single(await reopened.Run(Tables.Select<Invoice>()).RunAsync(token)).Id);
+        Assert.Equal(2, Assert.Single(await reopened.Run(Tables.Query(static db => db.GetTable<Invoice>().Select(static row => row.Id))).RunAsync(token)));
+    }
+
+    [Fact]
+    public async Task RenamingTheTableAndOneColumnKeepsEachAmountAttachedToItsOriginalInvoice() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FilePath path = FilePath.From(await fixtures.PathAsync("ledger.db")).ThrowIfFail();
+        await using (Store store = await new SqliteAddress(path, s_invoices).Open(s_now).RunAsync(token)) {
+            _ = await store.Run(Tables.Write<Invoice>(WriteMode.Insert, [new(2, "debit", -0.01m), new(1, "credit", 0.19m)])).RunAsync(token);
+        }
+        StoreSchema renamed = StoreSchema.Empty.Entity<Payment>(static map => map
+            .HasAttribute(new TableAttribute("payments") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
+            retirements: [
+                new Retirement<Payment>.RenamedTable("invoices"),
+                new Retirement<Payment>.RenamedColumn(nameof(Invoice.Reference), ColumnRef.Of(static (Payment row) => row.Memo)),
+            ]);
+        SqliteAddress database = new(path, renamed);
+        await using (Store changed = await database.Open(s_now).RunAsync(token)) {
+            _ = await changed.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
+        }
+        await using Store reopened = await database.Open(s_now).RunAsync(token);
+        Assert.Empty(await reopened.Run(StoreSchema.Reconcile(SchemaMode.PlanOnly)).RunAsync(token));
+        Seq<Payment> rows = await reopened.Run(Tables.Select<Payment>(order: [(ColumnRef.Of(static (Payment row) => row.Id), SortOrder.Ascending)])).RunAsync(token);
+        Assert.Equal(Seq(new Payment(1, "credit", 0.19m), new Payment(2, "debit", -0.01m)), rows);
     }
 
     [Fact]
     public async Task EvenRebuildPermissionCannotRetireAnUndeclaredColumnOrApplyOtherPendingChanges() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FilePath path = FilePath.From(Path.Join(folder.FullName, "ledger.db")).ThrowIfFail();
+        FilePath path = FilePath.From(await fixtures.PathAsync("ledger.db")).ThrowIfFail();
         await using (Store seed = await new SqliteAddress(path, s_invoices).Open(s_now).RunAsync(token)) {
             _ = await seed.Run(Tables.Write<Invoice>(WriteMode.Insert, [new(1, "unpaid", 50m)])).RunAsync(token);
         }
@@ -69,10 +95,38 @@ public sealed class SchemaTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task AnOrphanRollsBackTheRebuildAndTheSameMigrationCanProceedAfterRepair() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FilePath path = FilePath.From(await fixtures.PathAsync("billing.db")).ThrowIfFail();
+        StoreSchema Billing(params Seq<SchemaSpec<Charge>> rules) => s_invoices.Entity<Charge>(static map => map
+            .HasAttribute(new TableAttribute("charges") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id), rules);
+        await using (Store original = await new SqliteAddress(path, Billing()).Open(s_now).RunAsync(token)) {
+            _ = await original.Run(Tables.Write<Charge>(WriteMode.Insert, [new(1, 7)])).RunAsync(token);
+        }
+        StoreSchema linked = Billing(SchemaSpec.ForeignKey<Charge, Invoice>("billed", [
+            (ColumnRef.Of(static (Charge row) => row.InvoiceId), ColumnRef.Of(static (Invoice row) => row.Id)),
+        ]));
+        SqliteAddress database = new(path, linked);
+        Operation<Seq<SchemaStep>> rebuild = StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild);
+        await using (Store refused = await database.Open(s_now).RunAsync(token)) {
+            _ = await Expect.FailReasonAsync(refused.Run(rebuild), DataReason.SchemaBlocked);
+        }
+
+        await using (SqliteConnection db = new(new SqliteConnectionStringBuilder { DataSource = path.To(), Mode = SqliteOpenMode.ReadOnly, Pooling = false }.ConnectionString)) {
+            await db.OpenAsync(token);
+            await using SqliteCommand query = new("SELECT InvoiceId FROM charges WHERE NOT EXISTS (SELECT 1 FROM pragma_foreign_key_list('charges'))", db);
+            Assert.Equal(7L, await query.ExecuteScalarAsync(token));
+        }
+        await using Store repaired = await database.Open(s_now).RunAsync(token);
+        _ = await repaired.Run(Tables.Write<Invoice>(WriteMode.Insert, [new(7, "restored", 1m)])).RunAsync(token);
+        Assert.Contains(await repaired.Run(rebuild).RunAsync(token), static step => step is SchemaStep.Rebuild);
+        _ = await Expect.FailReasonAsync(repaired.Run(Tables.Delete(Filter.Compare(static (Invoice row) => row.Id, 7))), DataReason.Invalid);
+    }
+
+    [Fact]
     public async Task AnExplicitRetypeRequiresRebuildPermissionAndConvergesWithoutRounding() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FilePath path = FilePath.From(Path.Join(folder.FullName, "ledger.db")).ThrowIfFail();
+        FilePath path = FilePath.From(await fixtures.PathAsync("ledger.db")).ThrowIfFail();
         StoreSchema original = StoreSchema.Empty.Entity<Legacy>(static map => map
             .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
         await using (Store seed = await new SqliteAddress(path, original).Open(s_now).RunAsync(token)) {
@@ -89,7 +143,7 @@ public sealed class SchemaTests(Fixtures fixtures) {
         }
         await using Store reopened = await database.Open(s_now).RunAsync(token);
         Seq<Summary> rows = await reopened.Run(Tables.Select<Summary>()).RunAsync(token);
-        Assert.Equal(new[] { (decimal)long.MinValue, long.MaxValue }, rows.Map(static row => row.Amount).Order().ToArray());
+        Assert.Equal(new[] { new Summary(1, long.MaxValue), new Summary(2, long.MinValue) }, rows.AsEnumerable().OrderBy(static row => row.Id));
         Assert.Empty(await reopened.Run(StoreSchema.Reconcile(SchemaMode.PlanOnly)).RunAsync(token));
     }
 
@@ -103,6 +157,33 @@ public sealed class SchemaTests(Fixtures fixtures) {
             .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
             [new SchemaSpec<Invoice>.Check("minimum", expensive)]);
         _ = await Expect.FailReasonAsync(new SqliteAddress(Schema: constrained).Open(s_now), DataReason.Unsupported);
+    }
+
+    [Theory]
+    [InlineData(CompareOp.Lt)]
+    [InlineData(CompareOp.Le)]
+    [InlineData(CompareOp.Ge)]
+    [InlineData(CompareOp.Gt)]
+    public async Task OptionalExactNumbersCannotBypassTheTextOrderingRefusal(CompareOp relation) {
+        StoreSchema schema = StoreSchema.Empty.Entity<Balance>(static map => map
+            .HasAttribute(new TableAttribute("balances") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
+        await using Store store = await new SqliteAddress(Schema: schema).Open(s_now).RunAsync(TestContext.Current.CancellationToken);
+        Filter<Balance> price = Filter.Compare(static (Balance row) => row.Price, Some(9m), relation);
+        Filter<Balance> serial = new Filter<Balance>.Compare(ColumnRef.Of(static (Balance row) => row.Serial), relation, new FilterValue.Exact(ulong.MaxValue));
+        _ = Expect.FailedReason(store.Check(Tables.Select<Balance>(price)), DataReason.Unsupported);
+        _ = Expect.FailedReason(store.Check(Tables.Delete(serial)), DataReason.Unsupported);
+    }
+
+    [Fact]
+    public async Task NegatingAnEmptySuffixRejectsEvenNonemptyText() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        Filter<Invoice> suffix = Filter.Compare(static (Invoice row) => row.Reference, "", CompareOp.EndsWith);
+        StoreSchema schema = StoreSchema.Empty.Entity<Invoice>(static map => map
+            .HasAttribute(new TableAttribute("invoices") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id),
+            [new SchemaSpec<Invoice>.Check("suffix", !suffix)]);
+        await using Store store = await new SqliteAddress(Schema: schema).Open(s_now).RunAsync(token);
+        _ = await Expect.FailReasonAsync(store.Run(Tables.Write<Invoice>(WriteMode.Insert, [new(1, "present", 5m)])), DataReason.Invalid);
+        Assert.Empty(await store.Run(Tables.Select<Invoice>()).RunAsync(token));
     }
 
     [Fact]

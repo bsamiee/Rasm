@@ -1,11 +1,12 @@
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO.Pipelines;
 using System.Net;
-using MessagePack;
+using System.Net.Http.Headers;
+using CommunityToolkit.HighPerformance.Buffers;
+using Nerdbank.MessagePack;
 using NodaTime;
-using Rasm.Data.Documents;
 using Rasm.Data.Files;
-using Rasm.Data.Records;
 using Rasm.Traversals;
 
 namespace Rasm.Data.Remote;
@@ -14,310 +15,215 @@ namespace Rasm.Data.Remote;
 
 public sealed record RemoteAddress(Uri Endpoint, RemoteCatalog Catalog, Option<HttpClient> Client = default, Option<Func<HttpRequestMessage, IO<Unit>>> Authenticate = default)
     : StoreAddress {
+    private static readonly StreamPipeReaderOptions s_reader = new(leaveOpen: true);
+
     protected internal override IO<StoreInterpreter> Connect(IO<Instant> now)
         => Client.Match(
-            Some: client => Welcomed(now, client, None),
-            None: () => IO.lift(static () => new HttpClient(new SocketsHttpHandler { EnableMultipleHttp2Connections = true, KeepAlivePingDelay = TimeSpan.FromMinutes(1) }) {
+            Some: client => Welcomed(now, client),
+            None: () => use(static () => new HttpClient(new SocketsHttpHandler { EnableMultipleHttp2Connections = true, KeepAlivePingDelay = TimeSpan.FromMinutes(1) }) {
                 Timeout = Timeout.InfiniteTimeSpan,
             })
-                .Bind(client => Welcomed(now, client, Some(client)).IfFail(error => IO.lift(fun(client.Dispose)).Bind(_ => IO.fail<StoreInterpreter>(error)))));
+                .Bind(client => Welcomed(now, client))
+                .BracketFail());
 
     internal IO<HttpResponseMessage> Sent(HttpClient client, HttpContent content)
-        => (from request in IO.lift(() => new HttpRequestMessage(HttpMethod.Post, Endpoint) {
+        => (from request in use(() => new HttpRequestMessage(HttpMethod.Post, Endpoint) {
             Content = content,
             Version = HttpVersion.Version20,
             VersionPolicy = HttpVersionPolicy.RequestVersionOrLower,
         })
             from authenticated in Authenticate.Traverse(authenticate => authenticate(request)).As()
-            from response in IO.liftAsync(env => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, env.Token))
-            from accepted in IO.lift(Fin<HttpResponseMessage> () => (response.StatusCode, response.IsSuccessStatusCode) switch {
-                (_, true) => response,
-                (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden, _) => Fault.Of(DataReason.AccessDenied, (Endpoint, response.StatusCode)),
-                (HttpStatusCode.TooManyRequests, _) => Fault.Of(DataReason.Throttled, (Endpoint, response.StatusCode, response.Headers.RetryAfter)),
-                (HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError, _)
-                    => Fault.Of(DataReason.Unavailable, (Endpoint, response.StatusCode, response.Headers.RetryAfter)),
-                _ => Fault.Of(DataReason.Invalid, (Endpoint, response.StatusCode)),
-            })
-                .IfFail(error => IO.lift(response.Dispose).Bind(_ => IO.fail<HttpResponseMessage>(error)))
-            select accepted)
+            from response in use(IO.liftAsync(env => client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, env.Token)))
+                .Bind(reply => IO.lift(Accepted(reply)))
+                .BracketFail()
+            select response)
+            .Bracket()
             .MapFail(Refused);
 
-    internal IO<(RemoteFrame First, PipeReader Body)> Opened(HttpResponseMessage response)
-        => IO.liftAsync(env => response.Content.ReadAsStreamAsync(env.Token))
-            .Map(static stream => PipeReader.Create(stream))
-            .Bind(static body => RemoteFrame.Read(body).Map(first => (First: first, Body: body)))
+    private Fin<HttpResponseMessage> Accepted(HttpResponseMessage response)
+        => (response.StatusCode, response.IsSuccessStatusCode) switch {
+            (_, true) => response,
+            (HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden, _) => Fault.Of(DataReason.AccessDenied, (Endpoint, response.StatusCode)),
+            (HttpStatusCode.TooManyRequests, _) => Fault.Of(DataReason.Throttled, (Endpoint, response.StatusCode, response.Headers.RetryAfter)),
+            (HttpStatusCode.RequestTimeout or >= HttpStatusCode.InternalServerError, _)
+                => Fault.Of(DataReason.Unavailable, (Endpoint, response.StatusCode, response.Headers.RetryAfter)),
+            _ => Fault.Of(DataReason.Invalid, (Endpoint, response.StatusCode)),
+        };
+
+    internal IO<HttpResponseMessage> Sent(HttpClient client, Frame frame)
+        => IO.lift(env => Frame.Serializer.Serialize(in frame, env.Token))
+            .MapFail(Refused)
+            .Bind(bytes => Sent(client, new ReadOnlyMemoryContent(bytes) { Headers = { ContentType = Frame.Media } }));
+
+    internal IO<(T Reply, PipeReader Body)> Opened<T>(HttpResponseMessage response, Func<Frame, Fin<T>> decode)
+        => (from body in use(
+                IO.liftAsync(env => response.Content.ReadAsStreamAsync(env.Token)).Map(static stream => PipeReader.Create(stream, s_reader)),
+                static reader => IO.liftVAsync(() => reader.CompleteAsync().ToUnit()))
+            from first in Frame.Read(body)
+            from reply in IO.lift(decode(first))
+            select (Reply: reply, Body: body))
+            .BracketFail()
             .MapFail(Refused);
 
-    internal IO<RemoteFrame> Posted(HttpClient client, RemoteFrame frame)
-        => use(
-                IO.lift(() => MessagePackSerializer.Serialize(frame, RemoteFrame.Options))
-                    .Bind(bytes => Sent(client, new ReadOnlyMemoryContent(bytes) { Headers = { ContentType = RemoteFrame.Media } })),
-                static response => response.Dispose())
-            .Bind(Opened)
-            .Map(static opened => opened.First)
-            .Bracket();
+    internal IO<T> Posted<T>(IO<HttpResponseMessage> sent, Func<Frame, Fin<T>> decode)
+        => (from response in use(sent)
+            from opened in use(Opened(response, decode), static held => IO.liftVAsync(() => held.Body.CompleteAsync().ToUnit()))
+            select opened.Reply).Bracket();
 
     internal Error Refused(Error error)
-        => (error.Exception.Bind(static thrown => thrown.GetBaseException() is ErrorException raised ? Some(raised.ToError()) : None)
-                || (error.Is(Errors.TimedOut)
-                        ? Some(DataReason.Unavailable)
-                        : error.Exception.Bind(static thrown => thrown switch {
-                            HttpRequestException { HttpRequestError: HttpRequestError.UserAuthenticationError } => Some(DataReason.AccessDenied),
-                            HttpRequestException { HttpRequestError: HttpRequestError.VersionNegotiationError or HttpRequestError.ExtendedConnectNotSupported }
-                                => Some(DataReason.Unsupported),
-                            HttpRequestException { HttpRequestError: HttpRequestError.InvalidResponse } or MessagePackSerializationException => Some(DataReason.Unreadable),
-                            HttpRequestException or IOException or TimeoutException => Some(DataReason.Unavailable),
-                            _ => Option<DataReason>.None,
-                        }))
+        => (error.Exception.Bind(Unwrapped)
+                || ((error.Is(Errors.TimedOut) ? Some(DataReason.Unavailable) : None) || error.Exception.Bind(Refusal.Transport))
                     .Map<Error>(reason => Fault.Of(reason, Endpoint, inner: error)))
             .IfNone(error);
 
-    private IO<StoreInterpreter> Welcomed(IO<Instant> now, HttpClient client, Option<HttpClient> owned)
-        => Posted(client, new RemoteFrame.Hello(RemoteFrame.Protocol))
-            .Bind(static answer => IO.lift(answer.Expect<RemoteFrame.Welcome>()))
-            .Map(StoreInterpreter (welcome) => new RemoteInterpreter(now, this, client, owned, welcome, None));
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-file sealed class FramesContent(IAsyncEnumerable<RemoteFrame> frames) : HttpContent {
-    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => SerializeToStreamAsync(stream, context, CancellationToken.None);
-
-    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
-        => MessagePackSerializer.SerializeMessagesAsync(stream, frames, RemoteFrame.Options, cancellationToken);
-
-    protected override bool TryComputeLength(out long length) {
-        length = 0;
-        return false;
-    }
-}
-
-internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, HttpClient client, Option<HttpClient> owned, RemoteFrame.Welcome welcome,
-    Option<(Atom<Seq<RemoteCall>> Calls, Atom<Seq<RemoteReply>> Replies)> batch) : StoreInterpreter(now) {
-
-    // --- [LIFECYCLE]
-
-    public override ValueTask DisposeAsync() {
-        _ = owned.Iter(static held => held.Dispose());
-        return base.DisposeAsync();
-    }
-
-    // --- [SCOPES]
-
-    protected internal override Fin<Unit> Accepts(Scope scope)
-        => Fault.Unless(welcome.Scopes.Exists(accepted => accepted.GetType() == scope.GetType()), DataReason.Unsupported, (address.Endpoint, Scope: scope));
-
-    protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
-        => from held in IO.lift(static () => (Calls: Atom(Seq<RemoteCall>()), Replies: Atom(Seq<RemoteReply>())))
-           from staged in IO.lift(() => plan(new RemoteInterpreter(Now, address, client, None, welcome, Some(held))))
-           from read in staged
-           from replies in iff(held.Calls.Value.IsEmpty, IO.pure(Seq<RemoteReply>()), Replied(new RemoteFrame.Run(Some(scope), held.Calls.Value))).As()
-           from stored in held.Replies.SwapIO(_ => replies)
-           from value in read
-           select value;
-
-    // --- [DOCUMENTS]
-
-    protected internal override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key) => Remote(RemoteHooks.GetDocument, (collection, key));
-
-    protected internal override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => Remote(RemoteHooks.PutDocument, (collection, key, content, version, when));
-
-    protected internal override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => Remote(RemoteHooks.DeleteDocument, (collection, key, when));
-
-    protected internal override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page) => Remote(RemoteHooks.ListDocuments, (collection, page));
-
-    // --- [VALUES]
-
-    protected internal override Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key) => Remote(RemoteHooks.GetValue, (keyspace, key));
-
-    protected internal override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => Remote(RemoteHooks.SetValue, (keyspace, key, value, when, expiry));
-
-    protected internal override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Remote(RemoteHooks.RemoveValue, (keyspace, key, when));
-
-    protected internal override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page) => Remote(RemoteHooks.ScanValues, (keyspace, page));
-
-    // --- [ROWS]
-
-    protected internal override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
-        Option<Scope> scope)
-        => Typed<TRow>().Bind(codec => Remote(RemoteHooks.SelectRows<TRow>(), (where, order, limit), RemoteCatalog.Named<TRow>()).Then(rows => IO.lift(rows.Traverse(codec.Decode).As())));
-
-    protected internal override Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
-        => Typed<TRow>().Bind(codec => rows.Traverse(codec.Encode).As().Bind(encoded => Remote(RemoteHooks.WriteRows, (mode, encoded), RemoteCatalog.Named<TRow>())));
-
-    protected internal override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
-        => Typed<TRow>().Bind(_ => Remote(RemoteHooks.UpdateRows<TRow>(), (where, updates), RemoteCatalog.Named<TRow>()));
-
-    protected internal override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
-        => Typed<TRow>().Bind(_ => Remote(RemoteHooks.DeleteRows<TRow>(), where, RemoteCatalog.Named<TRow>()));
-
-    protected internal override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => Remote(RemoteHooks.Reconcile, mode);
-
-    protected internal override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention) => Remote(RemoteHooks.Maintain, (mode, retention));
-
-    // --- [EVENTS]
-
-    protected internal override Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
-        Seq<(string Kind, string Value)> tags)
-        => Typed<TEvent>().Bind(codec => events.Traverse(codec.Encode).As().Bind(encoded => Remote(RemoteHooks.AppendEvents, (stream, encoded, when, tags), RemoteCatalog.Named<TEvent>())));
-
-    protected internal override Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
-        Option<int> limit)
-        => Typed<TEvent>().Bind(codec => Remote(RemoteHooks.ReadEvents, (stream, tags, fromSequence, limit), RemoteCatalog.Named<TEvent>()).Then(events => IO.lift(events
-            .Traverse(recorded => codec.Decode(recorded.Data).Map(data => new RecordedEvent<TEvent>(recorded.Stream, recorded.Version, recorded.Sequence, recorded.At, data, recorded.Tags)))
-            .As())));
-
-    // --- [QUEUES]
-
-    protected internal override Fin<IO<IO<WriteOutcome<WorkId>>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
-        Option<NodaTime.Duration> delay, Option<Dedupe> dedupe) => Remote(RemoteHooks.Enqueue, (queue, partition, data, priority, maxAttempts, delay, dedupe));
-
-    protected internal override Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count, Option<string> partition)
-        => Remote(RemoteHooks.Lease, (queue, worker, lease, count, partition));
-
-    protected internal override Fin<IO<IO<LeaseOutcome>>> UpdateLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => Remote(RemoteHooks.UpdateLease, (queue, id, token, action));
-
-    protected internal override Fin<IO<IO<bool>>> Release(string queue, WorkId id, ReleaseAction action) => Remote(RemoteHooks.Release, (queue, id, action));
-
-    protected internal override Fin<IO<IO<Seq<WorkItem<EncodedBytes, EncodedBytes>>>>> Inspect(string queue, WorkFilter where) => Remote(RemoteHooks.Inspect, (queue, where));
-
-    // --- [BLOBS]
-
-    protected internal override Fin<IO<IO<Option<BlobMeta>>>> HeadBlob(string key) => Remote(RemoteHooks.HeadBlob, key);
-
-    protected internal override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
-        => Streamed(RemoteHooks.ReadBlob, (key, read)).Map(call => address.Sent(client, Framed(call, AsyncEnumerable.Empty<RemoteFrame>()))
-            .Bind(IO<Option<(BlobMeta Meta, Stream Content)>> (HttpResponseMessage response) => Opened(RemoteHooks.ReadBlob, response)
-                .Bind(opened => opened.Reply.Match(
-                    Some: found => Piped(response, opened.Body, read, found).Map(content => Some((Meta: found, Content: content))),
-                    None: () => IO.lift(response.Dispose).Map(static _ => Option<(BlobMeta Meta, Stream Content)>.None)))
-                .IfFail(error => IO.lift(response.Dispose).Bind(_ => IO.fail<Option<(BlobMeta Meta, Stream Content)>>(error))))
-            .Staged());
-
-    protected internal override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
-        => source switch {
-            BlobSource.Bytes { Data: var data } when batch.IsSome || data.Length <= RemoteFrame.ChunkBytes
-                => Remote(RemoteHooks.WriteBlob, (target, Some(data), None, headers, when)),
-            BlobSource.Bytes { Data: var data } => Uploaded(target, headers, when, IO.pure(Enumerable
-                .Sequence(0, data.Length - 1, RemoteFrame.ChunkBytes)
-                .Select(RemoteFrame (offset) => new RemoteFrame.Chunk(data.Slice(offset, int.Min(RemoteFrame.ChunkBytes, data.Length - offset))))
-                .ToAsyncEnumerable())),
-            BlobSource.Stored { Key: var key } => Remote(RemoteHooks.WriteBlob, (target, None, Some(key), headers, when)),
-            BlobSource.File { Path: var path } => Uploaded(target, headers, when, path.Opened().Bind(RemoteFrame.Chunks)),
-            BlobSource.Writer { Encode: var encode } => Uploaded(target, headers, when,
-                (from pipe in IO.lift(static () => new Pipe(new PipeOptions(useSynchronizationContext: false)))
-                 from encoding in use(Completed(pipe.Writer, encode(pipe.Writer.AsStream())).Fork(), static fork => fork.Cancel)
-                 select pipe.Reader.AsStream())
-                .Bind(RemoteFrame.Chunks)),
+    private static Option<Error> Unwrapped(Exception thrown)
+        => thrown switch {
+            ErrorException raised => Some(raised.ToError()),
+            { InnerException: { } inner } => Unwrapped(inner),
+            _ => None,
         };
 
-    protected internal override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when) => Remote(RemoteHooks.DeleteBlob, (key, when));
+    private IO<StoreInterpreter> Welcomed(IO<Instant> now, HttpClient client)
+        => Posted(Sent(client, new Frame.Hello(Frame.Protocol)), static answer => answer.Expect<Frame.Welcome>())
+            .Map(StoreInterpreter (welcome) => new RemoteInterpreter(
+                now, this, client, welcome.Capabilities & RemoteCatalog.Forwarded, welcome.Types.ToFrozenSet(StringComparer.Ordinal)));
+}
 
-    protected internal override Fin<IO<IO<Seq<BlobMeta>>>> ListBlobs(Page page) => Remote(RemoteHooks.ListBlobs, page);
+[GenerateShape(InferClosedTypePolymorphism = true)]
+internal closed partial record Frame {
+    internal const int Protocol = 5;
 
-    protected internal override Fin<IO<IO<Uri>>> PresignBlob(string key, PresignMethod method, NodaTime.Duration expiry) => Remote(RemoteHooks.PresignBlob, (key, method, expiry));
+    internal static MessagePackSerializer Serializer { get; } = StoreCodec.MessagePack() with { MaxAsyncBuffer = 0 };
 
-    // --- [STAGES]
+    internal static int ChunkBytes { get; } = (int)PipeOptions.Default.PauseWriterThreshold;
 
-    protected internal override Fin<IO<IO<StageManifest>>> PrepareStage(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
-        => Remote(RemoteHooks.PrepareStage, (stageId, prefix, entries));
+    internal static MediaTypeHeaderValue Media => new("application/x-msgpack");
 
-    protected internal override Fin<IO<IO<StageManifest>>> SealStage(Guid stageId, string prefix, DigestKind digest) => Remote(RemoteHooks.SealStage, (stageId, prefix, digest));
+    internal Fin<TFrame> Expect<TFrame>() where TFrame : Frame
+        => this switch {
+            TFrame expected => expected,
+            Closed { Refusals: var refusals } => Refusal.Raised(refusals),
+            Hello or Welcome or Run or Ran or Open or Chunk or Noticed => Fault.Of(DataReason.Unreadable, (Expected: typeof(TFrame), Frame: GetType())),
+        };
 
-    protected internal override Fin<IO<IO<StageManifest>>> CommitStage(Guid stageId, string prefix, Option<Precondition> when)
-        => Remote(RemoteHooks.CommitStage, (stageId, prefix, when));
+    internal IO<bool> Written(PipeWriter output)
+        => from sent in IO.liftVAsync(env => Serializer.SerializeAsync(output, this, env.Token).ToUnit())
+           from flushed in IO.liftVAsync(env => output.FlushAsync(env.Token))
+           select !flushed.IsCompleted;
 
-    protected internal override Fin<IO<IO<Unit>>> DiscardStage(Guid stageId, string prefix) => Remote(RemoteHooks.DiscardStage, (stageId, prefix));
+    internal IO<bool> Streamed(PipeWriter output, Func<PipeWriter, IO<bool>> send)
+        => from opened in Written(output)
+           from sent in iff(opened, send(output), IO.pure(value: false)).As()
+           from closed in iff(sent, new Closed([]).Written(output), IO.pure(value: false)).As()
+           select closed;
 
-    protected internal override Fin<IO<IO<Seq<StageManifest>>>> RecoverStages(string prefix, Option<Precondition> when, Option<NodaTime.Duration> staleAfter)
-        => Remote(RemoteHooks.RecoverStages, (prefix, when, staleAfter));
+    internal Fin<Seq<Reply>> Replies(int count)
+        => Expect<Ran>().Bind(Fin<Seq<Reply>> (ran) => ran.Values.Count == count
+            ? ran.Values
+            : Fault.Of(DataReason.Unreadable, (Expected: count, Received: ran.Values.Count)));
 
-    // --- [SEARCH]
+    internal Fin<T> Acknowledged<T>() where T : Reply => Replies(1).Bind(static values => Reply.At<T>(values, 0));
 
-    protected internal override Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
-        => Typed<TRow>().Bind(codec => Remote(RemoteHooks.QueryIndex<TRow>(), (mode, filter, limit), RemoteCatalog.Named<TRow>()).Then(hits => IO.lift(hits
-            .Traverse(hit => codec.Decode(hit.Value).Map(value => new Hit<TRow>(value, hit.Score, hit.Highlights)))
-            .As())));
+    internal static IO<bool> Pump(Stream content, PipeWriter output) {
+        return use(static () => MemoryOwner<byte>.Allocate(ChunkBytes)).Bind(Run).Bracket();
 
-    protected internal override Fin<IO<IO<Unit>>> RebuildIndex<TRow>() => Typed<TRow>().Bind(_ => Remote(RemoteHooks.RebuildIndex, unit, RemoteCatalog.Named<TRow>()));
+        IO<bool> Run(MemoryOwner<byte> buffer)
+            => Monad.recur(unit, _ => IO.liftVAsync(env => content.ReadAtLeastAsync(buffer.Memory, buffer.Length, throwOnEndOfStream: false, env.Token))
+                .Bind(count => count > 0
+                    ? new Chunk(buffer.Memory[..count]).Written(output).Map(static open => Continue(unit, open))
+                    : IO.pure(Next.Done<Unit, bool>(value: true)))).As();
+    }
 
-    // --- [CACHE]
+    internal static IO<bool> WriteChunks(ReadOnlyMemory<byte> data, PipeWriter output)
+        => Monad.recur(data, remaining => {
+            int size = int.Min(ChunkBytes, remaining.Length);
+            return size > 0
+                ? new Chunk(remaining[..size]).Written(output).Map(open => Continue(remaining[size..], open))
+                : IO.pure(Next.Done<ReadOnlyMemory<byte>, bool>(value: true));
+        }).As();
 
-    protected internal override Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Remote(RemoteHooks.EvictKey, (region, key));
+    internal static IO<Frame> Read(PipeReader input)
+        => IO.liftVAsync(env => Serializer.DeserializeAsync<Frame>(input, env.Token))
+            .Bind(static frame => IO.lift(Optional(frame).ToFin(Fault.Of(DataReason.Unreadable, typeof(Frame)))));
 
-    protected internal override Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Remote(RemoteHooks.EvictTag, (region, tag));
+    internal static Source<T> Received<T>(PipeReader input, Func<Error, Error> refused) where T : Frame {
+        return new(SourceT.liftIO<IO, IAsyncEnumerator<Frame?>>(useAsync(IO.token
+                .Map(token => Serializer.DeserializeEnumerableAsync<Frame>(input, token).GetAsyncEnumerator(token))))
+            .Bind(Receive));
 
-    // --- [NOTICES]
+        SourceT<IO, T> Receive(IAsyncEnumerator<Frame?> frames)
+            => SourceT.foreverM(IO.liftVAsync(frames.MoveNextAsync)
+                    .MapFail(refused)
+                    .Bind(has => has
+                        ? IO.lift(Optional(frames.Current).ToFin(Fault.Of(DataReason.Unreadable, typeof(Frame))))
+                        : IO.fail<Frame>(Fault.Of(DataReason.Unavailable, typeof(Closed)))))
+                .Bind(static frame => frame is Closed { Refusals.IsEmpty: true }
+                    ? SourceT.empty<IO, T>()
+                    : SourceT.liftIO<IO, T>(IO.lift(frame.Expect<T>())));
+    }
 
-    protected internal override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => Streamed(RemoteHooks.Watch, (channel, prefix)).Map(call => IO.pure(MonadIO
-                .liftIO<Source, PipeReader>(use(address.Sent(client, Framed(call, AsyncEnumerable.Empty<RemoteFrame>())), static response => response.Dispose())
-                    .Bind(response => Opened(RemoteHooks.Watch, response))
-                    .Map(static opened => opened.Body))
-                .As()
-                .Bind(static body => RemoteFrame.Received(body))
-                .Bind(static frame => MonadIO.liftIO<Source, ChangeNotice>(IO.lift(frame.Expect<RemoteFrame.Noticed>().Map(static noticed => noticed.Notice))).As()))
-            .Staged());
+    internal static IO<T> Completed<T>(PipeWriter writer, IO<T> send)
+        => use(IO.pure(writer), static pipe => IO.liftVAsync(() => pipe.CompleteAsync().ToUnit()))
+            .Bind(held => send.IfFail(error => IO.liftVAsync(() => held.CompleteAsync(error.ToException()).ToUnit())
+                .Uninterrupted.Bind(_ => IO.fail<T>(error))))
+            .Bracket();
 
-    protected internal override Fin<IO<IO<Option<long>>>> Publish(string channel, string message) => Remote(RemoteHooks.Publish, (channel, message));
+    private static Next<TState, bool> Continue<TState>(TState state, bool open) => open ? Next.Loop<TState, bool>(state) : Next.Done<TState, bool>(value: false);
 
-    // --- [EXCHANGES]
+    internal sealed record Hello(int Version) : Frame;
 
-    private Fin<RemoteCall> Called<TArgs, TResult>(RemoteHook<TArgs, TResult> hook, TArgs arguments, Option<string> type)
-        => Fault.Unless(welcome.Hooks.Exists(name => string.Equals(name, hook.Name, StringComparison.Ordinal)), DataReason.Unsupported, (address.Endpoint, Hook: hook.Name)).Bind(_ => hook.Call(arguments, type));
+    internal sealed record Welcome(StoreCapabilities Capabilities, Seq<string> Types) : Frame;
 
-    private Fin<IO<IO<TResult>>> Remote<TArgs, TResult>(RemoteHook<TArgs, TResult> hook, TArgs arguments, Option<string> type = default)
-        => Called(hook, arguments, type).Map(call => batch.Match(
-            Some: held => held.Calls.SwapIO(calls => calls.Add(call)).Map(calls => IO.lift(() => hook.Read(held.Replies.Value, calls.Count - 1))),
-            None: () => Replied(new RemoteFrame.Run(None, [call])).Map(replies => IO.lift(hook.Read(replies, 0)))));
+    internal sealed record Run(Option<Scope> Scope, Seq<Command> Commands) : Frame;
 
-    private Fin<RemoteCall> Streamed<TArgs, TResult>(RemoteHook<TArgs, TResult> hook, TArgs arguments)
-        => Fault.Unless(batch.IsNone, DataReason.Unsupported, (address.Endpoint, Hook: hook.Name, Scope: typeof(Scope))).Bind(_ => Called(hook, arguments, None));
+    internal sealed record Ran(Seq<Reply> Values) : Frame;
 
-    private Fin<IO<IO<WriteOutcome<FileReceipt>>>> Uploaded(BlobTarget target, BlobHeaders headers, Option<Precondition> when, IO<IAsyncEnumerable<RemoteFrame>> chunks)
-        => Streamed(RemoteHooks.WriteBlob, (target, None, None, headers, when)).Map(call => chunks
-            .Bind(body => use(address.Sent(client, Framed(call, body.Append(new RemoteFrame.Closed([])))), static response => response.Dispose()))
-            .Bind(response => Opened(RemoteHooks.WriteBlob, response))
-            .Map(static opened => opened.Reply)
-            .Bracket()
-            .Staged());
+    internal sealed record Open(StreamRequest Stream) : Frame;
 
-    private IO<(TResult Reply, PipeReader Body)> Opened<TArgs, TResult>(RemoteHook<TArgs, TResult> hook, HttpResponseMessage response)
-        => address.Opened(response)
-            .Bind(opened => IO.lift(opened.First.Expect<RemoteFrame.Ran>().Bind(ran => hook.Read(ran.Replies, 0)).Map(reply => (Reply: reply, opened.Body))));
+    internal sealed record Chunk(ReadOnlyMemory<byte> Bytes) : Frame;
 
-    private IO<Stream> Piped(HttpResponseMessage response, PipeReader body, BlobRead read, BlobMeta meta)
-        => from pipe in IO.lift(static () => new Pipe(new PipeOptions(useSynchronizationContext: false)))
-           from pump in Completed(pipe.Writer, RemoteFrame.Received(body)
-                   .ReduceIO(unit, (_, frame) => IO.lift(frame.Expect<RemoteFrame.Chunk>())
-                       .Bind(chunk => IO.liftVAsync(env => pipe.Writer.WriteAsync(chunk.Bytes, env.Token)))
-                       .Map(static flushed => flushed.IsCompleted ? Reduced.Done(unit) : Reduced.Unit))
-                   .MapFail(address.Refused))
-               .IfFail(unit)
-               .Ensuring(IO.lift(response.Dispose))
-               .Fork()
-           select read switch {
-               BlobRead.Verified => meta.Digest.Fold(pipe.Reader.AsStream(), static (content, digest) => new DigestStream(content, digest.Kind, expected: digest)),
-               BlobRead.Full or BlobRead.Range => pipe.Reader.AsStream(),
-           };
+    internal sealed record Noticed(ChangeNotice Notice) : Frame;
 
-    private IO<Seq<RemoteReply>> Replied(RemoteFrame.Run run)
-        => address.Posted(client, run).Bind(static answer => IO.lift(answer.Expect<RemoteFrame.Ran>().Map(static ran => ran.Replies)));
+    internal sealed record Closed(Seq<Refusal> Refusals) : Frame;
+}
 
-    private Fin<StoreCodec<T>> Typed<T>() where T : class
-        => address.Catalog.Codec<T>()
-            .Filter(_ => welcome.Types.Exists(static name => string.Equals(name, RemoteCatalog.Named<T>(), StringComparison.Ordinal)))
-            .ToFin(Fault.Of(DataReason.Unsupported, (address.Endpoint, Type: typeof(T))));
+[TypeShape(InferClosedTypePolymorphism = true)]
+internal closed record StreamRequest {
+    internal sealed record ReadBlob(string Key, BlobRead Read) : StreamRequest;
 
-    private static IO<Unit> Completed(PipeWriter writer, IO<Unit> fill)
-        => fill
-            .Bind(_ => IO.liftVAsync(() => writer.CompleteAsync().ToUnit()))
-            .IfFail(error => IO.liftVAsync(() => writer.CompleteAsync(error.ToException()).ToUnit()).Bind(_ => IO.fail<Unit>(error)));
+    internal sealed record WriteBlob(BlobTarget Target, BlobHeaders Headers, Option<Precondition> When) : StreamRequest;
 
-    private static HttpContent Framed(RemoteCall call, IAsyncEnumerable<RemoteFrame> body)
-        => new FramesContent(body.Prepend(new RemoteFrame.Open(call))) { Headers = { ContentType = RemoteFrame.Media } };
+    internal sealed record Watch(string Channel, Option<string> Prefix) : StreamRequest;
+
+    internal sealed record Follow(string Subscriber, Seq<string> Channels) : StreamRequest;
+}
+
+internal sealed record Refusal(DataReason Reason, string Subject, Option<int> Index) {
+    internal static Seq<Refusal> Of(Error error)
+        => toSeq(error.AsIterable()).Map(static leaf => leaf.Filter<Fault<DataReason>>().Head switch {
+            Fault<DataReason> fault => new Refusal(fault.Reason.IfNone(DataReason.Unavailable), string.Create(CultureInfo.InvariantCulture, $"{fault.Subject}"), fault.Index),
+            _ => new Refusal(leaf.Exception.Bind(Transport).IfNone(DataReason.Unavailable), leaf.Message, None),
+        }) switch {
+            { IsEmpty: true } => [new Refusal(DataReason.Unavailable, error.Message, None)],
+            var refusals => refusals,
+        };
+
+    internal static Error Raised(Seq<Refusal> refusals)
+        => refusals switch {
+            { IsEmpty: true } => Fault.Of(DataReason.Unavailable, typeof(Frame.Closed)),
+            _ => Error.Many(refusals.Map<Error>(static refusal => Fault.Of(refusal.Reason, refusal.Subject, refusal.Index))),
+        };
+
+    internal static Option<DataReason> Transport(Exception thrown)
+        => thrown switch {
+            OperationCanceledException => None,
+            MessagePackSerializationException { InnerException: { } inner } => Transport(inner) || Some(DataReason.Unreadable),
+            HttpRequestException { HttpRequestError: HttpRequestError.UserAuthenticationError } => Some(DataReason.AccessDenied),
+            HttpRequestException { HttpRequestError: HttpRequestError.VersionNegotiationError or HttpRequestError.ExtendedConnectNotSupported }
+                => Some(DataReason.Unsupported),
+            HttpRequestException { HttpRequestError: HttpRequestError.InvalidResponse } or MessagePackSerializationException or EndOfStreamException
+                => Some(DataReason.Unreadable),
+            HttpRequestException or IOException or TimeoutException => Some(DataReason.Unavailable),
+            _ => None,
+        };
 }

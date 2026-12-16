@@ -1,7 +1,6 @@
 using System.Globalization;
 using ClickHouse.Driver;
 using ClickHouse.Driver.ADO;
-using LinqToDB.Data;
 using LinqToDB.Mapping;
 using Microsoft.Extensions.Logging;
 using NodaTime;
@@ -34,80 +33,91 @@ public closed record MergeEngine<T> where T : class {
     public sealed record Summing(Seq<ColumnRef<T>> Columns) : MergeEngine<T>;
 
     public sealed record Replacing(Option<ColumnRef<T>> Version = default, Option<ColumnRef<T>> IsDeleted = default) : MergeEngine<T>;
+
+    internal Fin<string> Clause(Func<ColumnRef<T>, Fin<string>> quoted)
+        => this switch {
+            MergeTree => "MergeTree",
+            Aggregating => "AggregatingMergeTree",
+            Summing { Columns.IsEmpty: true } => "SummingMergeTree",
+            Summing { Columns: var columns } => columns.Traverse(quoted).As().Map(static names => $"SummingMergeTree(({string.Join(", ", names)}))"),
+            Replacing { Version.IsNone: true, IsDeleted.IsSome: true } => Fault.Of(DataReason.Invalid, (Row: typeof(T), Engine: this)),
+            Replacing { Version: var version, IsDeleted: var deleted } => (version.ToSeq() + deleted.ToSeq())
+                .Traverse(quoted)
+                .As()
+                .Map(static names => $"ReplacingMergeTree({string.Join(", ", names)})"),
+        };
 }
 
 public sealed record TableStorage<T>(MergeEngine<T> Engine, Seq<ColumnRef<T>> OrderBy, Option<ColumnRef<T>> PartitionBy = default,
     Option<(ColumnRef<T> Timestamp, NodaTime.Duration After)> Ttl = default, Seq<(ColumnRef<T> Column, ColumnCodec Codec)> Codecs = default) where T : class {
-    internal Fin<TableLayout> Layout(MappingSchema mapping) {
-        Func<ColumnRef<T>, Fin<string>> named = column => mapping.GetEntityDescriptor(typeof(T)).Described(column.MemberName).Map(static held => held.ColumnName);
-        Func<Seq<ColumnRef<T>>, Fin<Seq<string>>> quoted = columns => columns.Traverse(column => named(column).Map(ClickHouseTypes.Quoted)).As();
-        return (Engine switch {
-            MergeEngine<T>.MergeTree => "MergeTree",
-            MergeEngine<T>.Aggregating => "AggregatingMergeTree",
-            MergeEngine<T>.Summing { Columns.IsEmpty: true } => "SummingMergeTree",
-            MergeEngine<T>.Summing { Columns: var columns } => quoted(columns).Map(static names => $"SummingMergeTree(({string.Join(", ", names)}))"),
-            MergeEngine<T>.Replacing { Version.IsNone: true, IsDeleted.IsSome: true } => Fault.Of(DataReason.Invalid, (Row: typeof(T), Engine)),
-            MergeEngine<T>.Replacing { Version: var version, IsDeleted: var deleted } => quoted(version.ToSeq() + deleted.ToSeq())
-                .Map(static names => $"ReplacingMergeTree({string.Join(", ", names)})"),
-        },
-                quoted(OrderBy).Map(static names => names switch {
+    internal Fin<TableLayout> Layout(EntityDescriptor entity) {
+        Fin<string> Named(ColumnRef<T> column) => entity.Described(column.MemberName).Map(static held => held.ColumnName);
+
+        Fin<string> Quoted(ColumnRef<T> column) => Named(column).Map(ClickHouseTypes.Quoted);
+
+        Fin<(string Column, ColumnCodec Codec)> Coded((ColumnRef<T> Column, ColumnCodec Codec) pair) => Named(pair.Column).Map(name => (Column: name, pair.Codec));
+
+        Fin<string> Expiry((ColumnRef<T> Timestamp, NodaTime.Duration After) expiry)
+            => from allowed in Fault.Unless(expiry.After >= NodaTime.Duration.FromSeconds(1), DataReason.Invalid, (Row: typeof(T), Ttl: expiry))
+               from column in Quoted(expiry.Timestamp)
+               let seconds = expiry.After.ToInt128Nanoseconds() / NodaConstants.NanosecondsPerSecond
+               select string.Create(CultureInfo.InvariantCulture, $"toDateTime({column}) + toIntervalSecond({seconds})");
+
+        Fin<HashMap<string, ColumnCodec>> Unique(Seq<(string Column, ColumnCodec Codec)> codecs)
+            => Fault.Unless(codecs.Map(static pair => pair.Column).Distinct().Count == codecs.Count, DataReason.Invalid, (Row: typeof(T), Codecs))
+                .Map(_ => toHashMap(codecs));
+
+        return (Engine.Clause(Quoted), OrderBy.Traverse(Named).As(), PartitionBy.Traverse(Quoted).As(), Ttl.Traverse(Expiry).As(), Codecs.Traverse(Coded).As().Bind(Unique))
+            .Apply((engine, sorted, partition, ttl, codecs) => {
+                string order = sorted.Map(ClickHouseTypes.Quoted) switch {
                     [] => "tuple()",
                     [var name] => name,
-                    _ => $"({string.Join(", ", names)})",
-                }),
-                PartitionBy.Traverse(column => named(column).Map(ClickHouseTypes.Quoted)).As(),
-                Ttl.Traverse(expiry => named(expiry.Timestamp)
-                        .Map(column => string.Create(CultureInfo.InvariantCulture, $"toDateTime({ClickHouseTypes.Quoted(column)}) + toIntervalSecond({(long)expiry.After.TotalSeconds})")))
-                    .As(),
-                Codecs.Traverse(coded => named(coded.Column).Map(column => (column, coded.Codec))).As())
-            .Apply(static (engine, order, partition, ttl, codecs) => new TableLayout(
-                partition.Match(Some: column => $"{engine} PARTITION BY {column} ORDER BY {order}", None: () => $"{engine} ORDER BY {order}"),
-                ttl,
-                toHashMap(codecs)))
+                    var names => $"({string.Join(", ", names)})",
+                };
+                string clause = partition.Map(static column => $" PARTITION BY {column}").IfNone("");
+                return new TableLayout(Engine is MergeEngine<T>.Replacing ? Some(sorted) : None, $"{engine}{clause} ORDER BY {order}", ttl, codecs);
+            })
             .As();
     }
 }
 
-internal sealed record TableLayout(string Structure, Option<string> Ttl, HashMap<string, ColumnCodec> Codecs) {
-    internal string Clauses => Ttl.Match(Some: ttl => $"{Structure} TTL {ttl}", None: () => Structure);
+internal sealed record TableLayout(Option<Seq<string>> ReplacementKey, string Structure, Option<string> Ttl, HashMap<string, ColumnCodec> Codecs) {
+    internal string Clauses => Ttl.Map(ttl => $"{Structure} TTL {ttl}").IfNone(Structure);
 }
 
 public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Schema = default) : StoreAddress {
-    internal HashMap<Type, Func<MappingSchema, Fin<TableLayout>>> Layouts { get; init; }
+    private HashMap<Type, Func<EntityDescriptor, Fin<TableLayout>>> Layouts { get; init; }
 
     internal Option<ILoggerFactory> Loggers { get; init; }
 
+    public int KeyBatchSize { get; init; } = 1_000;
+
     public ClickHouseAddress WithTable<T>(TableStorage<T> storage) where T : class => this with { Layouts = Layouts.AddOrUpdate(typeof(T), storage.Layout) };
 
-    public static Op<Unit> Optimize<T>(OptimizeMode mode) where T : class
-        => new EngineOp<ClickHouseInterpreter, Unit>(Idempotent: true, (clickHouse, scope) => Fault
-            .Unless(scope.IsNone, DataReason.Unsupported, (Operation: nameof(Optimize), Row: typeof(T), Scope: scope))
-            .Map(_ => ClickHouseInterpreter.Ran(clickHouse.Database.Rows, rows => IO
-                .liftAsync(env => rows.ExecuteAsync(
-                    $"OPTIMIZE TABLE {ClickHouseTypes.Quoted(clickHouse.Database.Mapping.GetEntityDescriptor(typeof(T)).TableName)}{mode switch {
-                        OptimizeMode.Merge => "",
-                        OptimizeMode.Final => " FINAL",
-                    }}",
-                    env.Token))
-                .Map(static _ => unit))));
+    public static Operation<Unit> Optimize<T>(OptimizeMode mode) where T : class
+        => Operation.For<ClickHouseInterpreter, Unit>(Replay.Idempotent, (engine, scope) => engine.Optimize<T>(mode, scope));
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => from mapping in IO.lift(() => new MappingSchema(Schema.IfNone(StoreSchema.Empty).Mapping, ClickHouseTypes.Schema))
-           from layouts in IO.lift(toSeq(Layouts.AsIterable()).Traverse(table => table.Value(mapping).Map(layout => (table.Key, layout))).As())
-           from stated in IO
-               .lift(() => new ClickHouseClientSettings(Connection) { LoggerFactory = Loggers.ValueUnsafe() })
+        => from valid in IO.lift(Fault.Unless(KeyBatchSize > 0, DataReason.Invalid, (Address: typeof(ClickHouseAddress), KeyBatchSize)))
+           let schema = Schema.IfNone(StoreSchema.Empty)
+           let mapping = new MappingSchema(schema.Mapping, ClickHouseTypes.Schema)
+           from layouts in IO.lift(toSeq(Layouts.AsIterable())
+               .Traverse(table => table.Value(mapping.GetEntityDescriptor(table.Key)).Map(layout => (table.Key, Value: layout)))
+               .As())
+           from settings in (
+                   from parsed in IO.lift(() => new ClickHouseClientSettings(Connection) { LoggerFactory = Loggers.ValueUnsafe() })
+                   from validated in IO.lift(parsed.Validate)
+                   select parsed)
                .MapFail(static error => Fault.Of(DataReason.Invalid, typeof(ClickHouseAddress), inner: error))
-           let reading = new ClickHouseClientSettings(stated) { JsonWriteMode = JsonWriteMode.None }
-           let writing = new ClickHouseClientSettings(stated) { CustomSettings = { ["mutations_sync"] = 2 } }
-           from readOnly in (
+           let reading = new ClickHouseClientSettings(settings) { JsonWriteMode = JsonWriteMode.None }
+           from access in (
                    from probe in useAsync(IO.lift(() => new ClickHouseDataSource(reading)))
-                   from command in useAsync(IO.lift(() => probe.CreateCommand("SELECT getSetting('readonly')")))
-                   from held in IO.liftAsync(env => command.ExecuteScalarAsync(env.Token))
-                   select held is not 0UL)
+                   from level in IO.liftAsync(env => probe.GetClient().ExecuteScalarAsync("SELECT toUInt64(getSetting('readonly'))", cancellationToken: env.Token))
+                   select level is 0UL ? new ClickHouseClientSettings(settings) { CustomSettings = { ["mutations_sync"] = 2 } } : reading)
                .Bracket()
                .MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))
            select (StoreInterpreter)new ClickHouseInterpreter(
                now,
-               new ClickHouseDatabase(new ClickHouseDataSource(readOnly ? reading : writing), mapping, Schema, toHashMap(layouts)),
+               new ClickHouseDatabase(new ClickHouseDataSource(access), mapping, schema, toHashMap(layouts), KeyBatchSize),
                None);
 }

@@ -2,12 +2,13 @@ using NodaTime;
 using NodaTime.Testing;
 using Npgsql;
 using Rasm.Data.Records;
+using Rasm.Data.Server.Postgres;
 using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Data.Server.Tests;
 
-[Collection(typeof(PostgresCollection))]
+[Collection<PostgresCollection>]
 public sealed class WorkerTests(PostgresCluster cluster) {
     private static readonly StoreCodec<int> s_number = new StoreCodec<int>.MsgPack();
     private static readonly NodaTime.Duration s_term = NodaTime.Duration.FromMinutes(1);
@@ -15,27 +16,26 @@ public sealed class WorkerTests(PostgresCluster cluster) {
     private static readonly WorkerId s_second = s_first with { Host = "second" };
 
     [Fact(Timeout = 60_000)]
-    public async Task ASecondWorkerSkipsLockedJobsWithoutWaitingOrReorderingTheRemainingPriorities() {
+    public async Task CompetingEnqueuesKeepTheWinningPayloadAndReserveTheKeyOnlyInItsPartition() {
         CancellationToken token = TestContext.Current.CancellationToken;
         var (_, address) = await cluster.DatabaseAsync(token);
         await using Store first = await address.Open(PostgresCluster.Now).RunAsync(token);
         await using Store second = await address.Open(PostgresCluster.Now).RunAsync(token);
         _ = await first.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
-        int[] priorities = [2, -1, 8, 3, 0];
-        await Task.WhenAll(priorities.Select(priority =>
-            first.Run(Work.Enqueue("render", "frames", priority, s_number, 2, priority)).RunAsync(token).AsTask()));
-
-        var (held, free) = await first.Run(Op.Transaction(transaction =>
-            from claimed in transaction.Run(Work.Lease("render", s_first, s_term, s_number, s_number, 2))
-            from remaining in second.Run(Work.Lease("render", s_second, s_term, s_number, s_number, priorities.Length))
-            select (claimed, remaining))).RunAsync(token);
-        Assert.Equal(2, held.Count);
-        Assert.Equal(priorities.OrderDescending(), held.Concat(free).Select(static lease => lease.Data));
-        Assert.Distinct(held.Concat(free).Select(static lease => lease.Id));
+        Dedupe key = new("invoice");
+        async Task<(int Amount, WriteOutcome<WorkId> Job)> BidAsync(Store client, int amount)
+            => (amount, await client.Run(Work.Enqueue("pay", "west", amount, s_number, 1, dedupe: key)).RunAsync(token));
+        var attempts = await Fixtures.TogetherAsync(() => BidAsync(first, 17), () => BidAsync(second, 26));
+        var winner = Assert.Single(attempts, static bid => !bid.Job.Deduplicated);
+        Assert.Equal(winner.Job.Value, Assert.Single(attempts, static bid => bid.Job.Deduplicated).Job.Value);
+        var neighbor = await second.Run(Work.Enqueue("pay", "east", 4, s_number, 1, dedupe: key)).RunAsync(token);
+        Assert.NotEqual(winner.Job.Value, neighbor.Value);
+        var claims = await first.Run(Work.Lease("pay", s_first, s_term, s_number, s_number, 3)).RunAsync(token);
+        Assert.Equal(new[] { ("east", 4), ("west", winner.Amount) }, claims.Select(static job => (job.Partition, job.Data)).OrderBy(static row => row.Partition, StringComparer.Ordinal));
     }
 
-    [Fact]
-    public async Task AReclaimedLeaseResumesAtTheLastCheckpointAndFencesEveryLateAction() {
+    [Fact(Timeout = 60_000)]
+    public async Task ASecondWorkerSkipsLockedJobsWithoutWaitingOrReorderingTheRemainingPriorities() {
         CancellationToken token = TestContext.Current.CancellationToken;
         var (_, address) = await cluster.DatabaseAsync(token);
         FakeClock clock = FakeClock.FromUtc(2026, 1, 1);
@@ -43,36 +43,41 @@ public sealed class WorkerTests(PostgresCluster cluster) {
         await using Store first = await address.Open(now).RunAsync(token);
         await using Store second = await address.Open(now).RunAsync(token);
         _ = await first.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
-        _ = await first.Run(Work.Enqueue("render", "frames", 12, s_number, 2)).RunAsync(token);
-        var old = Assert.Single(await first.Run(Work.Lease("render", s_first, s_term, s_number, s_number)).RunAsync(token));
-        _ = await first.Run(old.Checkpoint(7)).RunAsync(token);
-        clock.Reset(old.ExpiresAt);
-        var next = Assert.Single(await second.Run(Work.Lease("render", s_second, s_term, s_number, s_number)).RunAsync(token));
-        Assert.Equal(old.Id, next.Id);
-        Assert.True(next.Token.Fence > old.Token.Fence);
-        Assert.Equal(Some(7), next.Resume);
-        Assert.Equal(LeaseOutcome.Lost, await first.Run(old.Renew(s_term)).RunAsync(token));
-        Assert.Equal(LeaseOutcome.Lost, await first.Run(old.Checkpoint(11)).RunAsync(token));
-        Assert.Equal(LeaseOutcome.Lost, await first.Run(old.Finish(new WorkOutcome.Complete())).RunAsync(token));
-        _ = await second.Run(next.Finish(new WorkOutcome.Retry(NodaTime.Duration.Zero, "interrupted"))).RunAsync(token);
-        var exhausted = Assert.Single(await first.Run(Work.Inspect("render", s_number, s_number)).RunAsync(token));
-        Assert.Equal((WorkStatus.DeadLettered, Some(7), Some("interrupted")), (exhausted.Status, exhausted.Checkpoint, exhausted.Detail));
+        _ = await first.Run(Work.Enqueue("render", "frames", 1, s_number, 2, priority: 8, delay: s_term)).RunAsync(token);
+        clock.Advance(s_term / 2);
+        _ = await first.Run(Work.Enqueue("render", "frames", 2, s_number, 2, priority: 8)).RunAsync(token);
+        _ = await first.Run(Work.Enqueue("render", "frames", 3, s_number, 2, priority: -1)).RunAsync(token);
+        _ = await first.Run(Work.Enqueue("render", "frames", 4, s_number, 2, priority: 3)).RunAsync(token);
+        clock.Advance(s_term / 2);
+
+        var (held, free) = await first.Run(Operation.Transaction(transaction =>
+            from claimed in transaction.Run(Work.Lease("render", s_first, s_term, s_number, s_number, 2))
+            from remaining in second.Run(Work.Lease("render", s_second, s_term, s_number, s_number, 4))
+            select (claimed, remaining))).RunAsync(token);
+        Assert.Equal([2, 1], held.Select(static lease => lease.Data));
+        Assert.Equal([4, 3], free.Select(static lease => lease.Data));
+        Assert.Distinct(held.Concat(free).Select(static lease => lease.Id));
     }
 
     [Fact]
-    public async Task ACancellationRequestSurvivesALostWorkerWithoutRedeliveringItsJob() {
+    public async Task ARowLockMakesRenewalBusyWithoutForfeitingTheLeaseOrApplyingACancellation() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (_, address) = await cluster.DatabaseAsync(token);
-        FakeClock clock = FakeClock.FromUtc(2026, 1, 1);
-        await using Store store = await address.Open(IO.lift(clock.GetCurrentInstant)).RunAsync(token);
+        var (direct, address) = await cluster.DatabaseAsync(token);
+        string bounded = new NpgsqlConnectionStringBuilder(direct) { Options = "-c lock_timeout=100ms" }.ConnectionString;
+        await using Store store = await (address with { Connections = new PostgresConnections(bounded) }).Open(PostgresCluster.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
-        var queued = await store.Run(Work.Enqueue("render", "frames", 12, s_number, 3)).RunAsync(token);
+        _ = await store.Run(Work.Enqueue("render", "frames", 3, s_number, 2)).RunAsync(token);
         var lease = Assert.Single(await store.Run(Work.Lease("render", s_first, s_term, s_number, s_number)).RunAsync(token));
-        _ = await store.Run(Work.Release("render", queued.Value, new ReleaseAction.Cancel())).RunAsync(token);
-        Assert.Equal(LeaseOutcome.Cancelled, await store.Run(lease.Renew(s_term)).RunAsync(token));
-        clock.Advance(s_term + s_term);
-        Assert.Empty(await store.Run(Work.Lease("render", s_second, s_term, s_number, s_number)).RunAsync(token));
-        Assert.Equal(WorkStatus.Cancelled, Assert.Single(await store.Run(Work.Inspect("render", s_number, s_number)).RunAsync(token)).Status);
+        await using NpgsqlConnection connection = new(direct);
+        await connection.OpenAsync(token);
+        await using NpgsqlTransaction holder = await connection.BeginTransactionAsync(token);
+        await using NpgsqlCommand acquire = new("""SELECT 1 FROM store.work WHERE "Id" = $1 FOR UPDATE""", connection, holder);
+        acquire.Parameters.Add(new NpgsqlParameter<Guid> { TypedValue = lease.Id.To() });
+        Assert.Equal(1, await acquire.ExecuteScalarAsync(token));
+        Assert.Equal(LeaseOutcome.Busy, await store.Run(lease.Renew(s_term)).RunAsync(token));
+        _ = await Expect.FailReasonAsync(store.Run(Work.Release("render", lease.Id, new ReleaseAction.Cancel())), DataReason.Contended);
+        await holder.RollbackAsync(token);
+        Assert.Equal(LeaseOutcome.Applied, await store.Run(lease.Finish(new WorkOutcome.Complete())).RunAsync(token));
     }
 
     [Fact]
@@ -84,16 +89,16 @@ public sealed class WorkerTests(PostgresCluster cluster) {
         await using Store first = await address.Open(now).RunAsync(token);
         await using Store second = await address.Open(now).RunAsync(token);
         _ = await first.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
-        Op<Revision> take = KeyValue.Set("locks", "frame", 1, s_number, Some<Precondition>(new Precondition.Absent()), s_term);
+        Operation<Revision> take = KeyValue.Set("locks", "frame", 1, s_number, Some<Precondition>(new Precondition.Absent()), s_term);
         Revision original = await first.Run(take).RunAsync(token);
-        await Expect.FailReasonAsync(second.Run(take), DataReason.Taken);
+        _ = await Expect.FailReasonAsync(second.Run(take), DataReason.Taken);
         clock.Advance(s_term);
         Revision renewed = await second.Run(take).RunAsync(token);
         _ = await second.Run(KeyValue.Remove("locks", "frame", Some<Precondition>(new Precondition.Matching(renewed)))).RunAsync(token);
-        clock.Advance(-s_term);
+        clock.Reset(Instant.FromUtc(2026, 1, 1, 0, 0));
         _ = await second.Run(take).RunAsync(token);
-        await Expect.FailReasonAsync(first.Run(KeyValue.Remove("locks", "frame", Some<Precondition>(new Precondition.Matching(original)))), DataReason.Conflict);
-        await Expect.FailReasonAsync(first.Run(take), DataReason.Taken);
+        _ = await Expect.FailReasonAsync(first.Run(KeyValue.Remove("locks", "frame", Some<Precondition>(new Precondition.Matching(original)))), DataReason.Conflict);
+        _ = await Expect.FailReasonAsync(first.Run(take), DataReason.Taken);
     }
 
     [Fact(Timeout = 60_000)]
@@ -103,18 +108,19 @@ public sealed class WorkerTests(PostgresCluster cluster) {
         await using Store store = await address.Open(PostgresCluster.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         using CancellationTokenSource cancel = CancellationTokenSource.CreateLinkedTokenSource(token);
-        Op<WriteOutcome<WorkId>> enqueue = Work.Enqueue("render", "frames", 12, s_number, 3, dedupe: new Dedupe("shot"));
+        Operation<WriteOutcome<WorkId>> enqueue = Work.Enqueue("render", "frames", 12, s_number, 3, dedupe: new Dedupe("shot"));
         TaskCompletionSource<WorkId> written = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<Unit> hold = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Task<Unit> pending = store.Run(Op.Transaction(transaction =>
+        Task<Unit> pending = store.Run(Operation.Transaction(transaction =>
             from item in transaction.Run(enqueue)
             from announced in IO.lift(() => written.SetResult(item.Value))
             from blocked in IO.liftAsync(env => hold.Task.WaitAsync(env.Token))
             select blocked)).RunAsync(cancel.Token).AsTask();
-        await Task.WhenAny(written.Task, pending).WaitAsync(token);
+        Assert.Same(written.Task, await Task.WhenAny(written.Task, pending).WaitAsync(token));
         await cancel.CancelAsync();
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
         WriteOutcome<WorkId> retry = await store.Run(enqueue).RunAsync(token);
+        Assert.False(retry.Deduplicated);
         Assert.NotEqual(await written.Task.WaitAsync(token), retry.Value);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand rows = db.CreateCommand("SELECT count(*) FROM store.work");

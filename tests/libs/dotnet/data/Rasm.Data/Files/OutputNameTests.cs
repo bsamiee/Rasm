@@ -1,4 +1,3 @@
-using System.Globalization;
 using CsCheck;
 using Rasm.Data.Files;
 using Rasm.Testing;
@@ -12,19 +11,34 @@ public sealed class OutputNameTests(Fixtures fixtures) {
         [NamePart.From("beauty").ThrowIfFail()], SequenceNumber.MinValue, FileExtension.Named("exr").ThrowIfFail());
 
     [Fact]
-    public Task TheWholeSequenceAdvancesOncePastTheHighestNumericVersionInItsOwnScope()
-        => Gen.Select(Gen.Int[1000, 99999], Gen.Int[1, 99999]).SampleAsync(async (latest, frame) => {
-            CancellationToken token = TestContext.Current.CancellationToken;
-            DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+    public async Task TheWholeSequenceAdvancesOncePastTheHighestNumericVersionInItsOwnScope() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
+        await Gen.Select(Gen.Int[1000, 99999], Gen.Int[1, 99999]).SampleAsync(async (latest, frame) => {
+            DirectoryInfo folder = root.CreateSubdirectory(Guid.NewGuid().ToString("N"));
             await File.WriteAllTextAsync(Path.Join(folder.FullName, $"SCENE_CAM_v{latest}_depth.0010.exr"), "", token);
             await File.WriteAllTextAsync(Path.Join(folder.FullName, "scene_cam_v999.exr"), "", token);
             await File.WriteAllTextAsync(Path.Join(folder.FullName, "scene_cam_far_v2147483647.exr"), "", token);
-            Seq<(OutputName Name, FilePath Path)> plan = await OutputName.Plan(FolderPath.From(folder.FullName).ThrowIfFail(), s_stem,
-                [s_frame, s_frame with { Number = SequenceNumber.From(frame).ThrowIfFail() }]).RunAsync(token);
+            FolderPath destination = FolderPath.From(folder.FullName).ThrowIfFail();
+            SequenceNumber last = SequenceNumber.From(frame).ThrowIfFail();
+            Seq<(OutputName Name, FilePath Path)> plan = await OutputName.Plan(destination, s_stem,
+                [s_frame, s_frame with { Number = last }]).RunAsync(token);
 
-            Assert.Equal(new[] { 0, frame }.Select(index => string.Create(CultureInfo.InvariantCulture, $"scene_cam_v{latest + 1}_beauty.{index:D4}.exr")),
-                plan.Map(static row => Path.GetFileName(row.Path.To())));
+            OutputVersioning.Pinned expected = new(OutputVersion.From(latest + 1).ThrowIfFail());
+            Assert.Equal(Seq(Some(SequenceNumber.MinValue), Some(last)), plan.Map(static row => row.Name.Number));
+            Assert.All(plan, row => Assert.Equal(expected, row.Name.Version));
+            Assert.NotEqual(plan[0].Path, plan[1].Path);
         }, iter: 20, threads: 1);
+    }
+
+    [Fact]
+    public async Task ACustomConventionCannotPlanOverAnExistingDirectoryWithDifferentCasing() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        _ = folder.CreateSubdirectory("SCENE-cam-rev000001-beauty.00.exr");
+        OutputConvention convention = OutputConvention.From('-', "rev", 6, 2).ThrowIfFail();
+        OutputName pinned = s_frame with { Version = new OutputVersioning.Pinned(OutputVersion.MinValue) };
+        _ = await Expect.FailReasonAsync(OutputName.Plan(FolderPath.From(folder.FullName).ThrowIfFail(), s_stem, [pinned], convention), DataReason.Taken);
+    }
 
     [Fact]
     public async Task AnExhaustedVersionSpaceCannotWrapOntoAnEarlierOutput() {

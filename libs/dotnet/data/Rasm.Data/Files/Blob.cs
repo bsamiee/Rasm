@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-using MessagePack;
 using NodaTime;
 
 namespace Rasm.Data.Files;
@@ -13,16 +11,19 @@ public enum PresignMethod {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[MessagePackObject(true)]
-public sealed record BlobHeaders(Option<string> ContentType = default, Option<string> ContentEncoding = default, Map<string, string> Metadata = default);
+public sealed record BlobHeaders(Option<string> ContentType = default, Option<string> ContentEncoding = default, Map<string, string> Metadata = default) {
+    public BlobHeaders Over(BlobHeaders fallback) {
+        FrozenSet<string> replaced = Metadata.Keys.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        return new(
+            ContentType | fallback.ContentType,
+            ContentEncoding | fallback.ContentEncoding,
+            fallback.Metadata.Filter((name, _) => !replaced.Contains(name)).AddOrUpdateRange(Metadata.Pairs));
+    }
+}
 
-[MessagePackObject(true)]
 public sealed record BlobMeta(string Key, long ByteCount, Option<ContentDigest> Digest, Revision Revision, Instant UpdatedAt, BlobHeaders Headers);
 
-[MessagePackObject(true)]
-[UnionTag<Full>(0)]
-[UnionTag<Verified>(1)]
-[UnionTag<Range>(2)]
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BlobRead {
     public sealed record Full : BlobRead;
 
@@ -31,9 +32,7 @@ public closed record BlobRead {
     public sealed record Range(long Offset, Option<long> Length = default) : BlobRead;
 }
 
-[MessagePackObject(true)]
-[UnionTag<Named>(0)]
-[UnionTag<ContentAddressed>(1)]
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record BlobTarget {
     public sealed record Named(string Key) : BlobTarget;
 
@@ -50,92 +49,50 @@ public closed record BlobSource {
     public sealed record Stored(string Key) : BlobSource;
 }
 
-[MessagePackObject(true)]
 public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Digest, Option<(ulong VolumeId, ulong FileId)> FileId = default,
-    Option<Revision> Revision = default) {
-    internal static IO<(ContentDigest Digest, long ByteCount)> Hashed(FilePath path, DigestKind digest)
-        => (from file in path.Opened()
-            from hashing in use(() => new DigestStream(file, digest))
-            from copied in IO.liftAsync(env => hashing.CopyToAsync(Stream.Null, env.Token).ToUnit())
-            select (hashing.Digest, ByteCount: hashing.Position))
-            .Bracket();
-
-    internal IO<bool> Owns(FilePath path)
-        => from identity in FilePublication.Identity(path)
-           from length in IO.lift(() => new FileInfo(path) switch {
-               { Exists: true } info => Some(info.Length),
-               _ => Option<long>.None,
-           })
-           from owned in iff(
-                   length == Some(ByteCount) && (identity.IsNone || FileId.IsNone || identity == FileId),
-                   Hashed(path, Digest.Kind).Map(hashed => hashed.Digest == Digest),
-                   IO.pure(value: false))
-               .As()
-           select owned;
-}
-
-[MessagePackObject(true)]
-public sealed record StageEntry(string RelativeName, string StagedKey, string DestinationKey);
-
-[MessagePackObject(true)]
-public sealed record StageManifest(Guid StageId, string StagePrefix, Seq<StageEntry> Entries, StageState State) {
-    public Op<StageManifest> Seal(DigestKind digest) => new Planned<StageManifest>(Idempotent: true, (target, _) => target.SealStage(StageId, StagePrefix, digest));
-
-    public Op<StageManifest> Commit(Option<Precondition> when = default)
-        => new Planned<StageManifest>(Idempotent: true, (target, _) => target.CommitStage(StageId, StagePrefix, when));
-
-    public Op<Unit> Discard() => new Planned<Unit>(Idempotent: true, (target, _) => target.DiscardStage(StageId, StagePrefix));
-}
-
-[MessagePackObject(true)]
-[UnionTag<Prepared>(0)]
-[UnionTag<Sealed>(1)]
-[UnionTag<Committed>(2)]
-[JsonPolymorphic(TypeDiscriminatorPropertyName = "state")]
-[JsonDerivedType(typeof(Prepared), nameof(Prepared))]
-[JsonDerivedType(typeof(Sealed), nameof(Sealed))]
-[JsonDerivedType(typeof(Committed), nameof(Committed))]
-public closed record StageState {
-    public sealed record Prepared : StageState;
-
-    public sealed record Sealed(Seq<FileReceipt> Receipts) : StageState;
-
-    public sealed record Committed(Seq<FileReceipt> Receipts) : StageState;
-}
+    Option<Revision> Revision = default);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Blob {
-    public static Op<Option<BlobMeta>> Head(string key) => new Planned<Option<BlobMeta>>(Idempotent: true, (target, _) => target.HeadBlob(key));
+    public static Operation<Option<BlobMeta>> Head(string key) => new(Replay.Idempotent, (target, _, _) => target.HeadBlob(key));
 
-    public static Op<Option<T>> Read<T>(string key, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default)
-        => Fault.Unless(read.ForAll(static held => held switch {
-            BlobRead.Range { Offset: var offset, Length: var length } => offset >= 0 && length.ForAll(static count => count > 0),
-            BlobRead.Full or BlobRead.Verified => true,
-        }), DataReason.RangeNotSatisfiable, (Key: key, Read: read))
-            .Hooked(idempotent: true, (target, _) => target.ReadBlob(key, read.IfNone(static () => new BlobRead.Full())).Then(found => found
-                .Traverse(held => useAsync(IO.pure(held.Content)).Bind(content => consume(held.Meta, content)).Bracket())
-                .As()));
+    public static Operation<Option<T>> Read<T>(string key, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default)
+        => new(Replay.Idempotent, (target, scope, _) =>
+            from supported in Streaming(target, scope, None)
+            from valid in Fault.Unless(
+                read.ForAll(static held => held is not BlobRead.Range range || (range.Offset >= 0 && range.Length.ForAll(static count => count > 0))),
+                DataReason.RangeNotSatisfiable,
+                (Key: key, Read: read))
+            from plan in target.ReadBlob(key, read.IfNone(static () => new BlobRead.Full())).Then(found => Consumed(found, consume))
+            select plan);
 
-    public static Op<WriteOutcome<FileReceipt>> Write(BlobTarget target, BlobSource source, Option<BlobHeaders> headers = default, Option<Precondition> when = default)
-        => new Planned<WriteOutcome<FileReceipt>>(target is BlobTarget.ContentAddressed || when.IsNone, (store, _) => store.WriteBlob(
-            target,
-            source,
-            headers.IfNone(static () => new BlobHeaders()),
-            when));
+    public static Operation<WriteOutcome<FileReceipt>> Write(BlobTarget target, BlobSource source, Option<BlobHeaders> headers = default, Option<Precondition> when = default)
+        => new(
+            when.IsNone ? Replay.Idempotent : Replay.Atomic,
+            (store, scope, _) =>
+                from writable in Scope.Writable(scope)
+                from valid in Fault.Unless(target is not BlobTarget.ContentAddressed || when.IsNone, DataReason.Invalid, (Target: target, When: when))
+                from allowed in Precondition.Revisioned(when)
+                from matching in Precondition.MatchingAllowed(store, scope, when)
+                from supported in Streaming(store, scope, Some(source))
+                from plan in store.WriteBlob(target, source, headers.IfNone(static () => new BlobHeaders()), when)
+                select plan);
 
-    public static Op<bool> Delete(string key, Option<Precondition> when = default) => Precondition.Deleting(when, target => target.DeleteBlob(key, when));
+    public static Operation<bool> Delete(string key, Option<Precondition> when = default) => Precondition.Delete(when, target => target.DeleteBlob(key, when));
 
-    public static Op<Seq<BlobMeta>> List(Option<Page> page = default) => Page.Listed(page, static (target, stated) => target.ListBlobs(stated));
+    public static Operation<Seq<BlobMeta>> List(Option<Page> page = default) => Page.Listed(page, static (target, stated) => target.ListBlobs(stated));
 
-    public static Op<Uri> Presign(string key, PresignMethod method, NodaTime.Duration expiry)
-        => new Planned<Uri>(Idempotent: true, (target, _) => target.PresignBlob(key, method, expiry));
-}
+    public static Operation<Uri> Presign(string key, PresignMethod method, NodaTime.Duration expiry)
+        => Fault.Unless(expiry > NodaTime.Duration.Zero, DataReason.Invalid, (Key: key, Expiry: expiry)).Reading((target, _) => target.PresignBlob(key, method, expiry));
 
-public static class StagedSet {
-    public static Op<StageManifest> Prepare(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries)
-        => new Planned<StageManifest>(Idempotent: true, (target, _) => target.PrepareStage(stageId, prefix, entries));
+    private static Fin<Unit> Streaming(StoreInterpreter target, Option<Scope> scope, Option<BlobSource> source)
+        => Fault.Unless(
+            scope.IsNone || source.Exists(static held => held is BlobSource.Bytes or BlobSource.Stored)
+                || (scope.Exists(static held => held is Scope.Batch) && target.Capabilities.HasFlag(StoreCapabilities.BatchStreams)),
+            DataReason.Unsupported,
+            (Engine: target.GetType(), Scope: scope));
 
-    public static Op<Seq<StageManifest>> Recover(string prefix, Option<Precondition> when = default, Option<NodaTime.Duration> staleAfter = default)
-        => new Planned<Seq<StageManifest>>(Idempotent: true, (target, _) => target.RecoverStages(prefix, when, staleAfter));
+    private static IO<Option<T>> Consumed<T>(Option<(BlobMeta Meta, Stream Content)> found, Func<BlobMeta, Stream, IO<T>> consume)
+        => found.Traverse(held => useAsync(IO.pure(held.Content)).Bind(content => consume(held.Meta, content)).Bracket()).As();
 }

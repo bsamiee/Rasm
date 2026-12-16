@@ -1,7 +1,6 @@
-using MessagePack;
 using NodaTime;
 
-namespace Rasm.Data.Documents;
+namespace Rasm.Data;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,24 +14,25 @@ public enum ChangeKind {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[MessagePackObject(true)]
 public sealed record ChangeNotice(string Channel, string Key, ChangeKind Kind, Option<string> Data, Instant At) {
-    public static Op<Source<ChangeNotice>> Watch(string channel, Option<string> prefix = default)
-        => new Planned<Source<ChangeNotice>>(Idempotent: false, (target, scope) => Fault
+    public bool Matches(Option<string> prefix) => Kind is ChangeKind.Invalidated or ChangeKind.Channel || prefix.ForAll(stated => Key.StartsWith(stated, StringComparison.Ordinal));
+
+    public static Operation<Source<ChangeNotice>> Watch(string channel, Option<string> prefix = default)
+        => new(Replay.Idempotent, (target, scope, _) => Fault
             .Unless(scope.IsNone, DataReason.Unsupported, (Channel: channel, Scope: scope))
             .Bind(_ => target.Watch(channel, prefix)));
 
-    public static Op<Source<ChangeNotice>> Follow(string subscriber, Seq<string> channels)
-        => new Planned<Source<ChangeNotice>>(Idempotent: true, (target, scope) => (
+    public static Operation<Source<ChangeNotice>> Follow(string subscriber, Seq<string> channels)
+        => new(Replay.Idempotent, (target, scope, _) => (
                 Fault.Unless(scope.IsNone, DataReason.Unsupported, (Subscriber: subscriber, Scope: scope)),
                 Fault.Unless(!string.IsNullOrWhiteSpace(subscriber) && !channels.IsEmpty, DataReason.Invalid, (Subscriber: subscriber, Channels: channels)))
             .Apply(static (_, _) => unit)
             .As()
             .Bind(_ => target.Follow(subscriber, channels)));
 
-    public static Op<Option<long>> Publish(string channel, string message) => new Planned<Option<long>>(Idempotent: false, (target, _) => target.Publish(channel, message));
+    public static Operation<Option<long>> Publish(string channel, string message) => Operation.Write(Replay.Atomic, target => target.Publish(channel, message));
 
-    public static IO<LiveView<T>> Bind<T>(Store store, Op<Seq<T>> read, string channel, Func<T, string> keyOf, Func<T, Op<Unit>> write, Option<string> prefix = default)
+    public static IO<LiveView<T>> Bind<T>(Store store, Operation<Seq<T>> read, string channel, Func<T, string> keyOf, Func<T, Operation<Unit>> write, Option<string> prefix = default)
         => from notices in store.Run(Watch(channel, prefix))
            from rows in store.Run(read)
            from view in new LiveView<T>(store, read, keyOf, write, rows).Watching(notices)
@@ -46,15 +46,15 @@ public sealed class LiveView<T> : IAsyncDisposable {
     // --- [STATE]
 
     private readonly Store _store;
-    private readonly Op<Seq<T>> _read;
+    private readonly Operation<Seq<T>> _read;
     private readonly Func<T, string> _keyOf;
-    private readonly Func<T, Op<Unit>> _write;
+    private readonly Func<T, Operation<Unit>> _write;
     private readonly Atom<Seq<T>> _rows;
     private readonly Atom<Option<ForkIO<Unit>>> _watch = Atom(Option<ForkIO<Unit>>.None);
     private readonly Action<Unit> _raise = static _ => { };
     private readonly Event<Unit> _ticks;
 
-    internal LiveView(Store store, Op<Seq<T>> read, Func<T, string> keyOf, Func<T, Op<Unit>> write, Seq<T> rows) {
+    internal LiveView(Store store, Operation<Seq<T>> read, Func<T, string> keyOf, Func<T, Operation<Unit>> write, Seq<T> rows) {
         (_store, _read, _keyOf, _write, _rows) = (store, read, keyOf, write, Atom(rows));
         _ticks = new Event<Unit>(ref _raise);
     }
@@ -68,18 +68,18 @@ public sealed class LiveView<T> : IAsyncDisposable {
     // --- [WRITES]
 
     public IO<Unit> Apply(Func<T, Fin<T>> change, Option<string> key = default)
-        => from changed in IO.lift(() => _rows.Value
-               .Traverse(row => key.ForAll(chosen => string.Equals(_keyOf(row), chosen, StringComparison.Ordinal))
-                   ? change(row).Map(static next => (Row: next, Changed: true))
-                   : (Row: row, Changed: false))
-               .As())
-           from written in _store.Run(changed.Filter(static row => row.Changed).Traverse(row => _write(row.Row)).As())
-           from held in Held(changed.Map(static row => row.Row))
+        => from rows in Read
+           from edits in IO.lift(rows.Traverse(row => Edit(row, change, key)).As())
+           from written in _store.Run(edits.Somes().Traverse(_write).As())
+           from held in Held(rows.Zip(edits, static (row, edit) => edit.IfNone(row)))
            select held;
+
+    private Fin<Option<T>> Edit(T row, Func<T, Fin<T>> change, Option<string> key)
+        => key.ForAll(chosen => string.Equals(_keyOf(row), chosen, StringComparison.Ordinal)) ? change(row).Map(Some) : Option<T>.None;
 
     // --- [LIFECYCLE]
 
-    public ValueTask DisposeAsync() => new(_watch.Value.Traverse(static watch => watch.Cancel).As().Bind(_ => IO.lift(fun(_ticks.Dispose))).RunAsync().AsTask());
+    public ValueTask DisposeAsync() => new(_watch.Value.Traverse(static watch => watch.Cancel).As().Ensuring(IO.lift(fun(_ticks.Dispose))).RunAsync().AsTask());
 
     internal IO<LiveView<T>> Watching(Source<ChangeNotice> notices)
         => notices

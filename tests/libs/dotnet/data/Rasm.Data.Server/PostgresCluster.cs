@@ -5,6 +5,7 @@ using DotNet.Testcontainers.Containers;
 using DotNet.Testcontainers.Networks;
 using NodaTime;
 using Npgsql;
+using NpgsqlTypes;
 using Rasm.Data.Records;
 using Rasm.Data.Server.Postgres;
 using Testcontainers.PostgreSql;
@@ -55,14 +56,14 @@ public sealed class PostgresCluster : IAsyncLifetime {
         await _network.CreateAsync(token);
         PostgreSqlBuilder node = new PostgreSqlBuilder("pgvector/pgvector:1.0.0-pg19-trixie")
             .WithNetwork(_network)
-            .WithResourceMapping(deb.ToArray(), "/tmp/search.deb")
+            .WithResourceMapping(deb.ToArray(), FilePath.Of("/tmp/search.deb"))
             .WithCommand("-c", "fsync=on", "-c", "full_page_writes=on", "-c", "synchronous_commit=on",
                 "-c", "wal_level=logical", "-c", "max_prepared_transactions=8", "-c", "max_parallel_maintenance_workers=0",
                 "-c", "shared_preload_libraries=pg_textsearch");
         _nodes = [
             node.WithNetworkAliases("primary")
                 .WithResourceMapping("echo 'host replication all all scram-sha-256' >> \"$PGDATA/pg_hba.conf\"\n"u8.ToArray(),
-                    "/docker-entrypoint-initdb.d/replication.sh")
+                    FilePath.Of("/docker-entrypoint-initdb.d/replication.sh"))
                 .WithEntrypoint("bash", "-ec", """
                     dpkg-deb -x /tmp/search.deb /
                     exec docker-entrypoint.sh postgres "$@"
@@ -86,6 +87,17 @@ public sealed class PostgresCluster : IAsyncLifetime {
         _ = await create.ExecuteNonQueryAsync(token);
         string connection = new NpgsqlConnectionStringBuilder(_nodes[0].GetConnectionString()) { Database = name }.ConnectionString;
         return (connection, new PostgresAddress(new PostgresConnections(connection)) { Schema = schema });
+    }
+
+    public async Task<(string Direct, PostgresAddress Address)> ReplicatedAsync(CancellationToken token, Option<StoreSchema> schema = default) {
+        var (direct, address) = await DatabaseAsync(token, schema);
+        await using NpgsqlDataSource primary = NpgsqlDataSource.Create(direct);
+        await using NpgsqlCommand position = primary.CreateCommand("SELECT pg_current_wal_insert_lsn()");
+        var created = Assert.IsType<NpgsqlLogSequenceNumber>(await position.ExecuteScalarAsync(token));
+        await using NpgsqlDataSource replica = NpgsqlDataSource.Create(Standby);
+        await using NpgsqlCommand catchUp = replica.CreateCommand($"WAIT FOR LSN '{created}' WITH (TIMEOUT '10s')");
+        _ = await catchUp.ExecuteNonQueryAsync(token);
+        return (direct, address with { Connections = Routes(direct) });
     }
 
     public PostgresConnections Routes(string direct) {

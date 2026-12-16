@@ -1,9 +1,11 @@
 using System.Linq.Expressions;
 using System.Reflection;
+using LinqToDB;
 using LinqToDB.Data;
+using LinqToDB.Expressions;
+using LinqToDB.Internal.Mapping;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
-using MessagePack;
 using NodaTime;
 
 namespace Rasm.Data.Records;
@@ -14,6 +16,11 @@ public enum SchemaMode {
     PlanOnly,
     ApplySafe,
     ApplyAllowRebuild,
+}
+
+public enum MaintenanceMode {
+    Inspect,
+    Apply,
 }
 
 public enum IndexKind {
@@ -124,11 +131,7 @@ public closed record Retirement<T> where T : class {
     public sealed record RetypedColumn(ColumnRef<T> Column) : Retirement<T>;
 }
 
-[MessagePackObject(true)]
-[UnionTag<Create>(0)]
-[UnionTag<Alter>(1)]
-[UnionTag<Rebuild>(2)]
-[UnionTag<Hazard>(3)]
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SchemaStep(string ObjectName) {
     public sealed record Create(string ObjectName, string Sql) : SchemaStep(ObjectName);
 
@@ -137,6 +140,19 @@ public closed record SchemaStep(string ObjectName) {
     public sealed record Rebuild(string ObjectName, Seq<string> Sql) : SchemaStep(ObjectName);
 
     public sealed record Hazard(string ObjectName, string Reason) : SchemaStep(ObjectName);
+}
+
+public sealed record Retention(Option<NodaTime.Duration> FinishedWork = default, Option<NodaTime.Duration> SilentSubscribers = default);
+
+[TypeShape(InferClosedTypePolymorphism = true)]
+public closed record MaintenanceStep(string Subject) {
+    public sealed record Created(string Subject) : MaintenanceStep(Subject);
+
+    public sealed record Removed(string Subject, long Count) : MaintenanceStep(Subject);
+
+    public sealed record Rebuilt(string Subject) : MaintenanceStep(Subject);
+
+    public sealed record Finding(string Subject, string Reason, Option<string> Remedy = default) : MaintenanceStep(Subject);
 }
 
 public abstract class EntityReader<TResult> {
@@ -158,7 +174,9 @@ public sealed class StoreSchema {
                     .Bind(static column => Optioned(column.PropertyType).ToSeq().Add(column.PropertyType))
                     .Map(static type => Nullable.GetUnderlyingType(type) ?? type)
                     .Distinct()
-                    .Choose(static column => Optioned(column).Map(static inner => (Family: inner.IsValueType ? s_valued : s_referenced, Arguments: new[] { inner }))
+                    .Choose(static column => Optioned(column)
+                            .Filter(static inner => Nullable.GetUnderlyingType(inner) is null)
+                            .Map(static inner => (Family: inner.IsValueType ? s_valued : s_referenced, Arguments: new[] { inner }))
                         || StoreCodec.KeyedBy(column).Map(static arguments => (Family: s_keyed, Arguments: arguments)))
                     .Map(static closing => StoreCodec.Closed<Func<MappingSchema, MappingSchema>>(closing.Family, closing.Arguments))
                     .Fold(new MappingSchema(), static (mapping, register) => register(mapping))),
@@ -181,8 +199,23 @@ public sealed class StoreSchema {
 
     public Option<Seq<SchemaSpec<T>>> Specs<T>() where T : class => _entries.Choose(static entry => entry is Entry<T> held ? Some(held.Specs) : None).Head;
 
-    public static Op<Seq<SchemaStep>> Reconcile(SchemaMode mode)
-        => new Planned<Seq<SchemaStep>>(Idempotent: true, (target, scope) => Fault.Unless(scope.IsNone, DataReason.Unsupported, (Mode: mode, Scope: scope)).Bind(_ => target.Reconcile(mode)));
+    public static Operation<Seq<SchemaStep>> Reconcile(SchemaMode mode)
+        => new(Replay.Idempotent, (target, scope, _) => Fault.Unless(scope.IsNone, DataReason.Unsupported, (Mode: mode, Scope: scope)).Bind(_ => target.Reconcile(mode)));
+
+    public static Fin<Seq<SchemaStep>> Gate(SchemaMode mode, Seq<SchemaStep> steps)
+        => Fault.Unless(
+            mode switch {
+                SchemaMode.PlanOnly => true,
+                SchemaMode.ApplySafe => !steps.Exists(static step => step is SchemaStep.Hazard or SchemaStep.Rebuild),
+                SchemaMode.ApplyAllowRebuild => !steps.Exists(static step => step is SchemaStep.Hazard),
+            },
+            DataReason.SchemaBlocked,
+            steps).Map(_ => steps);
+
+    internal static Type Underlying(Type column) {
+        Type held = Optioned(column).IfNone(column);
+        return Nullable.GetUnderlyingType(held) ?? held;
+    }
 
     private static Option<Type> Optioned(Type column)
         => column.IsGenericType && column.GetGenericTypeDefinition() == typeof(Option<>) ? Some(column.GenericTypeArguments[0]) : None;
@@ -213,7 +246,7 @@ public sealed class StoreSchema {
             .Map(static stage => stage.IsValueType && Nullable.GetUnderlyingType(stage) is null ? typeof(Nullable<>).MakeGenericType(stage) : stage));
     }
 
-    private sealed record Conversion(LambdaExpression ToProviderExpression, LambdaExpression FromProviderExpression) : IValueConverter {
+    private sealed record Conversion(LambdaExpression ToProviderExpression, LambdaExpression FromProviderExpression) : IValueConverter, IStorageTransparentConverter {
         public bool HandlesNulls => true;
 
         internal static Option<Conversion> Of(MappingSchema mapping, Seq<Type> stages)
@@ -224,8 +257,10 @@ public sealed class StoreSchema {
         private static Option<LambdaExpression> Joined(MappingSchema mapping, Seq<Type> stages)
             => stages
                 .Zip(stages.Tail)
-                .Choose(step => Optional(mapping.GetConvertExpression(step.First, step.Second)))
-                .Fold(Option<LambdaExpression>.None, static (joined, step) => joined.Map(first => Expression.Lambda(Expression.Invoke(step, first.Body), first.Parameters)) || Some(step));
+                .Traverse(step => Optional(mapping.GetConvertExpression(step.First, step.Second)))
+                .As()
+                .Bind(static steps => steps.Head.Map(first => steps.Tail.Fold(first, static (joined, step) =>
+                    Expression.Lambda(step.Body.Replace(step.Parameters[0], joined.Body), joined.Parameters))));
     }
 
     private abstract record Entry {
@@ -237,27 +272,34 @@ public sealed class StoreSchema {
     }
 
     private sealed record Entry<T>(Action<EntityMappingBuilder<T>> Map, Seq<SchemaSpec<T>> Specs, Seq<Retirement<T>> Retirements) : Entry where T : class {
-        internal override Seq<PropertyInfo> Columns => toSeq(typeof(T).GetProperties(BindingFlags.Instance | BindingFlags.Public));
+        internal override Seq<PropertyInfo> Columns => ColumnRef<T>.Properties;
 
         internal override TResult Accept<TResult>(EntityReader<TResult> reader) => reader.Read(Specs, Retirements);
 
-        internal override FluentMappingBuilder Mapped(FluentMappingBuilder fluent)
-            => fun(Map)(Specs
+        internal override FluentMappingBuilder Mapped(FluentMappingBuilder fluent) {
+            NullabilityInfoContext nullability = new();
+            return fun(Map)(Specs
                     .Choose(static spec => spec.Generated)
                     .Fold(fluent.Entity<T>(), static (entity, column) => entity.Property(column.Selector).HasSkipOnInsert().HasSkipOnUpdate().Entity<T>()))
                 .Return(() => Columns
-                    .Filter(static column => !column.PropertyType.IsValueType && new NullabilityInfoContext().Create(column).ReadState is NullabilityState.NotNull)
+                    .Filter(column => !column.PropertyType.IsValueType && nullability.Create(column).ReadState is NullabilityState.NotNull)
                     .Fold(
                         Columns
                             .Choose(column => Conversion.Of(fluent.MappingSchema, Stages(column.PropertyType)).Map(conversion => (Column: column, Conversion: conversion)))
                             .Fold(fluent, static (held, row) => held.HasAttribute(row.Column, new ValueConverterAttribute { ValueConverter = row.Conversion })),
                         static (held, column) => held.HasAttribute(column, new NotNullAttribute())));
+        }
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class StoreMapping {
+    extension(ColumnDescriptor column) {
+        internal bool IsText => Enum.TryParse(column.DbType, ignoreCase: true, out DataType type)
+            && type is DataType.NVarChar or DataType.VarChar or DataType.Text or DataType.NChar or DataType.Char;
+    }
+
     extension(EntityDescriptor entity) {
         public Seq<ColumnDescriptor> PrimaryKey => toSeq(entity.Columns.Where(static column => column.IsPrimaryKey).OrderBy(static column => column.PrimaryKeyOrder)).Strict();
 
@@ -281,4 +323,16 @@ public static class SchemaSpec {
             columns.Map(static pair => (pair.From, To: pair.To.MemberName)),
             onDelete,
             period.Map(static pair => (pair.From, To: pair.To.MemberName)));
+}
+
+public static class Maintenance {
+    public static Operation<Seq<MaintenanceStep>> Run(MaintenanceMode mode, Retention retention)
+        => new(Replay.Idempotent, (target, scope, _) => Fault
+            .Unless(scope.IsNone, DataReason.Unsupported, (Mode: mode, Scope: scope))
+            .Bind(_ => Fault.Unless(
+                retention.FinishedWork.ForAll(static span => span >= NodaTime.Duration.Zero)
+                    && retention.SilentSubscribers.ForAll(static span => span >= NodaTime.Duration.Zero),
+                DataReason.Invalid,
+                retention))
+            .Bind(_ => target.Maintain(mode, retention)));
 }

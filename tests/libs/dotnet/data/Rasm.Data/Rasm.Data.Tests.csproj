@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup Label="Package Metadata">
-        <Description>Storage contracts across files, object stores, caches and the remote wire</Description>
+        <Description>Storage contracts across files, object stores, PostgreSQL, caches and the remote wire</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Target Framework">
@@ -9,6 +9,7 @@
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Streaming" />
     </ItemGroup>
 
     <ItemGroup Label="Time">
@@ -20,18 +21,25 @@
     </ItemGroup>
 
     <ItemGroup Label="Serialization">
-        <PackageReference Include="System.Formats.Cbor" />
+        <PackageReference Include="Nerdbank.MessagePack" />
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">
         <PackageReference Include="AWSSDK.Core" />
         <PackageReference Include="AWSSDK.S3" />
+        <PackageReference Include="linq2db" PrivateAssets="analyzers" />
+        <PackageReference Include="Npgsql" />
     </ItemGroup>
 
     <ItemGroup Label="Testing">
+        <Compile Include="../../../../support/dotnet/Data/ValkeyServers.cs" Link="ValkeyServers.cs" />
+        <Compile Include="../Rasm.Data.S3/Buckets.cs" Link="Files/Buckets.cs" />
+        <Compile Include="../Rasm.Data.Server/PostgresCluster.cs" Link="PostgresCluster.cs" />
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <PackageReference Include="CsCheck" />
+        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="Testcontainers" />
+        <PackageReference Include="Testcontainers.PostgreSql" />
         <PackageReference Include="Testcontainers.Redis" />
     </ItemGroup>
 
