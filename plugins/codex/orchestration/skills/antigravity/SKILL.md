@@ -5,7 +5,7 @@ description: "Use when the user asks to run a task with the Antigravity CLI (`ag
 
 # [DELEGATE_ANTIGRAVITY]
 
-`agy -p` runs Google's Antigravity agent headless in the current folder. It reads `~/.gemini/AGENTS.md` on every run, so a brief states the job and never the tools or rules that file holds.
+`agy -p` runs Google's Antigravity agent headless in the current folder. It reads `~/.gemini/AGENTS.md` on every run, so a brief states the job and never the tools or rules that file holds. Work spanning a package or product goes through a planning swarm and a building swarm on one conversation.
 
 ## [01]-[JOBS]
 
@@ -23,8 +23,10 @@ Every job runs on `gemini-4-neon`:
 |  [08]   | Review              | Defects in a diff or module as `path:line` findings                           | `xhigh`  |
 |  [09]   | Draft               | Prose for outside readers from supplied facts: announcement, README, notes    | `high`   |
 |  [10]   | Hard second opinion | One difficult design or security question for a different model family        | `xhigh`  |
+|  [11]   | Plan                | Package or product mapped by a swarm, written as a plan and its sub-plans     | Setting  |
+|  [12]   | Rebuild             | Approved plan built by a swarm on the conversation that planned it            | Setting  |
 
-Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Build, Grind, Make images, and Draft write, every other job reads, and findings go to a fresh write run.
+Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Build, Grind, Make images, Draft, and Rebuild write, Plan writes its plan files alone, every other job reads, and findings go to a fresh write run.
 
 Build and Grind take parallel work and problems this session stalled on. Quick questions, edits to files this session is editing, and anything waited on stay here: a run takes minutes.
 
@@ -41,7 +43,8 @@ agy -p "$(cat <brief>)" --disable-slash-commands --model gemini-4-neon --effort 
 - Results: `~/.gemini/antigravity-cli/brain/<conversation_id>/.system_generated/tasks/` holds workflow agent results, one failure cancels the rest
 - Model: `agy models` lists slugs, a base name (`gemini-4-neon`) takes medium effort
 - Effort: `--effort <level>` picks a base name's variant, Neon and Hydrogen alone have `xhigh`, Orchestrator slugs take none
-- Orchestrator: `gemini-pro-orchestrator` slugs plan on their named model (Carbon when unnamed) and edit on Gemini 4 Hydrogen
+- Orchestrator: `gemini-pro-orchestrator` slugs open each turn with a read-only plan on their named model (Carbon unnamed), then an executor edits
+- Executor: Gemini 4 Hydrogen unless `--settings` names another, and one model at one effort in both roles runs as that model alone
 - Refusal: an unknown slug, an `--effort` the model lacks, or one conflicting with the slug's suffix exits 1 with no fallback
 - Quota: `agy -p /usage --output-format json` costs no turn and returns `remaining_fraction` per model group for 5h and weekly windows
 - Data: `--json-schema '<schema>'` or a schema file returns the answer in `.structured_output`, the schema root is `"type":"object"`
@@ -54,13 +57,64 @@ agy -p "$(cat <brief>)" --disable-slash-commands --model gemini-4-neon --effort 
 
 One process answers many prompts with `--input-format stream-json --output-format stream-json`: each stdin line `{"event":"user","message":{"content":"<prompt>"}}` returns one `result` event, and closing stdin ends the run.
 
-Slash commands opening a `-p` prompt start a turn without `--disable-slash-commands`:
-- `/goal <objective>` re-prompts the agent to audit its work until it answers `<!-- GOAL_COMPLETE -->`, with no turn limit
-- `/boost <task>` sends a coding or investigation task to an agent until its work checks out
-- `/swarm <task>` runs agents on the run's model, each in its own conversation, over a shared message board
-- `/run-workflow <task>` has the agent write a Python script that runs agents in parallel or in stages and merges results
+Slash commands opening a `-p` prompt start a turn without `--disable-slash-commands`, and commands stack in the order written (`/plan /swarm <task>`):
 
-## [03]-[BRIEF]
+| [INDEX] | [COMMAND]       | [TURN]                                                                    | [TAKES]                                  |
+| :-----: | :-------------- | :------------------------------------------------------------------------ | :--------------------------------------- |
+|  [01]   | `/plan`         | Reads, writes a plan, and ends for approval under every review setting    | Work with an open shape                  |
+|  [02]   | `/swarm`        | Conversation coordinates named workers over one shared message board      | Broad work in separate parts             |
+|  [03]   | `/run-workflow` | Agent writes a Python script running agents in stages and merging results | One step repeated over many items        |
+|  [04]   | `/boost`        | Workers attack and fix one solution until it holds                        | One hard fault, race, or algorithm       |
+|  [05]   | `/goal`         | Agent audits its work until it answers `<!-- GOAL_COMPLETE -->`           | One long objective with a done condition |
+|  [06]   | `/teamwork`     | Teams run milestones on Hydrogen in a project folder of their own         | Campaigns a benchmark or proof decides   |
+
+## [03]-[LARGE_WORK]
+
+Plan and Rebuild share one conversation, so the swarm that mapped the code builds it:
+1. Foundation: this session writes one file in an ignored folder: goal, settled decisions, open questions, known faults, reading list, quality
+2. Plan: `/plan /swarm` maps from that file and writes `plan.md` with one sub-plan a concept beside it
+3. Review: this session reads every plan file against the foundation, corrections going to the same conversation under `/plan`
+4. Rebuild: `/swarm` on the same conversation builds the approved plan
+
+```bash
+agy -p "$(cat <brief>)" [--conversation <id>] --model gemini-pro-orchestrator-neon --settings '{"orchestrator":{"planner":"Gemini 4 Neon (XHigh)","executor":"Gemini 4 Neon (High)"}}' --output-format json --print-timeout 150m > <result.json>
+```
+
+Plan brief:
+
+```text
+/plan /swarm Plan <work>. Its foundation is `<foundation>`: settled, and read first by every member.
+
+Map with 4 to 12 read-only workers, as many as there are separate questions: some read a part of the code whole with its callers, others a package to the
+depth of its public API, and one the strongest designs outside. They post decisions with the line or member that proves them and settle disagreements on
+the board. Change no source.
+
+Then write in `<dir>`, and nothing else:
+- `plan.md`: what the result is, its types with signatures, who owns what, the file tree, and the sub-plans in build order with what runs side by side
+- `NN-<concept>.md`, one a concept: signatures, the calls that replace hand-written parts, files created, changed, and deleted, callers moved, and cases
+  to get right. A worker builds from `plan.md` and its own sub-plan alone
+
+Every line is something to build or a decision that binds it. Leave out how you know, what you read, what was weighed, and any summary.
+
+Last, a worker who wrote none of it attacks the plan for a concept that could go, a package member it missed, a capability it loses, and a line no builder
+needs, and what falls is rebuilt.
+```
+
+Rebuild brief:
+
+```text
+/swarm The plan in `<dir>` is approved, with these changes: <changes>. Build it whole, one owner a file, sub-plans in the order `plan.md` gives. Each worker
+reads `plan.md`, its sub-plan, and every file it touches whole. No commit. End with what stands and what differs from the plan.
+```
+
+- Approval: a plan run exits `0` with no source changed, and a rebuild without `--conversation` starts with nothing the plan mapped
+- Files: a plan lands beside the conversation's logs unless its brief names a folder
+- Models: workers run on the conversation's model, so each worker of an orchestrator run plans on its planner and edits on its executor
+- Workspace: workers share the checkout, and one owner a file keeps the coordinator from giving them copies of it
+- Quota: every worker draws on one account, and a member out of quota pauses until a new post reaches it, so `/usage` runs before each swarm
+- Account: a run keeps the login it opened with, and a login changed later reaches the next run
+
+## [04]-[BRIEF]
 
 - Material first, question last: paths to the files, then what is wanted from them
 - Answer form: a table of timecodes, `path:line` findings, a file written to a named path, a verdict with its evidence and doubts
@@ -73,7 +127,7 @@ Slash commands opening a `-p` prompt start a turn without `--disable-slash-comma
 - For a grind, the done condition, a minimum number of passes, and a state file it rewrites each pass with the open problems
 - Headless runs ask nothing: `agy` decides each open choice itself, so the brief states every choice that matters
 
-## [04]-[RESULT]
+## [05]-[RESULT]
 
 | [INDEX] | [EXIT] | [MEANS]                                                                            |
 | :-----: | :----- | :--------------------------------------------------------------------------------- |

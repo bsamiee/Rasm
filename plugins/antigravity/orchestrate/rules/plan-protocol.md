@@ -10,10 +10,11 @@ Phased discovery, focused interview, and zero-decision specification before writ
 ## [01]-[WHOLE_SOURCE_DISCOVERY]
 
 - Read target files, siblings, consumers, and full installed SDK, package, and host public APIs whole (newest release, prereleases included)
-- Fan out multi-package or external ecosystem discovery in parallel via `run_workflow` or direct read-only `invoke_subagent` calls
+- On `/plan /swarm`, map with 4 to 12 read-only workers, one a question: part of the code with its callers, a package API, outside designs
+- Fan out other multi-package or external ecosystem discovery in parallel via `run_workflow` or direct read-only `invoke_subagent` calls
 - Examine strongest external peers and primary standards before selecting architecture
 - Audit repository root and touched trees per `engineering-core.md` (`ls -la`, dotfiles, residue, folder smells)
-- Record verified constraints and refuted approaches in an Answer-Agnostic Pitfall Registry for downstream phases
+- Settle each constraint and refuted approach as a decision line in the plan file a builder reads, in place of a registry, journal, or notes file
 
 ## [02]-[FOCUSED_INTERVIEW]
 
@@ -32,5 +33,8 @@ Phased discovery, focused interview, and zero-decision specification before writ
 - Refuse frozen snapshots, hardcoded library presentation, or behaviorless shells (`docs/architecture/*.md`, `docs/Quality.md`)
 - Declare a `Create | Modify | Delete` allowlist: each `Create` proves no native host, CLI, or declarative tool eliminates it and fits folder layout
 - Specify exact symbol contracts, owning library vs product placement, and higher-order abstractions unifying sibling operations
-- Include Answer-Agnostic Pitfall Registry (constraints, invariants, refuted routes) and explicit `Out of scope`
+- Split the plan into one core file and one sub-plan a concept, each sub-plan enough to build from with the core alone open
+- Write only lines a builder acts on: signatures, calls, files, callers, cases, and binding decisions with their reason in the same line
+- Omit provenance, citations, reading lists, weighed options, summaries of today's code, and progress notes
+- Attack the finished plan through one worker who wrote none of it, then rebuild what falls
 - Close with a 1-line handoff naming Neon routes (`direct`, `/boost`, `run_workflow`, `/swarm`) or a Hydrogen-forced `/teamwork [skip-interview] ...`

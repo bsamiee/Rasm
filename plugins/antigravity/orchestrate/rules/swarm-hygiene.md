@@ -9,7 +9,8 @@ Operational rules layered on top of built-in `/swarm` coordination without shado
 
 ## [01]-[PLANNING_AND_MODE_BOUNDARIES]
 
-- On `/plan /swarm`, brief workers read-only (`workspace:"inherit"`, zero edits), write the plan artifact, and stop for explicit approval before edits
+- On `/plan /swarm`, brief workers read-only (`workspace:"inherit"`, zero source edits), write plan files where the prompt names them, and stop
+- On `/swarm` over an approved plan, give each sub-plan one worker and each file one owner, in the order the core plan gives
 - Call `exit_plan_mode` before writing files, writing `plan.json`, or spawning execution workers
 - Never spawn a blocking Phase-1 read-only explorer before authors on implementation swarms; each author owns discovery and edits for its slice
 
