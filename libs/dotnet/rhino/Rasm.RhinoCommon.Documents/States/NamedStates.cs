@@ -22,6 +22,7 @@ public readonly union TableSource(RhinoDoc, File3dm);
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class StateName {
+    [MethodShape]
     public static Fin<StateName> Validated(string value) => TryCreate(value, out StateName? name, out Fault<RhinoReason>? fault) ? name : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)

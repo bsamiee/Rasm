@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Collections;
@@ -16,6 +17,8 @@ public sealed class PersistenceArchivesTests {
             return encoded.Put("value", value).Map(_ => encoded);
         },
         static held => held.Required<int>("value"));
+
+    private static readonly int[] s_values = [3, 5];
 
     [Fact]
     public async Task CurrentWriteStampsVersionWithoutDisturbingSibling() {
@@ -67,6 +70,14 @@ public sealed class PersistenceArchivesTests {
         Assert.True(retained.TryGetString("unrecognized", out string unknown));
         Assert.Equal("future-field", unknown);
         Assert.False(retained.ContainsKey("value"));
+    }
+
+    [Fact]
+    public void PutStoresValuesTheHostAcceptsThroughWiderOverloads() {
+        ArchivableDictionary held = new();
+        Assert.True(held.Put("values", s_values).IsSucc);
+        Assert.True(held.TryGetValue("values", out object stored));
+        Assert.Equal(s_values, Assert.IsType<IEnumerable<int>>(stored, exactMatch: false));
     }
 
     [Fact]

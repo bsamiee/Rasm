@@ -104,7 +104,7 @@ public static class AttachedData {
 
     public static IO<Option<T>> Read<T>(File3dm archive, Guid plugIn, Func<BinaryArchiveReader, IO<T>> read)
         => IO.lift(() => Conversions.Rows(archive.PlugInData).Find(data => data.PlugInId == plugIn))
-            .Bind(found => found.Traverse(data => Products.Captured<BinaryArchiveReader, T>(
+            .Bind(found => found.Traverse(data => Products.Captured(
                 answer => ignore(archive.PlugInData.TryRead(data, (_, reader) => fun(answer)(reader).Return(anything: true))), read)).As());
 
     // --- [USER_DATA]

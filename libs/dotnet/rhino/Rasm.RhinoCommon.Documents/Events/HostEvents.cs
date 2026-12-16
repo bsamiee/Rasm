@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -68,7 +67,7 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
 
     public DocumentEvent<TArgs> Documented(Func<TArgs, Option<uint>> document) => new(Label, Subscribe, document);
 
-    public Source<TArgs> Feed => Source.lift<TArgs>(new Observed(this));
+    public Source<TArgs> Feed => Source.lift(new Observed(this));
 
     private sealed class Observed(HostEvent<TArgs> source) : IObservable<TArgs> {
         public IDisposable Subscribe(IObserver<TArgs> observer)
@@ -101,15 +100,13 @@ public sealed record NamedCallback(string Name) {
 
     private const string HandledEntry = "handled";
 
-    [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "_namedCallbacks")]
-    private static extern ref Dictionary<string, EventHandler<NamedParametersEventArgs>> Handlers([UnsafeAccessorType("Rhino.Runtime.HostUtils, RhinoCommon")] object? owner);
+    private static readonly AtomHashMap<string, object> s_held = AtomHashMap<string, object>();
 
     public IO<Unit> Register(Func<NamedParametersEventArgs, IO<Unit>> react)
-        => IO.lift(() => Fault.Unless(!Handlers(owner: null).ContainsKey(Name), RhinoReason.Taken, Name))
-        >> HostEvent.Of<NamedParametersEventArgs>(
-                handler => HostUtils.RegisterNamedCallback(Name, handler),
-                handler => ignore(((ICollection<KeyValuePair<string, EventHandler<NamedParametersEventArgs>>>)Handlers(owner: null)).Remove(new(Name, handler))),
-                Name)
+        => IO.lift(static () => new object()).Bind(claim => Products.Acquired(
+                IO.lift(() => Fault.Unless(ReferenceEquals(s_held.FindOrAdd(Name, claim), claim), RhinoReason.Taken, Name)),
+                _ => IO.lift(() => s_held.Remove(Name))))
+        >> HostEvent.Of<NamedParametersEventArgs>(handler => HostUtils.RegisterNamedCallback(Name, handler), _ => HostUtils.RemoveNamedCallback(Name), Name)
             .Within(args => react(args) >> IO.lift(() => args.Set(HandledEntry, value: true)));
 
     public static Option<Unit> Handled(NamedParametersEventArgs args) => Conversions.Present(args.TryGetBool(HandledEntry, out bool handled) && handled, unit);

@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -11,6 +12,7 @@ namespace Rasm.RhinoCommon.Documents.Blocks;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record PieceVisibility {
     public sealed record Shown : PieceVisibility;
 
@@ -63,7 +65,7 @@ public static class Instances {
         RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true)
         => (from rows in Exploded(doc, instances, nested, visibility)
             from ids in rows.Bind(static row => row.Pieces).Map((piece, index) => Added(doc, piece, index)).MapM(static added => added)
-            from deleted in when(deleteInstances, rows.MapM(row => Products.Accepted(() => doc.Objects.Delete(row.Instance, quiet: true))).Map(static _ => unit)).As()
+            from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(rows.Map(static row => row.Instance.Id)), Prune.Delete).Map(static _ => unit)).As()
             select ids).Bracket();
 
     private static IO<Seq<(InstanceObject Instance, Seq<ExplodedPiece> Pieces)>> Exploded(RhinoDoc doc, ObjectTarget instances, bool nested, Option<PieceVisibility> visibility)

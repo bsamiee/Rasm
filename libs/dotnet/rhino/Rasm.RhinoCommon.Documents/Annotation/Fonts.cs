@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
@@ -55,12 +54,18 @@ public static class Fonts {
     // --- [MESHES]
 
     public static unsafe IO<TextMesh> Mesh(Font font, string text, double height, Tolerances tolerances)
-        => Products.Transfer(static () => new Rhino.Geometry.Mesh(), mesh => IO.lift(() =>
-                Native.Value<rasm_rhino_glyph_mesh_metrics>(text, metrics => Native.Sent(text, sent => DocumentNative.rasm_rhino_text_mesh_create(
-                        (void*)ConstPointer(font), sent, height, tolerances.Absolute, (void*)Interop.NativeGeometryNonConstPointer(mesh), metrics)), font, mesh)
+        => Products.Transfer(static () => new Mesh(), mesh => IO.lift(() =>
+                Native.Value<rasm_rhino_glyph_mesh_metrics>(text, metrics => Native.Sent(font.FamilyName, family => Native.Sent(text, sent => {
+                    rasm_rhino_typeface stated = new() {
+                        family = family,
+                        weight = (uint)font.Weight,
+                        style = (uint)font.Style,
+                        stretch = (uint)font.Stretch,
+                        underlined = font.Underlined,
+                        strikeout = font.Strikeout,
+                    };
+                    return DocumentNative.rasm_rhino_text_mesh_create(&stated, sent, height, tolerances.Absolute, (void*)Interop.NativeGeometryNonConstPointer(mesh), metrics);
+                })), mesh)
                     .Map(found => new TextMesh(mesh, found.boundary_area, found.triangle_area, found.errors, found.warnings))))
             .OnMainThread;
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern nint ConstPointer(Font font);
 }

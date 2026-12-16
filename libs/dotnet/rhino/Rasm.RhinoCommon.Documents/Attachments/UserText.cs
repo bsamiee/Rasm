@@ -20,6 +20,7 @@ namespace Rasm.RhinoCommon.Documents.Attachments;
 public sealed partial class KeyName {
     internal const char Separator = '\\';
 
+    [MethodShape]
     public static Fin<KeyName> Validated(string value) => TryCreate(value, out KeyName? name, out Fault<RhinoReason>? fault) ? name : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)

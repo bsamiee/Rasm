@@ -40,6 +40,7 @@ public sealed partial class GripSet {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ControlPlace {
     public sealed record Control : ControlPlace;
 

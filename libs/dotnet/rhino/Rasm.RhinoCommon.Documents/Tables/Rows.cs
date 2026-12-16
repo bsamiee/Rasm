@@ -9,6 +9,7 @@ namespace Rasm.RhinoCommon.Documents.Tables;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ComponentRef<T> where T : ModelComponent {
     public sealed record ById(Guid Id) : ComponentRef<T>;
 
@@ -59,6 +60,7 @@ public sealed partial class Prune {
     public static readonly Prune Purge = new();
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RowPlan<TRow, TSpec> {
     public sealed record Create(TSpec Spec) : RowPlan<TRow, TSpec>;
 

@@ -21,6 +21,14 @@ public sealed partial class HistoryPause {
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+public sealed partial class BrokenCount {
+    public static readonly BrokenCount Kept = new(resets: false);
+    public static readonly BrokenCount Zeroed = new(resets: true);
+
+    internal bool Resets { get; }
+}
+
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class HistoryAction {
     public static readonly HistoryAction Command = new(rasm_rhino_history_action.command);
     public static readonly HistoryAction Drag = new(rasm_rhino_history_action.drag);
@@ -63,12 +71,11 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             from prepared in IO.lift(() => Products.Each(built, (geometry, index) => Prepared(held.ElementAtOrDefault(index), geometry, index)))
             from resized in when(prepared.Count != held.Length, IO.lift(() =>
                 data.UpdateResultArray(Enumerable.Range(0, prepared.Count).Select(index => held.ElementAtOrDefault(index))))).As()
-            let targets = data.Results
-            from matched in IO.lift(() => Fault.Unless(targets.Length == prepared.Count, RhinoReason.Mismatched, targets.Length))
-            from updated in prepared.Map((replace, index) => (Replace: replace, Index: index)).MapM(row => IO.lift(() => row.Replace(targets[row.Index])))
+            from matched in IO.lift(() => Fault.Unless(data.Results.Length == prepared.Count, RhinoReason.Mismatched, data.Results.Length))
+            from updated in prepared.Map((replace, index) => (Replace: replace, Index: index)).MapM(row => IO.lift(() => row.Replace(data, row.Index)))
             select unit).Bracket().OnMainThread;
 
-    private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Prepared(ReplayHistoryResult? result, GeometryBase geometry, int index)
+    private static Fin<Func<ReplayHistoryData, int, Fin<Unit>>> Prepared(ReplayHistoryResult? result, GeometryBase geometry, int index)
         => from valid in Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index)
            from kept in Fault.Unless(
                result is not { ExistingObject: CustomCurveObject or CustomMeshObject or CustomBrepObject or CustomPointObject } || result.ExistingObject.ObjectType == geometry.ObjectType,
@@ -76,12 +83,12 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
            from replace in Replacement(geometry, index)
            select replace;
 
-    private static Fin<Func<ReplayHistoryResult, Fin<Unit>>> Replacement(GeometryBase geometry, int index)
+    private static Fin<Func<ReplayHistoryData, int, Fin<Unit>>> Replacement(GeometryBase geometry, int index)
         => (geometry.ObjectType is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension, Optional(HostUpdate(geometry))) switch {
-            (true, _) when Native.Available => Fin.Succ<Func<ReplayHistoryResult, Fin<Unit>>>(result => NativeUpdate(result, geometry)),
+            (true, _) when Native.Available => Fin.Succ<Func<ReplayHistoryData, int, Fin<Unit>>>((data, at) => NativeUpdate(data, at, geometry)),
             (true, _) => Fault.Of(RhinoReason.Unavailable, geometry.ObjectType, index),
             (false, var update) => update
-                .Map<Func<ReplayHistoryResult, Fin<Unit>>>(updated => result => Fault.Unless(updated(result), RhinoReason.Declined, geometry.ObjectType, index))
+                .Map<Func<ReplayHistoryData, int, Fin<Unit>>>(updated => (data, at) => Fault.Unless(updated(data.Results[at]), RhinoReason.Declined, geometry.ObjectType, index))
                 .ToFin(Fault.Of(RhinoReason.Unsupported, geometry.ObjectType, index)),
         };
 
@@ -110,19 +117,13 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             _ => null,
         };
 
-    private static unsafe Fin<Unit> NativeUpdate(ReplayHistoryResult result, GeometryBase geometry)
-        => Native.Value<byte>((geometry.ObjectType, Index: Position(result)), _ => DocumentNative.rasm_rhino_history_result_update(
-                (void*)ObjectPairs(Parent(result)), Position(result), (void*)Interop.NativeGeometryConstPointer(geometry)), geometry, result)
+    private static unsafe Fin<Unit> NativeUpdate(ReplayHistoryData data, int index, GeometryBase geometry)
+        => Native.Value<byte>((geometry.ObjectType, Index: index), _ => DocumentNative.rasm_rhino_history_result_update(
+                (void*)ObjectPairs(data), index, (void*)Interop.NativeGeometryConstPointer(geometry)), geometry, data)
             .Map(static _ => unit);
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pObjectPairArray")]
     private static extern ref nint ObjectPairs(ReplayHistoryData data);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_parent")]
-    private static extern ref ReplayHistoryData Parent(ReplayHistoryResult result);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_index")]
-    private static extern ref int Position(ReplayHistoryResult result);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -148,8 +149,8 @@ public static unsafe class Histories {
 
     // --- [BREAKS]
 
-    public static IO<int> Broken
-        => IO.lift(static () => Native.Value<int>(nameof(Broken), static count => DocumentNative.rasm_rhino_history_breaks_count(resets: true, count))).OnMainThread;
+    public static IO<int> Broken(BrokenCount count)
+        => IO.lift(() => Native.Value<int>(nameof(Broken), held => DocumentNative.rasm_rhino_history_breaks_count(count.Resets, held))).OnMainThread;
 
     public static IO<Unit> ReportBroken(RhinoDoc doc, HistoryAction action, Command command)
         => IO.lift(() => Native.Value<byte>((action, command.Id), _ => DocumentNative.rasm_rhino_history_breaks_report(doc.RuntimeSerialNumber, action.Kind, command.Id)))

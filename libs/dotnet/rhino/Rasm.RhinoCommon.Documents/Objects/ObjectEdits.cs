@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
@@ -29,6 +30,7 @@ public sealed record ObjectModes {
         => Ignores || (found.IsNormal && Optional(doc.Layers.FindIndex(found.Attributes.LayerIndex)).Exists(static layer => layer.IsVisible && !layer.IsLocked));
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record PlaneCut {
     public sealed record Curves : PlaneCut;
 
@@ -82,6 +84,14 @@ public static class ObjectEdits {
                 .Map(_ => found.Id)),
         });
 
+    // --- [REMOVES]
+
+    public static IO<Seq<Guid>> Remove(RhinoDoc doc, ObjectTarget target, Prune prune, Option<ObjectModes> modes = default)
+        => target.Each(doc, found => prune.Switch(
+            (Doc: doc, Found: found, Modes: modes.IfNone(ObjectModes.Respected)),
+            delete: static held => held.Doc.Objects.Delete(held.Found, held.Modes.Quiet, held.Modes.Ignores),
+            purge: static held => held.Modes.Admits(held.Doc, held.Found) && held.Doc.Objects.Purge(held.Found)));
+
     // --- [REPLACES]
 
     public static IO<Guid> Replace(RhinoDoc doc, Guid id, GeometryBase geometry, ObjectModes modes)
@@ -112,7 +122,7 @@ public static class ObjectEdits {
         => Commits.Commit(doc, nameof(Replace),
                 from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
                 from added in IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(geometry, found.Attributes)), subject: id))
-                from deleted in Products.Accepted(() => doc.Objects.Delete(found, modes.Quiet, modes.Ignores))
+                from removed in Remove(doc, new ObjectTarget.Ids([id]), Prune.Delete, Some(modes))
                 select added,
                 Some<Redraw>(new Redraw.Silent()))
             .Map(static committed => committed.Value);

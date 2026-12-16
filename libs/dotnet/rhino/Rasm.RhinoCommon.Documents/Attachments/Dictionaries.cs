@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.ComponentModel;
-using System.Diagnostics;
 using System.Drawing;
 using System.Reflection;
 using System.Text;
@@ -26,6 +25,7 @@ namespace Rasm.RhinoCommon.Documents.Attachments;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record StoredRecord<T> {
     public sealed record Decoded(T Value) : StoredRecord<T>;
 
@@ -88,6 +88,7 @@ public sealed record DictionaryOwner(IO<ArchivableDictionary> Read, Func<Func<Ar
     public IO<Unit> Replace(ArchivableDictionary source) => Edit(target => ignore(target.ReplaceContentsWith(source.Clone())));
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record AttachmentAddress : StoreAddress {
     public sealed record Entries(CommonObject Owner, string Name) : AttachmentAddress;
 
@@ -300,7 +301,14 @@ public static class DictionaryCodec {
 }
 
 public static class ArchivableDictionaries {
-    private const string SharedName = "Rhino.DocObjects.Custom.SharedUserDictionary, RhinoCommon";
+    private static readonly Lazy<Type> s_shared = new(static () => {
+        using ObjectAttributes probe = new();
+        return probe.UserDictionary.ParentUserData.GetType();
+    });
+
+    extension(CommonObject owner) {
+        public ArchivableDictionary AttachedDictionary => owner.UserData.Find(s_shared.Value) is UserDictionary held ? held.Dictionary : new ArchivableDictionary();
+    }
 
     extension(ArchivableDictionary dictionary) {
         internal Option<EncodedBytes> Encoded
@@ -312,69 +320,58 @@ public static class ArchivableDictionaries {
             => dictionary.TryGetValue(key, out object held) ? Conversions.Cast<T>(held, key) : Fault.Of(RhinoReason.Missing, key);
 
         public Fin<Unit> Put<T>(string key, T value) where T : notnull
-            => s_setters.TryGetValue(typeof(T), out Delegate? held) && held is Func<ArchivableDictionary, string, T, bool> set
-                ? Fault.Unless(set(dictionary, key, value), RhinoReason.Declined, key)
-                : Fault.Of(RhinoReason.Mismatched, key);
+            => (value switch {
+                bool held => Some(dictionary.Set(key, held)),
+                byte held => Some(dictionary.Set(key, held)),
+                sbyte held => Some(dictionary.Set(key, held)),
+                short held => Some(dictionary.Set(key, held)),
+                ushort held => Some(dictionary.Set(key, held)),
+                int held => Some(dictionary.Set(key, held)),
+                uint held => Some(dictionary.Set(key, held)),
+                long held => Some(dictionary.Set(key, held)),
+                float held => Some(dictionary.Set(key, held)),
+                double held => Some(dictionary.Set(key, held)),
+                Guid held => Some(dictionary.Set(key, held)),
+                string held => Some(dictionary.Set(key, held)),
+                Color held => Some(dictionary.Set(key, held)),
+                System.Drawing.Point held => Some(dictionary.Set(key, held)),
+                PointF held => Some(dictionary.Set(key, held)),
+                Rectangle held => Some(dictionary.Set(key, held)),
+                RectangleF held => Some(dictionary.Set(key, held)),
+                Size held => Some(dictionary.Set(key, held)),
+                SizeF held => Some(dictionary.Set(key, held)),
+                System.Drawing.Font held => Some(dictionary.Set(key, held)),
+                Rhino.Geometry.Interval held => Some(dictionary.Set(key, held)),
+                Point2d held => Some(dictionary.Set(key, held)),
+                Point3d held => Some(dictionary.Set(key, held)),
+                Point4d held => Some(dictionary.Set(key, held)),
+                Vector2d held => Some(dictionary.Set(key, held)),
+                Vector3d held => Some(dictionary.Set(key, held)),
+                BoundingBox held => Some(dictionary.Set(key, held)),
+                Ray3d held => Some(dictionary.Set(key, held)),
+                Transform held => Some(dictionary.Set(key, held)),
+                Plane held => Some(dictionary.Set(key, held)),
+                Line held => Some(dictionary.Set(key, held)),
+                Point3f held => Some(dictionary.Set(key, held)),
+                Vector3f held => Some(dictionary.Set(key, held)),
+                ArchivableDictionary held => Some(dictionary.Set(key, held)),
+                MeshingParameters held => Some(dictionary.Set(key, held)),
+                GeometryBase held => Some(dictionary.Set(key, held)),
+                ObjRef held => Some(dictionary.Set(key, held)),
+                IEnumerable<bool> held => Some(dictionary.Set(key, held)),
+                IEnumerable<byte> held => Some(dictionary.Set(key, held)),
+                IEnumerable<sbyte> held => Some(dictionary.Set(key, held)),
+                IEnumerable<short> held => Some(dictionary.Set(key, held)),
+                IEnumerable<int> held => Some(dictionary.Set(key, held)),
+                IEnumerable<float> held => Some(dictionary.Set(key, held)),
+                IEnumerable<double> held => Some(dictionary.Set(key, held)),
+                IEnumerable<Guid> held => Some(dictionary.Set(key, held)),
+                IEnumerable<string> held => Some(dictionary.Set(key, held)),
+                IEnumerable<ObjRef> held => Some(dictionary.Set(key, held)),
+                IEnumerable<GeometryBase> held => Some(dictionary.Set(key, held)),
+                _ => Option<bool>.None,
+            }).ToFin(Fault.Of(RhinoReason.Mismatched, (key, typeof(T)))).Bind(set => Fault.Unless(set, RhinoReason.Declined, key));
     }
-
-    extension(CommonObject owner) {
-        public ArchivableDictionary AttachedDictionary => owner.UserData.Find(s_shared) is UserDictionary held ? held.Dictionary : new ArchivableDictionary();
-    }
-
-    private static readonly Type s_shared = Type.GetType(SharedName, throwOnError: true) ?? throw new UnreachableException($"{SharedName} resolves or throws");
-
-    private static readonly FrozenDictionary<Type, Delegate> s_setters = new[] {
-        Setter<bool>(static (target, key, value) => target.Set(key, value)),
-        Setter<byte>(static (target, key, value) => target.Set(key, value)),
-        Setter<sbyte>(static (target, key, value) => target.Set(key, value)),
-        Setter<short>(static (target, key, value) => target.Set(key, value)),
-        Setter<ushort>(static (target, key, value) => target.Set(key, value)),
-        Setter<int>(static (target, key, value) => target.Set(key, value)),
-        Setter<uint>(static (target, key, value) => target.Set(key, value)),
-        Setter<long>(static (target, key, value) => target.Set(key, value)),
-        Setter<float>(static (target, key, value) => target.Set(key, value)),
-        Setter<double>(static (target, key, value) => target.Set(key, value)),
-        Setter<Guid>(static (target, key, value) => target.Set(key, value)),
-        Setter<string>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<bool>>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<byte>>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<sbyte>>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<short>>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<int>>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<float>>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<double>>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<Guid>>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<string>>(static (target, key, value) => target.Set(key, value)),
-        Setter<Color>(static (target, key, value) => target.Set(key, value)),
-        Setter<System.Drawing.Point>(static (target, key, value) => target.Set(key, value)),
-        Setter<PointF>(static (target, key, value) => target.Set(key, value)),
-        Setter<Rectangle>(static (target, key, value) => target.Set(key, value)),
-        Setter<RectangleF>(static (target, key, value) => target.Set(key, value)),
-        Setter<Size>(static (target, key, value) => target.Set(key, value)),
-        Setter<SizeF>(static (target, key, value) => target.Set(key, value)),
-        Setter<System.Drawing.Font>(static (target, key, value) => target.Set(key, value)),
-        Setter<Rhino.Geometry.Interval>(static (target, key, value) => target.Set(key, value)),
-        Setter<Point2d>(static (target, key, value) => target.Set(key, value)),
-        Setter<Point3d>(static (target, key, value) => target.Set(key, value)),
-        Setter<Point4d>(static (target, key, value) => target.Set(key, value)),
-        Setter<Vector2d>(static (target, key, value) => target.Set(key, value)),
-        Setter<Vector3d>(static (target, key, value) => target.Set(key, value)),
-        Setter<BoundingBox>(static (target, key, value) => target.Set(key, value)),
-        Setter<Ray3d>(static (target, key, value) => target.Set(key, value)),
-        Setter<Transform>(static (target, key, value) => target.Set(key, value)),
-        Setter<Plane>(static (target, key, value) => target.Set(key, value)),
-        Setter<Line>(static (target, key, value) => target.Set(key, value)),
-        Setter<Point3f>(static (target, key, value) => target.Set(key, value)),
-        Setter<Vector3f>(static (target, key, value) => target.Set(key, value)),
-        Setter<ArchivableDictionary>(static (target, key, value) => target.Set(key, value)),
-        Setter<MeshingParameters>(static (target, key, value) => target.Set(key, value)),
-        Setter<GeometryBase>(static (target, key, value) => target.Set(key, value)),
-        Setter<ObjRef>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<ObjRef>>(static (target, key, value) => target.Set(key, value)),
-        Setter<IEnumerable<GeometryBase>>(static (target, key, value) => target.Set(key, value)),
-    }.ToFrozenDictionary();
-
-    private static KeyValuePair<Type, Delegate> Setter<T>(Func<ArchivableDictionary, string, T, bool> set) => new(typeof(T), set);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

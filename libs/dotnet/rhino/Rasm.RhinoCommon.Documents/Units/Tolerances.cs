@@ -13,6 +13,7 @@ public sealed partial class Tolerances {
 
     public double MeshIntersection => Absolute * Intersection.MeshIntersectionsTolerancesCoefficient;
 
+    [MethodShape]
     public static Fin<Tolerances> Validated(double absolute, double relative, double angle)
         => Fault.Unless((absolute, relative, angle) is ( > 0d and < double.PositiveInfinity, > 0d and < 1d, > 0d and <= double.Pi), RhinoReason.OutOfRange, (absolute, relative, angle))
             .Map(_ => new Tolerances(absolute, relative, angle));

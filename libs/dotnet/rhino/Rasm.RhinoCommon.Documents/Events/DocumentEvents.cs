@@ -18,6 +18,7 @@ public enum RenderMeshChange {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ObjectEvent {
     public sealed record MeshUpdated(RhinoObject Owner, MeshType Mesh) : ObjectEvent;
 
@@ -93,16 +94,16 @@ public static unsafe class DocumentEvents {
 
     // --- [DOCUMENTS]
 
-    public static WatchedEvent<DocumentEventArgs> Created { get; } = Watched<DocumentEventArgs>(nameof(Created),
+    public static WatchedEvent<DocumentEventArgs> Created { get; } = Watched(nameof(Created),
         static watcher => HostEvent.Of<DocumentEventArgs>(h => watcher.NewDocument += h, h => watcher.NewDocument -= h), DocumentSerial);
 
-    public static WatchedEvent<DocumentEventArgs> Closing { get; } = Watched<DocumentEventArgs>(nameof(Closing),
+    public static WatchedEvent<DocumentEventArgs> Closing { get; } = Watched(nameof(Closing),
         static watcher => HostEvent.Of<DocumentEventArgs>(h => watcher.CloseDocument += h, h => watcher.CloseDocument -= h), DocumentSerial);
 
-    public static WatchedEvent<DocumentOpenEventArgs> Opening { get; } = Watched<DocumentOpenEventArgs>(nameof(Opening),
+    public static WatchedEvent<DocumentOpenEventArgs> Opening { get; } = Watched(nameof(Opening),
         static watcher => HostEvent.Of<DocumentOpenEventArgs>(h => watcher.BeginOpenDocument += h, h => watcher.BeginOpenDocument -= h), DocumentSerial);
 
-    public static WatchedEvent<DocumentOpenEventArgs> Opened { get; } = Watched<DocumentOpenEventArgs>(nameof(Opened),
+    public static WatchedEvent<DocumentOpenEventArgs> Opened { get; } = Watched(nameof(Opened),
         static watcher => HostEvent.Of<DocumentOpenEventArgs>(h => watcher.EndOpenDocument += h, h => watcher.EndOpenDocument -= h), DocumentSerial);
 
     public static DocumentEvent<DocumentOpenEventArgs> ViewsReady { get; } =
@@ -132,19 +133,19 @@ public static unsafe class DocumentEvents {
 
     // --- [OBJECTS]
 
-    public static WatchedEvent<RhinoObjectEventArgs> ObjectAdded { get; } = Watched<RhinoObjectEventArgs>(nameof(ObjectAdded),
+    public static WatchedEvent<RhinoObjectEventArgs> ObjectAdded { get; } = Watched(nameof(ObjectAdded),
         static watcher => HostEvent.Of<RhinoObjectEventArgs>(h => watcher.AddRhinoObject += h, h => watcher.AddRhinoObject -= h), ObjectSerial);
 
-    public static WatchedEvent<RhinoObjectEventArgs> ObjectDeleted { get; } = Watched<RhinoObjectEventArgs>(nameof(ObjectDeleted),
+    public static WatchedEvent<RhinoObjectEventArgs> ObjectDeleted { get; } = Watched(nameof(ObjectDeleted),
         static watcher => HostEvent.Of<RhinoObjectEventArgs>(h => watcher.DeleteRhinoObject += h, h => watcher.DeleteRhinoObject -= h), ObjectSerial);
 
-    public static WatchedEvent<RhinoObjectEventArgs> ObjectUndeleted { get; } = Watched<RhinoObjectEventArgs>(nameof(ObjectUndeleted),
+    public static WatchedEvent<RhinoObjectEventArgs> ObjectUndeleted { get; } = Watched(nameof(ObjectUndeleted),
         static watcher => HostEvent.Of<RhinoObjectEventArgs>(h => watcher.UndeleteRhinoObject += h, h => watcher.UndeleteRhinoObject -= h), ObjectSerial);
 
-    public static WatchedEvent<RhinoObjectEventArgs> ObjectPurged { get; } = Watched<RhinoObjectEventArgs>(nameof(ObjectPurged),
+    public static WatchedEvent<RhinoObjectEventArgs> ObjectPurged { get; } = Watched(nameof(ObjectPurged),
         static watcher => HostEvent.Of<RhinoObjectEventArgs>(h => watcher.PurgeRhinoObject += h, h => watcher.PurgeRhinoObject -= h), ObjectSerial);
 
-    public static WatchedEvent<RhinoReplaceObjectEventArgs> ObjectReplacing { get; } = Watched<RhinoReplaceObjectEventArgs>(nameof(ObjectReplacing),
+    public static WatchedEvent<RhinoReplaceObjectEventArgs> ObjectReplacing { get; } = Watched(nameof(ObjectReplacing),
         static watcher => HostEvent.Of<RhinoReplaceObjectEventArgs>(h => watcher.ReplaceRhinoObject += h, h => watcher.ReplaceRhinoObject -= h),
         static args => Conversions.Present(args.DocumentSerialNumber));
 

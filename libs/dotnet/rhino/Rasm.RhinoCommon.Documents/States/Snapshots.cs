@@ -32,6 +32,7 @@ public enum SnapshotRestoration {
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class SnapshotText {
+    [MethodShape]
     public static Fin<SnapshotText> Validated(string value) => TryCreate(value, out SnapshotText? text, out Fault<RhinoReason>? fault) ? text : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
@@ -43,6 +44,7 @@ public sealed partial class SnapshotText {
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 public sealed partial class SnapshotName {
+    [MethodShape]
     public static Fin<SnapshotName> Validated(string value) => TryCreate(value, out SnapshotName? name, out Fault<RhinoReason>? fault) ? name : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
@@ -63,6 +65,7 @@ public sealed partial class SnapshotClientField {
     internal Func<Guid, bool, rasm_rhino_snapshot_client_state> State { get; }
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SnapshotThumbnail {
     public sealed record Pixels(int Width, int Height, ReadOnlyMemory<uint> Argb) : SnapshotThumbnail;
 
@@ -72,6 +75,7 @@ public closed record SnapshotThumbnail {
 public sealed record SnapshotFacts(
     SnapshotName Name, int Order, Seq<SnapshotClient> Clients, HashMap<EqStringOrdinalIgnoreCase, string, string> Text, Func<int, int, IO<SnapshotThumbnail>> Thumbnail);
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SnapshotEdit {
     public sealed record Text(SnapshotText Key, Option<SnapshotText> Value) : SnapshotEdit;
 
@@ -229,7 +233,7 @@ public sealed unsafe class Snapshots : NamedTable {
                          value))
                      .As()
                  select changed).Uninterrupted,
-            SnapshotEdit.ClientData { Id: var id, Data: var data } => IO.lift(() => Pinned(data.Span, bytes => Applied(
+            SnapshotEdit.ClientData { Id: var id, Data: var data } => IO.lift(() => Native.Pinned(data, bytes => Applied(
                 doc, name, rasm_rhino_snapshot_change_kind.client_data,
                 new rasm_rhino_snapshot_change_data { client_data = new rasm_rhino_snapshot_client_data { client = id, data = (byte*)bytes, length = (nuint)data.Length } }))),
             SnapshotEdit.Order => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (Edit: edit, Source: typeof(RhinoDoc)))),
@@ -294,16 +298,14 @@ public sealed unsafe class Snapshots : NamedTable {
         => Native.Sent(name, title => Native.Value<byte>(name, _ => Changed(doc.RuntimeSerialNumber, new rasm_rhino_snapshot_change { name = title, kind = kind, data = data }))).Map(static _ => unit);
 
     private static Fin<Unit> Texted(RhinoDoc doc, SnapshotName name, Seq<(string Key, Option<string> Value)> texts, bool replaces)
-        => Sent(texts, [], pairs => Pinned(pairs.AsSpan(), held => Applied(doc, name, rasm_rhino_snapshot_change_kind.texts, new rasm_rhino_snapshot_change_data {
+        => Sent(texts, [], pairs => Native.Pinned<rasm_rhino_text_pair, Fin<Unit>>(pairs, held => Applied(doc, name, rasm_rhino_snapshot_change_kind.texts, new rasm_rhino_snapshot_change_data {
             texts = new rasm_rhino_snapshot_texts { pairs = (rasm_rhino_text_pair*)held, count = (nuint)pairs.Length, replaces = replaces },
         })));
 
-    private static Fin<Unit> Selected(Option<Seq<Guid>> clients, Func<rasm_rhino_snapshot_restore, Fin<Unit>> apply) {
-        Guid[] selected = [.. clients.IfNone([])];
-        return Pinned<Guid, Fin<Unit>>(selected, held => apply(new rasm_rhino_snapshot_restore {
-            clients = (Guid*)held, count = (nuint)selected.Length, selected_clients = clients.IsSome,
+    private static Fin<Unit> Selected(Option<Seq<Guid>> clients, Func<rasm_rhino_snapshot_restore, Fin<Unit>> apply)
+        => Native.Pinned<Guid, Fin<Unit>>(clients.IfNone([]).ToArray(), held => apply(new rasm_rhino_snapshot_restore {
+            clients = (Guid*)held, count = (nuint)clients.Map(static selected => selected.Count).IfNone(0), selected_clients = clients.IsSome,
         }));
-    }
 
     private static Fin<Seq<T>> Requested<TRow, T>(RhinoDoc doc, SnapshotName name, rasm_rhino_snapshot_read_kind kind, Func<TRow, T> read, Guid client = default, int width = 0, int height = 0)
         where TRow : unmanaged
@@ -319,11 +321,6 @@ public sealed unsafe class Snapshots : NamedTable {
         => texts.Head.Match(
             Some: text => Native.Sent(text.Key, key => Native.Sent(text.Value, value => Sent(texts.Tail, sent.Add(new rasm_rhino_text_pair { key = key, value = value }), call))),
             None: () => call([.. sent]));
-
-    private static T Pinned<TItem, T>(ReadOnlySpan<TItem> items, Func<nint, T> call) where TItem : unmanaged {
-        fixed (TItem* held = items)
-            return call((nint)held);
-    }
 
     private static rasm_rhino_status Changed(uint document, rasm_rhino_snapshot_change change) => DocumentNative.rasm_rhino_snapshot_change_apply(document, &change);
 

@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -31,6 +30,7 @@ public sealed partial class MeshModifier {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record DecalEdit {
     public sealed record Add(DecalCreateParams Value) : DecalEdit;
 
@@ -66,14 +66,15 @@ public static class AttributeSteps {
     // --- [STEPS]
 
     public static Step<ObjectAttributes> DisplayMode(Option<Guid> mode, Option<Guid> viewport = default)
-        => Step.Then<ObjectAttributes>(staged => ((mode.IsSome, viewport.IsSome) switch {
+        => Step.Then<ObjectAttributes>(staged => (mode.IsSome, viewport.IsSome) switch {
             (true, _) => IO.lift(() => Conversions.Required(DisplayModeDescription.GetDisplayMode(Conversions.Unset(mode)), subject: mode))
                 .Bind(description => IO.lift(() => viewport.Match(
                     Some: held => { staged.SetDisplayModeOverride(description, held); },
-                    None: () => { staged.SetDisplayModeOverride(description); }))),
-            (false, true) => IO.lift(() => staged.RemoveDisplayModeOverride(Conversions.Unset(viewport))),
-            (false, false) => IO.lift(() => DefaultRemoved(staged)).OnMainThread,
-        }).Map(_ => staged)) with {
+                    None: () => { staged.SetDisplayModeOverride(description); })))
+                .Map(_ => staged),
+            (false, true) => IO.lift(() => staged.RemoveDisplayModeOverride(Conversions.Unset(viewport))).Map(_ => staged),
+            (false, false) => IO.lift(() => Restaged(staged, nameof(DisplayMode), static (archive, rows) => DocumentNative.rasm_rhino_default_override_remove(archive, rows))).OnMainThread,
+        }) with {
             Holds = Some<Func<ObjectAttributes, bool>>(staged => staged.GetDisplayModeOverride(Conversions.Unset(viewport)) == Conversions.Unset(mode)
                 && !(mode.IsSome && viewport.IsSome && staged.GetDisplayModeOverride(Guid.Empty) == Conversions.Unset(mode))),
         };
@@ -98,14 +99,16 @@ public static class AttributeSteps {
             .Bracket());
 
     public static unsafe Step<ObjectAttributes> Decals(DecalEdit edit)
-        => Step.Then<ObjectAttributes>(staged => (edit switch {
+        => Step.Then<ObjectAttributes>(staged => edit switch {
             DecalEdit.Add add => use(Products.Of(() => Rhino.Render.Decal.Create(add.Value)))
                 .Bind(created => Products.Accepted(() => staged.Decals.Add(created) is not 0u))
-                .Bracket(),
+                .Bracket()
+                .Map(_ => staged),
             DecalEdit.Remove remove => Products.Acquired(IO.lift(() => toSeq(staged.Decals).Strict()))
                 .Bind(decals => IO.lift(() => Conversions.Required(decals.Find(decal => unchecked((uint)decal.CRC) == remove.Crc), subject: remove.Crc)))
                 .Bind(found => Products.Accepted(() => staged.Decals.Remove(found)))
-                .Bracket(),
+                .Bracket()
+                .Map(_ => staged),
             DecalEdit.Update update => Edited(staged, edit, new() {
                 kind = rasm_rhino_decal_edit_kind.update, crc = update.Crc, data = new() { decal = (void*)update.Value.ConstPointer() },
             }),
@@ -113,21 +116,23 @@ public static class AttributeSteps {
             DecalEdit.Show show => Edited(staged, edit, new() { kind = rasm_rhino_decal_edit_kind.show, crc = show.Crc, data = new() { visible = show.Visible } }),
             DecalEdit.Order order => Edited(staged, edit, new() { kind = rasm_rhino_decal_edit_kind.order, crc = order.Crc, data = new() { position = order.Position } }),
             DecalEdit.Cull => Edited(staged, edit, new() { kind = rasm_rhino_decal_edit_kind.cull }),
-        }).Map(_ => staged));
+        });
 
     // --- [NATIVE]
 
-    private static unsafe IO<Unit> Edited(ObjectAttributes staged, DecalEdit edit, rasm_rhino_decal_edit description)
-        => IO.lift(() => Native.Value<uint>(edit, crc => {
+    private static unsafe IO<ObjectAttributes> Edited(ObjectAttributes staged, DecalEdit edit, rasm_rhino_decal_edit description)
+        => IO.lift(() => Restaged(staged, edit, (archive, rows) => {
             rasm_rhino_decal_edit lowered = description;
-            return DocumentNative.rasm_rhino_decal_edit_apply((void*)NonConstPointer(staged), &lowered, crc);
-        }, staged, edit)).OnMainThread.Map(static _ => unit);
+            uint crc = 0u;
+            return DocumentNative.rasm_rhino_decal_edit_apply(archive, &lowered, &crc, rows);
+        })).OnMainThread;
 
-    private static unsafe Fin<Unit> DefaultRemoved(ObjectAttributes staged)
-        => Native.Value<byte>(nameof(DisplayMode), _ => DocumentNative.rasm_rhino_default_override_remove((void*)NonConstPointer(staged)), staged).Map(static _ => unit);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern nint NonConstPointer(ObjectAttributes attributes);
+    private static unsafe Fin<ObjectAttributes> Restaged(ObjectAttributes staged, object subject, Func<rasm_rhino_archive, rasm_rhino_rows, rasm_rhino_status> edit)
+        => Native.Archived(Some(staged), archive => Native.Rows<rasm_rhino_archive, Fin<ObjectAttributes>>(
+                subject, Native.Unarchived<ObjectAttributes>, rows => edit(archive, *rows), staged, subject))
+            .Bind(static rows => rows)
+            .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, subject)))
+            .Bind(static edited => edited);
 
     // --- [FACTS]
 

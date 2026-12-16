@@ -25,11 +25,13 @@ public sealed partial class ColorFilter {
 
     public Unicolour Light => Lights.Peaked(new Unicolour(ColourSpace.RgbLinear, Red, Green, Blue));
 
+    [MethodShape]
     public static Fin<ColorFilter> Validated(double red, double green, double blue)
         => Fault.Unless(double.Min(red, double.Min(green, blue)) >= 0d && double.Max(red, double.Max(green, blue)) is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (red, green, blue))
             .Map(_ => new ColorFilter(red, green, blue));
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LightShape {
     public sealed record PointLight(Point3d Location, double Radius, bool CameraRelative) : LightShape;
 

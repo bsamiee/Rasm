@@ -16,6 +16,7 @@ namespace Rasm.RhinoCommon.Documents.Blocks;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LinkedModel {
     public sealed record Opened(uint Document) : LinkedModel;
 
@@ -34,6 +35,7 @@ public sealed partial class PathStyle {
     internal static PathStyle Of(InstanceDefinitionGeometry definition) => Conversions.Present(definition.SourceArchiveRelativePath).IsSome ? Relative : Absolute;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record LinkRepair {
     public sealed record Find : LinkRepair;
 

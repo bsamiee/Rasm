@@ -15,6 +15,7 @@ namespace Rasm.RhinoCommon.Documents.Units;
 public sealed partial class Resolution {
     internal const int FinestPrecision = 8;
 
+    [MethodShape]
     public static Fin<Resolution> Validated(UnitsNet.Length length) => TryCreate(length, out Resolution? resolution, out Fault<RhinoReason>? fault) ? resolution : fault;
 
     public static Resolution Of(DistanceDisplayMode display, int precision, LengthUnit spaceUnit)
@@ -44,6 +45,7 @@ public sealed partial class DocumentUnits {
 
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Length.Symbol} {Tolerances} {Display} {Precision}");
 
+    [MethodShape]
     public static Fin<DocumentUnits> Validated(LengthUnit length, Tolerances tolerances, DistanceDisplayMode display, int precision)
         => (Conversions.Known(display), Fault.Unless(precision is >= 0 and <= Resolution.FinestPrecision, RhinoReason.OutOfRange, precision))
             .Apply((known, _) => new DocumentUnits(length, tolerances, known, precision))

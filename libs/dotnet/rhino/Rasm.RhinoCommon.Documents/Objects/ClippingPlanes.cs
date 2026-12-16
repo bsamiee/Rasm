@@ -10,6 +10,7 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ClipParticipation {
     public sealed record Everything : ClipParticipation;
 
@@ -49,7 +50,7 @@ public static class ClippingPlanes {
 
     public static IO<Seq<Guid>> Detach(RhinoDoc doc, Seq<Guid> viewports)
         => IO.lift(() => Products.Each(viewports, static (id, index) => Conversions.Required(RhinoViewport.FromId(id), index, subject: id)))
-            .Bind(found => ObjectEdits.Edit<ClippingPlaneSurface>(
+            .Bind(found => ObjectEdits.Edit(
                 doc,
                 new ObjectTarget.Lookup(objects => found.Bind(viewport => Conversions.Rows(objects.FindClippingPlanesForViewport(viewport, includeHidden: true)))
                     .DistinctBy(static plane => plane.Id)),

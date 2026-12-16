@@ -9,6 +9,7 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<DataReason>>]
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed partial record OutputFolder : IConvertible<string> {
     private const string DocumentMark = "//";
 
@@ -16,6 +17,7 @@ public closed partial record OutputFolder : IConvertible<string> {
 
     public sealed record BesideDocument(Seq<NamePart> Segments) : OutputFolder;
 
+    [MethodShape]
     public static Fin<OutputFolder> Validated(string value)
         => value.StartsWith(DocumentMark, StringComparison.Ordinal)
             ? toSeq(value[DocumentMark.Length..].Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries))
@@ -46,13 +48,15 @@ public closed partial record OutputFolder : IConvertible<string> {
 
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<DataReason>>]
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed partial record Stem : IConvertible<string> {
     public sealed record DocumentName : Stem;
 
     public sealed record Literal(NamePart Value) : Stem;
 
+    [MethodShape]
     public static Fin<Stem> Validated(string value)
-        => Conversions.Present(value).Match<Fin<Stem>>(
+        => Conversions.Present(value).Match(
             Some: static named => NamePart.From(named).Map(static part => (Stem)new Literal(part)),
             None: static () => new DocumentName());
 

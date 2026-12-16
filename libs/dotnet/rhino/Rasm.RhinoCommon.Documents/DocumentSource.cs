@@ -20,6 +20,7 @@ public enum WindowClose { Keep, Close }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record DocumentSource {
     public sealed record Live(RhinoDoc Document) : DocumentSource;
 

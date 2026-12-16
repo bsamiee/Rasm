@@ -13,6 +13,7 @@ namespace Rasm.RhinoCommon.Documents.Annotation;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record AnnotationSpace {
     public sealed record Model : AnnotationSpace;
 

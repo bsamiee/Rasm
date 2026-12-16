@@ -13,6 +13,7 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ObjectTarget {
 
     // --- [CASES]
@@ -93,7 +94,9 @@ public closed record ObjectTarget {
     // --- [WRITES]
 
     public IO<Seq<Guid>> Each(RhinoDoc doc, Func<RhinoObject, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => In(doc).Bind(found => IO.lift(() => Products.Each(found, (target, index) => Fault.Unless(call(target), RhinoReason.Declined, (member, line), index).Map(_ => target.Id))))
+        => In(doc).Bind(found => IO.lift(() => Products.Each(
+                found.Map(static held => (held.Id, Object: held)),
+                (target, index) => Fault.Unless(call(target.Object), RhinoReason.Declined, (member, line), index).Map(_ => target.Id))))
             .OnMainThread;
 
     private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find)

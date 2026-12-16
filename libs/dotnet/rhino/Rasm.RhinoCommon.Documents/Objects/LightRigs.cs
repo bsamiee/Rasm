@@ -13,6 +13,7 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RigEmitter {
     public sealed record PointLight : RigEmitter;
 
@@ -29,6 +30,7 @@ public sealed record RigLight(string Slot, string Name, RigEmitter Emitter, Angl
     public Option<LightPower> Power { get; init; }
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RigTarget {
     public sealed record Subjects(IterableNE<Guid> Ids) : RigTarget;
 
@@ -44,6 +46,7 @@ public closed record RigTarget {
         };
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record RigBasis {
     public sealed record World : RigBasis;
 

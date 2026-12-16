@@ -25,15 +25,13 @@ public static class Session {
         public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
     }
 
-    private sealed record MainThread(JoinableTaskContext Context);
-
-    private static readonly Lazy<MainThread> s_threading = new(static () => new MainThread(new JoinableTaskContext()));
+    private static readonly Lazy<JoinableTaskContext> s_threading = new(static () => new JoinableTaskContext());
     private static readonly Atom<(Option<Bound> Current, Option<Bound> Closing)> s_state = Atom((Current: Option<Bound>.None, Closing: Option<Bound>.None));
 
     private static IO<JoinableTaskContext> Threading
         => IO.liftVAsync(static async environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
-            ? s_threading.Value.Context
-            : await Application.Instance.InvokeAsync(static () => s_threading.Value.Context).WaitAsync(environment.Token).ConfigureAwait(false));
+            ? s_threading.Value
+            : await Application.Instance.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token).ConfigureAwait(false));
 
     private static Fin<Bound> Current => s_state.Value.Current.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
 
@@ -119,13 +117,13 @@ public static class Session {
 
     extension<T>(IO<T> work) {
         public IO<T> OnMainThread
-            => IO.liftVAsync(environment => s_threading.IsValueCreated && s_threading.Value.Context.IsOnMainThread ? work.RunAsync(environment) : SwitchedAsync(work, environment));
+            => IO.liftVAsync(environment => s_threading.IsValueCreated && s_threading.Value.IsOnMainThread ? work.RunAsync(environment) : SwitchedAsync(work, environment));
 
         public IO<T> Scoped(Option<EnvIO> scope = default)
             => IO.liftVAsync(environment => work.RunAsync((scope || s_state.Value.Current.Map(static bound => bound.Scope)).IfNone(environment)));
 
         internal IO<T> Blocking
-            => IO.lift(environment => s_threading.IsValueCreated ? s_threading.Value.Context.Factory.Run(() => work.RunAsync(environment).AsTask()) : work.Run(environment));
+            => IO.lift(environment => s_threading.IsValueCreated ? s_threading.Value.Factory.Run(() => work.RunAsync(environment).AsTask()) : work.Run(environment));
 
         public IO<T> Scoped(Resources resources)
             => IO.env.Bind(environment => use(() => EnvIO.New(resources, environment.Token, environment.Source, environment.SyncContext))

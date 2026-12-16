@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
@@ -174,7 +173,8 @@ public static unsafe class HistoryKey {
         => new(1, write, (id, data) => IO.lift(() => Read(data, kind, id, read)).OnMainThread);
 
     private static Fin<Seq<T>> Read<TRow, T>(ReplayHistoryData data, rasm_rhino_history_value_kind kind, int slot, Func<TRow, T> read) where TRow : unmanaged
-        => Native.Rows(slot, read, rows => DocumentNative.rasm_rhino_history_values_read((void*)HistoryData(data), kind, slot, *rows), data);
+        => Conversions.Required(data.Document, subject: data.RecordId)
+            .Bind(doc => Native.Rows(slot, read, rows => DocumentNative.rasm_rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, kind, slot, *rows), data));
 
     private static IO<Seq<GeometryBase>> Adopted(ReplayHistoryData data, int slot)
         => IO.lift(() => Read<nint, nint>(data, rasm_rhino_history_value_kind.geometries, slot, static pointer => pointer)
@@ -235,9 +235,6 @@ public static unsafe class HistoryKey {
     private static Fin<Unit> Written(HistoryRecord record, int slot, rasm_rhino_history_value_kind kind, void* values, int count, params ReadOnlySpan<object?> held)
         => Native.Value<byte>((kind, slot), _ => DocumentNative.rasm_rhino_history_values_write((void*)record.Handle, kind, slot, values, (nuint)count), [record, .. held])
             .Map(static _ => unit);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pConstRhinoHistoryRecord")]
-    private static extern ref nint HistoryData(ReplayHistoryData data);
 
     private static IO<Unit> Referenced(RhinoDoc doc, PickCapture target, Func<ObjRef, IO<Unit>> write)
         => use(() => new ObjRef(doc, target.ObjectId, Conversions.Unset(target.GeometryComponentIndex))).Bind(write).Bracket();

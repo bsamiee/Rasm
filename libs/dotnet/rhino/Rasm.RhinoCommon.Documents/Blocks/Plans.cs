@@ -12,6 +12,7 @@ namespace Rasm.RhinoCommon.Documents.Blocks;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record PlannedMember {
     public Seq<Step<ObjectAttributes>> Attributes { get; init; }
 
@@ -20,6 +21,7 @@ public closed record PlannedMember {
     public sealed record Instance(string Definition, Transform Xform) : PlannedMember;
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record PlannedDefinition(DefinitionMetadata Metadata) {
     internal Seq<string> Nested
         => this switch {

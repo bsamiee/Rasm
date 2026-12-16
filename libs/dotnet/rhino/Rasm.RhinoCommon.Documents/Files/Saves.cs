@@ -17,6 +17,7 @@ public enum WriteState {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record SaveDestination {
     public sealed record Document(FilePath Path) : SaveDestination;
 
@@ -46,9 +47,9 @@ public sealed record DocumentSave(
 
     internal static unsafe IO<(bool Accepted, DocumentSave Facts)> Written(
         RhinoDoc doc, FilePath target, FileWriteOptions options, (rasm_rhino_write_flags Stated, rasm_rhino_write_flags Values) flags)
-        => IO.lift(() => Native.Sent(target, text => Native.Rows<rasm_rhino_document_write, Fin<(bool Accepted, DocumentSave Facts)>>(
+        => IO.lift(() => Native.Sent(target, text => Native.Rows<rasm_rhino_file_write, Fin<(bool Accepted, DocumentSave Facts)>>(
                     target,
-                    row => Fact(doc.RuntimeSerialNumber, row).Map(facts => (row.accepted, facts)),
+                    row => Fact(doc.RuntimeSerialNumber, row.facts).Map(facts => (row.accepted, facts)),
                     rows => {
                         rasm_rhino_write_request request = new() {
                             options = (void*)Interop.FileWriteOptionsConstPointer(options),

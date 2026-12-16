@@ -83,7 +83,7 @@ public sealed record MarkupState(StateName Name, RhinoView Source, Seq<GeometryP
                 from opened in Products.Accepted(() => doc.Markups.Edit(index))
                 from viewed in Products.Accepted(() => doc.Views.ActiveView.ActiveViewport.PushViewInfo(shown, includeTraceImage: true))
                 from stale in IO.lift(() => Conversions.Rows(doc.Markups.GetActiveObjectIds()))
-                from cleared in IO.lift(() => Fault.Unless(doc.Objects.Delete(stale, quiet: true) == stale.Count, RhinoReason.Declined, (string)Name))
+                from cleared in ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale), Prune.Delete)
                 from drawn in ObjectEdits.Add(doc, Geometry)
                 from stored in Products.Accepted(doc.Markups.Save)
                 select stored).Ensuring(held.Undone)

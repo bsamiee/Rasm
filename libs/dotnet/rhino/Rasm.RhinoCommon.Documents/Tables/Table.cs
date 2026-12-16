@@ -62,7 +62,7 @@ public abstract class Table<T> where T : ModelComponent {
             .Bracket().OnMainThread;
 
     private IO<T> Added(RhinoDoc doc, Option<string> key, Seq<Step<T>> edits, bool reference)
-        => from insert in IO.lift(() => reference ? Reference.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Reference), typeof(T)))) : Fin.Succ<Func<RhinoDoc, T, int>>(Insert))
+        => from insert in IO.lift(() => reference ? Reference.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Reference), typeof(T)))) : Fin.Succ(Insert))
            from fresh in use(Fresh)
            from placed in IO.lift(() => Placed(doc, None, key.IfNone(() => FreeName(doc))))
            from staged in EditStage.InPlace<T>().Apply(fresh, placed + edits)
@@ -92,7 +92,7 @@ public abstract class Table<T> where T : ModelComponent {
         => IO.lift(() => Unused.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(PurgeUnused), typeof(T))))).Bind(purge => IO.lift(() => purge(doc))).OnMainThread;
 
     private Fin<Func<RhinoDoc, T, bool>> Removal(Prune prune)
-        => prune.Map(delete: Fin.Succ<Func<RhinoDoc, T, bool>>(Delete), purge: Purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(T)))));
+        => prune.Map(delete: Fin.Succ(Delete), purge: Purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(T)))));
 
     private IO<ComponentIdentity> Removed(RhinoDoc doc, T row, Prune prune)
         => from removal in IO.lift(() => Removal(prune))

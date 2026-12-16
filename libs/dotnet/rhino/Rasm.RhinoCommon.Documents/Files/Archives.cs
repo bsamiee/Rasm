@@ -19,6 +19,7 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record ArchiveSource {
     public sealed record Located(FilePath Path) : ArchiveSource {
         public Option<(File3dm.TableTypeFilter Tables, File3dm.ObjectTypeFilter Objects)> Filter { get; init; }

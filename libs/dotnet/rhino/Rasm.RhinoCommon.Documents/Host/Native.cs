@@ -1,9 +1,13 @@
+using System.Buffers;
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 using System.Runtime.Versioning;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Win32.SafeHandles;
+using Rhino.FileIO;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Documents.Host;
@@ -15,6 +19,12 @@ public delegate rasm_rhino_status NativeEntry<T>(T* value) where T : unmanaged;
 public delegate rasm_rhino_status SessionEntry<T>(rasm_rhino_session* session, T* value) where T : unmanaged;
 
 public delegate rasm_rhino_status NativeRegistration(rasm_rhino_session* session, void* context, rasm_rhino_handle* handle);
+
+public delegate T SentEntry<TValue, out T>(TValue* value) where TValue : unmanaged;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal sealed record HostArchive([property: JsonPropertyName("archive3dm")] int Version, [property: JsonPropertyName("opennurbs")] uint OpenNurbs, [property: JsonPropertyName("data")] byte[] Data);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -71,9 +81,41 @@ public static unsafe class Native {
 
     public static Color Argb(rasm_rhino_color color) => Color.FromArgb(unchecked((int)color.argb));
 
+    public static rasm_rhino_mesh_parameters Meshing(MeshingParameters parameters) {
+        using SubDDisplayParameters subd = parameters.SubDDisplayParameters();
+        return new() {
+            tolerance = parameters.Tolerance,
+            relative_tolerance = parameters.RelativeTolerance,
+            minimum_tolerance = parameters.MinimumTolerance,
+            minimum_edge_length = parameters.MinimumEdgeLength,
+            maximum_edge_length = parameters.MaximumEdgeLength,
+            grid_aspect_ratio = parameters.GridAspectRatio,
+            grid_angle = parameters.GridAngle,
+            grid_amplification = parameters.GridAmplification,
+            refine_angle = parameters.RefineAngle,
+            grid_min_count = parameters.GridMinCount,
+            grid_max_count = parameters.GridMaxCount,
+            texture_range = (uint)parameters.TextureRange,
+            subd_density = subd.DisplayDensity(SubD.Empty),
+            subd_location = (rasm_rhino_subd_location)subd.MeshLocation,
+            subd_absolute = subd.DisplayDensityIsAbsolute,
+            jagged_seams = parameters.JaggedSeams,
+            refine = parameters.RefineGrid,
+            simple_planes = parameters.SimplePlanes,
+            compute_curvature = parameters.ComputeCurvature,
+            closed_object_post_process = parameters.ClosedObjectPostProcess,
+            double_precision = parameters.DoublePrecision,
+        };
+    }
+
     public static string Text(rasm_rhino_text text) => text.count is 0 ? "" : new((char*)text.units, 0, checked((int)text.count));
 
     public static T Sent<T>(Option<string> text, Func<rasm_rhino_text, T> call) => text.Match(Some: held => Sent(held, call), None: () => call(default));
+
+    public static T Sent<TValue, T>(Option<TValue> value, SentEntry<TValue, T> call) where TValue : unmanaged {
+        TValue held = value.IfNone(default(TValue));
+        return call(value.IsSome ? &held : null);
+    }
 
     public static T Sent<T>(string text, Func<rasm_rhino_text, T> call) {
         fixed (char* units = text)
@@ -88,11 +130,26 @@ public static unsafe class Native {
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static bool Requested(void* context) => GCHandle<object>.FromIntPtr((nint)context).Target is CancellationToken { IsCancellationRequested: true };
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    public static extern nint ConstPointer(CommonObject value);
+    public static T Pinned<TItem, T>(ReadOnlyMemory<TItem> items, Func<nint, T> call) where TItem : unmanaged {
+        using MemoryHandle held = items.Pin();
+        return call((nint)held.Pointer);
+    }
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "NonConstPointer")]
-    public static extern nint NonConstPointer(CommonObject value);
+    // --- [ARCHIVES]
+
+    private static readonly SerializationOptions s_archive = new();
+
+    public static Fin<T> Archived<TObject, T>(Option<TObject> value, Func<rasm_rhino_archive, T> call) where TObject : CommonObject
+        => value.Match(
+            Some: held => Optional(held.ToJSON(s_archive))
+                .Bind(static json => Optional(JsonSerializer.Deserialize(json, HostArchives.Default.HostArchive)))
+                .ToFin(Fault.Of(RhinoReason.Unreadable, held.GetType()))
+                .Map(archive => Pinned<byte, T>(archive.Data, data => call(new() { data = (byte*)data, count = (nuint)archive.Data.Length, version = archive.Version, opennurbs = archive.OpenNurbs }))),
+            None: () => call(default));
+
+    public static Fin<T> Unarchived<T>(rasm_rhino_archive archive) where T : CommonObject
+        => Products.Checked<T>(
+            CommonObject.FromBase64String(archive.version, unchecked((int)archive.opennurbs), Convert.ToBase64String(new ReadOnlySpan<byte>(archive.data, checked((int)archive.count)))), typeof(T));
 
     // --- [STATUS]
 
@@ -183,3 +240,9 @@ public static unsafe class Native {
         return Optional(held.Target as IDisposable).Iter(static target => target.Dispose());
     }
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+[JsonSourceGenerationOptions(RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
+[JsonSerializable(typeof(HostArchive))]
+internal sealed partial class HostArchives : JsonSerializerContext;

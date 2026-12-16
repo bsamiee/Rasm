@@ -9,6 +9,7 @@ namespace Rasm.RhinoCommon.Documents.Annotation;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record FieldRun {
     public sealed record Literal(string Text) : FieldRun;
 
@@ -17,6 +18,7 @@ public closed record FieldRun {
     public static implicit operator FieldRun(string text) => new Literal(text);
 }
 
+[TypeShape(InferClosedTypePolymorphism = true)]
 public closed record TitleSource {
     public Option<string> Key
         => this switch {

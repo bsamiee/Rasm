@@ -15,6 +15,7 @@ public sealed record GeoCoordinate {
 
     public Angle Longitude { get; }
 
+    [MethodShape]
     public static Fin<GeoCoordinate> Validated(Angle latitude, Angle longitude)
         => (Fault.Unless(Math.Abs(latitude.Degrees.ToDouble()) <= 90d, RhinoReason.OutOfRange, latitude),
          Fault.Unless(Math.Abs(longitude.Degrees.ToDouble()) <= 180d, RhinoReason.OutOfRange, longitude))
