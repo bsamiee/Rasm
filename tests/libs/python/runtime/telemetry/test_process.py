@@ -30,6 +30,10 @@ from rasm.telemetry import LogSettings
 from rasm.telemetry.process import instrumented
 from rasm.testing.telemetry import QUIET_OTEL_ENV
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+pytestmark = pytest.mark.usefixtures("quiet_telemetry")
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
 
@@ -168,7 +172,6 @@ def test_otel_sdk_disabled_leaves_providers_recording_and_exporting_nothing(scop
     assert not exported.get_finished_spans()
 
 
-@pytest.mark.usefixtures("quiet_telemetry")
 def test_unwritable_log_folder_raises_oserror(tmp_path: Path) -> None:
     """Passing a sink under a non-directory file raises `OSError` at scope entry."""
     blocker = tmp_path / "occupied"
@@ -237,6 +240,6 @@ def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope
 
 
 @pytest.fixture
-def scope(tmp_path: Path, quiet_telemetry: object) -> Scope:
-    """Bind the test folder and quiet exporter defaults to process instrumentation."""
+def scope(tmp_path: Path) -> Scope:
+    """Bind the test folder and fixture defaults to process instrumentation."""
     return functools.partial(instrumented, tmp_path, service="suite", version="1.2.3", settings=LogSettings(), scopes=())

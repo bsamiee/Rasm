@@ -157,7 +157,7 @@ class ErrorNameReaders(Rule):
     A function or method reports one reader only where it forwards, its one step a call passing every parameter past its receiver through unchanged, as a function doing more names a decision or stage and reports only where private and unread.
     A member overriding a base or protocol member, marked `@override`, or redeclared by a subclass, a member a protocol declares where a call passes its class to a parameter naming that protocol, and every member of a class a call passes to a callee mypy cannot type are no candidates.
     Members of an enum, a protocol, a class deriving from a host type outside the run, or a class with a base mypy cannot resolve are no candidates.
-    A name an entry exports, a member of a class whose instance a public name holds, an `__all__` name of a module an entry exports or of a module with no private path part, a class field an annotation declares, and a constant each read builds again with a reader outside import time are no candidates.
+    A name an entry exports, a member of a class whose instance a public name holds, an `__all__` name of a module an entry exports or of a module with no private path part, a class field an annotation declares, and a constant each read rebuilds with a reader outside import time are no candidates.
 
     Bad:
 

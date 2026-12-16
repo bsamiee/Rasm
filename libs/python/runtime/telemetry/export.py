@@ -35,11 +35,8 @@ class ManualSpanProcessor(SpanProcessor):
             exporter: Exporter receiving each flushed batch, its own timeout bounding the flush.
             held: Ended spans kept between flushes, the oldest dropped past it, else the queue size `OTEL_BSP_MAX_QUEUE_SIZE` states for every batch span processor, else the specification's 2048.
             allowed: Whether a host permits a send, read at each flush, a refused flush keeping its spans and a refused shutdown dropping them.
-
-        Raises:
-            ValueError: `OTEL_BSP_MAX_QUEUE_SIZE` holding no integer, or a negative size.
         """
-        self._exporter, self._ended, self._allowed = exporter, deque[ReadableSpan](maxlen=int(os.environ.get(OTEL_BSP_MAX_QUEUE_SIZE, 2048)) if held is None else held), allowed
+        self._exporter, self._ended, self._allowed = exporter, deque[ReadableSpan](maxlen=int(os.environ.get(OTEL_BSP_MAX_QUEUE_SIZE, "2048")) if held is None else held), allowed
 
     @override
     def on_end(self, span: ReadableSpan) -> None:

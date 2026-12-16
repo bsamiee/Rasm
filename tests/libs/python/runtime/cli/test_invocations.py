@@ -20,6 +20,10 @@ from rasm.cli import Folder, invoked, Settings
 from rasm.records import Fault, Outcome, Reason
 from rasm.telemetry import LogSettings
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+pytestmark = pytest.mark.usefixtures("quiet_telemetry")
+
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
@@ -169,8 +173,8 @@ def test_configuration_faults_exit_with_sysexit_and_stderr(
 
 
 @pytest.fixture
-def probe_app(quiet_telemetry: object) -> App:
-    """Returns a cyclopts probe app with isolated, quiet telemetry."""
+def probe_app() -> App:
+    """Returns a cyclopts probe app."""
     app = App(name="probe", version="2.4.0")
 
     @app.command
