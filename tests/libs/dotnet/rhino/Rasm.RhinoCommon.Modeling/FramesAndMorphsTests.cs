@@ -1,9 +1,11 @@
 using CsCheck;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
+using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests;
@@ -111,5 +113,22 @@ public sealed class FramesAndMorphsTests {
             new Morph.Function(static _ => throw new FormatException("invalid mapping")).Planes(ModelGrid.Model, [Plane.WorldXY]));
         Error error = Assert.IsType<Fin<Seq<Plane>>.Fail>(result).Error;
         Assert.True(error.HasException<FormatException>(), error.ToString());
+    }
+
+    // --- [DOCUMENT_MORPHS]
+
+    [Fact]
+    public async Task DeformingAnExtrusionInPlaceKeepsItsObjectIdAndGroupAsABrep() {
+        using ArcCurve profile = new(new Circle(Plane.WorldXY, 2d));
+        using Extrusion extrusion = Extrusion.Create(profile, 6d, cap: true);
+        Morph twist = new Morph.Twist(new Line(new Point3d(5d, 0d, 0d), new Point3d(5d, 0d, 6d)), double.Pi / 2d);
+        (Guid Before, Guid After, ObjectType Type, int[] Groups, int Group) result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from id in IO.lift(() => doc.Objects.AddExtrusion(extrusion))
+            from grouped in IO.lift(() => doc.Groups.Add([id]))
+            from written in DeformedObjects.Apply(doc, ModelGrid.Model, id, twist, ObjectMorphMode.Deform, MorphPlacement.InPlace)
+            from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(written), subject: written))
+            select (id, written, found.ObjectType, found.Attributes.GetGroupList() ?? [], grouped)));
+        Assert.Equal((result.Before, ObjectType.Brep), (result.After, result.Type));
+        Assert.Equal([result.Group], result.Groups);
     }
 }

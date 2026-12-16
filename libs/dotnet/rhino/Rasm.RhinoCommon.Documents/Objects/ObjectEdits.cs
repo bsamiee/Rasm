@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.DocObjects.Tables;
 using Rhino.FileIO;
 using Rhino.Geometry.Intersect;
 using Rhino.UI.Gumball;
@@ -49,53 +50,93 @@ public static class ObjectEdits {
     // --- [EDITS]
 
     public static IO<Seq<Guid>> Edit<T>(RhinoDoc doc, ObjectTarget target, Func<RhinoObject, Seq<Step<T>>> steps, Option<ObjectModes> modes = default) where T : GeometryBase
-        => Each<Unit>(doc, target, modes.IfNone(ObjectModes.Respected), (found, mode) => steps(found) switch {
+        => Each(doc, target, modes.IfNone(ObjectModes.Respected), (found, mode) => steps(found) switch {
             { IsEmpty: true } => None,
-            var edits => Some(Live<T>(found).Bind(live => Replacing<T>(doc, found.Id, mode).Apply(live, edits)).Map(static _ => unit)),
-        }).Map(static edited => edited.Map(static row => row.Id));
+            var edits => Some(Live<T>(found).Bind(live => Staging<T>(doc).Apply(live, edits)
+                .Bind(made => Products.Retained(live, IO.pure(made)))
+                .Bind(made => Written(doc, found.Id, live, made, mode)))),
+        });
 
     public static IO<Seq<(Guid Id, TResult Result)>> Edit<T, TResult>(
         RhinoDoc doc, ObjectTarget target, Func<RhinoObject, T, IO<(T Geometry, TResult Result)>> edit, Option<ObjectModes> modes = default) where T : GeometryBase
-        => Each<TResult>(doc, target, modes.IfNone(ObjectModes.Respected), (found, mode) => Some(
+        => Each(doc, target, modes.IfNone(ObjectModes.Respected), (found, mode) => Some(
             from live in Live<T>(found)
             from edited in edit(found, live)
             from owned in Products.Retained(live, IO.pure(edited.Geometry))
-            from replaced in Replacing<T>(doc, found.Id, mode) switch {
+            from prepared in Staging<T>(doc) switch {
                 var stage when stage.Unchanged(live, owned) => IO.pure(live),
-                var stage => Parented(doc, live, owned).Bind(prepared => stage.Commit(live, prepared)),
+                var stage => Parented(doc, live, owned).Bind(staged => stage.Commit(live, staged)),
             }
-            select edited.Result));
+            from written in Written(doc, found.Id, live, prepared, mode)
+            select (written, edited.Result)));
 
     public static IO<Seq<Guid>> Attributes(
         RhinoDoc doc, ObjectTarget target, Func<RhinoObject, Seq<Step<ObjectAttributes>>> steps, Option<ObjectModes> modes = default)
-        => Each<Unit>(doc, target, modes.IfNone(ObjectModes.Respected), (found, mode) => steps(found) switch {
+        => Each(doc, target, modes.IfNone(ObjectModes.Respected), (found, mode) => steps(found) switch {
             { IsEmpty: true } => None,
             var edits => Some(new EditStage<ObjectAttributes>(
                     Copy: static held => Products.Transfer(held.Duplicate, IO.pure),
                     Unchanged: EditStage.Archived<ObjectAttributes>(static held => held.Duplicate()),
                     Commit: (held, staged) => Products.Accepted(() => doc.Objects.ModifyAttributes(found, staged, mode.Quiet)).Map(_ => held))
                 .Apply(found.Attributes, edits)
-                .Map(static _ => unit)),
-        }).Map(static edited => edited.Map(static row => row.Id));
+                .Map(_ => found.Id)),
+        });
 
-    private static IO<Seq<(Guid Id, TResult Result)>> Each<TResult>(
-        RhinoDoc doc, ObjectTarget target, ObjectModes modes, Func<RhinoObject, ObjectModes, Option<IO<TResult>>> edit)
+    // --- [REPLACES]
+
+    public static IO<Guid> Replace(RhinoDoc doc, Guid id, GeometryBase geometry, ObjectModes modes)
+        => (geometry switch {
+            Light light => Products.Accepted(() => doc.Lights.Modify(id, light)).Map(_ => id),
+            _ => IO.lift(() => doc.Objects.Replace(id, geometry, modes.Ignores) || Typed(doc.Objects, id, geometry))
+                .Bind(kept => kept ? IO.pure(id) : Readded(doc, id, geometry, modes)),
+        }).OnMainThread;
+
+    private static bool Typed(ObjectTable objects, Guid id, GeometryBase geometry)
+        => geometry switch {
+            Brep brep => objects.Replace(id, brep),
+            Extrusion extrusion => objects.Replace(id, extrusion),
+            Surface surface => objects.Replace(id, surface),
+            SubD subd => objects.Replace(id, subd),
+            Mesh mesh => objects.Replace(id, mesh),
+            Curve curve => objects.Replace(id, curve),
+            TextEntity text => objects.Replace(id, text),
+            Leader leader => objects.Replace(id, leader),
+            TextDot dot => objects.Replace(id, dot),
+            Hatch hatch => objects.Replace(id, hatch),
+            Point point => objects.Replace(id, point),
+            PointCloud cloud => objects.Replace(id, cloud),
+            _ => false,
+        };
+
+    private static IO<Guid> Readded(RhinoDoc doc, Guid id, GeometryBase geometry, ObjectModes modes)
+        => Commits.Commit(doc, nameof(Replace),
+                from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id))
+                from added in IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(geometry, found.Attributes)), subject: id))
+                from deleted in Products.Accepted(() => doc.Objects.Delete(found, modes.Quiet, modes.Ignores))
+                select added,
+                Some<Redraw>(new Redraw.Silent()))
+            .Map(static committed => committed.Value);
+
+    private static IO<Seq<T>> Each<T>(RhinoDoc doc, ObjectTarget target, ObjectModes modes, Func<RhinoObject, ObjectModes, Option<IO<T>>> edit)
         => target.In(doc)
             .Map(found => found.Filter(held => modes.Admits(doc, held)).Choose(held => edit(held, modes).Map(run => (held.Id, Run: run))).Strict())
             .Bind(static rows => rows.Map(static (row, index) => (row.Id, row.Run, Index: index))
-                .MapM(static row => row.Run.Bracket().Map(result => (row.Id, Result: result)).MapFail(error => Fault.Of(RhinoReason.Declined, row.Id, row.Index, error))))
+                .MapM(static row => row.Run.Bracket().MapFail(error => Fault.Of(RhinoReason.Declined, row.Id, row.Index, error))))
             .OnMainThread;
 
     private static IO<T> Live<T>(RhinoObject found) where T : GeometryBase => IO.lift(() => Conversions.Cast<T>(found.Geometry, found.Id));
 
-    private static EditStage<T> Replacing<T>(RhinoDoc doc, Guid id, ObjectModes modes) where T : GeometryBase
+    private static EditStage<T> Staging<T>(RhinoDoc doc) where T : GeometryBase
         => new(
             Copy: live => EditStage.Geometry<T>().Copy(live).Bind(staged => Parented(doc, live, staged)),
             Unchanged: static (live, staged) =>
                 ReferenceEquals(live, staged) || (GeometryBase.GeometryEquals(live, staged) && EditStage.Archived<GeometryBase>(static held => held.Duplicate())(live, staged)),
-            Commit: (live, staged) =>
-                (staged is AnnotationBase text ? when(text.TextIsWrapped, IO.lift(text.WrapText)).As() : EditStage.Geometry<T>().Commit(live, staged).Map(unit))
-                >> Products.Accepted(() => staged is Light light ? doc.Lights.Modify(id, light) : doc.Objects.Replace(id, staged, modes.Ignores)).Map(_ => live));
+            Commit: static (live, staged) => staged is AnnotationBase text
+                ? when(text.TextIsWrapped, IO.lift(text.WrapText)).As().Map(_ => staged)
+                : EditStage.Geometry<T>().Commit(live, staged));
+
+    private static IO<Guid> Written<T>(RhinoDoc doc, Guid id, T live, T made, ObjectModes modes) where T : GeometryBase
+        => ReferenceEquals(live, made) ? IO.pure(id) : Replace(doc, id, made, modes);
 
     private static IO<T> Parented<T>(RhinoDoc doc, T live, T staged) where T : GeometryBase
         => (live, staged) switch {

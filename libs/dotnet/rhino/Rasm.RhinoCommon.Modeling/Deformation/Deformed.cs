@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 using Rhino.DocObjects;
@@ -95,7 +96,7 @@ public static class DeformedObjects {
            from moved in morph.Planes(conditions, [frame])
            from target in IO.lift(moved.Head.Filter(static plane => plane.IsValid).ToFin(Fault.Of(RhinoReason.Invalid, subject.Id)))
            from written in Written(doc, subject, current =>
-               Conversions.Required(Conversions.Present(doc.Objects.Transform(current, Transform.PlaneToPlane(frame, target), placement.Replaces)), subject: subject.Id))
+               IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Transform(current, Transform.PlaneToPlane(frame, target), placement.Replaces)), subject: subject.Id)))
            select written;
 
     private static IO<Guid> Reshaped(RhinoDoc doc, Conditions conditions, RhinoObject subject, Morph morph, MorphPlacement placement)
@@ -109,14 +110,14 @@ public static class DeformedObjects {
            from shapes in new Deformed<GeometryBase>(kept).Run(conditions, staged)
            from geometry in Products.Acquired(shapes.Only)
            from written in Written(doc, subject, current => placement.Replaces
-               ? Fault.Unless(doc.Objects.Replace(subject.Id, geometry, ignoreModes: false), RhinoReason.Declined, subject.Id).Map(_ => subject.Id)
-               : Conversions.Required(Conversions.Present(doc.Objects.Add(geometry, current.Attributes)), subject: subject.Id))
+               ? ObjectEdits.Replace(doc, current.Id, geometry, ObjectModes.Respected)
+               : IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(geometry, current.Attributes)), subject: subject.Id)))
            select written;
 
-    private static IO<Guid> Written(RhinoDoc doc, RhinoObject subject, Func<RhinoObject, Fin<Guid>> write)
+    private static IO<Guid> Written(RhinoDoc doc, RhinoObject subject, Func<RhinoObject, IO<Guid>> write)
         => IO.env.Bind(environment => IO.lift(environment.Token.IsCancellationRequested
             ? Errors.Cancelled
-            : Editable(doc, subject.Id, subject.RuntimeSerialNumber).Bind(write)));
+            : Editable(doc, subject.Id, subject.RuntimeSerialNumber))).Bind(write);
 
     private static Fin<RhinoObject> Editable(RhinoDoc doc, Guid id, Option<uint> serial = default)
         => from found in Conversions.Required(doc.Objects.FindId(id), subject: id)
