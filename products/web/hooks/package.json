@@ -2,9 +2,11 @@
     "name": "@rasm/hooks",
     "private": true,
     "description": "Webhook receiver verifying, queuing, and recording deliveries from each sender",
+    "homepage": "https://hooks.parametric-arsenal.cloud",
     "type": "module",
     "imports": {
-        "#/*": "./*.ts"
+        "#/*": "./*.ts",
+        "#/*.json": "./*.json"
     },
     "dependencies": {
         "@effect/platform-cloudflare": "catalog:",

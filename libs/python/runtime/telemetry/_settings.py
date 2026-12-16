@@ -3,7 +3,6 @@
 __lazy_modules__ = ("concurrent_log_handler", "logging", "msgspec", "opentelemetry.logs", "structlog.stdlib", "structlog.typing", f"{__package__}._entries")
 
 from collections.abc import Callable
-import copy
 from dataclasses import dataclass, field
 from datetime import timedelta
 import logging
@@ -23,14 +22,12 @@ from ._entries import formatter
 
 
 def _variable[T](name: str, form: type[T], /, *, default: T) -> Callable[[], T]:
-    """Returns the default factory of a field: the variable `LOG_<NAME>` decoded to its form, a mapping form from a JSON object as `cyclopts.config.Env` reads one and any other form from its text, else a copy of the default."""
+    """Returns the default factory of a field: the variable `LOG_<NAME>` converted from its text to its form, else the default."""
 
     def read() -> T:
         match os.environ.get(f"LOG_{name.upper()}"):
             case None:
-                return copy.copy(default)
-            case text if isinstance(msgspec.inspect.type_info(form), msgspec.inspect.DictType):
-                return msgspec.json.decode(text, type=form, strict=False)
+                return default
             case text:
                 return msgspec.convert(text, form, strict=False)
 
@@ -42,6 +39,11 @@ def _named(name: str, /) -> str:
     return name.strip().lower()
 
 
+def _pairs(text: str, /) -> tuple[tuple[str, str], ...]:
+    """Returns the logger and level name of each comma-separated `<logger>=<level>` pair, the logger's surrounding space removed, a pair holding no `=` naming the empty level."""
+    return tuple((scope.strip(), name) for scope, _, name in (pair.partition("=") for pair in text.split(",") if pair.strip()))
+
+
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
@@ -50,13 +52,15 @@ class LogSettings:
     """Settings of one program's log, each field read from its argument, else from the variable `LOG_<FIELD>`, else its default.
 
     Level names are structlog's, read in any case with surrounding space ignored, and a name no stdlib level holds reads as `NOTSET`.
+    `filter` holds comma-separated `<logger>=<level>` pairs, the grammar every runtime's `LOG_FILTER` reads, so one value serves a process tree.
     Construction holds any size, age, and count, `refused` names each outside its bound, and an unknown field raises `TypeError`.
     Each field's description is its metadata `doc`.
     """
 
     level: str = field(default_factory=_variable("level", str, default="info"), metadata={"doc": "Least severe entry the program's own loggers pass."})
-    filter: dict[str, str] = field(
-        default_factory=_variable("filter", dict[str, str], default={}), metadata={"doc": "Level of each named logger, over the program's level and the `warning` every other logger passes."}
+    filter: str = field(
+        default_factory=_variable("filter", str, default=""),
+        metadata={"doc": "Level of each named logger as comma-separated `<logger>=<level>` pairs, over the program's level and the `warning` every other logger passes."},
     )
     size: int = field(default_factory=_variable("size", int, default=8 << 20), metadata={"doc": "Bytes the log file reaches before it rotates, one or more."})
     age: timedelta = field(default_factory=_variable("age", timedelta, default=timedelta(days=1)), metadata={"doc": "Age the log file reaches before it rotates, in whole seconds, one or more."})
@@ -76,12 +80,12 @@ class LogSettings:
     @property
     def overrides(self) -> dict[str, int]:
         """Stdlib level of each logger `filter` names."""
-        return {scope: NAME_TO_LEVEL.get(_named(name), logging.NOTSET) for scope, name in self.filter.items()}
+        return {scope: NAME_TO_LEVEL.get(_named(name), logging.NOTSET) for scope, name in _pairs(self.filter)}
 
     @property
     def unrecognized(self) -> tuple[tuple[str, str, str], ...]:
         """Setting, value, and accepted values of each level name no stdlib level holds."""
-        named = (("level", self.level, self.level), *(("filter", f"{scope}={name}", name) for scope, name in self.filter.items()))
+        named = (("level", self.level, self.level), *(("filter", f"{scope}={name}", name) for scope, name in _pairs(self.filter)))
         return tuple((setting, value, " ".join(NAME_TO_LEVEL)) for setting, value, name in named if _named(name) not in NAME_TO_LEVEL)
 
     def handler(self, sink: Path | TextIO, /, *added: Processor, service: str, version: str, export: Callable[[logging.LogRecord], Logger | None] | None = None) -> logging.Handler:

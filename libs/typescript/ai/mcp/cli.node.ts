@@ -1,6 +1,5 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { createServer } from 'node:http';
-import { homedir } from 'node:os';
 import { join, parse } from 'node:path';
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeAddressResolver';
@@ -195,12 +194,7 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
                             : CliOutput.defaultPresenter.present(event),
                 }),
             );
-        }).pipe(
-            Effect.provideService(
-                ConfigProvider.ConfigProvider,
-                ConfigProvider.fromEnv().pipe(ConfigProvider.nested(name), ConfigProvider.constantCase, ConfigProvider.orElse(provider), ConfigProvider.orElse(ConfigProvider.fromEnv()), ConfigProvider.orElse(ConfigProvider.fromUnknown(Struct.Record(['HOME', 'USERPROFILE'], homedir())))),
-            ),
-        );
+        }).pipe(Effect.provideService(ConfigProvider.ConfigProvider, NodeTelemetry.configProvider(name, provider)));
     };
 }
 

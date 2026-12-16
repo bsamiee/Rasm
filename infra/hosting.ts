@@ -21,6 +21,7 @@ const PORT = 8080;
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeConfig = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.declare((declared): declared is App => declared instanceof App, { expected: 'App' }) }));
+const decodeManifest = Schema.decodeUnknownEffect(Schema.Struct({ default: Schema.Struct({ homepage: Schema.URLFromString }) }));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -36,14 +37,18 @@ class Hosting extends Data.Class<{ readonly root: string; readonly app: App }> {
     // --- [CLOUD]
 
     static readonly #cloudflareStackName = (app: App, environment: keyof typeof App.environments) => `${app.resourceName(environment)}.cloudflare`;
-    static readonly findWebhookUrl = Effect.fnUntraced(function* (variable: string, domain: string) {
+    static readonly findWebhookUrl = Effect.fnUntraced(function* (variable: string) {
         const { stdout } = yield* run(['git', 'ls-files', '-z', '--', `:(glob)**/${manifest.nx.metadata.pulumi.appConfig}`], { cwd: workspaceRoot });
         const hostings = yield* Effect.forEach(stdout.split('\0').filter(String.isNonEmpty), (file) => Hosting.load(join(workspaceRoot, file)), { concurrency: 'unbounded' });
-        const { app, path } = yield* Effect.fromOption(
-            Array.findFirst(hostings, ({ app: candidate }) => Option.map(Option.liftPredicate(candidate.env[variable], App.Binding.$is('Webhook')), ({ path: mounted }) => ({ app: candidate, path: mounted }))),
+        const { root, path } = yield* Effect.fromOption(
+            Array.findFirst(hostings, ({ app, root: folder }) => Option.map(Option.liftPredicate(app.env[variable], App.Binding.$is('Webhook')), ({ path: mounted }) => ({ root: folder, path: mounted }))),
             () => new Cause.NoSuchElementError(`No hosted app binds the webhook ${variable}`),
         );
-        return new URL(path, `https://${app.resourceName('production')}.${domain}`).href;
+        const described = join(root, 'package.json');
+        const {
+            default: { homepage },
+        } = yield* Effect.tryPromise({ try: () => import(pathToFileURL(described).href, { with: { type: 'json' } }), catch: (cause) => new Cause.UnknownError(cause, `${described} does not load`) }).pipe(Effect.flatMap(decodeManifest));
+        return new URL(path, homepage).href;
     });
 
     cloudflareStack(environment: keyof typeof App.environments) {

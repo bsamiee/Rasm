@@ -31,11 +31,7 @@ after = counts()
 assert after == before, (after, before)
 """
     completed = subprocess.run(
-        (bpy.app.binary_path, "--offline-mode", "--background", "--factory-startup", "-noaudio", "--python-exit-code", "1", "--python-expr", script),
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=60,
+        (bpy.app.binary_path, "--offline-mode", "--background", "--factory-startup", "-noaudio", "--python-exit-code", "1", "--python-expr", script), capture_output=True, text=True, timeout=60
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr
 

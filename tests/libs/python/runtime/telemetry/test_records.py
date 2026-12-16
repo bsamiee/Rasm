@@ -214,13 +214,13 @@ def test_each_relayed_line_is_one_info_record_written_as_it_is_consumed(caplog: 
 @pytest.mark.parametrize("name,level", [(" DeBug ", 10), ("WARNING", 30), ("critical", 50)])
 def test_a_level_name_reads_in_any_case_with_space_around_it(name: str, level: int) -> None:
     """A structlog level name, any case and surrounding space ignored, reads as its stdlib level number."""
-    settings = rasm.telemetry.LogSettings(level=name, filter={"httpx": name})
+    settings = rasm.telemetry.LogSettings(level=name, filter=f"httpx={name}")
     assert (settings.severity, settings.overrides) == (level, {"httpx": level})
 
 
 def test_unknown_level_names_read_as_notset_and_are_reported() -> None:
     """Names no stdlib level holds read as `NOTSET` (0), each reported with its setting and the names accepted."""
-    settings = rasm.telemetry.LogSettings(level="loud", filter={"httpx": "chatty", "anyio": "debug"})
+    settings = rasm.telemetry.LogSettings(level="loud", filter="httpx=chatty, anyio = debug")
     assert (settings.severity, settings.overrides) == (0, {"httpx": 0, "anyio": 10})
     assert [(setting, value) for setting, value, _ in settings.unrecognized] == [("level", "loud"), ("filter", "httpx=chatty")]
     assert all({"debug", "warning", "critical"} <= set(accepted.split()) for _, _, accepted in settings.unrecognized)
@@ -230,6 +230,6 @@ def test_a_variable_supplies_each_field_an_argument_leaves_out(monkeypatch: pyte
     """`LOG_<FIELD>` variables fill the fields no argument names, and an argument wins over its variable."""
     monkeypatch.setenv("LOG_LEVEL", "error")
     monkeypatch.setenv("LOG_FILES", "3")
-    monkeypatch.setenv("LOG_FILTER", '{"httpx": "debug"}')
+    monkeypatch.setenv("LOG_FILTER", "httpx=debug")
     settings = rasm.telemetry.LogSettings(files=5)
     assert (settings.severity, settings.files, settings.overrides) == (40, 5, {"httpx": 10})

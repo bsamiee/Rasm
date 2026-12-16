@@ -72,7 +72,7 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         sent = darkroom.wait_for_sent(host, pending.value)
         job = darkroom.supervision.Run(queue=sent.issued[0], target=darkroom.supervision.LocalMachine(retries=0, sampled=False))
         command = host.argv(darkroom.supervision.RunCommand.SUPERVISE, job)
-        rendered = subprocess.run((command[0], "--offline-mode", *command[1:]), check=False, capture_output=True, timeout=90)
+        rendered = subprocess.run((command[0], "--offline-mode", *command[1:]), capture_output=True, timeout=90)
         assert rendered.returncode == 0, rendered.stdout.decode(errors="replace") + rendered.stderr.decode(errors="replace")
 
         progress = settled(darkroom.records.RecordFile(path=host.path(job.key_for(sent.queue, host).hex(), darkroom.supervision.RunFile.PROGRESS), decoder=darkroom.queue.PROGRESS_DECODER).read())

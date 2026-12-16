@@ -35,7 +35,6 @@ type MetalManifest = typeof DumpedManifest.Type;
 const INCLUDE_ENVIRONMENT = ['CPATH', 'CPLUS_INCLUDE_PATH'] as const;
 const COMPILER_OPTIONS = ['TOOLCHAINS', 'MACOSX_DEPLOYMENT_TARGET'] as const;
 const ENVIRONMENT = [...INCLUDE_ENVIRONMENT, 'DEVELOPER_DIR', ...COMPILER_OPTIONS] as const;
-const STRIPPED_ENV = new Set(['SDKROOT', 'CLAUDECODE', 'CODEX_CI', 'ANTIGRAVITY_AGENT']);
 const DEFAULT_SOURCE_DIRS = ['Sources', 'Source', 'src', 'srcs'] as const;
 const SPECIAL_DIRS: Record.ReadonlyRecord<string, string> = { test: 'Tests', plugin: 'Plugins' };
 const SPECIAL_MODULES: Record.ReadonlyRecord<string, 'SystemLibraryTarget' | 'PluginTarget'> = { system: 'SystemLibraryTarget', plugin: 'PluginTarget' };
@@ -77,7 +76,6 @@ const encodeOverlay = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const mutableSearch = (environment: CompilerEnvironment) => INCLUDE_ENVIRONMENT.some((name) => Boolean(environment[name]));
 const under = (at: string, root: string) => at === root || at.startsWith(`${root}${sep}`);
-const spawnEnv = () => Record.filter(process.env, (_, name) => !STRIPPED_ENV.has(name));
 const fingerprint = (values: readonly (string | undefined)[]) => hash('sha256', encodeInputs(values.map((v) => v ?? null)));
 const splitNullPaths = (cwd: string, value: string) =>
     value
@@ -108,7 +106,7 @@ const parseDependencyRules = (cwd: string, files: readonly string[], report: str
 };
 
 const discoverHeaders = (cwd: string, files: readonly string[], [tool, ...args]: readonly [string, ...string[]]): (readonly [string, readonly string[] | undefined])[] => {
-    const report = spawnSync(tool, [...args, '-MM', '-MG', '-MP', '-MT', 'shader', ...files], { cwd, encoding: 'utf-8', env: spawnEnv() });
+    const report = spawnSync(tool, [...args, '-MM', '-MG', '-MP', '-MT', 'shader', ...files], { cwd, encoding: 'utf-8' });
     const entries = UndefinedOr.match(report.error, {
         onDefined: (error) => {
             throw error;
@@ -262,8 +260,7 @@ const Metal = {
             const indirect = headers.length > 0 ? group.units.filter((file) => !changed.has(file)) : [];
             return direct.length + indirect.length > 0 ? [{ group, headers, direct, indirect }] : [];
         });
-        const childEnv = spawnEnv();
-        const xcrun = (args: readonly string[]) => Effect.promise(() => text(spawn('xcrun', ['--sdk', 'macosx', ...args], { cwd, env: childEnv, stdio: ['ignore', 'pipe', 'inherit'] }).stdout));
+        const xcrun = (args: readonly string[]) => Effect.promise(() => text(spawn('xcrun', ['--sdk', 'macosx', ...args], { cwd, stdio: ['ignore', 'pipe', 'inherit'] }).stdout));
         const toolchain = chosen.length === 0 || (cacheDirectory ?? '') === '' ? [] : yield* Effect.all([xcrun(['metal', '--version']).pipe(Effect.map((v) => v.slice(0, Option.getOrUndefined(String.indexOf(v, '\n'))))), xcrun(['--show-sdk-build-version'])], { concurrency: 'unbounded' });
         const selected = chosen.map(({ group, headers, direct, indirect }) => {
             const args = ['xcrun', '--sdk', 'macosx', 'metal', '--config', config, ...group.includes.map((at) => `-I${at}`), '-x', 'metal'] as const;
@@ -337,7 +334,7 @@ const Metal = {
             ({ compiler: [tool, ...args], chunk, group, track, code }) =>
                 Effect.promise(() => {
                     const deps = track && code !== undefined;
-                    const child = spawn(tool, [...args, ...(code === undefined ? ['--analyze'] : ['-S', '-emit-llvm', '-gline-tables-only', '-o', code]), ...(deps ? ['-MMD', '-MP', '-MT', 'shader', '-MF', '-'] : []), ...chunk], { cwd, env: childEnv, stdio: ['ignore', 'pipe', 'pipe'] });
+                    const child = spawn(tool, [...args, ...(code === undefined ? ['--analyze'] : ['-S', '-emit-llvm', '-gline-tables-only', '-o', code]), ...(deps ? ['-MMD', '-MP', '-MT', 'shader', '-MF', '-'] : []), ...chunk], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
                     return Promise.all([once(child, 'close'), text(child.stdout), text(child.stderr)]).then(([, output, diagnostics]) => {
                         const recursive = UndefinedOr.match(code !== undefined && child.exitCode === 0 ? readFileSync(code, 'utf-8') : undefined, {
                             onUndefined: () => [],

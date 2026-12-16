@@ -121,7 +121,7 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     saved[5].write_bytes(b"interrupted native receipt")
 
     with (blender_artifacts / "resumed.stdout").open("wb") as output:
-        resumed = subprocess.run((command[0], "--offline-mode", *command[1:]), stdout=output, stderr=subprocess.STDOUT, check=False, timeout=120)
+        resumed = subprocess.run((command[0], "--offline-mode", *command[1:]), stdout=output, stderr=subprocess.STDOUT, timeout=120)
     assert resumed.returncode == 0, (blender_artifacts / "resumed.stdout").read_text(encoding="utf-8")
 
     done = settled(progress.read())

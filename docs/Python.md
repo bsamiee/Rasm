@@ -145,7 +145,7 @@ Distribution rules:
 - Members without `[build-system]` are virtual (suites, benchmarks, extensions): uv installs their dependencies and never builds them
 - Dependency rows hold a comment naming what the package supplies
 - Entry points name modules by import name, and plugins register under `pytest11` or `refurb.plugins`
-- Stub distributions take the target name with suffix `-stubs`, and `pyopencolorio-stubs` and `openexr-stubs` run `pybind11-stubgen` in `hatch_build.py`
+- Stub distributions take the target name with suffix `-stubs`, and those of native modules run `pybind11-stubgen` in `hatch_build.py`
 
 Blender extension manifests:
 - `blender_manifest.toml` beside a virtual `pyproject.toml` declares a Python-backed extension
@@ -188,7 +188,7 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [21]   | `per-file-target-version`                                    | Root `[tool.ruff]`     | Blender's minor under category-level `blender*`  |
 |  [22]   | `flake8-tidy-imports` `require-lazy`, `ban-lazy`             | Root `[tool.ruff]`     | PEP 810 `lazy import` of heavy packages          |
 |  [23]   | `cache-dir`, `src`                                           | Root `[tool.ruff]`     | Cache in `.cache/ruff`, first-party roots        |
-|  [24]   | `rules.all = "error"`, `python-platform = "all"`             | Both roots `[tool.ty]` | Every rule at error on every platform            |
+|  [24]   | `rules.all = "error"`, one run per `environments` platform   | Both roots `[tool.ty]` | Every rule at error on every platform            |
 |  [25]   | `project-manager` `uv`                                       | Both roots `[tool.ty]` | Preview rule `missing-direct-dependency`         |
 |  [26]   | `respect-type-ignore-comments = false`                       | Both roots `[tool.ty]` | `ty: ignore` comments alone                      |
 |  [27]   | `src.exclude`                                                | Root `[tool.ty]`       | Blender folders outside root `ty check`          |
@@ -345,12 +345,13 @@ Change a setting:
 
 Upgrade:
 1. Run `nx upgrade rasm` for the root lock, its script locks, and every other catalog `rasm` holds, then `nx upgrade rasm-blender-workspace`
-2. Copy the root lock's `openexr` and `numpy` versions into the `openexr-stubs` build pins, and after a Blender release its bundled versions into `constraint-dependencies` and the `pyopencolorio-stubs` build pins
-3. Run `uv lock` in `libs/python/blender`
-4. For a new Blender Python minor, move Blender root `requires-python` and Ruff `per-file-target-version`
-5. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks
-6. For a new root Python minor, move root `requires-python`, script headers, and every lock
-7. Run `nix flake update platform` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision
+2. Copy the root lock's `openexr` and `numpy` versions into the `openexr-stubs` build pins
+3. After a Blender release, copy its bundled versions into `constraint-dependencies` and the `pyopencolorio-stubs` build pins
+4. Run `uv lock` in `libs/python/blender`
+5. For a new Blender Python minor, move Blender root `requires-python` and Ruff `per-file-target-version`
+6. In the same change, move shared lower bounds, the `rasm-testing` `ocio` extra marker, and both locks
+7. For a new root Python minor, move root `requires-python`, script headers, and every lock
+8. Run `nix flake update platform` to move uv, Ruff, ty, `blender_ext.py`, and CPython with the Forge revision
 
 ## [09]-[TRAPS]
 

@@ -83,7 +83,7 @@ const serve = Function.flow(
                 }),
             Layer.tap(() => Effect.addFinalizer(() => draining)),
             Layer.provide(layerConfig(createServer, Listen.pipe(Config.map(({ HOST, PORT }) => ({ host: HOST, port: PORT, gracefulShutdownTimeout: options.gracefulShutdownTimeout }))))),
-            Layer.provide(NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(ConfigProvider.fromEnv().pipe(ConfigProvider.nested(app.name), ConfigProvider.constantCase, ConfigProvider.orElse(ConfigProvider.fromEnv())))))),
+            Layer.provide(NodeTelemetry.layerFromConfig({ resource: { serviceName: app.name }, target: 'stderr' }).pipe(Layer.provide(ConfigProvider.layer(NodeTelemetry.configProvider(app.name))))),
             Layer.launch,
         ),
 );

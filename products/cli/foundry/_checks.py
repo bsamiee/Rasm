@@ -56,7 +56,7 @@ class _Report(msgspec.Struct, frozen=True, kw_only=True):
 
 @catch(exception=OSError)
 def _completed(command: tuple[str, ...], /) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(command, capture_output=True, check=False)
+    return subprocess.run(command, capture_output=True)
 
 
 def ran(*command: str, check: bool = True) -> Outcome[bytes]:

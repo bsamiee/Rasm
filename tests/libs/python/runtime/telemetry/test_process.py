@@ -1,11 +1,9 @@
 """One process instrumented by `telemetry.process.instrumented`: its log file and levels, the state it restores, the trace context and exceptions it reads, the records it exports, the files it prunes, and its bounded release."""
 
-from collections import deque
 from collections.abc import Callable, Sequence
 from contextlib import AbstractContextManager, ExitStack
 from datetime import timedelta
 import functools
-from itertools import starmap
 import logging
 import os
 from pathlib import Path
@@ -80,7 +78,7 @@ def _bodies(folder: Path, /) -> list[tuple[object, object]]:
 
 def test_entries_and_records_pass_the_levels_their_loggers_take(scope: Scope, tmp_path: Path) -> None:
     """Loggers under `scopes` pass the settings' level, a logger the filter names its own, and every other logger `WARNING`, structlog entries and stdlib records alike, into `<service>.log`."""
-    with scope(settings=LogSettings(level="info", filter={"httpx": "debug"}), scopes=("suite",)):
+    with scope(settings=LogSettings(level="info", filter="httpx=debug"), scopes=("suite",)):
         structlog.get_logger("suite.part").info("own info")
         logging.getLogger("httpx").debug("filtered debug")
         logging.getLogger("anyio").info("other info")
@@ -207,7 +205,7 @@ def test_locked_crash_log_and_dump_survive_peer_process_without_sigsegv(tmp_path
     with subprocess.Popen([sys.executable, "-c", f"{entered}{dumping}", str(tmp_path)], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as worker:
         assert worker.stdout is not None
         worker.stdout.readline()
-        clean = subprocess.run([sys.executable, "-c", f"{entered}scope.__exit__(None, None, None)\n", str(tmp_path)], env=env, capture_output=True, text=True, check=False)
+        clean = subprocess.run([sys.executable, "-c", f"{entered}scope.__exit__(None, None, None)\n", str(tmp_path)], env=env, capture_output=True, text=True)
         worker.communicate("\n")
     assert worker.returncode == 0
     assert clean.returncode == 0, clean.stderr
@@ -223,12 +221,13 @@ def test_entry_prunes_abandoned_empty_and_oldest_crash_logs_past_retention(scope
     newest = tmp_path / "suite.100004.crash.log"
     abandoned_empty.write_text("", encoding="utf-8")
 
-    def dated_dump(offset: int, path: Path) -> None:
+    def dated_dump(dump: tuple[int, Path]) -> None:
+        offset, path = dump
         path.write_text(f"dump {offset}\n", encoding="utf-8")
         timestamp = 1_700_000_000 + offset * 60
         os.utime(path, (timestamp, timestamp))
 
-    deque(starmap(dated_dump, enumerate((oldest, middle, newest), start=1)), maxlen=0)
+    seq.iter(dated_dump)(enumerate((oldest, middle, newest), start=1))
     with scope(settings=LogSettings(files=2)):
         pass
     assert sorted(path.name for path in tmp_path.glob("*.crash.log")) == ["suite.100003.crash.log", "suite.100004.crash.log"]

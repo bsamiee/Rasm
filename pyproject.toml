@@ -574,6 +574,7 @@ ignore                    = [
     # --- [PROCESSES]
 
     "start-process-with-partial-path",                                                                                                                                                   # Commands resolve tools on the project shell's `PATH`
+    "subprocess-run-without-check",                                                                                                                                                      # Asks for `check=False`, the default, on each call reading `returncode` itself
     "subprocess-without-shell-equals-true",                                                                                                                                              # Reports every argument-vector `subprocess` call
     "suspicious-subprocess-import",                                                                                                                                                      # Reports every `subprocess` import, process boundaries call it
 
@@ -835,7 +836,6 @@ require-lazy = [
 
 [tool.ty]
 analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"], respect-type-ignore-comments = false, strict-equality-semantics = true, strict-generic-narrowing = true } # icu and uharfbuzz re-export compiled extensions without stubs, and ty reads `ty: ignore` alone
-environment     = { python-platform = "all" }
 project-manager = { project = "uv", script = "uv" }                                                                                                                                    # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
 rules           = { all = "error", unsound-return = "ignore" }                                                                                                                         # Reports the `Unknown` ty infers for lambdas, comprehensions, and empty `frozendict()` calls as returned `Any`, mypy `no-any-return` reports real `Any` returns
 src             = { exclude = ["libs/python/blender/", "products/apps/blender/", "tests/**/blender*/", "tests/support/python/testing/ocio.py"], exclude-scripts = true }               # Blender folders and the 3.13-only OCIO plugin resolve through the Blender uv root; PEP 723 scripts check through their own inline environments

@@ -274,8 +274,8 @@ def _idle() -> None:
     return None
 
 
-def _drained(run: Callable[[], object], calls: int, /) -> None:
-    seq.iter(lambda _: run())(repeat(None, calls))
+def _called(run: Callable[[], object], /) -> None:
+    run()
 
 
 @contextmanager
@@ -298,7 +298,7 @@ def _counted(after: DarwinCounters, before: DarwinCounters, /) -> DarwinCounters
 def _change[V](read: Callable[[], V | None], change: Callable[[V, V], V], run: Callable[[], object], calls: int, /) -> V | None:
     with _settled():
         before = read()
-        _drained(run, calls)
+        seq.iter(_called)(repeat(run, calls))
         after = read()
     return None if before is None or after is None else change(after, before)
 
@@ -354,7 +354,7 @@ def _allocations(run: Callable[[], object], calls: int, /) -> int:
     with TemporaryDirectory(prefix="rasm-allocated-") as folder:
         capture = Path(folder, "capture.bin")
         with memray.Tracker(capture, trace_python_allocators=True):
-            _drained(run, calls)
+            seq.iter(_called)(repeat(run, calls))
         with closing(memray.FileReader(capture)) as reader:
             return sum(record.allocator not in releases for record in reader.get_allocation_records())
 
@@ -378,7 +378,7 @@ def waited(command: Sequence[str], /, *, env: Mapping[str, str] | None = None) -
             _, status, usage = os.wait4(os.posix_spawnp(command[0], tuple(command), os.environ if env is None else env, file_actions=silent), 0)
             code, metrics = os.waitstatus_to_exitcode(status), {"resident_peak_bytes": float(usage.ru_maxrss * _MAXRSS_BYTES)}
         case _:
-            code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False).returncode, {}
+            code, metrics = subprocess.run(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode, {}
 
     match code:
         case 0:

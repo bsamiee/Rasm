@@ -36,7 +36,6 @@ def test_extension_disables_and_reenables_cleanly(blender_archive: Path, tmp_pat
         env=environment,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert install.returncode == 0, install.stderr or install.stdout
     installed = resources / "extensions" / "user_default" / manifest.id
@@ -63,6 +62,5 @@ def test_extension_disables_and_reenables_cleanly(blender_archive: Path, tmp_pat
         env=environment,
         capture_output=True,
         text=True,
-        check=False,
     )
     assert completed.returncode == 0, completed.stderr or completed.stdout

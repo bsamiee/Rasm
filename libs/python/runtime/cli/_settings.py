@@ -49,7 +49,7 @@ def _bounded(_: type, settings: Settings, /) -> None:
 class Settings:
     """Settings every tool reads before its command, each a flag and the variable `<TOOL>_<FLAG>` a `cyclopts.config.Env` source of the tool's meta app names, a log field left unset by both reading `LOG_<FIELD>`.
 
-    Log fields are the flags `--log-<field>`, one logger's level `--log-filter.<logger>`, and a size, age, or count outside its bounds is refused as a usage error.
+    Log fields are the flags `--log-<field>`, `--log-filter` taking comma-separated `<logger>=<level>` pairs, and a size, age, or count outside its bounds is refused as a usage error.
     Each field's description is its `doc`.
     """
 

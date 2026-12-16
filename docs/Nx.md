@@ -42,12 +42,16 @@ Task hash contents:
 - Tool tables stay inside manifests their tools read, so edits to one table rerun every task hashing that manifest
 - Hash inputs record tool identity (compiler version, platform, installer URL) rather than machine paths
 - Each file belongs to the deepest project holding it, so `{projectRoot}` matches a project's own files and cross-project reads use `{workspaceRoot}`
-- Tasks hash project root, tags, named inputs, and target name, executor, outputs, options, configurations, and parallelism
-- Dependency and executor projects whose inputs a task hashes add their root, tags, named inputs, and targets to its hash
+- Tasks hash their project's root, tags, named inputs, and every target's name, executor, outputs, options, configurations, and parallelism
+- Tasks hash `nx.json`, `.gitignore`, `.nxignore`, the installed `nx`, `NX_CLOUD_ENCRYPTION_KEY`, and root tsconfig without `paths` beside installed `typescript`
+- Dependency projects a `^` input reaches add their project configuration and root tsconfig, and a workspace executor's project adds its files
+- Continuous dependencies add their declared inputs and externals to each task depending on them, unless the edge sets `inputs: false`
 - Filesets hash matched files rather than patterns, so graph-dependent targets use `{ input, projects }`
-- Nx auto-hashes executors only for `@nx/` and `@nrwl/`; `Plugin` traces and adds loaded executor modules to inputs
+- Installed `@nx/` and `@nrwl/` executors hash their package and its externals, others every external unless an input lists `externalDependencies`
+- `Plugin` traces loaded executor modules and adds them to inputs
 - Executor import closures follow static and dynamic imports, skip type-only imports and declarations, and hold only modules a task runs
-- Target `dependsOn` and inputs stay out of other tasks' hashes, and task hashes include configuration names and overrides
+- Target `dependsOn` and `inputs` stay out of every hash, only files and values the inputs select enter it
+- Task hashes add project, target, configuration name, and overrides sorted by key
 - Runtime inputs hash command stdout and stderr regardless of exit code, so unavailable host probes hash their refusal
 - `{ fileset, includeIgnored: true }` hashes gitignored or symlinked paths on disk and affects `nx affected` only where it overlaps declared outputs
 - Projects owning no tracked file hold no file-map entry and fail hashing if reached through a graph edge

@@ -4,7 +4,7 @@ import process, { type ProcessEventMap } from 'node:process';
 import { OtelLogger, OtelMetrics, OtelTracer, Resource } from '@effect/opentelemetry';
 import { layer } from '@effect/platform-node/NodeServices';
 import { type DiagLogger, DiagLogLevel, diag, ROOT_CONTEXT, trace } from '@opentelemetry/api';
-import { diagLogLevelFromString, getBooleanFromEnv, getNumberFromEnv, getStringFromEnv, getStringListFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
+import { diagLogLevelFromString, getNumberFromEnv, getStringFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
 import type { ConfigurationModel, MetricProducerConfigModel } from '@opentelemetry/sdk-config';
 import type { IMetricReader, PushMetricExporter } from '@opentelemetry/sdk-metrics';
@@ -17,6 +17,7 @@ import { LogRecord } from '#/logs/record';
 import { RotatingFile } from '#/logs/rotating-file.node';
 import { SystemLog } from '#/logs/system';
 import { NodeMetrics } from '#/metrics/node-metrics.node';
+import { OtlpTelemetry } from '#/otlp';
 import { OtelRuntime } from '#/sdk/otel-runtime';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -53,15 +54,10 @@ const importModule = <A>(load: () => Promise<A>, subject: string) => Effect.tryP
 const warnFailure = (error: Cause.UnknownError) => Effect.logWarning(error.message, Cause.fail(error));
 const isInterrupted = (exit: Exit.Exit<unknown, unknown>) => Exit.isFailure(exit) && Cause.hasInterruptsOnly(exit.cause);
 const diagLevelFromEnv = (override?: string) => diagLogLevelFromString((override ?? getStringFromEnv('OTEL_LOG_LEVEL'))?.trim()) ?? DiagLogLevel.WARN;
-const exportersOf = (variable: string) => Array.dedupe(getStringListFromEnv(variable) ?? []).filter((_name, _index, names) => !getBooleanFromEnv('OTEL_SDK_DISABLED') && !names.includes('none'));
 
 const logDirectory = (serviceName: string) => {
     const directories = UserDirectories.make();
-    const directory = process.platform === 'darwin' ? Effect.map(directories.home, (home) => join(home, 'Library', 'Logs', serviceName)) : directories.state(serviceName);
-    return directory.pipe(
-        Effect.catchReason('PlatformError', 'NotFound', () => Effect.provideService(directory, ConfigProvider.ConfigProvider, ConfigProvider.fromEnv({ env: { ...process.env, ...Struct.Record(['HOME', 'USERPROFILE'], homedir()) } }))),
-        Effect.orDie,
-    );
+    return Effect.orDie(process.platform === 'darwin' ? Effect.map(directories.home, (home) => join(home, 'Library', 'Logs', serviceName)) : directories.state(serviceName));
 };
 
 const attachEffectProducer = (target: { producers?: MetricProducerConfigModel[] | null | undefined }, effect: Record.ReadonlyRecord<string, string>): void => {
@@ -235,6 +231,7 @@ const NodeTelemetry = {
                     UndefinedOr.match(getStringFromEnv('OTEL_CONFIG_FILE'), {
                         onUndefined: Effect.fnUntraced(function* () {
                             const { instrumentations, ...overrides } = options.sdk ?? {};
+                            const exporters = yield* Effect.mapError(OtlpTelemetry.exporters, (error) => new Cause.UnknownError(error, error.message));
                             const resourceContext = yield* Layer.build(Resource.layerEmpty);
                             const metricsSdk = importModule(() => import('@opentelemetry/sdk-metrics'), 'OpenTelemetry metric readers');
                             const interval = Math.max(0, getNumberFromEnv('OTEL_METRIC_EXPORT_INTERVAL') ?? 0) || 60_000;
@@ -265,7 +262,7 @@ const NodeTelemetry = {
                                     return { reader: new PeriodicExportingMetricReader({ exporter, metricProducers: [yield* producer(exporter.selectAggregationTemporality?.(InstrumentType.COUNTER) === AggregationTemporality.DELTA ? 'delta' : 'cumulative')], ...timing }), start: Effect.void };
                                 }),
                             };
-                            const built = yield* Effect.filterMapEffect(overrides.metricReaders === undefined ? exportersOf('OTEL_METRICS_EXPORTER') : [], (name) =>
+                            const built = yield* Effect.filterMapEffect(overrides.metricReaders === undefined ? exporters.METRICS : [], (name) =>
                                 Record.get(readers, name).pipe(
                                     Option.getOrElse(() => Effect.fail(new Cause.UnknownError(name, `OTEL_METRICS_EXPORTER value ${name} unsupported`))),
                                     Effect.tapError(warnFailure),
@@ -273,7 +270,7 @@ const NodeTelemetry = {
                                 ),
                             );
                             const metricReaders = overrides.metricReaders ?? built.map(Struct.get('reader'));
-                            const active = { spanProcessors: (overrides.spanProcessors ?? exportersOf('OTEL_TRACES_EXPORTER')).length > 0, logRecordProcessors: (overrides.logRecordProcessors ?? exportersOf('OTEL_LOGS_EXPORTER')).length > 0 };
+                            const active = { spanProcessors: (overrides.spanProcessors ?? exporters.TRACES).length > 0, logRecordProcessors: (overrides.logRecordProcessors ?? exporters.LOGS).length > 0 };
                             const launch = Effect.gen(function* () {
                                 const { startNodeSdk } = yield* importModule(() => import('@opentelemetry/sdk-node'), 'OpenTelemetry Node SDK');
                                 const diagLevel = diagLevelFromEnv(overrides.logLevel);
@@ -427,6 +424,8 @@ const NodeTelemetry = {
         );
     }, Layer.unwrap),
     logDirectory,
+    configProvider: (name: string, ...preferences: readonly ConfigProvider.ConfigProvider[]) =>
+        Array.reduce([...preferences, ConfigProvider.constantCase(ConfigProvider.fromEnv()), ConfigProvider.fromUnknown(Struct.Record(['HOME', 'USERPROFILE'], homedir()))], ConfigProvider.fromEnv().pipe(ConfigProvider.nested(name), ConfigProvider.constantCase), (chain, next) => ConfigProvider.orElse(chain, next)),
     teardown: ((exit, onExit) => (isInterrupted(exit) ? onExit(0) : Runtime.defaultTeardown(exit, onExit))) satisfies Runtime.Teardown,
 } as const;
 

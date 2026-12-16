@@ -209,7 +209,9 @@ class ErrorNameReaders(Rule):
             ),
             *((base.fullname, name) for found in file.nodes(ClassDef) for base in found.info.mro[1:] for name in found.info.names),
         ))
-        exposed = frozenset(held.node.type.type.fullname for name, held in node.names.items() if (module, name) in project.public and isinstance(held.node, Var) and isinstance(held.node.type, Instance))
+        exposed = frozenset(
+            held.node.type.type.fullname for name, held in node.names.items() if (module, name) in project.public and isinstance(held.node, Var) and isinstance(held.node.type, Instance)
+        )
         declared = tuple(
             ((scope, name), declaration, value)
             for scope, info, body in (() if entry else ((module, None, node.defs), *((found.info.fullname, found.info, found.defs.body) for found in node.defs if isinstance(found, ClassDef))))

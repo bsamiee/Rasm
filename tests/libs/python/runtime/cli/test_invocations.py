@@ -1,14 +1,13 @@
 """CLI settings, folder resolution, invocation execution, span status, and process telemetry wiring in `rasm.cli`."""
 
-from collections import deque
 from collections.abc import Callable
-from itertools import starmap
 from pathlib import Path
 from typing import Annotated, TypedDict
 
 import anyio
 from cyclopts import App, Parameter
 from expression import Error, Ok
+from expression.collections import seq
 import msgspec
 from opentelemetry.sdk.trace import ReadableSpan
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
@@ -157,7 +156,7 @@ def test_configuration_faults_exit_with_sysexit_and_stderr(
     (tmp_path / "not-a-dir").write_text("occupied", encoding="utf-8")
     (tmp_path / "bad-otel.yaml").write_text("file_format: '0.0'\n", encoding="utf-8")
     monkeypatch.chdir(tmp_path)
-    deque(starmap(monkeypatch.setenv, env.items()), maxlen=0)
+    seq.iter(lambda variable: monkeypatch.setenv(variable[0], variable[1]))(env.items())
     with pytest.raises(SystemExit) as exited_with, invoked(probe_app, ("emit",), Settings(output_dir=tmp_path / output)):
         pass
     assert exited_with.value.code == status

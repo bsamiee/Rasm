@@ -13,7 +13,7 @@ dependencies = [
     # --- [ENTRIES]
 
     "concurrent-log-handler",             # Size and time rotation with retention under one lock file every appending process takes
-    "msgspec",                            # `LOG_*` variables converted to each log setting's type, JSON objects for the logger filter
+    "msgspec",                            # `LOG_*` variables converted to each log setting's type
     "structlog",                          # Bound loggers over stdlib loggers, context-local fields, the formatter of stdlib handlers, and its call site, exception, and JSON processors
 
     # --- [TRACES]

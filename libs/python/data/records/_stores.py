@@ -134,7 +134,7 @@ def _flushed(*paths: Path) -> None:
             held.callback(os.close, descriptor)
             match sys.platform:
                 case "darwin":
-                    fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)  # ty: ignore[possibly-missing-attribute]
+                    fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)
                 case _:
                     os.fsync(descriptor)
 
