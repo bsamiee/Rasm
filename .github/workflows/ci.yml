@@ -111,7 +111,7 @@ jobs:
                   RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
               with: &pnpm-restore-with
                   key: pnpm-v5-${{ matrix.system }}-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-                  path: &pnpm-store .cache/pnpm/store
+                  path: &pnpm-store .cache/.build/pnpm/store
                   restore-keys: pnpm-v5-${{ matrix.system }}-
             - id: playwright
               name: Restore Playwright browsers
@@ -121,7 +121,7 @@ jobs:
               env: *bucket
               with:
                   key: playwright-v1-${{ matrix.system }}-${{ hashFiles('pnpm-lock.yaml') }}
-                  path: &playwright-cache .cache/playwright/browsers
+                  path: &playwright-cache .cache/.build/playwright/browsers
                   restore-keys: playwright-v1-${{ matrix.system }}-
             - id: plugins
               name: Restore Nx plugin state
@@ -132,8 +132,8 @@ jobs:
               with:
                   key: &check-plugin-key nx-plugins-v3-${{ matrix.system }}-${{ matrix.id }}-${{ hashFiles('nx.json', 'pnpm-lock.yaml', 'libs/python/blender/uv.lock', 'flake.lock') }}
                   path: &plugin-state |-
-                      .cache/nx/workspace-data/*.hash
-                      .cache/nx/workspace-data/lockfile-*.json
+                      .cache/.build/nx/workspace-data/*.hash
+                      .cache/.build/nx/workspace-data/lockfile-*.json
                   restore-keys: nx-plugins-v3-${{ matrix.system }}-${{ matrix.id }}-
             - name: Set up Nix
               uses: $/.github/actions/nix-env
@@ -177,7 +177,7 @@ jobs:
                   jq -bnr -L .github 'include "ci"; affected($ENV.NX_PLAN | fromjson)' | xargs nx
                   jq -br -L .github --slurpfile affected "${RUNNER_TEMP}/affected.json" '
                       include "ci"; affected_outputs($ENV.NX_PLAN | fromjson; $affected[0].affected | keys_unsorted)
-                  ' .cache/nx/workspace-data/project-graph.json >> "${GITHUB_OUTPUT}"
+                  ' .cache/.build/nx/workspace-data/project-graph.json >> "${GITHUB_OUTPUT}"
             - &run-tasks
               name: ${{ steps.affected.outputs.title || 'Run affected tasks' }}
               uses: $/.github/actions/nx-run
@@ -243,7 +243,7 @@ jobs:
                       .artifacts/dotnet/**/*.dmp.txt
                       .artifacts/playwright
                       .artifacts/vitest
-                      .cache/nx/workspace-data/project-graph.json
+                      .cache/.build/nx/workspace-data/project-graph.json
             - &summary
               name: Write job summary
               if: ${{ always() }}
@@ -278,7 +278,9 @@ jobs:
                   { printf versions=; nix eval --json --apply 'p: let releases = p.windows-toolchain // p.windows-ci; in releases // { hash = builtins.hashString "sha256" (builtins.toJSON releases); }' ".#legacyPackages.${system}"; } >> "${GITHUB_OUTPUT}"
             - id: rhino-sdk
               name: Build Rhino SDK packages
-              run: printf 'path=%s\n' "$(nix build .#rhino-sdk-dotnet --no-link --print-out-paths)" >> "${GITHUB_OUTPUT}"
+              run: |-
+                  path="$(nix build .#rhino-sdk-dotnet --no-link --print-out-paths)"
+                  printf 'path=%s\n' "${path}" >> "${GITHUB_OUTPUT}"
             - name: Upload Rhino SDK packages
               uses: actions/upload-artifact@v7.0.2
               with:
@@ -315,10 +317,10 @@ jobs:
             NX_PLAN: ${{ toJSON(matrix.tasks) }}
             NX_PLUGINS: ${{ toJSON(matrix.nx_plugins) }}
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: *nx-token
-            NX_WORKSPACE_DATA_DIRECTORY: ${{ github.workspace }}\.cache\nx\workspace-data
+            NX_WORKSPACE_DATA_DIRECTORY: ${{ github.workspace }}\.cache\.build\nx\workspace-data
             RHINO_LICENSED: ${{ secrets.RHINO_TOKEN != '' }}
-            RHINO_SDK_DOTNET_ROOT: ${{ github.workspace }}\.cache\rhino-sdk-dotnet
-            ROSLYN_CACHE_PATH: ${{ github.workspace }}\.cache\roslyn
+            RHINO_SDK_DOTNET_ROOT: ${{ github.workspace }}\.cache\.build\rhino-sdk-dotnet
+            ROSLYN_CACHE_PATH: ${{ github.workspace }}\.cache\.build\roslyn
         steps:
             # --- [SETUP]
 
@@ -339,7 +341,7 @@ jobs:
               env: *bucket
               with:
                   key: nuget-v4-${{ matrix.system }}-${{ hashFiles('**/packages.lock.json', 'Directory.Packages.props', 'NuGet.config') }}
-                  path: &nuget-store .cache/nuget/packages
+                  path: &nuget-store .cache/.build/nuget/packages
                   restore-keys: nuget-v4-${{ matrix.system }}-
             - id: roslyn
               name: Restore Roslyn caches
@@ -350,8 +352,8 @@ jobs:
               with:
                   key: roslyn-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-${{ hashFiles('Directory.Packages.props', 'products/developer/nx/dotnet/analyzer/**') }}
                   path: &roslyn-state |-
-                      .cache/roslyn
-                      .cache/nx/workspace-data/dotnet-analyzer.stamp
+                      .cache/.build/roslyn
+                      .cache/.build/nx/workspace-data/dotnet-analyzer.stamp
                       .artifacts/dotnet/bin/MsbuildAnalyzer
                   restore-keys: roslyn-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-
             - id: plugins
@@ -405,7 +407,7 @@ jobs:
               env: *bucket
               with:
                   key: build-tools-v1-${{ matrix.system }}-${{ fromJSON(needs.windows-versions.outputs.versions).hash }}-${{ hashFiles('.github/actions/windows-build-tools/install.ps1') }}
-                  path: &build-tools .cache/windows-build-tools
+                  path: &build-tools .cache/.build/windows-build-tools
             - name: Install Rhino
               if: *tasks-run
               uses: mcneel/setup-rhino3d@v4.0.0
@@ -511,7 +513,7 @@ jobs:
                   NX_DISABLE_PLUGINS="$(jq -nr -L .github 'include "ci"; disable_for($ENV.NX_PLUGINS | fromjson)')"
                   export NX_DISABLE_PLUGINS
                   nx show projects > /dev/null
-                  jq -r -L .github 'include "ci"; engines' .cache/nx/workspace-data/project-graph.json >> "${GITHUB_OUTPUT}"
+                  jq -r -L .github 'include "ci"; engines' .cache/.build/nx/workspace-data/project-graph.json >> "${GITHUB_OUTPUT}"
 
     unreal:
         name: Unreal Engine ${{ matrix.engine }}

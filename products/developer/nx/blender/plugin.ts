@@ -22,7 +22,8 @@ class Options extends Schema.Opaque<Options>()(
     Schema.Struct({
         artifactsPath: Schema.optionalKey(Schema.NonEmptyString),
         outputPath: Plugin.outputPath,
-        ...Record.map({ wheelStore: '.cache/blender/wheels/{projectName}', credential: 'BLENDER_EXTENSIONS_TOKEN' }, (fallback) => Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed(fallback)))),
+        wheelStore: Schema.optionalKey(Schema.NonEmptyString),
+        credential: Schema.NonEmptyString.pipe(Schema.withDecodingDefaultKey(Effect.succeed('BLENDER_EXTENSIONS_TOKEN'))),
         testSupport: Schema.optionalKey(NxWorkspace.Root),
         testsRoot: NxWorkspace.Root.pipe(Schema.withDecodingDefaultKey(Effect.succeed('tests'))),
         storeUrl: Manifest.store,
@@ -87,7 +88,7 @@ const plugin = Plugin({
             const platforms = Manifest.hosts(supported ?? []);
             const source = input(root);
             const outputPath = resolveOutput(options.outputPath, root, projectName);
-            const wheelStore = resolveOutput(options.wheelStore, root, projectName);
+            const wheelStore = resolveOutput(options.wheelStore ?? posix.join(context.cacheRoot, 'blender', 'wheels', '{projectName}'), root, projectName);
             const suiteTargets = ({ dir, workspace, dependsOn }: { readonly dir: string; readonly workspace: string; readonly dependsOn: NonNullable<TargetConfiguration['dependsOn']> }) =>
                 Array.fromNullishOr(testSupport).flatMap((support) =>
                     Struct.keys(SUITES)

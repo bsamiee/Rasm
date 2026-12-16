@@ -1,5 +1,6 @@
 import { existsSync, globSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
+import process from 'node:process';
 import { playwright } from '@vitest/browser-playwright';
 import { Record, Schema } from 'effect';
 import { searchForWorkspaceRoot } from 'vite';
@@ -30,7 +31,8 @@ const decodeManifest = Schema.decodeSync(
 const locate = (root: string, workspace = searchForWorkspaceRoot(root)) => {
     const manifest = decodeManifest(readFileSync(join(root, 'package.json'), 'utf-8'));
     const artifacts = join(workspace, '.artifacts', 'vitest', manifest.name);
-    return { ...manifest, root, artifacts, attachmentsDir: join(artifacts, 'attachments'), cacheDir: join(workspace, '.cache', 'vite', manifest.name), vitestCacheDir: join(workspace, '.cache', 'vitest', manifest.name) };
+    const cache = process.env['CACHE_DIR'] ?? join(workspace, '.cache');
+    return { ...manifest, root, artifacts, attachmentsDir: join(artifacts, 'attachments'), cache, cacheDir: join(cache, 'vite', manifest.name), vitestCacheDir: join(cache, 'vitest', manifest.name) };
 };
 
 const base = (suite: ReturnType<typeof locate>, test: TestUserConfig, members: readonly ReturnType<typeof locate>[] = []): ViteUserConfig => {
@@ -101,7 +103,7 @@ const vitestConfig = {
             .map((file) => locate(join(folder, dirname(file)), workspace))
             .filter(({ root, devDependencies = {}, peerDependencies = {} }) => 'vitest' in devDependencies && !('vitest' in peerDependencies) && globSync('vitest.config.{ts,js,mts,mjs,cts,cjs}', { cwd: root }).length === 0);
         const projects = portable
-            ? members.map(({ root, name, vitestCacheDir, dependencies = {}, devDependencies = {}, nx }): TestProjectInlineConfiguration => {
+            ? members.map(({ root, name, cache, vitestCacheDir, dependencies = {}, devDependencies = {}, nx }): TestProjectInlineConfiguration => {
                   const declares = (dependency: string) => dependency in dependencies || dependency in devDependencies;
                   const nxDriven = ISOLATED.some(declares);
                   const setup = join(root, 'global-setup.ts');
@@ -112,7 +114,7 @@ const vitestConfig = {
                           dir: root,
                           fsModuleCachePath: vitestCacheDir,
                           ...(!nxDriven && !hasSetup && nx?.metadata?.vitestIsolate !== true && { pool: 'threads', isolate: false }),
-                          ...(nxDriven && { env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: '.cache/nx/vitest', NX_CACHE_DIRECTORY: '.cache/nx/vitest/cache' } }),
+                          ...(nxDriven && { env: { NX_DAEMON: 'false', NX_WORKSPACE_DATA_DIRECTORY: join(cache, 'nx', 'vitest'), NX_CACHE_DIRECTORY: join(cache, 'nx', 'vitest', 'cache') } }),
                           ...(hasSetup && { globalSetup: [setup] }),
                           ...((nxDriven || hasSetup || LONG.some(declares) || nx?.metadata?.vitestLong === true) && vitestConfig.long),
                       },

@@ -29,16 +29,16 @@ Files of the Python workspace and the change each owns:
 
 Generated paths, which Git ignores:
 
-| [INDEX] | [PATH]                               | [HOLDS]                                                           |
-| :-----: | :----------------------------------- | :---------------------------------------------------------------- |
-|  [01]   | `.venv`, `libs/python/blender/.venv` | Synced environment of each uv root, `.nix` interpreter GC root    |
-|  [02]   | `$XDG_CACHE_HOME/uv/<abi>`           | `uv` cache per hash of interpreters, compiler, SDK, native prefix |
-|  [03]   | `.cache/{ruff,mypy,refurb,pytest}`   | Checker caches, Nx task caches under `nx/<project>`               |
-|  [04]   | `.cache/blender/wheels/<project>`    | Registry wheels `pack` downloads, named by SHA-256                |
-|  [05]   | `.cache/editor-tools`                | Nix `ruff` and `ty` the editor runs                               |
-|  [06]   | `.cache/uv/envs/<toolchain>`         | Nx environments per uv root, package selection and group          |
-|  [07]   | `.artifacts/uv/<project>`            | Wheel and sdist of `build`                                        |
-|  [08]   | `.artifacts/blender/<project>`       | Extension archives of `pack`                                      |
+| [INDEX] | [PATH]                                    | [HOLDS]                                                           |
+| :-----: | :---------------------------------------- | :---------------------------------------------------------------- |
+|  [01]   | `.venv`, `libs/python/blender/.venv`      | Synced environment of each uv root, `.nix` interpreter GC root    |
+|  [02]   | `$XDG_CACHE_HOME/uv/<abi>`                | `uv` cache per hash of interpreters, compiler, SDK, native prefix |
+|  [03]   | `.cache/.build/{ruff,mypy,refurb,pytest}` | Checker caches, Nx task caches under `nx/<project>`               |
+|  [04]   | `.cache/.build/blender/wheels/<project>`  | Registry wheels `pack` downloads, named by SHA-256                |
+|  [05]   | `.cache/editor-tools`                     | Nix `ruff` and `ty` the editor runs                               |
+|  [06]   | `.cache/.build/uv/envs/<toolchain>`       | Nx environments per uv root, package selection and group          |
+|  [07]   | `.artifacts/uv/<project>`                 | Wheel and sdist of `build`                                        |
+|  [08]   | `.artifacts/blender/<project>`            | Extension archives of `pack`                                      |
 
 Placement rules:
 - Root `pyproject.toml` holds every checker and formatter table (`mypy`, `pydantic-mypy`, `refurb`, `ruff`, `ty`, `vulture`, `pytest`, `tombi`)
@@ -89,7 +89,7 @@ Nix and uv ownership:
 - Sdists build against `pythonNative` or `blenderNative`, with flake LLVM and the nixpkgs Apple SDK on macOS and the nixpkgs compiler on Linux
 - Forge wraps each interpreter with the native prefix on `DYLD_FALLBACK_LIBRARY_PATH` or `LD_LIBRARY_PATH`, and extension modules load flake libraries
 - `UV_CACHE_DIR` ends in a hash of interpreters, compiler, SDK, deployment target, and native prefix, as source-built wheels hold store paths
-- Each shell keys its own child of `.cache/uv/cache`, and setup step `uv-cache` removes through `uv cache clean` every child no shell keys
+- Each shell keys its own child of `.cache/.build/uv/cache`, and setup step `uv-cache` removes through `uv cache clean` every child no shell keys
 - Setup steps `uv` and `blender` sync each root's `.venv` through `uv sync --locked --no-active --all-packages` on the shell interpreter
 - Each step links its interpreter at `.venv/.nix` as a garbage collection root, and `dev-setup <step>` reruns one
 - Steps sync only where the shell interpreter matches the root's `tool.uv.environments`, and ARM Linux gets interpreters and uv without `.venv`
@@ -187,7 +187,7 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [20]   | `preview`, `select = ["ALL"]`                                | Root `[tool.ruff]`     | Every rule, preview rules included               |
 |  [21]   | `per-file-target-version`                                    | Root `[tool.ruff]`     | Blender's minor under category-level `blender*`  |
 |  [22]   | `flake8-tidy-imports` `require-lazy`, `ban-lazy`             | Root `[tool.ruff]`     | PEP 810 `lazy import` of heavy packages          |
-|  [23]   | `cache-dir`, `src`                                           | Root `[tool.ruff]`     | Cache in `.cache/ruff`, first-party roots        |
+|  [23]   | `cache-dir`, `src`                                           | Root `[tool.ruff]`     | Cache in `.cache/.build/ruff`, first-party roots |
 |  [24]   | `rules.all = "error"`, one run per `environments` platform   | Both roots `[tool.ty]` | Every rule at error on every platform            |
 |  [25]   | `project-manager` `uv`                                       | Both roots `[tool.ty]` | Preview rule `missing-direct-dependency`         |
 |  [26]   | `respect-type-ignore-comments = false`                       | Both roots `[tool.ty]` | `ty: ignore` comments alone                      |
@@ -209,7 +209,7 @@ Tool behavior that decides where each setting sits:
 - Ruff reads `requires-python` beside the `[tool.ruff]` it reads, and distributions declaring their own `requires-python` hold `extend`
 - `@rasm/nx-python` passes mypy and refurb `--python-version` from the lowest minor of a member's `requires-python`, else its root's
 - `disable_error_code` names `import-not-found` over parent code `import`, leaving `import-untyped` active
-- Settings name paths relative to their config folder (`.cache/pytest`, `.cache/ruff`), never a variable only the shell exports
+- Settings name paths relative to their config folder (`.cache/.build/pytest`, `.cache/.build/ruff`), never a variable only the shell exports
 
 ## [05]-[TARGETS]
 
@@ -368,7 +368,7 @@ Cases that cost sessions time:
 - Windows checkout without Git symlinks -> enable `core.symlinks` before cloning, as links become files and imports fail after a clean `uv sync`
 - Checkout moved -> run `dev-setup uv` and `dev-setup blender`, as `.pth` files hold absolute paths
 - Arguments after `--` given to refurb -> set mypy options in `[tool.refurb] mypy_args`, as the arguments replace it and remove `-n0`
-- `mypy` and `refurb` sharing `.cache/mypy` -> keep refurb on `.cache/refurb` through `MYPY_CACHE_DIR`, as each rewrites the other's metadata
+- `mypy` and `refurb` sharing one cache -> keep refurb on `.cache/.build/refurb` through `MYPY_CACHE_DIR`, as each rewrites the other's metadata
 - Ruff or ty baseline in `~/.config` extended by the roots -> keep config in the repository, as checks fail before Home Manager deploys
 - Member `[tool.ruff]` table for its own target version -> delete it, as root `per-file-target-version` covers `blender*` folders
 - `ty` reports `missing-direct-dependency` -> name the package in the importing member's own `dependencies`

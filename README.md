@@ -80,7 +80,7 @@ Rasm/
 - Each fact sits once in the file its tool reads, and every other use derives it
 - Each concern has one mechanism, the same on every machine and in CI
 - Tool behavior comes from its source and docs at the installed version, and configuration sets only what departs from it
-- Tools write caches under `.cache/<tool>` and outputs under `.artifacts/<tool>/<project>`, set through each tool's own setting
+- Tools write caches under `.cache/.build/<tool>`, which Xcode skips, and outputs under `.artifacts/<tool>/<project>`, set in each tool's setting
 - Installs, cleanups, and deploys keep no backup, older generation, or replaced copy
 - Checkers fail their run on every finding
 - Ecosystems pin packages in their root catalog and lock, and targets build from the committed lock

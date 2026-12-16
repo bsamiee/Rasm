@@ -1,6 +1,6 @@
 # --- [RYL] ------------------------------------------------------------------------------
 
-cache-dir   = ".cache/ryl"
+cache-dir   = ".cache/.build/ryl"
 exclude     = ["pnpm-lock.yaml"]
 lint.strict = true
 

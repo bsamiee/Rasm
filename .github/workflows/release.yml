@@ -128,7 +128,7 @@ jobs:
                   path: |-
                       .artifacts/cmake/*/*.log
                       .artifacts/cmake/*/CMakeFiles/CMakeConfigureLog.yaml
-                      .cache/vcpkg/*/buildtrees/**/*.log
+                      .cache/.build/vcpkg/*/buildtrees/**/*.log
                       .artifacts/swift/**/*.xcresult
                       .artifacts/playwright
             - name: Write failure summary
@@ -181,7 +181,7 @@ jobs:
                   RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
               with: &pnpm-restore
                   key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-                  path: .cache/pnpm/store
+                  path: .cache/.build/pnpm/store
                   restore-keys: pnpm-v5-x86_64-linux-
             - id: playwright
               name: Restore Playwright browsers
@@ -191,7 +191,7 @@ jobs:
               env: *bucket
               with:
                   key: playwright-v1-x86_64-linux-${{ hashFiles('pnpm-lock.yaml') }}
-                  path: .cache/playwright/browsers
+                  path: .cache/.build/playwright/browsers
                   restore-keys: playwright-v1-x86_64-linux-
             - name: Set up Nix
               timeout-minutes: *net-timeout

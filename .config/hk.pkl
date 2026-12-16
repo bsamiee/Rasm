@@ -1,6 +1,6 @@
-amends "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Config.pkl"
+amends "package://github.com/jdx/hk/releases/download/v2.17.0/hk@2.17.0#/Config.pkl"
 
-import "package://github.com/jdx/hk/releases/download/v2.16.0/hk@2.16.0#/Builtins.pkl"
+import "package://github.com/jdx/hk/releases/download/v2.17.0/hk@2.17.0#/Builtins.pkl"
 import "pkl:json"
 import "pkl:platform"
 import "pkl:yaml"
@@ -257,8 +257,8 @@ local configured: Mapping<String, Step> = new {
     exclude = List("**/fixtures/**", "**/\(cmakeFiles)")
     cache = true
     local checker = List("editorconfig-checker", "-format", "gcc", "-no-color")
-    check { command { argv = checker + List("{{files}}") } }
-    fix { command { argv = checker + List("-fix", "{{files}}") } }
+    check { command = new Command { argv = checker + List("{{files}}") } }
+    fix { command = new Command { argv = checker + List("-fix", "{{files}}") } }
     diagnostic_format = "gcc"
     tests =
       let (inherited = super.tests)
@@ -292,16 +292,16 @@ local configured: Mapping<String, Step> = new {
   ["jactionlint"] = (rechecked(Builtins.jactionlint, List(".github/jactionlint.yaml"))) {
     cache = true
     local jactionlint = List("jactionlint", "--strict-exit", "--ruff=ruff")
-    check { command { argv = jactionlint + List("--format", "gcc", "{{files}}") } }
+    check { command = new Command { argv = jactionlint + List("--format", "gcc", "{{files}}") } }
     check_diff {
-      command {
+      command = new Command {
         argv =
           List("hk", "util", "sarif-diff", "--")
             + jactionlint
             + List("--format", "sarif", "{{files}}")
       }
     }
-    fix { command { argv = jactionlint + List("--fix", "{{files}}") } }
+    fix { command = new Command { argv = jactionlint + List("--fix", "{{files}}") } }
   }
   ["nix-fmt"] = (Builtins.nix_fmt) { cache = true }
   ["oxfmt"] = (rechecked(Builtins.oxfmt, List(".oxfmtrc.json"))) {
@@ -388,10 +388,12 @@ local configured: Mapping<String, Step> = new {
     cache = true
     glob = anyDepth(tomlStrings(config, "yaml|markdown"))
     depends = "jactionlint"
-    check { command { argv = ryl + List("--output-format", "standard", "{{files}}") } }
-    check_list_files { command { argv = ryl + List("--list-files", "{{files}}") } }
-    check_diff { command { argv = ryl + List("--diff", "{{files}}") } }
-    fix { command { argv = ryl + List("--fix", "{{files}}") } }
+    check {
+      command = new Command { argv = ryl + List("--output-format", "standard", "{{files}}") }
+    }
+    check_list_files { command = new Command { argv = ryl + List("--list-files", "{{files}}") } }
+    check_diff { command = new Command { argv = ryl + List("--diff", "{{files}}") } }
+    fix { command = new Command { argv = ryl + List("--fix", "{{files}}") } }
     diagnostic_format = "stylish"
   }
   ["shellcheck"] = (Builtins.shellcheck) {
@@ -417,7 +419,7 @@ local configured: Mapping<String, Step> = new {
   ["tombi"] = (rechecked(Builtins.tombi, List("pyproject.toml"))) {
     cache = true
     check {
-      command {
+      command = new Command {
         argv =
           List(
             "tombi",
@@ -456,10 +458,12 @@ local configured: Mapping<String, Step> = new {
 
       """
     check {
-      command { argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}") }
+      command = new Command {
+        argv = formatter + List("--dry-run", "--set-exit-if-changed", "{{files}}")
+      }
     }
-    check_list_files { command { argv = formatter + List("--dry-run", "{{files}}") } }
-    fix { command { argv = formatter + List("--replace", "{{files}}") } }
+    check_list_files { command = new Command { argv = formatter + List("--dry-run", "{{files}}") } }
+    fix { command = new Command { argv = formatter + List("--replace", "{{files}}") } }
     tests {
       ["check good file"] {
         write { ["Test.java"] = aosp }
@@ -671,7 +675,9 @@ local configured: Mapping<String, Step> = new {
     cache = true
     apply_check_diff = false
     depends = "ast-grep"
-    check { command { argv = clangFormat + List("--dry-run", "-Werror", "{{files}}") } }
+    check {
+      command = new Command { argv = clangFormat + List("--dry-run", "-Werror", "{{files}}") }
+    }
     check_diff = new CommandSpec {
       command = new Command {
         argv =
@@ -681,7 +687,7 @@ local configured: Mapping<String, Step> = new {
       }
       effect = "read"
     }
-    fix { command { argv = clangFormat + List("-i", "{{files}}") } }
+    fix { command = new Command { argv = clangFormat + List("-i", "{{files}}") } }
   }
   ["clang-tidy-fixtures"] = standaloneClang("tests/**/fixtures/cpp/**/*.cpp", List("-std=c++26"))
   when (macOS) {
@@ -788,11 +794,11 @@ local configured: Mapping<String, Step> = new {
     local rustfmt = List("rustfmt", "--config", "skip_children=true")
     batch = true
     cache = true
-    check { command { argv = rustfmt + List("--check", "{{files}}") } }
+    check { command = new Command { argv = rustfmt + List("--check", "{{files}}") } }
     check_list_files {
-      command { argv = rustfmt + List("--check", "--files-with-diff", "{{files}}") }
+      command = new Command { argv = rustfmt + List("--check", "--files-with-diff", "{{files}}") }
     }
-    fix { command { argv = rustfmt + List("{{files}}") } }
+    fix { command = new Command { argv = rustfmt + List("{{files}}") } }
     tests =
       configuredTests(super.tests, new Mapping<String, String> {
         [rustfmtConfig] = read("../.rustfmt.toml").text
@@ -822,8 +828,8 @@ local configured: Mapping<String, Step> = new {
           "--config",
           swiftlintConfig,
         )
-      check { command { argv = swiftlint + List("{{files}}") } }
-      fix { command { argv = swiftlint + List("--fix", "{{files}}") } }
+      check { command = new Command { argv = swiftlint + List("{{files}}") } }
+      fix { command = new Command { argv = swiftlint + List("--fix", "{{files}}") } }
       diagnostic_format = "gcc-paren"
     }
     ["swift-format"] = new Dependent {
@@ -866,8 +872,8 @@ local configured: Mapping<String, Step> = new {
   ) {
     local stylelint = List("stylelint", "--config", typescript.stylelintConfig)
     env { ["NODE_OPTIONS"] = "--throw-deprecation" }
-    check { command { argv = stylelint + List("{{files}}") } }
-    fix { command { argv = stylelint + List("--fix", "{{files}}") } }
+    check { command = new Command { argv = stylelint + List("{{files}}") } }
+    fix { command = new Command { argv = stylelint + List("--fix", "{{files}}") } }
     tests =
       configuredTests(super.tests, new Mapping<String, String> {
         [typescript.stylelintConfig] =
@@ -881,8 +887,8 @@ local configured: Mapping<String, Step> = new {
     )
   ) {
     local oxlint = List("oxlint", "--config", typescript.oxlintConfig)
-    check { command { argv = oxlint + List("--format", "sarif", "{{files}}") } }
-    fix { command { argv = oxlint + List("--fix", "{{files}}") } }
+    check { command = new Command { argv = oxlint + List("--format", "sarif", "{{files}}") } }
+    fix { command = new Command { argv = oxlint + List("--fix", "{{files}}") } }
     tests =
       configuredTests(
         (super.tests) {

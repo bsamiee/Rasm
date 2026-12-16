@@ -101,17 +101,16 @@
                 ];
                 variables = {
                   ARTIFACTS_DIR = "@root@/.artifacts";
-                  CACHE_DIR = "@root@/.cache";
-                  CLOUDFLARE_DEV_REGISTRY_PATH = "@root@/.cache/cloudflare/registry";
+                  CLOUDFLARE_DEV_REGISTRY_PATH = "@root@/.cache/.build/cloudflare/registry";
                   FOUNDRY_OUTPUT_DIR = "@root@/.artifacts/foundry";
-                  FOUNDRY_CACHE_DIR = "@root@/.cache/foundry";
-                  HK_CACHE_DIR = "@root@/.cache/hk";
-                  HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/hypothesis";
-                  NX_WORKSPACE_DATA_DIRECTORY = "@root@/.cache/nx/workspace-data";
+                  FOUNDRY_CACHE_DIR = "@root@/.cache/.build/foundry";
+                  HK_CACHE_DIR = "@root@/.cache/.build/hk";
+                  HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/.build/hypothesis";
+                  NX_WORKSPACE_DATA_DIRECTORY = "@root@/.cache/.build/nx/workspace-data";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
-                  RYL_SCHEMA_CACHE_DIR = "@root@/.cache/ryl/schemas";
-                  TOMBI_CACHE_HOME = "@root@/.cache/tombi";
-                  UV_CACHE_DIR = "@root@/.cache/uv/cache";
+                  RYL_SCHEMA_CACHE_DIR = "@root@/.cache/.build/ryl/schemas";
+                  TOMBI_CACHE_HOME = "@root@/.cache/.build/tombi";
+                  UV_CACHE_DIR = "@root@/.cache/.build/uv/cache";
                   BUILDX_EXPERIMENTAL = "1";
                   CF_QUIET = "1";
                   NX_ISOLATE_PLUGINS = "false";
@@ -136,6 +135,7 @@
                 requires = [ "base" ];
                 packages = [
                   pkgs.local.jscpd
+                  pkgs.local.pkl
                   pkgs.local.ryl
                   pkgs.editorconfig-checker
                   pkgs.jactionlint
@@ -163,7 +163,7 @@
                 ];
                 variables = {
                   GHIDRA_INSTALL_DIR = pkgs.local.ghidra.installDir;
-                  GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=@root@/.cache/ghidra/cache -Dapplication.tempdir=@root@/.cache/ghidra/tmp";
+                  GHIDRA_JAVA_OPTIONS = "-Dapplication.cachedir=@root@/.cache/.build/ghidra/cache -Dapplication.tempdir=@root@/.cache/.build/ghidra/tmp";
                   GHIDRA_PROJECT_DIR.command = ''printf '%s/%s/ghidra/projects' "''${XDG_CACHE_HOME:-$HOME/.cache}" ${projectName}'';
                   JAVAC_PLUGINS = pkgs.local.javac-plugins.classpath;
                 };
@@ -190,7 +190,7 @@
                   pkgs.sqlite
                 ];
                 variables = {
-                  DYLINT_HOME = "@root@/.cache/dylint";
+                  DYLINT_HOME = "@root@/.cache/.build/dylint";
                   LIBCLANG_PATH = "${llvm.libclang.lib}/lib";
                   PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
                     [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat
@@ -204,7 +204,6 @@
                   vcpkg = false;
                   environmentPackages = cppLlvmPackages;
                 };
-                packages = cppLlvmPackages;
                 variables.CLANG_NO_DEFAULT_CONFIG = "1";
               };
               cpp-format = {
@@ -212,10 +211,7 @@
                   vcpkg = false;
                   environmentPackages = [ pkgs.local.clang-tools ];
                 };
-                packages = [
-                  pkgs.gersemi
-                  pkgs.local.clang-tools
-                ];
+                packages = [ pkgs.gersemi ];
                 variables.CATCH2_CMAKE = "${pkgs.catch2_3.src}/extras/Catch.cmake";
               };
               cpp = {
@@ -225,7 +221,6 @@
                 ++ lib.optional isDarwin "swift"
                 ++ lib.optional isLinux "cpp-format";
                 cpp.environmentPackages = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
-                packages = lib.optional isDarwin pkgs.local.rhino-sdk-cpp;
                 variables = lib.optionalAttrs isDarwin { RHINO_SDK_CPP_ROOT = "${pkgs.local.rhino-sdk-cpp}"; };
               };
 
@@ -255,7 +250,7 @@
                   MonoGac = "${pkgs.mono}/lib/mono/gac";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
                   RHINO_SDK_DOTNET_ROOT = "${pkgs.local.rhino-sdk-dotnet}";
-                  ROSLYN_CACHE_PATH = "@root@/.cache/roslyn";
+                  ROSLYN_CACHE_PATH = "@root@/.cache/.build/roslyn";
                 }
                 // lib.optionalAttrs isLinux {
                   LD_LIBRARY_PATH = lib.makeLibraryPath [ pkgs.fontconfig ];
@@ -369,8 +364,8 @@
               browser = {
                 requires = [ "wasm" ];
                 variables = {
-                  PLAYWRIGHT_BROWSERS_PATH = "@root@/.cache/playwright/browsers";
-                  PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/playwright/transform";
+                  PLAYWRIGHT_BROWSERS_PATH = "@root@/.cache/.build/playwright/browsers";
+                  PLAYWRIGHT_TRANSFORM_CACHE_DIR = "@root@/.cache/.build/playwright/transform";
                 };
                 setup = {
                   browsers = "pnpm exec playwright install chromium firefox";

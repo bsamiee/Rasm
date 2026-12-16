@@ -76,7 +76,7 @@ jobs:
                   RUNS_ON_S3_FORCE_PATH_STYLE: ${{ vars.RUNS_ON_S3_FORCE_PATH_STYLE }}
               with:
                   key: pnpm-v5-x86_64-linux-${{ hashFiles('pnpm-lock.yaml', 'pnpm-workspace.yaml') }}
-                  path: .cache/pnpm/store
+                  path: .cache/.build/pnpm/store
                   restore-keys: pnpm-v5-x86_64-linux-
             - name: Set up Nix
               uses: $/.github/actions/nix-env

@@ -367,6 +367,7 @@ const makePluginContext = ({ context, files, pluginName, raw, isProject }: { rea
             ...Option.match(readJson(posix.join(NxWorkspace.normalizeRoot(root), 'project.json'), DeclaredTargets), { onNone: Record.empty, onSome: Struct.get('targets') }),
         }),
         env: (n: string) => Option.liftPredicate(process.env[n] ?? '', String.isNonEmpty),
+        cacheRoot: NxWorkspace.relativize(workspaceRoot, resolve(workspaceRoot, process.env['CACHE_DIR'] ?? '.cache')),
         unregistered: (root: string, extraSources: readonly string[] = []): NodeResult => ({ sources: Array.dedupe([...PROJECT_MANIFESTS.map((n) => escapeGlob(posix.join(NxWorkspace.normalizeRoot(root), n))), ...NxWorkspace.MANIFESTS, ...extraSources]) }),
         glob: (globs: readonly string[], exclude: readonly string[] = []) =>
             Effect.forEach(globs, (p) => Effect.tryPromise({ try: () => globWithWorkspaceContext(workspaceRoot, [p, ...exclude.map((i) => (i.startsWith('!') ? i : `!${i}`))]), catch: (c) => new Cause.UnknownError(c, `workspace glob ${p}`) }), { concurrency: 'unbounded' }),
@@ -654,7 +655,7 @@ const Plugin = Object.assign(
                 const configured = Record.fromEntries(own.map(({ root, project }) => [root, project] as const));
                 const result: CreateNodesResult = { ...(Struct.keys(configured).length > 0 && { projects: configured }), ...(stated.externalNodes !== undefined && Struct.keys(stated.externalNodes).length > 0 && { externalNodes: { ...stated.externalNodes } }) };
                 const sources = Array.dedupe([...(stated.sources ?? []), ...own.flatMap(({ root, moduleFiles }) => [...PROJECT_MANIFESTS.map((n) => escapeGlob(posix.join(root, n))), ...moduleFiles])]);
-                const lists = { listings: Array.dedupe(stated.listings ?? []), installed: Array.dedupe(stated.installed ?? []), environment: Array.dedupe(stated.environment ?? []), ...(stated.executables !== undefined && { executables: Array.dedupe(stated.executables) }) };
+                const lists = { listings: Array.dedupe(stated.listings ?? []), installed: Array.dedupe(stated.installed ?? []), environment: Array.dedupe(['CACHE_DIR', ...(stated.environment ?? [])]), ...(stated.executables !== undefined && { executables: Array.dedupe(stated.executables) }) };
                 return { file, cacheable: Array.isReadonlyArrayNonEmpty(stated.sources ?? []), entry: { result, sources, ...lists, warnings: stated.warnings ?? [], edges: stated.edges ?? [] } };
             });
             [...hits.entries(), ...evaluated.map(({ file, entry }) => [file, entry] as const)].forEach(([file, entry]) => {

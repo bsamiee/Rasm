@@ -2,7 +2,7 @@
     "$schema": "./node_modules/nx/schemas/nx-schema.json",
     "neverConnectToCloud": true,
     "defaultBase": "origin/main",
-    "cacheDirectory": ".cache/nx/cache",
+    "cacheDirectory": ".cache/.build/nx/cache",
     "maxCacheSize": "20GB",
     "useDaemonProcess": false,
     "analytics": false,
@@ -10,7 +10,7 @@
         "@rasm/nx-workspace",
         {
             "plugin": "@rasm/nx-python",
-            "options": { "typeCheckFiles": { "libs/python/blender": ["tests/support/python/testing/ocio.py"] }, "hostedManifests": ["blender_manifest.toml"], "outputPath": ".artifacts/uv/{projectName}", "environmentPath": ".cache/uv/envs", "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}" }
+            "options": { "typeCheckFiles": { "libs/python/blender": ["tests/support/python/testing/ocio.py"] }, "hostedManifests": ["blender_manifest.toml"], "outputPath": ".artifacts/uv/{projectName}", "environmentPath": ".cache/.build/uv/envs", "benchmarkPath": ".artifacts/pytest-benchmark/{projectName}" }
         },
         {
             "plugin": "@rasm/nx-blender",

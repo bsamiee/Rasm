@@ -1,4 +1,5 @@
 import { dirname, join, relative, resolve } from 'node:path';
+import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeServices';
 import { Array, Effect, FileSystem, Function, Match, Predicate, Schema, String, UndefinedOr } from 'effect';
 import { normalizePath, type Plugin, type Rolldown, searchForWorkspaceRoot } from 'vite';
@@ -24,7 +25,7 @@ const checks = (): Plugin => ({
                   const at = resolve(...Array.fromNullishOr(root));
                   return fs.readFileString(join(at, 'package.json')).pipe(
                       Effect.flatMap(decodeManifest),
-                      Effect.map(({ name }) => ({ build, ...UndefinedOr.map(name, (packageName) => ({ cacheDir: join(searchForWorkspaceRoot(at), '.cache', 'vite', packageName) })) })),
+                      Effect.map(({ name }) => ({ build, ...UndefinedOr.map(name, (packageName) => ({ cacheDir: join(process.env['CACHE_DIR'] ?? join(searchForWorkspaceRoot(at), '.cache'), 'vite', packageName) })) })),
                       Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed({ build })),
                   );
               }).pipe(Effect.provide(layer), Effect.runPromise)

@@ -73,8 +73,8 @@ const decodePlatform = Schema.decodeUnknownOption(Schema.TemplateLiteralParser([
 const localPathOf = (source: typeof LockSource.Type | undefined) => source?.editable ?? source?.virtual ?? source?.directory ?? source?.path;
 const flag = (name: string, value: string | undefined): readonly string[] => (value === undefined ? [] : [name, value]);
 const excluding = (at: string) => `!${NxWorkspace.fileset(at, '**', '*')}`;
-const toolCaches = (tool: string) => posix.join('.cache', tool, 'nx');
-const toolCache = (tool: string, project: string) => posix.join(toolCaches(tool), NxWorkspace.slug(project));
+const toolCaches = (cacheRoot: string, tool: string) => posix.join(cacheRoot, tool, 'nx');
+const toolCache = (cacheRoot: string, tool: string, project: string) => posix.join(toolCaches(cacheRoot, tool), NxWorkspace.slug(project));
 const outermostRoots = (roots: readonly string[]) => {
     const distinct = new Set(roots);
     return [...distinct].filter((at) => distinct.isDisjointFrom(new Set(NxWorkspace.ancestors(at))));
@@ -304,7 +304,7 @@ const plugin = Plugin({
                         return Array.fromNullishOr(minSatisfying(bounds, spec)).flatMap((lowest) => ['--python-version', `${major(lowest)}.${minor(lowest)}`]);
                     });
                     const nxName = context.readProjectName(member.root, member.name);
-                    const cachePath = (tool: string) => toolCache(tool, nxName);
+                    const cachePath = (tool: string) => toolCache(context.cacheRoot, tool, nxName);
                     const configFor = (tool: 'refurb' | 'vulture') =>
                         UndefinedOr.map(
                             ancestors.map((at) => posix.join(at, MANIFEST)).find((f) => pyprojects.get(f)?.tool?.[tool] !== undefined),
@@ -478,7 +478,7 @@ const plugin = Plugin({
                                 member.root === shallowest
                                     ? Array.dedupe([
                                           ...Array.fromNullishOr(environmentPath).flatMap((at) => [posix.join(Glob.escape(at), '*'), `!${Glob.escape(posix.join(at, toolchain))}`]),
-                                          ...CACHED_TOOLS.flatMap((tool) => [posix.join(Glob.escape(toolCaches(tool)), '*'), ...everyone.map(({ name }) => `!${Glob.escape(toolCache(tool, name))}`)]),
+                                          ...CACHED_TOOLS.flatMap((tool) => [posix.join(Glob.escape(toolCaches(context.cacheRoot, tool)), '*'), ...everyone.map(({ name }) => `!${Glob.escape(toolCache(context.cacheRoot, tool, name))}`)]),
                                       ])
                                     : [];
                             const clean = { ...(owner && { commands: [Array.make('uv', '--project', '.', 'cache', 'prune')], cwd: member.root }), ...(sweep.length > 0 && { patterns: sweep }), ...(cachePatterns.length > 0 && { cachePatterns }) };

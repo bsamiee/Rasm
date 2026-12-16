@@ -1,7 +1,7 @@
 import { hash } from 'node:crypto';
 import { availableParallelism, cpus } from 'node:os';
 import { dirname, isAbsolute, join, posix, relative, resolve, sep } from 'node:path';
-import { arch, platform, versions } from 'node:process';
+import process, { arch, platform, versions } from 'node:process';
 import { run } from '@rasm/process/child/run';
 import { spawn } from '@rasm/process/child/spawn';
 import { Array, Console, DateTime, Effect, Equal, FileSystem, Formatter, Function, Match, Option, pipe, Record, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
@@ -81,7 +81,7 @@ const BenchGate = {
         ),
         ...Record.map(defaults, (fallback, name) => defaulted(Policy.thresholds[name].schema, fallback, Policy.thresholds[name].description)),
     }),
-    base: Effect.fnUntraced(function* ({ root, ref, install, cacheDir = join(root, '.cache', 'bench') }: { readonly root: string; readonly ref: string; readonly install?: readonly [string, ...string[]]; readonly cacheDir?: string }) {
+    base: Effect.fnUntraced(function* ({ root, ref, install, cacheDir = join(process.env['CACHE_DIR'] ?? join(root, '.cache'), 'bench') }: { readonly root: string; readonly ref: string; readonly install?: readonly [string, ...string[]]; readonly cacheDir?: string }) {
         const fs = yield* FileSystem.FileSystem;
         const sha = (yield* run(['git', 'merge-base', 'HEAD', ref], { cwd: root })).stdout.trim();
         const folder = join(cacheDir, sha);

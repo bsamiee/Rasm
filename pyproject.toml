@@ -420,11 +420,11 @@ refurb-taraz    = { workspace = true }
 [tool.mypy]
 # --- [DISCOVERY]
 
-cache_dir              = "$MYPY_CONFIG_FILE_DIR/.cache/mypy"
+cache_dir              = "$MYPY_CONFIG_FILE_DIR/.cache/.build/mypy"
 exclude_gitignore      = true
-explicit_package_bases = true                                # Each run names modules from its working folder, the member root
+explicit_package_bases = true                                       # Each run names modules from its working folder, the member root
 num_workers            = "auto"
-plugins                = ["pydantic.mypy"]                   # Typed `__init__` and `model_construct` of each pydantic model, frozen models under a settings base, and no explicit `Any` in a synthesized signature
+plugins                = ["pydantic.mypy"]                          # Typed `__init__` and `model_construct` of each pydantic model, frozen models under a settings base, and no explicit `Any` in a synthesized signature
 
 # --- [STRICTNESS]
 
@@ -516,7 +516,7 @@ quiet      = true
 # --- [RUFF] -----------------------------------------------------------------------------
 
 [tool.ruff]
-cache-dir   = ".cache/ruff"
+cache-dir   = ".cache/.build/ruff"
 format      = { exclude = ["*.md"], docstring-code-format = true, skip-magic-trailing-comma = true }
 line-length = 200
 preview     = true
@@ -871,7 +871,7 @@ addopts                          = [
     "--allow-unix-socket",
 ]
 benchmark_storage                = ".artifacts/pytest-benchmark"
-cache_dir                        = ".cache/pytest"
+cache_dir                        = ".cache/.build/pytest"
 collect_imported_tests           = false
 empty_parameter_set_mark         = "fail_at_collect"
 filterwarnings                   = ["error"]

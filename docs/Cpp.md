@@ -37,20 +37,20 @@ Files of the C++ workspace, each the one place to edit what it owns:
 
 Generated paths, which Git ignores:
 
-| [INDEX] | [PATH]                                           | [HOLDS]                                           |
-| :-----: | :----------------------------------------------- | :------------------------------------------------ |
-|  [01]   | `.artifacts/cmake/<preset>/`                     | Build tree of one configure preset                |
-|  [02]   | `.artifacts/cmake/<preset>/prefix/`              | Install prefix of `install` without `--prefix`    |
-|  [03]   | `.artifacts/cmake/<preset>/fixes/`               | Fixes `fix` and `xcode-fix` export                |
-|  [04]   | `.artifacts/cmake/unreal<engine root>/`          | Build tree of preset `unreal` per engine          |
-|  [05]   | `.artifacts/cmake/{llvm,xcode}/vcpkg_installed/` | Ports one family's plain presets share            |
-|  [06]   | `.artifacts/cmake/projects/<project>/`           | `bench/` results and `cpack/` archives            |
-|  [07]   | `.artifacts/crashes/`                            | Crash inputs of fuzzers                           |
-|  [08]   | `.cache/vcpkg/{archives,downloads,registries}/`  | Binary cache, sources, and registries of vcpkg    |
-|  [09]   | `.cache/vcpkg/<preset>/{buildtrees,packages}/`   | Port staging of one preset                        |
-|  [10]   | `.cache/llvm/lto/`                               | ThinLTO cache of `release` and `xcode` links      |
-|  [11]   | `.cache/nx/workspace-data/cpp/`                  | Configure records and tree lock of `@rasm/nx-cpp` |
-|  [12]   | `CMakeUserPresets.json`                          | Local presets one machine adds                    |
+| [INDEX] | [PATH]                                                 | [HOLDS]                                           |
+| :-----: | :----------------------------------------------------- | :------------------------------------------------ |
+|  [01]   | `.artifacts/cmake/<preset>/`                           | Build tree of one configure preset                |
+|  [02]   | `.artifacts/cmake/<preset>/prefix/`                    | Install prefix of `install` without `--prefix`    |
+|  [03]   | `.artifacts/cmake/<preset>/fixes/`                     | Fixes `fix` and `xcode-fix` export                |
+|  [04]   | `.artifacts/cmake/unreal<engine root>/`                | Build tree of preset `unreal` per engine          |
+|  [05]   | `.artifacts/cmake/{llvm,xcode}/vcpkg_installed/`       | Ports one family's plain presets share            |
+|  [06]   | `.artifacts/cmake/projects/<project>/`                 | `bench/` results and `cpack/` archives            |
+|  [07]   | `.artifacts/crashes/`                                  | Crash inputs of fuzzers                           |
+|  [08]   | `.cache/.build/vcpkg/{archives,downloads,registries}/` | Binary cache, sources, and registries of vcpkg    |
+|  [09]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`  | Port staging of one preset                        |
+|  [10]   | `.cache/.build/llvm/lto/`                              | ThinLTO cache of `release` and `xcode` links      |
+|  [11]   | `.cache/.build/nx/workspace-data/cpp/`                 | Configure records and tree lock of `@rasm/nx-cpp` |
+|  [12]   | `CMakeUserPresets.json`                                | Local presets one machine adds                    |
 
 Layout rules:
 - Each folder with a `project()` call that declares a target is one Nx project, named by that call
@@ -197,7 +197,7 @@ Settings in force beyond tool defaults:
 
 Presets:
 - Hidden preset `tree` sets vcpkg's toolchain file, which chainloads the family toolchain, and writes compile databases for clangd and clang-tidy
-- `VCPKG_INSTALL_OPTIONS` stages ports per preset under `.cache/vcpkg/<preset>`, and concurrent configures never share a build folder
+- `VCPKG_INSTALL_OPTIONS` stages ports per preset under `.cache/.build/vcpkg/<preset>`, and concurrent configures never share a build folder
 - Family presets share one `VCPKG_INSTALLED_DIR`, where the first configure installs each port and the others wait on vcpkg's lock
 - Sanitizer presets set `VCPKG_INSTALLED_DIR` to null and select triplet `<family>-<sanitizer>`, giving instrumented ports their own ABI hash
 - Build preset `report` passes Ninja `-k 0`, and one failing unit leaves every other unit's findings in the log

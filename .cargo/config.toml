@@ -4,7 +4,7 @@
 # --- [DIRECTORIES]
 
 target-dir = ".artifacts/cargo"
-build-dir  = "{workspace-root}/.cache/cargo"
+build-dir  = "{workspace-root}/.cache/.build/cargo"
 
 # --- [COMPILATION]
 

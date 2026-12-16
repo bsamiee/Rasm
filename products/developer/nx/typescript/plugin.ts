@@ -27,7 +27,6 @@ const MANIFEST = 'package.json';
 const TSCONFIG = 'tsconfig.json';
 const SCRIPTS = '**/*.{js,mjs,cjs,jsx,ts,mts,cts,tsx}';
 const WORKSPACE_SOURCES = '**/*.{ts,mts,cts,js,mjs,cjs,json}';
-const KNIP_CACHE = '.cache/knip';
 const KNIP_COVERED = /\.(?:[cm]?[jt]sx?|json[5c]?|\{[cm]?[jt]sx?(?:,[cm]?[jt]sx?|,json[5c]?)*\})$/v;
 const STYLESHEETS = '**/*.css';
 const THEME_CONFIG = 'theme.config.ts';
@@ -497,7 +496,7 @@ const plugin = Plugin({
                                         technology: 'knip',
                                         target: {
                                             executor: 'nx:run-commands',
-                                            options: { command: ['knip', '--cache', '--cache-location', KNIP_CACHE, ...Array.fromNullishOr(context.options.knipConfig).flatMap((at) => ['--config', at]), ...foreign.flatMap((w) => ['--workspace', w])], cwd: '.' },
+                                            options: { command: ['knip', '--cache', '--cache-location', posix.join(context.cacheRoot, 'knip'), ...Array.fromNullishOr(context.options.knipConfig).flatMap((at) => ['--config', at]), ...foreign.flatMap((w) => ['--workspace', w])], cwd: '.' },
                                             dependsOn: [...(generating ? [{ projects: workspaces.map(Struct.get('name')), target: targetName('codegen') }] : []), ...Array.match(emitting, { onEmpty: Array.empty, onNonEmpty: (projects) => [{ projects, target: targetName('build', 'tsc') }] })],
                                             cache: true,
                                             inputs: [
@@ -518,7 +517,7 @@ const plugin = Plugin({
                 const rootProgram = yield* UndefinedOr.match(programs[TSCONFIG], { onUndefined: () => Effect.succeedNone, onDefined: (result) => result.pipe(Effect.fromResult, Effect.asSome) });
                 const rootOxlint = Option.flatMap(linter, (forProject) => forProject('.'));
                 const prune: Array.NonEmptyReadonlyArray<string> = [manager, ...row.prune];
-                const knipCache = knip.pipe(Option.as(KNIP_CACHE), Option.toArray);
+                const knipCache = knip.pipe(Option.as(posix.join(context.cacheRoot, 'knip')), Option.toArray);
                 return {
                     projects: {
                         '.': {

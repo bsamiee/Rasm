@@ -70,23 +70,23 @@ Xcode and SwiftPM ownership:
 
 Root `Package.swift` declares targets as data under these constants:
 
-| [INDEX] | [CONSTANT]              | [HOLDS]                                                                                                                                                  |
-| :-----: | :---------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------- |
-|  [01]   | `cLanguageStandard`     | C standard of C targets and of the Clang importer                                                                                                        |
-|  [02]   | `languageSwiftSettings` | Swift features and diagnostic settings every Swift target takes                                                                                          |
-|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and `-warn-soft-deprecated`, for suites and `TestSupport`                                                                        |
-|  [04]   | `resourceSwiftSettings` | `languageSwiftSettings` and `UntypedThrows` as error, for targets with resource accessors                                                                |
-|  [05]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target                                                                        |
-|  [06]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)                                                                      |
-|  [07]   | `silencedWarnings`      | Clang groups `-Weverything` drops: old-standard compat, padding, selector clashes, unbuilt `-I` paths, `default` labels a `switch` over every case omits |
-|  [08]   | `cSettings`             | `-Weverything` as errors without `silencedWarnings`, for C and Objective-C sources                                                                       |
-|  [09]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                                                                                   |
-|  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                                                                               |
-|  [11]   | `catalog`               | One `(.package(...), [products])` row per remote package, grouped by field dividers                                                                      |
-|  [12]   | `exported`              | `(target, suite)` rows under `[LIBRARIES]` and `[APPLICATIONS]`                                                                                          |
-|  [13]   | `darwinExportsSuite`    | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition`                                                              |
-|  [14]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin`                                                                |
-|  [15]   | `unexported`            | Rows under `[NATIVE]`, `[PLUGINS_AND_MACROS]`, and `[SUPPORT]`, which publish no product                                                                 |
+| [INDEX] | [CONSTANT]              | [HOLDS]                                                                                                                          |
+| :-----: | :---------------------- | :------------------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | `cLanguageStandard`     | C standard of C targets and of the Clang importer                                                                                |
+|  [02]   | `languageSwiftSettings` | Swift features and diagnostic settings every Swift target takes                                                                  |
+|  [03]   | `suiteSwiftSettings`    | `languageSwiftSettings` and `-warn-soft-deprecated`, for suites and `TestSupport`                                                |
+|  [04]   | `resourceSwiftSettings` | `languageSwiftSettings` and `UntypedThrows` as error, for targets with resource accessors                                        |
+|  [05]   | `swiftSettings`         | `resourceSwiftSettings` and `-warn-soft-deprecated`, for every other Swift target                                                |
+|  [06]   | `linkerSettings`        | Linker settings of every linking target (suite, executable, macro, dynamic library)                                              |
+|  [07]   | `silencedWarnings`      | Clang groups `-Weverything` drops: old-standard compat, padding, selector clashes, unbuilt `-I` paths, unneeded `default` labels |
+|  [08]   | `cSettings`             | `-Weverything` as errors without `silencedWarnings`, for C and Objective-C sources                                               |
+|  [09]   | `cxxSettings`           | `cSettings` warnings for C++ and Objective-C++ sources                                                                           |
+|  [10]   | `suiteDependencies`     | Fixtures, traits, and assertion packages every suite links                                                                       |
+|  [11]   | `catalog`               | One `(.package(...), [products])` row per remote package, grouped by field dividers                                              |
+|  [12]   | `exported`              | `(target, suite)` rows under `[LIBRARIES]` and `[APPLICATIONS]`                                                                  |
+|  [13]   | `darwinExportsSuite`    | `DarwinExportsTests` exercising standalone packages `DarwinExports` and `VisionRecognition`                                      |
+|  [14]   | `plugins`               | `MetalShaderPlugin`, depending on executable `MetalCompiler`, and `InterfaceDigestPlugin`                                        |
+|  [15]   | `unexported`            | Rows under `[NATIVE]`, `[PLUGINS_AND_MACROS]`, and `[SUPPORT]`, which publish no product                                         |
 
 Declaration rules:
 - Targets name dependencies as strings, and `dependency(_:)` maps a `catalog` product to `.product(name:package:)` and any other name to a target
@@ -327,8 +327,9 @@ Cases that cost sessions time:
 - App `.xcodeproj` opened alone -> open `.config/xcode/Rasm.xcworkspace`, as a lone project clones and compiles every package again
 - `xcodebuild` outside the Nix shell -> run inside `flakenv exec`, as package targets lose cache, arch, and Metal rows
 - Concurrent `xcodebuild` runs on one workspace -> Nx targets take `lockf` locks beside SourcePackages and each DerivedData folder
-- Large ignored folder (`assets`, `.cache/{pnpm,uv,xcode}`) -> link it to one outside the checkout, as Xcode indexes every real folder at each start
-- `.cache` or `.cache/cargo` linked -> keep them real, as Nx caches no output under a link and Cargo test folders leave the checkout with its shell
+- Cache folder -> `.cache/.build/<tool>`, as Xcode opens every real folder of a package at each start except `.build`, `.git`, and `.swiftpm`
+- Large ignored folder outside `.cache` (`assets`) -> link it to one outside the checkout, as Xcode follows no link
+- `.cache` or a folder in it linked -> keep them real, as Nx caches no output under a link and Cargo test folders leave the checkout with its shell
 - Scheme entries, plan `testTargets`, or workspace `FileRef` edited by hand -> edit `Package.swift` and run `nx sync`
 - Compilation cache missing across DerivedData paths -> keep `{SWIFT,CLANG}_ENABLE_*PREFIX_MAPPING = YES` in `xcode.xcconfig` so CAS stays relocatable
 - C headers parsed as `gnu11` in Swift -> keep `-Xcc -std=c2x` in each manifest reaching C modules and in `app.xcconfig`

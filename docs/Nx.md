@@ -43,7 +43,7 @@ Task hash contents:
 - Hash inputs record tool identity (compiler version, platform, installer URL) rather than machine paths
 - Each file belongs to the deepest project holding it, so `{projectRoot}` matches a project's own files and cross-project reads use `{workspaceRoot}`
 - Tasks hash their project's root, tags, named inputs, and every target's name, executor, outputs, options, configurations, and parallelism
-- Tasks hash `nx.json`, `.gitignore`, `.nxignore`, the installed `nx`, `NX_CLOUD_ENCRYPTION_KEY`, and root tsconfig without `paths` beside installed `typescript`
+- Tasks hash `nx.json`, `.gitignore`, `.nxignore`, installed `nx` and `typescript`, `NX_CLOUD_ENCRYPTION_KEY`, and root tsconfig without `paths`
 - Dependency projects a `^` input reaches add their project configuration and root tsconfig, and a workspace executor's project adds its files
 - Continuous dependencies add their declared inputs and externals to each task depending on them, unless the edge sets `inputs: false`
 - Filesets hash matched files rather than patterns, so graph-dependent targets use `{ input, projects }`
@@ -83,8 +83,8 @@ Task scheduling:
 - Nx reuses local Xcode test products when their stamp matches the cached one. Otherwise it runs `build-for-testing` first
 - Xcode runs the built `.xctestrun` with `test-without-building`, so test execution never needs to resolve the workspace again
 - `clean -c cache` runs `nx reset` in `postTasksExecution`, after Nx writes the clean task's terminal output
-- Task outputs sit in `.cache/nx/cache`, which `nx.json` `cacheDirectory` names, so Nx keeps nothing under `~/.nx/<id>/`
-- Graph, database, and plugin state sit in `.cache/nx/workspace-data`, which the flake and the Windows CI job set as `NX_WORKSPACE_DATA_DIRECTORY`
+- Task outputs sit in `.cache/.build/nx/cache`, which `nx.json` `cacheDirectory` names, so Nx keeps nothing under `~/.nx/<id>/`
+- Graph, database, and plugin state sit in `.cache/.build/nx/workspace-data`, set as `NX_WORKSPACE_DATA_DIRECTORY` in the flake and Windows CI
 - To isolate a run, set `NX_WORKSPACE_DATA_DIRECTORY="$dir/workspace-data"` and `NX_CACHE_DIRECTORY="$dir/cache"` under one scratch directory
 
 ## [05]-[REMOTE_CACHE]

@@ -43,8 +43,8 @@ runs:
           run: |-
               shopt -s nullglob
               records="${RUNNER_TEMP}/nx-records.jsonl" sizes="${RUNNER_TEMP}/nx-cache-sizes.tsv" commits="${RUNNER_TEMP}/nx-commits.tsv" explanation="${RUNNER_TEMP}/affected.json"
-              touch "${records}" && mkdir -p .cache
-              find .cache -mindepth 1 -maxdepth 1 -exec du -sk {} + > "${sizes}"
+              touch "${records}" && mkdir -p .cache/.build
+              find .cache/.build -mindepth 1 -maxdepth 1 -exec du -sk {} + > "${sizes}"
               { [[ -z "${NX_BASE:-}" ]] || git log --format='%H%x09%s' "${NX_BASE}..${NX_HEAD}"; } > "${commits}"
               [[ -s "${explanation}" ]] || printf '{}\n' > "${explanation}"
               [[ ! -f node_modules/nx/package.json ]] || nx=$(jq -br .version node_modules/nx/package.json)

@@ -17,7 +17,7 @@
                 "CMAKE_EXPORT_COMPILE_COMMANDS": true,
                 "CMAKE_JOB_POOLS": "link=4;tidy=4",
                 "CMAKE_JOB_POOL_LINK": "link",
-                "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--clean-buildtrees-after-build;--clean-packages-after-build;--x-buildtrees-root=${sourceDir}/.cache/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/vcpkg/${presetName}/packages"
+                "VCPKG_INSTALL_OPTIONS": "--no-print-usage;--clean-buildtrees-after-build;--clean-packages-after-build;--x-buildtrees-root=${sourceDir}/.cache/.build/vcpkg/${presetName}/buildtrees;--x-packages-root=${sourceDir}/.cache/.build/vcpkg/${presetName}/packages"
             }
         },
         {
@@ -55,7 +55,7 @@
             "cacheVariables": { "CMAKE_C_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}", "CMAKE_CXX_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}", "CMAKE_OBJC_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}", "CMAKE_OBJCXX_CLANG_TIDY_EXPORT_FIXES_DIR": "$env{CLANG_TIDY_FIXES}" }
         },
         { "name": "default", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" } },
-        { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "TOOLCHAIN_LTO_CACHE_DIR": "${sourceDir}/.cache/llvm/lto" } },
+        { "name": "release", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "TOOLCHAIN_LTO_CACHE_DIR": "${sourceDir}/.cache/.build/llvm/lto" } },
         { "name": "asan", "inherits": "llvm", "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_SANITIZERS": "fuzzer-no-link;address;undefined;integer;implicit-conversion;local-bounds;nullability;float-divide-by-zero", "VCPKG_INSTALLED_DIR": null, "VCPKG_TARGET_TRIPLET": "llvm-asan" } },
         { "name": "tsan", "inherits": "llvm", "condition": { "type": "inList", "string": "${hostSystemName}", "list": ["Darwin", "Linux"] }, "cacheVariables": { "CMAKE_BUILD_TYPE": "RelWithDebInfo", "TOOLCHAIN_SANITIZERS": "thread", "VCPKG_INSTALLED_DIR": null, "VCPKG_TARGET_TRIPLET": "llvm-tsan" } },
         { "name": "lint", "inherits": ["tidy", "llvm"] },
@@ -80,7 +80,7 @@
             "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Darwin" },
             "cacheVariables": {
                 "CMAKE_BUILD_TYPE": "Release",
-                "TOOLCHAIN_LTO_CACHE_DIR": "${sourceDir}/.cache/llvm/lto",
+                "TOOLCHAIN_LTO_CACHE_DIR": "${sourceDir}/.cache/.build/llvm/lto",
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/xcode/vcpkg_installed",
                 "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;oidn;unordered-dense",
                 "VCPKG_TARGET_TRIPLET": "xcode",

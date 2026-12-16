@@ -19,14 +19,14 @@ packages:
 
 # --- [SETTINGS] -------------------------------------------------------------------------
 
-cacheDir: .cache/pnpm/cache
+cacheDir: .cache/.build/pnpm/cache
 catalogMode: strict
 include:
     ./.config/patches/pnpm/patches.yaml: [patchesDir, patchedDependencies]
 minimumReleaseAge: 0 # Admits the same-day prereleases the catalog pins, where pnpm's 1440-minute default refuses them
 pnpmfile: .config/pnpmfile.mjs # pnpm loads .mjs and .cjs pnpmfiles alone
 saveExact: true
-storeDir: .cache/pnpm/store
+storeDir: .cache/.build/pnpm/store
 modulesCacheMaxAge: 0 # Installs remove packages the lockfile dropped at once, in place of a week later
 
 # --- [PUBLISH] --------------------------------------------------------------------------

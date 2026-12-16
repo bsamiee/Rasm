@@ -37,18 +37,18 @@ runs:
                   jq -bnr --arg title "$1" -L .github 'include "ci"; heading($title)'
                   printf '::group::%s\n' "${*:2}"
                   printf '::add-matcher::%s\n' "${matchers[@]}"
-                  rm -f .cache/nx/cache/run.json "${run}"
+                  rm -f .cache/.build/nx/cache/run.json "${run}"
                   status=0
                   env -u GITHUB_STEP_SUMMARY "${@:2}" < /dev/null 2>&1 || status=$?
                   jq -br '.problemMatcher[] | "::remove-matcher owner=\(.owner)::"' "${matchers[@]}"
                   printf '::endgroup::\n'
-                  [[ ! -f .cache/nx/cache/run.json ]] || mv .cache/nx/cache/run.json "${run}"
+                  [[ ! -f .cache/.build/nx/cache/run.json ]] || mv .cache/.build/nx/cache/run.json "${run}"
                   if [[ -f ${run} ]]; then
                       case ${status} in
                           0) printf 'null\n' > "${graph}" ;;
                           *) env -u GITHUB_STEP_SUMMARY "${@:2}" --graph="${graph}" < /dev/null > /dev/null ;;
                       esac
-                      jq -br -L .github 'include "ci"; output_files($ARGS.positional)' "${run}" --args .cache/nx/cache/terminalOutputs/* | mapfile -t outputs
+                      jq -br -L .github 'include "ci"; output_files($ARGS.positional)' "${run}" --args .cache/.build/nx/cache/terminalOutputs/* | mapfile -t outputs
                       jq -bcnR -L .github --slurpfile run "${run}" --slurpfile graph "${graph}" --arg title "$1" --rawfile links "${links}" \
                           'include "ci"; record($run[0]; $title; $graph[0]; $links)' "${outputs[@]}" < /dev/null > "${record}"
                       cat "${record}" >> "${RUNNER_TEMP}/nx-records.jsonl"

@@ -114,7 +114,7 @@ def stacks($infra; $operation): "projects=\(join(","))", "infra=\(any(. == $infr
 
 def outputs: reduce inputs as $line ({}; (.[input_filename | split("/") | last] | .[length]) = $line);
 
-def output_files($present): [.tasks[] | select(.cacheStatus == "cache-miss") | ".cache/nx/cache/terminalOutputs/\(.hash)"] as $ran | $present - ($present - $ran) | .[];
+def output_files($present): [.tasks[] | select(.cacheStatus == "cache-miss") | ".cache/.build/nx/cache/terminalOutputs/\(.hash)"] as $ran | $present - ($present - $ran) | .[];
 
 def task_id: {id: .} + capture("^(?<project>[^:]+):(?<target>.+)$");
 
