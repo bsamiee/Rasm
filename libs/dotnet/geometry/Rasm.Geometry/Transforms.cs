@@ -1,3 +1,4 @@
+using System.Numerics;
 using MathNet.Numerics;
 
 namespace Rasm.Geometry;
@@ -32,9 +33,14 @@ public sealed record AffineMap {
             (double xy, double xz, double yz) = (x.Dot(in y), x.Dot(in z), y.Dot(in z));
             double mean = (x.LengthSquared() + y.LengthSquared() + z.LengthSquared()) / 3d;
             Vector3D<double> diagonal = new(x.LengthSquared() - mean, y.LengthSquared() - mean, z.LengthSquared() - mean);
-            double spread = double.Sqrt((diagonal.LengthSquared() + 2d * (xy * xy + xz * xz + yz * yz)) / 6d);
-            double scale = double.Max(spread, double.Epsilon);
-            double turn = double.Acos(double.Clamp((new Vector3D<double>(diagonal.X, xy, xz) / scale).Dot((new Vector3D<double>(xy, diagonal.Y, yz) / scale).Cross(new Vector3D<double>(xz, yz, diagonal.Z) / scale)) / 2d, -1d, 1d)) / 3d;
+            double largest = double.Max(diagonal.Extent, double.Max(double.Abs(xy), double.Max(double.Abs(xz), double.Abs(yz))));
+            (Vector3D<double> first, Vector3D<double> second, Vector3D<double> third) =
+                (new Vector3D<double>(diagonal.X, xy, xz) / largest, new Vector3D<double>(xy, diagonal.Y, yz) / largest, new Vector3D<double>(xz, yz, diagonal.Z) / largest);
+            double shape = double.Sqrt((first.LengthSquared() + second.LengthSquared() + third.LengthSquared()) / 6d);
+            (double spread, double turn) = largest switch {
+                > 0d => (largest * shape, double.Acos(double.Clamp((first / shape).Dot((second / shape).Cross(third / shape)) / 2d, -1d, 1d)) / 3d),
+                _ => (0d, 0d),
+            };
             return (
                 extent * double.Sqrt(mean + 2d * spread * double.Cos(turn + double.Tau / 3d)),
                 extent * double.Cbrt(double.Abs(x.Dot(y.Cross(in z)))),
@@ -42,6 +48,7 @@ public sealed record AffineMap {
         }
     }
 
+    [MethodShape]
     public static Fin<AffineMap> Validated(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z, Vector3D<double> translation) {
         (Vector3D<double> alongX, Vector3D<double> alongY, Vector3D<double> alongZ) = (x / x.Extent, y / y.Extent, z / z.Extent);
         Vector3D<double> across = alongY.Cross(in alongZ);
@@ -67,6 +74,12 @@ internal static class Spans {
                 1 => read(state, items[0]),
                 int count => join(items[..(count / 2)].Reduced(state, neutral, read, join), items[(count / 2)..].Reduced(state, neutral, read, join)),
             };
+    }
+}
+
+internal static class Complexes {
+    extension(Complex value) {
+        internal double Cross(Complex other) => (Complex.Conjugate(value) * other).Imaginary;
     }
 }
 

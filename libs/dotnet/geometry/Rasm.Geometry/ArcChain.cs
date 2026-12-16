@@ -130,6 +130,7 @@ public sealed partial class ArcChain {
 
     // --- [CONSTRUCTION]
 
+    [MethodShape]
     public static Fin<ArcChain> Validated(Seq<CircularArc> arcs, double tolerance)
         => (Fault.Unless(!arcs.IsEmpty, GeometryReason.Count, arcs.Count),
             Fault.Unless(tolerance is > 0d and < double.PositiveInfinity, GeometryReason.Range, tolerance),

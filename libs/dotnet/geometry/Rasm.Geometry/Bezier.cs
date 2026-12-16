@@ -43,6 +43,7 @@ public sealed record HermiteSpline {
 [ValueObject<double>]
 [ValidationError<Fault<GeometryReason>>]
 public sealed partial class ConicRho {
+    [MethodShape]
     public static Fin<ConicRho> Validated(double value) => TryCreate(value, out ConicRho? rho, out Fault<GeometryReason>? fault) ? rho : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<GeometryReason>? validationError, ref double value)
@@ -82,6 +83,7 @@ public sealed partial class HomogeneousGrid {
     public Matrix<double> W => Component(3);
     public Vector256<double> this[int row, int column] => _cells.AsSpan().AsSpan2D(Rows, Columns)[row, column];
 
+    [MethodShape]
     public static Fin<HomogeneousGrid> Validated(Matrix<double> x, Matrix<double> y, Matrix<double> z, Matrix<double> w)
         => from components in Fin.Succ(Seq(x, y, z, w))
            let shapes = components.Map(static component => (component.RowCount, component.ColumnCount))
@@ -147,6 +149,7 @@ public sealed record BezierVolume {
         return sum;
     }
 
+    [MethodShape]
     public static Fin<BezierVolume> Validated(int uDegree, int vDegree, int wDegree, Seq<Vector3D<double>> controls)
         => (Fault.Unless((uDegree, vDegree, wDegree) is ( >= 1, >= 1, >= 1), GeometryReason.Range, (uDegree, vDegree, wDegree)),
             Fault.Unless(controls.Count == ((Int128)uDegree + 1) * (vDegree + 1L) * (wDegree + 1L), GeometryReason.Count, controls.Count))

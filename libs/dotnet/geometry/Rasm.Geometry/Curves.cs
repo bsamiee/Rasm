@@ -11,6 +11,7 @@ public sealed partial class ParameterSpan {
     public double End { get; }
     public double Length => End - Start;
 
+    [MethodShape]
     public static Fin<ParameterSpan> Validated(double start, double end)
         => (Fault.Unless(double.IsFinite(start) && double.IsFinite(end) && double.IsFinite(end - start), GeometryReason.Range, (start, end)),
          Fault.Unless(start < end, GeometryReason.Order, (start, end)))
@@ -61,6 +62,7 @@ public abstract partial record AnalyticCurve {
                 line: static (pen, _) => new Complex(pen.Radius * pen.Turn, pen.Radius) - pen.Arm * new Complex(double.Sin(pen.Turn), double.Cos(pen.Turn)),
                 circle: static (pen, circle) => Complex.FromPolarCoordinates(pen.Radius * circle.Speed, pen.Turn) - Complex.FromPolarCoordinates(circle.Side.Sign * pen.Arm, circle.Side.Sign * circle.Speed * pen.Turn)));
 
+        [MethodShape]
         public static Fin<Trochoid> Validated(Roll roll, double rollingRadius, double arm)
             => (Fault.Unless(double.IsFinite(rollingRadius) && rollingRadius > 0d && double.IsFinite(arm) && arm >= 0d, GeometryReason.Range, (rollingRadius, arm)), roll.Switch(
                 arm == rollingRadius,
@@ -81,6 +83,7 @@ public abstract partial record AnalyticCurve {
         public Seq<HarmonicTerm> Terms { get; }
         public override Vector3D<double> At(double t) => Terms.AsSpan().Reduced(t, default, static (turn, term) => term.At(turn), static (held, next) => held + next);
 
+        [MethodShape]
         public static Fin<Harmonic> Validated(Seq<HarmonicTerm> terms)
             => (terms.Map(static (term, index) => Fault.Unless(term.Frequency >= 0 && term.IsFinite, GeometryReason.Range, term, index)).Traverse(identity).As(),
                 Fault.Unless(terms.Exists(static term => term.IsMoving), GeometryReason.Degenerate, terms))
@@ -99,6 +102,7 @@ public abstract partial record AnalyticCurve {
             return Planar(Complex.FromPolarCoordinates(double.Pow(reach, -1d / Exponents.N1), t));
         }
 
+        [MethodShape]
         public static Fin<Superformula> Validated((int Numerator, int Denominator) symmetry, (double N1, double N2, double N3) exponents, (double A, double B) radii)
             => (Fault.Unless(symmetry is ( >= 1, >= 1), GeometryReason.Count, symmetry),
              Fault.Unless(double.IsFinite(exponents.N1) && exponents is (not 0d, > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), GeometryReason.Range, exponents),
@@ -137,6 +141,7 @@ public abstract partial record AnalyticCurve {
         public ParameterSpan Length { get; }
         public override Vector3D<double> At(double t) => Planar(Reached(t) - _origin);
 
+        [MethodShape]
         public static Fin<Intrinsic> Validated(Polynomial curvature, ParameterSpan length)
             => Fault.Unless(curvature.Coefficients.All(double.IsFinite), GeometryReason.Range, curvature).Map(_ => new Intrinsic(curvature, length));
 

@@ -13,6 +13,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="PolyType" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
@@ -26,11 +27,11 @@
         <PackageReference Include="System.Numerics.Tensors" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+    <ItemGroup Label="Solvers">
+        <PackageReference Include="Highs.Native" />
     </ItemGroup>
 
-    <ItemGroup Label="Benchmark Access">
-        <InternalsVisibleTo Include="$(AssemblyName).Benchmarks" />
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
 </Project>

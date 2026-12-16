@@ -19,6 +19,7 @@ public sealed record Bounds {
         return Validated(low, high);
     }
 
+    [MethodShape]
     public static Fin<Bounds> Validated(Vector3D<double> min, Vector3D<double> max)
         => (Fault.Unless(min.IsFinite && max.IsFinite, GeometryReason.Range, (min, max)), Fault.Unless(min.X <= max.X && min.Y <= max.Y && min.Z <= max.Z, GeometryReason.Order, (min, max)))
             .Apply((_, _) => new Bounds(min, max)).As();
@@ -66,6 +67,7 @@ public abstract partial record ScalarField {
         public Vector3D<double> Normal { get; }
         public override double Distance(Vector3D<double> point) => (point - Origin).Dot(Normal);
 
+        [MethodShape]
         public static Fin<HalfSpace> Validated(Vector3D<double> origin, Vector3D<double> normal)
             => (Fault.Unless(origin.IsFinite, GeometryReason.Range, origin), normal.Normalized().ToFin(Fault.Of(GeometryReason.Degenerate, normal)))
                 .Apply((_, unitNormal) => new HalfSpace(origin, unitNormal)).As();
@@ -80,6 +82,7 @@ public abstract partial record ScalarField {
         public override Option<Bounds> BoundsAt(double level)
             => Geometry.Bounds.Validated(Center, Center).Bind(center => center.Inflated(Radius + double.Max(level, 0d))).ToOption();
 
+        [MethodShape]
         public static Fin<Ball> Validated(Vector3D<double> center, double radius)
             => (Fault.Unless(center.IsFinite, GeometryReason.Range, center), Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryReason.Range, radius))
                 .Apply((_, _) => new Ball(center, radius)).As();
@@ -119,6 +122,7 @@ public abstract partial record ScalarField {
         public override Option<double> Constant => Value;
         public override double Distance(Vector3D<double> point) => Value;
 
+        [MethodShape]
         public static Fin<Uniform> Validated(double value) => Fault.Unless(double.IsFinite(value), GeometryReason.Range, value).Map(_ => new Uniform(value));
     }
 
@@ -162,6 +166,7 @@ public abstract partial record ScalarField {
 
         public override Option<Bounds> BoundsAt(double level) => Combination.Union.Bounded([A.BoundsAt(level + Radius / 4d), B.BoundsAt(level + Radius / 4d)]);
 
+        [MethodShape]
         public static Fin<Blend> Validated(ScalarField a, ScalarField b, double radius)
             => Fault.Unless(double.IsFinite(radius) && radius > 0d, GeometryReason.Range, radius).Map(_ => new Blend(a, b, radius));
     }
