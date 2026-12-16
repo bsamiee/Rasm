@@ -31,10 +31,7 @@ struct Weight {
     double value;
 };
 
-enum class Mode {
-    preview [[=Weight{0.25}]] = 10,
-    detail [[=Weight{1.0}]] = 20,
-};
+enum class Mode : std::uint8_t { preview[[= Weight{0.25}]] = 10, detail[[= Weight{1.0}]] = 20 };
 
 template <std::meta::info Enumerator>
 consteval auto weight_of() -> Weight {

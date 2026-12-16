@@ -49,10 +49,10 @@ Placement rules:
 - Folder settings go in that folder's `Directory.Build.props` or `.targets`, which imports its parent through `GetPathOfFileAbove` first
 - Settings of one project go in its project file, and package versions go in `Directory.Packages.props` alone
 - Severities of every C# file go in `.globalconfig`, severities of one path in an `.editorconfig` section naming that path
-- Root targets import `Rasm.RhinoCommon` files for `RhinoHost`, `Rasm.Metal` targets for `EmbedMetalLibrary`, and `ClangSharp.targets` always
+- Root targets import Rhino and Grasshopper files for `RhinoHost`, Metal targets for `EmbedMetalLibrary`, and ClangSharp and SQLite targets always
 - `MacOSDeploymentTarget` reads `.config/xcode/xcode.xcconfig`, and Metal compiles read `.config/metal.cfg`, files the Swift workspace owns
 - `ArtifactsPath` sends outputs to `.artifacts/dotnet/` (`bin`, `obj`, `publish`, `package`, `test`, `bench`, failed batch `logs`, crash dumps)
-- `NuGet.config` restores packages into `.cache/.build/nuget/packages`, and `FetchedResource` downloads land in `.cache/.build/dotnet/fetched/<sha256>`
+- `NuGet.config` sets packages to `.cache/.build/nuget/packages`, and `FetchedResource` downloads land in `.cache/.build/dotnet/fetched/<sha256>`
 - Use `docs/architecture/CSharp.md` for categories, assemblies, and project folders
 
 ## [02]-[TOOLCHAIN]
@@ -206,14 +206,13 @@ Settings in force that depart from SDK defaults, root props meaning `Directory.B
 |  [17]   | `DebugType` `embedded`, `ContinuousIntegrationBuild`             | Root props      | PDB inside each assembly, `/_/` paths        |
 |  [18]   | `DeterministicTimestamp`                                         | Root props      | Identical packages from identical input      |
 |  [19]   | `SatelliteResourceLanguages` `en`                                | Root props      | English satellite assemblies alone           |
-|  [20]   | `CreateHardLinksForCopyLocalIfPossible`                          | Root props      | Hard-linked copy-local files                 |
-|  [21]   | `Configuration` `Release` default                                | Root props      | Optimized builds unless `-c` names another   |
-|  [22]   | `xcode-asan` configuration                                       | Root targets    | Address Sanitizer native libraries on macOS  |
-|  [23]   | `CopyToPublishDirectory` `IfDifferent`                           | Root targets    | Publish copies Nx-restored files by content  |
-|  [24]   | `build_check.BC0303` `error`                                     | `.editorconfig` | `WriteLinesToFile` without `Overwrite` fails |
-|  [25]   | `Microsoft.Testing.Platform` runner                              | `global.json`   | `dotnet test` in MTP mode                    |
-|  [26]   | `-check` on batched builds                                       | Build executor  | BuildCheck rules                             |
-|  [27]   | `UseRoslynCompilerCache`                                         | Root props      | Compiler outputs reused across builds        |
+|  [20]   | `Configuration` `Release` default                                | Root props      | Optimized builds unless `-c` names another   |
+|  [21]   | `xcode-asan` configuration                                       | Root targets    | Address Sanitizer native libraries on macOS  |
+|  [22]   | `CopyToPublishDirectory` `IfDifferent`                           | Root targets    | Publish copies Nx-restored files by content  |
+|  [23]   | `build_check.BC0303` `error`                                     | `.editorconfig` | `WriteLinesToFile` without `Overwrite` fails |
+|  [24]   | `Microsoft.Testing.Platform` runner                              | `global.json`   | `dotnet test` in MTP mode                    |
+|  [25]   | `-check` on batched builds                                       | Build executor  | BuildCheck rules                             |
+|  [26]   | `UseRoslynCompilerCache`                                         | Root props      | Compiler outputs reused across builds        |
 
 Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)

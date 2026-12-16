@@ -123,12 +123,9 @@ Reinterpret bytes, manage placement storage, encode binary buffers, and compute 
 
 ```cpp
 template <std::unsigned_integral Scalar>
-    requires(!std::same_as<std::remove_cv_t<Scalar>, bool> && std::has_unique_object_representations_v<Scalar>)
+    requires(!std::same_as<std::remove_cv_t<Scalar>, bool>)
 constexpr auto read_le(std::span<const std::byte, sizeof(Scalar)> bytes) noexcept -> Scalar {
-    static_assert(std::endian::native == std::endian::little || std::endian::native == std::endian::big);
-    const auto value = [bytes]<std::size_t... Index>(std::index_sequence<Index...>) {
-        return std::bit_cast<Scalar>(std::array{bytes[Index]...});
-    }(std::make_index_sequence<sizeof(Scalar)>{});
-    return std::endian::native == std::endian::little ? value : std::byteswap(value);
+    return std::ranges::fold_left(
+        bytes | std::views::reverse, Scalar{}, [](Scalar held, std::byte next) static { return static_cast<Scalar>(std::uintmax_t{held} << 8U | std::to_integer<std::uintmax_t>(next)); });
 }
 ```

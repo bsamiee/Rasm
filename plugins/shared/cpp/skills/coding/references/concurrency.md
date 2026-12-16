@@ -89,9 +89,7 @@ struct Scene_snapshot {
 auto publish_visible(immer::atom<Scene_snapshot>& state, std::span<const Mesh_id> added) -> void {
     state.update([=](Scene_snapshot current) {
         return Scene_snapshot{
-            .visible = std::ranges::fold_left(
-                added, std::move(current.visible), [](auto visible, Mesh_id id) static { return std::move(visible).push_back(id); }),
-            .revision = current.revision + 1U,
+            .visible = std::ranges::fold_left(added, std::move(current.visible), [](auto visible, Mesh_id id) static { return std::move(visible).push_back(id); }), .revision = current.revision + 1U
         };
     });
 }

@@ -98,13 +98,13 @@ internal static class Scopes {
             Use: _ => work,
             Fin: start => report(time.GetElapsedTime(start).ToDuration()));
 
-    public static IO<A> Transacted<A>(Func<DbConnection> open, Func<DbTransaction, IO<A>> work)
-        => (from connection in use(open)
-            from result in (from transaction in use(connection.BeginTransaction)
-                            from value in work(transaction)
-                            from _ in IO.lift(transaction.Commit)
-                            select value).Bracket()
-            select result).Bracket();
+    public static IO<A> Transacted<A>(Func<DbConnection> open, Func<DbTransaction, IO<A>> work) => use(open).Bind(connection => Committed(connection, work)).Bracket();
+
+    private static IO<A> Committed<A>(DbConnection connection, Func<DbTransaction, IO<A>> work)
+        => (from transaction in use(connection.BeginTransaction)
+            from value in work(transaction)
+            from _ in IO.lift(transaction.Commit)
+            select value).Bracket();
 }
 ```
 

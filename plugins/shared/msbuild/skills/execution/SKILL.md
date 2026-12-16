@@ -75,15 +75,16 @@ GOOD in `Directory.Build.targets`:
 
 - `BeforeTargets="CoreCompile"` reaches design-time builds, a target attached to `Build` does not, a generated source target names `CoreCompile`
 - Every hook runs in the project instance running the SDK target, an item added there is visible to every later target
+- Behavior an SDK property, item metadata, or target provides takes that setting, as a custom target doing the same runs beside the SDK's and drifts
 
 ## [03]-[INCREMENTAL_TARGETS]
 
-MSBuild skips a target with every output at least as new as its inputs, a target without `Outputs` runs on every build. Every target that writes a file takes both attributes, a target that registers or verifies takes a marker file.
+MSBuild skips a target with every output at least as new as its inputs, a target without `Outputs` runs on every build. Every target that turns input files into output files takes both attributes, a target writing item or property values alone runs on every build through `WriteOnlyWhenDifferent`, and a target that registers or verifies takes a marker file.
 
 - `Inputs` without `Outputs` fails `MSB4058`, an `Inputs` or `Outputs` expression evaluating to empty skips the target
 - Transforms in `Outputs` map each output to one input, the target then runs with the stale inputs alone
 - Fixed `Outputs` values compare against every input and run the whole target
-- MSBuild compares timestamps alone and reads the input list of the current run, a file that left the list does not make the target stale
+- Removed inputs and changed properties rerun a target only through a `Hash` cache file in `Inputs`, written with `WriteOnlyWhenDifferent`
 - `$(MSBuildAllProjects)` in `Inputs` names the project and every imported file, a change to any of them reruns the target
 - Skipped targets still apply their `ItemGroup` and `PropertyGroup` children
 - Skipped targets infer a task `<Output>` when its `TaskParameter` names a task input, an output the task computes (`CopiedFiles`) stays unset
@@ -94,7 +95,7 @@ MSBuild skips a target with every output at least as new as its inputs, a target
 - `@(IntermediateAssembly)` names the compiled assembly under `$(IntermediateOutputPath)`
 
 ```xml
-<Target Name="RegisterTool" AfterTargets="Build" Inputs="$(MSBuildAllProjects)" Outputs="$(IntermediateOutputPath)register-tool.marker">
+<Target Name="RegisterTool" AfterTargets="Build" Inputs="$(MSBuildAllProjects);@(IntermediateAssembly)" Outputs="$(IntermediateOutputPath)register-tool.marker">
     <Touch Files="$(IntermediateOutputPath)register-tool.marker" AlwaysCreate="true" />
     <ItemGroup>
         <FileWrites Include="$(IntermediateOutputPath)register-tool.marker" />
@@ -148,7 +149,7 @@ Tasks inside a target, `ItemGroup` and `PropertyGroup` children included, run at
 - `Exec` logs standard output at `high` importance, `StandardOutputImportance="low"` hides it at normal verbosity
 - `EnvironmentVariables` and `WorkingDirectory` replace a shell prefix
 - `<Output>` fills a property or an item list, never item metadata
-- `Copy` with `SkipUnchangedFiles="true"` compares size and timestamp, `UseHardlinksIfPossible` links in place of copying, `Retries` hides a file race
+- `Copy` with `SkipUnchangedFiles="true"` compares size and timestamp, `Retries` hides a file race
 - Boolean parameters read `true`, `on`, `yes`, `!false`, `!off`, and `!no` as true
 - Task parameters are attributes, a child element (`<Delete><Files>stage/*.tmp</Files></Delete>`) fails `MSB4067`
 - `SourceFiles` and `Files` on `Copy`, `Move`, `Unzip`, `Delete`, and `Touch` take `@(Item)`, a wildcard reaches the task as one literal file name
@@ -160,7 +161,7 @@ Tasks inside a target, `ItemGroup` and `PropertyGroup` children included, run at
 - `Properties` on a call to a project the build already builds creates a second build of it
 - `RemoveProperties` removes a global property the callee never reads, on a self-call it changes the instance key as `Properties` does
 - `SkipNonexistentProjects="true"` skips a missing project file, `SkipNonexistentTargets="true"` skips a project lacking the target
-- `BuildInParallel` follows `$(BuildInParallel)`, `StopOnFirstFailure` applies to a serial call alone, `BuildInParallel` ignores it
+- `BuildInParallel` on the task defaults to `false`, calls pass `$(BuildInParallel)`, and `StopOnFirstFailure` applies to a serial call alone
 - Inline tasks with `RoslynCodeTaskFactory` run work over a file list or a .NET API outside the property function allowlist
 - Under `-mt`, task classes with `[MSBuildMultiThreadableTask]` run in-process and read state through `IMultiThreadableTask.TaskEnvironment`
 
@@ -219,6 +220,7 @@ Failed tasks stop their target and the build unless `ContinueOnError` says other
 - `MSBuildTreatWarningsAsErrors`, `MSBuildWarningsAsErrors`, `MSBuildWarningsNotAsErrors`, and `MSBuildWarningsAsMessages` are the property forms
 - Per project, `WarningsAsErrors` and `WarningsNotAsErrors` feed `MSBuild`-prefixed forms and `NoWarn` feeds `MSBuildWarningsAsMessages`
 - `MSBuildWarningsNotAsErrors` exempts a code from `MSBuildTreatWarningsAsErrors` and from `-warnaserror` in that project
+- Staleness and presence checks name in `Error` text each file compared, the one older or missing, and the target or command that writes it
 
 ```xml
 <Target Name="Stage" DependsOnTargets="Prepare">
@@ -306,6 +308,7 @@ Multi-targeting projects build once as the outer build, `DispatchToInnerBuilds` 
 - Items with `CopyLocal=true` join `@(ReferenceCopyLocalPaths)` when `CopyLocalLockFileAssemblies` is `true`
 - `CopyLocalLockFileAssemblies` defaults to `true` with runtime output or `EnableDynamicLoading`
 - `_CopyFilesMarkedCopyLocal` writes `@(ReferenceCopyLocalPaths)` to `$(OutDir)%(DestinationSubDirectory)%(Filename)%(Extension)`
+- `CreateHardLinksFor*IfPossible` and `UseHardlinksIfPossible` share one file: in-place writes reach loaded copies, replacing writes leave others old
 - Publish copies the same assets whatever `CopyLocalLockFileAssemblies` is
 
 ```xml

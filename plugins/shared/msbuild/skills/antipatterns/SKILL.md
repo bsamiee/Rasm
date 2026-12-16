@@ -194,7 +194,7 @@ GOOD in `Directory.Build.props`:
     - `LangVersion` at the framework default, or a `Directory.Build.props` value repeated in a project
 - WHY:
     - Copies hide the real override and keep the old value after an SDK or root change
-    - `LangVersion` defaults to `14.0` under `net10.0` and `7.3` under `netstandard2.0`
+    - `LangVersion` defaults to the C# release of the target framework, so an older framework compiles an older language
 - RULE:
     - Projects hold values that differ from the SDK default and the root file
     - `LangVersion` appears where the framework default is below what the sources need
@@ -214,11 +214,13 @@ GOOD in a `netstandard2.0` analyzer project:
 
 ### [02.6]-[AP-09]-[STYLE]-[DIAGNOSTIC_SUPPRESSION_SCOPE]
 
-- SMELL: `NoWarn` replacing inherited settings, or a local diagnostic exception in shared build properties
-- WHY: Replacement discards earlier project and package values, C# targets append compiler defaults inside `CoreCompile`
+- SMELL: `NoWarn` replacing inherited settings, a one-site exception in shared build properties, or a project working around a tool defect
+- WHY:
+    - Replacement discards earlier project and package values, C# targets append compiler defaults inside `CoreCompile`
+    - Workarounds in one project leave every other project on the defect
 - RULE:
-    - Fix each diagnostic at its source or dependency cause
-    - Required `NoWarn` assignments preserve inherited values through `$(NoWarn);`
+    - Fix each diagnostic at its source or dependency cause, and a tool defect in that tool's configuration or package, which every project reads
+    - `NoWarn` assignments append through `$(NoWarn);`
 
 ### [02.7]-[AP-10]-[ERROR]-[PROJECT_SETTING_PASSED_AS_A_SWITCH]
 
@@ -433,6 +435,7 @@ GOOD:
 <Target Name="GenerateBuildInfo" BeforeTargets="CoreCompile" Inputs="BuildInfo.cs.in" Outputs="$(IntermediateOutputPath)BuildInfo.g.cs">
     <Copy SourceFiles="BuildInfo.cs.in" DestinationFiles="$(IntermediateOutputPath)BuildInfo.g.cs" />
     <ItemGroup>
+        <Compile Include="$(IntermediateOutputPath)BuildInfo.g.cs" />
         <FileWrites Include="$(IntermediateOutputPath)BuildInfo.g.cs" />
     </ItemGroup>
 </Target>

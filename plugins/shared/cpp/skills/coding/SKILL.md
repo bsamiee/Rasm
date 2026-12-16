@@ -179,9 +179,7 @@ struct Stage {
 inline constexpr auto critical_path_ms = [](this const auto& self, const Stage& stage) -> double {
     return stage.work.visit<double>(Overloaded{
         [](const Stage::Segment& segment) static { return segment.duration_ms; },
-        [&self](const Stage::Parallel& group) {
-            return group.overhead_ms + std::ranges::fold_left(group.branches | std::views::transform(self), 0.0, std::ranges::max);
-        },
+        [&self](const Stage::Parallel& group) { return group.overhead_ms + std::ranges::fold_left(group.branches | std::views::transform(self), 0.0, std::ranges::max); }
     });
 };
 
@@ -250,12 +248,12 @@ auto validate(Build build, std::expected<Values, Error>... parts) {
     return require(valid, std::move(errors)).transform([&] { return std::invoke(build, *std::move(parts)...); });
 }
 
-template <typename Work, typename Map, typename Error = std::invoke_result_t<Map&, std::exception_ptr>>
-constexpr auto catching(Work work, Map map) -> decltype(std::expected<void, Error>{}.transform(std::move(work))) try {
-    return std::expected<void, Error>{}.transform(std::move(work));
+template <typename Map, typename Work, typename Error = std::invoke_result_t<Map&, std::exception_ptr>>
+constexpr auto contain(Map map, Work work) -> decltype(std::expected<void, Error>{}.transform(std::move(work))) try {
+    return std::expected<void, Error>{}.transform([&work] { return std::invoke(std::move(work)); });
 } catch (...) {
     return std::unexpected{std::invoke(map, std::current_exception())};
 }
 ```
 
-`traverse` stops decoding on failure and still advances the input to its end. Use an early-exit algorithm for an unbounded sequence or when advancing the source has effects. Moving the accumulated vector allows reuse of unshared nodes. `validate` joins independent refusals in parameter order and constructs the result only after every check succeeds. `catching` lifts `void` and valued work alike. Exceptions from its mapper propagate.
+`traverse` stops decoding on failure and still advances the input to its end. Use an early-exit algorithm for an unbounded sequence or when advancing the source has effects. Moving the accumulated vector allows reuse of unshared nodes. `validate` joins independent refusals in parameter order and constructs the result only after every check succeeds. `contain` lifts `void` and valued work alike. Exceptions from its mapper propagate.

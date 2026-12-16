@@ -36,7 +36,9 @@ internal static class Prices {
 - Multi-argument method groups defeat generic type inference, and a `Func` field passes to `Map` by name
 - Extension members sit in one `extension(<receiver>)` block per receiver with its type parameters and constraints, on types another library declares
 - Members differing in a number, sign, flag, or applied function are one member taking that value as a parameter
-- `bool` parameters that select behavior, private helper flags included, become a smart enum item holding the delegate, or a union case
+- Options of one host call keep the host's type, name, and default as `init` members of the request record describing that call
+- Flags one member reads stay `bool`, and a smart enum item or union case holds a choice members share or a caller stores
+- Runtime, package, host, and sibling library members are called at each use, found by searching those owners for the type a new member returns
 - Paths a caller names arrive as arguments, and sibling paths derive from them (`Path.ChangeExtension(file, ".tmp")`)
 - Types exist for an enforced invariant, a matched case, or owned operations, and a record read once or holding only arguments is a tuple
 - Same-typed parameters take distinct refined types, and a swapped call then fails to compile
@@ -72,7 +74,7 @@ Dependencies are the functions a consumer calls: a validator is `T -> Fin<T>`, a
 
 Bodies are single expressions, and each choice is a case the compiler checks, a table row, a composed predicate, or a delegate an item holds:
 - Reductions take their named member (`Min(seed)`, `Max(seed)`), then `Fold` with a seed
-- Values read twice bind once in a query `let` or the pattern of the `switch` testing them, and one read once is inlined
+- Values read twice bind once in a query `let` or a `switch` pattern testing them, and one read once sits inline, a constant restating its literal too
 - Intermediates of a `Map` or `Bind` step take a query over the same container, `let` naming each
 - Declarations name their type and take the value from it (`new()`, `[]`, `default`), and `var` stays in patterns
 - Text that differs by case is one expression choosing between complete values, with no fragment spliced in
@@ -103,7 +105,7 @@ internal closed record Entry {
 - Values every row reads bind ahead of the table, and a step after the `switch` applies what every row shares
 - List patterns bind delimited fields, headers, and footers by position
 - Patterns call getters, indexers, and `Deconstruct` in unspecified order, and those members stay pure
-- Fallible input decodes into `Option<A>` or a closed union before a match
+- Text, codes, and other fallible input decode once on entry into `Option<A>`, a smart enum item, or a closed union, which every match reads
 
 ### [02.2]-[TUPLES]
 
@@ -150,7 +152,6 @@ Transitions take the old state and return its replacement, and immutability exte
 - Types are sealed records, classes, and unions, and a `struct` serves a native call, a package API, or a JIT-specialized generic kernel
 - Constructors and factories enforce each invariant, and no invalid snapshot exists
 - Record members returning their own record type are methods, as a generated `ToString` prints such a property inside itself without end
-- Query keywords (`from`, `into`, `on`, `by`) name no parameter or local a query expression reads
 - `required` marks each member a caller states, and optional parts are `init` members or defaulted parameters in place of a positional `None`
 - Mutable input collections copy at the boundary through `toSeq(...).Strict()`, and element types stay immutable
 - `Lens<A, B>` with `lens(outer, inner)` updates a nested field in place of a chain of `with` expressions
@@ -193,6 +194,8 @@ Step signatures and their dependence select the operator:
 
 - Errors from one traversed element hold the element index
 - Nested `Bind` calls become a query when an inner step reads the callback value, and an inner step reading nothing bound moves to the outer chain
+- Per-item bodies under `MapM`, `Traverse`, or `Bind` are their own method, as a nested query or lambda, typed or not, rebinds per overload (CS9236)
+- Names a query reads take no query keyword (`group`, `join`, `on`, `by`, `into`, `ascending`), which the query parses as its clause
 - Final `from` clauses holding a pure value become `select <value>`, and a longer query keeps the `from` of its last effect
 - Two-step queries whose `select` returns the second step are `first.Bind(second)`, effectful steps included
 - Nested contexts (`IO<Option<A>>`) stay nested, and the consumer matches the inner `Option` once

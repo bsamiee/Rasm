@@ -6,6 +6,7 @@ Functional, expression-oriented C# over LanguageExt, Thinktecture, Mapperly, and
 
 Each concept has one owner type, a closed sum of its states over refined fields, and every other shape derives from it:
 - Types exist only for an enforced invariant, a matched case, or owned operations, so a type read once or a record carrying only arguments is a tuple
+- Structs serve a native layout, a package contract, or a kernel the JIT specializes, and every other type is a sealed record, class, or union
 - Mirrors of an owner (DTO, Raw, Input, Patch, Options) go, as the owner binds through its generated converters and `with` states each patch
 - Siblings differing by a type become one generic (`Id<T>` never reads `T`), by payload one sum of cases, and by data one smart enum table
 - `DomainType<D, R>` gives each refinement a static `From` decoder and a `To` projection, so generic code decodes through `D.From` and no caller casts
@@ -15,7 +16,7 @@ Each concept has one owner type, a closed sum of its states over refined fields,
 - `Option<bool>` is a flag with 3 values, which an enum or union names, and one `None` never stands for 2 reasons
 
 ```csharp
-public readonly record struct Id<T>(Guid Value);
+public sealed record Id<T>(Guid Value);
 [ValueObject<TypeParamRef1>(SkipFactoryMethods = true)]
 public sealed partial class Positive<T> : DomainType<Positive<T>, T> where T : struct, INumber<T> {
     public static Fin<Positive<T>> From(T value) => guard<Error>(value > T.Zero, () => new Rejected.Invalid<T>(value)).ToFin().Map(_ => new Positive<T>(value));
@@ -61,7 +62,9 @@ Bodies are single expressions, and each choice is a checked case, table row, com
 - Tuple switches are decision tables keyed by every condition the branch tests, a subsumed row failing (CS8510) and an uncovered one warning (CS8509)
 - Values every row reads bind ahead of the table, a host call one row needs sits in its `when`, and a step after the `switch` applies what rows share
 - Predicates compose as values under extension operators (`Large & not(Late)`), and `(When, Then)` rows read by `Find` replace first-match chains
-- Strategy interfaces, flag parameters, and overrides per case become an item delegate (`tier.Shipping(weight)`) or one generated `Switch` on the base
+- Strategy interfaces and overrides per case become an item delegate (`tier.Shipping(weight)`) or one generated `Switch` on the base
+- Options of one host call keep the host's type, name, and default as `init` members of the request record describing that call
+- Flags one member reads stay `bool`, and a smart enum item or union case holds a choice members share or a caller stores
 - Comparisons become relational, property, and list patterns (`> 0d and < double.PositiveInfinity` also rejects NaN, `{ IsEmpty: true }` over `when`)
 - Divisors that can be zero take their own arm (`total switch { > 0d => part / total, _ => 0d }`) in place of a clamp to `double.Epsilon`
 - Held values choose through `Option` combinators (`held.Filter(rule).IfNone(() => Built())`)
@@ -111,6 +114,7 @@ Iteration is a named traversal taking its seed, step, and stop condition as argu
 - `FoldWhile` and `FoldUntil` test `(State, Value)` before each step, and `TakeUntil` keeps the element ending it
 - `FoldM` over a step returning `Fin` stops at the first failure, so its state holds no error field
 - `MapM` and `FoldM` of `Rasm.Traversals` run `IO` steps over a `Seq` in linear time, where each `TraverseM` step copies the steps before it
+- Per-item bodies under `MapM`, `Traverse`, or `Bind` are their own method, as a nested query or lambda, typed or not, rebinds per overload (CS9236)
 - `ScanBy`, `AggregateBy`, `CountBy`, and `Index()` replace accumulators, `Zip(Tail, f)` and `Segment` read pairs and runs, `TraverseDepthFirst` trees
 - Running totals are one `Scan` zipped onto its source at construction (`items.Zip(items.Scan(zero, step).Tail, pair)`), each read a `Find`
 - Callers holding a derived value pass it to the function taking it, so each traversal runs once per result

@@ -115,6 +115,7 @@ static inline auto hit(const float3 origin, const float3 direction, const float4
 - `clamp`, `min`, `max`, `smoothstep`, and `fast::sin` drop NaN, so `isfinite(t)` runs first and folds of `x` end in `select(r, NAN, any(isnan(x)))`
 - `~0U` is an absent index under `simd_min(select(~0U, lane, found))` and 0 an absent count under `simd_sum`, so absent values fold away
 - `assert` expands to `((void) 0)` in every build, so `static_assert` holds each invariant a constant expression decides
+- Hosts refuse bad counts, indices, and tags before encoding, and kernels read them unguarded, as a 0 or clamp guard hides them from validation
 
 `-fmetal-math-mode=relaxed` keeps NaN, reorders arithmetic, and fuses `a * b + c`, where `fast` folds `x / x` to 1 and `safe` divides slowly:
 
@@ -155,13 +156,16 @@ Kernel bodies read, call pure functions, and write once per thread, and one wind
 - Neighbors of positive weights `a` and `b` fixed by position take one linear `sample` at `b / (a + b)`, rounded to 1/256, scaled by `a + b`
 - Scratch textures hold the channels their reader uses, one for a scalar although `write` takes `float4`, and pixel labels take `texture2d<int>`
 - Collectives, and `fwidth` or mipmapped `sample` in a fragment, run before any conditional, as a branch drops its inactive lanes from each
-- Appends add a SIMD-group's `simd_sum` in one `simd_is_first()` atomic, and `simd_prefix_exclusive_sum` ranks lanes after its `simd_broadcast_first`
+- Picture reductions run in one dispatch, adding a SIMD-group's `simd_sum` in one `simd_is_first()` atomic, where halving passes grow with its size
+- Appends take the same atomic and rank lanes through `simd_prefix_exclusive_sum` after its `simd_broadcast_first`
 
 ## [07]-[DENSITY]
 
 Variants collapse along the axis they vary: functions and element types into one template, flags into function constants, lanes and taps into packs:
 
 ```metal
+#define INSTANTIATE_KERNEL(name, form, ...) template [[host_name(name)]] [[kernel]] decltype(form<__VA_ARGS__>) form<__VA_ARGS__>
+
 constant bool masked [[function_constant(0)]];
 
 inline auto inverted(const float4 color) -> float4 { return float4(color.a - color.rgb, color.a); }
@@ -175,9 +179,10 @@ template <auto& Step>
     out.write(mix(color, Step(color), masked ? mask.read(at).r : 1.0F), at);
 }
 
-template [[host_name("inverted")]] [[kernel]] decltype(pass<inverted>) pass<inverted>;
+INSTANTIATE_KERNEL("inverted", pass, inverted);
 ```
 
+- One macro per function kind writes instantiations, as in MLX: a written one names its type twice and no template or alias holds `[[host_name]]`
 - `[[host_name]]` names every instantiation, `[[stitchable]]` included, as a second one without it collides with the first's name
 - Template arguments are `inline` functions, even in headers, as kernels over a `static` one or an unnamed-namespace type never reach the library
 - Function constants pick an algorithm, as a uniform tag compiles every arm, and sliders stay uniforms, as each constant value compiles a pipeline

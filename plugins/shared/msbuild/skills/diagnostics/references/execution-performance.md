@@ -76,7 +76,7 @@ dotnet build <project>.csproj --no-restore -graph -isolate --artifacts-path <dir
 ```
 
 - `<MSBuild>` batched with `%(IndependentProjects.Identity)` makes one call per project, each call finishes before the next starts
-- `BuildInParallel` defaults to `true` in `Microsoft.Common.CurrentVersion.targets`, an explicit `false` on a call serializes the referenced projects
+- Task parameter `BuildInParallel` defaults to `false` and `$(BuildInParallel)` to `true`, so a call omitting `$(BuildInParallel)` runs serially
 
 ## [07]-[MULTITHREADED_MODE]
 

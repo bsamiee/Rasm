@@ -6,7 +6,7 @@ Restore reports `NU1xxx` codes and `dotnet pack` reports `NU5xxx` codes, `TreatW
 
 | [INDEX] | [CODE]   | [CAUSE]                                                       | [FIX]                                                        |
 | :-----: | :------- | :------------------------------------------------------------ | :----------------------------------------------------------- |
-|  [01]   | `NU1004` | Lock file disagrees with the project's dependencies           | `dotnet restore --force-evaluate`, commit the written lock   |
+|  [01]   | `NU1004` | Lock file disagrees with the project's dependencies           | `dotnet restore <solution> --force-evaluate`, commit locks   |
 |  [02]   | `NU1008` | `PackageReference` has `Version` under CPM                    | `PackageVersion` item, or `VersionOverride` on the reference |
 |  [03]   | `NU1009` | `PackageVersion` for a package the SDK references itself      | Remove the item, the SDK owns that version                   |
 |  [04]   | `NU1010` | `PackageReference` has no `PackageVersion` item               | Add the item to `Directory.Packages.props`                   |

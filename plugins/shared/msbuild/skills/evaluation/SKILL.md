@@ -78,7 +78,7 @@ Files outside the chain:
 - `'` alone quotes a top-level operand, `&apos;` inside a single-quoted attribute evaluates
 - `Exists` and `HasTrailingSlash` exist in conditions alone, `$([MSBuild]::HasTrailingSlash())` fails `MSB4186`
 - `'1.1' < '1.1.0'` is true under `System.Version`, the `[MSBuild]::Version*` functions compare by semver rules
-- When every child shares a condition, put it on the `PropertyGroup` or `ItemGroup`
+- Conditions every child shares go on the group, and one repeated across projects becomes a flag each project sets and one `.targets` file tests
 
 ```xml
 <!-- Directory.Build.targets -->
@@ -226,11 +226,11 @@ Generated projects below the tree take a guard property set after the parent imp
 
 ## [06]-[TROUBLESHOOTING]
 
-| [INDEX] | [PROBLEM]                                | [CAUSE]                                    | [FIX]                               |
-| :-----: | :--------------------------------------- | :----------------------------------------- | :---------------------------------- |
-|  [01]   | `Directory.Build.props` is not imported  | Case differs on a case-sensitive volume    | Match the case exactly              |
-|  [02]   | `Directory.Build.props` value is ignored | Project body or the SDK reassigns it later | Set it in `Directory.Build.targets` |
-|  [03]   | Property holds `@(...)` text             | Properties never read items                | Read the list in a target           |
-|  [04]   | `-getProperty` fails with `MSB1063`      | Argument is a solution                     | Point the query at one project file |
+| [INDEX] | [PROBLEM]                                | [CAUSE]                                 | [FIX]                                        |
+| :-----: | :--------------------------------------- | :-------------------------------------- | :------------------------------------------- |
+|  [01]   | `Directory.Build.props` is not imported  | Case differs on a case-sensitive volume | Match the case exactly                       |
+|  [02]   | `Directory.Build.props` value is ignored | Body or SDK file assigns it later       | Delete the body copy, or set the SDK's input |
+|  [03]   | Property holds `@(...)` text             | Properties never read items             | Read the list in a target                    |
+|  [04]   | `-getProperty` fails with `MSB1063`      | Argument is a solution                  | Point the query at one project file          |
 
 - `dotnet msbuild <project> -p:TargetFramework=net10.0 -getProperty:Name` evaluates one inner build of a multi-targeting project

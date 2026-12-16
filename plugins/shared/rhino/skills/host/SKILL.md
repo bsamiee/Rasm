@@ -90,3 +90,4 @@ RhinoCommon, Grasshopper 2, and C++ SDK members answering otherwise than their n
 |  [10]   | `CRhinoDisplayBrush`                        | Declared in no header                         | `CRhinoDisplayPipeline_Fill2dDisplayPath` |
 |  [11]   | Grasshopper 2 parameter of an unknown type  | Generic parameter                             | Registered type with its own parameter    |
 |  [12]   | Empty metadata list of a Grasshopper 2 twig | Throws, as each item needs an entry           | No list                                   |
+|  [13]   | `DrawOverlay` by `ViewCaptureSettings`      | Never called                                  | `DrawForeground` while `IsInViewCapture`  |

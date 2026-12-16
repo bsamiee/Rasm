@@ -22,10 +22,10 @@ Files of the C++ workspace, each the one place to edit what it owns:
 |  [12]   | `libs/cpp/<category>/<package>/CMakeLists.txt` | Gate, targets, file sets, and links of one member                          |
 |  [13]   | `tests/libs/cpp/<category>/<package>/`         | Suites of one member, `package/` installing and consuming it               |
 |  [14]   | `tests/benchmarks/cpp/<category>/<suite>/`     | Benchmark executables                                                      |
-|  [15]   | `tests/support/cpp/catch2/`                    | `rasm-test-catch2`, `rasm_test`, and `rasm_fuzz_test`                      |
-|  [16]   | `tests/support/cpp/metal/`                     | `rasm-test-metal` and `rasm_test_metallib`                                 |
+|  [15]   | `tests/support/cpp/catch2/`                    | Catch2 support target, test and fuzz registration functions                |
+|  [16]   | `tests/support/cpp/metal/`                     | Metal support target and the function compiling a suite's shader library   |
 |  [17]   | `tests/support/cpp/package/`                   | `test_package` and the `test_consumer` every package consumer calls        |
-|  [18]   | `tests/support/cpp/{bench,rhino,background}/`  | `rasm-bench`, `rasm-rhino-bench`, and `rasm-background`                    |
+|  [18]   | `tests/support/cpp/{bench,rhino,background}/`  | Benchmark harness, Rhino benchmark harness, and background-app library     |
 |  [19]   | `.clang-tidy`                                  | Checks, check options, `CustomChecks` queries, `ExtraArgs`                 |
 |  [20]   | `.clang-format`                                | Format of C, C++, Objective-C, and Objective-C++                           |
 |  [21]   | `.clangd`                                      | Compile database per folder, editor diagnostics, index scope               |
@@ -138,7 +138,7 @@ if(NOT <feature> IN_LIST VCPKG_MANIFEST_FEATURES)
     return()
 endif()
 
-project(rasm-<name> VERSION 0.1.0 DESCRIPTION "<description>" LANGUAGES CXX)
+project(<name> VERSION 0.1.0 DESCRIPTION "<description>" LANGUAGES CXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -147,10 +147,10 @@ find_package(${package_dependencies} CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-<name> INTERFACE)
-target_compile_features(rasm-<name> INTERFACE cxx_std_26)
-target_sources(rasm-<name> INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES <header>.hpp)
-target_link_libraries(rasm-<name> INTERFACE <package>::<target>)
+add_library(<name> INTERFACE)
+target_compile_features(<name> INTERFACE cxx_std_26)
+target_sources(<name> INTERFACE FILE_SET HEADERS BASE_DIRS ../.. FILES <header>.hpp)
+target_link_libraries(<name> INTERFACE <package>::<target>)
 ```
 
 - Gates return before `project()` on what the member needs: a feature, a `TARGET` an earlier member declares, the system, or the architecture
@@ -294,26 +294,25 @@ Hand runs from the flake shell use the same trees: `cmake --preset <preset>`, `c
 ## [06]-[TESTING]
 
 Suites sit at `tests/libs/cpp/<category>/<package>/` and return before `project(<member>-tests)` where the member is no target or a feature they read is unselected:
-- `rasm-test-catch2` supplies string makers and matchers, and `rasm_test` links it with Catch2's own `main`
-- `rasm_test(<target> [GPU] [TIMEOUT <seconds>])` registers each Catch2 case at test time as `<target>::<case>`, with tags as labels
+- Catch2 support supplies string makers and matchers, and test registration links it with Catch2's own `main`
+- Test registration `(<target> [GPU] [TIMEOUT <seconds>])` adds each Catch2 case at test time as `<target>::<case>`, tags as labels
 - Registered cases that assert nothing fail
-- `rasm_test` runs each Catch2 case as its own CTest process, isolating main-loop startup, and `SKIP_IS_FAILURE` fails a skipped case
+- Test registration runs each Catch2 case as its own CTest process, isolating main-loop startup, and `SKIP_IS_FAILURE` fails a skipped case
 - Suites running GPU work take `GPU`, which runs them one at a time under Metal API and shader validation, where a validation error ends the case
-- `rasm_test_metallib(<target> [DEFINITION <macro>] SOURCES <files> ...)` compiles Metal with `.config/metal.cfg` into `<target>.metallib`
-- `<target>` depends on that library and reads its path through `<macro>`, `RASM_TEST_METALLIB` by default
-- `rasm-test-metal` builds on arm64 macOS in the `xcode` family alone, and Metal suites run there
+- Shader library compilation `(<target> [DEFINITION <macro>] SOURCES <files> ...)` writes `<target>.metallib` through `.config/metal.cfg`
+- `<target>` depends on that library and reads its path through `<macro>`
+- Metal support builds on arm64 macOS in the `xcode` family alone, and Metal suites run there
 - Fuzz harnesses link `compiler-rt::fuzzer`, which adds the compiler's fuzzer headers through `-idirafter`, after clang-tidy's own resource headers
-- `rasm_fuzz_test(<target> SEEDS <folder> LIBRARIES <harness>... [OPTIONS <flags>...])` adds a harness's fuzzer and its test
-- `rasm_fuzz_test` acts where `TOOLCHAIN_SANITIZERS` holds `fuzzer-no-link` (preset `asan`) and writes crash inputs to `.artifacts/crashes/`
+- Fuzz registration takes `(<target> SEEDS <folder> LIBRARIES <harness>... [OPTIONS <flags>...])` and adds a harness's fuzzer and its test
+- Fuzz registration acts where `TOOLCHAIN_SANITIZERS` holds `fuzzer-no-link` (preset `asan`) and writes crash inputs to `.artifacts/crashes/`
 - `test_package` installs and relocates a package, builds a consumer with the tree's toolchain, standards, and warnings, then removes the fixture
 - `test_consumer(<package> SYMBOLS <prefix>)` checks the relocated prefix, includes, interface digest, standalone headers, exports, and load commands
 - `rhino_sdk_cpp` component `Runtime` finds the Rhino app of the SDK's major release, and `rhino_sdk_cpp_Runtime_ROOT` names another
-- `RASM_REQUIRE_RHINO_RUNTIME=ON` fails a configure finding no Rhino app
 - Use `docs/Swift.md` for Metal compiler flags in `.config/metal.cfg`
 
 Benchmarks sit at `tests/benchmarks/cpp/<category>/<suite>/`:
-- Executables link `rasm-bench`, which wraps Google Benchmark with allocation tracking, PMU counters, and a macOS allocation interposer
-- Rhino benchmarks link `rasm-rhino-bench` from `tests/support/cpp/rhino`
+- Executables link the `tests/support/cpp/bench` harness, Google Benchmark with allocation tracking, PMU counters, and a macOS allocation interposer
+- Rhino benchmarks link the Rhino benchmark harness of `tests/support/cpp/rhino`
 - `bench` runs in presets with build type `Release` (`release`, `xcode`)
 
 ## [07]-[PUBLISHING]
@@ -371,8 +370,8 @@ Upgrade:
 6. Run `nx run rasm:configure`, which configures every tree from scratch once the toolchain identity changed
 
 Add a suite or benchmark:
-1. Gate `tests/libs/cpp/<category>/<package>/CMakeLists.txt` on the member's target, or a benchmark folder on `rasm-bench`
-2. Register tests through `rasm_test`, and link benchmarks to `rasm-bench`
+1. Gate `tests/libs/cpp/<category>/<package>/CMakeLists.txt` on the member's target, or a benchmark folder on the benchmark harness target
+2. Register tests through Catch2 registration, and link benchmarks to the benchmark harness
 3. Add `add_subdirectory` under `[SUITES]` or `[BENCHMARKS]` of root `CMakeLists.txt`
 4. Run `nx run rasm:configure`, then `nx bench <project> -c update` to record a benchmark's baseline
 

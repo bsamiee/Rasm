@@ -45,7 +45,7 @@ Functions take their subject first, then what it cannot supply, and a partial st
 - Spans enter by value, as a `lifetimebound` `Rows&` refuses a local `std::span`, and a local `optional<T&>` returns whole, as `*found` warns
 - Callbacks enter last, by value (`std::invocable<const Row&> auto visit`), a stateful one as `std::ref`, and a `std::function` stores a copyable one
 - Values one branch reads stay in its arm or arrive as a callable (`deliver(kind, make)`), as arguments evaluate before their callee tests
-- `template <auto Function>` writes one body for N callees or fields (`widest<&Row::width>(rows)`), and a `std::integral_constant` picks an overload
+- `template <auto Function>` writes one body for N callees or fields (`widest<&Row::width>(rows)`), and `std::cw<Mode::exact>` picks an overload
 
 ## [03]-[BRANCHING]
 
@@ -78,15 +78,15 @@ inline constexpr Overloaded decide{
 
 ## [04]-[ITERATION]
 
-Traversals name their result through the `std::ranges` or `std::views` member both compilers have, unlike `enumerate`, `chunk`, `slide`, and `stride`:
+Traversals name their result through the `std::ranges` or `std::views` member libc++ has, which lacks `chunk`, `slide`, and `cache_latest`:
 
-| [INDEX] | [TRAVERSAL]             | [MEMBER]                                                                                              |
-| :-----: | :---------------------- | :---------------------------------------------------------------------------------------------------- |
-|  [01]   | Accumulator, prefixes   | `fold_left(r, init, step)`, `fold_left_with_iter` keeping the end, `std::transform_exclusive_scan`    |
-|  [02]   | Counter, pairs          | `indices(n)`, `zip(indices(n), r)`, `zip_transform(f, a, b)`, `indices(a * b)` to `i / b` and `i % b` |
-|  [03]   | Batches, neighbors      | `indices((n + w - 1) / w)` to `s.subspan(i * w, std::min(w, n - i * w))`, `adjacent_transform<N>(f)`  |
-|  [04]   | Search, key runs        | `find_if`, `find_last_if`, `contains`, `any_of`, `take_while`, `chunk_by(same)`                       |
-|  [05]   | Filter, collect, effect | `views::filter`, `ranges::to<std::flat_map<Key, Value>>()`, `for_each`                                |
+| [INDEX] | [TRAVERSAL]             | [MEMBER]                                                                                           |
+| :-----: | :---------------------- | :------------------------------------------------------------------------------------------------- |
+|  [01]   | Accumulator, prefixes   | `fold_left(r, init, step)`, `fold_left_with_iter` keeping the end, `std::transform_exclusive_scan` |
+|  [02]   | Counter, pairs          | `indices(n)`, `enumerate(r)`, `zip_transform(f, a, b)`, `indices(a * b)` to `i / b` and `i % b`    |
+|  [03]   | Batches, neighbors      | `stride(indices(n), w)` to `s.subspan(i, std::min(w, n - i))`, `adjacent_transform<N>(f)`          |
+|  [04]   | Search, key runs        | `find_if`, `find_last_if`, `contains`, `any_of`, `take_while`, `chunk_by(same)`                    |
+|  [05]   | Filter, collect, effect | `views::filter`, `ranges::to<std::flat_map<Key, Value>>()`, `for_each`                             |
 
 - Trees fold by `[](this const auto& self, const Line& line) -> double { ... }`, with `views::transform(self)` over the `std::vector<Line>` of an arm
 - Nearest folds into `std::optional<Hit>{}` by `!held || next < *held ? next : held`, as `nullopt` sorts lowest and `ranges::min` traps on no element
@@ -122,8 +122,8 @@ constexpr auto traverse(const Rows& rows, Decode decode) -> std::expected<std::v
 }
 
 template <typename Refuse, typename Work, typename Error = std::invoke_result_t<Refuse&>>
-auto catching(Refuse refuse, Work work) noexcept -> decltype(std::expected<void, Error>{}.transform(work)) try {
-    return std::expected<void, Error>{}.transform(std::move(work));
+auto contain(Refuse refuse, Work work) noexcept -> decltype(std::expected<void, Error>{}.transform(work)) try {
+    return std::expected<void, Error>{}.transform([&work] { return std::invoke(work); });
 } catch (const std::exception& caught) {
     return std::unexpected{std::invoke(refuse, caught)};
 } catch (...) {
@@ -134,7 +134,7 @@ auto catching(Refuse refuse, Work work) noexcept -> decltype(std::expected<void,
 - `each(std::array{parts...}, std::identity{})` returns the first refusal of its parts, and an empty success where each one holds
 - `each` runs `check` twice on a refused row, so checks and decoders are pure, and effects on a row sit in a continuation it accepts
 - `traverse` decodes each row once into storage it reserves and moves from step to step, and decodes nothing after a refusal
-- `catching` lifts `void` and valued work alike through `transform`, and `refuse` names a cause by overload, one `catch` arm per type it tells apart
+- `contain` lifts `void` and valued work alike through `transform`, and `refuse` names a cause by overload, one `catch` arm per type it tells apart
 - `require(holds, refusal)` returns `expected<void, E>` for `transform(build)`, and a lookup returns `expected<reference_wrapper<Row>, E>`
 - Errors hold an enumerator per cause a caller handles apart (`unsupported`, `failed`), which a boundary maps to its outcome (skip, exit code)
 - Unlike parts join as `width.and_then([&](double w) { return label.transform([&](const Text& text) { return Plate{w, text}; }); })`
@@ -150,7 +150,7 @@ Cores return effects as data, and one member runs every host callback through th
 
 ```cpp
 auto receive(std::invocable auto decode) noexcept -> void {
-    report_(catching(refuse, [&] { std::ranges::for_each(std::invoke(decode), [this](const Event& event) { advance(event); }); }));
+    report_(contain(refuse, [&] { std::ranges::for_each(std::invoke(decode), [this](const Event& event) { advance(event); }); }));
 }
 
 auto advance(const Event& event) -> void {
@@ -167,7 +167,7 @@ auto advance(const Event& event) -> void {
 - Writes acting on a change test `std::exchange(shown_, next) != next`, which stores and compares in one expression
 - Host callbacks can free what their caller holds, so a step after one reads copies and finds its row again by id, never by an earlier pointer
 - Paired host calls sit in one function taking `std::invocable auto work`, where a `boost::scope::scope_exit` holds the second
-- C handles are `std::unique_ptr<T, Releases<Close>>`, one pointer wide over `template <auto Close> struct Releases`, filled by `std::out_ptr(handle)`
+- C handles are `std::unique_ptr<T, std::constant_wrapper<close>>`, one pointer wide, filled by `std::out_ptr(handle)`
 - C calls writing an argument sit in one function returning `std::optional`, empty when the call refuses, as failure writes none
 
 ## [07]-[DENSITY]
@@ -201,7 +201,6 @@ Layout is what clang-format writes at 200 columns from the tokens alone, so code
 - Braced lists past the limit break after `{` and before `}`, holding their elements on one indented line or one element per line
 - Enumerations past the limit put one enumerator per line
 - Lists end without a trailing comma, which pins one element per line
-- Trailing commas leave enumerations through clang-format `EnumTrailingComma` and braced lists through `ast-grep` `no-trailing-comma`
 - Branch and loop bodies take braces, qualifiers read `static inline constexpr const`, and literals take upper-case suffixes and hex digits
 
 ## [08]-[SMELLS]
@@ -220,3 +219,4 @@ Each smell names its rebuild:
 |  [08]   | `held = c ? std::move(held) : build()`                       | `current(held, key, build)` returning a reference                     |
 |  [09]   | `const auto _ = save(row)` over an outcome                   | Outcome returned, or both of its arms handled                         |
 |  [10]   | `bool read(double& out)`, `-1` or NaN for a missing value    | `std::optional<double>`, or `std::expected` naming the cause          |
+|  [11]   | Template parameter or overload every caller fills alike      | Plain function over the type or value callers pass                    |

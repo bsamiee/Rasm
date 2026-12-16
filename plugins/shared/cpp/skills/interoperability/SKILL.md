@@ -26,7 +26,7 @@ Choose the interface by client language and deployment:
 |  [03]   | Swift C++ interoperability | Clients can enable C++ interoperability and use its types |
 |  [04]   | Swift `@c` function        | Swift implements a function callable through a C ABI      |
 
-- Declare whether each pointer is nullable, owns storage, or borrows it, and state the extent and end of each borrow
+- Headers state contracts in declarations bindings read: `_Nullable` per pointer level under `assume_nonnull`, a release per acquire, status returns
 - Specify callback delivery threads, possible overlap, reentrancy, and how the caller knows delivery has ended
 - Use fixed-width C scalars where width is part of the ABI and opaque handles for resources with private layout
 - Pair each ownership transfer with its release operation, including allocations returned to another runtime

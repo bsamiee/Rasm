@@ -16,12 +16,7 @@ extern "C" {
 #endif
 #pragma clang assume_nonnull begin
 
-typedef enum image_status : uint32_t {
-    image_status_success = 0,
-    image_status_invalid_argument = 1,
-    image_status_out_of_memory = 2,
-    image_status_failed = 3,
-} image_status;
+typedef enum image_status : uint32_t { image_status_success = 0, image_status_invalid_argument = 1, image_status_out_of_memory = 2, image_status_failed = 3 } image_status;
 typedef struct image image;
 
 typedef struct image_options {

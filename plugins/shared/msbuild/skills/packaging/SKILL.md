@@ -28,16 +28,16 @@ Project files hold what differs from root `Directory.Build.props`: `Sdk` attribu
 
 Files with no place in the project set:
 
-| [INDEX] | [FILE]                                          | [REASON]                                                                       |
-| :-----: | :---------------------------------------------- | :----------------------------------------------------------------------------- |
-|  [01]   | `.nuspec` beside an SDK project                 | `NuspecFile` discards every project value, pack generates the nuspec           |
-|  [02]   | `AssemblyInfo.cs`                               | `GenerateAssemblyInfo` writes the attributes from `Version` and `Description`  |
-|  [03]   | `packages.config`                               | SDK projects restore `PackageReference` items                                  |
-|  [04]   | `app.config` in a library                       | Binding redirects belong to the executable                                     |
-|  [05]   | `.rsp` response files                           | Global properties no project overrides, defaults go in `Directory.Build.props` |
-|  [06]   | `Directory.Solution.props` with a project value | Imported by the solution build alone, no project reads the value               |
-|  [07]   | Committed `.nupkg` files                        | `dotnet pack` writes them under `PackageOutputPath`, which `.gitignore` covers |
-|  [08]   | `bin/` or `obj/` under the tree                 | `UseArtifactsOutput` moves both, a stray copy means a project set its own path |
+| [INDEX] | [FILE]                                          | [REASON]                                                                         |
+| :-----: | :---------------------------------------------- | :------------------------------------------------------------------------------- |
+|  [01]   | `.nuspec` beside an SDK project                 | `NuspecFile` discards every project value, pack generates the nuspec             |
+|  [02]   | `AssemblyInfo.cs`                               | `GenerateAssemblyInfo` writes the attributes from `Version` and `Description`    |
+|  [03]   | `packages.config`                               | SDK projects restore `PackageReference` items                                    |
+|  [04]   | `app.config` in a library                       | Binding redirects belong to the executable                                       |
+|  [05]   | `.rsp` response files                           | Read by command-line builds alone, so each entry point evaluates another project |
+|  [06]   | `Directory.Solution.props` with a project value | Imported by the solution build alone, no project reads the value                 |
+|  [07]   | Committed `.nupkg` files                        | `dotnet pack` writes them under `PackageOutputPath`, which `.gitignore` covers   |
+|  [08]   | `bin/` or `obj/` under the tree                 | `UseArtifactsOutput` moves both, a stray copy means a project set its own path   |
 
 `UseArtifactsOutput` or `ArtifactsPath` in root `Directory.Build.props` places every output under `<ArtifactsPath>/<type>/<project>/<pivot>/`:
 - Type is `bin`, `obj`, `publish`, or `package`, `package/<configuration>/` omits the project name
@@ -72,7 +72,7 @@ Files with no place in the project set:
 
 - `GlobalPackageReference` restores in every project with `PrivateAssets=all` and no compile asset, its `Version` sits on the element
 - Each package takes its own element with its own comment, packages released in lockstep included
-- `Version` reads a `Directory.Build.props` property (`$(HostSdkLine)` holding `[9.2.0, 9.3)`), as the catalog imports after it
+- `Version` reads a `Directory.Build.props` property holding a range (`$(HostSdkLine)`), as the catalog imports after it
 
 | [INDEX] | [PROPERTY]                               | [DEFAULT] | [MEANING]                                                              |
 | :-----: | :--------------------------------------- | :-------- | :--------------------------------------------------------------------- |
@@ -124,6 +124,8 @@ Transitive pinning restores every transitive package with a `PackageVersion` ite
 |  [04]   | `dotnet package remove <id> --project <csproj>`               | Removes the reference, the `PackageVersion` item stays             |
 |  [05]   | `dotnet package search <term> --source <url>`                 | Feed search, `--exact-match` lists every version of one id         |
 |  [06]   | `dotnet add package`                                          | Verb-first spelling of `dotnet package add`                        |
+
+`packages.lock.json` files are restore output, so a `PackageVersion`, `PackageReference`, or `ProjectReference` edit ends in a solution restore, as a project restore leaves each project referencing it on its old lock and a hand edit lacks the content hashes and transitive rows restore writes.
 
 SemVer precedence misorders the prerelease builds a CI labels by branch or by build number:
 - Alphanumeric identifiers compare as text, `<n>-<branch>-<build>` outranks `<n>-dev-<build>` when `<branch>` sorts after `dev`
@@ -230,7 +232,7 @@ Restore resolves requested ranges through NuGet's lowest applicable version and 
 |  [08]   | `PackAsTool`, `ToolCommandName`         | Packs an executable as a `dotnet tool`, the SDK imports the tool pack targets       |
 |  [09]   | `DevelopmentDependency`                 | Build-time dependency, consumers exclude its compile assets                         |
 |  [10]   | `PackageType`                           | Semicolon list of package types, `Dependency` is the default                        |
-|  [11]   | `NoPackageAnalysis`                     | Skips the `NU5xxx` analysis, for a layout the rules cannot describe                 |
+|  [11]   | `NoPackageAnalysis`                     | Skips every `NU5xxx` check, defects included                                        |
 |  [12]   | `NuspecFile`                            | Packs a hand-written nuspec and ignores the project, for a non-SDK package          |
 
 `GenerateNuspec` runs after `Build` and after `_GetPackageFiles` collects the `Pack="true"` items. Validation targets take `BeforeTargets="GenerateNuspec"`. Targets that add files take a `TargetsForTfmSpecificContentInPackage` entry and return `TfmSpecificPackageFile` items with `PackagePath` metadata, or a `TargetsForTfmSpecificBuildOutput` entry for files in `lib/`.

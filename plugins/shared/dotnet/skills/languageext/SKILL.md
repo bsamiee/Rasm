@@ -12,7 +12,7 @@ Covers LanguageExt types and operations, from result types and conversions to sh
 - [02]-[STREAMS](references/streams.md): Stream API from sources to pipes, with the buffer policies and their forking order
 - [03]-[API](references/api.md): Members whose name or signature leaves out a fact a call needs
 
-Result, effect, and collection types come from `LanguageExt.Core`, host runtimes from `LanguageExt.Sys`, streams from `LanguageExt.Streaming`, and JSON converters from `LanguageExt.Json`. `using static LanguageExt.Prelude` brings constructors and module functions into scope.
+Result, effect, and collection types come from `LanguageExt.Core`, host runtimes from `LanguageExt.Sys`, streams from `LanguageExt.Streaming`, and JSON converters from `LanguageExt.Json`. `using static LanguageExt.Prelude` brings constructors and module functions into scope, and its constructor functions (`Array`, `Seq`, `List`, `Map`, `HashMap`, `Set`) take the simple name of a same-named type in expression context, so a static member of that type is written with its namespace (`System.Array.Empty<T>()`, `LanguageExt.List.unfold`).
 
 ## [01]-[RESULT_TYPES]
 
@@ -37,6 +37,7 @@ internal static class Conversions {
 ```
 
 - `ToOption` on a `Fin` drops the failure reason
+- Result types are invariant, so `Fin<Circle>` is no `Fin<Shape>`, and a value bound for the base lifts as it (`Map<Shape>(static circle => circle)`)
 - Independent `Fin` values join under tuple `Apply` or `Traverse` with every error, and `Bind` and `TraverseM` stop at the first
 
 ## [02]-[OPERATIONS]
@@ -47,6 +48,7 @@ internal static class Conversions {
 - Side effects are bound `IO.lift` steps (`loaded.Bind(value => IO.lift(() => Shown(value)))`), and `Map`, `let`, and `select` hold pure bodies
 - `Flatten` on the `ToSeq` of an `Option<Seq<A>>` yields the `Seq<A>`
 - `Seq` has no `Pure`, and one element is `Seq(value)`
+- `Map` takes a function on every container, and a step replacing the value is `Map(_ => value)`
 
 Operators on `K<F, A>` state the same steps without names:
 
@@ -58,6 +60,8 @@ Operators on `K<F, A>` state the same steps without names:
 |  [04]   | `ma \| mb` | First success, also over `@catch(…)`                  |
 |  [05]   | `+ma`      | `As()` to the concrete type                           |
 |  [06]   | `va & vb`  | Both `Validation` successes as `Seq<A>`, or all fails |
+
+Operands of `|` and `+` name their tuple elements alike, as tuples with other element names fail operator resolution.
 
 ## [03]-[ERRORS]
 
@@ -118,7 +122,6 @@ internal static class Guards {
 `IO.lift` reads the return type of its thunk to select an overload:
 - `Func<A>` defers the value, and `Func<Fin<A>>` turns a `Fail` into an `IO` failure
 - `IO.lift(Fin<A>)` lifts an evaluated result, as `Fin<A>` has no `ToIO`, and a method group `IO.lift(Next)` over `Fin<A> Next()` binds too
-- CS9236 counts binds of an untyped lambda nested in overloaded calls, and lambda return types, method groups, and query clauses bind once
 - Branches lift once, with one `IO.lift` over a switch whose arms return a `Fin` or value
 
 ```csharp
@@ -160,7 +163,7 @@ internal static class Leases {
 - Bodies that must end run through `RunAsync` on an `EnvIO` holding `CancellationToken.None`, inside one `IO.liftVAsync`
 - `Traverse` under `IO` starts every element effect before awaiting any, and fails whole with one error
 - `IO.liftAsync` effects overlap without a bound, and `IO.lift` effects run in order on the calling thread until the first failure
-- `TraverseM` over a `Seq` under `IO` wraps every earlier step again for each element (8.6 MB for 256), and one awaited loop replaces it (`TRZ1027`)
+- `TraverseM` over a `Seq` under `IO` wraps every earlier step again for each element, and one awaited loop replaces it
 - `PartitionFallible` runs every effect in order and returns `(Seq<Error> Fails, Seq<A> Succs)`, over elements typed `K<IO, A>`
 - `ValidationT` over `IO` applies in order, and `FinT<IO>` `Apply` and `Traverse` overlap effects and join errors
 - `AsyncSemaphore.EnterAsync()` under `use` serializes access to one resource, and host dispatchers supply thread affinity
@@ -271,7 +274,6 @@ Collections differ in order, lookup, and memoization:
 - `Lst<A>` is a balanced indexed tree with `O(log n)` reads and edits
 - `Iterable<A>` reruns its source on each enumeration, and `AsIterableNE` returns `None` for an empty source
 - `Range(from, count)` takes a count and implements `Foldable`
-- `LanguageExt.List.unfold` is written in full, as the static import binds `List` to `Prelude.List`
 - `unfold` with an `Option<S>` step yields the initial state first, and an `Option<(A, S)>` step yields each emitted `A` alone
 - `LanguageExt.HashSet<A>.TryAdd(value)` keeps an existing member, and `Add(value)` rejects a duplicate
 
@@ -298,7 +300,7 @@ Forms the compiler rejects take another:
 
 | [INDEX] | [FORM]                                                           | [CODE] | [REPLACEMENT]                          |
 | :-----: | :--------------------------------------------------------------- | :----- | :------------------------------------- |
-|  [01]   | `Contains` on a `Seq`                                            | CS0121 | `Exists`                               |
+|  [01]   | `Contains`, `OfType` on a `Seq`                                  | CS0121 | `Exists`, `Choose` over a type pattern |
 |  [02]   | Argument-free `Sum`, `Average` on a `Seq`                        | CS0121 | `Sum(selector)`, `Average(selector)`   |
 |  [03]   | Argument-free `Max`, `Min` on a `Seq`                            | CS0121 | `Max(seed)`, `Max<Seq, A>()`           |
 |  [04]   | `Scan` over `IEnumerable<A>` or `Lst<A>` under `using SuperLinq` | CS0121 | `Seq<A>` receiver                      |

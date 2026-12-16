@@ -207,7 +207,7 @@ internal union Due(Instant, Duration) {
 }
 ```
 
-- Switches missing a case report CS8509, and a `_` or `var` arm after every case hides the case a later change adds, which `TRZ1101` reports
+- Switches missing a case report CS8509, and a `_` or `var` arm after every case hides the case a later change adds
 - Generic cases of a `closed` base use their type parameter in that base (CS9383), and an error base with generic cases stays `abstract`
 - `net10.0` projects writing `closed` or `union` declare `IsClosedTypeAttribute`, `UnionAttribute`, and `IUnion` as embedded types
 - Other `net10.0` projects declare `[RegularUnion]` and `[AdHocUnion]` types
