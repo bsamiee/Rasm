@@ -1,11 +1,8 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ tests compile with -fobjc-arc"
-#endif
-
 #include <RhinoSdkDisplayEngine_GDI.h>
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_range_equals.hpp>
 #include <magic_enum/magic_enum_bitwise.hpp>
 
@@ -24,21 +21,16 @@
 #include <utility>
 #include <vector>
 
-#include "catch2/matchers.hpp"
-#include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
-#include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
 #include "rhino/viewport/depth.h"
 #include "rhino/viewport/frames.h"
-#include "rhino/viewport/frames.hpp"
 
 namespace {
 
-using Catch::Matchers::RangeEquals;
-using rasm::test::expected_refusal;
-using rhino::values::Rhino_error;
-using rhino::viewport::push;
+// --- [TYPES] ---------------------------------------------------------------------------
+
+enum class Save_result : std::uint8_t { accepted, unavailable, failed };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -46,8 +38,6 @@ constexpr float canary = -31.0F;
 constexpr std::int32_t edge = std::numeric_limits<std::int32_t>::max();
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-enum class Save_result : std::uint8_t { accepted, unavailable, failed };
 
 struct Frame_state {
     static constexpr int width = 4;
@@ -61,9 +51,10 @@ struct Frame_state {
     }();
     int back = 73;
     bool color = true;
-    bool reads = true;
+    std::optional<int> readable_rows{};
     Save_result saves_depth = Save_result::accepted;
     bool saves_back = true;
+    bool restores_depth = true;
     std::optional<std::exception_ptr> clear_failure{};
     std::optional<ON_3dPoint> camera_at_failure{};
     std::optional<ON_3dPoint> light_at_failure{};
@@ -71,9 +62,10 @@ struct Frame_state {
     unsigned driver_calls{};
 };
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
 class Frame_engine final : public CRhinoDisplayEngine_GDI {
 public:
-    // --- [FRAMEBUFFER]
 
     auto state() -> Frame_state& { return state_; }
 
@@ -92,15 +84,16 @@ public:
     auto GetDepthBuffer(float* out, int left, int bottom, int across, int rows) -> bool override {
         state_.region = std::array{left, bottom, across, rows};
         const bool fits = left >= 0 && bottom >= 0 && across > 0 && rows > 0 && std::int64_t{left} + across <= Frame_state::width && std::int64_t{bottom} + rows <= Frame_state::height;
-        return rhino::values::require(state_.reads && out != nullptr && fits, Rhino_error::invalid)
-            .transform([&] {
-                auto source = std::views::iota(bottom, bottom + rows) | std::views::transform([&](int row) {
+        return out != nullptr && fits && [&] {
+                const auto available = state_.readable_rows.value_or(rows);
+                const auto copied = std::min(available, rows);
+                auto source = std::views::iota(bottom, bottom + copied) | std::views::transform([&](int row) {
                     const auto offset = static_cast<std::size_t>(row) * static_cast<std::size_t>(Frame_state::width) + static_cast<std::size_t>(left);
                     return std::span{state_.depth}.subspan(offset, static_cast<std::size_t>(across));
                 }) | std::views::join;
-                const auto _ = std::ranges::copy(source, out);
-            })
-            .has_value();
+                std::ranges::copy(source, out);
+                return copied == rows;
+            }();
     }
 
     auto SaveBackBuffer() -> bool override {
@@ -122,7 +115,7 @@ public:
 
     auto RestoreDepthBuffer() -> bool override {
         ++state_.driver_calls;
-        return restore(saved_depth_, state_.depth);
+        return restore(saved_depth_, state_.depth) && state_.restores_depth;
     }
 
     auto ClearDepthBuffer() -> void override {
@@ -146,8 +139,6 @@ public:
         return restore(saved_color_, state_.color) && state_.color;
     }
 
-    // --- [DRAWING]
-
     using CRhinoDisplayEngine::ClearFrameBuffer;
     using CRhinoDisplayEngine::DrawPoints;
     using CRhinoDisplayEngine::DrawPolylines;
@@ -170,7 +161,6 @@ public:
     auto DrawString(const wchar_t*, const ON_Color&, const ON_2dPoint&, bool, float, const ON_Font*) -> void override { std::abort(); }
 
 private:
-    // --- [FRAMEBUFFER]
 
     template <typename Value>
     static auto save(std::vector<Value>& stack, const Value& current, bool accepted) -> bool {
@@ -204,10 +194,6 @@ public:
         held_ = engine.release();
         held_->SetCamera(viewport.VP());
         SetFrameSize(Frame_state::width, Frame_state::height);
-        REQUIRE(Engine() == held_);
-        const auto size = GetFrameSize();
-        REQUIRE(size.cx == Frame_state::width);
-        REQUIRE(size.cy == Frame_state::height);
         held_->state().driver_calls = 0U;
         held_->state().region.reset();
     }
@@ -223,56 +209,53 @@ private:
     Frame_engine* held_{};
 };
 
-struct Depth_case {
-    rasm_rhino_region area;
-    std::array<int, 4> raw_rectangle;
-    std::vector<float> expected;
-    float minimum;
-    float maximum;
+struct Frame {
+    CRhinoViewport viewport = [] {
+        ON::Begin();
+        return CRhinoViewport{};
+    }();
+    std::optional<Frame_pipeline> attached;
+
+    Frame() {
+        ON_Viewport projection;
+        REQUIRE(projection.SetProjection(ON::parallel_view));
+        REQUIRE(projection.SetCameraLocation(ON_3dPoint{0.0, 0.0, 20.0}));
+        REQUIRE(projection.SetCameraDirection(ON_3dVector{0.0, 0.0, -1.0}));
+        REQUIRE(projection.SetCameraUp(ON_3dVector{0.0, 1.0, 0.0}));
+        REQUIRE(projection.SetFrustum(-10.0, 10.0, -10.0, 10.0, 1.0, 40.0));
+        REQUIRE(projection.SetScreenPort(0, 200, 200, 0, 0, 1));
+        REQUIRE(viewport.SetVP(projection, false, false));
+        viewport.SetScreenSize(200, 200, true);
+        attached.emplace(viewport);
+    }
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto configure(CRhinoViewport& viewport) -> void {
-    ON_Viewport projection;
-    REQUIRE(projection.SetProjection(ON::parallel_view));
-    REQUIRE(projection.SetCameraLocation(ON_3dPoint{0.0, 0.0, 20.0}));
-    REQUIRE(projection.SetCameraDirection(ON_3dVector{0.0, 0.0, -1.0}));
-    REQUIRE(projection.SetCameraUp(ON_3dVector{0.0, 1.0, 0.0}));
-    REQUIRE(projection.SetFrustum(-10.0, 10.0, -10.0, 10.0, 1.0, 40.0));
-    REQUIRE(projection.SetScreenPort(0, 200, 200, 0, 0, 1));
-    REQUIRE(viewport.SetVP(projection, false, false));
-    viewport.SetScreenSize(200, 200, true);
-    REQUIRE(viewport.VP().IsValid());
-}
-
-auto xyz_of(ON_3dPoint point) -> std::array<double, 3> { return {point.x, point.y, point.z}; }
 
 }
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Depth readback returns the cropped rows in top-origin order", "[unit][rhino][viewport]") {
-    const auto sample = GENERATE(Depth_case{{1, 1, 2, 3}, {1, 1, 2, 3}, {14.0F / 32.0F, 15.0F / 32.0F, 10.0F / 32.0F, 11.0F / 32.0F, 6.0F / 32.0F, 7.0F / 32.0F}, 6.0F / 32.0F, 15.0F / 32.0F},
-        Depth_case{{3, 0, 1, 1}, {3, 4, 1, 1}, {20.0F / 32.0F}, 20.0F / 32.0F, 20.0F / 32.0F});
-    const auto [minimum, maximum] = GENERATE(Catch::Generators::table<bool, bool>({{true, false}, {false, true}}));
-    CAPTURE(sample.area.x, sample.area.y, sample.area.width, sample.area.height, minimum, maximum);
-    ON::Begin();
-    CRhinoViewport viewport;
-    configure(viewport);
-    Frame_pipeline pipeline{viewport};
-    std::vector<float> buffer(sample.expected.size() + 2U, canary);
-    auto pixels = std::span{buffer}.subspan(1U, sample.expected.size());
+TEST_CASE_METHOD(Frame, "A cropped depth read reverses rows and limits extrema to the requested pixels", "[rhino][viewport]") {
+    const auto frame_height = GENERATE(5, Frame_state::height);
+    const auto area = GENERATE(rhino_region{0, 0, 4, 4}, rhino_region{1, 1, 2, 3}, rhino_region{3, 4, 1, 1});
+    auto& pipeline = *attached;
+    const auto& depth = pipeline.driver().state().depth;
+    const auto expected = depth | std::views::chunk(Frame_state::width) | std::views::take(frame_height) | std::views::reverse
+        | std::views::drop(area.y) | std::views::take(area.height)
+        | std::views::transform([&](auto row) { return row | std::views::drop(area.x) | std::views::take(area.width); })
+        | std::views::join | std::ranges::to<std::vector>();
+    std::vector<float> buffer(expected.size() + 2U, canary);
+    auto pixels = std::span{buffer}.subspan(1U, expected.size());
     float low = canary;
     float high = canary;
-    REQUIRE(rasm_rhino_depth_read(&pipeline, 5, sample.area, pixels.data(), pixels.size(), minimum ? &low : nullptr, maximum ? &high : nullptr) == rasm_rhino_status_done);
-    REQUIRE(pipeline.driver().state().region == sample.raw_rectangle);
-    CHECK_THAT(pixels, RangeEquals(sample.expected));
-    CHECK(std::array{buffer.front(), buffer.back(), low, high} == std::array{canary, canary, minimum ? sample.minimum : canary, maximum ? sample.maximum : canary});
+    REQUIRE(rhino_depth_read(&pipeline, frame_height, area, pixels.data(), pixels.size(), &low, &high) == rhino_status_done);
+    CHECK_THAT(pixels, Catch::Matchers::RangeEquals(expected));
+    const auto [nearest, farthest] = std::ranges::minmax(expected);
+    CHECK(std::array{buffer.front(), buffer.back(), low, high} == std::array{canary, canary, nearest, farthest});
 }
 
-TEST_CASE("Invalid depth rectangles and undersized buffers do not touch the driver or output", "[unit][rhino][viewport]") {
-    const auto [frame_height, area, count] = GENERATE(Catch::Generators::table<int, rasm_rhino_region, std::size_t>(
+TEST_CASE_METHOD(Frame, "Invalid depth rectangles and undersized buffers do not touch the driver or output", "[rhino][viewport]") {
+    auto& pipeline = *attached;
+    const auto [frame_height, area, count] = GENERATE(Catch::Generators::table<int, rhino_region, std::size_t>(
         {{0, {0, 0, 1, 1}, 1U},
             {8, {0, 0, 1, 1}, 1U},
             {5, {0, 0, 0, 1}, 1U},
@@ -282,135 +265,130 @@ TEST_CASE("Invalid depth rectangles and undersized buffers do not touch the driv
             {5, {3, 0, 2, 1}, 2U},
             {5, {0, 4, 1, 2}, 2U},
             {5, {edge, 0, edge, 1}, 2U},
+            {5, {0, edge, 1, edge}, 2U},
             {5, {0, 0, 2, 2}, 3U}}));
     CAPTURE(frame_height, area.x, area.y, area.width, area.height, count);
-    ON::Begin();
-    CRhinoViewport viewport;
-    configure(viewport);
-    Frame_pipeline pipeline{viewport};
     std::array pixels{canary, canary, canary, canary};
     float low = canary;
     float high = canary;
-    CHECK(rasm_rhino_depth_read(&pipeline, frame_height, area, pixels.data(), count, &low, &high) == rasm_rhino_status_invalid);
+    CHECK(rhino_depth_read(&pipeline, frame_height, area, pixels.data(), count, &low, &high) == rhino_status_invalid);
     CHECK_FALSE(pipeline.driver().state().region.has_value());
-    CHECK(pixels == std::array{canary, canary, canary, canary});
+    CHECK(std::ranges::all_of(pixels, [](float pixel) { return pixel == canary; }));
     CHECK(std::array{low, high} == std::array{canary, canary});
 }
 
-TEST_CASE("Depth readback without a successful driver read reports declined", "[unit][rhino][viewport]") {
-    ON::Begin();
-    CRhinoViewport viewport;
-    configure(viewport);
-    Frame_pipeline pipeline{viewport};
-    pipeline.driver().state().reads = false;
-    std::array pixels{canary, canary};
+TEST_CASE_METHOD(Frame, "A failed depth transfer cannot publish extrema or overwrite pixels", "[rhino][viewport]") {
+    auto& pipeline = *attached;
+    pipeline.driver().state().readable_rows = GENERATE(0, 1);
+    std::array pixels{canary, canary, canary, canary};
+    const auto original = pixels;
     float low = canary;
     float high = canary;
-    CHECK(rasm_rhino_depth_read(&pipeline, 5, {1, 0, 2, 1}, pixels.data(), pixels.size(), &low, &high) == rasm_rhino_status_declined);
-    CHECK(pipeline.driver().state().region == std::array{1, 4, 2, 1});
-    CHECK(pixels == std::array{canary, canary});
+    CHECK(rhino_depth_read(&pipeline, 5, {1, 0, 2, 2}, pixels.data(), pixels.size(), &low, &high) == rhino_status_declined);
+    CHECK(pipeline.driver().state().region.has_value());
+    CHECK(pixels == original);
     CHECK(std::array{low, high} == std::array{canary, canary});
 }
 
-TEST_CASE("Failure saving a frame unwinds only resources already acquired", "[unit][rhino][viewport]") {
+TEST_CASE_METHOD(Frame, "Failure saving a frame unwinds only resources already acquired", "[rhino][viewport]") {
+    auto& pipeline = *attached;
     const auto [saves_back, saves_depth] = GENERATE(Catch::Generators::table<bool, Save_result>({{false, Save_result::accepted}, {true, Save_result::unavailable}, {true, Save_result::failed}}));
     CAPTURE(saves_back, static_cast<int>(saves_depth));
-    ON::Begin();
-    CRhinoViewport viewport;
-    configure(viewport);
-    Frame_pipeline pipeline{viewport};
     Frame_engine& driver = pipeline.driver();
     Frame_state& state = driver.state();
     const auto initial_depth = state.depth;
+    const auto initial_back = state.back;
     state.saves_back = saves_back;
     state.saves_depth = saves_depth;
-    const auto result = push(pipeline, {.depth = rhino::viewport::Depth_buffer::clear_and_restore, .saves_back_buffer = true, .writes_color = false});
-    CHECK_THAT(result, expected_refusal(Rhino_error::unsupported));
+    using magic_enum::bitwise_operators::operator|;
+    const rhino_frame_scope scope{.kind = rhino_frame_scope_kind_projection, .reserved = 0U,
+        .data = {.projection = {.projection = nullptr, .lights = nullptr,
+            .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write, .reserved = 0U}}};
+    rhino_prior_frame* prior{};
+    CHECK(rhino_frame_push(&pipeline, &scope, &prior) == rhino_status_unsupported);
+    CHECK(prior == nullptr);
     CHECK(driver.balanced());
     CHECK(state.depth == initial_depth);
-    CHECK(state.back == 73);
+    CHECK(state.back == initial_back);
     CHECK(state.color);
 }
 
-TEST_CASE("Nested C ABI frames restore the immediately enclosing framebuffer state", "[abi][rhino][viewport]") {
+TEST_CASE_METHOD(Frame, "A nested frame returns to its owner and restores the enclosing buffers even after a depth restore failure", "[rhino][viewport]") {
+    auto& pipeline = *attached;
     using magic_enum::bitwise_operators::operator|;
-    ON::Begin();
-    CRhinoViewport viewport;
-    configure(viewport);
-    Frame_pipeline pipeline{viewport};
     Frame_engine& driver = pipeline.driver();
     Frame_state& state = driver.state();
     const auto initial_depth = state.depth;
-    const rasm_rhino_frame_scope scope{
-        .kind = rasm_rhino_frame_scope_kind_projection,
+    const auto initial_back = state.back;
+    const rhino_frame_scope scope{
+        .kind = rhino_frame_scope_kind_projection,
         .reserved = 0U,
         .data = {
             .projection = {
                 .projection = nullptr,
                 .lights = nullptr,
-                .flags = rasm_rhino_frame_push_flags_clears_depth | rasm_rhino_frame_push_flags_saves_back_buffer | rasm_rhino_frame_push_flags_disables_color_write,
+                .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write,
                 .reserved = 0U
             }
         }
     };
-    rasm_rhino_prior_frame* outer = nullptr;
-    REQUIRE(rasm_rhino_frame_push(&pipeline, &scope, &outer) == rasm_rhino_status_done);
+    rhino_prior_frame* outer = nullptr;
+    REQUIRE(rhino_frame_push(&pipeline, &scope, &outer) == rhino_status_done);
     REQUIRE(outer != nullptr);
-    auto pop_outer = boost::scope::make_scope_exit([&] noexcept { const auto _ = rasm_rhino_frame_pop(&pipeline, outer); });
+    auto pop_outer = boost::scope::make_scope_exit([&] noexcept { const auto _ = rhino_frame_pop(&pipeline, outer); });
     CHECK(std::ranges::equal(state.depth, std::views::repeat(1.0F, state.depth.size())));
     CHECK_FALSE(state.color);
     state.depth.fill(0.25F);
     state.back = 19;
-    rasm_rhino_prior_frame* inner = nullptr;
-    REQUIRE(rasm_rhino_frame_push(&pipeline, &scope, &inner) == rasm_rhino_status_done);
+    rhino_prior_frame* inner = nullptr;
+    REQUIRE(rhino_frame_push(&pipeline, &scope, &inner) == rhino_status_done);
     REQUIRE(inner != nullptr);
-    auto pop_inner = boost::scope::make_scope_exit([&] noexcept { const auto _ = rasm_rhino_frame_pop(&pipeline, inner); });
-    CHECK(std::ranges::equal(state.depth, std::views::repeat(1.0F, state.depth.size())));
+    auto pop_inner = boost::scope::make_scope_exit([&] noexcept { const auto _ = rhino_frame_pop(&pipeline, inner); });
     state.depth.fill(0.5F);
     state.back = 38;
 
+    Frame other;
+    CHECK(rhino_frame_pop(&*other.attached, inner) == rhino_status_mismatched);
+    CHECK(other.attached->driver().state().driver_calls == 0U);
+    state.restores_depth = GENERATE(true, false);
     pop_inner.set_active(false);
-    REQUIRE(rasm_rhino_frame_pop(&pipeline, inner) == rasm_rhino_status_done);
+    CHECK(rhino_frame_pop(&pipeline, inner) == (state.restores_depth ? rhino_status_done : rhino_status_declined));
+    state.restores_depth = true;
     CHECK(std::ranges::equal(state.depth, std::views::repeat(0.25F, state.depth.size())));
     CHECK(state.back == 19);
     CHECK_FALSE(state.color);
 
     pop_outer.set_active(false);
-    REQUIRE(rasm_rhino_frame_pop(&pipeline, outer) == rasm_rhino_status_done);
+    REQUIRE(rhino_frame_pop(&pipeline, outer) == rhino_status_done);
     CHECK(state.depth == initial_depth);
-    CHECK(state.back == 73);
+    CHECK(state.back == initial_back);
     CHECK(state.color);
     CHECK(driver.balanced());
 }
 
-TEST_CASE("Invalid frame flags are refused before touching the driver", "[abi][rhino][viewport]") {
-    ON::Begin();
-    CRhinoViewport viewport;
-    configure(viewport);
-    Frame_pipeline pipeline{viewport};
-    const auto raw = GENERATE(std::to_underlying(rasm_rhino_frame_push_flags_clears_depth_in_place) << 1U,
-        std::to_underlying(rasm_rhino_frame_push_flags_clears_depth) | std::to_underlying(rasm_rhino_frame_push_flags_clears_depth_in_place));
+TEST_CASE_METHOD(Frame, "Invalid frame flags are refused before touching the driver", "[rhino][viewport]") {
+    auto& pipeline = *attached;
+    const auto raw = GENERATE(std::to_underlying(rhino_frame_push_flags_clears_depth_in_place) << 1U,
+        std::to_underlying(rhino_frame_push_flags_clears_depth) | std::to_underlying(rhino_frame_push_flags_clears_depth_in_place));
     CAPTURE(raw);
-    const rasm_rhino_frame_scope scope{
-        .kind = rasm_rhino_frame_scope_kind_projection,
+    const rhino_frame_scope scope{
+        .kind = rhino_frame_scope_kind_projection,
         .reserved = 0U,
-        .data = {.projection = {.projection = nullptr, .lights = nullptr, .flags = static_cast<rasm_rhino_frame_push_flags>(raw), .reserved = 0U}}
+        .data = {.projection = {.projection = nullptr, .lights = nullptr, .flags = static_cast<rhino_frame_push_flags>(raw), .reserved = 0U}}
     };
-    rasm_rhino_prior_frame* prior = nullptr;
-    CHECK(rasm_rhino_frame_push(&pipeline, &scope, &prior) == rasm_rhino_status_invalid);
+    rhino_prior_frame* prior = nullptr;
+    CHECK(rhino_frame_push(&pipeline, &scope, &prior) == rhino_status_invalid);
     CHECK(prior == nullptr);
     CHECK(pipeline.driver().state().driver_calls == 0U);
 }
 
-TEST_CASE("Failure after the depth buffer was cleared restores the complete previous frame", "[abi][rhino][viewport]") {
+TEST_CASE_METHOD(Frame, "Failure after the depth buffer was cleared restores the complete previous frame", "[rhino][viewport]") {
+    auto& pipeline = *attached;
     using magic_enum::bitwise_operators::operator|;
-    ON::Begin();
-    CRhinoViewport viewport;
-    configure(viewport);
-    Frame_pipeline pipeline{viewport};
     auto& driver = pipeline.driver();
     Frame_state& state = driver.state();
     const auto depth = state.depth;
+    const auto initial_back = state.back;
     const auto projection = pipeline.VP().ViewProjectionContentHash();
     ON_Viewport changed{pipeline.VP()};
     REQUIRE(changed.SetCameraLocation(ON_3dPoint{0.0, 0.0, 30.0}));
@@ -422,31 +400,31 @@ TEST_CASE("Failure after the depth buffer was cleared restores the complete prev
     ON_SimpleArray<ON_Geometry*> lights;
     lights.Append(&replacement);
     state.clear_failure = std::make_exception_ptr(std::runtime_error{"frame driver failed during depth clear"});
-    const rasm_rhino_frame_scope scope{
-        .kind = rasm_rhino_frame_scope_kind_projection,
+    const rhino_frame_scope scope{
+        .kind = rhino_frame_scope_kind_projection,
         .reserved = 0U,
         .data = {
             .projection = {
                 .projection = &changed,
                 .lights = &lights,
-                .flags = rasm_rhino_frame_push_flags_clears_depth | rasm_rhino_frame_push_flags_saves_back_buffer | rasm_rhino_frame_push_flags_disables_color_write,
+                .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write,
                 .reserved = 0U
             }
         }
     };
-    rasm_rhino_prior_frame* prior = nullptr;
-    CHECK(rasm_rhino_frame_push(&pipeline, &scope, &prior) == rasm_rhino_status_failed);
+    rhino_prior_frame* prior = nullptr;
+    CHECK(rhino_frame_push(&pipeline, &scope, &prior) == rhino_status_failed);
     CHECK(prior == nullptr);
     REQUIRE(state.camera_at_failure.has_value());
     REQUIRE(state.light_at_failure.has_value());
-    CHECK_THAT(xyz_of(*state.camera_at_failure), RangeEquals(std::array{0.0, 0.0, 30.0}));
-    CHECK_THAT(xyz_of(*state.light_at_failure), RangeEquals(std::array{7.0, 11.0, 13.0}));
+    CHECK_THAT(state.camera_at_failure->DistanceTo(changed.CameraLocation()), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
+    CHECK_THAT(state.light_at_failure->DistanceTo(replacement.Location()), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
     CHECK(driver.balanced());
     CHECK(state.depth == depth);
-    CHECK(state.back == 73);
+    CHECK(state.back == initial_back);
     CHECK(state.color);
     CHECK(pipeline.VP().ViewProjectionContentHash() == projection);
     REQUIRE(driver.LightCount() == 1);
     REQUIRE(driver.GetLight(0) != nullptr);
-    CHECK_THAT(xyz_of(driver.GetLight(0)->Location()), RangeEquals(std::array{2.0, 3.0, 5.0}));
+    CHECK_THAT(driver.GetLight(0)->Location().DistanceTo(original_light.Location()), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));
 }

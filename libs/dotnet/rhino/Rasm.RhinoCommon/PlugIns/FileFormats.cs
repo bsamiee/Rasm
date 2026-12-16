@@ -5,6 +5,8 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.Telemetry;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Collections;
 using Rhino.FileIO;
@@ -17,8 +19,13 @@ namespace Rasm.RhinoCommon.PlugIns;
 public sealed record FileFormat<TOptions>(string Description, IterableNE<FileExtension> Extensions, Func<FileRun<TOptions>, IO<Unit>> Run) where TOptions : class {
     public Option<HostView.Dialog> Options { get; init; }
 
-    public Fin<PlugInFormat> Format<TSettings>(DictionaryCodec<TSettings> codec, TSettings settings)
-        => codec.ToDictionary(settings).Map(options => new PlugInFormat(Extensions.Head, options));
+    public Fin<PlugInFormat> Format<TSettings>(DictionaryCodec<TSettings> codec, TSettings settings, Option<FileExtension> extension = default)
+        => from chosen in extension.Match(
+               Some: requested => toSeq(Extensions).Find(item => string.Equals(item.To(), requested.To(), StringComparison.OrdinalIgnoreCase))
+                   .ToFin(Fault.Of(RhinoReason.Mismatched, requested)),
+               None: () => Fin.Succ(Extensions.Head))
+           from options in codec.ToDictionary(settings)
+           select new PlugInFormat(chosen, options);
 }
 
 public sealed record FileRun<TOptions>(FilePath Path, RhinoDoc Document, TOptions Options, Func<string, string> TableName) where TOptions : class {
@@ -39,91 +46,75 @@ public sealed record FileRun<TOptions>(FilePath Path, RhinoDoc Document, TOption
 public sealed record FileDefinition<TOptions> where TOptions : class {
     public required PlugInDefinition PlugIn { get; init; }
     public required IterableNE<FileFormat<TOptions>> Formats { get; init; }
-
-    internal Seq<HostView> Dialogs => toSeq(Formats).Choose(static format => format.Options.Map(static HostView (dialog) => dialog));
-
-    internal FileTypeList Listed(Atom<Seq<(int Index, string Description, FileFormat<TOptions> Format)>> rows)
-        => Session.Run(
-                from list in IO.lift(static () => new FileTypeList())
-                from added in Products.Each(toSeq(Formats).Map((format, position) => IO.lift(() => LocalText.Of(format.Description).Local).Bind(description =>
-                    IO.lift(() => list.AddFileType(description, format.Extensions.Map(static extension => extension.To()), format.Options.IsSome) switch {
-                        >= 0 and var index => Fin.Succ((Index: index, Description: description, Format: format)),
-                        _ => Fault.Of(RhinoReason.Declined, format.Description, position),
-                    }))))
-                from recorded in rows.SwapIO(_ => added)
-                select list,
-                $"{nameof(FileTypeList)}.{nameof(FileTypeList.AddFileType)}")
-            .IfFail(static _ => new FileTypeList());
-
-    internal T Ran<T>(Seq<(int Index, string Description, FileFormat<TOptions> Format)> rows, int index, string path, Func<FilePath, FileRun<TOptions>> run, (T Done, T Cancelled, T Failed) answers)
-        => Session.Run(
-                (from format in IO.lift(() => rows.Find(row => row.Index == index).Map(static row => row.Format).ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
-                 from file in IO.lift(FilePath.From(path))
-                 from ran in format.Run(run(file))
-                 select answers.Done)
-                    | @catch(static error => error.Is(Errors.Cancelled), _ => IO.pure(answers.Cancelled)),
-                $"{nameof(FileFormat<>)}.{nameof(FileFormat<>.Run)}")
-            .IfFail(_ => answers.Failed);
-
-    internal void Shown(Seq<(int Index, string Description, FileFormat<TOptions> Format)> rows, string description, string extension)
-        => ignore(Session.Run(
-            (from wanted in IO.lift(FileExtension.From($".{extension}"))
-             from dialog in IO.lift(() => rows.Find(row => string.Equals(row.Description, description, StringComparison.Ordinal) && row.Format.Extensions.Exists(held => held == wanted))
-                 .Bind(static row => row.Format.Options)
-                 .ToFin(Fault.Of(RhinoReason.Missing, (description, extension))))
-             from shown in new DocumentSource.Active().Use(dialog.Ask)
-             select unit)
-                | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit)),
-            $"{nameof(HostView.Dialog)}.{nameof(HostView.Dialog.Ask)}"));
 }
-
-public sealed record ImportHost(Func<RhinoDoc, string, string> MakeReferenceTableName);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class ImportMembers {
-    private readonly FileDefinition<FileReadOptions> _definition;
-    private readonly ImportHost _import;
-    private readonly Atom<Seq<(int Index, string Description, FileFormat<FileReadOptions> Format)>> _rows = Atom(Seq<(int Index, string Description, FileFormat<FileReadOptions> Format)>());
+file sealed class FileTypes<TOptions>(Seq<FileFormat<TOptions>> formats) where TOptions : class {
+    private readonly Atom<(HashMap<int, FileFormat<TOptions>> Files, HashMap<(string Description, string Extension), HostView.Dialog> Dialogs)> _listed =
+        Atom((HashMap<int, FileFormat<TOptions>>(), HashMap<(string, string), HostView.Dialog>()));
 
-    internal ImportMembers(FileDefinition<FileReadOptions> definition, ImportHost import) => (_definition, _import) = (definition, import);
+    internal Seq<HostView> Dialogs { get; } = formats.Choose(static format => format.Options.Map(static HostView (dialog) => dialog)).Strict();
 
-    public FileTypeList AddFileTypes(FileReadOptions _) => _definition.Listed(_rows);
+    internal FileTypeList AddFileTypes(TOptions options)
+        => Session.Run(
+            from list in IO.lift(static () => new FileTypeList())
+            from added in formats.MapM(format => IO.lift(() => {
+                string description = LocalText.Of(format.Description).Local;
+                Seq<FileExtension> extensions = toSeq(format.Extensions).Strict();
+                int index = list.AddFileType(description, extensions.Map(static extension => extension.To()), format.Options.IsSome);
+                return Conversions.Present(index).ToFin(Fault.Of(RhinoReason.Declined, description))
+                    .Map(id => (Index: id, Format: format, Description: description, Extensions: extensions));
+            }))
+            let dialogs = added.Bind(row => row.Format.Options.ToSeq().Bind(dialog => row.Extensions.Map(extension =>
+                (Key: (row.Description, extension.Name.ToUpperInvariant()), Value: dialog))))
+            from unique in IO.lift(Conversions.Unique(dialogs, static row => row.Key))
+            let catalog = (toHashMap(added.Map(static row => (row.Index, row.Format))), toHashMap(unique))
+            from published in _listed.SwapIO(_ => catalog)
+            select list,
+            $"{nameof(FileTypeList)}.{nameof(FileTypeList.AddFileType)}")
+            .IfFail(_ => ignore(_listed.Swap(static _ => default)).Return(new FileTypeList()));
 
-    public bool ReadFile(string filename, int index, RhinoDoc doc, FileReadOptions options)
-        => _definition.Ran(_rows.Value, index, filename, path => new FileRun<FileReadOptions>(path, doc, options, name => _import.MakeReferenceTableName(doc, name)), (Done: true, Cancelled: false, Failed: false));
+    internal WriteFileResult Run(string filename, int index, RhinoDoc doc, TOptions options, Func<string, string> tableName)
+        => Session.Run(
+            (from format in IO.lift(_listed.Value.Files.Find(index).ToFin(Fault.Of(RhinoReason.OutOfRange, index)))
+             from path in IO.lift(FilePath.From(filename))
+             from ran in format.Run(new FileRun<TOptions>(path, doc, options, tableName))
+             select WriteFileResult.Success)
+                | @catch(static error => error.IsCancellation, static _ => IO.pure(WriteFileResult.Cancel)),
+            $"{nameof(FileFormat<>)}.{nameof(FileFormat<>.Run)}").IfFail(WriteFileResult.Failure);
 
-    public void DisplayOptionsDialog(nint _, string description, string extension) => _definition.Shown(_rows.Value, description, extension);
-}
-
-public sealed class ExportMembers {
-    private readonly FileDefinition<FileWriteOptions> _definition;
-    private readonly Atom<Seq<(int Index, string Description, FileFormat<FileWriteOptions> Format)>> _rows = Atom(Seq<(int Index, string Description, FileFormat<FileWriteOptions> Format)>());
-
-    internal ExportMembers(FileDefinition<FileWriteOptions> definition) => _definition = definition;
-
-    public bool ShouldDisplayOptionsDialog => _definition.Formats.Exists(static format => format.Options.IsSome);
-
-    public FileTypeList AddFileTypes(FileWriteOptions _) => _definition.Listed(_rows);
-
-    public WriteFileResult WriteFile(string filename, int index, RhinoDoc doc, FileWriteOptions options)
-        => _definition.Ran(_rows.Value, index, filename, path => new FileRun<FileWriteOptions>(path, doc, options, identity), (Done: WriteFileResult.Success, Cancelled: WriteFileResult.Cancel, Failed: WriteFileResult.Failure));
-
-    public void DisplayOptionsDialog(nint _, string description, string extension) => _definition.Shown(_rows.Value, description, extension);
+    internal void DisplayOptionsDialog(nint parent, string description, string extension)
+        => ignore(Session.Run(
+            (from wanted in IO.lift(extension.StartsWith('.') ? FileExtension.From(extension) : FileExtension.Named(extension))
+             from dialog in IO.lift(_listed.Value.Dialogs.Find((description, wanted.Name.ToUpperInvariant())).ToFin(Fault.Of(RhinoReason.Missing, (description, extension))))
+             from shown in new DocumentSource.Active().Use(dialog.Ask)
+             select unit)
+                | @catch(static error => error.IsCancellation, static _ => unitIO),
+            $"{nameof(HostView.Dialog)}.{nameof(HostView.Dialog.Ask)}"));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static partial class PlugInShell {
-    public static (PlugInBody PlugIn, ImportMembers Formats) Import<TDefinition>(FileImportPlugIn host, HostMembers members, ImportHost import, Seq<Registration> registered)
+    public static (PlugInBody PlugIn, Func<FileReadOptions, FileTypeList> AddFileTypes, Action<nint, string, string> DisplayOptionsDialog,
+        Func<string, int, RhinoDoc, FileReadOptions, bool> ReadFile) Import<TDefinition>(
+        FileImportPlugIn host, HostMembers members, Func<RhinoDoc, string, string> makeReferenceTableName, Seq<Registration> registered)
         where TDefinition : IDefined<FileDefinition<FileReadOptions>> {
         FileDefinition<FileReadOptions> definition = TDefinition.Definition;
-        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, definition.Dialogs, members, registered), new(definition, import));
+        FileTypes<FileReadOptions> types = new(toSeq(definition.Formats).Strict());
+        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, types.Dialogs, members, registered),
+            types.AddFileTypes, types.DisplayOptionsDialog,
+            (filename, index, doc, options) => types.Run(filename, index, doc, options, name => makeReferenceTableName(doc, name)) is WriteFileResult.Success);
     }
 
-    public static (PlugInBody PlugIn, ExportMembers Formats) Export<TDefinition>(FileExportPlugIn host, HostMembers members, Seq<Registration> registered)
-        where TDefinition : IDefined<FileDefinition<FileWriteOptions>> {
+    public static (PlugInBody PlugIn, Func<FileWriteOptions, FileTypeList> AddFileTypes, Action<nint, string, string> DisplayOptionsDialog,
+        bool ShouldDisplayOptionsDialog, Func<string, int, RhinoDoc, FileWriteOptions, WriteFileResult> WriteFile) Export<TDefinition>(
+        FileExportPlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<FileDefinition<FileWriteOptions>> {
         FileDefinition<FileWriteOptions> definition = TDefinition.Definition;
-        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, definition.Dialogs, members, registered), new(definition));
+        FileTypes<FileWriteOptions> types = new(toSeq(definition.Formats).Strict());
+        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, types.Dialogs, members, registered),
+            types.AddFileTypes, types.DisplayOptionsDialog, !types.Dialogs.IsEmpty,
+            (filename, index, doc, options) => types.Run(filename, index, doc, options, identity));
     }
 }

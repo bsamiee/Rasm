@@ -54,21 +54,24 @@ internal sealed class AppKitPaneView : NSView {
     private SKRect _clip;
     private float _opacity = 1f;
     private bool _eraser;
+    private bool _deep;
+    private int _references = 1;
+    private bool _stale;
 
     internal AppKitPaneView(AppKitPaneHost host, Key key) : base(CGRect.Empty) {
         (_held, _placed, WantsLayer) = ((host, key), Slots(), true);
-        GraphiteDevice.Shared.ToOption().Iter(device => _metal.Device = device.Device);
+        PressureConfiguration = new NSPressureConfiguration(NSPressureBehavior.PrimaryDeepClick);
     }
 
     internal AppKitPaneView(NativeHandle handle) : base(handle) => _placed = Slots();
 
     internal bool Focused { get; set; }
 
-    internal bool Stale { get; private set; }
+    internal bool Stale => _stale && _painting.IsSome && Window is not null && !Bounds.IsEmpty;
 
     internal bool Shifted { get; private set; }
 
-    internal NSView Root => _backdrop.Bind(static held => held.Holder).Map(static NSView (glass) => glass).IfNone(this);
+    internal NSView Root => _backdrop.Bind(static held => held.Embedded).Map(static NSView (held) => held.Glass).IfNone(this);
 
     internal Seq<NSView> Layers => _backdrop.ToSeq().Bind(static held => held.Below).Add(Root);
 
@@ -83,7 +86,8 @@ internal sealed class AppKitPaneView : NSView {
         }
     }
 
-    private SKRect Reach => _backdrop.Bind(static held => held.Held).IfNone(() => _painting.Map(static painting => painting.Bounds).IfNone(SKRect.Create(_frame.Size)));
+    private SKRect Reach => _backdrop.Bind(static held => held.Embedded).Map(static held => held.Frame)
+        .IfNone(() => _painting.Map(static painting => painting.Bounds).IfNone(SKRect.Create(_frame.Size)));
 
     public override bool IsFlipped => true;
 
@@ -115,25 +119,27 @@ internal sealed class AppKitPaneView : NSView {
         _mask.Frame = new CGRect(_clip.Left - _frame.Left, _clip.Top - _frame.Top, _clip.Width, _clip.Height);
         _metal.Mask = _mask;
         _metal.ContentsScale = scale;
-        _metal.DrawableSize = new CGSize(reach.Width * scale, reach.Height * scale);
-        _backdrop.Iter(held => held.Laid(this));
-        Stale = true;
+        _metal.DrawableSize = new CGSize(float.Ceiling(reach.Width * scale), float.Ceiling(reach.Height * scale));
+        _backdrop.Iter(held => held.Laid(this, _opacity));
+        _stale = true;
         return unit;
     }
 
-    internal Unit Painted(Painting painting) {
-        (MTLPixelFormat pixels, NSString space, _, _) = Formatted(painting.Extended);
-        _metal.PixelFormat = pixels;
-        _metal.ColorSpace = CGColorSpace.CreateWithName(space);
-        _metal.WantsExtendedDynamicRangeContent = painting.Extended;
-        (_painting, Stale) = (painting, true);
-        return unit;
+    internal void Painted(Painting painting) {
+        if (_painting.ForAll(prior => prior.Extended != painting.Extended)) {
+            (MTLPixelFormat pixels, NSString space, _, _) = Formatted(painting.Extended);
+            using CGColorSpace? colors = CGColorSpace.CreateWithName(space);
+            _metal.PixelFormat = pixels;
+            _metal.ColorSpace = colors;
+            _metal.WantsExtendedDynamicRangeContent = painting.Extended;
+        }
+        (_painting, _stale) = (painting, true);
     }
 
-    internal Unit Backed(Seq<BackdropShape> shapes) {
+    internal Unit Backed(Seq<BackdropShape> shapes, Seq<NSView> sources) {
         _backdrop.Iter(static held => held.Dispose());
-        _backdrop = AppKitBackdrop.Made(shapes);
-        _backdrop.Bind(static held => held.Holder).Iter(glass => glass.ContentView = this);
+        _backdrop = AppKitBackdrop.Made(shapes, sources);
+        _backdrop.Bind(static held => held.Embedded).Iter(held => held.Glass.ContentView = this);
         return unit;
     }
 
@@ -142,13 +148,15 @@ internal sealed class AppKitPaneView : NSView {
     internal bool Takes(CGPoint at, Touches needed) => _touches.Exists(shape => shape.Takes.HasFlag(needed) && shape.Holds(new SKPoint((float)at.X, (float)at.Y)));
 
     internal Unit Spoke(AccessibilityTree tree, Seq<AccessibilityNotice> notices) {
-        HashMap<Key, AppKitAccessibility> kept = toHashMap(tree.Flattened.Map(node => (node.Key, _elements.Find(node.Key).IfNone(() => new AppKitAccessibility(act => Sent(new InputEvent.Perform(act, new Target.Element(node.Key))))))));
+        Seq<AccessibilityNode> nodes = tree.Flattened.Strict();
+        HashMap<Key, AppKitAccessibility> kept = toHashMap(nodes.Map(static node => node.Key).Map(key =>
+            (key, _elements.Find(key).IfNone(() => new AppKitAccessibility(act => Sent(new InputEvent.Perform(act, new Target.Element(key))))))));
         Func<AccessibilityNode, NSObject> element = node => _placed.Controls.Find(node.Key).Map(static NSObject (slot) => slot.Control.View).IfNone(() => kept[node.Key]);
         HashMap<Key, AccessibilityNode> parents = tree.Parents;
         Option<TextSession> entering = _entering.Bind(static held => held.Client.Session);
         _elements.Filter((key, _) => !kept.ContainsKey(key)).Iter(static (_, gone) => gone.Dispose());
         (_tree, _elements, _spoken) = (tree, kept, tree.Roots.Map(element));
-        tree.Flattened.Iter(node => {
+        nodes.Iter(node => {
             (NSObject parent, SKPoint origin) = parents.Find(node.Key).Map(held => (element(held), held.Frame.Location)).IfNone((this, SKPoint.Empty));
             kept[node.Key].Voiced(node, parent, origin, node.Children.Map(element), entering, tree.Format);
         });
@@ -175,32 +183,43 @@ internal sealed class AppKitPaneView : NSView {
         });
     }
 
-    internal Unit Lifted(PaneChange.Lifted lifted, AppKitTransfer transfer, Option<NSImage> preview)
-        => _dragged.Iter(dragged => ignore(BeginDraggingSession(transfer.Items(lifted, preview), dragged, transfer)));
+    internal Fin<Unit> Lifted(PaneChange.Lifted lifted, AppKitTransfer transfer, Option<NSImage> preview) {
+        using NSImage? image = preview.Match<NSImage?>(Some: static held => held, None: static () => null);
+        return from dragged in _dragged.ToFin(Fault.Of(UIReason.Missing, lifted.Pane))
+               from items in transfer.Items(lifted, preview)
+               from session in Optional(BeginDraggingSession(items, dragged, transfer)).ToFin(Fault.Of(UIReason.Refused, lifted.Pane))
+               select unit;
+    }
 
-    internal Option<(AppKitPaneView Pane, ICAMetalDrawable Drawable, GraphiteTarget Target)> Framed(Func<bool, Painter> painter)
-        => from painting in _painting
-           from drawable in Optional(_metal.NextDrawable())
-           let scale = (float)_metal.ContentsScale
-           let origin = Bounds.Location
-           let format = Formatted(painting.Extended)
-           select (this, drawable, new GraphiteTarget(drawable.Texture, format.Color, format.Skia, canvas => {
-               canvas.Scale(scale);
-               canvas.Translate(-(float)origin.X, -(float)origin.Y);
-               ignore(painter(painting.Extended).Draw(canvas, painting, []).RunSafe());
-           }));
+    internal Option<(AppKitPaneView Pane, ICAMetalDrawable Drawable, GraphiteTarget Target)> Framed(IMTLDevice device, Func<bool, Painter> painter) {
+        _metal.Device = device;
+        return from painting in _painting
+               from drawable in Optional(_metal.NextDrawable())
+               let scale = (float)_metal.ContentsScale
+               let origin = Bounds.Location
+               let format = Formatted(painting.Extended)
+               select (this, drawable, new GraphiteTarget(drawable.Texture, format.Color, format.Skia, canvas => {
+                   canvas.Scale(scale);
+                   canvas.Translate(-(float)origin.X, -(float)origin.Y);
+                   painter(painting.Extended).Draw(canvas, painting, []).Run();
+               }));
+    }
 
-    internal Unit Shown() {
-        (Stale, Shifted) = (false, false);
+    internal void Shown() {
+        _references++;
+        (_stale, Shifted) = (false, false);
         _metal.PresentsWithTransaction = false;
-        return unit;
+    }
+
+    internal void Relinquish() {
+        if (--_references == 0) Dispose();
     }
 
     private PlacedControls<(Control Control, NSView Clip, NSView View)> Slots()
         => new(
             (slot, at, node) => IO.lift(() => _held.ToFin(Fault.Of(UIReason.Missing, slot))).Bind(held => held.Host.Native(slot, node)).Bind(control => IO.lift(() => {
                 control.AttachNative();
-                return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(UIReason.Refused, slot)).Map(view => {
+                return Optional(Runtime.GetNSObject<NSView>(control.NativeHandle)).ToFin(Fault.Of(UIReason.Refused, slot)).MapFail(error => fun(control.DetachNative)().Return(error)).Map(view => {
                     NSView clip = new() { ClipsToBounds = true };
                     clip.AddSubview(view);
                     AddSubview(clip);
@@ -223,32 +242,31 @@ internal sealed class AppKitPaneView : NSView {
     // --- [KEYS]
 
     internal static KeyModifiers Modifiers(NSEventModifierMask flags)
-        => Seq(
-                (Mask: NSEventModifierMask.CommandKeyMask, Flag: KeyModifiers.Primary),
-                (Mask: NSEventModifierMask.AlternateKeyMask, Flag: KeyModifiers.Option),
-                (Mask: NSEventModifierMask.ShiftKeyMask, Flag: KeyModifiers.Shift),
-                (Mask: NSEventModifierMask.ControlKeyMask, Flag: KeyModifiers.Control))
-            .Filter(row => flags.HasFlag(row.Mask))
-            .Fold(KeyModifiers.None, static (held, row) => held | row.Flag);
+        => (flags.HasFlag(NSEventModifierMask.CommandKeyMask) ? KeyModifiers.Primary : KeyModifiers.None)
+            | (flags.HasFlag(NSEventModifierMask.AlternateKeyMask) ? KeyModifiers.Option : KeyModifiers.None)
+            | (flags.HasFlag(NSEventModifierMask.ShiftKeyMask) ? KeyModifiers.Shift : KeyModifiers.None)
+            | (flags.HasFlag(NSEventModifierMask.ControlKeyMask) ? KeyModifiers.Control : KeyModifiers.None);
 
     internal static Option<(KeyName Key, KeyModifiers Modifiers)> Keyed(NSEvent theEvent)
-        => toSeq(theEvent.CharactersIgnoringModifiers).Head.Map(static KeyName (written) => (NSFunctionKey)written switch {
-            >= NSFunctionKey.F1 and <= NSFunctionKey.F24 => ConsoleKey.F1 + (written - (char)NSFunctionKey.F1),
-            _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
-        }).Map(key => (key, Modifiers(theEvent.ModifierFlags)));
+        => theEvent.CharactersIgnoringModifiers switch {
+            [var written, ..] => Some<(KeyName, KeyModifiers)>(((NSFunctionKey)written switch {
+                >= NSFunctionKey.F1 and <= NSFunctionKey.F24 => ConsoleKey.F1 + (written - (char)NSFunctionKey.F1),
+                _ => s_named.Find(written).Match(Some: static KeyName (named) => named, None: () => written),
+            }, Modifiers(theEvent.ModifierFlags))),
+            _ => None,
+        };
 
-    internal bool Struck(NSEvent theEvent)
-        => Keyed(theEvent).Exists(keyed => Sent(new InputEvent.Pressed(keyed.Key) { Modifiers = keyed.Modifiers, Repeated = theEvent.IsARepeat }));
+    private bool Struck(NSEvent theEvent) => _held.Exists(held => held.Host.Chorded(theEvent));
 
     public override bool AcceptsFirstResponder() => Focused || _entering.IsSome;
 
-    public override NSTextInputContext? InputContext => _entering.Map(static held => held.Context).ValueUnsafe();
+    public override NSTextInputContext? InputContext => _entering.Match<NSTextInputContext?>(Some: static held => held.Context, None: static () => null);
 
     public override void KeyDown(NSEvent theEvent)
         => Routed(_entering.Exists(held => held.Context.HandleEvent(theEvent)) || Struck(theEvent), theEvent, static (below, held) => below.KeyDown(held));
 
     public override void KeyUp(NSEvent theEvent)
-        => Routed(Keyed(theEvent).Exists(keyed => Sent(new InputEvent.Released(keyed.Key) { Modifiers = keyed.Modifiers })), theEvent, static (below, held) => below.KeyUp(held));
+        => Routed(_held.Exists(held => held.Host.Released(Modifiers(theEvent.ModifierFlags), theEvent.KeyCode)), theEvent, static (below, held) => below.KeyUp(held));
 
     public override void FlagsChanged(NSEvent theEvent) {
         _hovered.Iter(at => ignore(Sent(new InputEvent.Hover(at) { Modifiers = Modifiers(theEvent.ModifierFlags) })));
@@ -291,14 +309,15 @@ internal sealed class AppKitPaneView : NSView {
 
     public override void OtherMouseUp(NSEvent theEvent) => Pointed(theEvent, EditPhase.Commit, PointerButton.Auxiliary, static (below, held) => below.OtherMouseUp(held));
 
-    public override void MouseMoved(NSEvent theEvent) {
-        _hovered = At(theEvent.LocationInWindow);
-        Routed(Sent(new InputEvent.Hover(_hovered) { Modifiers = Modifiers(theEvent.ModifierFlags) }), theEvent, static (below, held) => below.MouseMoved(held));
-    }
+    public override void MouseEntered(NSEvent theEvent) => Hovered(theEvent, At(theEvent.LocationInWindow), static (below, held) => below.MouseEntered(held));
 
-    public override void MouseExited(NSEvent theEvent) {
-        _hovered = None;
-        Routed(Sent(new InputEvent.Hover(None) { Modifiers = Modifiers(theEvent.ModifierFlags) }), theEvent, static (below, held) => below.MouseExited(held));
+    public override void MouseMoved(NSEvent theEvent) => Hovered(theEvent, At(theEvent.LocationInWindow), static (below, held) => below.MouseMoved(held));
+
+    public override void MouseExited(NSEvent theEvent) => Hovered(theEvent, None, static (below, held) => below.MouseExited(held));
+
+    private void Hovered(NSEvent theEvent, Option<SKPoint> at, Action<NSResponder, NSEvent> passed) {
+        _hovered = at;
+        Routed(Sent(new InputEvent.Hover(at) { Modifiers = Modifiers(theEvent.ModifierFlags) }), theEvent, passed);
     }
 
     public override void ScrollWheel(NSEvent theEvent)
@@ -327,14 +346,33 @@ internal sealed class AppKitPaneView : NSView {
             theEvent,
             static (below, held) => below.RotateWithEvent(held));
 
-    public override void PressureChange(NSEvent pressureChangeEvent)
-        => Routed(Stroked(pressureChangeEvent, new Stylus(Fraction.Clamped(pressureChangeEvent.Pressure), Vector2.Zero, _eraser)), pressureChangeEvent, static (below, held) => below.PressureChange(held));
+    public override void PressureChange(NSEvent pressureChangeEvent) {
+        SKPoint at = At(pressureChangeEvent.LocationInWindow);
+        KeyModifiers modifiers = Modifiers(pressureChangeEvent.ModifierFlags);
+        bool deep = pressureChangeEvent.Stage == 2 && pressureChangeEvent.StageTransition > 0;
+        bool crossed = deep && !_deep;
+        _deep = deep || (_deep && pressureChangeEvent.Stage == 2);
+        _dragged = _dragged.Filter(_ => !crossed);
+        Routed(
+            crossed switch {
+                true => ignore(Sent(new InputEvent.Pointer(EditPhase.Cancel, new PointerSample(at), PointerButton.Primary, 0) { Modifiers = modifiers }))
+                    .Return(Sent(new InputEvent.Perform(Act.ShowMenu, new Target.At(at)) { Modifiers = modifiers })),
+                false => Stroked(at, modifiers, pressureChangeEvent.Pressure, Vector2.Zero),
+            },
+            pressureChangeEvent,
+            static (below, held) => below.PressureChange(held));
+    }
 
     public override void TabletPoint(NSEvent theEvent)
         => Routed(
-            Stroked(theEvent, new Stylus(Fraction.Clamped(theEvent.Pressure), new Vector2((float)theEvent.Tilt.X, (float)theEvent.Tilt.Y), _eraser)),
+            Stroked(At(theEvent.LocationInWindow), Modifiers(theEvent.ModifierFlags), theEvent.Pressure, new Vector2((float)theEvent.Tilt.X, (float)theEvent.Tilt.Y)),
             theEvent,
             static (below, held) => below.TabletPoint(held));
+
+    public override void TabletProximity(NSEvent theEvent) {
+        _eraser = theEvent.PointingDeviceType is NSPointingDeviceType.Eraser;
+        base.TabletProximity(theEvent);
+    }
 
     private static EditPhase Phased(NSEventPhase phase)
         => phase switch {
@@ -351,13 +389,14 @@ internal sealed class AppKitPaneView : NSView {
 
     private bool Sent(InputEvent input) => _held.Exists(held => held.Host.Sent(new HostSignal.Received(held.Key, input)));
 
-    private bool Stroked(NSEvent theEvent, Stylus stylus)
-        => Sent(new InputEvent.Pointer(EditPhase.Step, new PointerSample(At(theEvent.LocationInWindow)) { Stylus = stylus }, PointerButton.Primary, 0) { Modifiers = Modifiers(theEvent.ModifierFlags) });
+    private bool Stroked(SKPoint at, KeyModifiers modifiers, float pressure, Vector2 tilt)
+        => Sent(new InputEvent.Pointer(EditPhase.Step, new PointerSample(at) { Stylus = new Stylus(Fraction.Clamped(pressure), tilt, _eraser) }, PointerButton.Primary, 0) { Modifiers = modifiers });
 
     private void Pointed(NSEvent theEvent, EditPhase phase, PointerButton button, Action<NSResponder, NSEvent> passed) {
         NSEventSubtype kind = (NSEventSubtype)theEvent.Subtype;
         _eraser = kind switch { NSEventSubtype.TabletProximity => theEvent.PointingDeviceType is NSPointingDeviceType.Eraser, _ => _eraser };
-        _dragged = theEvent;
+        _deep = _deep && phase == EditPhase.Step;
+        _dragged = phase == EditPhase.Commit ? None : Some(theEvent);
         Routed(
             Sent(new InputEvent.Pointer(
                 phase,

@@ -14,93 +14,93 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_rhino_localizer_kind : uint32_t {
-    rasm_rhino_localizer_kind_control,
-    rasm_rhino_localizer_kind_sphere,
-    rasm_rhino_localizer_kind_cylinder,
-    rasm_rhino_localizer_kind_box,
-    rasm_rhino_localizer_kind_plane,
-    rasm_rhino_localizer_kind_convex
-} rasm_rhino_localizer_kind;
+typedef enum rhino_localizer_kind : uint32_t {
+    rhino_localizer_kind_control,
+    rhino_localizer_kind_sphere,
+    rhino_localizer_kind_cylinder,
+    rhino_localizer_kind_box,
+    rhino_localizer_kind_plane,
+    rhino_localizer_kind_convex
+} rhino_localizer_kind;
 
-typedef enum rasm_rhino_control_kind : uint32_t { rasm_rhino_control_kind_cage, rasm_rhino_control_kind_curves, rasm_rhino_control_kind_surfaces } rasm_rhino_control_kind;
+typedef enum rhino_control_kind : uint32_t { rhino_control_kind_cage, rhino_control_kind_curves, rhino_control_kind_surfaces } rhino_control_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 // --- [CAGES]
 
-typedef struct rasm_rhino_cage {
-    rasm_rhino_xform unit_to_world;
+typedef struct rhino_cage {
+    rhino_xform unit_to_world;
     int32_t order[3];
     int32_t cv_count[3];
     bool rational;
     uint8_t reserved[7];
-} rasm_rhino_cage;
+} rhino_cage;
 
-typedef struct rasm_rhino_cage_definition {
-    rasm_rhino_cage dimensions;
+typedef struct rhino_cage_definition {
+    rhino_cage dimensions;
     const double* _Nullable homogeneous_points;
     size_t coordinate_count;
     const double* _Nullable knots;
     size_t knot_count;
     const uint8_t* _Nullable localizers;
     size_t localizer_size;
-} rasm_rhino_cage_definition;
+} rhino_cage_definition;
 
 // --- [CONTROLS]
 
-typedef struct rasm_rhino_control_pair {
+typedef struct rhino_control_pair {
     const void* origin;
     const void* target;
-} rasm_rhino_control_pair;
+} rhino_control_pair;
 
-typedef union rasm_rhino_control_geometry {
-    rasm_rhino_cage_definition cage;
-    rasm_rhino_control_pair pair;
-} rasm_rhino_control_geometry;
+typedef union rhino_control_geometry {
+    rhino_cage_definition cage;
+    rhino_control_pair pair;
+} rhino_control_geometry;
 
-typedef struct rasm_rhino_control_definition {
-    rasm_rhino_control_kind kind;
+typedef struct rhino_control_definition {
+    rhino_control_kind kind;
     uint32_t reserved;
-    rasm_rhino_control_geometry geometry;
-} rasm_rhino_control_definition;
+    rhino_control_geometry geometry;
+} rhino_control_definition;
 
-typedef struct rasm_rhino_convex_region {
-    const rasm_rhino_plane* _Nullable planes;
+typedef struct rhino_convex_region {
+    const rhino_plane* _Nullable planes;
     size_t count;
-} rasm_rhino_convex_region;
+} rhino_convex_region;
 
-typedef union rasm_rhino_localizer_shape {
-    rasm_rhino_point center;
-    rasm_rhino_line axis;
-    rasm_rhino_bounding_box box;
-    rasm_rhino_plane plane;
-    rasm_rhino_convex_region convex;
-} rasm_rhino_localizer_shape;
+typedef union rhino_localizer_shape {
+    rhino_point center;
+    rhino_line axis;
+    rhino_bounding_box box;
+    rhino_plane plane;
+    rhino_convex_region convex;
+} rhino_localizer_shape;
 
-typedef struct rasm_rhino_localizer {
-    rasm_rhino_localizer_kind kind;
+typedef struct rhino_localizer {
+    rhino_localizer_kind kind;
     uint32_t reserved;
     double support_distance;
     double falloff_distance;
-    rasm_rhino_localizer_shape shape;
-} rasm_rhino_localizer;
+    rhino_localizer_shape shape;
+} rhino_localizer;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [CAGES]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_cage_read(const void* geometry, rasm_rhino_cage* cage, void* homogeneous_points, void* knots, void* _Nullable localizers);
+[[gnu::nothrow]] rhino_status rhino_cage_read(const void* geometry, rhino_cage* cage, void* homogeneous_points, void* knots, void* _Nullable localizers);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_cage_refine(
-    const rasm_rhino_cage_definition* definition, int32_t direction, double knot, int32_t multiplicity, rasm_rhino_cage* cage, void* homogeneous_points, void* knots);
+[[gnu::nothrow]] rhino_status rhino_cage_refine(
+    const rhino_cage_definition* definition, int32_t direction, double knot, int32_t multiplicity, rhino_cage* cage, void* homogeneous_points, void* knots);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_cage_section_create(const rasm_rhino_cage_definition* definition, int32_t direction, double parameter, void* _Nullable* _Nonnull surface);
+[[gnu::nothrow]] rhino_status rhino_cage_section_create(const rhino_cage_definition* definition, int32_t direction, double parameter, void* _Nullable* _Nonnull surface);
 
 // --- [CONTROLS]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_morph_control_create(
-    const rasm_rhino_control_definition* definition, const rasm_rhino_localizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
+[[gnu::nothrow]] rhino_status rhino_morph_control_create(
+    const rhino_control_definition* definition, const rhino_localizer* _Nullable localizers, size_t count, void* _Nullable* _Nonnull control);
 
 #pragma clang assume_nonnull end
 

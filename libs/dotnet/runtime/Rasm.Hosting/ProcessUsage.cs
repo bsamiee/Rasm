@@ -4,39 +4,48 @@ using System.Runtime.Versioning;
 
 namespace Rasm.Hosting;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed partial record ProcessUsage(int ProcessId, long Peak, long Resident, NodaTime.Duration User, NodaTime.Duration System) {
+public static partial class ProcessUsage {
+    public static IO<(int ProcessId, long PeakBytes, long ResidentBytes, Option<long> FootprintBytes, NodaTime.Duration User, NodaTime.Duration System)> Read(Option<int> processId = default)
+        => IO.lift(() => processId.IfNone(static () => Environment.ProcessId)).Bind(id => OperatingSystem.IsMacOS()
+            ? IO.lift(() => proc_pid_rusage(id, flavor: 4, out ResourceUsage usage) switch {
+                0 => Timebase.Clock.Map(clock => (
+                    id, long.CreateSaturating(usage.LifetimeMaxFootprint), long.CreateSaturating(usage.ResidentSize), Some(long.CreateSaturating(usage.Footprint)),
+                    clock.Elapsed(usage.UserTime), clock.Elapsed(usage.SystemTime))),
+                _ => HostingReason.Refusal(nameof(proc_pid_rusage)),
+            })
+            : IO.lift(() => {
+                using Process process = Process.GetProcessById(id);
+                return (id, process.PeakWorkingSet64, process.WorkingSet64, Option<long>.None, process.UserProcessorTime.ToDuration(), process.PrivilegedProcessorTime.ToDuration());
+            }));
 
-    // --- [READS]
-
-    public static IO<ProcessUsage> Current => Of(Environment.ProcessId);
-
-    public static IO<ProcessUsage> Of(int processId)
-        => (from process in use(() => Process.GetProcessById(processId))
-            from memory in OperatingSystem.IsMacOS() ? Footprints(processId) : IO.lift(() => (Peak: process.PeakWorkingSet64, Resident: process.WorkingSet64))
-            select new ProcessUsage(processId, memory.Peak, memory.Resident, process.UserProcessorTime.ToDuration(), process.PrivilegedProcessorTime.ToDuration())).Bracket();
+    // --- [DARWIN]
 
     [SupportedOSPlatform("macos")]
-    private static IO<(long Peak, long Resident)> Footprints(int processId)
-        => IO.lift(() => proc_pid_rusage(processId, RUSAGE_INFO.V4, out ResourceUsage usage) switch {
-            0 => Fin.Succ((Peak: long.CreateSaturating(usage.LifetimeMaxFootprint), Resident: long.CreateSaturating(usage.Footprint))),
-            _ => HostingReason.Refusal,
-        });
+    private readonly record struct Timebase(uint Numerator, uint Denominator) {
+        internal static Fin<Timebase> Clock { get; } = mach_timebase_info(out Timebase scale) switch {
+            0 => scale,
+            var status => new HostingReason.Refused(nameof(mach_timebase_info), status),
+        };
 
-    // --- [NATIVES]
-
-    private enum RUSAGE_INFO {
-        V4 = 4,
+        internal NodaTime.Duration Elapsed(ulong ticks) => NodaTime.Duration.FromNanoseconds((Int128)ticks * Numerator / Denominator);
     }
 
     [StructLayout(LayoutKind.Explicit, Size = 296)]
     private readonly struct ResourceUsage {
+        [FieldOffset(16)] public readonly ulong UserTime;
+        [FieldOffset(24)] public readonly ulong SystemTime;
+        [FieldOffset(64)] public readonly ulong ResidentSize;
         [FieldOffset(72)] public readonly ulong Footprint;
         [FieldOffset(240)] public readonly ulong LifetimeMaxFootprint;
     }
 
+    [LibraryImport("/usr/lib/libSystem.B.dylib")]
+    [SupportedOSPlatform("macos")]
+    private static partial int mach_timebase_info(out Timebase scale);
+
     [LibraryImport("/usr/lib/libSystem.B.dylib", SetLastError = true)]
     [SupportedOSPlatform("macos")]
-    private static partial int proc_pid_rusage(int pid, RUSAGE_INFO flavor, out ResourceUsage buffer);
+    private static partial int proc_pid_rusage(int pid, int flavor, out ResourceUsage buffer);
 }

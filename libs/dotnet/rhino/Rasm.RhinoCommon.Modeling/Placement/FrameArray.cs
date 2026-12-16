@@ -27,45 +27,60 @@ public closed record FrameArray {
     // --- [STATIONS]
 
     public Fin<Seq<Station>> Stations(Tolerances tolerances)
-        => Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, this).Bind(_ => this switch {
-            Through { At: var at } => Indexed(at),
-            Linear { Start: var start, Step: var step, Count: var count } => Indexed(toSeq(Range(0, count)).Map(at => start with { Origin = start.Origin + step * at }).Strict()),
-            Grid { Start: var start, Axes: var axes } => Fault.Unless(axes.ForAll(static axis => axis.Count > 0), RhinoReason.OutOfRange, axes.Map(static axis => axis.Count))
-                .Map(_ => Indexed(axes.Fold(Seq(Vector3d.Zero), static (offsets, axis) => toSeq(Range(0, axis.Count)).Bind(at => offsets.Map(offset => offset + axis.Step * at)))
-                    .Map(offset => start with { Origin = start.Origin + offset }).Strict())),
-            Polar { Start: var start, Axis: var axis, Count: var count, Sweep: var sweep } =>
-                from finite in Fault.Unless(double.IsFinite(sweep), RhinoReason.OutOfRange, sweep)
-                let turn = (double.Abs(sweep) >= double.Tau - RhinoMath.ZeroTolerance, count) switch {
-                    (true, _) => sweep / count,
-                    (false, > 1) => sweep / (count - 1),
-                    (false, _) => 0d,
-                }
-                from planes in Products.Each(toSeq(Range(0, count)).Map(at => Transform.Rotation(turn * at, axis.Direction, axis.From)), (rotation, index) =>
-                    Conversions.Present(new Plane(rotation * start.Origin, rotation * start.XAxis, rotation * start.YAxis)).ToFin(Fault.Of(RhinoReason.Declined, rotation, index)))
-                select Indexed(planes),
+        => this switch {
+            Through through => Indexed(through.At),
+            Linear linear => new Grid(linear.Start, [(linear.Step, linear.Count)]).Stations(tolerances),
+            Grid grid =>
+                from axes in Products.Each(grid.Axes, static (axis, index) =>
+                    Fault.Unless(axis.Count > 0, RhinoReason.OutOfRange, axis.Count, index)
+                        .Bind(_ => Fault.Unless(axis.Step.IsValid, RhinoReason.Invalid, axis.Step, index)).Map(_ => axis))
+                let offsets = axes.Fold(Seq(Vector3d.Zero), static (prior, axis) =>
+                    toSeq(Range(0, axis.Count)).Bind(at => prior.Map(offset => offset + axis.Step * at)))
+                from stations in Indexed(offsets.Map(offset => grid.Start with { Origin = grid.Start.Origin + offset }).Strict())
+                select stations,
+            Polar polar =>
+                from finite in Fault.Unless(polar.Count > 0 && double.IsFinite(polar.Sweep), RhinoReason.OutOfRange, polar)
+                from valid in Fault.Unless(polar.Axis.IsValid && polar.Start.IsValid, RhinoReason.Invalid, polar)
+                let divisions = double.Abs(polar.Sweep) >= double.Tau - RhinoMath.ZeroTolerance ? polar.Count : polar.Count - 1
+                let turn = divisions > 0 ? polar.Sweep / divisions : 0d
+                from stations in Indexed(toSeq(Range(0, polar.Count)).Map(index => {
+                    Plane frame = polar.Start;
+                    return frame.Rotate(turn * index, polar.Axis.UnitTangent, polar.Axis.From) ? frame : Plane.Unset;
+                }).Strict())
+                select stations,
             Along { Rail: var rail, Spacing: var spacing } =>
                 from at in spacing.Normalized(tolerances, rail.Path)
                 from frames in rail.Alignment.Frames(rail.Path, at.Map(static row => row.Parameter))
-                select at.Zip(frames, static (row, frame) => new Station(row.Parameter, row.Normalized, frame)).Strict(),
+                from stations in Products.Each(frames, (frame, index) => Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame, index)
+                    .Map(_ => new Station(at[index].Parameter, at[index].Normalized, frame)))
+                select stations,
             OnSurface { Surface: var surface, At: var at } => Products.Each(at, (uv, index) =>
-                Fault.Unless(surface.FrameAt(uv.X, uv.Y, out Plane frame), RhinoReason.Declined, uv, index).Map(_ => frame)).Map(Indexed),
-        });
+                Fault.Unless(surface.FrameAt(uv.X, uv.Y, out Plane frame), RhinoReason.Declined, uv, index).Map(_ => frame)).Bind(Indexed),
+        };
 
     public Fin<Seq<(Station Station, Transform Xform)>> Placements(Tolerances tolerances, Plane basis, LawPlacement placement)
-        => Stations(tolerances).Map(stations => stations.Map(station => (Station: station, Xform: placement.At(basis, station.Frame, station.Normalized))).Strict());
+        => Stations(tolerances).Bind(stations => Products.Each(stations, (station, index) => {
+            Transform xform = placement.At(basis, station.Frame, station.Normalized);
+            return Fault.Unless(xform.IsValid, RhinoReason.Invalid, xform, index).Map(_ => (station, xform));
+        }));
 
-    private static Seq<Station> Indexed(Seq<Plane> planes)
-        => planes.Map((plane, index) => new Station(index, planes.Count switch {
-            > 1 => index / (planes.Count - 1d),
-            _ => 0d,
-        }, plane)).Strict();
+    private static Fin<Seq<Station>> Indexed(Seq<Plane> planes)
+        => Products.Each(planes, (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)
+            .Map(_ => new Station(index, planes.Count > 1 ? index / (planes.Count - 1d) : 0d, plane)));
 }
 
 public sealed record Arrayed(FrameArray Frames, Plane Basis) : IOperation<GeometryBase, Shapes<GeometryBase>> {
     public LawPlacement Placement { get; init; } = new();
 
     public IO<Shapes<GeometryBase>> Run(Conditions conditions, GeometryBase subject)
-        => Products.OnGeometry([subject], IO.lift(() => Frames.Placements(conditions.Tolerances, Basis, Placement))
-            .Bind(placed => Products.Transfer(placed.Map(row => EditStage.Geometry<GeometryBase>().Apply(subject, [Step.Transformed<GeometryBase>(row.Xform)]))))
+        => Products.OnGeometry(Frames switch {
+            FrameArray.Along along => [subject, along.Rail.Path],
+            FrameArray.OnSurface grid => [subject, grid.Surface],
+            FrameArray.Through or FrameArray.Linear or FrameArray.Grid or FrameArray.Polar => [subject],
+        }, IO.lift(() => Frames.Placements(conditions.Tolerances, Basis, Placement))
+            .Bind(placed => {
+                EditStage<GeometryBase> stage = EditStage.Geometry<GeometryBase>();
+                return Products.Transfer(placed.Map(row => stage.Apply(subject, [Step.Transformed<GeometryBase>(row.Xform)])));
+            })
             .Map(static copies => new Shapes<GeometryBase>(copies)));
 }

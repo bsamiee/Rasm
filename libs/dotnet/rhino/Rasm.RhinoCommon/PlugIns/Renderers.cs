@@ -26,13 +26,15 @@ namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record SaveType(FileExtension Extension, string Description, Func<RenderWindow, FilePath, bool, IO<Unit>> Write);
+public sealed record SaveType(IterableNE<FileExtension> Extensions, string Description, Func<RenderWindow, FilePath, bool, IO<Unit>> Write);
 
 public sealed record RendererDefinition {
     public required PlugInDefinition PlugIn { get; init; }
     public required RenderEngine Engine { get; init; }
-    public Seq<RenderPlugIn.RenderFeature> Features { get; init; }
+    public Seq<RenderPlugIn.RenderFeature> Features { get; init; } = [RenderPlugIn.RenderFeature.RenderWindow, RenderPlugIn.RenderFeature.RenderInWindow];
     public Seq<SaveType> SaveTypes { get; init; }
+    public Func<Seq<Guid>, Seq<Guid>> ContentTypes { get; init; } = identity;
+    public Func<Seq<Guid>, Seq<Guid>> RenderSections { get; init; } = identity;
     public Seq<HostView.Tab> Tabs { get; init; }
     public Seq<HostView.Pane> Panes { get; init; }
     public Seq<HostView.Section> SettingsSections { get; init; }
@@ -51,8 +53,14 @@ public sealed class RenderBody {
 
     private readonly RenderPlugIn _host;
     private readonly RendererDefinition _definition;
+    private readonly FrozenDictionary<Guid, string> _channels;
+    private readonly FrozenSet<RenderPlugIn.RenderFeature> _features;
 
-    internal RenderBody(RenderPlugIn host, RendererDefinition definition) => (_host, _definition) = (host, definition);
+    internal RenderBody(RenderPlugIn host, RendererDefinition definition) {
+        (_host, _definition) = (host, definition);
+        _channels = definition.Engine.RenderChannels.OfType<RenderChannel.Custom>().ToFrozenDictionary(static channel => channel.Id, static channel => channel.Name);
+        _features = definition.Features.Append(RenderPlugIn.RenderFeature.RenderBlowup).ToFrozenSet();
+    }
 
     // --- [RENDERING]
 
@@ -71,10 +79,10 @@ public sealed class RenderBody {
         }), fastPreview);
 
     private Result Rendered(RhinoDoc doc, RunMode mode, RenderStart start, bool preview)
-        => Session.Run(EnginePipeline.Start(doc, _definition.Engine, start, mode, preview).Map(static _ => unit).ToResult(), $"{nameof(RenderPlugIn)}.{nameof(Render)}")
+        => Session.Run(EnginePipeline.Start(doc, _definition.Engine, start, mode, preview).Map(unit).ToResult(), $"{nameof(RenderPlugIn)}.{nameof(Render)}")
             .IfFail(Result.Failure);
 
-    public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => feature is RenderPlugIn.RenderFeature.RenderBlowup || _definition.Features.Exists(held => held == feature);
+    public bool SupportsFeature(RenderPlugIn.RenderFeature feature) => _features.Contains(feature);
 
     public void OnSetCurrent(bool current) => ignore(Session.Run(current ? _definition.Engine.Entered : _definition.Engine.Left));
 
@@ -87,13 +95,7 @@ public sealed class RenderBody {
     public Guid? InitialChannelToDisplay => _definition.Engine.InitialChannel.Map(static channel => channel.Id).ToNullable();
 
     public string CustomChannelName(Guid id)
-        => Conversions.Unset(_definition.Engine.RenderChannels
-            .Choose(static channel => channel switch {
-                RenderChannel.Custom custom => Some(custom),
-                RenderChannel.Standard => Option<RenderChannel.Custom>.None,
-            })
-            .Find(custom => custom.ChannelId == id)
-            .Map(static custom => LocalText.Of(custom.Name).Local));
+        => _channels.TryGetValue(id, out string? name) ? LocalText.Of(name).Local : string.Empty;
 
     // --- [CONTENT]
 
@@ -102,18 +104,20 @@ public sealed class RenderBody {
     public bool AllowChooseContent(RenderContent content) => _definition.Engine.Choosable(content);
 
     public Func<IEnumerable<Guid>, List<Guid>> UiContentTypes
-        => inherited => [.. inherited, .. Session.Run(Products.Acquired(Products.Many(RenderContentType.GetAllAvailableTypes))
-            .Map(types => types.Filter(type => type.PlugInId == _host.Id).Map(static type => type.Id).Strict())).IfFail(Seq<Guid>())];
+        => inherited => [.. _definition.ContentTypes(toSeq(inherited.Concat(Session.Run(
+            Products.Acquired(Products.Many(RenderContentType.GetAllAvailableTypes, minimum: 0))
+                .Map(types => types.Filter(type => type.PlugInId == _host.Id).Map(static type => type.Id).Strict())).IfFail(Seq<Guid>())).Distinct()))];
+
+    public Func<IEnumerable<Guid>, List<Guid>> RenderSettingsSections => inherited => [.. _definition.RenderSections(toSeq(inherited))];
 
     // --- [DECALS]
 
     public bool SupportsEditProperties => _definition.Engine.Decals.IsSome;
 
-    public (bool Shown, List<NamedValue> Properties) ShowDecalProperties(IEnumerable<NamedValue> properties)
-        => Session.Run(_definition.Engine.Decals
-                .Map(decals => decals.Edit(toSeq(properties).Strict()).Map(static edited => (Shown: true, Properties: edited.ToList())))
-                .IfNone(() => IO.pure((Shown: false, Properties: properties.ToList()))))
-            .IfFail(_ => (false, properties.ToList()));
+    public (bool Shown, List<NamedValue> Properties) ShowDecalProperties(List<NamedValue> properties)
+        => Session.Run(_definition.Engine.Decals.Traverse(decals => decals.Edit(toSeq(properties).Strict())).As())
+            .IfFail(Option<Seq<NamedValue>>.None)
+            .Match(Some: static edited => (true, edited.ToList()), None: () => (false, properties));
 
     public void InitializeDecalProperties(ICollection<NamedValue> properties) => ignore(_definition.Engine.Decals.Iter(decals => decals.Defaults.Iter(properties.Add)));
 
@@ -148,7 +152,7 @@ public sealed class RenderBody {
 
     public void RegisterCustomRenderSaveFileTypes(CustomRenderSaveFileTypes types)
         => ignore(Session.Run(_definition.SaveTypes.MapM(type => IO.lift(() => types.RegisterFileType(
-            Seq(type.Extension.To().TrimStart('.')),
+            type.Extensions.Map(static extension => extension.Name),
             LocalText.Of(type.Description).Local,
             (fileName, includeAlpha, window) => Session.Run(IO.lift(FilePath.From(fileName)).Bind(path => type.Write(window, path, includeAlpha)).Map(static _ => true)).IfFail(alternative: false))))));
 
@@ -156,11 +160,12 @@ public sealed class RenderBody {
 
     public RenderPlugIn.PreviewRenderTypes? PreviewRenderType => _definition.Preview.Map(static provider => provider.Type).ToNullable();
 
-    public void CreatePreview(CreatePreviewEventArgs args)
-        => ignore(Session.Run(_definition.Preview.Traverse(provider => provider.Content(args).Bind(image => IO.lift(() => image.Iter(bitmap => args.PreviewImage = bitmap)))).As()));
+    public void CreatePreview(CreatePreviewEventArgs args) => Preview(provider => provider.Content(args), bitmap => args.PreviewImage = bitmap);
 
-    public void CreateTexture2dPreview(CreateTexture2dPreviewEventArgs args)
-        => ignore(Session.Run(_definition.Preview.Traverse(provider => provider.Texture(args).Bind(image => IO.lift(() => image.Iter(bitmap => args.PreviewImage = bitmap)))).As()));
+    public void CreateTexture2dPreview(CreateTexture2dPreviewEventArgs args) => Preview(provider => provider.Texture(args), bitmap => args.PreviewImage = bitmap);
+
+    private void Preview(Func<PreviewProvider, IO<Option<Bitmap>>> render, Action<Bitmap> publish)
+        => ignore(Session.Run(_definition.Preview.Traverse(provider => render(provider).Bind(image => IO.lift(() => image.Iter(publish)))).As()));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

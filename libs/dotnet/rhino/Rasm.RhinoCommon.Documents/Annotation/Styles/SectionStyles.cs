@@ -1,6 +1,7 @@
 using System.Drawing;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rhino;
 using Rhino.DocObjects;
@@ -56,16 +57,17 @@ public sealed class SectionStyles : Table<SectionStyle> {
     public static Step<SectionStyle> SetBoundary(Seq<Step<Linetype>> linetype)
         => Step.Write<SectionStyle>(style =>
             (from fresh in use(static () => new Linetype())
-             from written in EditStage.InPlace<Linetype>().Apply(fresh, linetype)
+             from written in Products.Retained(fresh, EditStage.InPlace<Linetype>().Apply(fresh, linetype))
              from held in IO.lift(() => style.SetBoundaryLinetype(written))
              select held).Bracket());
 
     // --- [STANDARD]
 
-    public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines)
-        => new(StyleSets.Sized("ISO 128 section", lines.Width(LineRole.Cut.Weight)), [
+    public static RowSpec<SectionStyle> Standard(RhinoDoc doc, LineGroup lines) {
+        LineWidth boundary = lines.Width(LineRole.Cut.Weight);
+        return new(StyleSets.Sized("ISO 128 section", boundary), [
             Step.Write<SectionStyle>(style => IO.lift(() => {
-                (double cut, double hatching) = (PlotWeight.Of(lines.Width(LineRole.Cut.Weight)).ToHost(), PlotWeight.Of(lines.Width(LineRole.Hatching.Weight)).ToHost());
+                (double cut, double hatching) = (PlotWeight.Of(boundary).ToHost(), PlotWeight.Of(lines.Width(LineRole.Hatching.Weight)).ToHost());
                 style.RemoveBoundaryLinetype();
                 (style.SectionFillRule, style.BackgroundFillMode, style.BackgroundFillColor, style.BackgroundFillPrintColor) =
                     (ObjectSectionFillRule.ClosedCurves, SectionBackgroundFillMode.Viewport, Color.Empty, Color.Empty);
@@ -76,4 +78,5 @@ public sealed class SectionStyles : Table<SectionStyle> {
             })),
             SetHatch(doc, new ComponentRef<HatchPattern>.ByName(HatchPatterns.Name(lines))),
         ]);
+    }
 }

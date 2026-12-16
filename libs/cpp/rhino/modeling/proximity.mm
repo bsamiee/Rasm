@@ -38,7 +38,7 @@ auto build_tree(const ON_Object& geometry, std::optional<ON_Terminator&> stop) -
 
 // --- [CLOSEST_POINTS]
 
-auto mesh_location(const ON_Mesh& mesh, const rasm_rhino_mesh_location& location) -> std::expected<rasm_rhino_point, values::Rhino_error> {
+auto mesh_location(const ON_Mesh& mesh, const rhino_mesh_location& location) -> std::expected<rhino_point, values::Rhino_error> {
     const auto near = [](double value, double target) static { return std::abs(value - target) <= ON_SQRT_EPSILON; };
     const auto& weights = location.weights;
     return values::present(mesh.m_F.At(location.face), values::Rhino_error::failed)
@@ -53,11 +53,11 @@ auto mesh_location(const ON_Mesh& mesh, const rasm_rhino_mesh_location& location
                     })};
                 });
         })
-        .and_then([](const ON_3dPoint& point) static { return values::require(point.IsValid(), values::Rhino_error::failed).transform([&point] { return std::bit_cast<rasm_rhino_point>(point); }); });
+        .and_then([](const ON_3dPoint& point) static { return values::require(point.IsValid(), values::Rhino_error::failed).transform([&point] { return std::bit_cast<rhino_point>(point); }); });
 }
 
-auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool threaded) -> std::expected<rasm_rhino_mesh_proximity, values::Rhino_error> {
-    rasm_rhino_mesh_proximity found{};
+auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool threaded) -> std::expected<rhino_mesh_proximity, values::Rhino_error> {
+    rhino_mesh_proximity found{};
     const auto search_radius = [&] {
         auto bounds = first.BoundingBox();
         return bounds.Union(second.BoundingBox()) ? std::nextafter(bounds.Diagonal().Length(), std::numeric_limits<double>::infinity()) : ON_UNSET_VALUE;
@@ -72,7 +72,7 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
         })
         .and_then([&] {
             return values::build_from(
-                [&found](rasm_rhino_point on_first, rasm_rhino_point on_second) {
+                [&found](rhino_point on_first, rhino_point on_second) {
                     found.a.point = on_first;
                     found.b.point = on_second;
                     return found;
@@ -88,7 +88,7 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
 
 // --- [TREES]
 
-extern "C" rasm_rhino_status rasm_rhino_search_tree_build(const void* geometry, rasm_rhino_cancellation cancellation) noexcept {
+extern "C" rhino_status rhino_search_tree_build(const void* geometry, rhino_cancellation cancellation) noexcept {
     return values::boundary(
         [=](const ON_Object& lent) {
             values::Cancellation asked{cancellation};
@@ -99,7 +99,7 @@ extern "C" rasm_rhino_status rasm_rhino_search_tree_build(const void* geometry, 
 
 // --- [CLOSEST_POINTS]
 
-extern "C" rasm_rhino_status rasm_rhino_closest_points_read(const void* first, const void* second, double limit, bool threaded, rasm_rhino_mesh_proximity* pair) noexcept {
+extern "C" rhino_status rhino_closest_points_read(const void* first, const void* second, double limit, bool threaded, rhino_mesh_proximity* pair) noexcept {
     return values::boundary(values::borrowed(pair), [=] {
         return values::build_from([&](const ON_Mesh& mesh_a, const ON_Mesh& mesh_b) { return closest(mesh_a, mesh_b, limit, threaded); }, values::as<ON_Mesh>(first), values::as<ON_Mesh>(second));
     });

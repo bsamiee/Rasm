@@ -6,6 +6,10 @@ using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Files;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum Refresh { Cached, Check }
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record WorksessionChange {
@@ -26,23 +30,25 @@ public static class Worksessions {
 
     // --- [SESSIONS]
 
-    public static IO<Seq<WorksessionModel>> Models(RhinoDoc doc, bool checkUpdates = true) => IO.lift(() => Conversions.Rows(doc.Worksession.GetModels(checkUpdates))).OnMainThread;
+    public static IO<Seq<WorksessionModel>> Models(RhinoDoc doc, Refresh refresh = Refresh.Check)
+        => IO.lift(() => Conversions.Known(refresh).Map(mode => Conversions.Rows(doc.Worksession.GetModels(mode is Refresh.Check)))).OnMainThread;
 
     public static IO<RhinoDoc> Change(RhinoDoc doc, WorksessionChange change)
-        => (change switch {
-            WorksessionChange.Attach { Paths: var paths } => IO.lift(() => Fault.Unless(
-                    doc.Worksession.Attach(paths.Map(static path => path.To())) >= paths.Count, RhinoReason.Declined, paths))
-                .Map(_ => doc),
-            WorksessionChange.Detach { Models: var models } => Products.Accepted(() => doc.Worksession.Detach(models)).Map(_ => doc),
-            WorksessionChange.Update { Models: var models } => models.Match(
-                    Some: held => IO.lift(() => Products.Each(held, (model, index) => Fault.Unless(doc.Worksession.Update(model), RhinoReason.Declined, model, index))).Map(static _ => unit),
-                    None: () => Products.Accepted(() => doc.Worksession.UpdateAll()))
-                .Map(_ => doc),
-            WorksessionChange.Activate { Model: var model } => IO.lift(() => Conversions.Required(doc.Worksession.SetActiveModel(model))),
-            WorksessionChange.Save { Path: var path } => Products.Accepted(() => path.Match(
-                    Some: target => doc.Worksession.SaveAs(target),
-                    None: () => doc.Worksession.Save()))
-                .Map(_ => doc),
+        => IO.lift(() => {
+            Worksession session = doc.Worksession;
+            Fin<Unit> Each<T>(Seq<T> items, Func<T, bool> apply) where T : notnull
+                => Products.Each(items, (item, index) => Fault.Unless(apply(item), RhinoReason.Declined, item, index)).Map(static _ => unit);
+
+            return change switch {
+                WorksessionChange.Activate active => Conversions.Required(session.SetActiveModel(active.Model), subject: active.Model),
+                WorksessionChange.Attach attach => Each(attach.Paths, path => session.Attach(path)).Map(_ => doc),
+                WorksessionChange.Detach detach => Fault.Unless(session.Detach(detach.Models), RhinoReason.Declined, detach).Map(_ => doc),
+                WorksessionChange.Update update => update.Models.Match(
+                    Some: models => Each(models, session.Update),
+                    None: () => Fault.Unless(session.UpdateAll(), RhinoReason.Declined, update)).Map(_ => doc),
+                WorksessionChange.Save save => Fault.Unless(save.Path.Match(Some: target => session.SaveAs(target), None: session.Save),
+                    RhinoReason.Declined, save).Map(_ => doc),
+            };
         }).OnMainThread;
 
     public static IO<Option<string>> LockedBy(FilePath model) => IO.lift(() => Conversions.Present(Worksession.GetLockInformation(model)));
@@ -50,15 +56,15 @@ public static class Worksessions {
     // --- [FILES]
 
     public static IO<T> Use<T>(FilePath path, Func<WorksessionFile, IO<T>> body)
-        => path.Existing
-            .Bind(static held => use(IO.lift(() => Optional(WorksessionFile.Read(held)).ToFin(Fault.Of(RhinoReason.Unreadable, held)))))
-            .Bind(body)
-            .Bracket();
+        => use(path.Existing.Bind(static held => IO.lift(() => Optional(WorksessionFile.Read(held)).ToFin(Fault.Of(RhinoReason.Unreadable, held)))))
+            .Bind(body).Bracket();
 
     public static IO<T> Edit<T>(FilePath path, Func<WorksessionFile, IO<T>> edit, Option<int> version = default)
-        => Use(path, file =>
-            from value in edit(file)
-            from bytes in IO.lift(() => version.Match(Some: held => file.ToByteArray(held), None: () => file.ToByteArray()))
-            from published in FilePublication.Write(path, stream => IO.liftAsync(environment => stream.WriteAsync(bytes, environment.Token).AsTask().ToUnit()))
-            select value);
+        => IO.lift(Fault.Unless(version.ForAll(static value => value >= 0), RhinoReason.OutOfRange, version))
+            .Bind(_ => Use(path, (WorksessionFile file) =>
+                from value in edit(file)
+                from bytes in IO.lift(Fin<byte[]> () => Optional(file.ToByteArray(version.IfNone(WorksessionFile.CurrentVersion)))
+                    .Filter(static data => data.Length > 0).ToFin(Fault.Of(RhinoReason.Unwritable, (path, version))))
+                from published in FilePublication.Write(path, stream => IO.liftVAsync(environment => stream.WriteAsync(bytes, environment.Token).ToUnit()))
+                select value));
 }

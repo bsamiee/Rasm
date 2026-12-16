@@ -58,8 +58,8 @@ struct Slot {
 };
 
 struct Field {
-    rasm_rhino_viewport_flags flag;
-    auto (*apply)(CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings& held) -> std::expected<void, values::Rhino_error>;
+    rhino_viewport_flags flag;
+    auto (*apply)(CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings& held) -> std::expected<void, values::Rhino_error>;
     auto (*restore)(CRhinoViewport& viewport, const Settings& held) -> std::expected<void, values::Rhino_error>;
 };
 
@@ -93,65 +93,65 @@ public:
     // --- [STAGES]
 
     auto InitFrameBuffer() -> bool override {
-        return staged(rasm_rhino_pipeline_stage_flags_frame_buffer, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::InitFrameBuffer(); });
+        return staged(rhino_pipeline_stage_flags_frame_buffer, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::InitFrameBuffer(); });
     }
 
     auto CalcBoundingBox(ON_BoundingBox& box) -> bool override {
-        return staged(rasm_rhino_pipeline_stage_flags_bounding_box, std::optional<ON_BoundingBox&>{box}, [&] { return CRhinoDisplayPipeline_OGL::CalcBoundingBox(box); });
+        return staged(rhino_pipeline_stage_flags_bounding_box, std::optional<ON_BoundingBox&>{box}, [&] { return CRhinoDisplayPipeline_OGL::CalcBoundingBox(box); });
     }
 
     auto CalcClippingPlanes(ClippingInfo& clipping) -> bool override {
-        return staged(rasm_rhino_pipeline_stage_flags_clipping_planes, std::nullopt, [&] { return CRhinoDisplayPipeline_OGL::CalcClippingPlanes(clipping); });
+        return staged(rhino_pipeline_stage_flags_clipping_planes, std::nullopt, [&] { return CRhinoDisplayPipeline_OGL::CalcClippingPlanes(clipping); });
     }
 
     auto SetupFrustum(const ClippingInfo& clipping) -> bool override {
-        return staged(rasm_rhino_pipeline_stage_flags_frustum, std::nullopt, [&] { return CRhinoDisplayPipeline_OGL::SetupFrustum(clipping); });
+        return staged(rhino_pipeline_stage_flags_frustum, std::nullopt, [&] { return CRhinoDisplayPipeline_OGL::SetupFrustum(clipping); });
     }
 
     auto SetupLighting() -> bool override {
-        return staged(rasm_rhino_pipeline_stage_flags_lighting, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::SetupLighting(); });
+        return staged(rhino_pipeline_stage_flags_lighting, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::SetupLighting(); });
     }
 
     auto DrawBackground() -> bool override {
-        return staged(rasm_rhino_pipeline_stage_flags_background, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::DrawBackground(); });
+        return staged(rhino_pipeline_stage_flags_background, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::DrawBackground(); });
     }
 
     auto DrawMiddleground() -> bool override {
-        return staged(rasm_rhino_pipeline_stage_flags_middleground, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::DrawMiddleground(); });
+        return staged(rhino_pipeline_stage_flags_middleground, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::DrawMiddleground(); });
     }
 
     auto DrawForeground() -> bool override {
-        return staged(rasm_rhino_pipeline_stage_flags_foreground, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::DrawForeground(); });
+        return staged(rhino_pipeline_stage_flags_foreground, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::DrawForeground(); });
     }
 
     auto DrawOverlays() -> void override {
-        staged(rasm_rhino_pipeline_stage_flags_overlays, std::nullopt, [this] { CRhinoDisplayPipeline_OGL::DrawOverlays(); });
+        staged(rhino_pipeline_stage_flags_overlays, std::nullopt, [this] { CRhinoDisplayPipeline_OGL::DrawOverlays(); });
     }
 
     auto PostProcessFrameBuffer() -> bool override {
-        return staged(rasm_rhino_pipeline_stage_flags_post_process, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::PostProcessFrameBuffer(); });
+        return staged(rhino_pipeline_stage_flags_post_process, std::nullopt, [this] { return CRhinoDisplayPipeline_OGL::PostProcessFrameBuffer(); });
     }
 
     auto ShowFrameBuffer(HDC context) -> bool override {
-        return staged(rasm_rhino_pipeline_stage_flags_show, std::nullopt, [&] { return CRhinoDisplayPipeline_OGL::ShowFrameBuffer(context); });
+        return staged(rhino_pipeline_stage_flags_show, std::nullopt, [&] { return CRhinoDisplayPipeline_OGL::ShowFrameBuffer(context); });
     }
 
 private:
     template <std::invocable Base, typename Result = std::invoke_result_t<Base&>>
         requires values::One_of<Result, bool, void>
-    auto staged(rasm_rhino_pipeline_stage_flags stage, std::optional<ON_BoundingBox&> box, Base base) noexcept -> Result {
+    auto staged(rhino_pipeline_stage_flags stage, std::optional<ON_BoundingBox&> box, Base base) noexcept -> Result {
         return values::contain([] static { return Result(); },
             [&] -> Result {
                 const std::shared_ptr<Pipeline> held = slot_.get().gate.run([this] { return slot_.get().registered.lock(); });
                 const auto raise = [&](const Pipeline& live) {
-                    auto bounds = box.transform([](const ON_BoundingBox& stated) static { return std::bit_cast<rasm_rhino_bounding_box>(stated); });
+                    auto bounds = box.transform([](const ON_BoundingBox& stated) static { return std::bit_cast<rhino_bounding_box>(stated); });
                     const bool answered =
-                        live.callbacks.ask(rasm_rhino_pipeline_stage{.pipeline = static_cast<CRhinoDisplayPipeline*>(this), .bounds = bounds ? &*bounds : nullptr, .stage = stage, .reserved = 0U})
+                        live.callbacks.ask(rhino_pipeline_stage{.pipeline = static_cast<CRhinoDisplayPipeline*>(this), .bounds = bounds ? &*bounds : nullptr, .stage = stage, .reserved = 0U})
                             .has_value();
                     std::ranges::for_each(box, [&bounds](ON_BoundingBox& stated) { stated = std::bit_cast<ON_BoundingBox>(*bounds); });
                     return answered;
                 };
-                const auto flagged = [&](rasm_rhino_pipeline_stage_flags Pipeline::* stages) { return held != nullptr && magic_enum::enum_flags_test((*held).*stages, stage); };
+                const auto flagged = [&](rhino_pipeline_stage_flags Pipeline::* stages) { return held != nullptr && magic_enum::enum_flags_test((*held).*stages, stage); };
                 const auto observer = flagged(&Pipeline::observed) ? std::optional<const Pipeline&>{*held} : std::nullopt;
                 const auto observe = [&] -> Result {
                     const auto observed = boost::scope::make_scope_success([&] { std::ranges::for_each(observer, raise); });
@@ -196,11 +196,11 @@ public:
         return held.has_value();
     }
 
-    auto read(std::invocable<std::span<const rasm_rhino_mode_row>> auto receive) const -> void {
+    auto read(std::invocable<std::span<const rhino_mode_row>> auto receive) const -> void {
         values::Text_rows texts;
         const auto rows = rows_ | std::views::transform([&texts](const auto& pair) {
             const auto& [key, value] = pair;
-            return rasm_rhino_mode_row{.section = texts.view(key.section), .key = texts.view(key.name), .value = texts.view(value)};
+            return rhino_mode_row{.section = texts.view(key.section), .key = texts.view(key.name), .value = texts.view(value)};
         }) | std::ranges::to<std::vector>();
         receive(rows);
     }
@@ -262,13 +262,13 @@ auto engine_of(const CRhinoViewport& viewport) -> std::expected<std::reference_w
 
 constexpr std::array fields{
     Field{
-        .flag = rasm_rhino_viewport_flags_objects,
+        .flag = rhino_viewport_flags_objects,
         .apply =
-            [](CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings&) static {
+            [](CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings&) static {
                 return values::build_from([](CRhinoDisplayPipeline& pipeline, const ObjectArray& listed) static { pipeline.SetCustomDrawList(listed); },
                     pipeline_of(viewport),
                     values::elements_of(settings.objects, settings.object_count)
-                        .and_then([](std::span<const rasm_rhino_object> stated) static { return values::traverse(stated, values::object_of); })
+                        .and_then([](std::span<const rhino_object> stated) static { return values::traverse(stated, values::object_of); })
                         .and_then([](const std::vector<std::reference_wrapper<const CRhinoObject>>& found) static {
                             return values::simple_array_of(found, [](const CRhinoObject& object) static { return &object; });
                         }));
@@ -277,18 +277,18 @@ constexpr std::array fields{
                        const Settings&) static { return pipeline_of(viewport).transform([](CRhinoDisplayPipeline& pipeline) static { pipeline.SetCustomDrawList(ObjectArray{}); }); }
     },
     Field{
-        .flag = rasm_rhino_viewport_flags_level_of_detail,
+        .flag = rhino_viewport_flags_level_of_detail,
         .apply =
-            [](CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings&) static {
+            [](CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings&) static {
                 return pipeline_of(viewport).and_then(
                     [&settings](CRhinoDisplayPipeline& pipeline) { return values::require(pipeline.SetLevelOfDetail(settings.level_of_detail), values::Rhino_error::declined); });
             },
         .restore = [](CRhinoViewport& viewport, const Settings&) static { return pipeline_of(viewport).transform([](CRhinoDisplayPipeline& pipeline) static { pipeline.ResetLevelOfDetail(); }); }
     },
     Field{
-        .flag = rasm_rhino_viewport_flags_samples,
+        .flag = rhino_viewport_flags_samples,
         .apply =
-            [](CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings& held) static {
+            [](CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings& held) static {
                 return engine_of(viewport).and_then([&](CRhinoDisplayEngine& engine) {
                     held.samples = engine.GetMultiSampleMode();
                     return values::require(engine.SetMultiSampleMode(settings.samples), values::Rhino_error::declined);
@@ -298,9 +298,9 @@ constexpr std::array fields{
                        const Settings& held) static { return engine_of(viewport).transform([&held](CRhinoDisplayEngine& engine) { engine.SetMultiSampleMode(held.samples); }); }
     },
     Field{
-        .flag = rasm_rhino_viewport_flags_model_pose,
+        .flag = rhino_viewport_flags_model_pose,
         .apply =
-            [](CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings& held) static {
+            [](CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings& held) static {
                 return values::check(std::bit_cast<ON_Xform>(settings.model_pose)).transform([&](const ON_Xform& pose) {
                     viewport.GetModelXform(held.model_pose);
                     viewport.SetModelXform(pose);
@@ -309,9 +309,9 @@ constexpr std::array fields{
         .restore = [](CRhinoViewport& viewport, const Settings& held) static { return std::expected<void, values::Rhino_error>{}.transform([&] { viewport.SetModelXform(held.model_pose); }); }
     },
     Field{
-        .flag = rasm_rhino_viewport_flags_marked_pose,
+        .flag = rhino_viewport_flags_marked_pose,
         .apply =
-            [](CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings& held) static {
+            [](CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings& held) static {
                 return values::check(std::bit_cast<ON_Xform>(settings.marked_pose)).transform([&](const ON_Xform& pose) {
                     viewport.GetMarkedObjectXform(&held.mark, held.marked_pose);
                     viewport.SetMarkedObjectXform(settings.mark, pose);
@@ -321,9 +321,9 @@ constexpr std::array fields{
                        const Settings& held) static { return std::expected<void, values::Rhino_error>{}.transform([&] { viewport.SetMarkedObjectXform(held.mark, held.marked_pose); }); }
     },
     Field{
-        .flag = rasm_rhino_viewport_flags_frame_rate,
+        .flag = rhino_viewport_flags_frame_rate,
         .apply =
-            [](CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings& held) static {
+            [](CRhinoViewport& viewport, const rhino_viewport_settings& settings, Settings& held) static {
                 return values::build_from(
                     [&](CRhinoDisplayPipeline& pipeline, double rate) {
                         held.frame_rate = pipeline.m_dDesiredFrameRate;
@@ -345,11 +345,11 @@ constexpr std::array fields{
 
 // --- [MODES]
 
-auto mode_of(rasm_rhino_uuid mode) -> std::expected<std::reference_wrapper<DisplayAttrsMgrListDesc>, values::Rhino_error> {
+auto mode_of(rhino_uuid mode) -> std::expected<std::reference_wrapper<DisplayAttrsMgrListDesc>, values::Rhino_error> {
     return values::present(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(mode)), values::Rhino_error::missing);
 }
 
-auto row_of(const rasm_rhino_mode_row& row) -> std::expected<Profile_row, values::Rhino_error> {
+auto row_of(const rhino_mode_row& row) -> std::expected<Profile_row, values::Rhino_error> {
     return values::build_from(
         [](const ON_wString& section, const ON_wString& key, ON_wString value) static {
             return Profile_row{.key = {.section = static_cast<const wchar_t*>(section), .name = static_cast<const wchar_t*>(key)}, .value = std::move(value)};
@@ -370,14 +370,14 @@ Pipeline::~Pipeline() {
     });
 }
 
-auto register_pipeline(State& state, const rasm_rhino_pipeline& pipeline, rasm_rhino_pipeline_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+auto register_pipeline(State& state, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     const auto id = std::bit_cast<ON_UUID>(pipeline.id);
     const ON_ClassId* const existing = ON_ClassId::ClassId(id);
     const auto slot = std::ranges::find_if(Slot::table, [existing](const Slot& held) { return held.identity ? &*held.identity == existing : existing == nullptr; });
     const auto vacant = [&] { return slot->gate.run([&] { return slot->registered.expired(); }); };
     return values::build_from(
-        [&](const ON_wString& name, rasm_rhino_pipeline_stage_flags replaced, rasm_rhino_pipeline_stage_flags observed) {
-            return state.pipelines.add([&](rasm_rhino_handle) {
+        [&](const ON_wString& name, rhino_pipeline_stage_flags replaced, rhino_pipeline_stage_flags observed) {
+            return state.pipelines.add([&](rhino_handle) {
                 const ON_ClassId& identity = identity_of(*slot, static_cast<std::size_t>(std::ranges::distance(Slot::table.begin(), slot)), id);
                 return values::require(RegisterDisplayPipeline(&identity, id, name, pipeline.wireframe, pipeline.shaded), values::Rhino_error::declined).transform([&] {
                     const auto unregistered = boost::scope::make_scope_fail([&identity] noexcept { UnregisterDisplayPipeline(&identity); });
@@ -409,14 +409,14 @@ Settings::~Settings() {
     });
 }
 
-auto apply_settings(State& state, const rasm_rhino_viewport_settings& settings) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+auto apply_settings(State& state, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error> {
     using magic_enum::bitwise_operators::operator|;
     return values::build_from(
-        [&](rasm_rhino_viewport_flags flags, CRhinoViewport& viewport) {
+        [&](rhino_viewport_flags flags, CRhinoViewport& viewport) {
             auto held = std::make_unique<Settings>(viewport.ViewportId());
             return values::each(fields | std::views::filter([flags](const Field& field) { return magic_enum::enum_flags_test(flags, field.flag); }), [&](const Field& field) {
                 return field.apply(viewport, settings, *held).transform([&] { held->applied = held->applied | field.flag; });
-            }).and_then([&] { return state.settings.add([&held](rasm_rhino_handle) { return std::move(held); }); });
+            }).and_then([&] { return state.settings.add([&held](rhino_handle) { return std::move(held); }); });
         },
         values::flag_set_of(settings.flags),
         values::present(CRhinoViewport::FromViewportId(std::bit_cast<ON_UUID>(settings.viewport)), values::Rhino_error::missing));
@@ -424,7 +424,7 @@ auto apply_settings(State& state, const rasm_rhino_viewport_settings& settings) 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rasm_rhino_status rasm_rhino_display_mode_rows_read(rasm_rhino_uuid mode, bool factory, rasm_rhino_rows rows) noexcept {
+extern "C" rhino_status rhino_display_mode_rows_read(rhino_uuid mode, bool factory, rhino_rows rows) noexcept {
     return values::boundary(
         [=](const auto&) {
             return mode_of(mode).and_then([&](const DisplayAttrsMgrListDesc& live) {
@@ -434,7 +434,7 @@ extern "C" rasm_rhino_status rasm_rhino_display_mode_rows_read(rasm_rhino_uuid m
                     .and_then([&](const CDisplayPipelineAttributes& attrs) {
                         Mode_profile profile{attrs.Id()};
                         return values::require(held.SaveProfile(section_root, profile), values::Rhino_error::declined).transform([&] {
-                            profile.read([&](std::span<const rasm_rhino_mode_row> read) { values::deliver(rows, read); });
+                            profile.read([&](std::span<const rhino_mode_row> read) { values::deliver(rows, read); });
                         });
                     });
             });
@@ -442,13 +442,13 @@ extern "C" rasm_rhino_status rasm_rhino_display_mode_rows_read(rasm_rhino_uuid m
         values::borrowed(rows.receive));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_display_mode_rows_write(rasm_rhino_uuid mode, const rasm_rhino_mode_row* _Nullable rows, size_t count) noexcept {
+extern "C" rhino_status rhino_display_mode_rows_write(rhino_uuid mode, const rhino_mode_row* _Nullable rows, size_t count) noexcept {
     return values::boundary([=] {
         return mode_of(mode).and_then([&](const DisplayAttrsMgrListDesc& live) {
             DisplayAttrsMgrListDesc held{live};
             return values::present(held.m_pAttrs, values::Rhino_error::missing).and_then([&](const CDisplayPipelineAttributes& attrs) {
                 return values::elements_of(rows, count)
-                    .and_then([](std::span<const rasm_rhino_mode_row> taken) static { return values::traverse(taken, row_of); })
+                    .and_then([](std::span<const rhino_mode_row> taken) static { return values::traverse(taken, row_of); })
                     .and_then([&](std::vector<Profile_row> decoded) {
                         Mode_profile profile{attrs.Id(), std::move(decoded)};
                         held.LoadProfile(section_root, profile, live);
@@ -459,7 +459,7 @@ extern "C" rasm_rhino_status rasm_rhino_display_mode_rows_write(rasm_rhino_uuid 
     });
 }
 
-extern "C" rasm_rhino_status rasm_rhino_display_mode_identity_set(rasm_rhino_uuid mode, rasm_rhino_uuid id, bool persistent) noexcept {
+extern "C" rhino_status rhino_display_mode_identity_set(rhino_uuid mode, rhino_uuid id, bool persistent) noexcept {
     return values::boundary([=] {
         return values::require(CRhinoDisplayAttrsMgr::FindDisplayAttrsDesc(std::bit_cast<ON_UUID>(id)) == nullptr, values::Rhino_error::declined)
             .and_then([mode] { return mode_of(mode); })
@@ -472,17 +472,17 @@ extern "C" rasm_rhino_status rasm_rhino_display_mode_identity_set(rasm_rhino_uui
     });
 }
 
-extern "C" rasm_rhino_status rasm_rhino_display_mode_pipeline_read(rasm_rhino_uuid mode, rasm_rhino_uuid* pipeline) noexcept {
+extern "C" rhino_status rhino_display_mode_pipeline_read(rhino_uuid mode, rhino_uuid* pipeline) noexcept {
     return values::boundary(values::borrowed(pipeline), [mode] {
         return mode_of(mode).and_then([](const DisplayAttrsMgrListDesc& found) static {
             return values::present(found.m_pAttrs, values::Rhino_error::missing).transform([](const CDisplayPipelineAttributes& attributes) static {
-                return std::bit_cast<rasm_rhino_uuid>(attributes.PipelineId());
+                return std::bit_cast<rhino_uuid>(attributes.PipelineId());
             });
         });
     });
 }
 
-extern "C" rasm_rhino_status rasm_rhino_display_pipelines_reset(uint32_t document) noexcept {
+extern "C" rhino_status rhino_display_pipelines_reset(uint32_t document) noexcept {
     return values::boundary([document] { return values::document_of(document).transform(reset_views); });
 }
 

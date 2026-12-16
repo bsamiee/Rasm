@@ -21,7 +21,7 @@ internal sealed record FocusOrder(Seq<Seq<AccessibilityNode>> Stops) {
     // --- [ORDER]
 
     internal static FocusOrder Of(Seq<(PaneFrame Frame, AccessibilityTree Tree)> panes)
-        => new(panes.Bind(static pane => pane.Tree.Roots.Bind(Stopped).Map(stop => stop.Map(node => node with { Frame = SKRect.Create(node.Frame.Location + pane.Frame.Frame.Location, node.Frame.Size) }))).Strict());
+        => new(panes.Bind(static pane => pane.Tree.Roots.Bind(Stopped).Map(stop => stop.Map(node => node with { Frame = NodePlace.Absolute(node.Frame, pane.Frame.Frame.Location) }))).Strict());
 
     internal Option<Seq<Key>> Traversed(Option<Seq<Key>> focused, int sign, bool cycles)
         => from target in focused.Bind(Holding).Map(index => index + sign)
@@ -84,14 +84,12 @@ internal sealed record FocusOrder(Seq<Seq<AccessibilityNode>> Stops) {
         (SKRect exit, SKRect entry) = (Facing(origin), Facing(candidate));
         float overlap = float.Min(exit.Right, entry.Right) - float.Max(exit.Left, entry.Left);
         float aligned = float.Min(exit.Bottom, entry.Bottom) - float.Max(exit.Top, entry.Top);
-        float gap = float.Max(0f, float.Max(entry.Top - exit.Bottom, exit.Top - entry.Bottom));
-        float weight = toward.Along.Map(horizontal: 30f, vertical: 2f);
+        float gap = float.Max(0f, -aligned);
         float ahead = float.Hypot(float.Max(0f, entry.Left - exit.Right), gap);
-        return (Ahead: entry.Left >= exit.Right || (entry.Left >= exit.Left && entry.Right > exit.Right && aligned > 0f), Aligned: aligned, Overlap: overlap) switch {
-            (false, _, _) => None,
-            (true, > 0f, > 0f) => Some(ahead + gap * weight - AlignWeight * float.Min(aligned / exit.Height, 1f) - MathF.Sqrt(overlap * aligned)),
-            (true, > 0f, _) => Some(ahead + gap * weight - AlignWeight * float.Min(aligned / exit.Height, 1f)),
-            (true, _, _) => Some(ahead + (gap + exit.Height / 2f) * weight),
+        return (entry.Left >= exit.Right || (entry.Left >= exit.Left && entry.Right > exit.Right && aligned > 0f), aligned) switch {
+            (false, _) => None,
+            (true, > 0f) => Some(ahead - AlignWeight * float.Min(aligned / exit.Height, 1f) - float.Sqrt(float.Max(0f, overlap) * aligned)),
+            (true, _) => Some(ahead + (gap + exit.Height / 2f) * toward.Along.Map(horizontal: 30f, vertical: 2f)),
         };
     }
 }

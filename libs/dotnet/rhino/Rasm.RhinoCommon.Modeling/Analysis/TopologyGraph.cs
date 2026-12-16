@@ -13,9 +13,9 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<int, int>> Graph, Func<TaggedUndirectedEdge<int, int>, double> Weight) {
     public Seq<Seq<int>> Components {
         get {
-            Dictionary<int, int> component = [with(Graph.VertexCount)];
-            _ = Graph.ConnectedComponents(component);
-            return toSeq(Graph.Vertices.GroupBy(vertex => component[vertex], static (_, vertices) => toSeq(vertices).Strict())).Strict();
+            Dictionary<int, int> labels = [with(Graph.VertexCount)];
+            _ = Graph.ConnectedComponents(labels);
+            return toSeq(Graph.Vertices.GroupBy(vertex => labels[vertex], static (_, vertices) => toSeq(vertices).Strict())).Strict();
         }
     }
 
@@ -23,12 +23,17 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
         UndirectedGraph<int, TaggedUndirectedEdge<int, int>> graph = new(allowParallelEdges: true);
         _ = graph.AddVertexRange(vertices);
         _ = graph.AddEdgeRange(edges);
-        return new(graph, memoUnsafe(weight));
+        FrozenDictionary<(int, int, int), double> weights = graph.Edges.ToFrozenDictionary(static edge => (edge.Source, edge.Target, edge.Tag), weight);
+        return new(graph.ToArrayUndirectedGraph(), edge => weights[(edge.Source, edge.Target, edge.Tag)]);
     }
 
     internal static TaggedUndirectedEdge<int, int> Edge(int first, int second, int tag) => new(int.Min(first, second), int.Max(first, second), tag);
 
-    internal static IEnumerable<TaggedUndirectedEdge<int, int>> Across(int tag, IEnumerable<int> meeting) => meeting.Subsets(2).Select(pair => Edge(pair[0], pair[1], tag));
+    internal static IEnumerable<TaggedUndirectedEdge<int, int>> Across(int tag, IEnumerable<int> meeting) => meeting.Distinct().ToArray() switch {
+            [var first, var second] => [Edge(first, second, tag)],
+            [_, _, _, ..] and var faces => faces.Subsets(2).Select(pair => Edge(pair[0], pair[1], tag)),
+            _ => [],
+        };
 }
 
 [SmartEnum]
@@ -76,7 +81,7 @@ public closed record TopologySource {
                     edge => Passable(subd.Edges.Find((uint)edge.Tag).ControlNetLine.Length)),
                 dual: static subd => TopologyGraph.Of(
                     subd.Faces.Select(static face => (int)face.Id),
-                    subd.Edges.Where(static edge => edge.FaceCount is 2).Select(static edge => TopologyGraph.Edge((int)edge.FaceAt(0).Id, (int)edge.FaceAt(1).Id, (int)edge.Id)),
+                    subd.Edges.SelectMany(static edge => TopologyGraph.Across((int)edge.Id, Enumerable.Range(0, edge.FaceCount).Select(index => (int)edge.FaceAt(index).Id))),
                     Through(face => Some(subd.Faces.Find((uint)face).ControlNetCenterPoint), edge => subd.Edges.Find((uint)edge).ControlNetLine.PointAt(0.5)))))),
             OfCurves { Curves: var curves } => Products.OnGeometry(curves.Map(static GeometryBase (curve) => curve),
                 IO.lift(() => curves.Bind(static curve => Seq(curve.PointAtStart, curve.PointAtEnd)).Strict())
@@ -87,15 +92,15 @@ public closed record TopologySource {
     // --- [CURVES]
 
     private static TopologyGraph Network(Seq<Curve> curves, Seq<Seq<int>> near, Adjacency adjacency) {
-        Seq<Seq<int>> joints = TopologyGraph.Of(
-            Enumerable.Range(0, near.Count),
-            near.SelectMany(static (found, end) => found.Filter(other => other > end).Map(other => TopologyGraph.Edge(end, other, end))),
-            static _ => 0d).Components;
-        FrozenDictionary<int, int> labels = joints.SelectMany(static (joint, label) => joint.Map(end => (End: end, Label: label))).ToFrozenDictionary(static row => row.End, static row => row.Label);
+        UndirectedGraph<int, SUndirectedEdge<int>> ends = new();
+        _ = ends.AddVertexRange(Enumerable.Range(0, near.Count));
+        _ = ends.AddEdgeRange(near.SelectMany(static (found, end) => found.Filter(other => other > end).Map(other => new SUndirectedEdge<int>(end, other))));
+        Dictionary<int, int> labels = [with(near.Count)];
+        int joints = ends.ConnectedComponents(labels);
         Seq<(int Start, int End)> spans = curves.Map((_, curve) => (Start: labels[2 * curve], End: labels[2 * curve + 1])).Strict();
         Func<int, double> length = memoUnsafe((int curve) => Passable(curves[curve].GetLength()));
         return adjacency.Switch(
-            (Curves: curves.Count, Spans: spans, Joints: joints.Count, Length: length),
+            (Curves: curves.Count, Spans: spans, Joints: joints, Length: length),
             primal: static network => TopologyGraph.Of(
                 Enumerable.Range(0, network.Joints),
                 network.Spans.Map(static (span, curve) => TopologyGraph.Edge(span.Start, span.End, curve)),
@@ -112,10 +117,11 @@ public closed record TopologySource {
 
     private static Func<TaggedUndirectedEdge<int, int>, double> Through(Func<int, Option<Point3d>> center, Func<int, Point3d> joint) {
         Func<int, Option<Point3d>> centers = memoUnsafe(center);
+        Func<int, Point3d> junctions = memoUnsafe(joint);
         return edge => (
             from source in centers(edge.Source)
             from target in centers(edge.Target)
-            let at = joint(edge.Tag)
+            let at = junctions(edge.Tag)
             select Passable(source.DistanceTo(at) + at.DistanceTo(target))).IfNone(double.PositiveInfinity);
     }
 

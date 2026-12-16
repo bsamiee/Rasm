@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -79,9 +80,9 @@ public closed record ViewEvent {
             DisplayModeWritten => None,
             BeforePostReadViewUpdate { Document: var document } => Some(document.RuntimeSerialNumber),
         },
-        EventRow.Of<ViewEvent, DisplayModeWritten>(rasm_rhino_event_kind.display_mode_written, static raised => Some(new DisplayModeWritten(raised.Id))),
+        EventRow.Of<ViewEvent, DisplayModeWritten>(rhino_event_kind.display_mode_written, static raised => Some(new DisplayModeWritten(raised.Id))),
         EventRow.Of<ViewEvent, BeforePostReadViewUpdate>(
-            rasm_rhino_event_kind.before_post_read_view_update,
+            rhino_event_kind.before_post_read_view_update,
             static raised => raised.Document.Map(document => new BeforePostReadViewUpdate(document, raised.Flag))));
 }
 
@@ -98,26 +99,26 @@ public sealed record ViewportDrawing {
 
     public Option<(double Rate, bool Downgrades)> FrameRate { get; init; }
 
-    private rasm_rhino_viewport_flags Flags
-        => Objects.Map(static _ => rasm_rhino_viewport_flags.objects).IfNone(rasm_rhino_viewport_flags.none)
-            | LevelOfDetail.Map(static _ => rasm_rhino_viewport_flags.level_of_detail).IfNone(rasm_rhino_viewport_flags.none)
-            | Samples.Map(static _ => rasm_rhino_viewport_flags.samples).IfNone(rasm_rhino_viewport_flags.none)
-            | ModelPose.Map(static _ => rasm_rhino_viewport_flags.model_pose).IfNone(rasm_rhino_viewport_flags.none)
-            | MarkedPose.Map(static _ => rasm_rhino_viewport_flags.marked_pose).IfNone(rasm_rhino_viewport_flags.none)
-            | FrameRate.Map(static _ => rasm_rhino_viewport_flags.frame_rate).IfNone(rasm_rhino_viewport_flags.none);
-
     public IO<T> During<T>(RhinoDoc doc, ViewportTarget target, IO<T> body)
         => Viewports.With(doc, target, row =>
+            from valid in IO.lift(Fault.Unless(FrameRate.ForAll(static paced => paced.Rate is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, FrameRate))
             from found in Objects.Traverse(objects => objects.In(doc)).As()
-            let pinned = found.ToSeq().Flatten().Map(held => new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = held.Id }).Strict()
-            from applied in when(Flags is not rasm_rhino_viewport_flags.none, Applied(row.Viewport.Id, pinned).Map(static _ => unit)).As()
+            let flags = (Objects.IsSome ? rhino_viewport_flags.objects : default)
+                | (LevelOfDetail.IsSome ? rhino_viewport_flags.level_of_detail : default)
+                | (Samples.IsSome ? rhino_viewport_flags.samples : default)
+                | (ModelPose.IsSome ? rhino_viewport_flags.model_pose : default)
+                | (MarkedPose.IsSome ? rhino_viewport_flags.marked_pose : default)
+                | (FrameRate.IsSome ? rhino_viewport_flags.frame_rate : default)
+            let serial = doc.RuntimeSerialNumber
+            let pinned = found.ToSeq().Flatten().Map(held => new rhino_object { document = serial, id = held.Id }).Strict()
+            from applied in when(flags is not rhino_viewport_flags.none, Applied(row.Viewport.Id, pinned, flags).Map(unit)).As()
             from value in body
             select value);
 
-    private unsafe IO<rasm_rhino_handle> Applied(Guid viewport, Seq<rasm_rhino_object> objects)
+    private unsafe IO<rhino_handle> Applied(Guid viewport, Seq<rhino_object> objects, rhino_viewport_flags flags)
         => Native.Acquire(viewport, (session, handle) => {
-            fixed (rasm_rhino_object* pinned = objects.AsSpan()) {
-                rasm_rhino_viewport_settings settings = new() {
+            fixed (rhino_object* pinned = objects.AsSpan()) {
+                rhino_viewport_settings settings = new() {
                     viewport = viewport,
                     objects = pinned,
                     object_count = (nuint)objects.Count,
@@ -127,10 +128,10 @@ public sealed record ViewportDrawing {
                     level_of_detail = Conversions.Unset(LevelOfDetail),
                     frame_rate = Conversions.Unset(FrameRate.Map(static paced => paced.Rate)),
                     samples = Conversions.Unset(Samples),
-                    flags = Flags,
+                    flags = flags,
                     downgrade = FrameRate.Exists(static paced => paced.Downgrades),
                 };
-                return HostNative.rasm_rhino_viewport_settings_add(session, &settings, handle);
+                return HostNative.rhino_viewport_settings_add(session, &settings, handle);
             }
         });
 }
@@ -186,12 +187,12 @@ public static class Viewports {
     // --- [RESOLUTION]
 
     public static IO<ViewportRef> Resolve(RhinoDoc doc, ViewportTarget target)
-        => IO.lift(() => Found(doc, target).ToFin(Fault.Of(RhinoReason.Missing, target))).Bind(static row => use(() => row));
+        => Products.Acquired(IO.lift(() => Found(doc, target).ToFin(Fault.Of(RhinoReason.Missing, target))));
 
     public static IO<Seq<ViewportRef>> Resolve(RhinoDoc doc, ViewportSet set)
         => set switch {
             ViewportSet.One { Target: var target } => Resolve(doc, target).Map(static row => Seq(row)),
-            ViewportSet.Every { Filter: var filter, Details: var details } => Products.Acquired(IO.lift(() => toSeq(doc.Views.GetViewList(filter)).Strict())
+            ViewportSet.Every { Filter: var filter, Details: var details } => Products.Acquired(IO.lift(() => Conversions.Rows(doc.Views.GetViewList(filter)))
                 .Map(views => (views.Filter(static view => view is not RhinoPageView).Map(Main) + Members(Pages(views.OfType<RhinoPageView>()), details)).Strict())),
             ViewportSet.Group { Address: var address, Details: var details } =>
                 PageViewGroups.Members(doc, address).Bind(pages => Products.Acquired(IO.lift(() => Members(pages, details)))),
@@ -202,14 +203,16 @@ public static class Viewports {
     internal static Seq<RhinoPageView> Pages(IEnumerable<RhinoPageView> pages) => toSeq(pages.OrderBy(static page => page.PageNumber)).Strict();
 
     internal static IO<Unit> Activate(RhinoPageView page, Option<Guid> detail)
-        => detail.Match(Some: id => Products.Accepted(() => page.SetActiveDetail(id)), None: () => IO.lift(page.SetPageAsActive));
+        => IO.lift(() => Conversions.Present(page.ActiveDetailId)).Bind(current => current == detail
+            ? unitIO
+            : detail.Match(Some: id => Products.Accepted(() => page.SetActiveDetail(id)), None: () => IO.lift(page.SetPageAsActive)));
 
     internal static Seq<RhinoView> Views(Seq<ViewportRef> rows) => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Strict();
 
     private static ViewportRef Main(RhinoView view) => new(view, view.MainViewport, None);
 
     private static Seq<ViewportRef> Members(Seq<RhinoPageView> pages, bool details)
-        => pages.Bind(page => Main(page).Cons(details ? toSeq(page.GetDetailViews()).Map(detail => Detailed(page, detail)) : [])).Strict();
+        => pages.Bind(page => Main(page).Cons(details ? Conversions.Rows(page.GetDetailViews()).Map(detail => Detailed(page, detail)) : [])).Strict();
 
     private static ViewportRef Detailed(RhinoPageView page, DetailViewObject detail)
         => detail.IsActive ? new ViewportRef(page, page.ActiveViewport, None) : new ViewportRef(page, detail.Viewport, Some(detail));
@@ -229,40 +232,45 @@ public static class Viewports {
     // --- [EDITS]
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, ViewportSet set, Func<RhinoViewport, IO<Unit>> edit, Redraw redraw)
-        => Commits.Drawn(doc, redraw, Resolve(doc, set).Bind(rows => Products.Each(rows.Map(row =>
+        => Commits.Drawn(doc, redraw, Resolve(doc, set).Bind(rows => Edited(rows, edit)).Bracket());
+
+    private static IO<Seq<Guid>> Edited(Seq<ViewportRef> rows, Func<RhinoViewport, IO<Unit>> edit)
+        => Products.Each(rows.Map(row =>
             from before in IO.lift(() => (row.Viewport.Id, row.Viewport.ChangeCounter))
             from edited in edit(row.Viewport)
             let moved = row.Viewport.ChangeCounter != before.ChangeCounter
             from committed in when(moved, row.Commit).As()
-            select Conversions.Present(moved, before.Id)))).Map(static moved => moved.Somes().Strict()).Bracket());
+            select Conversions.Present(moved, before.Id))).Map(static moved => moved.Somes().Strict());
 
     // --- [HOLDS]
 
-    internal static IO<NamedWrite> Held<T>(RhinoDoc doc, ViewportSet set, Func<RhinoViewport, T> read, Func<RhinoViewport, T, IO<Unit>> write, Action<T> release)
-        => from held in Resolve(doc, set).Bind(rows => IO.lift(() => rows.Map(row => (row.Viewport.Id, State: read(row.Viewport))).Strict())).Bracket()
-           select new NamedWrite(
-               Products.Each(held.Map(row => Edit(doc, new ViewportSet.One(new ViewportTarget.Id(row.Id)), viewport => write(viewport, row.State), new Redraw.AllViews(Deferred: true)))).Map(unit),
-               IO.lift(() => held.Iter(row => release(row.State))));
-
-    internal static IO<NamedWrite> Restored(RhinoDoc doc, ViewportSet set, IO<NamedWrite> hold, Func<RhinoViewport, IO<Unit>> edit)
-        => from held in hold
-           from restored in held.OrUndo(Edit(doc, set, edit, new Redraw.Silent()))
-           select held;
+    internal static IO<NamedWrite> Held<T>(
+        RhinoDoc doc,
+        ViewportSet set,
+        Func<RhinoViewport, IO<T>> read,
+        Func<RhinoViewport, T, IO<Unit>> write,
+        Option<Func<RhinoViewport, IO<Unit>>> apply)
+        => from held in Products.Owned(
+               from rows in Resolve(doc, set)
+               from states in rows.MapM(row => read(row.Viewport).Map(state => (row.Viewport.Id, State: state)))
+               select (Rows: rows, States: states))
+           let restore = held.Value.States.Map(item => With(doc, new ViewportTarget.Id(item.Id), row => write(row.Viewport, item.State) >> row.Commit))
+           let saved = new NamedWrite(Commits.Drawn(doc, new Redraw.AllViews(Deferred: true), Products.Each(restore).Map(unit)), held.Release)
+           from applied in apply.Traverse(edit => saved.OrUndo(Edited(held.Value.Rows, edit))).As()
+           select saved;
 
     // --- [STORES]
 
     public static Preference<T> Member<T>(RhinoDoc doc, ViewportTarget target, Func<RhinoViewport, IO<T>> read, Func<RhinoViewport, T, IO<Unit>> write) where T : notnull
         => Preference.Of(
             With(doc, target, row => read(row.Viewport)),
-            value => Edit(doc, new ViewportSet.One(target), viewport => write(viewport, value), new Redraw.AllViews(Deferred: true)).Map(unit),
+            value => Commits.Drawn(doc, new Redraw.AllViews(Deferred: true), With(doc, target, row => write(row.Viewport, value) >> row.Commit)),
             Some(Changed(doc).Choose(id => target switch {
                 ViewportTarget.Id { ViewportId: var wanted } => Conversions.Present(wanted == id, unit),
-                ViewportTarget.Active or ViewportTarget.Named or ViewportTarget.Serial => Session.Run(IO.lift(() => Found(doc, target))
-                        .Bind(found => found.Traverse(row => use(() => row).Map(held => held.Viewport.Id == id)).As())
-                        .Bracket(), nameof(Member))
-                    .ToOption()
-                    .Bind(static found => found)
-                    .Bind(static matched => Conversions.Present(matched, unit)),
+                ViewportTarget.Active or ViewportTarget.Named or ViewportTarget.Serial => Found(doc, target).Bind(row => {
+                    using (row)
+                        return Conversions.Present(row.Viewport.Id == id, unit);
+                }),
             })));
 
     // --- [SCREENS]
@@ -275,17 +283,19 @@ public static class Viewports {
     // --- [VISIBILITY]
 
     public static unsafe IO<Seq<Guid>> Visible(RhinoView view, Option<System.Drawing.Rectangle> region = default)
-        => IO.lift(() => Native.Rows<Guid, Guid>(view.RuntimeSerialNumber, static id => id, ids => {
-            fixed (System.Drawing.Rectangle* area = region.ToSeq().AsSpan())
-                return HostNative.rasm_rhino_visible_objects_read(view.RuntimeSerialNumber, area, *ids);
-        })).OnMainThread;
+        => IO.lift(() => Fault.Unless(region.ForAll(ContainsPixels), RhinoReason.OutOfRange, region)
+            .Bind(_ => Native.Rows<Guid, Guid>(view.RuntimeSerialNumber, static id => id, ids =>
+                Native.Sent(region, area => HostNative.rhino_visible_objects_read(view.RuntimeSerialNumber, area, *ids))))).OnMainThread;
+
+    internal static bool ContainsPixels(System.Drawing.Rectangle area)
+        => area is { Width: > 0, Height: > 0 } && (long)area.X + area.Width <= int.MaxValue && (long)area.Y + area.Height <= int.MaxValue;
 
     public static unsafe IO<Seq<Option<(Guid Object, Option<ComponentIndex> Component)>>> Under(RhinoView view, Seq<System.Drawing.Point> points)
-        => IO.lift(() => new rasm_rhino_object_component[points.Count])
+        => IO.lift(() => new rhino_object_component[points.Count])
             .Bind(hits => IO.lift(() => Native.Value<Unit>(view.RuntimeSerialNumber, _ => {
                 fixed (System.Drawing.Point* at = points.AsSpan())
-                fixed (rasm_rhino_object_component* output = hits)
-                    return HostNative.rasm_rhino_screen_hits_read(view.RuntimeSerialNumber, at, output, (nuint)hits.Length);
+                fixed (rhino_object_component* output = hits)
+                    return HostNative.rhino_screen_hits_read(view.RuntimeSerialNumber, at, output, (nuint)hits.Length);
             }))
                 .Map(_ => toSeq(hits).Map(static hit => Conversions.Present(hit.@object.id).Map(id => (Object: id, Component: Conversions.Present(hit.component)))).Strict()))
             .OnMainThread;

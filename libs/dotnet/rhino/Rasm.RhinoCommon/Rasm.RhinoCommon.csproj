@@ -138,12 +138,12 @@
         <BindingRemap Include="TextHorizontalAlignment;TextVerticalAlignment;ActiveSpace" Namespace="Rhino.DocObjects" />
         <BindingRemap Include="PointStyle;GradientType" Namespace="Rhino.Display" />
         <BindingRemap Include="GumballMode;GumballScaleMode" Namespace="Rhino.UI.Gumball" />
-        <BindingRemap Include="DimensionStyle.ArrowType" Declaration="rasm_rhino_arrow_type" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="DimensionStyle.AngleDisplayFormat" Declaration="rasm_rhino_angle_format" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="Font.FontWeight" Declaration="rasm_rhino_font_weight" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="Font.FontStyle" Declaration="rasm_rhino_font_style" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="Font.FontStretch" Declaration="rasm_rhino_font_stretch" Namespace="Rhino.DocObjects" />
-        <BindingRemap Include="DisplayPipelineAttributes.LightingSchema" Declaration="rasm_rhino_lighting_schema" Namespace="Rhino.Display" />
+        <BindingRemap Include="DimensionStyle.ArrowType" Declaration="rhino_arrow_type" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="DimensionStyle.AngleDisplayFormat" Declaration="rhino_angle_format" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="Font.FontWeight" Declaration="rhino_font_weight" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="Font.FontStyle" Declaration="rhino_font_style" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="Font.FontStretch" Declaration="rhino_font_stretch" Namespace="Rhino.DocObjects" />
+        <BindingRemap Include="DisplayPipelineAttributes.LightingSchema" Declaration="rhino_lighting_schema" Namespace="Rhino.Display" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino Icons">

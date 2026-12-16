@@ -89,28 +89,28 @@ public sealed partial class WidgetRole {
 
 [SmartEnum]
 public sealed partial class WidgetStyleState {
-    public static readonly WidgetStyleState Hover = new(rasm_rhino_style_state.hover);
-    public static readonly WidgetStyleState Pressed = new(rasm_rhino_style_state.pressed);
-    public static readonly WidgetStyleState Selected = new(rasm_rhino_style_state.selected);
-    public static readonly WidgetStyleState Focused = new(rasm_rhino_style_state.focused);
-    public static readonly WidgetStyleState Disabled = new(rasm_rhino_style_state.disabled);
-    public static readonly WidgetStyleState Faulted = new(rasm_rhino_style_state.faulted);
+    public static readonly WidgetStyleState Hover = new(rhino_style_state.hover);
+    public static readonly WidgetStyleState Pressed = new(rhino_style_state.pressed);
+    public static readonly WidgetStyleState Selected = new(rhino_style_state.selected);
+    public static readonly WidgetStyleState Focused = new(rhino_style_state.focused);
+    public static readonly WidgetStyleState Disabled = new(rhino_style_state.disabled);
+    public static readonly WidgetStyleState Faulted = new(rhino_style_state.faulted);
 
-    internal rasm_rhino_style_state Lowered { get; }
+    internal rhino_style_state Lowered { get; }
 }
 
 public sealed record WidgetReveal {
-    public static readonly WidgetReveal Always = new(rasm_rhino_reveal.always, 0d);
-    public static readonly WidgetReveal Engaged = new(rasm_rhino_reveal.engaged, 0d);
-    public static readonly WidgetReveal Held = new(rasm_rhino_reveal.held, 0d);
+    public static readonly WidgetReveal Always = new(rhino_reveal.always, 0d);
+    public static readonly WidgetReveal Engaged = new(rhino_reveal.engaged, 0d);
+    public static readonly WidgetReveal Held = new(rhino_reveal.held, 0d);
 
-    private WidgetReveal(rasm_rhino_reveal lowered, double approach) => (Lowered, Approach) = (lowered, approach);
+    private WidgetReveal(rhino_reveal lowered, double approach) => (Lowered, Approach) = (lowered, approach);
 
-    internal rasm_rhino_reveal Lowered { get; }
+    internal rhino_reveal Lowered { get; }
 
     internal double Approach { get; }
 
-    public static WidgetReveal Near(double points) => new(rasm_rhino_reveal.near, points);
+    public static WidgetReveal Near(double points) => new(rhino_reveal.near, points);
 }
 
 public closed record WidgetPaint {
@@ -204,6 +204,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     // --- [STATES]
 
     public Option<Rasm.UI.Styling.TimingCurve> Transition { get; init; }
+    public Option<Rasm.UI.Styling.TimingCurve> Leave { get; init; }
     public HashMap<WidgetStyleState, WidgetStyle> States { get; init; }
 
     // --- [COMPOSITION]
@@ -248,6 +249,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
                 Tracking = other.Tracking | Tracking,
                 Uppercase = other.Uppercase | Uppercase,
                 Transition = other.Transition | Transition,
+                Leave = other.Leave | Leave,
                 States = States.Union(other.States, Merge: static (_, under, over) => under.Combine(over)),
             },
         };
@@ -392,5 +394,5 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     private static WidgetStyle Stroked(ColorBinding paint) => new() { Stroke = Some<WidgetPaint>(paint) };
 
-    internal static Option<WidgetPaint> Tint(ColorBinding paint, double alpha) => Some<WidgetPaint>(paint.With(Alpha(alpha)));
+    public static Option<WidgetPaint> Tint(ColorBinding paint, double alpha) => Some<WidgetPaint>(paint.With(Alpha(alpha)));
 }

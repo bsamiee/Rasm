@@ -31,6 +31,42 @@ public sealed class CommitsTests {
     }
 
     [Fact]
+    public async Task AFailedJoinedEditLeavesRollbackToTheOuterOwner() {
+        Error failure = Error.New(nameof(AFailedJoinedEditLeavesRollbackToTheOuterOwner));
+        (uint record, uint current, Fin<Committed<Unit>> result, int pending, int remaining) =
+            await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+                from record in IO.lift(() => doc.BeginUndoRecord("Survey"))
+                from attempt in Commits.Commit(doc, "Add mark", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
+                    .Bind(_ => IO.fail<Unit>(failure))).Try().Run().As()
+                let current = doc.CurrentUndoRecordSerialNumber
+                let pending = doc.Objects.Count
+                from ended in Products.Accepted(() => doc.EndUndoRecord(record))
+                from undone in Products.Accepted(doc.Undo)
+                select (record, current, attempt, pending, doc.Objects.Count)));
+
+        Assert.Same(failure, result.RequireFailure());
+        Assert.Equal((record, 1, 0), (current, pending, remaining));
+    }
+
+    [Fact]
+    public async Task PurgingRedoDropsOnlyRevertedEditsAndPreservesTheLastUndo() {
+        await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from retained in Commits.Commit(doc, "Keep", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
+            from dropped in Commits.Commit(doc, "Discard", IO.lift(() => doc.Objects.AddPoint(new Point3d(1, 0, 0))), new Redraw.Silent())
+            from reverted in Products.Accepted(doc.Undo)
+            from cleared in UndoRecords.Purge(doc, new UndoPurge.Redo())
+            from observed in IO.lift(() => {
+                Assert.Equal(1, cleared.Removed);
+                Assert.True(cleared.Remaining.IsNone);
+                Assert.Empty(doc.GetRedoRecords());
+                Assert.Equal(retained.Value, Assert.Single(doc.Objects).Id);
+            })
+            from undone in Products.Accepted(doc.Undo)
+            from absent in IO.lift(() => Assert.Empty(doc.Objects))
+            select unit));
+    }
+
+    [Fact]
     public async Task AnEmptyCommitCannotClaimThePreviousUndoRecord() {
         (Option<uint> empty, uint previous, uint remaining) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from first in Commits.Commit(doc, "Point", IO.lift(() => doc.Objects.AddPoint(Point3d.Origin)), new Redraw.Silent())
@@ -64,9 +100,9 @@ public sealed class CommitsTests {
     public Task CommitInADocumentWithUndoRecordingOffFailsAsUnavailableBeforeWriting()
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
             from disabled in IO.lift(() => { doc.UndoRecordingEnabled = false; })
-            from fault in IO.liftVAsync(async environment => (await Commits.Commit(doc, "Add layer", Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ByName("A")), []), new Redraw.Silent()).RunSafeAsync(environment)).RequireFailure().Single<Fault<RhinoReason>>())
+            from result in Commits.Commit(doc, "Add layer", Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ByName("A")), []), new Redraw.Silent()).Try().Run().As()
             from verified in IO.lift(() => {
-                Assert.Equal(RhinoReason.Unavailable, fault.Reason);
+                Expect.FailedReason(result, RhinoReason.Unavailable);
                 Assert.Null(doc.Layers.FindName("A"));
             })
             select unit));
@@ -80,14 +116,15 @@ public sealed class CommitsTests {
                     from value in atomIO(0)
                     from records in toSeq(Enumerable.Range(1, sample.count)).MapM(next =>
                         Commits.Commit(doc, "Revise", UndoRecords.Write(doc, "Revision", value.ValueIO, changed => writeIO(value, changed).Map(unit), next), new Redraw.Silent()))
-                    let serials = records.Map(static record => Assert.Single(record.Record.ToSeq())).ToArray()
+                    let serials = doc.GetUndoRecords().Select(static record => record.SerialNumber).Reverse().ToArray()
                     from undone in UndoRecords.Undo(doc, serials[sample.cut])
                     let prior = value.Value
                     let kept = doc.GetUndoRecords().Select(static row => row.SerialNumber).ToArray()
                     from redone in UndoRecords.Redo(doc, doc.GetRedoRecords()[^1].SerialNumber)
                     select (prior, value.Value, kept, serials)));
 
-                Assert.Equal((sample.cut, sample.count), (afterUndo, afterRedo));
+                Assert.Equal(sample.count, serials.Length);
+            Assert.Equal((sample.cut, sample.count), (afterUndo, afterRedo));
                 Assert.Equal(serials.Take(sample.cut).Reverse(), kept);
             });
 

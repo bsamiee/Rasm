@@ -72,6 +72,15 @@ internal sealed record Openings {
     internal (Openings Next, Seq<IO<Unit>> Dismissed) Closed(Seq<OpenedView> closing)
         => (this with { Open = Open.RemoveRange(closing.Map(static held => held.Anchor)) }, closing.Filter(held => Open.ContainsKey(held.Anchor)).Choose(static held => held.Opening.Dismissed));
 
+    internal static Option<OpenedView> Numbered(HitMap map, Option<Seq<Key>> focused, Option<Seq<Key>> hovered) {
+        Seq<OpenedView> entries = Triggered(map).Filter(view => view.Opening.Trigger is Trigger.Typed && view.Live(map)
+            && !view.Owner.Style.Phase.Has(StyleState.Disabled)).Strict();
+        return Seq(focused, hovered).Somes().Choose(path => path.Inits.Rev().Choose(map.Node)
+            .Filter(static node => !node.Style.Phase.Has(StyleState.Disabled)
+                && (node.View.Spoken.Role == Some(Accessibility.AccessRole.Slider) || node.View is View.Opening { Trigger: Trigger.Typed }))
+            .Choose(node => entries.Find(view => view.Anchor.StartsWith(node.Path))).Head).Head;
+    }
+
     internal Openings Typed(HitMap map, Seq<Key> focus)
         => this with { Open = Triggered(map).Filter(held => held.Opening.Trigger is Trigger.Typed && focus.StartsWith(held.Anchor)).Fold(Open, static (open, held) => open.TryAdd(held.Anchor, None)) };
 

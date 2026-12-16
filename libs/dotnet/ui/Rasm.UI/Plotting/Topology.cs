@@ -34,7 +34,10 @@ public sealed record Arranged(Key Key, Vector2 At, float Weight, Figure Figure) 
            from path in frame.Valued(outline)
            select new Arranged(key, at, weight, path);
 
-    internal static Vector2 Circled(float turn, float radius) => new Vector2(float.CosPi(2f * turn), float.SinPi(2f * turn)) * radius;
+    internal static Vector2 Circled(float turn, float radius) {
+        (float sine, float cosine) = float.SinCosPi(2f * turn);
+        return new Vector2(cosine, sine) * radius;
+    }
 }
 
 public sealed record Network(Seq<Arranged> Nodes, Seq<Arranged> Links) {
@@ -73,6 +76,7 @@ public static class GeometryTopology {
     extension(Geometry geometry) {
         public Seq<Figure.Path> Paths
             => geometry switch {
+                { IsEmpty: true } => [],
                 Polygon polygon => [new Figure.Path(Vertices(polygon.ExteriorRing)) { Closed = true, Holes = toSeq(polygon.InteriorRings).Map(Vertices) }],
                 LineString line => [new Figure.Path(Vertices(line)) { Closed = line.IsClosed }],
                 GeometryCollection collection => toSeq(collection.Geometries).Bind(static member => member.Paths),
@@ -81,7 +85,7 @@ public static class GeometryTopology {
     }
 
     private static Seq<Vector2> Vertices(LineString line)
-        => toSeq(line.IsClosed ? line.Coordinates[..^1] : line.Coordinates).Map(static at => new Vector2((float)at.X, (float)at.Y));
+        => toSeq(Range(0, line.NumPoints - (line.IsClosed ? 1 : 0))).Map(index => new Vector2((float)line.CoordinateSequence.GetX(index), (float)line.CoordinateSequence.GetY(index))).Strict();
 }
 
 internal static class SkiaPointTopology {
@@ -214,7 +218,10 @@ public static class Densities {
             .Map(bin => (Bin: bin.Key, Count: bin.Value, Middle: origin + bin.Key * pitch))
             .Choose(held => Arranged.Outlined(
                 frame,
-                new Key.Ordinal(unchecked((ushort)int.CreateSaturating(MathF.Floor(held.Bin.X)) | ((uint)(ushort)int.CreateSaturating(2f * held.Bin.Y) << 16))),
+                new Key.Path([
+                    new Key.Ordinal(unchecked((uint)int.CreateSaturating(MathF.Floor(held.Bin.X)))),
+                    new Key.Ordinal(unchecked((uint)int.CreateSaturating(2f * held.Bin.Y))),
+                ]),
                 held.Count,
                 (SKPoint)held.Middle,
                 new Figure.Path(corners.Map(corner => held.Middle + corner)) { Closed = true }))
@@ -299,11 +306,13 @@ public static class Flows {
 
     public static Fin<Network> Chord(PlotPlane.Polar plane, Seq<Key> groups, Matrix<float> matrix, Fraction gap, Fraction inner) {
         int count = groups.Count;
-        float[][] cells = matrix.ToRowArrays();
-        float[] totals = [.. matrix.RowSums()];
-        float total = TensorPrimitives.Sum<float>(totals);
-        return from _ in Fault.Unless(matrix.RowCount == count && matrix.ColumnCount == count && matrix.ForAll(static cell => float.IsFinite(cell) && cell >= 0f) && total > 0f && count * (float)gap < 1f,
-                   UIReason.Range, (count, total, gap))
+        return from _ in Fault.Unless(matrix.RowCount == count && matrix.ColumnCount == count && count * (float)gap < 1f, UIReason.Range, (count, matrix.RowCount, matrix.ColumnCount, gap))
+               from unique in Fault.Unless(groups.Distinct().Count() == count, UIReason.Repeated, groups)
+               from valid in Fault.Unless(matrix.ForAll(static cell => float.IsFinite(cell) && cell >= 0f), UIReason.Range, matrix)
+               let totals = matrix.RowSums().ToArray()
+               let total = TensorPrimitives.Sum<float>(totals)
+               from positive in Fault.Unless(total is > 0f and < float.PositiveInfinity, UIReason.Range, total)
+               let cells = matrix.ToRowArrays()
                let share = (1f - count * (float)gap) / total
                let radius = (float)inner
                let starts = (float[])[.. SuperEnumerable.Scan(totals, 0f, (start, sum) => start + sum * share + (float)gap)]
@@ -445,10 +454,8 @@ public static class Meshes {
         };
 
     private static Option<Arranged> Celled(PlotFrame frame, uint key, Geometry cell)
-        => cell.Paths.Head.Bind(path => Arranged.Outlined(
-            frame,
-            new Key.Ordinal(key),
-            (float)(cell switch { Polygon => cell.Area, _ => cell.Length }),
-            new SKPoint((float)cell.Centroid.X, (float)cell.Centroid.Y),
-            path));
+        => from path in cell.Paths.Head
+           let center = cell.Centroid
+           from arranged in Arranged.Outlined(frame, new Key.Ordinal(key), (float)(cell is Polygon ? cell.Area : cell.Length), new SKPoint((float)center.X, (float)center.Y), path)
+           select arranged;
 }

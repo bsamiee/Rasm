@@ -23,11 +23,11 @@ namespace Rasm.RhinoCommon.Render.Frames;
 
 [Flags]
 public enum EffectStages {
-    None = (int)rasm_rhino_render_stage_flags.none,
-    Early = (int)rasm_rhino_render_stage_flags.early,
-    ToneMapping = (int)rasm_rhino_render_stage_flags.tone_mapping,
-    Late = (int)rasm_rhino_render_stage_flags.late,
-    Gamma = (int)rasm_rhino_render_stage_flags.gamma,
+    None = (int)rhino_render_stage_flags.none,
+    Early = (int)rhino_render_stage_flags.early,
+    ToneMapping = (int)rhino_render_stage_flags.tone_mapping,
+    Late = (int)rhino_render_stage_flags.late,
+    Gamma = (int)rhino_render_stage_flags.gamma,
     All = Early | ToneMapping | Late | Gamma,
 }
 
@@ -102,7 +102,7 @@ public sealed class RenderFrame : IRenderedFrame {
                  select Atom(Some((Window: window, Document: doc, Camera: camera)))).Bracket().OnMainThread,
                 static cell => (from held in IO.lift(() => cell.Value)
                                 from cleared in IO.lift(() => cell.Swap(static _ => None))
-                                from destroyed in held.Traverse(owned => IO.lift(() => HostNative.rasm_rhino_render_window_destroy(owned.Window.SessionId))).As()
+                                from destroyed in held.Traverse(owned => IO.lift(() => HostNative.rhino_render_window_destroy(owned.Window.SessionId))).As()
                                 select unit).OnMainThread)
             .Map(static cell => new RenderFrame(cell));
 
@@ -131,7 +131,7 @@ public sealed class RenderFrame : IRenderedFrame {
             select unit).OnMainThread;
 
     public unsafe IO<Unit> Show(RenderChannel channel)
-        => Use((window, _) => Native.Value<byte>(channel, _ => HostNative.rasm_rhino_render_window_channel_show(window.SessionId, channel.Id), window).Map(static _ => unit))
+        => Use((window, _) => Native.Value<byte>(channel, _ => HostNative.rhino_render_window_channel_show(window.SessionId, channel.Id), window).Map(static _ => unit))
             .OnMainThread;
 
     public IO<(float Least, float Most)> Range(RenderWindow.StandardChannels channel) => Use((window, _) => Opened(window, channel, static opened => Fin.Succ(Ends(opened))));
@@ -170,7 +170,7 @@ public sealed class RenderFrame : IRenderedFrame {
     private static IO<Seq<(OutputName Name, FilePath Target, FilePath Staged, Func<FilePath, IO<Unit>> Write)>> Resolved(RhinoDoc doc, FileOutput output, StagedFile file)
         => from scoped in IO.pure(output with { Scope = output.Scope + file.Parts })
            from names in IO.lift(scoped.Names(file.Extension, 1))
-           from resolved in Destinations.Resolve(doc, scoped, names)
+           from resolved in scoped.Resolve(doc, names)
            from rows in IO.lift(resolved.Traverse(row => NamePart.From(Guid.CreateVersion7().ToString("N", CultureInfo.InvariantCulture))
                .Map(scratch => (row.Name, Target: row.Path, Staged: row.Path.Folder[scratch, file.Extension], file.Write))).As())
            select rows;
@@ -178,25 +178,25 @@ public sealed class RenderFrame : IRenderedFrame {
     public unsafe IO<Unit> Write(FrameSave save, FilePath path)
         => save switch {
             FrameSave.Image { Renderer: var renderer, Alpha: var alpha } => Filed(path, renderer, (window, text, result) =>
-                HostNative.rasm_rhino_render_window_save(window.SessionId, text, Conversions.Unset(renderer), alpha, result)),
-            FrameSave.Frame => Filed(path, None, (window, text, result) => HostNative.rasm_rhino_render_frame_write(window.SessionId, text, result)),
+                HostNative.rhino_render_window_save(window.SessionId, text, Conversions.Unset(renderer), alpha, result)),
+            FrameSave.Frame => Filed(path, None, (window, text, result) => HostNative.rhino_render_frame_write(window.SessionId, text, result)),
             FrameSave.Encoded encoded => encoded.Written(this, path),
         };
 
     private unsafe IO<Unit> Filed(FilePath path, Option<Guid> renderer, FileWrite write)
-        => Use((window, _) => Native.Value<rasm_rhino_render_file_result>(path, result => Native.Sent(path, text => write(window, text, result)), window)
+        => Use((window, _) => Native.Value<rhino_render_file_result>(path, result => Native.Sent(path, text => write(window, text, result)), window)
             .Bind(Conversions.Known)
             .Bind(written => written switch {
-                rasm_rhino_render_file_result.success => Fin.Succ(unit),
-                rasm_rhino_render_file_result.wrong_renderer => Fault.Of(RhinoReason.Mismatched, (path, renderer, written)),
-                rasm_rhino_render_file_result.open_read_fail or rasm_rhino_render_file_result.read_fail or rasm_rhino_render_file_result.read_exception =>
+                rhino_render_file_result.success => Fin.Succ(unit),
+                rhino_render_file_result.wrong_renderer => Fault.Of(RhinoReason.Mismatched, (path, renderer, written)),
+                rhino_render_file_result.open_read_fail or rhino_render_file_result.read_fail or rhino_render_file_result.read_exception =>
                     Fault.Of(RhinoReason.Unreadable, (path, written)),
-                rasm_rhino_render_file_result.open_write_fail or rasm_rhino_render_file_result.write_fail or rasm_rhino_render_file_result.write_exception =>
+                rhino_render_file_result.open_write_fail or rhino_render_file_result.write_fail or rhino_render_file_result.write_exception =>
                     Fault.Of(RhinoReason.Unwritable, (path, written)),
             }))
             .OnMainThread;
 
-    private delegate rasm_rhino_status FileWrite(RenderWindow window, rasm_rhino_text name, rasm_rhino_render_file_result* result);
+    private delegate rhino_status FileWrite(RenderWindow window, rhino_text name, rhino_render_file_result* result);
 
     // --- [INTEROP]
 
@@ -220,7 +220,7 @@ public sealed class RenderFrame : IRenderedFrame {
         => channel switch {
             RenderChannel.Standard { Channel: var standard } => Fault.Unless(window.AddChannel(standard), RhinoReason.Declined, channel, index),
             RenderChannel.Custom custom => Native.Value<byte>(custom, _ =>
-                HostNative.rasm_rhino_render_window_channel_add(window.SessionId, custom.Id, (uint)custom.PixelSize), window).Map(static _ => unit),
+                HostNative.rhino_render_window_channel_add(window.SessionId, custom.Id, (uint)custom.PixelSize), window).Map(static _ => unit),
         };
 
     private static bool IsWire(RenderChannel channel)
@@ -249,33 +249,33 @@ public sealed class RenderFrame : IRenderedFrame {
         return (least, most);
     }
 
-    private static unsafe rasm_rhino_channel_source Source(RenderWindow window, RenderChannel.Custom channel)
-        => new() { session = window.SessionId, channel = channel.Id, kind = rasm_rhino_channel_source_kind.window };
+    private static unsafe rhino_channel_source Source(RenderWindow window, RenderChannel.Custom channel)
+        => new() { session = window.SessionId, channel = channel.Id, kind = rhino_channel_source_kind.window };
 
-    private static unsafe rasm_rhino_status Created(RhinoDoc doc, ViewInfo view, Size pixels, Guid* session) {
-        rasm_rhino_render_view held = Viewed(view);
-        return HostNative.rasm_rhino_render_window_create(doc.RuntimeSerialNumber, &held, pixels.Width, pixels.Height, session);
+    private static unsafe rhino_status Created(RhinoDoc doc, ViewInfo view, Size pixels, Guid* session) {
+        rhino_render_view held = Viewed(view);
+        return HostNative.rhino_render_window_create(doc.RuntimeSerialNumber, &held, pixels.Width, pixels.Height, session);
     }
 
-    internal static unsafe rasm_rhino_render_view Viewed(ViewInfo view)
+    internal static unsafe rhino_render_view Viewed(ViewInfo view)
         => new() {
             viewport = (void*)Interop.NativeNonConstPointer(view.Viewport),
-            blur = (rasm_rhino_focal_blur)view.FocalBlurMode,
+            blur = (rhino_focal_blur)view.FocalBlurMode,
             blur_distance = view.FocalBlurDistance,
             blur_aperture = view.FocalBlurAperture,
             blur_jitter = view.FocalBlurJitter,
             blur_samples = view.FocalBlurSampleCount,
         };
 
-    private static unsafe rasm_rhino_status Ran(RenderWindow window, EffectRun run, rasm_rhino_pixels* pixels) {
-        rasm_rhino_effect_run spec = new() {
+    private static unsafe rhino_status Ran(RenderWindow window, EffectRun run, rhino_pixels* pixels) {
+        rhino_effect_run spec = new() {
             showing_channel = run.Showing,
             output_channel = run.Output.Id,
-            stages = (rasm_rhino_render_stage_flags)run.Stages,
-            context = (rasm_rhino_effect_context)run.Context,
-            histograms = (rasm_rhino_effect_histogram_flags)run.Histograms,
+            stages = (rhino_render_stage_flags)run.Stages,
+            context = (rhino_effect_context)run.Context,
+            histograms = (rhino_effect_histogram_flags)run.Histograms,
             rendering = run.Rendering,
         };
-        return HostNative.rasm_rhino_render_effects_run(window.SessionId, &spec, pixels);
+        return HostNative.rhino_render_effects_run(window.SessionId, &spec, pixels);
     }
 }

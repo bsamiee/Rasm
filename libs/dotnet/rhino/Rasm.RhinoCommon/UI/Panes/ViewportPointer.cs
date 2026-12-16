@@ -32,7 +32,7 @@ internal static class ViewportPointer {
             true => DepthReading.Read(
                 doc,
                 new DepthSource.Drawn(new ViewportTarget.Serial(view.RuntimeSerialNumber), Region: Some(new System.Drawing.Rectangle(client, new System.Drawing.Size(1, 1)))),
-                static reading => reading.Samples([System.Drawing.Point.Empty]).Map(static samples => samples.Head.Map(static sample => sample.Depth))),
+                static reading => reading.Depths.Map(static grid => Some(grid.Span[0, 0]))),
             false => IO.pure(Option<double>.None),
         }
            let at = ViewportArea.At(view, region, new Point2d(client.X, client.Y))

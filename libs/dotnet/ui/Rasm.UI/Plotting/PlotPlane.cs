@@ -92,8 +92,10 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     internal void Wrapped(Span<Vector2> values)
         => Laned(values, static (plane, across, up, _) => {
-            plane.Ruler(PhysicalAxis.Horizontal).Wrapped(plane.Ruler(PhysicalAxis.Horizontal).Fractions(across));
-            plane.Ruler(PhysicalAxis.Vertical).Wrapped(plane.Ruler(PhysicalAxis.Vertical).Fractions(up));
+            Axis horizontal = plane.Ruler(PhysicalAxis.Horizontal);
+            Axis vertical = plane.Ruler(PhysicalAxis.Vertical);
+            horizontal.Wrapped(horizontal.Fractions(across));
+            vertical.Wrapped(vertical.Fractions(up));
         });
 
     internal Vector2[] Wrapped(Seq<Vector2> values) {
@@ -172,15 +174,19 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         int count = points.Length;
         using SpanOwner<float> rented = SpanOwner<float>.Allocate(count > Axis.Pocket ? 3 * count : 0);
         Span<float> room = count > Axis.Pocket ? rented.Span : stackalloc float[3 * Axis.Pocket];
-        Lane(points, PhysicalAxis.Horizontal).CopyTo(room[..count]);
-        Lane(points, PhysicalAxis.Vertical).CopyTo(room.Slice(count, count));
-        map(this, room[..count], room.Slice(count, count), room.Slice(2 * count, count));
-        Lane(points, PhysicalAxis.Horizontal).TryCopyFrom(room[..count]);
-        Lane(points, PhysicalAxis.Vertical).TryCopyFrom(room.Slice(count, count));
+        RefEnumerable<float> x = Lane(points, PhysicalAxis.Horizontal);
+        RefEnumerable<float> y = Lane(points, PhysicalAxis.Vertical);
+        Span<float> across = room[..count];
+        Span<float> up = room.Slice(count, count);
+        x.CopyTo(across);
+        y.CopyTo(up);
+        map(this, across, up, room.Slice(2 * count, count));
+        x.TryCopyFrom(across);
+        y.TryCopyFrom(up);
     }
 
     internal static RefEnumerable<float> Lane(Span<Vector2> points, PhysicalAxis along)
-        => RefEnumerable<float>.DangerousCreate(ref Unsafe.Add(ref MemoryMarshal.GetReference(MemoryMarshal.Cast<Vector2, float>(points)), along.Map(horizontal: 0, vertical: 1)), points.Length, 2);
+        => RefEnumerable<float>.DangerousCreate(ref Unsafe.Add(ref MemoryMarshal.GetReference(MemoryMarshal.Cast<Vector2, float>(points)), along.Key), points.Length, 2);
 
     public sealed record Cartesian(Axis X, Axis Y) : PlotPlane {
         public static Cartesian Unit { get; } = new(new Axis.Linear(AxisRange.Unit), new Axis.Linear(AxisRange.Unit));
@@ -196,8 +202,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         internal override void Projected(Span<Vector2> fractions)
             => Laned(fractions, static (_, turn, radius, sine) => {
                 TensorPrimitives.Multiply(turn, 2f, turn);
-                TensorPrimitives.SinPi(turn, sine);
-                TensorPrimitives.CosPi(turn, turn);
+                TensorPrimitives.SinCosPi(turn, sine, turn);
                 TensorPrimitives.Multiply(radius, 0.5f, radius);
                 TensorPrimitives.MultiplyAdd(turn, radius, 0.5f, turn);
                 TensorPrimitives.MultiplyAdd(sine, radius, 0.5f, radius);
@@ -308,7 +313,8 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
                 .Map(_ => new Mapped(x, y, forward, inverse, bounds, world));
         }
 
-        private static Action<Span<Vector2>> Each(Func<Vector2, Vector2> map) => points => System.Array.ConvertAll(points.ToArray(), map.Invoke).CopyTo(points);
+        private static Action<Span<Vector2>> Each(Func<Vector2, Vector2> map)
+            => points => points.Projected(map, static (project, point) => project(point));
 
         private static Action<Span<Vector2>> Transformed(MathTransform transform)
             => points => {
@@ -317,5 +323,18 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
                 transform.Transform(placed.Span);
                 TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<XY, double>(placed.Span), MemoryMarshal.Cast<Vector2, float>(points));
             };
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class Projections {
+    extension<T>(Span<T> values) {
+        internal Span<T> Projected<TMap>(TMap map, Func<TMap, T, T> project) {
+            foreach (ref T value in values) {
+                value = project(map, value);
+            }
+            return values;
+        }
     }
 }

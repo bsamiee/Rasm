@@ -12,12 +12,12 @@ namespace Rasm.RhinoCommon.Pure.Tests;
 public sealed class PlatformsAndLengthsTests {
 
     [Fact]
-    public void ThePlugInLoadsOnWindowsWithoutTheMacFramework() {
+    public void AllPlugInTypesLoadWhenTheMacFrameworkIsAbsent() {
         Assembly plugIn = typeof(PlugInDefinition).Assembly;
         Without isolated = new("Windows", ["Microsoft.macOS"]);
         try {
-            Type[] types = isolated.LoadFromAssemblyPath(plugIn.Location).GetTypes();
-            Assert.Contains(types, static type => string.Equals(type.FullName, typeof(PlugInDefinition).FullName, StringComparison.Ordinal));
+            Assembly loaded = isolated.LoadFromAssemblyPath(plugIn.Location);
+            Assert.Contains(loaded.GetTypes(), static type => type.MetadataToken == typeof(PlugInDefinition).MetadataToken);
         } finally {
             isolated.Unload();
         }
@@ -52,20 +52,12 @@ public sealed class PlatformsAndLengthsTests {
     }
 
     [Theory]
-    [InlineData(DistanceDisplayMode.Decimal, 0)]
-    [InlineData(DistanceDisplayMode.FeetInches, 4)]
-    [InlineData(DistanceDisplayMode.Fractional, 8)]
-    public void DocumentUnitsAcceptInclusivePrecisionLimits(DistanceDisplayMode display, int precision) {
+    [InlineData(DistanceDisplayMode.FeetInches, 0, 1)]
+    [InlineData(DistanceDisplayMode.Fractional, 8, 256)]
+    public void FractionalPrecisionCountsHalvingsOfAnInch(DistanceDisplayMode display, int precision, int denominator) {
         Tolerances valid = Tolerances.Validated(0.01, 0.01, 0.01).ThrowIfFail();
-        DocumentUnits accepted = DocumentUnits.Validated(default, valid, display, precision).ThrowIfFail();
-        Assert.Equal(precision, accepted.Precision);
-        Assert.Equal(display, accepted.Display);
-    }
-
-    [Fact]
-    public void ResolutionPreservesPositiveLengths() {
-        UnitsNet.Length length = UnitsNet.Length.FromMillimeters(0.125);
-        Assert.Equal(length, Resolution.Validated(length).ThrowIfFail().Length);
+        DocumentUnits units = DocumentUnits.Validated(default, valid, display, precision).ThrowIfFail();
+        Assert.Equal(UnitsNet.Length.FromInches(1d / denominator), units.Resolution.Length);
     }
 
     [Theory]

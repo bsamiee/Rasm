@@ -2,7 +2,10 @@ using System.Runtime.InteropServices;
 
 namespace Rasm.Benchmarking;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 public readonly record struct DeterministicLcg(uint State) {
+    public const uint DefaultSeed = 42u;
     private const double Scale = 1d / (1L << (sizeof(uint) * 8));
 
     public (uint Value, DeterministicLcg Next) NextUInt32() {
@@ -41,6 +44,7 @@ public readonly record struct DeterministicLcg(uint State) {
         DeterministicLcg cursor = this;
         for (int index = 0; index < count; index++)
             (items[index], cursor) = step(cursor, index);
+
         return (ImmutableCollectionsMarshal.AsImmutableArray(items), cursor);
     }
 

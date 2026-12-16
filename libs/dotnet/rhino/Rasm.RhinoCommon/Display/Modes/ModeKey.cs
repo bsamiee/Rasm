@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Globalization;
+using System.Numerics;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using IniParser.Model;
@@ -38,14 +39,18 @@ public sealed partial class TechnicalLine {
 public sealed record TechnicalStyle(TechnicalLine Line, Option<Color> Fixed, int Thickness) {
     private const string Section = @"Objects\Technical";
 
-    public static (Seq<Step<DisplayModeDescription>> Steps, HashMap<ModeKey, ModeValue> Keys) Edits(Seq<TechnicalStyle> styles)
-        => (toSeq(TechnicalLine.Items).Map(line => Step.Set<DisplayModeDescription, bool>(
-                mode => line.Shown(mode.DisplayAttributes), (mode, shown) => line.Show(mode.DisplayAttributes, shown), styles.Exists(style => style.Line == line))),
-            HashMap<ModeKey, ModeValue>((new(Section, "TechnicalUsageMask"), new ModeValue.Whole(styles.Filter(static style => style.Fixed.IsSome).Fold(0, static (mask, style) => mask | style.Line.Bit))))
-                .AddOrUpdateRange(styles.Bind(static style => style.Fixed
+    public static (Seq<Step<DisplayModeDescription>> Steps, HashMap<ModeKey, ModeValue> Keys) Edits(Seq<TechnicalStyle> styles) {
+        HashMap<TechnicalLine, TechnicalStyle> selected = HashMap<TechnicalLine, TechnicalStyle>().AddOrUpdateRange(styles.Map(static style => (style.Line, style)));
+        Seq<TechnicalStyle> lines = toSeq(selected.Values);
+        int mask = lines.Filter(static style => style.Fixed.IsSome).Fold(0, static (bits, style) => bits | style.Line.Bit);
+        return (toSeq(TechnicalLine.Items).Map(line => Step.Set<DisplayModeDescription, bool>(
+                mode => line.Shown(mode.DisplayAttributes), (mode, shown) => line.Show(mode.DisplayAttributes, shown), selected.ContainsKey(line))),
+            HashMap<ModeKey, ModeValue>((new(Section, "TechnicalUsageMask"), new ModeValue.Whole(mask)))
+                .AddOrUpdateRange(lines.Bind(static style => style.Fixed
                     .Map(color => (new ModeKey(Section, $"{style.Line.Prefix}Color"), (ModeValue)new ModeValue.Colour(color)))
                     .ToSeq()
                     .Add((new ModeKey(Section, $"{style.Line.Prefix}Thickness"), new ModeValue.Whole(style.Thickness))))));
+    }
 }
 
 public sealed record ModeKey(Option<string> Section, string Entry) {
@@ -89,50 +94,46 @@ public closed record ModeValue {
 
     internal Fin<string> Formatted(Option<FolderPath> package)
         => this switch {
-            Flag { Value: var value } => value ? Yes : No,
-            Whole { Value: var value } => value.ToString(CultureInfo.InvariantCulture),
-            Real { Value: var value } => value.ToString(CultureInfo.InvariantCulture),
+            Flag flag => flag.Value ? Yes : No,
+            Whole whole => whole.Value.ToString(CultureInfo.InvariantCulture),
+            Real real when float.IsFinite(real.Value) => real.Value.ToString(CultureInfo.InvariantCulture),
             Colour { Value.IsEmpty: true } => NoColor,
-            Colour { Value: var value } => $"{value.R},{value.G},{value.B}",
-            Id { Value: var value } => value.ToString("D"),
-            Vector { Value: var value } => string.Create(CultureInfo.InvariantCulture, $"{value.X},{value.Y},{value.Z}"),
-            Text { Value: var value } => value,
-            Packaged { Path: var path } => package
-                .Match(Some: folder => FilePath.From(Path.GetFullPath(path, folder.To())), None: () => FilePath.From(path))
+            Colour { Value: var color } => string.Create(CultureInfo.InvariantCulture, $"{color.R},{color.G},{color.B}"),
+            Id id => id.Value.ToString("D"),
+            Vector { Value: { IsValid: true } value } => string.Create(CultureInfo.InvariantCulture, $"{value.X},{value.Y},{value.Z}"),
+            Real or Vector => Fault.Of(RhinoReason.Invalid, this),
+            Text text => text.Value,
+            Packaged asset => package.Match(
+                Some: folder => Try.lift(() => Path.GetFullPath(asset.Path, folder.To())).Run()
+                    .MapFail(error => Fault.Of(RhinoReason.Invalid, asset.Path, inner: error))
+                    .Bind(FilePath.From)
+                    .Bind(file => {
+                        string relative = Path.GetRelativePath(folder.To(), file.To());
+                        return Fault.Unless(!Path.IsPathRooted(relative) && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
+                            && relative != "..", RhinoReason.OutOfRange, asset.Path).Map(_ => file);
+                    }),
+                None: () => FilePath.From(asset.Path))
                 .Bind(file => Fault.Unless(File.Exists(file.To()), RhinoReason.Missing, file).Map(_ => file.To())),
         };
 
-    internal bool Holds(string host, Option<FolderPath> package)
+    internal bool Holds(string host, string formatted)
         => this switch {
-            Packaged => Formatted(package).Exists(path => string.Equals(host, path, StringComparison.Ordinal)),
-            Flag or Whole or Real or Colour or Id or Vector or Text => Parsed(host).Exists(value => value == this),
+            Flag => string.Equals(host, formatted, StringComparison.OrdinalIgnoreCase),
+            Whole whole => Number<int>(host) == Some(whole.Value),
+            Real real => Number<float>(host) == Some(real.Value),
+            Colour { Value.IsEmpty: true } => host == NoColor,
+            Colour colour => Triple<byte, Color>(host, static (r, g, b) => Color.FromArgb(r, g, b)) == Some(colour.Value),
+            Id id => parseGuid(host) == Some(id.Value),
+            Vector vector => Triple<double, Vector3d>(host, static (x, y, z) => new Vector3d(x, y, z)) == Some(vector.Value),
+            Text or Packaged => string.Equals(host, formatted, StringComparison.Ordinal),
         };
 
-    private Option<ModeValue> Parsed(string host)
-        => this switch {
-            Flag => string.Equals(host, Yes, StringComparison.OrdinalIgnoreCase) ? Some<ModeValue>(new Flag(Value: true))
-                : string.Equals(host, No, StringComparison.OrdinalIgnoreCase) ? Some<ModeValue>(new Flag(Value: false)) : None,
-            Whole => Integral(host).Map(static value => (ModeValue)new Whole(value)),
-            Real => Number(host).Map(static value => (ModeValue)new Real((float)value)),
-            Colour when host is NoColor => new Colour(Color.Empty),
-            Colour => Triple(host)
-                .Filter(static parts => parts is { X: >= byte.MinValue and <= byte.MaxValue, Y: >= byte.MinValue and <= byte.MaxValue, Z: >= byte.MinValue and <= byte.MaxValue }
-                    && double.IsInteger(parts.X) && double.IsInteger(parts.Y) && double.IsInteger(parts.Z))
-                .Map(static parts => (ModeValue)new Colour(Color.FromArgb((int)parts.X, (int)parts.Y, (int)parts.Z))),
-            Id => parseGuid(host).Map(static value => (ModeValue)new Id(value)),
-            Vector => Triple(host).Map(static parts => (ModeValue)new Vector(parts)),
-            Text => new Text(host),
-            Packaged => new Packaged(host),
-        };
+    internal static Option<T> Number<T>(string text) where T : struct, INumber<T>
+        => T.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out T value) && T.IsFinite(value) ? value : None;
 
-    internal static Option<int> Integral(string text)
-        => Number(text).Filter(static value => double.IsInteger(value) && value is >= int.MinValue and <= int.MaxValue).Map(static value => (int)value);
-
-    private static Option<double> Number(string text) => double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ? value : None;
-
-    private static Option<Vector3d> Triple(string text)
+    private static Option<TResult> Triple<T, TResult>(string text, Func<T, T, T, TResult> make) where T : struct, INumber<T>
         => text.Split(',') is [var first, var second, var third]
-            ? from x in Number(first) from y in Number(second) from z in Number(third) select new Vector3d(x, y, z)
+            ? from x in Number<T>(first) from y in Number<T>(second) from z in Number<T>(third) select make(x, y, z)
             : None;
 }
 
@@ -169,10 +170,7 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
     internal string Rendered(Guid id) {
         IniData data = new() { Configuration = s_configuration };
         string root = $"DisplayMode\\{id:D}";
-        toSeq(toSeq<(ModeKey Key, string Value)>(Rows)
-                .Map(row => (Section: row.Key.Section.Match(Some: section => $"{root}\\{section}", None: () => root), row.Key.Entry, row.Value))
-                .OrderBy(static row => row.Section, StringComparer.Ordinal).ThenBy(static row => row.Entry, StringComparer.Ordinal))
-            .Iter(row => data[row.Section][row.Entry] = row.Value);
+        toSeq(Ordered).Iter(row => data[row.Section is null ? root : $"{root}\\{row.Section}"][row.Name] = row.Value);
         return data.ToString();
     }
 
@@ -194,10 +192,6 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     internal static ModeTable Unconfigured { get; } = new(HashMap<ModeKey, string>());
 
-    internal static Fin<ModeTable> Of(HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package)
-        => toSeq<(ModeKey Key, ModeValue Value)>(keys).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
-            .Map(static rows => new ModeTable(toHashMap(rows)));
-
     internal ModeTable With(ModeTable over) => new(Rows.AddOrUpdateRange(over.Rows.AsIterable()));
 
     internal ModeTable Restricted(ModeTable keys) => new(Rows.Filter((key, _) => keys.Rows.ContainsKey(key)));
@@ -210,19 +204,39 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     internal bool Covers(ModeTable recorded) => !recorded.Rows.IsEmpty && recorded.Rows.ForAll((key, text) => Rows.Find(key) == Some(text));
 
-    internal bool Holds(ModeTable owned, HashMap<ModeKey, ModeValue> declared, FolderPath package)
-        => owned.Rows.ForAll((key, text) => Rows.Find(key).Exists(held => declared.Find(key).Match(
-            Some: value => value.Holds(held, package),
-            None: () => string.Equals(held, text, StringComparison.Ordinal))));
-
-    internal Fin<Unit> Verify(Guid id, HashMap<ModeKey, ModeValue> requested, Option<FolderPath> package)
-        => toSeq<(ModeKey Key, ModeValue Value)>(requested)
-                .Filter(row => !Rows.Find(row.Key).Exists(held => row.Value.Holds(held, package)))
-                .Map(static row => string.Join('\\', [.. row.Key.Section.ToSeq(), row.Key.Entry]))
-                .Strict() switch {
-            { IsEmpty: true } => unit,
-                    var rejected => Fault.Of(RhinoReason.Declined, (id, string.Join(", ", rejected))),
-                };
 }
 
-internal readonly record struct ModeRow(string? Section, string Name, string Value);
+internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Keys) {
+    public static Fin<ModePatch> Of(HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package = default)
+        => toSeq<(ModeKey Key, ModeValue Value)>(keys).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
+            .Map(rows => new ModePatch(new ModeTable(toHashMap(rows)), keys));
+
+    private bool Matches(ModeTable live, ModeKey key, string text)
+        => live.Rows.Find(key).Exists(held => Keys.Find(key).Match(
+            Some: value => value.Holds(held, text),
+            None: () => string.Equals(held, text, StringComparison.Ordinal)));
+
+    public bool Matches(ModeTable live, ModeTable owned) => owned.Rows.ForAll((key, text) => Matches(live, key, text));
+
+    public Fin<Unit> Verify(Guid id, ModeTable live)
+        => toSeq(Keys.Keys)
+            .Filter(key => !Matches(live, key, Table.Rows[key]))
+            .Map(static key => string.Join('\\', [.. key.Section.ToSeq(), key.Entry]))
+            .Strict() switch {
+                { IsEmpty: true } => unit,
+                var rejected => Fault.Of(RhinoReason.Declined, (id, string.Join(", ", rejected))),
+            };
+}
+
+internal readonly record struct ModeRow(string? Section, string Name, string Value) {
+    internal int Length => (Section?.Length ?? 0) + Name.Length + Value.Length;
+
+    internal unsafe rhino_mode_row Encoded(ushort* units) {
+        int section = Section?.Length ?? 0;
+        return new() {
+            section = new() { units = units, count = (nuint)section },
+            key = new() { units = units + section, count = (nuint)Name.Length },
+            value = new() { units = units + section + Name.Length, count = (nuint)Value.Length },
+        };
+    }
+}

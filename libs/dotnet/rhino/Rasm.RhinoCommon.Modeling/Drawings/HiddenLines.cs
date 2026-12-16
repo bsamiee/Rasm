@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Solids;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Modeling.Drawings;
@@ -27,6 +28,13 @@ public sealed record HiddenLineShapes(params Seq<Curve> Values) : Shapes<Curve>(
 
     public Seq<(Point3d At, HiddenLineDrawingPoint.Visibility Visibility, Option<int> Subject, ComponentIndex Component, Option<int> Clip)> Points { get; init; }
 
+    public Seq<Plane> Clips { get; init; }
+
+    public Seq<int> Parents { get; init; }
+
+    public FrozenDictionary<int, (Option<double> Seam, Seq<double> Parameters, bool Projecting)> Partitions { get; init; }
+        = FrozenDictionary<int, (Option<double>, Seq<double>, bool)>.Empty;
+
     public Transform WorldToDrawing { get; init; }
 }
 
@@ -47,12 +55,30 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
 
     // --- [RUN]
 
-    public IO<HiddenLineShapes> Run(Conditions conditions, Seq<DrawingSubject> subjects)
-        => Products.OnGeometry(subjects.Map(static subject => subject.Geometry),
-            (from lowered in Products.Each(subjects.Map((subject, index) => Lowered(subject.Geometry, index).Map(pieces => pieces.Map(piece => (Subject: subject, Index: index, Piece: piece)).Strict())))
+    public IO<HiddenLineShapes> Run(Conditions conditions, Seq<DrawingSubject> subjects) {
+        IO<Seq<GeometryBase>> Lowered(GeometryBase geometry, int index)
+            => geometry switch {
+                SubD subd => Products.Acquired(new BrepConversion().Run(conditions, subd))
+                    .Map(static converted => converted.Geometry),
+                TextDot dot => Products.Acquired(Products.Of<GeometryBase>(() => new Point(dot.Point))).Map(static point => Seq(point)),
+                TextEntity text => Products.Acquired(Products.Many<GeometryBase>(text.Explode)),
+                Dimension dimension => Products.Acquired(Products.Many(dimension.Explode))
+                    .Bind(pieces => Products.Each(pieces.Map(piece => Lowered(piece, index))))
+                    .Map(static pieces => pieces.Flatten().Strict()),
+                AnnotationBase annotation => IO.fail<Seq<GeometryBase>>(Fault.Of(RhinoReason.Unsupported, annotation.ObjectType, index)),
+                _ => IO.pure(Seq(geometry)),
+            };
+
+        return Products.OnGeometry(subjects.Map(static subject => subject.Geometry),
+            (from present in IO.lift(Fault.Unless(!subjects.IsEmpty, RhinoReason.Missing, nameof(DrawingSubject)))
+             from lowered in Products.Each(subjects.Map((subject, index) =>
+                 Lowered(subject.Geometry, index).Map(pieces => pieces.Map(piece => (Subject: subject, Index: index, Piece: piece)).Strict())))
              let rows = lowered.Flatten().Strict()
+             let clips = subjects.Bind(static subject => subject.Clips).Distinct().Strict()
+             from valid in IO.lift(Products.Each(clips, static (clip, index) => Fault.Unless(clip.IsValid, RhinoReason.Invalid, clip, index)))
              from camera in use(() => new ViewportInfo(View))
-             from bounded in Products.Accepted(() => camera.SetFrustumNearFar(rows.Fold(BoundingBox.Empty, static (box, row) => BoundingBox.Union(box, row.Piece.GetBoundingBox(row.Subject.Xform)))))
+             let bounds = rows.Fold(BoundingBox.Empty, static (box, row) => BoundingBox.Union(box, row.Piece.GetBoundingBox(row.Subject.Xform)))
+             from bounded in Products.Accepted(() => camera.SetFrustumNearFar(bounds))
              let parameters = new HiddenLineDrawingParameters {
                  AbsoluteTolerance = conditions.Tolerances.Absolute,
                  Flatten = Flatten,
@@ -62,43 +88,38 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                  OccludingSectionOption = OccludingSections,
              }
              from viewed in IO.lift(() => parameters.SetViewport(camera))
-             from clipped in IO.lift(() => subjects.Bind(static subject => subject.Clips).Distinct().Iter(parameters.AddClippingPlane))
-             from added in Products.Each(rows.Map(row => Products.Accepted(() =>
-                 parameters.AddGeometryAndPlanes(row.Piece, row.Subject.Xform, row.Index, row.Subject.OccludingSections, [.. row.Subject.Clips]))))
+             from clipped in IO.lift(() => clips.Iter(parameters.AddClippingPlane))
+             from added in IO.lift(Products.Each(rows, (row, _) => Fault.Unless(
+                 parameters.AddGeometryAndPlanes(row.Piece, row.Subject.Xform, row.Index, OccludingSections || row.Subject.OccludingSections, [.. row.Subject.Clips]),
+                 RhinoReason.Unsupported, row.Piece.ObjectType, row.Index)))
              from token in cancelToken
              from drawing in Products.Acquired(Products.Of(() => HiddenLineDrawing.Compute(parameters, Threaded, conditions.Progress.ValueUnsafe(), token)))
              from rejoined in when(Rejoined, IO.lift(drawing.RejoinCompatibleVisible)).As()
-             from shapes in Copied(drawing)
-             select shapes).Bracket());
+             let transform = drawing.WorldToHiddenLine
+             let points = toSeq(drawing.Points).Map(static point => (point.Location, point.PointVisibility, Subject(point.SourceObject),
+                 point.SourceObjectComponentIndex, Conversions.Present(point.ClippingPlaneIndex))).Strict()
+             from segments in IO.lift(Products.Each(toSeq(drawing.Segments), static (segment, index) =>
+                 Conversions.Required(segment.ParentCurve, index, nameof(segment.ParentCurve)).Map(parent => (Segment: segment, Parent: parent, Index: parent.Index))))
+             let parents = segments.DistinctBy(static row => row.Index).ToFrozenDictionary(static row => row.Index, static row => (
+                 Kind: row.Parent.SilhouetteType, Subject: Subject(row.Parent.SourceObject), Component: row.Parent.SourceObjectComponentIndex,
+                 Clip: Conversions.Present(row.Parent.ClippingPlaneIndex),
+                 Partition: (Conversions.Present(row.Parent.OriginalDomainStart), toSeq(row.Parent.Parameters).Strict(), row.Parent.IsProjecting)))
+             let lines = segments.Map(row => {
+                 var parent = parents[row.Index];
+                 return new HiddenLine(row.Segment.SegmentVisibility, parent.Kind, parent.Subject, parent.Component,
+                     parent.Clip, row.Segment.IsSceneSilhouette, toSeq(row.Segment.CurveSideFills).Strict());
+             }).Strict()
+             from curves in Products.Transfer(segments.Map(static row => Products.Of(row.Segment.CurveGeometry.DuplicateCurve)))
+             select new HiddenLineShapes(curves) {
+                 Lines = lines,
+                 Sources = lines.Map(static line => line.Subject.ToSeq()).Strict(),
+                 Points = points,
+                 Clips = clips,
+                 Parents = segments.Map(static row => row.Index).Strict(),
+                 Partitions = parents.ToFrozenDictionary(static pair => pair.Key, static pair => pair.Value.Partition),
+                 WorldToDrawing = transform,
+             }).Bracket());
+    }
 
-    private static IO<Seq<GeometryBase>> Lowered(GeometryBase geometry, int index)
-        => geometry switch {
-            SubD subd => Products.Acquired(IO.lift(static () => SubDToBrepOptions.Default)).Bind(options => Products.Acquired(Products.Of<GeometryBase>(() => subd.ToBrep(options)))).Map(static brep => Seq(brep)),
-            TextDot dot => Products.Acquired(IO.lift(GeometryBase () => new Point(dot.Point))).Map(static point => Seq(point)),
-            TextEntity text => Products.Acquired(Products.Many<GeometryBase>(text.Explode)),
-            Dimension dimension => Products.Acquired(Products.Many(dimension.Explode)).Bind(pieces => Products.Each(pieces.Map(piece => Lowered(piece, index)))).Map(static pieces => pieces.Flatten().Strict()),
-            AnnotationBase annotation => IO.fail<Seq<GeometryBase>>(Fault.Of(RhinoReason.Unsupported, annotation.ObjectType, index)),
-            _ => IO.pure(Seq(geometry)),
-        };
-
-    // --- [COPIES]
-
-    private static IO<HiddenLineShapes> Copied(HiddenLineDrawing drawing)
-        => from rows in IO.lift(() => toSeq(drawing.Segments)
-               .Choose(static segment => (segment.CurveGeometry, segment.ParentCurve) switch {
-                   ( { } curve, { } parent) => Some((Curve: curve, Line: new HiddenLine(
-                       segment.SegmentVisibility, parent.SilhouetteType, Subject(parent.SourceObject), parent.SourceObjectComponentIndex, Conversions.Present(parent.ClippingPlaneIndex),
-                       segment.IsSceneSilhouette, toSeq(segment.CurveSideFills)))),
-                   _ => None,
-               })
-               .Strict())
-           from curves in Products.Transfer(rows.Map(static row => Products.Of(row.Curve.DuplicateCurve)))
-           select new HiddenLineShapes(curves) {
-               Lines = rows.Map(static row => row.Line).Strict(),
-               Points = toSeq(drawing.Points).Map(static point => (point.Location, point.PointVisibility, Subject(point.SourceObject), point.SourceObjectComponentIndex,
-                   Conversions.Present(point.ClippingPlaneIndex))).Strict(),
-               WorldToDrawing = drawing.WorldToHiddenLine,
-           };
-
-    private static Option<int> Subject(HiddenLineDrawingObject? source) => Optional(source).Bind(static held => held.Tag is int index ? Some(index) : None);
+    private static Option<int> Subject(HiddenLineDrawingObject? source) => source?.Tag is int index ? Some(index) : None;
 }

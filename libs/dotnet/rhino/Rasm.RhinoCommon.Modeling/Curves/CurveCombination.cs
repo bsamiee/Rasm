@@ -43,6 +43,10 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
         public Option<int> Points { get; init; }
 
         public Option<double> Accuracy { get; init; }
+
+        public Option<Point3d> Start { get; init; }
+
+        public Option<Point3d> End { get; init; }
     }
 
     public sealed record FromViews(Vector3d First, Vector3d Second) : CurveCombination;
@@ -50,33 +54,30 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
     // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Seq<Curve> curves)
-        => (this, curves) switch {
+        => Products.OnGeometry(curves.Map(static GeometryBase (curve) => curve), (this, curves) switch {
             (Joined { PreserveDirection: var preserve, Simple: var simple, Gap: var gap }, _) =>
-                Products.Many(() => (Curve.JoinCurves(curves, gap.IfNone(conditions.Tolerances.Absolute), preserve, simple, out int[] key), key), required: !curves.IsEmpty)
-                    .Map(static joined => new Shapes<Curve>(joined.Values) {
-                        Sources = joined.Values.Map((_, output) => toSeq(joined.Out).Map(static (target, input) => (Target: target, Input: input)).Filter(row => row.Target == output).Map(static row => row.Input).Strict()).Strict(),
+                Products.Many(() => (Curve.JoinCurves(curves, gap.IfNone(conditions.Tolerances.Absolute), preserve, simple, out int[] key), key), minimum: curves.IsEmpty ? 0 : 1)
+                    .Map(static joined => {
+                        ILookup<int, int> inputs = Enumerable.Index(joined.Out).ToLookup(static row => row.Item, static row => row.Index);
+                        return new Shapes<Curve>(joined.Values) { Sources = joined.Values.Map((_, output) => toSeq(inputs[output]).Strict()).Strict() };
                     }),
             (Sorted, _) =>
                 from sorted in Products.Accepted(() => (Curve.SortCurves([.. curves], conditions.Tolerances.Absolute, out IList<IList<Curve.SortedSegment>> groups), groups))
                 let order = toSeq(sorted.SelectMany(static segments => segments)).Strict()
-                from directed in Products.Transfer(order.Map(segment =>
-                    (from copy in Products.Acquired(Products.Of(curves[segment.CurveId].DuplicateCurve))
-                     from turned in segment.Reversed ? Products.Accepted(copy.Reverse) : IO.pure(unit)
-                     select copy).BracketFail()))
+                from directed in Products.Transfer(order.Map(segment => Directed(curves[segment.CurveId], segment.Reversed ? CurveEnd.End : CurveEnd.Start)))
                 select new Shapes<Curve>(directed) { Sources = order.Map(static segment => Seq(segment.CurveId)).Strict() },
             (Outline, [_, ..]) =>
-                (from copies in Products.Acquired(Products.Transfer(curves.Tail
-                     .Scan((Curve: curves[0], Turned: false, End: curves[0].PointAtEnd), static (prior, next) =>
-                         prior.End.DistanceTo(next.PointAtEnd) < prior.End.DistanceTo(next.PointAtStart) ? (next, true, next.PointAtStart) : (next, false, next.PointAtEnd))
-                     .Map(static row =>
-                         (from copy in Products.Acquired(Products.Of(row.Curve.DuplicateCurve))
-                          from turned in row.Turned ? Products.Accepted(copy.Reverse) : IO.pure(unit)
-                          select copy).BracketFail())))
-                 from bridges in Products.Acquired(Products.Many<Curve>(() => copies.Zip(copies.Tail.Add(copies[0]))
-                     .Filter(pair => pair.First.PointAtEnd.DistanceTo(pair.Second.PointAtStart) > conditions.Tolerances.Absolute)
-                     .Map(static pair => new LineCurve(pair.First.PointAtEnd, pair.Second.PointAtStart)), required: false))
+                (from initial in IO.lift(() => curves[0].PointAtEnd)
+                 let order = curves.Tail.Scan((Curve: curves[0], Start: CurveEnd.Start, End: initial), static (prior, next) => {
+                     (Point3d start, Point3d end) = (next.PointAtStart, next.PointAtEnd);
+                     return prior.End.DistanceTo(end) < prior.End.DistanceTo(start) ? (next, CurveEnd.End, start) : (next, CurveEnd.Start, end);
+                 })
+                 from copies in Products.Acquired(Products.Transfer(order.Map(static row => Directed(row.Curve, row.Start))))
+                 let gaps = copies.Zip(copies.Tail.Add(copies[0]), static (before, after) => new Line(before.PointAtEnd, after.PointAtStart))
+                 from bridges in Products.Acquired(Products.Many<Curve>(() => gaps.Filter(line => line.Length > conditions.Tolerances.Absolute)
+                     .Map(static line => new LineCurve(line)), minimum: 0))
                  from joined in new Joined { PreserveDirection = true }.Run(conditions, copies + bridges)
-                 select joined).Bracket(),
+                 select joined with { Sources = joined.Sources.Map(inputs => inputs.Filter(index => index < curves.Count).Strict()).Strict() }).Bracket(),
             (Tween { Count: var count, Match: var match }, [var first, var second]) => Products.Many(() => match switch {
                 TweenMatch.ControlPoints => Curve.CreateTweenCurves(first, second, count, conditions.Tolerances.Absolute),
                 TweenMatch.Refit => Curve.CreateTweenCurvesWithMatching(first, second, count, conditions.Tolerances.Absolute),
@@ -89,11 +90,14 @@ public closed record CurveCombination : IOperation<Seq<Curve>, Shapes<Curve>> {
             (Outline, _) => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Missing, curves.Count)),
             (Compatible { Points.IsSome: true, Accuracy.IsSome: true }, _) =>
                 IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Unsupported, (nameof(Compatible.Points), nameof(Compatible.Accuracy)))),
-            (Compatible { Points: var points, Accuracy: var accuracy }, _) => Products.Many<Curve>(() => NurbsCurve.MakeCompatible(
-                    curves, Point3d.Unset, Point3d.Unset, (points.IsSome, accuracy.IsSome) switch { (true, _) => 1, (_, true) => 2, _ => 0 },
+            (Compatible { Points: var points, Accuracy: var accuracy } fit, _) => Products.Many<Curve>(() => NurbsCurve.MakeCompatible(
+                    curves, Conversions.Unset(fit.Start), Conversions.Unset(fit.End), (points.IsSome, accuracy.IsSome) switch { (true, _) => 1, (_, true) => 2, _ => 0 },
                     points.IfNone(0), accuracy.IfNone(conditions.Tolerances.Absolute), conditions.Tolerances.Angle))
                 .Map(static made => new Shapes<Curve>(made)),
-        };
+        });
+
+    internal static IO<Curve> Directed(Curve curve, CurveEnd start)
+        => Products.Transfer(Products.Of(curve.DuplicateCurve), copy => when(start is CurveEnd.End, Products.Accepted(copy.Reverse)).As().Map(_ => copy));
 }
 
 public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
@@ -119,18 +123,23 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
     // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Curve curve)
-        => (this switch {
-            AtStations { Spacing: var spacing } => IO.lift(spacing.On(conditions.Tolerances, curve)).Bind(stations => Products.Many(() => curve.Split(stations))),
+        => Products.OnGeometry(this switch {
+            BySurface surface => [curve, surface.Surface],
+            ByBrep brep => [curve, brep.Brep],
+            ByCurves cutters => curve.Cons(cutters.Curves).Map(static GeometryBase (held) => held),
+            AtStations or ByPlane or Segments or Beziers => [curve],
+        }, (this switch {
+            AtStations { Spacing: var spacing } => IO.lift(() => spacing.On(conditions.Tolerances, curve)).Bind(stations => Products.Many(() => curve.Split(stations))),
             ByPlane { Plane: var plane } => Products.Many(() => curve.Split(plane, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
             BySurface { Surface: var surface } => Products.Many(() => curve.Split(surface, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
             ByBrep { Brep: var brep } => Products.Many(() => curve.Split(brep, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
             ByCurves { Curves: var cutters } =>
-                from crossed in cutters.Map(cutter => new CurveCrossing.WithCurve(cutter).Run(conditions, curve)).Traverse(identity).As()
+                from crossed in Products.Each(cutters.Map(cutter => new CurveCrossing.WithCurve(cutter).Run(conditions, curve)))
                 let stations = crossed.Bind(static events => events.Events).Bind(static found => found switch {
                     CurveEvent.Touch touch => Seq(touch.Parameter),
                     CurveEvent.Overlap overlap => Seq(overlap.Domain.T0, overlap.Domain.T1),
                 })
-                from pieces in Products.Many(() => curve.Split(toSeq(stations.Distinct().Order())))
+                from pieces in Products.Many(() => curve.Split(stations))
                 select pieces,
             Segments => Products.Many(curve.DuplicateSegments),
             Beziers { CubicAccuracy: var accuracy } =>
@@ -139,5 +148,5 @@ public closed record CurveDivision : IOperation<Curve, Shapes<Curve>> {
                         None: () => BezierCurve.CreateBeziers(curve))))
                     .Bind(beziers => Products.Many<Curve>(() => beziers.Map(static bezier => bezier.ToNurbsCurve())))
                     .Bracket(),
-        }).Map(static pieces => new Shapes<Curve>(pieces));
+        }).Map(static pieces => new Shapes<Curve>(pieces)));
 }

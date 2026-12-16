@@ -24,31 +24,33 @@ public sealed record Span(string Text) {
 
     public static Seq<Span> Cut(Seq<Span> runs, Seq<int> offsets) {
         Set<int> cuts = toSet(offsets);
-        return runs.Offsets(0, static (start, run) => start + run.Text.Length, (run, start) => toSeq(start.Cons(toSeq(cuts.Filter(at => at > start && at < start + run.Text.Length))).Add(start + run.Text.Length)
-                .Window(2, edges => run with { Text = run.Text[(edges[0] - start)..(edges[1] - start)] })))
-            .Flatten().Filter(static run => run.Text.Length > 0).Strict();
+        return runs.Offsets(0, static (start, run) => start + run.Text.Length, (run, start) => run.Text.Length switch {
+            0 => Seq<Span>(),
+            1 => Seq(run),
+            var length => toSeq(cuts.FindRange(start + 1, start + length - 1).Cons(start).Add(start + length)
+                .Window(2, edges => run with { Text = run.Text[(edges[0] - start)..(edges[1] - start)] })),
+        }).Flatten().Strict();
     }
 }
 
 public sealed record TextSelection(string Text, int Anchor, int Focus) {
     public Option<(int Start, int End)> Marked { get; init; }
 
-    public (int Start, int End) Range => (int.Clamp(int.Min(Anchor, Focus), 0, Text.Length), int.Clamp(int.Max(Anchor, Focus), 0, Text.Length));
+    public (int Start, int End) Range => Within(Anchor, Focus);
+
+    private (int Start, int End) Within(int from, int to)
+        => (int.Clamp(int.Min(from, to), 0, Text.Length), int.Clamp(int.Max(from, to), 0, Text.Length));
 
     public string Selected => Text[Range.Start..Range.End];
 
-    public Option<int> Caret
-        => (Focus - Anchor) switch {
-            0 => Some(Focus),
-            _ => None,
-        };
+    public Option<int> Caret => Range is var (start, end) && start == end ? Some(start) : None;
 
     public TextSelection Inserted(string text) => Replaced(text, text.Length, None);
 
     public TextSelection Composed(string marked, int caret) => Replaced(marked, int.Clamp(caret, 0, marked.Length), marked.Length is 0 ? None : Some(marked.Length));
 
     private TextSelection Replaced(string text, int caret, Option<int> marked) {
-        (int start, int end) = Marked.IfNone(Range);
+        (int start, int end) = Marked.Map(range => Within(range.Start, range.End)).IfNone(Range);
         return new TextSelection(string.Concat(Text.AsSpan(..start), text, Text.AsSpan(end..)), start + caret, start + caret) { Marked = marked.Map(length => (start, start + length)) };
     }
 }

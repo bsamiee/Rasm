@@ -1,5 +1,6 @@
 using MathNet.Numerics.Interpolation;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
@@ -21,8 +22,9 @@ public closed record Law {
 
         [MethodShape]
         public static Fin<Through> Validated(Seq<(double At, double Value)> keys)
-            => from finite in Fault.Unless(keys.ForAll(static key => double.IsFinite(key.At) && double.IsFinite(key.Value)), RhinoReason.OutOfRange, keys.Count)
-               let sorted = toSeq(keys.DistinctBy(static key => key.At).OrderBy(static key => key.At))
+            => from finite in Products.Each(keys, static (key, index) =>
+                   Fault.Unless(double.IsFinite(key.At) && double.IsFinite(key.Value), RhinoReason.OutOfRange, key, index).Map(_ => key))
+               let sorted = toSeq(finite.DistinctBy(static key => key.At).OrderBy(static key => key.At)).Strict()
                from paired in Fault.Unless(sorted.Count >= 2, RhinoReason.OutOfRange, sorted.Count)
                let x = sorted.Map(static key => key.At).ToArray()
                let y = sorted.Map(static key => key.Value).ToArray()
@@ -41,7 +43,8 @@ public closed record Law {
             Through { Spline: var spline } => spline.Interpolate(t),
         };
 
-    public static Fin<Through> Even(Seq<double> values) => Through.Validated(values.Map((value, index) => (At: index / (values.Count - 1d), Value: value)));
+    public static Fin<Through> Even(Seq<double> values) => Fault.Unless(values.Count > 1, RhinoReason.OutOfRange, values.Count)
+            .Bind(_ => Through.Validated(values.Map((value, index) => (At: index / (values.Count - 1d), Value: value))));
 
     internal Spacing Sampled(Spacing fallback)
         => this switch {
@@ -64,6 +67,4 @@ public sealed record LawPlacement {
         return Transform.PlaneToPlane(basis, Alignment.Spun(frame, Twist.At(t)) with { Origin = frame.PointAt(OffsetX.At(t), OffsetY.At(t)) })
             * Transform.Scale(basis, scale, scale, 1d);
     }
-
-    internal Point3d At(Plane basis, Plane frame, double t, Point3d point) => At(basis, frame, t) * point;
 }

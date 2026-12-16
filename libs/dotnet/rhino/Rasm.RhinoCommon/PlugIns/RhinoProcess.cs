@@ -36,15 +36,14 @@ public sealed partial class HostFeature {
     internal partial bool Allowed();
 }
 
-public sealed record HostState(RunKind Kind, bool SafeMode, bool Skinned, LanguageExt.HashSet<HostFeature> Permitted) {
+public sealed record HostState(RunKind Kind, bool Unattended, bool SafeMode, bool Skinned, LanguageExt.HashSet<HostFeature> Permitted) {
     public static IO<HostState> Current
         => IO.lift(static () => new HostState(
             RunKind.Items.First(static kind => kind.Holds()),
+            RhinoApp.IsRunningUnattended,
             RhinoApp.IsSafeModeEnabled,
             RhinoApp.IsSkinned,
             toHashSet(HostFeature.Items.Where(static feature => feature.Allowed()))));
-
-    public bool Unattended => Kind == RunKind.Headless || Kind == RunKind.Batch;
 }
 
 public sealed record RhinoStart {
@@ -53,6 +52,18 @@ public sealed record RhinoStart {
     public HashMap<string, string> Environment { get; init; }
     public Option<Scheme> Scheme { get; init; }
     public bool Splash { get; init; }
+
+    internal Fin<Seq<string>> Arguments(char prefix)
+        => Script.Traverse(static script => script.Text).As().Map(Seq<string> (script) => [
+            .. Splash ? [] : Seq($"{prefix}nosplash"),
+            .. script.Map(text => $"{prefix}runscript={text}").ToSeq(),
+            .. Scheme.Map(scheme => $"{prefix}scheme={scheme}").ToSeq(),
+        ]);
+
+    internal Unit Populate(IDictionary<string, string?> target) {
+        _ = Environment.Iter((key, value) => target[key] = value);
+        return ProcessEnvironment.Inject(target, Session.Activities.Map(static source => source.Name).ToOption());
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -62,48 +73,40 @@ public static class RhinoProcess {
     // --- [PROCESSES]
 
     public static IO<int> Open(RhinoStart start)
-        => from variables in IO.lift(() => new Dictionary<string, string?>(start.Environment.AsIterable().Select(static pair => KeyValuePair.Create(pair.Key, (string?)pair.Value)), StringComparer.Ordinal))
-           from traced in IO.lift(() => ProcessEnvironment.Inject(variables, Session.Activities.Map(static source => source.Name).ToOption()))
-           from opened in OperatingSystem.IsMacOS() ? Launched(start, variables) : Started(start, variables)
-           select opened;
+        => OperatingSystem.IsMacOS() ? Launched(start)
+            : OperatingSystem.IsWindows() ? Started(start)
+            : IO.fail<int>(Fault.Of(RhinoReason.Unsupported, Environment.OSVersion.Platform));
 
     public static IO<Unit> Quit => IO.lift(PlugIn.FlushSettingsSavedQueue) >> IO.lift(static () => RhinoApp.Exit(allowCancel: false));
 
     // --- [MACOS]
 
     [SupportedOSPlatform("macos")]
-    private static IO<int> Launched(RhinoStart start, Dictionary<string, string?> variables)
-        => start.Scheme.Match(
-            Some: scheme => IO.fail<int>(Fault.Of(RhinoReason.Unsupported, scheme)),
-            None: () => (from arguments in IO.lift(Arguments(start, "-"))
-                         from configuration in use(() => NSWorkspaceOpenConfiguration.Create())
-                         let set = toSeq(variables).Choose(static pair => Optional(pair.Value).Map(value => (Key: new NSString(pair.Key), Value: new NSString(value)))).Strict()
-                         from configured in IO.lift(() => ignore((configuration.CreatesNewApplicationInstance, configuration.Activates, configuration.Arguments, configuration.Environment) = (
-                             true,
-                             false,
-                             [.. arguments],
-                             new NSDictionary<NSString, NSString>([.. set.Map(static row => row.Key)], [.. set.Map(static row => row.Value)]))))
-                         from application in IO.liftAsync(() => start.Model.Match(
-                             Some: model => NSWorkspace.SharedWorkspace.OpenUrlsAsync([NSUrl.FromFilename(model.To())], NSBundle.MainBundle.BundleUrl, configuration),
-                             None: () => NSWorkspace.SharedWorkspace.OpenApplicationAsync(NSBundle.MainBundle.BundleUrl, configuration)))
-                         select application.ProcessIdentifier).Bracket());
+    private static IO<int> Launched(RhinoStart start)
+        => (from supported in IO.lift(Fault.Unless(start.Scheme.IsNone, RhinoReason.Unsupported, start.Scheme))
+            from arguments in IO.lift(start.Arguments('-'))
+            from variables in IO.lift(static () => new Dictionary<string, string?>(StringComparer.Ordinal))
+            from traced in IO.lift(() => start.Populate(variables))
+            let present = variables.Where(static pair => pair.Value is not null).ToArray()
+            from environment in use(() => NSDictionary<NSString, NSString>.FromObjectsAndKeys(
+                present.Select(static pair => pair.Value!).ToArray(), present.Select(static pair => pair.Key).ToArray()))
+            from configuration in use(static () => NSWorkspaceOpenConfiguration.Create())
+            from configured in IO.lift(() => ignore((configuration.CreatesNewApplicationInstance, configuration.Activates, configuration.Arguments, configuration.Environment)
+                = (true, false, [.. arguments], environment)))
+            from bundle in Products.Of(static () => NSBundle.MainBundle.BundleUrl)
+            from model in start.Model.Traverse(static path => use(() => NSUrl.FromFilename(path.To()))).As()
+            from application in use(IO.liftAsync(() => model.Match(
+                Some: url => NSWorkspace.SharedWorkspace.OpenUrlsAsync([url], bundle, configuration),
+                None: () => NSWorkspace.SharedWorkspace.OpenApplicationAsync(bundle, configuration))))
+            select application.ProcessIdentifier).Bracket();
 
     // --- [WINDOWS]
 
-    private static IO<int> Started(RhinoStart start, Dictionary<string, string?> variables)
-        => (from executable in IO.lift(static () => Conversions.Required(Environment.ProcessPath))
-            from arguments in IO.lift(Arguments(start, "/"))
-            from information in IO.lift(() => new ProcessStartInfo(executable, [.. arguments, .. start.Model.Map(static model => model.To()).ToSeq()]) { UseShellExecute = false })
-            from environment in IO.lift(() => toSeq(variables).Iter(variable => information.Environment[variable.Key] = variable.Value))
+    private static IO<int> Started(RhinoStart start)
+        => (from arguments in IO.lift(start.Arguments('/'))
+            from information in IO.lift(() => new ProcessStartInfo(Path.Join(RhinoApp.GetExecutableDirectory().FullName, "Rhino.exe"),
+                [.. arguments, .. start.Model.Map(static model => model.To()).ToSeq()]))
+            from traced in IO.lift(() => start.Populate(information.Environment))
             from process in use(Products.Of(() => Process.Start(information)))
             select process.Id).Bracket();
-
-    // --- [ARGUMENTS]
-
-    private static Fin<Seq<string>> Arguments(RhinoStart start, string mark)
-        => start.Script.Traverse(static script => script.Text).As().Map(Seq<string> (script) => [
-            .. start.Splash ? [] : Seq($"{mark}nosplash"),
-            .. script.Map(text => $"{mark}runscript={text}").ToSeq(),
-            .. start.Scheme.Map(scheme => $"{mark}scheme={scheme}").ToSeq(),
-        ]);
 }

@@ -45,8 +45,6 @@ public closed record LayoutSource {
     public sealed record Imported(FilePath File, Guid Page, LayoutName Name) : LayoutSource;
 }
 
-internal sealed record DrawnMark(Func<XxHash128, XxHash128> Fields, Option<double> PlotWeight, IO<GeometryBase> Shape);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Layouts {
@@ -56,7 +54,9 @@ public static class Layouts {
     public static IO<RhinoPageView> Ensure(RhinoDoc doc, LayoutSource source)
         => source switch {
             LayoutSource.Created { Sheet: var sheet } =>
-                from extent in IO.lift(() => (Width: Quantities.As(sheet.Sheet.Extent.Width, doc.PageUnits), Height: Quantities.As(sheet.Sheet.Extent.Height, doc.PageUnits)))
+                from units in IO.lift(() => doc.PageUnits)
+                let size = sheet.Sheet.Extent
+                let extent = (Width: Quantities.As(size.Width, units), Height: Quantities.As(size.Height, units))
                 from page in Found(doc, sheet.Name, Products.Of(() => doc.Views.AddPageView(sheet.Name, extent.Width, extent.Height, setActive: false)))
                 from held in SheetOf(doc, page, [sheet.Sheet.Size])
                 from written in EditStage.InPlace<RhinoPageView>().Apply(page,
@@ -70,20 +70,24 @@ public static class Layouts {
                 from framed in sheet.Frame.Traverse(style => Frame(doc, written, sheet.Sheet, style)).As()
                 select written,
             LayoutSource.Copy { Page: var page, Name: var name, Geometry: var geometry } => Found(doc, name,
+                from local in IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Unsupported, page.RuntimeSerialNumber))
                 from copy in Products.Of(() => page.Duplicate(geometry))
                 from named in IO.lift(() => ignore(copy.PageName = name))
                 select copy),
             LayoutSource.Imported { File: var file, Page: var page, Name: var name } => Found(doc, name,
                 from before in IO.lift(() => toHashSet(doc.Views.GetPageViews().Select(static held => held.RuntimeSerialNumber)))
-                from imported in Products.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
+                from added in (Products.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
+                    >> IO.lift(() => Conversions.Required(Find(doc, name), subject: name)))
                     | @catch(error => IO.lift(() => toSeq(doc.Views.GetPageViews()).Filter(held => !before.Contains(held.RuntimeSerialNumber)).Iter(static stray => stray.Close()))
-                        >> IO.fail<Unit>(error))
-                from found in IO.lift(() => Conversions.Required(Find(doc, name), subject: name))
-                select found),
+                        >> IO.fail<RhinoPageView>(error))
+                select added),
         };
 
     public static IO<Option<Sheet>> SheetOf(RhinoDoc doc, RhinoPageView page, Seq<SheetSize> sizes)
-        => IO.lift(() => Sheet.Match(sizes, Quantities.From(page.PageWidth, doc.PageUnits), Quantities.From(page.PageHeight, doc.PageUnits), Quantities.From(doc.PageAbsoluteTolerance, doc.PageUnits)));
+        => IO.lift(() => {
+            LengthUnit units = doc.PageUnits;
+            return Sheet.Match(sizes, Quantities.From(page.PageWidth, units), Quantities.From(page.PageHeight, units), Quantities.From(doc.PageAbsoluteTolerance, units));
+        });
 
     public static IO<Option<string>> Zone(RhinoDoc doc, RhinoObject placed, Seq<SheetSize> sizes)
         => IO.lift(() => placed.Attributes.Space is ActiveSpace.PageSpace && doc.Views.Find(placed.Attributes.ViewportId) is RhinoPageView page ? Some(page) : None)
@@ -95,15 +99,17 @@ public static class Layouts {
                 select zone));
 
     public static IO<Unit> Arrange(Seq<RhinoPageView> pages)
-        => IO.lift(() => pages.Map(static page => page.PageNumber).Min(int.MaxValue))
-            .Bind(start => pages.Map((page, offset) => (Page: page, Number: start + offset)).MapM(static row =>
-                EditStage.InPlace<RhinoPageView>().Apply(row.Page, [Step.Set<RhinoPageView, int>(static view => view.PageNumber, static (view, number) => view.PageNumber = number, row.Number)])))
-            .Map(static _ => unit);
+        => from ordered in IO.lift(() => Conversions.Unique(pages, static page => page.RuntimeSerialNumber))
+           from local in IO.lift(Fault.Unless(ordered.Map(static page => page.Document.RuntimeSerialNumber).Distinct().Count <= 1, RhinoReason.Invalid, pages))
+           let start = ordered.Map(static page => page.PageNumber).Min(int.MaxValue)
+           from moved in ordered.Map((page, offset) => (Page: page, Number: start + offset)).MapM(static row =>
+               EditStage.InPlace<RhinoPageView>().Apply(row.Page, [Step.Set<RhinoPageView, int>(static view => view.PageNumber, static (view, number) => view.PageNumber = number, row.Number)]))
+           select unit;
 
     private static IO<RhinoPageView> Found(RhinoDoc doc, LayoutName name, IO<RhinoPageView> made)
         => IO.lift(() => Find(doc, name)).Bind(found => found.Match(Some: IO.pure, None: () => made));
 
-    private static Option<RhinoPageView> Find(RhinoDoc doc, LayoutName name) => Viewports.Pages(doc.Views.GetPageViews().Where(page => name == page.PageName)).Head;
+    private static Option<RhinoPageView> Find(RhinoDoc doc, LayoutName name) => Optional(doc.Views.GetPageViews().Where(page => name == page.PageName).MinBy(static page => page.PageNumber));
 
     // --- [GROUPS]
 
@@ -122,18 +128,19 @@ public static class Layouts {
     private static IO<Unit> Frame(RhinoDoc doc, RhinoPageView page, Sheet sheet, FrameStyle style)
         => from layer in style.Layer.Find(doc.Layers)
            from lettering in style.Lettering.Find(doc.DimStyles)
+           let units = doc.PageUnits
            let marks = sheet.Frame.Map(mark => mark switch {
-               FrameMark.Stroke stroke => Stroked(PlotWeight.Of(style.Lines.Width(stroke.Weight)).ToHost(), stroke.Points.Map(point => Placed(doc, point)).Strict()),
-               FrameMark.Label label => Lettered(lettering, label.Text, Placed(doc, label.Center), Quantities.As(label.Height, doc.PageUnits)),
-           })
+               FrameMark.Stroke stroke => Stroked(PlotWeight.Of(style.Lines.Width(stroke.Weight)).ToHost(), stroke.Points.Map(point => Placed(units, point)).Strict()),
+               FrameMark.Label label => Lettered(lettering, label.Text, Placed(units, label.Center), Quantities.As(label.Height, units)),
+           }).Strict()
            let name = $"{style.Key} {ContentKeys.Of(style.Key, stream => marks.Fold(stream.Integer(layer.Index), static (held, mark) => mark.Fields(held))).Id:N}"
-           from definition in Defined(doc, name, style.Key, layer.Index, marks)
+           from definition in Defined(doc, name, style.Key, layer.Index, marks.Map(static mark => mark.Shape))
            from present in new ObjectTarget.Lookup(objects => objects.FindByUserString(style.Key, "*", caseSensitive: true, searchGeometry: false, searchAttributes: true,
                    new ObjectEnumeratorSettings { SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true }))
                .In(doc).Map(found => found.Map(mark => (Key: mark.Attributes.GetUserString(style.Key), mark.Id)).Strict())
-           let stale = present.Filter(mark => !string.Equals(mark.Key, name, StringComparison.Ordinal))
-           from cleared in when(!stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static mark => mark.Id)), Prune.Delete, Some(ObjectModes.Ignored)).Map(static _ => unit)).As()
-           from placed in unless(present.Exists(mark => string.Equals(mark.Key, name, StringComparison.Ordinal)),
+           let retained = present.Find(mark => string.Equals(mark.Key, name, StringComparison.Ordinal))
+           let stale = present.Filter(mark => !retained.Exists(keep => keep.Id == mark.Id)).Strict()
+           from placed in unless(retained.IsSome,
                GeometryPair.WithAttributes(doc.CreateDefaultAttributes, None, attributes =>
                    EditStage.InPlace<ObjectAttributes>().Apply(attributes, [
                            Step.Set<ObjectAttributes, int>(static held => held.LayerIndex, static (held, index) => held.LayerIndex = index, layer.Index),
@@ -142,34 +149,39 @@ public static class Layouts {
                            Step.Of<ObjectAttributes>(held => held.SetUserString(style.Key, name))])
                        .Bind(staged => IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition, Transform.Identity, staged))))))
                    .Map(static _ => unit)).As()
-           from purged in Products.Each(stale.Map(static mark => mark.Key).Distinct().Map(key =>
+           from cleared in when(!stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static mark => mark.Id)), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit)).As()
+           from purged in Products.Each(stale.Map(static mark => mark.Key).Distinct().Filter(key => !string.Equals(key, name, StringComparison.Ordinal)).Map(key =>
                IO.lift(() => Optional(doc.InstanceDefinitions.Find(key)).Filter(static unused => !unused.InUse(0)))
                    .Bind(found => found.Traverse(unused => Products.Accepted(() => doc.InstanceDefinitions.Delete(unused.Index, deleteReferences: false, quiet: true))).As())))
            select unit;
 
-    private static IO<int> Defined(RhinoDoc doc, string name, string key, int layer, Seq<DrawnMark> marks)
+    private static IO<int> Defined(RhinoDoc doc, string name, string key, int layer, Seq<IO<(GeometryBase Geometry, Option<double> Weight)>> marks)
         => Optional(doc.InstanceDefinitions.Find(name)).Match(
             Some: static held => IO.pure(held.Index),
-            None: () => marks.MapM(static mark => use(mark.Shape)).Bind(shapes => GeometryPair.WithAttributes(doc.CreateDefaultAttributes, shapes.Map(static shape => new GeometryPair(shape, None)),
-                IO<int> (Seq<GeometryBase> geometry, Seq<ObjectAttributes> attributes) => attributes.Zip(marks).MapM(row => EditStage.InPlace<ObjectAttributes>().Apply(row.First,
-                        Seq(Step.Set<ObjectAttributes, int>(static held => held.LayerIndex, static (held, index) => held.LayerIndex = index, layer))
-                        + row.Second.PlotWeight.ToSeq().Bind(static stroke => Seq(
-                            Step.Set<ObjectAttributes, ObjectPlotWeightSource>(static held => held.PlotWeightSource, static (held, source) => held.PlotWeightSource = source, ObjectPlotWeightSource.PlotWeightFromObject),
-                            Step.Set<ObjectAttributes, double>(static held => held.PlotWeight, static (held, weight) => held.PlotWeight = weight, stroke)))))
-                    .Bind(IO<int> (Seq<ObjectAttributes> staged) => IO.lift(Fin<int> () => Conversions.Required(Conversions.Present(doc.InstanceDefinitions.Add(name, key, Point3d.Origin, geometry, staged))))))).Bracket());
+            None: () => (from rows in marks.MapM(static mark => mark)
+                         from attributes in rows.MapM(row => Attributed(doc, layer, row.Weight))
+                         from index in IO.lift(() => Conversions.Required(Conversions.Present(doc.InstanceDefinitions.Add(name, key, Point3d.Origin, rows.Map(static row => row.Geometry), attributes))))
+                         select index).Bracket());
 
-    private static DrawnMark Stroked(double plotted, Seq<Point3d> points)
-        => new(stream => stream.Text(nameof(FrameMark.Stroke)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)), plotted,
-            IO.lift<GeometryBase>(() => new PolylineCurve(points)));
+    private static IO<ObjectAttributes> Attributed(RhinoDoc doc, int layer, Option<double> weight)
+        => use(doc.CreateDefaultAttributes).Bind((ObjectAttributes held) => EditStage.InPlace<ObjectAttributes>().Apply(held,
+            Seq(Step.Set<ObjectAttributes, int>(static value => value.LayerIndex, static (value, index) => value.LayerIndex = index, layer))
+            + weight.ToSeq().Bind(static (double stroke) => Seq(
+                Step.Set<ObjectAttributes, ObjectPlotWeightSource>(static value => value.PlotWeightSource, static (value, source) => value.PlotWeightSource = source, ObjectPlotWeightSource.PlotWeightFromObject),
+                Step.Set<ObjectAttributes, double>(static value => value.PlotWeight, static (value, plotted) => value.PlotWeight = plotted, stroke)))));
 
-    private static DrawnMark Lettered(DimensionStyle lettering, string text, Point3d center, double height)
-        => new(stream => stream.Text(nameof(FrameMark.Label)).Id(lettering.Id).Number(height).Text(text).Number(center.X).Number(center.Y), None,
-            Products.Of(() => TextEntity.Create(text, Plane.WorldXY with { Origin = center }, lettering, wrapped: false, rectWidth: 0, rotationRadians: 0))
+    private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Stroked(double plotted, Seq<Point3d> points)
+        => (stream => stream.Text(nameof(FrameMark.Stroke)).Number(plotted).Rows(points, static (held, point) => held.Number(point.X).Number(point.Y)),
+            use(() => new PolylineCurve(points)).Map<(GeometryBase, Option<double>)>(curve => (curve, plotted)));
+
+    private static (Func<XxHash128, XxHash128> Fields, IO<(GeometryBase Geometry, Option<double> Weight)> Shape) Lettered(DimensionStyle lettering, string text, Point3d center, double height)
+        => (stream => stream.Text(nameof(FrameMark.Label)).Id(lettering.Id).Number(height).Text(text).Number(center.X).Number(center.Y),
+            use(Products.Of(() => TextEntity.Create(text, Plane.WorldXY with { Origin = center }, lettering, wrapped: false, rectWidth: 0, rotationRadians: 0)))
                 .Bind(entity => EditStage.InPlace<TextEntity>().Apply(entity, [
                     Step.Set<TextEntity, TextJustification>(static held => held.Justification, static (held, justified) => held.Justification = justified, TextJustification.MiddleCenter),
                     Step.Set<TextEntity, double>(static held => held.TextHeight, static (held, size) => held.TextHeight = size, height)]))
-                .Map<GeometryBase>(static entity => entity));
+                .Map<(GeometryBase, Option<double>)>(static entity => (entity, None)));
 
-    private static Point3d Placed(RhinoDoc doc, (UnitsNet.Length X, UnitsNet.Length Y) point)
-        => new(Quantities.As(point.X, doc.PageUnits), Quantities.As(point.Y, doc.PageUnits), 0);
+    private static Point3d Placed(LengthUnit units, (UnitsNet.Length X, UnitsNet.Length Y) point)
+        => new(Quantities.As(point.X, units), Quantities.As(point.Y, units), 0d);
 }

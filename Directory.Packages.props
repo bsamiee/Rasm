@@ -113,7 +113,6 @@
 
     <ItemGroup Label="Processes and Platform">
         <PackageVersion Include="CliWrap"                                                 Version="3.12.0" />                            <!-- Child process launch with piped streams, exit validation, and cancellation -->
-        <PackageVersion Include="Mono.Unix"                                               Version="7.1.0-final.1.21458.1" />             <!-- Unix permissions, sockets, and signals with typed errno -->
     </ItemGroup>
 
     <ItemGroup Label="Quantities">
@@ -517,7 +516,7 @@
         <PackageVersion Include="Google.Api.CommonProtos"                                 Version="2.17.0" />                            <!-- Google's shared Protobuf types, rich error details included -->
         <PackageVersion Include="Google.Protobuf"                                         Version="3.38.0-rc1" />                        <!-- Protobuf runtime generated messages need -->
         <PackageVersion Include="JsonSchema.Net"                                          Version="9.7.3" />                             <!-- JSON Schema evaluation and validation -->
-        <PackageVersion Include="MessagePack"                                             Version="4.1.1" />                             <!-- Compact binary serialization with generated formatters -->
+        <PackageVersion Include="Nerdbank.MessagePack"                                    Version="1.5.70-alpha" />                      <!-- Compact binary serialization over PolyType shapes -->
         <PackageVersion Include="System.Formats.Cbor"                                     Version="$(DotNetRuntimeVersion)" />           <!-- Reads and writes CBOR, the encoding of COSE and WebAuthn -->
         <PackageVersion Include="YamlDotNet"                                              Version="18.1.1" />                            <!-- YAML parsing, serialization, and object mapping -->
     </ItemGroup>
@@ -556,10 +555,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">
-        <PackageVersion Include="AWSSDK.Core"                                             Version="4.1.4" />                             <!-- Credentials, signing, retries, and checksum settings of AWS clients -->
+        <PackageVersion Include="AWSSDK.Core"                                             Version="4.1.100" />                           <!-- Credentials, signing, retries, and checksum settings of AWS clients -->
         <PackageVersion Include="AWSSDK.Extensions.NETCore.Setup"                         Version="4.1.0.8" />                           <!-- Registers AWS clients from configuration -->
         <PackageVersion Include="AWSSDK.KeyManagementService"                             Version="4.1.1.6" />                           <!-- AWS KMS keys for envelope encryption and signing -->
-        <PackageVersion Include="AWSSDK.S3"                                               Version="4.1.4.4" />                           <!-- S3 client for AWS, Cloudflare R2, SeaweedFS, and RustFS, with multipart and presigned uploads -->
+        <PackageVersion Include="AWSSDK.S3"                                               Version="4.1.100" />                           <!-- S3 client for AWS, Cloudflare R2, SeaweedFS, and RustFS, with multipart and presigned uploads -->
         <PackageVersion Include="Azure.Identity"                                          Version="1.21.0" />                            <!-- Entra ID credentials for every Azure client -->
         <PackageVersion Include="Azure.Security.KeyVault.Keys"                            Version="4.11.0" />                            <!-- Azure Key Vault keys for envelope encryption and signing -->
         <PackageVersion Include="Azure.Storage.Blobs"                                     Version="12.31.0-beta.2" />                    <!-- Azure Blob Storage uploads, downloads, and leases -->

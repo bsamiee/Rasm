@@ -18,8 +18,8 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 [SupportedOSPlatform("macos")]
 internal sealed class StyleEnvironment(Func<ThemeKey, Fin<Unicolour>> palette, Unicolour view, Unicolour alternate, LanguageExt.HashSet<DisplayChoice> choices, double pickboxRadius, string face, CultureInfo culture) {
-    private Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rasm_rhino_color>> _colors = [];
-    private Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rasm_rhino_color>> _earlier = [];
+    private Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rhino_color>> _colors = [];
+    private Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rhino_color>> _earlier = [];
 
     public LanguageExt.HashSet<DisplayChoice> Choices { get; } = choices;
     public double PickboxRadius { get; } = pickboxRadius;
@@ -27,21 +27,21 @@ internal sealed class StyleEnvironment(Func<ThemeKey, Fin<Unicolour>> palette, U
     public CultureInfo Culture { get; } = culture;
     public bool Dark { get; } = ColorModifier.IsDark(view);
     public bool Solid => Choices.Contains(DisplayChoice.LessTransparency) || Choices.Contains(DisplayChoice.MoreContrast);
-    public HashMap<(double Blur, double Alpha, Corners Corners), rasm_rhino_handle> Shadows { get; private set; }
+    public HashMap<(double Blur, double Alpha, Corners Corners), rhino_handle> Shadows { get; private set; }
 
     public (Unicolour Shown, Unicolour Alternate) Grounds => (view, alternate);
 
     public double Floor(double raised) => Choices.Contains(DisplayChoice.MoreContrast) ? raised : 0d;
 
-    public StyleEnvironment Renewed(HashMap<(double Blur, double Alpha, Corners Corners), rasm_rhino_handle> shadows) {
+    public StyleEnvironment Renewed(HashMap<(double Blur, double Alpha, Corners Corners), rhino_handle> shadows) {
         (_colors, _earlier, Shadows) = (_earlier, _colors, shadows);
         _colors.Clear();
         return this;
     }
 
-    public Fin<rasm_rhino_color> Color(ColorBinding binding, Unicolour ground, double floor, bool opaque)
-        => _colors.TryGetValue((binding, ground, floor, opaque), out Fin<rasm_rhino_color>? held) ? held
-        : _colors[(binding, ground, floor, opaque)] = _earlier.TryGetValue((binding, ground, floor, opaque), out Fin<rasm_rhino_color>? earlier) ? earlier
+    public Fin<rhino_color> Color(ColorBinding binding, Unicolour ground, double floor, bool opaque)
+        => _colors.TryGetValue((binding, ground, floor, opaque), out Fin<rhino_color>? held) ? held
+        : _colors[(binding, ground, floor, opaque)] = _earlier.TryGetValue((binding, ground, floor, opaque), out Fin<rhino_color>? earlier) ? earlier
         : from color in RhinoTheme.Resolved(binding, palette, ground, floor)
           let shown = opaque ? ground.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
           select Native.Argb(RhinoTheme.ToColor(shown));
@@ -53,15 +53,23 @@ internal sealed class StyleEnvironment(Func<ThemeKey, Fin<Unicolour>> palette, U
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(double Blur, double Alpha, Corners Corners, double Scale), Lazy<DisplayImage.Pixels>> s_shadows = [];
 
-    internal static IO<StyleEnvironment> Of(Option<Rasm.UI.Styling.SolvedTheme> theme)
+    internal static IO<StyleEnvironment> Of(Option<Rasm.UI.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior)
+        => prior.Filter(held => held.Choices == Chosen(theme) && held.Culture.Equals(Cultured(theme))).Match(Some: static held => IO.pure(held), None: () => Read(theme));
+
+    private static IO<StyleEnvironment> Read(Option<Rasm.UI.Styling.SolvedTheme> theme)
         => RhinoTheme.HostPalette.Bind(palette => IO.lift(() => palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)).Map(view => new StyleEnvironment(
             key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)),
             view,
             s_grounds(!ColorModifier.IsDark(view)),
-            theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>()),
+            Chosen(theme),
             ModelAidSettings.MousePickboxRadius,
             AppearanceSettings.DefaultFontFaceName,
-            theme.Map(static held => held.Host.Format.Culture).IfNone(() => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier))))));
+            Cultured(theme)))));
+
+    private static LanguageExt.HashSet<DisplayChoice> Chosen(Option<Rasm.UI.Styling.SolvedTheme> theme) => theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>());
+
+    private static CultureInfo Cultured(Option<Rasm.UI.Styling.SolvedTheme> theme)
+        => theme.Map(static held => held.Host.Format.Culture).IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier));
 
     internal static IO<Seq<((double Blur, double Alpha, Corners Corners) Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles, StyleEnvironment environment)
         => toSeq(styles.AsEnumerable().SelectMany(static style => style.Shadow.Map(cast => (cast.Blur, cast.Alpha, Corners: style.Corners.IfNone(default(Corners)))).AsEnumerable()).Distinct().ToArray()) switch {

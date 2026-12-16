@@ -182,8 +182,8 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     // --- [PANES]
 
-    internal static Fin<Unit> Painted(SKCanvas canvas, PaintCache cache, Painting painting)
-        => cache.Retain(painting, canvas.TotalMatrix.MapRadius(1f)).Map(_ => Drawn(canvas, new PaintPass(cache, painting)));
+    internal static Fin<Unit> Painted(SKCanvas canvas, PaintCache cache, Painting painting, Option<(Composition Composition, SKRect Frame, float Scale)> capture = default)
+        => cache.Retain(painting, canvas.TotalMatrix.MapRadius(1f)).Map(_ => Drawn(canvas, new PaintPass(cache, painting), capture));
 
     private Fin<Unit> Damaged(SKCanvas canvas, Painting painting, Seq<SKRect> damage) {
         using SKAutoCanvasRestore restore = new(canvas);
@@ -199,9 +199,10 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         return builder.Detach();
     }
 
-    private static Unit Drawn(SKCanvas canvas, PaintPass pass) {
+    private static Unit Drawn(SKCanvas canvas, PaintPass pass, Option<(Composition Composition, SKRect Frame, float Scale)> capture) {
         pass.Cache.Framed(pass);
         Grounded(canvas, pass, pass.Painting.Root);
+        capture.Iter(held => Backdrops.Drawn(canvas, pass, held.Composition, held.Frame, held.Scale));
         DrawNode(canvas, pass, pass.Painting.Root, pass.Context(canvas.TotalMatrix), SKPoint.Empty);
         pass.Painting.Overlays.Values.ToSeq().Iter(held => Overlaid(canvas, pass, held.Plot, held.Overlay));
         pass.Painting.Leaving.Iter(left => Placed(canvas, left.Place, left.Place.Clip, () => {
@@ -314,7 +315,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                                select pass.Cache.FadeMask((local.Location, (SKPoint)scroller.Axis.With(local.Location, scroller.Axis.Of(local.Location) + length),
                                    float.Min(scroller.Fades.Start, length / 2f) / length, float.Min(scroller.Fades.End, length / 2f) / length));
         fade.Iter(_ => canvas.SaveLayer(local, paint: null));
-        toSeq(layout.Children.GroupAdjacent(child => layout.View.Clips(child.View))).Iter(run => Grouped(canvas, pass, layout, inner, context, local, run));
+        toSeq(layout.PaintOrder.GroupAdjacent(child => (layout.View.Style.Role.IsSome && layout.Style.Cascaded.Clips) || layout.View.Clips(child.View))).Iter(run => Grouped(canvas, pass, layout, inner, context, local, run));
         return fade.Iter(mask => canvas.DrawRect(local, mask));
     }
 
@@ -432,12 +433,20 @@ internal sealed class Leaf(LayoutNode layout, PaintPass pass, PaintContext conte
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Fills {
+    extension(LayoutNode parent) {
+        internal Seq<LayoutNode> PaintOrder
+            => (parent.View.Style.Role.IsSome && parent.Style.Cascaded.Reverse)
+                || (parent.View is View.List list && list.Rows.Is(StyleRole.Sheet))
+                || (parent.Children.Count > 1 && parent.Children.ForAll(static child => child.View.Style.Role.Exists(static role => role.Is(StyleRole.Sheet))))
+                ? parent.Children.Rev() : parent.Children;
+    }
+
     internal static Option<Action<SKCanvas>> Fill(FillContext held, Material material, Outline shape)
         => material switch {
             Material.Solid solid => held.Color(solid.Color).Map<Action<SKCanvas>>(color => canvas => shape.Draw(canvas, held.Pass.Cache.Solid(color, held.Blend))),
             Material.Hatch hatch => Brushed(held, hatch, 0f, () => held.Color(hatch.Color).Map(color => hatch.Lined(color, held.Blend)))
                 .Map(paint => Clipped(shape, canvas => shape.Draw(canvas, paint))),
-            Material.Skin skin => Brushed(held, skin, 0f, () => new SKPaint { IsAntialias = true, Blender = held.Blend.ValueUnsafe() })
+            Material.Skin skin => Brushed(held, skin, 0f, () => new SKPaint { IsAntialias = true, Blender = held.Blend.Match<SKBlender?>(static value => value, static () => null) })
                 .Map(paint => Clipped(shape, canvas => canvas.DrawImageNinePatch(skin.Source, skin.Center, held.Frame, SKFilterMode.Linear, paint))),
             Material.Drawn { Inputs: { Timed: false, Pointing: false } } drawn => Shaded(held, drawn, shape, held.Context.Scale, dither: false,
                 () => drawn.Shader((held with { Frame = SKRect.Create(held.Frame.Size) }).Target).Bind(shader => held.Pass.Cache.Rastered(shader, held.Frame, held.Context.Scale))),
@@ -446,7 +455,7 @@ internal static class Fills {
         };
 
     private static Option<Action<SKCanvas>> Shaded(FillContext held, Material material, Outline shape, float scale, bool dither, Func<Option<SKShader>> shader)
-        => Brushed(held, material, scale, () => shader().Map(made => made.Using(owned => new SKPaint { IsAntialias = true, Shader = owned, IsDither = dither, Blender = held.Blend.ValueUnsafe() })))
+        => Brushed(held, material, scale, () => shader().Map(made => made.Using(owned => new SKPaint { IsAntialias = true, Shader = owned, IsDither = dither, Blender = held.Blend.Match<SKBlender?>(static value => value, static () => null) })))
             .Map<Action<SKCanvas>>(paint => canvas => shape.Draw(canvas, paint));
 
     private static Option<SKPaint> Brushed(FillContext held, Material material, float scale, Func<Option<SKPaint>> brush)

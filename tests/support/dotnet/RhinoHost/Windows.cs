@@ -2,21 +2,17 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
 using System.Windows.Interop;
 using System.Windows.Threading;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
 
 namespace Rasm.RhinoCommon.Host;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 internal static partial class RhinoPlatform {
-
-    // --- [LIFETIME]
-
     internal static partial string? AlertLog => null;
 
-    internal static partial IDisposable? Prepare(string application, string scratchPrefix, string hostKind) {
+    internal static partial IDisposable? Prepare(string application, string hostKind) {
         Resolver.Initialize(new FileInfo(application) switch {
             { Exists: false } => throw new FileNotFoundException("Rhino core DLL is missing.", application),
             { DirectoryName: { } parent } => parent,
@@ -38,8 +34,6 @@ internal static partial class RhinoPlatform {
     internal static partial void RequestWindowedLicense() { }
 
     internal static partial void EndHostedProcess(int status) { }
-
-    // --- [PUMP]
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static partial void Pump(RhinoCore core, Task work, string hostKind) {
@@ -66,21 +60,13 @@ internal static partial class RhinoPlatform {
         })).As()
             .Catch(static error => IO.lift(() => RhinoFaults.Current.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error.ToException()))).As();
 
-    // --- [DOCUMENTS]
-
     internal static partial RhinoDoc? Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
 
-    internal static partial void Close(RhinoDoc doc, string hostKind)
-        => _ = (doc switch {
-            { IsHeadless: true } => IO.lift(doc.Dispose),
-            _ => (from serial in IO.lift(() => {
-                doc.Modified = false;
-                return doc.RuntimeSerialNumber;
-            })
-                  from replacement in use(static () => RhinoDoc.Create(modelTemplateFileName: null), static replacement => IO.lift(replacement.Dispose))
-                  select serial)
-                .Bind(serial => when(RhinoDoc.OpenDocuments().Any(open => open.RuntimeSerialNumber == serial),
-                    IO.fail<Unit>(Error.New(new InvalidOperationException($"Rhino did not close the replaced viewed {hostKind} document.")))).As())
-                .Bracket(),
-        }).Run();
+    internal static partial void Close(RhinoDoc doc, string hostKind) {
+        uint serial = doc.RuntimeSerialNumber;
+        using RhinoDoc replacement = Conversions.Required(RhinoDoc.Create(modelTemplateFileName: null)).ThrowIfFail();
+        _ = RhinoDoc.OpenDocuments().Any(open => open.RuntimeSerialNumber == serial)
+            ? throw new InvalidOperationException($"Rhino did not close the replaced viewed {hostKind} document.")
+            : unit;
+    }
 }

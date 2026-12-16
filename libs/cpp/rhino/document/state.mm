@@ -99,23 +99,23 @@ public:
     }
 };
 
-auto State::hold_snapshot(std::uint32_t document) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+auto State::hold_snapshot(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
     return values::document_of(document).and_then([this, document](CRhinoDoc& found) {
-        return snapshot_holds_.add([&found, document](rasm_rhino_handle) {
+        return snapshot_holds_.add([&found, document](rhino_handle) {
             auto held = std::make_shared<Snapshot_hold>(document);
             return held->save(found.Properties()).transform([&held] { return std::move(held); });
         });
     });
 }
 
-auto State::restore_snapshot_hold(rasm_rhino_handle handle) -> std::expected<void, values::Rhino_error> {
+auto State::restore_snapshot_hold(rhino_handle handle) -> std::expected<void, values::Rhino_error> {
     return snapshot_holds_.find(handle).and_then([](const std::shared_ptr<Snapshot_hold>& held) static { return held->restore(); });
 }
 
-auto State::pause_history(std::uint32_t document) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+auto State::pause_history(std::uint32_t document) -> std::expected<rhino_handle, values::Rhino_error> {
     return values::document_of(document)
         .and_then([](CRhinoDoc& doc) static { return values::present(RhinoHistoryManager(&doc), values::Rhino_error::missing); })
-        .and_then([this, document](CRhinoHistoryManager& manager) { return history_pauses_.add([&manager, document](rasm_rhino_handle) { return History_pause::acquire(manager, document); }); });
+        .and_then([this, document](CRhinoHistoryManager& manager) { return history_pauses_.add([&manager, document](rhino_handle) { return History_pause::acquire(manager, document); }); });
 }
 
 }

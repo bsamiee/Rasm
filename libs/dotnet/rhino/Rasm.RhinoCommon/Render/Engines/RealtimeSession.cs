@@ -82,15 +82,15 @@ public sealed record DynamicMesh(Mesh Mesh, Material Material);
 
 [SmartEnum]
 public sealed partial class HudPart {
-    public static readonly HudPart Shown = new(rasm_rhino_realtime_hud_flags.shown, static _ => true);
-    public static readonly HudPart Controls = new(rasm_rhino_realtime_hud_flags.controls, static _ => true);
-    public static readonly HudPart Passes = new(rasm_rhino_realtime_hud_flags.passes, static running => running.IsSome);
-    public static readonly HudPart MaximumPasses = new(rasm_rhino_realtime_hud_flags.maximum_passes, static running => running.Exists(static session => session.Limit.IsSome));
-    public static readonly HudPart MaximumPassesEdit = new(rasm_rhino_realtime_hud_flags.maximum_passes_edit, static running => running.Exists(static session => session.Limit.IsSome));
-    public static readonly HudPart StatusText = new(rasm_rhino_realtime_hud_flags.status_text, static running => running.Exists(static session => session.Status.IsSome));
-    public static readonly HudPart PostEffects = new(rasm_rhino_realtime_hud_flags.post_effects, static _ => true);
+    public static readonly HudPart Shown = new(rhino_realtime_hud_flags.shown, static _ => true);
+    public static readonly HudPart Controls = new(rhino_realtime_hud_flags.controls, static _ => true);
+    public static readonly HudPart Passes = new(rhino_realtime_hud_flags.passes, static running => running.IsSome);
+    public static readonly HudPart MaximumPasses = new(rhino_realtime_hud_flags.maximum_passes, static running => running.Exists(static session => session.Limit.IsSome));
+    public static readonly HudPart MaximumPassesEdit = new(rhino_realtime_hud_flags.maximum_passes_edit, static running => running.Exists(static session => session.Limit.IsSome));
+    public static readonly HudPart StatusText = new(rhino_realtime_hud_flags.status_text, static running => running.Exists(static session => session.Status.IsSome));
+    public static readonly HudPart PostEffects = new(rhino_realtime_hud_flags.post_effects, static _ => true);
 
-    internal rasm_rhino_realtime_hud_flags Flag { get; }
+    internal rhino_realtime_hud_flags Flag { get; }
     internal Func<Option<RealtimeSession>, bool> Visible { get; }
 }
 

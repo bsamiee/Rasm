@@ -8,6 +8,7 @@ using Rasm.UI.Rendering;
 using Singulink.Collections;
 using SkiaSharp;
 using SkiaSharp.HarfBuzz;
+using SuperLinq;
 using Topten.RichTextKit;
 
 namespace Rasm.UI.Typography;
@@ -46,6 +47,12 @@ public sealed class Shaping : IDisposable {
     internal HarfBuzzSharp.Buffer Buffer => _scratch.Value.Buffer;
 
     internal BreakIterator LineBreaks(CultureInfo culture) => _scratch.Value.Breaks(culture);
+
+    public Seq<int> LineBreaks(string text, CultureInfo culture) {
+        BreakIterator iterator = LineBreaks(culture);
+        iterator.SetText(text);
+        return toSeq(SuperEnumerable.Generate(iterator.First(), _ => iterator.Next()).TakeWhile(static next => next != BreakIterator.Done)).Strict();
+    }
 
     internal Language LanguageOf(CultureInfo culture) {
         using Lock.Scope locked = _gate.EnterScope();
@@ -113,9 +120,11 @@ public sealed class Shaping : IDisposable {
 
     private sealed class Instanced : IDisposable {
         private readonly Option<SKTypeface> _clone;
+        private readonly bool _ownsFace;
         private readonly Lazy<Face> _face;
 
         internal Instanced(SKTypeface typeface, Option<Instanced> origin) {
+            _ownsFace = origin.IsNone;
             (_clone, Position, Axes) = (origin.Map(_ => typeface), toSeq(typeface.VariationDesignPosition).Strict(), toSeq(typeface.VariationDesignParameters).Strict());
             _face = origin.Map(static held => held._face).IfNone(() => new(() => {
                 using Blob blob = typeface.OpenStream(out int index).ToHarfBuzzBlob();
@@ -138,7 +147,7 @@ public sealed class Shaping : IDisposable {
         internal Lazy<int> DarkPalette { get; }
 
         public void Dispose()
-            => ((Font.IsValueCreated ? Seq<IDisposable>(Font.Value) : []) + (_face.IsValueCreated ? Seq<IDisposable>(_face.Value) : []) + _clone.ToSeq().Map(static IDisposable (held) => held))
+            => ((Font.IsValueCreated ? Seq<IDisposable>(Font.Value) : []) + (_ownsFace && _face.IsValueCreated ? Seq<IDisposable>(_face.Value) : []) + _clone.ToSeq().Map(static IDisposable (held) => held))
                 .Iter(static held => held.Dispose());
     }
 
@@ -148,6 +157,7 @@ public sealed class Shaping : IDisposable {
         lock (_gate) {
             toSeq(_instances.Select(static entry => (IDisposable)entry.Value).Concat(_scratch.Values.Select(static held => held.Buffer)).Concat(_languages.Values)).Strict().Iter(static held => held.Dispose());
             _clones.Dispose();
+            _languages.Clear();
             _instances.Clear();
             _scratch.Dispose();
         }

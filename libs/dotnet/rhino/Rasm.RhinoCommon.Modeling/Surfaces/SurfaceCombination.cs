@@ -1,4 +1,5 @@
 using System.ComponentModel.DataAnnotations;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 
@@ -32,12 +33,15 @@ public closed record SurfaceCombination : IOperation<(Surface First, Surface Sec
     // --- [RUN]
 
     public IO<Shapes<Surface>> Run(Conditions conditions, (Surface First, Surface Second) subject)
-        => (this switch {
+        => Products.OnGeometry([subject.First, subject.Second], this switch {
+            Tween tween when tween.Count <= 0 || tween.Samples <= 0 => IO.fail<Seq<Surface>>(Fault.Of(RhinoReason.OutOfRange, tween)),
             Tween { Count: var count, Samples: var samples } => Products.Many(() =>
                 Surface.CreateTweenSurfacesWithSampling(subject.First, subject.Second, count, samples, conditions.Tolerances.Absolute)),
             Compatible =>
                 Products.Accepted(() => (NurbsSurface.MakeCompatible(subject.First, subject.Second, out NurbsSurface first, out NurbsSurface second), (First: first, Second: second)))
-                    .Bind(made => Products.Transfer(Seq(Products.Of<Surface>(() => made.First), Products.Of<Surface>(() => made.Second)))),
+                    .Bind(made => Products.Many<Surface>(() => [made.First, made.Second])),
+            RollingBall ball when !Validator.TryValidateObject(ball, new(ball), validationResults: null, validateAllProperties: true) =>
+                IO.fail<Seq<Surface>>(Fault.Of(RhinoReason.OutOfRange, ball.Radius)),
             RollingBall { Radius: var radius, Side: RollingBallSide.Normals { FlipFirst: var flipFirst, FlipSecond: var flipSecond } } => Products.Many(() =>
                 Surface.CreateRollingBallFillet(subject.First, flipFirst, subject.Second, flipSecond, radius, conditions.Tolerances.Absolute)),
             RollingBall { Radius: var radius, Side: RollingBallSide.Near { First: var first, Second: var second } } => Products.Many(() =>

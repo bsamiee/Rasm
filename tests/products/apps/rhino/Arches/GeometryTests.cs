@@ -1,14 +1,13 @@
 using Arches.Masonry;
 using Arches.Profiles;
+using Arches.Widgets;
 using CsCheck;
 using Rasm.RhinoCommon.Modeling;
 using Xunit;
 
 namespace Arches.Tests;
 
-public sealed class GeometryTests {
-    private static readonly ArchSpan s_span = ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail();
-
+public sealed class GeometryTests(Springings feet) {
     [Fact]
     public Task TheStonesFillTheHalfAnnulusExceptForOneMortarBedPerInternalJoint()
         => Gen.Select(Gen.Int[3, 15], Gen.Int[1, 17], Gen.Int[2, 10], Gen.Int[2, 12], Gen.OneOf(0d, 0.025, 0.05)).SampleAsync(
@@ -25,6 +24,9 @@ public sealed class GeometryTests {
                 Assert.All(stones.Values, (stone, index) => {
                     Assert.True(stone.IsValidWithLog(out string log), log);
                     Assert.True(stone.IsSolid);
+                    double joints = (index > 0 ? 0.5 : 0d) + (index < count - 1 ? 0.5 : 0d);
+                    double angle = double.Pi / count - joints * mortar / radius;
+                    Assert.Equal(area * angle * width, stone.GetVolume(), area * angle * ModelGrid.Model.Absolute);
                     double center = (index + 0.5) / count;
                     double middle = (radius + outer) / 2d;
                     Point3d inside = new(-middle * double.CosPi(center), middle * double.SinPi(center), -width / 2d);
@@ -39,7 +41,7 @@ public sealed class GeometryTests {
     [InlineData(0d)]
     [InlineData(1d)]
     public async Task ADoubleKeystoneOccupiesTheMiddleSixtyDegreesAndOnlyItProjects(double projection) {
-        Arch arch = new(ArchShape.First(ArchType.Semicircular), s_span) {
+        Arch arch = feet.Semicircle with {
             Ring = new ArchRing(1d, 2d) { Count = 4, KeyWidth = 2d, KeyProjection = projection },
         };
         using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, arch));
@@ -61,8 +63,8 @@ public sealed class GeometryTests {
 
     [Fact]
     public Task AWallCutIncludesBothStiltsAndTheFullRingButLeavesThePiersBetweenBays()
-        => Gen.Select(Gen.Int[2, 5], Gen.Int[1, 4], Gen.Int[1, 6]).SampleAsync(static async (bays, stilt, depth) => {
-            Arch arch = new(ArchShape.First(ArchType.Semicircular), s_span) {
+        => Gen.Select(Gen.Int[2, 5], Gen.Int[1, 4], Gen.Int[1, 6]).SampleAsync(async (bays, stilt, depth) => {
+            Arch arch = feet.Semicircle with {
                 Stilt = stilt, Ring = new ArchRing(1d, 0.5), Row = new ArchRow(bays) { Pier = Some(3d) },
             };
             using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, new Interval(-1d, depth)));
@@ -72,18 +74,29 @@ public sealed class GeometryTests {
                 BoundingBox bounds = bay.GetBoundingBox(accurate: true);
                 Assert.True(bay.IsSolid);
                 Assert.Equal(face * (depth + 1d), bay.GetVolume(), face * ModelGrid.Model.Absolute);
-                Assert.InRange(bounds.Min.DistanceTo(new(13d * index - 6d, 0d, -depth)), 0d, ModelGrid.Model.Absolute);
-                Assert.InRange(bounds.Max.DistanceTo(new(13d * index + 6d, stilt + 6d, 1d)), 0d, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new(13d * index - 6d, 0d, -depth), bounds.Min, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new(13d * index + 6d, stilt + 6d, 1d), bounds.Max, ModelGrid.Model.Absolute);
             });
         }, iter: 8);
 
     [Fact]
+    public async Task TheWallClearsTheProjectingKeyWithoutRemovingMasonryAboveItsNeighbors() {
+        Arch arch = feet.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 5, KeyWidth = 2d, KeyProjection = 1d } };
+        using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, new Interval(0d, 2d)));
+        Brep cut = Assert.Single(openings.Values);
+        Assert.True(cut.IsPointInside(new(0d, 6.5, -1d), ModelGrid.Model.Absolute, strictlyIn: true));
+        double diagonal = 6.5 / double.Sqrt(2d);
+        Assert.False(cut.IsPointInside(new(diagonal, diagonal, -1d), ModelGrid.Model.Absolute, strictlyIn: true));
+    }
+
+    [Fact]
     public Task SplayingOneJambKeepsTheOtherPlumbAndCutsAHalfConicalFrustum()
-        => Gen.Select(Gen.Int[1, 4], Gen.Int[1, 5]).SampleAsync(static async (through, widening) => {
-            Arch arch = new(ArchShape.First(ArchType.Semicircular), s_span) {
+        => Gen.Select(Gen.Int[1, 4], Gen.Int[1, 5]).SampleAsync(async (through, widening) => {
+            Arch arch = feet.Semicircle with {
                 Ring = new ArchRing(1d, through) { RightJamb = double.Atan2(widening, through) },
             };
             using Shapes<Brep> stones = await RhinoHost.RunAsync(ArchGeometry.Stones(ModelGrid.Model, arch));
+            Assert.Equal(13, stones.Values.Count);
             double back = 5d + widening / 2d;
             double factor = back / 5d;
             double volume = 5.5 * double.Pi * through * (1d + factor + factor * factor) / 3d;
@@ -91,8 +104,10 @@ public sealed class GeometryTests {
             Assert.All(stones.Values, static stone => Assert.True(stone.IsSolid));
             Point3d[] rear = [.. stones.Values.SelectMany(static stone => stone.Vertices).Select(static vertex => vertex.Location)
                 .Where(at => double.Abs(at.Z + through) <= ModelGrid.Model.Absolute)];
-            Assert.Contains(rear, at => at.DistanceTo(new(-5d, 0d, -through)) <= ModelGrid.Model.Absolute);
-            Assert.Contains(rear, at => at.DistanceTo(new(5d + widening, 0d, -through)) <= ModelGrid.Model.Absolute);
+            Point3d left = new(-5d, 0d, -through);
+            Point3d right = new(5d + widening, 0d, -through);
+            RhinoHost.PointsClose(left, rear.MinBy(left.DistanceTo), ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(right, rear.MinBy(right.DistanceTo), ModelGrid.Model.Absolute);
         }, iter: 8);
 
     [Fact]
@@ -102,6 +117,7 @@ public sealed class GeometryTests {
             RingSection section = new(shape, new ArchRing(0.1, 0.2) { Count = count, Slope = double.DegreesToRadians(degrees) });
             double below = 0.5 / double.TanPi((90d - degrees) / 180d);
             Assert.Equal(count + 1, section.Beds.Count);
+            Assert.Equal(camber / 100d, section.Inner(1d).Imaginary, 1e-9);
             Assert.All(section.Beds, along => {
                 System.Numerics.Complex inner = section.Inner(along);
                 System.Numerics.Complex outer = section.Outer(along);
@@ -109,4 +125,47 @@ public sealed class GeometryTests {
                 Assert.Equal(inner.Real * (below + outer.Imaginary), outer.Real * (below + inner.Imaginary), 1e-9);
             });
         }, iter: 64);
+
+    [Fact]
+    public Task TaperedVoussoirsHaveTheVolumeSweptBetweenTheirTwoRadialBeds()
+        => Gen.Select(Gen.Int[2, 8], Gen.Int[12, 20]).SampleAsync(async (half, tenths) => {
+            Arch arch = feet.Semicircle with { Ring = new ArchRing(1d, 2d) { Foot = tenths / 10d, Count = 2 * half } };
+            using Shapes<Brep> blocks = await RhinoHost.RunAsync(ArchGeometry.Stones(ModelGrid.Model, arch));
+            Assert.Equal(2 * half, blocks.Values.Count);
+            Assert.All(blocks.Values, (block, index) => {
+                int distance = int.Min(index, 2 * half - index - 1);
+                double step = (tenths / 10d - 1d) / half;
+                double outer = 6d + (half - distance) * step;
+                double inner = outer - step;
+                double area = double.Pi / (4d * half) * ((outer * outer + outer * inner + inner * inner) / 3d - 25d);
+                Assert.True(block.IsSolid);
+                Assert.Equal(area * 2d, block.GetVolume(), area * ModelGrid.Model.Absolute);
+            });
+        }, iter: 6);
+
+    [Fact]
+    public async Task PullingDepthThroughTheFaceMovesTheWholeRingToTheOtherSide() {
+        ArchState state = new(feet.Semicircle with { Ring = new ArchRing(1d, 2d) }, [], 0.1);
+        Arch moved = ArchParts.Depth.Written(state, -0.35).ThrowIfFail().Arch;
+        using GeometryBase solid = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, moved));
+        BoundingBox box = solid.GetBoundingBox(true);
+        RhinoHost.PointsClose(new(-6d, 0d, 0d), box.Min, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new(6d, 6d, 3.5), box.Max, ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
+    public async Task RemovingAndRedrawingTheRingChangesTheObjectKindWithoutMovingTheStiltedSoffit() {
+        ArchState state = new(feet.Semicircle with { Ring = new ArchRing(1d, 2d), Stilt = 2d }, [], 1d);
+        ArchState bare = ArchParts.Ring.Written(state, 0d).ThrowIfFail();
+        using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, bare.Arch));
+        Curve outline = Assert.IsType<Curve>(geometry, exactMatch: false);
+        Assert.Equal(4d + 5d * double.Pi, outline.GetLength(), ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new(-5d, 0d, 0d), outline.PointAtStart, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new(5d, 0d, 0d), outline.PointAtEnd, ModelGrid.Model.Absolute);
+        Arch restored = ArchParts.Ring.Written(bare, 1d).ThrowIfFail().Arch;
+        using GeometryBase rebuilt = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, restored));
+        Brep ring = Assert.IsType<Brep>(rebuilt);
+        double area = 4d + 5.5 * double.Pi;
+        Assert.Equal(area * 0.8, ring.GetVolume(), area * ModelGrid.Model.Absolute);
+    }
 }

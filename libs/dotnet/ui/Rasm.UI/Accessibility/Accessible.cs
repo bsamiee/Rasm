@@ -46,9 +46,10 @@ public sealed record Accessible : Monoid<Accessible> {
     internal Option<string> Spoken(QuantityFormat format) => Joined(Seq(Label, Value.Map(value => value.Spoken(format))).Somes());
 
     internal static Option<string> Joined(Seq<string> parts)
-        => parts switch {
-            { IsEmpty: true } => None,
-            _ => Some(string.Join(' ', parts)),
+        => parts.Filter(static part => !string.IsNullOrWhiteSpace(part)).Strict() switch {
+            [] => None,
+            [var only] => only,
+            var words => string.Join(' ', words),
         };
 }
 

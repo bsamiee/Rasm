@@ -254,6 +254,13 @@ function(set_member_options)
         string(MAKE_C_IDENTIFIER "${target}_INTERFACE_DIGEST" macro)
         string(TOUPPER "${macro}" macro)
         target_compile_definitions(${target} PUBLIC "${macro}=0x${digest}ULL")
+        file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/${target}.digest" CONTENT "${digest}")
+        add_custom_command(
+            TARGET ${target}
+            POST_BUILD
+            COMMAND "${CMAKE_COMMAND}" -E copy "${CMAKE_CURRENT_BINARY_DIR}/${target}.digest" "$<TARGET_FILE:${target}>.digest"
+            VERBATIM
+        )
         target_compile_features(${target} PUBLIC c_std_${CMAKE_C_STANDARD})
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${headers})
         if(NOT tidy)

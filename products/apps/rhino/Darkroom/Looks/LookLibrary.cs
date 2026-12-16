@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
 using Rasm.Data;
-using Rasm.Data.Documents;
 using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -73,7 +72,7 @@ internal sealed record LookLibrary {
     private static IO<PresetTier.Stored> Library
         => DarkroomSettings.Stored.Read.Bind(static settings => settings.Looks.Match(
             Some: static folder => IO.pure(new PresetTier.Stored(new FolderAddress(folder), nameof(Looks))),
-            None: static () => IO.lift(static () => Session.PlugIn.Map(static plugIn => PresetTier.Folder(new SettingsLocation.User(plugIn), nameof(Looks))))));
+            None: static () => IO.lift(static () => Session.PlugIn.Bind(static plugIn => PresetTier.Folder(new SettingsLocation.User(plugIn), nameof(Looks))))));
 
     private static HostEvent<Unit> Noticed
         => new(nameof(LookLibrary), deliver => Library

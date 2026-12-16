@@ -49,11 +49,11 @@ public closed record RuiFileEvent {
     public sealed record MacroModified(Guid File, Guid Macro) : RuiFileEvent;
 
     public static EventFamily<RuiFileEvent> Events { get; } = new(nameof(RuiFileEvent), static _ => Option<uint>.None,
-        EventRow.Of<RuiFileEvent, Opened>(rasm_rhino_event_kind.ui_file_open, static raised => Some(new Opened(raised.Id))),
-        EventRow.Of<RuiFileEvent, Closed>(rasm_rhino_event_kind.ui_file_closed, static raised => Some(new Closed(raised.Id))),
-        EventRow.Of<RuiFileEvent, MacroAdded>(rasm_rhino_event_kind.ui_file_macro_new, static raised => raised.Ids.Head.Map(macro => new MacroAdded(raised.Id, macro))),
-        EventRow.Of<RuiFileEvent, MacroDeleted>(rasm_rhino_event_kind.ui_file_macro_delete, static raised => raised.Ids.Head.Map(macro => new MacroDeleted(raised.Id, macro))),
-        EventRow.Of<RuiFileEvent, MacroModified>(rasm_rhino_event_kind.ui_file_macro_modified, static raised => raised.Ids.Head.Map(macro => new MacroModified(raised.Id, macro))));
+        EventRow.Of<RuiFileEvent, Opened>(rhino_event_kind.ui_file_open, static raised => Some(new Opened(raised.Id))),
+        EventRow.Of<RuiFileEvent, Closed>(rhino_event_kind.ui_file_closed, static raised => Some(new Closed(raised.Id))),
+        EventRow.Of<RuiFileEvent, MacroAdded>(rhino_event_kind.ui_file_macro_new, static raised => raised.Ids.Head.Map(macro => new MacroAdded(raised.Id, macro))),
+        EventRow.Of<RuiFileEvent, MacroDeleted>(rhino_event_kind.ui_file_macro_delete, static raised => raised.Ids.Head.Map(macro => new MacroDeleted(raised.Id, macro))),
+        EventRow.Of<RuiFileEvent, MacroModified>(rhino_event_kind.ui_file_macro_modified, static raised => raised.Ids.Head.Map(macro => new MacroModified(raised.Id, macro))));
 }
 
 public sealed record OpenToolbarFile(Guid Id, string Name, FilePath Path) {

@@ -11,71 +11,66 @@ namespace Rasm.RhinoCommon.Display.Analysis;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public record AnalysisMode(Guid Id);
+public record AnalysisMode(Guid Id) {
+    public IO<Seq<Guid>> Apply(RhinoDoc doc, Seq<RhinoObject> objects, Func<RhinoObject, bool> enabled, Redraw redraw)
+        => Applied(doc, redraw, mode => IO.lift(() => Products.Each(objects, (obj, index) =>
+            Fault.Unless(obj.EnableVisualAnalysisMode(mode, enabled(obj)), RhinoReason.Declined, obj.Id, index).Map(_ => obj.Id))));
 
-public sealed record AnalysisMode<TSettings>(Guid Id, Preference<TSettings> Settings) : AnalysisMode(Id) where TSettings : class;
+    public IO<Seq<Guid>> Refresh(RhinoDoc doc, Redraw redraw)
+        => Applied(doc, redraw, mode => IO.lift(() => Products.Each(
+            Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true })).Filter(obj => obj.InVisualAnalysisMode(mode)),
+            (obj, index) => Fault.Unless(obj.EnableVisualAnalysisMode(mode, enable: false) && obj.EnableVisualAnalysisMode(mode, enable: true),
+                RhinoReason.Declined, obj.Id, index).Map(_ => obj.Id))));
+
+    public IO<Unit> AdjustMeshes(RhinoDoc doc) => Products.Accepted(() => VisualAnalysisMode.AdjustAnalysisMeshes(doc, Id)).OnMainThread;
+
+    private IO<T> Applied<T>(RhinoDoc doc, Redraw redraw, Func<VisualAnalysisMode, IO<T>> apply)
+        => Products.Of(() => VisualAnalysisMode.Find(Id)).Bind(mode => Commits.Drawn(doc, redraw, apply(mode))).OnMainThread;
+}
+
+public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : class {
+    public AnalysisMode(Guid id, Func<TSettings> read, Action<TSettings> write) : base(id)
+        => Settings = Preference.Of(Products.Of(read).OnMainThread, state => IO.lift(() => write(state)).OnMainThread);
+
+    public Preference<TSettings> Settings { get; }
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class AnalysisModes {
+    public static AnalysisMode<EdgeAnalysisSettingsState> Edge { get; } = new(
+        VisualAnalysisMode.RhinoEdgeAnalysisModeId, EdgeAnalysisSettings.GetCurrentState, EdgeAnalysisSettings.UpdateFromState);
 
-    // --- [MODES]
+    public static AnalysisMode<ZebraAnalysisSettingsState> Zebra { get; } = new(
+        VisualAnalysisMode.RhinoZebraStripeAnalysisModeId, ZebraAnalysisSettings.GetCurrentState, ZebraAnalysisSettings.UpdateFromState);
 
-    public static AnalysisMode<EdgeAnalysisSettingsState> Edge { get; } = new(VisualAnalysisMode.RhinoEdgeAnalysisModeId, Preference.Of(
-        IO.lift(EdgeAnalysisSettings.GetCurrentState), static state => IO.lift(() => EdgeAnalysisSettings.UpdateFromState(state))));
+    public static AnalysisMode<CurvatureAnalysisSettingsState> CurvatureColor { get; } = new(
+        VisualAnalysisMode.RhinoCurvatureColorAnalyisModeId, CurvatureAnalysisSettings.GetCurrentState, CurvatureAnalysisSettings.UpdateFromState);
 
-    public static AnalysisMode<ZebraAnalysisSettingsState> Zebra { get; } = new(VisualAnalysisMode.RhinoZebraStripeAnalysisModeId, Preference.Of(
-        IO.lift(ZebraAnalysisSettings.GetCurrentState), static state => IO.lift(() => ZebraAnalysisSettings.UpdateFromState(state))));
+    public static AnalysisMode<DraftAngleAnalysisSettingsState> DraftAngle { get; } = new(
+        VisualAnalysisMode.RhinoDraftAngleAnalysisModeId, DraftAngleAnalysisSettings.GetCurrentState, DraftAngleAnalysisSettings.UpdateFromState);
 
-    public static AnalysisMode<EmapAnalysisSettingsState> EnvironmentMap { get; } = new(VisualAnalysisMode.RhinoEmapAnalysisModeId, Preference.Of(
-        IO.lift(EmapAnalysisSettings.GetCurrentState), static state => IO.lift(() =>
+    public static AnalysisMode<ThicknessAnalysisSettingsState> Thickness { get; } = new(
+        VisualAnalysisMode.RhinoThicknessAnalysisModeId, ThicknessAnalysisSettings.GetCurrentState, ThicknessAnalysisSettings.UpdateFromState);
+
+    public static AnalysisMode<EmapAnalysisSettingsState> EnvironmentMap { get; } = new(
+        VisualAnalysisMode.RhinoEmapAnalysisModeId, EmapAnalysisSettings.GetCurrentState, static state =>
             (EmapAnalysisSettings.FileName, EmapAnalysisSettings.BlendWithObjectColor, EmapAnalysisSettings.ShowIsoparams) =
-            (state.FileName, state.BlendWithObjectColor, state.ShowIsoparams)).Map(static _ => unit)));
+            (state.FileName, state.BlendWithObjectColor, state.ShowIsoparams));
 
-    public static AnalysisMode<CurvatureAnalysisSettingsState> CurvatureColor { get; } = new(VisualAnalysisMode.RhinoCurvatureColorAnalyisModeId, Preference.Of(
-        IO.lift(CurvatureAnalysisSettings.GetCurrentState), static state => IO.lift(() => CurvatureAnalysisSettings.UpdateFromState(state))));
-
-    public static AnalysisMode<DraftAngleAnalysisSettingsState> DraftAngle { get; } = new(VisualAnalysisMode.RhinoDraftAngleAnalysisModeId, Preference.Of(
-        IO.lift(DraftAngleAnalysisSettings.GetCurrentState), static state => IO.lift(() => DraftAngleAnalysisSettings.UpdateFromState(state))));
-
-    public static AnalysisMode<ThicknessAnalysisSettingsState> Thickness { get; } = new(VisualAnalysisMode.RhinoThicknessAnalysisModeId, Preference.Of(
-        IO.lift(ThicknessAnalysisSettings.GetCurrentState), static state => IO.lift(() => ThicknessAnalysisSettings.UpdateFromState(state))));
-
-    public static AnalysisMode<DirectionAnalysisSettingsState> Direction { get; } = new(VisualAnalysisMode.RhinoDirectionAnalysisModeId, Preference.Of(
-        IO.lift(DirectionAnalysisSettings.GetCurrentState), static state => IO.lift(() =>
+    public static AnalysisMode<DirectionAnalysisSettingsState> Direction { get; } = new(
+        VisualAnalysisMode.RhinoDirectionAnalysisModeId, DirectionAnalysisSettings.GetCurrentState, static state =>
             (DirectionAnalysisSettings.Direction, DirectionAnalysisSettings.U, DirectionAnalysisSettings.V, DirectionAnalysisSettings.Color) =
-            (state.Direction, state.U, state.V, state.Color)).Map(static _ => unit)));
+            (state.Direction, state.U, state.V, state.Color));
 
-    public static AnalysisMode<EndAnalysisSettingsState> End { get; } = new(VisualAnalysisMode.RhinoEndAnalysisModeId, Preference.Of(
-        IO.lift(EndAnalysisSettings.GetCurrentState), static state => IO.lift(() =>
+    public static AnalysisMode<EndAnalysisSettingsState> End { get; } = new(
+        VisualAnalysisMode.RhinoEndAnalysisModeId, EndAnalysisSettings.GetCurrentState, static state =>
             (EndAnalysisSettings.OpenStarts, EndAnalysisSettings.OpenEnds, EndAnalysisSettings.ClosedSeams, EndAnalysisSettings.PolycurveJoints, EndAnalysisSettings.Color) =
-            (state.OpenStarts, state.OpenEnds, state.ClosedSeams, state.PolycurveJoints, state.Color)).Map(static _ => unit)));
+            (state.OpenStarts, state.OpenEnds, state.ClosedSeams, state.PolycurveJoints, state.Color));
 
     public static AnalysisMode CurvatureGraph { get; } = new(VisualAnalysisMode.RhinoCurvatureGraphAnalysisModeId);
-
     public static AnalysisMode EdgeContinuity { get; } = new(VisualAnalysisMode.RhinoEdgeContinuityAlalysisModeId);
 
-    // --- [REGISTRATION]
-
     public static IO<AnalysisMode> Register<TMode>() where TMode : DefinedAnalysisMode<TMode>, IDefined<AnalysisDefinition>, new()
-        => Products.Of(static () => VisualAnalysisMode.Register(typeof(TMode))).Map(static mode => new AnalysisMode(mode.Id));
-
-    // --- [OBJECTS]
-
-    public static IO<Unit> Enable(RhinoDoc doc, AnalysisMode mode, Seq<RhinoObject> objects, bool enabled, Redraw redraw)
-        => from found in Products.Of(() => VisualAnalysisMode.Find(mode.Id))
-           from shown in Commits.Drawn(doc, redraw, IO.lift(() => Products.Each(objects, (obj, index) =>
-               Fault.Unless(obj.EnableVisualAnalysisMode(found, enabled), RhinoReason.Declined, obj.Id, index))))
-           select unit;
-
-    public static IO<Seq<Guid>> Refresh(RhinoDoc doc, AnalysisMode mode, Redraw redraw)
-        => Products.Of(() => VisualAnalysisMode.Find(mode.Id)).Bind(found => Commits.Drawn(doc, redraw,
-            from shown in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true }))
-                .Filter(obj => obj.InVisualAnalysisMode(found))
-                .Strict())
-            from toggled in IO.lift(() => Products.Each(shown, (obj, index) => Fault.Unless(
-                obj.EnableVisualAnalysisMode(found, enable: false) && obj.EnableVisualAnalysisMode(found, enable: true), RhinoReason.Declined, obj.Id, index)))
-            select shown.Map(static obj => obj.Id).Strict()));
-
-    public static IO<Unit> AdjustMeshes(RhinoDoc doc, AnalysisMode mode) => Products.Accepted(() => VisualAnalysisMode.AdjustAnalysisMeshes(doc, mode.Id));
+        => Products.Of(static () => VisualAnalysisMode.Register(typeof(TMode))).Map(static mode => new AnalysisMode(mode.Id)).OnMainThread;
 }

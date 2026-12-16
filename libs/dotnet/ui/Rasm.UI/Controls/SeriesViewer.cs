@@ -36,7 +36,9 @@ public closed record ViewerTool {
 
     public sealed record Region(Bound<PlotPlane> Brush) : ViewerTool;
 
-    public sealed record Mark(ImageMark Of) : ViewerTool;
+    public sealed record Mark(ImageMark Of) : ViewerTool {
+        public ImageRules Rules { get; init; } = new();
+    }
 }
 
 public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Series, Func<T, Key> Identity) : View.Component where T : notnull {
@@ -117,15 +119,17 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             ViewerTool.Region region => Some(new Brush(region.Brush).Drawn(view)),
             ViewerTool.Mark mark => Some(mark.Of.Drawn(Navigation.Plane.Default
                 .Map(static rest => rest.Dimensions.Fold(Vector2.One, static (extent, dimension) => dimension.Along.With(extent, float.Abs(dimension.Axis.Domain.Span))))
-                .IfNone(Vector2.One))),
+                .IfNone(Vector2.One), mark.Rules)),
         };
 
     private static Seq<(Vector2 From, Vector2 To)> Segments(Seq<Vector2> points, bool closed)
         => toSeq((closed ? points + points.Head.ToSeq() : points).Window(2, static ends => (From: ends[0], To: ends[1])));
 
-    private static Func<Nearest, View> Tipped(PlotPlane view, Func<T, View> tip, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers)
-        => nearest => new Plotted(view, toSeq(nearest.Data.Map((key, datum) => layers.Bind(static layer => layer.Members).Find(member => member.Key == key)
-            .Map(member => new Pinned(datum.Value, new Flex(PhysicalAxis.Vertical, tip(member.Entity)) { Style = new(StyleRole.Tooltip) }))).Values).Somes()).Grown();
+    private static Func<Nearest, View> Tipped(PlotPlane view, Func<T, View> tip, Seq<(Series<T> Series, Seq<(Key Key, T Entity, View View)> Members)> layers) {
+        HashMap<Key, T> entities = toHashMap(layers.Bind(static layer => layer.Members).Map(static member => (member.Key, member.Entity)));
+        return nearest => new Plotted(view, toSeq(nearest.Data.Map((key, datum) => entities.Find(key)
+            .Map(entity => new Pinned(datum.Value, new Flex(PhysicalAxis.Vertical, tip(entity)) { Style = new(StyleRole.Tooltip) }))).Values).Somes()).Grown();
+    }
 
     // --- [HUD]
 
@@ -192,7 +196,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
         => face with { Key = key, Style = face.Style with { Role = face.Style.Role | Some(StyleRole.Series), Series = data, States = face.Style.States + states } };
 
     private Selection Toggled
-        => Shown.Bind(static shown => shown.Value).IfNone(() => new Selection.Many(toHashSet(Series.Filter(static series => series.Visible).Map(static series => series.Key))));
+        => Shown.Bind(static shown => shown.Value).IfNone(() => new Selection.Many(Series.Filter(static series => series.Visible).Map(static series => series.Key)));
 
     private bool Visible(Series<T> series) => series.Visible && (series.Legend.IsNone || Toggled.Holds(series.Key));
 

@@ -47,27 +47,27 @@ concept Same_layout = sizeof(Interface) == sizeof(Sdk) && alignof(Interface) == 
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-static_assert(Same_layout<rasm_rhino_uuid, ON_UUID> && offsetof(rasm_rhino_uuid, data2) == offsetof(ON_UUID, Data2) && offsetof(rasm_rhino_uuid, data3) == offsetof(ON_UUID, Data3)
-              && offsetof(rasm_rhino_uuid, data4) == offsetof(ON_UUID, Data4));
-static_assert(Same_layout<rasm_rhino_component_index, ON_COMPONENT_INDEX> && offsetof(rasm_rhino_component_index, index) == offsetof(ON_COMPONENT_INDEX, m_index));
-static_assert(Same_layout<rasm_rhino_point, ON_3dPoint> && offsetof(rasm_rhino_point, y) == offsetof(ON_3dPoint, y) && offsetof(rasm_rhino_point, z) == offsetof(ON_3dPoint, z));
-static_assert(Same_layout<rasm_rhino_vector, ON_3dVector> && offsetof(rasm_rhino_vector, y) == offsetof(ON_3dVector, y) && offsetof(rasm_rhino_vector, z) == offsetof(ON_3dVector, z));
-static_assert(Same_layout<rasm_rhino_vector2d, ON_2dVector> && offsetof(rasm_rhino_vector2d, y) == offsetof(ON_2dVector, y));
-static_assert(Same_layout<rasm_rhino_interval, ON_Interval> && offsetof(rasm_rhino_interval, t1) == offsetof(ON_Interval, m_t) + sizeof(double));
-static_assert(Same_layout<rasm_rhino_bounding_box, ON_BoundingBox> && offsetof(rasm_rhino_bounding_box, max) == offsetof(ON_BoundingBox, m_max));
-static_assert(Same_layout<rasm_rhino_line, ON_Line> && offsetof(rasm_rhino_line, to) == offsetof(ON_Line, to));
-static_assert(Same_layout<rasm_rhino_plane, ON_Plane> && offsetof(rasm_rhino_plane, xaxis) == offsetof(ON_Plane, xaxis) && offsetof(rasm_rhino_plane, yaxis) == offsetof(ON_Plane, yaxis)
-              && offsetof(rasm_rhino_plane, zaxis) == offsetof(ON_Plane, zaxis) && offsetof(rasm_rhino_plane, equation) == offsetof(ON_Plane, plane_equation));
-static_assert(Same_layout<rasm_rhino_xform, ON_Xform> && offsetof(rasm_rhino_xform, xform) == offsetof(ON_Xform, m_xform));
-static_assert(Same_layout<rasm_rhino_circle, ON_Circle> && offsetof(rasm_rhino_circle, radius) == offsetof(ON_Circle, radius));
-static_assert(Same_layout<rasm_rhino_arc, ON_Arc> && offsetof(rasm_rhino_arc, angle) == sizeof(ON_Circle));
-static_assert(Same_layout<rasm_rhino_ellipse, ON_Ellipse> && offsetof(rasm_rhino_ellipse, radius1) == offsetof(ON_Ellipse, radius)
-              && offsetof(rasm_rhino_ellipse, radius2) == offsetof(ON_Ellipse, radius) + sizeof(double));
-static_assert(Same_layout<rasm_rhino_sphere, ON_Sphere> && offsetof(rasm_rhino_sphere, radius) == offsetof(ON_Sphere, radius));
-static_assert(Same_layout<rasm_rhino_cylinder, ON_Cylinder> && offsetof(rasm_rhino_cylinder, height1) == offsetof(ON_Cylinder, height)
-              && offsetof(rasm_rhino_cylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
-static_assert(std::to_underlying(ON_SubDComponentLocation::Unset) == rasm_rhino_subd_location_unset && std::to_underlying(ON_SubDComponentLocation::ControlNet) == rasm_rhino_subd_location_control_net
-              && std::to_underlying(ON_SubDComponentLocation::Surface) == rasm_rhino_subd_location_surface);
+static_assert(Same_layout<rhino_uuid, ON_UUID> && offsetof(rhino_uuid, data2) == offsetof(ON_UUID, Data2) && offsetof(rhino_uuid, data3) == offsetof(ON_UUID, Data3)
+              && offsetof(rhino_uuid, data4) == offsetof(ON_UUID, Data4));
+static_assert(Same_layout<rhino_component_index, ON_COMPONENT_INDEX> && offsetof(rhino_component_index, index) == offsetof(ON_COMPONENT_INDEX, m_index));
+static_assert(Same_layout<rhino_point, ON_3dPoint> && offsetof(rhino_point, y) == offsetof(ON_3dPoint, y) && offsetof(rhino_point, z) == offsetof(ON_3dPoint, z));
+static_assert(Same_layout<rhino_vector, ON_3dVector> && offsetof(rhino_vector, y) == offsetof(ON_3dVector, y) && offsetof(rhino_vector, z) == offsetof(ON_3dVector, z));
+static_assert(Same_layout<rhino_vector2d, ON_2dVector> && offsetof(rhino_vector2d, y) == offsetof(ON_2dVector, y));
+static_assert(Same_layout<rhino_interval, ON_Interval> && offsetof(rhino_interval, t1) == offsetof(ON_Interval, m_t) + sizeof(double));
+static_assert(Same_layout<rhino_bounding_box, ON_BoundingBox> && offsetof(rhino_bounding_box, max) == offsetof(ON_BoundingBox, m_max));
+static_assert(Same_layout<rhino_line, ON_Line> && offsetof(rhino_line, to) == offsetof(ON_Line, to));
+static_assert(Same_layout<rhino_plane, ON_Plane> && offsetof(rhino_plane, xaxis) == offsetof(ON_Plane, xaxis) && offsetof(rhino_plane, yaxis) == offsetof(ON_Plane, yaxis)
+              && offsetof(rhino_plane, zaxis) == offsetof(ON_Plane, zaxis) && offsetof(rhino_plane, equation) == offsetof(ON_Plane, plane_equation));
+static_assert(Same_layout<rhino_xform, ON_Xform> && offsetof(rhino_xform, xform) == offsetof(ON_Xform, m_xform));
+static_assert(Same_layout<rhino_circle, ON_Circle> && offsetof(rhino_circle, radius) == offsetof(ON_Circle, radius));
+static_assert(Same_layout<rhino_arc, ON_Arc> && offsetof(rhino_arc, angle) == sizeof(ON_Circle));
+static_assert(Same_layout<rhino_ellipse, ON_Ellipse> && offsetof(rhino_ellipse, radius1) == offsetof(ON_Ellipse, radius)
+              && offsetof(rhino_ellipse, radius2) == offsetof(ON_Ellipse, radius) + sizeof(double));
+static_assert(Same_layout<rhino_sphere, ON_Sphere> && offsetof(rhino_sphere, radius) == offsetof(ON_Sphere, radius));
+static_assert(Same_layout<rhino_cylinder, ON_Cylinder> && offsetof(rhino_cylinder, height1) == offsetof(ON_Cylinder, height)
+              && offsetof(rhino_cylinder, height2) == offsetof(ON_Cylinder, height) + sizeof(double));
+static_assert(std::to_underlying(ON_SubDComponentLocation::Unset) == rhino_subd_location_unset && std::to_underlying(ON_SubDComponentLocation::ControlNet) == rhino_subd_location_control_net
+              && std::to_underlying(ON_SubDComponentLocation::Surface) == rhino_subd_location_surface);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -112,8 +112,8 @@ public:
 
     auto units(const ON_wString& text) [[clang::lifetimebound]] -> std::span<const std::uint16_t> { return units(view_of(text)); }
 
-    auto view(const auto& text) [[clang::lifetimebound]] -> rasm_rhino_text {
-        return std::invoke([](std::span<const std::uint16_t> held) static { return rasm_rhino_text{.units = held.data(), .count = held.size()}; }, units(text));
+    auto view(const auto& text) [[clang::lifetimebound]] -> rhino_text {
+        return std::invoke([](std::span<const std::uint16_t> held) static { return rhino_text{.units = held.data(), .count = held.size()}; }, units(text));
     }
 
 private:
@@ -122,7 +122,7 @@ private:
 
 class Cancellation {
 public:
-    explicit Cancellation(rasm_rhino_cancellation asked) noexcept
+    explicit Cancellation(rhino_cancellation asked) noexcept
         : asked_{asked} {
         std::ranges::for_each(terminator(), [this](ON_Terminator& asking) {
             asking.SetTerminationQueryCallbackFunction(
@@ -141,7 +141,7 @@ public:
     auto terminator() [[clang::lifetimebound]] -> std::optional<ON_Terminator&> { return asked_.requested == nullptr ? std::nullopt : std::optional<ON_Terminator&>{terminator_}; }
 
 private:
-    rasm_rhino_cancellation asked_;
+    rhino_cancellation asked_;
     ON_Terminator terminator_{};
 };
 
@@ -184,7 +184,7 @@ inline auto document_of(std::uint32_t serial) -> std::expected<std::reference_wr
 
 inline auto view_of(std::uint32_t serial) -> std::expected<std::reference_wrapper<CRhinoView>, Rhino_error> { return present(CRhinoView::FromRuntimeSerialNumber(serial), Rhino_error::missing); }
 
-inline auto display_attributes_of(const rasm_rhino_uuid& mode) -> std::expected<std::reference_wrapper<const CDisplayPipelineAttributes>, Rhino_error> {
+inline auto display_attributes_of(const rhino_uuid& mode) -> std::expected<std::reference_wrapper<const CDisplayPipelineAttributes>, Rhino_error> {
     return present(CRhinoDisplayAttrsMgr::FindDisplayAttrs(std::bit_cast<ON_UUID>(mode)), Rhino_error::missing);
 }
 
@@ -192,11 +192,11 @@ inline auto viewport_of(std::uint32_t serial) -> std::expected<std::reference_wr
     return present(CRhinoViewport::FromRuntimeSerialNumber(serial), Rhino_error::missing);
 }
 
-inline auto object_of(const rasm_rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, Rhino_error> {
+inline auto object_of(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, Rhino_error> {
     return present(object.document == CRhinoDoc::NullRuntimeSerialNumber ? nullptr : CRhinoObject::FromId(object.document, std::bit_cast<ON_UUID>(object.id)), Rhino_error::missing);
 }
 
-inline auto identity_of(const CRhinoObject& object) -> rasm_rhino_object { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rasm_rhino_uuid>(object.ModelObjectId())}; }
+inline auto identity_of(const CRhinoObject& object) -> rhino_object { return {.document = object.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rhino_uuid>(object.ModelObjectId())}; }
 
 inline auto objects_in(CRhinoObjectIterator& source [[clang::lifetimebound]]) -> std::ranges::subrange<Object_cursor, std::default_sentinel_t> {
     return {Object_cursor{source}, std::default_sentinel};
@@ -216,9 +216,9 @@ inline constexpr auto uuid_less = [](const ON_UUID& left, const ON_UUID& right) 
 
 // --- [COMPONENTS]
 
-inline auto reference_of(const rasm_rhino_object_component& stated) -> std::expected<std::optional<CRhinoObjRef>, Rhino_error> {
+inline auto reference_of(const rhino_object_component& stated) -> std::expected<std::optional<CRhinoObjRef>, Rhino_error> {
     return decode_optional(
-        ON_UuidIsNil(std::bit_cast<ON_UUID>(stated.object.id)) ? std::nullopt : std::optional<const rasm_rhino_object_component&>{stated}, [](const rasm_rhino_object_component& held) static {
+        ON_UuidIsNil(std::bit_cast<ON_UUID>(stated.object.id)) ? std::nullopt : std::optional<const rhino_object_component&>{stated}, [](const rhino_object_component& held) static {
             return object_of(held.object).transform([&held](const CRhinoObject& object) {
                 CRhinoObjRef reference{&object};
                 reference.SetSelectionComponent(ON_COMPONENT_INDEX{ON_COMPONENT_INDEX::Type(held.component.type), held.component.index});
@@ -227,10 +227,10 @@ inline auto reference_of(const rasm_rhino_object_component& stated) -> std::expe
         });
 }
 
-inline auto component_of(const CRhinoObjRef& reference) -> rasm_rhino_object_component {
+inline auto component_of(const CRhinoObjRef& reference) -> rhino_object_component {
     return {
-        .object = {.document = reference.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rasm_rhino_uuid>(reference.ObjectUuid())},
-        .component = std::bit_cast<rasm_rhino_component_index>(reference.GeometryComponentIndex())
+        .object = {.document = reference.DocumentRuntimeSerialNumber(), .id = std::bit_cast<rhino_uuid>(reference.ObjectUuid())},
+        .component = std::bit_cast<rhino_component_index>(reference.GeometryComponentIndex())
     };
 }
 
@@ -293,11 +293,11 @@ auto modify(std::unique_ptr<Geometry> geometry, Modify modification) -> std::exp
     return geometry != nullptr && std::invoke(modification, *geometry) ? std::expected<std::unique_ptr<ON_Geometry>, Rhino_error>{std::move(geometry)} : std::unexpected{Rhino_error::declined};
 }
 
-inline auto point_of(const rasm_rhino_point& point) -> std::expected<ON_3dPoint, Rhino_error> { return check(std::bit_cast<ON_3dPoint>(point)); }
+inline auto point_of(const rhino_point& point) -> std::expected<ON_3dPoint, Rhino_error> { return check(std::bit_cast<ON_3dPoint>(point)); }
 
-inline auto points_of(std::span<const rasm_rhino_point> points) -> std::expected<std::vector<ON_3dPoint>, Rhino_error> { return traverse(points, point_of); }
+inline auto points_of(std::span<const rhino_point> points) -> std::expected<std::vector<ON_3dPoint>, Rhino_error> { return traverse(points, point_of); }
 
-inline auto plane_of(const rasm_rhino_plane& plane) -> std::expected<ON_Plane, Rhino_error> {
+inline auto plane_of(const rhino_plane& plane) -> std::expected<ON_Plane, Rhino_error> {
     ON_Plane decoded;
     decoded.origin = std::bit_cast<ON_3dPoint>(plane.origin);
     decoded.xaxis = std::bit_cast<ON_3dVector>(plane.xaxis);
@@ -306,18 +306,18 @@ inline auto plane_of(const rasm_rhino_plane& plane) -> std::expected<ON_Plane, R
     return decoded.UpdateEquation() && decoded.IsValid() ? std::expected<ON_Plane, Rhino_error>{decoded} : std::unexpected{Rhino_error::invalid};
 }
 
-inline auto plane_record(const ON_Plane& plane) -> rasm_rhino_plane {
+inline auto plane_record(const ON_Plane& plane) -> rhino_plane {
     const auto& equation = plane.plane_equation;
-    return rasm_rhino_plane{
-        .origin = std::bit_cast<rasm_rhino_point>(plane.origin),
-        .xaxis = std::bit_cast<rasm_rhino_vector>(plane.xaxis),
-        .yaxis = std::bit_cast<rasm_rhino_vector>(plane.yaxis),
-        .zaxis = std::bit_cast<rasm_rhino_vector>(plane.zaxis),
+    return rhino_plane{
+        .origin = std::bit_cast<rhino_point>(plane.origin),
+        .xaxis = std::bit_cast<rhino_vector>(plane.xaxis),
+        .yaxis = std::bit_cast<rhino_vector>(plane.yaxis),
+        .zaxis = std::bit_cast<rhino_vector>(plane.zaxis),
         .equation = {equation.x, equation.y, equation.z, equation.d}
     };
 }
 
-inline auto line_of(const rasm_rhino_line& line) -> std::expected<ON_Line, Rhino_error> { return check(ON_Line{std::bit_cast<ON_3dPoint>(line.from), std::bit_cast<ON_3dPoint>(line.to)}); }
+inline auto line_of(const rhino_line& line) -> std::expected<ON_Line, Rhino_error> { return check(ON_Line{std::bit_cast<ON_3dPoint>(line.from), std::bit_cast<ON_3dPoint>(line.to)}); }
 
 template <typename Shape, typename Radial>
     requires requires(Shape& shape, const Radial& radial) {
@@ -334,18 +334,18 @@ auto radial_of(const Radial& radial) -> std::expected<Shape, Rhino_error> {
     });
 }
 
-inline auto circle_of(const rasm_rhino_circle& circle) -> std::expected<ON_Circle, Rhino_error> { return radial_of<ON_Circle>(circle); }
+inline auto circle_of(const rhino_circle& circle) -> std::expected<ON_Circle, Rhino_error> { return radial_of<ON_Circle>(circle); }
 
-inline auto arc_of(const rasm_rhino_arc& arc) -> std::expected<ON_Arc, Rhino_error> {
+inline auto arc_of(const rhino_arc& arc) -> std::expected<ON_Arc, Rhino_error> {
     return radial_of<ON_Circle>(arc).and_then([angle = std::bit_cast<ON_Interval>(arc.angle)](const ON_Circle& circle) {
         ON_Arc decoded;
         return decoded.Create(circle, angle) ? std::expected<ON_Arc, Rhino_error>{decoded} : std::unexpected{Rhino_error::invalid};
     });
 }
 
-inline auto sphere_of(const rasm_rhino_sphere& sphere) -> std::expected<ON_Sphere, Rhino_error> { return radial_of<ON_Sphere>(sphere); }
+inline auto sphere_of(const rhino_sphere& sphere) -> std::expected<ON_Sphere, Rhino_error> { return radial_of<ON_Sphere>(sphere); }
 
-inline auto cylinder_of(const rasm_rhino_cylinder& cylinder) -> std::expected<ON_Cylinder, Rhino_error> {
+inline auto cylinder_of(const rhino_cylinder& cylinder) -> std::expected<ON_Cylinder, Rhino_error> {
     return circle_of(cylinder.circle).and_then([&cylinder](const ON_Circle& circle) {
         const ON_Interval heights{cylinder.height1, cylinder.height2};
         return require(heights.IsValid() && !heights.IsDecreasing(), Rhino_error::invalid).and_then([&] {
@@ -360,8 +360,8 @@ inline auto cylinder_of(const rasm_rhino_cylinder& cylinder) -> std::expected<ON
 
 // --- [MESHING]
 
-inline auto mesh_parameters_of(const rasm_rhino_mesh_parameters& stated) -> std::expected<ON_MeshParameters, Rhino_error> {
-    return enumerator_of(stated.subd_location).transform([&stated](rasm_rhino_subd_location location) {
+inline auto mesh_parameters_of(const rhino_mesh_parameters& stated) -> std::expected<ON_MeshParameters, Rhino_error> {
+    return enumerator_of(stated.subd_location).transform([&stated](rhino_subd_location location) {
         ON_SubDDisplayParameters subd =
             stated.subd_absolute ? ON_SubDDisplayParameters::CreateFromAbsoluteDisplayDensity(stated.subd_density) : ON_SubDDisplayParameters::CreateFromDisplayDensity(stated.subd_density);
         subd.SetMeshLocation(static_cast<ON_SubDComponentLocation>(std::to_underlying(location)));
@@ -389,13 +389,13 @@ inline auto mesh_parameters_of(const rasm_rhino_mesh_parameters& stated) -> std:
     });
 }
 
-inline auto mesh_parameters_of(const rasm_rhino_mesh_parameters* _Nullable stated) -> std::expected<ON_MeshParameters, Rhino_error> {
+inline auto mesh_parameters_of(const rhino_mesh_parameters* _Nullable stated) -> std::expected<ON_MeshParameters, Rhino_error> {
     return stated == nullptr ? std::expected<ON_MeshParameters, Rhino_error>{ON_MeshParameters::DefaultMesh} : mesh_parameters_of(*stated);
 }
 
 // --- [TEXT]
 
-inline auto wide_text(const rasm_rhino_text& text) -> std::expected<ON_wString, Rhino_error> {
+inline auto wide_text(const rhino_text& text) -> std::expected<ON_wString, Rhino_error> {
     return require(std::in_range<int>(text.count), Rhino_error::invalid).and_then([&text] { return elements_of(text.units, text.count); }).transform([](std::span<const std::uint16_t> units) static {
         const auto& [_, mask, replacement] = ON_UnicodeErrorParameters::MaskErrors;
         const auto count = static_cast<int>(units.size());
@@ -409,7 +409,7 @@ inline auto wide_text(const rasm_rhino_text& text) -> std::expected<ON_wString, 
 // --- [ARCHIVES]
 
 template <std::derived_from<ON_Object> Object>
-auto archived(const rasm_rhino_archive& archive) -> std::expected<std::unique_ptr<Object>, Rhino_error> {
+auto archived(const rhino_archive& archive) -> std::expected<std::unique_ptr<Object>, Rhino_error> {
     return elements_of(archive.data, archive.count).and_then([&archive](std::span<const std::uint8_t> bytes) {
         ON_Read3dmBufferArchive reader{bytes.size(), bytes.data(), false, archive.version, archive.opennurbs};
         ON_Object* read{};
@@ -421,11 +421,11 @@ auto archived(const rasm_rhino_archive& archive) -> std::expected<std::unique_pt
     });
 }
 
-auto written(const ON_Object& object, const rasm_rhino_archive& like, std::invocable<const rasm_rhino_archive&> auto deliver) -> std::expected<void, Rhino_error> {
+auto written(const ON_Object& object, const rhino_archive& like, std::invocable<const rhino_archive&> auto deliver) -> std::expected<void, Rhino_error> {
     ON_Write3dmBufferArchive writer{0U, 0U, like.version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(like.version), ON::Version())};
     return require(writer.WriteObject(object), Rhino_error::failed).transform([&] {
         std::invoke(deliver,
-            rasm_rhino_archive{
+            rhino_archive{
                 .data = static_cast<const std::uint8_t*>(writer.Buffer()), .count = writer.SizeOfArchive(), .version = writer.Archive3dmVersion(), .opennurbs = writer.ArchiveOpenNURBSVersion()
             });
     });
@@ -433,16 +433,16 @@ auto written(const ON_Object& object, const rasm_rhino_archive& like, std::invoc
 
 // --- [COLORS]
 
-inline auto color_of(rasm_rhino_color color) -> ON_Color { return ON_Color{std::rotr(std::byteswap(color.argb ^ 0xFF000000U), 8)}; }
+inline auto color_of(rhino_color color) -> ON_Color { return ON_Color{std::rotr(std::byteswap(color.argb ^ 0xFF000000U), 8)}; }
 
 inline auto argb_of(const ON_Color& color) -> std::uint32_t { return std::byteswap(std::rotl(static_cast<unsigned int>(color), 8)) ^ 0xFF000000U; }
 
 // --- [PIXELS]
 
-inline auto pixels_of(CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<rasm_rhino_pixels, Rhino_error> {
+inline auto pixels_of(CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<rhino_pixels, Rhino_error> {
     return require(dib.IncreaseColorDepth(32) && dib.IsAllocated(), Rhino_error::declined).transform([&dib] {
         const std::size_t stride{dib.ScanWidth()};
-        return rasm_rhino_pixels{
+        return rhino_pixels{
             .data = dib.FindDIBBits(),
             .length = stride * static_cast<std::size_t>(dib.Height()),
             .stride = stride,
@@ -455,7 +455,7 @@ inline auto pixels_of(CRhinoDib& dib [[clang::lifetimebound]]) -> std::expected<
     });
 }
 
-inline auto rows_of(const rasm_rhino_pixels& pixels) {
+inline auto rows_of(const rhino_pixels& pixels) {
     return require(pixels.data != nullptr && pixels.pixel_size != 0U && pixels.region.width >= 0 && pixels.region.height >= 0
                        && pixels.stride / pixels.pixel_size >= static_cast<std::size_t>(pixels.region.width),
         Rhino_error::invalid)

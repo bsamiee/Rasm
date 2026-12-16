@@ -2,7 +2,9 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance.Buffers;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
+using Rasm.UI.Typography;
 using SkiaSharp;
 
 namespace Rasm.UI.Plotting;
@@ -17,7 +19,36 @@ public sealed record PlotFrame {
     public PlotPlane Plane { get; init; }
     public SKMatrix Matrix { get; init { field = value; _inverse = value.Inverse; } }
 
-    public SKPoint Point(Vector2 value) => Placed([value])[0];
+    public PlotFrame Magnified(SKPoint center, Factor scale)
+        => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateScale((float)scale, (float)scale, center.X, center.Y)) };
+
+    public Fin<Seq<Figure>> Dimensioned(Vector2 from, Vector2 to, float offset, Vector2 tick, float extension, Seq<Span> text) {
+        Vector2 start = Point(from);
+        Vector2 end = Point(to);
+        float length = Vector2.Distance(start, end);
+        return from valid in Fault.Unless(length is > 0f and < float.PositiveInfinity && Figure.Placeable(tick)
+                   && float.IsFinite(offset) && extension is >= 0f and < float.PositiveInfinity, UIReason.Range, (@from, to, offset, tick, extension))
+               let tangent = (end - start) / length
+               let normal = new Vector2(-tangent.Y, tangent.X)
+               let shift = offset * normal
+               let stroke = tick.X * tangent + tick.Y * normal
+               let left = start + shift
+               let right = end + shift
+               let overhang = tangent * extension
+               let segments = Seq<(Vector2 From, Vector2 To)>((left - overhang, right + overhang), (start, left), (end, right), (left - stroke, left + stroke), (right - stroke, right + stroke))
+               from points in Valued([.. segments.Bind(static segment => Seq((SKPoint)segment.From, (SKPoint)segment.To))])
+                   .Filter(static values => values.ForAll(Figure.Placeable)).ToFin(Fault.Of(UIReason.Unfit, (@from, to)))
+               let lines = toSeq(points.Chunk(2)).Map(static pair => new Figure.Path(toSeq(pair))).Strict()
+               select (Seq<Figure>)[.. lines, new Figure.Label(lines[0], text)];
+    }
+
+    public SKPoint Point(Vector2 value) {
+        Span<Vector2> point = [value];
+        Plane.Wrapped(point);
+        Mapped(point, Matrix);
+        return point[0];
+    }
+
 
     public Seq<SKPoint> Points(Seq<Vector2> values) => toSeq(Placed(values));
 
@@ -76,7 +107,11 @@ public sealed record PlotFrame {
         return placed;
     }
 
-    internal SKPoint Projected(Vector2 fractions) => Projected([fractions])[0];
+    internal SKPoint Projected(Vector2 fractions) {
+        Span<Vector2> point = [fractions];
+        Mapped(point, Matrix);
+        return point[0];
+    }
 
     internal SKPoint[] Projected(Vector2[] fractions) {
         SKPoint[] placed = MemoryMarshal.Cast<Vector2, SKPoint>(fractions.AsSpan()).ToArray();
@@ -94,7 +129,7 @@ public sealed record PlotFrame {
     internal SKPoint[] Walked(Vector2[] fractions, bool closed, Pen pen) {
         int density = Density(pen);
         return Projected(Plane.Separable || fractions.Length is 0 ? fractions : [
-            .. from pair in fractions.Zip(closed ? [.. fractions[1..], fractions[0]] : fractions[1..])
+            .. from pair in fractions.Zip(closed ? fractions.Skip(1).Append(fractions[0]) : fractions.Skip(1))
                let steps = int.Max(1, int.CreateSaturating(MathF.Ceiling(MathF.Abs(float.MaxMagnitude(pair.Second.X - pair.First.X, pair.Second.Y - pair.First.Y)) * density)))
                from step in Enumerable.Range(0, steps)
                select Vector2.Lerp(pair.First, pair.Second, step / (float)steps),
@@ -113,7 +148,7 @@ public sealed record PlotFrame {
             from plane in Plane.WithDomain(PhysicalAxis.Horizontal, shown)
             select new PlotFrame(plane, Matrix.PreConcat(SKMatrix.CreateScaleTranslation(high - low, 1f, low, 0f)))).IfNone(this);
 
-    internal Option<Vector2> Valued(SKPoint local) => Valued([local]).Map(static values => values[0]);
+    internal Option<Vector2> Valued(SKPoint local) => _inverse.Map(inverse => Plane.Value(inverse.MapPoint(local)));
 
     internal Option<Seq<Vector2>> Valued(SKPoint[] local)
         => _inverse.Map(held => {
@@ -143,20 +178,21 @@ internal sealed record Pen(float Stroke, float Spacing) {
 
     internal float Density => Device.MapRadius(1f);
 
-    internal SKPoint Snapped(SKPoint local) => Snapped(local, 0f, Vector2.One);
+    internal SKPoint Snapped(SKPoint local) => _inverse.Map(inverse => inverse.MapPoint(Vector2.Round(Device.MapPoint(local), MidpointRounding.ToEven))).IfNone(local);
 
     internal (SKPoint From, SKPoint To) Snapped(SKPoint from, SKPoint to)
-        => (Start: Device.MapPoint(from), End: Device.MapPoint(to), Half: MathF.Round(Device.MapRadius(Stroke), MidpointRounding.ToEven) / 2f) switch {
-            var held when held.Start.X.CompareTo(held.End.X) is 0 => (Snapped(from, held.Half, Vector2.UnitX), Snapped(to, held.Half, Vector2.UnitX)),
-            var held when held.Start.Y.CompareTo(held.End.Y) is 0 => (Snapped(from, held.Half, Vector2.UnitY), Snapped(to, held.Half, Vector2.UnitY)),
-            _ => (from, to),
-        };
-
-    private SKPoint Snapped(SKPoint local, float offset, Vector2 lanes)
-        => (from inverse in _inverse
-            let device = (Vector2)Device.MapPoint(local)
-            let shift = new Vector2(offset)
-            select inverse.MapPoint(Vector2.Lerp(device, Vector2.Round(device - shift, MidpointRounding.ToEven) + shift, lanes))).IfNone(local);
+        => _inverse.Map(inverse => {
+            Vector2 start = Device.MapPoint(from);
+            Vector2 end = Device.MapPoint(to);
+            Vector2 shift = new(MathF.Round(Device.MapRadius(Stroke), MidpointRounding.ToEven) / 2f);
+            SKPoint Snap(Vector2 device, Vector2 lanes)
+                => inverse.MapPoint(Vector2.Lerp(device, Vector2.Round(device - shift, MidpointRounding.ToEven) + shift, lanes));
+            return (start.X == end.X, start.Y == end.Y) switch {
+                (true, _) => (Snap(start, Vector2.UnitX), Snap(end, Vector2.UnitX)),
+                (_, true) => (Snap(start, Vector2.UnitY), Snap(end, Vector2.UnitY)),
+                _ => (from, to),
+            };
+        }).IfNone((from, to));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

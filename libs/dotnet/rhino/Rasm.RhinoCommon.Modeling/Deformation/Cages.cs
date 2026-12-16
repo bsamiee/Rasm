@@ -1,7 +1,10 @@
 using System.ComponentModel.DataAnnotations;
 using System.Runtime.InteropServices;
+using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Placement;
+using Rhino;
 using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
 
@@ -26,7 +29,10 @@ public sealed partial class CageDirection {
         => (Fault.Unless(order >= 2, RhinoReason.OutOfRange, (nameof(Order), order)),
             Fault.Unless(pointCount >= order, RhinoReason.OutOfRange, (nameof(PointCount), pointCount)),
             Fault.Unless(knots.IsEmpty || knots.Count == (long)order + pointCount - 2L, RhinoReason.Mismatched, (nameof(Knots), knots.Count)))
-            .Apply((_, _, _) => new CageDirection(order, pointCount, knots)).As();
+            .Apply((_, _, _) => new CageDirection(order, pointCount, knots.Strict())).As()
+            .Bind(direction => Fault.Unless(knots.IsEmpty || knots[order - 2] < knots[pointCount - 1]
+                    && knots.ForAll(RhinoMath.IsValidDouble) && knots.Zip(knots.Tail, static (a, b) => a <= b).ForAll(identity),
+                RhinoReason.Invalid, knots).Map(_ => direction));
 }
 
 public closed record LocalizerShape {
@@ -47,16 +53,16 @@ public sealed record CageLocalizer(
     LocalizerShape Shape,
     [property: Range(0d, double.MaxValue)] double SupportDistance,
     [property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double FalloffDistance) {
-    internal unsafe rasm_rhino_localizer Lower(nint convex)
+    internal unsafe rhino_localizer Lower(nint convex)
         => (Shape switch {
-            LocalizerShape.Control => new rasm_rhino_localizer { kind = rasm_rhino_localizer_kind.control },
-            LocalizerShape.Sphere { Center: var center } => new rasm_rhino_localizer { kind = rasm_rhino_localizer_kind.sphere, shape = new() { center = center } },
-            LocalizerShape.Cylinder { Axis: var axis } => new rasm_rhino_localizer { kind = rasm_rhino_localizer_kind.cylinder, shape = new() { axis = axis } },
-            LocalizerShape.Box { Bounds: var bounds } => new rasm_rhino_localizer { kind = rasm_rhino_localizer_kind.box, shape = new() { box = bounds } },
+            LocalizerShape.Control => new rhino_localizer { kind = rhino_localizer_kind.control },
+            LocalizerShape.Sphere { Center: var center } => new rhino_localizer { kind = rhino_localizer_kind.sphere, shape = new() { center = center } },
+            LocalizerShape.Cylinder { Axis: var axis } => new rhino_localizer { kind = rhino_localizer_kind.cylinder, shape = new() { axis = axis } },
+            LocalizerShape.Box { Bounds: var bounds } => new rhino_localizer { kind = rhino_localizer_kind.box, shape = new() { box = bounds } },
             LocalizerShape.HalfSpace { Origin: var origin, Normal: var normal } =>
-                new rasm_rhino_localizer { kind = rasm_rhino_localizer_kind.plane, shape = new() { plane = new Plane(origin, normal) } },
+                new rhino_localizer { kind = rhino_localizer_kind.plane, shape = new() { plane = new Plane(origin, normal) } },
             LocalizerShape.Convex { Sides: var sides } =>
-                new rasm_rhino_localizer { kind = rasm_rhino_localizer_kind.convex, shape = new() { convex = new() { planes = (Plane*)convex, count = (nuint)sides.Count } } },
+                new rhino_localizer { kind = rhino_localizer_kind.convex, shape = new() { convex = new() { planes = (Plane*)convex, count = (nuint)sides.Count } } },
         }) with { support_distance = SupportDistance, falloff_distance = FalloffDistance };
 }
 
@@ -67,47 +73,42 @@ public closed record CageControl {
 
     public sealed record Surfaces(Surface Origin, Surface Target) : CageControl;
 
-    private (rasm_rhino_control_kind Kind, Seq<GeometryBase> Pair) Lowered
-        => this switch {
-            Volume => (rasm_rhino_control_kind.cage, []),
-            Curves curves => (rasm_rhino_control_kind.curves, [curves.Origin, curves.Target]),
-            Surfaces surfaces => (rasm_rhino_control_kind.surfaces, [surfaces.Origin, surfaces.Target]),
+    public IO<MorphControl> Create(Seq<CageLocalizer> localizers = default) {
+        Seq<GeometryBase> guides = this switch {
+            Volume => [],
+            Curves curves => [curves.Origin, curves.Target],
+            Surfaces surfaces => [surfaces.Origin, surfaces.Target],
         };
+        return Products.OnGeometry(guides, Products.Acquired(this is Curves pair && localizers.IsEmpty
+            ? Products.Of(() => new MorphControl(pair.Origin, pair.Target))
+            : IO.lift(() => Products.Each(localizers, static (region, index) => Fault.Unless(
+                    region.SupportDistance >= 0d && region.FalloffDistance > 0d && RhinoMath.IsValidDouble(region.SupportDistance + region.FalloffDistance),
+                    RhinoReason.OutOfRange, region, index))
+                .Bind(_ => Shaped(localizers, guides)))));
+    }
 
-    public IO<MorphControl> Create(Seq<CageLocalizer> localizers = default)
-        => Products.Acquired(this switch {
-            Curves curves when localizers.IsEmpty => Products.Of(() => new MorphControl(curves.Origin, curves.Target)),
-            Volume or Curves or Surfaces => Products.OnGeometry(Lowered.Pair, IO.lift(() => Shaped(localizers))),
-        });
-
-    private unsafe Fin<MorphControl> Shaped(Seq<CageLocalizer> localizers) {
-        Seq<Seq<Plane>> regions = localizers.Map(static localizer => localizer.Shape switch {
-            LocalizerShape.Convex { Sides: var sides } => sides,
-            LocalizerShape.Control or LocalizerShape.Sphere or LocalizerShape.Cylinder or LocalizerShape.Box or LocalizerShape.HalfSpace => [],
-        }).Strict();
-        Plane[] sides = [.. regions.Flatten()];
-        (rasm_rhino_control_kind kind, Seq<GeometryBase> pair) = Lowered;
+    private unsafe Fin<MorphControl> Shaped(Seq<CageLocalizer> localizers, Seq<GeometryBase> guides) {
+        Plane[] sides = [.. localizers.Bind(static region => region.Shape is LocalizerShape.Convex convex ? convex.Sides : Seq<Plane>())];
         fixed (Plane* planes = sides) {
-            rasm_rhino_localizer[] rows = [.. localizers.Zip(regions.Scan((nint)planes, static (start, region) => start + region.Count * sizeof(Plane)))
-                .Map(static row => row.First.Lower(row.Second))];
-            fixed (rasm_rhino_localizer* first = rows) {
-                nint held = (nint)first;
-                return Native.Geometry<MorphControl>(this, control => this switch {
-                    Volume { Definition: var definition } => definition.Lower(lowered => Created(
-                        new() { kind = kind, geometry = new() { cage = *(rasm_rhino_cage_definition*)lowered } }, held, rows.Length, control)),
+            Seq<nint> offsets = localizers.Scan((nint)planes, static (start, region) =>
+                region.Shape is LocalizerShape.Convex convex ? start + convex.Sides.Count * sizeof(Plane) : start);
+            return Native.Pinned<rhino_localizer, Fin<MorphControl>>(
+                localizers.Zip(offsets, static (region, start) => region.Lower(start)).ToArray(),
+                rows => Native.Geometry<MorphControl>(this, control => this switch {
+                    Volume volume => volume.Definition.Lower(lowered => Created(
+                        new() { kind = rhino_control_kind.cage, geometry = new() { cage = *(rhino_cage_definition*)lowered } }, (nint)rows, localizers.Count, control)),
                     Curves or Surfaces => Created(new() {
-                        kind = kind,
+                        kind = this is Curves ? rhino_control_kind.curves : rhino_control_kind.surfaces,
                         geometry = new() {
-                            pair = new() { origin = (void*)Interop.NativeGeometryConstPointer(pair[0]), target = (void*)Interop.NativeGeometryConstPointer(pair[1]) },
+                            pair = new() { origin = (void*)Interop.NativeGeometryConstPointer(guides[0]), target = (void*)Interop.NativeGeometryConstPointer(guides[1]) },
                         },
-                    }, held, rows.Length, control),
-                }, pair);
-            }
+                    }, (nint)rows, localizers.Count, control),
+                }, guides));
         }
     }
 
-    private static unsafe rasm_rhino_status Created(rasm_rhino_control_definition definition, nint localizers, int count, nint* control)
-        => ModelingNative.rasm_rhino_morph_control_create(&definition, (rasm_rhino_localizer*)localizers, (nuint)count, (void**)control);
+    private static unsafe rhino_status Created(rhino_control_definition definition, nint localizers, int count, nint* control)
+        => ModelingNative.rhino_morph_control_create(&definition, (rhino_localizer*)localizers, (nuint)count, (void**)control);
 }
 
 public sealed record CageDefinition {
@@ -132,13 +133,32 @@ public sealed record CageDefinition {
 
     private Seq<byte> Localizers { get; init; } = [];
 
+    public static Fin<CageDefinition> From(Box reference, BezierVolume volume) {
+        static Fin<CageDirection> Bezier(int degree) => CageDirection.Validated(degree + 1, degree + 1);
+
+        return from box in Fault.Unless(reference.IsValid, RhinoReason.Invalid, reference)
+               from r in Bezier(volume.UDegree)
+               from s in Bezier(volume.VDegree)
+               from t in Bezier(volume.WDegree)
+               let frame = Transform.PlaneToPlane(Plane.WorldXY, reference.Plane)
+                   * Transform.Translation(reference.X.T0, reference.Y.T0, reference.Z.T0)
+                   * Transform.Scale(Plane.WorldXY, reference.X.Length, reference.Y.Length, reference.Z.Length)
+               let points = from u in Enumerable.Range(0, r.PointCount)
+                            from v in Enumerable.Range(0, s.PointCount)
+                            from w in Enumerable.Range(0, t.PointCount)
+                            select new ControlPoint(volume[u, v, w].ToPoint3d())
+               from cage in Validated(frame, r, s, t, toSeq(points))
+               select cage;
+    }
+
     [MethodShape]
     public static Fin<CageDefinition> Validated(
         Transform unitToWorld, CageDirection r, CageDirection s, CageDirection t, Seq<ControlPoint> points = default, bool rational = false)
         => (Fault.Unless(unitToWorld is { IsValid: true, IsAffine: true }, RhinoReason.Invalid, unitToWorld),
-            Fault.Unless(points.IsEmpty || points.Count == (long)r.PointCount * s.PointCount * t.PointCount, RhinoReason.Mismatched, (nameof(Points), points.Count)),
+            Fault.Unless(points.IsEmpty || points.Count == (Int128)r.PointCount * s.PointCount * t.PointCount, RhinoReason.Mismatched, (nameof(Points), points.Count)),
+            Fault.Unless(points.ForAll(static point => point.Location.IsValid && RhinoMath.IsValidDouble(point.Weight)), RhinoReason.Invalid, nameof(Points)),
             Knotted(points, Seq(r, s, t)))
-            .Apply((_, _, _) => new CageDefinition(unitToWorld, r, s, t, points, rational)).As();
+            .Apply((_, _, _, _) => new CageDefinition(unitToWorld, r, s, t, points.Strict(), rational)).As();
 
     private static Fin<Unit> Knotted(Seq<ControlPoint> points, Seq<CageDirection> directions)
         => directions.ForAll(static direction => direction.Knots.IsEmpty)
@@ -152,20 +172,20 @@ public sealed record CageDefinition {
 
     public static unsafe IO<CageDefinition> Read(GeometryBase cage)
         => Lattice(cage.ObjectType, (points, knots, localizers) => found =>
-            ModelingNative.rasm_rhino_cage_read((void*)Interop.NativeGeometryConstPointer(cage), found, (void*)points, (void*)knots, (void*)localizers), [cage]);
+            ModelingNative.rhino_cage_read((void*)Interop.NativeGeometryConstPointer(cage), found, (void*)points, (void*)knots, (void*)localizers), [cage]);
 
     public unsafe IO<CageDefinition> Refine(CageAxis axis, double knot, int multiplicity = 1)
         => Lattice(this, (points, knots, _) => found => Lower(definition =>
-                ModelingNative.rasm_rhino_cage_refine((rasm_rhino_cage_definition*)definition, (int)axis, knot, multiplicity, found, (void*)points, (void*)knots)), [])
+                ModelingNative.rhino_cage_refine((rhino_cage_definition*)definition, (int)axis, knot, multiplicity, found, (void*)points, (void*)knots)), [])
             .Map(refined => refined with { Localizers = Localizers });
 
     public unsafe IO<NurbsSurface> Section(CageAxis axis, double parameter)
         => IO.lift(() => Native.Geometry<NurbsSurface>(this, surface => Lower(definition =>
-            ModelingNative.rasm_rhino_cage_section_create((rasm_rhino_cage_definition*)definition, (int)axis, parameter, (void**)surface))));
+            ModelingNative.rhino_cage_section_create((rhino_cage_definition*)definition, (int)axis, parameter, (void**)surface))));
 
     // --- [MARSHALING]
 
-    private static IO<CageDefinition> Lattice(object subject, Func<nint, nint, nint, NativeEntry<rasm_rhino_cage>> read, Seq<GeometryBase> held)
+    private static IO<CageDefinition> Lattice(object subject, Func<nint, nint, nint, NativeEntry<rhino_cage>> read, Seq<GeometryBase> held)
         => Products.OnGeometry(held,
             (from points in use(static () => new SimpleArrayDouble())
              from knots in use(static () => new SimpleArrayDouble())
@@ -174,7 +194,7 @@ public sealed record CageDefinition {
              from raised in IO.lift(() => Raised(dimensions, points.ToArray(), knots.ToArray()))
              select raised with { Localizers = toSeq(localizers.ToArray()) }).Bracket());
 
-    private static Fin<CageDefinition> Raised(rasm_rhino_cage dimensions, double[] points, double[] knots) {
+    private static Fin<CageDefinition> Raised(rhino_cage dimensions, double[] points, double[] knots) {
         int s = dimensions.order[0] + dimensions.cv_count[0] - 2;
         int t = s + dimensions.order[1] + dimensions.cv_count[1] - 2;
         Transform unitToWorld = dimensions.unit_to_world;
@@ -186,8 +206,8 @@ public sealed record CageDefinition {
             .Bind(axes => Validated(unitToWorld, axes.R, axes.S, axes.T, toSeq(MemoryMarshal.Cast<double, ControlPoint>(points).ToArray()), rational));
     }
 
-    internal unsafe rasm_rhino_status Lower(Func<nint, rasm_rhino_status> entry) {
-        rasm_rhino_cage dimensions = new() { unit_to_world = UnitToWorld, rational = Rational };
+    internal unsafe rhino_status Lower(Func<nint, rhino_status> entry) {
+        rhino_cage dimensions = new() { unit_to_world = UnitToWorld, rational = Rational };
         (dimensions.order[0], dimensions.order[1], dimensions.order[2]) = (R.Order, S.Order, T.Order);
         (dimensions.cv_count[0], dimensions.cv_count[1], dimensions.cv_count[2]) = (R.PointCount, S.PointCount, T.PointCount);
         ReadOnlySpan<double> coordinates = MemoryMarshal.Cast<ControlPoint, double>(Points.AsSpan());
@@ -195,7 +215,7 @@ public sealed record CageDefinition {
         fixed (double* first = coordinates)
         fixed (double* parameters = knots)
         fixed (byte* archive = Localizers.AsSpan()) {
-            rasm_rhino_cage_definition definition = new() {
+            rhino_cage_definition definition = new() {
                 dimensions = dimensions,
                 homogeneous_points = first,
                 coordinate_count = (nuint)coordinates.Length,

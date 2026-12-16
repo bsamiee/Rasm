@@ -3,11 +3,8 @@ using System.Globalization;
 using Rasm.Benchmarking;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Host;
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record SceneSpec(
     int LayerCount = 12,
@@ -17,84 +14,23 @@ public sealed record SceneSpec(
     int MeshResolution = 40,
     int BlockDefinitionCount = 8,
     int InstancesPerBlock = 2,
-    uint Seed = ProceduralFixtures.DefaultSeed);
+    uint Seed = DeterministicLcg.DefaultSeed);
 
-public sealed record SceneSummary(int LayerCount, int ObjectCount, int BlockDefinitionCount, BoundingBox Bounds);
-
-public sealed record File3dmSpec(
-    int LayerCount,
-    int MeshCount,
-    int MeshResolution,
-    int CurveCount,
-    int BrepCount,
-    int PointCount,
-    double Perturbation = 0.25d,
-    uint Seed = ProceduralFixtures.DefaultSeed) {
-    public static File3dmSpec Small { get; } = new(LayerCount: 100, MeshCount: 60, MeshResolution: 100, CurveCount: 2_000, BrepCount: 200, PointCount: 1_000);
-
-    public static File3dmSpec Full { get; } = new(LayerCount: 500, MeshCount: 300, MeshResolution: 100, CurveCount: 10_000, BrepCount: 1_000, PointCount: 5_000);
-
-    public static File3dmSpec RegularGridPathology { get; } = new(LayerCount: 16, MeshCount: 50, MeshResolution: 100, CurveCount: 0, BrepCount: 0, PointCount: 0, Perturbation: 0d);
-
-    public static File3dmSpec JitteredGrid50 { get; } = RegularGridPathology with { Perturbation = 0.25d };
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
+public sealed record SceneSummary(int ObjectCount, BoundingBox Bounds);
 
 public static class DeterministicFixtures {
-
-    // --- [RANDOM_VALUES]
-
     extension(DeterministicLcg rng) {
-        public (Point3d Value, DeterministicLcg Next) NextPoint(double span) {
-            (double x, DeterministicLcg s1) = rng.NextRange(-span, span);
-            (double y, DeterministicLcg s2) = s1.NextRange(-span, span);
-            (double z, DeterministicLcg s3) = s2.NextRange(-span, span);
-            return (new Point3d(x, y, z), s3);
-        }
+        public (Point3d Value, DeterministicLcg Next) NextPoint(double span)
+            => rng.NextTriple(-span, span, static (x, y, z) => new Point3d(x, y, z));
 
-        public (Vector3d Value, DeterministicLcg Next) NextVector(double amplitude) {
-            (double dx, DeterministicLcg s1) = rng.NextSigned();
-            (double dy, DeterministicLcg s2) = s1.NextSigned();
-            (double dz, DeterministicLcg s3) = s2.NextSigned();
-            return (new Vector3d(dx * amplitude, dy * amplitude, dz * amplitude), s3);
-        }
-
-        public (Color Value, DeterministicLcg Next) NextColor() {
-            (int r, DeterministicLcg s1) = rng.NextInt(32, 240);
-            (int g, DeterministicLcg s2) = s1.NextInt(32, 240);
-            (int b, DeterministicLcg s3) = s2.NextInt(32, 240);
-            return (Color.FromArgb(255, r, g, b), s3);
-        }
+        public (Vector3d Value, DeterministicLcg Next) NextVector(double amplitude)
+            => rng.NextTriple(-1d, 1d, (x, y, z) => new Vector3d(x * amplitude, y * amplitude, z * amplitude));
     }
 
-    // --- [CURVES]
-
-    public static NurbsCurve CreateNurbsCurve(int controlPointCount = 200, int degree = 3, double span = 100d, uint seed = ProceduralFixtures.DefaultSeed) {
+    public static NurbsCurve CreateNurbsCurve(int controlPointCount = 200, int degree = 3, double span = 100d, uint seed = DeterministicLcg.DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfLessThan(degree, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(controlPointCount, degree + 1);
         return BuildCurve(new DeterministicLcg(seed), controlPointCount, degree, span, Vector3d.Zero).Curve;
-    }
-
-    public static ImmutableArray<NurbsCurve> CreateNurbsCurves(int count, int controlPointCount = 200, int degree = 3, double span = 100d, uint seed = ProceduralFixtures.DefaultSeed) {
-        ArgumentOutOfRangeException.ThrowIfNegative(count);
-        ArgumentOutOfRangeException.ThrowIfLessThan(degree, 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(controlPointCount, degree + 1);
-        return new DeterministicLcg(seed)
-            .Generate(count, (rng, index) => BuildCurve(rng, controlPointCount, degree, span, GridOffset(index, count, span * 0.25d)))
-            .Items;
-    }
-
-    public static ImmutableArray<(int CurveIndex, double Parameter)> CreateShuffledCurveQueries(ImmutableArray<NurbsCurve> curves, int queryCount, uint seed = ProceduralFixtures.DefaultSeed) {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(curves.Length, nameof(curves));
-        ArgumentOutOfRangeException.ThrowIfNegative(queryCount);
-        (ImmutableArray<(int CurveIndex, double Parameter)> queries, DeterministicLcg next) = new DeterministicLcg(seed)
-            .Generate(queryCount, (rng, index) => {
-                int curveIndex = index % curves.Length;
-                (double fraction, DeterministicLcg after) = rng.NextUnit();
-                return ((curveIndex, curves[curveIndex].Domain.ParameterAt(fraction)), after);
-            });
-        return next.Shuffle(queries.AsSpan()).Shuffled;
     }
 
     private static (NurbsCurve Curve, DeterministicLcg Next) BuildCurve(DeterministicLcg rng, int controlPointCount, int degree, double span, Vector3d offset) {
@@ -102,84 +38,23 @@ public static class DeterministicFixtures {
         double jitter = step * 0.35d;
         (ImmutableArray<Point3d> points, DeterministicLcg next) = rng.Generate(controlPointCount, (cursor, index) => {
             double t = index / (double)(controlPointCount - 1);
-            (double jx, DeterministicLcg s1) = cursor.NextRange(-jitter, jitter);
-            (double jy, DeterministicLcg s2) = s1.NextRange(-jitter, jitter);
-            (double jz, DeterministicLcg s3) = s2.NextRange(-jitter, jitter);
-            return (new Point3d(
-                index * step + jx + offset.X,
-                double.Sin(t * double.Tau * 2d) * (span * 0.15d) + jy + offset.Y,
-                double.Cos(t * double.Tau) * (span * 0.1d) + jz + offset.Z), s3);
+            return cursor.NextTriple(-jitter, jitter, (x, y, z) => new Point3d(
+                index * step + x + offset.X,
+                double.Sin(t * double.Tau * 2d) * (span * 0.15d) + y + offset.Y,
+                double.Cos(t * double.Tau) * (span * 0.1d) + z + offset.Z));
         });
-        return (RequireGeometry(() => NurbsCurve.Create(periodic: false, degree, points), "NURBS curve"), next);
-    }
-
-    // --- [SURFACES]
-
-    public static NurbsSurface CreateNurbsSurface(int uCount = 16, int vCount = 16, int uDegree = 3, int vDegree = 3, double extent = 100d, double amplitude = 5d, uint seed = ProceduralFixtures.DefaultSeed) {
-        ArgumentOutOfRangeException.ThrowIfLessThan(uCount, uDegree + 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(vCount, vDegree + 1);
-        return BuildSurface(new DeterministicLcg(seed), uCount, vCount, uDegree, vDegree, extent, amplitude, Vector3d.Zero).Surface;
-    }
-
-    public static ImmutableArray<NurbsSurface> CreateNurbsSurfaces(int count, int uCount = 16, int vCount = 16, int uDegree = 3, int vDegree = 3, double extent = 100d, double amplitude = 5d, uint seed = ProceduralFixtures.DefaultSeed) {
-        ArgumentOutOfRangeException.ThrowIfNegative(count);
-        ArgumentOutOfRangeException.ThrowIfLessThan(uCount, uDegree + 1);
-        ArgumentOutOfRangeException.ThrowIfLessThan(vCount, vDegree + 1);
-        return new DeterministicLcg(seed)
-            .Generate(count, (rng, index) => BuildSurface(rng, uCount, vCount, uDegree, vDegree, extent, amplitude, GridOffset(index, count, extent * 1.25d)))
-            .Items;
-    }
-
-    private static (NurbsSurface Surface, DeterministicLcg Next) BuildSurface(DeterministicLcg rng, int uCount, int vCount, int uDegree, int vDegree, double extent, double amplitude, Vector3d offset) {
-        (ImmutableArray<Point3d> points, DeterministicLcg next) = rng.Generate(uCount * vCount, (cursor, flatIndex) => {
-            double su = flatIndex / vCount / (double)(uCount - 1);
-            double sv = flatIndex % vCount / (double)(vCount - 1);
-            (double noise, DeterministicLcg after) = cursor.NextSigned();
-            double z = (double.Sin(su * double.Tau) * double.Cos(sv * double.Tau) + noise * 0.25d) * amplitude;
-            return (new Point3d(su * extent + offset.X, sv * extent + offset.Y, z + offset.Z), after);
-        });
-        return (RequireGeometry(() => NurbsSurface.CreateFromPoints(points, uCount, vCount, uDegree, vDegree), "NURBS surface"), next);
-    }
-
-    // --- [BREPS]
-
-    public static ImmutableArray<Brep> CreateBrepBoxes(int count, double cellSize = 10d, double jitter = 2.5d, uint seed = ProceduralFixtures.DefaultSeed) {
-        ArgumentOutOfRangeException.ThrowIfNegative(count);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(cellSize);
-        return new DeterministicLcg(seed)
-            .Generate(count, (rng, index) => BuildBrepBox(rng, index, count, cellSize, jitter))
-            .Items;
-    }
-
-    public static ImmutableArray<Brep> CreateBrepSurfaces(int count, int uCount = 12, int vCount = 12, double extent = 20d, double amplitude = 2d, uint seed = ProceduralFixtures.DefaultSeed) {
-        ArgumentOutOfRangeException.ThrowIfNegative(count);
-        ArgumentOutOfRangeException.ThrowIfLessThan(uCount, 4);
-        ArgumentOutOfRangeException.ThrowIfLessThan(vCount, 4);
-        return new DeterministicLcg(seed)
-            .Generate(count, (rng, index) => {
-                (NurbsSurface surface, DeterministicLcg next) = BuildSurface(rng, uCount, vCount, uDegree: 3, vDegree: 3, extent, amplitude, GridOffset(index, count, extent * 1.25d));
-                using (surface)
-                    return (RequireGeometry(() => Brep.CreateFromSurface(surface), "surface Brep"), next);
-            })
-            .Items;
+        return (RequireGeometry(NurbsCurve.Create(periodic: false, degree, points)), next);
     }
 
     private static (Brep Brep, DeterministicLcg Next) BuildBrepBox(DeterministicLcg rng, int index, int count, double cellSize, double jitter) {
         Vector3d origin = GridOffset(index, count, cellSize * 1.4d);
-        (double ox, DeterministicLcg s1) = rng.NextRange(-jitter, jitter);
-        (double oy, DeterministicLcg s2) = s1.NextRange(-jitter, jitter);
-        (double oz, DeterministicLcg s3) = s2.NextRange(-jitter, jitter);
-        (double sx, DeterministicLcg s4) = s3.NextRange(cellSize * 0.5d, cellSize * 1.1d);
-        (double sy, DeterministicLcg s5) = s4.NextRange(cellSize * 0.5d, cellSize * 1.1d);
-        (double sz, DeterministicLcg s6) = s5.NextRange(cellSize * 0.5d, cellSize * 1.1d);
-        Point3d min = new(origin.X + ox, origin.Y + oy, origin.Z + oz);
-        Point3d max = new(min.X + sx, min.Y + sy, min.Z + sz);
-        return (RequireGeometry(() => Brep.CreateFromBox(new BoundingBox(min, max)), "box Brep"), s6);
+        (Point3d corner, DeterministicLcg after) = rng.NextPoint(jitter);
+        Point3d min = corner + origin;
+        return after.NextTriple(cellSize * 0.5d, cellSize * 1.1d,
+            (x, y, z) => RequireGeometry(Brep.CreateFromBox(new BoundingBox(min, min + new Vector3d(x, y, z)))));
     }
 
-    // --- [MESHES]
-
-    public static Mesh CreateGridMesh(int xCount, int yCount, double extent = 100d, double perturbation = 0d, uint seed = ProceduralFixtures.DefaultSeed) {
+    public static Mesh CreateGridMesh(int xCount, int yCount, double extent = 100d, double perturbation = 0d, uint seed = DeterministicLcg.DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(xCount);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(yCount);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(extent);
@@ -187,7 +62,7 @@ public static class DeterministicFixtures {
         return PreparedMesh(() => Mesh.CreateFromPlane(Plane.WorldXY, range, range, xCount, yCount), new DeterministicLcg(seed), perturbation).Mesh;
     }
 
-    public static ImmutableArray<Mesh> CreateClosedMeshBoxes(int count, int subdivisions = 4, double cellSize = 10d, double perturbation = 0.25d, uint seed = ProceduralFixtures.DefaultSeed) {
+    public static ImmutableArray<Mesh> CreateClosedMeshBoxes(int count, int subdivisions = 4, double cellSize = 10d, double perturbation = 0.25d, uint seed = DeterministicLcg.DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(subdivisions);
         return new DeterministicLcg(seed)
@@ -201,7 +76,7 @@ public static class DeterministicFixtures {
     }
 
     private static (Mesh Mesh, DeterministicLcg Next) PreparedMesh(Func<Mesh?> create, DeterministicLcg rng, double amplitude) {
-        Mesh mesh = RequireGeometry(create, nameof(Mesh));
+        Mesh mesh = RequireGeometry(create());
         try {
             DeterministicLcg next = amplitude > 0d ? PerturbMesh(mesh, rng, amplitude) : rng;
             return mesh.Normals.ComputeNormals() && mesh.Compact()
@@ -222,175 +97,103 @@ public static class DeterministicFixtures {
                 : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to perturb grid vertex {index}."));
         });
 
-    // --- [SPATIAL]
-
-    public static ImmutableArray<BoundingBox> CreateBoundingBoxes(int count, double spread = 500d, double minSize = 1d, double maxSize = 25d, uint seed = ProceduralFixtures.DefaultSeed) {
+    public static ImmutableArray<BoundingBox> CreateBoundingBoxes(int count, double spread = 500d, double minSize = 1d, double maxSize = 25d, uint seed = DeterministicLcg.DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfNegative(count);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(minSize);
         ArgumentOutOfRangeException.ThrowIfLessThan(maxSize, minSize);
         return new DeterministicLcg(seed)
             .Generate(count, (rng, _) => {
                 (Point3d center, DeterministicLcg s1) = rng.NextPoint(spread);
-                (double dx, DeterministicLcg s2) = s1.NextRange(minSize, maxSize);
-                (double dy, DeterministicLcg s3) = s2.NextRange(minSize, maxSize);
-                (double dz, DeterministicLcg s4) = s3.NextRange(minSize, maxSize);
-                Vector3d half = new(dx * 0.5d, dy * 0.5d, dz * 0.5d);
-                return (new BoundingBox(center - half, center + half), s4);
-            })
-            .Items;
-    }
-
-    // --- [ARCHIVES]
-
-    public static File3dm CreateFile3dmCorpus(File3dmSpec spec) {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(spec.LayerCount, nameof(spec));
-        const double CurveSpan = 80d;
-        File3dm archive = new();
-        try {
-            (ImmutableArray<int> layers, DeterministicLcg rng) = new DeterministicLcg(spec.Seed).Generate(spec.LayerCount, (cursor, index) => {
-                (Color color, DeterministicLcg next) = cursor.NextColor();
-                int added = archive.AllLayers.AddLayer(string.Create(CultureInfo.InvariantCulture, $"CorpusLayer_{index:D4}"), color);
-                return added >= 0
-                    ? (added, next)
-                    : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add corpus layer {index}."));
-            });
-            _ = AddGeometry(spec.MeshCount, spec.Seed, layers,
-                (cursor, index) => (CreateGridMesh(spec.MeshResolution, spec.MeshResolution, extent: 100d, spec.Perturbation, unchecked(spec.Seed + (uint)(index * 17))), cursor),
-                archive.Objects.AddMesh);
-            _ = AddGeometry(spec.CurveCount, unchecked(spec.Seed + 1_000u), layers,
-                (cursor, index) => BuildCurve(cursor, controlPointCount: 32, degree: 3, CurveSpan, GridOffset(index, spec.CurveCount, CurveSpan * 0.25d)),
-                archive.Objects.AddCurve);
-            _ = AddGeometry(spec.BrepCount, unchecked(spec.Seed + 2_000u), layers,
-                (cursor, index) => BuildBrepBox(cursor, index, spec.BrepCount, cellSize: 8d, jitter: 2d),
-                archive.Objects.AddBrep);
-
-            _ = Enumerable.Range(0, spec.PointCount).Aggregate(rng, (cursor, index) => {
-                (Point3d point, DeterministicLcg next) = cursor.NextPoint(250d);
-                using ObjectAttributes attributes = LayerAttributes(layers, index);
-                return archive.Objects.AddPoint(point, attributes) != Guid.Empty
-                    ? next
-                    : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add corpus point {index}."));
-            });
-            return archive;
-        } catch {
-            archive.Dispose();
-            throw;
-        }
-    }
-
-    // --- [DOCUMENT]
-
-    public static ImmutableArray<int> PopulateLayers(RhinoDoc doc, int count, int depth = 3, string prefix = "BenchLayer", uint seed = ProceduralFixtures.DefaultSeed) {
-        ArgumentOutOfRangeException.ThrowIfNegative(count);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(depth);
-        (DeterministicLcg Rng, Seq<int> Layers, Guid Parent) seedState = (new DeterministicLcg(seed), [], Guid.Empty);
-        return [.. Enumerable.Range(0, count).Aggregate(seedState, (state, index) => {
-            (Color color, DeterministicLcg next) = state.Rng.NextColor();
-            using Layer layer = new() {
-                Name = string.Create(CultureInfo.InvariantCulture, $"{prefix}_{index:D4}"),
-                Color = color,
-                ParentLayerId = index % depth is > 0 ? state.Parent : Guid.Empty,
-            };
-            int added = doc.Layers.Add(layer);
-            return added >= 0
-                ? (next, state.Layers.Add(added), doc.Layers[added].Id)
-                : throw new InvalidOperationException($"Failed to add deterministic layer '{layer.Name}'.");
-        }).Layers];
-    }
-
-    public static ImmutableArray<int> PopulateBlocks(
-        RhinoDoc doc,
-        int definitionCount,
-        int instancesPerDefinition = 2,
-        int objectsPerDefinition = 4,
-        string prefix = "BenchBlock",
-        uint seed = ProceduralFixtures.DefaultSeed) {
-        ArgumentOutOfRangeException.ThrowIfNegative(definitionCount);
-        ArgumentOutOfRangeException.ThrowIfNegative(instancesPerDefinition);
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(objectsPerDefinition);
-        return new DeterministicLcg(seed)
-            .Generate(definitionCount, (rng, defIndex) => {
-                (int definitionId, DeterministicLcg afterDef) = AddBlockDefinition(doc, rng, defIndex, objectsPerDefinition, prefix);
-                DeterministicLcg afterInstances = PlaceBlockInstances(doc, afterDef, definitionId, defIndex, instancesPerDefinition);
-                return (definitionId, afterInstances);
+                return s1.NextTriple(minSize, maxSize, (x, y, z) => {
+                    Vector3d half = new(x * 0.5d, y * 0.5d, z * 0.5d);
+                    return new BoundingBox(center - half, center + half);
+                });
             })
             .Items;
     }
 
     public static SceneSummary PopulateScene(RhinoDoc doc, SceneSpec spec) {
+        ArgumentOutOfRangeException.ThrowIfNegative(spec.MeshResolution, nameof(spec));
+        ArgumentOutOfRangeException.ThrowIfNegative(spec.InstancesPerBlock, nameof(spec));
         const double CurveSpan = 80d;
         const double SurfaceExtent = 25d;
-        ImmutableArray<int> layers = PopulateLayers(doc, spec.LayerCount, depth: 3, seed: spec.Seed);
-        Option<BoundingBox> curved = AddGeometry(spec.CurveCount, unchecked(spec.Seed + 1u), layers,
-            (cursor, index) => BuildCurve(cursor, controlPointCount: 64, degree: 3, CurveSpan, GridOffset(index, spec.CurveCount, CurveSpan * 0.25d)),
-            doc.Objects.AddCurve, Some(BoundingBox.Empty));
-        Option<BoundingBox> surfaced = AddGeometry(spec.SurfaceCount, unchecked(spec.Seed + 2u), layers,
-            (cursor, index) => BuildSurface(cursor, uCount: 10, vCount: 10, uDegree: 3, vDegree: 3, SurfaceExtent, amplitude: 2.5d, GridOffset(index, spec.SurfaceCount, SurfaceExtent * 1.25d)),
-            doc.Objects.AddSurface, curved);
-        Option<BoundingBox> shaped = AddGeometry(spec.BrepCount, unchecked(spec.Seed + 3u), layers,
-            (cursor, index) => BuildBrepBox(cursor, index, spec.BrepCount, cellSize: 8d, jitter: 2d),
-            doc.Objects.AddBrep, surfaced);
-        int directCount = spec.CurveCount + spec.SurfaceCount + spec.BrepCount;
-        int gridCount = spec.MeshResolution > 0 ? 1 : 0;
-        BoundingBox bounds = AddGeometry(gridCount, unchecked(spec.Seed + 4u), layers,
-            (cursor, _) => (CreateGridMesh(spec.MeshResolution, spec.MeshResolution, extent: 100d, perturbation: 0.75d, seed: unchecked(spec.Seed + 4u)), cursor),
-            doc.Objects.AddMesh, shaped, directCount).IfNone(BoundingBox.Empty);
-        ImmutableArray<int> blocks = PopulateBlocks(doc, spec.BlockDefinitionCount, spec.InstancesPerBlock, objectsPerDefinition: 3, seed: unchecked(spec.Seed + 5u));
-        BoundingBox documentBounds = doc.Objects.BoundingBox;
-        return new SceneSummary(layers.Length, directCount + gridCount + blocks.Length * spec.InstancesPerBlock, blocks.Length,
-            documentBounds.IsValid ? BoundingBox.Union(bounds, documentBounds) : bounds);
-    }
+        const int Side = 10;
+        const int Parts = 3;
+        (DeterministicLcg Rng, Seq<int> Layers, Guid Parent) start = (new DeterministicLcg(spec.Seed), [], Guid.Empty);
+        Seq<int> layers = Enumerable.Range(0, spec.LayerCount).Aggregate(start, (state, index) => {
+            (int r, DeterministicLcg red) = state.Rng.NextInt(32, 240);
+            (int g, DeterministicLcg green) = red.NextInt(32, 240);
+            (int b, DeterministicLcg next) = green.NextInt(32, 240);
+            using Layer layer = new() {
+                Name = string.Create(CultureInfo.InvariantCulture, $"Layer_{index:D4}"),
+                Color = Color.FromArgb(r, g, b),
+                ParentLayerId = index % 3 is 0 ? Guid.Empty : state.Parent,
+            };
+            int added = doc.Layers.Add(layer);
+            return added >= 0 ? (next, state.Layers.Add(added), doc.Layers[added].Id)
+                : throw new InvalidOperationException($"Failed to add layer '{layer.Name}'.");
+        }).Layers;
 
-    private static (int DefinitionIndex, DeterministicLcg Next) AddBlockDefinition(RhinoDoc doc, DeterministicLcg rng, int defIndex, int objectCount, string prefix) {
-        (ImmutableArray<Brep> boxes, DeterministicLcg next) = rng.Generate(objectCount, (cursor, part) => BuildBrepBox(cursor, part, objectCount, cellSize: 4d, jitter: 0.5d));
-        try {
-            string name = string.Create(CultureInfo.InvariantCulture, $"{prefix}_{defIndex:D4}");
-            int added = doc.InstanceDefinitions.Add(name, "Deterministic benchmark block", Point3d.Origin, boxes);
-            return added >= 0
-                ? (added, next)
-                : throw new InvalidOperationException($"Failed to add deterministic block definition '{name}'.");
-        } finally {
-            toSeq(boxes).Iter(static box => box.Dispose());
-        }
-    }
+        BoundingBox Added<T>(BoundingBox bounds, int count, uint seed, Func<DeterministicLcg, int, (T Item, DeterministicLcg Next)> create,
+            Func<T, ObjectAttributes, Guid> add, int firstObject = 0) where T : GeometryBase
+            => Enumerable.Range(0, count).Aggregate((Rng: new DeterministicLcg(seed), Bounds: bounds), (state, index) => {
+                (T item, DeterministicLcg next) = create(state.Rng, index);
+                using (item) {
+                    using ObjectAttributes attributes = layers.IsEmpty ? new() : new() { LayerIndex = layers[(firstObject + index) % layers.Count] };
+                    return add(item, attributes) != Guid.Empty
+                        ? (next, BoundingBox.Union(state.Bounds, item.GetBoundingBox(accurate: false)))
+                        : throw new InvalidOperationException($"Rhino declined fixture {typeof(T).Name} {index}.");
+                }
+            }).Bounds;
 
-    private static DeterministicLcg PlaceBlockInstances(RhinoDoc doc, DeterministicLcg rng, int definitionIndex, int defIndex, int instancesPerDefinition)
-        => rng.Generate(instancesPerDefinition, (cursor, instance) => {
-            (Point3d origin, DeterministicLcg s1) = cursor.NextPoint(120d);
-            (double angle, DeterministicLcg s2) = s1.NextRange(0d, double.Tau);
-            Transform xform = Transform.Translation(origin.X, origin.Y, origin.Z + defIndex * 2d) * Transform.Rotation(angle, Vector3d.ZAxis, Point3d.Origin);
-            return doc.Objects.AddInstanceObject(definitionIndex, xform) != Guid.Empty
-                ? (unit, s2)
-                : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Failed to add block instance {instance} for definition {definitionIndex}."));
-        }).Next;
+        BoundingBox curves = Added<NurbsCurve>(BoundingBox.Empty, spec.CurveCount, unchecked(spec.Seed + 1u),
+            (cursor, index) => BuildCurve(cursor, 64, 3, CurveSpan, GridOffset(index, spec.CurveCount, CurveSpan * 0.25d)), doc.Objects.AddCurve);
+        BoundingBox surfaces = Added<NurbsSurface>(curves, spec.SurfaceCount, unchecked(spec.Seed + 2u), (cursor, index) => {
+            Vector3d offset = GridOffset(index, spec.SurfaceCount, SurfaceExtent * 1.25d);
+            (ImmutableArray<Point3d> points, DeterministicLcg next) = cursor.Generate(Side * Side, (state, at) => {
+                double u = at / Side / (double)(Side - 1);
+                double v = at % Side / (double)(Side - 1);
+                (double noise, DeterministicLcg after) = state.NextSigned();
+                double z = (double.Sin(u * double.Tau) * double.Cos(v * double.Tau) + noise * 0.25d) * 2.5d;
+                return (new Point3d(u * SurfaceExtent, v * SurfaceExtent, z) + offset, after);
+            });
+            return (RequireGeometry(NurbsSurface.CreateFromPoints(points, Side, Side, 3, 3)), next);
+        }, doc.Objects.AddSurface);
+        BoundingBox solids = Added<Brep>(surfaces, spec.BrepCount, unchecked(spec.Seed + 3u),
+            (cursor, index) => BuildBrepBox(cursor, index, spec.BrepCount, 8d, 2d), doc.Objects.AddBrep);
+        int direct = spec.CurveCount + spec.SurfaceCount + spec.BrepCount;
+        int grids = spec.MeshResolution > 0 ? 1 : 0;
+        BoundingBox bounds = Added<Mesh>(solids, grids, unchecked(spec.Seed + 4u),
+            (cursor, _) => (CreateGridMesh(spec.MeshResolution, spec.MeshResolution, perturbation: 0.75d, seed: cursor.State), cursor), doc.Objects.AddMesh, direct);
 
-    private static Option<BoundingBox> AddGeometry<T>(
-        int count,
-        uint seed,
-        ImmutableArray<int> layers,
-        Func<DeterministicLcg, int, (T Item, DeterministicLcg Next)> create,
-        Func<T, ObjectAttributes, Guid> add,
-        Option<BoundingBox> bounds = default,
-        int firstObject = 0) where T : GeometryBase
-        => Enumerable.Range(0, count).Aggregate((Rng: new DeterministicLcg(seed), Bounds: bounds), (state, index) => {
-            (T item, DeterministicLcg next) = create(state.Rng, index);
-            using (item) {
-                using ObjectAttributes attributes = LayerAttributes(layers, firstObject + index);
-                return add(item, attributes) != Guid.Empty
-                    ? (next, state.Bounds.Map(held => BoundingBox.Union(held, item.GetBoundingBox(accurate: false))))
-                    : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Rhino declined fixture {typeof(T).Name} {index}."));
+        _ = Enumerable.Range(0, spec.BlockDefinitionCount).Aggregate(new DeterministicLcg(unchecked(spec.Seed + 5u)), (cursor, definition) => {
+            (ImmutableArray<Brep> boxes, DeterministicLcg next) = cursor.Generate(Parts, static (state, part) => BuildBrepBox(state, part, Parts, 4d, 0.5d));
+            try {
+                string name = string.Create(CultureInfo.InvariantCulture, $"Block_{definition:D4}");
+                int id = doc.InstanceDefinitions.Add(name, string.Empty, Point3d.Origin, boxes);
+                return id < 0 ? throw new InvalidOperationException($"Failed to add block '{name}'.")
+                    : Enumerable.Range(0, spec.InstancesPerBlock).Aggregate(next, (state, instance) => {
+                        (Point3d origin, DeterministicLcg point) = state.NextPoint(120d);
+                        (double angle, DeterministicLcg after) = point.NextRange(0d, double.Tau);
+                        Transform pose = Transform.Translation(origin.X, origin.Y, origin.Z + definition * 2d) * Transform.Rotation(angle, Vector3d.ZAxis, Point3d.Origin);
+                        return doc.Objects.AddInstanceObject(id, pose) != Guid.Empty ? after
+                            : throw new InvalidOperationException($"Failed to add instance {instance} of '{name}'.");
+                    });
+            } finally {
+                toSeq(boxes).Iter(static box => box.Dispose());
             }
-        }).Bounds;
+        });
+        BoundingBox document = doc.Objects.BoundingBox;
+        return new SceneSummary(direct + grids + spec.BlockDefinitionCount * spec.InstancesPerBlock, document.IsValid ? BoundingBox.Union(bounds, document) : bounds);
+    }
 
-    private static ObjectAttributes LayerAttributes(ImmutableArray<int> layers, int index)
-        => layers.IsEmpty ? new ObjectAttributes() : new ObjectAttributes { LayerIndex = layers[index % layers.Length] };
-
-    private static T RequireGeometry<T>(Func<T?> create, string kind) where T : GeometryBase {
-        T? geometry = create();
-        if (geometry is { IsValid: true })
-            return geometry;
-        geometry?.Dispose();
-        throw new InvalidOperationException($"Failed to construct deterministic {kind}.");
+    private static T RequireGeometry<T>(T? geometry) where T : GeometryBase {
+        try {
+            return geometry is { IsValid: true } ? geometry : throw new InvalidOperationException($"Failed to construct {typeof(T).Name}.");
+        } catch {
+            geometry?.Dispose();
+            throw;
+        }
     }
 
     private static Vector3d GridOffset(int index, int total, double pitch) {

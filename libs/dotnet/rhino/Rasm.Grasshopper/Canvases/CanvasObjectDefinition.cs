@@ -1,8 +1,8 @@
 using Eto.Drawing;
 using Grasshopper2.Doc;
 using Grasshopper2.Eto.Drawing;
-using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Icon;
+using Grasshopper2.UI.InputPanel;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.Undo;
 using GrasshopperIO;
@@ -16,6 +16,8 @@ namespace Rasm.Grasshopper.Canvases;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Func<CanvasObjectScope<TState>, Body> Content) : ObjectDefinition(Id) where TState : notnull {
+    internal override (int Inputs, int Outputs) Sides => (0, 0);
+
     internal override Fin<Type> Host<TMarker>() => typeof(CanvasObjectHost<TMarker, TState>);
 }
 
@@ -23,7 +25,10 @@ public sealed record CanvasObjectScope<TState>(IDocumentObject Owner, Preference
     internal static Name Key { get; } = new(nameof(IStateHost.State));
 
     public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Guid gesture)
-        => State.Read.Bind(held => ObjectValue.Written(Owner, Key, change(held), name, gesture));
+        => from prior in State.Read
+           let next = change(prior)
+           from stored in unless(Conversions.Same(prior, next), ObjectValue.Written(Owner, Key, next, name, gesture)).As()
+           select unit;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -33,7 +38,8 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     // --- [STATE]
 
-    private static readonly CanvasObjectDefinition<TState> s_definition = (CanvasObjectDefinition<TState>)TMarker.Definition;
+    private static readonly CanvasObjectDefinition<TState> s_definition =
+        Conversions.Cast<CanvasObjectDefinition<TState>>(TMarker.Definition, typeof(TMarker)).ThrowIfFail();
 
     public CanvasObjectHost() : base(s_definition.Named(typeof(TMarker))) => s_definition.Attach(this);
 
@@ -41,9 +47,9 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     public Guid CustomIoId => s_definition.Id;
 
-    Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Stored.State, typeof(T));
+    Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Scope.State.State, typeof(T));
 
-    private Preference<TState> Stored => ObjectValue.Of(this, CanvasObjectScope<TState>.Key, s_definition.Initial, Nomen);
+    private CanvasObjectScope<TState> Scope => field ??= new(this, ObjectValue.Of(this, CanvasObjectScope<TState>.Key, s_definition.Initial, Nomen));
 
     // --- [HOST]
 
@@ -59,13 +65,21 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     public override SolutionData Compute(Solution solution, CallStack stack) => SolutionData.Empty(solution.Id);
 
-    protected override IAttributes CreateAttributes() => new BodyAttributes(new Anchor(this), s_definition.Content(new CanvasObjectScope<TState>(this, Stored)));
+    public override void AppendToInputPanel(InputPanel panel) {
+        base.AppendToInputPanel(panel);
+        using IDisposable category = panel.BeginCategory(Nomen.Name);
+        _ = s_definition.Panelled(this, panel, []);
+    }
+
+    protected override IAttributes CreateAttributes() {
+        Body content = s_definition.Content(Scope);
+        return new BodyAttributes(new Anchor(this), s_definition.Body.Fold(content,
+            static (body, extra) => body with { Parts = body.Parts + extra.Parts, Resizable = body.Resizable && extra.Resizable }));
+    }
 
     // --- [ATTRIBUTES]
 
-    private sealed class Anchor(IDocumentObject owner) : Attributes<IDocumentObject>(owner), IResponsive {
-        public Responses Responder { get; } = new ResponseHooks();
-
+    private sealed class Anchor(IDocumentObject owner) : Attributes<IDocumentObject>(owner) {
         public override void InvalidateLayout() { }
 
         public override void Layout(Shape shape) => Bounds = new RectangleF(Pivot, SizeF.Empty);

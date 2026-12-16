@@ -11,20 +11,20 @@ namespace Rasm.RhinoCommon.Input;
 
 [Flags]
 public enum Inference {
-    None = (int)rasm_rhino_inference_flags.none,
-    Ortho = (int)rasm_rhino_inference_flags.ortho,
-    Tangent = (int)rasm_rhino_inference_flags.tangent,
-    Perpendicular = (int)rasm_rhino_inference_flags.perpendicular,
-    TangentParallel = (int)rasm_rhino_inference_flags.tangent_parallel,
-    PerpendicularParallel = (int)rasm_rhino_inference_flags.perpendicular_parallel,
-    Guide = (int)rasm_rhino_inference_flags.guide,
-    Constraint = (int)rasm_rhino_inference_flags.constraint,
+    None = (int)rhino_inference_flags.none,
+    Ortho = (int)rhino_inference_flags.ortho,
+    Tangent = (int)rhino_inference_flags.tangent,
+    Perpendicular = (int)rhino_inference_flags.perpendicular,
+    TangentParallel = (int)rhino_inference_flags.tangent_parallel,
+    PerpendicularParallel = (int)rhino_inference_flags.perpendicular_parallel,
+    Guide = (int)rhino_inference_flags.guide,
+    Constraint = (int)rhino_inference_flags.constraint,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record SnapReference(uint Document, Guid ObjectId, ComponentIndex Component) {
-    internal rasm_rhino_object_component Lowered
+    internal rhino_object_component Lowered
         => new() {
             @object = new() { document = Document, id = ObjectId },
             component = Component,
@@ -32,7 +32,7 @@ public sealed record SnapReference(uint Document, Guid ObjectId, ComponentIndex 
 
     internal static SnapReference Of(ObjRef reference) => new(Conversions.Unset(Conversions.Serial(reference.Document)), reference.ObjectId, reference.GeometryComponentIndex);
 
-    internal static Option<SnapReference> Of(rasm_rhino_object_component component)
+    internal static Option<SnapReference> Of(rhino_object_component component)
         => Conversions.Present(component.@object.id)
             .Map(id => new SnapReference(component.@object.document, id, component.component));
 }
@@ -59,7 +59,7 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
                 .Map(_ => Conversions.Present(found.Mode is not OsnapModes.None, new PointSnap(found.Mode, OsnapModes.None) { At = found.Snapped }))));
 
     internal static unsafe IO<Option<PointSnap>> Read(GetPoint getter, Point3d point)
-        => IO.lift(() => Native.Value<rasm_rhino_snap>(getter.GetType(), snap => HostNative.rasm_rhino_snap_read((void*)Prompt.Pointer(getter), snap), getter)
+        => IO.lift(() => Native.Value<rhino_snap>(getter.GetType(), snap => HostNative.rhino_snap_read((void*)Prompt.Pointer(getter), snap), getter)
                 .Found.Map(static found => found.Map(Raised)))
             | @catch(
                 static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault
@@ -76,7 +76,7 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
                 On = touched.Map(static reference => SnapReference.Of(reference)),
             })).Bracket();
 
-    private static PointSnap Raised(rasm_rhino_snap seen)
+    private static PointSnap Raised(rhino_snap seen)
         => new((OsnapModes)seen.mode, (OsnapModes)seen.secondary) {
             At = Conversions.Present(seen.point),
             Near = Conversions.Present(seen.near_point),

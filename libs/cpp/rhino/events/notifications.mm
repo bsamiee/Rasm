@@ -42,7 +42,7 @@ auto encode(const CRhinoOnChangeObjectSelectState::CParameters& parameters) -> E
     return Event{.document = first == nullptr ? 0U : first->DocumentRuntimeSerialNumber()}.with_groups(&Event::numbers, selected | serials, deselected | serials);
 }
 
-auto encode(const CRhinoDisplayModeSettingsChanged::CParameters& parameters) -> Event { return {.id = std::bit_cast<rasm_rhino_uuid>(parameters.m_changed_display_mode_id)}; }
+auto encode(const CRhinoDisplayModeSettingsChanged::CParameters& parameters) -> Event { return {.id = std::bit_cast<rhino_uuid>(parameters.m_changed_display_mode_id)}; }
 
 auto encode(const CRhinoOnBeforePostReadViewUpdate::CParameters& parameters) -> Event {
     return {.document = parameters.m_fro == nullptr ? 0U : parameters.m_fro->DestinationDocumentSerialNumber(), .flag = parameters.m_fro != nullptr && parameters.m_fro->Merge()};
@@ -53,7 +53,7 @@ auto encode(const CRhinoModelessUserInterfaceDocChanged::CParameters& parameters
 auto encode(const CRhinoTargetDocChanged::CParameters& parameters) -> Event { return {.document = parameters.m_previous_target_rhino_doc_sn}; }
 
 auto encode(const CRhinoUiFileEvent::CParameters& parameters, const ON_UUID& event_id) -> std::optional<Event> {
-    return parameters.EventId() == event_id ? std::optional{Event{.ids = {std::bit_cast<rasm_rhino_uuid>(parameters.ItemId())}, .id = std::bit_cast<rasm_rhino_uuid>(parameters.FileId())}}
+    return parameters.EventId() == event_id ? std::optional{Event{.ids = {std::bit_cast<rhino_uuid>(parameters.ItemId())}, .id = std::bit_cast<rhino_uuid>(parameters.FileId())}}
                                             : std::nullopt;
 }
 
@@ -62,7 +62,7 @@ auto encode(const CRhinoUiFileEvent::CParameters& parameters, const ON_UUID& eve
 template <typename Notification>
 constexpr bool sdk_headless = !std::same_as<Notification, CRhinoModelessUserInterfaceDocChanged> && !std::same_as<Notification, CRhinoUiFileEvent>;
 
-template <typename Notification, rasm_rhino_event_kind Kind, const ON_UUID*... Identity>
+template <typename Notification, rhino_event_kind Kind, const ON_UUID*... Identity>
 class Notification_watcher final : public Sdk_watcher<Notification> {
 public:
     explicit Notification_watcher(const ON_UUID& product)
@@ -88,16 +88,16 @@ public:
 // --- [TABLES] --------------------------------------------------------------------------
 
 constexpr std::array notification_sources{
-    Notification_watcher<CRhinoOnChangeObjectSelectState, rasm_rhino_event_kind_change_object_select_state>::start,
-    Notification_watcher<CRhinoDisplayModeSettingsChanged, rasm_rhino_event_kind_display_mode_written>::start,
-    Notification_watcher<CRhinoOnBeforePostReadViewUpdate, rasm_rhino_event_kind_before_post_read_view_update>::start,
-    Notification_watcher<CRhinoModelessUserInterfaceDocChanged, rasm_rhino_event_kind_modeless_user_interface_doc_changed>::start,
-    Notification_watcher<CRhinoTargetDocChanged, rasm_rhino_event_kind_target_doc_changed>::start,
-    Notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_open, &file_open_event>::start,
-    Notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_closed, &file_closed_event>::start,
-    Notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_new, &file_macro_new_event>::start,
-    Notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_delete, &file_macro_delete_event>::start,
-    Notification_watcher<CRhinoUiFileEvent, rasm_rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>::start
+    Notification_watcher<CRhinoOnChangeObjectSelectState, rhino_event_kind_change_object_select_state>::start,
+    Notification_watcher<CRhinoDisplayModeSettingsChanged, rhino_event_kind_display_mode_written>::start,
+    Notification_watcher<CRhinoOnBeforePostReadViewUpdate, rhino_event_kind_before_post_read_view_update>::start,
+    Notification_watcher<CRhinoModelessUserInterfaceDocChanged, rhino_event_kind_modeless_user_interface_doc_changed>::start,
+    Notification_watcher<CRhinoTargetDocChanged, rhino_event_kind_target_doc_changed>::start,
+    Notification_watcher<CRhinoUiFileEvent, rhino_event_kind_ui_file_open, &file_open_event>::start,
+    Notification_watcher<CRhinoUiFileEvent, rhino_event_kind_ui_file_closed, &file_closed_event>::start,
+    Notification_watcher<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_new, &file_macro_new_event>::start,
+    Notification_watcher<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_delete, &file_macro_delete_event>::start,
+    Notification_watcher<CRhinoUiFileEvent, rhino_event_kind_ui_file_macro_modified, &file_macro_modified_event>::start
 };
 
 }

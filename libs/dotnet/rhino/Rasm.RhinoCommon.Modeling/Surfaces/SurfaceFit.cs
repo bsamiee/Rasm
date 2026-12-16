@@ -30,17 +30,17 @@ public closed record SurfaceFit : IOperation<PointGrid, Shapes<Surface>> {
 
     // --- [CASES]
 
-    public sealed record Through : SurfaceFit {
+    public closed record Spline : SurfaceFit {
         [Range(1, 11)] public int UDegree { get; init; } = 3;
         [Range(1, 11)] public int VDegree { get; init; } = 3;
+    }
+
+    public sealed record Through : Spline {
         public bool UClosed { get; init; }
         public bool VClosed { get; init; }
     }
 
-    public sealed record Controlled : SurfaceFit {
-        [Range(1, 11)] public int UDegree { get; init; } = 3;
-        [Range(1, 11)] public int VDegree { get; init; } = 3;
-    }
+    public sealed record Controlled : Spline;
 
     public sealed record Corners : SurfaceFit;
 
@@ -48,14 +48,19 @@ public closed record SurfaceFit : IOperation<PointGrid, Shapes<Surface>> {
 
     public IO<Shapes<Surface>> Run(Conditions conditions, PointGrid points)
         => (this switch {
-            Through { UDegree: var uDegree, VDegree: var vDegree, UClosed: var uClosed, VClosed: var vClosed } => Products.Of<Surface>(() =>
-                NurbsSurface.CreateThroughPoints(points.Points, points.UCount, points.VCount, uDegree, vDegree, uClosed, vClosed)),
-            Controlled { UDegree: var uDegree, VDegree: var vDegree } => Products.Of<Surface>(() =>
-                NurbsSurface.CreateFromPoints(points.Points, points.UCount, points.VCount, uDegree, vDegree)),
+            Spline spline => IO.lift(Degrees(spline.UDegree, spline.VDegree, points.UCount, points.VCount))
+                .Bind(_ => Products.Of<Surface>(() => spline switch {
+                    Through through => NurbsSurface.CreateThroughPoints(
+                        points.Points, points.UCount, points.VCount, through.UDegree, through.VDegree, through.UClosed, through.VClosed),
+                    Controlled control => NurbsSurface.CreateFromPoints(points.Points, points.UCount, points.VCount, control.UDegree, control.VDegree),
+                })),
             Corners => points.Points switch {
-                [var first, var second, var third, var fourth] when points.UCount is 2 => Products.Of<Surface>(() =>
+                [var first, var second, var third, var fourth] => Products.Of<Surface>(() =>
                     NurbsSurface.CreateFromCorners(first, third, fourth, second, conditions.Tolerances.Absolute)),
-                var other => IO.fail<Surface>(Fault.Of(RhinoReason.Mismatched, (points.UCount, points.VCount, Points: other.Count))),
+                _ => IO.fail<Surface>(Fault.Of(RhinoReason.Mismatched, (points.UCount, points.VCount))),
             },
         }).Map(static surface => new Shapes<Surface>(surface));
+
+    internal static Fin<Unit> Degrees(int u, int v, int uPoints, int vPoints)
+        => Fault.Unless(u is >= 1 and <= 11 && v is >= 1 and <= 11 && u < uPoints && v < vPoints, RhinoReason.OutOfRange, (u, v, uPoints, vPoints));
 }

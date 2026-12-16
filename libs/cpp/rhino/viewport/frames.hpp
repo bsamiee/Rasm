@@ -35,12 +35,12 @@ struct Pushed {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto source_of(const CRhinoViewport& viewport [[clang::lifetimebound]]) -> const CRhinoViewport&;
-
 auto light_list_of(const ON_SimpleArray<ON_Geometry*>& geometry) -> std::expected<std::vector<std::reference_wrapper<const ON_Light>>, values::Rhino_error>;
 
 auto push(CRhinoDisplayPipeline& pipeline, const Frame_change& change) -> std::expected<Pushed, values::Rhino_error>;
 
 auto restore(CRhinoDisplayPipeline& pipeline, const Pushed& pushed) noexcept -> std::expected<void, values::Rhino_error>;
+
+auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool;
 
 }

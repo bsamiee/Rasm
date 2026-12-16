@@ -155,10 +155,10 @@ internal sealed partial class ViewportArea : IDisposable {
     // --- [READS]
 
     private static unsafe Option<nint> Content(RhinoView view)
-        => Native.Value<nint>(view, content => HostNative.rasm_rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();
+        => Native.Value<nint>(view, content => HostNative.rhino_view_content_read(view.RuntimeSerialNumber, (void**)content)).ToOption();
 
     private static unsafe Option<float> AxesSide
-        => Native.Value<rasm_rhino_world_axes_icon>(nameof(AxesSide), static icon => HostNative.rasm_rhino_world_axes_icon_read(icon)).ToOption()
+        => Native.Value<rhino_world_axes_icon>(nameof(AxesSide), static icon => HostNative.rhino_world_axes_icon_read(icon)).ToOption()
             .Map(static icon => 2f * icon.axis_length + 4f * icon.label_radius);
 
     [SupportedOSPlatform("macos")]

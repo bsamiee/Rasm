@@ -56,7 +56,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     public sealed override bool CanExecute(PostEffectPipeline pipeline)
         => base.CanExecute(pipeline) && TSelf.Definition.Runs(_held.Value)
-        && ((OperatingSystem.IsMacOSVersionAtLeast(27) && pipeline.GPUAllowed && TSelf.Definition.Gpu.IsSome) || TSelf.Definition.Cpu.IsSome
+        && ((OperatingSystem.IsMacOS() && pipeline.GPUAllowed && TSelf.Definition.Gpu.IsSome) || TSelf.Definition.Cpu.IsSome
             || Refused(pipeline.GPUAllowed, pipeline.RenderingId));
 
     private static bool Refused(bool gpuAllowed, Guid rendering)
@@ -66,7 +66,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect)
         => Session.Run(IO.lift(static () => Atom(value: true)).Bind(open =>
-                (OperatingSystem.IsMacOSVersionAtLeast(27) && pipeline.GPUAllowed && TSelf.Definition.Gpu.IsSome
+                (OperatingSystem.IsMacOS() && pipeline.GPUAllowed && TSelf.Definition.Gpu.IsSome
                     ? Gpu(pipeline, rect, _held.Value, open)
                     : Cpu(pipeline, rect, _held.Value, open))
                 .Ensuring(IO.lift(() => ignore(open.Swap(static _ => false))))))
@@ -158,7 +158,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
         => from live in IO.lift(() => open.Value)
            from resumed in (live, Native.Available) switch {
                (true, true) => IO.lift(() => Native.Value<bool>(
-                   pipeline, proceed => HostNative.rasm_rhino_post_effect_report((void*)Pipelines.Pointer(pipeline), rows, proceed), pipeline)),
+                   pipeline, proceed => HostNative.rhino_post_effect_report((void*)Pipelines.Pointer(pipeline), rows, proceed), pipeline)),
                (true, false) => IO.lift(() => ((IProgress<int>)pipeline).Report(rows)).Map(static _ => true),
                (false, _) => IO.pure(value: true),
            }
@@ -309,8 +309,8 @@ file static class Pipelines {
                select texture;
     }
 
-    public static unsafe rasm_rhino_channel_source Source(PostEffectChannel channel, RenderChannel.Custom custom)
-        => new() { source = (void*)ChannelPointer(channel), channel = custom.Id, kind = rasm_rhino_channel_source_kind.effect };
+    public static unsafe rhino_channel_source Source(PostEffectChannel channel, RenderChannel.Custom custom)
+        => new() { source = (void*)ChannelPointer(channel), channel = custom.Id, kind = rhino_channel_source_kind.effect };
 
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_CppPointer")]
     public static extern nint Pointer(PostEffectPipeline pipeline);

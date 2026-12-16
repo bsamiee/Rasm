@@ -1,15 +1,17 @@
 <Project Sdk="Microsoft.NET.Sdk">
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Package Metadata">
-        <Description>BenchmarkDotNet profiles, validators, runtime, CPU, footprint, QoS and GPU measurements, and seeded fixtures</Description>
+        <Description>BenchmarkDotNet entry point, profiles, diagnosers, deterministic PRNG, and digest validation</Description>
     </PropertyGroup>
 
     <PropertyGroup Label="Compiler">
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
     <ItemGroup Label="Fixtures">
-        <Compile Include="../Rasm.Testing/PixelSamples.cs" Link="PixelSamples.cs" />
         <Compile Include="../Rasm.Testing/TemporaryFolder.cs" Link="TemporaryFolder.cs" />
     </ItemGroup>
 
@@ -31,8 +33,7 @@
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
-    <ItemGroup Label="Memory and Hashing">
-        <PackageReference Include="Microsoft.IO.RecyclableMemoryStream" />
+    <ItemGroup Label="Hashing">
         <PackageReference Include="System.IO.Hashing" />
     </ItemGroup>
 </Project>

@@ -21,13 +21,17 @@ public sealed class ProductsTests {
     [Fact]
     public async Task EachStopsOnCancellationAndReleasesAcquiredResources() {
         using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
-        TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource advanced = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        IO<Seq<Unit>> batch = Products.Each([Products.Released(released.SetResult), IO.liftAsync(() => cancellation.CancelAsync().ToUnit()), IO.lift(advanced.SetResult)]);
+        Atom<int> releases = Atom(0);
+        Atom<int> advanced = Atom(0);
+        IO<Seq<Unit>> batch = Products.Each([
+            Products.Released(releases.SwapIO(static count => count + 1).Map(unit)),
+            IO.liftAsync(() => cancellation.CancelAsync().ToUnit()),
+            advanced.SwapIO(static count => count + 1).Map(unit),
+        ]);
 
         _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch.RunAsync(cancellation.Token).AsTask());
 
-        Assert.True(released.Task.IsCompletedSuccessfully);
-        Assert.False(advanced.Task.IsCompleted);
+        Assert.Equal(0, advanced.Value);
+        Assert.Equal(1, releases.Value);
     }
 }

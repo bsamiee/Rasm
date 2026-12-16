@@ -88,8 +88,7 @@ public static class Capture {
         using SKAutoCanvasRestore placed = new(canvas);
         canvas.Translate(pane.Frame.Location);
         cache.Opacity(pane.Opacity, None).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = cache.Precision }));
-        Backdrops.Drawn(canvas, new PaintPass(cache, pane.Painting), composition, pane.Frame, scale);
         cache.Isolation(pane.Painting).Iter(layer => canvas.SaveLayer(in layer));
-        return Painter.Painted(canvas, cache, pane.Painting);
+        return Painter.Painted(canvas, cache, pane.Painting, Some((composition, pane.Frame, scale)));
     }
 }

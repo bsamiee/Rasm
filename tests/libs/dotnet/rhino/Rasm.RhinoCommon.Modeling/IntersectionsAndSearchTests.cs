@@ -7,6 +7,28 @@ using Xunit;
 namespace Rasm.RhinoCommon.Modeling.Tests;
 
 public sealed class IntersectionsAndSearchTests {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APlaneCrossingATrimmedFaceStopsAtBothSidesOfTheHoleInEitherOperandOrder(bool reverse) {
+        using ArcCurve outer = new(new Circle(Plane.WorldXY, 5d));
+        using ArcCurve hole = new(new Circle(Plane.WorldXY, 2d));
+        using Brep annulus = Assert.Single(Brep.CreatePlanarBreps([outer, hole], ModelGrid.Model.Absolute));
+        using PlaneSurface cutter = new(Plane.WorldYZ, new Interval(-8, 8), new Interval(-3, 3));
+        BrepFace face = Assert.Single(annulus.Faces);
+        ShapeCrossing crossing = new(reverse ? face : cutter);
+        using CrossingShapes result = await RhinoHost.RunAsync(crossing.Run(ModelGrid.Model, reverse ? cutter : face));
+        Assert.Collection(result.Values.OrderBy(static curve => curve.GetBoundingBox(accurate: true).Min.Y),
+            static negative => {
+                Assert.Equal(3d, negative.GetLength(), ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new Point3d(0, -3.5, 0), negative.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute);
+            },
+            static positive => {
+                Assert.Equal(3d, positive.GetLength(), ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new Point3d(0, 3.5, 0), positive.PointAtNormalizedLength(0.5d), ModelGrid.Model.Absolute);
+            });
+    }
+
     [Fact]
     public Task BoxCrossingKeepsEachPointPairedWithItsCurveParameter()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
@@ -18,11 +40,11 @@ public sealed class IntersectionsAndSearchTests {
             Assert.Collection(hits.OrderBy(static hit => hit.Parameter),
                 entry => {
                     Assert.Equal(-3d, entry.Parameter, 4d * ModelGrid.Model.Absolute / x);
-                    Assert.InRange(entry.Point.DistanceTo(new Point3d(0, y / 3d, z / 4d)), 0d, ModelGrid.Model.Absolute);
+                    RhinoHost.PointsClose(new Point3d(0, y / 3d, z / 4d), entry.Point, ModelGrid.Model.Absolute);
                 },
                 exit => {
                     Assert.Equal(1d, exit.Parameter, 4d * ModelGrid.Model.Absolute / x);
-                    Assert.InRange(exit.Point.DistanceTo(new Point3d(x, y / 3d, z / 4d)), 0d, ModelGrid.Model.Absolute);
+                    RhinoHost.PointsClose(new Point3d(x, y / 3d, z / 4d), exit.Point, ModelGrid.Model.Absolute);
                 });
         });
 
@@ -66,11 +88,11 @@ public sealed class IntersectionsAndSearchTests {
             Assert.Collection(projected,
                 first => {
                     Assert.Equal(0, first.Source);
-                    Assert.InRange(first.Point.DistanceTo(new Point3d(origin.X + 3 * step, origin.Y - 2 * step, height)), 0d, ModelGrid.Model.Absolute);
+                    RhinoHost.PointsClose(new Point3d(origin.X + 3 * step, origin.Y - 2 * step, height), first.Point, ModelGrid.Model.Absolute);
                 },
                 second => {
                     Assert.Equal(1, second.Source);
-                    Assert.InRange(second.Point.DistanceTo(new Point3d(origin.X - 5 * step, origin.Y + 3 * step, height)), 0d, ModelGrid.Model.Absolute);
+                    RhinoHost.PointsClose(new Point3d(origin.X - 5 * step, origin.Y + 3 * step, height), second.Point, ModelGrid.Model.Absolute);
                 });
         });
 
@@ -79,8 +101,7 @@ public sealed class IntersectionsAndSearchTests {
     [InlineData(0, 0)]
     public async Task NoProjectionExistsAlongAPlaneParallelOrZeroVector(double x, double y) {
         Projection target = new Projection.OnPlane(Plane.WorldXY) { Along = Some(new Vector3d(x, y, 0)) };
-        Fault<RhinoReason> fault = (await RhinoHost.RunSafeAsync(target.Points(ModelGrid.Model, [new Point3d(1, 2, 3)]))).RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.Equal(RhinoReason.Invalid, fault.Reason);
+        _ = await Expect.FailReasonAsync(target.Points(ModelGrid.Model, [new Point3d(1, 2, 3)]), RhinoReason.Invalid);
     }
 
     [Theory]
@@ -95,11 +116,11 @@ public sealed class IntersectionsAndSearchTests {
         Assert.Collection(hits.OrderBy(static hit => hit.Source),
             static first => {
                 Assert.Equal(0, first.Source);
-                Assert.InRange(first.Point.DistanceTo(new Point3d(2, 3, 0)), 0d, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new Point3d(2, 3, 0), first.Point, ModelGrid.Model.Absolute);
             },
             static third => {
                 Assert.Equal(2, third.Source);
-                Assert.InRange(third.Point.DistanceTo(new Point3d(6, 7, 0)), 0d, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new Point3d(6, 7, 0), third.Point, ModelGrid.Model.Absolute);
             });
     }
 
@@ -111,8 +132,14 @@ public sealed class IntersectionsAndSearchTests {
         Assert.Empty(projected.Targets);
         Assert.Equal(Seq(Seq(0), Seq(1)), projected.Sources);
         Assert.Collection(projected.Values,
-            static a => Assert.InRange(a.PointAtStart.DistanceTo(new Point3d(1, 2, 0)) + a.PointAtEnd.DistanceTo(new Point3d(4, 5, 0)), 0d, ModelGrid.Model.Absolute),
-            static b => Assert.InRange(b.PointAtStart.DistanceTo(new Point3d(-2, 8, 0)) + b.PointAtEnd.DistanceTo(new Point3d(4, 9, 0)), 0d, ModelGrid.Model.Absolute));
+            static a => {
+                RhinoHost.PointsClose(new Point3d(1, 2, 0), a.PointAtStart, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new Point3d(4, 5, 0), a.PointAtEnd, ModelGrid.Model.Absolute);
+            },
+            static b => {
+                RhinoHost.PointsClose(new Point3d(-2, 8, 0), b.PointAtStart, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new Point3d(4, 9, 0), b.PointAtEnd, ModelGrid.Model.Absolute);
+            });
         Assert.Equal(new Point3d(1, 2, 3), first.PointAtStart);
         Assert.Equal(new Point3d(4, 9, 11), second.PointAtEnd);
     }
@@ -121,18 +148,66 @@ public sealed class IntersectionsAndSearchTests {
     public async Task RayReflectsOffAMeshFaceOntoASurfaceAtTheNearestHit() {
         using Mesh floor = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(-50, 50), new Interval(-50, 50), 1, 1);
         using PlaneSurface ceiling = new(new Plane(new Point3d(0, 0, 5), Vector3d.ZAxis), new Interval(-50, 50), new Interval(-50, 50));
-        Seq<RayHit> path = Assert.Single(await RhinoHost.RunAsync(new RayCast(IterableNE.create(new Ray3d(new Point3d(0, 0, 4), new Vector3d(1, 0, -1)))) { Reflections = 2 }
-            .Run(ModelGrid.Model, [floor, ceiling])));
-        Assert.Collection(path,
-            first => {
+        Ray3d falling = new(new Point3d(0, 0, 4), new Vector3d(1, 0, -1));
+        Ray3d miss = new(new Point3d(64, 0, 4), Vector3d.ZAxis);
+        Ray3d rising = new(new Point3d(0, 0, 4), new Vector3d(-1, 0, 1));
+        RayCast cast = new(IterableNE.create(falling, miss, rising)) { Reflections = 2 };
+        Seq<Seq<RayHit>> paths = await RhinoHost.RunAsync(cast.Run(ModelGrid.Model, [floor, ceiling]));
+        Assert.Equal(3, paths.Count);
+        Assert.Empty(paths[1]);
+        Assert.Collection(paths[0],
+            static first => {
                 Assert.Equal(0, first.Target);
-                Assert.InRange(first.Point.DistanceTo(new Point3d(4, 0, 0)), 0d, ModelGrid.Model.Absolute);
+                ComponentIndex face = Assert.Single(first.Component.ToSeq());
+                Assert.Equal((ComponentIndexType.MeshFace, 0), (face.ComponentIndexType, face.Index));
+                RhinoHost.PointsClose(new Point3d(4, 0, 0), first.Point, ModelGrid.Model.Absolute);
+                Assert.Equal(Math.Sqrt(32d), first.Distance, ModelGrid.Model.Absolute);
             },
-            second => {
+            static second => {
                 Assert.Equal(1, second.Target);
-                Assert.InRange(second.Point.DistanceTo(new Point3d(9, 0, 5)), 0d, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(new Point3d(9, 0, 5), second.Point, ModelGrid.Model.Absolute);
                 Assert.Equal(Math.Sqrt(32d) + Math.Sqrt(50d), second.Distance, ModelGrid.Model.Absolute);
             });
+        Assert.Collection(paths[2],
+            static first => RhinoHost.PointsClose(new Point3d(-1, 0, 5), first.Point, ModelGrid.Model.Absolute),
+            static second => RhinoHost.PointsClose(new Point3d(-6, 0, 0), second.Point, ModelGrid.Model.Absolute));
+    }
+
+    [Fact]
+    public async Task AnOverlapKeepsBothParameterDomainsAndRemainsSelectableInsideTheSpan() {
+        using LineCurve first = new(new Line(Point3d.Origin, new Point3d(10, 0, 0)), 7d, 27d);
+        using LineCurve second = new(new Line(new Point3d(2, 0, 0), new Point3d(8, 0, 0)), -9d, -3d);
+        CurveEvents events = await RhinoHost.RunAsync(new CurveCrossing.WithCurve(second).Run(ModelGrid.Model, first));
+        Point3d query = new(5, 1, 0);
+        CurveEvent.Overlap span = Assert.IsType<CurveEvent.Overlap>(events.Nearest(query, Some(new Interval(16, 18))).ThrowIfFail());
+        CurveEventOther.OnCurve other = Assert.IsType<CurveEventOther.OnCurve>(Assert.Single(span.Other.ToSeq()));
+        Assert.Equal(11d, span.Domain.T0, ModelGrid.Model.Absolute);
+        Assert.Equal(23d, span.Domain.T1, ModelGrid.Model.Absolute);
+        Assert.Equal(-9d, other.Domain.T0, ModelGrid.Model.Absolute);
+        Assert.Equal(-3d, other.Domain.T1, ModelGrid.Model.Absolute);
+        _ = Expect.FailedReason(events.Nearest(query, Some(new Interval(8, 10))), RhinoReason.Missing);
+    }
+
+    [Fact]
+    public void EqualSphereIntersectionsLieOnThePerpendicularBisectorAndBothShells()
+        => ModelGrid.Point.Select(ModelGrid.Size).Sample(static (center, scale) => {
+            Point3d other = center + scale * new Vector3d(2, 4, 4);
+            AnalyticCrossing.SphereSphere pair = new(new Sphere(center, 5d * scale), new Sphere(other, 5d * scale));
+            Circle circle = Assert.IsType<CrossingShape.Circular>(Assert.Single(pair.Run(ModelGrid.Model).ThrowIfFail())).Value;
+            RhinoHost.PointsClose(center + 0.5d * (other - center), circle.Center, ModelGrid.Model.Absolute);
+            Assert.Equal(4d * scale, circle.Radius, ModelGrid.Model.Absolute);
+            Assert.Equal(1, Math.Abs(circle.Normal.IsParallelTo(other - center, ModelGrid.Model.Angle)));
+        });
+
+    [Fact]
+    public async Task ARepeatedMeshCannotClashWithItselfOrDuplicateAnotherContact() {
+        using Mesh first = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 10, 10), 1, 1, 1);
+        using Mesh crossing = Mesh.CreateFromBox(new BoundingBox(5, 4, 3, 15, 14, 13), 1, 1, 1);
+        MeshClashes contact = new(0.1d) { MaximumEvents = 8 };
+        MeshClash hit = Assert.Single(await RhinoHost.RunAsync(contact.Run(ModelGrid.Model, new Sets<Mesh>.Within([first, crossing, first]))));
+        Assert.NotSame(hit.MeshA, hit.MeshB);
+        Assert.Contains(first, new[] { hit.MeshA, hit.MeshB });
+        Assert.Contains(crossing, new[] { hit.MeshA, hit.MeshB });
     }
 
     [Theory]

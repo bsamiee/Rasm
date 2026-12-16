@@ -19,7 +19,7 @@ public closed record SubDForm : IOperation<Plane, Shapes<SubD>> {
     public sealed record Cylindrical(
         [property: Range(double.Epsilon, double.MaxValue)] double Radius,
         Interval Height,
-        [property: Range(1, int.MaxValue)] int Around,
+        [property: Range(3, int.MaxValue)] int Around,
         [property: Range(1, int.MaxValue)] int Vertical) : SubDForm {
         public SubDEndCapStyle Cap { get; init; } = SubDEndCapStyle.Quads;
 
@@ -31,37 +31,42 @@ public closed record SubDForm : IOperation<Plane, Shapes<SubD>> {
     // --- [FORMS]
 
     public IO<Shapes<SubD>> Run(Conditions conditions, Plane frame)
-        => IO.lift(this switch {
-            Cuboid { X: var x, Y: var y, Z: var z, Faces: var faces, Sharpness: var sharpness } =>
-                (Counted(faces.X), Counted(faces.Y), Counted(faces.Z))
-                    .Apply((across, along, up) => fun(() => SubD.CreateSubDBox(new Box(frame, x, y, z), sharpness, across, along, up)))
-                    .As(),
-            Spherical { Radius: var radius, Tiling: var tiling, At: var at } => (Sphere: new Sphere(frame, radius), Tiling: tiling) switch {
-                (var sphere, SphereTiling.Quad { Level: var level }) => Counted(level).Map(count => fun(() => SubD.CreateQuadSphere(sphere, at, count))),
-                (var sphere, SphereTiling.Globe { Axial: var axial, Equatorial: var equatorial }) =>
-                    (Counted(axial), Counted(equatorial)).Apply((rings, sectors) => fun(() => SubD.CreateGlobeSphere(sphere, at, rings, sectors))).As(),
-                (var sphere, SphereTiling.Tri { Level: var level }) => Counted(level).Map(count => fun(() => SubD.CreateTriSphere(sphere, at, count))),
-                (var sphere, SphereTiling.Icosahedron) => fun(() => SubD.CreateIcosahedron(sphere, at)),
-            },
-            Cylindrical { Radius: var radius, Height: var height, Around: var around, Vertical: var vertical } cylinder =>
-                (Counted(around), Counted(vertical))
-                    .Apply((sides, rows) => fun(() => SubD.CreateFromCylinder(
-                        new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 },
-                        sides, rows, cylinder.Cap, cylinder.CapEdges, cylinder.RadiusAt)))
-                    .As(),
-        })
-            .Bind(static make => Products.Of(make))
-            .Map(static made => new Shapes<SubD>(made));
-
-    private static Fin<uint> Counted(int count) => Fault.Unless(count >= 0, RhinoReason.OutOfRange, count).Map(_ => (uint)count);
+        => IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => this switch {
+            Cuboid box => IO.lift(() => {
+                Box bounds = new(frame, box.X, box.Y, box.Z);
+                return from valid in Fault.Unless(bounds.IsValid, RhinoReason.Invalid, bounds)
+                       from counted in Fault.Unless(box.Faces is (> 0, > 0, > 0) && SubDEdgeSharpness.IsValidValue(box.Sharpness, creaseResult: true),
+                           RhinoReason.OutOfRange, (box.Faces, box.Sharpness))
+                       select bounds;
+            }).Bind(bounds => Products.Of(() => SubD.CreateSubDBox(bounds, box.Sharpness, (uint)box.Faces.X, (uint)box.Faces.Y, (uint)box.Faces.Z))),
+            Spherical sphere => IO.lift(() => sphere.Tiling.On(frame, sphere.Radius)).Bind(surface => Products.Of(() => sphere.Tiling switch {
+                SphereTiling.Quad quad => SubD.CreateQuadSphere(surface, sphere.At, (uint)quad.Level),
+                SphereTiling.Globe globe => SubD.CreateGlobeSphere(surface, sphere.At, (uint)globe.Axial, (uint)globe.Equatorial),
+                SphereTiling.Tri tri => SubD.CreateTriSphere(surface, sphere.At, (uint)tri.Level),
+                SphereTiling.Icosahedron => SubD.CreateIcosahedron(surface, sphere.At),
+            })),
+            Cylindrical cylinder => IO.lift(Fault.Unless(cylinder is { Radius: > 0d and < double.PositiveInfinity, Around: >= 3, Vertical: > 0 }
+                    && cylinder.Height.IsValid && cylinder.Height.Length != 0d, RhinoReason.OutOfRange, cylinder))
+                .Bind(_ => Products.Of(() => SubD.CreateFromCylinder(
+                    new Cylinder(new Circle(frame, cylinder.Radius)) { Height1 = cylinder.Height.T0, Height2 = cylinder.Height.T1 },
+                    (uint)cylinder.Around, (uint)cylinder.Vertical, cylinder.Cap, cylinder.CapEdges, cylinder.RadiusAt))),
+        }).Map(static made => new Shapes<SubD>(made));
 }
 
 public closed record SphereTiling {
     public sealed record Quad([property: Range(0, int.MaxValue)] int Level) : SphereTiling;
 
-    public sealed record Globe([property: Range(1, int.MaxValue)] int Axial, [property: Range(1, int.MaxValue)] int Equatorial) : SphereTiling;
+    public sealed record Globe([property: Range(2, int.MaxValue)] int Axial, [property: Range(3, int.MaxValue)] int Equatorial) : SphereTiling;
 
     public sealed record Tri([property: Range(0, int.MaxValue)] int Level) : SphereTiling;
 
     public sealed record Icosahedron : SphereTiling;
+
+    internal Fin<Sphere> On(Plane frame, double radius)
+        => Fault.Unless(radius is > 0d and < double.PositiveInfinity && (this switch {
+            Quad quad => quad.Level >= 0,
+            Globe globe => globe is { Axial: >= 2, Equatorial: >= 3 },
+            Tri tri => tri.Level >= 0,
+            Icosahedron => true,
+        }), RhinoReason.OutOfRange, (radius, this)).Map(_ => new Sphere(frame, radius));
 }

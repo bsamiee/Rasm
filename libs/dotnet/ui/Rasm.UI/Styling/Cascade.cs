@@ -46,7 +46,12 @@ internal sealed record RoleStyle {
             ? combined with { Backdrop = combined.Backdrop.Map(static Backdrop (_) => new Backdrop.Solid()) }
             : combined;
         Opacity = (dims ? (float)theme.Theme.Palette.Faint : 1f) * (float)Cascaded.Opacity.IfNone(Fraction.MaxValue);
-        Fills = Cascaded.Fills.IfNone([]);
+        Fills = Cascaded.Fills.IfNone([]).Map(fill => fill switch {
+            Material.Solid { Color: ColorValue.Fixed fixedColor } when States.Contains(StyleState.LessTransparency)
+                && (float)fixedColor.Alpha > 0f && fixedColor.Color.Alpha.A > 0d
+                => new Material.Solid(fixedColor with { Alpha = Fraction.MaxValue, Color = fixedColor.Color.WithAlpha(1d) }),
+            _ => fill,
+        }).Strict();
         Strokes = Cascaded.Strokes.IfNone([]);
         Lengths = toHashMap(toSeq(StyleLength.Items).Map(length => (length, Measured(length))));
         Face = enclosing.Map(static held => held.Face).IfNone(TextFace.Empty).Combine(Cascaded.Face);
@@ -113,12 +118,9 @@ internal sealed record RoleStyle {
             ColorValue.Ground => Some(Colors.Ground.ToSKColorF().WithAlpha((float)Colors.Opacity)),
             ColorValue.Ink { Level: var level } => Some(Colors.Inked(level).ToSKColorF()),
             ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(Phase.Tone)).ToSKColorF()),
-            ColorValue.Hue { Of: var hue } => Some(Colors.Hued(hue.Map(
-                accent: Accent,
-                changed: Solved.Theme.Palette.Changed.IfNone(Accent),
-                good: Solved.Theme.Palette.Good,
-                warning: Solved.Theme.Palette.Warning,
-                failed: Solved.Theme.Palette.Failed)).ToSKColorF()),
+            ColorValue.Hue hue => Some(hue.Resolved(Colors, Solved.Theme.Palette, Accent).ToSKColorF()),
+            ColorValue.Contrasting { Over: ColorValue.Hue hue, Candidates: [ColorValue.Ground, ColorValue.Ink { Level: var ink }] } when ink == Ink.Strong
+                => Some(Colors.On(hue.Resolved(Colors, Solved.Theme.Palette, Accent)).ToSKColorF()),
             ColorValue.Current current => current.Channel.Switch(
                     current.State.Bind(Cascaded.States.Find).Map(Cascaded.Combine).IfNone(Cascaded),
                     fill: static held => held.Fills.IfNone([]).Choose(Painted),
@@ -158,9 +160,7 @@ internal sealed record Cascade(SolvedTheme Theme, PaneColors Colors, StyleSheet 
     public override int GetHashCode() => HashCode.Combine(Background, Enclosing.Role);
 
     internal static Cascade Root(SolvedTheme theme, PaneColors colors, Tier tier) {
-        StyleSheet sheet = StyleSheet.Base
-            .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(StyleLength.Inset, theme.Tiered(held).Inset)] })))))
-            .Combine(theme.Theme.Rules);
+        StyleSheet sheet = theme.Sheet;
         return new(theme, colors, sheet, new RoleStyle(theme, colors, sheet, tier.Role, [], None, None, None, None), colors.Ground.ToSKColorF().WithAlpha((float)colors.Opacity));
     }
 

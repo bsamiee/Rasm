@@ -12,20 +12,28 @@ using Grasshopper2.Undo;
 using Grasshopper2.Undo.Actions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Documents;
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+[Flags]
+public enum Isolation { None = 0, Pins = 1, Inputs = 2, Outputs = 4 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record ObjectChange {
-    public sealed record Removed(bool DataOnly = false) : ObjectChange;
+    public sealed record Removed : ObjectChange;
 
-    public sealed record Enabled(bool Value) : ObjectChange;
+    public sealed record Cleared : ObjectChange;
 
-    public sealed record Shown(bool Value) : ObjectChange;
+    public sealed record Activity(ObjectActivity Value) : ObjectChange;
 
-    public sealed record Isolated(bool Pins, bool Inputs, bool Outputs) : ObjectChange;
+    public sealed record Display(ObjectDisplay Value) : ObjectChange;
+
+    public sealed record Toggled : ObjectChange;
+
+    public sealed record Isolated(Isolation Connections) : ObjectChange;
 
     public sealed record Coloured(Option<Colour> Value) : ObjectChange;
 
@@ -41,15 +49,21 @@ public closed record ObjectChange {
 
     public sealed record Expressed(Option<string> Expression) : ObjectChange;
 
-    public sealed record Pinned(Guid Pin, bool Attached = true) : ObjectChange;
+    public sealed record Pinned(Guid Pin, Option<int> Index = default) : ObjectChange;
+
+    public sealed record Unpinned(Guid Pin) : ObjectChange;
 
     public sealed record Stored(string Key, Action<KeyedValues> Write) : ObjectChange {
         public Effects Response { get; init; } = Effects.ExpireSolution;
         public Guid Gesture { get; init; } = Guid.NewGuid();
     }
 
-    public sealed record Set(LambdaExpression Property, object? Value) : ObjectChange {
+    public sealed record Set : ObjectChange {
+        internal Set(Fin<(Type Owner, PropertyInfo Property, Action<IDocumentObject> Assign)> binding) => Binding = binding;
+
+        internal Fin<(Type Owner, PropertyInfo Property, Action<IDocumentObject> Assign)> Binding { get; }
         public Effects Response { get; init; } = Effects.ExpireSolution;
+        public bool AutoExtend { get; init; } = true;
     }
 
     public sealed record Grouped(string Name, Option<OpenColor.Family> Colour) : ObjectChange;
@@ -58,67 +72,72 @@ public closed record ObjectChange {
 
     public sealed record Chained : ObjectChange;
 
-    // --- [FACTORIES]
+    // --- [PROPERTIES]
 
-    public static ObjectChange Setting<TObject, T>(Expression<Func<TObject, T>> property, T value) where TObject : IDocumentObject => new Set(property, value);
+    public static Set Setting<TObject, T>(Expression<Func<TObject, T>> property, T value) where TObject : IDocumentObject
+        => new(property.Body is MemberExpression { Expression: ParameterExpression receiver, Member: PropertyInfo { CanRead: true, CanWrite: true } member }
+            && receiver == property.Parameters[0]
+            ? Fin.Succ((typeof(TObject), member, (Action<IDocumentObject>)(owner => member.SetValue(owner, value))))
+            : Fault.Of(RhinoReason.Unsupported, property));
 
-    // --- [ROUTES]
+    // --- [EDITS]
 
-    internal IO<Unit> Applied(Document document, Seq<IDocumentObject> objects, ActionList actions)
-        => this switch {
-            Removed { DataOnly: true } => IO.lift(() => ignore(document.Methods.DeleteObjectData([.. objects], actions))),
-            Removed => IO.lift(() => ignore(document.Methods.DeleteObjects([.. objects], wires: null, actions))),
-            Enabled { Value: true } => IO.lift(() => ignore(document.Methods.EnableObjects([.. objects], actions))),
-            Enabled => IO.lift(() => ignore(document.Methods.DisableObjects([.. objects], actions))),
-            Shown { Value: true } => IO.lift(() => ignore(document.Methods.ShowObjects([.. objects], actions))),
-            Shown => IO.lift(() => ignore(document.Methods.HideObjects([.. objects], actions))),
-            Isolated { Pins: var pins, Inputs: var inputs, Outputs: var outputs } =>
-                from omit in IO.lift(() => new System.Collections.Generic.HashSet<Guid>(objects.Map(static member => member.InstanceId)))
-                from isolated in IO.lift(() => objects.Iter(member => document.Methods.IsolateObject(member, pins, inputs, outputs, omit, actions)))
-                select unit,
-            Coloured { Value: var colour } => IO.lift(() => ignore(document.Methods.SetColourOverrideObjects([.. objects], colour.ValueUnsafe(), actions))),
-            Grouped { Name: var name, Colour: var colour } => IO.lift(() => Conversions.Required(document.Methods.GroupObjects([.. objects], name, colour.ToNullable(), actions)).Map(static _ => unit)),
-            Clustered => IO.lift(() => document.Methods.CanCreateCluster(objects, out string whyNot)
-                ? Conversions.Required(document.Methods.ClusterObjects([.. objects], actions)).Map(static _ => unit)
-                : Fault.Of(RhinoReason.Declined, whyNot)),
-            Chained => IO.lift(() => document.Methods.CanCreateChain(objects, out string whyNot)
-                ? Conversions.Required(document.Methods.ChainObjects([.. objects], actions)).Map(static _ => unit)
-                : Fault.Of(RhinoReason.Declined, whyNot)),
-            Named { Name: var name } => Each(objects, member => Recorded(actions, () => member.UserName = name, new RenameAction(member))),
-            Iconed { Icon: var icon } => Each(objects, member => Recorded(actions, () => member.ModifyIcon(icon, overrideExtrinsicIcon: true), new ModifyIconAction(member))),
-            Moved { By: var by } => Each(objects, member => Recorded(actions, () => member.Attributes.Pivot += by, new PivotAction(member))),
-            Resized { To: var size } => Each(objects, member => member.Attributes switch {
-                IResizableAttributes resizable => Recorded(actions, () => resizable.Size = size, new ResizeAction(member)),
-                _ => Fault.Of(RhinoReason.Mismatched, member.Nomen.Name),
-            }),
-            Modified { Change: var modified } => Each(objects, member => member switch {
-                IParameter parameter => Recorded(actions, () => parameter.Modifiers = modified(parameter.Modifiers), new ParameterModifierAction(parameter)),
-                _ => Fault.Of(RhinoReason.Mismatched, member.Nomen.Name),
-            }),
-            Expressed { Expression: var expression } => Each(objects, member => member switch {
-                AbstractParameter parameter => Recorded(
-                    actions,
+    internal Fin<Unit> Apply(Document document, Seq<IDocumentObject> objects, ActionList actions) {
+        Fin<Unit> Each(Func<IDocumentObject, Fin<Unit>> change) => objects.FoldM(unit, (_, item) => change(item)).As();
+
+        Fin<Unit> Record(System.Action change, params Seq<Grasshopper2.Undo.Action> undo) {
+            undo.Iter(actions.Add);
+            change();
+            return unit;
+        }
+
+        DocumentMethods methods = document.Methods;
+        return this switch {
+            Removed => Fault.Unless(methods.DeleteObjects([.. objects], wires: null, actions) == objects.Count, RhinoReason.Declined, objects),
+            Cleared => ignore(methods.DeleteObjectData([.. objects], actions)),
+            Activity { Value: ObjectActivity.Enabled } => ignore(methods.EnableObjects([.. objects], actions)),
+            Activity { Value: ObjectActivity.Disabled } => ignore(methods.DisableObjects([.. objects], actions)),
+            Display { Value: ObjectDisplay.Visible } => ignore(methods.ShowObjects([.. objects], actions)),
+            Display { Value: ObjectDisplay.Hidden } => ignore(methods.HideObjects([.. objects], actions)),
+            Toggled => ignore(methods.ToggleDisplayObjects([.. objects], actions)),
+            Isolated { Connections: var links } => Isolate(methods, objects, links, actions),
+            Coloured { Value: var colour } => ignore(methods.SetColourOverrideObjects([.. objects], colour.ValueUnsafe(), actions)),
+            Grouped { Name: var name, Colour: var colour } => Conversions.Required(methods.GroupObjects([.. objects], name, colour.ToNullable(), actions), subject: name).Map(static _ => unit),
+            Clustered => methods.CanCreateCluster(objects, out string whyNot)
+                ? Conversions.Required(methods.ClusterObjects([.. objects], actions), subject: objects).Map(static _ => unit)
+                : Fault.Of(RhinoReason.Declined, whyNot),
+            Chained => methods.CanCreateChain(objects, out string whyNot)
+                ? Conversions.Required(methods.ChainObjects([.. objects], actions), subject: objects).Map(static _ => unit)
+                : Fault.Of(RhinoReason.Declined, whyNot),
+            Named { Name: var name } => Each(member => Record(() => member.UserName = name, new RenameAction(member))),
+            Iconed { Icon: var icon } => Each(member => Record(() => member.ModifyIcon(icon), new ModifyIconAction(member))),
+            Moved { By: var by } => Each(member => Record(() => member.Attributes.Move(by.Width, by.Height), new PivotAction(member))),
+            Resized { To: var size } => Each(member => Conversions.Cast<IResizableAttributes>(member.Attributes, member.InstanceId)
+                .Bind(resizable => Record(() => resizable.Size = size, new ResizeAction(member)))),
+            Modified { Change: var modified } => Each(member => Conversions.Cast<IParameter>(member, member.InstanceId)
+                .Bind(parameter => Record(() => parameter.Modifiers = modified(parameter.Modifiers), new ParameterModifierAction(parameter)))),
+            Expressed { Expression: var expression } => Each(member => Conversions.Cast<AbstractParameter>(member, member.InstanceId)
+                .Bind(parameter => Record(
                     () => (parameter.ExpressionText, parameter.ExpressionEnabled) = (expression.ValueUnsafe(), expression.IsSome),
                     new ExpressionTextAction(parameter),
-                    new ExpressionEnabledAction(parameter)),
-                _ => Fault.Of(RhinoReason.Mismatched, member.Nomen.Name),
-            }),
-            Pinned { Pin: var id, Attached: var attached } => Each(objects, member => (member, document.Objects.Find(id), attached) switch {
-                (IPinCushion cushion, IPin pin, true) when Pins.CanBeAttachedTo(pin, member) => ignore(Pins.Pin(pin, member, cushion.Pins.AboveCount, actions)),
-                (IPinCushion, IPin pin, false) when pin.PinningTarget == member.InstanceId => ignore(Pins.Unpin(pin, actions)),
-                _ => Fault.Of(RhinoReason.Mismatched, (member.Nomen.Name, id)),
-            }),
-            Stored { Key: var key, Write: var write } stored => Each(objects, member => Recorded(actions, () => write(member.CustomValues), new GestureAction(new CustomValueAction(member, key, stored.Response), stored.Gesture))),
-            Set { Property: { Body: MemberExpression { Member: PropertyInfo property } } lambda, Value: var value } set => Each(objects, member =>
-                lambda.Parameters is [{ Type: var owner }] && owner.IsInstanceOfType(member)
-                    ? Recorded(actions, () => property.SetValue(member, value), new PropertyAction(member, property.Name, set.Response, autoExtend: true))
-                    : Fault.Of(RhinoReason.Mismatched, (member.Nomen.Name, owner: lambda.Parameters[0].Type))),
-            Set { Property: var lambda } => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, lambda)),
+                    new ExpressionEnabledAction(parameter)))),
+            Pinned { Pin: var id, Index: var index } => Conversions.Cast<IPin>(document.Objects.Find(id), id).Bind(pin => Each(member =>
+                member is IPinCushion cushion && Pins.CanBeAttachedTo(pin, member)
+                    ? Fault.Unless(Pins.Pin(pin, member, index.IfNone(cushion.Pins.AboveCount), actions) || Pins.BothAgree(pin, member), RhinoReason.Declined, (member.InstanceId, id))
+                    : Fault.Of(RhinoReason.Mismatched, (member.InstanceId, id)))),
+            Unpinned { Pin: var id } => Conversions.Cast<IPin>(document.Objects.Find(id), id).Bind(pin => Each(member =>
+                Pins.BothAgree(pin, member) ? Fault.Unless(Pins.Unpin(pin, actions), RhinoReason.Declined, (member.InstanceId, id)) : Fault.Of(RhinoReason.Mismatched, (member.InstanceId, id)))),
+            Stored stored => Each(member => Record(() => stored.Write(member.CustomValues), new GestureAction(new CustomValueAction(member, stored.Key, stored.Response), stored.Gesture))),
+            Set set => set.Binding.Bind(binding => Each(member => binding.Owner.IsInstanceOfType(member)
+                ? Record(() => binding.Assign(member), new PropertyAction(member, binding.Property.Name, set.Response, set.AutoExtend))
+                : Fault.Of(RhinoReason.Mismatched, (member.InstanceId, binding.Owner)))),
         };
+    }
 
-    private static IO<Unit> Each(Seq<IDocumentObject> objects, Func<IDocumentObject, Fin<Unit>> step) => IO.lift(() => objects.MapM(step)).Map(static _ => unit);
-
-    private static Fin<Unit> Recorded(ActionList actions, System.Action change, params Seq<Grasshopper2.Undo.Action> undo) => undo.Iter(actions.Add).Return(fun(change)());
+    private static Unit Isolate(DocumentMethods methods, Seq<IDocumentObject> objects, Isolation links, ActionList actions) {
+        System.Collections.Generic.HashSet<Guid> omit = [.. objects.Map(static member => member.InstanceId)];
+        return objects.Iter(member => methods.IsolateObject(member, links.HasFlag(Isolation.Pins), links.HasFlag(Isolation.Inputs), links.HasFlag(Isolation.Outputs), omit, actions));
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -141,11 +160,11 @@ internal sealed class GestureAction : ObjectAction {
 
     public override bool Extends(Grasshopper2.Undo.Action action) => action is GestureAction { Gesture: var gesture, Inner: var inner } && gesture == Gesture && Inner.Extends(inner);
 
-    protected override void PrepareUndoInternal(Document doc, IDocumentObject obj) => _ = Inner.PrepareUndo(doc);
+    protected override void PrepareUndoInternal(Document doc, IDocumentObject obj) => _ = Inner.PrepareUndo(doc) ? unit : throw UndoException.CannotUndo;
 
-    protected override void PerformUndoInternal(Document doc, IDocumentObject obj) => _ = Inner.PerformUndo(doc);
+    protected override void PerformUndoInternal(Document doc, IDocumentObject obj) => _ = Inner.PerformUndo(doc) ? unit : throw UndoException.CannotUndo;
 
-    protected override void PrepareRedoInternal(Document doc, IDocumentObject obj) => _ = Inner.PrepareRedo(doc);
+    protected override void PrepareRedoInternal(Document doc, IDocumentObject obj) => _ = Inner.PrepareRedo(doc) ? unit : throw UndoException.CannotRedo;
 
-    protected override void PerformRedoInternal(Document doc, IDocumentObject obj) => _ = Inner.PerformRedo(doc);
+    protected override void PerformRedoInternal(Document doc, IDocumentObject obj) => _ = Inner.PerformRedo(doc) ? unit : throw UndoException.CannotRedo;
 }

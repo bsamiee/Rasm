@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
+using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
 
@@ -18,6 +19,10 @@ public closed record Spacing {
     }
 
     public sealed record Equidistant([property: Range(double.Epsilon, double.MaxValue)] double Chord) : Spacing;
+
+    public sealed record Chords(Seq<double> Steps) : Spacing {
+        public Option<int> Maximum { get; init; }
+    }
 
     public sealed record Contour(Point3d From, Point3d To, [property: Range(double.Epsilon, double.MaxValue)] double Step) : Spacing;
 
@@ -45,59 +50,90 @@ public closed record Spacing {
 
     // --- [STATIONS]
 
-    public Fin<Seq<double>> On(Tolerances tolerances, Curve curve)
-        => from limited in Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, this)
-           from span in Within.Match(
-               Some: within => Fault.Unless(within.IsIncreasing && curve.Domain.IncludesInterval(within), RhinoReason.OutOfRange, (within, curve.Domain)).Map(_ => within),
-               None: () => curve.Domain)
-           from found in this switch {
-               Count { Stations: var stations } => Cut(curve, piece => Fault.Unless(piece.IsClosed || stations > 1, RhinoReason.OutOfRange, stations)
-                   .Bind(_ => Conversions.Required(piece.DivideByCount(piece.IsClosed ? stations : stations - 1, includeEnds: true)))
-                   .Map(static divided => toSeq(divided))),
-               Distance { Step: var step, FromEnd: var fromEnd } => Cut(curve, piece =>
-                   Conversions.Required(piece.DivideByLength(step, includeEnds: true, fromEnd)).Map(static divided => toSeq(divided))),
-               Equidistant { Chord: var chord } => Cut(curve, piece =>
-                   Conversions.Required(piece.DivideEquidistant(chord, out double[] parameters)).Map(_ => toSeq(parameters))),
-               Contour { From: var start, To: var end, Step: var step } => Cut(curve, piece => Conversions.Required(piece.DivideAsContour(start, end, step))
-                   .Bind(points => Products.Each(toSeq(points), (point, index) => Fault.Unless(piece.ClosestPoint(point, out double t), RhinoReason.Declined, point, index).Map(_ => t)))),
-               Lengths { Fractions: var fractions } =>
-                   Conversions.Required(curve.NormalizedLengthParameters([.. fractions], tolerances.Absolute, tolerances.Relative, span)).Map(static divided => toSeq(divided)),
-               Parameters { Values: var values } => Products.Each(values, (t, index) => Fault.Unless(span.IncludesParameter(t), RhinoReason.OutOfRange, t, index).Map(_ => t)),
-               Spans => Cut(curve, static piece => toSeq(Range(0, piece.SpanCount)).Map(at => piece.SpanDomain(at).T0).Add(piece.Domain.T1)),
-               Greville => Cut(curve, static piece => {
-                   using NurbsCurve? converted = piece.ToNurbsCurve();
-                   return Conversions.Required(converted).Bind(nurbs => Products.Each(toSeq(nurbs.GrevilleParameters()), (greville, index) =>
-                       Fault.Unless(piece.GetCurveParameterFromNurbsFormParameter(greville, out double t), RhinoReason.Declined, greville, index).Map(_ => t)));
-               }),
-               Inflections => Cut(curve, static piece => piece.InflectionPoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters)),
-               CurvatureMaxima => Cut(curve, static piece => piece.MaxCurvaturePoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters)),
-               Extremes { Direction: var direction } => Cut(curve, piece => toSeq(piece.ExtremeParameters(direction)) switch {
-                   { IsEmpty: true } when !piece.IsPeriodic => Fault.Of(RhinoReason.Missing, direction),
-                   var extremes => extremes,
-               }),
-               Discontinuities { Kind: var kind } => Scanned(tolerances, curve, kind, span),
-               Kinks kinks => Kinked(tolerances, curve, span, kinks),
-           }
-           select toSeq(found.Distinct().Order());
+    public Fin<Seq<double>> On(Tolerances tolerances, Curve curve) {
+        Interval domain = curve.Domain;
+        Interval span = Within.IfNone(domain);
+        return from limited in Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, this)
+               from valid in Fault.Unless(span.IsIncreasing && domain.IncludesInterval(span), RhinoReason.OutOfRange, (span, domain))
+               from found in Divided(tolerances, curve, span)
+               select toSeq(found.Distinct().Order()).Strict();
+    }
+
+    private Fin<Seq<double>> Divided(Tolerances tolerances, Curve curve, Interval span) {
+        bool trim = span != curve.Domain && this is not (Parameters or Lengths or Discontinuities or Kinks);
+        using Curve? trimmed = trim ? curve.Trim(span) : null;
+        return Conversions.Required(trim ? trimmed : curve, subject: span).Bind<Seq<double>>(piece => this switch {
+            Count count => Fault.Unless(piece.IsClosed || count.Stations > 1, RhinoReason.OutOfRange, count.Stations)
+                .Bind(_ => Conversions.Required(piece.DivideByCount(piece.IsClosed ? count.Stations : count.Stations - 1, includeEnds: true)))
+                .Map(static divided => toSeq(divided)),
+            Distance distance => Conversions.Required(piece.DivideByLength(distance.Step, includeEnds: true, distance.FromEnd)).Map(static divided => toSeq(divided)),
+            Equidistant equal => Conversions.Required(piece.DivideEquidistant(equal.Chord, out double[] parameters)).Map(_ => toSeq(parameters)),
+            Chords chords => Walked(tolerances, piece, chords),
+            Contour contour => Conversions.Required(piece.DivideAsContour(contour.From, contour.To, contour.Step)).Bind(points =>
+                Products.Each(toSeq(points), (point, index) => Fault.Unless(piece.ClosestPoint(point, out double t), RhinoReason.Declined, point, index).Map(_ => t))),
+            Lengths lengths =>
+                from fractions in Products.Each(lengths.Fractions, static (fraction, index) =>
+                    Fault.Unless(fraction is >= 0d and <= 1d, RhinoReason.OutOfRange, fraction, index).Map(_ => fraction))
+                from parameters in fractions.IsEmpty
+                    ? Fin.Succ(Seq<double>())
+                    : Conversions.Required(piece.NormalizedLengthParameters([.. fractions.Distinct().Order()], tolerances.Absolute, tolerances.Relative, span))
+                        .Map(static divided => toSeq(divided))
+                select parameters,
+            Parameters values => Products.Each(values.Values, (t, index) => Fault.Unless(span.IncludesParameter(t), RhinoReason.OutOfRange, t, index).Map(_ => t)),
+            Spans => Conversions.Required(piece.SpanVector()).Map(static divided => toSeq(divided)),
+            Greville => EditPoints(piece),
+            Inflections => piece.InflectionPoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters),
+            CurvatureMaxima => piece.MaxCurvaturePoints(out double[] parameters) is null ? Seq<double>() : toSeq(parameters),
+            Extremes extremes => toSeq(piece.ExtremeParameters(extremes.Direction)) switch {
+                { IsEmpty: true } when !piece.IsPeriodic => Fault.Of(RhinoReason.Missing, extremes.Direction),
+                var found => found,
+            },
+            Discontinuities discontinuities => Scanned(tolerances, piece, discontinuities.Kind, span),
+            Kinks kinks => Fault.Unless(kinks.RadiusRatio.ForAll(static ratio => ratio is >= 0d and <= 1d), RhinoReason.OutOfRange, kinks.RadiusRatio)
+                .Map(_ => Kinked(tolerances, piece, span, kinks)),
+        });
+    }
+
+    private static Fin<Seq<double>> EditPoints(Curve piece) {
+        using NurbsCurve? converted = piece is NurbsCurve ? null : piece.ToNurbsCurve();
+        return piece is NurbsCurve nurbs ? toSeq(nurbs.GrevilleParameters())
+            : Conversions.Required(converted).Bind(path => Products.Each(toSeq(path.GrevilleParameters()), (greville, index) =>
+                Fault.Unless(piece.GetCurveParameterFromNurbsFormParameter(greville, out double t), RhinoReason.Declined, greville, index).Map(_ => t)));
+    }
 
     public Fin<Seq<(double Parameter, double Normalized)>> Normalized(Tolerances tolerances, Curve curve)
         => from found in On(tolerances, curve)
            let span = Within.IfNone(curve.Domain)
-           from reached in Reached(curve, span.T0.Cons(found).Add(span.T1))
-           let start = reached[0].Length
-           let length = reached[^1].Length - start
-           select reached.Tail.Init.Map(station => (station.Parameter, Normalized: length switch {
-               > 0d => (station.Length - start) / length,
-               _ => 0d,
-           })).Strict();
+           from reached in Reached(curve, found.Add(span.T1), span.T0)
+           let length = reached[^1].Length
+           select reached.Init.Map(station => (station.Parameter, Normalized: length > 0d ? station.Length / length : 0d)).Strict();
 
-    private Fin<Seq<double>> Cut(Curve curve, Func<Curve, Fin<Seq<double>>> read)
-        => Within.Match(
-            Some: within => {
-                using Curve? trimmed = curve.Trim(within);
-                return Conversions.Required(trimmed, subject: within).Bind(read);
-            },
-            None: () => read(curve));
+    // --- [CHORDS]
+
+    private static Fin<Seq<double>> Walked(Tolerances tolerances, Curve curve, Chords chords) {
+        Interval domain = curve.Domain;
+
+        Option<(Fin<double>, (double At, int Step))> Advance((double At, int Step) held) {
+            double chord = chords.Steps[held.Step % chords.Steps.Count];
+            Point3d origin = curve.PointAt(held.At);
+            double accuracy = double.Min(tolerances.Absolute, chord * tolerances.Relative);
+            using RevSurface? sphere = new Sphere(origin, chord).ToRevSurface();
+            using CurveIntersections? hits = sphere is null ? null
+                : Intersection.CurveSurface(curve, new Interval(held.At, domain.T1), sphere, accuracy, accuracy);
+            return hits is null
+                ? Some((Fin.Fail<double>(Fault.Of(RhinoReason.Declined, (origin, chord), held.Step)), (domain.T1, held.Step)))
+                : (toSeq(hits).Map(static hit => hit.ParameterA).Filter(t => t > held.At).Head
+                    | Conversions.Present(double.Abs(origin.DistanceTo(curve.PointAtEnd) - chord) <= tolerances.Absolute, domain.T1))
+                    .Map(t => (Fin.Succ(t), (t, held.Step + 1)));
+        }
+
+        return from valid in Fault.Unless(!chords.Steps.IsEmpty && chords.Maximum.ForAll(static count => count >= 0), RhinoReason.OutOfRange, chords)
+               from lengths in Products.Each(chords.Steps, static (step, index) =>
+                   Fault.Unless(step is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, step, index))
+               from divisions in toSeq(LanguageExt.List.unfold((At: domain.T0, Step: 0), held =>
+                   held.At < domain.T1 && chords.Maximum.ForAll(limit => held.Step < limit) ? Advance(held) : None)).Traverse(identity).As()
+               select domain.T0.Cons(divisions).Strict();
+    }
 
     // --- [SCANS]
 
@@ -111,7 +147,7 @@ public closed record Spacing {
             _ => kind,
         };
         double cosAngle = Math.Cos(tolerances.Angle);
-        return toSeq(LanguageExt.List.unfold(domain.T0, t0 => t0 < domain.T1 ? next(read, t0, domain.T1, cosAngle, RhinoMath.SqrtEpsilon).Map(static t => (t, t)) : None)).Strict();
+        return toSeq(LanguageExt.List.unfold(domain.T0, t0 => t0 < domain.T1 ? next(read, t0, domain.T1, cosAngle, RhinoMath.SqrtEpsilon).Filter(t => t > t0 && t <= domain.T1).Map(static t => (t, t)) : None)).Strict();
     }
 
     private static Seq<double> Scanned(Tolerances tolerances, Curve curve, Continuity kind, Interval span)
@@ -130,13 +166,18 @@ public closed record Spacing {
     // --- [LENGTHS]
 
     internal static Fin<double> Measured(Curve curve, double start, double end)
-        => curve.GetLength(new Interval(start, end)) is > 0d and var length
-            ? length
-            : Fault.Unless(curve.PointAt(start) == curve.PointAt(end), RhinoReason.Declined, (start, end)).Map(static _ => 0d);
+        => start == end ? 0d : curve.GetLength(new Interval(start, end)) switch {
+            > 0d and < double.PositiveInfinity and var length => length,
+            0d when curve.PointAt(start) == curve.PointAt(end) => 0d,
+            _ => Fault.Of(RhinoReason.Declined, (start, end)),
+        };
 
-    internal static Fin<Seq<(double Parameter, double Length)>> Reached(Curve curve, Seq<double> ascending)
-        => Products.Each(curve.Domain.T0.Cons(ascending).Zip(ascending), (panel, _) => Measured(curve, panel.First, panel.Second).Map(length => (Parameter: panel.Second, Length: length)))
-            .Map(panels => panels.Scan((Parameter: curve.Domain.T0, Length: 0d), static (held, panel) => (panel.Parameter, held.Length + panel.Length)).Tail.Strict());
+    internal static Fin<Seq<(double Parameter, double Length)>> Reached(Curve curve, Seq<double> ascending, Option<double> start = default) {
+        double origin = start.IfNone(curve.Domain.T0);
+        return Products.Each(origin.Cons(ascending).Zip(ascending), (panel, _) =>
+                Measured(curve, panel.First, panel.Second).Map(length => (Parameter: panel.Second, Length: length)))
+            .Map(panels => panels.Scan((Parameter: origin, Length: 0d), static (held, panel) => (panel.Parameter, held.Length + panel.Length)).Tail.Strict());
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -151,28 +192,27 @@ internal sealed class ArcLengths {
 
     internal double Total => _lengths[^1];
 
-    internal static Fin<ArcLengths> Of(Curve curve) {
-        int panels = int.Max(64 / curve.SpanCount, 1);
-        return from reached in Spacing.Reached(curve, toSeq(Enumerable.Range(0, curve.SpanCount).Select(curve.SpanDomain)
-                   .SelectMany(span => Enumerable.Range(0, panels).Select(panel => span.ParameterAt((double)panel / panels)))).Add(curve.Domain.T1))
-               from extended in Fault.Unless(reached[^1].Length > 0d, RhinoReason.Invalid, curve.Domain)
-               select new ArcLengths(curve, reached);
-    }
+    internal static Fin<ArcLengths> Of(Curve curve)
+        => from spans in Conversions.Required(curve.SpanVector())
+           from valid in Fault.Unless(spans.Length > 1, RhinoReason.Invalid, curve.Domain)
+           from reached in Spacing.Reached(curve, toSeq(spans))
+           from extended in Fault.Unless(reached[^1].Length > 0d, RhinoReason.Invalid, curve.Domain)
+           select new ArcLengths(curve, reached);
 
     internal Fin<double> At(double t) {
         int panel = Below(_parameters.AsSpan(), t);
-        return Spacing.Measured(_curve, _parameters[panel], t).Map(length => _lengths[panel] + length);
+        return Conversions.Within(_curve.Domain, t).Bind(at => Spacing.Measured(_curve, _parameters[panel], at)).Map(length => _lengths[panel] + length);
     }
 
     internal Fin<double> Parameter(double length) {
         int panel = Below(_lengths.AsSpan(), length);
-        (double start, double end) = (_lengths[panel], _lengths[panel + 1]);
-        return (end - start) switch {
-            > 0d => Fault.Unless(
-                    _curve.NormalizedLengthParameter(double.Clamp((length - start) / (end - start), 0d, 1d), out double t, new Interval(_parameters[panel], _parameters[panel + 1])),
-                    RhinoReason.Declined, length)
-                .Map(_ => t),
-            _ => _parameters[panel],
+        Interval span = new(_lengths[panel], _lengths[panel + 1]);
+        return length switch {
+            _ when !(length >= 0d && length <= Total) => Fault.Of(RhinoReason.OutOfRange, length),
+            _ when length == span.T0 => _parameters[panel],
+            _ when length == span.T1 => _parameters[panel + 1],
+            _ => Fault.Unless(_curve.NormalizedLengthParameter(span.NormalizedParameterAt(length), out double t, new Interval(_parameters[panel], _parameters[panel + 1])),
+                RhinoReason.Declined, length).Map(_ => t),
         };
     }
 

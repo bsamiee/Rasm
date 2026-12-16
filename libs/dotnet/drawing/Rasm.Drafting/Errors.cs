@@ -1,22 +1,64 @@
+using System.Globalization;
+using UnitsNet;
+
 namespace Rasm.Drafting;
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-[SmartEnum]
-public sealed partial class DraftingReason : IFaultReason {
-    public static readonly DraftingReason ScaleRatio = new("no finite positive ratio");
-    public static readonly DraftingReason RevisionLetters = new("letters outside the revision alphabet or its letter count");
-    public static readonly DraftingReason RevisionOrdinal = new("ordinal outside the revision alphabet");
-    public static readonly DraftingReason IssueDate = new("no ISO 8601 date");
-    public static readonly DraftingReason TitleMissing = new("empty title-block field");
-    public static readonly DraftingReason TitleInvalid = new("invalid title-block field");
-    public static readonly DraftingReason TitleUnknown = new("entry for a field outside the title block");
-    public static readonly DraftingReason NameBroken = new("name outside its naming standard");
-    public static readonly DraftingReason NumberTaken = new("duplicate sheet number");
-    public static readonly DraftingReason Blank = new("blank name");
-    public static readonly DraftingReason Measure = new("length negative or not finite");
-    public static readonly DraftingReason NoEntries = new("no entries");
-    public static readonly DraftingReason Repeated = new("repeated entries");
+public closed record DraftingReason(string Message, Option<Error> Inner = default) : Expected(Message, 0, Inner), IValidationError<DraftingReason> {
 
-    public string Message { get; }
+    // --- [CATALOGS]
+
+    public sealed record Unknown(string Description) : DraftingReason(Description);
+
+    public sealed record Blank(string Name) : DraftingReason("A name cannot be blank");
+
+    public sealed record NoEntries(string Catalog) : DraftingReason($"{Catalog} has no entries");
+
+    public sealed record Repeated(Seq<string> Names) : DraftingReason($"Duplicate entries in {string.Join(", ", Names)}");
+
+    public static DraftingReason Create(string message) => new Unknown(message);
+
+    // --- [SCALES]
+
+    public sealed record ScaleRatio(QuantityValue Ratio)
+        : DraftingReason(string.Create(CultureInfo.InvariantCulture, $"Scale {Ratio} must be finite and positive"));
+
+    public sealed record ScaleTerms(string Text, Option<int> Index = default)
+        : DraftingReason($"Expected two positive whole numbers in {Text}");
+
+    // --- [SHEETS]
+
+    public sealed record Margins(UnitsNet.Length Binding, UnitsNet.Length Border, Option<UnitsNet.Length> Limit, Option<(UnitsNet.Length Reach, UnitsNet.Length TitleBlock)> Centering)
+        : DraftingReason("Margins, zone limit and centring dimensions must be finite and nonnegative");
+
+    public sealed record Extent(UnitsNet.Length Width, UnitsNet.Length Height, DraftingConvention Convention)
+        : DraftingReason("Sheet dimensions must be finite and leave a drawing field in both orientations");
+
+    public sealed record InvalidField(NameField Definition, int Index)
+        : DraftingReason(string.Create(CultureInfo.InvariantCulture, $"Invalid field {Definition.Key} at index {Index}"));
+
+    public sealed record NameBroken(NamingStandard Standard, string Text) : DraftingReason($"{Text} does not conform to {Standard.Name}");
+
+    public sealed record Ambiguous(NamingStandard Standard, HashMap<NameField, string> Fields)
+        : DraftingReason($"The supplied fields cannot be recovered from the {Standard.Name} name");
+
+    public sealed record NumberTaken(StandardName Number, int Index)
+        : DraftingReason(string.Create(CultureInfo.InvariantCulture, $"Duplicate sheet number {Number} at index {Index}"));
+
+    // --- [TITLE_BLOCKS]
+
+    public sealed record RevisionLetters(RevisionAlphabet Alphabet, string Letters) : DraftingReason($"Invalid revision letters {Letters}");
+
+    public sealed record RevisionOrdinal(RevisionAlphabet Alphabet, int Ordinal)
+        : DraftingReason(string.Create(CultureInfo.InvariantCulture, $"Revision {Ordinal} lies outside the alphabet"));
+
+    public sealed record IssueDate(string Text) : DraftingReason($"{Text} is not an ISO 8601 date");
+
+    public sealed record TitleMissing(TitleField Field) : DraftingReason($"Missing title block field {Field.Name}");
+
+    public sealed record TitleInvalid(TitleField Field, Option<Error> Inner) : DraftingReason($"Invalid title block field {Field.Name}", Inner);
+
+    public sealed record TitleUnknown(Seq<TitleField> Fields)
+        : DraftingReason($"Undeclared title block fields {string.Join(", ", Fields.Map(static field => field.Name))}");
 }

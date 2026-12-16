@@ -102,7 +102,7 @@ internal static class Backdrops {
     }
 
     private static Unit Sampled(SKCanvas canvas, Outline shape, SKImage behind, SKRect under, Option<SKImageFilter> filter) {
-        using SKPaint sampled = new() { ImageFilter = filter.ValueUnsafe() };
+        using SKPaint sampled = new() { ImageFilter = filter.Match<SKImageFilter?>(static value => value, static () => null) };
         using SKAutoCanvasRestore clipped = new(canvas);
         shape.Clip(canvas, SKClipOperation.Intersect);
         canvas.DrawImage(behind, under, s_linear, sampled);

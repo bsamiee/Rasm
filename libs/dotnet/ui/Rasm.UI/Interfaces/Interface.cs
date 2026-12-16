@@ -32,51 +32,54 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public bool Collapses { get; init; } = true;
     public Option<Shortcut> Hide { get; init; }
     public Option<Shortcut> Search { get; init; }
-    public Func<Theme, Theme> Theme { get; init; } = identity;
+    public Func<Snapshot<TState>, Theme, Theme> Theme { get; init; } = static (_, host) => host;
+    public Option<Arrangement> SearchArrangement { get; init; }
+    public Func<TState, SessionView, Option<IO<Unit>>, Option<IO<Unit>>> Cancel { get; init; } = static (_, _, unhide) => unhide;
+    public Option<LivePicturePolicy> LivePictures { get; init; }
     public Messages Messages { get; init; } = Messages.Of(typeof(TState).Assembly);
 
     // --- [CHECKS]
 
     private static readonly Opened s_opened = new();
 
-    public Fin<Interface<TState>> Checked
-        => (Placed.Map(static rows => Within(rows).Choose(Chorded))
-                .Add(Within(Commands).Choose(Chorded)
-                    + Hide.Map(static keys => (Chord: keys.Spelled, Name: Some(nameof(Hide)))).ToSeq()
-                    + Search.Map(static keys => (Chord: keys.Spelled, Name: Some(nameof(Search)))).ToSeq())
-                .Bind(static scope => Repeated(scope))
-            + Placed.Add(Commands)
-                .Bind(static rows => Within(rows)
-                    .Choose(static Option<Seq<Row<TState>>> (row) => row switch {
-                        Group<TState> group => Members(group),
-                        Field<TState> or Command<TState> or Display<TState> => None,
-                    })
-                    .Add(rows))
-                .Bind(static siblings => Repeated(siblings.Filter(static row => row.Name.IsSome).Map(static row => (row.Key, row.Name))))
-            + Placed.Add(Commands)
-                .Bind(Within)
-                .Choose(static row => row switch {
-                    Field<TState> held => held.Form.Map(form => Fault.Unless(form.Takes(held.Read(s_opened).Shape), UIReason.Unfit, held.Name.IfNone(held.Property.Name))),
-                    Command<TState> or Display<TState> or Group<TState> => Option<Fin<Unit>>.None,
-                })
-            + Panes.Bind(static pane => pane.Tools)
+    public Fin<Interface<TState>> Checked {
+        get {
+            Seq<(Seq<(KeyName Key, KeyModifiers Modifiers)> Chord, Option<string> Name)> global = [
+                .. Hide.Map(static keys => (keys.Sequence, Some(nameof(Hide)))).ToSeq(),
+                .. Search.Map(static keys => (keys.Sequence, Some(nameof(Search)))).ToSeq(),
+            ];
+            Seq<Seq<Row<TState>>> scopes = Placed;
+            int commands = scopes.Count;
+            Seq<Fin<Unit>> pages = scopes.Add(Commands).Map((rows, index) => {
+                Seq<Row<TState>> all = Within(rows).Strict();
+                Seq<Seq<Row<TState>>> sets = toSeq(all.OfType<Group<TState>>()).Map(Members).Add(rows);
+                return Repeated(all.Choose(Chorded) + (index == commands ? global : []))
+                    + sets.Bind(static siblings => Repeated(siblings.Filter(static row => row.Name.IsSome).Map(static row => (row.Key, row.Name))))
+                    + toSeq(all.OfType<Field<TState>>()).Choose(static member => member.Form.Map(form =>
+                        Fault.Unless(form.Takes(member.Read(s_opened).Shape), UIReason.Unfit, member.Name.IfNone(member.Property.Name))));
+            }).Flatten();
+            return (pages + Panes.Bind(static pane => pane.Tools)
                 .Filter(name => !Tools.Exists(tool => string.Equals(tool.Name, name, StringComparison.Ordinal)))
                 .Map(static Fin<Unit> (name) => Fault.Of(UIReason.Missing, name)))
-            .Traverse(static check => check).As()
-            .Map(_ => this);
+                .Traverse(static check => check).As().Map(_ => this);
+        }
+    }
 
     // --- [PAGES]
 
-    internal Seq<Row<TState>> Rows
+    internal Seq<Row<TState>> Rows(SessionView view)
         => Tools.Map(static Row<TState> (tool) => new Group<TState>([.. Grouped(tool.Groups), .. tool.Actions]) { Name = tool.Name, Icon = tool.Icon, Help = tool.Help, Shown = tool.Shown })
-            + Panes.Map(static Row<TState> (pane) => new Group<TState>([.. pane.Open.ToSeq(), .. Grouped(pane.Groups)]) { Name = pane.Name, Shown = pane.Shown })
+            + Panes.Map(Row<TState> (pane) => new Group<TState>([.. pane.Open.ToSeq(), .. Grouped(pane.Groups)]) { Name = pane.Name, Shown = state => pane.Shown(state, view) })
             + Commands;
 
     internal static Seq<Group<TState>> Grouped(Seq<Group<TState>> groups) => groups.IsEmpty ? Group.Derived<TState>() : groups;
 
     internal Seq<Tool<TState>> Shown(Snapshot<TState> snapshot) => Tools.Filter(tool => snapshot.Targets.Head.Map(tool.Shown).IfNone(noneValue: true));
 
-    internal Option<Tool<TState>> Page(Snapshot<TState> snapshot, Option<Key> chosen) => chosen.Bind(key => Shown(snapshot).Find(tool => tool.Key == key)) || Shown(snapshot).Head;
+    internal Option<Tool<TState>> Page(Snapshot<TState> snapshot, Option<Key> chosen) {
+        Seq<Tool<TState>> shown = Shown(snapshot);
+        return chosen.Bind(key => shown.Find(tool => tool.Key == key)) || shown.Head;
+    }
 
     internal bool Shows(Pane<TState> pane, Snapshot<TState> snapshot, Key chosen)
         => pane.Tools.IsEmpty || Page(snapshot, chosen).Exists(tool => pane.Tools.Exists(name => string.Equals(name, tool.Name, StringComparison.Ordinal)));
@@ -88,13 +91,16 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
             Group<TState> group => Seq<Row<TState>>(group) + Within(Members(group)),
-            Field<TState> field => Seq<Row<TState>>(field) + field.Folded.ToSeq().Bind(static group => Within(group.Rows)) + Within(field.Read(s_opened).Inner),
+            Field<TState> field => Seq<Row<TState>>(field) + Within([
+                .. field.Folded.ToSeq(), .. field.Read(s_opened).Inner, .. field.Actions, .. field.Action.Map(static action => action.Command).ToSeq(),
+            ]),
             Command<TState> or Display<TState> => Seq(row),
         });
 
     internal static Seq<Row<TState>> Members(Group<TState> group) => [.. group.Rows, .. group.On.ToSeq(), .. group.Actions];
 
-    private static Option<(string Chord, Option<string> Name)> Chorded(Row<TState> row) => row.Keys.Map(keys => (keys.Spelled, row.Name));
+    private static Option<(Seq<(KeyName Key, KeyModifiers Modifiers)> Chord, Option<string> Name)> Chorded(Row<TState> row)
+        => row.Keys.Map(keys => (keys.Sequence, row.Name));
 
     private static Seq<Fin<Unit>> Repeated<TKey>(Seq<(TKey Key, Option<string> Name)> held) where TKey : notnull
         => toSeq(held.GroupBy(static pair => pair.Key))
@@ -107,6 +113,10 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
         public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Items<TState, T> items)
             => (StateShape.Of<Seq<T>>(), [.. items.Selected.ToSeq(), .. items.Added.ToSeq()]);
     }
+}
+
+public sealed record LivePicturePolicy(int Concurrency, int DragBudget, int CacheCapacity, Metric PrefetchMargin) {
+    public static LivePicturePolicy Default { get; } = new(4, 4, 256, new Metric.Points(200f));
 }
 
 public sealed record Switcher {
@@ -127,7 +137,9 @@ public sealed record Tool<TState>(string Name, params Seq<Group<TState>> Groups)
 public sealed record Pane<TState>(string Name, Place Place, params Seq<Group<TState>> Groups) where TState : notnull {
     public Option<Field<TState, bool>> Open { get; init; }
     public Seq<string> Tools { get; init; }
-    public Func<TState, bool> Shown { get; init; } = static _ => true;
+    public Func<TState, SessionView, bool> Shown { get; init; } = static (_, _) => true;
+    public bool WhileHidden { get; init; }
+    public Sizing Height { get; init; } = Sizing.Content;
     public Arrangement Arrangement { get; init; } = new Arrangement.Form();
     public Option<Tier> Tier { get; init; }
     public Option<Entrance> Entrance { get; init; }
@@ -170,6 +182,15 @@ public sealed partial class Region {
     public static readonly Region Each = new();
 }
 
+public closed record MessageArg(string Name) {
+    public sealed record Number(string Name, double Value) : MessageArg(Name);
+    public sealed record Text(string Name, string Value) : MessageArg(Name);
+
+    public static implicit operator MessageArg((string Name, double Value) arg) => new Number(arg.Name, arg.Value);
+    public static implicit operator MessageArg((string Name, int Value) arg) => new Number(arg.Name, arg.Value);
+    public static implicit operator MessageArg((string Name, string Value) arg) => new Text(arg.Name, arg.Value);
+}
+
 public sealed partial record Messages(Func<CultureInfo, string, Option<string>> Pattern) {
 
     // --- [READING]
@@ -204,12 +225,15 @@ public sealed partial record Messages(Func<CultureInfo, string, Option<string>> 
 
     // --- [WRITING]
 
-    public string Write(CultureInfo culture, string text, params Seq<(string Name, double Count)> counts)
+    public string Write(CultureInfo culture, string text, params Seq<MessageArg> arguments)
         => s_formatter.FormatMessage(
-            toSeq(SuperEnumerable.Generate(culture, static held => held.Parent).TakeWhile(static held => !held.Equals(CultureInfo.InvariantCulture)).Append(s_keys))
+            toSeq(SuperEnumerable.Generate(culture, static held => held.Parent).TakeWhile(static held => !held.Equals(CultureInfo.InvariantCulture)).Append(s_keys).Distinct())
                 .Choose(held => Pattern(held, text))
                 .Head
                 .IfNone(text),
-            counts.ToDictionary(static count => count.Name, static object? (count) => count.Count, StringComparer.Ordinal),
+            arguments.ToDictionary(static argument => argument.Name, static object? (argument) => argument switch {
+                MessageArg.Number number => number.Value,
+                MessageArg.Text word => word.Value,
+            }, StringComparer.Ordinal),
             culture);
 }

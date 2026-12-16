@@ -18,12 +18,6 @@ public sealed partial class ParabolaPoint {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record EndTangents {
-    public Option<Vector3d> Start { get; init; }
-
-    public Option<Vector3d> End { get; init; }
-}
-
 public closed record CatenaryShape {
     public sealed record Through(Point3d Point) : CatenaryShape;
 
@@ -64,7 +58,7 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
 
         public CurveKnotStyle Knots { get; init; } = CurveKnotStyle.Chord;
 
-        public EndTangents Tangents { get; init; } = new();
+        public (Option<Vector3d> Start, Option<Vector3d> End) Tangents { get; init; }
     }
 
     public sealed record Controlled : CurveFit {
@@ -78,13 +72,13 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
 
         public bool Periodic { get; init; }
 
-        public EndTangents Tangents { get; init; } = new();
+        public (Option<Vector3d> Start, Option<Vector3d> End) Tangents { get; init; }
 
         public Option<double> Accuracy { get; init; }
     }
 
     public sealed record Hermite : CurveFit {
-        public EndTangents Tangents { get; init; } = new();
+        public (Option<Vector3d> Start, Option<Vector3d> End) Tangents { get; init; }
     }
 
     public sealed record SubDFriendly : CurveFit {
@@ -112,52 +106,47 @@ public closed record CurveFit : IOperation<Seq<Point3d>, Shapes<Curve>> {
     // --- [RUN]
 
     public IO<Shapes<Curve>> Run(Conditions conditions, Seq<Point3d> points)
-        => this switch {
-            Polygonal { Closed: var closed, MergeAngle: var merge } =>
-                from line in IO.lift(() => new Polyline(closed ? points.Add(points[0]) : points))
-                from merged in merge.Traverse(angle => IO.lift(() => line.MergeColinearSegments(angle, closed))).As()
-                from curve in Products.Of<Curve>(() => new PolylineCurve(line))
-                select new Shapes<Curve>(curve),
-            Interpolated { Degree: var degree, Knots: var knots, Tangents: var tangents } => Made(() =>
-                Curve.CreateInterpolatedCurve(points, degree, knots, Conversions.Unset(tangents.Start), Conversions.Unset(tangents.End))),
-            Controlled { Degree: var degree, Periodic: var periodic } => Made(() => periodic ? NurbsCurve.Create(periodic: true, degree, points) : Curve.CreateControlPointCurve(points, degree)),
-            Approximated { Degree: var degree, Periodic: var periodic, Tangents: var tangents, Accuracy: var accuracy } => Made(() =>
-                NurbsCurve.CreateFromFitPoints(points, accuracy.IfNone(conditions.Tolerances.Absolute), degree, periodic, Conversions.Unset(tangents.Start), Conversions.Unset(tangents.End))),
-            Hermite { Tangents: var tangents } => (tangents.Start.IsSome, tangents.End.IsSome) switch {
-                (false, false) => Made(() => NurbsCurve.CreateHSpline(points)),
-                (true, true) => Made(() => NurbsCurve.CreateHSpline(points, Conversions.Unset(tangents.Start), Conversions.Unset(tangents.End))),
-                _ => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Unsupported, (nameof(EndTangents.Start), nameof(EndTangents.End)))),
-            },
-            SubDFriendly { Interpolate: var interpolate, Periodic: var periodic } => Made(() => NurbsCurve.CreateSubDFriendly(points, interpolate, periodic)),
-            Linear => Products.Accepted(() => (Line.TryFitLineToPoints(points, out Line fitted), fitted)).Bind(fitted => Made(() => new LineCurve(fitted))),
-            Arcuate => points switch {
-                [var start, var middle, var end] => Made(() => new ArcCurve(new Arc(start, middle, end))),
-                _ => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
-            },
-            Circular => Products.Accepted(() => (Circle.TryFitCircleToPoints(points, out Circle fitted), fitted)).Bind(fitted => Made(() => new ArcCurve(fitted))),
-            Elliptic => Products.Accepted(() => (Ellipse.TryFitEllipseToPoints(points, out Ellipse fitted), fitted))
-                .Bind(fitted => Made(() => NurbsCurve.CreateFromEllipse(fitted))),
-            Parabola { Middle: var middle } => points switch {
-                [var start, var inner, var end] => Made(() => middle.Through(start, inner, end)),
-                _ => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
-            },
-            Catenary { Axis: var axis, Shape: var shape, Smooth: var smooth, Points: var count } => points switch {
-                [var start, var end] =>
-                    from made in shape switch {
-                        CatenaryShape.Through { Point: var through } => Products.Of(() =>
-                            (Curve.CreateCatenaryCurveThroughPoint(start, end, axis, through, smooth, count, out Point3d apex, out double parameter, out double length, out double deviation), (Apex: apex, Parameter: parameter, Length: length, Deviation: deviation))),
-                        CatenaryShape.Length { Value: var value } => Products.Of(() =>
-                            (Curve.CreateCatenaryCurveFromLength(start, end, axis, value, smooth, count, out Point3d apex, out double parameter, out double length, out double deviation), (Apex: apex, Parameter: parameter, Length: length, Deviation: deviation))),
-                        CatenaryShape.Parameter { Value: var value } => Products.Of(() =>
-                            (Curve.CreateCatenaryCurveFromParameter(start, end, axis, value, smooth, count, out Point3d apex, out double parameter, out double length, out double deviation), (Apex: apex, Parameter: parameter, Length: length, Deviation: deviation))),
-                        CatenaryShape.Apex { Point: var top } => Products.Of(() =>
-                            (Curve.CreateCatenaryCurveFromApex(start, end, axis, top, smooth, count, out Point3d apex, out double parameter, out double length, out double deviation), (Apex: apex, Parameter: parameter, Length: length, Deviation: deviation))),
-                    }
-                    select new Shapes<Curve>(made.Value) {
-                        Findings = [new Finding.Catenary(made.Out.Apex, made.Out.Parameter, made.Out.Length), new Finding.Deviation(made.Out.Deviation)],
-                    },
-                _ => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
-            },
+        => (this, points) switch {
+            (Arcuate or Parabola, [var start, var middle, var end]) => Made(() => this is Parabola parabola
+                ? parabola.Middle.Through(start, middle, end)
+                : new ArcCurve(new Arc(start, middle, end))),
+            (Catenary catenary, [var start, var end]) =>
+                from made in Products.Of(() => {
+                    Point3d apex;
+                    double parameter;
+                    double length;
+                    double deviation;
+                    Curve curve = catenary.Shape switch {
+                        CatenaryShape.Through through => Curve.CreateCatenaryCurveThroughPoint(start, end, catenary.Axis, through.Point, catenary.Smooth, catenary.Points,
+                            out apex, out parameter, out length, out deviation),
+                        CatenaryShape.Length arc => Curve.CreateCatenaryCurveFromLength(start, end, catenary.Axis, arc.Value, catenary.Smooth, catenary.Points,
+                            out apex, out parameter, out length, out deviation),
+                        CatenaryShape.Parameter shape => Curve.CreateCatenaryCurveFromParameter(start, end, catenary.Axis, shape.Value, catenary.Smooth, catenary.Points,
+                            out apex, out parameter, out length, out deviation),
+                        CatenaryShape.Apex top => Curve.CreateCatenaryCurveFromApex(start, end, catenary.Axis, top.Point, catenary.Smooth, catenary.Points,
+                            out apex, out parameter, out length, out deviation),
+                    };
+                    return (curve, Seq<Finding>(new Finding.Catenary(apex, parameter, length), new Finding.Deviation(deviation)));
+                })
+                select new Shapes<Curve>(made.Value) { Findings = made.Out },
+            (Arcuate or Parabola or Catenary, _) => IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
+            (Polygonal or Controlled or Interpolated or Approximated or Hermite or SubDFriendly or Linear or Circular or Elliptic, [] or [_]) =>
+                IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, points.Count)),
+            (Polygonal polygon, _) =>
+                from line in IO.lift(() => new Polyline(polygon.Closed && points[0] != points[^1] ? points.Add(points[0]) : points))
+                from merged in polygon.MergeAngle.Traverse(angle => IO.lift(() => line.MergeColinearSegments(angle, polygon.Closed))).As()
+                from curve in Made(() => new PolylineCurve(line))
+                select curve,
+            (Interpolated fit, _) => Made(() => Curve.CreateInterpolatedCurve(points, fit.Degree, fit.Knots,
+                Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
+            (Controlled fit, _) => Made(() => fit.Periodic ? NurbsCurve.Create(periodic: true, fit.Degree, points) : Curve.CreateControlPointCurve(points, fit.Degree)),
+            (Approximated fit, _) => Made(() => NurbsCurve.CreateFromFitPoints(points, fit.Accuracy.IfNone(conditions.Tolerances.Absolute), fit.Degree, fit.Periodic,
+                Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
+            (Hermite fit, _) => Made(() => NurbsCurve.CreateHSpline(points, Conversions.Unset(fit.Tangents.Start), Conversions.Unset(fit.Tangents.End))),
+            (SubDFriendly fit, _) => Made(() => NurbsCurve.CreateSubDFriendly(points, fit.Interpolate, fit.Periodic)),
+            (Linear, _) => Products.Accepted(() => (Line.TryFitLineToPoints(points, out Line fitted), fitted)).Bind(fitted => Made(() => new LineCurve(fitted))),
+            (Circular, _) => Products.Accepted(() => (Circle.TryFitCircleToPoints(points, out Circle fitted), fitted)).Bind(fitted => Made(() => new ArcCurve(fitted))),
+            (Elliptic, _) => Products.Accepted(() => (Ellipse.TryFitEllipseToPoints(points, out Ellipse fitted), fitted)).Bind(fitted => Made(() => NurbsCurve.CreateFromEllipse(fitted))),
         };
 
     private static IO<Shapes<Curve>> Made(Func<Curve?> make) => Products.Of(make).Map(static curve => new Shapes<Curve>(curve));

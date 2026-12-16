@@ -75,7 +75,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     private Seq<Wire> Wired => Wires.Bind(static wires => wires.Value).IfNone([]);
 
-    private Selection Selected => Chosen.Bind(static chosen => chosen.Value).IfNone(Selection.Unselected);
+    private Selection Selected => Selection.Of(Chosen);
 
     private Option<Socket> Hovering => Hovered.Bind(static hovered => hovered.Value).Bind(identity);
 
@@ -110,7 +110,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
 
     public override View Drawn(Context context) {
         HashMap<Key, Vector2> positions = Arranged;
-        Seq<Placed> placed = Nodes.Map(node => Placing(node, SKRect.Create(positions.Find(node.Key).IfNone(Vector2.Zero), new SKSize(Size(node).X, Size(node).Y)))).Strict();
+        Seq<Placed> placed = Nodes.Map(node => Placing(node, SKRect.Create(positions.Find(node.Key).IfNone(Vector2.Zero), new SKSize(Size(node))))).Strict();
         HashMap<Socket, Slot> slots = toHashMap(placed.Bind(static held => held.Slots).Map(static slot => (slot.Socket, slot)));
         HashMap<Key, SKRect> boxes = toHashMap(placed.Map(static held => (held.Node.Key, held.Box)));
         Seq<(NodeFrame Frame, SKRect Box)> frames = Frames.Choose(frame => frame.Framed(boxes, Cell.Y).Map(box => (Frame: frame, Box: box))).Strict();
@@ -230,19 +230,22 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
         };
 
     private Fin<IO<Unit>> Connected(Transfer transfer, Socket target, HashMap<Socket, Slot> slots, Bound<Seq<Wire>> wires)
-        => (from source in Source(transfer)
-            from wire in Attached(source, slots).Head.Filter(_ => slots.Find(target).Exists(static slot => !slot.Output)).Map(held => new Wire(held.From, target))
-                || Some(slots.Find(source).Exists(static slot => slot.Output) ? new Wire(source, target) : new Wire(target, source))
-            from output in slots.Find(wire.From).Filter(static slot => slot.Output)
-            from input in slots.Find(wire.To).Filter(static slot => !slot.Output)
-            where Accepts(output.Port, input.Port) && !Wired.Exists(held => held == wire)
-            select wires.Write(EditPhase.Commit, Wired.Filter(held => !Attached(source, slots).Exists(moved => moved == held) && (input.Port.Many || held.To != wire.To)).Add(wire)))
-            .ToFin(Fault.Of(UIReason.Unfit, transfer));
+        => from source in Source(transfer).ToFin(Fault.Of(UIReason.Unfit, transfer))
+           from start in slots.Find(source).ToFin(Fault.Of(UIReason.Missing, source))
+           from end in slots.Find(target).ToFin(Fault.Of(UIReason.Missing, target))
+           let moved = !start.Output && !end.Output ? Attached(source, slots).Head : None
+           let wire = moved.Map(held => new Wire(held.From, target)).IfNone(() => start.Output ? new Wire(source, target) : new Wire(target, source))
+           from output in slots.Find(wire.From).Filter(static slot => slot.Output).ToFin(Fault.Of(UIReason.Unfit, wire.From))
+           from input in slots.Find(wire.To).Filter(static slot => !slot.Output).ToFin(Fault.Of(UIReason.Unfit, wire.To))
+           from _ in guard<Error>(Accepts(output.Port, input.Port), () => Fault.Of(UIReason.Unfit, wire))
+           from unique in guard<Error>(!Wired.Exists(held => held == wire), () => Fault.Of(UIReason.Repeated, wire))
+           select wires.Write(EditPhase.Commit, Wired.Filter(held => moved != Some(held) && (input.Port.Many || held.To != wire.To)).Add(wire));
 
     private Fin<IO<Unit>> Detached(Transfer transfer, HashMap<Socket, Slot> slots, Bound<Seq<Wire>> wires)
-        => Source(transfer).Map(source => Attached(source, slots)).Filter(static attached => !attached.IsEmpty)
-            .Map(attached => wires.Write(EditPhase.Commit, Wired.Filter(wire => !attached.Exists(held => held == wire))))
-            .ToFin(Fault.Of(UIReason.Unfit, transfer));
+        => from source in Source(transfer).ToFin(Fault.Of(UIReason.Unfit, transfer))
+           from input in slots.Find(source).Filter(static slot => !slot.Output).ToFin(Fault.Of(UIReason.Unfit, source))
+           from _ in guard<Error>(Wired.Exists(wire => wire.To == input.Socket), () => Fault.Of(UIReason.Missing, source))
+           select wires.Write(EditPhase.Commit, Wired.Filter(wire => wire.To != input.Socket));
 
     private Seq<Wire> Attached(Socket socket, HashMap<Socket, Slot> slots) => slots.Find(socket).Exists(static slot => !slot.Output) ? Wired.Filter(wire => wire.To == socket) : [];
 

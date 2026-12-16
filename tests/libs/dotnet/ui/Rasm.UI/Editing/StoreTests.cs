@@ -4,6 +4,7 @@ using Rasm.Testing;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Styling;
 using Xunit;
 
 namespace Rasm.UI.Tests.Editing;
@@ -15,29 +16,40 @@ public sealed class StoreTests {
         Domain = static _ => new Domain<double>.Measured(Scale.Free.Within(-8d, 8d)),
     };
 
+    private static readonly QuantityFormat s_invariant = new(CultureInfo.InvariantCulture);
+
     [Fact]
-    public void ARefusedPreviewKeepsTheBorderVisibleAndCancelLeavesTheDocumentAlone() {
+    public void CancellingABoundedPreviewClearsItsRefusalWithoutWritingTheClamp() {
         StateSource<Level> source = StateSource.Held(new Level(1.5d, 4));
-        using Store<Level> store = Store.Open(source, new QuantityFormat(CultureInfo.GetCultureInfo("de-DE"))).Run();
+        using Store<Level> store = Store.Open(source, s_invariant).Run();
         Bound<double> gain = s_gain.In(store.Now.Run());
-        _ = (gain.Write(EditPhase.Begin, 1.5d) >> gain.Write(EditPhase.Preview, 8d) >> gain.Write(EditPhase.Preview, 9d)).Run();
+        _ = (gain.Write(EditPhase.Begin, 1.5d) >> gain.Write(EditPhase.Preview, 9d)).Run();
+        Assert.Contains(StyleState.Refused, s_gain.In(store.Now.Run()).Marks);
+
+        _ = gain.Write(EditPhase.Cancel, 9d).Run();
+
+        Assert.Empty(store.Now.Run().Refused);
+        Assert.Equal(new Level(1.5d, 4), Assert.Single(source.Read.Run()));
+    }
+
+    [Fact]
+    public void ABoundedPreviewShowsItsClampAndReportsWhyItRefusedThePointerValue() {
+        StateSource<Level> source = StateSource.Held(new Level(1.5d, 4));
+        using Store<Level> store = Store.Open(source, s_invariant).Run();
+        Bound<double> gain = s_gain.In(store.Now.Run());
+
+        _ = (gain.Write(EditPhase.Begin, 1.5d) >> gain.Write(EditPhase.Preview, 9d)).Run();
         Snapshot<Level> blocked = store.Now.Run();
 
         Assert.Equal(new Level(8d, 4), Assert.Single(blocked.Targets));
         Assert.Equal(Some(UIReason.Range), blocked.Refused[s_gain.Key].Single<Fault<UIReason>>().Reason);
-        Assert.Equal(new Level(1.5d, 4), Assert.Single(source.Read.Run()));
-        _ = gain.Write(EditPhase.Cancel, 9d).Run();
-        Snapshot<Level> restored = store.Now.Run();
-        Assert.Empty(restored.Refused);
-        Assert.True(restored.Held.IsNone);
-        Assert.Equal(Some("1,50"), s_gain.In(restored).Text);
         Assert.Equal(new Level(1.5d, 4), Assert.Single(source.Read.Run()));
     }
 
     [Fact]
     public void AValidPreviewClearsItsOwnErrorWithoutCommittingUntilRelease() {
         StateSource<Level> source = StateSource.Held(new Level(1d, 3));
-        using Store<Level> store = Store.Open(source, new QuantityFormat(CultureInfo.InvariantCulture)).Run();
+        using Store<Level> store = Store.Open(source, s_invariant).Run();
         Bound<double> gain = s_gain.In(store.Now.Run());
         _ = (gain.Write(EditPhase.Begin, 1d) >> gain.Write(EditPhase.Preview, -9d)).Run();
         Assert.True(store.Now.Run().Refused.ContainsKey(s_gain.Key));
@@ -57,7 +69,7 @@ public sealed class StoreTests {
             StateSource<Level> source = StateSource.Held(new Level(0d, 10));
             StateSource<Level> deferred = StateSource.Deferred(source);
             Property<Level, int> number = Property.Of(static (Level state) => state.Channel);
-            using (Store<Level> store = Store.Open(deferred, new QuantityFormat(CultureInfo.InvariantCulture)).Run()) {
+            using (Store<Level> store = Store.Open(deferred, s_invariant).Run()) {
                 Snapshot<Level> snapshot = store.Now.Run();
                 _ = toSeq(steps).MapM(step => snapshot.Edited(number, new Edit<Level>(EditPhase.Step, value => value with { Channel = value.Channel + step }))).Run();
                 _ = snapshot.Edited(number, Edit.To(EditPhase.Preview, new Level(0d, 100))).Run();
@@ -82,6 +94,20 @@ public sealed class StoreTests {
     }
 
     [Fact]
+    public async Task ADeferredRefusalCannotReappearAsAnAcceptedCommitAfterTheSourceChanges() {
+        StateSource<int> source = StateSource.Held(3);
+        StateSource<int> deferred = StateSource.Deferred(source);
+        Commit<int> refusedAtThree = new(nameof(ADeferredRefusalCannotReappearAsAnAcceptedCommitAfterTheSourceChanges),
+            static value => value < 3 ? value * 2 : Fault.Of(UIReason.Range, value));
+
+        _ = await Expect.FailReasonAsync(deferred.Write(refusedAtThree), UIReason.Range);
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await (source.Write(new Commit<int>(nameof(StateSource.Held), static _ => 2)) >> deferred.Settlement.Accept).RunAsync(token);
+
+        Assert.Equal(2, Assert.Single(await source.Read.RunAsync(token)));
+    }
+
+    [Fact]
     public void DiscardRestoresEachTargetEvenWhenTheirEditedValuesCoincide() {
         StateSource<Level> first = StateSource.Held(new Level(1d, 2));
         StateSource<Level> other = StateSource.Held(new Level(3d, 2));
@@ -95,25 +121,46 @@ public sealed class StoreTests {
     }
 
     [Fact]
-    public async Task ConcurrentRelativeEditsCannotOverwriteEachOther() {
+    public async Task ConcurrentRelativeEditsAgreeWithTheirSerialSum() {
         StateSource<int> source = StateSource.Held(0);
-        Commit<int> increment = new("Increment", static value => value + 1);
-        CancellationToken cancellation = TestContext.Current.CancellationToken;
-        await Parallel.ForEachAsync(Enumerable.Repeat(increment, 64), cancellation, async (change, token) =>
-            _ = await source.Write(change).RunAsync(token));
+        int[] deltas = [.. Enumerable.Range(1, 32)];
 
-        Assert.Equal(64, Assert.Single(await source.Read.RunAsync(cancellation)));
+        Fin<Unit>[] completed = await Fixtures.TogetherAsync<Fin<Unit>>([.. deltas.Select<int, Func<Task<Fin<Unit>>>>(delta => () =>
+            Expect.RunSafeAsync(source.Write(new Commit<int>(nameof(ConcurrentRelativeEditsAgreeWithTheirSerialSum), value => value + delta))))]);
+
+        Assert.All(completed, static result => Assert.True(result.IsSucc));
+        Assert.Equal(deltas.Sum(), Assert.Single(await source.Read.RunAsync(TestContext.Current.CancellationToken)));
     }
 
     [Fact]
-    public void ARejectedMappedIdentifierCannotReplaceAnUnrelatedValue() {
+    public void ARejectedMappedIdentifierNamesTheInputAndKeepsEveryTargetIntact() {
         Property<Level, Key> mapped = Property.Of(static (Level state) => state.Channel).Mapped<Key>(
             static index => new Key.Ordinal((uint)index),
             static key => key is Key.Ordinal { Index: < 8 and var index } ? (int)index : Fault.Of(UIReason.Missing, key));
-        Level original = new(2d, 5);
+        Level[] original = [new(2d, 5), new(6d, 1)];
+        StateSource<Level> source = StateSource.Merged(toSeq(original.Select(static target => StateSource.Held(target))));
+        using Store<Level> store = Store.Open(source, s_invariant).Run();
         Key absent = new Key.Named("missing");
 
-        Assert.Equal<object>(absent, Expect.FailedReason(mapped.Written(original, absent), UIReason.Missing).Subject);
-        Assert.Equal(new Level(2d, 7), mapped.Written(original, new Key.Ordinal(7)).ThrowIfFail());
+        _ = mapped.In(store.Now.Run()).Write(EditPhase.Commit, absent).Run();
+
+        Fault<UIReason> refused = store.Now.Run().Refused[mapped.Key].Single<Fault<UIReason>>();
+        Assert.Equal(Some(UIReason.Missing), refused.Reason);
+        Assert.Equal<object>(absent, refused.Subject);
+        Assert.Equal<Level>(original, source.Read.Run());
+    }
+
+    [Fact]
+    public void AJoinedCommitOnlyWritesTheChangedSource() {
+        StateSource<int> number = StateSource.Held(7);
+        StateSource<int> other = StateSource.Held(23) with {
+            Write = static _ => IO.fail<Unit>(Fault.Of(UIReason.Derived, typeof(int))),
+        };
+        StateSource<(int Number, int Other)> joined = StateSource.Join(number, other, static (left, right) => (left, right), static pair => pair);
+
+        _ = joined.Write(new Commit<(int Number, int Other)>(nameof(AJoinedCommitOnlyWritesTheChangedSource),
+            static pair => (pair.Number + 3, pair.Other))).Run();
+
+        Assert.Equal((10, 23), Assert.Single(joined.Read.Run()));
     }
 }

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using Eto.Forms;
+using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
@@ -21,14 +22,15 @@ public sealed class CountPanel(RhinoDoc document) : DefinedPanel<CountPanel>(doc
         Children = [new Counter()],
     };
 
-    internal sealed record Counts(Atom<int> Changes, Atom<int> Deliveries);
+    internal sealed record Counts(Atom<int> Changes, Atom<int> Deliveries, Atom<int> Mounts);
 
-    internal static Counts Of(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(CountPanel), static _ => new Counts(Atom(0), Atom(0)));
+    internal static Counts Of(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(CountPanel), static _ => new Counts(Atom(0), Atom(0), Atom(0)));
 
     private sealed record Counter : Child {
         public override IO<Mounted> Mount(RowScope scope)
             => from doc in scope.DocumentIO
                let counts = Of(doc)
+               from mounted in counts.Mounts.SwapIO(static count => count + 1)
                from label in use(static () => new Label())
                select new Mounted(label) {
                    Listen = HostEvent.Of(counts.Changes).Within(next =>
@@ -42,13 +44,20 @@ public sealed class CountPanel(RhinoDoc document) : DefinedPanel<CountPanel>(doc
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class HostingTests {
     [Fact]
+    public Task DisposingAHiddenPanelBeforeItsFirstShowNeverMountsItsChildren()
+        => RhinoHost.RunAsync(RhinoHost.Headless(static doc => RhinoHost.Native(IO.lift(() => {
+            using (CountPanel panel = new(doc))
+                panel.PanelHidden(doc.RuntimeSerialNumber, ShowPanelReason.Hide);
+
+            Assert.Equal(0, CountPanel.Of(doc).Mounts.Value);
+        }))));
+
+    [Fact]
     public Task RepeatedPanelNotificationsDeliverEachVisibleChangeOnceAndNothingAfterDisposal()
         => RhinoHost.RunAsync(RhinoHost.Headless(static doc => RhinoHost.Native(IO.lift(() => {
             CountPanel.Counts counts = CountPanel.Of(doc);
             uint serial = doc.RuntimeSerialNumber;
             using (CountPanel panel = new(doc)) {
-                panel.PanelHidden(serial, ShowPanelReason.Hide);
-                Assert.Null(panel.Content);
                 panel.PanelShown(serial, ShowPanelReason.Show);
                 Control content = Assert.IsAssignableFrom<Control>(panel.Content);
                 panel.PanelShown(serial, ShowPanelReason.Show);
@@ -61,6 +70,7 @@ public sealed class HostingTests {
                 Assert.Equal(1, counts.Deliveries.Value);
 
                 panel.PanelShown(serial, ShowPanelReason.Show);
+                Assert.Equal(1, counts.Mounts.Value);
                 Assert.Same(content, panel.Content);
                 _ = counts.Changes.Swap(static value => value + 1);
                 Assert.Equal(2, counts.Deliveries.Value);
@@ -98,7 +108,7 @@ public sealed class HostingTests {
                 PlugInBody.DocumentPropertiesDialogPages(doc, pages);
                 OptionsDialogPage page = Assert.Single(pages);
                 using IDisposable lifetime = Assert.IsAssignableFrom<IDisposable>(page);
-                Assert.True(page.OnActivate(active: true));
+                Assert.True(page.OnActivate(true));
                 page.OnDefaults();
                 Assert.Equal(23, value.Value);
                 page.OnCancel();
@@ -106,8 +116,8 @@ public sealed class HostingTests {
                 Assert.True(page.OnApply());
                 Assert.Equal(41, value.Value);
 
-                Assert.True(page.OnActivate(active: false));
-                Assert.True(page.OnActivate(active: true));
+                Assert.True(page.OnActivate(false));
+                Assert.True(page.OnActivate(true));
                 page.OnDefaults();
                 Assert.Equal(41, value.Value);
                 Assert.True(page.OnApply());

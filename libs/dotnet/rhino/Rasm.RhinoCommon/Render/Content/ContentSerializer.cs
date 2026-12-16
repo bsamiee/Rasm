@@ -22,7 +22,7 @@ public sealed record ContentSerializer(FileExtension FileExtension, RenderConten
         => (from plugIn in IO.lift(static () => Session.PlugIn)
             from taken in iff(
                 IO.lift(static () => Native.Available),
-                IO.lift(() => Native.Value<bool>(FileExtension, registered => Native.Sent(FileExtension.To()[1..], suffix => HostNative.rasm_rhino_content_serializer_read(suffix, registered)))).OnMainThread,
+                IO.lift(() => Native.Value<bool>(FileExtension, registered => Native.Sent(FileExtension.To()[1..], suffix => HostNative.rhino_content_serializer_read(suffix, registered)))).OnMainThread,
                 IO.pure(value: false)).As()
             from free in IO.lift(() => Fault.Unless(!taken, RhinoReason.Repeated, FileExtension))
             select plugIn).Bind(plugIn => Products.Accepted(() => new DefinedContentSerializer(this).RegisterSerializer(plugIn.Id)));
@@ -31,13 +31,13 @@ public sealed record ContentSerializer(FileExtension FileExtension, RenderConten
 }
 
 public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : notnull {
-    private IO<rasm_rhino_content_data_key> Keyed => IO.lift(() => Session.PlugIn.Map(plugIn => new rasm_rhino_content_data_key { plugin = plugIn.Id, key = Key }));
+    private IO<rhino_content_data_key> Keyed => IO.lift(() => Session.PlugIn.Map(plugIn => new rhino_content_data_key { plugin = plugIn.Id, key = Key }));
 
-    public IO<Unit> Register => Keyed.Bind(key => IO.lift(() => Native.Value<byte>(Key, _ => HostNative.rasm_rhino_content_data_register(key))).OnMainThread).Map(static _ => unit);
+    public IO<Unit> Register => Keyed.Bind(key => IO.lift(() => Native.Value<byte>(Key, _ => HostNative.rhino_content_data_register(key))).OnMainThread).Map(static _ => unit);
 
     public unsafe IO<Option<T>> Read(RenderContent content)
         => from key in Keyed
-           from bytes in IO.lift(() => Native.Rows<byte, byte>(Key, identity, rows => HostNative.rasm_rhino_content_data_read((void*)content.CppPointer, key, *rows), content).Found)
+           from bytes in IO.lift(() => Native.Rows<byte, byte>(Key, identity, rows => HostNative.rhino_content_data_read((void*)content.CppPointer, key, *rows), content).Found)
                .OnMainThread
            from value in IO.lift(() => bytes.Traverse(held => DictionaryCodec.Decoded(Format.Type.Name, () => JsonSerializer.Deserialize(held.AsSpan(), Format))).As())
            select value;
@@ -47,7 +47,7 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
            from bytes in IO.lift(() => JsonSerializer.SerializeToUtf8Bytes(value, Format))
            from written in IO.lift(() => Native.Value<byte>(Key, _ => {
                fixed (byte* text = bytes)
-                   return HostNative.rasm_rhino_content_data_write((void*)content.CppPointer, key, text, (nuint)bytes.Length);
+                   return HostNative.rhino_content_data_write((void*)content.CppPointer, key, text, (nuint)bytes.Length);
            }, content)).OnMainThread
            select unit;
 }

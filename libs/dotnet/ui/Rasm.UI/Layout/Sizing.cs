@@ -108,6 +108,7 @@ internal static partial class Layouts {
     internal static float Summed(Seq<float> extents, float gap) => extents.Sum(static extent => extent) + gap * int.Max(0, extents.Count - 1);
 
     internal static Seq<float> Distribute(Seq<(Sizing Sizing, float Basis, float Floor)> items, float space, SolvedTheme theme) {
+        items = items.Strict();
         double[] extents = [.. items.Map(static item => (double)item.Basis)];
         double free = space - TensorPrimitives.Sum(extents);
         return (float.IsFinite(space), free) switch {
@@ -126,7 +127,7 @@ internal static partial class Layouts {
     }
 
     private static Seq<float> Grown(Seq<(Sizing Sizing, float Basis, float Floor)> items, double[] extents, double free, SolvedTheme theme) {
-        Seq<float> most = items.Map(item => item.Sizing.Limits.Solved(theme).Most).Strict();
+        Seq<float> most = items.Map((item, index) => item.Sizing.Stretches ? item.Sizing.Limits.Solved(theme).Most : (float)extents[index]).Strict();
         IEnumerable<(double Capacity, double Weight, double Limit)> active = items.Map((item, index) => (Capacity: most[index] - extents[index], Weight: (double)item.Sizing.GrowWeight))
             .Filter(static item => item.Capacity > 0d && item.Weight > 0d).Map(static item => (item.Capacity, item.Weight, Limit: item.Capacity / item.Weight)).OrderBy(static item => item.Limit);
         double scale = toSeq(active.ScanRight(static (item, later) => (item.Capacity, item.Weight + later.Weight, item.Limit)))
@@ -134,6 +135,6 @@ internal static partial class Layouts {
                 var share when share <= item.Limit => (held.Free, share, true),
                 _ => (held.Free - item.Capacity, item.Limit, false),
             }).TakeUntil(static held => held.Done).Last().Scale;
-        return items.Map((item, index) => (float)double.Min(most[index], extents[index] + scale * item.Sizing.GrowWeight)).Strict();
+        return items.Map((item, index) => item.Sizing.Stretches ? (float)double.Min(most[index], extents[index] + scale * item.Sizing.GrowWeight) : item.Basis).Strict();
     }
 }

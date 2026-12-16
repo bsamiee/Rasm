@@ -26,8 +26,9 @@ public static class Coordinates {
 
     extension(Transform xform) {
         public Fin<AffineMap> ToAffine()
-            => Fault.Unless(xform.IsAffine, RhinoReason.Unsupported, xform)
-                .Bind(_ => AffineMap.Validated(new(xform.M00, xform.M10, xform.M20), new(xform.M01, xform.M11, xform.M21), new(xform.M02, xform.M12, xform.M22), new(xform.M03, xform.M13, xform.M23)));
+            => Fault.Unless(xform.DecomposeAffine(out Vector3d offset, out Transform linear), RhinoReason.Unsupported, xform)
+                .Bind(_ => AffineMap.Validated((linear * Vector3d.XAxis).ToVector3D(), (linear * Vector3d.YAxis).ToVector3D(),
+                    (linear * Vector3d.ZAxis).ToVector3D(), offset.ToVector3D()));
     }
 
     extension(BoundingBox box) {

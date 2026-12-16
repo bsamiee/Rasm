@@ -14,36 +14,36 @@ extern "C" {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_rhino_world_axes_icon {
+typedef struct rhino_world_axes_icon {
     int32_t axis_length;
     int32_t label_radius;
-} rasm_rhino_world_axes_icon;
+} rhino_world_axes_icon;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [VISIBILITY]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_visible_objects_read(uint32_t view, const rasm_rhino_region* _Nullable region, rasm_rhino_rows ids);
+[[gnu::nothrow]] rhino_status rhino_visible_objects_read(uint32_t view, const rhino_region* _Nullable region, rhino_rows ids);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_screen_hits_read(uint32_t view, const rasm_rhino_screen_point* points, rasm_rhino_object_component* hits, size_t count);
+[[gnu::nothrow]] rhino_status rhino_screen_hits_read(uint32_t view, const rhino_screen_point* points, rhino_object_component* hits, size_t count);
 
 // --- [CAMERAS]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_perspective_match(uint32_t view, const rasm_rhino_point* world, const rasm_rhino_screen_point* screen, size_t count, void* viewport);
+[[gnu::nothrow]] rhino_status rhino_perspective_match(uint32_t view, const rhino_point* world, const rhino_screen_point* screen, size_t count, void* viewport);
 
 // --- [TILES]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_print_tile_draw(const void* print_info, const rasm_rhino_uuid* _Nullable mode, rasm_rhino_region tile, rasm_rhino_rows pixels);
+[[gnu::nothrow]] rhino_status rhino_print_tile_draw(const void* print_info, const rhino_uuid* _Nullable mode, rhino_region tile, rhino_rows pixels);
 
 // --- [INDICATORS]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_surface_indicators_set(const bool* _Nullable shown, bool* prior);
+[[gnu::nothrow]] rhino_status rhino_surface_indicators_set(const bool* _Nullable shown, bool* prior);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_world_axes_icon_read(rasm_rhino_world_axes_icon* icon);
+[[gnu::nothrow]] rhino_status rhino_world_axes_icon_read(rhino_world_axes_icon* icon);
 
 // --- [CONTENT]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_view_content_read(uint32_t view, void* _Nullable* _Nonnull content);
+[[gnu::nothrow]] rhino_status rhino_view_content_read(uint32_t view, void* _Nullable* _Nonnull content);
 
 #pragma clang assume_nonnull end
 

@@ -221,7 +221,7 @@ public closed partial record StateShape {
             => new Making<TDeclaringType, TArgumentState>(
                 Arguments<TArgumentState>(constructorShape.Parameters, state),
                 () => constructorShape.GetArgumentStateConstructor()(),
-                args => Try.lift(() => Constructed(constructorShape.GetParameterizedConstructor(), args)).Run());
+                args => Try.lift(() => constructorShape.GetParameterizedConstructor()(ref args)).Run());
 
         public override object? VisitMethod<TDeclaringType, TArgumentState, TResult>(IMethodShape<TDeclaringType, TArgumentState, TResult> methodShape, object? state = null)
             => methodShape.IsStatic && typeof(TResult) == typeof(Fin<TDeclaringType>)
@@ -248,15 +248,18 @@ public closed partial record StateShape {
                 .Filter(static property => property is { HasGetter: true, IsGetterPublic: true })
                 .Choose(property => Optional(property.Accept(this) as Seen<T>))
                 .Strict();
-            Func<string, Key> keyed = name => seen.Find(held => string.Equals(held.Name, name, StringComparison.OrdinalIgnoreCase)).Map(static held => held.Key).IfNone(() => new Key.Named(name));
+            FrozenDictionary<string, Key> keys = seen.AsEnumerable().DistinctBy(static held => held.Name, StringComparer.OrdinalIgnoreCase)
+                .ToFrozenDictionary(static held => held.Name, static held => held.Key, StringComparer.OrdinalIgnoreCase);
+            Func<string, Key> keyed = name => keys.TryGetValue(name, out Key? key) ? key : new Key.Named(name);
             Seq<Making<T>> factories = toSeq(toSeq(shape.Methods).Choose(method => Optional(method.Accept(this, keyed) as Making<T>)).OrderByDescending(static make => make.Arguments.Count));
             Option<Making<T>> constructed = Optional(shape.Constructor?.Accept(this, keyed) as Making<T>);
             Seq<Making<T>> makers = factories + constructed.ToSeq();
-            Seq<Argument> related = makers.Bind(static make => make.Arguments);
+            ILookup<Key, Argument> related = makers.Bind(static make => make.Arguments).ToLookup(static argument => argument.Key);
             Option<Making<T>> recorded = constructed.Filter(make => !make.Arguments.IsEmpty && make.Arguments.ForAll(argument => seen.Exists(held => held.Key == argument.Key)));
             Func<Option<T>> seed = () => Seeds<T>.Default() || makers.Choose(static make => make.Defaulted().ToOption()).Head;
+            Lazy<Option<T>> defaults = new(seed);
             HashMap<Key, Lazy<StateMember>> members = toHashMap(seen.Map(held =>
-                (held.Key, new Lazy<StateMember>(() => held.Member(recorded || factories.Head, seen, seed, related.Filter(argument => argument.Key == held.Key))))));
+                (held.Key, new Lazy<StateMember>(() => held.Member(recorded || factories.Head, seen, () => defaults.Value, toSeq(related[held.Key]))))));
             return new Facts<T>(seen, factories, recorded, key => members.Find(key).Map(static held => held.Value), () => seed().Bind(static held => Optional<object>(held)));
         }
 
@@ -309,21 +312,13 @@ public closed partial record StateShape {
         private static Func<TOptional, Option<TElement>> Opened<TOptional, TElement>(OptionDeconstructor<TOptional, TElement> open)
             => held => open(held, out TElement? inner) ? Optional(inner) : None;
 
-        private static TDeclaringType Constructed<TArgumentState, TDeclaringType>(Constructor<TArgumentState, TDeclaringType> make, TArgumentState args) where TArgumentState : IArgumentState {
-            TDeclaringType made = make(ref args);
-            args.Return();
-            return made;
-        }
-
         private static Fin<TDeclaringType> Ran<TDeclaringType, TArgumentState, TResult>(MethodInvoker<TDeclaringType?, TArgumentState, TResult> invoke, TArgumentState args)
             where TArgumentState : IArgumentState {
             TDeclaringType? target = default;
-            Fin<TDeclaringType> made = Try.lift(() => invoke(ref target, ref args)).Run().Bind(static called => called switch {
+            return Try.lift(() => invoke(ref target, ref args)).Run().Bind(static called => called switch {
                 { IsCompletedSuccessfully: true, Result: Fin<TDeclaringType> result } => result,
                 _ => Fault.Of(UIReason.Derived, typeof(TResult)),
             });
-            args.Return();
-            return made;
         }
     }
 
@@ -462,16 +457,26 @@ internal abstract record Making<T>(Seq<Argument> Arguments) : Making(Arguments) 
 }
 
 internal sealed record Making<T, TArgumentState>(Seq<Argument<TArgumentState>> Typed, Func<TArgumentState> Start, Func<TArgumentState, Fin<T>> Finish)
-    : Making<T>(Typed.Map(static Argument (held) => held)) {
+    : Making<T>(Typed.Map(static Argument (held) => held)) where TArgumentState : IArgumentState {
     internal override Fin<T> Built(Func<StateMember, Option<object>> given)
-        => Parameters.Zip(Typed).FoldM(Start(), (args, row) => row.Second.Given<T>(args, row.First, given(row.First))).As().Bind(Finish);
+        => Applied(Parameters.Zip(Typed), (args, row) => row.Second.Given<T>(args, row.First, given(row.First)));
 
     internal override Fin<T> Rebuilt<TValue>(T owner, Key key, TValue value, Seq<Seen<T>> seen)
-        => Typed.FoldM(Start(), (args, argument) => argument.Key == key ? argument.Put(args, value) : argument.Copied(args, owner, seen)).As().Bind(Finish);
+        => Applied(Typed, (args, argument) => argument.Key == key ? argument.Put(args, value) : argument.Copied(args, owner, seen));
 
-    internal override Fin<T> Defaulted() => Typed.FoldM(Start(), static (args, argument) => argument.Defaulted(args)).As().Bind(Finish);
+    internal override Fin<T> Defaulted() => Applied(Typed, static (args, argument) => argument.Defaulted(args));
 
-    internal override Fin<T> Made<TValue>(TValue value) => Typed.FoldM(Start(), (args, argument) => argument.Put(args, value)).As().Bind(Finish);
+    internal override Fin<T> Made<TValue>(TValue value) => Applied(Typed, (args, argument) => argument.Put(args, value));
+
+    private Fin<T> Applied<TItem>(Seq<TItem> items, Func<TArgumentState, TItem, Fin<TArgumentState>> assign) {
+        TArgumentState state = Start();
+        try {
+            return items.FoldM(state, (args, item) => assign(args, item)).As().Bind(Finish);
+        }
+        finally {
+            state.Return();
+        }
+    }
 }
 
 internal abstract record Seen<TOwner>(Key Key, string Name, ICustomAttributeProvider Attributes) {
@@ -481,7 +486,9 @@ internal abstract record Seen<TOwner>(Key Key, string Name, ICustomAttributeProv
 }
 
 internal sealed record Seen<TOwner, T>(Key Key, string Name, ICustomAttributeProvider Attributes, IPropertyShape<TOwner, T> Shape) : Seen<TOwner>(Key, Name, Attributes) {
-    internal T Get(TOwner owner) => Shape.GetGetter()(ref owner);
+    private readonly Getter<TOwner, T> _get = Shape.GetGetter();
+
+    internal T Get(TOwner owner) => _get(ref owner);
 
     internal override StateMember Member(Option<Making<TOwner>> make, Seq<Seen<TOwner>> seen, Func<Option<TOwner>> seed, Seq<Argument> related)
         => Oblivious.Member(this, make, seen, seed, related);
@@ -523,7 +530,7 @@ public sealed record CollectionForm<TEnumerable, TElement> : Collected {
 
     public Option<Func<Seq<TElement>, TEnumerable>> Made
         => _shape.ConstructionStrategy switch {
-            CollectionConstructionStrategy.Parameterized => Some<Func<Seq<TElement>, TEnumerable>>(items => _shape.GetParameterizedConstructor()(items.ToArray())),
+            CollectionConstructionStrategy.Parameterized => Some<Func<Seq<TElement>, TEnumerable>>(items => _shape.GetParameterizedConstructor()(items.AsSpan())),
             CollectionConstructionStrategy.Mutable => Some<Func<Seq<TElement>, TEnumerable>>(items => items.Fold(_shape.GetDefaultConstructor()(), (made, item) => Appended(_shape.GetAppender(), made, item))),
             CollectionConstructionStrategy.None => None,
         };

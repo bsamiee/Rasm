@@ -57,7 +57,7 @@ public sealed class PlacementTests {
         Assert.Equal(4, stations.Count);
         Assert.All(stations.AsEnumerable().Zip(Seq(0d, second, second * 2d, last)), pair => {
             (double sin, double cos) = double.SinCos(pair.Second);
-            Assert.InRange(pair.First.Frame.Origin.DistanceTo(axisOrigin + new Vector3d(7d * cos, 7d * sin, 4d)), 0d, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(axisOrigin + new Vector3d(7d * cos, 7d * sin, 4d), pair.First.Frame.Origin, ModelGrid.Model.Absolute);
             Assert.InRange((pair.First.Frame.XAxis - new Vector3d(cos, sin, 0)).Length, 0d, RhinoMath.SqrtEpsilon);
             Assert.InRange((pair.First.Frame.YAxis - new Vector3d(-sin, cos, 0)).Length, 0d, RhinoMath.SqrtEpsilon);
         });
@@ -87,13 +87,13 @@ public sealed class PlacementTests {
 
     [Fact]
     public void EveryClosedRailClosesWithoutAnExtraTurn()
-        => ModelGrid.Turn.Select(ModelGrid.Offset, Gen.Int[0, 4], Gen.Int[1, 3]).Sample(static (turn, offset, rise, waves) => {
-            Transform place = Transform.Translation(offset) * Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin);
+        => ModelGrid.Rigid.Select(Gen.Int[0, 4], Gen.Int[1, 3]).Sample(static (place, rise, waves) => {
             using Curve path = Curve.CreateInterpolatedCurve(Enumerable.Range(0, 25).Select(step => {
                 (double sin, double cos) = double.SinCos(step % 24 * Math.Tau / 24d);
                 return place * new Point3d(20d * cos, 12d * sin, rise * Math.Sin(waves * (step % 24) * Math.Tau / 24d));
             }), 3, CurveKnotStyle.ChordPeriodic);
             Seq<Plane> frames = new FrameArray.Along(new Rail(path), new Spacing.Count(96)).Stations(ModelGrid.Model).ThrowIfFail().Map(static station => station.Frame).Strict();
+            Assert.Equal(96, frames.Count);
             double[] twists = [.. frames.Zip(frames.Tail.Add(frames[0]), static (from, to) => {
                 Vector3d carried = Transform.Rotation(from.ZAxis, to.ZAxis, Point3d.Origin) * from.XAxis;
                 return Math.Atan2(to.ZAxis * Vector3d.CrossProduct(carried, to.XAxis), carried * to.XAxis);
@@ -103,7 +103,7 @@ public sealed class PlacementTests {
         });
 
     [Fact]
-    public Task UnsortedRepeatedStationsAreNormalizedByTravelInsideTheTrimmedRail()
+    public void UnsortedRepeatedStationsAreNormalizedByTravelInsideTheTrimmedRail()
         => Gen.Int[26, 74].Sample(static percent => {
             using NurbsCurve rail = NurbsCurve.Create(false, 2, [Point3d.Origin, new Point3d(2, 0, 0), new Point3d(12, 0, 0)]);
             rail.Domain = new Interval(0, 1);
@@ -113,7 +113,7 @@ public sealed class PlacementTests {
             Assert.Equal(Seq(0.25, t, 0.75), stations.Map(static station => station.Parameter));
             double distance = 4d * t + 8d * t * t;
             Assert.Equal((distance - 1.5) / 6d, stations[1].Normalized, RhinoMath.SqrtEpsilon);
-            Assert.InRange(stations[1].Frame.Origin.DistanceTo(new Point3d(distance, 0, 0)), 0d, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(new Point3d(distance, 0, 0), stations[1].Frame.Origin, ModelGrid.Model.Absolute);
         });
 
     [Fact]
@@ -132,6 +132,40 @@ public sealed class PlacementTests {
             Point3d expected = target.PointAt(1d + 8d * t + scale * (local.X * cos - local.Y * sin),
                 -1d - 4d * t + scale * (local.X * sin + local.Y * cos), local.Z);
             Point3d placed = placement.At(basis, target, t) * basis.PointAt(local.X, local.Y, local.Z);
-            Assert.InRange(placed.DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(expected, placed, ModelGrid.Model.Absolute);
         });
+
+    [Fact]
+    public async Task DisposingGridCopiesInFirstAxisOrderLeavesTheOriginalAlive() {
+        using LineCurve original = new(Point3d.Origin, new Point3d(2, 0, 0));
+        FrameArray.Grid grid = new(Plane.WorldXY, [(new Vector3d(0, 4, 0), 3), (new Vector3d(-3, 0, 7), 2)]);
+        using (Shapes<GeometryBase> copies = await RhinoHost.RunAsync(new Arrayed(grid, Plane.WorldXY).Run(ModelGrid.Model, original))) {
+            Assert.Equal(6, copies.Values.Count);
+            Assert.All(copies.Values, (geometry, index) => {
+                Curve copy = Assert.IsAssignableFrom<Curve>(geometry);
+                Point3d start = new(-3 * (index / 3), 4 * (index % 3), 7 * (index / 3));
+                RhinoHost.PointsClose(start, copy.PointAtStart, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(start + 2d * Vector3d.XAxis, copy.PointAtEnd, ModelGrid.Model.Absolute);
+            });
+        }
+        Assert.Equal(2d, original.GetLength(), ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
+    public void AZeroAxisCountReportsItsPositionBeforeExpandingTheGrid() {
+        FrameArray.Grid grid = new(Plane.WorldXY, [(Vector3d.XAxis, 3), (Vector3d.YAxis, 0)]);
+        Assert.Equal(Some(1), Expect.FailedReason(grid.Stations(ModelGrid.Model), RhinoReason.OutOfRange).Index);
+    }
+
+    [Fact]
+    public void TrimmedLengthFractionsMeasureTravelRatherThanParameterSpacing() {
+        using NurbsCurve rail = NurbsCurve.Create(false, 2, [Point3d.Origin, new(2, 0, 0), new(12, 0, 0)]);
+        rail.Domain = new Interval(0, 1);
+        Spacing.Lengths spacing = new([1d, 0.5d, 0d, 0.5d]) { Within = Some(new Interval(0.25, 0.75)) };
+        Seq<double> parameters = spacing.On(ModelGrid.Model, rail).ThrowIfFail();
+        Assert.Collection(parameters,
+            start => Assert.Equal(1.5d, rail.PointAt(start).X, ModelGrid.Model.Absolute),
+            middle => Assert.Equal(4.5d, rail.PointAt(middle).X, ModelGrid.Model.Absolute),
+            end => Assert.Equal(7.5d, rail.PointAt(end).X, ModelGrid.Model.Absolute));
+    }
 }

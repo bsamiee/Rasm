@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
@@ -31,9 +32,14 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     public override int Sort(T a, T b) => definition.Sort.Filter(_ => a is not null && b is not null).Map(sort => sort(a, b)).IfNone(() => base.Sort(a, b));
 
-    public override string DescribePrimary(Pear<T> pear) => definition.Description(pear).Primary;
+    private readonly ConditionalWeakTable<Pear<T>, Lazy<(string Primary, string Secondary)>> _descriptions = new();
 
-    public override string DescribeSecondary(Pear<T> pear) => definition.Description(pear).Secondary;
+    private (string Primary, string Secondary) Description(Pear<T> pear)
+        => _descriptions.GetValue(pear, held => new(() => definition.Description(held))).Value;
+
+    public override string DescribePrimary(Pear<T> pear) => Description(pear).Primary;
+
+    public override string DescribeSecondary(Pear<T> pear) => Description(pear).Secondary;
 
     public override IValueDisplay Show(Pear<T> pear) => definition.Display.Map(display => display(pear)).IfNone(() => base.Show(pear));
 
@@ -54,12 +60,13 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     // --- [PERSISTENCE]
 
-    public override bool Write(IWriter writer, Name location, T instance) => definition.Storage.Write(writer, location, instance).IsSucc;
+    public override bool Write(IWriter writer, Name location, T instance) => definition.Storage.Write(writer, location, instance)
+        .Match(Succ: static _ => true, Fail: static error => Session.Failed(error).Return(false));
 
     public override bool Read(IReader reader, Name location, out T instance) {
         (bool read, T value) = definition.Storage.Read(reader, location).Match(
             Succ: static held => (true, held),
-            Fail: _ => (base.Read(reader, location, out T fallback), fallback));
+            Fail: error => Session.Failed(error).Return((base.Read(reader, location, out T fallback), fallback)));
         instance = value;
         return read;
     }
@@ -67,13 +74,13 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
     // --- [HOST]
 
     public override bool Pick(Pear<T> existing, out Pear<T> pear)
-        => Answered(definition.Pick.Bind(pick => Session.Run(pick(existing)).ToOption().Bind(static picked => picked)), existing, out pear);
+        => Answered(definition.Pick.Bind(pick => Session.Run(pick(Optional(existing))).ToOption().Bind(static picked => picked)), existing, out pear);
 
     public override LinkResult Link(Pear<T> existing, out IPear relinked, RhinoDoc document) {
         (LinkResult result, IPear value) = definition.Link.Match(
             Some: link => link(existing, document).Match(
                 Succ: found => found.Match<(LinkResult, IPear)>(Some: static held => (LinkResult.Relinked, held), None: () => (LinkResult.Unchanged, existing)),
-                Fail: _ => (LinkResult.Failed, existing)),
+                Fail: error => Session.Failed(error).Return((LinkResult.Failed, existing))),
             None: () => (base.Link(existing, out IPear fallback, document), fallback));
         relinked = value;
         return result;
@@ -84,7 +91,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
     public override void Draw(Pear<T> pear, DisplayBag bag)
         => definition.Geometry.Iter(role => role.Draw.Match(
             Some: draw => draw(pear, bag),
-            None: () => role.Parts(pear.Item).Iter(part => Optional(TypeAssistantServer.FindByValue(part)).Iter(assistant => assistant.Draw(Garden.IPear(part, pear.Meta), bag)))));
+            None: () => role.Parts(pear.Item).Iter(part => Optional(TypeAssistantServer.FindByValue(part)).Filter(assistant => !ReferenceEquals(assistant, this)).Iter(assistant => assistant.Draw(Garden.IPear(part, pear.Meta), bag)))));
 
     public override IEnumerable<GeometryBase> ToGeometry(Pear<T> pear) => Parts(pear.Item);
 
@@ -97,12 +104,15 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     public override object? Deform(T instance, SpaceMorph morph)
         => definition.Geometry.Match(
-            Some: role => role.Morphed(instance, morph).Match(Succ: static held => (object?)held, Fail: static _ => null),
+            Some: role => role.Morphed(instance, morph).Match(Succ: static held => (object?)held, Fail: static error => Session.Failed(error).Return((object?)null)),
             None: () => base.Deform(instance, morph));
 
-    public override BoundingBox BoundingBox(T instance) => new(Parts(instance).Bind(static part => toSeq(part.GetBoundingBox(accurate: true).GetCorners())));
+    public override BoundingBox BoundingBox(T instance) => Bounds(instance, static part => part.GetBoundingBox(accurate: true));
 
-    public override BoundingBox TransformBox(T instance, Transform transformation) => new(Parts(instance).Bind(part => toSeq(part.GetBoundingBox(transformation).GetCorners())));
+    public override BoundingBox TransformBox(T instance, Transform transformation) => Bounds(instance, part => part.GetBoundingBox(transformation));
+
+    private BoundingBox Bounds(T instance, Func<GeometryBase, BoundingBox> measure)
+        => Parts(instance).Map(measure).Fold(Rhino.Geometry.BoundingBox.Empty, static (box, next) => Rhino.Geometry.BoundingBox.Union(box, next));
 
     public override bool ClosestPoint(T instance, Point3d locus, out Point3d site)
         => Answered(Reached(instance, locus, static (assistant, part, at) => (assistant.ClosestPoint(part, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach)), locus, out site);
@@ -112,11 +122,11 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     // --- [MEASURES]
 
-    public override bool Length(T instance, out double length) => Answered(Measured(Metric.Length, instance).Map(static held => held.Size), 0d, out length);
+    public override bool Length(T instance, out double length) => Centroid(Metric.Length, instance, out length, out _);
 
-    public override bool Area(T instance, out double area) => Answered(Measured(Metric.Area, instance).Map(static held => held.Size), 0d, out area);
+    public override bool Area(T instance, out double area) => Centroid(Metric.Area, instance, out area, out _);
 
-    public override bool Volume(T instance, out double volume) => Answered(Measured(Metric.Volume, instance).Map(static held => held.Size), 0d, out volume);
+    public override bool Volume(T instance, out double volume) => Centroid(Metric.Volume, instance, out volume, out _);
 
     public override bool AreaCentroid(T instance, out double area, out Point3d centroid) => Centroid(Metric.Area, instance, out area, out centroid);
 
@@ -169,7 +179,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
     private Option<Point3d> Reached(
         T instance, Point3d locus, Func<ITypeAssistant, GeometryBase, Point3d, (bool Found, Point3d Site)> find, Func<Seq<Point3d>, Func<Point3d, double>, Point3d> pick)
         => Some(Parts(instance)
-                .Choose(part => Optional(TypeAssistantServer.FindByValue(part)).Map(assistant => find(assistant, part, locus)))
+                .Choose(part => Optional(TypeAssistantServer.FindByValue(part)).Filter(assistant => !ReferenceEquals(assistant, this)).Map(assistant => find(assistant, part, locus)))
                 .Filter(static hit => hit.Found && hit.Site.IsValid)
                 .Map(static hit => hit.Site))
             .Filter(static sites => !sites.IsEmpty)
@@ -195,7 +205,7 @@ internal sealed class DeclaredCurveAssistant<T>(Func<T, Curve> curve) : CurveAss
 }
 
 internal sealed class DeclaredSurfaceAssistant<T>(Func<T, Brep> surface) : SurfaceAssistant<T> where T : notnull {
-    private static ISurfaceAssistant Host => TypeAssistantServer.FindSurfaceAssistantByType(typeof(Brep));
+    private static ISurfaceAssistant Host { get; } = TypeAssistantServer.FindSurfaceAssistantByType(typeof(Brep));
 
     public override BoundingBox BoundingBox(T instance) => Host.BoundingBox(surface(instance));
 

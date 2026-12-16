@@ -32,7 +32,7 @@ public sealed partial class PointGroup {
 
     private static Seq<Transform> Rotations(Seq<Seq<double>> seeds, Seq<Seq<int>> orders)
         => (from seed in seeds
-            from signs in seed.Traverse(static value => Seq(-value, value)).As()
+            from signs in seed.Traverse(static value => value is 0d ? Seq(0d) : Seq(-value, value)).As()
             from order in orders
             let components = order.Map(index => signs[index]).Strict()
             where components.Find(static component => component is not 0d).Exists(static component => component > 0d)
@@ -41,19 +41,19 @@ public sealed partial class PointGroup {
         .Map(static root => Decomposition.Turned(root).ThrowIfFail())
         .Strict();
 
-    private static Seq<Transform> Reflected(Seq<Transform> rotations, Vector3d normal)
-        => rotations + rotations.Map(rotation => Transform.Mirror(Point3d.Origin, normal) * rotation).Strict();
+    private static Seq<Transform> Reflected(Seq<Transform> rotations, Vector3d normal) {
+        Transform mirror = Transform.Mirror(Point3d.Origin, normal);
+        return rotations + rotations.Map(rotation => mirror * rotation).Strict();
+    }
 }
 
 public sealed record ConvexHull : IOperation<Seq<Point3d>, HullMesh> {
     public bool Quick { get; init; }
 
     public IO<HullMesh> Run(Conditions conditions, Seq<Point3d> points)
-        => iff(
-                Quick,
-                Products.Of<Mesh, IEnumerable<int[]>>(() => (Mesh.CreateQuickHull3D(points, out List<int[]> facets), facets)),
-                Products.Of<Mesh, IEnumerable<int[]>>(() => (Mesh.CreateConvexHull3D(points, out int[][] facets, conditions.Tolerances.Absolute, conditions.Tolerances.Angle), facets)))
-            .As()
+        => (Quick
+                ? Products.Of<Mesh, IEnumerable<int[]>>(() => (Mesh.CreateQuickHull3D(points, out List<int[]> facets), facets))
+                : Products.Of<Mesh, IEnumerable<int[]>>(() => (Mesh.CreateConvexHull3D(points, out int[][] facets, conditions.Tolerances.Absolute, conditions.Tolerances.Angle), facets)))
             .Map(made => new HullMesh(made.Value, points, Conversions.Rows(made.Out).Map(static facet => toSeq(facet)).Strict()));
 }
 
@@ -63,14 +63,20 @@ public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Face
 
     public Fin<Seq<Point3d>> Poles(Tolerances tolerances, Point3d centre) {
         Point3d inside = Middle(Points);
-        return Products.Each(Facets.Map(facet => facet.Map(at => Points[at]).Strict()), (corners, index) =>
-                from normal in FacetNormal(corners, index)
-                let middle = Middle(corners)
-                let outward = normal * double.Sign(normal * (middle - inside))
-                let distance = outward * (middle - centre)
-                from clear in Fault.Unless(distance > tolerances.Absolute, RhinoReason.OutOfRange, distance, index)
-                select centre + outward * distance)
-            .Map(feet => Conversions.Rows(Point3d.CullDuplicates(feet, tolerances.Absolute)).Map(foot => centre + (foot - centre) / centre.DistanceToSquared(foot)).Strict());
+        return Products.Each(Facets, (facet, index) => {
+            Seq<Point3d> corners = facet.Map(at => Points[at]).Strict();
+            Point3d origin = corners[0];
+            Seq<Vector3d> spokes = corners.Tail.Map(corner => corner - origin).Strict();
+            Vector3d area = spokes.Zip(spokes.Tail).Fold(Vector3d.Zero, static (sum, pair) => sum + Vector3d.CrossProduct(pair.First, pair.Second));
+            double length = area.Length;
+            return from valid in Fault.Unless(length > RhinoMath.SqrtEpsilon * spokes.Max(static spoke => spoke.SquareLength), RhinoReason.Invalid, corners.Count, index)
+                   let middle = Middle(corners)
+                   let outward = area * (double.Sign(area * (middle - inside)) / length)
+                   let distance = outward * (middle - centre)
+                   from clear in Fault.Unless(distance > tolerances.Absolute, RhinoReason.OutOfRange, distance, index)
+                   select Point3d.Origin + outward * distance;
+        }).Map(feet => Conversions.Rows(Point3d.CullDuplicates(feet, tolerances.Absolute))
+            .Map(foot => centre + new Vector3d(foot) / Point3d.Origin.DistanceToSquared(foot)).Strict());
     }
 
     public IO<HullMesh> Polar(Conditions conditions, ConvexHull hull, Point3d centre)
@@ -79,26 +85,27 @@ public sealed record HullMesh(Mesh Mesh, Seq<Point3d> Points, Seq<Seq<int>> Face
     // --- [CONSTRUCTION]
 
     public static IO<HullMesh> Validated(Seq<Point3d> points, Seq<Seq<int>> facets)
-        => from valid in IO.lift(() => Products.Each(facets, (facet, index) =>
-               Fault.Unless(facet.Count >= 3 && facet.ForAll(at => at >= 0 && at < points.Count), RhinoReason.OutOfRange, facet.Count, index)))
-           from mesh in Products.Transfer(static () => new Mesh(), mesh =>
-               from vertices in IO.lift(() => mesh.Vertices.AddVertices(points))
-               from faces in IO.lift(Unit () => facets.Iter(facet => ignore(facet.Count switch {
-                   3 => mesh.Faces.AddFace(facet[0], facet[1], facet[2]),
-                   4 => mesh.Faces.AddFace(facet[0], facet[1], facet[2], facet[3]),
-                   _ => mesh.Ngons.AddNgon(MeshNgon.Create([.. facet], [.. Enumerable.Range(1, facet.Count - 2).Select(at => mesh.Faces.AddFace(facet[0], facet[at], facet[at + 1]))])),
-               })))
-               from made in Products.Of(() => mesh)
-               select made)
+        => from valid in IO.lift(() => Products.Each(facets, (Seq<int> facet, int index) =>
+               Fault.Unless(facet.Count >= 3 && facet.ForAll((int at) => at >= 0 && at < points.Count), RhinoReason.OutOfRange, facet, index)))
+           from mesh in Products.Transfer(static () => new Mesh(), (Mesh mesh) => Filled(mesh, points, facets))
            select new HullMesh(mesh, points, facets);
 
-    // --- [MEASURES]
+    private static IO<Mesh> Filled(Mesh mesh, Seq<Point3d> points, Seq<Seq<int>> facets)
+        => from vertices in IO.lift(() => mesh.Vertices.AddVertices(points))
+           from faces in IO.lift(() => Products.Each(facets, (Seq<int> facet, int index) => Faced(mesh, facet, index)))
+           from made in Products.Of(() => mesh)
+           select made;
 
-    private static Point3d Middle(Seq<Point3d> points) => points.Fold(Point3d.Origin, static (sum, point) => sum + point) / points.Count;
-
-    private static Fin<Vector3d> FacetNormal(Seq<Point3d> corners, int index) {
-        Seq<Vector3d> spokes = corners.Tail.Map(corner => corner - corners[0]).Strict();
-        Vector3d area = spokes.Zip(spokes.Tail).Fold(Vector3d.Zero, static (sum, pair) => sum + Vector3d.CrossProduct(pair.First, pair.Second));
-        return area.Length > RhinoMath.SqrtEpsilon * spokes.Fold(0d, static (held, spoke) => double.Max(held, spoke.SquareLength)) ? area / area.Length : Fault.Of(RhinoReason.Invalid, corners.Count, index);
+    private static Fin<Unit> Faced(Mesh mesh, Seq<int> facet, int index) {
+        int[] added = mesh.Faces.AddFaces(facet.Count switch {
+            3 => [new MeshFace(facet[0], facet[1], facet[2])],
+            4 => [new MeshFace(facet[0], facet[1], facet[2], facet[3])],
+            _ => Enumerable.Range(1, facet.Count - 2).Select(at => new MeshFace(facet[0], facet[at], facet[at + 1])),
+        });
+        return Fault.Unless(added.All(static face => face >= 0) && (facet.Count <= 4 || mesh.Ngons.AddNgon(MeshNgon.Create([.. facet], added)) >= 0),
+            RhinoReason.Declined, facet, index);
     }
+
+    private static Point3d Middle(Seq<Point3d> points)
+        => points.IsEmpty ? Point3d.Unset : points[0] + points.Tail.Fold(Vector3d.Zero, (sum, point) => sum + (point - points[0])) / points.Count;
 }

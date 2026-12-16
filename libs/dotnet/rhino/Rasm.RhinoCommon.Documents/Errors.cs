@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Commands;
 
@@ -36,39 +35,41 @@ public sealed partial class RhinoReason : IFaultReason {
 
 public static class RhinoResults {
 
-    private static readonly Seq<Result> s_precedence = [Result.ExitRhino, Result.Cancel, Result.Nothing, Result.UnknownCommand];
-
-    private static readonly FrozenDictionary<RhinoReason, Result> s_endings =
-        s_precedence.Choose(static result => result.ToFin(result) is Fin<Unit>.Fail(Fault<RhinoReason> fault) ? fault.Reason.Map(reason => KeyValuePair.Create(reason, result)) : None)
-            .ToFrozenDictionary();
+    private static readonly Seq<(Result Status, Option<RhinoReason> Reason)> s_endings = [
+        (Result.ExitRhino, Some(RhinoReason.Exited)),
+        (Result.Cancel, None),
+        (Result.Nothing, Some(RhinoReason.Nothing)),
+        (Result.UnknownCommand, Some(RhinoReason.Unknown)),
+    ];
 
     extension(Result result) {
         public Fin<Unit> ToFin(object subject)
             => Conversions.Known(result).Bind(known => known switch {
                 Result.Success => Fin.Succ(unit),
                 Result.Cancel or Result.CancelModelessDialog => Errors.Cancelled,
-                Result.Nothing => Fault.Of(RhinoReason.Nothing, subject),
-                Result.ExitRhino => Fault.Of(RhinoReason.Exited, subject),
-                Result.UnknownCommand => Fault.Of(RhinoReason.Unknown, subject),
                 Result.Failure => Fault.Of(RhinoReason.Declined, subject),
+                Result.ExitRhino or Result.Nothing or Result.UnknownCommand =>
+                    new Fault<RhinoReason>(subject, s_endings.First(ending => ending.Status == known).Reason),
             });
     }
 
     extension(Fin<Unit> outcome) {
         public Fin<Result> ToResult()
-            => outcome.Map(static _ => Result.Success).BindFail(static error => s_precedence.Find(toHashSet(error.AsIterable().Choose(Ending)).Contains).ToFin(error));
+            => outcome.Map(static _ => Result.Success).BindFail(Ending);
     }
 
     extension(IO<Unit> effect) {
-        public IO<Result> ToResult() => effect.Map(static _ => Result.Success).Catch(static error => IO.lift(Fin.Fail<Unit>(error).ToResult())).As();
+        public IO<Result> ToResult() => effect.Map(static _ => Result.Success).Catch(static error => IO.lift(Ending(error))).As();
     }
 
     extension(Error error) {
-        public bool EndsCommand => error.AsIterable().Exists(static leaf => Reason(leaf).IsSome);
+        public bool EndsCommand => error.AsIterable().Exists(static leaf => leaf is Fault<RhinoReason> fault &&
+            fault.Reason.IsSome && s_endings.Exists(ending => ending.Reason == fault.Reason));
     }
 
-    private static Option<Result> Ending(Error leaf) => Reason(leaf) || Conversions.Present(leaf.Is(Errors.Cancelled), Result.Cancel);
-
-    private static Option<Result> Reason(Error leaf)
-        => leaf.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault ? fault.Reason.Bind(static reason => s_endings.TryGetValue(reason, out Result result) ? Some(result) : None) : None;
+    private static Fin<Result> Ending(Error error) {
+        HashSet<RhinoReason> reasons = toHashSet(error.AsIterable().Choose(static leaf => leaf is Fault<RhinoReason> { Reason: var reason } ? reason : None));
+        return s_endings.Find(ending => ending.Reason.Match(Some: reasons.Contains, None: () => error.Is(Errors.Cancelled)))
+            .Map(static ending => ending.Status).ToFin(error);
+    }
 }

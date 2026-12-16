@@ -24,7 +24,6 @@ internal sealed class AppKitHostView : NSView {
     private readonly NSGlassEffectContainerView _merged = new() { AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable };
     private Option<CADisplayLink> _link;
     private Option<EnvIO> _watched;
-    private bool _frames;
 
     internal AppKitHostView(AppKitPaneHost host) : base(CGRect.Empty) {
         _host = host;
@@ -50,30 +49,39 @@ internal sealed class AppKitHostView : NSView {
 
     // --- [FRAMES]
 
-    internal Unit Running(bool frames) {
-        _frames = frames;
-        return _link.Iter(link => link.Paused = !frames);
-    }
+    internal void Scheduled() => _link.Iter(link => link.Paused = !_host.Exists(static host => host.Running));
 
     [Export("ticked:")]
     public void Ticked(CADisplayLink link) => _host.Iter(host => host.Ticked(link.TargetTimestamp));
 
+    private void Detached() {
+        _watched.Iter(static held => held.Dispose());
+        _link.Iter(static held => {
+            held.Invalidate();
+            held.Dispose();
+        });
+        (_watched, _link) = (None, None);
+    }
+
     public override void ViewDidMoveToWindow() {
         base.ViewDidMoveToWindow();
-        _watched.Iter(static held => held.Dispose());
-        _link.Iter(static held => held.Invalidate());
+        Detached();
         _watched = Optional(Window).Map(window => {
             EnvIO scope = EnvIO.New(token: CancellationToken.None);
+            ignore(use(() => NSNotificationCenter.DefaultCenter.AddObserver(NSWindow.DidChangeScreenNotification, _ => {
+                _host.Iter(static host => host.Appeared());
+                Staged();
+            }, window)).Run(scope));
             ignore(Seq(NSWindow.DidBecomeKeyNotification, NSWindow.DidResignKeyNotification, NSWindow.DidMiniaturizeNotification, NSWindow.DidDeminiaturizeNotification, NSWindow.DidChangeBackingPropertiesNotification, s_occluded)
                 .Traverse(name => use(() => NSNotificationCenter.DefaultCenter.AddObserver(name, _ => Staged(), window))).As().Run(scope));
             return scope;
         });
         _link = Optional(Window).Map(_ => {
             CADisplayLink link = GetDisplayLink(this, new Selector("ticked:"));
-            link.Paused = !_frames;
             link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
             return link;
         });
+        Scheduled();
         Staged();
     }
 
@@ -98,38 +106,36 @@ internal sealed class AppKitHostView : NSView {
 
     // --- [INPUT]
 
-    public override NSView? HitTest(CGPoint aPoint)
-        => _host.Bind(static host => Optional(NSApplication.SharedApplication.CurrentEvent).Map(current => (Host: host, Current: current))).Match(
-            Some: held => held.Host.Scrolled(held.Current, () => Tested(aPoint)),
-            None: () => Tested(aPoint));
-
-    private NSView? Tested(CGPoint aPoint)
-        => base.HitTest(aPoint) switch {
-            AppKitPaneView pane when pane.Takes(
-                pane.ConvertPointFromView(aPoint, Superview),
-                Optional(NSApplication.SharedApplication.CurrentEvent).Map(static held => held.Type switch {
-                    NSEventType.LeftMouseDown => PointerButton.Primary.Takes,
-                    NSEventType.RightMouseDown => PointerButton.Secondary.Takes,
-                    NSEventType.OtherMouseDown => PointerButton.Auxiliary.Takes,
-                    NSEventType.ScrollWheel => Touches.Scroll,
-                    NSEventType.Magnify or NSEventType.SmartMagnify or NSEventType.Rotate or NSEventType.BeginGesture or NSEventType.EndGesture => Touches.Magnify,
-                    _ => Touches.None,
-                }).IfNone(Touches.None)) => pane,
-            AppKitPaneView => null,
-            NSView found when Paned(found) => found,
-            _ => null,
+    public override NSView? HitTest(CGPoint aPoint) {
+        NSEvent? current = NSApplication.SharedApplication.CurrentEvent;
+        Touches needed = current?.Type switch {
+            NSEventType.LeftMouseDown => PointerButton.Primary.Takes,
+            NSEventType.RightMouseDown => PointerButton.Secondary.Takes,
+            NSEventType.OtherMouseDown => PointerButton.Auxiliary.Takes,
+            NSEventType.ScrollWheel => Touches.Scroll,
+            NSEventType.Magnify or NSEventType.SmartMagnify or NSEventType.Rotate or NSEventType.BeginGesture or NSEventType.EndGesture => Touches.Magnify,
+            _ => Touches.None,
         };
+        NSView? Tested()
+            => base.HitTest(aPoint) switch {
+                AppKitPaneView pane => pane.Takes(pane.ConvertPointFromView(aPoint, Superview), needed) ? pane : null,
+                NSView found when Paned(found) => found,
+                _ => null,
+            };
 
-    public override bool PerformKeyEquivalent(NSEvent theEvent) => _host.Exists(host => host.Chorded(this, theEvent)) || base.PerformKeyEquivalent(theEvent);
+        return current is { Type: NSEventType.ScrollWheel }
+            ? _host.Match(Some: host => host.Scrolled(current, Tested), None: Tested)
+            : Tested();
+    }
+
+    public override bool PerformKeyEquivalent(NSEvent theEvent) => _host.Exists(host => host.Chorded(theEvent, this)) || base.PerformKeyEquivalent(theEvent);
 
     private static bool Paned(NSView found) => Optional(found.Superview).Exists(static parent => parent is AppKitPaneView || Paned(parent));
 
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing) {
-        _watched.Iter(static held => held.Dispose());
-        _link.Iter(static held => held.Invalidate());
-        (_watched, _link) = (None, None);
+        Detached();
         base.Dispose(disposing);
     }
 }

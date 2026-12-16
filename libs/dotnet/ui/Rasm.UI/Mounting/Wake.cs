@@ -42,15 +42,11 @@ internal sealed record Countdown(NodaTime.Duration Left, Option<NodaTime.Duratio
     internal bool Elapsed(NodaTime.Duration now) => Deadline.Exists(deadline => deadline <= now);
 
     internal Countdown Held(bool held, NodaTime.Duration now)
-        => Deadline.Map(deadline => deadline - now).Match(
-            Some: left => (held, left > NodaTime.Duration.Zero) switch {
-                (true, true) => new Countdown(left, None),
-                _ => this,
-            },
-            None: () => (held, Left > NodaTime.Duration.Zero) switch {
-                (false, true) => Started(Left, now),
-                _ => this,
-            });
+        => (held, Since.IsSome) switch {
+            (true, true) => Deadline.Filter(due => due > now).Map(due => new Countdown(due - now, None)).IfNone(this),
+            (false, false) when Left > NodaTime.Duration.Zero => Started(Left, now),
+            _ => this,
+        };
 
     internal static Countdown Started(NodaTime.Duration left, NodaTime.Duration now) => new(left, Some(now));
 }
@@ -63,12 +59,12 @@ internal sealed record Timers {
     internal Option<(Seq<Key> Node, Countdown Countdown)> Rest { get; init; }
     internal Option<(Seq<Key> Node, Countdown Countdown)> Repeats { get; init; }
     internal Option<(Seq<Key> Node, Countdown Countdown)> Held { get; init; }
-    internal Option<Countdown> Chord { get; init; }
+    internal Option<NodaTime.Duration> Chord { get; init; }
 
     internal Option<NodaTime.Duration> Due
-        => (toSeq(Expiries.Values) + toSeq(Hovers.Values) + Rest.Map(static held => held.Countdown).ToSeq() + Repeats.Map(static held => held.Countdown).ToSeq() + Held.Map(static held => held.Countdown).ToSeq() + Chord.ToSeq())
-            .Choose(static countdown => countdown.Deadline)
-            .Min<Seq, NodaTime.Duration>();
+        => ((toSeq(Expiries.Values) + toSeq(Hovers.Values)).Choose(static countdown => countdown.Deadline)
+            + Seq(Rest, Repeats, Held).Choose(static timer => timer.Bind(static held => held.Countdown.Deadline))
+            + Chord.ToSeq()).Min<Seq, NodaTime.Duration>();
 
     internal Timers Rearmed(HitMap map, Option<(Key Pane, SKPoint At)> pointer, HashMap<Seq<Key>, NodaTime.Duration> hovering,
         Option<(Seq<Key> Node, NodaTime.Duration Wait)> resting, Option<(Seq<Key> Node, NodaTime.Duration Wait)> repeating, Option<(Seq<Key> Node, NodaTime.Duration Wait)> holding,
@@ -81,7 +77,7 @@ internal sealed record Timers {
             Rest = Armed(Rest, resting, now),
             Repeats = Armed(Repeats, repeating, now),
             Held = Armed(Held, holding, now),
-            Chord = chord.Map(static due => new Countdown(NodaTime.Duration.Zero, Some(due))),
+            Chord = chord,
         };
 
     internal Timers Elapsed(NodaTime.Duration now)
@@ -94,7 +90,7 @@ internal sealed record Timers {
             Rest = Rest.Filter(held => !held.Countdown.Elapsed(now)),
             Repeats = Repeats.Filter(held => !held.Countdown.Elapsed(now)),
             Held = Held.Filter(held => !held.Countdown.Elapsed(now)),
-            Chord = Chord.Filter(countdown => !countdown.Elapsed(now)),
+            Chord = Chord.Filter(due => due > now),
         };
 
     private static Option<(Seq<Key> Node, Countdown Countdown)> Armed(Option<(Seq<Key> Node, Countdown Countdown)> held, Option<(Seq<Key> Node, NodaTime.Duration Wait)> wanted, NodaTime.Duration now)

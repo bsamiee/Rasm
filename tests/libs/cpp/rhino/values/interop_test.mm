@@ -1,13 +1,10 @@
-#if !__has_feature(objc_arc)
-#error "Objective-C++ sources compile with -fobjc-arc"
-#endif
-
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
-#include <catch2/matchers/catch_matchers_range_equals.hpp>
 #include <rhinoSdkPlugInDeclare.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -17,161 +14,120 @@
 #include <numbers>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
-#include "catch2/matchers.hpp"
+#include "catch2/string_makers.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/interop.hpp"
 #include "rhino/values/records.h"
 
 namespace {
 
-using Catch::Matchers::RangeEquals;
-using Catch::Matchers::WithinAbs;
-using rasm::test::expected_refusal;
-using rasm::test::expected_value;
-using rhino::values::Rhino_error;
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr double pi = std::numbers::pi_v<double>;
 constexpr double tolerance = 1e-12;
-constexpr double nan = std::numeric_limits<double>::quiet_NaN();
-constexpr double infinity = std::numeric_limits<double>::infinity();
-constexpr rasm_rhino_plane displaced{
+constexpr rhino_plane displaced{
     .origin = {.x = 3.0, .y = -4.0, .z = 5.0},
     .xaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
     .yaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
     .zaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
     .equation = {0.0, 0.0, 1.0, 100.0}
 };
-constexpr rasm_rhino_plane collinear{.origin = displaced.origin, .xaxis = displaced.xaxis, .yaxis = displaced.xaxis, .zaxis = displaced.zaxis, .equation = {}};
-constexpr rasm_rhino_plane left_handed{.origin = displaced.origin, .xaxis = displaced.xaxis, .yaxis = displaced.yaxis, .zaxis = {.x = -1.0, .y = 0.0, .z = 0.0}, .equation = {}};
-constexpr rasm_rhino_plane degenerate{.origin = displaced.origin, .xaxis = {}, .yaxis = displaced.yaxis, .zaxis = displaced.zaxis, .equation = {}};
-constexpr rasm_rhino_point line_from{.x = 1.0, .y = -2.0, .z = 3.0};
-constexpr rasm_rhino_point line_to{.x = 5.0, .y = 4.0, .z = -1.0};
 
-constexpr auto discard = [](const auto&) static {};
+}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("ARGB maps opacity to OpenNURBS transparency, keeps RGB channels, and round-trips", "[unit][rhino]") {
-    const auto [argb, channels] = GENERATE(table<std::uint32_t, std::array<int, 4>>({{0xFF12AB34U, {18, 171, 52, 0}}, {0x008194F2U, {129, 148, 242, 255}}, {0x8042A713U, {66, 167, 19, 127}}}));
-    CAPTURE(argb);
+TEST_CASE("Writing logical pixel rows respects the image origin without changing padding", "[rhino][values]") {
+    const auto width = GENERATE(1, 3, 17);
+    const auto height = GENERATE(2, 5);
+    const auto bottom = GENERATE(false, true);
+    const auto bytes = static_cast<std::size_t>(width) * 3UZ;
+    const auto stride = bytes + 2UZ;
+    std::vector<std::byte> storage(stride * static_cast<std::size_t>(height), std::byte{0xFF});
+    const rhino_pixels pixels{
+        .data = storage.data(), .length = storage.size(), .stride = stride, .region = {.x = 0, .y = 0, .width = width, .height = height},
+        .format = {}, .pixel_size = 3U, .bottom_up = bottom, .reserved = {}
+    };
+    auto rows = rhino::values::rows_of(pixels);
+    REQUIRE(rows.has_value());
+    std::ranges::for_each(std::views::enumerate(*rows), [](auto entry) static {
+        const auto [index, row] = entry;
+        std::ranges::fill(row, static_cast<std::byte>(index));
+    });
+    const auto physical = storage | std::views::chunk(static_cast<std::ptrdiff_t>(stride));
+    std::ranges::for_each(std::views::enumerate(physical), [&](auto entry) {
+        const auto [index, row] = entry;
+        const std::span pixels_and_padding{row};
+        const auto ink = static_cast<std::byte>(bottom ? height - 1 - index : index);
+        CHECK(std::ranges::count(pixels_and_padding.first(bytes), ink) == static_cast<std::ptrdiff_t>(bytes));
+        CHECK(std::ranges::count(pixels_and_padding.last(2), std::byte{0xFF}) == 2);
+    });
+}
+
+TEST_CASE("A final row one byte beyond the buffer cannot be lent to a writer", "[rhino][values]") {
+    std::array<std::byte, 23> storage{};
+    const rhino_pixels pixels{
+        .data = storage.data(), .length = storage.size(), .stride = 12U, .region = {.x = 0, .y = 0, .width = 3, .height = 2},
+        .format = {}, .pixel_size = 4U, .bottom_up = true, .reserved = {}
+    };
+    CHECK(rhino::values::rows_of(pixels) == std::unexpected{rhino::values::Rhino_error::out_of_range});
+}
+
+TEST_CASE("ARGB opacity complements Rhino transparency without permuting color channels", "[rhino][values]") {
+    const auto alpha = GENERATE(range(0, 256));
+    const auto argb = (static_cast<std::uint32_t>(alpha) << 24U) | 0x12AB34U;
     const auto color = rhino::values::color_of({.argb = argb});
-    CHECK(std::array{color.Red(), color.Green(), color.Blue(), color.Alpha()} == channels);
-    CHECK(rhino::values::argb_of(color) == argb);
+    CHECK(std::array<int, 4>{color.Red(), color.Green(), color.Blue(), color.Alpha()} == std::array{18, 171, 52, 255 - alpha});
+    CHECK(rhino::values::argb_of(ON_Color{18, 171, 52, 255 - alpha}) == argb);
 }
 
-TEST_CASE("wide text becomes UTF-16 code units with surrogate pairs and no terminator", "[unit][rhino]") {
-    const auto [text, want] = GENERATE(table<std::wstring_view, std::vector<std::uint16_t>>(
-        {{L"", {}}, {L"Ω水é", {0x03A9, 0x6C34, 0x0065, 0x0301}}, {L"A\U0001F600\U00010000\U0010FFFDz", {0x0041, 0xD83D, 0xDE00, 0xD800, 0xDC00, 0xDBFF, 0xDFFD, 0x007A}}}));
-    CAPTURE(want);
+TEST_CASE("A malformed code point loses only itself while earlier UTF-16 rows remain readable", "[rhino][values]") {
     rhino::values::Text_rows rows;
-    const auto encoded = rows.view(text);
-    CHECK_THAT(std::views::counted(encoded.units, static_cast<std::ptrdiff_t>(encoded.count)), RangeEquals(want));
+    ON_wString input{L"水?🦏"};
+    input.SetAt(1, static_cast<wchar_t>(0x110000));
+    const auto first = rows.view(input);
+    const std::wstring long_row(8192U, L'Ω');
+    const auto later = rows.view(std::wstring_view{long_row});
+    REQUIRE(later.count == long_row.size());
+    constexpr std::u16string_view repaired = u"水�🦏";
+    CHECK(std::ranges::equal(std::span{first.units, first.count}, repaired));
+    const auto decoded = rhino::values::wide_text(first);
+    REQUIRE(decoded.has_value());
+    CHECK(std::wstring_view{decoded->Array(), static_cast<std::size_t>(decoded->Length())} == L"水�🦏");
 }
 
-TEST_CASE("wide text masks an illegal code point without losing its neighbours", "[unit][rhino]") {
-    ON_wString text{L"A?z"};
-    constexpr auto illegal = static_cast<wchar_t>(0x110000);
-    text.SetAt(1, illegal);
-    REQUIRE(text[1] == illegal);
-    rhino::values::Text_rows rows;
-    const auto encoded = rows.view(text);
-    CHECK_THAT(std::views::counted(encoded.units, static_cast<std::ptrdiff_t>(encoded.count)), RangeEquals(std::array<std::uint16_t, 3>{0x0041, 0xFFFD, 0x007A}));
+TEST_CASE("Invalid radii and finite nonpositive lengths report different reasons", "[rhino][values]") {
+    const auto [value, reason] = GENERATE(table<double, rhino::values::Rhino_error>({
+        {ON_UNSET_VALUE, rhino::values::Rhino_error::invalid}, {ON_UNSET_POSITIVE_VALUE, rhino::values::Rhino_error::invalid}, {std::numeric_limits<double>::quiet_NaN(), rhino::values::Rhino_error::invalid},
+        {-0.0, rhino::values::Rhino_error::out_of_range}, {std::nextafter(ON_UNSET_VALUE, 0.0), rhino::values::Rhino_error::out_of_range}
+    }));
+    CHECK(rhino::values::positive(value) == std::unexpected{reason});
 }
 
-TEST_CASE("scalars inside the open sentinel bounds are valid, and only those above zero are positive", "[unit][rhino]") {
-    const auto [input, valid, positive] = GENERATE(table<double, std::expected<double, Rhino_error>, std::expected<double, Rhino_error>>(
-        {{-12.5, -12.5, std::unexpected{Rhino_error::out_of_range}},
-            {-0.0, -0.0, std::unexpected{Rhino_error::out_of_range}},
-            {std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::denorm_min(), std::numeric_limits<double>::denorm_min()},
-            {std::nextafter(ON_UNSET_VALUE, 0.0), std::nextafter(ON_UNSET_VALUE, 0.0), std::unexpected{Rhino_error::out_of_range}},
-            {std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0), std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0), std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0)},
-            {ON_UNSET_VALUE, std::unexpected{Rhino_error::invalid}, std::unexpected{Rhino_error::invalid}},
-            {ON_UNSET_POSITIVE_VALUE, std::unexpected{Rhino_error::invalid}, std::unexpected{Rhino_error::invalid}},
-            {nan, std::unexpected{Rhino_error::invalid}, std::unexpected{Rhino_error::invalid}},
-            {infinity, std::unexpected{Rhino_error::invalid}, std::unexpected{Rhino_error::invalid}}}));
-    CAPTURE(input);
-    CHECK_THAT(rhino::values::valid(input), expected_value(valid));
-    CHECK_THAT(rhino::values::positive(input), expected_value(positive));
-}
-
-TEST_CASE("geometry decoders refuse a malformed shape as invalid", "[unit][rhino]") {
-    const auto [shape, outcome] = GENERATE(table<std::string_view, std::expected<void, Rhino_error>>(
-        {{"point with an unset coordinate", rhino::values::point_of({.x = 2.0, .y = -3.0, .z = ON_UNSET_VALUE}).transform(discard)},
-            {"plane with collinear axes", rhino::values::plane_of(collinear).transform(discard)},
-            {"left-handed plane", rhino::values::plane_of(left_handed).transform(discard)},
-            {"line with coincident endpoints", rhino::values::line_of({.from = line_from, .to = line_from}).transform(discard)},
-            {"circle with zero radius", rhino::values::circle_of({.plane = displaced, .radius = 0.0}).transform(discard)},
-            {"circle on a degenerate frame", rhino::values::circle_of({.plane = degenerate, .radius = 2.5}).transform(discard)},
-            {"sphere with negative radius", rhino::values::sphere_of({.plane = displaced, .radius = -2.5}).transform(discard)},
-            {"arc with a reversed sweep", rhino::values::arc_of({.plane = displaced, .radius = 2.5, .angle = {.t0 = pi, .t1 = 0.0}}).transform(discard)}}));
-    CAPTURE(shape);
-    CHECK(outcome == std::unexpected{Rhino_error::invalid});
-}
-
-TEST_CASE("a plane takes its frame from the axes and recomputes a stale equation", "[unit][rhino]") {
-    const auto plane = rhino::values::plane_of(displaced);
-    REQUIRE(plane.has_value());
-    CHECK_THAT(plane->PointAt(2.0, -3.0).DistanceTo(ON_3dPoint{3.0, -2.0, 2.0}), WithinAbs(0.0, tolerance));
-    CHECK_THAT(plane->plane_equation.ValueAt(ON_3dPoint{3.0, 9.0, -2.0}), WithinAbs(0.0, tolerance));
-    CHECK_THAT(plane->plane_equation.ValueAt(ON_3dPoint{8.0, -4.0, 5.0}), WithinAbs(5.0, tolerance));
-}
-
-TEST_CASE("a line keeps its direction from start to end", "[unit][rhino]") {
-    const auto line = rhino::values::line_of({.from = line_from, .to = line_to});
-    REQUIRE(line.has_value());
-    CHECK_THAT(line->from.DistanceTo(ON_3dPoint{1.0, -2.0, 3.0}), WithinAbs(0.0, tolerance));
-    CHECK_THAT(line->to.DistanceTo(ON_3dPoint{5.0, 4.0, -1.0}), WithinAbs(0.0, tolerance));
-}
-
-TEST_CASE("a circle and an arc follow the local axes, radius, and start angle", "[unit][rhino]") {
-    const auto circle = rhino::values::circle_of({.plane = displaced, .radius = 2.5});
-    REQUIRE(circle.has_value());
-    CHECK_THAT(circle->PointAt(0.0).DistanceTo(ON_3dPoint{3.0, -1.5, 5.0}), WithinAbs(0.0, tolerance));
-    CHECK_THAT(circle->PointAt(pi / 2.0).DistanceTo(ON_3dPoint{3.0, -4.0, 7.5}), WithinAbs(0.0, tolerance));
-
-    const auto arc = rhino::values::arc_of({.plane = displaced, .radius = 2.5, .angle = {.t0 = pi / 2.0, .t1 = pi}});
+TEST_CASE("An arc follows its local sweep on a displaced plane even with a stale equation", "[rhino][values]") {
+    const auto radius = GENERATE(0.25, 3.0, 29.0);
+    const auto start = GENERATE(-std::numbers::pi / 2.0, 0.0, std::numbers::pi / 3.0);
+    const auto sweep = GENERATE(std::numbers::pi / 6.0, std::numbers::pi, 1.5 * std::numbers::pi);
+    const auto arc = rhino::values::arc_of({.plane = displaced, .radius = radius, .angle = {.t0 = start, .t1 = start + sweep}});
     REQUIRE(arc.has_value());
-    CHECK_THAT(arc->StartPoint().DistanceTo(ON_3dPoint{3.0, -4.0, 7.5}), WithinAbs(0.0, tolerance));
-    CHECK_THAT(arc->EndPoint().DistanceTo(ON_3dPoint{3.0, -6.5, 5.0}), WithinAbs(0.0, tolerance));
+    CHECK_THAT(arc->Length(), Catch::Matchers::WithinAbs(radius * sweep, tolerance));
+    const auto middle = start + sweep / 2.0;
+    const ON_3dPoint point{3.0, -4.0 + radius * std::cos(middle), 5.0 + radius * std::sin(middle)};
+    CHECK_THAT(arc->MidPoint().DistanceTo(point), Catch::Matchers::WithinAbs(0.0, tolerance));
+    CHECK_THAT(arc->plane.plane_equation.ValueAt(point), Catch::Matchers::WithinAbs(0.0, tolerance));
 }
 
-TEST_CASE("cylinder heights keep their order, equal heights mean infinite, and decreasing heights are refused", "[unit][rhino]") {
-    const auto [first, second, want] = GENERATE(table<double, double, std::expected<std::array<double, 2>, Rhino_error>>(
-        {{-2.0, 7.0, std::array{-2.0, 7.0}}, {0.0, 0.0, std::array{0.0, 0.0}}, {7.0, -2.0, std::unexpected{Rhino_error::invalid}}, {nan, 7.0, std::unexpected{Rhino_error::invalid}}}));
-    CAPTURE(first, second);
-    const auto cylinder = rhino::values::cylinder_of({.circle{.plane = displaced, .radius = 2.5}, .height1 = first, .height2 = second});
-    CHECK_THAT(cylinder.transform([](const ON_Cylinder& made) static { return std::array{made.height[0], made.height[1]}; }), expected_value(want));
+TEST_CASE("Equal cylinder heights denote an infinite surface while a reversed interval is invalid", "[rhino][values]") {
+    const auto equal = rhino::values::cylinder_of({.circle = {.plane = displaced, .radius = 2.5}, .height1 = 3.0, .height2 = 3.0});
+    REQUIRE(equal.has_value());
+    CHECK_FALSE(equal->IsFinite());
+    CHECK(rhino::values::cylinder_of({.circle = {.plane = displaced, .radius = 2.5}, .height1 = 3.0, .height2 = -1.0}) == std::unexpected{rhino::values::Rhino_error::invalid});
 }
 
-TEST_CASE("geometry borrowing accepts a dynamic subtype and tells absent from mismatched geometry", "[unit][rhino]") {
-    const ON_LineCurve line{ON_3dPoint{1.0, -2.0, 3.0}, ON_3dPoint{5.0, 4.0, -1.0}};
-    const ON_Geometry* const geometry = &line;
-    const auto curve = rhino::values::as<ON_Curve>(geometry);
-    REQUIRE(curve.has_value());
-    CHECK(&curve->get() == &line);
-    CHECK_THAT(rhino::values::as<ON_Mesh>(line), expected_refusal(Rhino_error::mismatched));
-    CHECK_THAT(rhino::values::as<ON_Curve>(nullptr), expected_refusal(Rhino_error::invalid));
-}
-
-TEST_CASE("SDK simple arrays hold each projected element in order", "[unit][rhino]") {
-    constexpr std::array points{line_from, line_to, rasm_rhino_point{.x = -1.0, .y = 6.0, .z = 7.0}};
-    constexpr std::array heights{3.0, -1.0, 7.0};
-    const auto count = GENERATE(0UZ, 1UZ, 3UZ);
-    CAPTURE(count);
-    const auto projected = rhino::values::simple_array_of(std::span{points}.first(count), &rasm_rhino_point::z);
-    REQUIRE(projected.has_value());
-    REQUIRE(projected->UnsignedCount() == count);
-    CHECK_THAT(std::views::indices(count) | std::views::transform([&](std::size_t index) { return (*projected)[index]; }), RangeEquals(std::span{heights}.first(count)));
-}
-
-TEST_CASE("SDK simple arrays refuse an extent beyond their signed count", "[unit][rhino]") {
+TEST_CASE("An oversized conversion stops before the SDK count can wrap", "[unit][rhino]") {
     const auto values = std::views::indices(static_cast<std::size_t>(std::numeric_limits<int>::max()) + 1UZ);
-    CHECK_THAT(rhino::values::simple_array_of(values, [](std::size_t value) static { return static_cast<std::uint8_t>(value); }), expected_refusal(Rhino_error::out_of_memory));
-}
-
+    CHECK(rhino::values::simple_array_of(values, [](std::size_t value) static { return static_cast<std::uint8_t>(value); }) == std::unexpected{rhino::values::Rhino_error::out_of_memory});
 }

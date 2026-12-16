@@ -18,21 +18,15 @@ auto open_context(const std::filesystem::path& metallib, std::function<std::chro
 
 auto extent_of(const benchmark::State& state) -> Extent { return {.width = static_cast<std::uint32_t>(state.range(0)), .height = static_cast<std::uint32_t>(state.range(1))}; }
 
-auto sized(benchmark::Benchmark& registered, std::span<const std::array<std::int64_t, 2>> sizes) -> void {
-    std::ranges::for_each(sizes, [&registered](const auto& size) {
+auto sized(benchmark::Benchmark& registered, std::optional<Parameter> parameter, std::span<const std::array<std::int64_t, 2>> sizes) -> void {
+    const auto values = parameter.transform([](Parameter axis) { return axis.values | std::ranges::to<std::vector>(); });
+    std::ranges::for_each(sizes, [&](const auto& size) {
         const auto& [width, height] = size;
-        registered.ArgPair(width, height);
+        values ? registered.ArgsProduct({{width}, {height}, *values}) : registered.ArgPair(width, height);
     });
-    registered.ArgNames({"width", "height"})->UseManualTime()->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN);
-}
-
-auto sized_with_param(benchmark::Benchmark& registered, std::string_view param_name, std::span<const std::int64_t> values, std::span<const std::array<std::int64_t, 2>> sizes) -> void {
-    const std::vector<std::int64_t> param_values{values.begin(), values.end()};
-    std::ranges::for_each(sizes, [&registered, &param_values](const auto& size) {
-        const auto& [width, height] = size;
-        registered.ArgsProduct({{width}, {height}, param_values});
-    });
-    registered.ArgNames({"width", "height", std::string{param_name}})->UseManualTime()->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN);
+    auto names = std::vector<std::string>{"width", "height"};
+    std::ranges::for_each(parameter, [&](Parameter axis) { names.emplace_back(axis.name); });
+    registered.ArgNames(names)->UseManualTime()->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN);
 }
 
 }

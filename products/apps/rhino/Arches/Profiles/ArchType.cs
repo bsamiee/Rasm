@@ -57,8 +57,8 @@ internal sealed partial class ArchType {
     private static readonly Complex s_persian = new(0.5, -double.Sqrt(0.5));
     private static readonly double s_persianRise = ArchProfile.Of(Strokes.Haunched(0.5 - double.Sqrt(0.5), s_persian)).Rise;
     private static readonly double s_square = double.Sqrt(double.Pow(double.Sqrt(0.5) + 0.25, 2d) - 0.0625) - 0.5;
-    private static readonly Limit s_flattest = Limit.Of(0.01, ArchReason.Sunk);
     private static readonly Limit s_halfCircle = Limit.Of(0.5, ArchReason.HalfCirclePassed);
+    private static readonly Limit s_chained = Limit.Of(0.05, ArchReason.Sunk);
     private static readonly double s_steepest = (1d + double.Sqrt(2d)) / 2d;
     private static readonly Option<(Limit Low, Limit High)> s_ogee = Between(Limit.Of(0.5, ArchReason.HaunchSinks), Limit.Of(s_steepest, ArchReason.HaunchStraightens));
     private static readonly Seq<ArchCrown> s_eitherCrown = [ArchCrown.Rounded, ArchCrown.Pointed];
@@ -89,7 +89,7 @@ internal sealed partial class ArchType {
         Landmarks = [new(0.5, "Half circle")],
     };
     public static readonly ArchType Segmental = new(nameof(Segmental), ArchFamily.Circular, "Circle segment rising less than half the span", static (_, _, rise) => ArchProfile.Of(Strokes.Centered(0d, rise))) {
-        Rises = Between(s_flattest, s_halfCircle),
+        Rises = Between(Limit.Of(0.02, ArchReason.Sunk), s_halfCircle),
         Start = Segment(120d),
         Landmarks = [new(Segment(60d), "Sixth of a circle"), new(Segment(90d), "Quarter circle"), new(Segment(120d), "Third of a circle")],
         Construction = static profile => [SettingOut.Opening(profile.Arcs[0])],
@@ -155,7 +155,7 @@ internal sealed partial class ArchType {
     };
     [Display(Name = "Reverse Ogee")]
     public static readonly ArchType ReverseOgee = new(nameof(ReverseOgee), ArchFamily.Ogee, "Hollow haunches turning into a rounded crown", static (_, _, rise) => ArchProfile.Of(Strokes.ReverseOgee(rise))) {
-        Rises = Between(s_flattest, Limit.Of(0.5, ArchReason.HaunchFolds)),
+        Rises = Between(Limit.Of(0.04, ArchReason.Sunk), Limit.Of(0.5, ArchReason.HaunchFolds)),
         Start = 1d / 3d,
         Landmarks = [s_fourth, s_third, new(0.5, "Two quarter circles")],
         Construction = static profile => [
@@ -186,11 +186,11 @@ internal sealed partial class ArchType {
     };
     public static readonly ArchType Depressed = new(nameof(Depressed), ArchFamily.ThreeCentered, "Three arcs at a chosen rise below half the span", static (_, _, rise) => ArchProfile.Of(
         rise.AlmostEqualRelative(0.5, 1e-9) ? Strokes.Centered(0d, 0.5) : Strokes.ThreeCentered(rise))) {
-        Rises = Between(s_flattest, Limit.Of(0.5, ArchReason.HalfEllipse)), Start = 1d / 3d, Landmarks = [s_fourth, s_third], Construction = SettingOut.LaidOff,
+        Rises = Between(Limit.Of(0.04, ArchReason.Sunk), Limit.Of(0.5, ArchReason.HalfEllipse)), Start = 1d / 3d, Landmarks = [s_fourth, s_third], Construction = SettingOut.LaidOff,
     };
     [Display(Name = "Pseudo-Elliptical")]
     public static readonly ArchType PseudoElliptical = new(nameof(PseudoElliptical), ArchFamily.ThreeCentered, "Five arcs that follow an ellipse, so every joint has a center", static (_, _, rise) => ArchProfile.Of(Strokes.FiveCentered(rise))) {
-        Rises = Between(s_flattest, Limit.Of(0.5, ArchReason.HalfEllipse)),
+        Rises = Between(Limit.Of(0.04, ArchReason.Sunk), Limit.Of(0.5, ArchReason.HalfEllipse)),
         Start = 1d / 3d,
         Landmarks = [s_fourth, s_third],
         Construction = static profile => [
@@ -249,13 +249,13 @@ internal sealed partial class ArchType {
     // --- [CATENARY]
 
     public static readonly ArchType Catenary = new(nameof(Catenary), ArchFamily.Catenary, "Curve of a hanging chain, turned over", static (_, _, rise) => Strokes.Catenary(rise)) {
-        Rises = Between(s_flattest, double.PositiveInfinity), Start = 0.5, Landmarks = [new(Strokes.LightestChain, "Least force at the foot"), s_half, s_whole], Construction = SettingOut.Chain,
+        Rises = Between(s_chained, double.PositiveInfinity), Start = 0.5, Landmarks = [new(Strokes.LightestChain, "Least force at the foot"), s_half, s_whole], Construction = SettingOut.Chain,
     };
     public static readonly ArchType Parabolic = new(nameof(Parabolic), ArchFamily.Catenary, "Parabola at a chosen rise", static (_, _, rise) => Strokes.Parabola(rise)) {
-        Rises = Between(s_flattest, double.PositiveInfinity), Start = 0.5, Landmarks = [new(0.25, "Focus on the springing line"), s_half, s_whole], Construction = SettingOut.Strings,
+        Rises = Between(s_chained, double.PositiveInfinity), Start = 0.5, Landmarks = [new(0.25, "Focus on the springing line"), s_half, s_whole], Construction = SettingOut.Strings,
     };
     public static readonly ArchType Elliptical = new(nameof(Elliptical), ArchFamily.Catenary, "Half ellipse at a chosen rise", static (_, _, rise) => Strokes.Ellipse(rise)) {
-        Rises = Between(s_flattest, double.PositiveInfinity), Start = 1d / 3d, Landmarks = [s_fourth, s_third, new(0.5, "Half circle"), s_whole], Construction = SettingOut.Pins,
+        Rises = Between(s_chained, double.PositiveInfinity), Start = 1d / 3d, Landmarks = [s_fourth, s_third, new(0.5, "Half circle"), s_whole], Construction = SettingOut.Pins,
     };
 
     // --- [FLAT]

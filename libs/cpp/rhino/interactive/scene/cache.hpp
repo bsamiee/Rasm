@@ -193,7 +193,7 @@ struct Solid {
 
 struct Scale {
     ON_Interval range;
-    rasm_rhino_scale_curve curve{};
+    rhino_scale_curve curve{};
     bool mirrored{};
 
     auto side_of(double value) const -> ON_Interval {
@@ -204,32 +204,32 @@ struct Scale {
 
     auto warped(double value) const -> double {
         switch (curve.kind) {
-        case rasm_rhino_scale_curve_kind_linear:
-        case rasm_rhino_scale_curve_kind_periodic:
+        case rhino_scale_curve_kind_linear:
+        case rhino_scale_curve_kind_periodic:
             return value;
-        case rasm_rhino_scale_curve_kind_logarithmic:
+        case rhino_scale_curve_kind_logarithmic:
             return std::log(value);
-        case rasm_rhino_scale_curve_kind_symmetric_logarithmic:
+        case rhino_scale_curve_kind_symmetric_logarithmic:
             return std::copysign(std::log1p(std::fabs(value) / curve.parameter), value);
-        case rasm_rhino_scale_curve_kind_power:
+        case rhino_scale_curve_kind_power:
             return std::copysign(std::pow(std::fabs(value), curve.parameter), value);
         }
-        __builtin_verbose_trap("scene", "scale curve outside rasm_rhino_scale_curve_kind");
+        __builtin_verbose_trap("scene", "scale curve outside rhino_scale_curve_kind");
     }
 
     auto unwarped(double warp) const -> double {
         switch (curve.kind) {
-        case rasm_rhino_scale_curve_kind_linear:
-        case rasm_rhino_scale_curve_kind_periodic:
+        case rhino_scale_curve_kind_linear:
+        case rhino_scale_curve_kind_periodic:
             return warp;
-        case rasm_rhino_scale_curve_kind_logarithmic:
+        case rhino_scale_curve_kind_logarithmic:
             return std::exp(warp);
-        case rasm_rhino_scale_curve_kind_symmetric_logarithmic:
+        case rhino_scale_curve_kind_symmetric_logarithmic:
             return std::copysign(curve.parameter * std::expm1(std::fabs(warp)), warp);
-        case rasm_rhino_scale_curve_kind_power:
+        case rhino_scale_curve_kind_power:
             return std::copysign(std::pow(std::fabs(warp), 1.0 / curve.parameter), warp);
         }
-        __builtin_verbose_trap("scene", "scale curve outside rasm_rhino_scale_curve_kind");
+        __builtin_verbose_trap("scene", "scale curve outside rhino_scale_curve_kind");
     }
 
     auto reach() const -> ON_Interval { return ON_Interval{warped(range[0]), warped(range[1])}; }
@@ -244,7 +244,7 @@ struct Scale {
     auto wrapped(double value) const -> double {
         const double period = curve.parameter;
         const ON_Interval side = side_of(value);
-        return curve.kind == rasm_rhino_scale_curve_kind_periodic && std::isnormal(period) ? value - (period * std::floor((value - range.Min()) / period)) : std::clamp(value, side.Min(), side.Max());
+        return curve.kind == rhino_scale_curve_kind_periodic && std::isnormal(period) ? value - (period * std::floor((value - range.Min()) / period)) : std::clamp(value, side.Min(), side.Max());
     }
 };
 
@@ -296,9 +296,10 @@ struct Placement {
     double shown{};
     double opacity{};
     std::uint32_t copies{};
-    rasm_rhino_style_state state{};
+    rhino_style_state state{};
     bool visible{};
     bool crowded{};
+    bool seen{true};
 };
 
 struct Option {
@@ -324,6 +325,7 @@ struct Candidate {
     std::int32_t priority{};
     Claim claim{};
     Verdict verdict{};
+    bool stands{};
 };
 
 constexpr auto text_key_of(const Candidate& held) noexcept -> std::uint64_t {
@@ -377,13 +379,6 @@ struct Refresh_key {
     Projection view;
 };
 
-struct Labeled {
-    unsigned int serial;
-    std::uint64_t refreshes;
-
-    auto operator==(const Labeled&) const -> bool = default;
-};
-
 struct Evaluation {
     std::vector<Memo> memos;
     std::vector<double> stack;
@@ -402,7 +397,7 @@ struct Evaluation {
     ON_Xform screen{};
     Clock::time_point at{};
     std::optional<Refresh_key> refreshed{};
-    std::optional<Labeled> labeled{};
+    std::optional<std::uint64_t> labeled{};
     std::uint64_t refreshes{};
     std::uint64_t revision{};
     std::uint64_t sampled_revision{};
@@ -410,6 +405,7 @@ struct Evaluation {
     double point_size{};
     unsigned int viewport{};
     std::optional<unsigned int> redraw_frame{};
+    std::optional<unsigned int> sighted{};
     bool dark{};
     bool complete{};
     bool fading{};
@@ -421,13 +417,15 @@ struct Evaluation {
 
     auto forget() -> void {
         remember();
+        labeled.reset();
         bounds.reset();
         frame.reset();
+        sighted.reset();
     }
 };
 
 struct Look {
-    std::reference_wrapper<const rasm_rhino_style> row;
+    std::reference_wrapper<const rhino_style> row;
     ON_Color fill;
     ON_Color stroke;
     ON_Color ink;
@@ -468,7 +466,7 @@ public:
 
     auto rows() const noexcept -> const Rows&;
 
-    auto row() const noexcept -> const rasm_rhino_part&;
+    auto row() const noexcept -> const rhino_part&;
 
     auto evaluation() const noexcept -> Evaluation& { return evaluation_; }
 
@@ -485,7 +483,7 @@ public:
 
 struct Selection {
     std::optional<std::uint32_t> inputs{};
-    std::optional<rasm_rhino_range> parts{};
+    std::optional<rhino_range> parts{};
     Depth depth{};
     bool responsive{};
 };
@@ -562,7 +560,7 @@ inline auto shades(const CDisplayPipelineMaterial& material, const ON_Color& fil
     return visible(fill) && (material.m_FrontMaterial.m_textures.Count() == 0 || model.IsSimilarity() != 0);
 }
 
-auto parts_of(const List_snapshot& list, const Selection& selection) noexcept -> rasm_rhino_range;
+auto parts_of(const List_snapshot& list, const Selection& selection) noexcept -> rhino_range;
 
 auto is_selected(const Reader& reader, const Selection& selection) -> bool;
 
@@ -570,15 +568,15 @@ auto is_animating(const List_snapshot& list, const Evaluation& evaluation, Clock
 
 auto is_disabled(const List_snapshot& list, std::uint32_t part) -> bool;
 
-auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction, std::span<const double> values = {}) -> rasm_rhino_style_state;
+auto state_of(const List_snapshot& list, std::uint32_t part, const Interaction& interaction, std::span<const double> values = {}) -> rhino_style_state;
 
-auto change_of(const List_snapshot& list, std::uint32_t part, rasm_rhino_style_state from, rasm_rhino_style_state to, Clock::time_point now) -> std::optional<Change>;
+auto change_of(const List_snapshot& list, std::uint32_t part, rhino_style_state from, rhino_style_state to, Clock::time_point now) -> std::optional<Change>;
 
 auto record(List& list, std::uint32_t part, const Change& change) -> void;
 
-auto progress(const rasm_rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double>;
+auto progress(const rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double>;
 
-auto span_of(const rasm_rhino_transition& transition) -> double;
+auto span_of(const rhino_transition& transition) -> double;
 
 auto engaged(const Reader& reader) -> bool;
 
@@ -602,23 +600,25 @@ auto frame_serial() -> unsigned int;
 
 auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&>;
 
-auto evaluate(const Reader& reader, const rasm_rhino_scalar& scalar) noexcept [[clang::nonallocating]] -> double;
+auto sight(const List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void;
 
-auto place_of(const Reader& reader, const rasm_rhino_place& place) -> ON_3dPoint;
+auto evaluate(const Reader& reader, const rhino_scalar& scalar) noexcept [[clang::nonallocating]] -> double;
 
-auto frame_at(const Reader& reader, const rasm_rhino_plane& axes, const rasm_rhino_place& origin) -> ON_Plane;
+auto place_of(const Reader& reader, const rhino_place& place) -> ON_3dPoint;
 
-auto motion_value_of(const Reader& reader, const rasm_rhino_motion& motion, std::size_t index, double value) -> double;
+auto frame_at(const Reader& reader, const rhino_plane& axes, const rhino_place& origin) -> ON_Plane;
 
-auto station_of(const Reader& reader, const rasm_rhino_motion& motion) -> ON_Plane;
+auto motion_value_of(const Reader& reader, const rhino_motion& motion, std::size_t index, double value) -> double;
+
+auto station_of(const Reader& reader, const rhino_motion& motion) -> ON_Plane;
 
 auto pull_of(const Reader& reader) -> ON_2dVector;
 
-auto motion_of(const Reader& reader, const rasm_rhino_motion& motion, std::span<const double> values) -> ON_Xform;
+auto motion_of(const Reader& reader, const rhino_motion& motion, std::span<const double> values) -> ON_Xform;
 
 auto framing_of(const Reader& reader) -> ON_Xform;
 
-auto color_at(const Reader& reader, rasm_rhino_range components, rasm_rhino_color color) -> ON_Color;
+auto color_at(const Reader& reader, rhino_range components, rhino_color color) -> ON_Color;
 
 auto evaluation_of(List& list [[clang::lifetimebound]], const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation&;
 
@@ -626,13 +626,13 @@ auto viewless(List& list [[clang::lifetimebound]], Clock::time_point now) -> Eva
 
 auto look_of(const Reader& reader, Clock::time_point now) -> Look;
 
-auto look_with(const Reader& reader, std::uint32_t style, rasm_rhino_style_state state, Clock::time_point now) -> Look;
+auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state state, Clock::time_point now) -> Look;
 
 auto readout_look_of(const Reader& reader, Clock::time_point now) -> Look;
 
 auto fade(Look look, double opacity) -> Look;
 
-auto style_look_of(const List_snapshot& list, Evaluation& evaluation, std::uint32_t style, rasm_rhino_style_state state) -> Look;
+auto style_look_of(const List_snapshot& list, Evaluation& evaluation, std::uint32_t style, rhino_style_state state) -> Look;
 
 auto pick(List& list, const CRhinoViewport& viewport, ON_2dPoint pointer, const Selection& selection) -> std::optional<Hit>;
 
@@ -654,19 +654,19 @@ auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::ve
 
 auto document_of(const Evaluation& evaluation) -> std::optional<const CRhinoDoc&>;
 
-auto object_of(std::optional<const CRhinoDoc&> document, const rasm_rhino_uuid& id) -> std::optional<const CRhinoObject&>;
+auto object_of(std::optional<const CRhinoDoc&> document, const rhino_uuid& id) -> std::optional<const CRhinoObject&>;
 
-auto snaps_of(const rasm_rhino_shape& shape) noexcept -> eRhSnapGeom;
+auto snaps_of(const rhino_shape& shape) noexcept -> eRhSnapGeom;
 
-auto image_box_of(const Reader& reader, const rasm_rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox;
+auto image_box_of(const Reader& reader, const rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox;
 
-auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve>;
+auto curve_of(const Reader& reader, rhino_range places, int degree, rhino_path_flags flags) -> std::unique_ptr<ON_Curve>;
 
 auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cache&;
 
 auto render_form(Solid& solid [[clang::lifetimebound]], CRhinoCacheHandle& filled, std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&>;
 
-auto draw(List& list, Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw(const List_snapshot& list, Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 

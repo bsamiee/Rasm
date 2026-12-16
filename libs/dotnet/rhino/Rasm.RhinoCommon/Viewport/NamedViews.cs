@@ -29,28 +29,34 @@ public closed record RestorePacing {
     public sealed record ConstantTime(int Frames, NodaTime.Duration Delay) : RestorePacing;
 
     internal Fin<Unit> Restore(NamedViewTable table, int index, ViewInfo stored, RhinoViewport viewport)
-        => (this switch {
-            Immediate => table.Restore(index, viewport),
-            ConstantSpeed { UnitsPerFrame: var units, Delay: var delay } => Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1))
-                .Map(milliseconds => table.RestoreAnimatedConstantSpeed(index, viewport, units, milliseconds)),
-            ConstantTime { Frames: var frames, Delay: var delay } => Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1))
-                .Map(milliseconds => table.RestoreAnimatedConstantTime(index, viewport, frames, milliseconds)),
-        })
-            .Bind(restored => Fault.Unless(restored, RhinoReason.Declined, index))
-            .Bind(_ => this switch {
-                Immediate { MatchAspect: true } => Fitted(viewport, stored.Viewport.FrustumAspect),
-                Immediate or ConstantSpeed or ConstantTime => unit,
-            });
+        => this switch {
+            Immediate { MatchAspect: true } => Fit(table, index, viewport, stored.Viewport.FrustumAspect),
+            Immediate => Fault.Unless(table.Restore(index, viewport), RhinoReason.Declined, index),
+            ConstantSpeed { UnitsPerFrame: var units, Delay: var delay } => Animated(index, delay, units,
+                milliseconds => table.RestoreAnimatedConstantSpeed(index, viewport, units, milliseconds)),
+            ConstantTime { Frames: var frames, Delay: var delay } => Animated(index, delay, frames,
+                milliseconds => table.RestoreAnimatedConstantTime(index, viewport, frames, milliseconds)),
+        };
 
-    private static Fin<Unit> Fitted(RhinoViewport viewport, double aspect)
+    private Fin<Unit> Animated(int index, NodaTime.Duration delay, double step, Func<int, bool> restore)
+        => from paced in Fault.Unless(step is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, this)
+           from milliseconds in Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1))
+           from restored in Fault.Unless(restore(milliseconds), RhinoReason.Declined, index)
+           select restored;
+
+    private static Fin<Unit> Fit(NamedViewTable table, int index, RhinoViewport viewport, double aspect)
         => from view in Optional(viewport.ParentView).Filter(view => view.MainViewport.Id == viewport.Id).ToFin(Fault.Of(RhinoReason.Unsupported, viewport.Id))
            let port = viewport.Size
            from measured in Fault.Unless(port is { Width: > 0, Height: > 0 } && aspect is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (port, aspect))
            let fitted = port.Width > port.Height * aspect
-               ? new Size((int)double.Round(port.Height * aspect, MidpointRounding.ToEven), port.Height)
-               : new Size(port.Width, (int)double.Round(port.Width / aspect, MidpointRounding.ToEven))
-           from sized in Try.lift(fun(() => { view.Size -= port - fitted; })).Run()
-           select sized;
+               ? new Size(int.CreateChecked(double.Round(port.Height * aspect)), port.Height)
+               : new Size(port.Width, int.CreateChecked(double.Round(port.Width / aspect)))
+           from usable in Fault.Unless(fitted is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, fitted)
+           from restored in !OperatingSystem.IsMacOS()
+               ? Fault.Unless(table.RestoreWithAspectRatio(index, viewport), RhinoReason.Declined, index)
+               : Fault.Unless(table.Restore(index, viewport), RhinoReason.Declined, index)
+                   .Bind(_ => Try.lift(fun(() => { view.Size -= port - fitted; })).Run())
+           select restored;
 }
 
 public sealed record NamedViewState(StateName Name, ViewportTarget Source) : NamedState(NamedViews.Table, Name) {
@@ -61,8 +67,10 @@ public sealed record NamedViewState(StateName Name, ViewportTarget Source) : Nam
 
 public sealed record NamedViewRestore(StateName Name, ViewportSet Viewports, RestorePacing Pacing) : NamedRestore(NamedViews.Table, Name) {
     protected override IO<NamedWrite> Restore(RhinoDoc doc)
-        => NamedViews.Find(doc, Name).Bind(index => Viewport.Viewports.Restored(doc, Viewports, NamedViews.Held(doc, Viewports), viewport =>
-            IO.lift(() => viewport.Name).Bind(name => NamedViews.Applied(doc, index, viewport, Pacing).Ensuring(IO.lift(() => { viewport.Name = name; })))));
+        => NamedViews.Find(doc, Name).Bind(index => use(Products.Of(() => doc.NamedViews[index])).Bind(stored =>
+            NamedViews.Held(doc, Viewports, Some<Func<RhinoViewport, IO<Unit>>>(viewport =>
+                IO.lift(() => viewport.Name).Bind(name => NamedViews.Applied(doc, index, stored, viewport, Pacing)
+                    .Ensuring(IO.lift(() => { viewport.Name = name; })))))));
 }
 
 // --- [TABLES] --------------------------------------------------------------------------
@@ -121,8 +129,10 @@ public sealed class NamedViews : NamedTable {
     // --- [WRITES]
 
     internal static IO<NamedWrite> Staged(RhinoDoc doc, string name, Func<RhinoViewport> copy, Func<RhinoViewport, ViewInfo, IO<Unit>> stage, [CallerMemberName] string action = "")
-        => use(copy).Bind(held => use(() => new ViewInfo(held)).Bind(view => stage(held, view)).Bracket()
-            .Bind(_ => Written(doc, name, use(() => new ViewInfo(held) { Name = name }).Bind(view => Added(doc, view)).Bracket(), action))).Bracket();
+        => Products.Transfer(copy, held =>
+            from staged in use(() => new ViewInfo(held)).Bind(view => stage(held, view) >> IO.lift(() => { view.Name = name; })).Bracket()
+            from written in Written(doc, name, use(() => new ViewInfo(held)).Bind(view => Added(doc, view)).Bracket(), action)
+            select written);
 
     internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
         => Rows(doc, view => moves.Find(view.DisplayModeId).Traverse(target => IO.lift(() => { view.DisplayModeId = target; }) >> Added(doc, view)).As()).Map(unit);
@@ -145,15 +155,25 @@ public sealed class NamedViews : NamedTable {
 
     // --- [VIEWPORTS]
 
-    internal static IO<Unit> Applied(RhinoDoc doc, int index, RhinoViewport viewport, RestorePacing pacing)
-        => use(Products.Of(() => doc.NamedViews[index]))
-            .Bind(stored => IO.lift(() => pacing.Restore(doc.NamedViews, index, stored, viewport)).Bind(_ => when(ViewSettings.DefinedViewSetDisplayMode, Moded(viewport, stored.DisplayModeId)).As()))
-            .Bracket();
+    internal static IO<Unit> Applied(RhinoDoc doc, int index, ViewInfo stored, RhinoViewport viewport, RestorePacing pacing)
+        => IO.lift(() => pacing.Restore(doc.NamedViews, index, stored, viewport))
+            .Bind(_ => when(ViewSettings.DefinedViewSetDisplayMode, Moded(viewport, stored.DisplayModeId)).As());
 
-    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set)
-        => Viewports.Held(doc, set, static viewport => new RhinoViewport(viewport),
-            static (viewport, copy) => use(() => new ViewInfo(copy)).Bind(view => Pushed(viewport, view) >> Moded(viewport, view.DisplayModeId)).Bracket(),
-            static copy => copy.Dispose());
+    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set, Option<Func<RhinoViewport, IO<Unit>>> apply = default)
+        => Viewports.Held(doc, set,
+            static viewport => use(() => new RhinoViewport(viewport)).Map(copy => (
+                Copy: copy,
+                Size: Optional(viewport.ParentView).Filter(view => view.MainViewport.Id == viewport.Id).Map(static view => view.Size))),
+            static (viewport, state) => Restored(viewport, state.Copy, state.Size),
+            apply);
+
+    private static IO<Unit> Restored(RhinoViewport viewport, RhinoViewport copy, Option<Size> size)
+        => (from view in use(() => new ViewInfo(copy))
+            from pushed in Pushed(viewport, view)
+            from moded in Moded(viewport, view.DisplayModeId)
+            from sized in size.Traverse((Size held) => Products.Of(() => viewport.ParentView)
+                .Bind((RhinoView parent) => unless(parent.Size == held, IO.lift(() => { parent.Size = held; })).As())).As()
+            select unit).Bracket();
 
     private static IO<RhinoViewport> Loaded(ViewInfo view)
         => Products.Transfer(static () => new RhinoViewport(), held =>
@@ -197,7 +217,7 @@ public sealed class NamedViews : NamedTable {
                 && camera.GetFrustum(out double left, out double right, out double bottom, out double top, out double near, out double far)
                 && camera.SetFrustum(left * dilation, right * dilation, bottom * dilation, top * dilation, near * dilation, far * dilation), RhinoReason.Declined, xform)))
             from plane in ConstructionPlanes.Read(view)
-            from moved in ConstructionPlanes.Move(plane, xform)
+            from moved in ConstructionPlanes.Move(plane, xform, dilation)
             from written in ConstructionPlanes.Write(view, plane)
             from blurred in IO.lift(() => { view.FocalBlurDistance *= dilation; })
             select blurred;

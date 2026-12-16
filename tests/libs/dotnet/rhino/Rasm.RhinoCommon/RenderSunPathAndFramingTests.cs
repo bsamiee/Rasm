@@ -1,9 +1,11 @@
 using System.Drawing;
 using CsCheck;
 using NodaTime;
+using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rhino;
 using Rhino.Render;
@@ -13,6 +15,30 @@ using Xunit;
 namespace Rasm.RhinoCommon.Tests;
 
 public sealed class RenderSunPathAndFramingTests {
+    [Theory]
+    [InlineData(double.PositiveInfinity)]
+    [InlineData(double.NaN)]
+    [InlineData(0d)]
+    [InlineData(-1d)]
+    public Task APlaybackRateMustBeFiniteAndAdvanceTime(double rate)
+        => RhinoHost.RunAsync(IO.lift(() => {
+            SunWindow study = SunWindow.Season(new LocalDate(2024, 2, 28), new LocalDate(2024, 3, 1),
+                new LocalTime(12, 0), Period.FromDays(1)).ThrowIfFail();
+            Expect.FailedReason(RenderMoment.Of(study, rate), RhinoReason.OutOfRange);
+        }).OnMainThread);
+
+    [Fact]
+    public Task AStudySteppingAcrossLeapDayKeepsFrameNumbersAndPlaybackTimeIndependentOfCalendarTime()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            LocalDate start = new(2024, 2, 27);
+            LocalTime noon = new(12, 0);
+            SunWindow window = SunWindow.Season(start, new LocalDate(2024, 3, 3), noon, Period.FromDays(2)).ThrowIfFail();
+            Seq<RenderMoment> shots = RenderMoment.Of(window, 2d).ThrowIfFail();
+
+            Assert.Equal(Seq(start.At(noon), new LocalDate(2024, 2, 29).At(noon), new LocalDate(2024, 3, 2).At(noon)), window.Frames);
+            Assert.Equal(Seq(0, 1, 2).Map(static index => Some(SequenceNumber.From(index).ThrowIfFail())), shots.Map(static shot => shot.Number));
+            Assert.Equal(Seq(0, 500, 1000).Map(static ms => Some(NodaTime.Duration.FromMilliseconds(ms))), shots.Map(static shot => shot.Time));
+        }).OnMainThread);
 
     [Fact]
     public async Task AnnualPathsCloseWhenAlwaysLitAndClipAtBothSeasonalHorizonCrossings() {
@@ -51,31 +77,26 @@ public sealed class RenderSunPathAndFramingTests {
     }
 
     [Theory]
-    [InlineData(false, true, true)]
-    [InlineData(true, false, true)]
-    [InlineData(true, true, false)]
-    public Task AHiddenSafeFrameCannotSilentlyRenderTheFullImage(bool enabled, bool action, bool title)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public Task ARegionRequiresBothTheMasterSwitchAndItsOwnGuide(bool title, bool enabled)
         => RhinoHost.RunAsync(IO.lift(() => {
-            using SafeFrame frame = new() { Enabled = enabled, ActionFrameOn = action, TitleFrameOn = title };
-            Size extent = new(800, 400);
-            Assert.All(new (RenderRegion Guide, bool Visible)[] { (new RenderRegion.Action(), action), (new RenderRegion.Title(), title) },
-                row => Assert.Equal(enabled && row.Visible, row.Guide.Of(extent, frame).Match(
-                    Succ: static _ => true,
-                    Fail: static error => {
-                        Assert.Equal(Some(RhinoReason.Missing), error.Single<Fault<RhinoReason>>().Reason);
-                        return false;
-                    })));
+            using SafeFrame frame = new() { Enabled = enabled, ActionFrameOn = !enabled || title, TitleFrameOn = !enabled || !title };
+            RenderRegion guide = title ? new RenderRegion.Title() : new RenderRegion.Action();
+            Expect.FailedReason(guide.Of(new Size(800, 400), frame), RhinoReason.Missing);
         }).OnMainThread);
 
     [Fact]
     public Task LinkedGuidesKeepEqualFractionsAcrossAxesAndUnlinkedGuidesKeepIndependentInsets()
         => RhinoHost.RunAsync(IO.lift(static () => {
-            using SafeFrame frame = new() {
-                Enabled = true, ActionFrameOn = true, TitleFrameOn = true,
-                ActionFrameLinked = false, ActionFrameXScale = 0.5d, ActionFrameYScale = 0.25d,
-                TitleFrameLinked = false, TitleFrameXScale = 0.75d, TitleFrameYScale = 0.125d,
-            };
-            Gen.Int[1, 512].Select(Gen.Int[1, 512], Gen.Bool).Sample((width, height, linked) => {
+            Gen.Int[1, 512].Select(Gen.Int[1, 512], Gen.Bool).Sample(static (width, height, linked) => {
+                using SafeFrame frame = new() {
+                    Enabled = true, ActionFrameOn = true, TitleFrameOn = true,
+                    ActionFrameLinked = false, ActionFrameXScale = 0.5d, ActionFrameYScale = 0.25d,
+                    TitleFrameLinked = false, TitleFrameXScale = 0.75d, TitleFrameYScale = 0.125d,
+                };
                 Size size = new(16 * width, 16 * height);
                 frame.ActionFrameLinked = linked;
                 frame.TitleFrameLinked = linked;

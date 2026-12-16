@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Eto.Drawing;
 using Eto.Forms;
 using Grasshopper2.Doc;
@@ -20,20 +19,26 @@ namespace Rasm.Grasshopper.Canvases;
 
 [SmartEnum]
 public sealed partial class CanvasPass {
-    public static readonly CanvasPass BeforeBackground = new(replaceable: true, static canvas => HostEvent.Of<EventHandler<CanvasBackgroundPaintEventArgs>, CanvasPaintEventArgs>(
+    public static readonly CanvasPass BeforeBackground = new(static canvas => HostEvent.Of<EventHandler<CanvasBackgroundPaintEventArgs>, CanvasPaintEventArgs>(
         handler => canvas.BeforePaintBackground += handler, handler => canvas.BeforePaintBackground -= handler, static deliver => (_, args) => deliver(args)));
-    public static readonly CanvasPass AfterBackground = new(replaceable: false, static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintBackground += handler, handler => canvas.AfterPaintBackground -= handler));
-    public static readonly CanvasPass BeforeGroups = new(replaceable: false, static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.BeforePaintGroups += handler, handler => canvas.BeforePaintGroups -= handler));
-    public static readonly CanvasPass AfterGroups = new(replaceable: false, static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintGroups += handler, handler => canvas.AfterPaintGroups -= handler));
-    public static readonly CanvasPass BeforeWires = new(replaceable: false, static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.BeforePaintWires += handler, handler => canvas.BeforePaintWires -= handler));
-    public static readonly CanvasPass AfterWires = new(replaceable: false, static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintWires += handler, handler => canvas.AfterPaintWires -= handler));
-    public static readonly CanvasPass BeforeObjects = new(replaceable: false, static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.BeforePaintObjects += handler, handler => canvas.BeforePaintObjects -= handler));
-    public static readonly CanvasPass AfterObjects = new(replaceable: false, static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintObjects += handler, handler => canvas.AfterPaintObjects -= handler));
+    public static readonly CanvasPass AfterBackground = new(static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintBackground += handler, handler => canvas.AfterPaintBackground -= handler));
+    public static readonly CanvasPass BeforeGroups = new(static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.BeforePaintGroups += handler, handler => canvas.BeforePaintGroups -= handler));
+    public static readonly CanvasPass AfterGroups = new(static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintGroups += handler, handler => canvas.AfterPaintGroups -= handler));
+    public static readonly CanvasPass BeforeWires = new(static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.BeforePaintWires += handler, handler => canvas.BeforePaintWires -= handler));
+    public static readonly CanvasPass AfterWires = new(static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintWires += handler, handler => canvas.AfterPaintWires -= handler));
+    public static readonly CanvasPass BeforeObjects = new(static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.BeforePaintObjects += handler, handler => canvas.BeforePaintObjects -= handler));
+    public static readonly CanvasPass AfterObjects = new(static canvas => HostEvent.Of<CanvasPaintEventArgs>(handler => canvas.AfterPaintObjects += handler, handler => canvas.AfterPaintObjects -= handler));
 
-    public bool Replaceable { get; }
+    public bool Replaceable => this == BeforeBackground;
 
     [UseDelegateFromConstructor]
-    internal partial HostEvent<CanvasPaintEventArgs> Of(Canvas canvas);
+    private partial HostEvent<CanvasPaintEventArgs> Of(Canvas canvas);
+
+    internal IO<Unit> Within(Canvas canvas, Action<CanvasPaintEventArgs, Document> paint)
+        => Of(canvas).Within(args => IO.lift(() => Optional(args.Canvas.Document).Iter(document => {
+            using IDisposable projection = args.Graphics.ProjectionState();
+            paint(args, document);
+        })));
 }
 
 [SmartEnum]
@@ -69,7 +74,32 @@ public closed record CanvasExtension {
 
     public sealed record Marks(Func<IDocumentObject, Option<Action<Context, Skin>>> Mark) : CanvasExtension;
 
-    public sealed record Highlight(Func<Seq<WireEnds>> Wires, float Glow = 4f) : CanvasExtension;
+    public sealed record Highlight(Func<Seq<WireEnds>> Wires, float Glow = 4f) : CanvasExtension {
+        internal IO<Unit> Paint(Canvas canvas)
+            => IO.lift(() => {
+                HashMap<WireEnds, WireShape> cache = [];
+                return CanvasPass.BeforeWires.Within(canvas, (args, document) => {
+                    RectangleF visible = canvas.VisibleFrame;
+                    Type kind = WireShape.ShapeType ?? typeof(WireShapeDefault);
+                    Seq<(WireEnds Ends, WireKind Kind, WireShape Shape)> shapes = Wires().Distinct().Choose(ends =>
+                        from source in Optional(document.Objects.FindParameter(ends.Source))
+                        from target in Optional(document.Objects.FindParameter(ends.Target))
+                        from outlet in Optional(source.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasOutlet)
+                        from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
+                        let shape = cache.Find(ends)
+                            .Filter(held => held.GetType() == kind && held.Source == outlet.Outlet && held.Target == inlet.Inlet)
+                            .IfNone(() => WireShape.Create(outlet, inlet))
+                        select (ends, WiresSkin.ResolveKind(source, target), shape)).Strict();
+                    cache = toHashMap(shapes.Map(static row => (row.Ends, row.Shape)));
+                    WiresSkin skin = args.Skin.Wires;
+                    toSeq(shapes.Filter(row => row.Shape.Bounds.Intersects(visible)).GroupBy(static row => row.Kind, static row => row.Shape))
+                        .Iter(group => {
+                            using Pen pen = new(skin.Glow, skin[group.Key].Outer.Width + Glow);
+                            toSeq(group).Iter(shape => shape.Draw(args.Graphics.Content, pen));
+                        });
+                });
+            }).Bind(static paint => paint);
+    }
 
     public sealed record Denied(params Seq<CanvasAllowance> Allowances) : CanvasExtension;
 
@@ -85,95 +115,85 @@ public closed record CanvasExtension {
 
     public static IO<Unit> Attach(Canvas canvas, params Seq<CanvasExtension> extensions)
         => extensions.MapM(extension => extension switch {
-            Layer { Pass: var pass, Paint: var paint, Replaces: var replaces } =>
-                from replaceable in IO.lift(() => Fault.Unless(!replaces || pass.Replaceable, RhinoReason.Unsupported, (pass, replaces)))
-                from painted in Painted(pass.Of(canvas), (args, _) => Layered(args, replaces, paint))
+            Layer layer => IO.lift(Fault.Unless(!layer.Replaces || layer.Pass.Replaceable, RhinoReason.Unsupported, layer.Pass))
+                >> layer.Pass.Within(canvas, (args, _) => {
+                    Optional(args as CanvasBackgroundPaintEventArgs).Filter(_ => layer.Replaces).Iter(static background => background.OverrideDefaultPainting());
+                    layer.Paint(canvas, args.Graphics.ContentContext, args.Skin);
+                }),
+            Marks marks => CanvasPass.AfterObjects.Within(canvas, (args, document) => {
+                RectangleF visible = canvas.VisibleFrame;
+                Context context = args.Graphics.ContentContext;
+                toSeq(document.Objects.Forwards).Filter(item => item.Attributes.Intersects(visible)).Choose(marks.Mark).Iter(draw => draw(context, args.Skin));
+            }),
+            Highlight highlight => highlight.Paint(canvas),
+            Denied denied => denied.Allowances.IsEmpty ? unitIO : Restricted(canvas, toHashSet(denied.Allowances)),
+            Wiring wiring =>
+                from actions in IO.lift(() => canvas.AllowedActions)
+                let allowed = Optional(actions.MakeWireFilter)
+                let guarded = Optional(actions.DeleteWireFilter)
+                from made in Products.Changed(() => actions.MakeWireFilter, value => actions.MakeWireFilter = value,
+                    wire => Session.Run(IO.lift(() => allowed.ForAll(prior => prior(wire)) && wiring.Make(wire.source, wire.target))).IfFail(alternative: false))
+                from kept in Products.Changed(() => actions.DeleteWireFilter, value => actions.DeleteWireFilter = value,
+                    wire => Session.Run(IO.lift(() => guarded.Exists(prior => prior(wire)) || wiring.Protect(wire.source, wire.target))).IfFail(alternative: true))
+                from restricted in Restricted(canvas, toHashSet(Seq(CanvasAllowance.ModifyWire, CanvasAllowance.WireMenu)))
                 select unit,
-            Marks { Mark: var mark } => Painted(CanvasPass.AfterObjects.Of(canvas), (args, document) => toSeq(document.Objects.Forwards.Where(item => item.Attributes.Intersects(args.Canvas.VisibleFrame)))
-                .Iter(item => mark(item).Iter(draw => draw(args.Graphics.ContentContext, args.Skin)))),
-            Highlight { Wires: var wires, Glow: var glow } => Highlighted(canvas, wires, glow),
-            Denied { Allowances: var allowances } => Restricted(canvas, toHashSet(allowances)),
-            Wiring { Make: var make, Protect: var protect } => Wired(canvas, make, protect),
-            Styled { Theme: var theme } => theme.Scoped(canvas),
-            Nudging { Enabled: var enabled } => ObjectPlacement.Nudged(canvas, enabled),
-            Interaction { Responder: var responder } => IO.lift(() => responder(canvas)).Bind(responsive => Products.Acquired(
+            Styled styled => styled.Theme.Scoped(canvas),
+            Nudging nudging => ObjectPlacement.Nudged(canvas, nudging.Enabled),
+            Interaction interaction => IO.lift(() => interaction.Responder(canvas)).Bind(responsive => Products.Acquired(
                 IO.lift(() => canvas.RegisterIResponsive(responsive)),
                 _ => IO.lift(() => canvas.UnregisterIResponsive(responsive)))),
-        }).Map(static _ => unit);
-
-    // --- [DRAWING]
-
-    private static IO<Unit> Painted(HostEvent<CanvasPaintEventArgs> pass, Action<CanvasPaintEventArgs, Document> paint)
-        => pass.Within(args => IO.lift(() => Optional(args.Canvas.Document).Iter(document => Projected(args, document, paint))));
-
-    private static Unit Projected(CanvasPaintEventArgs args, Document document, Action<CanvasPaintEventArgs, Document> paint) {
-        using IDisposable projection = args.Graphics.ProjectionState();
-        paint(args, document);
-        return unit;
-    }
-
-    private static void Layered(CanvasPaintEventArgs args, bool replaces, Action<Canvas, Context, Skin> paint) {
-        Optional(args as CanvasBackgroundPaintEventArgs).Filter(_ => replaces).Iter(static background => background.OverrideDefaultPainting());
-        paint(args.Canvas, args.Graphics.ContentContext, args.Skin);
-    }
-
-    private static IO<Unit> Highlighted(Canvas canvas, Func<Seq<WireEnds>> wires, float glow)
-        => IO.lift(static () => Atom(HashMap<WireEnds, (WireKind Kind, Lazy<WireShape> Shape)>()))
-            .Bind(drawn => Painted(CanvasPass.BeforeWires.Of(canvas), (args, document) => toSeq(drawn.Swap(Shaped(Located(document, wires()))).Values)
-                .Filter(wire => wire.Shape.Value.Bounds.Intersects(args.Canvas.VisibleFrame))
-                .GroupBy(static wire => wire.Kind, static wire => wire.Shape.Value)
-                .AsIterable()
-                .Iter(shapes => Glowed(args, shapes.Key, shapes.AsIterable(), glow))));
-
-    private static Seq<(WireEnds Ends, WireKind Kind, IParameterAttributes Outlet, IParameterAttributes Inlet)> Located(Document document, Seq<WireEnds> wires)
-        => wires.Distinct().Choose(ends =>
-            from source in Optional(document.Objects.FindParameter(ends.Source))
-            from target in Optional(document.Objects.FindParameter(ends.Target))
-            from outlet in Optional(source.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasOutlet)
-            from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
-            select (ends, WiresSkin.ResolveKind(source, target), outlet, inlet))
-            .Strict();
-
-    private static Func<HashMap<WireEnds, (WireKind Kind, Lazy<WireShape> Shape)>, HashMap<WireEnds, (WireKind Kind, Lazy<WireShape> Shape)>> Shaped(
-        Seq<(WireEnds Ends, WireKind Kind, IParameterAttributes Outlet, IParameterAttributes Inlet)> located)
-        => prior => toHashMap(located.Map(row => (row.Ends, (row.Kind, prior.Find(row.Ends)
-            .Map(static held => held.Shape)
-            .Filter(shape => shape.Value.GetType() == (WireShape.ShapeType ?? typeof(WireShapeDefault)) && (shape.Value.Source, shape.Value.Target) == (row.Outlet.Outlet, row.Inlet.Inlet))
-            .IfNone(() => new Lazy<WireShape>(() => WireShape.Create(row.Outlet, row.Inlet)))))));
-
-    private static Unit Glowed(CanvasPaintEventArgs args, WireKind kind, IEnumerable<WireShape> shapes, float glow) {
-        using Pen pen = new(args.Skin.Wires.Glow, args.Skin.Wires[kind].Outer.Width + glow);
-        return toSeq(shapes).Iter(shape => shape.Draw(args.Graphics.Content, pen));
-    }
+        }).Map(unit);
 
     // --- [PERMISSIONS]
 
-    private static IO<Unit> Restricted(Canvas canvas, LanguageExt.HashSet<CanvasAllowance> denied)
-        => from document in IO.lift(() => canvas.Document)
-           let actions = canvas.AllowedActions
-           let allowed = fun((CanvasAllowance permission) => !denied.Contains(permission) && permission.Allowed(actions))
+    private static IO<Unit> Restricted(Canvas canvas, HashSet<CanvasAllowance> denied)
+        => from actions in IO.lift(() => canvas.AllowedActions)
            from barred in denied.ToSeq().MapM(permission => Products.Changed(() => permission.Allowed(actions), value => permission.Set(actions, value), value: false))
-           from objects in Narrowed(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, allowed(CanvasAllowance.SelectObject))
-           from wires in Narrowed(() => canvas.WindowSelectWires, value => canvas.WindowSelectWires = value, allowed(CanvasAllowance.SelectObject) && allowed(CanvasAllowance.SelectWire))
-           from groups in Narrowed(() => canvas.WindowSelectGroups, value => canvas.WindowSelectGroups = value, allowed(CanvasAllowance.SelectObject))
-           from dragging in Narrowed(
-               () => canvas.ViewportDragging,
-               value => Optional(canvas).Filter(held => ReferenceEquals(held.Document, document)).Iter(held => held.ViewportDragging = value),
-               allowed(CanvasAllowance.Drag))
+           from objects in unless(actions.AllowObjectSelect, Products.Changed(() => canvas.WindowSelectObjects, value => canvas.WindowSelectObjects = value, value: false)
+               >> Products.Changed(() => canvas.WindowSelectGroups, value => canvas.WindowSelectGroups = value, value: false)).As()
+           from wires in unless(actions.AllowObjectSelect && actions.AlloWireSelect,
+               Products.Changed(() => canvas.WindowSelectWires, value => canvas.WindowSelectWires = value, value: false)).As()
+           from dragging in unless(actions.AllowDrag, Dragging(canvas)).As()
            from guard in Products.Acquired(IO.lift(() => Guarded(canvas)), guard => IO.lift(() => canvas.PopFocus(guard)))
-           from over in Products.Acquired(IO.lift(static () => Atom((Current: Option<IResponsive>.None, Left: Option<IResponsive>.None))), static over => IO.lift(() => Hovered(over, None)))
-           from hovering in HostEvent.Of<MouseEventArgs>(handler => canvas.MouseMove += handler, handler => canvas.MouseMove -= handler).Within(args => IO.lift(() => Hovering(canvas, guard, over, args)))
-           from menu in Optional(Editor.Instance).Filter(editor => ReferenceEquals(editor.Canvas, canvas)).Map(editor => Disabled((EditorMainMenu)editor.Menu, allowed, actions)).IfNone(unitIO)
+           from over in IO.lift(static () => Ref(Option<IResponsive>.None))
+           let leave = over.Exchange(static _ => None).Bind(static held => IO.lift(() => held.Iter(static prior => prior.Responder.MouseLeave())))
+           from cleared in Products.Released(leave)
+           from left in HostEvent.Of<MouseEventArgs>(handler => canvas.MouseLeave += handler, handler => canvas.MouseLeave -= handler).Within(_ => leave)
+           from hovering in HostEvent.Of<MouseEventArgs>(handler => canvas.MouseMove += handler, handler => canvas.MouseMove -= handler)
+               .Within(args => {
+                   ResponseMouseArgs mouse = new(canvas, args);
+                   Option<IResponsive> next = args.Buttons is MouseButtons.None && ReferenceEquals(canvas.FocusObject, guard)
+                       ? Optional(canvas.ResponsivesBackwards.FirstOrDefault(item => item.Responder.IsCoincident(mouse.ControlLocation, mouse.ContentLocation)))
+                       : None;
+                   return over.Exchange(_ => next).Bind(prior => IO.lift(() => {
+                       prior.Filter(item => !next.Exists(target => ReferenceEquals(target, item))).Iter(static item => item.Responder.MouseLeave());
+                       next.Iter(item => item.Responder.MouseOver(mouse));
+                   }));
+               })
+           from menu in Optional(Editor.Instance).Filter(editor => ReferenceEquals(editor.Canvas, canvas))
+               .Map(editor => IO.lift(Conversions.Cast<EditorMainMenu>(editor.Menu)).Bind(host => Disabled(host, actions))).IfNone(unitIO)
            select unit;
 
-    private static IO<Unit> Narrowed(Func<bool> read, Action<bool> write, bool allowed) => IO.lift(read).Bind(held => Products.Changed(read, write, held && allowed));
+    private static IO<Unit> Dragging(Canvas canvas)
+        => from scope in IO.env
+           from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
+           let restrict = IO.lift(() => Conversions.Required(canvas.Document, subject: nameof(canvas.ViewportDragging))).Bind(document => Products.Replace(slot, Products.Changed(
+               () => canvas.ViewportDragging,
+               value => ignore(ReferenceEquals(document, canvas.Document)
+                   ? (canvas.ViewportDragging = value)
+                   : (document.ViewportDragging = value)), value: false)))
+           from released in Products.Released(Products.Clear(slot))
+           from initial in restrict
+           from changed in HostEvent.Of<EventHandler, EventArgs>(handler => canvas.DocumentChanged += handler, handler => canvas.DocumentChanged -= handler,
+               static deliver => (_, args) => deliver(args)).Within(_ => restrict.Scoped(Some(scope)))
+           select unit;
 
     private static ResponseHooks Guarded(Canvas canvas) {
         ResponseHooks guard = new();
-        guard.KeyDownHook += args => (args.IsChar, args.Key, Optional(canvas.Document).Exists(static document => document.Objects.Forwards.Any(static item => item.Attributes is IResponsive { Responder.HasFocus: true }))) switch {
-            (true, Keys.Delete or Keys.Backspace, false) => fun(canvas.DeleteSelection)().Return(Response.Handled),
-            _ => Response.Ignored,
-        };
+        guard.KeyDownHook += args => args is { IsChar: true, Key: Keys.Delete or Keys.Backspace } && canvas.Document is { } document &&
+            !document.Objects.Forwards.Any(static item => item.Attributes is IResponsive { Responder.HasFocus: true })
+                ? fun(canvas.DeleteSelection)().Return(Response.Handled)
+                : Response.Ignored;
         guard.MouseDownHook += args => args.Buttons is MouseButtons.Primary
             && ((canvas.CursorMode is CursorMode.EditActive && !canvas.AllowedActions.AllowObjectResponse)
                 || (!canvas.AllowedActions.AlloWireSelect && canvas.ResolvePick(args.ContentLocation, includeGrips: false, includeForeground: true, includeBackground: true, includeWires: true, recursive: true).Kind is Pick.Wire))
@@ -183,46 +203,22 @@ public closed record CanvasExtension {
         return guard;
     }
 
-    private static Unit Hovering(Canvas canvas, ResponseHooks guard, Atom<(Option<IResponsive> Current, Option<IResponsive> Left)> over, MouseEventArgs args) {
-        Option<IResponsive> target = (args.Buttons, ReferenceEquals(canvas.FocusObject, guard)) switch {
-            (MouseButtons.None, true) => Optional(canvas.ResponsivesBackwards.FirstOrDefault(responsive =>
-                responsive.Responder.IsCoincident(args.Location, canvas.Map(args.Location, CoordinateSystem.Control, CoordinateSystem.Content)))),
-            _ => None,
-        };
-        return Hovered(over, target).Return(target.Iter(found => found.Responder.MouseOver(new ResponseMouseArgs(canvas, args))));
-    }
-
-    private static Unit Hovered(Atom<(Option<IResponsive> Current, Option<IResponsive> Left)> over, Option<IResponsive> next)
-        => over.Swap(held => (next, held.Current.Filter(prior => !next.Exists(target => ReferenceEquals(target, prior))))).Left.Iter(static left => left.Responder.MouseLeave());
-
-    private static IO<Unit> Disabled(EditorMainMenu menu, Func<CanvasAllowance, bool> allowed, CanvasActions actions) {
+    private static IO<Unit> Disabled(EditorMainMenu menu, CanvasActions actions) {
         Seq<MenuItem> barred = Seq<(MenuItem Item, bool Allowed)>(
-                (menu.EditCut, allowed(CanvasAllowance.DeleteObject)),
-                (menu.EditPaste, allowed(CanvasAllowance.MakeObject)),
-                (menu.EditPasteExotic, allowed(CanvasAllowance.MakeObject)),
-                (menu.EditDelete, allowed(CanvasAllowance.DeleteObject) && allowed(CanvasAllowance.DeleteWire) && actions.DeleteWireFilter is null),
-                (menu.EditDeleteData, allowed(CanvasAllowance.ObjectResponse)),
-                (menu.EditSelectAll, allowed(CanvasAllowance.SelectObject)),
-                (menu.EditGroup, allowed(CanvasAllowance.MakeObject)),
-                (menu.EditChain, allowed(CanvasAllowance.MakeObject) && allowed(CanvasAllowance.DeleteObject)),
-                (menu.EditCluster, allowed(CanvasAllowance.MakeObject) && allowed(CanvasAllowance.DeleteObject)))
+                (menu.EditCut, actions.AllowDeleteObject),
+                (menu.EditPaste, actions.AllowMakeObject),
+                (menu.EditPasteExotic, actions.AllowMakeObject),
+                (menu.EditDelete, actions.AllowDeleteObject && actions.AllowDeleteWire && actions.DeleteWireFilter is null),
+                (menu.EditDeleteData, actions.AllowObjectResponse),
+                (menu.EditSelectAll, actions.AllowObjectSelect),
+                (menu.EditGroup, actions.AllowMakeObject),
+                (menu.EditChain, actions.AllowMakeObject && actions.AllowDeleteObject),
+                (menu.EditCluster, actions.AllowMakeObject && actions.AllowDeleteObject))
             .Filter(static gate => !gate.Allowed)
             .Map(static gate => gate.Item)
             .Strict();
-        return barred.MapM(static item => Products.Changed(() => item.Shortcut, value => item.Shortcut = value, Keys.None))
+        return barred.MapM(static item => Products.Changed(() => item.Shortcut, value => item.Shortcut = value, Keys.None)
+                >> Products.Changed(() => item.Enabled, value => item.Enabled = value, value: false))
             .Bind(_ => HostEvent.Of<EventArgs>(handler => menu.Edit.Opening += handler, handler => menu.Edit.Opening -= handler).Within(_ => IO.lift(() => barred.Iter(static item => item.Enabled = false))));
     }
-
-    // --- [WIRING]
-
-    private static IO<Unit> Wired(Canvas canvas, Func<IParameter, IParameter, bool> make, Func<IParameter, IParameter, bool> protect)
-        => from actions in IO.lift(() => canvas.AllowedActions)
-           let allowed = Optional(actions.MakeWireFilter)
-           let guarded = Optional(actions.DeleteWireFilter)
-           from made in Products.Changed(() => actions.MakeWireFilter, value => actions.MakeWireFilter = value,
-               wire => allowed.ForAll(prior => prior(wire)) && Session.Run(IO.lift(() => make(wire.source, wire.target))).IfFail(alternative: false))
-           from kept in Products.Changed(() => actions.DeleteWireFilter, value => actions.DeleteWireFilter = value,
-               wire => guarded.Exists(prior => prior(wire)) || Session.Run(IO.lift(() => protect(wire.source, wire.target))).IfFail(alternative: true))
-           from fixedWires in Restricted(canvas, toHashSet(Seq(CanvasAllowance.ModifyWire, CanvasAllowance.WireMenu)))
-           select unit;
 }

@@ -14,7 +14,8 @@ public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : Geom
 
 public sealed record Recipe<T>(params Seq<GeometryEdit<T>> Steps) : IOperation<T, Shapes<T>> where T : GeometryBase {
     public IO<Shapes<T>> Run(Conditions conditions, T subject)
-        => EditStage.Geometry<T>().Apply(subject, Steps.Map(edit => edit.Stepped(conditions)).Strict())
+        => IO.lift(() => Steps.Map(edit => edit.Stepped(conditions)).Strict())
+            .Bind(steps => EditStage.Geometry<T>().Apply(subject, steps))
             .Bind(edited => ReferenceEquals(edited, subject) ? Products.Copied(subject) : IO.pure(edited))
             .Map(static edited => new Shapes<T>(edited));
 }

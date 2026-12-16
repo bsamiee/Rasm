@@ -21,6 +21,8 @@ public sealed record ImageView(Content<ImageSource> Source) : View.Component {
     public Seq<ImageMark> Marks { get; init; }
     public Option<Loupe> Loupe { get; init; }
     public Option<ColorRamp> Scale { get; init; }
+    public ImageRules Rules { get; init; } = new() { Rendering = ImageRendering.Pixelated };
+    public Seq<(UnitPoint At, UnitPoint Align, View Content)> Labels { get; init; }
     public Option<Func<Option<UnitPoint>, IO<Unit>>> Hovered { get; init; }
 
     public Option<PlotPlane> Fit => Source.Current.Bind(static source => Framed(source.Info.Rect));
@@ -37,12 +39,18 @@ public sealed record ImageView(Content<ImageSource> Source) : View.Component {
 
     private Layers Placed(PlotPlane fit, ImageSource source) {
         Vector2 extent = new(source.Info.Width, source.Info.Height);
-        View pictured = new Image(source) { Rules = new ImageRules { Rendering = ImageRendering.Pixelated, Scale = Scale } };
+        ImageRules rules = Rules with { Scale = Scale || Rules.Scale };
+        View pictured = new Image(source) { Rules = rules };
+        Pinned Covered(View view) => new(Vector2.Zero, view) { Span = extent };
         return new(
-            new Plotted(View.Bind(static bound => bound.Value).IfNone(fit), Seq(new Pinned(Vector2.Zero, pictured) { Span = extent })
-                + Overlays.Map(overlay => new Pinned(Vector2.Zero, overlay) { Span = extent })
-                + Marks.Map(mark => new Pinned(Vector2.Zero, mark.Drawn(extent)) { Span = extent })
-                + Loupe.Map(loupe => new Pinned(loupe.Lens.Low.Vector * extent, loupe.Drawn(pictured)) { Span = (loupe.Lens.High.Vector - loupe.Lens.Low.Vector) * extent }).ToSeq()) {
+            new Plotted(View.Bind(static bound => bound.Value).IfNone(fit), Seq(Covered(pictured))
+                + Overlays.Map(Covered)
+                + Marks.Map(mark => Covered(mark.Drawn(extent, rules)))
+                + Loupe.Map(loupe => {
+                    UnitRect frame = loupe.Frame.IfNone(loupe.Lens);
+                    return new Pinned(frame.Low.Vector * extent, loupe.Drawn(pictured)) { Span = (frame.High.Vector - frame.Low.Vector) * extent };
+                }).ToSeq()
+                + Labels.Map(label => new Pinned(label.At.Vector * extent, label.Content) { Align = label.Align })) {
                 Style = Look.None with { States = Source.States },
                 Behavior = Behavior.None with { Part = View.Map(bound => (Part)new Part.Navigate(bound with { Default = bound.Default || Some(fit) }) { Natural = Vector2.One }) },
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Validated(extent.X / extent.Y).ToOption() },
@@ -63,7 +71,9 @@ public closed record ImageMark {
 
     public sealed record Point(Bound<UnitPoint> Value) : ImageMark;
 
-    public sealed record Line(Bound<UnitLine> Value) : ImageMark;
+    public sealed record Line(Bound<UnitLine> Value) : ImageMark {
+        public Option<Func<Vector2, View>> Measure { get; init; }
+    }
 
     public sealed record Region(Bound<UnitRect> Value) : ImageMark {
         public Option<Factor> Aspect { get; init; }
@@ -71,11 +81,19 @@ public closed record ImageMark {
 
     public sealed record Compare(Content<ImageSource> Before, Bound<Fraction> At) : ImageMark;
 
-    internal View Drawn(Vector2 extent)
+    internal View Drawn(Vector2 extent, ImageRules rules)
         => this switch {
             Point point => new Part.Drag<UnitPoint>(point.Value, Grips.Point) { Ground = CursorShape.Crosshair }.Drawn(s_unit),
             Line line => new Part.Drag<UnitLine>(line.Value, Grips.Line).Drawn(s_unit,
-                line.Value.Value.Map(static held => (View)new View.Mark(new Figure.Path([held.From.Vector, held.To.Vector])) { Style = new(StyleRole.Needle) }).ToSeq()),
+                line.Value.Value.Map(held => {
+                    Vector2 start = held.From.Vector;
+                    Vector2 end = held.To.Vector;
+                    View path = new View.Mark(new Figure.Path([start, end])) { Style = new(StyleRole.Needle) };
+                    return line.Measure.Map(measure => (View)new View.Plotted(s_unit,
+                        new Pinned(s_unit.Center, path),
+                        new Pinned(Vector2.Lerp(start, end, (float)Fraction.Half), measure((end - start) * extent)) { Align = UnitPoint.Center }).Grown())
+                        .IfNone(path);
+                }).ToSeq()),
             Region region => new Part.Drag<UnitRect>(region.Value, Grips.Rect(region.Aspect.Bind(wide => Factor.Validated((float)wide * extent.Y / extent.X).ToOption()))).Drawn(s_unit,
                 region.Value.Value.Bind(static held => Figure.Region.Spanning(held.Low.X, held.High.X, held.Low.Y, held.High.Y)).Map(static figure => (View)new View.Mark(figure) { Style = new(StyleRole.Ring) }).ToSeq()),
             Compare compare => new View.Layers(
@@ -83,7 +101,7 @@ public closed record ImageMark {
                                           from at in compare.At.Value
                                           from across in AxisRange.Validated(0f, at).ToOption()
                                           select new Pinned(Vector2.Zero, new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(across), s_unit.Y),
-                                              new Pinned(Vector2.Zero, new View.Image(source) { Rules = new ImageRules { Rendering = ImageRendering.Pixelated } }) { Span = Vector2.One }).Grown()) {
+                                              new Pinned(Vector2.Zero, new View.Image(source) { Rules = rules }) { Span = Vector2.One }).Grown()) {
                                               Span = new Vector2(at, 1f),
                                           }).ToSeq()).Grown(),
                 new Part.Drag<Fraction>(compare.At, s_split).Drawn(s_unit,
@@ -92,10 +110,12 @@ public closed record ImageMark {
 }
 
 public sealed record Loupe(UnitRect Lens, Filter.Magnify Magnify) {
+    public Option<UnitRect> Frame { get; init; }
+
     internal View Drawn(View image)
         => (from across in AxisRange.Validated(Lens.Low.X, Lens.High.X).ToOption()
             from down in AxisRange.Validated(Lens.High.Y, Lens.Low.Y).ToOption()
             select new View.Plotted(new PlotPlane.Cartesian(new Axis.Linear(across), new Axis.Linear(down)), new Pinned(Vector2.Zero, image) { Span = Vector2.One }) {
-                Style = new(StyleRole.Ring) { Rules = new StyleSheet(HashMap((StyleRole.Ring, ViewStyle.Empty with { Filters = Seq<Filter>(Magnify) }))) },
+                Style = new(StyleRole.Ring) { Rules = new StyleSheet(HashMap((StyleRole.Ring, ViewStyle.Empty with { Clips = true, Filters = Seq<Filter>(Magnify) }))) },
             }.Grown()).IfNone(() => new View.Layers());
 }

@@ -1,0 +1,272 @@
+using System.Globalization;
+using System.Linq.Expressions;
+using CsCheck;
+using Grasshopper2.Components;
+using Grasshopper2.Data;
+using Grasshopper2.Data.Meta;
+using Grasshopper2.Doc;
+using Grasshopper2.Parameters;
+using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Data;
+using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Ports;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Deformation;
+using Xunit;
+
+namespace Rasm.Grasshopper.Tests.Components;
+
+internal sealed class Reach : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x29d37958, 0x15be, 0x44d8, 0xb4, 0x6b, 0x80, 0xac, 0x7b, 0x95, 0x20, 0x81),
+        static StretchReach (StretchReach extent) => extent switch {
+            Point3d end => end.DistanceTo(Point3d.Origin),
+            double distance => new Point3d(0, 0, distance),
+        });
+}
+
+internal sealed class Bend : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0xb01725c7, 0x5072, 0x4b50, 0xa1, 0x23, 0xf0, 0x03, 0x2d, 0xf4, 0x23, 0xbb),
+        static (BendExtent extent) => extent switch {
+            BendExtent.Angle angle => double.Cos(angle.Radians),
+            BendExtent.Spine => -1d,
+            BendExtent.ThroughPoint => 1d,
+        });
+}
+
+internal sealed class Reciprocal : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x4a3e3d36, 0x8b90, 0x42a3, 0xad, 0x8a, 0x3f, 0x49, 0x78, 0x61, 0xa1, 0xed),
+        static (Seq<double> values) => values.Map(static value => Fault.Unless(value != 0, RhinoReason.Invalid, value).Map(_ => 1d / value)));
+}
+
+internal sealed class Offsets : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x3620913b, 0xe54a, 0x4388, 0xbb, 0xa3, 0x1c, 0x63, 0x14, 0x7f, 0x11, 0x0d),
+        static (Seq<Iteration<int>> stations) => stations.Map(row => row.Input - stations[0].Input));
+}
+
+internal sealed class Capacity : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x7a855fe6, 0x421f, 0x4b17, 0xb1, 0x29, 0x3c, 0xb2, 0xe5, 0x1b, 0x35, 0x66),
+        static (UnitsNet.Volume volume) => volume.Liters.ToDouble());
+}
+
+internal sealed class Quantities : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x2c185115, 0x8037, 0x43ba, 0xa4, 0x18, 0xd8, 0x89, 0xaf, 0x5e, 0x0d, 0x7a),
+        static (Tree<int> counts) => counts.ConvertItems(static count => count * 2)) {
+        Ports = static ports => ports.With<int>(Side.Input, ports.Inputs[0].Key, static port => port with {
+            Rules = [new Rule<int>.Rectify(static count => count >= 0, static count => -count, nameof(Quantities))],
+        }),
+    };
+}
+
+internal sealed class OrderedDigits : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x474317fe, 0x37a5, 0x4e57, 0xa6, 0xa3, 0x67, 0xa2, 0xdd, 0x51, 0x7b, 0x61),
+        static (Seq<int> digits) => digits.Fold(0, static (number, digit) => 10 * number + digit)) {
+        Ports = static ports => ports.With<int>(Side.Input, ports.Inputs[0].Key,
+            static port => port with { Default = Some(5), Placement = new Placement.Repeated(Minimum: 2, Maximum: 3) }),
+    };
+}
+
+internal sealed class SignedCount<T> : IDefined<ObjectDefinition> where T : notnull {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x47110ee3, 0x7648, 0x4f95, 0x81, 0x7f, 0xb9, 0x21, 0x69, 0x68, 0x86, 0x80),
+        static (T value) => value) {
+        Ports = static ports => ports.With(static (Frame frame) => frame.Count,
+            static port => port with { Rules = [new Rule<int>.Verify(static count => count > 0, nameof(Frame))] }),
+    };
+}
+
+internal sealed record Bundle<T>(Seq<T> Items);
+
+internal sealed class Stack<T> : IDefined<ObjectDefinition> where T : notnull {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x07674397, 0xfcf7, 0x42eb, 0x9f, 0x26, 0xe7, 0x84, 0x07, 0x39, 0xd1, 0x21),
+        static (Bundle<T> stack) => stack.Items.Count) {
+        Ports = static ports => ports.With(static (Bundle<T> stack) => stack.Items,
+            static port => port with { Placement = new Placement.Repeated(Minimum: 2, Maximum: 3) }),
+    };
+}
+
+[Collection(typeof(Grasshopper2PlugIn))]
+public sealed class PortTests {
+    [Fact]
+    public Task AUnitPinScalesVolumeByTheCubeOfTheLengthConversion()
+        => Gen.Int[1, 1000].Select(Gen.OneOf(
+            (System: Rhino.UnitSystem.Millimeters, PerLitre: 1_000_000d),
+            (System: Rhino.UnitSystem.Centimeters, PerLitre: 1_000d))).SampleAsync(static async (litres, scale) => {
+            double measured = await RhinoHost.RunAsync((
+                from graph in Definition.With<Capacity>(Garden.TreeFromList([litres * scale.PerLitre]))
+                let units = new Grasshopper2.Parameters.Standard.UnitSystemPin()
+                from pinned in DocumentEdit.Apply(graph.Document, ("Measure", "Capacity"),
+                    new DocumentEdit.Place(new ObjectSource.Instance(units), Eto.Drawing.PointF.Empty),
+                    new DocumentEdit.Assign(units, Garden.TreeFromList([new Grasshopper2.Parameters.Standard.UnitSystem(scale.System)])),
+                    new DocumentEdit.Change(new ObjectQuery.Ids(graph.Component.InstanceId), new ObjectChange.Pinned(units.InstanceId)))
+                from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+                select Assert.Single(Definition.Output<double>(graph.Component).AllItems)).Bracket());
+            Assert.Equal((double)litres, measured, precision: 9);
+        });
+
+    [Fact]
+    public Task AWholeSolutionUsesOneOriginAcrossBranchesAndReturnsEachOffsetToItsOwnSite()
+        => Gen.Select(Gen.Int[-5000, 5000], Gen.Int[1, 1000], Gen.Int[1, 1000]).SampleAsync(static async (origin, rise, fall) => {
+            Tree<int> values = Garden.TreeFromArrays([[origin, origin + rise], [origin - fall]]);
+            Tree<int> offsets = await RhinoHost.RunAsync((
+                from graph in Definition.With<Offsets>(values)
+                from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+                select Definition.Output<int>(graph.Component)).Bracket());
+            Assert.Equal(values.Paths, offsets.Paths);
+            Assert.Equal([0, rise], offsets.Twigs[0].NonNullItems);
+            Assert.Equal(-fall, Assert.Single(offsets.Twigs[1].NonNullItems));
+        });
+
+    [Fact]
+    public Task RepairingATreeItemWarnsAndPreservesTheHoleAndMetadataBesideIt()
+        => RhinoHost.RunAsync((
+            from meta in IO.lift(new MetaField<int>("Piece").Write(MetaData.Empty, 17))
+            let source = Garden.TreeFromArrays<int>(Paths.CreateConsecutive(2, new Grasshopper2.Data.Path(4), 0),
+                [[2], [0, -3]], [[MetaData.Empty], [MetaData.Empty, meta]], [[false], [true, false]])
+            from graph in Definition.With<Quantities>(source)
+            from report in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            let output = Definition.Output<int>(graph.Component)
+            from observed in IO.lift(() => {
+                Assert.Equal(source.Paths, output.Paths);
+                Assert.Equal([4, 6], output.NonNullItems);
+                Assert.True(output.Twigs[1].NullAt(0));
+                Assert.True(output.Twigs[1][1].Meta.Get("Piece", out int piece));
+                Assert.Equal(17, piece);
+                Assert.Contains(nameof(Quantities), Assert.Single(report.Messages, static row => row.Message.Level is MessageLevel.Warning).Message.Text, StringComparison.Ordinal);
+            })
+            select unit).Bracket());
+
+    [Fact]
+    public Task APointPayloadProducesOnlyItsLengthOnTheOtherUnionPort()
+        => ModelGrid.Point.SampleAsync(static async point => {
+            double distance = await RhinoHost.RunAsync((
+                from graph in Definition.With<Reach>()
+                let target = Assert.Single(graph.Component.Parameters.Inputs.OfType<IParameter<Point3d>>())
+                from assigned in DocumentEdit.Apply(graph.Document, ("Set", "End"), new DocumentEdit.Assign(target, Garden.TreeFromList([point])))
+                from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+                let output = Assert.Single(graph.Component.Parameters.Outputs.OfType<IParameter<double>>())
+                let unused = Assert.Single(graph.Component.Parameters.Outputs.OfType<IParameter<Point3d>>())
+                from inspected in IO.lift(() => Assert.True(unused.State.Data.Tree() is null or { ItemCount: 0 }))
+                select Assert.Single(Definition.Output<double>(graph.Component, graph.Component.Parameters.IndexOfOutput(output)).AllItems)).Bracket());
+            double expected = double.Sqrt(point.X * point.X + point.Y * point.Y + point.Z * point.Z);
+            Assert.Equal(expected, distance, tolerance: ModelGrid.Model.Absolute);
+        });
+
+    [Fact]
+    public async Task SupplyingBothUnionAlternativesIsAnErrorInsteadOfChoosingTheFirst() {
+        SolutionReport report = await RhinoHost.RunAsync((
+            from graph in Definition.With<Reach>()
+            let point = Assert.Single(graph.Component.Parameters.Inputs.OfType<IParameter<Point3d>>())
+            let length = Assert.Single(graph.Component.Parameters.Inputs.OfType<IParameter<double>>())
+            from assigned in DocumentEdit.Apply(graph.Document, ("Set", "Extent"),
+                new DocumentEdit.Assign(point, Garden.TreeFromList([new Point3d(3, 4, 0)])),
+                new DocumentEdit.Assign(length, Garden.TreeFromList([17d])))
+            from solved in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            select solved).Bracket());
+        Assert.Contains(RhinoReason.Repeated.Message, Assert.Single(report.Messages, static row => row.Message.Level is MessageLevel.Error).Message.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public Task ChoosingACaseUpdatesVisibilityBeforeSolvingAndOneUndoRestoresThePriorAngle()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Bend>()
+            let inputs = graph.Component.ModularInputs
+            let chooser = Assert.Single(inputs.AllParameters.OfType<IParameter<int>>())
+            let radians = Assert.Single(inputs.AllParameters.OfType<IParameter<double>>())
+            let angle = chooser.Presets[nameof(BendExtent.Angle)].Value
+            let spine = chooser.Presets[nameof(BendExtent.Spine)].Value
+            from chosen in Solutions.Paused([], DocumentEdit.Apply(graph.Document, ("Choose", nameof(BendExtent.Angle)),
+                new DocumentEdit.Assign(chooser, Garden.TreeFromList([angle])),
+                new DocumentEdit.Assign(radians, Garden.TreeFromList([double.Pi / 3]))))
+            let visible = inputs.IsVisible(inputs.IndexOf(radians))
+            from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from hidden in Solutions.Paused([], DocumentEdit.Apply(graph.Document, ("Choose", nameof(BendExtent.Spine)),
+                new DocumentEdit.Assign(chooser, Garden.TreeFromList([spine]))))
+            let concealed = !inputs.IsVisible(inputs.IndexOf(radians))
+            from second in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            let straight = Assert.Single(Definition.Output<double>(graph.Component).AllItems)
+            from reversed in IO.lift(graph.Document.Undo.Undo).OnMainThread
+            from third in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from observed in IO.lift(() => {
+                Assert.True(visible);
+                Assert.True(concealed);
+                Assert.True(inputs.IsVisible(inputs.IndexOf(radians)));
+                Assert.Equal(-1d, straight);
+                Assert.Equal(0.5, Assert.Single(Definition.Output<double>(graph.Component).AllItems), precision: 12);
+            })
+            select unit).Bracket());
+
+    [Fact]
+    public Task FailedListItemsLeaveNullHolesAndWarningsAtTheirOriginalIndices()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Reciprocal>(Garden.TreeFromList([0d, 4d, 0d, -2d]))
+            from report in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            let output = Assert.Single(Definition.Output<double>(graph.Component).AllTwigs)
+            from observed in IO.lift(() => {
+                Assert.Equal([true, false, true, false], Enumerable.Range(0, output.LeafCount).Select(output.NullAt));
+                Assert.Equal([0.25, -0.5], output.NonNullItems);
+                Assert.Equal([0, 2], report.Messages.Where(static row => row.Message.Level is MessageLevel.Warning)
+                    .Select(static row => int.Parse(row.Message.Info, CultureInfo.InvariantCulture)));
+                _ = report.Valid.ThrowIfFail();
+            })
+            select unit).Bracket());
+
+    [Fact]
+    public Task AStaleMemberRuleCannotSilentlyBindToAnotherRecordsCount()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Hosted.Object declaration = Assert.IsType<Hosted.Object>(Hosting.Object<SignedCount<Grid>>());
+            Fault<RhinoReason> failure = Expect.FailedReason(declaration.Host(), RhinoReason.Missing);
+            (Type owner, Expression<Func<Frame, int>> member) = Assert.IsType<(Type, Expression<Func<Frame, int>>)>(failure.Subject);
+            Assert.Equal(typeof(Frame), owner);
+            Assert.Equal(nameof(Frame.Count), Assert.IsAssignableFrom<MemberExpression>(member.Body).Member.Name);
+        }).OnMainThread);
+
+    [Fact]
+    public Task ASequenceMemberCanDeclareRepeatedInputsWithoutChangingItsElementType()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Hosted.Object declaration = Assert.IsType<Hosted.Object>(Hosting.Object<Stack<int>>());
+            Component component = Assert.IsAssignableFrom<Component>(Activator.CreateInstance(declaration.Host().ThrowIfFail().Host));
+            Assert.Collection(component.Parameters.Inputs, static input => Assert.IsAssignableFrom<IParameter<int>>(input),
+                static input => Assert.IsAssignableFrom<IParameter<int>>(input));
+        }).OnMainThread);
+
+    [Fact]
+    public Task InsertingAMiddleDigitPreservesItsNeighboursAndBothLimitsThroughUndoAndRedo()
+        => RhinoHost.RunAsync((
+            from document in GrasshopperHost.Inert
+            from digits in IO.lift(() => {
+                Component component = Assert.IsAssignableFrom<Component>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(OrderedDigits.Definition.Id)));
+                Assert.True(document.Objects.Add(component));
+                component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList([2]);
+                component.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromList([7]);
+                return component;
+            }).OnMainThread
+            from below in DocumentEdit.Apply(document, ("Remove", "Digit"),
+                new DocumentEdit.Sides(digits, new SideEdit.Remove(digits.Parameters.Input(0)))).Try().Run().As()
+            from inserted in DocumentEdit.Apply(document, ("Insert", "Digit"),
+                new DocumentEdit.Sides(digits, new SideEdit.Create(Side.Input, 1)))
+            from above in DocumentEdit.Apply(document, ("Append", "Digit"),
+                new DocumentEdit.Sides(digits, new SideEdit.Create(Side.Input, 3))).Try().Run().As()
+            from first in Solutions.Solve(document, SolutionMode.Headless)
+            let expanded = Assert.Single(Definition.Output<int>(digits).AllItems)
+            from undo in IO.lift(document.Undo.Undo).OnMainThread
+            from second in Solutions.Solve(document, SolutionMode.Headless)
+            let original = Assert.Single(Definition.Output<int>(digits).AllItems)
+            from redo in IO.lift(document.Undo.Redo).OnMainThread
+            from third in Solutions.Solve(document, SolutionMode.Headless)
+            from observed in IO.lift(() => {
+                _ = Expect.FailedReason(below, RhinoReason.Declined);
+                _ = Expect.FailedReason(above, RhinoReason.Declined);
+                Assert.Equal((257, 27, 257), (expanded, original, Assert.Single(Definition.Output<int>(digits).AllItems)));
+            })
+            select unit).Bracket());
+}

@@ -31,6 +31,7 @@ public sealed class StyleRole {
     public static readonly StyleRole Body = new(Card);
     public static readonly StyleRole Dialog = new();
     public static readonly StyleRole Sheet = new();
+    public static readonly StyleRole Sheets = new();
     public static readonly StyleRole Hud = new();
     public static readonly StyleRole Scrim = new();
     public static readonly StyleRole Popover = new();
@@ -85,6 +86,7 @@ public sealed class StyleRole {
     // --- [DATA]
 
     public static readonly StyleRole ListRow = new();
+    public static readonly StyleRole Sentence = new();
     public static readonly StyleRole FieldRow = new();
     public static readonly StyleRole Cell = new();
     public static readonly StyleRole Gutter = new();

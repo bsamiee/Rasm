@@ -96,16 +96,11 @@
 
     <PropertyGroup Label="Runtime Lines">
         <DotNetRuntimeVersion>11.0.1</DotNetRuntimeVersion>
-        <DotNetRuntimeLine>[10.0.15, 11)</DotNetRuntimeLine>
+        <DotNetRuntimeLine>[10.0.16, 11)</DotNetRuntimeLine>
     </PropertyGroup>
 
     <PropertyGroup Label="Build Output">
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-        <CreateHardLinksForCopyLocalIfPossible>true</CreateHardLinksForCopyLocalIfPossible>
-        <CreateHardLinksForCopyFilesToOutputDirectoryIfPossible>true</CreateHardLinksForCopyFilesToOutputDirectoryIfPossible>
-        <CreateHardLinksForCopyAdditionalFilesIfPossible>true</CreateHardLinksForCopyAdditionalFilesIfPossible>
-        <CreateHardLinksForAdditionalFilesIfPossible>true</CreateHardLinksForAdditionalFilesIfPossible>
-        <CreateHardLinksForPublishFilesIfPossible>true</CreateHardLinksForPublishFilesIfPossible>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

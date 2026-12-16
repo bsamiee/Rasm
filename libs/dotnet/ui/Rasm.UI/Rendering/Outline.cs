@@ -110,8 +110,8 @@ internal abstract class Outline : IDisposable {
     private static Fin<SKPath> Combined(OutlineKey key, Shape.Combined combined) {
         Fin<SKPath> first = Lowered(key with { Shape = combined.First, Offset = 0f });
         Fin<SKPath> second = Lowered(key with { Shape = combined.Second, Offset = 0f });
-        using SKPath? one = first.ToOption().ValueUnsafe();
-        using SKPath? other = second.ToOption().ValueUnsafe();
+        using SKPath? one = first.ToOption().Match<SKPath?>(static value => value, static () => null);
+        using SKPath? other = second.ToOption().Match<SKPath?>(static value => value, static () => null);
         return (first, second).Apply((left, right) => Joined(left, right, combined.Op)).As().Bind(identity).Bind(joined => Offset(joined, key.Offset));
     }
 

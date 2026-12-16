@@ -16,23 +16,32 @@ public sealed record ImplicitMesh(int Resolution) : IOperation<ScalarField, Shap
     public Option<BoundingBox> Within { get; init; }
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, ScalarField field)
-        => from grid in IO.lift(() =>
-               from sized in Fault.Unless(Resolution is > 0 and < int.MaxValue - 2 && RootSteps > 0, RhinoReason.OutOfRange, (Resolution, RootSteps))
-               from found in Conversions.Required(Within.Map(given => (Box: given, Resolution))
-                   | field.Bounds.Bind(bounds => bounds.Inflated(bounds.ToBoundingBox().Diagonal.MaximumCoordinate / Resolution).ToOption())
-                       .Map(inflated => (Box: inflated.ToBoundingBox(), Resolution: Resolution + 2)))
-               from valid in Fault.Unless(found.Box.IsValid && found.Box.IsDegenerate(0d) is 0, RhinoReason.Invalid, found.Box)
-               select found)
-           from rejected in IO.lift(static () => Atom(0d))
-           from meshed in IO.lift(() => Mesh.CreateFromIsosurface(point => field.Distance(point.ToVector3D()) switch {
-               var distance when double.IsFinite(distance) => distance,
-               var distance => rejected.Swap(_ => distance),
+        => from grid in IO.lift(() => Gridded(field))
+           from rejected in atomIO(Option<(Point3d Point, double Distance)>.None)
+           from token in cancelToken
+           from meshed in IO.lift(() => Mesh.CreateFromIsosurface(point => {
+               double distance = token.IsCancellationRequested ? 0d : field.Distance(point.ToVector3D());
+               return double.IsFinite(distance) ? distance : ignore(rejected.Swap(prior => prior | Some((Point: point, Distance: distance)))).Return(0d);
            }, grid.Box, grid.Resolution, RootSteps))
-           from mesh in iff(
-               double.IsFinite(rejected.Value),
-               Products.Of(() => meshed),
-               IO.lift(() => meshed?.Dispose()).Bind(_ => IO.fail<Mesh>(Fault.Of(RhinoReason.Invalid, rejected.Value)))).As()
+           from mesh in (token.IsCancellationRequested, rejected.Value) switch {
+               (false, { IsNone: true }) => Products.Of(() => meshed),
+               (var cancelled, var sample) => IO.lift(() => meshed?.Dispose()).Bind(_ =>
+                   IO.fail<Mesh>(cancelled ? Errors.Cancelled : Fault.Of(RhinoReason.Invalid, sample))),
+           }
            select new Shapes<Mesh>(mesh);
+
+    private Fin<(BoundingBox Box, int Resolution)> Gridded(ScalarField field)
+        => from sized in Fault.Unless(Resolution is > 0 and < int.MaxValue - 2 && RootSteps > 0, RhinoReason.OutOfRange, (Resolution, RootSteps))
+           from found in Within.Match(
+               Some: given => Fin.Succ((Box: given, Resolution)),
+               None: () => Conversions.Required(field.Bounds.Bind(bounds => bounds.Inflated(bounds.ToBoundingBox().Diagonal.MaximumCoordinate / Resolution).ToOption())
+                   .Map(inflated => (Box: inflated.ToBoundingBox(), Resolution: Resolution + 2))))
+           from valid in Fault.Unless(found.Box.IsValid && found.Box.IsDegenerate(0d) is 0, RhinoReason.Invalid, found.Box)
+           let span = found.Box.Diagonal
+           let cell = span.MinimumCoordinate / found.Resolution
+           let samples = (double.Floor(span.X / cell) + 1d) * (double.Floor(span.Y / cell) + 1d) * (double.Floor(span.Z / cell) + 1d)
+           from fits in Fault.Unless(samples <= System.Array.MaxLength, RhinoReason.OutOfRange, (found.Box, found.Resolution))
+           select found;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -46,11 +55,16 @@ public static class GeometryFields {
            select moved;
 
     public static IO<A> Distance<A>(GeometryBase source, Func<ScalarField, IO<A>> sampled)
-        => (from measured in source is Extrusion { CapCount: > 0 } extrusion ? Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))) : IO.pure(source)
+        => (from measured in Products.OnGeometry([source], IO.pure(source)
+                .Bind(geometry => geometry switch {
+                    Extrusion { CapCount: > 0 } extrusion => Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
+                    { IsDocumentControlled: true } => Products.Acquired(Products.Copied(geometry)),
+                    _ => IO.pure(geometry),
+                }))
             let box = measured.GetBoundingBox(accurate: true)
             from bounds in IO.lift(() => box.ToBounds())
             from reachable in IO.lift(() => Closest.Distance(measured, box.Center))
-            from value in sampled(new ScalarField.Measured(point => Closest.Distance(measured, point.ToPoint3d()).IfFail(double.NaN), bounds))
+            from value in sampled(new ScalarField.Measured(point => Closest.Distance(measured, point.ToPoint3d()).IfFail(double.NaN), bounds, MinimumSlope: 1d))
             select value).Bracket();
 
     public static Fin<ScalarField> Signed(Conditions conditions, Interior region)
@@ -61,5 +75,5 @@ public static class GeometryFields {
         })
             .Traverse(static held => held.GetBoundingBox(accurate: true).ToBounds())
             .As()
-            .Map(ScalarField (bounds) => new ScalarField.Measured(point => region.Distance(conditions, point.ToPoint3d()).IfFail(double.NaN), bounds));
+            .Map(ScalarField (bounds) => new ScalarField.Measured(point => region.Distance(conditions, point.ToPoint3d()).IfFail(double.NaN), bounds, MinimumSlope: 1d));
 }

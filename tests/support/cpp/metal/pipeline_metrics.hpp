@@ -17,7 +17,7 @@
 
 #include "metal/compute.hpp"
 
-namespace rasm::test::metal {
+namespace test::metal {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -53,14 +53,15 @@ class Pipeline_inspector {
 public:
     static auto open(const Compute_harness& harness) -> Pipeline_inspector;
 
-    auto air_of(std::string_view entry) const -> Air_counts;
-    auto inspect_kernel(const Kernel& kernel) -> Pipeline_metrics;
-    auto inspect_draw(const Compiled_draw& compiled_draw) -> Pipeline_metrics;
     auto inspect_graph(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) -> Pipeline_metrics;
 
 private:
     explicit Pipeline_inspector(Compute_harness harness, std::map<std::string, Air_counts, std::less<>> air_table) noexcept
         : harness_{std::move(harness)}, air_table_{std::move(air_table)} {}
+
+    auto air_of(std::string_view entry) const -> Air_counts;
+    auto inspect_kernel(const Kernel& kernel) -> Pipeline_metrics;
+    auto inspect_draw(const Compiled_draw& compiled_draw) -> Pipeline_metrics;
 
     template <std::invocable Measure>
     auto sizes_of(const std::string& key, Measure measure) -> Binary_sizes;
@@ -69,11 +70,5 @@ private:
     std::map<std::string, Air_counts, std::less<>> air_table_;
     std::map<std::string, Binary_sizes, std::less<>> binary_cache_{};
 };
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto parse_metal_archive_sizes(std::span<const std::byte> archive_bytes) -> Binary_sizes;
-
-auto parse_air_disassembly(std::string_view text) -> std::map<std::string, Air_counts, std::less<>>;
 
 }

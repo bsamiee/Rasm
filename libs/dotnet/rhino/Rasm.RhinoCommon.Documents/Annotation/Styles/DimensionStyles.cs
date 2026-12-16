@@ -1,4 +1,3 @@
-using QuikGraph;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -66,20 +65,16 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     // --- [SOURCES]
 
     internal static IO<Seq<RowSpec<DimensionStyle>>> Ordered(RhinoDoc doc, Seq<DimensionStyleSpec> specs)
-        => from declared in IO.lift(() => specs.ToLookup(static spec => spec.Name, Table.Names))
-           from edges in specs.MapM(spec => Source(doc, declared, spec))
-           let dependents = edges.Somes().ToLookup(static edge => edge.Source)
-           from order in IO.lift(specs.ToBidirectionalGraph(spec => dependents[spec], allowParallelEdges: false).SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle)))
-           select order.Map(spec => new RowSpec<DimensionStyle>(spec.Name, spec.Source.Map(source => Copied(source.Find(doc.DimStyles))).ToSeq() + spec.Edits)).Strict();
-
-    private static IO<Option<SEquatableEdge<DimensionStyleSpec>>> Source(RhinoDoc doc, ILookup<string, DimensionStyleSpec> declared, DimensionStyleSpec dependent)
-        => from name in dependent.Source.Traverse(source => source switch {
-            ComponentRef<DimensionStyle>.ByName { Name: var named } => IO.pure(named),
-            ComponentRef<DimensionStyle>.ById or ComponentRef<DimensionStyle>.ByIndex => source.Find(doc.DimStyles).Map(static row => row.Name),
-        }).As()
-           select from held in name
-                  from dependency in toSeq(declared[held]).Find(spec => spec != dependent)
-                  select new SEquatableEdge<DimensionStyleSpec>(dependency, dependent);
+        => (from unique in IO.lift(() => Conversions.Unique(specs, static spec => spec.Name, Table.Names))
+            let declared = unique.Map(static spec => spec.Name).ToHashSet(Table.Names)
+            from rows in unique.MapM(spec => spec.Source.Traverse(source => source switch {
+                ComponentRef<DimensionStyle>.ByName name when declared.Contains(name.Name) => IO.pure(name.Name),
+                ComponentRef<DimensionStyle>.ByName or ComponentRef<DimensionStyle>.ById or ComponentRef<DimensionStyle>.ByIndex =>
+                    Table.Find(doc, source).Map(static row => row.Name),
+            }).As().Map(name => (Spec: spec, Sources: name.ToSeq())))
+            from order in IO.lift(RowPlan.Ordered(rows, static row => row.Spec.Name, static row => row.Sources, Table.Names))
+            select order.Map(row => new RowSpec<DimensionStyle>(row.Spec.Name,
+                row.Spec.Source.Map(source => Copied(Table.Find(doc, source))).ToSeq() + row.Spec.Edits)).Strict()).OnMainThread;
 
     private static Step<DimensionStyle> Copied(IO<DimensionStyle> source)
         => Step.Write<DimensionStyle>(style => source.Bind(found => IO.lift(() => style.CopyFrom(found))).Bracket());
@@ -87,10 +82,14 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     // --- [EFFECTIVE]
 
     internal static IO<DimensionStyle> Parent(RhinoDoc doc, AnnotationBase annotation)
-        => IO.lift(() => Conversions.Required(doc.DimStyles.Find(annotation.DimensionStyleId, ignoreDeleted: false), subject: annotation.DimensionStyleId));
+        => IO.lift(() => {
+            Guid id = annotation.DimensionStyleId;
+            return Conversions.Required(doc.DimStyles.Find(id, ignoreDeleted: false), subject: id);
+        }).OnMainThread;
 
     public static IO<DimensionStyle> Effective(RhinoDoc doc, AnnotationBase annotation, Option<DimensionStyle> parent)
-        => parent.Match(Some: static style => IO.pure(style), None: () => Parent(doc, annotation)).Bind(held => use(IO.lift(() => Conversions.Required(annotation.GetDimensionStyle(held)))));
+        => parent.Match(Some: static style => IO.pure(style), None: () => Parent(doc, annotation))
+            .Bind(held => use(IO.lift(() => Conversions.Required(annotation.GetDimensionStyle(held))))).OnMainThread;
 
     // --- [AUTHORING]
 
@@ -99,8 +98,13 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     public static DimensionStyleSpec Standard(RhinoDoc doc, StyleMetrics metrics)
         => new(Name(metrics.Size, metrics.Scale), [Step.Write<DimensionStyle>(static style => IO.lift(style.DeleteAllUserStrings)), SetLettering(doc, metrics)]);
 
-    public static Step<DimensionStyle> SetFont(Font font)
-        => Step.Write<DimensionStyle>(style => IO.lift(() => { style.Font = font; })) with { Holds = Some<Func<DimensionStyle, bool>>(style => SameFont(style.Font, font)) };
+    public static Step<DimensionStyle> SetFont(Font font) {
+        static (string, string, string, Font.FontWeight, Font.FontStyle, Font.FontStretch, bool, bool, double) Face(Font face)
+            => (face.FamilyName, face.PostScriptName, face.RichTextFontName, face.Weight, face.Style, face.Stretch, face.Underlined, face.Strikeout, face.PointSize);
+        return Step.Write<DimensionStyle>(style => IO.lift(() => { style.Font = font; })) with {
+            Holds = Some<Func<DimensionStyle, bool>>(style => Face(style.Font) == Face(font)),
+        };
+    }
 
     public static Step<DimensionStyle> SetBuiltIn(RhinoDoc doc, string name)
         => Copied(Products.Acquired(Products.Many(() => doc.DimStyles.BuiltInStyles))
@@ -110,22 +114,25 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
         => Step.Write<DimensionStyle>(staged =>
             (from advance in Advance(staged)
              from resolution in IO.lift(Resolution.Validated(metrics.Resolution))
-             let modelPerPage = Quantities.As(metrics.Scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits)
-             from paper in use(() => LengthValue.Create(1d, doc.ModelUnits, LengthValue.StringFormat.CleanProperFraction))
-             from model in use(() => LengthValue.Create(modelPerPage, doc.ModelUnits, LengthValue.StringFormat.CleanProperFraction))
-             from scale in use(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat))
+             let units = (Page: doc.PageUnits, Model: doc.ModelUnits)
+             let modelPerPage = Quantities.As(metrics.Scale.ToModel(Quantities.From(1d, units.Page)), units.Model)
+             from paper in use(Products.Of(() => LengthValue.Create(1d, units.Model, LengthValue.StringFormat.CleanProperFraction)))
+             from model in use(Products.Of(() => LengthValue.Create(modelPerPage, units.Model, LengthValue.StringFormat.CleanProperFraction)))
+             from scale in use(Products.Of(() => ScaleValue.Create(paper, model, ScaleValue.ScaleStringFormat.RatioFormat)))
              from written in IO.lift(() => {
-                 double Page(UnitsNet.Length length) => Quantities.As(length, doc.PageUnits);
+                 double Page(UnitsNet.Length length) => Quantities.As(length, units.Page);
+                 double gap = Page(metrics.CharacterSpacing);
+                 double offset = Page(metrics.ExtensionOffset);
                  (DimensionStyle.ArrowType arrow, double arrowLength) = (
                      metrics.Convention.Terminator.Map(closedArrow: DimensionStyle.ArrowType.SolidTriangle, openArrow: DimensionStyle.ArrowType.OpenArrow, oblique: DimensionStyle.ArrowType.Tick, dot: DimensionStyle.ArrowType.Dot),
                      Page(metrics.TerminatorLength));
                  (staged.UnitSystem, staged.DimensionScaleValue) = (doc.PageUnitSystem, scale);
                  (staged.TextHeight, staged.TextGap, staged.MaskOffset, staged.BaselineSpacing) =
-                     (Page(metrics.Height), Page(metrics.CharacterSpacing), Page(metrics.CharacterSpacing), Page(metrics.DimensionLineSpacing));
+                     (Page(metrics.Height), gap, gap, Page(metrics.DimensionLineSpacing));
                  (staged.LineSpaceScale, staged.StackHeightScale) = ((metrics.BaselineSpacing / metrics.Height).ToDouble() / advance, (metrics.LowercaseHeight / metrics.Height).ToDouble());
                  (staged.ArrowType1, staged.ArrowType2, staged.ArrowLength, staged.LeaderArrowLength, staged.ClippingArrowLength) = (arrow, arrow, arrowLength, arrowLength, arrowLength);
                  (staged.ExtensionLineOffset, staged.ExtensionLineExtension, staged.LeaderLandingLength) =
-                     (Page(metrics.ExtensionGap), Page(metrics.ExtensionOvershoot), Page(metrics.ReferenceLineLength));
+                     (offset, offset, Page(metrics.ReferenceLineLength));
                  (staged.LengthResolution, staged.AlternateLengthResolution) = (
                      resolution.Precision(staged.DimensionLengthDisplay, LengthUnit.FromKnownUnitSystem(staged.DimensionLengthDisplayUnit(doc.RuntimeSerialNumber))),
                      resolution.Precision(staged.AlternateDimensionLengthDisplay, LengthUnit.FromKnownUnitSystem(staged.AlternateDimensionLengthDisplayUnit(doc.RuntimeSerialNumber))));
@@ -136,18 +143,15 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
         => (from probe in use(() => staged.Duplicate())
             from sized in IO.lift(() => { (probe.TextHeight, probe.LineSpaceScale, probe.DimensionScale) = (1d, 1d, 1d); })
             from lines in use(Products.Of(() => TextEntity.Create("H\nH", Plane.WorldXY, probe, wrapped: false, rectWidth: 0d, rotationRadians: 0d)))
-            select lines.GetBoundingBox(accurate: true).Diagonal.Y - probe.TextHeight).Bracket();
-
-    private static bool SameFont(Font left, Font right)
-        => (left.PostScriptName, left.RichTextFontName, left.Weight, left.Style, left.Stretch, left.Underlined, left.Strikeout, left.PointSize)
-            == (right.PostScriptName, right.RichTextFontName, right.Weight, right.Style, right.Stretch, right.Underlined, right.Strikeout, right.PointSize);
+            let advance = lines.GetBoundingBox(accurate: true).Diagonal.Y - probe.TextHeight
+            from valid in IO.lift(Fault.Unless(advance is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, advance))
+            select advance).Bracket();
 
     // --- [OVERRIDES]
 
     public static IO<Unit> Override(RhinoDoc doc, AnnotationBase annotation, Seq<Step<DimensionStyle>> steps)
         => (from effective in Effective(doc, annotation, None)
-            from edited in EditStage.InPlace<DimensionStyle>().Apply(effective, steps)
-            from candidate in use(() => edited.Duplicate())
+            from candidate in Products.Retained(effective, EditStage.InPlace<DimensionStyle>().Apply(effective, steps))
             from assigned in Products.Accepted(() => {
                 candidate.ClearName();
                 candidate.ClearId();
@@ -155,7 +159,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
                 candidate.ParentId = annotation.DimensionStyleId;
                 return annotation.SetOverrideDimStyle(candidate);
             })
-            select assigned).Bracket();
+            select assigned).Bracket().OnMainThread;
 
     public static IO<Unit> Saved(RhinoDoc doc, AnnotationBase annotation)
         => IO.lift(() => annotation.HasPropertyOverrides).Bind(overridden => when(overridden,
@@ -169,13 +173,13 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
              })
              from saved in Products.Accepted(() => doc.DimStyles.Modify(staged, parent.Index, quiet: true))
              from cleared in Products.Accepted(annotation.ClearPropertyOverrides)
-             select cleared).Bracket()).As());
+             select cleared).Bracket()).As()).OnMainThread;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DimensionFields {
-    internal static Seq<DimensionStyle.Field> All { get; } =
+    private static Seq<DimensionStyle.Field> All { get; } =
         toSeq(Enum.GetValues<DimensionStyle.Field>()).Filter(static field => field is not (DimensionStyle.Field.Unset or DimensionStyle.Field.Count)).Strict();
 
     extension(DimensionStyle style) {

@@ -1,4 +1,6 @@
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Viewport.Pages;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.Display;
@@ -9,6 +11,25 @@ namespace Rasm.RhinoCommon.Tests.Viewport;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class PageTests(Fixtures fixtures) {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ARepeatedOrMissingDetailRefusesTheArrangementBeforeTheFirstMove(bool duplicate) {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Guid first = await RhinoHost.RunAsync(IO.lift(() => {
+            RhinoPageView page = doc.Views.AddPageView(nameof(PageTests), 297, 210, setActive: true);
+            return page.AddDetailView("Front", new Point2d(30, 20), new Point2d(100, 100), DefinedViewportProjection.Front).Id;
+        }).OnMainThread);
+        IO<BoundingBox> bounds = IO.lift(() => doc.Objects.FindId(first).Geometry.GetBoundingBox(accurate: true)).OnMainThread;
+        BoundingBox original = await RhinoHost.RunAsync(bounds);
+        FrameArrangement arrangement = new FrameArrangement.Align([first, duplicate ? first : Guid.NewGuid()], PaperAxis.Horizontal, FrameAlignment.Start);
+
+        await Expect.FailReasonAsync(Details.Arrange(doc, new BoundingBox(0, 0, 0, 297, 210, 0), arrangement).OnMainThread,
+            duplicate ? RhinoReason.Repeated : RhinoReason.Missing);
+
+        Assert.Equal(original, await RhinoHost.RunAsync(bounds));
+    }
+
     [Fact]
     public async Task AnActiveDetailNeverReplacesTheSheetOrAppearsTwiceInAPageSet() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);

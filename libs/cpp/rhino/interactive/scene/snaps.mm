@@ -22,13 +22,13 @@ namespace {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Curve_snap {
-    rasm_rhino_snap_curve_flags flag;
+    rhino_snap_curve_flags flag;
     CRhinoAppSettings::osnap_mode mode;
     auto (*found)(const CRhinoSnapContext& context, const ON_BezierCurve& bezier, double seed, double& parameter) -> bool;
 };
 
 struct Extent_row {
-    rasm_rhino_snap_curve_extent extent;
+    rhino_snap_curve_extent extent;
     CRhinoInferredCurve::eCurveStyle style;
 };
 
@@ -84,17 +84,17 @@ auto snap_primitive(const Reader& reader, std::uint32_t primitive, const CRhinoO
     const auto edges = [&](const ON_NurbsCurve& curve) { return local.SnapToBBox(curve.BoundingBox()) && traced(curve); };
     const auto placed = [&] {
         return reader.rows().primitives[primitive].shape.visit(values::Overloaded{
-            [&](const rasm_rhino_place& point) {
+            [&](const rhino_place& point) {
                 const ON_3dPoint at = place_of(reader, point);
                 return (local.m_snap_mode & CRhinoAppSettings::os_point) != 0U && local.SnapToPoint(at, local.m_bCheckVisibility)
                        && event.CompareAndUpdate(snap_event_at(object, local, at, CRhinoAppSettings::os_point));
             },
-            [&](const rasm_rhino_shape& shape) {
+            [&](const rhino_shape& shape) {
                 CRhinoSnapEvent candidate;
                 candidate.m_objref = CRhinoObjRef{&object};
                 return RhCheckObjectSnapPoints(snaps_of(shape), local, candidate, std::bit_cast<ON_Xform>(shape.unit)) && event.CompareAndUpdate(candidate);
             },
-            [](const values::One_of<rasm_rhino_geometry_primitive, rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_label, rasm_rhino_image, rasm_rhino_uuid> auto&) static {
+            [](const values::One_of<rhino_geometry_primitive, rhino_sector, rhino_path, rhino_ruler, rhino_label, rhino_image, rhino_uuid> auto&) static {
                 return false;
             }
         });
@@ -130,19 +130,19 @@ auto snap_parts(const Reader& reader, const CRhinoObject& object, const CRhinoSn
 
 constexpr std::array curve_snaps{
     Curve_snap{
-        .flag = rasm_rhino_snap_curve_flags_near,
+        .flag = rhino_snap_curve_flags_near,
         .mode = CRhinoAppSettings::os_near,
         .found =
             [](const CRhinoSnapContext& context, const ON_BezierCurve& bezier, double, double& parameter) static { return context.NearSnapToBezier(bezier, &parameter, context.m_bCheckVisibility); }
     },
     Curve_snap{
-        .flag = rasm_rhino_snap_curve_flags_tangent,
+        .flag = rhino_snap_curve_flags_tangent,
         .mode = CRhinoAppSettings::os_tangent,
         .found =
             [](const CRhinoSnapContext& context, const ON_BezierCurve& bezier, double seed, double& parameter) static { return context.TanSnapToBezier(bezier, context.m_basepoint, seed, &parameter); }
     },
     Curve_snap{
-        .flag = rasm_rhino_snap_curve_flags_perpendicular,
+        .flag = rhino_snap_curve_flags_perpendicular,
         .mode = CRhinoAppSettings::os_perpendicular,
         .found =
             [](const CRhinoSnapContext& context, const ON_BezierCurve& bezier, double seed, double& parameter) static {
@@ -150,7 +150,7 @@ constexpr std::array curve_snaps{
             }
     },
     Curve_snap{
-        .flag = rasm_rhino_snap_curve_flags_quadrant,
+        .flag = rhino_snap_curve_flags_quadrant,
         .mode = CRhinoAppSettings::os_quadrant,
         .found = [](const CRhinoSnapContext& context, const ON_BezierCurve& bezier, double seed, double& parameter) static {
             return context.QuadSnapToBezier(bezier, context.m_cplane, seed, &parameter);
@@ -159,9 +159,9 @@ constexpr std::array curve_snaps{
 };
 
 constexpr std::array extents{
-    Extent_row{.extent = rasm_rhino_snap_curve_extent_segment, .style = CRhinoInferredCurve::csSegment},
-    Extent_row{.extent = rasm_rhino_snap_curve_extent_infinite, .style = CRhinoInferredCurve::csInfinite},
-    Extent_row{.extent = rasm_rhino_snap_curve_extent_ray, .style = CRhinoInferredCurve::csRay}
+    Extent_row{.extent = rhino_snap_curve_extent_segment, .style = CRhinoInferredCurve::csSegment},
+    Extent_row{.extent = rhino_snap_curve_extent_infinite, .style = CRhinoInferredCurve::csInfinite},
+    Extent_row{.extent = rhino_snap_curve_extent_ray, .style = CRhinoInferredCurve::csRay}
 };
 static_assert(indexed(extents, &Extent_row::extent));
 
@@ -177,9 +177,9 @@ auto beziers_of(const ON_Curve& curve, const ON_Xform& placed) -> std::vector<ON
            | std::ranges::to<std::vector>();
 }
 
-auto snap_curve(const Reader& reader, const rasm_rhino_snap_curve& row, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
+auto snap_curve(const Reader& reader, const rhino_snap_curve& row, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event) -> bool {
     const auto inference = static_cast<int>(std::to_underlying(row.inference));
-    const bool inferring = row.inference != rasm_rhino_inference_flags_none;
+    const bool inferring = row.inference != rhino_inference_flags_none;
     const auto updates = [&](CRhinoSnapEvent hit) {
         hit.m_bInferred = inferring;
         hit.m_type = inference;
@@ -200,7 +200,7 @@ auto snap_curve(const Reader& reader, const rasm_rhino_snap_curve& row, const CR
         guide.ON_BezierCurve::operator=(bezier);
         guide.m_style = extents[std::to_underlying(row.extent)].style;
         guide.m_type = inference;
-        guide.m_bActive = magic_enum::enum_flags_test(row.flags, rasm_rhino_snap_curve_flags_drawn);
+        guide.m_bActive = magic_enum::enum_flags_test(row.flags, rhino_snap_curve_flags_drawn);
         CRhinoSnapEvent found;
         found.m_snap_mode = guide.SnapTo(context, found);
         found.m_objref = CRhinoObjRef{&object};
@@ -232,7 +232,7 @@ auto snap(List& list, const CRhinoObject& object, const CRhinoSnapContext& conte
                 return std::ranges::count_if(placed_parts(reader), [&](const ON_Xform& transform) { return snap_parts(reader, object, context, event, transform); }) != 0;
             }) != 0;
             const auto held = list.interaction.held();
-            const bool curves = std::ranges::count_if(drag_slice(rows, held, rows.snap_curves, &rasm_rhino_drag::snap_curves), [&](const rasm_rhino_snap_curve& row) {
+            const bool curves = std::ranges::count_if(drag_slice(rows, held, rows.snap_curves, &rhino_drag::snap_curves), [&](const rhino_snap_curve& row) {
                 return snap_curve(Reader{list, evaluation, *held}, row, object, context, event);
             }) != 0;
             return parts || curves;

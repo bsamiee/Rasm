@@ -79,7 +79,7 @@ auto draw_plates(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Lo
 
 }
 
-auto measure(std::span<const Word> words, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run {
+auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi) -> Run {
     const double height = size * dpi;
     const double tracking = row.tracking * dpi;
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
@@ -87,7 +87,7 @@ auto measure(std::span<const Word> words, const Rows& rows, const rasm_rhino_sty
     const double leading = scale * metrics.LineSpace();
     const double ascent = scale * metrics.Ascent();
     const double descent = scale * metrics.Descent();
-    const bool uppercase = magic_enum::enum_flags_test(row.flags, rasm_rhino_style_flags_uppercase);
+    const bool uppercase = magic_enum::enum_flags_test(row.flags, rhino_style_flags_uppercase);
     const auto joined = [](wchar_t left, wchar_t right) static { return !ends_line(left) || ON_FontGlyph::IsCarriageReturnAndLineFeed(static_cast<ON__UINT32>(left), static_cast<ON__UINT32>(right)); };
 
     struct Setting {
@@ -173,7 +173,7 @@ auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at,
     std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
 }
 
-auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_style& row, double dpi) -> Anchor {
+auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor {
     const ON_2dVector inset = dpi * std::bit_cast<ON_2dVector>(row.inset);
     ON_BoundingBox box{ON_3dPoint{run.min - inset}, ON_3dPoint{run.max + inset}};
     box.Transform(text_xform_of(at, angle));
@@ -182,7 +182,7 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rasm_rhino_sty
 
 auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<viewport::State&> drawings) -> void {
     const ON_4fRect box = rectangle_of(anchor.box);
-    const rasm_rhino_shadow& shadow = look.row.get().shadow;
+    const rhino_shadow& shadow = look.row.get().shadow;
     const auto cast = [&](viewport::State& held) {
         const double blur = shadow.blur * look.dpi;
         const ON_2dVector offset = std::bit_cast<ON_2dVector>(shadow.offset) * look.dpi;
@@ -192,7 +192,7 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
         const ON_4iRect pixels = pixels_of(thrown);
         const double corner = std::ranges::max(look.corners) * look.dpi;
         return viewport::draw_framed(
-            held, pipeline, shadow.image, rasm_rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()}, static_cast<int>(std::ceil(blur + corner)));
+            held, pipeline, shadow.image, rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()}, static_cast<int>(std::ceil(blur + corner)));
     };
     std::ranges::for_each(shadow.image.pool == 0U ? std::nullopt : drawings, cast);
     const std::array plates{Plate{.spread = 0.0, .face = with_opacity(look.fill, look.opacity), .shown = true}, Plate{.spread = look.inner, .face = ON_Color::UnsetColor, .shown = focused}};
@@ -200,9 +200,9 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
     write(pipeline, run, anchor.at, anchor.angle, look);
 }
 
-auto blit(viewport::State& state, const rasm_rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
+auto blit(viewport::State& state, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const ON_4iRect pixels = pixels_of(rectangle);
-    const auto rendered = viewport::draw(state, pipeline, image.image, rasm_rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()});
+    const auto rendered = viewport::draw(state, pipeline, image.image, rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()});
     draw_plates(pipeline, rectangle, look, std::array{Plate{.spread = look.inner, .face = ON_Color::UnsetColor, .shown = !rendered}});
 }
 

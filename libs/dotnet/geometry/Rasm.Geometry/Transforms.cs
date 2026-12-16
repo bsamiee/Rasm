@@ -1,12 +1,13 @@
 using System.Numerics;
 using MathNet.Numerics;
+using MathNet.Numerics.LinearAlgebra.Double;
+using MathNet.Numerics.Statistics;
 
 namespace Rasm.Geometry;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record AffineMap {
-    private static readonly double s_flatVolume = 32d * Precision.DoublePrecision;
     private AffineMap(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z, Vector3D<double> translation) => (X, Y, Z, Translation) = (x, y, z, translation);
     public Vector3D<double> X { get; }
     public Vector3D<double> Y { get; }
@@ -21,61 +22,38 @@ public sealed record AffineMap {
 
     public Fin<AffineMap> Then(AffineMap next) => Validated(next.Project(X), next.Project(Y), next.Project(Z), next.Apply(Translation));
 
-    public Option<double> UniformScale(double tolerance)
-        => from stretch in Some(Stretch)
-           where double.IsFinite(tolerance) && stretch.Greatest / stretch.Least - 1d <= tolerance && stretch.Mean is > 0d and < double.PositiveInfinity
-           select stretch.Mean;
-
-    internal (double Least, double Mean, double Greatest) Stretch {
-        get {
-            double extent = double.Max(X.Extent, double.Max(Y.Extent, Z.Extent));
-            (Vector3D<double> x, Vector3D<double> y, Vector3D<double> z) = (X / extent, Y / extent, Z / extent);
-            (double xy, double xz, double yz) = (x.Dot(in y), x.Dot(in z), y.Dot(in z));
-            double mean = (x.LengthSquared() + y.LengthSquared() + z.LengthSquared()) / 3d;
-            Vector3D<double> diagonal = new(x.LengthSquared() - mean, y.LengthSquared() - mean, z.LengthSquared() - mean);
-            double largest = double.Max(diagonal.Extent, double.Max(double.Abs(xy), double.Max(double.Abs(xz), double.Abs(yz))));
-            (Vector3D<double> first, Vector3D<double> second, Vector3D<double> third) =
-                (new Vector3D<double>(diagonal.X, xy, xz) / largest, new Vector3D<double>(xy, diagonal.Y, yz) / largest, new Vector3D<double>(xz, yz, diagonal.Z) / largest);
-            double shape = double.Sqrt((first.LengthSquared() + second.LengthSquared() + third.LengthSquared()) / 6d);
-            (double spread, double turn) = largest switch {
-                > 0d => (largest * shape, double.Acos(double.Clamp((first / shape).Dot((second / shape).Cross(third / shape)) / 2d, -1d, 1d)) / 3d),
-                _ => (0d, 0d),
-            };
-            return (
-                extent * double.Sqrt(mean + 2d * spread * double.Cos(turn + double.Tau / 3d)),
-                extent * double.Cbrt(double.Abs(x.Dot(y.Cross(in z)))),
-                extent * double.Sqrt(mean + 2d * spread * double.Cos(turn)));
-        }
+    public Option<(double Minimum, double Mean, double Maximum)> Stretch(double tolerance) {
+        double extent = double.Max(X.Extent, double.Max(Y.Extent, Z.Extent));
+        MathNet.Numerics.LinearAlgebra.Vector<double> scales = Basis(X / extent, Y / extent, Z / extent).Svd(computeVectors: false).S;
+        (double minimum, double maximum) = (scales.Minimum(), scales.Maximum());
+        return double.IsFinite(tolerance) && minimum > 0d && maximum / minimum - 1d <= tolerance
+            && extent * scales.GeometricMean() is > 0d and < double.PositiveInfinity and var mean
+                ? Some((minimum * extent, mean, maximum * extent))
+                : None;
     }
 
     [MethodShape]
     public static Fin<AffineMap> Validated(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z, Vector3D<double> translation) {
-        (Vector3D<double> alongX, Vector3D<double> alongY, Vector3D<double> alongZ) = (x / x.Extent, y / y.Extent, z / z.Extent);
-        Vector3D<double> across = alongY.Cross(in alongZ);
-        double volume = alongX.Dot(in across);
-        (Vector3D<double> first, Vector3D<double> second, Vector3D<double> third) = (across / volume / x.Extent, alongZ.Cross(in alongX) / volume / y.Extent, alongX.Cross(in alongY) / volume / z.Extent);
-        (Vector3D<double> u, Vector3D<double> v, Vector3D<double> w) = (new(first.X, second.X, third.X), new(first.Y, second.Y, third.Y), new(first.Z, second.Z, third.Z));
-        Vector3D<double> offset = -(u * translation.X + v * translation.Y + w * translation.Z);
-        return from finite in Fault.Unless(x.IsFinite && y.IsFinite && z.IsFinite && translation.IsFinite, GeometryReason.Range, (x, y, z, translation))
-               from regular in Fault.Unless(double.Abs(volume) > s_flatVolume && u.IsFinite && v.IsFinite && w.IsFinite && offset.IsFinite, GeometryReason.Singular, (x, y, z, translation))
-               select new AffineMap(x, y, z, translation) { Reverse = (u, v, w, offset) };
+        Error Singular() => new GeometryError.Singular(x, y, z, translation);
+        return from finite in guard<Error>(x.IsFinite && y.IsFinite && z.IsFinite && translation.IsFinite,
+            () => new GeometryError.Range<(Vector3D<double>, Vector3D<double>, Vector3D<double>, Vector3D<double>)>((x, y, z, translation))).ToFin()
+               let size = (X: x.Extent, Y: y.Extent, Z: z.Extent)
+               from axes in guard<Error>(size is ( > 0d, > 0d, > 0d), Singular).ToFin()
+               let factor = Basis(x / size.X, y / size.Y, z / size.Z).LU()
+               from regular in guard<Error>(double.Abs(factor.Determinant) > 32d * Precision.DoublePrecision, Singular).ToFin()
+               let inverse = factor.Inverse().EnumerateColumns().Select(column => new Vector3D<double>(column[0] / size.X, column[1] / size.Y, column[2] / size.Z)).ToArray()
+               let offset = -(inverse[0] * translation.X + inverse[1] * translation.Y + inverse[2] * translation.Z)
+               from representable in guard<Error>(inverse.All(static axis => axis.IsFinite) && offset.IsFinite, Singular).ToFin()
+               select new AffineMap(x, y, z, translation) { Reverse = (inverse[0], inverse[1], inverse[2], offset) };
     }
+
+    private static DenseMatrix Basis(Vector3D<double> x, Vector3D<double> y, Vector3D<double> z)
+        => DenseMatrix.OfColumnArrays([x.X, x.Y, x.Z], [y.X, y.Y, y.Z], [z.X, z.Y, z.Z]);
 
     private Vector3D<double> Project(Vector3D<double> vector) => X * vector.X + Y * vector.Y + Z * vector.Z;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class Spans {
-    extension<T>(ReadOnlySpan<T> items) {
-        internal TResult Reduced<TState, TResult>(TState state, TResult neutral, Func<TState, T, TResult> read, Func<TResult, TResult, TResult> join)
-            => items.Length switch {
-                0 => neutral,
-                1 => read(state, items[0]),
-                int count => join(items[..(count / 2)].Reduced(state, neutral, read, join), items[(count / 2)..].Reduced(state, neutral, read, join)),
-            };
-    }
-}
 
 internal static class Complexes {
     extension(Complex value) {
@@ -91,11 +69,7 @@ internal static class Vectors {
 
         internal double Extent => double.Abs(double.MaxMagnitude(vector.X, double.MaxMagnitude(vector.Y, vector.Z)));
 
-        internal double Norm
-            => vector.LengthSquared() switch {
-                > 1e-280 and <= double.MaxValue and var square => double.Sqrt(square),
-                _ => vector.IsFinite && vector.IsNonZero ? vector.Extent * (vector / vector.Extent).Length() : vector.Length(),
-            };
+        internal double Norm => double.Hypot(double.Hypot(vector.X, vector.Y), vector.Z);
 
         internal Option<Vector3D<double>> Normalized() => vector.IsFinite && vector.IsNonZero ? (vector / vector.Extent).Normalize() : Option<Vector3D<double>>.None;
 

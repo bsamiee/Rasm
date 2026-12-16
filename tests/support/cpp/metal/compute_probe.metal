@@ -14,3 +14,11 @@
     const float4 texel = source.read(position);
     output.write(float4(texel.rgb * scale, texel.a + 0.25F), position);
 }
+
+[[vertex]] float4 point_vertex(uint index [[vertex_id]]) {
+    return float4(float(index), 0.0F, 0.0F, 1.0F);
+}
+
+[[fragment]] float4 solid_fragment(constant float4& color [[buffer(3)]]) {
+    return color;
+}

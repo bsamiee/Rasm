@@ -28,25 +28,25 @@ public closed record WidgetShape {
         public bool Capped { get; init; }
     }
 
-    internal rasm_rhino_shape Lowered
+    internal rhino_shape Lowered
         => this switch {
-            Box => new rasm_rhino_shape { kind = rasm_rhino_shape_kind.box },
-            Plane { Forward: var forward, Backward: var backward } => new rasm_rhino_shape {
-                kind = rasm_rhino_shape_kind.plane,
-                flags = (forward ? rasm_rhino_shape_flags.normal_forward : rasm_rhino_shape_flags.none) | (backward ? rasm_rhino_shape_flags.normal_backward : rasm_rhino_shape_flags.none),
+            Box => new rhino_shape { kind = rhino_shape_kind.box },
+            Plane { Forward: var forward, Backward: var backward } => new rhino_shape {
+                kind = rhino_shape_kind.plane,
+                flags = (forward ? rhino_shape_flags.normal_forward : rhino_shape_flags.none) | (backward ? rhino_shape_flags.normal_backward : rhino_shape_flags.none),
             },
-            Ellipsoid => new rasm_rhino_shape { kind = rasm_rhino_shape_kind.ellipsoid },
-            Cylinder { Capped: var capped } => new rasm_rhino_shape { kind = rasm_rhino_shape_kind.cylinder, flags = capped ? rasm_rhino_shape_flags.capped : rasm_rhino_shape_flags.none },
+            Ellipsoid => new rhino_shape { kind = rhino_shape_kind.ellipsoid },
+            Cylinder { Capped: var capped } => new rhino_shape { kind = rhino_shape_kind.cylinder, flags = capped ? rhino_shape_flags.capped : rhino_shape_flags.none },
         };
 }
 
 [SmartEnum]
 public sealed partial class RulerSide {
-    public static readonly RulerSide Left = new(rasm_rhino_ruler_flags.left);
-    public static readonly RulerSide Right = new(rasm_rhino_ruler_flags.right);
+    public static readonly RulerSide Left = new(rhino_ruler_flags.left);
+    public static readonly RulerSide Right = new(rhino_ruler_flags.right);
     public static readonly RulerSide Both = new(Left.Flags | Right.Flags);
 
-    internal rasm_rhino_ruler_flags Flags { get; }
+    internal rhino_ruler_flags Flags { get; }
 }
 
 public closed record RulerFacing {

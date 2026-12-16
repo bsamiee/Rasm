@@ -15,8 +15,8 @@
 
     <ItemDefinitionGroup Label="Native Interface">
         <BindingHeader LibraryPath="rasm-rhino" IncludeDirectory="$(RepositoryRoot)libs/cpp"
-            DigestEntry="Rasm.RhinoCommon.Documents.DocumentNative.rasm_rhino_interface_verify" />
-        <BindingRemap DeclarationPrefix="rasm_rhino_" />
+            DigestEntry="Rasm.RhinoCommon.Documents.DocumentNative.rhino_interface_verify" />
+        <BindingRemap DeclarationPrefix="rhino_" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -24,12 +24,12 @@
     <ItemGroup Label="Native Interface">
         <InterfaceHeader Include="$(RhinoInterface)**/*.h" />
         <BindingRemap Include="Vector2d;Interval;Line;Plane;Circle;Arc;Ellipse;Sphere;Cylinder;BoundingBox;ComponentIndex" />
-        <BindingRemap Include="Guid" Declaration="rasm_rhino_uuid" />
-        <BindingRemap Include="Point3d" Declaration="rasm_rhino_point" />
-        <BindingRemap Include="Vector3d" Declaration="rasm_rhino_vector" />
-        <BindingRemap Include="Transform" Declaration="rasm_rhino_xform" />
-        <BindingRemap Include="System.Drawing.Point" Declaration="rasm_rhino_screen_point" />
-        <BindingRemap Include="System.Drawing.Rectangle" Declaration="rasm_rhino_region" />
+        <BindingRemap Include="Guid" Declaration="rhino_uuid" />
+        <BindingRemap Include="Point3d" Declaration="rhino_point" />
+        <BindingRemap Include="Vector3d" Declaration="rhino_vector" />
+        <BindingRemap Include="Transform" Declaration="rhino_xform" />
+        <BindingRemap Include="System.Drawing.Point" Declaration="rhino_screen_point" />
+        <BindingRemap Include="System.Drawing.Rectangle" Declaration="rhino_region" />
         <BindingRemap Include="ObjectType" Namespace="Rhino.DocObjects" />
     </ItemGroup>
 </Project>

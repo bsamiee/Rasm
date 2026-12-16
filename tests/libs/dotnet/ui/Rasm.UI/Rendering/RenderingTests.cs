@@ -1,7 +1,6 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
-using System.Text;
-using System.Xml.Linq;
+using System.Runtime.InteropServices;
+using NodaTime;
 using Rasm.Testing;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
@@ -12,290 +11,325 @@ using Rasm.UI.Mounting;
 using Rasm.UI.Plotting;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
-using Rasm.UI.Tests.Styling;
-using Rasm.UI.Typography;
 using SkiaSharp;
+using Wacton.Unicolour.Datasets;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.UI.Tests.Rendering;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public sealed class RenderingTests {
-
-    // --- [CAPTURE]
-
+public sealed class RenderingTests(RasterFixture raster) {
     [Fact]
-    public async Task APlotSpriteSurvivesBothRasterAndVectorCapture() {
-        using Shaping shaping = new();
-        SKRect bounds = SKRect.Create(120f, 80f);
-        float[] sizes = [1f];
-        Figure.Points points = new([new Vector2(0.5f, 0.5f)]) { Sizes = new Samples(sizes) };
-        StyleSheet sheet = new(HashMap((StyleRole.Series, new ViewStyle { Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong))) })));
-        View view = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center, new View.Mark(points) { Style = new(StyleRole.Series) })) {
-            Style = Look.None with { Rules = sheet },
-        };
+    public void AShearedPictureKeepsItsSlantHalfwayThroughATranslation() {
+        SKImageInfo info = raster.Format.WithSize(new SKSizeI(200, 120));
+        using SKSurface source = SKSurface.Create(info);
+        source.Canvas.Clear(SKColors.Transparent);
+        using SKPaint red = new() { Color = SKColors.Red };
+        source.Canvas.DrawRect(SKRect.Create(94f, 20f, 12f, 80f), red);
+        using SKImage stripe = source.Snapshot();
+        Duration second = Duration.FromSeconds(1);
+        StyleSheet motion = new(HashMap((StyleRole.Flex, new ViewStyle {
+            Transition = Some<TimingCurve>(new TimingCurve.Eased(second, Easing.Linear)),
+        })));
+        PaneContent Positioned(float offset) => RasterFixture.Panel(new View.Layers(new View.Image(new ImageSource.Still(stripe)).Grown()) {
+            Key = new Key.Named(nameof(stripe)),
+            Style = new(StyleRole.Flex) { Rules = motion, Transform = new SKMatrix(0.745f, -0.4f, offset, 0.152f, 0.335f, 0f, 0f, 0f, 1f) },
+        }.Grown());
 
-        using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-        SKImageInfo format = new(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
+        Mount initial = raster.Stage(SKRect.Create(200f, 120f)).Show([Positioned(-48f)], Duration.Zero).ThrowIfFail().Next;
+        Mount halfway = initial.Show([Positioned(48f)], second).ThrowIfFail().Next.Advance(Duration.FromMilliseconds(1500)).Next;
+        using SKImage image = Capture.Image(info).Run(RasterFixture.Composed(halfway), 1f).Run();
+        using SKPixmap pixels = image.PeekPixels();
 
-        Mount mounted = Mount.Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, ThemeTests.Solved(ThemeTests.Appearance(shaping)), shaping)
-            .Show([new PaneContent(new Key.Named("capture"), new Place.Panel(), Tier.Panel, view) { Entrance = Some<Entrance>(new Entrance.Cut()) }], NodaTime.Duration.Zero)
-            .ThrowIfFail().Next;
-        using SKImage raster = await Capture.Image(format).Run(Composed(mounted), 1f).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal(120, raster.Width);
-        Assert.Equal(80, raster.Height);
-        using SKPixmap captured = raster.PeekPixels();
-        Assert.NotEqual(captured.GetPixelColor(0, 0), captured.GetPixelColor(60, 40));
-
-        await using MemoryStream svgStream = new();
-        await Capture.Svg(svgStream).Run(Composed(mounted), 1f).RunAsync(TestContext.Current.CancellationToken);
-        svgStream.Position = 0;
-        XElement svg = await XElement.LoadAsync(svgStream, LoadOptions.None, TestContext.Current.CancellationToken);
-        Assert.Single(svg.Descendants(svg.GetDefaultNamespace() + "image"));
+        Assert.Equal(SKColors.Red, pixels.GetPixelColor(100, 60));
+        Assert.Equal(SKColors.Red, pixels.GetPixelColor(112, 50));
+        Assert.NotEqual(SKColors.Red, pixels.GetPixelColor(88, 50));
+        Assert.NotEqual(SKColors.Red, pixels.GetPixelColor(148, 60));
     }
 
-    private static Composition Composed(Mount mount) => new(mount.Stage.Bounds.Size, mount.Panes.Map(static pane => (pane.Painting, pane.Frame, pane.Opacity)));
+    [Theory]
+    [InlineData(0.4f, 0.6d)]
+    [InlineData(0f, 1d)]
+    [InlineData(-0.375f, 1.6d)]
+    public void AFloatingPanesMotionFollowsTheDampedSpringEquation(float bounce, double damping) {
+        Duration response = Duration.FromMilliseconds(400);
+        Theme declared = raster.Theme.Theme with {
+            Metrics = raster.Theme.Theme.Metrics with { Stated = [(Gap.Float, 0f)] },
+            Timing = new Timing { Move = new TimingCurve.Spring(response) { Bounce = bounce } },
+        };
+        SolvedTheme theme = declared.Solved(raster.Host).ThrowIfFail();
+        PaneContent pane = new(new Key.Ordinal(0), new Place.Floating(UnitPoint.Leading), Tier.Body, new View.Layers {
+            BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(20f)), new Sizing.Fixed(new Metric.Points(20f))),
+        }) { Entrance = Some<Entrance>(new Entrance.Cut()) };
+        Mount initial = raster.Over(new Stage(SKRect.Create(120f, 80f), 1f), theme).Show([pane], Duration.Zero).ThrowIfFail().Next;
+        Mount moving = initial.Show([pane with { Place = new Place.Floating(UnitPoint.Trailing) }], Duration.Zero).ThrowIfFail().Next;
+        double Position(double time) => Assert.Single(moving.Advance(Duration.FromSeconds(time)).Next.Panes).Frame.Left / 100d;
+        double before = Position(0.148d);
+        double at = Position(0.150d);
+        double after = Position(0.152d);
+        double velocity = (after - before) / 0.004d;
+        double acceleration = (after - 2d * at + before) / (0.002d * 0.002d);
+        double rate = double.Tau / response.TotalSeconds;
 
-    // --- [PLOT_CACHES]
+        Assert.InRange(at, 0.1d, 0.98d);
+        Assert.InRange(double.Abs(acceleration + 2d * damping * rate * velocity + rate * rate * (at - 1d)), 0d, 0.4d);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void ACapsuleClipsItsChildToTheSameShapeAtEitherCaptureScale(int scale) {
+        SKRect bounds = SKRect.Create(96f, 48f);
+        using SKSurface source = SKSurface.Create(raster.Format.WithSize(new SKSizeI(96, 48)));
+        source.Canvas.Clear(SKColors.Red);
+        using SKImage red = source.Snapshot();
+        StyleRole role = new();
+        ViewStyle capsule = ViewStyle.Unpainted with { Shape = Some<Shape>(new Shape.Capsule()), Clips = true };
+        View view = new View.Layers(new View.Image(new ImageSource.Still(red)).Grown()) {
+            Style = new(role) { Rules = new StyleSheet(HashMap((role, capsule))) },
+        }.Grown();
+        using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(view, bounds), scale).Run();
+        using SKPixmap pixels = image.PeekPixels();
+
+        Assert.Equal(new SKSizeI(96 * scale, 48 * scale), image.Info.Size);
+        Assert.Equal(SKColors.Red, pixels.GetPixelColor(48 * scale, 24 * scale));
+        Assert.Equal(SKColors.Red, pixels.GetPixelColor(12 * scale, 12 * scale));
+        Assert.Equal(byte.MinValue, pixels.GetPixelColor(3 * scale, 3 * scale).Alpha);
+        Assert.Equal(byte.MinValue, pixels.GetPixelColor(92 * scale, 44 * scale).Alpha);
+    }
+
+    public static TheoryData<SKEncodedOrigin, int, int, SKColor, SKColor, SKColor, SKColor> Orientations => new() {
+        { SKEncodedOrigin.TopRight, 96, 64, SKColors.Lime, SKColors.Red, SKColors.Blue, SKColors.White },
+        { SKEncodedOrigin.BottomRight, 96, 64, SKColors.White, SKColors.Blue, SKColors.Lime, SKColors.Red },
+        { SKEncodedOrigin.BottomLeft, 96, 64, SKColors.Blue, SKColors.White, SKColors.Red, SKColors.Lime },
+        { SKEncodedOrigin.LeftTop, 64, 96, SKColors.Red, SKColors.Blue, SKColors.Lime, SKColors.White },
+        { SKEncodedOrigin.RightTop, 64, 96, SKColors.Blue, SKColors.Red, SKColors.White, SKColors.Lime },
+        { SKEncodedOrigin.RightBottom, 64, 96, SKColors.White, SKColors.Lime, SKColors.Blue, SKColors.Red },
+        { SKEncodedOrigin.LeftBottom, 64, 96, SKColors.Lime, SKColors.White, SKColors.Red, SKColors.Blue },
+    };
+
+    [Theory(DisableDiscoveryEnumeration = true)]
+    [MemberData(nameof(Orientations))]
+    public void AnOrientedJpegPaintsAsymmetricQuadrantsAtTheirDisplayPositions(
+        SKEncodedOrigin orientation, int width, int height, SKColor topLeft, SKColor topRight, SKColor bottomLeft, SKColor bottomRight) {
+        using SKSurface source = SKSurface.Create(raster.Format.WithSize(new SKSizeI(96, 64)));
+        source.Canvas.Clear(SKColors.White);
+        using SKPaint paint = new() { Color = SKColors.Red };
+        source.Canvas.DrawRect(SKRect.Create(48f, 32f), paint);
+        paint.Color = SKColors.Lime;
+        source.Canvas.DrawRect(SKRect.Create(48f, 0f, 48f, 32f), paint);
+        paint.Color = SKColors.Blue;
+        source.Canvas.DrawRect(SKRect.Create(0f, 32f, 48f, 32f), paint);
+        using SKImage stored = source.Snapshot();
+        using SKData jpeg = stored.Encode(SKEncodedImageFormat.Jpeg, 100);
+        byte[] container = [
+            .. jpeg.AsSpan()[..2],
+            0xff, 0xe1, 0, 34, .. "Exif\0\0"u8,
+            .. "II"u8, 42, 0, 8, 0, 0, 0,
+            1, 0, 0x12, 1, 3, 0, 1, 0, 0, 0, (byte)orientation, 0, 0, 0, 0, 0, 0, 0,
+            .. jpeg.AsSpan()[2..],
+        ];
+        using SKData oriented = SKData.CreateCopy(container);
+        ImageSource.Encoded encoded = ImageSource.Encoded.Validated(oriented).ThrowIfFail();
+        View view = new View.Image(encoded).Grown();
+        using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(view, SKRect.Create(width, height)), 1f).Run();
+        using SKPixmap pixels = image.PeekPixels();
+
+        Assert.Equal(new SKSizeI(width, height), encoded.Info.Size);
+        Assert.All(Seq((topLeft, width / 4, height / 4), (topRight, 3 * width / 4, height / 4),
+            (bottomLeft, width / 4, 3 * height / 4), (bottomRight, 3 * width / 4, 3 * height / 4)), entry => {
+            (SKColor expected, int x, int y) = entry;
+            SKColor actual = pixels.GetPixelColor(x, y);
+            Expect.Close(expected, actual, 6d, static (one, other) => Math.Max(Math.Abs(one.Red - other.Red),
+                Math.Max(Math.Abs(one.Green - other.Green), Math.Abs(one.Blue - other.Blue))));
+            Assert.Equal(byte.MaxValue, actual.Alpha);
+        });
+    }
 
     [Fact]
-    public void MarkSeparatesTheRampsOfIdenticalFiguresInThePaintCache() {
-        using Shaping shaping = new();
-        using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-        SKImageInfo info = new(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
+    public void DamageRedrawLeavesPixelsOutsideItsRectangleUntouched() {
+        SKImageInfo info = raster.Format.WithSize(new SKSizeI(64, 40));
+        SKRect bounds = SKRect.Create(64f, 40f);
+        StyleRole role = new();
+        View view = new View.Layers {
+            Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with {
+                Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red))),
+            }))) },
+        }.Grown();
+        Painting painting = Assert.Single(raster.Composed(view, bounds).Panes).Painting;
+        using SKSurface target = SKSurface.Create(info);
+        target.Canvas.Clear(SKColors.Blue);
+        using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
+
+        _ = painter.Draw(target.Canvas, painting, [SKRect.Create(19f, 6f, 28f, 17f)]).Run();
+        using SKPixmap pixels = target.PeekPixels();
+
+        Assert.Equal(SKColors.Red, pixels.GetPixelColor(28, 13));
+        Assert.Equal(SKColors.Blue, pixels.GetPixelColor(17, 13));
+        Assert.Equal(SKColors.Blue, pixels.GetPixelColor(28, 25));
+    }
+
+    [Fact]
+    public void ARecordedPictureCanBeReopenedAfterTheCaptureCacheIsGone() {
+        SKRect bounds = SKRect.Create(96f, 50f);
+        StyleRole role = new();
+        View view = new View.Layers {
+            Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with {
+                Fills = Seq<Material>(new Material.Solid(new ColorValue.Fixed(Css.Red))),
+            }))) },
+        }.Grown();
+        Composition composition = raster.Composed(view, bounds);
+        using SKPicture recorded = Capture.Picture(raster.Format).Run(composition with { Panes = composition.Panes.Map(static pane =>
+            (pane.Painting, SKRect.Create(18f, 9f, pane.Frame.Width, pane.Frame.Height), pane.Opacity)) }, 1f).Run();
+        using SKData bytes = recorded.Serialize();
+        using SKPicture reopened = SKPicture.Deserialize(bytes);
+        using SKSurface target = SKSurface.Create(raster.Format.WithSize(new SKSizeI(96, 50)));
+        target.Canvas.Clear(SKColors.Transparent);
+        target.Canvas.DrawPicture(reopened);
+        using SKPixmap pixels = target.PeekPixels();
+
+        Assert.Equal(SKColors.Red, pixels.GetPixelColor(48, 25));
+        Assert.Equal(byte.MinValue, pixels.GetPixelColor(16, 25).Alpha);
+    }
+
+    [Fact]
+    public void AnEmptyRasterCaptureIsRefusedByTheRenderer()
+        => Expect.FailedReason(Capture.Image(raster.Format).Run(new Composition(SKSize.Empty), 1f).RunSafe(), UIReason.Refused);
+
+    [Fact]
+    public void ALinearExtendedPictureKeepsItsHighlightsWhenCapturedWithEncodedGamma() {
+        using SKColorSpace linear = SKColorSpace.CreateSrgbLinear();
+        SKImageInfo target = raster.Format.WithColorSpace(linear);
+        SKImageInfo stored = target.WithSize(new SKSizeI(1, 1)).WithColorType(SKColorType.RgbaF16);
+        ReadOnlySpan<Half> texel = [(Half)2f, (Half)0.25f, (Half)0.5f, (Half)1f];
+        using SKImage source = SKImage.FromPixelCopy(stored, MemoryMarshal.AsBytes(texel));
+        View view = new View.Image(new ImageSource.Still(source)).Grown();
+        using SKImage image = Capture.Image(target).Run(raster.Composed(view, SKRect.Create(24f, 16f)), 1f).Run();
+        using SKPixmap pixels = image.PeekPixels();
+        SKColorF shown = pixels.GetPixelColorF(12, 8);
+
+        Assert.Equal(SKColorType.RgbaF16, image.ColorType);
+        Expect.Close(new Vector4(1.353256f, 0.537099f, 0.735357f, 1f), new Vector4(shown.Red, shown.Green, shown.Blue, shown.Alpha),
+            0.004d, static (expected, actual) => Vector4.Distance(expected, actual));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ABackdropAppliesFiltersOnlyToThePictureItCanSample(bool hasBehind) {
+        SKRect bounds = SKRect.Create(128f, 96f);
+        StyleRole role = new();
+        ViewStyle frosted = ViewStyle.Unpainted with {
+            Backdrop = Some<Backdrop>(new Backdrop.Blur(Gap.Cell) { Filters = [Filter.Css.Validated(FilterFunction.Invert, 1f).ThrowIfFail()] }),
+        };
+        View view = new View.Layers { Style = new(role) { Rules = new StyleSheet(HashMap((role, frosted))) } }.Grown();
+        using SKSurface cyan = SKSurface.Create(raster.Format.WithSize(new SKSizeI(128, 96)));
+        cyan.Canvas.Clear(SKColors.Cyan);
+        using SKImage behind = cyan.Snapshot();
+        Composition composition = raster.Composed(view, bounds) with { Behind = hasBehind ? Some(behind) : None };
+        using SKImage image = Capture.Image(raster.Format).Run(composition, 1f).Run();
+        using SKPixmap pixels = image.PeekPixels();
+
+        Assert.Equal(hasBehind ? SKColors.Red : SKColors.White, pixels.GetPixelColor(64, 48));
+    }
+
+    [Fact]
+    public void AReusedPainterDoesNotReuseThePreviousValueRampForTheSameFigure() {
+        SKRect bounds = SKRect.Create(64f, 64f);
+        SKImageInfo info = raster.Format.WithSize(new SKSizeI(64, 64));
         using SKSurface surface = SKSurface.Create(info);
-        using PaintCache cache = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
-        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(info.Size));
-        PaintContext context = new(SKMatrix.Identity);
-        float[] values = [0f, 1f];
-        Figure.Field field = Figure.Field.Validated(2, 1, new Samples(values)).ThrowIfFail();
-        Figure.Points points = new([new Vector2(0.25f, 0.5f), new Vector2(0.75f, 0.5f)]) { Values = field.Values };
+        using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
+        Figure.Field field = Figure.Field.Validated(2, 1, new Samples(new float[] { 0f, 1f })).ThrowIfFail();
 
-        Assert.Equal((SKColors.Red, SKColors.Red), Render(SKColors.Red));
-        Assert.Equal((SKColors.Blue, SKColors.Blue), Render(SKColors.Blue));
+        Assert.Equal(SKColors.Red, Render(Css.Red));
+        Assert.Equal(SKColors.Blue, Render(Css.Blue));
 
-        (SKColor Field, SKColor Point) Render(SKColor rampColor) {
-            StyleSheet sheet = new(HashMap((StyleRole.Series, new ViewStyle {
-                Scale = new ColorRamp.Stepped([new Stop(new ColorValue.Fixed(((SKColorF)rampColor).ToUnicolour()), Fraction.MinValue)]),
-                Strokes = Seq(new Stroke(new ColorValue.Ink(Ink.Strong))),
-                Lengths = [(StyleLength.Stroke, new Metric.Points(12f))],
+        SKColor Render(Wacton.Unicolour.Unicolour color) {
+            StyleSheet sheet = new(HashMap((StyleRole.Series, ViewStyle.Unpainted with {
+                Scale = new ColorRamp.Stepped([new Stop(new ColorValue.Fixed(color), Fraction.MinValue)]),
             })));
-            return (Pixel(field), Pixel(points));
+            View mark = new View.Mark(field) { Style = new(StyleRole.Series) { Rules = sheet } }.Grown();
+            View plot = new View.Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center, mark) { Span = new Vector2(1f, 1f) }).Grown();
+            Painting painting = Assert.Single(raster.Composed(plot, bounds).Panes).Painting;
+            _ = painter.Draw(surface.Canvas, painting, [bounds]).Run();
+            using SKPixmap pixels = surface.PeekPixels();
 
-            SKColor Pixel(Figure figure) {
-                LayoutNode laid = Laid(shaping, info.Size, new View.Mark(figure) { Style = new(StyleRole.Series) { Rules = sheet } });
-                surface.Canvas.Clear(SKColors.Transparent);
-                Marks.Mark(surface.Canvas, new PaintPass(cache, new Painting(laid, shaping, NodaTime.Duration.Zero)), laid, context, figure, frame);
-                using SKPixmap pixels = surface.PeekPixels();
-                return pixels.GetPixelColor(16, 32);
-            }
+            return pixels.GetPixelColor(16, 32);
         }
     }
 
-    // --- [LABELS]
-
     [Fact]
-    public void LabelPositionsSharedTypesettingAtEachOffset() {
-        using Shaping shaping = new();
-        SKImageInfo info = new(128, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
-        using SKSurface surface = SKSurface.Create(info);
-        using PaintCache cache = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
-        Figure.Label label = new(new Figure.Path([new Vector2(0f, 0.5f), new Vector2(1f, 0.5f)]), ["Ink"]);
-        LayoutNode.Text layout = Assert.IsType<LayoutNode.Text>(Laid(shaping, info.Size, new View.Mark(label) { Style = new(StyleRole.Label) }));
-        PaintContext context = new(SKMatrix.Identity) { Plot = PlotPlane.Cartesian.Unit.In(SKRect.Create(info.Size)) };
-        PaintPass pass = new(cache, new Painting(layout, shaping, NodaTime.Duration.Zero));
-        const float Advance = 40f;
-
-        Marks.Label(surface.Canvas, pass, layout, context, label, SKColors.Black);
-        Marks.Label(surface.Canvas, pass, layout, context, label with { Offset = Advance }, SKColors.Black);
-        Marks.Label(surface.Canvas, pass, layout, context, label with { Offset = info.Width + Advance }, SKColors.Black);
-
-        float[] left = [.. cache.Labels.Values.Somes().Map(static blob => blob.Bounds.Left).Order()];
-        Assert.Equal(2, left.Length);
-        Assert.Equal(Advance, left[1] - left[0], tolerance: 0.25f);
-    }
-
-    private static LayoutNode Laid(Shaping shaping, SKSize size, View view) {
-        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
-        return Layouts.Arrange(new LayoutPass([], [], shaping, theme.Host.Format, Tier.Panel, size.Width), Cascade.Root(theme, theme.Over(Tier.Panel, None), Tier.Panel),
-            new Key.Named("pane"), view, size);
-    }
-
-    // --- [OUTLINE]
-
-    [Fact]
-    public void ContinuousCurveWithOversizedCornerRadiusStaysWithinFrameBounds() {
-        using Shaping shaping = new();
-        StyleSheet sheet = new(HashMap((StyleRole.Card, new ViewStyle {
-            Curve = CornerCurve.Continuous,
-            Lengths = [(StyleLength.Radius, new Metric.Points(24f))],
-        })));
-        View box = new View.Layers {
-            Key = new Key.Named("smooth"),
-            Style = new(StyleRole.Card) { Rules = sheet },
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(20f)), new Sizing.Fixed(new Metric.Points(20f))),
-        };
-        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
-        LayoutNode laid = Layouts.Arrange(new LayoutPass([], [], shaping, theme.Host.Format, Tier.Panel, 60f), Cascade.Root(theme, theme.Over(Tier.Panel, None), Tier.Panel),
-            new Key.Named("pane"), box, new SKSize(60f, 60f));
-        using Slot<OutlineKey, Outline> outlines = new(static value => value.Dispose());
-
-        LayoutNode smoothed = laid with { Corners = Corners.Validated(24f, 24f, 24f, 24f).ThrowIfFail() };
-        Outline.Traced traced = Assert.IsType<Outline.Traced>(Outline.Of(outlines, smoothed, SKRect.Create(20f, 20f), 0f).ThrowIfFail());
-        Assert.True(traced.Path.Bounds.Left >= -0.5f && traced.Path.Bounds.Top >= -0.5f);
-        Assert.True(traced.Path.Bounds.Right <= 20.5f && traced.Path.Bounds.Bottom <= 20.5f);
-    }
-
-    // --- [SLOTS]
-
-    [Fact]
-    public void ReleasingTheOwnerCannotInvalidateAPictureHeldByThePainter() {
-        using Shaping shaping = new();
-        SKRect bounds = SKRect.Create(96f, 64f);
-        SKImageInfo info = new(96, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
+    public void ReleasingTheOwnerKeepsThePaintersPixelsAliveUntilItsLeaseEnds() {
+        SKImageInfo info = raster.Format.WithSize(new SKSizeI(96, 64));
         using SKSurface source = SKSurface.Create(info);
         source.Canvas.Clear(SKColors.Coral);
         using SKSurface target = SKSurface.Create(info);
-        Atom<int> releases = Atom(0);
-        ImageSource.Backed picture = new(info, device => device is PaintDevice.Raster
-            ? source.Snapshot() : Fault.Of(UIReason.Refused, device), () => releases.Swap(static count => count + 1));
-        Mount mount = Mount.Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, ThemeTests.Solved(ThemeTests.Appearance(shaping)), shaping)
-            .Show([new PaneContent(new Key.Named("image"), new Place.Panel(), Tier.Panel, new View.Image(picture).Grown()) {
-                Entrance = Some<Entrance>(new Entrance.Cut()),
-            }], NodaTime.Duration.Zero).ThrowIfFail().Next;
-        Painting painting = Assert.Single(mount.Panes).Painting;
+        int releases = 0;
+        ImageSource.Backed picture = new(info, _ => source.Snapshot(), () => Interlocked.Increment(ref releases));
+        Painting painting = Assert.Single(raster.Composed(new View.Image(picture).Grown(), SKRect.Create(96f, 64f)).Panes).Painting;
         using (Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown))) {
-            _ = painter.Draw(target.Canvas, painting, []).Run();
-            picture.Dispose();
-            Assert.Equal(0, releases.Value);
+            try {
+                _ = painter.Draw(target.Canvas, painting, []).Run();
+            } finally {
+                picture.Dispose();
+            }
+            Assert.Equal(0, releases);
             target.Canvas.Clear(SKColors.Transparent);
+
             _ = painter.Draw(target.Canvas, painting, []).Run();
-            using SKImage drawn = target.Snapshot();
-            using SKPixmap pixels = drawn.PeekPixels();
+            using SKPixmap pixels = target.PeekPixels();
+
             Assert.Equal(SKColors.Coral, pixels.GetPixelColor(48, 32));
         }
-        Assert.Equal(1, releases.Value);
-        Assert.True(picture.Retain().IsNone);
+
+        Assert.Equal(1, releases);
     }
 
     [Fact]
-    public void ARefusedOpenReturnsTheBorrowedReference() {
-        using Shaping shaping = new();
-        SKRect bounds = SKRect.Create(96f, 64f);
-        SKImageInfo info = new(96, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
-        Atom<int> releases = Atom(0);
-        ImageSource.Backed picture = new(info, static _ => Fault.Of(UIReason.Unreadable, "frame"), () => releases.Swap(static count => count + 1));
-        Mount mount = Mount.Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, ThemeTests.Solved(ThemeTests.Appearance(shaping)), shaping)
-            .Show([new PaneContent(new Key.Named("image"), new Place.Panel(), Tier.Panel, new View.Image(picture).Grown()) {
-                Entrance = Some<Entrance>(new Entrance.Cut()),
-            }], NodaTime.Duration.Zero).ThrowIfFail().Next;
+    public void ARefusedPictureOpenDoesNotLeakItsLease() {
+        SKImageInfo info = raster.Format.WithSize(new SKSizeI(96, 64));
+        int releases = 0;
+        ImageSource.Backed picture = new(info, static _ => Fault.Of(UIReason.Unreadable, nameof(ImageSource)), () => Interlocked.Increment(ref releases));
+        Painting painting = Assert.Single(raster.Composed(new View.Image(picture).Grown(), SKRect.Create(96f, 64f)).Panes).Painting;
         using SKSurface target = SKSurface.Create(info);
         using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
-        Expect.FailedReason(painter.Draw(target.Canvas, Assert.Single(mount.Panes).Painting, []).RunSafe(), UIReason.Unreadable);
-        picture.Dispose();
+        try {
+            Expect.FailedReason(painter.Draw(target.Canvas, painting, []).RunSafe(), UIReason.Unreadable);
+        } finally {
+            picture.Dispose();
+        }
 
-        Assert.Equal(1, releases.Value);
+        Assert.Equal(1, releases);
     }
 
     [Fact]
-    public void TheLastConcurrentReaderReleasesTheBackingOnce() {
-        Atom<int> releases = Atom(0);
-        ImageSource.Backed picture = new(new SKImageInfo(1, 1), static _ => Fault.Of(UIReason.Refused, null), () => releases.Swap(static count => count + 1));
-        ImageSource.Backed[] holders = [.. Enumerable.Range(0, 64).AsParallel().Select(_ => picture.Retain().ToSeq().Single())];
-        holders.AsParallel().ForAll(static held => held.Dispose());
-        Assert.Equal(0, releases.Value);
-        picture.Dispose();
+    public async Task ConcurrentReaderDisposalReleasesTheBackingOnlyAfterTheLastReader() {
+        int releases = 0;
+        ImageSource.Backed picture = new(new SKImageInfo(1, 1), static _ => Fault.Of(UIReason.Refused, nameof(ImageSource)), () => Interlocked.Increment(ref releases));
+        ImageSource.Backed[] readers = await Fixtures.TogetherAsync<ImageSource.Backed>([.. Enumerable.Range(0, 24)
+            .Select(_ => fun(() => Task.FromResult(picture.Retain().IfNone(static () => throw new InvalidOperationException()))))]);
 
-        Assert.Equal(1, releases.Value);
+        picture.Dispose();
+        Assert.Equal(0, Volatile.Read(ref releases));
+        await Fixtures.TogetherAsync<Unit>([.. readers.Select(held => fun(() => {
+            held.Dispose();
+            return Task.FromResult(unit);
+        }))]);
+
+        Assert.Equal(1, Volatile.Read(ref releases));
         Assert.True(picture.Retain().IsNone);
     }
 
-
     [Fact]
-    public void NullColorSpaceKeepsLiveSrgbColorSpace() {
-        SKImageInfo infoWithoutSpace = new(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
-
-        using PaintCache cache = new(new PaintDevice.Raster(), infoWithoutSpace, new SKSurfaceProperties(SKPixelGeometry.Unknown));
-        Assert.NotEqual(IntPtr.Zero, cache.Space.Handle);
-        Assert.True(cache.Space.GammaIsCloseToSrgb);
-
-        using SKImage image = cache.Rasterized(new SKSize(16f, 16f), 1f, SKColorType.Rgba8888, static canvas => canvas.Clear(SKColors.CornflowerBlue))
-            .IfNone(static () => throw FailException.ForFailure("expected rasterized image"));
-        using SKPixmap pixels = image.PeekPixels();
-        Assert.Equal(SKColors.CornflowerBlue, pixels.GetPixelColor(8, 8));
-    }
-
-    // --- [RETENTION]
-
-    [Fact]
-    public void RetainHandlesDuplicateIconArtAcrossMultipleArtFills() {
-        using Shaping shaping = new();
-        using SKData svg = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='16' height='16'><rect width='16' height='16' fill='red'/></svg>"u8);
-        Icon.Art art = new("dup-art", svg);
-        StyleSheet sheet = new(HashMap((StyleRole.Card, new ViewStyle {
-            Fills = Seq<Material>(new Material.Art(art), new Material.Art(art)),
-        })));
+    public void TwoFillsOfTheSameHalfOpaqueArtAccumulateThreeQuartersCoverage() {
+        using SKData svg = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='32' height='32'><rect width='32' height='32' fill='red' fill-opacity='.5'/></svg>"u8);
+        Material.Art fill = new(new Icon.Art(nameof(fill), svg));
+        StyleRole role = new();
         View box = new View.Layers {
-            Key = new Key.Named("dual-art"),
-            Style = new(StyleRole.Card) { Rules = sheet },
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Points(32f)), new Sizing.Fixed(new Metric.Points(32f))),
-        };
+            Style = new(role) { Rules = new StyleSheet(HashMap((role, ViewStyle.Unpainted with { Fills = Seq<Material>(fill, fill) }))) },
+        }.Grown();
+        using SKImage image = Capture.Image(raster.Format).Run(raster.Composed(box, SKRect.Create(32f, 32f)), 1f).Run();
+        using SKPixmap pixels = image.PeekPixels();
 
-        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
-        LayoutNode laid = Layouts.Arrange(new LayoutPass([], [], shaping, theme.Host.Format, Tier.Panel, 64f), Cascade.Root(theme, theme.Over(Tier.Panel, None), Tier.Panel),
-            new Key.Named("pane"), box, new SKSize(64f, 64f));
-        using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-        SKImageInfo info = new(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
-        using PaintCache cache = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
-
-        Fin<Unit> retained = cache.Retain(new Painting(laid, shaping, NodaTime.Duration.Zero), 1f);
-        Assert.True(retained.IsSucc);
-        Assert.True(cache.Art(laid, art).IsSome);
+        Assert.InRange(pixels.GetPixelColor(16, 16).Alpha, (byte)190, (byte)192);
     }
-
-    // --- [DECODING]
-
-    [Fact]
-    public void LoadsSyntheticPngSvgLottieAndRejectsCorruptData() {
-        using Shaping shaping = new();
-        using SKColorSpace srgb = SKColorSpace.CreateSrgb();
-        SKImageInfo info = new(64, 64, SKColorType.Rgba8888, SKAlphaType.Premul, srgb);
-
-        using SKData garbage = SKData.CreateCopy("not an image"u8);
-        Expect.FailedReason(ImageSource.Encoded.Validated(garbage), UIReason.Unreadable);
-
-        using SKSurface sourceSurface = SKSurface.Create(new SKImageInfo(16, 12, SKColorType.Rgba8888, SKAlphaType.Premul, srgb));
-        sourceSurface.Canvas.Clear(SKColors.MediumSeaGreen);
-        using SKImage snapshot = sourceSurface.Snapshot();
-        using SKData png = snapshot.Encode(SKEncodedImageFormat.Png, 100);
-        ImageSource.Encoded encoded = ImageSource.Encoded.Validated(png).ThrowIfFail();
-        Assert.Equal(16, encoded.Info.Width);
-        Assert.Equal(12, encoded.Info.Height);
-
-        Decoding decoding = new(info, shaping, static req => Optional(SKSurface.Create(req)));
-        using Decoded decoded = decoding.Decode((encoded, new SKSizeI(16, 12))).ThrowIfFail();
-        Assert.False(decoded.Animated);
-        Assert.Equal(16, decoded.At(NodaTime.Duration.Zero).Width);
-
-        using SKData svgData = SKData.CreateCopy("<svg xmlns='http://www.w3.org/2000/svg' width='20' height='20'><circle cx='10' cy='10' r='8' fill='currentColor'/></svg>"u8);
-        Icon.Art svgGlyph = new("dot", svgData);
-        using LoadedMedia loadedSvg = decoding.Load(new ArtKey.Vector(svgGlyph, Shaded: false, Some(SKColors.Red), [], [])).ThrowIfFail();
-        Assert.False(loadedSvg.Animated);
-        Assert.True(loadedSvg.Still.IsSome);
-
-        using SKData lottieData = JsonData("""{"v":"5.7.4","fr":30,"ip":0,"op":30,"w":24,"h":24,"layers":[]}""");
-        Icon.Art lottieGlyph = new("anim", lottieData);
-        using LoadedMedia loadedLottie = decoding.Load(new ArtKey.Lottie(lottieGlyph, Shaded: false)).ThrowIfFail();
-        Assert.True(loadedLottie.Animated);
-        loadedLottie.Seek(NodaTime.Duration.FromMilliseconds(250));
-
-        using SKData zeroLottieData = JsonData("""{"v":"5.7.4","fr":30,"ip":0,"op":0,"w":24,"h":24,"layers":[]}""");
-        Icon.Art zeroLottieGlyph = new("zero-anim", zeroLottieData);
-        using LoadedMedia zeroLottie = decoding.Load(new ArtKey.Lottie(zeroLottieGlyph, Shaded: false)).ThrowIfFail();
-        zeroLottie.Seek(NodaTime.Duration.FromMilliseconds(100));
-    }
-
-    private static SKData JsonData([StringSyntax(StringSyntaxAttribute.Json)] string json) => SKData.CreateCopy(Encoding.UTF8.GetBytes(json));
 }

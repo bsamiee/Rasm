@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Drawings;
 using Rasm.RhinoCommon.Modeling.Meshes;
+using Rasm.RhinoCommon.Modeling.SubDs;
 using Rhino;
 using Rhino.Geometry.MeshRefinements;
 using Xunit;
@@ -12,34 +13,48 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Meshes;
 
 public sealed class MeshTests {
     [Fact]
+    public async Task TheSubDControlNetKeepsTheBoxCornersAndTheFaceCountOfEachAxis() {
+        SubDForm.Cuboid form = new(new Interval(0, 5), new Interval(-2, 1), new Interval(1, 9), (2, 3, 1));
+        using SubD box = await RhinoHost.RunAsync(form.Run(ModelGrid.Model, Plane.WorldYZ).Bind(static made => made.Only));
+        using Mesh net = await RhinoHost.RunAsync(new Tessellation.ControlNet().Run(ModelGrid.Model, box).Bind(static made => made.Only));
+        Assert.Equal(22, net.Faces.QuadCount);
+        Assert.Equal(24, net.TopologyVertices.Count);
+        Assert.All(from x in new[] { 1d, 9d }
+                   from y in new[] { 0d, 2.5d, 5d }
+                   from z in new[] { -2d, -1d, 0d, 1d }
+                   select new Point3d(x, y, z),
+            point => Assert.Contains(net.Vertices, vertex => point.DistanceTo(vertex) <= ModelGrid.Model.Absolute));
+        Assert.Equal(120d, Math.Abs(net.Volume()), 158d * ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
     public void PointGroupContainsExactlyItsDistinctOrthogonalSymmetriesAndIsClosed()
-        => Assert.All(Seq<(PointGroup Group, int Order, int Reflections, bool Inversion)>(
+        => Gen.OneOf(
             (PointGroup.T, 12, 0, false),
             (PointGroup.Td, 24, 12, false),
             (PointGroup.Th, 24, 12, true),
             (PointGroup.O, 24, 0, false),
             (PointGroup.Oh, 48, 24, true),
             (PointGroup.I, 60, 0, false),
-            (PointGroup.Ih, 120, 60, true)),
-            static row => {
-                Seq<Transform> elements = row.Group.Elements;
-
-                Assert.Equal(row.Order, elements.Count);
-                Assert.Equal(row.Reflections, elements.Count(static element => element.Determinant < 0d));
+            (PointGroup.Ih, 120, 60, true))
+            .SelectMany(static row => Gen.Int[0, row.Item2 - 1].Select(Gen.Int[0, row.Item2 - 1],
+                (first, second) => (row, first, second)))
+            .Sample(static sample => {
+                ((PointGroup group, int order, int reflections, bool inversion), int first, int second) = sample;
+                Seq<Transform> elements = group.Elements;
+                Assert.Equal(order, elements.Count);
+                Assert.Equal(reflections, elements.Count(static element => element.Determinant < 0d));
                 Assert.Single(elements, static element => Close(element, Transform.Identity));
-                Assert.Equal(row.Inversion, elements.Exists(static element => Close(element, Transform.Scale(Point3d.Origin, -1d))));
-                Assert.All(elements, element => {
-                    Assert.InRange((element * Point3d.Origin).DistanceTo(Point3d.Origin), 0d, RhinoMath.SqrtEpsilon);
-                    Vector3d x = element * Vector3d.XAxis;
-                    Vector3d y = element * Vector3d.YAxis;
-                    Vector3d z = element * Vector3d.ZAxis;
-                    Assert.All(Seq(x.Length, y.Length, z.Length, Math.Abs(element.Determinant)), static length => Assert.Equal(1d, length, RhinoMath.SqrtEpsilon));
-                    Assert.All(Seq(x * y, y * z, z * x), static dot => Assert.Equal(0d, dot, RhinoMath.SqrtEpsilon));
-                    Assert.All(elements, other => {
-                        Transform product = element * other;
-                        Assert.Single(elements, candidate => Close(candidate, product));
-                    });
-                });
+                Assert.Equal(inversion, elements.Exists(static element => Close(element, Transform.Scale(Point3d.Origin, -1d))));
+                Transform element = elements[first];
+                Assert.Single(elements, candidate => Close(candidate, element));
+                RhinoHost.PointsClose(Point3d.Origin, element * Point3d.Origin, RhinoMath.SqrtEpsilon);
+                Vector3d x = element * Vector3d.XAxis;
+                Vector3d y = element * Vector3d.YAxis;
+                Vector3d z = element * Vector3d.ZAxis;
+                Assert.All(Seq(x.Length, y.Length, z.Length, Math.Abs(element.Determinant)), static length => Assert.Equal(1d, length, RhinoMath.SqrtEpsilon));
+                Assert.All(Seq(x * y, y * z, z * x), static dot => Assert.Equal(0d, dot, RhinoMath.SqrtEpsilon));
+                Assert.Single(elements, candidate => Close(candidate, element * elements[second]));
             });
 
     [Fact]
@@ -104,20 +119,34 @@ public sealed class MeshTests {
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
 
-    [Fact]
-    public async Task OpenPatchOutlineIsInvalidEvenWithNoHoles() {
-        using PolylineCurve outline = new([new Point3d(0, 0, 0), new Point3d(4, 0, 0), new Point3d(4, 3, 0), new Point3d(0, 3, 0)]);
-        Assert.Equal(Some(RhinoReason.Invalid), (await new MeshPatch.Filled().Run(ModelGrid.Model, [outline]).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOpenRingIsIndexedWithinItsOwnSetOfOutlinesOrHoles(bool hole) {
+        using PolylineCurve outline = new([new Point3d(0, 0, 0), new Point3d(6, 0, 0), new Point3d(6, 4, 0), new Point3d(0, 4, 0), new Point3d(0, 0, 0)]);
+        using PolylineCurve closed = new([new Point3d(1, 1, 0), new Point3d(2, 1, 0), new Point3d(2, 2, 0), new Point3d(1, 1, 0)]);
+        using PolylineCurve open = new([new Point3d(3, 1, 0), new Point3d(4, 1, 0), new Point3d(4, 2, 0)]);
+        MeshPatch.Filled patch = new() { Holes = hole ? [closed, open] : [] };
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(patch.Run(ModelGrid.Model, hole ? [outline] : [outline, open]), RhinoReason.Invalid);
+        Assert.Equal(Some(1), fault.Index);
     }
 
     [Fact]
-    public async Task ClosedOutlineRejectsTheOpenHoleAtItsOwnIndex() {
-        using PolylineCurve closed = new([new Point3d(1, 1, 0), new Point3d(2, 1, 0), new Point3d(2, 2, 0), new Point3d(1, 1, 0)]);
-        using LineCurve open = new(new Point3d(3, 1, 0), new Point3d(4, 1, 0));
-        using PolylineCurve outline = new([new Point3d(0, 0, 0), new Point3d(6, 0, 0), new Point3d(6, 4, 0), new Point3d(0, 4, 0), new Point3d(0, 0, 0)]);
-        Fault<RhinoReason> fault = (await new MeshPatch.Filled { Holes = [closed, open] }.Run(ModelGrid.Model, [outline]).RequireFailureAsync()).Single<Fault<RhinoReason>>();
-        Assert.Equal((Some(RhinoReason.Invalid), Some(1)), (fault.Reason, fault.Index));
-        using Shapes<Mesh> patched = await RhinoHost.RunAsync(new MeshPatch.Filled { Holes = [closed] }.Run(ModelGrid.Model, [outline]));
+    public async Task ARejectedSplitCannotLeaveAnEarlierCutOnTheEdge() {
+        using Mesh sheet = Sheet();
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(
+            new MeshEdit.SplitEdge(0, [0.25d, 1.1d]).Stepped(ModelGrid.Model).Run(sheet), RhinoReason.OutOfRange);
+        Assert.Equal(Some(1), fault.Index);
+        Assert.Equal(4, sheet.Vertices.Count);
+        Assert.Single(sheet.Faces);
+    }
+
+    [Fact]
+    public async Task RidgeGrowthReportsAnInvalidPreviousPickEvenWhenTheNewEdgeExists() {
+        using Mesh sheet = Sheet();
+        MeshSelection selection = new MeshSelection.EdgeRidge(1, [0, sheet.TopologyEdges.Count]) { Iterative = true };
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(selection.Extended(sheet), RhinoReason.OutOfRange);
+        Assert.Equal(Some(1), fault.Index);
     }
 
     [Theory]
@@ -176,16 +205,28 @@ public sealed class MeshTests {
 
     [Fact]
     public async Task DisjointSplitReturnsBothComponentsWithoutRepositioningThem() {
-        using Mesh joined = Sheet();
+        using Mesh first = Sheet();
         using Mesh other = WithFaces([new(10, 0, 0), new(12, 0, 0), new(10, 3, 0)], [new(0, 1, 2)]);
-        joined.Append(other);
-        using MeshPieces pieces = await RhinoHost.RunAsync(new MeshCut.Disjoint().Run(ModelGrid.Model, joined));
-        Assert.Equal(2, pieces.Values.Count);
-        Assert.Equal([0d, 10d], pieces.Values.Map(static mesh => mesh.GetBoundingBox(accurate: true).Min.X).Order());
-        Assert.Equal([3d, 12d], pieces.Values.Map(static mesh => {
-            using AreaMassProperties? area = AreaMassProperties.Compute(mesh);
-            return Assert.IsType<AreaMassProperties>(area).Area;
+        using Shapes<Mesh> joined = await RhinoHost.RunAsync(new MeshCombination.Joined().Run(ModelGrid.Model, [first, other]));
+        Assert.Equal(Seq(0, 1), Assert.Single(joined.Sources));
+        using MeshPieces pieces = await RhinoHost.RunAsync(new MeshCut.Disjoint().Run(ModelGrid.Model, Assert.Single(joined.Values)));
+        Assert.Equal([(0d, 12d), (10d, 3d)], pieces.Values.Map(static mesh => {
+            using AreaMassProperties area = AreaMassProperties.Compute(mesh);
+            return (mesh.GetBoundingBox(accurate: true).Min.X, area.Area);
         }).Order());
+    }
+
+    [Fact]
+    public async Task AnObliqueOffsetUsesOnlyTheNormalComponentForVolume() {
+        using Mesh sheet = Sheet();
+        MeshThickening.Offset offset = new(5d) { Direction = Some(new Vector3d(0, 0.6, 0.8)), Solid = true };
+        using WalledMeshes result = await RhinoHost.RunAsync(offset.Run(ModelGrid.Model, sheet));
+        Mesh prism = Assert.Single(result.Values);
+        Assert.True(prism.IsClosed);
+        Assert.Equal(48d, Math.Abs(prism.Volume()), 94d * ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(4, 6, 4), prism.GetBoundingBox(accurate: true).Max, ModelGrid.Model.Absolute);
+        Assert.Equal(4, result.Walls.Count);
+        Assert.All(result.Walls, wall => Assert.Equal(2d, prism.Faces.GetFaceCenter(wall).Z, ModelGrid.Model.Absolute));
     }
 
     [Fact]
@@ -194,7 +235,7 @@ public sealed class MeshTests {
         using Mesh second = WithFaces([new(10, 0, 0), new(13, 0, 0), new(13, 2, 0), new(10, 2, 0)], [new(0, 1, 2, 3)]);
         using Shapes<Mesh> made = await RhinoHost.RunAsync(new Remesh.Quads(new QuadRemeshParameters { TargetEdgeLength = 0.5d, DetectHardEdges = true })
             .Run(ModelGrid.Model, [first, second]));
-        Mesh remeshed = made.Values[0];
+        Mesh remeshed = Assert.Single(made.Values);
         Assert.True(remeshed.IsValidWithLog(out string log), log);
         Assert.Equal(remeshed.Faces.Count, remeshed.Faces.QuadCount);
         Assert.Equal(2, remeshed.TopologyVertices.Count - remeshed.TopologyEdges.Count + remeshed.Faces.Count);
@@ -213,11 +254,12 @@ public sealed class MeshTests {
             KeepOriginalFaces = true,
             FaceDirection = MeshExtruderFaceDirectionMode.OrientClosedFrontOut,
         }.Run(ModelGrid.Model, sheet));
-        Mesh prism = walled.Values[0];
+        Mesh prism = Assert.Single(walled.Values);
         Assert.True(prism.IsValidWithLog(out string log), log);
         Assert.True(prism.IsClosed);
         Assert.Equal(60d, Math.Abs(prism.Volume()), 94d * ModelGrid.Model.Absolute);
-        Assert.Equal(4, walled.Walls.Distinct().Count);
+        Assert.Equal(4, walled.Walls.Count);
+        Assert.Distinct(walled.Walls);
         Assert.All(walled.Walls, wall => Assert.Equal(2.5d, prism.Faces.GetFaceCenter(wall).Z, ModelGrid.Model.Absolute));
         Assert.Contains(walled.Moved, component => component.ComponentIndexType is ComponentIndexType.MeshFace
             && Math.Abs(prism.Faces.GetFaceCenter(component.Index).Z - 5d) <= ModelGrid.Model.Absolute);
@@ -261,7 +303,7 @@ public sealed class MeshTests {
             Assert.True(outline.IsClosed);
             using AreaMassProperties area = AreaMassProperties.Compute(outline);
             Assert.Equal(depth * height, area.Area, 2d * (depth + height) * ModelGrid.Model.Absolute);
-            Assert.InRange(area.Centroid.DistanceTo(new Point3d(0, depth / 2d, height / 2d)), 0d, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(new Point3d(0, depth / 2d, height / 2d), area.Centroid, ModelGrid.Model.Absolute);
         }, iter: 16);
 
     [Fact]

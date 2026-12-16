@@ -38,7 +38,7 @@ internal closed record ProfileLine {
 
         public override Seq<CircularArc> Arcs => Half.Arcs;
 
-        public Fin<ArcChain> Whole => Half.Joined(Half.Mirrored(Complex.Zero, Complex.ImaginaryOne).Reversed());
+        public Fin<ArcChain> Whole { get; } = Half.Mirrored(Complex.Zero, Complex.ImaginaryOne).Bind(mirror => Half.Joined(mirror.Reversed()));
 
         private protected override Complex Left(double share) => Half.At(share);
 

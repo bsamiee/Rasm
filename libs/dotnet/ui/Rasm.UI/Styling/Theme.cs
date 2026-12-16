@@ -61,15 +61,18 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
         Unicolour ink = Palette.Ink.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut();
         HashMap<TypeRole, SolvedType> types = toHashMap(toSeq(TypeRole.Items).Map(role => (role, TypeScale.Solved(TypeScale.Styled(role)))));
         return (
+            Fault.Unless(Tiers.Values.All(static tier => (float)tier.Least <= (float)tier.Most && tier.LightThreshold is >= 0d and <= 1d
+                    && tier.AccentFloor.ForAll(static ratio => ratio is >= 1d and <= 21d) && tier.MarkFloor.ForAll(static ratio => ratio is >= 1d and <= 21d))
+                && Wash.Height is >= 0f and < float.PositiveInfinity && Wash.Strength is >= 0f and <= 1f, UIReason.Range, (Tiers, Wash)),
             Fault.Unless(tokens is ( > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, > 0f and < float.PositiveInfinity, > 0d and < double.PositiveInfinity, >= 0f and < float.PositiveInfinity, >= 0f),
                 UIReason.Range, tokens),
             Seq((Level: Ink.Strong, Floor: floors.Strong), (Level: Ink.Soft, Floor: floors.Soft), (Level: Ink.Mark, Floor: floors.Mark))
                 .Traverse(held => Floored(held.Level, ink, ground, held.Floor).Map(shade => (held.Level, shade))).As(),
             Reaching(PaletteHue.Accent, Palette.Accent, ground, floors.Mark),
             types[TypeRole.Label].Stem(host.Shaping))
-            .Apply(static (_, inks, accent, stem) => (Inks: toHashMap(inks), Accent: accent, Stem: stem))
+            .Apply(static (_, _, inks, accent, stem) => (Inks: toHashMap(inks), Accent: accent, Stem: stem))
             .As()
-            .Map(held => new SolvedTheme(
+            .Bind(held => StyleSheet.Washed(Wash).Map(wash => new SolvedTheme(
                 this,
                 host,
                 floors,
@@ -78,14 +81,15 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
                 held.Accent,
                 (Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Resting), Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Hover), Filled(held.Inks[Ink.Strong], ground, Palette.Fills.Press)),
                 types,
-                held.Stem));
+                held.Stem,
+                wash)));
     }
 
     private Fin<Unicolour> Floored(Ink level, Unicolour ink, Unicolour ground, double floor)
         => Reaching(level, ink, ground, floor).Map(shade => PaneColors.Passing(share => Mixed(shade, ground, share).Contrast(ground) - floor, 1d, 0d).Map(share => Mixed(shade, ground, share)).IfNone(shade));
 
     private Fin<Unicolour> Reaching<TRole>(TRole role, Unicolour color, Unicolour ground, double floor)
-        => PaneColors.Raised(color, [ground], floor, Palette.Gamut) switch {
+        => PaneColors.Raised(color, (ground.RelativeLuminance, ground.RelativeLuminance), floor, Palette.Gamut) switch {
             (var shade, var reached) when reached >= floor => shade,
             (_, var reached) => Fault.Of(UIReason.Range, (role, ground.Hex, reached)),
         };
@@ -100,7 +104,8 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
 
 public sealed record Elevation(float Drop, float Spread, float Strength);
 
-public sealed record Wash(float Height, float Strength) {
+public sealed record Wash(float Height, float Strength = 1f) {
+    public Seq<Unicolour> Bands { get; init; } = [];
     public static Wash None { get; } = new(0f, 0f);
 }
 
@@ -124,6 +129,7 @@ public readonly record struct Hue(double Degrees);
 [SmartEnum]
 public sealed partial class PaletteHue {
     public static readonly PaletteHue Accent = new();
+    public static readonly PaletteHue Mark = new();
     public static readonly PaletteHue Changed = new();
     public static readonly PaletteHue Good = new();
     public static readonly PaletteHue Warning = new();
@@ -201,6 +207,7 @@ public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d)
             title: static () => new TypeStyle(0, (int)SKFontStyleWeight.SemiBold, Ink.Strong),
             heading: static () => new TypeStyle(1, (int)SKFontStyleWeight.SemiBold, Ink.Strong),
             label: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Soft),
+            prose: static () => new TypeStyle(1, (int)SKFontStyleWeight.Normal, Ink.Strong),
             body: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong),
             value: static () => new TypeStyle(0, (int)SKFontStyleWeight.Normal, Ink.Strong) { Tabular = true },
             note: static () => new TypeStyle(-1, (int)SKFontStyleWeight.Normal, Ink.Soft) { Tabular = true },
@@ -230,6 +237,7 @@ public sealed partial class TypeRole {
     public static readonly TypeRole Title = new();
     public static readonly TypeRole Heading = new();
     public static readonly TypeRole Label = new();
+    public static readonly TypeRole Prose = new();
     public static readonly TypeRole Body = new();
     public static readonly TypeRole Value = new();
     public static readonly TypeRole Note = new();
@@ -273,6 +281,14 @@ public sealed record TierStyle(Backdrop Backdrop, Gap Inset) {
 
     public float Elevation { get; init; }
     public Fraction Least { get; init; }
+    public Fraction Most { get; init; } = Fraction.MaxValue;
+    public Option<double> AccentFloor { get; init; }
+    public Option<Unicolour> Surface { get; init; }
+    public Option<Unicolour> LightSurface { get; init; }
+    public Option<Fraction> LightOpacity { get; init; }
+    public double LightThreshold { get; init; } = 0.55d;
+    public Option<double> MarkFloor { get; init; }
+    public Option<Unicolour> MarkSurface { get; init; }
 }
 
 public closed record Backdrop {

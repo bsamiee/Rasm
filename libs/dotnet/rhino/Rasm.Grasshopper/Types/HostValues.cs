@@ -28,13 +28,19 @@ internal static class HostValues {
                 select planar,
             static (_, planar) => Region.CreateFromCurves(planar.Boundary, [.. planar.Holes]))),
         (typeof(BezierVolume), new Wire<Cage>().Map(
-            static (_, cage) => BezierVolume.Validated(cage.UCount - 1, cage.VCount - 1, cage.WCount - 1, toSeq(Enumerable.Range(0, cage.WCount))
-                .Bind(w => toSeq(Enumerable.Range(0, cage.VCount)).Bind(v => toSeq(Enumerable.Range(0, cage.UCount)).Map(u => cage[u, v, w].ToVector3D())))),
-            static (_, volume) => new Cage(volume.UDegree + 1, volume.VDegree + 1, volume.WDegree + 1, [
-                .. Enumerable.Range(0, volume.UDegree + 1).SelectMany(u => Enumerable.Range(0, volume.VDegree + 1).Select(v => Enumerable.Range(0, volume.WDegree + 1)
-                    .Select(w => volume.Controls[(w * (volume.VDegree + 1) + v) * (volume.UDegree + 1) + u].ToPoint3d())
-                    .ToArray())),
-            ]))),
+            static (_, cage) => BezierVolume.Validated(cage.UCount - 1, cage.VCount - 1, cage.WCount - 1, toSeq(
+                from w in Enumerable.Range(0, cage.WCount)
+                from v in Enumerable.Range(0, cage.VCount)
+                from u in Enumerable.Range(0, cage.UCount)
+                select cage[u, v, w].ToVector3D()).Strict()),
+            static (_, volume) => {
+                (int width, int height, int depth) = (volume.UDegree + 1, volume.VDegree + 1, volume.WDegree + 1);
+                return new Cage(width, height, depth, [
+                    .. from u in Enumerable.Range(0, width)
+                       from v in Enumerable.Range(0, height)
+                       select Enumerable.Range(0, depth).Select(w => volume[u, v, w].ToPoint3d()).ToArray(),
+                ]);
+            })),
         (typeof(UnitsNet.Angle), new Wire<Grasshopper2.Types.Numeric.Angle>().Map<UnitsNet.Angle>(
             static (_, angle) => UnitsNet.Angle.FromRadians(Quantities.Exact(angle.Radians)),
             static (_, angle) => Grasshopper2.Types.Numeric.Angle.FromRadians(angle.Radians.ToDouble()))),
@@ -58,9 +64,9 @@ internal static class HostValues {
     private static readonly HashMap<Type, Wire> s_read = toHashMap(Seq<(Type, Wire)>(
         (typeof(Func<double, double>), Reading<Function, Func<double, double>>(static (_, function) => Fin.Succ(function.Y))),
         (typeof(Law), Reading<Function, Law>(static (_, function) => new Law.Function(function.Y))),
-        (typeof(Func<Point3d, double>), Reading<Field, Func<Point3d, double>>(static (_, field) => Scalar(field).Map(static held => new Func<Point3d, double>(held.ScalarAt)))),
-        (typeof(Func<Point3d, Vector3d>), Reading<Field, Func<Point3d, Vector3d>>(static (_, field) => Fin.Succ(field.VectorAt))),
-        (typeof(Geometry.ScalarField), Reading<Field, Geometry.ScalarField>(static (_, field) => Scalar(field)
+        (typeof(Func<Point3d, double>), Reading<Field, Func<Point3d, double>>(static (_, field) => Capable(field, FieldType.Scalar).Map(static held => new Func<Point3d, double>(held.ScalarAt)))),
+        (typeof(Func<Point3d, Vector3d>), Reading<Field, Func<Point3d, Vector3d>>(static (_, field) => Capable(field, FieldType.Vector).Map(static held => new Func<Point3d, Vector3d>(held.VectorAt)))),
+        (typeof(Geometry.ScalarField), Reading<Field, Geometry.ScalarField>(static (_, field) => Capable(field, FieldType.Scalar)
             .Map(static Geometry.ScalarField (held) => new Geometry.ScalarField.Measured(point => held.ScalarAt(point.ToPoint3d()), None)))),
         (typeof(SpaceMorph), Reading<Deform, SpaceMorph>(static (_, deform) => Morphed(deform))),
         (typeof(Func<Point3d, Point3d>), Reading<Deform, Func<Point3d, Point3d>>(static (_, deform) => Morphed(deform).Map(static morph => new Func<Point3d, Point3d>(morph.MorphPoint)))),
@@ -69,21 +75,20 @@ internal static class HostValues {
 
     // --- [WIRES]
 
-    internal static Option<Wire> Read(Type value) => s_read.Find(value) || Written(value);
-
-    internal static Option<Wire> Written(Type value) => s_written.Find(value);
+    internal static Option<Wire> For(Grasshopper2.Components.Side side, Type value)
+        => s_written.Find(value) || (side is Grasshopper2.Components.Side.Input ? s_read.Find(value) : None);
 
     // --- [ROWS]
 
     private static Wire<TValue> Reading<THost, TValue>(Func<Solving, THost, Fin<TValue>> read) where THost : notnull where TValue : notnull
-        => new() { Carrier = Some<Wire>(new Wire<THost>()), Decode = (at, held) => Conversions.Cast<THost>(held).Bind(value => read(at, value)) };
+        => new Wire<THost>().Map(read, static (_, _) => Fault.Of(RhinoReason.Unwritable, typeof(TValue)));
 
     private static Wire<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
         => new Wire<double> { Pins = [Grasshopper2.Parameters.Standard.UnitSystemPin.Id] }.Map<TQuantity>(
             (at, number) => made(Quantities.Exact(number * double.Pow(LengthUnit.Scale(at.Length, in LengthUnit.Meters), power))),
             (at, quantity) => (based(quantity) * double.Pow(LengthUnit.Scale(in LengthUnit.Meters, at.Length), power)).ToDouble());
 
-    private static Fin<Field> Scalar(Field field) => Fault.Unless(field.Type.HasFlag(FieldType.Scalar), RhinoReason.Mismatched, field.Type).Map(_ => field);
+    private static Fin<Field> Capable(Field field, FieldType required) => Fault.Unless(field.Type.HasFlag(required), RhinoReason.Mismatched, (field.Type, required)).Map(_ => field);
 
     private static Fin<SpaceMorph> Morphed(Deform deform) => Optional(deform.CreateMorph()).ToFin(Fault.Of(RhinoReason.Missing, deform));
 }

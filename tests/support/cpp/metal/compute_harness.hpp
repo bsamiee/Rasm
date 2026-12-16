@@ -4,39 +4,33 @@
 
 #include <array>
 #include <expected>
-#include <functional>
-#include <ranges>
+#include <limits>
 #include <span>
 #include <string>
-#include <string_view>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
 #include "metal/compute.hpp"
 
-namespace rasm::test::metal {
+namespace test::metal {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Value>
 auto checked(std::expected<Value, Compute_error> result) -> Value {
-    return *std::move(result).or_else([](const Compute_error& refused) -> std::expected<Value, Compute_error> {
+    return *std::move(result).or_else([](Compute_error&& refused) -> std::expected<Value, Compute_error> {
         const auto verdict = refused.kind == Compute_failure::feature ? +[](const std::string& detail) { SKIP(detail); } : +[](const std::string& detail) { FAIL(detail); };
-        std::invoke(verdict, refused.detail);
-        return std::unexpected{refused};
+        verdict(refused.detail);
+        return std::unexpected{std::move(refused)};
     });
 }
 
-template <typename Values>
-    requires std::ranges::contiguous_range<const Values> && std::ranges::sized_range<const Values> && std::is_trivially_copyable_v<std::ranges::range_value_t<Values>>
-auto upload_buffer(const Compute_harness& harness, const Values& values) {
-    return checked(harness.buffer(std::as_bytes(std::span{values})));
+inline auto rgba32f_pass(const Compute_harness& harness, Dispatch pass) -> std::vector<std::array<float, 4>> {
+    const std::vector untouched(pass.grid.width * pass.grid.height * 4UZ, std::numeric_limits<float>::quiet_NaN());
+    const auto output = checked(harness.texture(pass.grid, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite, std::as_bytes(std::span{untouched})));
+    pass.textures.insert(pass.textures.begin(), Texture_binding{.index = 0, .texture = output});
+    checked(harness.run(std::array{Step{std::move(pass)}}));
+    return checked(harness.read_texture<std::array<float, 4>>(output));
 }
-
-auto rgba32f_pass(const Compute_harness& harness, std::string_view entry, MTLSize extent, std::span<const Buffer_binding> buffers, std::span<const std::array<float, 4>> input_pixels = {})
-    -> std::vector<std::array<float, 4>>;
-
-auto assert_pixels(std::span<const std::array<float, 4>> actual, std::span<const std::array<float, 4>> expected, double tolerance) -> void;
 
 }

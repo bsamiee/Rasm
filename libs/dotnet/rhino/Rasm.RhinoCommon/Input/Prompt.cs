@@ -246,7 +246,7 @@ public static class PromptOptions {
     private static IO<PromptOption<T>> Numbered<T>(
         GetBaseClass getter, LocalizeStringPair name, Scale scale, Option<double> initial, LengthUnit length, bool integral, Func<double, IO<T>> chosen)
         => (Native.Available, scale.Dimension.Format, integral) switch {
-            (true, not rasm_rhino_number_format.general, false) => Measured(getter, name, scale, initial, length, chosen),
+            (true, not rhino_number_format.general, false) => Measured(getter, name, scale, initial, length, chosen),
             (_, _, true) => use(() => new OptionInteger(
                     int.CreateSaturating(double.Round(scale.Dimension.Shown(initial.IfNone(0d), length), MidpointRounding.ToEven)),
                     Bounded(scale, scale.Low, length).Map(static low => int.CreateSaturating(double.Ceiling(low))).IfNone(int.MinValue),
@@ -266,14 +266,14 @@ public static class PromptOptions {
         => from value in IO.lift(() => GC.AllocateArray<double>(1, pinned: true))
            from seeded in IO.lift(() => value[0] = scale.Dimension.Shown(initial.IfNone(0d), length))
            from index in IO.lift(Native.Value<int>(name.English, added => Native.Sent(name.English, english => Native.Sent(name.Local, localized => {
-               rasm_rhino_number_option option = new() {
+               rhino_number_option option = new() {
                    english = english,
                    localized = localized,
                    value = (double*)Marshal.UnsafeAddrOfPinnedArrayElement(value, 0),
                    range = Conversions.Unset((Bounded(scale, scale.Low, length), Bounded(scale, scale.High, length)).Apply(static (low, high) => new Interval(low, high)).As()),
                    format = scale.Dimension.Format,
                };
-               return HostNative.rasm_rhino_number_option_add((void*)Prompt.Pointer(getter), &option, added);
+               return HostNative.rhino_number_option_add((void*)Prompt.Pointer(getter), &option, added);
            })), getter, value))
            select new PromptOption<T>(index, _ => IO.lift(() => scale.Dimension.Based(value[0], length)).Bind(chosen));
 

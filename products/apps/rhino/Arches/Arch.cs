@@ -3,11 +3,14 @@ using System.Runtime.InteropServices;
 using System.Text.Json.Serialization;
 using Arches.Masonry;
 using Arches.Profiles;
+using MathNet.Numerics.RootFinding;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
 using Rhino;
@@ -74,16 +77,48 @@ internal sealed partial class ArchSpan {
 
 [ValueObject<string>]
 internal sealed partial class ArchRail {
-    public Fin<Curve> Curve => CommonObject.FromJSON(_value) is Curve curve ? curve : Fault.Of(RhinoReason.Unreadable, nameof(ArchRail));
+    [IgnoreMember]
+    private Curve? Decoded => field ??= CommonObject.FromJSON(_value) as Curve;
 
-    public Fin<ArchRail> Moved(Transform motion) => Curve.Bind(curve => Fault.Unless(curve.Transform(motion), RhinoReason.Declined, motion).Bind(_ => Of(curve)));
+    public Fin<Curve> Curve => Optional(Decoded).ToFin(Fault.Of(RhinoReason.Unreadable, nameof(ArchRail)));
 
-    public static Line Bay(Curve curve, double start, double span) => new(Along(curve, start), Along(curve, start + span));
-
-    private static Point3d Along(Curve curve, double length) => curve.LengthParameter(length, out double parameter) ? curve.PointAt(parameter) : curve.PointAtEnd;
+    public Fin<ArchRail> Moved(Transform motion)
+        => Curve.Map(static curve => curve.DuplicateCurve()).Bind(copy => Fault.Unless(copy.Transform(motion), RhinoReason.Declined, motion).Bind(_ => Of(copy)));
 
     public static Fin<ArchRail> Of(Curve curve)
         => Optional(curve.ToJSON(new SerializationOptions())).Filter(static text => text.Length > 0).Map(Create).ToFin(Fault.Of(RhinoReason.Unwritable, curve.ObjectType));
+
+    // --- [ARCADE]
+
+    public Fin<Seq<Line>> Bays(double span, double pier, int count)
+        => from curve in Curve
+           let steps = Steps(span, pier)
+           let last = steps.Count * (count - 1) + 1
+           from stations in Walked(curve, steps, last, 4d * count * RhinoMath.SqrtEpsilon)
+           from whole in Fault.Unless(stations.Count > last, ArchReason.CurveShort, (span, pier, count))
+           select toSeq(Range(0, count)).Map(bay => steps.Count * bay).Map(foot => new Line(curve.PointAt(stations[foot]), curve.PointAt(stations[foot + 1]))).Strict();
+
+    public Fin<double> Span(double pier, int count) => Curve.Bind(curve => Solved(curve, pier, count));
+
+    private static Fin<double> Solved(Curve curve, double pier, int count) {
+        double widest = (curve.GetLength() - (count - 1) * pier) / count;
+        return widest > 0d && Brent.TryFindRoot(span => Overshoot(curve, Steps(span, pier), count), widest * RhinoMath.SqrtEpsilon, widest, widest * RhinoMath.SqrtEpsilon, 100, out double root)
+            ? root
+            : Fault.Of(ArchReason.CurveShort, (pier, count));
+    }
+
+    private static double Overshoot(Curve curve, Seq<double> steps, int count) {
+        int last = steps.Count * (count - 1);
+        return Walked(curve, steps, last, RhinoMath.SqrtEpsilon).ToOption().Bind(stations => stations.At(last))
+            .Map(start => curve.PointAtEnd.DistanceTo(curve.PointAt(start)) - steps[0])
+            .IfNone(-steps[0]);
+    }
+
+    private static Seq<double> Steps(double span, double pier) => pier > 0d ? [span, pier] : [span];
+
+    private static Fin<Seq<double>> Walked(Curve curve, Seq<double> steps, int last, double share)
+        => Tolerances.Validated(steps[0] * share, RhinoMath.SqrtEpsilon, RhinoMath.DefaultAngleTolerance)
+            .Bind(tolerances => new Spacing.Chords(steps) { Maximum = last }.On(tolerances, curve));
 }
 
 internal sealed record ArchRow(int Bays = 1) {
@@ -92,12 +127,11 @@ internal sealed record ArchRow(int Bays = 1) {
 
     public Fin<Seq<Plane>> Frames(Arch arch)
         => Rail.Match(
-            Some: rail => rail.Curve.Map(curve => toSeq(Range(0, Bays)).Map(bay => ArchRail.Bay(curve, bay * (arch.Length + arch.Pier), arch.Length))
-                .Map(bay => new Plane(bay.PointAt(0.5), bay.Direction, Vector3d.CrossProduct(arch.Span.Normal, bay.Direction))).Strict()),
+            Some: rail => rail.Bays(arch.Length, arch.Pier, Bays).Map(bays => bays.Map(bay => new Plane(bay.PointAt(0.5), bay.Direction, arch.Span.Frame.YAxis)).Strict()),
             None: () => toSeq(Range(0, Bays)).Map(bay => arch.Span.Frame with { Origin = arch.Span.Frame.PointAt(bay * (arch.Length + arch.Pier), 0d) }).Strict());
 }
 
-internal sealed record ArchWall(double Above, double Depth);
+internal sealed record ArchWall(double Top, double Depth);
 
 internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
     public double Stilt { get; init; }
@@ -129,7 +163,10 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         }));
 
     [JsonIgnore]
-    public Point3d Top => Facing.PointAt(0d, double.Abs(Rise));
+    public Point3d Top => Facing.PointAt(0d, Shape.Profile.Rise * Length);
+
+    [JsonIgnore]
+    public Option<double> Above => Wall.Map(wall => (wall.Top - Stilt) / Length);
 
     [JsonIgnore]
     public bool Plumb => Up.IsParallelTo(Vector3d.ZAxis) is not 0;
@@ -171,12 +208,13 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
         => ArchSpan.Validated(Span.Start + Inward * double.Min(depth, 0d), Span.End + Inward * double.Min(depth, 0d), Span.Normal)
             .Map(span => this with { Span = span, Ring = Ring.Map(ring => ring with { Depth = double.Abs(depth) }) });
 
-    public Fin<Arch> Rowed(ArchRow row) => row.Rail.Match(Some: rail => rail.Curve.Bind((this with { Row = row }).Fitted), None: () => this with { Row = row });
+    public Fin<Arch> Rowed(ArchRow row) => row.Rail.Match(Some: (this with { Row = row }).Fitted, None: () => this with { Row = row });
 
-    private Fin<Arch> Fitted(Curve rail) {
-        Line bay = ArchRail.Bay(rail, 0d, (rail.GetLength() + Pier) / Row.Bays - Pier);
-        return ArchSpan.Validated(bay.From, bay.To, Vector3d.CrossProduct(bay.Direction, Up)).Map(span => this with { Span = span });
-    }
+    private Fin<Arch> Fitted(ArchRail rail)
+        => from span in rail.Span(Pier, Row.Bays)
+           from bays in rail.Bays(span, Pier, Row.Bays)
+           from placed in ArchSpan.Validated(bays[0].From, bays[0].To, Vector3d.CrossProduct(bays[0].Direction, Span.Frame.YAxis))
+           select this with { Span = placed };
 
     public Fin<Arch> Moved(FrameChange change)
         => from span in ArchSpan.Validated(
@@ -191,7 +229,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span) {
                Stilt = Stilt * double.Abs(change.Scale.Y),
                Ring = Ring.Map(ring => ring.Scaled(double.Abs(change.Scale.X), double.Abs(change.Scale.Y), change.Scale.Z)),
                Row = Row with { Pier = Row.Pier.Map(pier => pier * double.Abs(change.Scale.X)), Rail = rail },
-               Wall = Wall.Map(wall => new ArchWall(wall.Above * double.Abs(change.Scale.Y), wall.Depth * double.Abs(change.Scale.Z))),
+               Wall = Wall.Map(wall => new ArchWall(wall.Top * double.Abs(change.Scale.Y), wall.Depth * double.Abs(change.Scale.Z))),
            }).Faced
            select faced;
 
@@ -270,7 +308,11 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres) {
 
     // --- [CHANGES]
 
-    public ArchState With(Arch arch) => this with { Arch = arch, Relatives = None };
+    public ArchState With(Arch arch)
+        => this with {
+            Arch = arch.Row.Rail.IsSome && (arch.Length, arch.Pier) != (Arch.Length, Arch.Pier) ? arch.Rowed(arch.Row).IfFail(arch) : arch,
+            Relatives = None,
+        };
 
     public ArchState Shaped(ArchShape shape) => With(Arch with { Shape = shape });
 
@@ -294,18 +336,20 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres) {
 
     public static StateSource<ArchState> Selected(RhinoDoc doc, Option<Guid> touched = default)
         => StateSource.Join(
-            StateSource.Join(Arch.Definition.Selected(doc, touched), s_pinned, StateSource.Held(Option<ArchFamily>.None), static (arch, thrust, relatives) => (Arch: arch, Thrust: thrust, Relatives: relatives), static held => held),
-            new StateReading<(Seq<Arch> All, Option<Arch> Touched, double Metres)>(Read(doc, touched), Source.empty<Unit>()),
-            static (one, read) => new ArchState(one.Arch, Nearest(one.Arch, read.All), read.Metres) { Touched = read.Touched.ForAll(one.Arch.Equals), Thrust = one.Thrust, Relatives = one.Relatives },
-            static state => (state.Arch, state.Thrust, state.Relatives));
+            StateSource.Join(Arch.Definition.Owned(doc, touched), s_pinned, StateSource.Held(Option<ArchFamily>.None), static (owned, thrust, relatives) => (Owned: owned, Thrust: thrust, Relatives: relatives), static held => held),
+            new StateReading<(Seq<Arch> All, double Metres)>(Read(doc), Source.empty<Unit>()),
+            (one, read) => new ArchState(one.Owned.State, Nearest(one.Owned.State, read.All), read.Metres) {
+                Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Relatives = one.Relatives,
+            },
+            static state => ((default(Guid), state.Arch), state.Thrust, state.Relatives));
 
     public static Seq<Arch> Nearest(Arch arch, Seq<Arch> all) => toSeq(all.OrderBy(other => other.Span.Frame.Origin.DistanceTo(arch.Span.Frame.Origin)).Take(4)).Strict();
 
-    public static IO<(Seq<Arch> All, Option<Arch> Touched, double Metres)> Read(RhinoDoc doc, Option<Guid> touched = default)
+    public static IO<(Seq<Arch> All, double Metres)> Read(RhinoDoc doc)
         => from all in Arch.Found(doc)
+           from viewport in IO.lift(() => Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport))
            select (
-               All: all.Filter(static row => row.Object.IsSelected(checkSubObjects: false) is 0).Map(static row => row.Arch).Strict(),
-               Touched: touched.Bind(id => all.Find(row => row.Object.Id == id)).Map(static row => row.Arch),
+               All: all.Filter(row => row.Object.IsSelected(checkSubObjects: false) is 0 && viewport.ForAll(seen => seen.IsVisible(row.Arch.Span.Frame.Origin))).Map(static row => row.Arch).Strict(),
                Metres: LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters));
 }
 

@@ -26,8 +26,8 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
     public static Fin<Series> Histogram(Key key, string label, Samples samples, Option<Seq<float>> edges = default)
         => from cuts in edges.Match(
                Some: static stated => stated,
-               None: () => Fault.Unless(samples.Ordered.Length > 0, UIReason.Missing, samples.Values.Length).Map(_ => samples.Reach.Cuts(1f / (float)(Math.Log2(samples.Values.Length) + 1d))))
-           let bins = cuts.Zip(cuts.Tail).Strict()
+               None: () => Fault.Unless(samples.Ordered.Length > 0, UIReason.Missing, samples.Values.Length).Map(_ => samples.Reach.Cuts(1f / (float)(Math.Log2(samples.Ordered.Length) + 1d))))
+           let bins = cuts.Zip(cuts.Skip(1)).Strict()
            from _ in Fault.Unless(!bins.IsEmpty && cuts.ForAll(float.IsFinite) && bins.ForAll(static bin => bin.First < bin.Second), UIReason.Order, cuts)
            let ranks = MathF.BitDecrement(cuts[0]).Cons(cuts.Tail).Map(edge => Rank(samples.Ordered, edge)).Strict()
            let counts = ranks.Zip(ranks.Tail, static (low, high) => (float)(high - low)).Strict()
@@ -41,9 +41,17 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
     public static Fin<Series> Density(Key key, string label, Samples samples, Option<Factor> bandwidth = default, Option<AxisRange> domain = default, int count = 256)
         => from _ in (Fault.Unless(count > 1, UIReason.Range, count), Fault.Unless(samples.Ordered.Length > 0, UIReason.Missing, samples.Values.Length)).Apply(static (_, _) => unit).As()
            let ordered = samples.Ordered
-           let deviation = ArrayStatistics.StandardDeviation(ordered)
-           let spread = ((double[])[double.MinNumber(deviation, SortedArrayStatistics.InterquartileRange(ordered) / 1.34d), deviation, Math.Abs(ordered[0]), 1d]).First(static held => held > 0d)
-           from smoothing in bandwidth.Match(Some: static held => held, None: () => Factor.Validated((float)(0.9d * spread * Math.Pow(ordered.Length, -0.2d))))
+           from smoothing in bandwidth.Match(Some: static held => held, None: () => {
+               double deviation = ArrayStatistics.StandardDeviation(ordered);
+               double robust = double.MinNumber(deviation, SortedArrayStatistics.InterquartileRange(ordered) / 1.34d);
+               double spread = (robust, deviation, Math.Abs(ordered[0])) switch {
+                   ( > 0d, _, _) => robust,
+                   (_, > 0d, _) => deviation,
+                   (_, _, > 0d and var value) => value,
+                   _ => 1d,
+               };
+               return Factor.Validated((float)(0.9d * spread * Math.Pow(ordered.Length, -0.2d)));
+           })
            from across in domain.Match(Some: static held => held, None: () => AxisRange.Validated((float)(ordered[0] - Tail * (float)smoothing), (float)(ordered[^1] + Tail * (float)smoothing)))
            select new Series(key, label, new Figure.Curve(across, new Samples(Generate.LinearSpacedMap(count, across.From, across.To, at => (float)Estimated(ordered, at, (float)smoothing)))) {
                Fill = new Floor.Baseline(0f),
@@ -62,7 +70,11 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
 
     private static double Centered(AxisRange domain, float at) => 2d * ((double)at - domain.Mid) / domain.Span;
 
-    private static int Rank(double[] ordered, double highest) => ~System.Array.BinarySearch(ordered, Math.BitIncrement((float)highest));
+    private static int Rank(double[] ordered, double highest)
+        => System.Array.BinarySearch(ordered, Math.BitIncrement(highest)) switch {
+            < 0 and var gap => ~gap,
+            var match => ~System.Array.BinarySearch(ordered, Math.BitDecrement(ordered[match])),
+        };
 
     private static double Estimated(double[] ordered, double at, double bandwidth) {
         ReadOnlySpan<double> near = ordered.AsSpan(Rank(ordered, at - Deviations * bandwidth)..Rank(ordered, at + Deviations * bandwidth));
@@ -121,10 +133,7 @@ public sealed partial class Stacking {
 
     private sealed record Stack(float[] Above, float[] Below, Seq<(float[] Lower, float[] Upper)> Bounds) {
         internal Stack Raised(ReadOnlyMemory<float> values) {
-            float[] lower = [.. Above.Zip(Below, values.ToArray()).Select(static at => at.Third switch {
-                < 0f => at.Second,
-                _ => at.First,
-            })];
+            float[] lower = [.. Enumerable.Range(0, values.Length).Select(i => values.Span[i] < 0f ? Below[i] : Above[i])];
             (float[] upper, float[] above, float[] below) = (new float[lower.Length], new float[lower.Length], new float[lower.Length]);
             TensorPrimitives.Add(lower, values.Span, upper);
             TensorPrimitives.MaxNumber(Above, upper, above);

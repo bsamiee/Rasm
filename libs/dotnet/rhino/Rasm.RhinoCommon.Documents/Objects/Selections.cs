@@ -43,6 +43,8 @@ public sealed record Selection(
 
     public static IO<Selection> Read(RhinoDoc doc)
         => IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
+            HiddenObjects = true,
+            LockedObjects = true,
             IncludeLights = true,
             IncludeGrips = true,
             IncludePhantoms = true,
@@ -53,27 +55,47 @@ public sealed record Selection(
         })).Partition(static found => found is GripObject))
             .Map(static ((Seq<RhinoObject> Grips, Seq<RhinoObject> Objects) held) => new Selection(
                 held.Objects.Map(static found => (found.Id, State: ObjectSelection.Of(found))).Filter(static row => row.State.On).Strict(),
-                held.Objects.Bind(static found => toSeq(found.GetSelectedSubObjects()).Map(component => (found.Id, component))).Strict(),
+                held.Objects.Bind(static found => Conversions.Rows(found.GetSelectedSubObjects()).Map(component => (found.Id, component))).Strict(),
                 toSeq(held.Grips.OfType<GripObject>()).Map(static grip => (grip.OwnerId, grip.Index)).Strict()))
             .OnMainThread;
 
     // --- [WRITES]
 
     public IO<Unit> Select(RhinoDoc doc, SelectionChange change)
-        => (from cleared in when(change.Clears, IO.lift(doc.Objects.UnselectAll).Map(static _ => unit)).As()
+        => (from resolved in IO.lift(() => Resolve(doc))
+            from cleared in when(change.Clears, IO.lift(doc.Objects.UnselectAll).Map(unit)).As()
             let parts = change.Applied(ObjectSelection.Persistent)
-            let wanted = toHashSet(Grips)
-            from objects in IO.lift(() => toSeq(Objects.GroupBy(row => change.Applied(row.State), static row => row.Id)).Iter(batch => doc.Objects.Select(
-                batch, batch.Key.On, syncHighlight: true, batch.Key.PersistentSelect, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)))
-            from grips in IO.lift(() => doc.Objects.SelectGrips(
-                Grips.Map(static row => row.OwnerId).Distinct().Bind(owner => Conversions.Rows(doc.Objects.FindId(owner)?.GetGrips())).Filter(grip => wanted.Contains((grip.OwnerId, grip.Index))),
-                parts.On, syncHighlight: true, parts.PersistentSelect))
-            from components in IO.lift(() => Products.Each(SubObjects, Fin<Unit> ((Guid ObjectId, ComponentIndex Component) row, int index) =>
-                from owner in Conversions.Required(doc.Objects.FindId(row.ObjectId), index, subject: row.ObjectId)
-                let answer = owner.SelectSubObject(row.Component, parts.On, syncHighlight: true, parts.PersistentSelect)
-                from applied in Fault.Unless(answer == parts.Key, RhinoReason.Declined, (row.Component, answer), index)
-                select unit))
+            from objects in IO.lift(() => Products.Each(toSeq(Objects.GroupBy(row => change.Applied(row.State), static row => row.Id)), (batch, index) => {
+                Guid[] ids = [.. batch.Distinct()];
+                int count = doc.Objects.Select(ids, batch.Key.On, syncHighlight: true, batch.Key.PersistentSelect,
+                    ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true);
+                return Fault.Unless(count == ids.Length || ids.All(id => ObjectSelection.Of(resolved.Objects[id]) == batch.Key),
+                    RhinoReason.Declined, (batch.Key, Accepted: count, Expected: ids.Length), index);
+            }))
+            from grips in IO.lift(() => {
+                int count = doc.Objects.SelectGrips(resolved.Grips, parts.On, syncHighlight: true, parts.PersistentSelect);
+                return Fault.Unless(count == resolved.Grips.Count || resolved.Grips.ForAll(grip => ObjectSelection.Of(grip).On == parts.On),
+                    RhinoReason.Declined, (Grips, Accepted: count));
+            })
+            from components in IO.lift(() => Products.Each(SubObjects, (row, index) => {
+                int answer = resolved.Objects[row.ObjectId].SelectSubObject(row.Component, parts.On, syncHighlight: true, parts.PersistentSelect);
+                return Fault.Unless(answer == parts.Key, RhinoReason.Declined, (row.ObjectId, row.Component, answer), index);
+            }))
             select unit).OnMainThread;
+
+    private Fin<(FrozenDictionary<Guid, RhinoObject> Objects, Seq<GripObject> Grips)> Resolve(RhinoDoc doc) {
+        Seq<Guid> ids = (Objects.Map(static row => row.Id) + SubObjects.Map(static row => row.ObjectId) + Grips.Map(static row => row.OwnerId)).Distinct();
+        return Products.Each(ids, (id, index) => Conversions.Required(doc.Objects.FindId(id), index, id))
+            .Bind(found => {
+                FrozenDictionary<Guid, RhinoObject> owners = found.ToFrozenDictionary(static owner => owner.Id);
+                FrozenDictionary<(Guid, int), GripObject> available = Grips.Map(static row => row.OwnerId).Distinct()
+                    .Bind(id => Conversions.Rows(owners[id].GetGrips())).ToFrozenDictionary(static grip => (grip.OwnerId, grip.Index));
+                return Products.Each(Grips, (key, index) => available.TryGetValue(key, out GripObject? grip)
+                        ? Fin.Succ(grip)
+                        : Fault.Of(RhinoReason.Missing, key, index))
+                    .Map(grips => (owners, grips.Distinct()));
+            });
+    }
 
     public static IO<Unit> Highlight(RhinoDoc doc, Seq<(Guid ObjectId, ComponentIndex Component)> parts, bool active)
         => IO.lift(() => Products.Each(parts, (part, index) =>

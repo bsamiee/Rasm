@@ -44,10 +44,11 @@ public closed record Legend : View.Component {
         public Option<Selection> Shown { get; init; }
         public Option<Func<Edit<Selection>, IO<Unit>>> Toggled { get; init; }
 
-        internal Selection Visible => Shown.IfNone(() => new Selection.Many(toHashSet(Series.Map(static held => held.Key))));
+        internal Selection Visible => Shown.IfNone(() => new Selection.Many(Series.Map(static held => held.Key).Distinct().Strict()));
 
         public override View Drawn(Context context) {
             Selection visible = Visible;
+            Seq<Key> keys = Series.Map(static held => held.Key).Strict();
             return new Flex(PhysicalAxis.Vertical, Series.Map((held, ordinal) => (View)new Flex(PhysicalAxis.Horizontal,
                 new Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center, new Mark(held.Figure switch {
                     Figure.Points points => new Figure.Points([new Vector2(0.5f)]) { Marker = points.Marker },
@@ -65,8 +66,8 @@ public closed record Legend : View.Component {
             })) {
                 Style = new(StyleRole.Panel),
                 Behavior = Behavior.None with {
-                    Part = Toggled.Map(edited => (Part)new Part.Choose(Series.Map(static held => held.Key),
-                        new Bound<Selection>(new Key.Path(Series.Map(static held => held.Key)), context.Format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)), visible, edited))),
+                    Part = Toggled.Map(edited => (Part)new Part.Choose(keys,
+                        new Bound<Selection>(new Key.Path(keys), context.Format.Culture.TextInfo.Listed(Series.Map(static held => held.Label)), visible, edited))),
                 },
             };
         }
@@ -108,7 +109,7 @@ public sealed record Brush(Bound<PlotPlane> Value) {
 
     private static Option<(PlotPlane Value, Key Key)> Snapped(PlotPlane plane, PlotPlane brush, Vector2 at)
         => brush.Dimensions.FoldM(brush, (current, free) =>
-                from band in Banded(plane, free.Along)
+                from band in plane.Ruler(free.Along).Bands
                 let under = free.Along.Of(at) - 0.5f
                 from range in AxisRange.Validated(band.Edge(under, 0), band.Edge(under, 1)).ToOption()
                 from next in current.WithDomain(free.Along, range)
@@ -120,14 +121,8 @@ public sealed record Brush(Bound<PlotPlane> Value) {
         => Lens<PlotPlane, Vector2>.New(
             brush => along.With(plane.Center, brush.Dimension(along).Map(axis => end.Get(axis.Domain)).IfNone(along.Of(plane.Center))),
             to => brush => brush.Dimension(along)
-                .Bind(axis => brush.WithDomain(along, end.Set(Banded(plane, along).Map(band => band.Edge(along.Of(to), 0)).IfNone(along.Of(to)), axis.Domain)))
+                .Bind(axis => brush.WithDomain(along, end.Set(plane.Ruler(along).Bands.Map(band => band.Edge(along.Of(to), 0)).IfNone(along.Of(to)), axis.Domain)))
                 .IfNone(brush));
-
-    private static Option<Axis.Band> Banded(PlotPlane plane, PhysicalAxis along)
-        => plane.Dimension(along).Bind(static axis => axis switch {
-            Axis.Band band => Some(band),
-            Axis.Linear or Axis.SymLog or Axis.Log or Axis.Time or Axis.Warped or Axis.Periodic => Option<Axis.Band>.None,
-        });
 }
 
 public sealed record Chart(params Seq<Series> Series) : View.Component {
@@ -144,6 +139,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public Option<ColorAxis> Color { get; init; }
     public UnitPoint LegendAlign { get; init; } = new(Fraction.MaxValue, Fraction.MinValue);
     public Option<Brush> Brush { get; init; }
+    public Option<Part> Interaction { get; init; }
     public Option<Bound<PlotPlane>> Navigation { get; init; }
     public Option<Func<Option<Nearest>, IO<Unit>>> Pointed { get; init; }
     public Option<Selection> Shown { get; init; }
@@ -151,7 +147,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
     public Selection Selection { get; init; } = Selection.Unselected;
     public Option<Func<Edit<Selection>, IO<Unit>>> Selected { get; init; }
 
-    public Fin<PlotPlane> Framed => Laid(Swatches.Visible).Map(static laid => laid.Plane);
+    public new Fin<PlotPlane> Fitted => Laid(Swatches.Visible).Map(static laid => laid.Plane);
 
     private Legend.Swatches Swatches => new(Series) { Shown = Shown, Toggled = Toggled };
 
@@ -179,15 +175,20 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         string title = context.Format.Culture.TextInfo.Listed(Series.Map(static held => held.Label));
         Seq<Key> keys = arranged.Map(static held => held.Key);
         Seq<Pinned> marks = arranged.Map((held, ordinal) => new Pinned(plane.Center, Marked(held, ordinal, visible.Holds(held.Key)))).Strict();
-        View plot = new Plotted(plane,
-            Selected.Map(selected => Seq(new Pinned(plane.Center, new Plotted(plane, marks) {
+        Seq<Pinned> interior = Selected.Map(selected => Seq(new Pinned(plane.Center, new Plotted(plane, marks) {
                 Behavior = Behavior.None with { Part = new Part.Choose(keys, new Bound<Selection>(new Key.Path(keys), title, Selection, selected)) },
             }.Grown()))).IfNone(marks)
             + arranged.Choose(static held => held.LabelAt.Map(at => new Pinned(at, new Text(held.Label) { Role = TypeRole.Label }) { Align = UnitPoint.Center }))
-            + Brush.Map(brush => new Pinned(plane.Center, brush.Drawn(plane))).ToSeq()) {
+            + Brush.Map(brush => new Pinned(plane.Center, brush.Drawn(plane))).ToSeq();
+        Option<Part.Drag> drag = Interaction.Bind(static part => part is Part.Drag held ? Some(held) : None);
+        View plot = new Plotted(plane, drag.Map(held => {
+            View ground = new Plotted(plane, interior).Grown();
+            View controls = StateShape.Of(held.GetType().GenericTypeArguments.Single()).Read(new Handles(held, plane, ground));
+            return Seq(new Pinned(plane.Center, controls.Grown()));
+        }).IfNone(interior)) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Style = new(StyleRole.Well) { Rules = ColorAxis.Sheet(Color) },
-            Behavior = Behavior.None with { Part = Navigation.Map(static bound => (Part)new Part.Navigate(bound)) },
+            Behavior = Behavior.None with { Part = drag.IsSome ? None : Interaction || Navigation.Map(static bound => (Part)new Part.Navigate(bound)) },
             Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = title, Chart = Described(plane, arranged, title) },
             Guides = Guides.IfNone(() => plane.Dimensions.Map(static held => new Guide(held.Along))),
             Pointed = Pointed,
@@ -196,6 +197,11 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         return Legend.Of(Color, Some(swatches).Filter(_ => Series.Count > 1 || Toggled.IsSome))
             .Map(legend => (View)new Layers(plot, new Flex(PhysicalAxis.Vertical, legend) { Align = LegendAlign }.Grown()))
             .IfNone(plot);
+    }
+
+    private sealed record Handles(Part.Drag Drag, PlotPlane Plane, View Ground) : IShapeReader<View> {
+        public View Read<T>() where T : notnull
+            => Drag is Part.Drag<T> typed ? typed.Drawn(Plane, Ground) : Refused(Fault.Of(UIReason.Unfit, Drag));
     }
 
     private Mark Marked(Series series, int ordinal, bool shown)

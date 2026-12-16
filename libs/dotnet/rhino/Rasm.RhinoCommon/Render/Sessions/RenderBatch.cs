@@ -150,7 +150,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
 
     private IO<BatchProgress> Taken(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, BatchProgress progress, int index, RenderTake take)
         => from folder in IO.lift(take.Output.Folder.Of(Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption())))
-           from recovered in Staged(folder, static store => store.Run(StagedSet.Recover(StagePrefix)))
+           from recovered in Staged(folder, static store => store.Run(StagedSet.Recover(StagePrefix, NodaTime.Duration.Zero)))
            from done in take.Shots.FoldM(Placed(progress, index, Resumed(take, progress.Takes[index])), (held, moment) => held.Takes[index].Holds(moment) switch {
                true => IO.pure(held),
                false => Failure.Within(Rendered(doc, report, held, index, take, folder, moment), reason => Skipped(report, held, index, moment, reason)),
@@ -188,7 +188,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
            from files in take.Files(new TakeFrame(doc, moment, session, camera))
            let listed = toSeq(files).Strict()
            let versioning = progress.Takes[index].Version.Map(static version => (OutputVersioning)new OutputVersioning.Pinned(version)).IfNone(take.Output.Version)
-           from named in Destinations.Resolve(doc, take.Output, listed.Map(file => new OutputName(take.Output.Scope, versioning, file.Parts, moment.Number, file.Extension)))
+           from named in take.Output.Resolve(doc, listed.Map(file => new OutputName(take.Output.Scope, versioning, file.Parts, moment.Number, file.Extension)))
            from committed in Staged(folder, IO<long> (Store store) =>
                from prepared in store.Run(StagedSet.Prepare(Guid.NewGuid(), StagePrefix,
                    named.Map(row => (RelativeName: Path.GetFileName(row.Path.To()), DestinationKey: Path.GetRelativePath(folder.To(), row.Path.To())))))

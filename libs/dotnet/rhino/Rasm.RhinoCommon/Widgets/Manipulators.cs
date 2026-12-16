@@ -56,18 +56,18 @@ public static class Manipulators {
 
     public static Widget Polar(Bound<double> angle, Bound<double> radius, Plane plane) {
         double most = Handles.Ranged(radius).Map(static range => range.T1).IfNone(1d);
-        return new WidgetPart(new Primitive.Ruler(Turn(plane, most), Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick }
+        return new WidgetPart(new Primitive.Ruler(Rail.Around(new Circle(plane, most)), Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick }
             + new WidgetPart(new Primitive.Sector(plane, 0d, radius, 0d, angle)) { Role = WidgetRole.Sweep }
-            + Read(Handles.Reach(radius, angle, plane), Readout.Of($"{radius}<{angle}"));
+            + Handles.Reach(radius, angle, plane).Gripped(grip => grip with { Readout = Some(Readout.Of($"{radius}<{angle}")) });
     }
 
     public static Widget Sun(Bound<double> azimuth, Bound<double> altitude, Plane ground, double radius) {
-        Rail ring = Turn(ground, radius);
+        Circle ring = new(ground, radius);
         Rail arc = new(new ArcCurve(new Arc(new Plane(ground.Origin, ground.XAxis, ground.ZAxis), radius, double.Pi / 2d)), 0d, double.Pi / 2d);
         Motion facing = new Motion.Rotate(azimuth, ground);
-        Handle sun = Gripping(Handles.Of(new Motion.Along(altitude, arc)), grip => grip with { Motions = [facing, .. grip.Motions] });
-        return new WidgetPart(new Primitive.Ruler(ring, Graduation.Compass(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick }
-            + Handles.Of(new Motion.Along(azimuth, ring))
+        Handle sun = Handles.Of(new Motion.Along(altitude, arc)).Gripped(grip => grip with { Motions = [facing, .. grip.Motions] });
+        return new WidgetPart(new Primitive.Ruler(Rail.Around(ring), Graduation.Compass(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick }
+            + Handles.Around(azimuth, ring)
             + new WidgetPart(new Primitive.Ruler(arc, Graduation.Angular(DimensionStyle.AngleDisplayFormat.DecimalDegrees))) { Role = WidgetRole.Tick, Motions = [facing], Group = Some(sun.Grip) }
             + sun
             + new WidgetPart(new Primitive.Path(ground.Origin, ScalarPoint.Of(sun.Grip)) { End = DimensionStyle.ArrowType.SolidTriangle }) { Role = WidgetRole.Guide };
@@ -103,17 +103,19 @@ public static class Manipulators {
         return new WidgetPart(new Primitive.Path(a, b, c, d) { Closed = true }) { Role = WidgetRole.Line }
             + Ruled(new Rail(new Primitive.Path(a, b), left, right), left)
             + new WidgetPart(new Primitive.Ruler(new Rail(new Primitive.Path(a, d), bottom, top), Ladder(bottom)) { Side = RulerSide.Right }) { Role = WidgetRole.Tick }
-            + Seq((left, bottom), (right, bottom), (right, top), (left, top)).Map(corner => Cornered(corner.Item1, corner.Item2, plane)).Fold(Widget.Empty, static (widget, corner) => widget + corner);
+            + Monoid.combine(Seq((X: left, Y: bottom), (X: right, Y: bottom), (X: right, Y: top), (X: left, Y: top)).Map(corner => Cornered(corner.X, corner.Y, plane)));
     }
 
-    private static (Bound<double> Low, Bound<double> High) Ends(Bound<Rhino.Geometry.Interval> bound)
-        => (Lens(bound, 0), Lens(bound, 1)) switch { var (low, high) => (low.Below(high), high.Above(low)) };
+    private static (Bound<double> Low, Bound<double> High) Ends(Bound<Rhino.Geometry.Interval> bound) {
+        (Bound<double> low, Bound<double> high) = (Lens(bound, 0), Lens(bound, 1));
+        return (low.Below(high), high.Above(low));
+    }
 
     private static Bound<double> Lens(Bound<Rhino.Geometry.Interval> bound, int index)
         => bound.Part(new Key.Ordinal((uint)index), held => held[index], (held, value) => index is 0 ? new Rhino.Geometry.Interval(value, held.T1) : new Rhino.Geometry.Interval(held.T0, value));
 
     private static Widget Cornered(Bound<double> x, Bound<double> y, Plane plane)
-        => Gripping(Read(Handles.Of(new Drag(new Motion.Translate(x, plane, Axes.X), new Motion.Translate(y, plane, Axes.Y))), Readout.Of($"{x} × {y}")), static grip => grip with { Style = s_square });
+        => Handles.Of(new Drag(new Motion.Translate(x, plane, Axes.X), new Motion.Translate(y, plane, Axes.Y))).Gripped(grip => grip with { Readout = Some(Readout.Of($"{x} × {y}")), Style = s_square });
 
     public static Widget Section(Bound<double> depth, Plane plane, Rhino.Geometry.Interval extent, double half) {
         Bound<double> held = depth.Within(extent.Min, extent.Max);
@@ -137,13 +139,12 @@ public static class Manipulators {
     }
 
     public static Widget Graph(Seq<Bound<Point3d>> nodes, Seq<(Bound<Point3d> From, Bound<Point3d> To)> joins)
-        => nodes.Fold(
-            new Widget(joins.Map(static join => new WidgetPart(new Primitive.Path(join.From, join.To)) { Role = WidgetRole.Line })),
-            static (widget, node) => widget + Handles.Point(node));
+        => new Widget(joins.Map(static join => new WidgetPart(new Primitive.Path(join.From, join.To)) { Role = WidgetRole.Line }))
+            + Monoid.combine(nodes.Map(static node => (Widget)Handles.Point(node)));
 
     public static Widget Array(Bound<int> count, Bound<double> spacing, Guid source, Plane plane) {
         Motion step = new Motion.Translate(spacing, plane, Axes.X);
-        return Gripping(Read(Handles.Of(step), Readout.Of($"{count} × {spacing}")), grip => grip with { Step = Some<Bound>(count) })
+        return Handles.Of(step).Gripped(grip => grip with { Readout = Some(Readout.Of($"{count} × {spacing}")), Step = Some<Bound>(count) })
             + new WidgetPart(new Primitive.Object(source)) {
                 Role = WidgetRole.Preview,
                 Repeat = Some<(Scalar Count, ScalarPoint Offset, Scalar Rotation)>((count - 1d, ScalarPoint.Origin.Offset(plane, spacing, 0d), 0d)),
@@ -153,28 +154,27 @@ public static class Manipulators {
 
     // --- [CHOICES]
 
-    public static Widget Radial(Bound choice, ScalarPoint at, Scalar radius, Option<Scalar> shown = default)
-        => new(Labels(choice) switch {
-            var labels => labels.Map((label, index) => new WidgetPart(
-                new Primitive.Sector(Plane.WorldXY, radius * 0.37d, radius, double.Tau * (index - 0.5d) / labels.Count, double.Tau * (index + 0.5d) / labels.Count),
-                new Primitive.Label(label, ScalarPoint.Polar(Plane.WorldXY, (radius * 0.37d + radius) * 0.5d, double.Tau * index / labels.Count))) {
-                Role = WidgetRole.Sweep, Style = s_dot, Frame = new PartFrame.Facing(at), Input = new PartInput.Choose(choice, index), Shown = shown,
-            }),
-        });
+    public static Widget Radial(Bound choice, ScalarPoint at, Scalar radius, Option<Scalar> shown = default) {
+        Seq<string> labels = Labels(choice);
+        return new(labels.Map((label, index) => new WidgetPart(
+            new Primitive.Sector(Plane.WorldXY, radius * 0.37d, radius, double.Tau * (index - 0.5d) / labels.Count, double.Tau * (index + 0.5d) / labels.Count),
+            new Primitive.Label(label, ScalarPoint.Polar(Plane.WorldXY, (radius * 0.37d + radius) * 0.5d, double.Tau * index / labels.Count))) {
+            Role = WidgetRole.Sweep, Style = s_dot, Frame = new PartFrame.Facing(at), Input = new PartInput.Choose(choice, index), Shown = shown,
+        }));
+    }
 
     // --- [TIME]
 
     public static Widget Timeline(Bound<double> playhead, Seq<(Bound<double> Key, Bound<bool> Chosen)> keys, Curve path, double duration) {
         Rail rail = new(path, 0d, duration);
         Seq<(Scalar When, Bound Of)> joins = keys.Map(static held => (When: (Scalar)held.Chosen, Of: (Bound)held.Key)).Strict();
-        Seq<Handle> marks = keys.Map(key => Gripping(
-            Handles.Of(new Drag(new Motion.Along(Marked(key.Key, keys), rail)) { Joins = joins }), static grip => grip with { Style = s_diamond })).Strict();
+        Seq<Handle> marks = keys.Map(key => Handles.Of(new Drag(new Motion.Along(Marked(key.Key, keys), rail)) { Joins = joins }).Gripped(static grip => grip with { Style = s_diamond })).Strict();
         return new WidgetPart(new Primitive.Ruler(rail, Graduation.Time)) {
             Role = WidgetRole.Tick, Input = new PartInput.Enclose(marks.Zip(keys, static (mark, key) => (ScalarPoint.Of(mark.Grip), key.Chosen)).Strict()),
         }
             + new WidgetPart(new Primitive.Ruler(rail, []) { Drawn = Some<(Scalar, Scalar)>((0d, playhead.Number())), Labeled = false }) { Role = WidgetRole.Line, Style = s_span }
-            + Gripping(Handles.Of(new Motion.Along(playhead, rail)), static grip => grip with { Role = WidgetRole.Axis })
-            + marks.Fold(Widget.Empty, static (widget, mark) => widget + mark);
+            + Handles.Of(new Motion.Along(playhead, rail)).Gripped(static grip => grip with { Role = WidgetRole.Axis })
+            + Monoid.combine(marks.Map(static mark => (Widget)mark));
     }
 
     private static Bound<double> Marked(Bound<double> key, Seq<(Bound<double> Key, Bound<bool> Chosen)> keys)
@@ -189,16 +189,10 @@ public static class Manipulators {
     private static Widget Ruled(Rail rail, Bound value) => new WidgetPart(new Primitive.Ruler(rail, Ladder(value))) { Role = WidgetRole.Tick };
 
     private static Seq<Graduation> Ladder(Bound value)
-        => BoundComponents.For(value).Bind(codec => codec.Rows(value)).ToOption().Bind(static rows => rows.Head).Map(static row => Handles.Graded(row, [])).IfNone(Seq<Graduation>());
+        => value.Rows.ToOption().Bind(static rows => rows.Head).Map(static row => Handles.Graded(row, [])).IfNone(Seq<Graduation>());
 
     private static Seq<string> Labels(Bound choice)
         => BoundComponents.For(choice).Map(codec => codec.Formats(choice)).ToOption().Bind(static formats => formats.Head)
             .Bind(static format => format is ReadoutFormat.Named { Labels: var labels } ? Some(labels) : None)
             .IfNone(Seq<string>());
-
-    private static Rail Turn(Plane plane, double radius) => new(new ArcCurve(new Circle(plane, radius)), 0d, double.Tau);
-
-    private static Handle Gripping(Handle handle, Func<WidgetPart, WidgetPart> change) => handle with { Grip = change(handle.Grip) };
-
-    private static Handle Read(Handle handle, Readout readout) => Gripping(handle, grip => grip with { Readout = Some(readout) });
 }

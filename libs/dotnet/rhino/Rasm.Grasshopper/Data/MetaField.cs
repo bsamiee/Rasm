@@ -36,10 +36,12 @@ public sealed record Tagged<T, TMeta>(T Value, TMeta Meta) where T : notnull whe
         StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
     };
 
+    private static readonly HashMap<Key, MetaField<object>> s_byKey = toHashMap(s_fields.Map(static row => (row.Member.Key, row.Field)));
+
     private MetaData Kept { get; init; } = MetaData.Empty;
 
-    internal static Fin<Tagged<T, TMeta>> Of(Pear<T> pear)
-        => StateShape.Of<TMeta>().Built<TMeta>(member => s_fields.Find(field => field.Member.Key == member.Key).Bind(field => field.Field.Read(pear.Meta)))
+    public static Fin<Tagged<T, TMeta>> Of(Pear<T> pear)
+        => StateShape.Of<TMeta>().Built<TMeta>(member => s_byKey.Find(member.Key).Bind(field => field.Read(pear.Meta)))
             .Map(meta => new Tagged<T, TMeta>(pear.Item, meta) { Kept = pear.Meta ?? MetaData.Empty });
 
     public Fin<Pear<T>> ToPear()

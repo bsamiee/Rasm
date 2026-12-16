@@ -63,6 +63,7 @@ internal closed record LayoutNode {
     internal required Cascade Inner { get; init; }
     internal required RoleStyle Style { get; init; }
     internal HashSet<StyleState> Live { get; init; }
+    internal bool Mirrors { get; init; }
     internal SKSize Intrinsic { get; init; }
     internal Lazy<float> Least { get; init; } = s_nothing;
     internal SKRect Frame { get; init { field = value; Settled = None; } }
@@ -101,6 +102,8 @@ internal closed record LayoutNode {
     internal float Inset => View.Style.Role.IsSome ? Style[StyleLength.Inset] : 0f;
 
     internal bool HasBackground => View.Style.Role.IsSome && View.AcceptsBackground && (!Style.Fills.IsEmpty || !Style.Strokes.IsEmpty);
+
+    internal bool Clips(View child) => View.Clips(child) || (View.Style.Role.IsSome && Style.Cascaded.Clips);
 
     internal bool IsHandle => Path.Last.Exists(static last => last is Key.Handle);
 
@@ -152,8 +155,8 @@ internal closed record LayoutNode {
                 (true, false, false, false) => Corners.Round(float.Min(rounding.Most, inside.Max(0f) + Inset)),
             }).Fitted(Frame.Size);
             float touch = Style[StyleLength.Reach] + Style.HalfStroke;
-            (SKRect Reach, SKRect Touch) spilled = children.Map(static child => child.Now).Filter(child => !View.Clips(child.View)).Fold((Reach: Painted, Touch: SKRect.Inflate(Painted, touch, touch)), (held, child) => (
-                Joined(held.Reach, NodePlace.Absolute(child.SubtreeBounds, Frame.Location)),
+            (SKRect Reach, SKRect Touch) spilled = children.Map(static child => child.Now).Filter(child => !Clips(child.View)).Fold((Reach: Painted, Touch: SKRect.Inflate(Painted, touch, touch)), (held, child) => (
+                Joined(held.Reach, NodePlace.Absolute(child.View.Style.Transform.Map(turn => child.Turned(turn, child.Frame.Location).MapRect(child.SubtreeBounds)).IfNone(child.SubtreeBounds), Frame.Location)),
                 Joined(held.Touch, NodePlace.Absolute(child.View.Style.Transform.Map(turn => child.Turned(turn, child.Frame.Location).MapRect(child.Touch)).IfNone(child.Touch), Frame.Location))));
             return this with {
                 Corners = corners,
@@ -223,7 +226,7 @@ internal sealed record NodePlace(SKPoint Origin, SKRect Clip, Option<PlotFrame> 
                 .Map(next => axis.Of(origin + next.Frame.Location)).IfNone(() => axis.Of(origin) + axis.End(parent.ContentBox));
             return (SKPoint)axis.With(Vector2.Zero, float.Clamp(axis.Of(Clip.Location), start, float.Max(start, limit - axis.Of(child.Frame.Size))) - start);
         }).IfNone(SKPoint.Empty);
-        return (this with { Origin = origin + stuck, Clip = parent.View.Clips(child.View) ? SKRect.Intersect(Clip, frame) : Clip, Plot = Plotted(parent) }).Turned(child);
+        return (this with { Origin = origin + stuck, Clip = parent.Clips(child.View) ? SKRect.Intersect(Clip, frame) : Clip, Plot = Plotted(parent) }).Turned(child);
     }
 
     private NodePlace Turned(LayoutNode layout)
@@ -236,11 +239,9 @@ internal sealed class Placements(HashMap<Seq<Key>, LayoutNode> index, HashMap<Se
     internal HashMap<Seq<Key>, LayoutNode> Index => index;
 
     internal Option<NodePlace> Find(Seq<Key> path)
-        => _found.TryGetValue(path, out Option<NodePlace> found)
-            ? found
-            : _found[path] = index.Find(path).Bind(layout => index.Find(path.Init)
-                .Map(parent => Find(path.Init).Map(place => place.Within(parent, layout, offsets)))
-                .IfNone(() => Some(NodePlace.Root(layout, window))));
+        => _found.GetOrAdd(path, key => index.Find(key).Bind(layout => index.Find(key.Init)
+            .Map(parent => Find(key.Init).Map(place => place.Within(parent, layout, offsets)))
+            .IfNone(() => Some(NodePlace.Root(layout, window)))));
 
     internal Option<SKRect> Frame(Seq<Key> path)
         => from layout in index.Find(path) from place in Find(path) select place.Transform.MapRect(NodePlace.Absolute(layout.Frame, place.Origin));
@@ -291,7 +292,7 @@ internal static partial class Layouts {
 
     internal static LayoutNode Built(LayoutPass pass, Cascade cascade, Seq<Key> path, View node, Option<LayoutNode> prior) {
         HashSet<StyleState> live = pass.Live.Find(path).IfNone(HashSet<StyleState>());
-        return prior.Filter(kept => kept.View.Equals(node) && kept.Cascade.Equals(cascade) && kept.Live.Equals(live) && Listed(pass, kept)).IfNone(() => {
+        return prior.Filter(kept => kept.Mirrors == pass.Mirrors && kept.View.Equals(node) && kept.Cascade.Equals(cascade) && kept.Live.Equals(live) && Listed(pass, kept)).IfNone(() => {
             Cascade inner = cascade.Entered(node with { Style = node.Style with { States = node.Style.States.Union(live) } });
             LayoutNode shell = node.Written.Match(
                 Some: text => {
@@ -304,7 +305,9 @@ internal static partial class Layouts {
                     return (LayoutNode)new LayoutNode.Text(text, paragraph.Natural, inking) { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Live = live };
                 },
                 None: () => new LayoutNode.Box { Path = path, View = node, Cascade = cascade, Inner = inner, Style = inner.Enclosing, Live = live });
-            Seq<LayoutNode> earlier = prior.Map(static held => held.Members).IfNone([]);
+            HashMap<Seq<Key>, LayoutNode> earlier = prior.Map(static held => HashMap<Seq<Key>, LayoutNode>()
+                .AddOrUpdateRange(held.Members.Map(static child => (child.Path, child)))).IfNone([]);
+            LayoutPass descendants = node is View.Plotted && pass.Mirrors ? pass with { Mirrors = false } : pass;
             Seq<(LayoutNode Layout, int Ordinal)> built = (node switch {
                 View.Flex { Views: var views } => Segments(views),
                 View.Grid { Rows: var rows } => Segments(rows.Flatten()),
@@ -320,10 +323,11 @@ internal static partial class Layouts {
                 View.Component component => Segments([component.Drawn(new Context(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, pass.Width))]),
                 View.Mark or View.Text or View.Glyph or View.Image or View.Native => [],
             }).Map(member => (Member: member, At: path.Add(member.Segment)))
-                .Map(held => (Layout: Built(pass, inner, held.At, held.Member.View, pass.Prior.Find(held.At) || earlier.Find(kept => kept.Path == held.At)), held.Member.Ordinal))
+                .Map(held => (Layout: Built(descendants, inner, held.At, held.Member.View, pass.Prior.Find(held.At) || earlier.Find(held.At)), held.Member.Ordinal))
                 .Strict();
             Seq<LayoutNode> members = built.Map(static member => member.Layout).Strict();
             LayoutNode layout = shell with {
+                Mirrors = pass.Mirrors,
                 Members = members,
                 Children = members.Take((node.Case<View.Overflowing>().Map(static overflowing => overflowing.Views.Count) | node.Case<View.Fitted>().Map(static _ => 1)).IfNone(members.Count)).Strict(),
                 Ordinals = built.Map(static member => member.Ordinal).Strict(),
@@ -420,7 +424,7 @@ internal static partial class Layouts {
                 View.Overflowing overflowing when along == PhysicalAxis.Horizontal && Across(available, framed.Members, None, along.Of(overflowing.Align)) is var placed
                     => framed with { Members = placed, Children = placed.Take(overflowing.Views.Count).Strict() },
                 View.Overflowing overflowing => framed with { Children = Across(available, framed.Children, None, along.Of(overflowing.Align)) },
-                View.Plotted plotted => Gutter.Plot(available with { Pass = pass with { Mirrors = false } }, plotted),
+                View.Plotted plotted => Gutter.Plot(available, plotted),
                 View.Component or View.Opening or View.Mark or View.Text or View.Glyph or View.Image or View.Native
                     => Shown(framed, framed.Members.Map(member => Filled(available, member)).Strict()),
             };

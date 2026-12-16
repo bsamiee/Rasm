@@ -288,8 +288,8 @@ internal static partial class QueueRun {
             BatchEvent.Rendering => IO.pure(unit),
             BatchEvent.Skipped { Take: var take, Reason: var reason } => IO.lift(() => Session.Logger.Iter(logger => Skipped(logger, take, reason.Message))),
             BatchEvent.Saved { Take: var take, Moment: var moment, Timing: var timing } =>
-                from usage in ProcessUsage.Current
-                from progress in held.SwapIO(was => was with { Peak = long.Max(was.Peak, usage.Peak) })
+                from usage in ProcessUsage.Read()
+                from progress in held.SwapIO(was => was with { Peak = long.Max(was.Peak, usage.PeakBytes) })
                 from now in Clock
                 from logged in IO.lift(() => Session.Logger.Filter(static logger => logger.IsEnabled(LogLevel.Information)).Iter(logger => Rendered(logger, take, moment.Number.Map(static number => number.To()).ToNullable(),
                     timing.Setup, timing.Render, timing.Save, progress.Peak, QueueEstimate.Of(lease.Data, progress, now, sampled: false).Description(Zone))))

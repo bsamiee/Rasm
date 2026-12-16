@@ -48,18 +48,22 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
             tabList: (NSAccessibilityRoles.TabGroupRole, None), list: (NSAccessibilityRoles.ListRole, None), tree: (NSAccessibilityRoles.OutlineRole, None),
             row: (NSAccessibilityRoles.RowRole, None), grid: (NSAccessibilityRoles.TableRole, None), menu: (NSAccessibilityRoles.MenuRole, None));
         AccessibilityRole = role.ToString();
-        AccessibilitySubrole = subrole.Map(static held => held.ToString()).ValueUnsafe();
-        (AccessibilityLabel, AccessibilityHelp) = (node.Spoken.Label.ValueUnsafe(), node.Spoken.Help.ValueUnsafe());
-        (AccessibilityEnabled, AccessibilityFocused, AccessibilitySelected) = (!node.Phase.Has(StyleState.Disabled), node.Phase.Has(StyleState.Focused), node.Phase.Has(StyleState.Chosen));
-        AccessibilityValue = value.Map(NSObject (held) => held switch {
-            AccessValue.Ranged spanned => NSNumber.FromDouble(spanned.Value),
-            AccessValue.Text or AccessValue.Point => new NSString(held.Spoken(format)),
-        }).ValueUnsafe();
-        AccessibilityValueDescription = value.Map(held => held.Spoken(format)).ValueUnsafe();
-        AccessibilityMinValue = ranged.Map(static NSObject (held) => NSNumber.FromDouble(held.Min)).ValueUnsafe();
-        AccessibilityMaxValue = ranged.Map(static NSObject (held) => NSNumber.FromDouble(held.Max)).ValueUnsafe();
-        node.Spoken.Expanded.Iter(expanded => AccessibilityExpanded = expanded);
-        node.Spoken.Orientation.Iter(along => AccessibilityOrientation = along.Map(horizontal: NSAccessibilityOrientation.Horizontal, vertical: NSAccessibilityOrientation.Vertical));
+        AccessibilitySubrole = subrole.Match<string?>(Some: static held => held.ToString(), None: static () => null);
+        AccessibilityLabel = node.Spoken.Label.Match<string?>(Some: static label => label, None: static () => null);
+        AccessibilityHelp = node.Spoken.Help.Match<string?>(Some: static help => help, None: static () => null);
+        AccessibilityEnabled = !node.Phase.Has(StyleState.Disabled);
+        AccessibilityFocused = node.Phase.Has(StyleState.Focused);
+        AccessibilitySelected = node.Phase.Has(StyleState.Chosen);
+        string? description = value.Match<string?>(Some: held => held.Spoken(format), None: static () => null);
+        AccessibilityValueDescription = description;
+        AccessibilityValue = ranged.Match<NSObject?>(
+            Some: static held => NSNumber.FromDouble(held.Value),
+            None: () => description is { } spoken ? new NSString(spoken) : null);
+        AccessibilityMinValue = ranged.Match<NSObject?>(Some: static held => NSNumber.FromDouble(held.Min), None: static () => null);
+        AccessibilityMaxValue = ranged.Match<NSObject?>(Some: static held => NSNumber.FromDouble(held.Max), None: static () => null);
+        AccessibilityExpanded = node.Spoken.Expanded.IfNone(false);
+        AccessibilityOrientation = node.Spoken.Orientation.Map(static along => along.Map(horizontal: NSAccessibilityOrientation.Horizontal, vertical: NSAccessibilityOrientation.Vertical))
+            .IfNone(NSAccessibilityOrientation.Unknown);
         AccessibilityChildren = [.. children];
         AccessibilityCustomActions = [.. node.Actions.Choose(act => Custom(act).Map(name => new NSAccessibilityCustomAction(name, () => _performed(act))))];
         return unit;
@@ -75,29 +79,19 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
     internal static Unit Posted(AccessibilityNotice notice, NSView pane, Func<Key, Option<NSObject>> element)
         => notice switch {
             AccessibilityNotice.Announced announced => Announced(announced, pane),
-            AccessibilityNotice.Changed changed => element(changed.Element).Iter(held => ignore(Told(held, changed.Change.Map(value: NSView.ValueChangedNotification, selection: NSView.SelectedChildrenChangedNotification), told: null))),
-            AccessibilityNotice.FocusChanged focus => element(focus.Element).Iter(static held => ignore(Told(held, NSView.UIElementFocusedChangedNotification, told: null))),
-            AccessibilityNotice.LayoutChanged => Told(pane, NSView.LayoutChangedNotification, told: null),
-            AccessibilityNotice.Detent => Ticked(),
+            AccessibilityNotice.Changed changed => element(changed.Element).Iter(held => NSAccessibility.PostNotification(held,
+                changed.Change.Map(value: NSView.ValueChangedNotification, selection: NSView.SelectedChildrenChangedNotification), null)),
+            AccessibilityNotice.FocusChanged focus => element(focus.Element).Iter(static held => NSAccessibility.PostNotification(held, NSView.UIElementFocusedChangedNotification, null)),
+            AccessibilityNotice.LayoutChanged => fun(() => NSAccessibility.PostNotification(pane, NSView.LayoutChangedNotification, null))(),
+            AccessibilityNotice.Detent(_, var kind) => Optional(NSHapticFeedbackManager.DefaultPerformer).Iter(performer =>
+                performer.PerformFeedback(kind.Map(alignment: NSHapticFeedbackPattern.Alignment, limit: NSHapticFeedbackPattern.LevelChange), NSHapticFeedbackPerformanceTime.Now)),
         };
 
     private static Unit Announced(AccessibilityNotice.Announced announced, NSView pane) {
         using NSString text = new(announced.Text);
-        return Told(
-            Optional<NSObject>(pane.Window).IfNone(pane),
-            NSView.AnnouncementRequestedNotification,
-            NSDictionary.FromObjectsAndKeys(
-                [text, NSNumber.FromInt64((long)(announced.Live.Interrupts ? NSAccessibilityPriorityLevel.High : NSAccessibilityPriorityLevel.Medium))],
-                [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey]));
-    }
-
-    private static Unit Told(NSObject element, NSString name, NSDictionary? told) {
-        NSAccessibility.PostNotification(element, name, told);
-        return unit;
-    }
-
-    private static Unit Ticked() {
-        NSHapticFeedbackManager.DefaultPerformer.PerformFeedback(NSHapticFeedbackPattern.Alignment, NSHapticFeedbackPerformanceTime.Now);
+        using NSNumber priority = NSNumber.FromInt64((long)(announced.Live.Interrupts ? NSAccessibilityPriorityLevel.High : NSAccessibilityPriorityLevel.Medium));
+        using NSDictionary details = NSDictionary.FromObjectsAndKeys([text, priority], [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey]);
+        NSAccessibility.PostNotification(Optional<NSObject>(pane.Window).IfNone(pane), NSView.AnnouncementRequestedNotification, details);
         return unit;
     }
 

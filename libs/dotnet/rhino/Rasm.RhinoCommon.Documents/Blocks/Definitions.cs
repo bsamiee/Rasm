@@ -44,7 +44,7 @@ public sealed record DefinitionGraph {
     // --- [ORDER]
 
     public Seq<Guid> Removable(HashSet<Guid> stale, HashSet<Guid> rewritten)
-        => Nesting.Components.Rev().Fold((Clear: HashSet<Guid>(), Removed: Seq<Guid>()), (held, component) => {
+        => Nesting.Components.All.Rev().Fold((Clear: HashSet<Guid>(), Removed: Seq<Guid>()), (held, component) => {
             HashSet<Guid> reached = held.Clear.AddRange(component);
             bool removed = component.ForAll(id => stale.Contains(id) && !Placements.ContainsKey(id) && Nesting.OutEdges(id).All(edge => reached.Contains(edge.Target)));
             return (removed || component.ForAll(rewritten.Contains) ? reached : held.Clear, removed ? held.Removed + component : held.Removed);
@@ -53,20 +53,21 @@ public sealed record DefinitionGraph {
     // --- [SOURCES]
 
     public static IO<DefinitionGraph> Read(RhinoDoc doc)
-        => from definitions in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)))
-           let known = toHashSet(definitions.Map(static definition => definition.Id))
-           let members = (from definition in definitions
-                          from member in Conversions.Rows(definition.GetObjects())
-                          from placed in member.Geometry is InstanceReferenceGeometry reference ? Seq(reference) : []
-                          select new MemberReference(definition.Id, member.Id, placed.ParentIdefId)).ToLookup(member => known.Contains(member.Definition))
-           select Of(
-               definitions.Map(static definition => definition.Id).Strict(),
-               toSeq(members[true]),
-               toHashMap(definitions.Map(static definition => (definition.Id, Placed: Conversions.Rows(definition.GetReferences(wheretoLook: 0)).Map(static instance => instance.Id).Strict()))
-                   .Filter(static row => !row.Placed.IsEmpty)),
-               toHashMap(definitions.Filter(static definition => definition.IsLinkedType && definition.ObjectCount is 0)
-                   .Choose(static definition => Conversions.Present(definition.SourceArchive).Map(path => (definition.Id, path)))),
-               toSeq(members[false]));
+        => IO.lift(() => Of(Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)))).OnMainThread;
+
+    internal static DefinitionGraph Of(Seq<InstanceDefinition> definitions) {
+        Seq<Guid> ids = definitions.Map(static definition => definition.Id).Strict();
+        HashSet<Guid> known = toHashSet(ids);
+        ILookup<bool, MemberReference> members = definitions.Bind(static definition => Conversions.Rows(definition.GetObjects())
+            .Choose(member => member.Geometry is InstanceReferenceGeometry placed ? Some(new MemberReference(definition.Id, member.Id, placed.ParentIdefId)) : None))
+            .ToLookup(member => known.Contains(member.Definition));
+        return Of(ids, toSeq(members[true]),
+            toHashMap(definitions.Map(static definition => (definition.Id, Placed: Conversions.Rows(definition.GetReferences(wheretoLook: 0)).Map(static instance => instance.Id).Strict()))
+                .Filter(static row => !row.Placed.IsEmpty)),
+            toHashMap(definitions.Filter(static definition => definition.IsLinkedType && definition.ObjectCount is 0)
+                .Choose(static definition => Conversions.Present(definition.SourceArchive).Map(path => (definition.Id, path)))),
+            toSeq(members[false]));
+    }
 
     public static DefinitionGraph Of(ArchiveGraph archive) {
         ILookup<RelationKind, ComponentRelation> relations = archive.Components.Edges.ToLookup(static edge => edge.Kind);
@@ -110,40 +111,48 @@ public static class Definitions {
         public bool ClippingDrawing => Conversions.Present(definition.GetUserString("SectionTools")).IsSome;
 
         public IO<UInt128> Key(RhinoDoc doc)
-            => from objects in IO.lift(() => Conversions.Rows(definition.GetObjects()))
-               from members in objects.MapM(member => Member(doc, member))
-               from archive in IO.lift(() => definition.IsLinkedType ? ContentHash.CreateFromFile(definition.SourceArchive).Sha1ContentHash : [])
-               let metadata = DefinitionMetadata.Of(definition)
-               select ContentKeys.Of("instance-definition", stream => stream
-                   .Text(metadata.Name)
-                   .Rows(metadata.Description.ToSeq(), static (row, text) => row.Text(text))
-                   .Rows(metadata.Url.ToSeq(), static (row, text) => row.Text(text))
-                   .Rows(metadata.UrlDescription.ToSeq(), static (row, text) => row.Text(text))
-                   .Integer((int)definition.UpdateType)
-                   .Integer((int)definition.LayerStyle)
-                   .Integer(Convert.ToInt32(definition.SkipNestedLinkedDefinitions))
-                   .Integer((int)definition.UnitSystem)
-                   .Rows(members, static (row, member) => row.Integer(member.Shape).Text(member.Dress).Rows(member.References, static (held, text) => held.Text(text)))
-                   .Bytes(archive));
-
-        public IO<Bitmap> Preview(RhinoDoc doc, Guid displayMode, DefinedViewportProjection projection, IsometricCamera camera, bool decorations, Size pixels)
             => (from id in IO.lift(() => definition.Id)
-                from local in use(IO.lift(() => Conversions.Required(doc.InstanceDefinitions.FindId(id), subject: id)))
-                from image in Products.Of(() => local.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling: true))
+                from local in Local(doc, id)
+                from members in Conversions.Rows(local.GetObjects()).MapM(member => Member(doc, member))
+                let archive = local.IsLinkedType ? ContentHash.CreateFromFile(local.SourceArchive).Sha1ContentHash : []
+                let metadata = DefinitionMetadata.Of(local)
+                select ContentKeys.Of("instance-definition", stream => stream
+                    .Text(metadata.Name)
+                    .Rows(metadata.Description.ToSeq(), static (row, text) => row.Text(text))
+                    .Rows(metadata.Url.ToSeq(), static (row, text) => row.Text(text))
+                    .Rows(metadata.UrlDescription.ToSeq(), static (row, text) => row.Text(text))
+                    .Integer((int)local.UpdateType)
+                    .Integer((int)local.LayerStyle)
+                    .Integer(Convert.ToInt32(local.SkipNestedLinkedDefinitions))
+                    .Integer((int)local.UnitSystem)
+                    .Rows(members, static (row, member) => row.Integer(member.Shape).Text(member.Dress).Rows(member.References, static (held, text) => held.Text(text)))
+                    .Bytes(archive))).Bracket().OnMainThread;
+
+        public IO<Bitmap> Preview(RhinoDoc doc, Guid displayMode, DefinedViewportProjection projection, IsometricCamera camera, bool decorations, Size pixels, bool applyDpiScaling = true)
+            => (from id in IO.lift(() => definition.Id)
+                from local in Local(doc, id)
+                from image in Products.Of(() => local.CreatePreviewBitmap(displayMode, projection, camera, decorations, pixels, applyDpiScaling))
                 select image).Bracket().OnMainThread;
     }
+
+    internal static IO<InstanceDefinition> Local(RhinoDoc doc, Guid id)
+        => use(IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: true), subject: id)));
 
     // --- [EDITS]
 
     public static IO<Unit> Move(RhinoDoc doc, Guid definition, Plane insertion, bool keepPlaced = true)
-        => (from local in use(IO.lift(() => Conversions.Required(doc.InstanceDefinitions.FindId(definition), subject: definition)))
-            from placed in IO.lift(() => keepPlaced ? Conversions.Rows(local.GetReferences(wheretoLook: 0)) : [])
-            from moved in IO.lift(() => Fault.Unless(doc.InstanceDefinitions.ModifyInsertionPlane(local.Index, insertion), RhinoReason.Declined, definition))
+        => (from local in Local(doc, definition)
+            from valid in IO.lift(Fault.Unless(insertion.IsValid, RhinoReason.Invalid, insertion))
             let origin = Transform.PlaneToPlane(Plane.WorldXY, insertion)
-            from kept in placed.MapM(instance => IO.lift(() => Fault.Unless(
-                instance.InstanceXform.TryGetInverse(out Transform inverse) && doc.Objects.Transform(instance.Id, instance.InstanceXform * origin * inverse, deleteOriginal: true) != Guid.Empty,
-                RhinoReason.Declined, instance.Id)))
-            select unit).Bracket();
+            let placed = keepPlaced ? Conversions.Rows(local.GetReferences(wheretoLook: 0)) : []
+            from moves in IO.lift(Products.Each(placed, (instance, index) => {
+                Transform placement = instance.InstanceXform;
+                return Fault.Unless(placement.TryGetInverse(out Transform inverse), RhinoReason.Declined, instance.Id, index)
+                    .Map(_ => (instance.Id, Compensation: placement * origin * inverse));
+            }))
+            from moved in IO.lift(() => Fault.Unless(doc.InstanceDefinitions.ModifyInsertionPlane(local.Index, insertion), RhinoReason.Declined, definition))
+            from kept in moves.MapM(move => IO.lift(() => Fault.Unless(doc.Objects.Transform(move.Id, move.Compensation, deleteOriginal: true) != Guid.Empty, RhinoReason.Declined, move.Id)))
+            select unit).Bracket().OnMainThread;
 
     // --- [MEMBERS]
 

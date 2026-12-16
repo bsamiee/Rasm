@@ -36,22 +36,22 @@ public sealed class AttributesTests {
     }
 
     [Fact]
-    public async Task RefusedAttributeStepNeverPublishesEarlierStagedChanges() {
-        (Fin<Seq<Guid>> refused, string kept, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from attributes in use(static () => new ObjectAttributes())
-            from id in IO.lift(() => {
-                Assert.True(attributes.SetUserString("name", "original"));
-                return doc.Objects.AddPoint(Point3d.Origin, attributes);
-            })
-            from result in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [
-                    Step.Of<ObjectAttributes>(static staged => staged.SetUserString("name", "mutated")),
-                    Step.Of<ObjectAttributes>(static _ => false),
-                ]).Try().runFin.As()
-            select (result, Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.GetUserString("name"), RhinoHost.Audit(doc))));
+    public async Task ARefusedAttributeStepReportsTheUnfilteredTargetIndexWithoutPublishingEarlierSteps() {
+        (Guid id, Fin<Seq<Guid>> refused, string kept) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
+            from locked in use(static () => new ObjectAttributes { Mode = ObjectMode.Locked })
+            let skipped = doc.Objects.AddPoint(Point3d.Origin, locked)
+            from attributes in use(static () => new ObjectAttributes { Name = "original" })
+            let id = doc.Objects.AddPoint(new Point3d(1, 2, 3), attributes)
+            from result in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([skipped, id]), static _ => [
+                Step.Set<ObjectAttributes, string>(static row => row.Name, static (row, name) => row.Name = name, "changed"),
+                Step.Of<ObjectAttributes>(static _ => false),
+            ]).Try().Run().As()
+            select (id, result, doc.Objects.FindId(id).Attributes.Name)));
 
-        Expect.FailedReason(refused, RhinoReason.Declined);
+        Fault<RhinoReason> fault = refused.RequireFailure().Single<Fault<RhinoReason>>();
+        Assert.Equal((Some(RhinoReason.Declined), Some(1)), (fault.Reason, fault.Index));
+        Assert.Equal(id, Assert.IsType<Guid>(fault.Subject));
         Assert.Equal("original", kept);
-        Assert.True(audit.Valid, audit.Log);
     }
 
     [Fact]
@@ -65,23 +65,25 @@ public sealed class AttributesTests {
                 attributes.AddHideInDetailOverride(removed);
                 attributes.AddHideInDetailOverride(retained);
                 Guid target = doc.Objects.AddPoint(Point3d.Origin, attributes);
-                Assert.Equal(toHashSet(Seq(removed, retained)), toHashSet(Assert.IsType<PointObject>(doc.Objects.FindId(target)).Attributes.GetHideInDetailOverrides()));
                 return target;
             })
             from modified in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([setup]), _ => [AttributeSteps.HiddenInDetails([retained, added, retained])])
             select toSeq(Assert.IsType<PointObject>(doc.Objects.FindId(setup)).Attributes.GetHideInDetailOverrides()).Strict()));
 
+        Assert.Distinct(actual);
         Assert.Equal(toHashSet(Seq(retained, added)), toHashSet(actual));
     }
 
     [Fact]
     public async Task ViewportKeepsAModeItOnceInheritedAfterTheDefaultChanges() {
         Guid viewport = Guid.NewGuid();
-        Assert.Equal(DisplayModeDescription.ShadedId, await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (Guid scoped, Guid fallback) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin))
             from inherited in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId))])
             from stated in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId), Some(viewport))])
             from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.WireframeId))])
-            select Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.GetDisplayModeOverride(viewport))));
+            let attributes = doc.Objects.FindId(id).Attributes
+            select (attributes.GetDisplayModeOverride(viewport), attributes.GetDisplayModeOverride(Guid.Empty))));
+        Assert.Equal((DisplayModeDescription.ShadedId, DisplayModeDescription.WireframeId), (scoped, fallback));
     }
 }

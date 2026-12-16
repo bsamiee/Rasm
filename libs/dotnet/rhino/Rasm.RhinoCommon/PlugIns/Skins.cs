@@ -5,6 +5,7 @@ using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
@@ -37,16 +38,19 @@ public closed record SkinLoad {
 
     public sealed record Ready : SkinLoad;
 
-    public Option<int> Percent
+    private Option<(long Done, long Total)> Work
         => this switch {
-            Loading { Expected: > 0 and var expected, Ended: var ended } => Some(int.Min(ended * 100 / expected, 100)),
+            Loading { Expected: > 0 and var total, Ended: var done } => Some((Done: (long)int.Clamp(done, 0, total), Total: (long)total)),
             Starting or Loading or Ready => None,
         };
 
+    public Option<int> Percent => Work.Map(static work => (int)(work.Done * 100 / work.Total));
+
     internal Progress Progress
         => this switch {
-            Loading { Expected: var expected, Ended: var ended } => new Progress.Running(Some((Done: (long)ended, Total: (long)expected))),
-            Starting or Ready => new Progress.Waiting(),
+            Starting => new Progress.Waiting(),
+            Loading => new Progress.Running(Work),
+            Ready => new Progress.Done(),
         };
 
     internal string Status
@@ -82,7 +86,7 @@ public sealed class SkinBody {
 
     // --- [STATE]
 
-    private readonly Atom<SkinLoad> _load = Atom<SkinLoad>(new SkinLoad.Starting());
+    private readonly StateSource<SkinLoad> _load = StateSource.Held<SkinLoad>(new SkinLoad.Starting());
     private readonly Ref<Option<Owned<(Eto.Forms.Form Window, InterfaceControl Content)>>> _splash = Ref(Option<Owned<(Eto.Forms.Form Window, InterfaceControl Content)>>.None);
     private readonly Assembly _assembly;
     private readonly SkinDefinition _definition;
@@ -90,6 +94,7 @@ public sealed class SkinBody {
 
     internal SkinBody(Skin host, Assembly assembly, SkinDefinition definition, SkinMembers members) {
         (_assembly, _definition, _members) = (assembly, definition, members);
+        ApplicationName = definition.ApplicationName.IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? string.Empty);
         _ = Session.Run(
                 Telemetry.Bind(host, assembly, [])
                 >> HostEvent.Of<EventHandler, EventArgs>(static handler => RhinoApp.Closing += handler, static handler => RhinoApp.Closing -= handler, static deliver => (_, args) => deliver(args))
@@ -101,9 +106,7 @@ public sealed class SkinBody {
 
     // --- [IDENTITY]
 
-    public string ApplicationName
-        => _definition.ApplicationName.IfNone(() => Optional(_assembly.GetCustomAttribute<AssemblyTitleAttribute>()).Map(static title => title.Title)
-            .IfNone(() => Conversions.Unset(Optional(_assembly.GetName().Name))));
+    public string ApplicationName { get; }
 
     public System.Drawing.Bitmap? MainRhinoIcon
         => Session.Run(IconResource.PlugIn(_assembly).Traverse(static art => IconSlot.Application.Square.Bind(pixels => Icons.Raster(art, pixels))).As())
@@ -113,8 +116,8 @@ public sealed class SkinBody {
     // --- [LOADS]
 
     public void OnBeginLoadAtStartPlugIns(int expectedCount)
-        => ignore(Session.Run(Advanced(current => expectedCount > 0 ? new SkinLoad.Loading(expectedCount, None, Ended: 0) : current)
-            >> _definition.PlugIns.MapM(static plugIn => InstalledPlugIns.Load(plugIn, new LoadOptions())).Map(static _ => unit)));
+        => ignore(Session.Run(Advanced(_ => new SkinLoad.Loading(expectedCount, None, Ended: 0))
+            >> toSeq(_definition.PlugIns.Distinct()).MapM(static plugIn => InstalledPlugIns.Load(plugIn, new LoadOptions())).Map(unit)));
 
     public void OnBeginLoadPlugIn(string description)
         => ignore(Session.Run(Advanced(current => current switch {
@@ -124,18 +127,20 @@ public sealed class SkinBody {
 
     public void OnEndLoadPlugIn()
         => ignore(Session.Run(Advanced(static current => current switch {
-            SkinLoad.Loading loading => loading with { Ended = loading.Ended + 1 },
+            SkinLoad.Loading loading => loading with { Current = None, Ended = loading.Ended + 1 },
             SkinLoad.Starting or SkinLoad.Ready => current,
         })));
 
-    public void OnEndLoadAtStartPlugIns() => ignore(Session.Run(Advanced(static _ => new SkinLoad.Ready()) >> IO.lift(_members.DismissBootSplash)));
+    public void OnEndLoadAtStartPlugIns() => ignore(Session.Run(Advanced(static _ => new SkinLoad.Ready()).Ensuring(IO.lift(_members.DismissBootSplash))));
 
     private IO<Unit> Advanced(Func<SkinLoad, SkinLoad> transition)
-        => from next in _load.SwapIO(transition)
+        => from written in _load.Write(new Commit<SkinLoad>(nameof(SkinLoad), current => transition(current)))
+           from rows in _load.Read
+           from next in IO.lift(Conversions.Required(rows.Head, subject: typeof(SkinLoad)))
            from loading in _definition.Loading(next)
            from progress in when(_members.HasBootSplash(), IO.lift(() => next.Percent.Iter(_members.SetBootSplashProgress))).As()
            from placed in _splash.Value.Traverse(static owned => Placed(owned.Value.Window, owned.Value.Content)).As()
-           from iterated in IO.lift(static () => Application.Instance.RunIteration())
+           from iterated in when(_splash.Value.IsSome, IO.lift(static () => Application.Instance.RunIteration()).Map(unit)).As()
            select unit;
 
     // --- [HOOKS]
@@ -158,11 +163,14 @@ public sealed class SkinBody {
            from window in use(() => new Eto.Forms.Form {
                Title = ApplicationName, WindowStyle = WindowStyle.None, Resizable = false, Minimizable = false, Maximizable = false, ShowInTaskbar = false, Topmost = true,
                Content = content,
-           }, static form => IO.lift(form.Close).Bind(_ => IO.lift(() => form.Content = null)).Bind(_ => IO.lift(form.Dispose)))
+           }, static form => IO.lift(form.Close).Ensuring(Detached(form)))
            from styled in IO.lift(window.UseRhinoStyle)
            from placed in Placed(window, content)
            from shown in IO.lift(window.Show)
            select (window, content);
+
+    private static IO<Unit> Detached(Window window)
+        => IO.lift(() => ignore(window.Content = null)).Ensuring(IO.lift(window.Dispose));
 
     // --- [HELP]
 
@@ -170,7 +178,7 @@ public sealed class SkinBody {
         => ignore(Session.Run(_definition.Help.Match(
             Some: static topic => topic.Show,
             None: () => (from content in Shown(_ => Framed(_definition.About.IfNone(() => new View.Text(new Span(LocalText.Of("Rhino {0}", RhinoApp.Version).Local)))))
-                         from dialog in use(() => new Dialog { Title = ApplicationName, Resizable = false, Content = content }, static dialog => IO.lift(() => dialog.Content = null).Bind(_ => IO.lift(dialog.Dispose)))
+                         from dialog in use(() => new Dialog { Title = ApplicationName, Resizable = false, Content = content }, static dialog => Detached(dialog))
                          from styled in IO.lift(dialog.UseRhinoStyle)
                          from shown in IO.lift(() => dialog.ShowModal(RhinoEtoApp.MainWindow))
                          select unit).Bracket())));
@@ -179,10 +187,11 @@ public sealed class SkinBody {
 
     public void ShowChooseTemplate()
         => ignore(Session.Run(Chosen(_definition.ChooseTemplate.IfNone(() =>
+            from folder in _definition.TemplateFolder.Match(Some: static held => IO.pure(Some(held)), None: static () => AppSettings.TemplateFolder.Read)
             from paths in FileBrowse.Asked(
                 LocalText.Of("New from Template"),
                 new FileRules(FileChoice.Open) { Kinds = [(LocalText.Of("Rhino Templates").Local, Seq(".3dm"))] },
-                _definition.TemplateFolder.Bind(static folder => FilePath.From(folder.To()).ToOption()),
+                folder.Bind(static held => FilePath.From(held.To()).ToOption()),
                 many: false,
                 None)
             from opened in paths.MapM(path => IO.lift(() => Conversions.Required(_members.OpenNewDocument(path.To()), subject: path)))
@@ -191,15 +200,14 @@ public sealed class SkinBody {
     public void ShowChooseRecent()
         => ignore(Session.StartAsync(Chosen(_definition.ChooseRecent.IfNone(() =>
             from recent in _definition.Recent
-            from chosen in new ValueDialog<string>(LocalText.Of("Open Recent"), new ValueKind<string>.Choice(recent.Map(static path => path.To()))) {
+            from chosen in new ValueDialog<FilePath>(LocalText.Of("Open Recent"), new ValueKind<FilePath>.Choice(recent)) {
                 Clock = _definition.Clock,
                 Message = Some(LocalText.Of("Choose a file to open")),
             }.Ask().Bind(static answer => answer.Asked)
-            from path in IO.lift(FilePath.From(chosen))
-            from opened in new DocumentSource.Window(path).Use(static _ => IO.pure(unit))
+            from opened in new DocumentSource.Window(chosen).Use(static _ => IO.pure(unit))
             select unit))));
 
-    private static IO<Unit> Chosen(IO<Unit> choice) => choice | @catch(Errors.Cancelled, IO.pure(unit));
+    private static IO<Unit> Chosen(IO<Unit> choice) => choice.OnMainThread | @catch(Errors.Cancelled, unitIO);
 
     // --- [LAYOUT]
 
@@ -215,10 +223,7 @@ public sealed class SkinBody {
     private IO<InterfaceControl> Shown(Func<SkinLoad, View> view)
         => from control in use(() => new InterfaceControl(_definition.Clock))
            from appearance in control.Host.Hosted.Appearance
-           from store in use(Store.Open(new StateSource<SkinLoad>(
-               _load.ValueIO.Map(static load => Seq(load)),
-               HostEvent.Of(_load).Signal.Feed,
-               commit => _load.ValueIO.Bind(load => IO.lift(commit.Change(load))).Bind(next => _load.SwapIO(_ => next)).Map(static _ => unit)), appearance.Format))
+           from store in use(Store.Open(_load, appearance.Format))
            from session in control.Show(
                store,
                StateSource.Held(new SessionLayout(new Key.Named(nameof(SkinBody)))),

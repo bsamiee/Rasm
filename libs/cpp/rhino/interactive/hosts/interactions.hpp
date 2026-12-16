@@ -45,12 +45,12 @@ enum class Scroll_phase : std::uint8_t { unphased, began, changed, ended, cancel
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Target {
-    rasm_rhino_handle list;
-    rasm_rhino_range parts;
+    rhino_handle list;
+    rhino_range parts;
 };
 
 struct Part {
-    rasm_rhino_handle list;
+    rhino_handle list;
     std::uint32_t part;
 
     friend auto operator==(const Part&, const Part&) -> bool = default;
@@ -78,7 +78,7 @@ struct Pointer_position {
 
 struct Dragging {
     std::uint64_t defined;
-    rasm_rhino_handle list;
+    rhino_handle list;
     std::uint32_t part;
 };
 
@@ -88,7 +88,7 @@ struct Committing {
 
 struct Raised {
     std::uint64_t defined;
-    rasm_rhino_handle list;
+    rhino_handle list;
     std::uint32_t edit;
 };
 
@@ -181,14 +181,14 @@ auto selection_of(const Target& target) -> scene::Selection;
 auto stops_of(const Overlay& overlay, std::span<const Target> targets) -> std::vector<Part>;
 
 inline auto eligible(const scene::List& list, const Target& target, std::uint32_t part) -> bool {
-    return owns(*list.rows, target, part) && list.rows->parts[part].input.kind != rasm_rhino_input_kind_passive && scene::state_of(list, part, list.interaction) != rasm_rhino_style_state_disabled;
+    return owns(*list.rows, target, part) && list.rows->parts[part].input.kind != rhino_input_kind_passive && scene::state_of(list, part, list.interaction) != rhino_style_state_disabled;
 }
 
 inline auto choices_of(const scene::List& list, const Target& target, std::uint32_t component) {
     return scene::indices_of(target.parts) | std::views::filter([&list, target, component](std::uint32_t part) {
         const auto choice = [&] {
-            const rasm_rhino_input& input = list.rows->parts[part].input;
-            return input.kind == rasm_rhino_input_kind_choose && input.component == component;
+            const rhino_input& input = list.rows->parts[part].input;
+            return input.kind == rhino_input_kind_choose && input.component == component;
         };
         return eligible(list, target, part) && choice();
     });
@@ -226,12 +226,14 @@ auto mouse_at(const Overlay& overlay, unsigned int document) -> std::optional<CR
 
 auto run(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Waiting waiting, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::optional<std::uint32_t> part, std::uint32_t component, double value, scene::Clock::time_point now)
+auto commit(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rhino_handle list, std::optional<std::uint32_t> part, std::uint32_t component, double value, scene::Clock::time_point now)
     -> std::expected<void, values::Rhino_error>;
 
-auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rasm_rhino_handle list, std::uint32_t edit, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto raise(Overlay& overlay, const CRhinoMouseEventArgs& mouse, rhino_handle list, std::uint32_t edit, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto stage_of(const Gesture& gesture) -> Stage;
+
+auto held_of(const Gesture& gesture) -> std::optional<Part>;
 
 auto abandon(const Overlay& overlay, Gesture& gesture, scene::Clock::time_point now) -> void;
 

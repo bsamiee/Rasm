@@ -10,8 +10,7 @@ find_package(compiler-rt REQUIRED COMPONENTS fuzzer)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-set_source_files_properties(list_validation_fuzzer.cpp PROPERTIES LANGUAGE OBJCXX)
-add_library(rasm-rhino-interactive-model OBJECT list_validation_fuzzer.cpp)
+add_library(rasm-rhino-interactive-model OBJECT scene/lists_fuzzer.mm)
 target_link_libraries(
     rasm-rhino-interactive-model
     PRIVATE compiler-rt::fuzzer
@@ -20,15 +19,30 @@ target_link_libraries(
 target_compile_definitions(rasm-rhino-interactive-model PUBLIC "$<TARGET_PROPERTY:rasm-rhino,INTERFACE_COMPILE_DEFINITIONS>")
 reuse_rhino_headers(rasm-rhino-interactive-model)
 
-add_executable(rasm-rhino-interactive-tests list_validation_test.mm evaluations_formats_test.mm hosts_test.mm edge_slides_test.mm)
-target_compile_definitions(rasm-rhino-interactive-tests PRIVATE RASM_LIST_VALIDATION_SEED_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/list_validation_fuzzer_seed_corpus")
-target_link_libraries(rasm-rhino-interactive-tests PRIVATE rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
+add_executable(
+    rasm-rhino-interactive-tests
+    gestures/edge_slides_test.mm
+    gestures/inputs_test.mm
+    gumball_test.mm
+    hosts/entries_test.mm
+    hosts/grips_test.mm
+    hosts/hosts_test.mm
+    hosts/overlay_test.mm
+    scene/evaluations_test.mm
+    scene/formats_test.mm
+    scene/labels_test.mm
+    scene/lists_test.mm
+    scene/primitive_builds_test.mm
+    scene/programs_test.mm
+)
+target_compile_definitions(rasm-rhino-interactive-tests PRIVATE DISPLAY_LIST_CORPUS="${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus")
+target_link_libraries(rasm-rhino-interactive-tests PRIVATE rasm-rhino-document-fixture rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO)
 set_target_properties(rasm-rhino-interactive-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
 reuse_rhino_headers(rasm-rhino-interactive-tests)
-rasm_test(rasm-rhino-interactive-tests TIMEOUT 30)
+catch2_suite(rasm-rhino-interactive-tests TIMEOUT 30)
 
-rasm_fuzz_test(
+fuzz_suite(
     rasm-rhino-interactive-fuzzer
-    SEEDS "${CMAKE_CURRENT_SOURCE_DIR}/list_validation_fuzzer_seed_corpus"
+    SEEDS "${CMAKE_CURRENT_SOURCE_DIR}/scene/lists_fuzzer_seed_corpus"
     LIBRARIES rasm-rhino-interactive-model rasm-rhino-objects rhino_sdk_cpp::OpenImageIO
 )

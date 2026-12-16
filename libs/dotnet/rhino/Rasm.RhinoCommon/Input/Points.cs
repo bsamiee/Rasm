@@ -32,16 +32,60 @@ public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane)
     internal static ViewFrame Of(RhinoViewport viewport) => new(new ViewportTarget.Id(viewport.Id), viewport.ConstructionPlane()) { Direction = viewport.CameraDirection };
 }
 
+public sealed record FaceHit(RhinoObject Object, ComponentIndex Face, Plane Frame) {
+    public Option<Plane> Plane { get; init; }
+
+    public Point3d At => Frame.Origin;
+
+    internal Option<FaceHit> Landed(Point3d point, double tolerance)
+        => Conversions.Present(At.DistanceTo(point) <= tolerance, this with { Frame = Frame with { Origin = point }, Plane = Plane.Map(held => held with { Origin = point }) });
+
+    internal static Option<FaceHit> Of(ObjRef reference, Point3d near, double tolerance)
+        => from found in Optional(reference.Object())
+           from face in Optional<GeometryBase>(reference.Face()) | Optional(reference.Geometry())
+           from frame in Framed(face, near)
+           select new FaceHit(found, reference.GeometryComponentIndex, frame) { Plane = Planar(face, frame.Origin, tolerance).Map(held => held with { Origin = frame.Origin }) };
+
+    internal static Option<Rhino.Geometry.Plane> Framed(GeometryBase geometry, Point3d at)
+        => geometry switch {
+            Curve curve => curve.ClosestPoint(at, out double t) && curve.FrameAt(t, out Rhino.Geometry.Plane frame) ? Some(frame) : None,
+            BrepFace face => face.ClosestPoint(at, out double u, out double v) && face.FrameAt(u, v, out Rhino.Geometry.Plane frame)
+                ? Some(face.OrientationIsReversed ? Flipped(frame) : frame)
+                : None,
+            Surface surface => surface.ClosestPoint(at, out double u, out double v) && surface.FrameAt(u, v, out Rhino.Geometry.Plane frame) ? Some(frame) : None,
+            Brep brep => brep.ClosestPoint(at, out Point3d _, out ComponentIndex component, out double _, out double _, 0d, out Vector3d _)
+                    && component.ComponentIndexType is ComponentIndexType.BrepFace
+                ? Framed(brep.Faces[component.Index], at)
+                : None,
+            Mesh mesh => Optional(mesh.ClosestMeshPoint(at, 0d)).Map(found => new Rhino.Geometry.Plane(found.Point, mesh.NormalAt(found))),
+            _ => None,
+        };
+
+    private static Option<Rhino.Geometry.Plane> Planar(GeometryBase face, Point3d at, double tolerance)
+        => face switch {
+            BrepFace held when held.TryGetPlane(out Rhino.Geometry.Plane plane, tolerance) => Some(held.OrientationIsReversed ? Flipped(plane) : plane),
+            Surface held when held.TryGetPlane(out Rhino.Geometry.Plane plane, tolerance) => Some(plane),
+            Mesh held => Optional(held.ClosestMeshPoint(at, 0d)).Map(found => held.Faces[found.FaceIndex])
+                .Map(corners => (Corners: corners, Plane: new Rhino.Geometry.Plane(held.Vertices[corners.A], held.Vertices[corners.B], held.Vertices[corners.C])))
+                .Filter(row => row.Corners.IsTriangle || double.Abs(row.Plane.DistanceTo(held.Vertices[row.Corners.D])) <= tolerance)
+                .Map(static row => row.Plane),
+            _ => None,
+        };
+
+    private static Rhino.Geometry.Plane Flipped(Rhino.Geometry.Plane plane) => new(plane.Origin, plane.YAxis, plane.XAxis);
+}
+
 public sealed record PointMove(Point3d At, Option<PointSnap> Snap, ViewFrame View, HeldKey Keys, Option<double> Typed) {
     private const HeldKey Pressed = HeldKey.Shift | HeldKey.LeftButton | HeldKey.RightButton | HeldKey.MiddleButton;
 
+    public Option<FaceHit> Face { get; init; }
     public Option<Plane> Frame { get; init; }
 
-    internal static IO<PointMove> Of(GetPointMouseEventArgs args, Option<PointSnap> snap)
+    internal static IO<PointMove> Of(GetPointMouseEventArgs args, Option<PointSnap> snap, Option<FaceHit> face)
         => from held in HeldKeys.Read
            from typed in IO.lift(() => args.Source.NumberPreview(out double number) ? Some(number) : Option<double>.None)
            select new PointMove(
-               args.Point,
+               face.Map(static hit => hit.At).IfNone(args.Point),
                snap,
                ViewFrame.Of(args.Viewport),
                (held & ~Pressed)
@@ -49,12 +93,13 @@ public sealed record PointMove(Point3d At, Option<PointSnap> Snap, ViewFrame Vie
                    | (args.LeftButtonDown ? HeldKey.LeftButton : HeldKey.None)
                    | (args.RightButtonDown ? HeldKey.RightButton : HeldKey.None)
                    | (args.MiddleButtonDown ? HeldKey.MiddleButton : HeldKey.None),
-               typed);
+               typed) { Face = face };
 }
 
 public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame> View) {
     public Option<Point3d> Base { get; init; }
     public Option<ObjRef> On { get; init; }
+    public Option<FaceHit> Face { get; init; }
     public Option<PointSnap> Snap { get; init; }
     public Option<Plane> Frame { get; init; }
     public bool GotDefault { get; init; }
@@ -70,7 +115,12 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
                 from start in IO.lift(() => Conversions.Present(point.TryGetBasePoint(out Point3d held), held))
                 from touched in Products.Acquired(Products.Maybe(() => point.PointOnObject()))
                 from snap in PointSnap.Read(point, picked.Point)
-                select picked with { Base = start, On = touched, Snap = snap },
+                select picked with {
+                    Base = start,
+                    On = touched,
+                    Face = touched.Bind(reference => FaceHit.Of(reference, picked.Point, doc.ModelAbsoluteTolerance)).Bind(hit => hit.Landed(picked.Point, doc.ModelAbsoluteTolerance)),
+                    Snap = snap,
+                },
             _ => Picked(getter, doc),
         };
 
@@ -93,6 +143,7 @@ public sealed record PointRequest : Request<PointPick> {
     public PickMoment On { get; init; } = PickMoment.Press;
     public Seq<Point3d> SnapPoints { get; init; }
     public Seq<Point3d> ConstructionPoints { get; init; }
+    public Option<Func<FaceHit, bool>> Faces { get; init; }
     public Option<Func<PointMove, Widget>> Preview { get; init; }
     public Seq<PointHandler> Handlers { get; init; }
     public bool RedrawsWholeFrame { get; init; }
@@ -100,19 +151,46 @@ public sealed record PointRequest : Request<PointPick> {
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<PointPick, IO<T>> answered)
         => Asked(doc, asked, static () => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release)),
-            getter => new Route<T>(GetResult.Point, PointPick.Of(getter, doc).Map(pick => pick with { Frame = Guide.Constraint.Bind(held => held.Frame(pick.Point)) }).Bind(answered)));
+            (getter, hovered) => new Route<T>(GetResult.Point, Picked(getter, doc, hovered).Bind(answered)));
 
-    internal IO<T> Asked<TGetter, T>(RhinoDoc doc, Asked<T> asked, Func<TGetter> create, Func<TGetter, bool, IO<GetResult>> get, Func<TGetter, Route<T>> answered)
+    internal IO<T> Asked<TGetter, T>(RhinoDoc doc, Asked<T> asked, Func<TGetter> create, Func<TGetter, bool, IO<GetResult>> get, Func<TGetter, Atom<Option<Hover>>, Route<T>> answered)
         where TGetter : GetPoint
-        => Preview.Traverse(preview => Previewed(doc, preview)).As()
-            .Bind(previewed => asked.Run(doc, create, (getter, wake) =>
-                from guided in Guide.Applied(getter, Base)
-                from set in IO.lift(() => Settings.Iter(setting => setting(getter)))
-                from attached in (Handlers + previewed.ToSeq().Flatten()).MapM(handler => handler.Attach(getter, wake))
-                from result in get(getter, On is PickMoment.Release || Handlers.Exists(static handler => handler.Releases))
-                select result,
-                getter => [answered(getter)]))
-            .Bracket();
+        => (from hovered in atomIO(Option<Hover>.None)
+            from previewed in Preview.Traverse(preview => Previewed(doc, preview)).As()
+            let handlers = Handlers + previewed.ToSeq().Flatten()
+            from answer in asked.Run(doc, create, (getter, wake) =>
+                    from guided in Guide.Applied(getter, Base)
+                    from set in IO.lift(() => Settings.Iter(setting => setting(getter)))
+                    from attached in (Faces.IsSome || handlers.Exists(static handler => handler.Hovers)
+                        ? handlers.Add(Hovering(doc, handlers.Choose(static handler => handler.Follows)))
+                        : handlers).MapM(handler => handler.Attach(getter, hovered, wake))
+                    from result in get(getter, On is PickMoment.Release || handlers.Exists(static handler => handler.Releases))
+                    select result,
+                getter => [answered(getter, hovered)])
+            select answer).Bracket();
+
+    internal IO<PointPick> Picked(GetPoint getter, RhinoDoc doc, Atom<Option<Hover>> hovered)
+        => from pick in PointPick.Of(getter, doc)
+           from last in hovered.ValueIO
+           let face = last.Filter(held => held.Pointer.DistanceTo(pick.Point) <= doc.ModelAbsoluteTolerance).Bind(static held => held.Move.Face)
+           let point = face.Map(static hit => hit.At).IfNone(pick.Point)
+           select pick with { Point = point, Face = face | pick.Face, Frame = Guide.Constraint.Bind(held => held.Frame(point)) };
+
+    private PointHandler Hovering(RhinoDoc doc, Seq<Func<PointMove, IO<Unit>>> follows)
+        => PointHandler.Moving((getter, hovered, args) =>
+            from move in Moved(doc, getter, args)
+            from held in hovered.SwapIO(_ => Some(new Hover(args.Point, move)))
+            from followed in follows.MapM(follow => follow(move))
+            select unit);
+
+    private IO<PointMove> Moved(RhinoDoc doc, GetPoint getter, GetPointMouseEventArgs args)
+        => from snap in PointSnap.Read(getter, args.Point)
+           from face in Faces.Traverse(accepts => Picks.Face(args.Viewport, args.WindowPoint).Map(hit => hit
+                   .Bind(found => snap.IsNone && Guide.Constraint.IsNone ? Some(found) : found.Landed(args.Point, doc.ModelAbsoluteTolerance))
+                   .Filter(accepts)))
+               .As()
+           from move in PointMove.Of(args, snap, face.Flatten())
+           select move with { Frame = Guide.Constraint.Bind(held => held.Frame(move.At)) };
 
     private Seq<Action<GetPoint>> Settings
         => [
@@ -130,9 +208,7 @@ public sealed record PointRequest : Request<PointPick> {
            from shown in new WidgetDefinition<Option<PointMove>>(state => state.Value.Map(preview).IfNone(Widget.Empty))
                .Show(new WidgetSource<Option<PointMove>>.State(source, new Residence.Drawn(doc)))
            select Seq(
-               PointHandler.MouseMove((args, snap) => PointMove.Of(args, snap)
-                   .Map(move => move with { Frame = Guide.Constraint.Bind(held => held.Frame(move.At)) })
-                   .Bind(move => source.Write(new Commit<Option<PointMove>>(nameof(Preview), _ => Some(move))))),
+               PointHandler.MouseMove((PointMove move) => source.Write(new Commit<Option<PointMove>>(nameof(Preview), _ => Some(move)))),
                PointHandler.DynamicDraw(args => shown.Draw(args.Display)));
 }
 
@@ -142,7 +218,7 @@ public sealed record WindowRequest(WindowShape Shape) : Request<WindowPick> {
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<WindowPick, IO<T>> answered)
         => Shape switch {
             WindowShape.Point => Point.Asked(doc, asked, static () => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release, get2DPoint: true)),
-                getter => new Route<T>(GetResult.Point2d, IO.lift(() => new WindowPick(
+                (getter, _) => new Route<T>(GetResult.Point2d, IO.lift(() => new WindowPick(
                     Left<System.Drawing.Point, System.Drawing.Rectangle>(getter.Point2d()),
                     Optional(getter.View()).Map(static view => ViewFrame.Of(view.ActiveViewport)))).Bind(answered))),
             WindowShape.Rectangle or WindowShape.SolidRectangle => asked.Closed(
@@ -159,48 +235,59 @@ public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TransformPick, IO<T>> answered)
         => Objects.Filled.Bind(listed => Point.Asked(doc, asked, () => new TransformGetter(doc, Transform),
                 (getter, _) => IO.lift(() => getter.AddTransformObjects(listed)).Map(_ => getter.GetXform()),
-                getter => new Route<T>(GetResult.Point, PointPick.Of(getter, doc)
+                (getter, hovered) => new Route<T>(GetResult.Point, Point.Picked(getter, doc, hovered)
                     .Bind(pick => answered(new TransformPick(pick, Conversions.Present(getter.HaveTransform, getter.Transform)))))))
             .Bracket();
 }
 
 public sealed record PointHandler {
-    private PointHandler(Func<GetPoint, PromptWake, IO<Unit>> attach) => Attach = attach;
+    private PointHandler(Func<GetPoint, Atom<Option<Hover>>, PromptWake, IO<Unit>> attach) => Attach = attach;
 
-    internal Func<GetPoint, PromptWake, IO<Unit>> Attach { get; }
+    internal Func<GetPoint, Atom<Option<Hover>>, PromptWake, IO<Unit>> Attach { get; }
+
+    internal Option<Func<PointMove, IO<Unit>>> Follows { get; private init; }
+
+    internal bool Hovers { get; private init; }
 
     internal bool Releases { get; private init; }
 
     internal bool Redraws { get; private init; }
 
-    public static PointHandler MouseMove(Func<GetPointMouseEventArgs, Option<PointSnap>, IO<Unit>> handle)
-        => Moving((getter, args) => PointSnap.Read(getter, args.Point).Bind(snap => handle(args, snap)));
+    public static PointHandler MouseMove(Func<PointMove, IO<Unit>> handle) => new(static (_, _, _) => unitIO) { Follows = Some(handle), Hovers = true };
 
-    public static PointHandler MouseMove(Func<GetPointMouseEventArgs, IO<Unit>> handle) => Moving((_, args) => handle(args));
+    public static PointHandler MouseMove(Func<GetPointMouseEventArgs, IO<Unit>> handle) => Moving((_, _, args) => handle(args));
+
+    public static PointHandler MouseDown(Func<GetPointMouseEventArgs, IO<Unit>> handle) => Pressing((_, args) => handle(args));
 
     public static PointHandler MouseDown(Func<GetPointMouseEventArgs, Option<PointSnap>, IO<Unit>> handle)
-        => On(static getter => HostEvent.Of<GetPointMouseEventArgs>(handler => getter.MouseDown += handler, handler => getter.MouseDown -= handler),
-            (getter, args) => PointSnap.Read(getter, args.Point).Bind(snap => handle(args, snap))) with { Releases = true };
+        => Pressing((getter, args) => PointSnap.Read(getter, args.Point).Bind(snap => handle(args, snap)));
 
-    public static PointHandler DynamicDraw(Func<GetPointDrawEventArgs, Option<PointSnap>, IO<Unit>> handle)
-        => Drawing((getter, args) => PointSnap.Read(getter, args.CurrentPoint).Bind(snap => handle(args, snap)));
+    public static PointHandler DynamicDraw(Func<GetPointDrawEventArgs, Option<PointMove>, IO<Unit>> handle)
+        => Drawing((hovered, args) => hovered.ValueIO.Bind(last => handle(args, last.Map(static held => held.Move)))) with { Hovers = true };
 
     public static PointHandler DynamicDraw(Func<GetPointDrawEventArgs, IO<Unit>> handle) => Drawing((_, args) => handle(args));
 
     public static PointHandler PostDraw(Func<DrawEventArgs, IO<Unit>> handle)
         => On(static getter => HostEvent.Of<DrawEventArgs>(handler => getter.PostDrawObjects += handler, handler => getter.PostDrawObjects -= handler),
-            (_, args) => handle(args)) with { Redraws = true };
+            (_, _, args) => handle(args)) with { Redraws = true };
 
-    private static PointHandler Moving(Func<GetPoint, GetPointMouseEventArgs, IO<Unit>> handle)
+    internal static PointHandler Moving(Func<GetPoint, Atom<Option<Hover>>, GetPointMouseEventArgs, IO<Unit>> handle)
         => On(static getter => HostEvent.Of<GetPointMouseEventArgs>(handler => getter.MouseMove += handler, handler => getter.MouseMove -= handler),
-            (getter, args) => IO.lift(getter.InterruptMouseMove).Bind(interrupted => unless(interrupted, handle(getter, args)).As()));
+            (getter, hovered, args) => IO.lift(getter.InterruptMouseMove).Bind(interrupted => unless(interrupted, handle(getter, hovered, args)).As()));
 
-    private static PointHandler Drawing(Func<GetPoint, GetPointDrawEventArgs, IO<Unit>> handle)
-        => On(static getter => HostEvent.Of<GetPointDrawEventArgs>(handler => getter.DynamicDraw += handler, handler => getter.DynamicDraw -= handler), handle);
+    private static PointHandler Pressing(Func<GetPoint, GetPointMouseEventArgs, IO<Unit>> handle)
+        => On(static getter => HostEvent.Of<GetPointMouseEventArgs>(handler => getter.MouseDown += handler, handler => getter.MouseDown -= handler),
+            (getter, _, args) => handle(getter, args)) with { Releases = true };
 
-    private static PointHandler On<TArgs>(Func<GetPoint, HostEvent<TArgs>> source, Func<GetPoint, TArgs, IO<Unit>> handle)
-        => new((getter, wake) => source(getter).Within(args => handle(getter, args).Catch(wake.Fail).As()));
+    private static PointHandler Drawing(Func<Atom<Option<Hover>>, GetPointDrawEventArgs, IO<Unit>> handle)
+        => On(static getter => HostEvent.Of<GetPointDrawEventArgs>(handler => getter.DynamicDraw += handler, handler => getter.DynamicDraw -= handler),
+            (_, hovered, args) => handle(hovered, args));
+
+    private static PointHandler On<TArgs>(Func<GetPoint, HostEvent<TArgs>> source, Func<GetPoint, Atom<Option<Hover>>, TArgs, IO<Unit>> handle)
+        => new((getter, hovered, wake) => source(getter).Within(args => handle(getter, hovered, args).Catch(wake.Fail).As()));
 }
+
+internal sealed record Hover(Point3d Pointer, PointMove Move);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

@@ -17,7 +17,7 @@
 #include <variant>
 #include <vector>
 
-#include "data/handles/pool.hpp"
+#include "data/handles/slot_map.hpp"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/records.h"
@@ -115,15 +115,15 @@ struct Drawing : std::variant<Bitmap, Path> {
 // --- [PIPELINES]
 
 struct Pipeline final : values::Protected_region::Retire_node {
-    Pipeline(values::Registration<rasm_rhino_pipeline_callbacks> held, const ON_ClassId& registered, rasm_rhino_pipeline_stage_flags replaces, rasm_rhino_pipeline_stage_flags observes) noexcept
+    Pipeline(values::Registration<rhino_pipeline_callbacks> held, const ON_ClassId& registered, rhino_pipeline_stage_flags replaces, rhino_pipeline_stage_flags observes) noexcept
         : callbacks{std::move(held)}, identity{registered}, replaced{replaces}, observed{observes} {}
 
     ~Pipeline();
 
-    values::Registration<rasm_rhino_pipeline_callbacks> callbacks;
+    values::Registration<rhino_pipeline_callbacks> callbacks;
     std::reference_wrapper<const ON_ClassId> identity;
-    rasm_rhino_pipeline_stage_flags replaced;
-    rasm_rhino_pipeline_stage_flags observed;
+    rhino_pipeline_stage_flags replaced;
+    rhino_pipeline_stage_flags observed;
 };
 
 // --- [REALTIME_MODES]
@@ -131,11 +131,11 @@ struct Pipeline final : values::Protected_region::Retire_node {
 class Realtime_engine;
 
 struct Realtime_mode final : values::Protected_region::Retire_node {
-    Realtime_mode(values::Registration<rasm_rhino_realtime_callbacks> held, rasm_rhino_realtime_hud_flags shown, bool fast, bool captured) noexcept
+    Realtime_mode(values::Registration<rhino_realtime_callbacks> held, rhino_realtime_hud_flags shown, bool fast, bool captured) noexcept
         : callbacks{std::move(held)}, hud{shown}, fast_draw{fast}, capture_progress{captured} {}
 
-    values::Registration<rasm_rhino_realtime_callbacks> callbacks;
-    rasm_rhino_realtime_hud_flags hud;
+    values::Registration<rhino_realtime_callbacks> callbacks;
+    rhino_realtime_hud_flags hud;
     bool fast_draw;
     bool capture_progress;
     values::Unfair_lock gate{};
@@ -154,7 +154,7 @@ struct Settings {
     ~Settings();
 
     ON_UUID viewport;
-    rasm_rhino_viewport_flags applied{rasm_rhino_viewport_flags_none};
+    rhino_viewport_flags applied{rhino_viewport_flags_none};
     int samples{};
     int mark{};
     double frame_rate{};
@@ -171,7 +171,7 @@ struct State {
     explicit State(std::uint32_t first_pool) noexcept
         : drawings{first_pool}, pipelines{first_pool + 1U}, modes{first_pool + 2U}, settings{first_pool + 3U} {}
 
-    auto release(rasm_rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
         const auto retire = [](std::shared_ptr<values::Protected_region::Retire_node> held) static noexcept { values::Protected_region::end(std::move(held)); };
         return handle.pool == drawings.serial()    ? drawings.remove(handle)
                : handle.pool == pipelines.serial() ? pipelines.take(handle).transform(retire)
@@ -179,17 +179,17 @@ struct State {
                                                    : settings.remove(handle);
     }
 
-    data::handles::Pool<Drawing, rasm_rhino_handle, values::Rhino_error> drawings;
-    data::handles::Pool<std::shared_ptr<Pipeline>, rasm_rhino_handle, values::Rhino_error> pipelines;
-    data::handles::Pool<std::shared_ptr<Realtime_mode>, rasm_rhino_handle, values::Rhino_error> modes;
-    data::handles::Pool<std::unique_ptr<Settings>, rasm_rhino_handle, values::Rhino_error> settings;
+    data::handles::Slot_map<Drawing, rhino_handle, values::Rhino_error> drawings;
+    data::handles::Slot_map<std::shared_ptr<Pipeline>, rhino_handle, values::Rhino_error> pipelines;
+    data::handles::Slot_map<std::shared_ptr<Realtime_mode>, rhino_handle, values::Rhino_error> modes;
+    data::handles::Slot_map<std::unique_ptr<Settings>, rhino_handle, values::Rhino_error> settings;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [DRAWINGS]
 
-inline auto make_pen(const rasm_rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDisplayPen, Release_pen>, values::Rhino_error> {
+inline auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDisplayPen, Release_pen>, values::Rhino_error> {
     const bool stated = std::in_range<int>(pen.pattern_count) && std::in_range<std::underlying_type_t<ON::LineCapStyle>>(pen.cap) && std::in_range<std::underlying_type_t<ON::LineJoinStyle>>(pen.join)
                         && magic_enum::enum_contains<ON::coordinate_system>(pen.thickness_space);
     return values::require(stated, values::Rhino_error::invalid).and_then([&pen] {
@@ -219,23 +219,23 @@ inline auto make_pen(const rasm_rhino_pen& pen) -> std::expected<std::unique_ptr
     });
 }
 
-auto add_drawing(State& state, const rasm_rhino_drawing& drawing) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+auto add_drawing(State& state, const rhino_drawing& drawing) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto draw(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error>;
+auto draw(State& state, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination) -> std::expected<void, values::Rhino_error>;
 
-auto draw_framed(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination, int border) -> std::expected<void, values::Rhino_error>;
+auto draw_framed(State& state, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination, int border) -> std::expected<void, values::Rhino_error>;
 
 // --- [PIPELINES]
 
-auto register_pipeline(State& state, const rasm_rhino_pipeline& pipeline, rasm_rhino_pipeline_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+auto register_pipeline(State& state, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 // --- [REALTIME_MODES]
 
-auto register_mode(State& state, const rasm_rhino_realtime_mode& mode, rasm_rhino_realtime_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+auto register_mode(State& state, const rhino_realtime_mode& mode, rhino_realtime_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto set_mode_state(State& state, rasm_rhino_handle mode, std::uint32_t instance, const rasm_rhino_realtime_state& stated) -> std::expected<void, values::Rhino_error>;
+auto set_mode_state(State& state, rhino_handle mode, std::uint32_t instance, const rhino_realtime_state& stated) -> std::expected<void, values::Rhino_error>;
 
 // --- [VIEWPORT_SETTINGS]
 
-auto apply_settings(State& state, const rasm_rhino_viewport_settings& settings) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+auto apply_settings(State& state, const rhino_viewport_settings& settings) -> std::expected<rhino_handle, values::Rhino_error>;
 
 }

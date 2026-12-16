@@ -1,6 +1,7 @@
 using System.Globalization;
 using LanguageExt.ClassInstances;
 using Rasm.Drafting;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -30,41 +31,44 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
             .PerTurn
             .Within(serials => Products.Each(serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).Map(doc => Write(doc))).Map(static _ => unit));
 
-    public IO<Seq<(RhinoPageView Page, StandardName Number)>> Read(RhinoDoc doc) => IO.lift(() => Numbered(Viewports.Pages(doc.Views.GetPageViews())));
+    public IO<Seq<(RhinoPageView Page, StandardName Number)>> Read(RhinoDoc doc)
+        => IO.lift(() => toSeq(Numbered(Viewports.Pages(doc.Views.GetPageViews())).OrderBy(static sheet => sheet.Number)).Strict());
 
     public IO<Unit> Write(RhinoDoc doc, Option<Seq<RhinoPageView>> order = default)
-        => from renumbered in order.Traverse(ordered => Renumbered(doc, ordered)).As()
-           from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
-           let positions = toHashMap(StandardName.Positions(Numbered(pages)).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
+        => from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()))
+           from sheets in order.Match(Some: ordered => Renumbered(pages, ordered), None: () => IO.pure(Numbered(pages)))
+           let positions = toHashMap(StandardName.Positions(sheets).Map(static sheet => (sheet.Sheet.RuntimeSerialNumber, (sheet.Ordinal, sheet.Count))))
            from written in pages.MapM(page => Placed(doc, page, positions.Find(page.RuntimeSerialNumber)))
            select unit;
 
-    private IO<Unit> Renumbered(RhinoDoc doc, Seq<RhinoPageView> ordered)
-        => from numbered in IO.lift(() => ordered.Traverse(page => StandardName.From(Standard, page.PageName).Map(number => (Sheet: page, Number: number))).As())
-           let moved = toHashSet(ordered.Map(static page => page.RuntimeSerialNumber))
-           from others in Read(doc).Map(sheets => sheets.Filter(sheet => !moved.Contains(sheet.Page.RuntimeSerialNumber)).Map(static sheet => sheet.Number))
-           from renumbered in IO.lift(StandardName.Renumber(numbered, others))
+    private IO<Seq<(RhinoPageView Page, StandardName Number)>> Renumbered(Seq<RhinoPageView> pages, Seq<RhinoPageView> ordered)
+        => from distinct in IO.lift(Conversions.Unique(ordered, static page => page.RuntimeSerialNumber))
+           let moved = toHashSet(distinct.Map(static page => page.RuntimeSerialNumber))
+           let remaining = pages.Filter(page => !moved.Contains(page.RuntimeSerialNumber)).Strict()
+           from present in IO.lift(Fault.Unless(pages.Count - remaining.Count == moved.Count, RhinoReason.Missing, moved))
+           let others = Numbered(remaining)
+           from numbered in IO.lift(distinct.Traverse(page => StandardName.From(Standard, page.PageName).Map(number => (Sheet: page, Number: number))).As())
+           from renumbered in IO.lift(StandardName.Renumber(numbered, others.Map(static sheet => sheet.Number)))
            from named in renumbered.MapM(static sheet => EditStage.InPlace<RhinoPageView>().Apply(sheet.Sheet, [
                Step.Set<RhinoPageView, string>(static view => view.PageName, static (view, name) => view.PageName = name, sheet.Number.Text)]))
-           from arranged in Layouts.Arrange(renumbered.Map(static sheet => sheet.Sheet))
-           select unit;
+           from arranged in Layouts.Arrange(named)
+           select others + renumbered;
 
     private IO<Unit> Placed(RhinoDoc doc, RhinoPageView page, Option<(int Ordinal, int Count)> position)
-        => Seq(
+        => Stored(doc, page, Seq(
                 (Field: TitleField.Iso7200.SegmentNumber, Text: position.Map(static at => at.Ordinal.ToString(CultureInfo.InvariantCulture))),
                 (Field: TitleField.Iso7200.SegmentCount, Text: position.Map(static at => at.Count.ToString(CultureInfo.InvariantCulture))))
-            .MapM(entry => Sources.Find(entry.Field).Traverse(source => Stored(doc, page, source, entry.Text)).As())
-            .Map(static _ => unit);
+            .Choose(entry => Sources.Find(entry.Field).Map(source => (source, entry.Text))));
 
     private Seq<(RhinoPageView Page, StandardName Number)> Numbered(Seq<RhinoPageView> pages)
-        => toSeq(pages.Choose(page => StandardName.From(Standard, page.PageName).ToOption().Map(number => (Page: page, Number: number))).OrderBy(static sheet => sheet.Number)).Strict();
+        => pages.Choose(page => StandardName.From(Standard, page.PageName).ToOption().Map(number => (Page: page, Number: number))).Strict();
 
     // --- [TITLES]
 
     public IO<Unit> Title(RhinoDoc doc, RhinoPageView page, DraftingConvention convention, HashMap<TitleField, string> entries)
         => from block in IO.lift(TitleBlock.Validated(toSeq(Sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
-           from written in toSeq(Sources.Filter((field, _) => entries.ContainsKey(field)).AsIterable()).MapM(entry =>
-               Stored(doc, page, entry.Value, block.Values.Find(entry.Key).Map(static value => value.Text)))
+           from written in Stored(doc, page, toSeq(entries.Keys).Choose(field =>
+               Sources.Find(field).Map(source => (source, block.Values.Find(field).Map(static value => value.Text)))))
            select unit;
 
     public IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> Fields(InstanceDefinition block)
@@ -72,11 +76,14 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
            let keyed = toHashMap<EqStringOrdinalIgnoreCase, string, TitleField>(toSeq(Sources.AsIterable()).Choose(static entry => entry.Value.Key.Map(key => (key, entry.Key))))
            select attributes.Map(attribute => (Attribute: attribute, Field: keyed.Find(attribute.Key))).Strict();
 
-    private static IO<Unit> Stored(RhinoDoc doc, RhinoPageView page, TitleSource source, Option<string> text)
-        => source switch {
-            TitleSource.DocumentText { Stored: var stored } => IO.lift(KeyName.Validated(stored))
-                .Bind(name => UserText.Write(doc, toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(Seq<(string, Option<string>)>((name, text))))),
-            TitleSource.LayoutText { Stored: var stored } => UserText.Write(page.MainViewport, toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(Seq((stored, text)))),
-            TitleSource.PageName or TitleSource.SheetFact => IO.pure(unit),
-        };
+    private static IO<Unit> Stored(RhinoDoc doc, RhinoPageView page, Seq<(TitleSource Source, Option<string> Text)> entries)
+        => from keys in IO.lift(entries.Choose(static entry => entry.Source is TitleSource.DocumentText text
+                   ? Some((text.Stored, entry.Text)) : None)
+               .Traverse(static row => KeyName.Validated(row.Stored).Map(name => (Key: (string)name, row.Text))).As())
+           let document = toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(keys)
+           let layout = toHashMap<EqStringOrdinalIgnoreCase, string, Option<string>>(entries.Choose(static entry =>
+               entry.Source is TitleSource.LayoutText text ? Some((text.Stored, entry.Text)) : None))
+           from written in unless(document.IsEmpty, UserText.Write(doc, document)).As()
+           from placed in unless(layout.IsEmpty, UserText.Write(page.MainViewport, layout)).As()
+           select unit;
 }

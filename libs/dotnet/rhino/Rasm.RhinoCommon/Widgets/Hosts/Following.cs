@@ -39,7 +39,7 @@ internal static class Following {
 
     private static IO<Unit> Synced<TState>(RhinoDoc doc, WidgetDefinition<TState> definition, WidgetSource<TState>.Following following, Ref<HashMap<(uint Document, Guid Owner), Owned<ShownWidget>>> widgets)
         where TState : notnull
-        => (from owners in new ObjectTarget.Selected(Grips: true).In(doc)
+        => (from owners in new ObjectTarget.Selected(GripTargets.Owners).In(doc)
             let selected = owners.Filter(following.Owns).Map(static owner => owner.Id).Distinct().Strict()
             let shown = toSeq(widgets.Value.Keys).Filter(key => key.Document == doc.RuntimeSerialNumber)
             from removed in shown.Filter(key => !selected.Exists(id => id == key.Owner)).Traverse(key => Products.Clear(widgets, key)).As()

@@ -8,13 +8,13 @@ include(consumer)
 
 # --- [TESTS] ----------------------------------------------------------------------------
 
-test_consumer(rasm-rhino SYMBOLS rasm_rhino_)
+test_consumer(rasm-rhino SYMBOLS rhino_)
 
 if(rhino_runtime_link_options)
     foreach(extension IN ITEMS c cpp)
-        set(target "bad_digest_${extension}")
-        set(source "${CMAKE_CURRENT_BINARY_DIR}/bad_digest.${extension}")
-        configure_file("bad_digest.c" "${source}" COPYONLY)
+        set(target "interface_${extension}")
+        set(source "${CMAKE_CURRENT_BINARY_DIR}/interface.${extension}")
+        configure_file("interface.c" "${source}" COPYONLY)
         add_executable(${target} "${source}")
         target_link_libraries(${target} PRIVATE rasm-rhino::rasm-rhino)
         target_link_options(${target} PRIVATE ${rhino_runtime_link_options})

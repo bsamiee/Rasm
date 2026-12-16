@@ -14,125 +14,125 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_rhino_look_kind : uint32_t {
-    rasm_rhino_look_kind_tinted,
-    rasm_rhino_look_kind_faded,
-    rasm_rhino_look_kind_dithered,
-    rasm_rhino_look_kind_hatched,
-    rasm_rhino_look_kind_edged,
-    rasm_rhino_look_kind_placed,
-    rasm_rhino_look_kind_hidden
-} rasm_rhino_look_kind;
+typedef enum rhino_look_kind : uint32_t {
+    rhino_look_kind_tinted,
+    rhino_look_kind_faded,
+    rhino_look_kind_dithered,
+    rhino_look_kind_hatched,
+    rhino_look_kind_edged,
+    rhino_look_kind_placed,
+    rhino_look_kind_hidden
+} rhino_look_kind;
 
-typedef enum rasm_rhino_selection_scope : uint32_t {
-    rasm_rhino_selection_scope_any,
-    rasm_rhino_selection_scope_selected,
-    rasm_rhino_selection_scope_selected_including_subobjects,
-    rasm_rhino_selection_scope_unselected
-} rasm_rhino_selection_scope;
+typedef enum rhino_selection_scope : uint32_t {
+    rhino_selection_scope_any,
+    rhino_selection_scope_selected,
+    rhino_selection_scope_selected_including_subobjects,
+    rhino_selection_scope_unselected
+} rhino_selection_scope;
 
-typedef enum __attribute__((flag_enum)) rasm_rhino_conduit_flags : uint32_t {
-    rasm_rhino_conduit_flags_none = 0U,
-    rasm_rhino_conduit_flags_exclusive = 1U << 0U,
-    rasm_rhino_conduit_flags_extents = 1U << 1U
-} rasm_rhino_conduit_flags;
+typedef enum __attribute__((flag_enum)) rhino_conduit_flags : uint32_t {
+    rhino_conduit_flags_none = 0U,
+    rhino_conduit_flags_exclusive = 1U << 0U,
+    rhino_conduit_flags_extents = 1U << 1U
+} rhino_conduit_flags;
 
-typedef enum rasm_rhino_host_kind : uint32_t {
-    rasm_rhino_host_kind_overlay,
-    rasm_rhino_host_kind_widget,
-    rasm_rhino_host_kind_phantom,
-    rasm_rhino_host_kind_grips,
-    rasm_rhino_host_kind_conduit
-} rasm_rhino_host_kind;
+typedef enum rhino_host_kind : uint32_t {
+    rhino_host_kind_overlay,
+    rhino_host_kind_widget,
+    rhino_host_kind_phantom,
+    rhino_host_kind_grips,
+    rhino_host_kind_conduit
+} rhino_host_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_rhino_overlay {
-    rasm_rhino_uuid viewport;
-    rasm_rhino_uuid owner;
+typedef struct rhino_overlay {
+    rhino_uuid viewport;
+    rhino_uuid owner;
     uint32_t document;
-} rasm_rhino_overlay;
+} rhino_overlay;
 
-typedef struct rasm_rhino_object_host {
-    const rasm_rhino_uuid* _Nullable associated;
-    rasm_rhino_archive attributes;
+typedef struct rhino_object_host {
+    const rhino_uuid* _Nullable associated;
+    rhino_archive attributes;
     size_t associated_count;
     uint32_t document;
     bool follows;
     uint8_t reserved[3];
-} rasm_rhino_object_host;
+} rhino_object_host;
 
-typedef struct rasm_rhino_object_scope {
-    const rasm_rhino_uuid* _Nullable objects;
+typedef struct rhino_object_scope {
+    const rhino_uuid* _Nullable objects;
     size_t count;
-    rasm_rhino_object_type geometry;
-    rasm_rhino_selection_scope selection;
-} rasm_rhino_object_scope;
+    rhino_object_type geometry;
+    rhino_selection_scope selection;
+} rhino_object_scope;
 
-typedef struct rasm_rhino_look_fade {
-    rasm_rhino_color toward;
+typedef struct rhino_look_fade {
+    rhino_color toward;
     float amount;
-} rasm_rhino_look_fade;
+} rhino_look_fade;
 
-typedef struct rasm_rhino_look_hatch {
+typedef struct rhino_look_hatch {
     float strength;
     float width;
-} rasm_rhino_look_hatch;
+} rhino_look_hatch;
 
-typedef struct rasm_rhino_look_edges {
-    rasm_rhino_color edge;
-    rasm_rhino_color silhouette;
-} rasm_rhino_look_edges;
+typedef struct rhino_look_edges {
+    rhino_color edge;
+    rhino_color silhouette;
+} rhino_look_edges;
 
-typedef union rasm_rhino_look_data {
-    rasm_rhino_color tint;
-    rasm_rhino_look_fade fade;
+typedef union rhino_look_data {
+    rhino_color tint;
+    rhino_look_fade fade;
     float dither;
-    rasm_rhino_look_hatch hatch;
-    rasm_rhino_look_edges edges;
-    rasm_rhino_xform pose;
-} rasm_rhino_look_data;
+    rhino_look_hatch hatch;
+    rhino_look_edges edges;
+    rhino_xform pose;
+} rhino_look_data;
 
-typedef struct rasm_rhino_look_effect {
-    rasm_rhino_look_data data;
-    rasm_rhino_look_kind kind;
+typedef struct rhino_look_effect {
+    rhino_look_data data;
+    rhino_look_kind kind;
     uint32_t reserved;
-} rasm_rhino_look_effect;
+} rhino_look_effect;
 
-typedef struct rasm_rhino_object_look {
-    rasm_rhino_object_scope scope;
-    const rasm_rhino_look_effect* _Nullable effects;
+typedef struct rhino_object_look {
+    rhino_object_scope scope;
+    const rhino_look_effect* _Nullable effects;
     size_t effect_count;
-} rasm_rhino_object_look;
+} rhino_object_look;
 
-typedef struct rasm_rhino_conduit {
-    const rasm_rhino_uuid* _Nullable viewports;
-    const rasm_rhino_object_look* _Nullable looks;
-    const rasm_rhino_plane* _Nullable clipping;
-    const rasm_rhino_interval* _Nullable depth;
+typedef struct rhino_conduit {
+    const rhino_uuid* _Nullable viewports;
+    const rhino_object_look* _Nullable looks;
+    const rhino_plane* _Nullable clipping;
+    const rhino_interval* _Nullable depth;
     const void* _Nullable lights;
     size_t viewport_count;
     size_t look_count;
     size_t clipping_count;
     uint32_t document;
-    rasm_rhino_lighting_schema lighting;
-    rasm_rhino_active_space space;
-    rasm_rhino_conduit_flags flags;
-} rasm_rhino_conduit;
+    rhino_lighting_schema lighting;
+    rhino_active_space space;
+    rhino_conduit_flags flags;
+} rhino_conduit;
 
-typedef union rasm_rhino_host_data {
-    rasm_rhino_overlay overlay;
-    rasm_rhino_object_host widget;
+typedef union rhino_host_data {
+    rhino_overlay overlay;
+    rhino_object_host widget;
     uint32_t phantom;
-    rasm_rhino_object grips;
-    rasm_rhino_conduit conduit;
-} rasm_rhino_host_data;
+    rhino_object grips;
+    rhino_conduit conduit;
+} rhino_host_data;
 
-typedef struct rasm_rhino_host {
-    rasm_rhino_host_data data;
-    rasm_rhino_host_kind kind;
+typedef struct rhino_host {
+    rhino_host_data data;
+    rhino_host_kind kind;
     uint32_t reserved;
-} rasm_rhino_host;
+} rhino_host;
 
 #pragma clang assume_nonnull end
 

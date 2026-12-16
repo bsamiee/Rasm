@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Runtime.Versioning;
 using AppKit;
 using CoreGraphics;
@@ -41,23 +42,41 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     public NSString[] ValidAttributesForMarkedText => [];
 
     public NSAttributedString? GetAttributedSubstring(NSRange proposedRange, out NSRange actualRange) {
-        actualRange = proposedRange;
-        return Session.Filter(static held => !held.Rules.Secret).Map(held => {
-            int start = int.Clamp((int)proposedRange.Location, 0, held.Selection.Text.Length);
-            return new NSAttributedString(held.Selection.Text[start..int.Clamp(start + (int)proposedRange.Length, start, held.Selection.Text.Length)]);
-        }).ValueUnsafe();
+        Option<(int Start, int End)> range = Within(proposedRange).Filter(_ => Session.ForAll(static held => !held.Rules.Secret));
+        actualRange = range.Map(Ranged).IfNone(new NSRange(NSRange.NotFound, 0));
+        return Session.Bind(held => range.Map(span => held.Selection.Text[span.Start..span.End]))
+            .Match<NSAttributedString?>(Some: static text => new NSAttributedString(text), None: static () => null);
     }
 
     public CGRect GetFirstRect(NSRange characterRange, out NSRange actualRange) {
-        actualRange = characterRange;
-        return (from session in Session
+        Option<(int Start, int End)> range = Within(characterRange);
+        actualRange = range.Map(Ranged).IfNone(new NSRange(NSRange.NotFound, 0));
+        return (from span in range
+                from session in Session
                 from held in _held
                 from window in Optional(held.Pane.Window)
-                let at = session.Bounds((int)characterRange.Location, (int)(characterRange.Location + characterRange.Length))
+                let at = session.Bounds(span.Start, span.End)
                 select window.ConvertRectToScreen(held.Pane.ConvertRectToView(new CGRect(at.Left, at.Top, at.Width, at.Height), aView: null))).IfNone(CGRect.Empty);
     }
 
-    public nuint GetCharacterIndex(CGPoint point) => (nuint)NSRange.NotFound;
+    public nuint GetCharacterIndex(CGPoint point)
+        => (from session in Session
+            where !session.Rules.Secret
+            from held in _held
+            from window in Optional(held.Pane.Window)
+            let at = held.Pane.ConvertPointFromView(window.ConvertPointFromScreen(point), aView: null)
+            let text = session.Selection.Text
+            let starts = StringInfo.ParseCombiningCharacters(text)
+            from item in toSeq(starts.Index()).Find(item => session.Bounds(item.Item, item.Index + 1 < starts.Length ? starts[item.Index + 1] : text.Length)
+                .Contains((float)at.X, (float)at.Y))
+            select (nuint)item.Item).IfNone((nuint)NSRange.NotFound);
+
+    private Option<(int Start, int End)> Within(NSRange range)
+        => from held in Session
+           let length = held.Selection.Text.Length
+           where range.Location >= 0 && range.Location <= length && range.Length >= 0
+           let start = (int)range.Location
+           select (start, start + (int)nint.Min(range.Length, length - start));
 
     private static NSRange Ranged((int Start, int End) range) => new(range.Start, range.End - range.Start);
 
@@ -66,12 +85,12 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     public void InsertText(NSObject text, NSRange replacementRange) {
         _settled = true;
         ignore(Written(text).Map(written => Sent(new InputEvent.Inserted(written) {
-            Replaced = replacementRange.Location == NSRange.NotFound ? None : Some(((int)replacementRange.Location, (int)(replacementRange.Location + replacementRange.Length))),
+            Replaced = Within(replacementRange),
         })));
     }
 
     public void SetMarkedText(NSObject text, NSRange selectedRange, NSRange replacementRange)
-        => ignore(Written(text).Map(written => Sent(new InputEvent.Composed(written, (int)selectedRange.Location))));
+        => ignore(Written(text).Map(written => Sent(new InputEvent.Composed(written, (int)nint.Clamp(selectedRange.Location, 0, written.Length)))));
 
     public void UnmarkText() {
         _settled = true;

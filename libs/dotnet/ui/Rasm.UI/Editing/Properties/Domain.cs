@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Linq.Expressions;
 using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Editing.Values;
 using Thinktecture.Internal;
 
 namespace Rasm.UI.Editing.Properties;
@@ -43,7 +42,7 @@ public closed record Domain<T> where T : notnull {
         var span when span == typeof(NodaTime.Duration)
             => new Crossing<T>(static held => held is NodaTime.Duration duration ? duration.TotalSeconds : double.NaN, static (_, given) => Guarded(given, () => Typed(NodaTime.Duration.FromSeconds(given)))),
         _ => Optional(MetadataLookup.Find(typeof(T))).Bind(static metadata => metadata.Switch(
-            keyedValueObject: static keyed => StateShape.Of(keyed.KeyType).Read(new Keying(keyed)),
+            keyedValueObject: static keyed => StateShape.Of(keyed.KeyType).Read(new Keying()),
             keyedSmartEnum: static _ => Option<Crossing<T>>.None,
             adHocUnion: static _ => Option<Crossing<T>>.None,
             complexValueObject: static _ => Option<Crossing<T>>.None,
@@ -65,18 +64,12 @@ public closed record Domain<T> where T : notnull {
             .ToFin(Fault.Of(UIReason.Derived, number))
             .Bind(unit => Typed(unit.From(unit.ConversionFromBase.Evaluate(number))));
 
-    private sealed record Keying(Metadata.Keyed.ValueObject Keyed) : IShapeReader<Option<Crossing<T>>> {
+    private sealed record Keying : IShapeReader<Option<Crossing<T>>> {
         public Option<Crossing<T>> Read<TKey>() where TKey : notnull
             => from inner in Domain<TKey>.Crossed
-               from read in Keyed.ConvertToKey is Func<T, TKey> held ? Some(held) : None
-               select new Crossing<T>(value => inner.Read(read(value)), (current, given) => inner.Written(current.Map(read), given).Bind(key => Made(key, given)));
-
-        private Fin<T> Made<TKey>(TKey key, double given)
-            => (Keyed.TryGetFromKey, Keyed.ConvertFromKey) switch {
-                ({ } valid, _) => valid(key, out object? made, out _) && made is T held ? held : Fault.Of(UIReason.Range, given),
-                (null, Func<TKey, T> make) => Guarded(given, () => make(key)),
-                (null, _) => Fault.Of(UIReason.Derived, typeof(T)),
-            };
+               from keys in StateShape.Keys<T, TKey>()
+               select new Crossing<T>(value => inner.Read(keys.ToKey(value)), (current, given) =>
+                   inner.Written(current.Map(keys.ToKey), given).Bind(keys.FromKey).MapFail(error => Fault.Of(UIReason.Range, given, inner: error)));
     }
 
     // --- [VALUES]
@@ -145,14 +138,17 @@ public closed record Domain<T> where T : notnull {
             Any or Offered or Text or File => None,
         };
 
-    internal Seq<T> Spread(Option<T> current, int count)
-        => this switch {
-            Measured { Scale: { Ends: ( > double.NegativeInfinity and var low, < double.PositiveInfinity) } scale }
-                => Fraction.Partition(count).Choose(share => Numbered(current, scale.Moved(low, (float)share, Gear.Normal)).Bind(static made => made.ToOption())),
-            Measured => [],
-            Offered { Items: var items } => Fraction.Partition(count).Choose(share => items.At((int)float.Round((float)share * int.Max(items.Count - 1, 0), MidpointRounding.ToEven))).Distinct(),
-            Any or Text or File => [],
+    internal Seq<T> Spread(Option<T> current, int count, bool centered = false) {
+        Seq<double> shares = toSeq(Enumerable.Range(0, int.Max(0, count)))
+            .Map(index => centered ? (index + 0.5d) / count : index / double.Max(1d, count - 1));
+        return this switch {
+            Measured { Scale: var scale } when scale.Usual.IfNone(scale.Ends) is var range && double.IsFinite(range.Low) && double.IsFinite(range.High)
+                => scale.Sampled(range, shares, centered).Choose(value => Numbered(current, value).Bind(static made => made.ToOption())),
+            Offered { Items: { IsEmpty: false } items }
+                => shares.Map(share => items[(int)double.Round(share * (items.Count - 1), MidpointRounding.ToEven)]).Distinct(),
+            Measured or Offered or Any or Text or File => [],
         };
+    }
 
     // --- [CASES]
 

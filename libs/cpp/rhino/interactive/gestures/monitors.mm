@@ -60,16 +60,16 @@ struct Change {
     double offset;
 };
 
-auto motion_for(const scene::List& list, std::uint32_t part, NSEvent* event) -> std::optional<const rasm_rhino_motion&> {
+auto motion_for(const scene::List& list, std::uint32_t part, NSEvent* event) -> std::optional<const rhino_motion&> {
     const bool turns = event.type == NSEventTypeRotate;
-    const auto kind = turns ? rasm_rhino_motion_kind_rotate : rasm_rhino_motion_kind_scale;
-    const auto held = scene::drag_slice(*list.rows, part, list.rows->motions, &rasm_rhino_drag::motions);
+    const auto kind = turns ? rhino_motion_kind_rotate : rhino_motion_kind_scale;
+    const auto held = scene::drag_slice(*list.rows, part, list.rows->motions, &rhino_drag::motions);
     const auto found = std::ranges::find_if(
-        held, [turns, kind](const rasm_rhino_motion& motion) { return motion.kind == kind && motion.axes != 0U && motion.components.count != 0U && (!turns || motion.components.count == 1U); });
-    return found == held.end() ? std::nullopt : std::optional<const rasm_rhino_motion&>{*found};
+        held, [turns, kind](const rhino_motion& motion) { return motion.kind == kind && motion.axes != 0U && motion.components.count != 0U && (!turns || motion.components.count == 1U); });
+    return found == held.end() ? std::nullopt : std::optional<const rhino_motion&>{*found};
 }
 
-auto change_of(const rasm_rhino_motion& motion, std::optional<const CRhinoView&> view, NSEvent* event) -> Change {
+auto change_of(const rhino_motion& motion, std::optional<const CRhinoView&> view, NSEvent* event) -> Change {
     const auto away = [&] {
         return view
                && values::plane_of(motion.plane)
@@ -94,7 +94,7 @@ auto track_gesture(Gesture& gesture, const std::shared_ptr<scene::List>& list, s
     };
     const auto steer = [&](Holding& held) {
         return motion_for(*list, part, event)
-            .transform([&](const rasm_rhino_motion& motion) {
+            .transform([&](const rhino_motion& motion) {
                 const Change change = change_of(motion, view, event);
                 return std::ranges::fold_left(scene::indices_of(motion.components), false, [&](bool moved, std::uint32_t component) {
                     return apply_move(held, component, std::fma(list->values[component].current, change.factor, change.offset), now).has_value() || moved;
@@ -122,7 +122,7 @@ auto handle_event(Gesture& gesture, NSEvent* event, scene::Clock::time_point now
     const std::shared_ptr<scene::List> list = gesture.list.lock();
     const bool presses = event.type == NSEventTypePressure;
     const auto deep = [&](std::uint32_t part) {
-        const auto numeric = [&](std::uint32_t component) { return format_of(*list, component).kind != rasm_rhino_format_kind_item; };
+        const auto numeric = [&](std::uint32_t component) { return format_of(*list, component).kind != rhino_format_kind_item; };
         return !gesture.held && event.stage == 2 && std::isgreater(event.stageTransition, 0.0) && step_of(*list, part).transform(numeric).value_or(false);
     };
     const auto handle = [&](std::uint32_t part) {

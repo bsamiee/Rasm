@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -13,64 +14,81 @@ public static partial class ErrorDiagnostics {
     extension(Error error) {
         public bool IsCancellation => error.Count is 1 && error.Is(Errors.Cancelled);
 
-        public string Messages() => string.Join(Environment.NewLine, Causes(error, static _ => true).Map(static cause => cause.Message));
+        public string Messages() => string.Join(Environment.NewLine, Causes(error).Map(static cause => cause.Message));
     }
 
-    private static string ErrorType(Error error)
-        => error.Head.Exception.Map(static thrown => thrown.GetType().ToString())
-            .IfNone(() => error.Head.Code is 0 ? error.Head.GetType().ToString() : error.Head.Code.ToString(CultureInfo.InvariantCulture));
-
-    private static Seq<Error> Causes(Error error, Func<Error, bool> descends)
+    private static Seq<(string Message, Option<Exception> Thrown)> Causes(Error error)
         => error switch {
-            ManyErrors many => many.Errors.Bind(cause => Causes(cause, descends)),
-            { Inner: { IsSome: true } inner } when descends(error) => error.Cons(inner.ToSeq().Bind(cause => Causes(cause, descends))),
-            _ => Seq(error),
+            ManyErrors many => many.Errors.Bind(Causes),
+            { IsExceptional: true } => Seq((error.Inner.Match(Some: inner => $"{error.Message}{Environment.NewLine}{inner.Messages()}", None: () => error.Message), error.Exception)),
+            _ => (error.Message, Option<Exception>.None).Cons(error.Inner.ToSeq().Bind(Causes)),
         };
-
-    private static (Option<Exception> Thrown, string Stated) Parts(Error error) {
-        (Seq<Error> thrown, Seq<Error> stated) = Causes(error, static cause => !cause.IsExceptional).Partition(static cause => cause.IsExceptional);
-        return (
-            thrown.Choose(static cause => cause.Exception) switch { [] => None, [var single] => Some(single), var many => Some<Exception>(new AggregateException(many)) },
-            string.Join(Environment.NewLine, stated.Map(static cause => cause.Message)));
-    }
 
     // --- [SPANS]
 
     extension(Activity? activity) {
-        public Unit Failed(Error error) => Marked(activity, error);
+        public Unit Failed(Error error) => activity is { IsAllDataRequested: true } && !error.IsCancellation ? Report(error, activity) : unit;
     }
 
     extension(ActivitySource source) {
-        public IO<T> Span<T>(string operation, IO<T> effect, ActivityKind kind = ActivityKind.Internal, ActivityContext parent = default)
+        public IO<T> Span<T>(
+            string operation,
+            IO<T> effect,
+            ActivityKind kind = ActivityKind.Internal,
+            ActivityContext parent = default,
+            IEnumerable<KeyValuePair<string, object?>>? tags = null,
+            IEnumerable<ActivityLink>? links = null,
+            DateTimeOffset startTime = default)
             => IO.lift(source.HasListeners).Bind(listened => listened
                 ? IO.liftVAsync(async environment => {
-                    using Activity? activity = source.StartActivity(operation, kind, parent);
-                    return await effect.Catch(error => IO.lift(() => Marked(activity, error)) >> IO.fail<T>(error)).RunAsync(environment).ConfigureAwait(false);
+                    using Activity? activity = source.StartActivity(operation, kind, parent, tags, links, startTime);
+                    return await effect.Catch(error => IO.lift(() => activity.Failed(error)) >> IO.fail<T>(error)).RunAsync(environment).ConfigureAwait(false);
                 })
                 : effect);
     }
-
-    private static Unit Marked(Activity? activity, Error error)
-        => ignore(activity is { IsAllDataRequested: true } && !error.IsCancellation
-            ? Parts(error).Thrown.Fold(activity.SetStatus(ActivityStatusCode.Error, error.Messages()).SetTag("error.type", ErrorType(error)), static (failed, thrown) => failed.AddException(thrown))
-            : activity);
 
     // --- [RECORDS]
 
     extension(ILogger logger) {
         public Unit Failed(Error error, [CallerMemberName] string member = "")
-            => error.IsCancellation ? fun(() => Canceled(logger, member))() : (Marked(Activity.Current, error), Parts(error)) switch {
-                (_, (var thrown, "")) => fun(() => Threw(logger, member, ErrorType(error), thrown.ValueUnsafe()))(),
-                (_, var (thrown, stated)) => fun(() => Failure(logger, member, ErrorType(error), stated, thrown.ValueUnsafe()))(),
-            };
+            => error.IsCancellation ? fun(() => Canceled(logger, member))() : Report(error, Activity.Current, logger, member);
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "{CodeFunctionName} failed with {ErrorType}: {ErrorMessage}")]
-    private static partial void Failure(ILogger logger, string codeFunctionName, string errorType, string errorMessage, Exception? exception);
+    private static Unit Report(Error error, Activity? activity, ILogger? logger = null, string member = "") {
+        Seq<(string Message, Option<Exception> Thrown)> causes = Causes(error).Strict();
+        Error head = error.Head;
+        string type = causes.Head.Bind(static cause => cause.Thrown).Map(static exception => exception.GetType().ToString())
+            .IfNone(() => head.Code is 0 ? head.GetType().ToString() : head.Code.ToString(CultureInfo.InvariantCulture));
+        Exception? thrown = causes.Choose(static cause => cause.Thrown).Strict() switch {
+            [] => null,
+            [var single] => single,
+            var many => new AggregateException(many),
+        };
+        Optional(activity).Filter(static span => span.IsAllDataRequested).Iter(span => {
+            _ = span.SetStatus(ActivityStatusCode.Error, string.Join(Environment.NewLine, causes.Map(static cause => cause.Message))).SetTag("error.type", type);
+            Optional(thrown).Iter(exception => span.AddException(exception));
+        });
+        return Optional(logger).Iter(log => {
+            string stated = string.Join(Environment.NewLine, causes.Filter(static cause => cause.Thrown.IsNone).Map(static cause => cause.Message));
+            Optional(stated).Filter(static message => message.Length > 0).Match(
+                Some: message => Failure(log, member, type, message, thrown),
+                None: () => Threw(log, member, type, thrown));
+        });
+    }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "{CodeFunctionName} failed with {ErrorType}")]
-    private static partial void Threw(ILogger logger, string codeFunctionName, string errorType, Exception? exception);
+    public static Option<string> Stated<TState>(TState state, Exception? exception)
+        => (exception, state) switch {
+            (null, IReadOnlyList<KeyValuePair<string, object?>> fields) => toSeq(fields).Find(static field => field.Key is "error.message").Bind(static field => Optional(field.Value as string)),
+            _ => None,
+        };
 
-    [LoggerMessage(Level = LogLevel.Debug, Message = "{CodeFunctionName} canceled")]
-    private static partial void Canceled(ILogger logger, string codeFunctionName);
+    [LoggerMessage(Level = LogLevel.Error, Message = "{code.function.name} failed with {error.type}: {error.message}")]
+    private static partial void Failure(
+        ILogger logger, [TagName("code.function.name")] string member, [TagName("error.type")] string type, [TagName("error.message")] string message, Exception? exception);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "{code.function.name} failed with {error.type}")]
+    private static partial void Threw(ILogger logger, [TagName("code.function.name")] string member, [TagName("error.type")] string type, Exception? exception);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "{code.function.name} canceled")]
+    private static partial void Canceled(ILogger logger, [TagName("code.function.name")] string member);
 }

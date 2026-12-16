@@ -1,0 +1,68 @@
+using Microsoft.Extensions.Configuration;
+
+namespace Rasm.Telemetry;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+public sealed partial class UserFolder {
+
+    // --- [ITEMS]
+
+    private const string OutputSetting = "OUTPUT_DIR";
+
+    public static readonly UserFolder Log = new(OutputSetting, static root => Path.Join(root, "log"), static name =>
+        OperatingSystem.IsMacOS() ? Home("Library", "Logs", name)
+        : OperatingSystem.IsWindows() ? Path.Join(Local, name, "Logs")
+        : Path.Join(LinuxState, name));
+    public static readonly UserFolder Image = Rendered("image");
+    public static readonly UserFolder Video = Rendered("video");
+    public static readonly UserFolder Audio = Rendered("audio");
+    public static readonly UserFolder Cache = new("CACHE_DIR", identity, Cached);
+    public static readonly UserFolder State = new("STATE_DIR", identity, static name => Path.Join(OperatingSystem.IsLinux() ? LinuxState : Local, name));
+    public static readonly UserFolder Runtime = new("RUNTIME_DIR", identity, static name =>
+        Path.Join(OperatingSystem.IsLinux() ? Based("XDG_RUNTIME_DIR", Path.Join(Path.GetTempPath(), Environment.UserName)) : Path.GetTempPath(), name));
+
+    private static UserFolder Rendered(string kind) => new(OutputSetting, root => Path.Join(root, kind), name => Path.Join(Cached(name), kind));
+
+    private readonly string _setting;
+
+    // --- [PATHS]
+
+    public string Of(IConfiguration settings, string name) => Resolve(Root(settings, _setting).Path, name);
+
+    internal static (string Directory, Seq<SettingRejection> Rejected) Read(IConfiguration settings, string name) {
+        var roots = Items.Select(static folder => folder._setting).Distinct(StringComparer.Ordinal).ToFrozenDictionary(static key => key, key => Root(settings, key), StringComparer.Ordinal);
+        return (Log.Resolve(roots[Log._setting].Path, name), toSeq(roots.Values).Choose(static root => root.Rejection));
+    }
+
+    private static (Option<string> Path, Option<SettingRejection> Rejection) Root(IConfiguration settings, string key)
+        => settings[key] switch {
+            null => (None, None),
+            var path when Path.IsPathFullyQualified(path) => (path, None),
+            var path => (None, new SettingRejection(key, path, "a fully qualified folder path")),
+        };
+
+    private string Resolve(Option<string> root, string name) => root.Match(Some: Within, None: () => Fallback(name));
+
+    [UseDelegateFromConstructor]
+    private partial string Within(string root);
+
+    [UseDelegateFromConstructor]
+    private partial string Fallback(string name);
+
+    // --- [DEFAULTS]
+
+    private static string Local => Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+
+    private static string LinuxState => Based("XDG_STATE_HOME", Home(".local", "state"));
+
+    private static string Cached(string name)
+        => OperatingSystem.IsMacOS() ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.InternetCache), name)
+        : OperatingSystem.IsWindows() ? Path.Join(Local, name, "Cache")
+        : Path.Join(Based("XDG_CACHE_HOME", Home(".cache")), name);
+
+    private static string Based(string variable, string fallback) => Optional(Environment.GetEnvironmentVariable(variable)).Filter(Path.IsPathFullyQualified).IfNone(fallback);
+
+    private static string Home(params ReadOnlySpan<string> segments) => Path.Join([Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), .. segments]);
+}

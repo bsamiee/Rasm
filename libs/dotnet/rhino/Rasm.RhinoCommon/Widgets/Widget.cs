@@ -77,10 +77,10 @@ public closed record WidgetSource<TState> where TState : notnull {
 }
 
 public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
-    internal rasm_rhino_handle Handle { get; init; }
+    internal rhino_handle Handle { get; init; }
     public IO<HashMap<Key, Point3d>> Targets { get; init; } = IO.pure(HashMap<Key, Point3d>());
     internal Func<DisplayPipeline, IO<Unit>> Painted { get; init; } = static _ => unitIO;
-    internal Func<RhinoDoc, Line, IO<Unit>> Pressed { get; init; } = static (_, _) => unitIO;
+    internal Func<RhinoDoc, RhinoViewport, System.Drawing.Point, IO<Unit>> Pressed { get; init; } = static (_, _, _) => unitIO;
     internal IO<Widget> Defined { get; init; } = IO.pure(Widget.Empty);
     internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;
 
@@ -88,36 +88,36 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 
     public unsafe IO<Unit> Draw(DisplayPipeline pipeline)
         => Native.Available && Handle.pool is not 0u
-            ? Native.Call<Unit>(pipeline.Viewport.Id, (session, _) => HostNative.rasm_rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline)))
+            ? Native.Call<Unit>(pipeline.Viewport.Id, (session, _) => HostNative.rhino_display_list_draw(session, Handle, (void*)Interop.NativeNonConstPointer(pipeline)))
             : Painted(pipeline);
 
     // --- [SESSIONS]
 
     public static unsafe IO<Unit> Focus(RhinoDoc doc)
         => Native.Available
-            ? Native.Call<Unit>(doc.RuntimeSerialNumber, (session, _) => HostNative.rasm_rhino_host_focus(session, doc.RuntimeSerialNumber))
+            ? Native.Call<Unit>(doc.RuntimeSerialNumber, (session, _) => HostNative.rhino_host_focus(session, doc.RuntimeSerialNumber))
             : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, nameof(Focus)));
 
     public static unsafe IO<Seq<ShownWidget>> Of(RhinoDoc doc, Guid associated)
         => Native.Available
-            ? from read in atomIO<Fin<Seq<rasm_rhino_handle>>>(Fault.Of(RhinoReason.Missing, nameof(Of)))
-              from called in Native.Call<Unit>(associated, (session, _) => Delivered(read, session, new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = associated }))
+            ? from read in atomIO<Fin<Seq<rhino_handle>>>(Fault.Of(RhinoReason.Missing, nameof(Of)))
+              from called in Native.Call<Unit>(associated, (session, _) => Delivered(read, session, new rhino_object { document = doc.RuntimeSerialNumber, id = associated }))
               from handles in IO.lift(read.Value)
-              select handles.Map(handle => new ShownWidget(Native.Call<BoundingBox>(handle, (session, bounds) => HostNative.rasm_rhino_display_list_bounds_read(session, handle, bounds)), WidgetNeeds.None) {
+              select handles.Map(handle => new ShownWidget(Native.Call<BoundingBox>(handle, (session, bounds) => HostNative.rhino_display_list_bounds_read(session, handle, bounds)), WidgetNeeds.None) {
                   Handle = handle,
               })
             : IO.fail<Seq<ShownWidget>>(Fault.Of(RhinoReason.Unavailable, nameof(Of)));
 
-    private static unsafe rasm_rhino_status Delivered(Atom<Fin<Seq<rasm_rhino_handle>>> read, rasm_rhino_session* session, rasm_rhino_object owner) {
-        Fin<Seq<rasm_rhino_handle>> rows = Native.Rows<rasm_rhino_handle, rasm_rhino_handle>(owner.id, static handle => handle, filled => HostNative.rasm_rhino_host_widgets_read(session, owner, *filled));
-        return read.Swap(_ => rows).Match(Succ: static _ => rasm_rhino_status.done, Fail: static _ => rasm_rhino_status.declined);
+    private static unsafe rhino_status Delivered(Atom<Fin<Seq<rhino_handle>>> read, rhino_session* session, rhino_object owner) {
+        Fin<Seq<rhino_handle>> rows = Native.Rows<rhino_handle, rhino_handle>(owner.id, static handle => handle, filled => HostNative.rhino_host_widgets_read(session, owner, *filled));
+        return read.Swap(_ => rows).Match(Succ: static _ => rhino_status.done, Fail: static _ => rhino_status.declined);
     }
 }
 
 public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> Of) where TState : notnull {
     public Seq<Command<TState>> Commands { get; init; }
 
-    public WidgetDefinition(Seq<Handle<TState>> handles) : this(state => handles.Fold(Widget.Empty, (widget, handle) => widget + handle.In(state))) { }
+    public WidgetDefinition(Seq<Handle<TState>> handles) : this(state => Monoid.combine(handles.Map(handle => handle.In(state)))) { }
 
     // --- [SHOWING]
 
@@ -247,9 +247,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             : HeldKeys.Pressed.Within(key =>
                 from held in HeldKeys.Read
                 from snapshot in store.Now
-                let struck = Seq((HeldKey.Command, KeyModifiers.Primary), (HeldKey.Option, KeyModifiers.Option), (HeldKey.Shift, KeyModifiers.Shift), (HeldKey.Control, KeyModifiers.Control))
-                    .Filter(row => held.HasFlag(row.Item1))
-                    .Fold(KeyModifiers.None, static (modifiers, row) => modifiers | row.Item2)
+                let struck = s_modifiers.Filter(row => held.HasFlag(row.Key)).Fold(KeyModifiers.None, static (modifiers, row) => modifiers | row.Modifier)
                 from ran in snapshot.Targets.Head.Map(state => Commands
                         .Filter(command => command.Shown(state) && command.Ready(state).IsSucc && command.Keys.Exists(keys => keys with { Key = (ConsoleKey)(int)key, Modifiers = struck } == keys))
                         .Traverse(command => command.Read(new Pressing(source, state)))
@@ -257,6 +255,10 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                         .Map(static _ => unit))
                     .IfNone(unitIO)
                 select ran);
+
+    private static readonly Seq<(HeldKey Key, KeyModifiers Modifier)> s_modifiers = [
+        (HeldKey.Command, KeyModifiers.Primary), (HeldKey.Option, KeyModifiers.Option), (HeldKey.Shift, KeyModifiers.Shift), (HeldKey.Control, KeyModifiers.Control),
+    ];
 
     private sealed record Pressing(StateSource<TState> Source, TState State) : CommandReader<TState, IO<Unit>> {
         public override IO<Unit> Read(Update<TState> change) => Source.Write(new Commit<TState>(change.Name.IfNone(typeof(TState).Name), change.Apply));
@@ -296,15 +298,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
 
     private sealed record Typing<T>(Bound Value, IO<T> Answered) : IShapeReader<Seq<AcceptedValue<T>>> {
         public Seq<AcceptedValue<T>> Read<TValue>() where TValue : notnull
-            => Value is Bound<TValue> { Domain: Domain<TValue>.Measured { Scale: var scale } domain } typed
-                ? [
-                    AcceptedValue.Of(domain, value => Kept(typed, value), typed.Value),
-                    AcceptedValue.Of<T, string>(new Domain<string>.Text(new TextRules()), text => IO.lift(
-                        typed.Format.Read(scale.Dimension, (scale.Whole || typed.Value.Bind(static held => Domain.Number(held))).IfNone(0d), text)
-                            .Bind(number => Domain.Numbered(typed.Value, number).IfNone(() => Fault.Of(RhinoReason.Mismatched, text)))
-                            .Bind(value => domain.Admitted(value, typed.Format))).Bind(value => Kept(typed, value))),
-                ]
-                : [];
+            => Value is Bound<TValue> { Domain: Domain<TValue>.Measured domain } typed ? [AcceptedValue.Of(domain, value => Kept(typed, value), typed.Value)] : [];
 
         private IO<T> Kept<TValue>(Bound<TValue> typed, TValue value) where TValue : notnull => typed.Write(EditPhase.Commit, value).Bind(_ => Answered);
     }
@@ -321,8 +315,7 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
             getter => [
                 new Route<T>(GetResult.Nothing, Now.Bind(answered)),
                 new Route<T>(GetResult.Point, Optional(getter.View()).ToFin(Fault.Of(RhinoReason.Missing, nameof(GetPoint.View)))
-                    .Bind(view => view.ActiveViewport.GetFrustumLine(getter.Point2d().X, getter.Point2d().Y, out Line line) ? Fin.Succ(line) : Fault.Of(RhinoReason.Declined, getter.Point2d()))
-                    .Match(Succ: line => shown.Pressed(doc, line), Fail: IO.fail<Unit>)
+                    .Match(Succ: view => shown.Pressed(doc, view.ActiveViewport, getter.Point2d()), Fail: IO.fail<Unit>)
                     .Bind(_ => Asking(doc, asked, answered, shown))),
             ]);
 }

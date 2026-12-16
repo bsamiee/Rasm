@@ -21,6 +21,10 @@ public closed record RigEmitter {
     public sealed record DirectionalLight : RigEmitter;
 
     public sealed record RectangularLight : RigEmitter;
+
+    public sealed record LinearLight(Angle Width) : RigEmitter;
+
+    public sealed record AmbientLight : RigEmitter;
 }
 
 public sealed record RigLight(string Slot, string Name, RigEmitter Emitter, Angle Azimuth, Angle Elevation, double Distance, Angle Size, double Stops, LightColor Color, Vector3d Falloff) {
@@ -76,19 +80,22 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
     private LightSpec Positioned(RigLight light, RigTarget.Fixed target, Transform placing, double metersPerUnit) {
         double reach = light.Distance * target.Radius;
         double meters = reach * metersPerUnit;
-        double side = 2d * reach * Math.Tan(light.Size.Radians.ToDouble() / 2d);
+        double Span(Angle angle) => 2d * reach * double.Tan(angle.Radians.ToDouble() / 2d);
+        double side = Span(light.Size);
         double gain = light.Falloff * new Vector3d(1d, meters, meters * meters);
         Transform facing = placing
             * Transform.Rotation(light.Azimuth.Radians.ToDouble(), Vector3d.YAxis, Point3d.Origin)
             * Transform.Rotation(-light.Elevation.Radians.ToDouble(), Vector3d.XAxis, Point3d.Origin);
         Point3d at = facing * new Point3d(0d, 0d, reach);
         Vector3d across = side * (facing * Vector3d.XAxis);
-        Vector3d rise = side * (facing * Vector3d.YAxis);
+        Vector3d rise = facing * Vector3d.YAxis;
         (LightShape Shape, double Scale) emitted = light.Emitter switch {
-            RigEmitter.PointLight => (new LightShape.PointLight(at, side / 2d, CameraRelative: false), gain),
-            RigEmitter.SpotLight spot => (new LightShape.SpotLight(at, target.Focus - at, spot.Angle, spot.HotSpot, side / 2d, CameraRelative: false), gain),
-            RigEmitter.DirectionalLight => (new LightShape.DirectionalLight(at, target.Focus - at, light.Size, CameraRelative: false), 1d),
-            RigEmitter.RectangularLight => (new LightShape.RectangularLight(at - across / 2d - rise / 2d, across, rise, target.Focus - at), gain),
+            RigEmitter.PointLight => (new LightShape.PointLight(at, side / 2d), gain),
+            RigEmitter.SpotLight spot => (new LightShape.SpotLight(at, target.Focus - at, spot.Angle, spot.HotSpot, side / 2d), gain),
+            RigEmitter.DirectionalLight => (new LightShape.DirectionalLight(at, target.Focus - at, light.Size), 1d),
+            RigEmitter.RectangularLight => (new LightShape.RectangularLight(at - (across + side * rise) / 2d, across, side * rise, target.Focus - at), gain),
+            RigEmitter.LinearLight line => (new LightShape.LinearLight(at - across / 2d, across, Span(line.Width) * rise), gain),
+            RigEmitter.AmbientLight => (new LightShape.AmbientLight(), 1d),
         };
         return new(Some(light.Name), Enabled: true, emitted.Shape, light.Color, Level * double.Exp2(light.Stops) * emitted.Scale, light.Power, light.ShadowIntensity, light.Falloff);
     }
@@ -98,19 +105,21 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
     public IO<RowChanges> Reconcile(RhinoDoc doc) => Located(doc).Bind(located => Reconciled(doc, located));
 
     private IO<(RigTarget.Fixed Target, Plane Basis)> Located(RhinoDoc doc)
-        => from target in Target.Resolved(doc)
-           from basis in Basis.At(doc, target.Focus)
-           select (target, basis);
+        => (from target in Target.Resolved(doc)
+            from basis in Basis.At(doc, target.Focus)
+            select (target, basis)).OnMainThread;
 
     private IO<RowChanges> Reconciled(RhinoDoc doc, (RigTarget.Fixed Target, Plane Basis) located)
-        => from changes in Objects.Lights.Reconcile(doc, Name, Placed(located.Target, located.Basis, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
-           from grouped in unless(changes.Created.IsEmpty, (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
-                                                            from lights in use(static () => new LightArray())
-                                                            from found in Objects.Lights.Slotted(doc, Name)
-                                                            from appended in IO.lift(() => found.Iter(row => lights.Append(row.Light.LightGeometry)))
-                                                            from joined in IO.lift(() => client.GroupLights(lights))
-                                                            select unit).Bracket()).As()
-           select changes;
+        => (from result in Objects.Lights.Reconcile(doc, Name, Placed(located.Target, located.Basis, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
+            from grouped in unless(result.Changes.Created.IsEmpty,
+                (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
+                 from lights in use(static () => new LightArray())
+                 from members in IO.lift(() => Products.Each(result.Members, (id, index) => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true))
+                     .Map(at => doc.Lights[at].LightGeometry).ToFin(Fault.Of(RhinoReason.Missing, id, index))))
+                 from appended in IO.lift(() => members.Iter(lights.Append))
+                 from joined in IO.lift(() => client.GroupLights(lights))
+                 select unit).Bracket()).As()
+            select result.Changes).OnMainThread;
 
     // --- [FOLLOWING]
 
@@ -125,11 +134,12 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
             { IsEmpty: true } => IO.pure(unit),
             var followed =>
                 from initial in Located(doc)
-                from held in IO.lift(() => Atom((Located: initial, Moved: false)))
+                from held in atomIO(initial)
                 from watched in Touched(doc, followed).PerTurn.Within(_ =>
                     from located in Located(doc)
-                    from moved in IO.lift(() => held.Swap(state => (located, state.Located != located)).Moved)
-                    from committed in when(moved, Commits.Commit(doc, name, Reconciled(doc, located), redraw).Map(static _ => unit)).As()
+                    from prior in held.ValueIO
+                    from committed in unless(prior == located, Commits.Commit(doc, name, Reconciled(doc, located), redraw)
+                        .Bind(_ => held.SwapIO(_ => located)).Map(unit)).As()
                     select unit)
                 select unit,
         };

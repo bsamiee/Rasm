@@ -40,7 +40,16 @@ public closed record ColorValue {
 
     public sealed record Fill(Option<StyleState> Tone = default) : ColorValue;
 
-    public sealed record Hue(PaletteHue Of) : ColorValue;
+    public sealed record Hue(PaletteHue Of) : ColorValue {
+        internal Unicolour Resolved(PaneColors colors, Palette palette, Styling.Hue tint)
+            => Of.Switch(
+                accent: () => tint.Degrees.Equals(palette.Accent.Oklch.H) ? colors.Accent : colors.Hued(tint),
+                mark: () => colors.Mark,
+                changed: () => colors.Hued(palette.Changed.IfNone(tint)),
+                good: () => colors.Hued(palette.Good),
+                warning: () => colors.Hued(palette.Warning),
+                failed: () => colors.Hued(palette.Failed));
+    }
 
     public sealed record Current(Channel Channel) : ColorValue {
         public Option<StyleState> State { get; init; }

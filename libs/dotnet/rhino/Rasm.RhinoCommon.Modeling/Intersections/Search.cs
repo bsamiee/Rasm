@@ -1,8 +1,9 @@
+using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.Traversals;
 using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
 
@@ -19,55 +20,64 @@ public readonly union SearchRegion(BoundingBox, Sphere);
 public readonly union SearchPoints(Seq<Point3d>, PointCloud);
 
 public closed record Proximity {
-    public sealed record Nearest(int Count) : Proximity;
+    public sealed record Nearest([property: Range(1, int.MaxValue)] int Count) : Proximity;
 
-    public sealed record Radius(double Distance) : Proximity;
+    public sealed record Radius([property: Range(0d, double.MaxValue)] double Distance) : Proximity;
 }
 
 public sealed record Duplicates(Plane Plane) {
-    public DuplicateExtent Extent { get; init; } = DuplicateExtent.WholeCurves;
+    public DuplicateExtent Extent { get; init; }
 
     public Seq<GeometryBase> Locked { get; init; }
 
     public bool LockedExclusive { get; init; }
 
     public IO<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Run(Conditions conditions, Seq<GeometryBase> objects)
-        => Products.OnGeometry(objects + Locked, IO.lift(() => (Native.Available, Extent)).Bind(state => state switch {
-            (true, _) => cancelToken.Map(token => Read(conditions.Tolerances, objects, token)).Bind(static read => IO.lift(read)),
-            (false, DuplicateExtent.Partial) => IO.fail<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>>(Fault.Of(RhinoReason.Unavailable, Extent)),
-            (false, DuplicateExtent.WholeCurves or DuplicateExtent.Segments) =>
-                from answered in IO.lift(() => (
-                    Indices: GeometryBase.GetOverlaps(objects, Plane, conditions.Tolerances.Absolute, Extent is DuplicateExtent.WholeCurves, Locked, LockedExclusive,
-                        out bool[] entire, out ComponentIndex[][] removed, out Curve[] replacements),
-                    Entire: entire, Removed: removed, Replacements: replacements))
-                from indices in IO.lift(Conversions.Required(answered.Indices, subject: nameof(GeometryBase.GetOverlaps)))
-                from replacements in Products.Transfer(toSeq(indices).Map((_, at) => Products.Maybe(() => answered.Replacements[at])))
-                select replacements.Map((replacement, at) => (Object: indices[at], Entire: answered.Entire[at], Removed: toSeq(answered.Removed[at]), Replacement: replacement)).Strict(),
-        }));
+        => Products.OnGeometry(objects + Locked,
+            from extent in IO.lift(Conversions.Known(Extent))
+            from plane in IO.lift(Fault.Unless(Plane.IsValid, RhinoReason.Invalid, Plane))
+            from token in cancelToken
+            from result in IO.lift(static () => Native.Available).Bind(native => native
+                ? IO.lift(() => Read(conditions.Tolerances, objects, token))
+                : extent is DuplicateExtent.Partial
+                    ? IO.fail<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>>(Fault.Of(RhinoReason.Unavailable, extent))
+                    : Managed(conditions.Tolerances, objects))
+            select result);
+
+    private IO<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Managed(Tolerances tolerances, Seq<GeometryBase> objects)
+        => (from answer in IO.lift(() => (
+                Indices: GeometryBase.GetOverlaps(objects, Plane, tolerances.Absolute, Extent is DuplicateExtent.WholeCurves, Locked, LockedExclusive,
+                    out bool[] entire, out ComponentIndex[][] removed, out Curve[] replacements),
+                Entire: entire, Removed: removed, Replacements: replacements))
+            from replacements in Products.Each(toSeq(answer.Replacements).Map(static curve => Products.Acquired(Products.Maybe(() => curve))))
+            from indices in IO.lift(Conversions.Required(answer.Indices, subject: nameof(GeometryBase.GetOverlaps)))
+            from paired in IO.lift(Fault.Unless(indices.Length == answer.Entire.Length && indices.Length == answer.Removed.Length && indices.Length == replacements.Count,
+                RhinoReason.Mismatched, (indices.Length, answer.Entire.Length, answer.Removed.Length, replacements.Count)))
+            select replacements.Map((replacement, at) => (indices[at], answer.Entire[at], Conversions.Rows(answer.Removed[at]), replacement)).Strict()).BracketFail();
 
     private unsafe Fin<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Read(Tolerances tolerances, Seq<GeometryBase> objects, CancellationToken token) {
         using SimpleArrayGeometryPointer geometries = new(objects);
         using SimpleArrayGeometryPointer locked = new(Locked);
-        return Native.Cancelable(cancellation => Native.Rows<rasm_rhino_overlap_fate, (int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>(
+        return Native.Cancelable(cancellation => Native.Rows<rhino_overlap_fate, (int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>(
             (Extent, objects.Count), static fate => (
                 fate.@object,
                 fate.entire,
                 toSeq(new ReadOnlySpan<ComponentIndex>(fate.segments, checked((int)fate.segment_count)).ToArray()),
                 Optional(Interop.CreateFromNativePointer((nint)fate.replacement) as Curve)),
             fates => {
-                rasm_rhino_overlap options = new() {
+                rhino_overlap options = new() {
                     plane = Plane,
                     tolerance = tolerances.Absolute,
                     locked = Locked.IsEmpty ? null : (void*)locked.ConstPointer(),
                     mode = Extent switch {
-                        DuplicateExtent.WholeCurves => rasm_rhino_overlap_mode.whole_curves,
-                        DuplicateExtent.Segments => rasm_rhino_overlap_mode.segments,
-                        DuplicateExtent.Partial => rasm_rhino_overlap_mode.partial,
+                        DuplicateExtent.WholeCurves => rhino_overlap_mode.whole_curves,
+                        DuplicateExtent.Segments => rhino_overlap_mode.segments,
+                        DuplicateExtent.Partial => rhino_overlap_mode.partial,
                     },
                     locked_alone = LockedExclusive,
                     cancellation = cancellation,
                 };
-                return ModelingNative.rasm_rhino_overlaps_read((void*)geometries.ConstPointer(), &options, *fates);
+                return ModelingNative.rhino_overlaps_read((void*)geometries.ConstPointer(), &options, *fates);
             }, objects, Locked, geometries, locked), token);
     }
 }
@@ -79,7 +89,7 @@ public static class Search {
     // --- [BOXES]
 
     public static IO<Seq<(int First, int Second)>> Overlaps(Sets<BoundingBox> boxes, double distance)
-        => (boxes switch {
+        => IO.lift(Fault.Unless(distance is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, distance)).Bind(_ => boxes switch {
             Sets<BoundingBox>.Within within => Planted(within.Items)
                 .Bind(tree => Collected(tree.Count > 0, found => tree.SearchOverlaps(distance, found, tag: null), static found => (First: found.Id, Second: found.IdB))),
             Sets<BoundingBox>.Between between => from first in Planted(between.First)
@@ -98,40 +108,60 @@ public static class Search {
     // --- [POINTS]
 
     public static IO<Seq<Seq<int>>> Neighbors(SearchPoints points, Seq<Point3d> queries, Proximity proximity)
-        => IO.lift(() => (points, proximity) switch {
-                (Seq<Point3d> held, Proximity.Nearest { Count: var count }) => RTree.Point3dKNeighbors(held, queries, count),
-                (Seq<Point3d> held, Proximity.Radius { Distance: var distance }) => RTree.Point3dClosestPoints(held, queries, distance),
-                (PointCloud cloud, Proximity.Nearest { Count: var count }) => RTree.PointCloudKNeighbors(cloud, queries, count),
-                (PointCloud cloud, Proximity.Radius { Distance: var distance }) => RTree.PointCloudClosestPoints(cloud, queries, distance),
+        => Products.OnGeometry(points switch { PointCloud cloud => [cloud], Seq<Point3d> => [] },
+            from token in cancelToken
+            from rows in IO.lift(Fin<Seq<Seq<int>>> () => {
+                int available = points switch { PointCloud cloud => cloud.Count, Seq<Point3d> held => held.Count };
+                return proximity switch {
+                    Proximity.Nearest nearest when nearest.Count < 1 || nearest.Count > available => Fault.Of(RhinoReason.OutOfRange, (nearest.Count, available)),
+                    Proximity.Radius radius when radius.Distance is not (>= 0d and < double.PositiveInfinity) => Fault.Of(RhinoReason.OutOfRange, radius.Distance),
+                    _ when available is 0 || queries.IsEmpty => Fin.Succ(queries.Map(static _ => Seq<int>()).Strict()),
+                    _ => Queried(points, queries, proximity, token),
+                };
             })
-            .Bind(static found => IO.lift(() => toSeq(found).Map(static near => toSeq(near)).Strict())
-                .Ensuring(IO.lift(() => Optional(found as IDisposable).Iter(static search => search.Dispose()))));
+            select rows);
+
+    private static Fin<Seq<Seq<int>>> Queried(SearchPoints points, Seq<Point3d> queries, Proximity proximity, CancellationToken token) {
+        IEnumerable<Point3d> needles = Enumerable.TakeWhile(queries, _ => !token.IsCancellationRequested);
+        IEnumerable<int[]> found = (points, proximity) switch {
+            (Seq<Point3d> held, Proximity.Nearest nearest) => RTree.Point3dKNeighbors(held, needles, nearest.Count),
+            (Seq<Point3d> held, Proximity.Radius radius) => RTree.Point3dClosestPoints(held, needles, radius.Distance),
+            (PointCloud cloud, Proximity.Nearest nearest) => RTree.PointCloudKNeighbors(cloud, needles, nearest.Count),
+            (PointCloud cloud, Proximity.Radius radius) => RTree.PointCloudClosestPoints(cloud, needles, radius.Distance),
+        };
+        using IDisposable? tree = found as IDisposable;
+        Seq<Seq<int>> rows = toSeq(found.Select(static row => toSeq(row))).Strict();
+        return token.IsCancellationRequested ? Errors.Cancelled
+            : rows.Count == queries.Count ? rows
+            : Fault.Of(RhinoReason.Mismatched, (queries.Count, rows.Count));
+    }
 
     // --- [PLANTING]
 
     private static IO<RTree> Planted(Seq<BoundingBox> boxes)
         => from tree in use(static () => new RTree())
            from token in cancelToken
-           from planted in IO.lift(() => boxes.Map(static (box, index) => (Box: box, Index: index)).MapM(row => token.IsCancellationRequested
-               ? Errors.Cancelled
-               : Fault.Unless(tree.Insert(row.Box, row.Index), RhinoReason.Declined, row.Box, row.Index)))
+           from planted in IO.lift(() => boxes.Map(static (box, index) => (Box: box, Index: index)).FoldM(unit, (_, row) => token.IsCancellationRequested
+               ? Fin.Fail<Unit>(Errors.Cancelled)
+               : Fault.Unless(tree.Insert(row.Box, row.Index), RhinoReason.Declined, row.Box, row.Index)).As())
            select tree;
 
     private static IO<Seq<T>> Collected<T>(bool planted, Func<EventHandler<RTreeEventArgs>, bool> search, Func<RTreeEventArgs, T> row)
         => from token in cancelToken
            from rows in atomIO(Seq<T>())
-           from searched in IO.lift(() => search((_, found) => {
+           from searched in IO.lift(() => !planted || search((_, found) => {
                rows.Swap(held => held.Add(row(found)));
                found.Cancel = token.IsCancellationRequested;
            }))
-           from settled in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(searched || !planted, RhinoReason.Declined, rows.Value.Count))
+           from settled in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(searched, RhinoReason.Declined, rows.Value.Count))
            select rows.Value;
 
     // --- [TREES]
 
     [SupportedOSPlatform("macos")]
     internal static unsafe Fin<Unit> Indexed(Seq<GeometryBase> geometry, CancellationToken token)
-        => geometry.Filter(static held => held is Curve or Mesh).MapM(held => Native.Cancelable(cancellation =>
-                Native.Value<byte>(held.ObjectType, _ => ModelingNative.rasm_rhino_search_tree_build((void*)Interop.NativeGeometryConstPointer(held), cancellation), held), token))
-            .Map(static _ => unit);
+        => toSeq(geometry.Where(static held => held is Curve or Mesh).Distinct<GeometryBase>(ReferenceEqualityComparer.Instance))
+            .FoldM(unit, (_, held) => Native.Cancelable(cancellation =>
+                Native.Value<byte>(held.ObjectType, _ => ModelingNative.rhino_search_tree_build((void*)Interop.NativeGeometryConstPointer(held), cancellation), held), token)
+                .Map(static _ => unit)).As();
 }

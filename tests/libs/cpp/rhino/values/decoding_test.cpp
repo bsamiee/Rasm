@@ -1,0 +1,62 @@
+#include <catch2/catch_template_test_macros.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
+#include <catch2/matchers/catch_matchers_range_equals.hpp>
+
+#include <bit>
+#include <concepts>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <limits>
+#include <ranges>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#include "catch2/string_makers.hpp"
+#include "rhino/values/decoding.hpp"
+#include "rhino/values/errors.hpp"
+#include "rhino/values/records.h"
+
+// --- [TYPES] ---------------------------------------------------------------------------
+
+static_assert(std::same_as<std::underlying_type_t<rhino_status>, std::uint32_t>);
+
+// --- [TESTS] ---------------------------------------------------------------------------
+
+TEST_CASE("A future status cannot alias success or a known refusal through narrowing", "[rhino][status]") {
+    const auto low = GENERATE(rhino_status_done, rhino_status_declined);
+    const auto bit = GENERATE(range(static_cast<int>(std::bit_width(std::to_underlying(rhino_status_failed))), std::numeric_limits<std::uint32_t>::digits));
+    CAPTURE(low, bit);
+    const auto unknown = std::bit_cast<rhino_status>(std::to_underlying(low) | (std::uint32_t{1} << bit));
+    CHECK(rhino::values::outcome_of(unknown) == std::unexpected{rhino::values::Rhino_error::failed});
+}
+
+TEMPLATE_TEST_CASE("A borrowed array must fit in a signed byte distance before a span can be formed", "[rhino][decoding]", std::uint16_t, rhino_point, rhino_xform) {
+    const TestType first{};
+    constexpr auto limit = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(TestType);
+    const auto count = GENERATE_COPY(limit + 1UZ, std::numeric_limits<std::size_t>::max());
+    CHECK(rhino::values::elements_of(&first, count) == std::unexpected{rhino::values::Rhino_error::out_of_range});
+}
+
+TEST_CASE("An absent array denotes an empty batch only at zero length", "[rhino][decoding]") {
+    const rhino_uuid* absent = nullptr;
+    const auto empty = rhino::values::elements_of(absent, 0UZ);
+    REQUIRE(empty.has_value());
+    CHECK(empty->empty());
+    CHECK(rhino::values::elements_of(absent, 1UZ) == std::unexpected{rhino::values::Rhino_error::invalid});
+}
+
+TEST_CASE("A refused element stops ordered decoding before any later side effect can run", "[rhino][decoding]") {
+    const auto stop = GENERATE(range(0, 17));
+    std::vector<int> seen;
+    const auto decoded = rhino::values::traverse(std::views::indices(stop + 2), [&](int index) -> std::expected<int, rhino::values::Rhino_error> {
+        seen.push_back(index);
+        return index < stop ? std::expected<int, rhino::values::Rhino_error>{index}
+                            : std::unexpected{index == stop ? rhino::values::Rhino_error::missing : rhino::values::Rhino_error::invalid};
+    });
+    CHECK(decoded == std::unexpected{rhino::values::Rhino_error::missing});
+    CHECK_THAT(seen, Catch::Matchers::RangeEquals(std::views::indices(stop + 1)));
+}

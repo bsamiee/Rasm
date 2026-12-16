@@ -23,17 +23,28 @@ public static class Session {
 
     private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, ILogger Logger, EnvIO Scope, JoinableTaskCollection Pending, Fin<NativeSession> Native) {
         public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
+
+        public Lazy<JoinableTask<Fin<Unit>>>? Closing { get; set; }
     }
 
     private static readonly Lazy<JoinableTaskContext> s_threading = new(static () => new JoinableTaskContext());
-    private static readonly Atom<(Option<Bound> Current, Option<Bound> Closing)> s_state = Atom((Current: Option<Bound>.None, Closing: Option<Bound>.None));
+    private static readonly Lock s_gate = new();
+    private static Bound? s_bound;
+
+    private static Option<Bound> Active {
+        get {
+            lock (s_gate) {
+                return s_bound is { Closing: null } bound ? Some(bound) : None;
+            }
+        }
+    }
 
     private static IO<JoinableTaskContext> Threading
         => IO.liftVAsync(static async environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
             ? s_threading.Value
             : await Application.Instance.InvokeAsync(static () => s_threading.Value).WaitAsync(environment.Token).ConfigureAwait(false));
 
-    private static Fin<Bound> Current => s_state.Value.Current.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
+    private static Fin<Bound> Current => Active.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
 
     public static Fin<PlugIn> PlugIn
         => Current.Bind(static bound => bound.Host.Match(Left: static skin => Fin.Fail<PlugIn>(Fault.Of(RhinoReason.Mismatched, skin.GetType())), Right: static plugIn => plugIn));
@@ -49,20 +60,38 @@ public static class Session {
     // --- [LIFECYCLE]
 
     public static IO<Unit> Bind(Either<Skin, PlugIn> host, Assembly assembly, ILogger log)
-        => from threading in Threading
-           from name in IO.lift(Conversions.Required(assembly.GetName().Name))
-           from native in IO.lift<Fin<NativeSession>>(() => Conversions.Identified(host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly)
-               .Bind(NativeSession.Open)).OnMainThread
-           from fresh in IO.lift(() => new Bound(
-               host, assembly, new ActivitySource(name, assembly.GetName().Version?.ToString()), log, EnvIO.New(token: CancellationToken.None), threading.CreateCollection(), native))
-           from state in s_state.SwapIO(state => state.Current.IsSome ? state : (fresh, None))
-           from taken in unless(state.Current.Exists(bound => ReferenceEquals(bound, fresh)), Release(fresh) >> IO.fail<Unit>(Fault.Of(RhinoReason.Taken, assembly))).As()
-           select unit;
+        => Threading.Bind(threading => IO.lift(() => {
+            AssemblyName identity = assembly.GetName();
+            lock (s_gate) {
+                return s_bound is not null
+                    ? Fin.Fail<Unit>(Fault.Of(RhinoReason.Taken, assembly))
+                    : Conversions.Required(identity.Name).Map(name => {
+                        Fin<Guid> product = host.Match(
+                            Left: static skin => Conversions.Identified(skin.GetType().Assembly),
+                            Right: static plugIn => Fin.Succ(plugIn.Id));
+                        s_bound = new Bound(host, assembly, new ActivitySource(name, identity.Version?.ToString()), log,
+                            EnvIO.New(token: CancellationToken.None), threading.CreateCollection(), product.Bind(NativeSession.Open));
+                        return unit;
+                    });
+            }
+        }).OnMainThread)
+            .Bind(static _ => when(OperatingSystem.IsMacOS(), IO.lift(static () => Native.Match(Succ: static _ => unit, Fail: static error => Failed(error)))).As());
 
     public static IO<Unit> Close
-        => (from state in s_state.SwapIO(static state => (None, state.Current))
-            from closed in state.Closing.Traverse(Release).As()
-            select unit).Uninterrupted;
+        => IO.lift(static () => {
+            lock (s_gate) {
+                return s_bound is { } bound
+                    ? Some(bound.Closing ??= new(() => bound.Pending.Context.Factory.RunAsync(() =>
+                        RanAsync(Release(bound).Ensuring(IO.lift(static () => {
+                            lock (s_gate) {
+                                s_bound = null;
+                            }
+                        })), CancellationToken.None))))
+                    : Option<Lazy<JoinableTask<Fin<Unit>>>>.None;
+            }
+        }).Bind(static closing => closing.Match(
+            Some: static task => IO.liftAsync(() => task.Value.JoinAsync(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)),
+            None: static () => unitIO)).Uninterrupted;
 
     private static IO<Unit> Release(Bound bound)
         => (Products.Each(Seq(
@@ -79,15 +108,22 @@ public static class Session {
     // --- [EXECUTION]
 
     public static Fin<T> Run<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
-        => s_state.Value.Current.Match(Some: bound => Joined(Traced(bound, operation, link, Reported(bound, operation, work))), None: () => Joined(work));
+        => Active.Match(Some: bound => Joined(Traced(bound, operation, link, Reported(bound, operation, work))), None: () => Joined(work));
 
-    public static Task<Fin<T>> StartAsync<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
-        => s_state.Value.Current.Match(
-            Some: bound => bound.Starting.RunAsync(() => RanAsync(
-                Traced(bound, operation, link, bound.Scope.Token.IsCancellationRequested ? work : Reported(bound, operation, work)), bound.Scope.Token)).Task,
-            None: () => Task.Run(() => RanAsync(work, CancellationToken.None)));
+    public static Task<Fin<T>> StartAsync<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default) {
+        lock (s_gate) {
+            return s_bound switch {
+                null => Task.Run(() => RanAsync(work, CancellationToken.None)),
+                { Closing: not null } => Task.FromResult(Fin.Fail<T>(Fault.Of(RhinoReason.Unavailable, operation))),
+                var bound => bound.Starting.RunAsync(async () => {
+                    await Task.Yield();
+                    return await RanAsync(Traced(bound, operation, link, Reported(bound, operation, work)), bound.Scope.Token).ConfigureAwait(false);
+                }).Task,
+            };
+        }
+    }
 
-    public static Unit Failed(Error error, [CallerMemberName] string operation = "") => s_state.Value.Current.Iter(bound => bound.Logger.Failed(error, operation));
+    public static Unit Failed(Error error, [CallerMemberName] string operation = "") => Active.Iter(bound => bound.Logger.Failed(error, operation));
 
     public static IO<T> Waited<T>(Func<CancellationToken, Task<T>> wait, [CallerMemberName] string operation = "")
         => from threading in Threading
@@ -111,7 +147,7 @@ public static class Session {
         => link.Map(traced => bound.Activities.Span(operation, work, traced.Kind, traced.Parent)).IfNone(() => bound.Activities.Span(operation, work));
 
     private static IO<T> Reported<T>(Bound bound, string operation, IO<T> work)
-        => work | @catch(error => IO.lift(() => bound.Logger.Failed(error, operation)) >> IO.fail<T>(error));
+        => work | @catch(error => unless(bound.Scope.Token.IsCancellationRequested, IO.lift(() => bound.Logger.Failed(error, operation))).As() >> IO.fail<T>(error));
 
     // --- [THREADS]
 
@@ -120,7 +156,7 @@ public static class Session {
             => IO.liftVAsync(environment => s_threading.IsValueCreated && s_threading.Value.IsOnMainThread ? work.RunAsync(environment) : SwitchedAsync(work, environment));
 
         public IO<T> Scoped(Option<EnvIO> scope = default)
-            => IO.liftVAsync(environment => work.RunAsync((scope || s_state.Value.Current.Map(static bound => bound.Scope)).IfNone(environment)));
+            => IO.liftVAsync(environment => work.RunAsync((scope || Active.Map(static bound => bound.Scope)).IfNone(environment)));
 
         internal IO<T> Blocking
             => IO.lift(environment => s_threading.IsValueCreated ? s_threading.Value.Factory.Run(() => work.RunAsync(environment).AsTask()) : work.Run(environment));

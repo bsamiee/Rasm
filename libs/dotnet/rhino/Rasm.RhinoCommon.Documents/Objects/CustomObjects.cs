@@ -36,17 +36,28 @@ public sealed record CustomObjectDefinition<T>(
 
     public Fin<T> State(RhinoObject owner) => Stored(owner).ToFin(Fault.Of(RhinoReason.Missing, Codec.Name)).Bind(Decoded);
 
-    public StateSource<T> Selected(RhinoDoc doc, Option<Guid> first = default)
-        => new(
-            Owners(doc, first).Bind(owners => IO.lift(() => owners.Map(static owner => owner.Stored).Traverse(Decoded).As())),
-            (DocumentEvents.SelectionChanged.In(doc).Signal + DocumentEvents.ObjectReplaced.In(doc).Signal).PerTurn.Signal.Feed,
-            commit => Commits.Commit(
-                    doc, commit.Name, Owners(doc, first).Bind(owners => owners.MapM(held => Edit(doc, held.Owner, commit.Change))), Some<Redraw>(new Redraw.AllViews(Deferred: true)))
-                .Map(static _ => unit));
+    public StateSource<T> Selected(RhinoDoc doc, Option<Guid> first = default) => Sourced(doc, first, static (_, state) => state, static held => held);
 
-    private IO<Seq<(RhinoObject Owner, ArchivableDictionary Stored)>> Owners(RhinoDoc doc, Option<Guid> first)
-        => new ObjectTarget.Selected(Grips: true).In(doc).Map(found => toSeq(found.Choose(owner => Stored(owner).Map(stored => (Owner: owner, Stored: stored)))
-            .OrderByDescending(held => first == Some(held.Owner.Id))).Strict());
+    public StateSource<(Guid Owner, T State)> Owned(RhinoDoc doc, Option<Guid> first = default) => Sourced(doc, first, static (owner, state) => (Owner: owner, State: state), static held => held.State);
+
+    private StateSource<TRow> Sourced<TRow>(RhinoDoc doc, Option<Guid> first, Func<Guid, T, TRow> shown, Func<TRow, T> kept) where TRow : notnull {
+        IO<Seq<(RhinoObject Owner, T State)>> selected = new ObjectTarget.Selected(GripTargets.Owners).In(doc)
+            .Bind(found => IO.lift(() => found.Choose(owner => Stored(owner).Map(stored => (Owner: owner, Stored: stored)))
+                .Traverse(held => Decoded(held.Stored).Map(state => (held.Owner, State: state))).As()))
+            .Map(owners => first.Match(
+                Some: id => {
+                    (Seq<(RhinoObject Owner, T State)> touched, Seq<(RhinoObject Owner, T State)> others) = owners.Partition(row => row.Owner.Id == id);
+                    return touched + others;
+                },
+                None: () => owners)).OnMainThread;
+        return new(
+            selected.Map(owners => owners.Map(row => shown(row.Owner.Id, row.State)).Strict()),
+            (DocumentEvents.SelectionChanged.In(doc).Signal + DocumentEvents.ObjectReplaced.In(doc).Signal).PerTurn.Signal.Feed,
+            commit => Commits.Commit(doc, commit.Name,
+                    selected.Bind(owners => owners.MapM(row => Changed(doc, row.Owner, row.State, state => commit.Change(shown(row.Owner.Id, state)).Map(kept)))),
+                    new Redraw.AllViews(Deferred: true))
+                .Map(unit));
+    }
 
     private Option<ArchivableDictionary> Stored(RhinoObject owner)
         => Conversions.Present(owner.Geometry.AttachedDictionary.TryGetDictionary(Codec.Name, out ArchivableDictionary held), held);
@@ -59,8 +70,7 @@ public sealed record CustomObjectDefinition<T>(
     // --- [DOCUMENTS]
 
     public IO<Guid> Add(RhinoDoc doc, T state, Option<ObjectAttributes> attributes = default, Option<HistoryRecord> history = default)
-        => (from shell in Construct(doc, state)
-            from made in use(() => shell)
+        => (from made in Products.Acquired(Construct(doc, state))
             from added in made switch {
                 CustomCurveObject curve => IO.lift(() => doc.Objects.AddRhinoObject(curve, history.ValueUnsafe())),
                 CustomMeshObject mesh => IO.lift(() => doc.Objects.AddRhinoObject(mesh, history.ValueUnsafe())),
@@ -68,26 +78,26 @@ public sealed record CustomObjectDefinition<T>(
                 CustomPointObject point => IO.lift(() => doc.Objects.AddRhinoObject(point, history.ValueUnsafe())),
                 _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, made.ObjectType)),
             }
-            from id in IO.lift(() => Conversions.Required(Conversions.Present(made.Id), subject: Codec.Name))
+            from id in IO.lift(() => Conversions.Present(made.Id).Filter(id => doc.Objects.FindId(id) is not null).ToFin(Fault.Of(RhinoReason.Declined, Codec.Name)))
             from written in attributes.Traverse(held => Products.Accepted(() => doc.Objects.ModifyAttributes(id, held, quiet: true))).As()
             select id).Bracket().OnMainThread;
 
     public IO<Unit> Edit(RhinoDoc doc, RhinoObject owner, Func<T, Fin<T>> change)
-        => (from held in IO.lift(() => State(owner))
-            from changed in IO.lift(() => change(held))
-            from replaced in unless(EqualityComparer<T>.Default.Equals(held, changed),
-                (from shell in Construct(doc, changed)
-                 from made in use(() => shell)
-                 from target in use(() => new ObjRef(doc, owner.Id))
-                 from accepted in Products.Accepted(() => doc.Objects.Replace(target, made))
-                 select accepted).Bracket()).As()
-            select unit).OnMainThread;
+        => IO.lift(() => State(owner)).Bind(held => Changed(doc, owner, held, change)).OnMainThread;
+
+    private IO<Unit> Changed(RhinoDoc doc, RhinoObject owner, T prior, Func<T, Fin<T>> change)
+        => IO.lift(() => change(prior)).Bind(next => unless(EqualityComparer<T>.Default.Equals(prior, next),
+            (from made in Products.Acquired(Construct(doc, next))
+             from target in use(() => new ObjRef(doc, owner.Id))
+             from accepted in IO.lift(() => Fault.Unless(doc.Objects.Replace(target, made), RhinoReason.Declined, owner.Id))
+             select accepted).Bracket()).As());
 
     public IO<RhinoObject> Construct(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
-        => from tolerances in Tolerances.Read(doc, Space.Model)
-           from built in Build(fidelity.Fold(new Conditions(tolerances), static (conditions, held) => conditions with { Fidelity = held }), state)
-           from shell in use(() => built).Bind(IO<RhinoObject> (GeometryBase geometry) => IO.lift(Fin<RhinoObject> () => Write(geometry, state).Bind(Fin<RhinoObject> (Unit _) => Shell(geometry)))).Bracket()
-           select shell;
+        => (from tolerances in Tolerances.Read(doc, Space.Model)
+            let conditions = fidelity.Fold(new Conditions(tolerances), static (current, held) => current with { Fidelity = held })
+            from geometry in Products.Acquired(Build(conditions, state))
+            from shell in IO.lift(() => Write(geometry, state).Bind(_ => Shell(geometry)))
+            select shell).Bracket();
 
     // --- [CALLBACKS]
 
@@ -113,15 +123,14 @@ public sealed record FrameChange(Plane Frame, Vector3d Scale) {
     public static Fin<FrameChange> Of(Plane frame, Transform motion) => Moved(frame, motion * frame.Origin, axis => motion * axis);
 
     public static Fin<FrameChange> Of(Plane frame, SpaceMorph morph, double tolerance)
-        => Moved(
-            frame,
-            morph.MorphPoint(frame.Origin),
-            axis => (morph.MorphPoint(frame.Origin + axis * tolerance) - morph.MorphPoint(frame.Origin - axis * tolerance)) / (2d * tolerance));
+        => Fault.Unless(tolerance is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, tolerance)
+            .Bind(_ => Moved(frame, morph.MorphPoint(frame.Origin),
+                axis => (morph.MorphPoint(frame.Origin + axis * tolerance) - morph.MorphPoint(frame.Origin - axis * tolerance)) / (2d * tolerance)));
 
     private static Fin<FrameChange> Moved(Plane frame, Point3d origin, Func<Vector3d, Vector3d> move)
-        => Seq(frame.XAxis, frame.YAxis, frame.ZAxis).Map(move).Strict() switch {
-            [var x, var y, var z] when !(x.IsTiny() || y.IsTiny() || z.IsTiny()) && new Plane(origin, x, y) is { IsValid: true } placed
-                => new FrameChange(placed, new Vector3d(x * placed.XAxis, y * placed.YAxis, z * placed.ZAxis)),
+        => (move(frame.XAxis), move(frame.YAxis), move(frame.ZAxis)) switch {
+            (var x, var y, var z) when x.IsValid && y.IsValid && z.IsValid && !(x.IsTiny() || y.IsTiny() || z.IsTiny()) &&
+                new Plane(origin, x, y) is { IsValid: true } placed => new FrameChange(placed, new Vector3d(x * placed.XAxis, y * placed.YAxis, z * placed.ZAxis)),
             var axes => Fault.Of(RhinoReason.Invalid, (frame, Axes: axes)),
         };
 }

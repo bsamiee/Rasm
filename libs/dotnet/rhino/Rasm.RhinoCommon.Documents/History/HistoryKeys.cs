@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -30,22 +31,24 @@ public sealed class HistoryKey<T> where T : notnull {
 
     // --- [RECORDS]
 
-    public IO<Unit> Write(RhinoDoc doc, HistoryRecord record, T value) => _write(0, doc, record, value);
+    public IO<Unit> Write(RhinoDoc doc, HistoryRecord record, T value) => _write(0, doc, record, value).OnMainThread;
 
-    public IO<T> Read(ReplayHistoryData data) => _read(0, data);
+    public IO<T> Read(ReplayHistoryData data) => _read(0, data).OnMainThread;
 
     // --- [COMPOSITION]
 
     public HistoryKey<(T First, TNext Second)> Zip<TNext>(HistoryKey<TNext> next) where TNext : notnull
         => new(
-            _slots + next._slots,
+            checked(_slots + next._slots),
             (slot, doc, record, value) => _write(slot, doc, record, value.First) >> next._write(slot + _slots, doc, record, value.Second),
             (slot, data) => from first in _read(slot, data)
                             from second in next._read(slot + _slots, data)
                             select (first, second));
 
-    public HistoryKey<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) where TOut : notnull
-        => new(_slots, (slot, doc, record, value) => _write(slot, doc, record, from(value)), (slot, data) => _read(slot, data).Map(to));
+    public HistoryKey<TOut> Map<TOut>(Func<T, Fin<TOut>> to, Func<TOut, T> from) where TOut : notnull
+        => new(_slots,
+            (slot, doc, record, value) => IO.lift(() => from(value)).Bind(decoded => _write(slot, doc, record, decoded)),
+            (slot, data) => _read(slot, data).Bind(value => IO.lift(() => to(value))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -55,70 +58,65 @@ public static unsafe class HistoryKey {
     // --- [VALUES]
 
     public static HistoryKey<bool> Bool { get; }
-        = Plain(static (id, record, value) => record.SetBool(id, value), static (id, data) => (data.TryGetBool(id, out bool value), value));
+        = Plain<bool>(static record => record.SetBool, static data => data.TryGetBool);
 
     public static HistoryKey<int> Int { get; }
-        = Plain(static (id, record, value) => record.SetInt(id, value), static (id, data) => (data.TryGetInt(id, out int value), value));
+        = Plain<int>(static record => record.SetInt, static data => data.TryGetInt);
 
     public static HistoryKey<double> Double { get; }
-        = Plain(static (id, record, value) => record.SetDouble(id, value), static (id, data) => (data.TryGetDouble(id, out double value), value));
+        = Plain<double>(static record => record.SetDouble, static data => data.TryGetDouble);
 
     public static HistoryKey<Point3d> Point3d { get; }
-        = Plain(static (id, record, value) => record.SetPoint3d(id, value), static (id, data) => (data.TryGetPoint3d(id, out Point3d value), value));
+        = Plain<Point3d>(static record => record.SetPoint3d, static data => data.TryGetPoint3d);
 
     public static HistoryKey<Vector3d> Vector3d { get; }
-        = Plain(static (id, record, value) => record.SetVector3d(id, value), static (id, data) => (data.TryGetVector3d(id, out Vector3d value), value));
+        = Plain<Vector3d>(static record => record.SetVector3d, static data => data.TryGetVector3d);
 
     public static HistoryKey<Transform> Transform { get; }
-        = Plain(static (id, record, value) => record.SetTransorm(id, value), static (id, data) => (data.TryGetTransform(id, out Transform value), value));
+        = Plain<Transform>(static record => record.SetTransorm, static data => data.TryGetTransform);
 
     public static HistoryKey<Color> Color { get; }
-        = Plain(static (id, record, value) => record.SetColor(id, value), static (id, data) => (data.TryGetColor(id, out Color value), value));
+        = Plain<Color>(static record => record.SetColor, static data => data.TryGetColor);
 
     public static HistoryKey<Guid> Guid { get; }
-        = Plain(static (id, record, value) => record.SetGuid(id, value), static (id, data) => (data.TryGetGuid(id, out Guid value), value));
+        = Plain<Guid>(static record => record.SetGuid, static data => data.TryGetGuid);
 
     public static HistoryKey<string> String { get; }
-        = Plain(static (id, record, value) => record.SetString(id, value), static (id, data) => (data.TryGetString(id, out string value), value));
+        = Plain<string>(static record => record.SetString, static data => data.TryGetString);
 
     public static HistoryKey<Seq<int>> Ints { get; }
-        = Plain(static (id, record, values) => record.SetInts(id, values), static (id, data) => (data.TryGetInts(id, out int[] values), values)).Map(toSeq, static values => [.. values]);
+        = Sequence<int>(static record => record.SetInts, static data => data.TryGetInts);
 
     public static HistoryKey<Seq<double>> Doubles { get; }
-        = Plain(static (id, record, values) => record.SetDoubles(id, values), static (id, data) => (data.TryGetDoubles(id, out double[] values), values)).Map(toSeq, static values => [.. values]);
+        = Sequence<double>(static record => record.SetDoubles, static data => data.TryGetDoubles);
 
     public static HistoryKey<Seq<Guid>> Guids { get; }
-        = Plain(static (id, record, values) => record.SetGuids(id, values), static (id, data) => (data.TryGetGuids(id, out Guid[] values), values)).Map(toSeq, static values => [.. values]);
+        = Sequence<Guid>(static record => record.SetGuids, static data => data.TryGetGuids);
 
     // --- [ARRAYS]
 
     public static HistoryKey<Seq<Transform>> Transforms { get; }
-        = Many<Transform, Transform>(
-            rasm_rhino_history_value_kind.transforms,
-            static (id, _, record, values) => IO.lift(() => Native.Pinned<Transform, Fin<Unit>>(
-                values.ToArray(), held => Written(record, id, rasm_rhino_history_value_kind.transforms, held, values.Count))).OnMainThread,
+        = Many<Transform, Transform>(rhino_history_value_kind.transforms,
+            static (id, _, record, values) => IO.lift(() => Written(record, id, rhino_history_value_kind.transforms, values.ToArray())),
             static row => row);
 
     public static HistoryKey<Seq<bool>> Bools { get; }
-        = Many<bool, bool>(rasm_rhino_history_value_kind.bools, static (id, _, record, values) => Products.Accepted(() => record.SetBools(id, values)), static row => row);
+        = ArrayKey<bool, bool>(rhino_history_value_kind.bools, static record => record.SetBools, static row => row);
 
     public static HistoryKey<Seq<Point3d>> Points { get; }
-        = Many<Point3d, Point3d>(rasm_rhino_history_value_kind.points, static (id, _, record, values) => Products.Accepted(() => record.SetPoint3ds(id, values)), static row => row);
+        = ArrayKey<Point3d, Point3d>(rhino_history_value_kind.points, static record => record.SetPoint3ds, static row => row);
 
     public static HistoryKey<Seq<Vector3d>> Vectors { get; }
-        = Many<Vector3d, Vector3d>(rasm_rhino_history_value_kind.vectors, static (id, _, record, values) => Products.Accepted(() => record.SetVector3ds(id, values)), static row => row);
+        = ArrayKey<Vector3d, Vector3d>(rhino_history_value_kind.vectors, static record => record.SetVector3ds, static row => row);
 
     public static HistoryKey<Seq<Color>> Colors { get; }
-        = Many<rasm_rhino_color, Color>(
-            rasm_rhino_history_value_kind.colors,
-            static (id, _, record, values) => Products.Accepted(() => record.SetColors(id, values)),
-            Native.Argb);
+        = ArrayKey<rhino_color, Color>(rhino_history_value_kind.colors, static record => record.SetColors, Native.Argb);
 
     public static HistoryKey<Seq<string>> Strings { get; }
-        = Many<rasm_rhino_text, string>(rasm_rhino_history_value_kind.strings, static (id, _, record, values) => Products.Accepted(() => record.SetStrings(id, values)), Native.Text);
+        = ArrayKey<rhino_text, string>(rhino_history_value_kind.strings, static record => record.SetStrings, Native.Text);
 
     public static HistoryKey<Seq<GeometryBase>> Geometries { get; }
-        = new(1, static (id, _, record, values) => IO.lift(() => Pinned(record, id, values)).OnMainThread, static (id, data) => Products.Acquired(Adopted(data, id)));
+        = new(1, static (id, _, record, values) => IO.lift(() => Pinned(record, id, values)), static (id, data) => Adopted(data, id));
 
     public static HistoryKey<T> Geometry<T>() where T : GeometryBase
         => new(
@@ -128,9 +126,9 @@ public static unsafe class HistoryKey {
                 Surface surface => Products.Accepted(() => record.SetSurface(id, surface)),
                 Brep brep => Products.Accepted(() => record.SetBrep(id, brep)),
                 Mesh mesh => Products.Accepted(() => record.SetMesh(id, mesh)),
-                _ => IO.lift(() => Pinned(record, id, Seq<GeometryBase>(value))).OnMainThread,
+                _ => IO.lift(() => Pinned(record, id, Seq<GeometryBase>(value))),
             },
-            static (id, data) => Products.Acquired(Adopted(data, id))
+            static (id, data) => Adopted(data, id)
                 .Bind(rows => IO.lift(() => rows switch {
                     [var found] => Conversions.Cast<T>(found, id),
                     _ => Fault.Of(RhinoReason.Mismatched, (id, rows.Count)),
@@ -139,21 +137,21 @@ public static unsafe class HistoryKey {
     // --- [CHAINS]
 
     public static HistoryKey<Seq<PolyEdge>> EdgeChain { get; }
-        = Many<rasm_rhino_poly_edge, PolyEdge>(
-            rasm_rhino_history_value_kind.poly_edges,
-            static (id, doc, record, values) => IO.lift(() => Chained(record, id, doc, values)).OnMainThread,
+        = Many<rhino_poly_edge, PolyEdge>(
+            rhino_history_value_kind.poly_edges,
+            static (id, doc, record, values) => IO.lift(() => Chained(record, id, doc, values)),
             static row => new PolyEdge(
-                toSeq(new ReadOnlySpan<rasm_rhino_curve_proxy>(row.segments, checked((int)row.segment_count)).ToArray()).Map(static segment => new PolyEdgeSegment(
+                LanguageExt.Seq.createRange(new ReadOnlySpan<rhino_curve_proxy>(row.segments, checked((int)row.segment_count))).Map(static segment => new PolyEdgeSegment(
                     segment.curve.@object.id, segment.curve.component, segment.real_curve, segment.sub_curve, segment.proxy, segment.segment_edge, segment.segment_trim,
                     segment.reversed)).Strict(),
-                toSeq(new ReadOnlySpan<double>(row.parameters, checked((int)row.parameter_count)).ToArray()),
+                LanguageExt.Seq.createRange(new ReadOnlySpan<double>(row.parameters, checked((int)row.parameter_count))),
                 row.evaluation_mode));
 
     public static HistoryKey<Seq<SubDChain>> SubDEdgeChain { get; }
-        = Many<rasm_rhino_subd_edge_chain, SubDChain>(
-            rasm_rhino_history_value_kind.subd_edge_chains,
-            static (id, doc, record, values) => IO.lift(() => Chained(record, id, doc, values)).OnMainThread,
-            static row => new SubDChain(row.subd.id, toSeq(new ReadOnlySpan<int>(row.edges, checked((int)row.count)).ToArray())));
+        = Many<rhino_subd_edge_chain, SubDChain>(
+            rhino_history_value_kind.subd_edge_chains,
+            static (id, doc, record, values) => IO.lift(() => Chained(record, id, doc, values)),
+            static row => new SubDChain(row.subd.id, LanguageExt.Seq.createRange(new ReadOnlySpan<int>(row.edges, checked((int)row.count)))));
 
     // --- [REFERENCES]
 
@@ -179,30 +177,41 @@ public static unsafe class HistoryKey {
 
     // --- [CODECS]
 
-    private static HistoryKey<T> Plain<T>(Func<int, HistoryRecord, T, bool> write, Func<int, ReplayHistoryData, (bool Accepted, T Out)> read) where T : notnull
-        => new(1, (id, _, record, value) => Products.Accepted(() => write(id, record, value)), (id, data) => Products.Accepted(() => read(id, data)));
+    private delegate bool Getter<T>(int slot, out T value);
+
+    private static HistoryKey<T> Plain<T>(Func<HistoryRecord, Func<int, T, bool>> write, Func<ReplayHistoryData, Getter<T>> read) where T : notnull
+        => new(1, (slot, _, record, value) => IO.lift(() => Fault.Unless(write(record)(slot, value), RhinoReason.Declined, typeof(T), slot)),
+            (slot, data) => IO.lift(() => read(data)(slot, out T value) ? Fin.Succ(value) : Fault.Of(RhinoReason.Missing, typeof(T), slot)));
+
+    private static HistoryKey<Seq<T>> Sequence<T>(Func<HistoryRecord, Func<int, IEnumerable<T>, bool>> write, Func<ReplayHistoryData, Getter<T[]>> read)
+        => new(1, (slot, _, record, values) => IO.lift(() => Fault.Unless(write(record)(slot, values), RhinoReason.Declined, typeof(T[]), slot)),
+            (slot, data) => IO.lift(() => read(data)(slot, out T[] values) ? Fin.Succ(toSeq(values)) : Fault.Of(RhinoReason.Missing, typeof(T[]), slot)));
+
+    private static HistoryKey<Seq<T>> ArrayKey<TRow, T>(
+        rhino_history_value_kind kind, Func<HistoryRecord, Func<int, IEnumerable<T>, bool>> write, Func<TRow, T> read) where TRow : unmanaged
+        => Many<TRow, T>(kind, (slot, _, record, values) => IO.lift(() => Fault.Unless(write(record)(slot, values), RhinoReason.Declined, kind, slot)), read);
 
     private static HistoryKey<Seq<T>> Many<TRow, T>(
-        rasm_rhino_history_value_kind kind, Func<int, RhinoDoc, HistoryRecord, Seq<T>, IO<Unit>> write, Func<TRow, T> read) where TRow : unmanaged
-        => new(1, write, (id, data) => IO.lift(() => Read(data, kind, id, read)).OnMainThread);
+        rhino_history_value_kind kind, Func<int, RhinoDoc, HistoryRecord, Seq<T>, IO<Unit>> write, Func<TRow, T> read) where TRow : unmanaged
+        => new(1, write, (id, data) => IO.lift(() => Read(data, kind, id, read)));
 
-    private static Fin<Seq<T>> Read<TRow, T>(ReplayHistoryData data, rasm_rhino_history_value_kind kind, int slot, Func<TRow, T> read) where TRow : unmanaged
+    private static Fin<Seq<T>> Read<TRow, T>(ReplayHistoryData data, rhino_history_value_kind kind, int slot, Func<TRow, T> read) where TRow : unmanaged
         => Conversions.Required(data.Document, subject: data.RecordId)
-            .Bind(doc => Native.Rows(slot, read, rows => DocumentNative.rasm_rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, kind, slot, *rows), data));
+            .Bind(doc => Native.Rows(slot, read, rows => DocumentNative.rhino_history_values_read(doc.RuntimeSerialNumber, data.RecordId, kind, slot, *rows), data));
 
     private static IO<Seq<GeometryBase>> Adopted(ReplayHistoryData data, int slot)
-        => IO.lift(() => Read<nint, nint>(data, rasm_rhino_history_value_kind.geometries, slot, static pointer => pointer)
-            .Bind(pointers => Products.Each(pointers, (pointer, index) => Conversions.Required(Interop.CreateFromNativePointer(pointer), index, subject: slot))))
-            .OnMainThread;
+        => Products.Acquired(IO.lift(() => Read<nint, Option<GeometryBase>>(data, rhino_history_value_kind.geometries, slot,
+                static pointer => Optional(Interop.CreateFromNativePointer(pointer)))
+            .Bind(rows => Products.Each(rows, (row, index) => Conversions.Required(row, index, subject: slot))
+                .MapFail(error => Products.Disposed(rows.Somes()).Return(error)))));
 
     private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<GeometryBase> values)
-        => Native.Pinned<nint, Fin<Unit>>(
-            values.Map(Interop.NativeGeometryConstPointer).ToArray(), held => Written(record, slot, rasm_rhino_history_value_kind.geometries, held, values.Count, values));
+        => Written(record, slot, rhino_history_value_kind.geometries, values.Map(Interop.NativeGeometryConstPointer).ToArray(), values);
 
     private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<PolyEdge> edges)
-        => Native.Pinned<rasm_rhino_curve_proxy, Fin<Unit>>(
-            edges.Bind(static edge => edge.Segments).Map(segment => new rasm_rhino_curve_proxy {
-                curve = new rasm_rhino_object_component { @object = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = segment.Object }, component = segment.Component },
+        => Native.Pinned<rhino_curve_proxy, Fin<Unit>>(
+            edges.Bind(static edge => edge.Segments).Map(segment => new rhino_curve_proxy {
+                curve = new rhino_object_component { @object = new rhino_object { document = doc.RuntimeSerialNumber, id = segment.Object }, component = segment.Component },
                 real_curve = segment.RealCurve,
                 sub_curve = segment.SubCurve,
                 proxy = segment.Proxy,
@@ -210,33 +219,35 @@ public static unsafe class HistoryKey {
                 segment_trim = segment.SegmentTrim,
                 reversed = segment.Reversed,
             }).ToArray(),
-            segments => Native.Pinned<double, Fin<Unit>>(edges.Bind(static edge => edge.Parameters).ToArray(), parameters => Native.Pinned<rasm_rhino_poly_edge, Fin<Unit>>(
-                edges.Zip(
+            segments => Native.Pinned<double, Fin<Unit>>(edges.Bind(static edge => edge.Parameters).ToArray(), parameters =>
+                Written(record, slot, rhino_history_value_kind.poly_edges, edges.Zip(
                     edges.Scan((Segment: 0, Parameter: 0), static (at, edge) => (at.Segment + edge.Segments.Count, at.Parameter + edge.Parameters.Count)),
-                    (edge, at) => new rasm_rhino_poly_edge {
+                    (edge, at) => new rhino_poly_edge {
                         segments = segments + at.Segment,
                         parameters = parameters + at.Parameter,
                         segment_count = (nuint)edge.Segments.Count,
                         parameter_count = (nuint)edge.Parameters.Count,
                         evaluation_mode = edge.EvaluationMode,
-                    }).ToArray(),
-                rows => Written(record, slot, rasm_rhino_history_value_kind.poly_edges, rows, edges.Count))));
+                    }).ToArray())));
 
     private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<SubDChain> chains)
-        => Native.Pinned<int, Fin<Unit>>(chains.Bind(static chain => chain.Edges).ToArray(), edges => Native.Pinned<rasm_rhino_subd_edge_chain, Fin<Unit>>(
-            chains.Zip(chains.Scan(0, static (at, chain) => at + chain.Edges.Count), (chain, at) => new rasm_rhino_subd_edge_chain {
-                subd = new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = chain.SubD },
+        => Native.Pinned<int, Fin<Unit>>(chains.Bind(static chain => chain.Edges).ToArray(), edges =>
+            Written(record, slot, rhino_history_value_kind.subd_edge_chains, chains.Zip(chains.Scan(0, static (at, chain) => at + chain.Edges.Count), (chain, at) => new rhino_subd_edge_chain {
+                subd = new rhino_object { document = doc.RuntimeSerialNumber, id = chain.SubD },
                 edges = edges + at,
                 count = (nuint)chain.Edges.Count,
-            }).ToArray(),
-            rows => Written(record, slot, rasm_rhino_history_value_kind.subd_edge_chains, rows, chains.Count)));
+            }).ToArray()));
 
-    private static Fin<Unit> Written(HistoryRecord record, int slot, rasm_rhino_history_value_kind kind, void* values, int count, params ReadOnlySpan<object?> held)
-        => Native.Value<byte>((kind, slot), _ => DocumentNative.rasm_rhino_history_values_write((void*)record.Handle, kind, slot, values, (nuint)count), [record, .. held])
-            .Map(static _ => unit);
+    private static Fin<Unit> Written<TRow>(HistoryRecord record, int slot, rhino_history_value_kind kind, TRow[] values, object? owner = null) where TRow : unmanaged
+        => Native.Pinned<TRow, Fin<Unit>>(values, rows => Native.Value<byte>((kind, slot),
+                _ => DocumentNative.rhino_history_values_write((void*)record.Handle, kind, slot, rows, (nuint)values.Length), record, owner)
+            .Map(static _ => unit));
 
     private static IO<Unit> Referenced(RhinoDoc doc, PickCapture target, Func<ObjRef, IO<Unit>> write)
-        => use(() => new ObjRef(doc, target.ObjectId, Conversions.Unset(target.GeometryComponentIndex))).Bind(write).Bracket();
+        => (from reference in use(() => new ObjRef(doc, target.ObjectId, Conversions.Unset(target.GeometryComponentIndex)))
+            from owner in IO.lift(() => Conversions.Required(reference.Object(), subject: target.ObjectId))
+            from written in write(reference)
+            select written).Bracket();
 
     private static IO<PickCapture> Captured(ReplayHistoryData data, int slot) => use(Products.Of(() => data.GetRhinoObjRef(slot))).Bind(PickCapture.Of).Bracket();
 }

@@ -6,7 +6,6 @@ using System.Runtime.InteropServices;
 using HarfBuzzSharp;
 using ICU4N;
 using ICU4N.Globalization;
-using ICU4N.Text;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using SkiaSharp;
@@ -242,9 +241,7 @@ internal sealed class Paragraph {
     // --- [BREAKS]
 
     private (int[] Ends, int[] Measures, int[] Limits, float[] Reaches) Breaks() {
-        BreakIterator iterator = Passage.Shaping.LineBreaks(Passage.Culture);
-        iterator.SetText(Source.ToString());
-        int[] ends = [.. SuperEnumerable.Generate(iterator.First(), _ => iterator.Next()).TakeWhile(static next => next != BreakIterator.Done).Select(Source.CharacterToCodePointIndex).Where(static end => end > 0)];
+        int[] ends = [.. Passage.Shaping.LineBreaks(Source.ToString(), Passage.Culture).Skip(1).Map(at => Source.CharacterToCodePointIndex(at))];
         int[] measures = [.. ends.Prepend(0).Zip(ends, (floor, end) => Measured(end, floor))];
         return (ends, measures,
             [.. Enumerable.Range(0, ends.Length).ScanRight((index, limit) => Hard(_context[ends[index] - 1]) ? index : limit)],

@@ -3,11 +3,11 @@ using Arches.Profiles;
 using Arches.Widgets;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
 using Rhino.Commands;
 using Rhino.DocObjects;
@@ -21,12 +21,13 @@ internal sealed record ArchGround(Point3d At, Plane Construction, Vector3d Eye) 
     public Option<(Guid Id, Brep Solid)> Wall { get; init; }
 
     public static IO<ArchGround> Of(PointPick pick)
-        => from view in IO.lift(pick.View.ToFin(Fault.Of(RhinoReason.Missing, nameof(PointPick.View))))
-           from struck in IO.lift(() => pick.On.Bind(static reference => Optional(reference.Face()).Bind(face => face.TryGetPlane(out Plane plane) ? Some((Face: plane, Object: Optional(reference.Object()))) : None)))
-           select new ArchGround(pick.Point, view.ConstructionPlane, view.Direction) {
-               Face = struck.Map(static held => held.Face),
-               Wall = struck.Filter(static held => held.Face.ZAxis.IsPerpendicularTo(Vector3d.ZAxis)).Bind(static held => held.Object).Bind(static found => WallOpening.Solid(found).ToOption().Map(solid => (found.Id, solid))),
-           };
+        => IO.lift(pick.View.ToFin(Fault.Of(RhinoReason.Missing, nameof(PointPick.View)))).Map(view => new ArchGround(pick.Point, view.ConstructionPlane, view.Direction) {
+            Face = pick.Face.Bind(static hit => hit.Plane),
+            Wall = Walled(pick.Face).Bind(static hit => WallOpening.Solid(hit.Object).ToOption().Map(solid => (hit.Object.Id, solid))),
+        });
+
+    public static Option<FaceHit> Walled(Option<FaceHit> face)
+        => face.Filter(static hit => hit.Plane.Exists(static plane => plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis)) && WallOpening.Walled(hit.Object));
 
     // --- [PLANES]
 
@@ -65,7 +66,7 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
     public bool Opening { get; init; } = true;
 
     public bool Named { get; init; }
-    public Seq<Func<ArchState, Fin<ArchState>>> Typed { get; init; }
+    public Seq<Func<ArchState, (ArchState State, Option<Error> Refusal)>> Typed { get; init; }
     public Option<ArchGround> Ground { get; init; }
     public Option<ArchState> Spanned { get; init; }
 
@@ -77,17 +78,21 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
 
     // --- [PROPORTIONS]
 
-    private ArchState Proportioned(Arch arch) {
+    private (ArchState State, Seq<Error> Refused) Proportioned(Arch arch) {
         ArchState bare = new(arch with { Wall = Ground.Bind(static ground => ground.Wall).Map(wall => WallOpening.Around(wall.Solid, arch)) }, Beside, Metres);
-        return Typed.Fold(bare.With(bare.Arch with { Ring = bare.Walled(Ring.Sized(arch.Length, Metres)) }), static (state, typed) => typed(state).IfFail(state));
+        return Typed.Fold((State: bare.With(bare.Arch with { Ring = bare.Walled(Ring.Sized(arch.Length, Metres)) }), Refused: Seq<Error>()), static (held, typed) => Kept(held.Refused, typed(held.State)));
     }
 
-    private Arch Dressed(Arch arch) => Stones ? Proportioned(arch).Arch : Proportioned(arch).Arch with { Ring = None };
+    private static (ArchState State, Seq<Error> Refused) Kept(Seq<Error> refused, (ArchState State, Option<Error> Refusal) next) => (next.State, refused + next.Refusal.ToSeq());
+
+    public Seq<Error> Refused(Arch arch) => Proportioned(arch).Refused;
+
+    private Arch Dressed(Arch arch) => Stones ? Proportioned(arch).State.Arch : Proportioned(arch).State.Arch with { Ring = None };
 
     private ArchShape Standing => Shape.Risen(double.CopySign(Shape.Rise, Flip ? -1d : 1d));
 
     public ArchState Shown
-        => Proportioned(Spanned.Map(static state => state.Arch).IfNone(() => new Arch(Shape, ArchSpan.Create(Point3d.Origin, new Point3d(1d / Metres, 0d, 0d), Vector3d.ZAxis))));
+        => Proportioned(Spanned.Map(static state => state.Arch).IfNone(() => new Arch(Shape, ArchSpan.Create(Point3d.Origin, new Point3d(1d / Metres, 0d, 0d), Vector3d.ZAxis)))).State;
 
     public Placing Remembered(Arch arch) => this with { Shape = arch.Shape, Ring = arch.Ring.Map(ring => ring.Shared(arch.Length, Metres)).IfNone(Ring) };
 
@@ -117,8 +122,13 @@ internal static class ArchPlacement {
 
     private static Property<Placing, T> Lifted<T>(Property<ArchState, T> own) where T : notnull
         => own.Under<Placing>(static placing => Some(placing.Shown), static (placing, _) => placing) with {
-            Write = Some<Func<Placing, T, Fin<Placing>>>((placing, value) => own.Written(placing.Shown, value).Map(_ => placing with { Typed = placing.Typed.Add(state => own.Written(state, value)) })),
+            Write = Some<Func<Placing, T, Fin<Placing>>>((placing, value) => own.Written(placing.Shown, value).Map(_ => placing with { Typed = placing.Typed.Add(state => Nearest(own, state, value)) })),
         };
+
+    private static (ArchState State, Option<Error> Refusal) Nearest<T>(Property<ArchState, T> own, ArchState state, T value) where T : notnull {
+        (T at, Option<Error> refusal) = own.Domain(state).Nearest(value);
+        return own.Written(state, at).Match(Succ: held => (held, refusal), Fail: error => (state, Some(error)));
+    }
 
     public static Property<Placing, ArchType> Type { get; } = Property.Of(
         static (Placing placing) => placing.Type,
@@ -166,27 +176,45 @@ internal static class ArchPlacement {
     // --- [PROMPTS]
 
     private static Prompt<StageStep<Placing, Placing>> Next(Placing stage)
-        => (stage.Ground, stage.Spanned) switch {
-            (_, { IsSome: true }) => Held("Crown of arch or rise", ArchParts.Rise, stage.Rising.ToFin(Fault.Of(RhinoReason.Missing, nameof(Placing.Spanned))),
-                state => new StageStep<Placing, Placing>.Done(stage.Reached(state))),
-            ({ IsSome: true }, _) => Held("End of span", stage.BothSides ? ArchParts.BothFeet : ArchParts.Span, stage.Begun,
-                state => state.Type.Chosen
+        => stage.Rising.Match(
+            Some: rising => Held("Crown of arch or rise", ArchParts.Rise, rising, state => new StageStep<Placing, Placing>.Done(stage.Reached(state))),
+            None: () => stage.Begun.Match(
+                Succ: begun => Held("End of span", stage.BothSides ? ArchParts.BothFeet : ArchParts.Span, begun, state => state.Type.Chosen
                     ? new StageStep<Placing, Placing>.Next(stage.Reached(state))
                     : new StageStep<Placing, Placing>.Done(stage.Reached(state))),
-            _ => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest(), pick =>
-                ArchGround.Of(pick).Map(StageStep<Placing, Placing> (ground) => new StageStep<Placing, Placing>.Next(stage with { Ground = Some(ground) }))),
-        };
+                Fail: _ => Started(stage, stage.BothSides ? "Middle of span" : "Start of span")));
+
+    private static Prompt<StageStep<Placing, Placing>> Started(Placing stage, string prompt)
+        => Prompt.Of(prompt, new PointRequest {
+            Faces = Some<Func<FaceHit, bool>>(static hit => hit.Plane.IsSome),
+            Preview = Some<Func<PointMove, Widget>>(move => Aimed(move, prompt)),
+        }, pick => ArchGround.Of(pick)
+            .Map(ground => stage with { Ground = Some(ground) })
+            .Bind(grounded => IO.lift(grounded.Begun).Map(StageStep<Placing, Placing> (_) => new StageStep<Placing, Placing>.Next(grounded))));
+
+    private static Widget Aimed(PointMove move, string prompt)
+        => new WidgetPart(new Primitive.Path(new Point3d(-7d, 0d, 0d), new Point3d(7d, 0d, 0d)), new Primitive.Path(new Point3d(0d, -7d, 0d), new Point3d(0d, 7d, 0d))) {
+               Role = WidgetRole.Line, Frame = new PartFrame.Facing(move.At), Style = new WidgetStyle { Width = Some<Scalar>(1.2d), OccludedOpacity = 1d, Reveal = WidgetReveal.Always },
+           }
+           + new WidgetPart(new Primitive.Label(
+               ArchGround.Walled(move.Face).Map(static hit => Readout.Of($"On the wall, {Readout.Length(WallOpening.Thickness(hit.Object, hit.Frame))} thick")).IfNone(prompt),
+               move.At) {
+               Places = [new LabelPlace(new Vector2d(18d, -16d)) { Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Top }],
+           }) { Role = WidgetRole.Readout };
 
     private static Prompt<StageStep<Placing, Placing>> Held(
-        string prompt, Property<ArchState> value, Fin<ArchState> start, Func<ArchState, StageStep<Placing, Placing>> then)
-        => Prompt.Of(prompt, new WidgetRequest<ArchState>(ArchParts.Prompted, start.ThrowIfFail()) { Holding = Some(value) }, state => IO.pure(then(state)));
+        string prompt, Property<ArchState> value, ArchState start, Func<ArchState, StageStep<Placing, Placing>> then)
+        => Prompt.Of(prompt, new WidgetRequest<ArchState>(ArchParts.Prompted, start) { Holding = Some(value) }, state => IO.pure(then(state)));
 
     // --- [COMMANDS]
 
     public static FrozenDictionary<ArchFamily, CommandDefinition> Definitions { get; } = ArchFamily.Items.ToFrozenDictionary(static family => family, static family =>
         new CommandDefinition($"{family.Key}{nameof(Arch)}", new CommandInput.Document(run => Placed(run, family)) {
             Properties = CommandProperties.Of(Some(Placing.First(family)), s_options.Map(static option => option.Value)),
-        }) { History = Some(WallOpening.History) });
+        }) {
+            Presentation = new($"{family.Key}{nameof(Arch)}") { Caption = family.Title, Help = $"{family.Title} Arch: {family.Forms}", Icon = ArchesPlugIn.Icon(family.Types[0].Key) },
+            History = Some(WallOpening.History),
+        });
 
     private static IO<Unit> Placed(CommandRun run, ArchFamily family)
         => from read in ArchState.Read(run.Document)
@@ -196,12 +224,12 @@ internal static class ArchPlacement {
                Properties = new Func<Placing, Seq<Property<Placing>>>(static stage => s_options.Filter(option => option.Offered(stage)).Map(static option => option.Value)),
            }.Ask(run.Document)
            from state in IO.lift(placed.Spanned.ToFin(Fault.Of(RhinoReason.Missing, nameof(Placing.Spanned))))
-           from added in Commits.Commit(run.Document, $"{family.Title} arch",
+           from added in run.Commit($"{family.Title} arch",
                from id in Arch.Definition.Add(run.Document, state.Arch)
                from opened in placed.Ground.Bind(static ground => ground.Wall).Filter(_ => placed.Opening).Map(wall => WallOpening.Open(run, wall.Id, [id])).IfNone(unitIO)
                from selected in (Selection.Empty with { Objects = [(id, ObjectSelection.Persistent)] }).Select(run.Document, SelectionChange.Replaced)
-               select unit,
-               Some<Redraw>(new Redraw.AllViews(Deferred: true)))
+               select unit)
+           from told in placed.Refused(state.Arch).MapM(refusal => run.Tell(refusal.Message))
            from stored in when(run.Mode is RunMode.Interactive, memory.Write(placed.Remembered(state.Arch))).As()
            select unit;
 }

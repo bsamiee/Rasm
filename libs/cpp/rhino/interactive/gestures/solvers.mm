@@ -67,7 +67,7 @@ struct Feedback {
 
 struct Asked {
     std::span<const std::uint32_t> components;
-    std::span<const rasm_rhino_range> frames;
+    std::span<const rhino_range> frames;
 };
 
 
@@ -106,8 +106,8 @@ auto limit_of(const scene::Rows& rows, std::uint32_t component, double value) ->
 
 auto members_of(const scene::Reader& reader, const Holding& held) -> std::vector<std::uint32_t> {
     return held.drag->joins
-           | std::views::filter([&](const rasm_rhino_join& join) { return held.lowering.components().count(join.component) == 1 && scene::equal(evaluate(reader, join.when), 1.0); })
-           | std::views::transform(&rasm_rhino_join::component)
+           | std::views::filter([&](const rhino_join& join) { return held.lowering.components().count(join.component) == 1 && scene::equal(evaluate(reader, join.when), 1.0); })
+           | std::views::transform(&rhino_join::component)
            | std::ranges::to<std::vector>();
 }
 
@@ -165,14 +165,14 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
     const scene::Rows& rows = *list.rows;
     const scene::Reader reader{list, evaluation, drag.part};
     const scene::Reader base{drag.base.snapshot, drag.base.evaluation, drag.part};
-    const std::span<const rasm_rhino_motion> motions = scene::drag_slice(rows, drag.part, rows.motions, &rasm_rhino_drag::motions);
+    const std::span<const rhino_motion> motions = scene::drag_slice(rows, drag.part, rows.motions, &rhino_drag::motions);
     const auto rolling = [&](const ON_3dPoint& place) {
         const ON_3dPoint pixel = evaluation.screen * place;
         return viewport->MouseTrackballVector(static_cast<int>(std::lround(pixel.x * evaluation.dpi)), static_cast<int>(std::lround(pixel.y * evaluation.dpi)));
     };
-    const bool rolls = viewport && std::ranges::any_of(motions, [](const rasm_rhino_motion& motion) { return motion.kind == rasm_rhino_motion_kind_rotate && std::popcount(motion.axes) > 1; });
+    const bool rolls = viewport && std::ranges::any_of(motions, [](const rhino_motion& motion) { return motion.kind == rhino_motion_kind_rotate && std::popcount(motion.axes) > 1; });
     const auto trackball = rolls ? std::optional{std::array{rolling(drag.sampled), rolling(pointer.point)}} : std::nullopt;
-    const bool geared = !from_start && reader.row().frame_kind == rasm_rhino_frame_kind_facing;
+    const bool geared = !from_start && reader.row().frame_kind == rhino_frame_kind_facing;
     drag.geared = geared ? drag.geared + ((pointer.point - drag.sampled) * gear_of(pointer.modifiers)) : pointer.point;
     drag.sampled = pointer.point;
     const Resolution resolution = resolution_of(held);
@@ -199,7 +199,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
     };
     const Asked asked = pointer.typed ? typed(*pointer.typed) : solved();
     const std::vector<std::uint32_t> members = members_of(reader, held);
-    const auto in_frame = [&](std::uint32_t component) { return std::ranges::any_of(drag.frames, [component](rasm_rhino_range frame) { return scene::contains(frame, component); }); };
+    const auto in_frame = [&](std::uint32_t component) { return std::ranges::any_of(drag.frames, [component](rhino_range frame) { return scene::contains(frame, component); }); };
     const bool exact = pointer.typed || pointer.snap || from_start;
     const bool ruled = (pointer.modifiers & NSEventModifierFlagShift) != 0U;
     const bool caught = !exact && !ruled && (pointer.modifiers & NSEventModifierFlagOption) == 0U;
@@ -231,7 +231,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
                 .values = values
             };
         });
-    const Resolving framed = std::ranges::fold_left(asked.frames, freed, [&](Resolving prior, rasm_rhino_range frame) {
+    const Resolving framed = std::ranges::fold_left(asked.frames, freed, [&](Resolving prior, rhino_range frame) {
         const bool allowed = std::ranges::all_of(scene::indices_of(frame), [&](std::uint32_t component) { return limit_of(rows, component, requested[component]).Includes(requested[component]); });
         std::ranges::copy(scene::slice(allowed ? requested : resolution.currents, frame), scene::slice(prior.values, frame).begin());
         return Resolving{.outcome = {.capture = std::move(prior.outcome.capture), .clamped = prior.outcome.clamped || !allowed}, .values = prior.values};
@@ -266,29 +266,29 @@ auto assign_alone(Holding& held, std::uint32_t component, double value, scene::C
 // --- [PRESSING]
 
 auto writes_of(const scene::Rows& rows, std::uint32_t part) -> std::expected<std::vector<std::uint32_t>, values::Rhino_error> {
-    const rasm_rhino_part& row = rows.parts[part];
+    const rhino_part& row = rows.parts[part];
     auto writes = std::views::concat(rows.facts[part].writes, scene::indices_of(row.step), scene::indices_of(row.scroll)) | std::ranges::to<std::flat_set<std::uint32_t>>();
-    const bool enabled = !magic_enum::enum_flags_test(row.flags, rasm_rhino_part_flags_disabled) && !magic_enum::enum_flags_test(rows.presence, rasm_rhino_presence_flags_disabled);
+    const bool enabled = !magic_enum::enum_flags_test(row.flags, rhino_part_flags_disabled) && !magic_enum::enum_flags_test(rows.presence, rhino_presence_flags_disabled);
     return values::require(enabled && !std::ranges::all_of(writes, std::bind_front(scene::is_locked, std::cref(rows))), values::Rhino_error::declined).transform([&writes] {
         return std::move(writes).extract();
     });
 }
 
-auto frame_of(const scene::Reader& reader, const rasm_rhino_motion& motion) -> Frame {
+auto frame_of(const scene::Reader& reader, const rhino_motion& motion) -> Frame {
     const auto held = [&] { return scene::plane_at([&](std::size_t index) { return reader.list().values[motion.components.first + index].current; }); };
     const ON_Plane plane = scene::moves_plane(motion)                            ? held()
-                           : motion.kind == rasm_rhino_motion_kind_outward ? station_of(reader, motion)
+                           : motion.kind == rhino_motion_kind_outward ? station_of(reader, motion)
                                                                            : frame_at(reader, motion.plane, motion.origin);
     Frame frame{.plane = plane, .directions = {plane.xaxis, plane.yaxis, plane.zaxis}, .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
     std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
     return frame;
 }
 
-auto start_of(const scene::Reader& reader, const rasm_rhino_motion& motion, std::span<const double> initials) -> Motion_start {
-    const bool slides = motion.kind == rasm_rhino_motion_kind_along;
+auto start_of(const scene::Reader& reader, const rhino_motion& motion, std::span<const double> initials) -> Motion_start {
+    const bool slides = motion.kind == rhino_motion_kind_along;
     auto rail = slides ? rail_of(reader, reader.rows().rails[motion.rail]) : nullptr;
     double length{};
-    const bool measured = rail && magic_enum::enum_flags_test(reader.rows().rails[motion.rail].flags, rasm_rhino_rail_flags_by_length) && rail->GetLength(&length) && std::isnormal(length);
+    const bool measured = rail && magic_enum::enum_flags_test(reader.rows().rails[motion.rail].flags, rhino_rail_flags_by_length) && rail->GetLength(&length) && std::isnormal(length);
     return {
         .frame = frame_of(reader, motion),
         .inverse = motion_of(reader, motion, scene::slice(initials, motion.components)).Inverse(),
@@ -303,19 +303,19 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
     const scene::Rows& rows = *target.rows;
     const auto acquire = [&](const std::vector<std::uint32_t>& writes, scene::Evaluation& evaluation) {
         const scene::Reader reader{target, evaluation, part};
-        const std::span<const rasm_rhino_motion> motions = scene::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions);
+        const std::span<const rhino_motion> motions = scene::drag_slice(rows, part, rows.motions, &rhino_drag::motions);
         std::vector<double> initials = scene::values_of(target, &scene::Value::current);
-        std::vector<rasm_rhino_motion> outer = outer_of(reader);
-        std::vector<Motion_start> starts = motions | std::views::transform([&](const rasm_rhino_motion& motion) { return start_of(reader, motion, initials); }) | std::ranges::to<std::vector>();
+        std::vector<rhino_motion> outer = outer_of(reader);
+        std::vector<Motion_start> starts = motions | std::views::transform([&](const rhino_motion& motion) { return start_of(reader, motion, initials); }) | std::ranges::to<std::vector>();
         return settings_of(reader, starts, placement_of(reader, outer, initials), pointer.point, document).transform([&](Settings settings) {
             std::flat_map<std::uint32_t, double> increments{
                 std::sorted_unique, writes, writes | std::views::transform([&reader](std::uint32_t component) { return increment_of(reader, component); }) | std::ranges::to<std::vector>()
             };
             std::vector<std::uint32_t> order =
-                motions | std::views::transform([](const rasm_rhino_motion& motion) { return scene::indices_of(motion.components); }) | std::views::join | std::ranges::to<std::vector>();
-            const rasm_rhino_range step = reader.row().step;
+                motions | std::views::transform([](const rhino_motion& motion) { return scene::indices_of(motion.components); }) | std::views::join | std::ranges::to<std::vector>();
+            const rhino_range step = reader.row().step;
             const std::uint32_t primary = step.count != 0U ? step.first : (order.empty() ? writes.front() : order.front());
-            std::vector<rasm_rhino_join> joins = scene::drag_slice(rows, part, rows.joins, &rasm_rhino_drag::joins) | std::views::filter([&](const rasm_rhino_join& join) {
+            std::vector<rhino_join> joins = scene::drag_slice(rows, part, rows.joins, &rhino_drag::joins) | std::views::filter([&](const rhino_join& join) {
                 return !scene::is_locked(rows, join.component) && !std::ranges::contains(order, join.component);
             }) | std::ranges::to<std::vector>();
             const ON_Xform placed = placement_of(reader, carriers_of(rows, part), initials);
@@ -327,7 +327,7 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
                 .workspace = std::move(workspace),
                 .motions = std::move(starts),
                 .outer = std::move(outer),
-                .frames = motions | std::views::filter(scene::moves_plane) | std::views::transform(&rasm_rhino_motion::components) | std::ranges::to<std::vector>(),
+                .frames = motions | std::views::filter(scene::moves_plane) | std::views::transform(&rhino_motion::components) | std::ranges::to<std::vector>(),
                 .order = std::move(order),
                 .joins = std::move(joins),
                 .inverse = placed.Inverse(),
@@ -418,15 +418,15 @@ auto apply_move(Holding& held, std::uint32_t component, double value, scene::Clo
 
 namespace {
 
-auto encode(const scene::List& list, const Event& event, std::span<const double> values) -> rasm_rhino_display_event {
-    const auto pressed = list.interaction.held().transform([&list](std::uint32_t part) { return list.rows->parts[part].step; }).value_or(rasm_rhino_range{});
+auto encode(const scene::List& list, const Event& event, std::span<const double> values) -> rhino_display_event {
+    const auto pressed = list.interaction.held().transform([&list](std::uint32_t part) { return list.rows->parts[part].step; }).value_or(rhino_range{});
     return {
         .values = values.data(),
         .text = {.units = event.text.data(), .count = event.text.size()},
         .replacement = event.replacement ? &*event.replacement : nullptr,
         .value_count = values.size(),
-        .xform = std::bit_cast<rasm_rhino_xform>(event.xform),
-        .point = std::bit_cast<rasm_rhino_point>(event.point),
+        .xform = std::bit_cast<rhino_xform>(event.xform),
+        .point = std::bit_cast<rhino_point>(event.point),
         .object = event.object,
         .component = event.component,
         .edit = event.edit,
@@ -437,19 +437,19 @@ auto encode(const scene::List& list, const Event& event, std::span<const double>
     };
 }
 
-auto values_for(const scene::List& list, rasm_rhino_display_event_kind kind) -> std::vector<double> {
-    return kind == rasm_rhino_display_event_kind_moved || kind == rasm_rhino_display_event_kind_dropped ? scene::values_of(list, &scene::Value::current) : std::vector<double>{};
+auto values_for(const scene::List& list, rhino_display_event_kind kind) -> std::vector<double> {
+    return kind == rhino_display_event_kind_moved || kind == rhino_display_event_kind_dropped ? scene::values_of(list, &scene::Value::current) : std::vector<double>{};
 }
 
 auto release(Holding& held, scene::Clock::time_point now) -> void {
     held.lowering.stop();
     interact(*held.list, now, [&held](scene::Interaction& next) { next.pressed = next.pressed.and_then([&held](scene::Press pressed) { return held.drag ? std::nullopt : std::optional{pressed}; }); });
-    scene::settle(*held.list);
+    scene::settle(*held.list, now);
 }
 
 auto abandon(scene::List& list, std::uint32_t document) -> void {
     scene::restore(list);
-    notify(list, {.object = {.document = document, .id = {}}, .kind = rasm_rhino_display_event_kind_canceled});
+    notify(list, {.object = {.document = document, .id = {}}, .kind = rhino_display_event_kind_canceled});
     scene::redraw(list);
 }
 
@@ -476,7 +476,7 @@ auto drop(Hold held, scene::Clock::time_point now, std::optional<void*&> replace
     const std::unique_ptr<Holding> owned{held.release()};
     scene::List& list = *owned->list;
     release(*owned, now);
-    const auto outcome = raise(list, {.replacement = replacement, .object = {.document = owned->document, .id = {}}, .kind = rasm_rhino_display_event_kind_dropped})
+    const auto outcome = raise(list, {.replacement = replacement, .object = {.document = owned->document, .id = {}}, .kind = rhino_display_event_kind_dropped})
                              .or_else([&](values::Rhino_error refusal) -> std::expected<void, values::Rhino_error> {
                                  abandon(list, owned->document);
                                  return std::unexpected{refusal};

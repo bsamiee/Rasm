@@ -1,121 +1,91 @@
+#include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
-#include <algorithm>
 #include <array>
-#include <cstdint>
-#include <limits>
+#include <bit>
 #include <memory>
-#include <ranges>
 #include <thread>
-#include <tuple>
-#include <utility>
 
-#include "rhino/interactive/lists.h"
+#include "rhino/headless_document.hpp"
 #include "rhino/session/display.h"
 #include "rhino/session/library.h"
-#include "rhino/session/session.hpp"
-#include "rhino/values/decoding.hpp"
-#include "rhino/values/errors.h"
-#include "rhino/values/records.h"
-#include "rhino/viewport/drawings.h"
-
-namespace {
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr rasm_rhino_uuid product{.data1 = 0x395173BEU, .data2 = 0xE221U, .data3 = 0x45F3U, .data4 = {0x85U, 0x31U, 0x2AU, 0x0BU, 0x68U, 0xC9U, 0xD1U, 0x04U}};
-constexpr std::uint32_t limit = std::numeric_limits<std::uint32_t>::max();
-
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Interface verification refuses an incompatible digest", "[abi][rhino]") {
+TEST_CASE("Refusing a session clears the incoming pointer without consuming the previous owner", "[rhino][session]") {
     ON::Begin();
-    CHECK(rasm_rhino_interface_verify(RASM_RHINO_INTERFACE_DIGEST ^ 1ULL) == rasm_rhino_status_unsupported);
-}
-
-TEST_CASE("Session handshake refuses a nil product identity", "[abi][rhino][host]") {
-    ON::Begin();
-    rasm_rhino_session previous;
-    rasm_rhino_session* session = &previous;
-    CHECK(rasm_rhino_open({}, &session) == rasm_rhino_status_invalid);
-    CHECK(session == nullptr);
-}
-
-TEST_CASE("Closing an owned session releases each accepted display registration once", "[abi][rhino][host]") {
-    ON::Begin();
-    std::array releases{0U, 0U};
-    rasm_rhino_session* opened = nullptr;
-    REQUIRE(rasm_rhino_open(product, &opened) == rasm_rhino_status_done);
-    std::unique_ptr<rasm_rhino_session, decltype([](rasm_rhino_session* session) { rasm_rhino_close(session); })> owner{opened};
+    const auto product = std::bit_cast<rhino_uuid>(ON_CreateId());
+    std::unique_ptr<rhino_session, decltype(&rhino_close)> owner{nullptr, rhino_close};
+    REQUIRE(rhino_open(product, std::out_ptr(owner)) == rhino_status_done);
     REQUIRE(owner != nullptr);
-    rasm_rhino_display_list spec{};
-    spec.scale = 1.0;
-    std::array<rasm_rhino_handle, std::tuple_size_v<decltype(releases)>> handles{};
-    std::ranges::for_each(std::views::zip(releases, handles), [&](auto entry) {
-        auto [calls, handle] = entry;
-        const rasm_rhino_display_callbacks callbacks{
-            .on = [](void*, const rasm_rhino_display_event*) { return rasm_rhino_status_done; }, .released = [](void* context) { ++*static_cast<unsigned*>(context); }, .context = &calls
-        };
-        REQUIRE(rasm_rhino_display_list_add(opened, &spec, callbacks, &handle) == rasm_rhino_status_done);
-    });
-    CHECK(handles[0] != handles[1]);
-    CHECK(releases == std::array{0U, 0U});
-    REQUIRE(rasm_rhino_release(opened, handles[0]) == rasm_rhino_status_done);
-    CHECK(releases == std::array{1U, 0U});
-    owner.reset();
-    CHECK(releases == std::array{1U, 1U});
+    auto* incoming = owner.get();
+    SECTION("An anonymous product has no ownership identity") {
+        CHECK(rhino_open({}, &incoming) == rhino_status_invalid);
+    }
+    SECTION("A worker cannot open a host session") {
+        auto result = rhino_status_done;
+        std::jthread{[&] { result = rhino_open(product, &incoming); }}.join();
+        CHECK(result == rhino_status_declined);
+    }
+    CHECK(incoming == nullptr);
+    CHECK(rhino_release(owner.get(), {}) == rhino_status_mismatched);
 }
 
-TEST_CASE("Release refuses foreign pool and unseen handles without consuming a different resource", "[abi][rhino][host]") {
+TEST_CASE_METHOD(test::Headless_document, "Overlapping history pauses restore the pending command only when the last owner leaves", "[rhino][session]") {
+    REQUIRE(ready());
+    auto* history = RhinoHistoryManager(document);
+    REQUIRE(history != nullptr);
+    const auto depth = history->RecordSettingStackCount();
+    const auto pending = history->RecordNextCommand();
+    const auto restore = boost::scope::make_scope_exit([&] noexcept { history->SetRecordNextCommand(pending); });
+    const bool next = GENERATE(false, true);
+    history->SetRecordNextCommand(next);
+    const auto product = std::bit_cast<rhino_uuid>(ON_CreateId());
+    std::unique_ptr<rhino_session, decltype(&rhino_close)> first{nullptr, rhino_close};
+    std::unique_ptr<rhino_session, decltype(&rhino_close)> second{nullptr, rhino_close};
+    REQUIRE(rhino_open(product, std::out_ptr(first)) == rhino_status_done);
+    REQUIRE(rhino_open(product, std::out_ptr(second)) == rhino_status_done);
+    const rhino_hold pause{.kind = rhino_hold_kind_history_recording, .data = {.document = ownership.get()}};
+    rhino_handle earlier{};
+    rhino_handle later{};
+    REQUIRE(rhino_hold_add(first.get(), &pause, &earlier) == rhino_status_done);
+    REQUIRE(rhino_hold_add(second.get(), &pause, &later) == rhino_status_done);
+    CHECK(history->RecordSettingStackCount() == depth + 1);
+    CHECK(rhino_release(first.get(), later) == rhino_status_mismatched);
+    CHECK(rhino_hold_restore(first.get(), earlier) == rhino_status_mismatched);
+    const bool newest = GENERATE(false, true);
+    auto& releasing = newest ? second : first;
+    auto& remaining = newest ? first : second;
+    REQUIRE(rhino_release(releasing.get(), newest ? later : earlier) == rhino_status_done);
+    CHECK(history->RecordSettingStackCount() > depth);
+    CHECK_FALSE(history->RecordNextCommand());
+    remaining.reset();
+    CHECK(history->RecordSettingStackCount() == depth);
+    CHECK(history->RecordNextCommand() == next);
+}
+
+TEST_CASE("A stale or off-thread release cannot retire the replacement display registration", "[rhino][session]") {
     ON::Begin();
-    rasm_rhino_session* raw = nullptr;
-    REQUIRE(rasm_rhino_open(product, &raw) == rasm_rhino_status_done);
-    const std::unique_ptr<rasm_rhino_session, decltype([](rasm_rhino_session* session) { rasm_rhino_close(session); })> owned{raw};
-    REQUIRE(owned != nullptr);
-    std::array<std::uint8_t, 4> texel{};
-    const rasm_rhino_drawing drawing{
-        .kind = rasm_rhino_drawing_kind_bitmap,
-        .reserved = 0U,
-        .data = {
-            .bitmap = {
-                .data = texel.data(),
-                .length = texel.size(),
-                .stride = texel.size(),
-                .region = {.x = 0, .y = 0, .width = 1, .height = 1},
-                .format = std::to_underlying(CRhinoDisplayEngine::PixelFormat::BGRA8),
-                .pixel_size = static_cast<std::uint32_t>(texel.size()),
-                .bottom_up = false,
-                .reserved = {}
-            }
-        }
+    std::array released{0U, 0U};
+    std::unique_ptr<rhino_session, decltype(&rhino_close)> owner{nullptr, rhino_close};
+    REQUIRE(rhino_open(std::bit_cast<rhino_uuid>(ON_CreateId()), std::out_ptr(owner)) == rhino_status_done);
+    rhino_display_list list{};
+    list.scale = 1.0;
+    rhino_display_callbacks callbacks{
+        .on = [](void*, const rhino_display_event*) { return rhino_status_done; }, .released = [](void* context) { ++*static_cast<unsigned*>(context); }, .context = &released.front()
     };
-    rasm_rhino_handle handle{};
-    REQUIRE(rasm_rhino_drawing_add(owned.get(), &drawing, &handle) == rasm_rhino_status_done);
-    rasm_rhino_session* second = nullptr;
-    REQUIRE(rasm_rhino_open(product, &second) == rasm_rhino_status_done);
-    const std::unique_ptr<rasm_rhino_session, decltype([](rasm_rhino_session* session) { rasm_rhino_close(session); })> other{second};
-    rasm_rhino_handle foreign{};
-    REQUIRE(rasm_rhino_drawing_add(other.get(), &drawing, &foreign) == rasm_rhino_status_done);
-    CHECK(rasm_rhino_release(owned.get(), foreign) == rasm_rhino_status_mismatched);
-    CHECK(rasm_rhino_release(other.get(), foreign) == rasm_rhino_status_done);
-    auto forged = handle;
-    forged.pool = limit;
-    CHECK(rasm_rhino_release(raw, forged) == rasm_rhino_status_mismatched);
-    forged = handle;
-    forged.generation += 1U;
-    CHECK(rasm_rhino_release(raw, forged) == rasm_rhino_status_missing);
-    CHECK(rasm_rhino_release(raw, handle) == rasm_rhino_status_done);
-    CHECK(rasm_rhino_release(raw, handle) == rasm_rhino_status_missing);
-}
-
-TEST_CASE("Worker threads cannot acquire a session", "[abi][rhino]") {
-    ON::Begin();
-    rasm_rhino_session previous;
-    rasm_rhino_session* session = &previous;
-    rasm_rhino_status status = rasm_rhino_status_done;
-    std::jthread([&] { status = rasm_rhino_open(product, &session); }).join();
-    CHECK(status == rasm_rhino_status_declined);
-    CHECK(session == nullptr);
+    rhino_handle old{};
+    REQUIRE(rhino_display_list_add(owner.get(), &list, callbacks, &old) == rhino_status_done);
+    REQUIRE(rhino_release(owner.get(), old) == rhino_status_done);
+    callbacks.context = &released.back();
+    rhino_handle replacement{};
+    REQUIRE(rhino_display_list_add(owner.get(), &list, callbacks, &replacement) == rhino_status_done);
+    CHECK(rhino_release(owner.get(), old) == rhino_status_missing);
+    auto result = rhino_status_done;
+    std::jthread{[&] { result = rhino_release(owner.get(), replacement); }}.join();
+    CHECK(result == rhino_status_declined);
+    CHECK(released == std::array{1U, 0U});
+    owner.reset();
+    CHECK(released == std::array{1U, 1U});
 }

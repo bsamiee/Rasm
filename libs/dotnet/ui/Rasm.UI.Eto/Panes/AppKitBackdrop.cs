@@ -19,58 +19,73 @@ internal sealed class AppKitBackdrop : IDisposable {
 
     private readonly Seq<(NSView View, BackdropShape Shape)> _views;
 
-    private AppKitBackdrop(Seq<(NSView View, BackdropShape Shape)> views) => _views = views;
+    private AppKitBackdrop(Seq<(NSView View, BackdropShape Shape)> views) {
+        _views = views;
+        Embedded = views.Count == 1
+            ? views.Head.Bind(static held => Optional(held.View as NSGlassEffectView).Map(glass => (glass, held.Shape.Frame)))
+            : None;
+        Below = Embedded.IsSome ? [] : views.Map(static held => held.View);
+        Spacing = views.Map(static held => held.Shape.Spacing).Max(0f);
+    }
 
-    internal Option<NSGlassEffectView> Holder => Embedded.Map(static held => held.Glass);
+    internal Option<(NSGlassEffectView Glass, SKRect Frame)> Embedded { get; }
 
-    internal Option<SKRect> Held => Embedded.Map(static held => held.Frame);
+    internal Seq<NSView> Below { get; }
 
-    internal Seq<NSView> Below => Embedded.IsSome ? [] : _views.Map(static held => held.View);
+    internal float Spacing { get; }
 
-    internal float Spacing => _views.Map(static held => held.Shape.Spacing).Max(0f);
-
-    private Option<(NSGlassEffectView Glass, SKRect Frame)> Embedded
-        => _views.Head.Filter(_ => _views.Count is 1).Bind(static held => Optional(held.View as NSGlassEffectView).Map(glass => (glass, held.Shape.Frame)));
-
-    internal static Option<AppKitBackdrop> Made(Seq<BackdropShape> shapes)
-        => shapes.Choose(static shape => (shape.Backdrop switch {
+    internal static Option<AppKitBackdrop> Made(Seq<BackdropShape> shapes, Seq<NSView> sources) {
+        bool metal = shapes.Exists(static shape => shape.Backdrop is Backdrop.Blur) && sources.Exists(ContainsMetal);
+        return shapes.Choose(shape => (shape.Backdrop switch {
             Backdrop.Solid => Option<NSView>.None,
-            Backdrop.Blur blur => Some(Blurred(shape, blur).IfNone(() => Glassed(shape, GlassStyle.Regular))),
+            Backdrop.Blur blur when !metal => Some(Try.lift(() => Blurred(shape, blur)).Run().ToOption().Bind(static view => view)
+                .IfNone(() => Glassed(shape, GlassStyle.Regular))),
+            Backdrop.Blur => Some<NSView>(Glassed(shape, GlassStyle.Regular)),
             Backdrop.Glass glass => Some<NSView>(Glassed(shape, glass.Style)),
         }).Map(view => (view, shape))).Strict() switch {
             { IsEmpty: true } => None,
             var views => new AppKitBackdrop(views),
         };
 
-    internal Unit Laid(NSView pane)
-        => Below.Zip(_views.Map(static held => held.Shape.Frame)).Iter(held => Optional(held.First.Superview).Iter(seat =>
-            held.First.Frame = seat.ConvertRectFromView(new CGRect(held.Second.Left, held.Second.Top, held.Second.Width, held.Second.Height), pane)));
+        static bool ContainsMetal(NSView view)
+            => view is not AppKitHostView && (view.Layer is CAMetalLayer || view.Subviews.Any(ContainsMetal));
+    }
+
+    internal Unit Laid(NSView pane, float opacity)
+        => Embedded.IsSome ? unit : _views.Iter(held => Optional(held.View.Superview).Iter(seat => {
+            SKRect frame = held.Shape.Frame;
+            held.View.Frame = seat.ConvertRectFromView(new CGRect(frame.Left, frame.Top, frame.Width, frame.Height), pane);
+            held.View.AlphaValue = opacity;
+        }));
 
     // --- [BLUR]
 
     private static Option<NSView> Blurred(BackdropShape shape, Backdrop.Blur blur)
         => from kind in Optional(Runtime.GetNSObject(Class.GetHandle("CABackdropLayer")))
            from filters in Optional(Runtime.GetNSObject(Class.GetHandle("CAFilter")))
-           from layer in Optional(Instance(kind) as CALayer)
-           select Hosted(layer, shape, Seq(Filtered(filters, "gaussianBlur", "inputRadius", shape.Radius), Filtered(filters, "colorSaturate", "inputAmount", blur.Saturation)));
+           where filters.RespondsToSelector(s_filter)
+           from gaussian in Filtered(filters, "gaussianBlur", "inputRadius", shape.Radius)
+           from saturation in Filtered(filters, "colorSaturate", "inputAmount", blur.Saturation)
+           from layer in Optional(NSObject.Alloc(new Class(kind.Handle)) as CALayer)
+           select Hosted(layer, shape, [gaussian, saturation]);
 
-    private static NSObject Instance(NSObject kind) {
-        NSObject made = NSObject.Alloc(new Class(kind.Handle));
-        made.Init();
-        return made;
-    }
+    private static readonly Selector s_filter = new("filterWithType:");
 
-    private static NSObject Filtered(NSObject filters, string type, string input, double amount) {
+    private static Option<NSObject> Filtered(NSObject filters, string type, string input, double amount) {
         using NSString kind = new(type);
         using NSString key = new(input);
-        NSObject filter = filters.PerformSelector(new Selector("filterWithType:"), kind);
-        filter.SetValueForKey(NSNumber.FromDouble(amount), key);
-        return filter;
+        using NSNumber value = NSNumber.FromDouble(amount);
+        return Optional(filters.PerformSelector(s_filter, kind)).Map(filter => {
+            filter.SetValueForKey(value, key);
+            return filter;
+        });
     }
 
     private static NSView Hosted(CALayer layer, BackdropShape shape, Seq<NSObject> filters) {
         using NSString key = new("filters");
-        layer.SetValueForKey(NSArray.FromNSObjects([.. filters]), key);
+        using NSArray values = NSArray.FromNSObjects([.. filters]);
+        layer.Init();
+        layer.SetValueForKey(values, key);
         (layer.CornerRadius, layer.CornerCurve, layer.MasksToBounds) = (shape.Corners.Largest, shape.Curve.Map(circular: CACornerCurve.Circular, continuous: CACornerCurve.Continuous), true);
         layer.MaskedCorners = Seq(
                 (Radius: shape.Corners.TopLeft, Corner: CACornerMask.MinXMaxYCorner),
@@ -93,7 +108,7 @@ internal sealed class AppKitBackdrop : IDisposable {
     // --- [RELEASE]
 
     public void Dispose() {
-        Holder.Iter(static glass => glass.ContentView = null);
+        Embedded.Iter(static held => held.Glass.ContentView = null);
         _views.Iter(static held => {
             held.View.RemoveFromSuperview();
             held.View.Dispose();

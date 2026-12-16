@@ -21,10 +21,12 @@ public sealed record TextField(Bound<string> Value) : View.Component {
     public ControlForm Form { get; init; } = ControlForm.Entry;
     public Option<Icon> Icon { get; init; }
     public bool Clears { get; init; }
+    internal Option<Func<Option<Error>>> Refusal { get; init; }
 
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
+        Option<Error> refusal = Refusal.Bind(static read => read()) || Value.Refused;
         TextRules stated = Value.Domain switch {
             Domain<string>.Text { Rules: var held } => held,
             Domain<string>.Any or Domain<string>.Measured or Domain<string>.Offered or Domain<string>.File => new TextRules(),
@@ -53,16 +55,17 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 })
                 : [])) {
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Field) { States = Value.Marks.Union(Value.Settable ? [] : [StyleState.Disabled]), Rules = secret ? s_masked : StyleSheet.Empty },
+            Style = new(StyleRole.Field) { States = (Value with { Refused = refusal }).Marks.Union(Value.Settable ? [] : [StyleState.Disabled]), Rules = secret ? s_masked : StyleSheet.Empty },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
+                Help = refusal.Map<View>(static error => new Text(error.Message)),
                 Lift = secret ? None : Some(Lift.Text(_ => Value.Value)),
                 Drop = Value.Settable ? Some(Drop.Of<Transfer.Text>((dropped, _, _) => Value.Write(EditPhase.Commit, dropped.Value))) : None,
             },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.TextBox,
                 Label = Value.Name,
-                Help = Value.Help || rules.Placeholder,
+                Help = refusal.Map(static error => error.Message) || Value.Help || rules.Placeholder,
                 Value = secret ? None : Value.Value.Map(static held => (AccessValue)new AccessValue.Text(held)),
             },
         };
@@ -86,7 +89,7 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             StateShape.Cases { Instances: var held } => toSeq(held.OfType<T>()),
             StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
         });
-        Part.Choose choose = new(keys, None) {
+        Part.Choose choose = new(keys, Selection.Unbound) {
             Order = Value.Settable ? Some(Value.Focused(_ => Some(keys), (_, order) => order.Choose(valued.Find))) : None,
             Ordered = Value.Settable,
             Removable = Value.Settable,

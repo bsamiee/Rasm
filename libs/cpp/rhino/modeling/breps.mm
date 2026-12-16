@@ -35,9 +35,9 @@ constexpr int bend_refinements = 3;
 constexpr unsigned int point_constraint = 27U;
 
 constexpr values::Correspondence tangent_modes{
-    values::Row{.encoded = rasm_rhino_tangent_direction_automatic, .decoded = CRhinoPolyEdge::tmAuto},
-    values::Row{.encoded = rasm_rhino_tangent_direction_isocurve, .decoded = CRhinoPolyEdge::tmIsoDir},
-    values::Row{.encoded = rasm_rhino_tangent_direction_perpendicular, .decoded = CRhinoPolyEdge::tmPerp}
+    values::Row{.encoded = rhino_tangent_direction_automatic, .decoded = CRhinoPolyEdge::tmAuto},
+    values::Row{.encoded = rhino_tangent_direction_isocurve, .decoded = CRhinoPolyEdge::tmIsoDir},
+    values::Row{.encoded = rhino_tangent_direction_perpendicular, .decoded = CRhinoPolyEdge::tmPerp}
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -56,7 +56,7 @@ public:
 
 // --- [EDGE_CHAINS]
 
-auto append_trim(CRhinoPolyEdge& polyedge, const ON_Brep& brep, rasm_rhino_edge_link link) -> std::expected<void, values::Rhino_error> {
+auto append_trim(CRhinoPolyEdge& polyedge, const ON_Brep& brep, rhino_edge_link link) -> std::expected<void, values::Rhino_error> {
     const auto* const trim = brep.Trim({ON_COMPONENT_INDEX::brep_trim, link.trim});
     return values::require(trim != nullptr && trim->Edge() != nullptr, values::Rhino_error::out_of_range).and_then([&] {
         auto segment = std::make_unique<CRhinoPolyEdgeSegment>();
@@ -66,7 +66,7 @@ auto append_trim(CRhinoPolyEdge& polyedge, const ON_Brep& brep, rasm_rhino_edge_
     });
 }
 
-auto sample_tangents(const CRhinoPolyEdge& polyedge, double normalized) -> std::expected<rasm_rhino_edge_tangents, values::Rhino_error> {
+auto sample_tangents(const CRhinoPolyEdge& polyedge, double normalized) -> std::expected<rhino_edge_tangents, values::Rhino_error> {
     const auto parameter = polyedge.Domain().ParameterAt(normalized);
     ON_3dPoint surface_point;
     std::array<ON_3dVector, 12> vectors{};
@@ -77,19 +77,19 @@ auto sample_tangents(const CRhinoPolyEdge& polyedge, double normalized) -> std::
         const auto uv = polyedge.SurfaceParameter(parameter);
         const auto* const face = polyedge.FaceAt(parameter);
         const auto* const edge = polyedge.EdgeAt(parameter);
-        return rasm_rhino_edge_tangents{
-            .point = std::bit_cast<rasm_rhino_point>(surface_point),
-            .tangent = std::bit_cast<rasm_rhino_vector>(tangent),
-            .binormal = std::bit_cast<rasm_rhino_vector>(binormal),
-            .isocurve = std::bit_cast<rasm_rhino_vector>(isocurve),
-            .surface_tangent = std::bit_cast<rasm_rhino_vector>(surface_tangent),
-            .normal = std::bit_cast<rasm_rhino_vector>(normal),
-            .normal_curvature = std::bit_cast<rasm_rhino_vector>(curvature),
-            .du = std::bit_cast<rasm_rhino_vector>(du),
-            .dv = std::bit_cast<rasm_rhino_vector>(dv),
-            .duu = std::bit_cast<rasm_rhino_vector>(duu),
-            .duv = std::bit_cast<rasm_rhino_vector>(duv),
-            .dvv = std::bit_cast<rasm_rhino_vector>(dvv),
+        return rhino_edge_tangents{
+            .point = std::bit_cast<rhino_point>(surface_point),
+            .tangent = std::bit_cast<rhino_vector>(tangent),
+            .binormal = std::bit_cast<rhino_vector>(binormal),
+            .isocurve = std::bit_cast<rhino_vector>(isocurve),
+            .surface_tangent = std::bit_cast<rhino_vector>(surface_tangent),
+            .normal = std::bit_cast<rhino_vector>(normal),
+            .normal_curvature = std::bit_cast<rhino_vector>(curvature),
+            .du = std::bit_cast<rhino_vector>(du),
+            .dv = std::bit_cast<rhino_vector>(dv),
+            .duu = std::bit_cast<rhino_vector>(duu),
+            .duv = std::bit_cast<rhino_vector>(duv),
+            .dvv = std::bit_cast<rhino_vector>(dvv),
             .uv = {.x = uv.x, .y = uv.y},
             .face = face == nullptr ? -1 : face->m_face_index,
             .edge = edge == nullptr ? -1 : edge->m_edge_index
@@ -97,14 +97,14 @@ auto sample_tangents(const CRhinoPolyEdge& polyedge, double normalized) -> std::
     });
 }
 
-auto chain_tangents(const ON_Brep& brep, std::span<const rasm_rhino_edge_link> chain, double normalized, rasm_rhino_tangent_direction direction)
-    -> std::expected<rasm_rhino_edge_tangents, values::Rhino_error> {
+auto chain_tangents(const ON_Brep& brep, std::span<const rhino_edge_link> chain, double normalized, rhino_tangent_direction direction)
+    -> std::expected<rhino_edge_tangents, values::Rhino_error> {
     return values::require(!chain.empty() && ON_IsValid(normalized) && normalized >= 0.0 && normalized <= 1.0, values::Rhino_error::out_of_range)
         .and_then([&] { return tangent_modes.decode(direction); })
         .and_then([&](CRhinoPolyEdge::eTanMode mode) {
             CRhinoPolyEdge polyedge;
             polyedge.SetSrfTangentMode(mode);
-            return values::each(chain, [&](rasm_rhino_edge_link link) { return append_trim(polyedge, brep, link); }).and_then([&] { return sample_tangents(polyedge, normalized); });
+            return values::each(chain, [&](rhino_edge_link link) { return append_trim(polyedge, brep, link); }).and_then([&] { return sample_tangents(polyedge, normalized); });
         });
 }
 
@@ -189,50 +189,50 @@ auto combine_topology(const ON_Brep& brep, std::span<const std::int32_t> vertex_
 
 // --- [BENDING]
 
-auto side_of(const rasm_rhino_bend_constraint& row) -> std::expected<ON_Surface::ISO, values::Rhino_error> {
+auto side_of(const rhino_bend_constraint& row) -> std::expected<ON_Surface::ISO, values::Rhino_error> {
     constexpr std::array sides{ON_Surface::W_iso, ON_Surface::S_iso, ON_Surface::E_iso, ON_Surface::N_iso};
     const auto found = std::ranges::find(sides, row.trim_or_side, [](ON_Surface::ISO side) static { return static_cast<int>(side); });
     return found == sides.end() ? std::unexpected{values::Rhino_error::invalid} : std::expected<ON_Surface::ISO, values::Rhino_error>{*found};
 }
 
-auto trim_of(const ON_BrepFace& face, const rasm_rhino_bend_constraint& row) -> std::expected<std::reference_wrapper<const ON_BrepTrim>, values::Rhino_error> {
+auto trim_of(const ON_BrepFace& face, const rhino_bend_constraint& row) -> std::expected<std::reference_wrapper<const ON_BrepTrim>, values::Rhino_error> {
     const auto* const attached = face.Brep()->Trim({ON_COMPONENT_INDEX::brep_trim, row.trim_or_side});
     return values::present(attached != nullptr && attached->Face() == &face ? attached : nullptr, values::Rhino_error::out_of_range);
 }
 
-auto constraint_of(const ON_BrepFace& face, double tolerance, const rasm_rhino_bend_constraint& row) -> std::expected<ON_BendFaceConstraint, values::Rhino_error> {
+auto constraint_of(const ON_BrepFace& face, double tolerance, const rhino_bend_constraint& row) -> std::expected<ON_BendFaceConstraint, values::Rhino_error> {
     ON_BendFaceConstraint held;
     return values::visit_enumerator(row.kind,
         values::Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_trim_curve>) -> std::expected<bool, values::Rhino_error> {
+            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_trim_curve>) -> std::expected<bool, values::Rhino_error> {
                 return values::build_from(
                     [&](const ON_BrepTrim& trim, const ON_Curve& curve) { return held.SetCurveConstraint(&trim, &curve, tolerance); }, trim_of(face, row), values::as<ON_Curve>(row.geometry));
             },
-            [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_trim_surface>) -> std::expected<bool, values::Rhino_error> {
+            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_trim_surface>) -> std::expected<bool, values::Rhino_error> {
                 return values::build_from([&](const ON_BrepTrim& trim, const ON_Surface& surface) { return held.SetSurfaceConstraint(&trim, &surface, tolerance); },
                     trim_of(face, row),
                     values::as<ON_Surface>(row.geometry));
             },
-            [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_side_curve>) -> std::expected<bool, values::Rhino_error> {
+            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_side_curve>) -> std::expected<bool, values::Rhino_error> {
                 return values::build_from(
                     [&](ON_Surface::ISO side, const ON_Curve& curve) { return held.SetSurfaceSideConstraint(side, &curve, tolerance); }, side_of(row), values::as<ON_Curve>(row.geometry));
             },
-            [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_side_surface>) -> std::expected<bool, values::Rhino_error> {
+            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_side_surface>) -> std::expected<bool, values::Rhino_error> {
                 return values::build_from(
                     [&](ON_Surface::ISO side, const ON_Surface& surface) { return held.SetSurfaceSideConstraint(side, &surface, tolerance); }, side_of(row), values::as<ON_Surface>(row.geometry));
             },
-            [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_point>) -> std::expected<bool, values::Rhino_error> {
+            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_point>) -> std::expected<bool, values::Rhino_error> {
                 return values::require(face.Domain(0).Includes(row.uv.x) && face.Domain(1).Includes(row.uv.y), values::Rhino_error::out_of_range)
                     .and_then([&] { return values::point_of(row.point); })
                     .transform([&](ON_3dPoint point) { return held.SetPointConstraint(row.uv.x, row.uv.y, point); });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_singular_side>) -> std::expected<bool, values::Rhino_error> {
+            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_singular_side>) -> std::expected<bool, values::Rhino_error> {
                 return values::build_from([&](ON_Surface::ISO side, ON_3dPoint point) { return held.SetSingularConstraint(side, point); }, side_of(row), values::point_of(row.point));
             },
-            [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_closed_side>) -> std::expected<bool, values::Rhino_error> {
+            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_closed_side>) -> std::expected<bool, values::Rhino_error> {
                 return side_of(row).transform([&](ON_Surface::ISO side) { return held.SetClosedSurfaceConstraint(side); });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_bend_constraint_kind_seam>) -> std::expected<bool, values::Rhino_error> {
+            [&](magic_enum::enum_constant<rhino_bend_constraint_kind_seam>) -> std::expected<bool, values::Rhino_error> {
                 return side_of(row).transform([&](ON_Surface::ISO side) { return held.SetSurfaceSeamFromEndsConstraint(side); });
             }
         })
@@ -240,15 +240,15 @@ auto constraint_of(const ON_BrepFace& face, double tolerance, const rasm_rhino_b
         .transform([&] { return held; });
 }
 
-auto pinned(const rasm_rhino_bend_constraint& row) -> bool { return row.kind == rasm_rhino_bend_constraint_kind_point; }
+auto pinned(const rhino_bend_constraint& row) -> bool { return row.kind == rhino_bend_constraint_kind_point; }
 
-auto miss_of(const ON_Surface& surface, const ON_NurbsSurface& bent, const rasm_rhino_bend_constraint& row) -> ON_3dVector {
+auto miss_of(const ON_Surface& surface, const ON_NurbsSurface& bent, const rhino_bend_constraint& row) -> ON_3dVector {
     ON_2dPoint at;
     const bool placed = surface.GetNurbFormParameterFromSurfaceParameter(row.uv.x, row.uv.y, &at.x, &at.y);
     return placed ? std::bit_cast<ON_3dPoint>(row.point) - bent.PointAt(at.x, at.y) : ON_3dVector::ZeroVector;
 }
 
-auto start_of(const ON_Surface& surface, std::span<const rasm_rhino_bend_constraint> rows) -> std::expected<ON_NurbsSurface, values::Rhino_error> {
+auto start_of(const ON_Surface& surface, std::span<const rhino_bend_constraint> rows) -> std::expected<ON_NurbsSurface, values::Rhino_error> {
     const auto knotted = [](ON_NurbsSurface& start, int direction, double at) static {
         return !start.Domain(direction).Includes(at, true)
                || std::ranges::contains(std::views::indices(start.KnotCount(direction)), at, [&start, direction](int index) { return start.Knot(direction, index); })
@@ -259,19 +259,19 @@ auto start_of(const ON_Surface& surface, std::span<const rasm_rhino_bend_constra
         return surface.GetNurbForm(start) > 0
                && (std::ranges::empty(pins)
                    || (start.IncreaseDegree(0, std::max(start.Degree(0), bend_degree)) && start.IncreaseDegree(1, std::max(start.Degree(1), bend_degree))))
-               && std::ranges::all_of(pins, [&](const rasm_rhino_bend_constraint& row) {
+               && std::ranges::all_of(pins, [&](const rhino_bend_constraint& row) {
                       ON_2dPoint at;
                       return surface.GetNurbFormParameterFromSurfaceParameter(row.uv.x, row.uv.y, &at.x, &at.y) && knotted(start, 0, at.x) && knotted(start, 1, at.y);
                   });
     });
 }
 
-auto bend_face(const ON_BrepFace& face, std::span<const rasm_rhino_bend_constraint> rows, double tolerance, double time_limit) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
+auto bend_face(const ON_BrepFace& face, std::span<const rhino_bend_constraint> rows, double tolerance, double time_limit) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
     ON_Brep staged{*face.Brep()};
     auto& bent = staged.m_F[face.m_face_index];
     const auto claimed = [rows](const ON_BrepTrim& trim) {
-        constexpr std::array by_trim{rasm_rhino_bend_constraint_kind_trim_curve, rasm_rhino_bend_constraint_kind_trim_surface};
-        return std::ranges::any_of(rows, [&trim, &by_trim](const rasm_rhino_bend_constraint& row) {
+        constexpr std::array by_trim{rhino_bend_constraint_kind_trim_curve, rhino_bend_constraint_kind_trim_surface};
+        return std::ranges::any_of(rows, [&trim, &by_trim](const rhino_bend_constraint& row) {
             return !pinned(row) && row.trim_or_side == (std::ranges::contains(by_trim, row.kind) ? trim.m_trim_index : static_cast<int>(trim.m_iso));
         });
     };
@@ -289,7 +289,7 @@ auto bend_face(const ON_BrepFace& face, std::span<const rasm_rhino_bend_constrai
         })
         .and_then([&](ON_NurbsSurface start) {
             const auto solved = [&] { return ON_BendBrepFace(bent, constraints, tolerance, time_limit, &start) == &start; };
-            return values::each(rows, [&](const rasm_rhino_bend_constraint& row) { return constraint_of(bent, tolerance, row).transform(append); })
+            return values::each(rows, [&](const rhino_bend_constraint& row) { return constraint_of(bent, tolerance, row).transform(append); })
                 .and_then([&] {
                     return values::each(held, [&](const ON_BrepTrim& trim) {
                         ON_BendFaceConstraint hold;
@@ -312,11 +312,11 @@ auto bend_face(const ON_BrepFace& face, std::span<const rasm_rhino_bend_constrai
 
 // --- [EDITS]
 
-auto perform_edit(const ON_Brep& brep, const rasm_rhino_brep_edit& edit, std::optional<bool&> complete) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
+auto perform_edit(const ON_Brep& brep, const rhino_brep_edit& edit, std::optional<bool&> complete) -> std::expected<std::unique_ptr<ON_Geometry>, values::Rhino_error> {
     bool whole{true};
     return values::visit_enumerator(edit.kind,
         values::Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_brep_edit_kind_collapse_edge>) {
+            [&](magic_enum::enum_constant<rhino_brep_edit_kind_collapse_edge>) {
                 const auto& [edge, vertex, close_gap, _] = edit.data.collapse;
                 return values::require(brep.Edge({ON_COMPONENT_INDEX::brep_edge, edge}) != nullptr && (vertex == -1 || brep.Vertex({ON_COMPONENT_INDEX::brep_vertex, vertex}) != nullptr),
                     values::Rhino_error::out_of_range)
@@ -324,19 +324,19 @@ auto perform_edit(const ON_Brep& brep, const rasm_rhino_brep_edit& edit, std::op
                         return staged(brep, [&](ON_Brep& edited) { return edited.CollapseEdge(edge, close_gap, vertex); });
                     });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_brep_edit_kind_disconnect_edge>) {
+            [&](magic_enum::enum_constant<rhino_brep_edit_kind_disconnect_edge>) {
                 return values::require(brep.Edge({ON_COMPONENT_INDEX::brep_edge, edit.data.edge}) != nullptr, values::Rhino_error::out_of_range).and_then([&] {
                     return staged(brep, [&](ON_Brep& edited) { return edited.DisconnectEdgeFaces(edit.data.edge); });
                 });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_brep_edit_kind_unnest>) {
+            [&](magic_enum::enum_constant<rhino_brep_edit_kind_unnest>) {
                 const auto& unnest = edit.data.unnest;
-                return values::enumerator_of(unnest.curves).and_then([&](rasm_rhino_unnest_curves curves) {
+                return values::enumerator_of(unnest.curves).and_then([&](rhino_unnest_curves curves) {
                     return staged(brep,
-                        [&](ON_Brep& edited) { return edited.RemoveNesting(unnest.extract_single_segments, curves != rasm_rhino_unnest_curves_trims, curves != rasm_rhino_unnest_curves_edges); });
+                        [&](ON_Brep& edited) { return edited.RemoveNesting(unnest.extract_single_segments, curves != rhino_unnest_curves_trims, curves != rhino_unnest_curves_edges); });
                 });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_brep_edit_kind_combine>) {
+            [&](magic_enum::enum_constant<rhino_brep_edit_kind_combine>) {
                 const auto& [vertex_marks, edge_marks, vertex_count, edge_count, tolerance] = edit.data.combine;
                 return values::build_from(
                     [&](std::span<const std::int32_t> vertices, std::span<const std::int32_t> edges, double accuracy) { return combine_topology(brep, vertices, edges, accuracy, whole); },
@@ -344,9 +344,9 @@ auto perform_edit(const ON_Brep& brep, const rasm_rhino_brep_edit& edit, std::op
                     values::elements_of(edge_marks, edge_count),
                     values::positive(tolerance));
             },
-            [&](magic_enum::enum_constant<rasm_rhino_brep_edit_kind_bend_face>) {
+            [&](magic_enum::enum_constant<rhino_brep_edit_kind_bend_face>) {
                 const auto& [constraints, constraint_count, tolerance, seconds, face, _] = edit.data.bend;
-                return values::build_from([&](const ON_BrepFace& bent, std::span<const rasm_rhino_bend_constraint> rows, double accuracy) { return bend_face(bent, rows, accuracy, seconds); },
+                return values::build_from([&](const ON_BrepFace& bent, std::span<const rhino_bend_constraint> rows, double accuracy) { return bend_face(bent, rows, accuracy, seconds); },
                     values::present(brep.Face({ON_COMPONENT_INDEX::brep_face, face}), values::Rhino_error::out_of_range),
                     values::elements_of(constraints, constraint_count),
                     values::positive(tolerance));
@@ -364,10 +364,10 @@ auto perform_edit(const ON_Brep& brep, const rasm_rhino_brep_edit& edit, std::op
 
 // --- [EDGE_CHAINS]
 
-extern "C" rasm_rhino_status rasm_rhino_edge_chain_read(
-    const void* brep, const rasm_rhino_edge_link* chain, size_t count, double normalized, rasm_rhino_tangent_direction direction, rasm_rhino_edge_tangents* tangents) noexcept {
+extern "C" rhino_status rhino_edge_chain_read(
+    const void* brep, const rhino_edge_link* chain, size_t count, double normalized, rhino_tangent_direction direction, rhino_edge_tangents* tangents) noexcept {
     return values::boundary(values::borrowed(tangents), [=] {
-        return values::build_from([&](const ON_Brep& source, std::span<const rasm_rhino_edge_link> links) { return chain_tangents(source, links, normalized, direction); },
+        return values::build_from([&](const ON_Brep& source, std::span<const rhino_edge_link> links) { return chain_tangents(source, links, normalized, direction); },
             values::as<ON_Brep>(brep),
             values::elements_of(chain, count));
     });
@@ -375,11 +375,11 @@ extern "C" rasm_rhino_status rasm_rhino_edge_chain_read(
 
 // --- [EDITS]
 
-extern "C" rasm_rhino_status rasm_rhino_brep_edit_apply(const void* brep, const rasm_rhino_brep_edit* edit, void* _Nullable* _Nonnull result, bool* _Nullable complete) noexcept {
+extern "C" rhino_status rhino_brep_edit_apply(const void* brep, const rhino_brep_edit* edit, void* _Nullable* _Nonnull result, bool* _Nullable complete) noexcept {
     std::ranges::for_each(values::borrowed(complete), [](bool& out) { out = false; });
     return values::boundary(
         values::borrowed(result),
-        [brep, complete](const rasm_rhino_brep_edit& stated) {
+        [brep, complete](const rhino_brep_edit& stated) {
             return values::build_from([&](const ON_Brep& source) { return perform_edit(source, stated, values::borrowed(complete)); }, values::as<ON_Brep>(brep));
         },
         values::borrowed(edit));

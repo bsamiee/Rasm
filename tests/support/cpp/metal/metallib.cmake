@@ -2,19 +2,19 @@ include_guard(GLOBAL)
 
 # --- [OPERATIONS] ----------------------------------------------------------------------
 
-function(rasm_test_metallib target)
-    cmake_parse_arguments(PARSE_ARGV 1 library "" "DEFINITION" "SOURCES;INCLUDE_TARGETS;INCLUDE_DIRS;OPTIONS")
+function(test_metallib target)
+    cmake_parse_arguments(PARSE_ARGV 1 library "" "DEFINITION" "SOURCES;INCLUDE_TARGETS;OPTIONS")
     if(library_UNPARSED_ARGUMENTS)
-        message(FATAL_ERROR "Unexpected arguments to rasm_test_metallib(${target}): ${library_UNPARSED_ARGUMENTS}")
+        message(FATAL_ERROR "Unexpected arguments to test_metallib(${target}): ${library_UNPARSED_ARGUMENTS}")
     endif()
     if(NOT TARGET ${target})
-        message(FATAL_ERROR "rasm_test_metallib(${target}) requires an existing consuming target")
+        message(FATAL_ERROR "test_metallib(${target}) requires an existing consuming target")
     endif()
     if(NOT library_SOURCES)
-        message(FATAL_ERROR "rasm_test_metallib(${target}) requires at least one Metal source file")
+        message(FATAL_ERROR "test_metallib(${target}) requires at least one Metal source file")
     endif()
     if(NOT CMAKE_OSX_DEPLOYMENT_TARGET)
-        message(FATAL_ERROR "rasm_test_metallib(${target}) requires CMAKE_OSX_DEPLOYMENT_TARGET")
+        message(FATAL_ERROR "test_metallib(${target}) requires CMAKE_OSX_DEPLOYMENT_TARGET")
     endif()
     set(metal_config "${CMAKE_SOURCE_DIR}/.config/metal.cfg")
     set(include_directories "")
@@ -22,16 +22,12 @@ function(rasm_test_metallib target)
         get_property(roots TARGET ${include_target} PROPERTY HEADER_DIRS)
         list(APPEND include_directories ${roots})
     endforeach()
-    foreach(root IN LISTS library_INCLUDE_DIRS)
-        cmake_path(ABSOLUTE_PATH root NORMALIZE OUTPUT_VARIABLE absolute)
-        list(APPEND include_directories "${absolute}")
-    endforeach()
     list(REMOVE_DUPLICATES include_directories)
     list(TRANSFORM include_directories PREPEND "-I" OUTPUT_VARIABLE include_flags)
 
     find_program(xcrun xcrun REQUIRED)
     get_property(metal_compiler GLOBAL PROPERTY rasm_test_metal_compiler)
-    get_property(metal_version GLOBAL PROPERTY rasm_test_metal_version)
+    get_property(metal_version GLOBAL PROPERTY test_metal_version)
     if(NOT metal_compiler OR NOT metal_version)
         execute_process(
             COMMAND "${xcrun}" -sdk macosx --find metal
@@ -46,7 +42,7 @@ function(rasm_test_metallib target)
             COMMAND_ERROR_IS_FATAL ANY
         )
         set_property(GLOBAL PROPERTY rasm_test_metal_compiler "${metal_compiler}")
-        set_property(GLOBAL PROPERTY rasm_test_metal_version "${metal_version}")
+        set_property(GLOBAL PROPERTY test_metal_version "${metal_version}")
     endif()
     set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${metal_compiler}")
     set(deployment "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
@@ -79,7 +75,7 @@ function(rasm_test_metallib target)
             OUTPUT "${air}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${air_dir}"
             COMMAND ${metal_compile} ${include_flags} -MMD -MF "${depfile}" -MQ "${air}" -c "${unit}" -o "${air}"
-            DEPENDS "${unit}" "${compile_inputs}" "${metal_compiler}"
+            DEPENDS "${unit}" "${metal_config}" "${compile_inputs}" "${metal_compiler}"
             DEPFILE "${depfile}"
             COMMAND_EXPAND_LISTS
             VERBATIM
@@ -99,7 +95,7 @@ function(rasm_test_metallib target)
     add_custom_target(${metallib} DEPENDS "${output}" SOURCES ${units} "${metal_config}")
 
     if(NOT library_DEFINITION)
-        set(library_DEFINITION RASM_TEST_METALLIB)
+        set(library_DEFINITION TEST_METALLIB)
     endif()
     target_sources(${target} PRIVATE FILE_SET generated_artifacts TYPE SOURCES BASE_DIRS "${CMAKE_CURRENT_BINARY_DIR}" FILES "${output}")
     target_compile_definitions(${target} PRIVATE "${library_DEFINITION}=\"${output}\"")

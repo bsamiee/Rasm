@@ -7,6 +7,11 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Color">
+        <PackageReference Include="Wacton.Unicolour" />
+        <PackageReference Include="Wacton.Unicolour.Datasets" />
+    </ItemGroup>
+
     <ItemGroup Label="Time">
         <PackageReference Include="NodaTime" />
     </ItemGroup>

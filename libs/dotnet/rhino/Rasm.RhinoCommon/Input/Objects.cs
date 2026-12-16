@@ -55,10 +55,10 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
             static () => new GetObject(),
             (getter, _) =>
                 from set in IO.lift(() => Settings.Iter(setting => setting(getter)))
-                from guided in when(IgnoresHistoryDependents || TimesOutAtOnce, IO.lift(() => Guide.Guided(getter, new rasm_rhino_getter_guide {
-                    flags = (IgnoresHistoryDependents ? rasm_rhino_guide_flags.ignores_history_dependents : rasm_rhino_guide_flags.none)
-                        | (TimesOutAtOnce ? rasm_rhino_guide_flags.immediate_timeout : rasm_rhino_guide_flags.none),
-                    kind = rasm_rhino_getter_kind.@object,
+                from guided in when(IgnoresHistoryDependents || TimesOutAtOnce, IO.lift(() => Guide.Guided(getter, new rhino_getter_guide {
+                    flags = (IgnoresHistoryDependents ? rhino_guide_flags.ignores_history_dependents : rhino_guide_flags.none)
+                        | (TimesOutAtOnce ? rhino_guide_flags.immediate_timeout : rhino_guide_flags.none),
+                    kind = rhino_getter_kind.@object,
                 }))).As()
                 from result in IO.lift(() => getter.GetMultiple(
                     Minimum.IfNone(0),

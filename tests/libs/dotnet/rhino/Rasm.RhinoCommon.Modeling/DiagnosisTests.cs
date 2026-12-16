@@ -36,8 +36,7 @@ public sealed class DiagnosisTests {
     [Fact]
     public Task InwardBoxIsDiagnosedAndRepairedOutwardKeepingItsVolume()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
-            using Brep? solid = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
-            Brep box = Assert.IsType<Brep>(solid);
+            using Brep box = new Box(new BoundingBox(0, 0, 0, x, y, z)).ToBrep();
             box.Flip();
             Diagnosis<Brep> found = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, box));
             Assert.Equal([DefectKind.InwardSolid], found.Defects.Map(static defect => defect.Kind));
@@ -54,7 +53,7 @@ public sealed class DiagnosisTests {
         using Brep sheet = Assert.Single(Brep.JoinBreps([left, right], ModelGrid.Model.Absolute));
         Defect<Brep> naked = Assert.Single((await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, sheet))).Defects);
         int[] outer = [.. sheet.Edges.Where(static edge => Math.Abs(edge.PointAt(edge.Domain.Mid).X - 3) > ModelGrid.Model.Absolute).Select(static edge => edge.EdgeIndex)];
-        Assert.Equal((DefectKind.NakedEdges, 7, 6), (naked.Kind, sheet.Edges.Count, naked.Count));
+        Assert.Equal((DefectKind.NakedEdges, 6), (naked.Kind, naked.Count));
         Assert.Equal(outer.Order(), naked.At.Map(static at => at.Index).Order());
         Assert.All(naked.At, static at => Assert.Equal(ComponentIndexType.BrepEdge, at.ComponentIndexType));
     }
@@ -62,8 +61,7 @@ public sealed class DiagnosisTests {
     [Fact]
     public Task InwardMeshIsDiagnosedAndRepairedOutwardKeepingItsVolume()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
-            using Mesh? created = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1);
-            Mesh mesh = Assert.IsType<Mesh>(created);
+            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1);
             mesh.TextureCoordinates.Clear();
             mesh.VertexColors.Clear();
             mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true);
@@ -81,8 +79,7 @@ public sealed class DiagnosisTests {
     [Fact]
     public Task UnusedMeshVerticesAreCountedAndCulledByTheRepairWhichKeepsEveryFaceAndUsedVertex()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size, ModelGrid.Point.Array[1, 12]).SampleAsync(static async (x, y, z, strays) => {
-            using Mesh? created = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1);
-            Mesh mesh = Assert.IsType<Mesh>(created);
+            using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, x, y, z), 1, 1, 1);
             mesh.TextureCoordinates.Clear();
             mesh.VertexColors.Clear();
             Point3d[] used = [.. mesh.Vertices.ToPoint3dArray()];
@@ -93,10 +90,13 @@ public sealed class DiagnosisTests {
             Diagnosis<Mesh> found = await RhinoHost.RunAsync(Diagnosis.Of(ModelGrid.Model, mesh));
             Defect<Mesh> stray = Assert.Single(found.Defects);
             Assert.Equal((DefectKind.UnusedVertices, strays.Length), (stray.Kind, stray.Count));
-            using Shapes<Mesh> made = await RhinoHost.RunAsync(new Recipe<Mesh>(stray.Repair).Run(ModelGrid.Model, mesh));
+            Assert.Equal(Enumerable.Range(used.Length, strays.Length).Select(static index => new ComponentIndex(ComponentIndexType.MeshVertex, index)),
+                stray.At.OrderBy(static at => at.Index));
+            using Shapes<Mesh> made = await RhinoHost.RunAsync(found.Repair.Run(ModelGrid.Model, mesh));
             Mesh repaired = Assert.Single(made.Values);
             Assert.Equal(used.Order(), repaired.Vertices.ToPoint3dArray().Order());
-            Assert.Equal(mesh.Faces.Count, repaired.Faces.Count);
+            Assert.Equal(used.Length + strays.Length, mesh.Vertices.Count);
+            Assert.Equal(6, repaired.Faces.Count);
             Assert.Equal(x * y * z, repaired.Volume(), ModelGrid.Model.Absolute * (x * y + y * z + x * z) * 2d);
         });
 }

@@ -11,91 +11,91 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef uint32_t rasm_rhino_object_type;
+typedef uint32_t rhino_object_type;
 
-typedef uint32_t rasm_rhino_pixel_format;
+typedef uint32_t rhino_pixel_format;
 
-typedef enum rasm_rhino_subd_location : uint8_t { rasm_rhino_subd_location_unset, rasm_rhino_subd_location_control_net, rasm_rhino_subd_location_surface } rasm_rhino_subd_location;
+typedef enum rhino_subd_location : uint8_t { rhino_subd_location_unset, rhino_subd_location_control_net, rhino_subd_location_surface } rhino_subd_location;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 // --- [GEOMETRY]
 
-typedef struct rasm_rhino_point {
+typedef struct rhino_point {
     double x;
     double y;
     double z;
-} rasm_rhino_point;
+} rhino_point;
 
-typedef struct rasm_rhino_vector {
+typedef struct rhino_vector {
     double x;
     double y;
     double z;
-} rasm_rhino_vector;
+} rhino_vector;
 
-typedef struct rasm_rhino_vector2d {
+typedef struct rhino_vector2d {
     double x;
     double y;
-} rasm_rhino_vector2d;
+} rhino_vector2d;
 
-typedef struct rasm_rhino_interval {
+typedef struct rhino_interval {
     double t0;
     double t1;
-} rasm_rhino_interval;
+} rhino_interval;
 
-typedef struct rasm_rhino_bounding_box {
-    rasm_rhino_point min;
-    rasm_rhino_point max;
-} rasm_rhino_bounding_box;
+typedef struct rhino_bounding_box {
+    rhino_point min;
+    rhino_point max;
+} rhino_bounding_box;
 
-typedef struct rasm_rhino_line {
-    rasm_rhino_point from;
-    rasm_rhino_point to;
-} rasm_rhino_line;
+typedef struct rhino_line {
+    rhino_point from;
+    rhino_point to;
+} rhino_line;
 
-typedef struct rasm_rhino_plane {
-    rasm_rhino_point origin;
-    rasm_rhino_vector xaxis;
-    rasm_rhino_vector yaxis;
-    rasm_rhino_vector zaxis;
+typedef struct rhino_plane {
+    rhino_point origin;
+    rhino_vector xaxis;
+    rhino_vector yaxis;
+    rhino_vector zaxis;
     double equation[4];
-} rasm_rhino_plane;
+} rhino_plane;
 
-typedef struct rasm_rhino_xform {
+typedef struct rhino_xform {
     double xform[16];
-} rasm_rhino_xform;
+} rhino_xform;
 
-typedef struct rasm_rhino_circle {
-    rasm_rhino_plane plane;
+typedef struct rhino_circle {
+    rhino_plane plane;
     double radius;
-} rasm_rhino_circle;
+} rhino_circle;
 
-typedef struct rasm_rhino_arc {
-    rasm_rhino_plane plane;
+typedef struct rhino_arc {
+    rhino_plane plane;
     double radius;
-    rasm_rhino_interval angle;
-} rasm_rhino_arc;
+    rhino_interval angle;
+} rhino_arc;
 
-typedef struct rasm_rhino_ellipse {
-    rasm_rhino_plane plane;
+typedef struct rhino_ellipse {
+    rhino_plane plane;
     double radius1;
     double radius2;
-} rasm_rhino_ellipse;
+} rhino_ellipse;
 
-typedef struct rasm_rhino_sphere {
-    rasm_rhino_plane plane;
+typedef struct rhino_sphere {
+    rhino_plane plane;
     double radius;
-} rasm_rhino_sphere;
+} rhino_sphere;
 
-typedef struct rasm_rhino_cylinder {
-    rasm_rhino_circle circle;
+typedef struct rhino_cylinder {
+    rhino_circle circle;
     double height1;
     double height2;
-} rasm_rhino_cylinder;
+} rhino_cylinder;
 
 // --- [MESHING]
 
-typedef struct rasm_rhino_mesh_parameters {
+typedef struct rhino_mesh_parameters {
     double tolerance;
     double relative_tolerance;
     double minimum_tolerance;
@@ -109,7 +109,7 @@ typedef struct rasm_rhino_mesh_parameters {
     int32_t grid_max_count;
     uint32_t texture_range;
     uint32_t subd_density;
-    rasm_rhino_subd_location subd_location;
+    rhino_subd_location subd_location;
     bool subd_absolute;
     bool jagged_seams;
     bool refine;
@@ -117,112 +117,112 @@ typedef struct rasm_rhino_mesh_parameters {
     bool compute_curvature;
     bool closed_object_post_process;
     bool double_precision;
-} rasm_rhino_mesh_parameters;
+} rhino_mesh_parameters;
 
 // --- [OBJECTS]
 
-typedef struct rasm_rhino_uuid {
+typedef struct rhino_uuid {
     uint32_t data1;
     uint16_t data2;
     uint16_t data3;
     uint8_t data4[8];
-} rasm_rhino_uuid;
+} rhino_uuid;
 
-typedef struct rasm_rhino_object {
+typedef struct rhino_object {
     uint32_t document;
-    rasm_rhino_uuid id;
-} rasm_rhino_object;
+    rhino_uuid id;
+} rhino_object;
 
-typedef struct rasm_rhino_component_index {
+typedef struct rhino_component_index {
     int32_t type;
     int32_t index;
-} rasm_rhino_component_index;
+} rhino_component_index;
 
-typedef struct rasm_rhino_object_component {
-    rasm_rhino_object object;
-    rasm_rhino_component_index component;
-} rasm_rhino_object_component;
+typedef struct rhino_object_component {
+    rhino_object object;
+    rhino_component_index component;
+} rhino_object_component;
 
 // --- [TEXT]
 
-typedef struct rasm_rhino_text {
+typedef struct rhino_text {
     const uint16_t* _Nullable units;
     size_t count;
-} rasm_rhino_text;
+} rhino_text;
 
-typedef struct rasm_rhino_text_pair {
-    rasm_rhino_text key;
-    rasm_rhino_text value;
-} rasm_rhino_text_pair;
+typedef struct rhino_text_pair {
+    rhino_text key;
+    rhino_text value;
+} rhino_text_pair;
 
 // --- [ARCHIVES]
 
-typedef struct rasm_rhino_archive {
+typedef struct rhino_archive {
     const uint8_t* _Nullable data;
     size_t count;
     int32_t version;
     uint32_t opennurbs;
-} rasm_rhino_archive;
+} rhino_archive;
 
 // --- [PIXELS]
 
-typedef struct rasm_rhino_color {
+typedef struct rhino_color {
     uint32_t argb;
-} rasm_rhino_color;
+} rhino_color;
 
-typedef struct rasm_rhino_screen_point {
+typedef struct rhino_screen_point {
     int32_t x;
     int32_t y;
-} rasm_rhino_screen_point;
+} rhino_screen_point;
 
-typedef struct rasm_rhino_region {
+typedef struct rhino_region {
     int32_t x;
     int32_t y;
     int32_t width;
     int32_t height;
-} rasm_rhino_region;
+} rhino_region;
 
-typedef struct rasm_rhino_pixels {
+typedef struct rhino_pixels {
     void* _Nullable data;
     size_t length;
     size_t stride;
-    rasm_rhino_region region;
-    rasm_rhino_pixel_format format;
+    rhino_region region;
+    rhino_pixel_format format;
     uint32_t pixel_size;
     bool bottom_up;
     uint8_t reserved[7];
-} rasm_rhino_pixels;
+} rhino_pixels;
 
 // --- [ROWS]
 
-typedef struct rasm_rhino_rows {
+typedef struct rhino_rows {
     void* _Nullable context;
     void (*receive)(void* _Nullable context, const void* _Nullable rows, size_t count);
-} rasm_rhino_rows;
+} rhino_rows;
 
 // --- [CANCELLATION]
 
-typedef struct rasm_rhino_cancellation {
+typedef struct rhino_cancellation {
     void* _Nullable context;
     bool (*_Nullable requested)(void* _Nullable context);
-} rasm_rhino_cancellation;
+} rhino_cancellation;
 
 // --- [HANDLES]
 
-typedef struct rasm_rhino_range {
+typedef struct rhino_range {
     uint32_t first;
     uint32_t count;
-} rasm_rhino_range;
+} rhino_range;
 
-typedef struct rasm_rhino_handle {
+typedef struct rhino_handle {
     uint32_t index;
     uint32_t generation;
     uint32_t pool;
-} rasm_rhino_handle;
+} rhino_handle;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-typedef struct rasm_rhino_session rasm_rhino_session;
+typedef struct rhino_session rhino_session;
 
 #pragma clang assume_nonnull end
 

@@ -29,7 +29,7 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
         await RhinoHost.RunAsync(RhinoHost.Native(
             from block in use(static () => Brep.CreateFromBox(new BoundingBox(new Point3d(1, 1, 2), new Point3d(5, 3, 4))))
             from slab in use(static () => Brep.CreateFromBox(new BoundingBox(new Point3d(-8, -6, 0), new Point3d(8, 6, 1))))
-            from view in use(IO.lift(() => doc.Views.Add(nameof(DepthReadingTests), DefinedViewportProjection.Top, new Rectangle(0, 0, 460, 320), floating: true)), static held => held.Close())
+            from view in RhinoHost.View(doc, nameof(DepthReadingTests), DefinedViewportProjection.Top, new Size(460, 320))
             let port = view.ActiveViewport
             from drawn in IO.lift(() => {
                 Assert.NotEqual(Guid.Empty, doc.Objects.AddBrep(block));
@@ -79,6 +79,31 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
     }
 
 #if !WINDOWS
+    [Fact]
+    public async Task DepthShadingMakesTheNearestSurfaceWhiteAndDistinguishesDistantHitsFromEmptySpace() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            from view in RhinoHost.View(doc, nameof(DepthReadingTests), DefinedViewportProjection.Top, new Size(320, 240))
+            let port = view.MainViewport
+            from near in use(static () => Brep.CreateFromBox(new BoundingBox(-5, -2, 1, -1, 2, 4)))
+            from far in use(static () => Brep.CreateFromBox(new BoundingBox(1, -2, 0, 5, 2, 1)))
+            from zoomed in IO.lift(() => Assert.True(port.ZoomBoundingBox(new BoundingBox(-7, -4, 0, 7, 4, 4))))
+            from projection in use(() => new ViewportInfo(port))
+            let pixels = Seq(-3, 3, 0).Map(x => port.WorldToClient(new Point3d(x, 0, 0)))
+                .Map(static at => new System.Drawing.Point((int)at.X, (int)at.Y)).Strict()
+            let scene = new DepthSource.Computed(projection, [new DepthObject(1, near), new DepthObject(2, far)], port.Size) { Workers = Some(3) }
+            from observed in DepthReading.Read(doc, scene, reading =>
+                from samples in reading.Samples(pixels)
+                from gray in use(reading.Grayscale)
+                from shaded in IO.lift(() => {
+                    Assert.Equal(Seq(true, true, false), samples.Map(static row => row.World.IsValid));
+                    Assert.Equal(Seq(Color.White.ToArgb(), Color.Black.ToArgb(), Color.Black.ToArgb()),
+                        pixels.Map(pixel => gray.GetPixel(pixel.X, pixel.Y).ToArgb()));
+                })
+                select unit)
+            select unit));
+    }
+
     [Fact]
     public async Task ACroppedReadRejectsTheFirstPixelOutsideTheCropEvenInsideTheFrame() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);

@@ -1,4 +1,5 @@
 using System.Drawing;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -20,16 +21,16 @@ public closed record AnalysisDefinition(LocalizeStringPair Name) {
             Wireframe => VisualAnalysisMode.AnalysisStyle.Wireframe,
         };
 
-    internal Action<RhinoObject, DisplayPipelineAttributes> Prepared
-        => this switch {
-            FalseColor => static (_, attributes) => attributes.ShadeVertexColors = true,
-            Texture { SetUp: var setUp } => (found, attributes) => setUp(found)(attributes),
-            Wireframe => static (_, _) => { },
-        };
+    public sealed record FalseColor(LocalizeStringPair Name, Action<RhinoObject, int, Mesh, Span<double>> Measure, Func<FalseColorScale> Scale) : AnalysisDefinition(Name) {
+        internal Fin<Unit> Paint(RhinoObject obj, Mesh mesh, int index, Func<double, Color> color)
+            => Try.lift(() => {
+                double[] values = new double[mesh.Vertices.Count];
+                Measure(obj, index, mesh, values);
+                return mesh.VertexColors.SetColors(System.Array.ConvertAll(values, color.Invoke));
+            }).Run().Bind(accepted => Fault.Unless(accepted, RhinoReason.Declined, obj.Id, index));
+    }
 
-    public sealed record FalseColor(LocalizeStringPair Name, Action<RhinoObject, int, Mesh, Span<double>> Measure, Func<FalseColorScale> Scale) : AnalysisDefinition(Name);
-
-    public sealed record Texture(LocalizeStringPair Name, Func<RhinoObject, Action<DisplayPipelineAttributes>> SetUp) : AnalysisDefinition(Name);
+    public sealed record Texture(LocalizeStringPair Name, Action<RhinoObject, DisplayPipelineAttributes> SetUp) : AnalysisDefinition(Name);
 
     public sealed record Wireframe(LocalizeStringPair Name) : AnalysisDefinition(Name) {
         public Option<Action<RhinoObject, DisplayPipeline>> DrawObject { get; init; }
@@ -44,21 +45,25 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     // --- [STATE]
 
     private readonly AnalysisDefinition _definition;
-    private readonly Action<CurveObject, DisplayPipeline> _drawCurve;
-    private readonly Action<RhinoObject, DisplayPipeline> _drawObject;
-    private readonly Action<RhinoObject, GeometryBase, DisplayPipeline> _drawGeometry;
-    private readonly Atom<Option<(FalseColorScale Scale, Lazy<Fin<Func<double, Color>>> Table)>> _table = Atom(Option<(FalseColorScale Scale, Lazy<Fin<Func<double, Color>>> Table)>.None);
+    private readonly Action<RhinoObject, DisplayPipelineAttributes> _prepare;
+    private readonly Action<CurveObject, DisplayPipeline> _curve;
+    private readonly Action<RhinoObject, DisplayPipeline> _object;
+    private readonly Action<RhinoObject, GeometryBase, DisplayPipeline> _geometry;
+    private readonly Atom<Option<(FalseColorScale Scale, Lazy<Fin<Func<double, Color>>> Table)>> _table =
+        Atom(Option<(FalseColorScale Scale, Lazy<Fin<Func<double, Color>>> Table)>.None);
 
     protected DefinedAnalysisMode() {
         _definition = TSelf.Definition;
-        Option<AnalysisDefinition.Wireframe> wires = _definition switch {
-            AnalysisDefinition.Wireframe wireframe => Some(wireframe),
-            AnalysisDefinition.FalseColor or AnalysisDefinition.Texture => None,
+        _prepare = _definition switch {
+            AnalysisDefinition.FalseColor => static (_, attributes) => attributes.ShadeVertexColors = true,
+            AnalysisDefinition.Texture texture => texture.SetUp,
+            AnalysisDefinition.Wireframe => base.SetUpDisplayAttributes,
         };
-        Option<Action<RhinoObject, DisplayPipeline>> drawObject = wires.Bind(static held => held.DrawObject);
-        _drawCurve = drawObject.Match<Action<CurveObject, DisplayPipeline>>(Some: static draw => draw, None: () => base.DrawCurveObject);
-        _drawObject = drawObject.IfNone(static (_, _) => { });
-        _drawGeometry = wires.Bind(static held => held.DrawGeometry).IfNone(static (_, _, _) => { });
+        Option<AnalysisDefinition.Wireframe> wires = Optional(_definition as AnalysisDefinition.Wireframe);
+        Option<Action<RhinoObject, DisplayPipeline>> draw = wires.Bind(static mode => mode.DrawObject);
+        _curve = draw.Match<Action<CurveObject, DisplayPipeline>>(Some: static action => action, None: () => base.DrawCurveObject);
+        _object = draw.IfNone(static (_, _) => { });
+        _geometry = wires.Bind(static mode => mode.DrawGeometry).IfNone(static (_, _, _) => { });
     }
 
     // --- [DEFINITIONS]
@@ -74,16 +79,15 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     // --- [APPEARANCE]
 
-    protected sealed override void SetUpDisplayAttributes(RhinoObject obj, DisplayPipelineAttributes attributes) => _definition.Prepared(obj, attributes);
+    protected sealed override void SetUpDisplayAttributes(RhinoObject obj, DisplayPipelineAttributes attributes) => _prepare(obj, attributes);
 
     protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes)
         => _ = (_definition switch {
-            AnalysisDefinition.FalseColor mode => Tabulated(mode.Scale()).Map(color => toSeq(meshes.Index()).Iter(row => Optional(row.Item).Iter(mesh => {
-                double[] values = new double[mesh.Vertices.Count];
-                mode.Measure(obj, row.Index, mesh, values);
-                _ = mesh.VertexColors.SetColors(System.Array.ConvertAll(values, color.Invoke));
-            }))),
-            AnalysisDefinition.Texture or AnalysisDefinition.Wireframe => unit,
+            AnalysisDefinition.FalseColor mode => Try.lift(mode.Scale).Run().Bind(Tabulated)
+                .Bind(color => Products.Each(toSeq(meshes), (mesh, index) => mesh is null
+                    ? Fin.Fail<Unit>(Fault.Of(RhinoReason.Missing, obj.Id, index))
+                    : mode.Paint(obj, mesh, index, color))).Map(static _ => unit),
+            AnalysisDefinition.Texture or AnalysisDefinition.Wireframe => Fin.Succ(unit),
         }).IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));
 
     private Fin<Func<double, Color>> Tabulated(FalseColorScale scale)
@@ -92,23 +96,23 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
 
     // --- [DRAWING]
 
-    protected sealed override void DrawCurveObject(CurveObject curve, DisplayPipeline pipeline) => _drawCurve(curve, pipeline);
+    protected sealed override void DrawCurveObject(CurveObject curve, DisplayPipeline pipeline) => _curve(curve, pipeline);
 
-    protected sealed override void DrawBrepObject(BrepObject brep, DisplayPipeline pipeline) => _drawObject(brep, pipeline);
+    protected sealed override void DrawBrepObject(BrepObject brep, DisplayPipeline pipeline) => _object(brep, pipeline);
 
-    protected sealed override void DrawExtrusionObject(ExtrusionObject extrusion, DisplayPipeline pipeline) => _drawObject(extrusion, pipeline);
+    protected sealed override void DrawExtrusionObject(ExtrusionObject extrusion, DisplayPipeline pipeline) => _object(extrusion, pipeline);
 
-    protected sealed override void DrawMeshObject(MeshObject mesh, DisplayPipeline pipeline) => _drawObject(mesh, pipeline);
+    protected sealed override void DrawMeshObject(MeshObject mesh, DisplayPipeline pipeline) => _object(mesh, pipeline);
 
-    protected sealed override void DrawSubDObject(SubDObject subd, DisplayPipeline pipeline) => _drawObject(subd, pipeline);
+    protected sealed override void DrawSubDObject(SubDObject subd, DisplayPipeline pipeline) => _object(subd, pipeline);
 
-    protected sealed override void DrawPointObject(PointObject point, DisplayPipeline pipeline) => _drawObject(point, pipeline);
+    protected sealed override void DrawPointObject(PointObject point, DisplayPipeline pipeline) => _object(point, pipeline);
 
-    protected sealed override void DrawPointCloudObject(PointCloudObject pointCloud, DisplayPipeline pipeline) => _drawObject(pointCloud, pipeline);
+    protected sealed override void DrawPointCloudObject(PointCloudObject pointCloud, DisplayPipeline pipeline) => _object(pointCloud, pipeline);
 
-    protected sealed override void DrawMesh(RhinoObject obj, Mesh mesh, DisplayPipeline pipeline) => _drawGeometry(obj, mesh, pipeline);
+    protected sealed override void DrawMesh(RhinoObject obj, Mesh mesh, DisplayPipeline pipeline) => _geometry(obj, mesh, pipeline);
 
-    protected sealed override void DrawNurbsCurve(RhinoObject obj, NurbsCurve curve, DisplayPipeline pipeline) => _drawGeometry(obj, curve, pipeline);
+    protected sealed override void DrawNurbsCurve(RhinoObject obj, NurbsCurve curve, DisplayPipeline pipeline) => _geometry(obj, curve, pipeline);
 
-    protected sealed override void DrawNurbsSurface(RhinoObject obj, NurbsSurface surface, DisplayPipeline pipeline) => _drawGeometry(obj, surface, pipeline);
+    protected sealed override void DrawNurbsSurface(RhinoObject obj, NurbsSurface surface, DisplayPipeline pipeline) => _geometry(obj, surface, pipeline);
 }

@@ -41,8 +41,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     // --- [TOOLBAR]
 
-    private static Presentation Presented(string name, string caption, string help, string icon)
-        => new(name) { Caption = caption, Help = help, Icon = new IconResource.Embedded(typeof(ArchesPlugIn).Assembly, $"{icon}.svg") };
+    internal static IconResource Icon(string name) => new IconResource.Embedded(typeof(ArchesPlugIn).Assembly, $"{name}.svg");
 
     private static Seq<CommandItem<Macro>> Items(ArchFamily family)
         => (PropertyItems.Of(ArchPlacement.Definitions[family], ArchPlacement.Type) with {
@@ -50,12 +49,9 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
             Stops = family.Types,
             Alternate = [ArchPlacement.BothSides.To(value: true)],
             AlternateHelp = static (shown, _) => $"{shown.Caption}, from the middle of its span",
-            Presented = static type => Presented(type.Key, type.Title, type.Help, type.Key),
-            Whole = Presented(family.Key, family.Title, $"{family.Title} Arch: {family.Forms}", family.Types[0].Key),
+            Presented = static type => new(type.Key) { Caption = type.Title, Help = type.Help, Icon = Icon(type.Key) },
+            Whole = ArchPlacement.Definitions[family].Presentation,
         }).Groups.Flatten();
-
-    private static CommandItem<Macro> Button(CommandDefinition command, string name, string help)
-        => new CommandItem<Macro>.Run(Presented(command.EnglishName, name, help, name), Macro.Of(command));
 
     // --- [PLUG_IN]
 
@@ -69,11 +65,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Toolbars = new RuiFile {
             Containers = [new ToolbarContainer(new Presentation(nameof(Arches)), IterableNE.create(new ToolbarTab(new ToolbarDefinition(new Presentation(nameof(Arches)), [
                 .. toSeq(ArchFamily.Items.GroupBy(static family => family.Group)).Map(static group => toSeq(group).Bind(Items).Strict()),
-                [
-                    Button(ArchEditing.Edit, "Edit", "Edit arches by typing their values"),
-                    Button(WallOpening.Definition, "Opening", "Cut a wall with the arches that stand in it"),
-                    Button(ArchEditing.Stones, "Stones", "Make every stone its own solid, numbered from the left foot"),
-                ],
+                [ArchEditing.Edit.Item, WallOpening.Definition.Item, ArchEditing.Stones.Item],
             ]))))],
         },
     };

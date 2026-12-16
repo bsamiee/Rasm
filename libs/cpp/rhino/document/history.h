@@ -14,80 +14,80 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_rhino_history_value_kind : uint32_t {
-    rasm_rhino_history_value_kind_geometries,
-    rasm_rhino_history_value_kind_transforms,
-    rasm_rhino_history_value_kind_bools,
-    rasm_rhino_history_value_kind_points,
-    rasm_rhino_history_value_kind_vectors,
-    rasm_rhino_history_value_kind_colors,
-    rasm_rhino_history_value_kind_strings,
-    rasm_rhino_history_value_kind_poly_edges,
-    rasm_rhino_history_value_kind_subd_edge_chains
-} rasm_rhino_history_value_kind;
+typedef enum rhino_history_value_kind : uint32_t {
+    rhino_history_value_kind_geometries,
+    rhino_history_value_kind_transforms,
+    rhino_history_value_kind_bools,
+    rhino_history_value_kind_points,
+    rhino_history_value_kind_vectors,
+    rhino_history_value_kind_colors,
+    rhino_history_value_kind_strings,
+    rhino_history_value_kind_poly_edges,
+    rhino_history_value_kind_subd_edge_chains
+} rhino_history_value_kind;
 
-typedef enum rasm_rhino_history_action : uint32_t { rasm_rhino_history_action_command, rasm_rhino_history_action_drag } rasm_rhino_history_action;
+typedef enum rhino_history_action : uint32_t { rhino_history_action_command, rhino_history_action_drag } rhino_history_action;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_rhino_curve_proxy {
-    rasm_rhino_object_component curve;
+typedef struct rhino_curve_proxy {
+    rhino_object_component curve;
     uint32_t reserved0;
-    rasm_rhino_interval real_curve;
-    rasm_rhino_interval sub_curve;
-    rasm_rhino_interval proxy;
-    rasm_rhino_interval segment_edge;
-    rasm_rhino_interval segment_trim;
+    rhino_interval real_curve;
+    rhino_interval sub_curve;
+    rhino_interval proxy;
+    rhino_interval segment_edge;
+    rhino_interval segment_trim;
     bool reversed;
     uint8_t reserved1[7];
-} rasm_rhino_curve_proxy;
+} rhino_curve_proxy;
 
-typedef struct rasm_rhino_poly_edge {
-    const rasm_rhino_curve_proxy* segments;
+typedef struct rhino_poly_edge {
+    const rhino_curve_proxy* segments;
     const double* parameters;
     size_t segment_count;
     size_t parameter_count;
     int32_t evaluation_mode;
     uint32_t reserved;
-} rasm_rhino_poly_edge;
+} rhino_poly_edge;
 
-typedef struct rasm_rhino_subd_edge_chain {
-    rasm_rhino_object subd;
+typedef struct rhino_subd_edge_chain {
+    rhino_object subd;
     uint32_t reserved;
     const int32_t* edges;
     size_t count;
-} rasm_rhino_subd_edge_chain;
+} rhino_subd_edge_chain;
 
-typedef struct rasm_rhino_history_relation {
+typedef struct rhino_history_relation {
     bool missing_antecedents;
     bool descendant;
     bool antecedent;
     uint8_t reserved;
-} rasm_rhino_history_relation;
+} rhino_history_relation;
 
-typedef struct rasm_rhino_undo_result {
+typedef struct rhino_undo_result {
     size_t remaining_bytes;
     int32_t records_removed;
     uint32_t reserved;
-} rasm_rhino_undo_result;
+} rhino_undo_result;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_values_read(uint32_t document, rasm_rhino_uuid record, rasm_rhino_history_value_kind kind, int32_t slot, rasm_rhino_rows values);
+[[gnu::nothrow]] rhino_status rhino_history_values_read(uint32_t document, rhino_uuid record, rhino_history_value_kind kind, int32_t slot, rhino_rows values);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_values_write(void* record, rasm_rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count);
+[[gnu::nothrow]] rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_relation_read(rasm_rhino_object object, rasm_rhino_uuid other, rasm_rhino_history_relation* relation);
+[[gnu::nothrow]] rhino_status rhino_history_relation_read(rhino_object object, rhino_uuid other, rhino_history_relation* relation);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_breaks_count(bool resets, int32_t* count);
+[[gnu::nothrow]] rhino_status rhino_history_breaks_count(bool resets, int32_t* count);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_breaks_report(uint32_t document, rasm_rhino_history_action action, rasm_rhino_uuid command);
+[[gnu::nothrow]] rhino_status rhino_history_breaks_report(uint32_t document, rhino_history_action action, rhino_uuid command);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_replay(uint32_t document);
+[[gnu::nothrow]] rhino_status rhino_history_replay(uint32_t document);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_history_result_update(void* results, int32_t index, const void* geometry);
+[[gnu::nothrow]] rhino_status rhino_history_result_update(void* results, int32_t index, const void* geometry);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_undo_cull(uint32_t document, uint32_t minimum, size_t budget, rasm_rhino_undo_result* result);
+[[gnu::nothrow]] rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, size_t budget, rhino_undo_result* result);
 
 #pragma clang assume_nonnull end
 

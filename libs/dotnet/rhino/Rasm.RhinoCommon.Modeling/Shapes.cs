@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Analysis;
 
@@ -15,7 +16,10 @@ public abstract record Shapes : IDisposable {
         GC.SuppressFinalize(this);
     }
 
-    protected virtual void Dispose(bool disposing) => (disposing ? Geometry : []).Iter(static piece => piece.Dispose());
+    protected virtual void Dispose(bool disposing) => Release(disposing ? Geometry : []);
+
+    protected static void Release(Seq<GeometryBase> pieces)
+        => toSeq(pieces.Distinct<GeometryBase>(ReferenceEqualityComparer.Instance)).Iter(static piece => piece.Dispose());
 }
 
 public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
@@ -24,11 +28,14 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
     public override Seq<GeometryBase> Geometry => Values.Map(static GeometryBase (value) => value).Strict();
 
     public IO<T> Only
-        => IO.lift(() => Geometry.Filter(piece => Values is not [var only] || !ReferenceEquals(piece, only)).Iter(static piece => piece.Dispose()))
-            .Bind(_ => Values is [var only] ? IO.pure(only) : IO.fail<T>(Fault.Of(RhinoReason.Mismatched, Values.Count)));
+        => IO.lift(() => {
+            T? retained = Values is [var only] ? only : null;
+            Release(retained is null ? Geometry : Geometry.Filter(piece => !ReferenceEquals(piece, retained)));
+            return retained is null ? Fin.Fail<T>(Fault.Of(RhinoReason.Mismatched, Values.Count)) : Fin.Succ(retained);
+        });
 
     internal Seq<Finding> Unused(int inputs)
-        => toSeq(Range(0, inputs)).Filter(input => !Sources.Exists(row => row.Exists(source => source == input))).Strict() switch {
+        => toSeq(Enumerable.Range(0, inputs).Except(Sources.Flatten())).Strict() switch {
             [] => [],
             var unused => [new Finding.Unused(unused)],
         };
@@ -39,13 +46,6 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
 
 public sealed record Batch<TShapes>(Seq<(int Source, TShapes Made)> Made, Seq<(int Source, Error Error)> Refused) : Shapes where TShapes : Shapes {
     public override Seq<GeometryBase> Geometry => Made.Bind(static row => row.Made.Geometry).Strict();
-
-    internal static Batch<TShapes> Of(Seq<(int Source, Fin<TShapes> Made)> rows) {
-        Seq<(int Source, TShapes Made)> made = rows.Choose(static row => row.Made.ToOption().Map(held => (row.Source, held))).Strict();
-        return new(made, rows.Choose(static row => row.Made.Match(Succ: static _ => Option<Error>.None, Fail: static error => Some(error)).Map(error => (row.Source, error))).Strict()) {
-            Findings = made.Bind(static row => row.Made.Findings).Strict(),
-        };
-    }
 }
 
 public closed record Finding {
@@ -53,15 +53,7 @@ public closed record Finding {
         public Option<Line> Between { get; init; }
     }
 
-    public closed record Smoothness : Finding {
-        public sealed record EdgeMet(Continuity Kind) : Smoothness;
-
-        public sealed record EdgeMissed(Continuity Kind) : Smoothness;
-
-        public sealed record InteriorMet : Smoothness;
-
-        public sealed record InteriorMissed : Smoothness;
-    }
+    public sealed record Smoothness(Seq<(Continuity Kind, bool Interior, bool Met)> Checks) : Finding;
 
     public sealed record RailFit(Seq<double> Deviations, Seq<double> FaceAngles, double BezierAngle, double BezierCurvature) : Finding;
 

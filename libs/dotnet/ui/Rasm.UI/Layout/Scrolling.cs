@@ -46,6 +46,7 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
 
     internal float Revealing(SKRect viewport, SKRect target)
         => Overflow.Clamped(Value + (Axis.Of(target.Location) - Axis.Of(viewport.Location), Axis.End(target) - Axis.End(viewport)) switch {
+            ( <= 0f, >= 0f) => 0f,
             ( < 0f and var low, _) => low,
             (var low, > 0f and var high) => float.Min(high, low),
             _ => 0f,
@@ -57,7 +58,9 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
 
     internal static Option<Scroller> Of(LayoutNode owner, Option<LayoutNode> thumb, HashMap<Seq<Key>, float> offsets)
         => from node in owner.View.Case<View.Scroll>()
-           from overflow in Panes(owner).Head.Map(content => new Overflow(node.Axis.Of(content.Frame.Size), node.Axis.Of(owner.ContentBox.Size)))
+           let panes = Panes(owner).Strict()
+           where !panes.IsEmpty
+           let overflow = new Overflow(panes.Map(content => node.Axis.Of(content.Frame.Size)).Max(0f), node.Axis.Of(owner.ContentBox.Size))
            let stored = KeyOf(owner, node)
            let value = overflow.Clamped(offsets.Find(stored).IfNone(node.Rules.KeepsEnd ? float.PositiveInfinity : 0f))
            let fade = owner.Style[StyleLength.EdgeFade]
@@ -67,9 +70,9 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
                    _ => 0f,
                }).IfNone(1f),
                Step: owner.Style[StyleLength.Spacing]) {
-               Stops = node.Rules.Snap.Map(snap => toSeq((from pane in Panes(owner)
+               Stops = node.Rules.Snap.Map(snap => toSeq((from pane in panes
                                                           from child in pane.Children
-                                                          select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location) + node.Axis.Of(snap) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport))).Distinct().Order())).IfNone([]),
+                                                          select overflow.Clamped(node.Axis.Of(pane.Frame.Location + child.Frame.Location - owner.ContentBox.Location) + node.Axis.Of(snap) * (node.Axis.Of(child.Frame.Size) - overflow.Viewport))).Distinct().Order()).Strict()).IfNone([]),
                KeepsEnd = node.Rules.KeepsEnd,
                Fades = (float.Min(fade, value), float.Min(fade, overflow.Max - value)),
            };

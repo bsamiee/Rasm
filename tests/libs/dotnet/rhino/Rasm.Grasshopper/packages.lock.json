@@ -153,6 +153,12 @@
           "Microsoft.Win32.SystemEvents": "10.0.15"
         }
       },
+      "UnitsNet": {
+        "type": "Direct",
+        "requested": "[6.0.0-pre021, )",
+        "resolved": "6.0.0-pre021",
+        "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
+      },
       "xunit.v3.mtp-v2": {
         "type": "Direct",
         "requested": "[4.0.4, )",
@@ -371,8 +377,8 @@
           "HyperJet": "[0.4.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
+          "NetTopologySuite": "[2.6.0, )",
           "PolyType": "[2.0.0-rc.4, )",
-          "Rasm.Telemetry.Api": "[0.1.0, )",
           "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -1349,12 +1355,6 @@
         "dependencies": {
           "System.ComponentModel.Annotations": "4.5.0"
         }
-      },
-      "UnitsNet": {
-        "type": "CentralTransitive",
-        "requested": "[6.0.0-pre021, )",
-        "resolved": "6.0.0-pre021",
-        "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
       },
       "UnitsNet.Serialization.SystemTextJson": {
         "type": "CentralTransitive",
@@ -1554,6 +1554,12 @@
           "Microsoft.Win32.SystemEvents": "10.0.15"
         }
       },
+      "UnitsNet": {
+        "type": "Direct",
+        "requested": "[6.0.0-pre021, )",
+        "resolved": "6.0.0-pre021",
+        "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
+      },
       "xunit.v3.mtp-v2": {
         "type": "Direct",
         "requested": "[4.0.4, )",
@@ -1772,8 +1778,8 @@
           "HyperJet": "[0.4.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
+          "NetTopologySuite": "[2.6.0, )",
           "PolyType": "[2.0.0-rc.4, )",
-          "Rasm.Telemetry.Api": "[0.1.0, )",
           "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -2750,12 +2756,6 @@
         "dependencies": {
           "System.ComponentModel.Annotations": "4.5.0"
         }
-      },
-      "UnitsNet": {
-        "type": "CentralTransitive",
-        "requested": "[6.0.0-pre021, )",
-        "resolved": "6.0.0-pre021",
-        "contentHash": "1MYivnmzd93fTcPmRMEF7M1W6Pkr2rclOj0qeBUqyNl9z2h100bMvjIls5wunnwKa1svQDa1wTT7tDll3WhqRw=="
       },
       "UnitsNet.Serialization.SystemTextJson": {
         "type": "CentralTransitive",

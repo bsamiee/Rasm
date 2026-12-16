@@ -1,0 +1,26 @@
+using Grasshopper2.Components;
+using Grasshopper2.Data;
+using Grasshopper2.Doc;
+using Rasm.Grasshopper.Objects;
+using Rasm.RhinoCommon.Documents.Host;
+using Xunit;
+
+namespace Rasm.Grasshopper.Tests.Components;
+
+internal static class Definition {
+    internal static IO<(Document Document, ModularComponent Component)> With<T>(params Seq<ITree> inputs) where T : IDefined<ObjectDefinition>
+        => from document in GrasshopperHost.Inert
+           from component in IO.lift(() => {
+               ModularComponent stage = Assert.IsAssignableFrom<ModularComponent>(Activator.CreateInstance(GrasshopperIO.IO.ResolveType(T.Definition.Id)));
+               Assert.True(document.Objects.Add(stage));
+               _ = inputs.AsIterable().Iter((tree, index) => stage.Parameters.Input(index).PersistentDataWeak = tree);
+               return stage;
+           }).OnMainThread
+           select (document, component);
+
+    internal static Tree<T> Output<T>(Component component, int index = 0) where T : notnull {
+        ITree tree = component.Parameters.Output(index).State.Data.Tree();
+        Assert.All(tree.NonNullItems, static item => Assert.IsType<T>(item));
+        return Assert.IsAssignableFrom<Tree<T>>(tree.TryConvert<T>(TestContext.Current.CancellationToken));
+    }
+}

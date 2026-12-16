@@ -43,9 +43,12 @@ struct Extent {
 
     constexpr auto pixels() const noexcept -> std::size_t { return std::size_t{width} * height; }
 
-    constexpr auto reduced(std::size_t level) const noexcept -> Extent { return {.width = 1U + ((width - 1U) >> level), .height = 1U + ((height - 1U) >> level)}; }
-
     auto size() const noexcept -> MTLSize { return MTLSizeMake(width, height, 1); }
+};
+
+struct Parameter {
+    std::string_view name;
+    std::span<const std::int64_t> values;
 };
 
 struct Bench_context {
@@ -69,35 +72,21 @@ auto open_context(const std::filesystem::path& metallib, std::function<std::chro
 
 auto extent_of(const benchmark::State& state) -> Extent;
 
-auto sized(benchmark::Benchmark& registered, std::span<const std::array<std::int64_t, 2>> sizes = resolutions) -> void;
-
-auto sized_with_param(benchmark::Benchmark& registered, std::string_view param_name, std::span<const std::int64_t> values, std::span<const std::array<std::int64_t, 2>> sizes = resolutions) -> void;
-
-template <typename Values>
-    requires std::ranges::contiguous_range<const Values> && std::ranges::sized_range<const Values>
-auto uploaded(const test::metal::Compute_harness& harness, const Values& values) -> std::expected<id<MTLBuffer>, test::metal::Compute_error> {
-    return harness.buffer(std::as_bytes(std::span{values}));
-}
-
-template <typename Value>
-    requires std::is_trivially_copyable_v<Value>
-auto uploaded_value(const test::metal::Compute_harness& harness, const Value& value) -> std::expected<id<MTLBuffer>, test::metal::Compute_error> {
-    return harness.buffer(std::as_bytes(std::span{&value, 1U}));
-}
+auto sized(benchmark::Benchmark& registered, std::optional<Parameter> parameter = {}, std::span<const std::array<std::int64_t, 2>> sizes = resolutions) -> void;
 
 template <typename... Values>
 auto joined(std::expected<Values, test::metal::Compute_error>... parts) -> std::expected<std::tuple<Values...>, test::metal::Compute_error> {
-    const std::array refused{(parts ? std::optional<test::metal::Compute_error>{} : std::optional{parts.error()})...};
-    const auto first = std::ranges::find_if(refused, [](const std::optional<test::metal::Compute_error>& held) { return held.has_value(); });
-    return first == refused.end() ? std::expected<std::tuple<Values...>, test::metal::Compute_error>{std::tuple{*std::move(parts)...}} : std::unexpected{**first};
+    const auto failure = [](const auto& part) { return part ? nullptr : &part.error(); };
+    const std::array errors{failure(parts)...};
+    const auto refused = std::ranges::find_if(errors, std::identity{});
+    return refused == errors.end() ? std::expected<std::tuple<Values...>, test::metal::Compute_error>{std::tuple{*std::move(parts)...}} : std::unexpected{**refused};
 }
+
+auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_workload& workload) -> std::expected<void, std::string>;
 
 auto run_workload(benchmark::State& state, const std::expected<std::shared_ptr<Bench_context>, std::string>& context, std::invocable<const test::metal::Compute_harness&> auto build) -> void {
     const auto measured = context.and_then([&](const std::shared_ptr<Bench_context>& held) {
-        return build(held->harness).transform_error(described).and_then([&](Gpu_workload workload) {
-            const Gpu_case_options options{.inspector = std::ref(held->inspector), .pixels = workload.pixels, .bytes = workload.bytes, .complexity = workload.complexity, .mode = workload.mode};
-            return Gpu_case::open(held->harness, workload.frames, workload.output, held->clock, options).transform([&](Gpu_case gpu) { gpu.measure(state); });
-        });
+        return build(held->harness).transform_error(described).and_then([&](const Gpu_workload& workload) { return measure_frames(state, *held, workload); });
     });
     verify_oracle(state, measured.has_value(), measured.error_or(""));
 }

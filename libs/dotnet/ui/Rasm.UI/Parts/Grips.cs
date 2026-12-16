@@ -57,7 +57,7 @@ public static class Grips {
         };
 
     public static Grips<T> Indexed<T>(Lens<T, Seq<Vector2>> points, Option<Func<Vector2, Vector2>> made = default, Option<Comparison<Vector2>> order = default) where T : notnull
-        => Listed(points.Get, static at => at, static (_, to) => Some(to), (value, held) => Some(points.Set(held, value)), (_, at) => made.Map(placed => placed(at)) || Some(at), order);
+        => Listed(points.Get, static at => at, static (_, to) => Some(to), (value, held) => Some(points.Set(held, value)), (_, at) => Some(made.Fold(at, static (point, place) => place(point))), order);
 
     public static Grips<T> Along<T>(PlotPlane.Track plane, Lens<T, float> value) where T : notnull
         => Fixed(lens(value, Lens<float, Vector2>.New(along => plane.Along.With(s_middle, along), at => _ => plane.Along.Of(at))));
@@ -131,8 +131,10 @@ public static class Grips {
            select (placed.Value, leading);
 
     private static Option<(T Value, HashMap<Key, Option<Key>> Renames)> Kept<T, TItem>(T value, Seq<(Key Key, TItem Item)> held, Seq<Key> removed,
-        Func<T, Seq<TItem>, Option<T>> rebuilt, Option<Comparison<TItem>> order) where T : notnull
-        => Rebuilt(value, held, held.Filter(entry => !removed.Exists(key => key == entry.Key)), rebuilt, order);
+        Func<T, Seq<TItem>, Option<T>> rebuilt, Option<Comparison<TItem>> order) where T : notnull {
+        HashSet<Key> gone = toHashSet(removed);
+        return Rebuilt(value, held, held.Filter(entry => !gone.Contains(entry.Key)), rebuilt, order);
+    }
 
     private static Option<(T Value, HashMap<Key, Option<Key>> Renames)> Rebuilt<T, TItem>(T value, Seq<(Key Key, TItem Item)> affected, Seq<(Key Key, TItem Item)> changed,
         Func<T, Seq<TItem>, Option<T>> rebuilt, Option<Comparison<TItem>> order) where T : notnull
@@ -148,10 +150,10 @@ public static class Grips {
 
     private static UnitPoint Unit(Vector2 at) => new(Fraction.Clamped(at.X), Fraction.Clamped(at.Y));
 
-    private static UnitLine Slid(UnitLine line, Vector2 by)
-        => Translated(line, Vector2.Clamp(by, -Vector2.Min(line.From.Vector, line.To.Vector), Vector2.One - Vector2.Max(line.From.Vector, line.To.Vector)));
-
-    private static UnitLine Translated(UnitLine line, Vector2 kept) => new(Unit(line.From.Vector + kept), Unit(line.To.Vector + kept));
+    private static UnitLine Slid(UnitLine line, Vector2 by) {
+        Vector2 kept = Vector2.Clamp(by, -Vector2.Min(line.From.Vector, line.To.Vector), Vector2.One - Vector2.Max(line.From.Vector, line.To.Vector));
+        return new UnitLine(Unit(line.From.Vector + kept), Unit(line.To.Vector + kept));
+    }
 
     private static SKRect Resized(SKRect bounds, Vector2 anchor, Vector2 at)
         => anchor == s_middle

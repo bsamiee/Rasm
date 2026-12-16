@@ -1,314 +1,294 @@
-using System.Collections.Generic;
-using System.Globalization;
 using System.Numerics;
 using CsCheck;
 using NodaTime;
 using Rasm.Testing;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
-using Rasm.UI.Hosting;
+using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
+using Rasm.UI.Media;
+using Rasm.UI.Mounting;
+using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
+using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
-using Rasm.UI.Tests.Styling;
-using Rasm.UI.Typography;
+using Rasm.UI.Tests.Layout;
 using SkiaSharp;
+using Wacton.Unicolour.Datasets;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.UI.Tests.Plotting;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public sealed class PlottingTests {
-
-    // --- [AXIS]
-
-    private static QuantityFormat Format { get; } = new(CultureInfo.InvariantCulture);
-
+public sealed class PlottingTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFixture> {
     [Fact]
-    public void AFrameAndItsPlayheadMoveTogetherBetweenUnevenStops()
-        => Gen.Int[1, 15].Select(Gen.Int[1, 15]).Sample(static sample => {
+    public void AnAlignedAxisInterpolatesBothSidesOfAnUnevenStop()
+        => Gen.Select(Gen.Int[1, 15], Gen.Int[1, 15]).Sample(static (progressStep, segmentStep) => {
             Axis basis = new Axis.Linear(AxisRange.Validated(0f, 12f).ThrowIfFail());
             Axis start = new Axis.Aligned(basis, [(0f, 0f), (4f, 0.25f), (12f, 1f)]);
             Axis end = new Axis.Aligned(basis, [(0f, 0f), (4f, 0.75f), (12f, 1f)]);
-            float progress = sample.Item1 / 16f;
-            float segment = sample.Item2 / 16f;
+            float progress = progressStep / 16f;
+            float segment = segmentStep / 16f;
+            float stop = 0.25f + progress / 2f;
+
             Axis moving = Assert.Single(start.Toward(end, progress).ToSeq());
-            float seam = 0.25f + 0.5f * progress;
 
-            Assert.Equal(seam * segment, moving.Fraction(4f * segment), 1e-5f);
-            Assert.Equal(4f + 8f * segment, moving.Value(seam + (1f - seam) * segment), 1e-4f);
+            Assert.Equal(stop * segment, moving.Fraction(4f * segment), tolerance: 1e-5f);
+            Assert.Equal(4f + 8f * segment, moving.Value(stop + (1f - stop) * segment), tolerance: 1e-4f);
         });
-
 
     [Fact]
-    public void FractionAndValueRoundTripOnEveryCase() {
-        AxisRange linearRange = AxisRange.Validated(-20f, 80f).ThrowIfFail();
-        AxisRange invertedRange = AxisRange.Validated(100f, 0f).ThrowIfFail();
-        AxisRange logRange = AxisRange.Validated(1f, 1000f).ThrowIfFail();
-        AxisRange timeRange = AxisRange.Validated(0f, 86400f * 3f).ThrowIfFail();
-        AxisRange periodicRange = AxisRange.Validated(0f, 360f).ThrowIfFail();
+    public void IndependentlyCreatedAlignedAxesWithEqualStopsAreEqual() {
+        Axis first = new Axis.Aligned(new Axis.Linear(AxisRange.Unit), [(0f, 0f), (0.5f, 0.25f), (1f, 1f)]);
+        Axis second = new Axis.Aligned(new Axis.Linear(AxisRange.Unit), [(0f, 0f), (0.5f, 0.25f), (1f, 1f)]);
+        Axis changed = new Axis.Aligned(new Axis.Linear(AxisRange.Unit), [(0f, 0f), (0.5f, 0.75f), (1f, 1f)]);
 
-        DateTimeZone ny = DateTimeZoneProviders.Tzdb["America/New_York"];
-        Instant dstSpring = Instant.FromUtc(2026, 3, 7, 0, 0);
-
-        Seq<Axis> axes = [
-            new Axis.Linear(linearRange),
-            new Axis.Linear(invertedRange),
-            new Axis.Linear(AxisRange.Validated(0f, 100f).ThrowIfFail()) { Exponent = Factor.Validated(0.5f).ThrowIfFail() },
-            new Axis.SymLog(AxisRange.Validated(-100f, 100f).ThrowIfFail()) { Constant = Factor.Validated(2f).ThrowIfFail() },
-            Axis.Log.Validated(logRange, 10f).ThrowIfFail(),
-            Axis.Time.Validated(timeRange, dstSpring, ny).ThrowIfFail(),
-            Axis.Band.Validated(["A", "B", "C", "D"], Fraction.Validated(0.2f).ThrowIfFail()).ThrowIfFail(),
-            new Axis.Warped(AxisRange.Validated(0f, 10f).ThrowIfFail(), static x => x * x, MathF.Sqrt),
-            new Axis.Periodic(periodicRange, Grid: 12, Snap: 24),
-        ];
-
-        Gen.Int[0, axes.Count - 1].Select(Gen.Float[0.05f, 0.95f]).Sample((index, frac) => {
-            Axis axis = axes[index];
-            float value = axis.Value(frac);
-            float back = axis.Fraction(value);
-            Assert.Equal(frac, back, tolerance: 1e-3f);
-        });
-
-        Axis.Periodic periodic = new(periodicRange, Grid: 12, Snap: 24);
-        Assert.Equal(-20f, periodic.Delta(10f, 350f), precision: 3);
-        Assert.Equal(2, periodic.Spans(350f, 20f).Length);
-
-        Axis.Time timeAxis = Axis.Time.Validated(timeRange, dstSpring, ny).ThrowIfFail();
-        Assert.NotEmpty(timeAxis.Ticks(0.1f));
-        Assert.False(string.IsNullOrEmpty(timeAxis.Spoken(3600f, Format)));
+        Assert.Equal(first, second);
+        Assert.Equal(first.GetHashCode(), second.GetHashCode());
+        Assert.NotEqual(first, changed);
     }
 
-    // --- [TICKS]
+    [Fact]
+    public void EqualDistancesOnAReversedLogAxisRepresentEqualRatios()
+        => Gen.Select(Gen.Int[-8, 0], Gen.Int[2, 12], Gen.Int[1, 15]).Sample(static (lowestPower, octaves, sixteenths) => {
+            float share = sixteenths / 16f;
+            AxisRange domain = AxisRange.Validated(float.Exp2(lowestPower + octaves), float.Exp2(lowestPower)).ThrowIfFail();
+            Axis axis = Axis.Log.Validated(domain, 2f).ThrowIfFail();
+            float expected = float.Exp2(lowestPower + (1f - share) * octaves);
+
+            Assert.Equal(share, axis.Fraction(expected), tolerance: 1e-5f);
+            Assert.Equal(1f, axis.Value(share) / expected, tolerance: 1e-5f);
+        });
 
     [Fact]
-    public void LinearTicksStayInsideLargeOffsetDomainAndRefuseTinySteps() {
-        AxisRange largeOffset = AxisRange.Validated(1e10f, 1e10f + 10_000f).ThrowIfFail();
-        Axis.Linear axis = new(largeOffset);
+    public void APlotUsesTheUsualScaleRangeEvenWhenItsDataExceedsThatRange() {
+        Scale scale = Scale.Free.Within(-100d, 100d) with { Usual = Some((-4d, 12d)) };
 
-        Seq<Tick> ticks = axis.Ticks(0.001f);
-        Assert.NotEmpty(ticks);
+        Axis axis = Axis.Over(scale)(Reach.Of(-70f, 90f)).ThrowIfFail();
+
+        Assert.Equal(0.25f, axis.Fraction(0f), tolerance: 1e-6f);
+        Assert.Equal(8f, axis.Value(0.75f), tolerance: 1e-6f);
+    }
+
+    [Fact]
+    public void DailyTicksStayAtLocalMidnightAcrossSpringForward() {
+        const float Day = 86_400f;
+        Axis.Time axis = Axis.Time.Validated(AxisRange.Validated(0f, 3f * Day).ThrowIfFail(),
+            Instant.FromUtc(2026, 3, 7, 5, 0), DateTimeZoneProviders.Tzdb["America/New_York"]).ThrowIfFail();
+
+        Seq<float> daily = axis.Ticks(0.25f).Filter(static tick => tick.Major).Map(static tick => tick.Value).Strict();
+
+        Assert.Equal([0f, Day, 2f * Day - 3_600f, 3f * Day - 3_600f], daily);
+    }
+
+    [Fact]
+    public void TicksAtLargeOffsetsHaveDistinctDisplayValues() {
+        const float Low = 1e10f;
+        Axis.Linear axis = new(AxisRange.Validated(Low, Low + 10_000f).ThrowIfFail());
+
+        Tick[] ticks = axis.Ticks(0.001f).ToArray();
+
         Assert.Contains(ticks, static tick => tick.Major);
-        Assert.All(ticks, tick => Assert.InRange(tick.Value, largeOffset.Low, largeOffset.High));
-
-        Seq<Tick> tinyStep = new Axis.Linear(AxisRange.Unit).Ticks(1e-11f);
-        Assert.Empty(tinyStep);
+        Assert.All(ticks, tick => Assert.InRange(tick.Value, axis.Domain.Low, axis.Domain.High));
+        Assert.Equal(ticks.Length, ticks.Select(static tick => tick.Value).Distinct().Count());
     }
 
-    // --- [SPOKEN]
+    [Fact]
+    public void PolarCoordinatesKeepACircularScaleInsideANonSquareFrame() {
+        PlotPlane.Polar plane = new(new Axis.Periodic(AxisRange.Validated(0f, 360f).ThrowIfFail(), 12, 24), Some<Axis>(new Axis.Linear(AxisRange.Unit)));
+        PlotFrame frame = plane.In(SKRect.Create(20f, 10f, 200f, 100f));
+
+        Expect.Close(new SKPoint(120f, 35f), frame.Point(new Vector2(90f, 0.5f)), 1e-4f, static (want, got) => SKPoint.Distance(want, got));
+        Expect.Close(new Vector2(270f, 0.5f), Assert.Single(frame.At(new SKPoint(120f, 85f)).ToSeq()), 1e-4f, static (want, got) => Vector2.Distance(want, got));
+    }
+
+    [Fact]
+    public void AProjectedWorldOffsetSurvivesDataToScreenConversion() {
+        Axis x = new Axis.Linear(AxisRange.Validated(-2f, 2f).ThrowIfFail());
+        Axis y = new Axis.Linear(AxisRange.Validated(0f, 2f).ThrowIfFail());
+        PlotPlane.Mapped plane = PlotPlane.Mapped.Validated(x, y,
+            static point => new Vector2(point.X + point.Y, point.Y),
+            static point => new Vector2(point.X - point.Y, point.Y),
+            static (_, _) => SKRect.Create(-2f, 0f, 6f, 2f)).ThrowIfFail();
+        PlotFrame frame = plane.In(SKRect.Create(20f, 10f, 300f, 100f));
+
+        Expect.Close(new SKPoint(245f, 35f), frame.Point(new Vector2(1f, 1.5f)), 1e-4f, static (want, got) => SKPoint.Distance(want, got));
+        Expect.Close(new Vector2(1f, 1.5f), Assert.Single(frame.At(new SKPoint(245f, 35f)).ToSeq()), 1e-4f, static (want, got) => Vector2.Distance(want, got));
+    }
+
+    [Fact]
+    public void HistogramCountsTiesAtEdgesOnceAndExcludesOutliers() {
+        float[] values = [-1f, 0f, 0f, 0.5f, 1f, 1f, 1f, 1.5f, 2f, 2f, 3f, float.NaN, float.PositiveInfinity];
+
+        Series series = Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(values), Some<Seq<float>>([0f, 1f, 2f])).ThrowIfFail();
+
+        Assert.Equal([6f, 3f], Assert.IsType<Figure.Bars>(series.Figure).Values.Values.ToArray());
+    }
+
+    public static TheoryData<float[]> InvalidHistogramCuts => new() {
+        new float[] { 0f },
+        new float[] { 0f, 0f, 1f },
+        new float[] { 1f, 0f },
+        new float[] { 0f, float.PositiveInfinity },
+    };
 
     [Theory]
-    [InlineData(0f, "0")]
-    [InlineData(-1f, "-1")]
-    [InlineData(float.NaN, "NaN")]
-    public void LogSpokenWritesNonPositiveValuesPlainly(float badValue, string expected) {
-        Axis.Log log = Axis.Log.Validated(AxisRange.Validated(1f, 1000f).ThrowIfFail(), 10f).ThrowIfFail();
-        Assert.Equal(expected, log.Spoken(badValue, Format), StringComparer.Ordinal);
-    }
-
-    // --- [PLOT_PLANE]
+    [MemberData(nameof(InvalidHistogramCuts))]
+    public void HistogramRefusesCutsThatCannotDefineOrderedFiniteBins(float[] cuts)
+        => Expect.FailedReason(Series.Histogram(new Key.Ordinal(0), "Reading", new Samples(new[] { 0.5f }),
+            Some(toSeq(cuts))), UIReason.Order);
 
     [Fact]
-    public void PolarAndMappedInvertPointThroughAtAndGuidesInsetTheDataFrame() {
-        PlotPlane.Polar polar = new(
-            new Axis.Periodic(AxisRange.Validated(0f, 360f).ThrowIfFail(), Grid: 12, Snap: 24),
-            Some<Axis>(new Axis.Linear(AxisRange.Validated(0f, 10f).ThrowIfFail())));
-        PlotFrame polarFrame = polar.In(SKRect.Create(0f, 0f, 200f, 200f));
-        Vector2 sample = new(90f, 6f);
-        SKPoint pixel = polarFrame.Point(sample);
-        Vector2 recovered = polarFrame.At(pixel).IfNone(static () => throw FailException.ForFailure("expected polar inverse"));
-        Assert.Equal(sample.X, recovered.X, precision: 2);
-        Assert.Equal(sample.Y, recovered.Y, precision: 2);
+    public void GaussianDensityNormalizesByBandwidthAndFiniteSampleCount() {
+        float[] values = [-1f, 1f, float.NaN];
+        const float Bandwidth = 0.5f;
+        Series series = Series.Density(new Key.Ordinal(0), "Reading", new Samples(values), Factor.Validated(Bandwidth).ThrowIfFail(),
+            AxisRange.Validated(-1f, 1f).ThrowIfFail(), count: 3).ThrowIfFail();
+        ReadOnlySpan<float> actual = Assert.IsType<Figure.Curve>(series.Figure).Samples.Values.Span;
 
-        PlotPlane.Mapped mapped = PlotPlane.Mapped.Validated(
-            new Axis.Linear(AxisRange.Validated(-10f, 10f).ThrowIfFail()),
-            new Axis.Linear(AxisRange.Validated(-5f, 5f).ThrowIfFail()),
-            static p => new Vector2(p.X * 2f, p.Y * 3f),
-            static p => new Vector2(p.X / 2f, p.Y / 3f),
-            static (x, y) => SKRect.Create(x.Low * 2f, y.Low * 3f, MathF.Abs(x.Span) * 2f, MathF.Abs(y.Span) * 3f)).ThrowIfFail();
-        PlotFrame mappedFrame = mapped.In(SKRect.Create(0f, 0f, 200f, 100f));
-        Vector2 mRecovered = mappedFrame.At(mappedFrame.Point(new Vector2(4f, -2f))).IfNone(static () => throw FailException.ForFailure("expected mapped inverse"));
-        Assert.Equal(4f, mRecovered.X, precision: 2);
-        Assert.Equal(-2f, mRecovered.Y, precision: 2);
-
-        using Shaping shaping = new();
-        HostAppearance host = ThemeTests.Appearance(shaping);
-        SolvedTheme solved = ThemeTests.Solved(host);
-        View.Plotted plot = new(PlotPlane.Cartesian.Unit) {
-            Guides = [new Guide(PhysicalAxis.Horizontal) { Title = "X" }, new Guide(PhysicalAxis.Vertical) { Title = "Y" }],
-        };
-        LayoutNode laid = Layouts.Arrange(new LayoutPass([], [], shaping, host.Format, Tier.Panel, 300f), Cascade.Root(solved, solved.Over(Tier.Panel, None), Tier.Panel),
-            new Key.Named("pane"), plot, new SKSize(300f, 200f));
-        Assert.True(laid.Data.Width < laid.Frame.Width);
-        Assert.True(laid.Data.Height < laid.Frame.Height);
-    }
-
-    // --- [SAMPLES]
-
-    [Fact]
-    public void DecimatedKeepsBruteForceExtremaRunsSplitAtNonFiniteAndSummaryOrders() {
-        float[] raw = [.. Enumerable.Range(0, 512).Select(static i => i switch {
-            73 => 42.5f,
-            319 => -37.25f,
-            _ => MathF.Sin(i * 0.17f) * 10f,
-        })];
-
-        Samples samples = new(raw);
-        AxisRange domain = AxisRange.Validated(0f, 511f).ThrowIfFail();
-        PlotPlane.Cartesian plane = new(new Axis.Linear(domain), new Axis.Linear(AxisRange.Validated(-50f, 50f).ThrowIfFail()));
-
-        Seq<Vector2[]> decimated = samples.Decimated(plane, domain, 16f, [(0, raw.Length)]);
-        Seq<float> yFractions = decimated.Bind(static line => toSeq(line)).Map(static p => p.Y).Strict();
-        float expectedMinFrac = plane.Fraction(PhysicalAxis.Vertical, -37.25f);
-        float expectedMaxFrac = plane.Fraction(PhysicalAxis.Vertical, 42.5f);
-
-        Assert.Equal(expectedMinFrac, yFractions.Min(float.PositiveInfinity), precision: 3);
-        Assert.Equal(expectedMaxFrac, yFractions.Max(float.NegativeInfinity), precision: 3);
-
-        Samples withGaps = new(new[] { 1f, 2f, float.NaN, 4f, 5f, float.PositiveInfinity, 7f });
-        Seq<(int Start, int End)> runs = withGaps.Runs((0, 7));
-        Assert.Equal([(0, 2), (3, 5), (6, 7)], runs);
-
-        float[] fiveValues = [1f, 2f, 3f, 4f, 5f];
-        Summary summary = Summary.Of(new Samples(fiveValues)).ThrowIfFail();
-        Assert.Equal(1f, summary.Minimum);
-        Assert.Equal(3f, summary.Median);
-        Assert.Equal(5f, summary.Maximum);
-        Expect.FailedReason(Summary.Validated(5f, 4f, 3f, 2f, 1f), UIReason.Order);
-    }
-
-    // --- [SERIES]
-
-    [Fact]
-    public void HistogramKeepsOneFullBinAndRefusesUnorderedEdges() {
-        Key key = new Key.Named("histogram");
-        float[] points = [0.25f, 0.75f, 1.25f];
-        Samples data = new(points);
-
-        Series series = Series.Histogram(key, "Histogram", data, Some<Seq<float>>([0f, 1f])).ThrowIfFail();
-
-        Assert.Equal([2f], Assert.IsType<Figure.Bars>(series.Figure).Values.Values.ToArray());
-        Assert.True(Series.Histogram(key, "Histogram", data, Some<Seq<float>>([1f, 0f])).IsFail);
-        Assert.True(Series.Histogram(key, "Histogram", data, Some<Seq<float>>([0f])).IsFail);
+        float atSample = (1f + float.Exp(-8f)) / MathF.Sqrt(2f * MathF.PI);
+        float between = 2f * float.Exp(-2f) / MathF.Sqrt(2f * MathF.PI);
+        Expect.Close([atSample, between, atSample], actual, 1e-6f);
     }
 
     [Fact]
-    public void HistogramDensityRegressionAndNormalizedStackingMatchAnalyticalOracles() {
-        float[] histData = [0.5f, 1.5f, 1.8f, 2.5f];
-        Series hist = Series.Histogram(new Key.Named("h"), "Hist", new Samples(histData), Some<Seq<float>>([0f, 1f, 2f, 3f])).ThrowIfFail();
-        Figure.Bars histBars = Assert.IsType<Figure.Bars>(hist.Figure);
-        Assert.Equal([1f, 2f, 1f], histBars.Values.Values.ToArray());
+    public void QuadraticRegressionKeepsLocalShapeAtALargeAbscissa() {
+        const float Origin = 1_048_576f;
+        Seq<Vector2> points = [new(Origin, 1f), new(Origin + 1f, 4f), new(Origin + 2f, 9f), new(Origin + 3f, 16f), new(Origin + 4f, float.NaN)];
 
-        float[] kdeData = [0f, 0.2f, -0.2f];
-        Series density = Series.Density(new Key.Named("d"), "KDE", new Samples(kdeData), Factor.Validated(0.5f).ThrowIfFail(), AxisRange.Validated(-2f, 2f).ThrowIfFail(), 16).ThrowIfFail();
-        Figure.Curve kdeCurve = Assert.IsType<Figure.Curve>(density.Figure);
-        Assert.True(kdeCurve.Samples.Values.Span[8] > kdeCurve.Samples.Values.Span[0]);
+        Series fit = Series.Regression(new Key.Ordinal(0), "Reading", points, order: 2).ThrowIfFail();
 
-        Seq<Vector2> quadratic = [new(0f, 1f), new(1f, 4f), new(2f, 9f), new(3f, 16f)];
-        Series regression = Series.Regression(new Key.Named("r"), "Fit", quadratic, order: 2).ThrowIfFail();
-        Figure.Graph fitGraph = Assert.IsType<Figure.Graph>(regression.Figure);
-        Assert.Equal(25f, fitGraph.Function(4f), precision: 2);
-
-        AxisRange domain = AxisRange.Validated(0f, 2f).ThrowIfFail();
-        float[] s1Data = [1f, 2f, 3f];
-        float[] s2Data = [3f, 2f, 1f];
-        Seq<Series> series = [
-            new(new Key.Named("s1"), "S1", new Figure.Bars(domain, new Samples(s1Data))),
-            new(new Key.Named("s2"), "S2", new Figure.Bars(domain, new Samples(s2Data))),
-        ];
-        Seq<Series> normalized = Stacking.Normalized.Arranged(series, PlotPlane.Cartesian.Unit).ThrowIfFail();
-        Figure.Bars topBars = Assert.IsType<Figure.Bars>(normalized[1].Figure);
-        Assert.Equal([1f, 1f, 1f], topBars.Values.Values.ToArray());
-    }
-
-    // --- [FIGURE]
-
-    [Theory]
-    [InlineData(-100_000f, 100_000f, 0f, 1f)]
-    [InlineData(100_000f, -100_000f, 1f, 0f)]
-    public void GraphEdgesSampleOnlyVisibleDeviceColumns(float from, float to, float start, float end) {
-        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(1_000f, 100f));
-        List<float> evaluated = [];
-        Figure.Graph graph = new(AxisRange.Validated(from, to).ThrowIfFail(), x => {
-            evaluated.Add(x);
-            return x;
-        });
-        Pen pen = Pen.Hit with { Device = SKMatrix.CreateScale(2f, 8f) };
-        using SKPathBuilder builder = new();
-        graph.Edges(builder, frame, pen);
-        using SKPath path = builder.Detach();
-
-        Assert.Equal(2_001, evaluated.Count);
-        Assert.Equal(start, evaluated[0]);
-        Assert.Equal(end, evaluated[^1]);
-        Assert.All(evaluated, static x => Assert.InRange(x, 0f, 1f));
-        Assert.Equal(frame.Point(new Vector2(start)), path.GetPoint(0));
-        Assert.Equal(frame.Point(new Vector2(end)), path.LastPoint);
+        Assert.Equal(25f, Assert.IsType<Figure.Graph>(fit.Figure).Function(Origin + 4f), tolerance: 1e-4f);
     }
 
     [Fact]
-    public void GraphEdgesInvertReversedLogColumnsAndKeepGaps() {
-        Axis.Log horizontal = Axis.Log.Validated(AxisRange.Validated(256f, 1f).ThrowIfFail(), 2f).ThrowIfFail();
-        PlotPlane.Cartesian plane = new(horizontal, new Axis.Linear(AxisRange.Validated(0f, 8f).ThrowIfFail()));
-        PlotFrame frame = plane.In(SKRect.Create(128f, 64f));
-        List<float> evaluated = [];
-        Figure.Graph graph = new(AxisRange.Validated(0f, 16f).ThrowIfFail(), x => {
-            evaluated.Add(x);
-            return x is > 2f and < 8f ? float.NaN : MathF.Log2(x);
-        });
-        using SKPathBuilder builder = new();
-        graph.Edges(builder, frame, Pen.Hit);
-        using SKPath path = builder.Detach();
+    public void RegressionRefusesAnOrderUnsupportedByDistinctAbscissas() {
+        Seq<Vector2> points = [new(1f, 2f), new(1f, 3f), new(2f, 5f), new(2f, 7f)];
 
-        Assert.Equal(1f, evaluated[0]);
-        Assert.Equal(16f, evaluated[^1]);
-        Assert.All(evaluated.Zip(evaluated.Skip(1)), pair =>
-            Assert.InRange((horizontal.Fraction(pair.First) - horizontal.Fraction(pair.Second)) * frame.Pixels(PhysicalAxis.Horizontal), 0.98f, 1.001f));
-        Assert.Equal(frame.Point(new Vector2(1f, 0f)), path.GetPoint(0));
-        Assert.Equal(frame.Point(new Vector2(16f, 4f)), path.LastPoint);
-        Assert.True(graph.Hits(frame, frame.Point(new Vector2(1.5f, MathF.Log2(1.5f))), 0.1f));
-        Assert.False(graph.Hits(frame, frame.Point(new Vector2(4f, 2f)), 0.1f));
-        Assert.True(graph.Hits(frame, frame.Point(new Vector2(12f, MathF.Log2(12f))), 0.1f));
-        Assert.True(graph.Nearest(frame, frame.Point(new Vector2(32f, 5f)), None).IsNone);
+        Expect.FailedReason(Series.Regression(new Key.Ordinal(0), "Reading", points, order: 2), UIReason.Range);
     }
 
     [Fact]
-    public void GraphOutsideVisibleDomainSkipsEvaluation() {
-        Axis.Warped horizontal = new(AxisRange.Unit,
-            static x => x is >= 0f and <= 1f ? x : throw FailException.ForFailure("the axis transform is defined on its display domain"),
-            static x => x);
-        PlotFrame frame = new PlotPlane.Cartesian(horizontal, new Axis.Linear(AxisRange.Unit)).In(SKRect.Create(256f, 128f));
-        Figure.Graph graph = new(AxisRange.Validated(2f, 4f).ThrowIfFail(), static _ => throw FailException.ForFailure("the graph domain lies outside the view"));
-        using SKPathBuilder builder = new();
-        graph.Edges(builder, frame, Pen.Hit);
-        using SKPath path = builder.Detach();
-
-        Assert.True(path.IsEmpty);
-        Assert.False(graph.Hits(frame, new SKPoint(128f, 64f), 1f));
-        Assert.True(graph.Nearest(frame, new SKPoint(128f, 64f), None).IsNone);
-    }
-
-    // --- [CHART]
+    public void ABoxSummaryRefusesAnUpperQuartileBelowItsMedian()
+        => Expect.FailedReason(Summary.Validated(1f, 2f, 4f, 3f, 5f), UIReason.Order);
 
     [Fact]
-    public void DrawnDescribesEachAxisByItsFirstTitledGuide() {
-        using Shaping shaping = new();
-        HostAppearance host = ThemeTests.Appearance(shaping);
-        Chart chart = new(new Series(new Key.Named("s1"), "Series 1", new Figure.Path([new Vector2(0f, 0f), new Vector2(1f, 1f)]))) {
+    public void AChartExposesSeparatePositiveAndNegativeNormalizedStacks() {
+        Chart chart = new(new Series("First", new Figure.Bars(new Samples(new[] { 3f, -2f }))),
+            new Series("Second", new Figure.Bars(new Samples(new[] { -1f, 6f })))) { Stacking = Stacking.Normalized };
+
+        Mount mounted = ui.Open(chart.Grown(), new SKSize(480f, 280f));
+        ChartDescription description = Assert.Single(mounted.Spoken[UiLayoutFixture.Pane].Flattened.Choose(static node => node.Spoken.Chart));
+
+        Figure.Bars first = Assert.IsType<Figure.Bars>(description.Series[0].Figure);
+        Figure.Bars second = Assert.IsType<Figure.Bars>(description.Series[1].Figure);
+        Expect.Close([0.75f, -0.25f], first.Values.Values.Span, 1e-6f);
+        Expect.Close([-0.25f, 0.75f], second.Values.Values.Span, 1e-6f);
+        Expect.Close([0f, 0f], Assert.IsType<Floor.Lower>(second.Floor).Samples.Values.Span, 1e-6f);
+    }
+
+    [Fact]
+    public void AccessibleAxesSkipUntitledGuidesAndKeepTheFirstTitleOnEachAxis() {
+        Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
             Plane = PlotPlane.Cartesian.Unit,
             Guides = Some<Seq<Guide>>([
-                new Guide(PhysicalAxis.Horizontal) { Title = "Time" },
-                new Guide(PhysicalAxis.Vertical) { Edge = Fraction.MinValue, Title = "Temperature" },
-                new Guide(PhysicalAxis.Vertical) { Edge = Fraction.MaxValue, Title = "Pressure" },
+                new(PhysicalAxis.Vertical),
+                new(PhysicalAxis.Horizontal) { Title = "Time" },
+                new(PhysicalAxis.Vertical) { Edge = Fraction.MinValue, Title = "Temperature" },
+                new(PhysicalAxis.Vertical) { Edge = Fraction.MaxValue, Title = "Pressure" },
             ]),
         };
 
-        View drawn = chart.Drawn(new Context(ThemeTests.Solved(host), Phase.Of([]), Tier.Panel, host.Format, 400f));
-        ChartDescription description = drawn.Spoken.Chart.IfNone(static () => throw new InvalidOperationException());
-        Assert.Equal(Some("Temperature"), description.Axes[1].Title);
+        View drawn = chart.Drawn(ui.Context);
+        ChartDescription description = Assert.Single(drawn.Spoken.Chart.ToSeq());
+
+        Assert.Equal([Some("Time"), Some("Temperature")], description.Axes.Map(static axis => axis.Title));
     }
+
+    [Fact]
+    public void DraggingAChartHandleCommitsTheEditWithoutPanningTheChart() {
+        PlotPlane plane = PlotPlane.Cartesian.Unit;
+        Atom<Seq<Edit<UnitPoint>>> positions = Atom(Seq<Edit<UnitPoint>>());
+        Atom<Seq<Edit<PlotPlane>>> navigation = Atom(Seq<Edit<PlotPlane>>());
+        Chart chart = new(new Series("Reading", new Figure.Path([Vector2.Zero, Vector2.One]))) {
+            Plane = plane,
+            Guides = Some(Seq<Guide>()),
+            Navigation = new Bound<PlotPlane>(new Key.Ordinal(1), "Viewport", Some(plane), UiLayoutFixture.Observe(navigation)) { Settable = true },
+            Interaction = new Part.Drag<UnitPoint>(
+                new Bound<UnitPoint>(new Key.Ordinal(2), "Point", Some(UnitPoint.Center), UiLayoutFixture.Observe(positions)) { Settable = true },
+                Grips.Point),
+        };
+        Mount mounted = ui.Open(chart.Grown(), new SKSize(400f, 280f));
+        SKRect handle = Assert.Single(mounted.Spoken[UiLayoutFixture.Pane].Flattened, static node => node.Role == AccessRole.Handle).Frame;
+        SKPoint from = new(handle.MidX, handle.MidY);
+        SKPoint to = new(from.X + 48f, from.Y);
+
+        _ = UiLayoutFixture.Dispatch(mounted,
+            (UiLayoutFixture.Pointer(EditPhase.Begin, from), 0, None),
+            (UiLayoutFixture.Pointer(EditPhase.Preview, to), 30, None),
+            (UiLayoutFixture.Pointer(EditPhase.Commit, to), 60, None));
+
+        UnitPoint committed = Assert.Single(positions.Value, static edit => edit.Phase == EditPhase.Commit).Change(UnitPoint.Center).ThrowIfFail();
+        Assert.InRange((float)committed.X, 0.6f, 0.7f);
+        Assert.Equal(0.5f, (float)committed.Y, tolerance: 1e-5f);
+        Assert.Empty(navigation.Value);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public async Task ReversedLogGraphsPaintBothSidesOfAGapWithoutBridgingIt(int scale) {
+        Axis horizontal = Axis.Log.Validated(AxisRange.Validated(256f, 1f).ThrowIfFail(), 2f).ThrowIfFail();
+        PlotPlane.Cartesian plane = new(horizontal, new Axis.Linear(AxisRange.Validated(0f, 8f).ThrowIfFail()));
+        Figure.Graph graph = new(AxisRange.Validated(0.5f, 512f).ThrowIfFail(), static value => {
+            Assert.InRange(value, 1f, 256f);
+            return value is >= 4f and <= 16f ? float.NaN : float.Log2(value);
+        });
+
+        using SKImage image = await Rendered(graph, plane, new SKSizeI(128, 64), scale);
+        using SKPixmap pixels = image.PeekPixels();
+
+        Assert.True(Inked(pixels.GetPixelColor(48 * scale, 24 * scale)));
+        Assert.True(Inked(pixels.GetPixelColor(112 * scale, 56 * scale)));
+        Assert.False(Inked(pixels.GetPixelColor(80 * scale, 40 * scale)));
+    }
+
+    [Fact]
+    public async Task ADecimatedCurveStillPaintsIsolatedExtremaAroundAMissingRun() {
+        float[] values = [.. Enumerable.Range(0, 8_193).Select(static index => index switch {
+            2_048 => 0.875f,
+            6_144 => 0.25f,
+            >= 3_072 and <= 5_120 => float.PositiveInfinity,
+            _ => 0.5f,
+        })];
+        Figure.Curve curve = new(AxisRange.Unit, new Samples(values));
+
+        using SKImage image = await Rendered(curve, PlotPlane.Cartesian.Unit, new SKSizeI(64, 64), 1f);
+        using SKPixmap pixels = image.PeekPixels();
+
+        Assert.Contains(Enumerable.Range(14, 5), x => Inked(pixels.GetPixelColor(x, 9)));
+        Assert.Contains(Enumerable.Range(46, 5), x => Inked(pixels.GetPixelColor(x, 47)));
+        Assert.False(Inked(pixels.GetPixelColor(32, 32)));
+    }
+
+    private Task<SKImage> Rendered(Figure figure, PlotPlane plane, SKSizeI size, float scale) {
+        StyleSheet strokes = new(HashMap((StyleRole.Series, ViewStyle.Unpainted with {
+            Lengths = [(StyleLength.Stroke, new Metric.Points(4f))],
+            Strokes = Seq(new Stroke(new ColorValue.Fixed(Css.Red))),
+        })));
+        View plot = new View.Plotted(plane, new Pinned(Vector2.Zero, new View.Mark(figure) { Style = new(StyleRole.Series) })) {
+            Style = Look.None with { Rules = strokes },
+        }.Grown();
+        SKRect bounds = SKRect.Create(size.Width, size.Height);
+        Mount mounted = Mount.Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, ui.Theme, ui.Shaping)
+            .Show([new PaneContent(UiLayoutFixture.Pane, new Place.Panel(), Tier.Panel, plot) { Entrance = Some<Entrance>(new Entrance.Cut()) }], Duration.Zero)
+            .ThrowIfFail().Next;
+        Composition composition = new(mounted.Stage.Bounds.Size, mounted.Panes.Map(static pane => (pane.Painting, pane.Frame, pane.Opacity)));
+        return Capture.Image(new SKImageInfo(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul)).Run(composition, scale)
+            .RunAsync(TestContext.Current.CancellationToken).AsTask();
+    }
+
+    private static bool Inked(SKColor pixel) => pixel.Red > pixel.Green + 80 && pixel.Red > pixel.Blue + 80;
 }

@@ -3,14 +3,11 @@ using System.Globalization;
 
 namespace Rasm.RhinoCommon.Host;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class RhinoLease : IDisposable {
-
     private readonly FileStream _lock;
 
     internal RhinoLease(string application, string hostKind = "test") {
-        string path = Path.Combine(Path.GetTempPath(), "rasm-rhino-host.lock");
+        string path = Path.Combine(Path.GetTempPath(), $"{nameof(RhinoLease)}.lock");
         try {
             _lock = new(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         } catch (IOException error) {

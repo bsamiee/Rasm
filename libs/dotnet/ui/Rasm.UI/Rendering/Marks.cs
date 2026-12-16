@@ -171,7 +171,7 @@ internal static class Marks {
             using SKShader colors = ramp;
             using SKShader raw = source.ToRawShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, sampling, ImageFit.Mapping(SKRect.Create(source.Width, source.Height), target));
             using SKShader shader = Looked(raw, colors, source.IsAlphaOnly ? s_coverage : s_luma);
-            return new SKPaint { IsAntialias = true, Shader = shader, Blender = layout.Style.Cascaded.Blend.ValueUnsafe() };
+            return new SKPaint { IsAntialias = true, Shader = shader, Blender = layout.Style.Cascaded.Blend.Match<SKBlender?>(static value => value, static () => null) };
         });
 
     private static SKShader Looked(SKShader values, SKShader colors, float[] weights) {

@@ -28,9 +28,11 @@ public static class Instances {
 
     extension(InstanceObject instance) {
         public IO<Seq<(TextFields.InstanceAttributeField Field, string Value)>> AttributeFields()
-            => from definition in IO.lift(() => Conversions.Required(instance.InstanceDefinition))
-               from fields in IO.lift(() => Conversions.Rows(TextFields.GetInstanceAttributeFields(definition)))
-               select fields.Map(field => (Field: field, Value: Conversions.Present(instance.Attributes.GetUserString(field.Key)).IfNone(field.DefaultValue))).Strict();
+            => IO.lift(() => Conversions.Required(instance.InstanceDefinition).Map(definition => {
+                ObjectAttributes attributes = instance.Attributes;
+                return Conversions.Rows(TextFields.GetInstanceAttributeFields(definition))
+                    .Map(field => (Field: field, Value: Conversions.Present(attributes.GetUserString(field.Key)).IfNone(field.DefaultValue))).Strict();
+            })).OnMainThread;
     }
 
     // --- [ATTRIBUTES]
@@ -45,55 +47,59 @@ public static class Instances {
 
     public static IO<Seq<Guid>> Place(
         RhinoDoc doc, Guid definition, Seq<Transform> xforms, HashMap<string, string> fields = default, Option<ObjectAttributes> attributes = default,
-        Option<HistoryRecord> history = default, bool reference = false)
-        => (from local in use(IO.lift(() => Conversions.Required(doc.InstanceDefinitions.FindId(definition), subject: definition)))
+        Option<HistoryRecord> history = default, Option<RowOrigin> origin = default)
+        => (from local in Definitions.Local(doc, definition)
+            from valid in IO.lift(Products.Each(xforms, static (xform, index) => Fault.Unless(xform.IsValid, RhinoReason.Invalid, xform, index)))
             from steps in IO.lift(Filled(local, fields))
             from staged in use(() => attributes.Match(Some: static held => held.Duplicate(), None: doc.CreateDefaultAttributes))
             from filled in EditStage.InPlace<ObjectAttributes>().Apply(staged, steps)
-            from placed in IO.lift(Products.Each(xforms, (xform, index) =>
-                Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(local.Index, xform, filled, history.ValueUnsafe(), reference)), index)))
-            select placed).Bracket();
+            let reference = origin == Some(RowOrigin.Reference)
+            from placed in IO.lift(() => Products.Each(xforms, (xform, index) =>
+                Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(local.Index, xform, filled, history.ValueUnsafe(), reference)), index, definition)))
+            select placed).Bracket().OnMainThread;
 
     // --- [EXPLODING]
 
     public static IO<T> Explode<T>(
         RhinoDoc doc, ObjectTarget instances, Func<Seq<ExplodedPiece>, IO<T>> body, bool nested = false, Option<PieceVisibility> visibility = default)
-        => Exploded(doc, instances, nested, visibility).Bind(rows => body(rows.Bind(static row => row.Pieces))).Bracket();
+        => Pieces(doc, instances, nested, visibility).Bind(result => body(result.Pieces)).Bracket().OnMainThread;
 
     public static IO<Seq<Guid>> Explode(
         RhinoDoc doc, ObjectTarget instances, bool nested = false, Option<PieceVisibility> visibility = default, bool deleteInstances = true)
-        => (from rows in Exploded(doc, instances, nested, visibility)
-            from ids in rows.Bind(static row => row.Pieces).Map((piece, index) => Added(doc, piece, index)).MapM(static added => added)
-            from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(rows.Map(static row => row.Instance.Id)), Prune.Delete).Map(static _ => unit)).As()
-            select ids).Bracket();
+        => (from result in Pieces(doc, instances, nested, visibility)
+            from ids in result.Pieces.Map(static (piece, index) => (Piece: piece, Index: index)).MapM(item => item.Piece.Piece switch {
+                InstanceObject nestedInstance => IO.lift(() => Conversions.Required(nestedInstance.InstanceDefinition, item.Index).Bind(definition =>
+                    Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index,
+                        item.Piece.Xform * nestedInstance.InstanceXform, item.Piece.Attributes)), item.Index, item.Piece.Instance))),
+                var shape => use(EditStage.Geometry<GeometryBase>().Apply(shape.Geometry, [Step.Transformed<GeometryBase>(item.Piece.Xform)]))
+                    .Bind(copy => ObjectEdits.Add(doc, [new GeometryPair(copy, Some(item.Piece.Attributes))]))
+                    .Bind(added => IO.lift(Conversions.Required(added.Head, item.Index))).Bracket(),
+            })
+            from removed in when(deleteInstances, ObjectEdits.Remove(doc, new ObjectTarget.Ids(result.Instances), Prune.Delete).Map(unit)).As()
+            select ids).Bracket().OnMainThread;
 
-    private static IO<Seq<(InstanceObject Instance, Seq<ExplodedPiece> Pieces)>> Exploded(RhinoDoc doc, ObjectTarget instances, bool nested, Option<PieceVisibility> visibility)
-        => from shown in IO.lift(() => visibility.Match(
-               Some: static held => held switch {
-                   PieceVisibility.Shown => (SkipHidden: true, Viewport: Guid.Empty),
-                   PieceVisibility.InViewport { Viewport: var id } => Optional(RhinoViewport.FromId(id)).ToFin(Fault.Of(RhinoReason.Missing, id)).Map(static found => (SkipHidden: true, Viewport: found.Id)),
-               },
-               None: static () => (SkipHidden: false, Viewport: Guid.Empty)))
+    private static IO<(Seq<Guid> Instances, Seq<ExplodedPiece> Pieces)> Pieces(RhinoDoc doc, ObjectTarget instances, bool nested, Option<PieceVisibility> visibility)
+        => from viewport in IO.lift(() => visibility.Traverse(held => held switch {
+               PieceVisibility.Shown => Fin.Succ(Guid.Empty),
+               PieceVisibility.InViewport { Viewport: var id } => Optional(RhinoViewport.FromId(id))
+                   .Filter(view => view.ParentView?.Document?.RuntimeSerialNumber == doc.RuntimeSerialNumber)
+                   .Map(static view => view.Id).ToFin(Fault.Of(RhinoReason.Missing, id)),
+           }).As())
            from found in instances.In(doc)
            from typed in IO.lift(Products.Each<RhinoObject, InstanceObject>(found, static (item, index) => item is InstanceObject instance ? instance : Fault.Of(RhinoReason.Mismatched, item.Id, index)))
-           from rows in typed.MapM(instance =>
-               from answer in Products.Acquired(IO.lift(() => {
-                   instance.Explode(shown.SkipHidden, shown.Viewport, nested, out RhinoObject?[] objects, out ObjectAttributes[] attributes, out Transform[] xforms);
-                   return (Objects: objects, Attributes: attributes, Xforms: xforms);
-               }), static answer => Products.Each(toSeq(answer.Attributes).Map(static attributes => IO.lift(attributes.Dispose))).Map(unit))
-               from attributes in Products.Many(() => answer.Attributes, required: false)
-               from pieces in IO.lift(Products.Each(toSeq(answer.Objects.Zip(attributes, answer.Xforms)), (row, index) =>
-                   Conversions.Required(row.First, index).Map(held => new ExplodedPiece(instance.Id, held, row.Second, row.Third))))
-               select (Instance: instance, Pieces: pieces))
-           select rows;
+           from rows in typed.MapM(instance => Exploded(instance, viewport, nested))
+           select (typed.Map(static instance => instance.Id).Strict(), rows.Flatten().Strict());
 
-    private static IO<Guid> Added(RhinoDoc doc, ExplodedPiece piece, int index)
-        => piece.Piece switch {
-            InstanceObject nested => IO.lift(() => Conversions.Required(nested.InstanceDefinition, index).Bind(definition =>
-                Conversions.Required(Conversions.Present(doc.Objects.AddInstanceObject(definition.Index, piece.Xform * nested.InstanceXform, piece.Attributes)), index))),
-            var shape => use(EditStage.Geometry<GeometryBase>().Apply(shape.Geometry, [Step.Transformed<GeometryBase>(piece.Xform)]))
-                .Bind(copy => ObjectEdits.Add(doc, [new GeometryPair(copy, Some(piece.Attributes))]))
-                .Bind(ids => IO.lift(Conversions.Required(ids.Head, index)))
-                .Bracket(),
-        };
+    private static IO<Seq<ExplodedPiece>> Exploded(InstanceObject instance, Option<Guid> viewport, bool nested)
+        => Products.Acquired(IO.lift(() => {
+               instance.Explode(viewport.IsSome, Conversions.Unset(viewport), nested, out RhinoObject?[] objects, out ObjectAttributes[] attributes, out Transform[] transforms);
+               return (Objects: objects, Attributes: attributes, Transforms: transforms);
+           }), static parts => IO.lift(() => Products.Disposed(Conversions.Rows(parts.Attributes))))
+           .Bind(IO<Seq<ExplodedPiece>> ((RhinoObject?[] Objects, ObjectAttributes[] Attributes, Transform[] Transforms) parts) => IO.lift(Fault.Unless(parts.Objects.Length == parts.Attributes.Length && parts.Objects.Length == parts.Transforms.Length,
+                   RhinoReason.Mismatched, (instance.Id, Pieces: parts.Objects.Length, Attributes: parts.Attributes.Length, Transforms: parts.Transforms.Length))
+               .Bind(Fin<Seq<ExplodedPiece>> (Unit _) => Products.Each(toSeq(parts.Objects), Fin<ExplodedPiece> (RhinoObject? piece, int index) =>
+                   from held in Conversions.Required(piece, index)
+                   from attributes in Conversions.Required(parts.Attributes[index], index)
+                   from valid in Fault.Unless(attributes.IsValidWithLog(out string log), RhinoReason.Invalid, log, index)
+                   select new ExplodedPiece(instance.Id, held, attributes, parts.Transforms[index])))));
 }

@@ -1,0 +1,66 @@
+using Grasshopper2.Data;
+using Grasshopper2.Parameters;
+using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Objects;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Xunit;
+
+namespace Rasm.Grasshopper.Tests.Components;
+
+internal sealed class SharedInput<T> : IDefined<ObjectDefinition> where T : notnull {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0x2995d932, 0xfd55, 0x462e, 0x88, 0x59, 0xb8, 0xbc, 0x51, 0xc0, 0xab, 0x31),
+        static (Once<T> value) => value.Value);
+}
+
+internal sealed class Stations : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(
+        new(0xa366669e, 0xf63a, 0x431d, 0xb1, 0x86, 0x9a, 0xb8, 0x22, 0x4c, 0xb0, 0xe2),
+        static (int station, Once<Tree<int>> scale, Once<Tree<int>> offset) =>
+            station * scale.Value.NonNullItems.Sum() + offset.Value.NonNullItems.Sum());
+}
+
+[Collection(typeof(Grasshopper2PlugIn))]
+public sealed class IterationTests {
+    public static TheoryData<Hosted, Access> VaryingInputs => new() {
+        { Hosting.Object<SharedInput<int>>(), Access.Item },
+        { Hosting.Object<SharedInput<Seq<int>>>(), Access.Twig },
+    };
+
+    [Theory]
+    [MemberData(nameof(VaryingInputs), DisableDiscoveryEnumeration = true)]
+    public Task ASharedInputRefusesTheAccessThatWouldVaryBetweenIterations(Hosted declaration, Access access)
+        => RhinoHost.RunAsync(IO.lift(() => {
+            Fault<RhinoReason> refusal = Expect.FailedReason(Assert.IsType<Hosted.Object>(declaration).Host(), RhinoReason.Mismatched);
+            Assert.Equal(access, Assert.IsType<(GrasshopperIO.Name, Access)>(refusal.Subject).Item2);
+        }));
+
+    [Fact]
+    public Task SameTypedSharedInputsStayDistinctAcrossIterationsAndAreReadAgainOnTheNextSolution()
+        => RhinoHost.RunAsync((
+            from graph in Definition.With<Stations>(Garden.TreeFromList([2, -3, 5]), Garden.TreeFromArrays<int>([[4], [3]]), Garden.TreeFromList([11]))
+            from first in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from observed in IO.lift(() => Assert.Equal([25, -10, 46], Definition.Output<int>(graph.Component).AllItems))
+            from changed in DocumentEdit.Apply(graph.Document, ("Change", "Scale"),
+                new DocumentEdit.Assign(graph.Component.Parameters.Input(1), Garden.TreeFromList([-2])))
+            from second in Solutions.Solve(graph.Document, SolutionMode.Headless)
+            from refreshed in IO.lift(() => Assert.Equal([7, 17, 1], Definition.Output<int>(graph.Component).AllItems))
+            select unit).Bracket());
+
+    [Fact]
+    public async Task ParallelItemFailuresRetainTheirOriginalIndicesAndCausesEvenWhenValuesRepeat() {
+        Error failures = await Solving.Each<int, int>([4, 0, -2, 1, 0], static value => value switch {
+            0 => IO.fail<int>(Fault.Of(RhinoReason.Missing, value)),
+            < 0 => IO.fail<int>(Fault.Of(RhinoReason.OutOfRange, value)),
+            _ => IO.pure(value),
+        }).RequireFailureAsync();
+        Assert.Equal([(1, RhinoReason.Missing), (2, RhinoReason.OutOfRange), (4, RhinoReason.Missing)],
+            failures.Failures<Fault<RhinoReason>>().Map(static failure => {
+                Assert.Equal(Some(RhinoReason.Failed), failure.Reason);
+                Fault<RhinoReason> cause = Assert.IsType<Fault<RhinoReason>>(Assert.Single(failure.Inner.ToSeq()));
+                return (Assert.Single(failure.Index.ToSeq()), Assert.Single(cause.Reason.ToSeq()));
+            }));
+    }
+}

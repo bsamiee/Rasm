@@ -23,10 +23,10 @@ public enum SlideOffset { Proportional, Absolute }
 public sealed record EdgeSlide(SlideDirection Direction, SlideOffset Offset, double Smoothness, double Amount) : IDomains<EdgeSlide> {
     public static Seq<DomainRule<EdgeSlide>> Domains { get; } = [DomainRule.Of<EdgeSlide, double>(static slide => slide.Smoothness, static _ => Scale.Free.Within(0d, 1d))];
 
-    internal rasm_rhino_edge_slide Lowered
+    internal rhino_edge_slide Lowered
         => new() { across = Direction is SlideDirection.Across, absolute = Offset is SlideOffset.Absolute, smoothness = Smoothness, amount = Amount };
 
-    internal static EdgeSlide Of(rasm_rhino_edge_slide slide)
+    internal static EdgeSlide Of(rhino_edge_slide slide)
         => new(slide.across ? SlideDirection.Across : SlideDirection.Along, slide.absolute ? SlideOffset.Absolute : SlideOffset.Proportional, slide.smoothness, slide.amount);
 }
 
@@ -87,34 +87,34 @@ internal sealed unsafe class EdgeSlider : SafeHandleZeroOrMinusOneIsInvalid {
            select new EdgeSlider(created);
 
     public Fin<(Point3d At, EdgeSlide Slide, TGeometry Geometry)> Tracked<TGeometry>(EdgeSlide slide, Point3d point) where TGeometry : GeometryBase
-        => Native.Value<rasm_rhino_edge_slide_track>(point, track => Held(slider => HostNative.rasm_rhino_edge_slider_track((rasm_rhino_edge_slider*)slider, point, slide.Lowered, track)))
+        => Native.Value<rhino_edge_slide_track>(point, track => Held(slider => HostNative.rhino_edge_slider_track((rhino_edge_slider*)slider, point, slide.Lowered, track)))
             .Bind(track => Conversions.Cast<TGeometry>(Interop.CreateFromNativePointer((nint)track.geometry), point)
                 .Map(geometry => (At: track.point, Slide: EdgeSlide.Of(track.slide), Geometry: geometry)));
 
     public Fin<TGeometry> Slid<TGeometry>(EdgeSlide slide) where TGeometry : GeometryBase
-        => Native.Geometry<TGeometry>(slide, made => Held(slider => HostNative.rasm_rhino_edge_slider_apply((rasm_rhino_edge_slider*)slider, slide.Lowered, (void**)made)));
+        => Native.Geometry<TGeometry>(slide, made => Held(slider => HostNative.rhino_edge_slider_apply((rhino_edge_slider*)slider, slide.Lowered, (void**)made)));
 
-    private rasm_rhino_status Held(Func<nint, rasm_rhino_status> call) {
+    private rhino_status Held(Func<nint, rhino_status> call) {
         SafeHandleMarshaller<EdgeSlider>.ManagedToUnmanagedIn held = new();
         try {
             held.FromManaged(this);
             return call(held.ToUnmanaged());
         } catch (ObjectDisposedException) when (IsClosed) {
-            return rasm_rhino_status.missing;
+            return rhino_status.missing;
         } finally {
             held.Free();
         }
     }
 
-    private static rasm_rhino_status Created(GeometryBase geometry, int[] edges, int[] vertices, double minimumEdgeLength, nint* made) {
+    private static rhino_status Created(GeometryBase geometry, int[] edges, int[] vertices, double minimumEdgeLength, nint* made) {
         fixed (int* edge = edges, vertex = vertices) {
-            return HostNative.rasm_rhino_edge_slider_create(
-                (void*)Interop.NativeGeometryConstPointer(geometry), edge, (nuint)edges.Length, vertex, (nuint)vertices.Length, minimumEdgeLength, (rasm_rhino_edge_slider**)made);
+            return HostNative.rhino_edge_slider_create(
+                (void*)Interop.NativeGeometryConstPointer(geometry), edge, (nuint)edges.Length, vertex, (nuint)vertices.Length, minimumEdgeLength, (rhino_edge_slider**)made);
         }
     }
 
     protected override bool ReleaseHandle() {
-        HostNative.rasm_rhino_edge_slider_destroy((rasm_rhino_edge_slider*)handle);
+        HostNative.rhino_edge_slider_destroy((rhino_edge_slider*)handle);
         return true;
     }
 }

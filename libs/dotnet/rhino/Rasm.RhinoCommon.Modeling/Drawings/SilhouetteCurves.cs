@@ -1,5 +1,8 @@
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Modeling.Drawings;
@@ -7,6 +10,8 @@ namespace Rasm.RhinoCommon.Modeling.Drawings;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly union SilhouetteEye(ViewportInfo, Point3d, Vector3d);
+
+public readonly union OutlineProjection(Plane, RhinoViewport, (ViewportInfo View, Plane Plane));
 
 public sealed record SilhouetteShapes(params Seq<Curve> Values) : Shapes<Curve>(Values) {
     public Seq<(SilhouetteType Kind, ComponentIndex Component)> Kinds { get; init; }
@@ -18,24 +23,42 @@ public closed record SilhouetteCurves : IOperation<GeometryBase, SilhouetteShape
     }
     public sealed record Draft(Vector3d Pull, double Angle) : SilhouetteCurves;
 
-    public IO<SilhouetteShapes> Run(Conditions conditions, GeometryBase source)
-        => Products.OnGeometry([source],
+    public IO<SilhouetteShapes> Run(Conditions conditions, GeometryBase source) {
+        Tolerances tolerances = conditions.Tolerances;
+        return Products.OnGeometry([source],
             from token in cancelToken
+            from valid in IO.lift(() => this switch {
+                Draft draft => Fault.Unless(draft.Pull.IsValid && !draft.Pull.IsZero && RhinoMath.IsValidDouble(draft.Angle), RhinoReason.Invalid, draft),
+                Seen seen => Fault.Unless(seen.Eye switch {
+                        Point3d eye => eye.IsValid,
+                        Vector3d direction => direction.IsValid && !direction.IsZero,
+                        ViewportInfo view => view.IsValidCamera,
+                    }, RhinoReason.Invalid, seen.Eye)
+                    .Bind(_ => Products.Each(seen.Clips, static (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)).Map(static _ => unit)),
+            })
             from traced in IO.lift(() => Conversions.Required(this switch {
-                Seen { Eye: ViewportInfo view } seen => Silhouette.Compute(source, seen.Kinds, view, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, seen.Clips, token),
-                Seen { Eye: Point3d eye } seen => Silhouette.Compute(source, seen.Kinds, eye, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, seen.Clips, token),
-                Seen { Eye: Vector3d direction } seen => Silhouette.Compute(source, seen.Kinds, direction, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, seen.Clips, token),
-                Draft draft => Silhouette.ComputeDraftCurve(source, draft.Angle, draft.Pull, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, token),
+                Seen { Eye: ViewportInfo view } seen => Silhouette.Compute(source, seen.Kinds, view, tolerances.Absolute, tolerances.Angle, seen.Clips, token),
+                Seen { Eye: Point3d eye } seen => Silhouette.Compute(source, seen.Kinds, eye, tolerances.Absolute, tolerances.Angle, seen.Clips, token),
+                Seen { Eye: Vector3d direction } seen => Silhouette.Compute(source, seen.Kinds, direction, tolerances.Absolute, tolerances.Angle, seen.Clips, token),
+                Draft draft => Silhouette.ComputeDraftCurve(source, draft.Angle, draft.Pull, tolerances.Absolute, tolerances.Angle, token),
             }, subject: nameof(Silhouette)))
-            let kept = toSeq(traced).Filter(static silhouette => silhouette.Curve is not null).Strict()
-            from curves in Products.Many(() => kept.Map(static silhouette => silhouette.Curve), required: false)
-            select new SilhouetteShapes(curves) { Kinds = kept.Map(static silhouette => (silhouette.SilhouetteType, silhouette.GeometryComponentIndex)).Strict() });
+            let rows = toSeq(traced).Choose(static silhouette => Optional(silhouette.Curve)
+                .Map(curve => (Curve: curve, Kind: (silhouette.SilhouetteType, silhouette.GeometryComponentIndex)))).Strict()
+            from curves in Products.Many(() => rows.Map(static row => row.Curve), minimum: 0)
+            select new SilhouetteShapes(curves) { Kinds = rows.Map(static row => row.Kind).Strict() });
+    }
 }
 
-public sealed record MeshOutlines(Plane Plane) : IOperation<Mesh, Shapes<PolylineCurve>> {
-    public Option<ViewportInfo> View { get; init; }
-
-    public IO<Shapes<PolylineCurve>> Run(Conditions conditions, Mesh source)
-        => Products.OnGeometry([source], IO.lift(() => Conversions.Required(View.Match(Some: view => source.GetOutlines(view, Plane), None: () => source.GetOutlines(Plane)), subject: nameof(Mesh.GetOutlines))
-            .Map(static outlines => new Shapes<PolylineCurve>(toSeq(outlines).Map(static outline => new PolylineCurve(outline)).Strict()))));
+public sealed record MeshOutlines(OutlineProjection Projection) : IOperation<Mesh, Shapes<PolylineCurve>> {
+    public IO<Shapes<PolylineCurve>> Run(Conditions conditions, Mesh source) {
+        IO<Shapes<PolylineCurve>> outlines =
+            from polylines in IO.lift(() => Conversions.Required(Projection switch {
+                Plane plane => source.GetOutlines(plane),
+                ValueTuple<ViewportInfo, Plane> view => source.GetOutlines(view.Item1, view.Item2),
+                RhinoViewport viewport => source.GetOutlines(viewport),
+            }, subject: nameof(Mesh.GetOutlines)))
+            from curves in Products.Transfer(toSeq(polylines).Map(static line => Products.Of(() => new PolylineCurve(line))))
+            select new Shapes<PolylineCurve>(curves);
+        return Projection is RhinoViewport ? outlines.OnMainThread : Products.OnGeometry([source], outlines);
+    }
 }

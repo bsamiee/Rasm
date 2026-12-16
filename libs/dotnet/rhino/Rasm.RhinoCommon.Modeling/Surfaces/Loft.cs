@@ -38,37 +38,28 @@ public closed record LoftEnd {
 
     // --- [LOWERING]
 
-    internal Fin<Option<BrepTrim>> TangentTrim
-        => this switch {
-            Tangent { Trim.Edge: null } tangent => Fault.Of(RhinoReason.Mismatched, (nameof(BrepTrim.Edge), tangent.Trim.TrimIndex)),
-            Tangent { Trim: var trim } => Some(trim),
-            Free or Point or Straight or Loose or Tight => Option<BrepTrim>.None,
-        };
+    internal Option<BrepTrim> Along => this is Tangent tangent ? Some(tangent.Trim) : None;
 
-    internal Option<Point3d> Apex
-        => this switch {
-            Point { At: var at } => Some(at),
-            Free or Tangent or Straight or Loose or Tight => Option<Point3d>.None,
-        };
+    internal Point3d Apex => this is Point point ? point.At : Point3d.Unset;
 
     internal bool Managed => this is Free or Point or Tangent { Direction: EdgeTangentMode.Automatic };
 
-    internal rasm_rhino_loft_end Lowered
+    internal rhino_loft_end Lowered
         => this switch {
-            Free => new() { condition = rasm_rhino_loft_condition.natural },
-            Point { At: var at } => new() { condition = rasm_rhino_loft_condition.natural, point = at, has_point = true },
+            Free => new() { condition = rhino_loft_condition.natural },
+            Point { At: var at } => new() { condition = rhino_loft_condition.natural, point = at, has_point = true },
             Tangent { Direction: var direction } => new() {
-                condition = rasm_rhino_loft_condition.tangent,
+                condition = rhino_loft_condition.tangent,
                 matches_tangent = true,
                 direction = direction switch {
-                    EdgeTangentMode.Automatic => rasm_rhino_tangent_direction.automatic,
-                    EdgeTangentMode.Isocurve => rasm_rhino_tangent_direction.isocurve,
-                    EdgeTangentMode.Perpendicular => rasm_rhino_tangent_direction.perpendicular,
+                    EdgeTangentMode.Automatic => rhino_tangent_direction.automatic,
+                    EdgeTangentMode.Isocurve => rhino_tangent_direction.isocurve,
+                    EdgeTangentMode.Perpendicular => rhino_tangent_direction.perpendicular,
                 },
             },
-            Straight => new() { condition = rasm_rhino_loft_condition.straight },
-            Loose => new() { condition = rasm_rhino_loft_condition.loose },
-            Tight => new() { condition = rasm_rhino_loft_condition.tight },
+            Straight => new() { condition = rhino_loft_condition.straight },
+            Loose => new() { condition = rhino_loft_condition.loose },
+            Tight => new() { condition = rhino_loft_condition.tight },
         };
 }
 
@@ -107,74 +98,83 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
     // --- [RUN]
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Seq<Curve> sections)
-        => (this switch {
-            Sections lofted =>
-                from start in IO.lift(lofted.Start.TangentTrim)
-                from end in IO.lift(lofted.End.TangentTrim)
-                from made in (lofted.Managed, start.IsSome || end.IsSome, lofted.Fit) switch {
-                    (true, true, CurveRebuild.AsIs) => Products.Many(() => Brep.CreateFromLoft(
-                        sections, Conversions.Unset(lofted.Start.Apex), Conversions.Unset(lofted.End.Apex), start.IsSome, end.IsSome, start.ValueUnsafe(), end.ValueUnsafe(), lofted.Type, lofted.Closed)),
-                    (true, false, CurveRebuild.AsIs) => Products.Many(() =>
-                        Brep.CreateFromLoft(sections, Conversions.Unset(lofted.Start.Apex), Conversions.Unset(lofted.End.Apex), lofted.Type, lofted.Closed, conditions.Tolerances.Angle)),
-                    (true, false, CurveRebuild.Points { Count: var count }) => Products.Many(() =>
-                        Brep.CreateFromLoftRebuild(sections, Conversions.Unset(lofted.Start.Apex), Conversions.Unset(lofted.End.Apex), lofted.Type, lofted.Closed, conditions.Tolerances.Angle, count)),
-                    (true, false, CurveRebuild.Refit { Accuracy: var accuracy }) => Products.Many(() =>
-                        Brep.CreateFromLoftRefit(sections, Conversions.Unset(lofted.Start.Apex), Conversions.Unset(lofted.End.Apex), lofted.Type, lofted.Closed, conditions.Tolerances.Angle, accuracy)),
-                    (true, true, CurveRebuild.Points or CurveRebuild.Refit) or (false, _, _) => Lofted(conditions, lofted, sections, start, end),
-                }
-                select made,
-            Ruled => sections switch {
-                [var first, var second] => Products.Acquired(Products.Of(() => NurbsSurface.CreateRuledSurface(first, second)))
-                    .Bind(static surface => Products.Of(() => Brep.CreateFromSurface(surface)))
-                    .Map(static brep => Seq(brep))
-                    .Bracket(),
-                var other => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Mismatched, (nameof(Ruled), other.Count))),
-            },
-            Developable { Rulings: var rulings } => sections switch {
-                [var first, var second] => rulings switch {
-                    DevelopableRulings.Density density => Products.Many(() => Brep.CreateDevelopableLoft(first, second, density.ReverseFirst, density.ReverseSecond, density.Count)),
-                    DevelopableRulings.Fixed { Untwisted: true } held =>
-                        (from rails in Products.Acquired(Products.Transfer(Seq(Products.Of(first.ToNurbsCurve), Products.Of(second.ToNurbsCurve))))
-                         from parameters in IO.lift(() => {
-                             IEnumerable<Point2d> untwisted = held.Parameters;
-                             return Fault.Unless(DevelopableSrf.UntwistRulings(rails[0], rails[1], ref untwisted), RhinoReason.Declined, nameof(DevelopableSrf.UntwistRulings))
-                                 .Map(_ => toSeq(untwisted).Strict());
-                         })
-                         from made in Products.Many(() => Brep.CreateDevelopableLoft(rails[0], rails[1], parameters))
-                         select made).Bracket(),
-                    DevelopableRulings.Fixed held => Products.Acquired(Products.Transfer(Seq(Products.Of(first.ToNurbsCurve), Products.Of(second.ToNurbsCurve))))
-                        .Bind(rails => Products.Many(() => Brep.CreateDevelopableLoft(rails[0], rails[1], held.Parameters)))
-                        .Bracket(),
-                },
-                var other => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Mismatched, (nameof(Developable), other.Count))),
-            },
-        }).Map(static made => new Shapes<Brep>(made));
+        => Products.OnGeometry(this is Sections settings
+            ? [.. sections, .. settings.Start.Along.ToSeq(), .. settings.End.Along.ToSeq(), .. toSeq(settings.Held.Values).Choose(static row => row.Along)]
+            : [.. sections], (this, sections) switch {
+                (Sections loft, _) =>
+                    from ends in IO.lift(() => Products.Each(Seq(loft.Start, loft.End), static (boundary, index) =>
+                        boundary is LoftEnd.Tangent { Trim.Edge: null } tangent
+                            ? Fin.Fail<Option<BrepTrim>>(Fault.Of(RhinoReason.Mismatched, tangent.Trim.TrimIndex, index))
+                            : Fin.Succ(boundary.Along)))
+                    let start = ends[0]
+                    let end = ends[1]
+                    let first = loft.Start.Apex
+                    let last = loft.End.Apex
+                    from made in (loft.Managed, start.IsSome || end.IsSome, loft.Fit) switch {
+                        (true, true, CurveRebuild.AsIs) => Products.Many(() => Brep.CreateFromLoft(
+                            sections, first, last, start.IsSome, end.IsSome, start.ValueUnsafe(), end.ValueUnsafe(), loft.Type, loft.Closed)),
+                        (true, false, CurveRebuild.AsIs) => Products.Many(() => Brep.CreateFromLoft(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle)),
+                        (true, false, CurveRebuild.Points points) => Products.Many(() =>
+                            Brep.CreateFromLoftRebuild(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle, points.Count)),
+                        (true, false, CurveRebuild.Refit refit) => Products.Many(() =>
+                            Brep.CreateFromLoftRefit(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle, refit.Accuracy)),
+                        (true, true, CurveRebuild.Points or CurveRebuild.Refit) or (false, _, _) => Lofted(conditions, loft, sections, start, end),
+                    }
+                    select made,
+                (Ruled, [var first, var second]) => Products.Acquired(Products.Of(() => NurbsSurface.CreateRuledSurface(first, second)))
+                    .Bind(static surface => Products.Of(() => Brep.CreateFromSurface(surface))).Map(static brep => Seq(brep)).Bracket(),
+                (Developable { Rulings: DevelopableRulings.Density density }, [var first, var second]) =>
+                    Products.Many(() => Brep.CreateDevelopableLoft(first, second, density.ReverseFirst, density.ReverseSecond, density.Count)),
+                (Developable { Rulings: DevelopableRulings.Fixed held }, [var first, var second]) =>
+                    (from rails in Products.Acquired(Products.Transfer(Seq(Products.Of(first.ToNurbsCurve), Products.Of(second.ToNurbsCurve))))
+                     from parameters in IO.lift(() => {
+                         IEnumerable<Point2d> rulings = held.Parameters;
+                         return Fault.Unless(!held.Untwisted || DevelopableSrf.UntwistRulings(rails[0], rails[1], ref rulings), RhinoReason.Declined, held)
+                             .Map(_ => rulings);
+                     })
+                     from made in Products.Many(() => Brep.CreateDevelopableLoft(rails[0], rails[1], parameters))
+                     select made).Bracket(),
+                (Ruled or Developable, _) => IO.fail<Seq<Brep>>(Fault.Of(RhinoReason.Mismatched, (this, sections.Count))),
+            }).Map(static made => new Shapes<Brep>(made));
 
     // --- [NATIVE]
 
-    private static readonly HashMap<LoftType, rasm_rhino_loft_kind> s_kinds = HashMap(
-        (LoftType.Normal, rasm_rhino_loft_kind.normal),
-        (LoftType.Loose, rasm_rhino_loft_kind.loose),
-        (LoftType.Tight, rasm_rhino_loft_kind.tight),
-        (LoftType.Straight, rasm_rhino_loft_kind.straight),
-        (LoftType.Uniform, rasm_rhino_loft_kind.uniform));
+    private static readonly HashMap<LoftType, rhino_loft_kind> s_kinds = HashMap(
+        (LoftType.Normal, rhino_loft_kind.normal),
+        (LoftType.Loose, rhino_loft_kind.loose),
+        (LoftType.Tight, rhino_loft_kind.tight),
+        (LoftType.Straight, rhino_loft_kind.straight),
+        (LoftType.Uniform, rhino_loft_kind.uniform));
 
     private static unsafe IO<Seq<Brep>> Lofted(Conditions conditions, Sections lofted, Seq<Curve> sections, Option<BrepTrim> start, Option<BrepTrim> end)
         => (from kind in IO.lift(s_kinds.Find(lofted.Type).ToFin(Fault.Of(RhinoReason.Unsupported, (lofted.Type, nameof(Sections.Held)))))
-            from bounded in IO.lift(Fault.Unless(lofted.Held.Keys.ForAll(index => index >= 0 && index < sections.Count), RhinoReason.OutOfRange, (nameof(Sections.Held), sections.Count)))
-            from rows in IO.lift(() => Products.Each(sections, (section, index) => Row(section, lofted.Held.Find(index), lofted.Held.Find(index).Bind(static row => row.Along) | (index switch {
-                0 => start,
-                var last when last == sections.Count - 1 => end,
-                _ => Option<BrepTrim>.None,
-            }), index)))
+            from bounded in IO.lift(Products.Each(toSeq(lofted.Held.Keys), (index, _) => Conversions.Within(index, sections.Count)))
+            from rows in IO.lift(() => Products.Each(sections, (curve, index) => {
+                Option<LoftSection> held = lofted.Held.Find(index);
+                Option<BrepTrim> trim = held.Bind(static section => section.Along) | (index switch {
+                    0 => start,
+                    var last when last == sections.Count - 1 => end,
+                    _ => Option<BrepTrim>.None,
+                });
+                return Fault.Unless(!trim.Exists(static along => along.Edge is null), RhinoReason.Mismatched, nameof(BrepTrim.Edge), index)
+                    .Map(_ => held.Bind(static section => section.Plane).Fold(
+                        new rhino_loft_section {
+                            curve = (void*)Interop.NativeGeometryConstPointer(curve),
+                            brep = (void*)trim.Map(static along => Interop.NativeGeometryConstPointer(along.Brep)).IfNone(nint.Zero),
+                            trim = Conversions.Unset(trim.Map(static along => along.TrimIndex)),
+                            seam = Conversions.Unset(held.Bind(static section => section.Seam)),
+                            reversed = held.Exists(static section => section.Reversed),
+                        },
+                        static (section, plane) => section with { plane = plane, planar = true }));
+            }))
             let simplified = lofted.Fit switch {
-                CurveRebuild.AsIs => (Method: rasm_rhino_loft_simplification.none, Accuracy: conditions.Tolerances.Absolute),
-                CurveRebuild.Points => (Method: rasm_rhino_loft_simplification.rebuild, Accuracy: conditions.Tolerances.Absolute),
-                CurveRebuild.Refit { Accuracy: var accuracy } => (Method: rasm_rhino_loft_simplification.refit, Accuracy: accuracy),
+                CurveRebuild.AsIs => (Method: rhino_loft_simplification.none, Accuracy: conditions.Tolerances.Absolute),
+                CurveRebuild.Points => (Method: rhino_loft_simplification.rebuild, Accuracy: conditions.Tolerances.Absolute),
+                CurveRebuild.Refit { Accuracy: var accuracy } => (Method: rhino_loft_simplification.refit, Accuracy: accuracy),
             }
             from array in use(static () => new SimpleArrayGeometryPointer())
             from made in IO.lift(() => Native.Value<byte>(nameof(Sections), _ => {
-                rasm_rhino_loft loft = new() {
+                rhino_loft loft = new() {
                     start = lofted.Start.Lowered,
                     end = lofted.End.Lowered,
                     tolerance = conditions.Tolerances.Absolute,
@@ -187,8 +187,8 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                     solid = lofted.Solid,
                     splits_at_tangents = lofted.SplitsAtTangents,
                 };
-                fixed (rasm_rhino_loft_section* first = rows.AsSpan())
-                    return ModelingNative.rasm_rhino_loft_create(&loft, first, (nuint)rows.Count, (void*)array.NonConstPointer());
+                fixed (rhino_loft_section* first = rows.AsSpan())
+                    return ModelingNative.rhino_loft_create(&loft, first, (nuint)rows.Count, (void*)array.NonConstPointer());
             }, [.. sections, .. toSeq(lofted.Held.Values).Choose(static row => row.Along).Map(static trim => trim.Brep), .. (start.ToSeq() + end.ToSeq()).Map(static trim => trim.Brep)]))
             from breps in Products.Acquired(Products.Many(array.ToNonConstArray))
                 .Bind(pieces => IO.lift(Products.Each(pieces, static (piece, index) => piece switch {
@@ -197,17 +197,4 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                 })))
                 .BracketFail()
             select breps).Bracket();
-
-    private static unsafe Fin<rasm_rhino_loft_section> Row(Curve curve, Option<LoftSection> held, Option<BrepTrim> trim, int index)
-        => trim.Exists(static along => along.Edge is null)
-            ? Fault.Of(RhinoReason.Mismatched, nameof(BrepTrim.Edge), index)
-            : held.Bind(static row => row.Plane).Fold(
-                new rasm_rhino_loft_section {
-                    curve = (void*)Interop.NativeGeometryConstPointer(curve),
-                    brep = (void*)trim.Map(static along => Interop.NativeGeometryConstPointer(along.Brep)).IfNone(nint.Zero),
-                    trim = Conversions.Unset(trim.Map(static along => along.TrimIndex)),
-                    seam = Conversions.Unset(held.Bind(static row => row.Seam)),
-                    reversed = held.Exists(static row => row.Reversed),
-                },
-                static (section, plane) => section with { plane = plane, planar = true });
 }

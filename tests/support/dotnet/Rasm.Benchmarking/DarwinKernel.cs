@@ -5,11 +5,19 @@ using System.Runtime.InteropServices;
 
 namespace Rasm.Benchmarking;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 internal readonly record struct PerfCounts(ulong Instructions, ulong Cycles, ulong Energy) {
     public static PerfCounts operator -(PerfCounts left, PerfCounts right) => new(left.Instructions - right.Instructions, left.Cycles - right.Cycles, left.Energy - right.Energy);
 
     public static PerfCounts operator +(PerfCounts left, PerfCounts right) => new(left.Instructions + right.Instructions, left.Cycles + right.Cycles, left.Energy + right.Energy);
 }
+
+internal readonly record struct LevelCounts(PerfCounts Performance, PerfCounts Total) {
+    public static LevelCounts operator -(LevelCounts left, LevelCounts right) => new(left.Performance - right.Performance, left.Total - right.Total);
+}
+
+internal readonly record struct Footprint(long CurrentBytes, long IntervalPeakBytes);
 
 [StructLayout(LayoutKind.Explicit, Size = 40)]
 internal readonly struct ThreadUsage {
@@ -23,10 +31,6 @@ internal readonly struct ThreadUsage {
     private readonly ulong _energy;
 
     public PerfCounts Counts => new(_instructions, _cycles, _energy);
-}
-
-internal readonly record struct LevelCounts(PerfCounts Performance, PerfCounts Total) {
-    public static LevelCounts operator -(LevelCounts left, LevelCounts right) => new(left.Performance - right.Performance, left.Total - right.Total);
 }
 
 [StructLayout(LayoutKind.Explicit, Size = 464)]
@@ -56,10 +60,17 @@ internal readonly struct RusageInfoV6 {
     public readonly ulong PerformanceEnergy;
 }
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 internal static partial class DarwinKernel {
+
+    // --- [CONSTANTS]
+
     private const int MaximumPerfLevels = 8;
     private const string System = "libSystem.B.dylib";
     private const uint QosClassUserInteractive = 0x21;
+
+    // --- [COUNTERS]
 
     public static Fin<LevelCounts> ThreadCounts() {
         Span<ThreadUsage> levels = stackalloc ThreadUsage[MaximumPerfLevels];
@@ -71,9 +82,13 @@ internal static partial class DarwinKernel {
     }
 
     public static Fin<LevelCounts> ProcessCounts()
-        => Rusage().Map(static info => new LevelCounts(new PerfCounts(info.PerformanceInstructions, info.PerformanceCycles, info.PerformanceEnergy), new PerfCounts(info.Instructions, info.Cycles, info.Energy)));
+        => Rusage().Map(static info => new LevelCounts(
+            new PerfCounts(info.PerformanceInstructions, info.PerformanceCycles, info.PerformanceEnergy),
+            new PerfCounts(info.Instructions, info.Cycles, info.Energy)));
 
     private static PerfCounts Total(ReadOnlySpan<ThreadUsage> levels) => levels is [var first, .. var rest] ? first.Counts + Total(rest) : default;
+
+    // --- [MEMORY]
 
     public static Fin<Footprint> ProcessFootprint() => Rusage().Map(static info => new Footprint((long)info.PhysFootprint, (long)info.IntervalMaxPhysFootprint));
 
@@ -82,6 +97,8 @@ internal static partial class DarwinKernel {
             0 => unit,
             _ => Failed("proc_reset_footprint_interval"),
         };
+
+    // --- [QOS]
 
     public static Fin<Unit> Interactive()
         => QosClassSelf() switch {
@@ -92,6 +109,8 @@ internal static partial class DarwinKernel {
                 var status => Error.New(status, $"pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE) failed: {Marshal.GetPInvokeErrorMessage(status)}"),
             },
         };
+
+    // --- [NATIVES]
 
     private static Fin<RusageInfoV6> Rusage()
         => ProcPidRusage(Environment.ProcessId, flavor: 6, out RusageInfoV6 info) switch {

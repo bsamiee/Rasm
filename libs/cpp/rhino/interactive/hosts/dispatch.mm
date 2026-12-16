@@ -32,7 +32,7 @@ State::State(const ON_UUID& product, std::shared_ptr<viewport::State> viewport, 
 
 State::~State() = default;
 
-auto State::release(rasm_rhino_handle handle) const noexcept -> std::expected<void, values::Rhino_error> {
+auto State::release(rhino_handle handle) const noexcept -> std::expected<void, values::Rhino_error> {
     return scene::release(*scene, handle).or_else([&](values::Rhino_error error) -> std::expected<void, values::Rhino_error> {
         return error == values::Rhino_error::mismatched ? filters->release(handle) : std::unexpected{error};
     });
@@ -46,18 +46,18 @@ namespace rhino::interactive::hosts {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto add(State& state, rasm_rhino_handle list, const rasm_rhino_host& host, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+auto add(State& state, rhino_handle list, const rhino_host& host, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
     return values::visit_enumerator(host.kind,
         values::Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_host_kind_overlay>) { return add_ui_object(*state.scene, *state.overlays, list, host.data.overlay, now); },
-            [&](magic_enum::enum_constant<rasm_rhino_host_kind_widget>) { return add_object(*state.scene, *state.widgets, *state.grips, list, host.data.widget); },
-            [&](magic_enum::enum_constant<rasm_rhino_host_kind_phantom>) { return add_phantom(*state.scene, *state.widgets, *state.grips, list, host.data.phantom); },
-            [&](magic_enum::enum_constant<rasm_rhino_host_kind_grips>) { return attach_grips(*state.scene, *state.grips, list, host.data.grips, now); },
-            [&](magic_enum::enum_constant<rasm_rhino_host_kind_conduit>) { return add_conduit(*state.scene, list, host.data.conduit); }
+            [&](magic_enum::enum_constant<rhino_host_kind_overlay>) { return add_ui_object(*state.scene, *state.overlays, list, host.data.overlay, now); },
+            [&](magic_enum::enum_constant<rhino_host_kind_widget>) { return add_object(*state.scene, *state.widgets, *state.grips, list, host.data.widget); },
+            [&](magic_enum::enum_constant<rhino_host_kind_phantom>) { return add_phantom(*state.scene, *state.widgets, *state.grips, list, host.data.phantom); },
+            [&](magic_enum::enum_constant<rhino_host_kind_grips>) { return attach_grips(*state.scene, *state.grips, list, host.data.grips, now); },
+            [&](magic_enum::enum_constant<rhino_host_kind_conduit>) { return add_conduit(*state.scene, list, host.data.conduit); }
         });
 }
 
-auto rebind(const State& state, rasm_rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error> {
+auto rebind(const State& state, rhino_handle host, const ON_UUID& from, const ON_UUID& to) -> std::expected<void, values::Rhino_error> {
     return values::build_from([](const std::shared_ptr<scene::Host>& held, const CRhinoViewport& old_viewport, const CRhinoViewport& new_viewport) { return held->rebind(old_viewport, new_viewport); },
         state.scene->hosts.find(host),
         values::present(CRhinoViewport::FromViewportId(from), values::Rhino_error::missing),

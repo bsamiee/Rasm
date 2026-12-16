@@ -10,18 +10,18 @@ extern "C" {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-typedef enum rasm_rhino_status : uint32_t {
-    rasm_rhino_status_done,
-    rasm_rhino_status_declined,
-    rasm_rhino_status_missing,
-    rasm_rhino_status_invalid,
-    rasm_rhino_status_out_of_range,
-    rasm_rhino_status_mismatched,
-    rasm_rhino_status_circular,
-    rasm_rhino_status_unsupported,
-    rasm_rhino_status_out_of_memory,
-    rasm_rhino_status_failed
-} rasm_rhino_status;
+typedef enum rhino_status : uint32_t {
+    rhino_status_done,
+    rhino_status_declined,
+    rhino_status_missing,
+    rhino_status_invalid,
+    rhino_status_out_of_range,
+    rhino_status_mismatched,
+    rhino_status_circular,
+    rhino_status_unsupported,
+    rhino_status_out_of_memory,
+    rhino_status_failed
+} rhino_status;
 
 #pragma clang assume_nonnull end
 

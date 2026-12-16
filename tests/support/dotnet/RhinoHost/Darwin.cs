@@ -4,107 +4,80 @@ using System.Runtime.InteropServices;
 using AppKit;
 using CoreFoundation;
 using Foundation;
+using Rasm.Testing;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
 
 namespace Rasm.RhinoCommon.Host;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed partial class ScratchProfile : IDisposable {
+    private readonly TemporaryFolder _home = new();
 
-    // --- [PROFILE]
-
-    internal const string Root = "RASM_RHINO_SCRATCH";
-    internal const string Preferences = "RASM_RHINO_PREFERENCES";
-    internal const string Alerts = "RASM_RHINO_ALERTS";
-
-    private static readonly ImmutableArray<string> s_variables = [Root, "HOME", "CFFIXED_USER_HOME", Preferences, Alerts];
-
-    private readonly DirectoryInfo _home;
-
-    internal ScratchProfile(int major, string scratchPrefix, string hostKind) {
-        _home = Directory.CreateTempSubdirectory(scratchPrefix);
+    internal ScratchProfile(int major, string hostKind) {
         try {
-            RhinoLease.SeedProfile(_home.CreateSubdirectory(Path.Combine("Library", "Application Support")), major);
-            string preferences = Path.Combine(_home.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
-            SetVariables([_home.FullName, _home.FullName, _home.FullName, preferences, Path.Combine(_home.FullName, "alerts.log")], hostKind);
+            RhinoLease.SeedProfile(_home.Directory.CreateSubdirectory(Path.Combine("Library", "Application Support")), major);
+            Preferences = Path.Combine(_home.Directory.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
+            Seq("HOME", "CFFIXED_USER_HOME").Iter(variable => {
+                _ = Set(variable, Home, overwrite: 1) < 0
+                    ? throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not set {variable} for the Rhino {hostKind} profile.")
+                    : unit;
+                Environment.SetEnvironmentVariable(variable, Home);
+            });
         } catch {
             Dispose();
             throw;
         }
     }
 
-    public void Dispose() {
-        try {
-            _home.Delete(recursive: true);
-        } catch (DirectoryNotFoundException) {
-        }
-    }
+    internal string Home => _home.Directory.FullName;
 
-    private static void SetVariables(string[] values, string hostKind)
-        => toSeq(s_variables.Zip(values)).Iter(variable => {
-            _ = Set(variable.First, variable.Second, overwrite: 1) < 0
-                ? throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not set {variable.First} for the Rhino {hostKind} profile.")
-                : unit;
-            Environment.SetEnvironmentVariable(variable.First, variable.Second);
-        });
+    internal string Preferences { get; }
 
-    // --- [INTEROP]
+    public void Dispose() => _home.Dispose();
 
     [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int Set(string name, string value, int overwrite);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 internal static partial class RhinoPlatform {
+    private static string? s_alertLog;
 
-    // --- [LIFETIME]
+    internal static partial string? AlertLog => s_alertLog;
 
-    internal static partial string? AlertLog => Environment.GetEnvironmentVariable(ScratchProfile.Alerts);
-
-    internal static partial IDisposable? Prepare(string application, string scratchPrefix, string hostKind) {
-        if (!Directory.Exists(application))
-            throw new DirectoryNotFoundException($"Rhino application bundle '{application}' is missing.");
-
-        ScratchProfile? profile = Environment.GetEnvironmentVariable(ScratchProfile.Root) is null ? new(SdkBuild.Major, scratchPrefix, hostKind) : null;
+    internal static partial IDisposable? Prepare(string application, string hostKind) {
+        string directory = Environment.CurrentDirectory;
+        ScratchProfile profile = Directory.Exists(application)
+            ? new(SdkBuild.Major, hostKind)
+            : throw new DirectoryNotFoundException($"Rhino application bundle '{application}' is missing.");
         try {
-            Environment.CurrentDirectory = Required(ScratchProfile.Root);
-            InstallBackground();
+            Environment.CurrentDirectory = profile.Home;
+            s_alertLog = Path.Combine(profile.Home, "alerts.log");
+            _ = Install(profile.Preferences, s_alertLog) ? unit : throw new InvalidOperationException("Could not install the Rhino background host hooks.");
             Resolver.Initialize(application);
             return profile;
         } catch {
-            profile?.Dispose();
+            Environment.CurrentDirectory = directory;
+            profile.Dispose();
             throw;
         }
     }
 
     internal static partial IDisposable? Reserve(string hostKind) => new RhinoLease(Option("RhinoApplication"), hostKind);
 
-    private static void InstallBackground() {
-        if (!Install(Required(ScratchProfile.Preferences), Required(ScratchProfile.Alerts)))
-            throw new InvalidOperationException("Could not install the Rhino background host hooks.");
-    }
-
-    private static string Required(string variable)
-        => Environment.GetEnvironmentVariable(variable) ?? throw new InvalidOperationException($"{variable} is unset for the background library.");
-
-    [LibraryImport("librasm-background.dylib", EntryPoint = "rasm_background_install", StringMarshalling = StringMarshalling.Utf8)]
+    [LibraryImport("librasm-background.dylib", EntryPoint = "background_install", StringMarshalling = StringMarshalling.Utf8)]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     [return: MarshalAs(UnmanagedType.U1)]
     private static partial bool Install(string preferences, string alerts);
 
-    [LibraryImport("librasm-background.dylib", EntryPoint = "rasm_background_license_progress_set")]
+    [LibraryImport("librasm-background.dylib", EntryPoint = "background_license_progress_set")]
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial void SetLicenseProgress(int active);
 
     internal static partial void RequestWindowedLicense() {
         SetLicenseProgress(1);
         try {
-            if (!RhinoApp.RefreshRhinoLicense())
-                throw new InvalidOperationException($"The embedded Rhino host could not refresh its {RhinoApp.NodeType} license.");
+            _ = RhinoApp.RefreshRhinoLicense() ? unit : throw new InvalidOperationException($"The embedded Rhino host could not refresh its {RhinoApp.NodeType} license.");
         } finally {
             SetLicenseProgress(0);
         }
@@ -112,9 +85,6 @@ internal static partial class RhinoPlatform {
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static partial void Pump(RhinoCore core, Task work, string hostKind) {
-        if (work.IsCompleted)
-            return;
-
         CFRunLoop loop = CFRunLoop.Main;
         work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
         IO<Next<Unit, Unit>> events = IO.lift(() => loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false) switch {
@@ -132,8 +102,6 @@ internal static partial class RhinoPlatform {
     [LibraryImport("libc", EntryPoint = "_exit")]
     private static partial void Exit(int status);
 
-    // --- [DOCUMENTS]
-
     internal static partial RhinoDoc? Untitled() {
         NSDocument window = NSDocumentController.SharedDocumentController.OpenUntitledDocument(displayDocument: false, out NSError error) as NSDocument
             ?? throw new InvalidOperationException($"AppKit could not open an untitled Rhino document: {error}.");
@@ -146,12 +114,6 @@ internal static partial class RhinoPlatform {
     }
 
     internal static partial void Close(RhinoDoc doc, string hostKind) {
-        if (doc.IsHeadless) {
-            doc.Dispose();
-            return;
-        }
-
-        doc.Modified = false;
         using NSString key = new("runtimeSerialNumber");
         NSDocument window = NSDocumentController.SharedDocumentController.Documents.OfType<NSDocument>().Single(document =>
             document.ValueForKey(key) is NSNumber serial && serial.UInt32Value == doc.RuntimeSerialNumber);

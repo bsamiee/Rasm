@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -11,7 +10,34 @@ using Rhino.DocObjects.Tables;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum GripTargets { Excluded, Owners, Grips }
+
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
+public sealed partial class WindowRule {
+    public static readonly WindowRule Inside = new(insideRegion: true, crosses: false);
+    public static readonly WindowRule Outside = new(insideRegion: false, crosses: false);
+    public static readonly WindowRule Crossing = new(insideRegion: true, crosses: true);
+    public static readonly WindowRule Disjoint = new(insideRegion: false, crosses: true);
+
+    internal bool InsideRegion { get; }
+    internal bool Crosses { get; }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
+
+public readonly union WindowRegion(Seq<Point3d>, ValueTuple<Point2d, Point2d>) {
+    internal Seq<RhinoObject> Find(ObjectTable table, RhinoViewport viewport, WindowRule rule, ObjectType filter)
+        => Conversions.Rows(this switch {
+            Seq<Point3d> region => rule.Crosses
+                ? table.FindByCrossingWindowRegion(viewport, region, rule.InsideRegion, filter)
+                : table.FindByWindowRegion(viewport, region, rule.InsideRegion, filter),
+            ValueTuple<Point2d, Point2d> corners => rule.Crosses
+                ? table.FindByCrossingWindowRegion(viewport, corners.Item1, corners.Item2, rule.InsideRegion, filter)
+                : table.FindByWindowRegion(viewport, corners.Item1, corners.Item2, rule.InsideRegion, filter),
+        });
+}
 
 public closed record ObjectTarget {
 
@@ -32,7 +58,7 @@ public closed record ObjectTarget {
             }));
     }
 
-    public sealed record Selected(bool Grips = false) : ObjectTarget;
+    public sealed record Selected(GripTargets Grips = GripTargets.Excluded) : ObjectTarget;
 
     public sealed record Ids(Seq<Guid> Values) : ObjectTarget;
 
@@ -44,7 +70,7 @@ public closed record ObjectTarget {
 
     public sealed record Bounded(ObjectEnumeratorSettings Settings, Func<BoundingBox, bool> Predicate) : ObjectTarget;
 
-    public sealed record Window(RhinoViewport Viewport, Seq<Point3d> Region, bool Inside, bool Crossing, ObjectType Filter) : ObjectTarget;
+    public sealed record Window(RhinoViewport Viewport, WindowRegion Region, WindowRule Rule, ObjectType Filter) : ObjectTarget;
 
     public sealed record Named(NamedEntry Entry) : ObjectTarget;
 
@@ -55,25 +81,23 @@ public closed record ObjectTarget {
     public IO<Seq<RhinoObject>> In(RhinoDoc doc)
         => (this switch {
             All all => IO.lift(() => toSeq(all.Settings.Bind(settings => Conversions.Rows(doc.Objects.GetObjectList(settings))).DistinctBy(static found => found.Id)).Strict()),
-            Selected selected => IO.lift(() => toSeq(Conversions.Rows(doc.Objects.GetSelectedObjects(includeLights: true, includeGrips: selected.Grips))
-                .Choose(static found => found switch {
-                    GripObject grip => Optional(grip.Owner),
+            Selected selected => IO.lift(() => toSeq(Conversions.Rows(doc.Objects.GetSelectedObjects(includeLights: true, includeGrips: selected.Grips != GripTargets.Excluded))
+                .Choose(found => found switch {
+                    GripObject grip when selected.Grips == GripTargets.Owners => Optional(grip.Owner),
                     _ => Some(found),
                 })
                 .DistinctBy(static found => found.Id)).Strict()),
             Ids ids => IO.lift(() => Located(ids.Values, doc.Objects.FindId)),
             Serials serials => IO.lift(() => Located(serials.Values, doc.Objects.Find)),
             On on => on.Layers.MapM(address => Layers.Table.Find(doc, address))
-                .Bind(layers => layers.MapM(layer => All.Every(ObjectType.AnyObject, Some(layer.Index)).In(doc)))
-                .Map(static found => toSeq(found.Flatten().DistinctBy(static held => held.Id)).Strict()),
+                .Bind(layers => new All(layers.Map(static layer => layer.Index).Distinct()
+                    .Bind(static index => All.Every(ObjectType.AnyObject, Some(index)).Settings)).In(doc)),
             Lookup lookup => IO.lift(() => Conversions.Rows(lookup.Find(doc.Objects))),
             Bounded bounded => IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(bounded.Settings))
                 .Filter(found => RhinoObject.GetTightBoundingBox([found], out BoundingBox box) && bounded.Predicate(box))
                 .Strict()),
             Window window => Selection.Read(doc).Bind(held => (Selection.Empty.Select(doc, SelectionChange.Replaced)
-                    >> IO.lift(() => Conversions.Rows(window.Crossing
-                        ? doc.Objects.FindByCrossingWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)
-                        : doc.Objects.FindByWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter))))
+                    >> IO.lift(() => window.Region.Find(doc.Objects, window.Viewport, window.Rule, window.Filter)))
                 .Ensuring(held.Select(doc, SelectionChange.Replaced))),
             Named named => IO.lift(() => named.Entry.Table.Members.ToFin(Fault.Of(RhinoReason.Unsupported, named.Entry.Table.GetType())))
                 .Bind(members => members(doc, named.Entry))
@@ -92,14 +116,17 @@ public closed record ObjectTarget {
 
     // --- [WRITES]
 
-    public IO<Seq<Guid>> Each(RhinoDoc doc, Func<RhinoObject, bool> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
+    public IO<Seq<Guid>> Each(RhinoDoc doc, Func<RhinoObject, bool> call)
         => In(doc).Bind(found => IO.lift(() => Products.Each(
-                found.Map(static held => (held.Id, Object: held)),
-                (target, index) => Fault.Unless(call(target.Object), RhinoReason.Declined, (member, line), index).Map(_ => target.Id))))
+                found.Map(static held => (held.Id, Object: held)).Strict(),
+                (target, index) => Fault.Unless(call(target.Object), RhinoReason.Declined, target.Id, index).Map(_ => target.Id))))
             .OnMainThread;
 
     private static Fin<Seq<RhinoObject>> Located<TKey>(Seq<TKey> keys, Func<TKey, RhinoObject?> find)
-        => Products.Each(keys, (key, index) => Conversions.Required(find(key), index, key));
+        where TKey : notnull {
+        Func<TKey, Option<RhinoObject>> lookup = memoUnsafe((TKey key) => Optional(find(key)));
+        return Products.Each(keys, (key, index) => Conversions.Required(lookup(key), index, key));
+    }
 }
 
 public sealed record GeometryPair(GeometryBase Geometry, Option<ObjectAttributes> Attributes) {
@@ -126,8 +153,8 @@ public sealed record PickCapture(
             Conversions.Present(reference.GeometryComponentIndex),
             method,
             Conversions.Present(reference.SelectionPoint()),
-            Conversions.Present(reference.CurveParameter(out double t) is not null && method is SelectionMethod.MousePick, t),
-            Conversions.Present(reference.SurfaceParameter(out double u, out double v) is not null, (u, v)),
+            method is SelectionMethod.MousePick && reference.CurveParameter(out double t) is not null ? Conversions.Present(t) : None,
+            reference.SurfaceParameter(out double u, out double v) is not null && RhinoMath.IsValidDouble(u) && RhinoMath.IsValidDouble(v) ? Some((u, v)) : None,
             Conversions.Present(reference.SelectionViewDetailSerialNumber()).Bind(serial => Optional(reference.Document.Objects.Find(serial))).Map(static detail => detail.Id)
             || Optional(reference.SelectionView()).Map(static view => view.MainViewport.Id)));
 }

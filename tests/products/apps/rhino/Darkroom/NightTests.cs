@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Drawing;
+using Darkroom.Interface;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue;
@@ -7,6 +8,7 @@ using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Quantization;
+using Rasm.Data.Records;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -26,30 +28,89 @@ namespace Darkroom.Tests;
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class NightTests(Fixtures fixtures) {
     [Fact]
-    public async Task AnUntitledNightWithNoExportFormatStillNeedsSpaceForItsKeptFrames() {
+    public async Task AKeepOnlyNightCountsEachPrintAndProxyEvenWhenThereIsNoExportFolder() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender view = QueuedRender.Of(new RenderView.Active()) with { Size = new RenderSize.Fixed(new Size(1024, 768)) };
         RenderQueue queue = new([view], OutputCapture.Default with { Targets = [] });
-        QueueSettings settings = new() { DiskReserve = 0 };
-
-        (QueuePlan plan, RenderFindings findings) = await RhinoHost.RunAsync((
+        QueueSettings settings = new() { KeptSide = 256, DiskReserve = long.MaxValue / 2 };
+        var space = await RhinoHost.RunAsync((
             from job in QueueJob.Of(doc, queue)
             from night in QueuePlan.Of(doc, job, settings)
-            from checkedSpace in RenderFindings.Of(night.Checked, Some(QueueChecks.Of(job, new QueueTarget.Here(), settings, long.MaxValue / 2)))
-            select (night, checkedSpace)).OnMainThread);
+            from single in QueuePlan.RequiredKeptBytes(doc, job, settings)
+            from pair in QueuePlan.RequiredKeptBytes(doc, job with { Entries = [view, view with { Id = Guid.NewGuid() }] }, settings)
+            from larger in QueuePlan.RequiredKeptBytes(doc, job, settings with { KeptSide = 512 })
+            from checkedSpace in RenderFindings.Of(night.Checked, Some(QueueChecks.Of(job, queue.Target, settings, 4096)))
+            select (night, single, pair, larger, checkedSpace)).OnMainThread);
 
-        Assert.True(Assert.Single(plan.Batch.Takes).Output.IsNone);
-        Assert.Empty(plan.Checked.Outputs);
-        Expect.FailedReason(findings.Accepted, RhinoReason.Unwritable);
+        Assert.True(Assert.Single(space.night.Batch.Takes).Output.IsNone);
+        Assert.Empty(space.night.Checked.Outputs);
+        Assert.True(space.single > 0);
+        Assert.Equal(2 * space.single, space.pair);
+        Assert.True(space.larger > space.single);
+        (FolderPath _, long free, long needed) = Assert.IsType<(FolderPath, long, long)>(
+            Expect.FailedReason(space.checkedSpace.Accepted, RhinoReason.Unwritable).Subject);
+        Assert.Equal(settings.DiskReserve + 4096, needed);
+        RunReading reading = new(None, false, None, space.checkedSpace) { Planned = [view.Id] };
+        Assert.Equal((1L, needed - free), Assert.Single(reading.SpaceShortage.ToSeq()));
     }
 
     [Fact]
-    public async Task AQueueOfDisabledViewsRefusesToStartBeforeCreatingAnyWork() {
+    public async Task ADisabledQueueRefusesToStartAndLeavesNoPendingWork() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         QueuedRender off = QueuedRender.Of(new RenderView.Active()) with { Active = false };
         _ = await RhinoHost.RunAsync(RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Leave out", queue => queue.Added(off))).OnMainThread);
 
         _ = await Expect.FailReasonAsync(QueueRun.Act(doc, new RunAct.Start(new QueueTarget.Here())).OnMainThread, DarkroomReason.NoActiveEntries);
+        RunReading refused = await RhinoHost.RunAsync(QueueRun.Reading.Read(doc).OnMainThread);
+        Assert.True(refused.Work.IsNone);
+    }
+
+    [Fact]
+    public async Task APreviewKeepsTheViewWithoutStartingANightOrWritingToTheDeliveryFolder() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        QueuedRender entry = Assert.Single(await fixtures.TakeAsync(Studio.Prints([
+            QueuedRender.Of(new RenderView.Active()) with { Size = new RenderSize.Fixed(new Size(96, 64)) },
+        ])));
+        OutputCapture capture = OutputCapture.Default with {
+            Folder = new OutputFolder.Absolute(FolderPath.Create(folder.FullName)),
+            Stem = new Stem.Literal(NamePart.Create("Draft")),
+        };
+        _ = await RhinoHost.RunAsync((
+            from sphere in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
+            from set in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Queue draft", _ => new RenderQueue([entry], capture)))
+            select unit).OnMainThread);
+
+        RunReading preview = await RhinoHost.RunAsync(RhinoHost.Observed(
+            QueueRun.Reading.Changed(doc).Choose(change => change.After.Kept.Contains(entry.Id) ? Some(change.After) : None),
+            QueueRun.Act(doc, new RunAct.Now(entry)), TimeSpan.FromMinutes(2)));
+
+        Assert.True(preview.Work.IsNone);
+        Assert.True((await RhinoHost.RunAsync(KeptFrames.Stamp(entry.Id, 0, KeptSize.Print))).IsSome);
+        Assert.Empty(folder.EnumerateFiles());
+    }
+
+    [Fact]
+    public async Task AProblemObjectOnlyMarksCamerasFacingItEvenWhenTheActiveCameraFacesAway() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        RenderView.Named seen = new("Facing");
+        QueuedRender front = QueuedRender.Of(seen);
+        QueuedRender back = QueuedRender.Of(new RenderView.Active());
+
+        Seq<Guid> affected = await RhinoHost.RunAsync((
+            from id in IO.lift(() => {
+                var viewport = doc.Views.ActiveView.ActiveViewport;
+                _ = viewport.ChangeToPerspectiveProjection(true, 50d);
+                Point3d eye = new(0, -20, 5);
+                viewport.SetCameraLocations(Point3d.Origin, eye);
+                _ = doc.NamedViews.Add(seen.View, viewport.Id);
+                viewport.SetCameraLocations(new Point3d(0, -40, 10), eye);
+                return doc.Objects.AddSphere(new Sphere(Point3d.Origin, 2));
+            })
+            from views in QueueChecks.AffectedViews(doc, [back, front], [id])
+            select views).OnMainThread);
+
+        Assert.Equal(Seq(front.Id), affected);
     }
 
     [Fact]
@@ -64,7 +125,9 @@ public sealed class NightTests(Fixtures fixtures) {
         Look.Stack look = new(Guid.NewGuid(), "Evening", LookPlace.Document, EffectCatalog.Standard.Initial);
         QueuedRender first = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Roof"), Look = Some(look.Id) };
         QueuedRender second = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Court") };
-        RenderQueue queue = new([first, QueuedRender.Of(new RenderView.Active()) with { Active = false }, second], capture) { Place = QueuePlace.JobFile };
+        RenderQueue queue = new([first, QueuedRender.Of(new RenderView.Active()) with { Active = false }, second], capture) {
+            Target = new QueueTarget.JobFile(output, stem),
+        };
 
         (QueueJob job, QueuePlan plan, bool containsSphere) = await RhinoHost.RunAsync((
             from sphere in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
@@ -82,8 +145,8 @@ public sealed class NightTests(Fixtures fixtures) {
         Assert.True(job.DeliverOnComplete);
         Assert.Equal(Seq(first.Id, second.Id), plan.Names.Map(static row => row.Entry));
         Assert.Collection(plan.Batch.Takes,
-            take => Assert.Equal(["Roof", "Evening"], Assert.Single(take.Output.ToSeq()).Scope.Map(static part => part.To()).ToArray()),
-            take => Assert.Equal("Court", Assert.Single(take.Output.ToSeq()).Scope[0].To()));
+            take => Assert.Equal(Seq(NamePart.Create("Roof"), NamePart.Create("Evening")), Assert.Single(take.Output.ToSeq()).Scope),
+            take => Assert.Equal(NamePart.Create("Court"), Assert.Single(take.Output.ToSeq()).Scope[0]));
     }
 
     [Fact]
@@ -110,8 +173,11 @@ public sealed class NightTests(Fixtures fixtures) {
             change => Assert.Equal(1, Assert.IsType<BatchEvent.Rendering>(change).Take),
             change => Assert.Equal(1, Assert.IsType<BatchEvent.Saved>(change).Take),
             change => Assert.Equal(0, Assert.IsType<BatchEvent.Rendering>(change).Take),
-            change => Assert.True(RhinoReason.OutOfRange.IsCauseOf(Assert.IsType<BatchEvent.Skipped>(change).Reason)));
+            change => Expect.FailedReason(Fin.Fail<Unit>(Assert.IsType<BatchEvent.Skipped>(change).Reason), RhinoReason.OutOfRange));
         Assert.True(done.Takes[0].SkippedAt.IsSome);
+        Assert.True(done.Takes[0].PriorFailure.IsSome);
+        Assert.True(done.Takes[1].FinishedAt.IsSome);
+        Assert.Equal(1L, done.Completed);
         Assert.Equal(Seq(ready.Id), await RhinoHost.RunAsync(KeptFrames.Held([cropped.Id, ready.Id])));
     }
 
@@ -119,7 +185,8 @@ public sealed class NightTests(Fixtures fixtures) {
     public async Task AStoppedSunStudyReopensAtTheFirstMissingMinuteWithoutReplacingItsFirstPrint() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        FilePath checkpoint = FilePath.From(Path.Combine(folder.FullName, "checkpoint.json")).ThrowIfFail();
+        FilePath checkpoint = FilePath.Create(await fixtures.PathAsync("checkpoint.json"));
+        FilePath model = FilePath.Create(await fixtures.PathAsync("Garden.3dm"));
         QueuedRender draft = QueuedRender.Of(new RenderView.Active()) with { Size = new RenderSize.Fixed(new Size(64, 48)) };
         (RenderQueue queue, Guid sphere) = await RhinoHost.RunAsync((
             from scene in IO.lift(() => {
@@ -143,27 +210,37 @@ public sealed class NightTests(Fixtures fixtures) {
             Stem = new Stem.Literal(NamePart.Create("Noon")),
         };
         QueueSettings settings = new() { KeptSide = 32 };
-        QueueJob job = await RhinoHost.RunAsync(QueueJob.Of(doc, queue with { Output = capture }).OnMainThread);
-        QueuePlan plan = await RhinoHost.RunAsync(QueuePlan.Of(doc, job, settings).OnMainThread);
+        _ = await RhinoHost.RunAsync((
+            from saved in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Choose the delivery folder", held => held with { Output = capture }))
+            from copied in RhinoHost.Write(doc, model.To())
+            select unit).OnMainThread);
+        DocumentSource.Window night = new(model, WindowClose.Close);
         Instant started = Instant.FromUtc(2026, 6, 21, 12, 0);
         ConcurrentQueue<int> rendered = new();
 
-        Fin<BatchProgress> stopped = await RhinoHost.RunSafeAsync(plan.Batch.Run(doc, change => change switch {
-            BatchEvent.Progressed { Progress: { Completed: 1 } progress } =>
-                FilePublication.Write(checkpoint, new QueueProgress(started, progress), QueueProgress.Codec)
-                    .Bind(static _ => IO.fail<Unit>(Errors.Cancelled)),
-            _ => IO.pure(unit),
-        }).OnMainThread);
+        Fin<BatchProgress> stopped = await RhinoHost.RunSafeAsync(night.Use(opened =>
+            from held in RenderQueue.Read(opened)
+            from job in QueueJob.Of(opened, held)
+            from plan in QueuePlan.Of(opened, job, settings)
+            from batch in plan.Batch.Run(opened, change => change switch {
+                BatchEvent.Progressed { Progress: { Completed: 1 } progress } =>
+                    FilePublication.Write(checkpoint, new QueueProgress(started, progress), QueueProgress.Codec)
+                        .Bind(static _ => IO.fail<Unit>(Errors.Cancelled)),
+                _ => IO.pure(unit),
+            })
+            select batch).OnMainThread);
 
         Assert.True(stopped.RequireFailure().Is(Errors.Cancelled));
         Option<DocumentStamp> first = await RhinoHost.RunAsync(KeptFrames.Stamp(entry.Id, 0, KeptSize.Print));
         Assert.True(first.IsSome);
         Assert.True((await RhinoHost.RunAsync(KeptFrames.Written(entry.Id, 1, KeptSize.Print))).IsNone);
-        BatchProgress completed = await RhinoHost.RunAsync((
+        BatchProgress completed = await RhinoHost.RunAsync(night.Use(reopened =>
             from read in FilePublication.Read(checkpoint, QueueProgress.Codec)
             from saved in IO.lift(read.ToFin(Error.New("The interrupted run has no checkpoint")))
-            from fresh in QueuePlan.Of(doc, job, settings)
-            from finished in fresh.Batch.Run(doc, change => change switch {
+            from held in RenderQueue.Read(reopened)
+            from job in QueueJob.Of(reopened, held)
+            from fresh in QueuePlan.Of(reopened, job, settings)
+            from finished in fresh.Batch.Run(reopened, change => change switch {
                 BatchEvent.Rendering { Moment.Number: var number } => IO.lift(() => rendered.Enqueue(Assert.Single(number.ToSeq()).To())),
                 _ => IO.pure(unit),
             }, Some(saved.Batch))
@@ -171,9 +248,12 @@ public sealed class NightTests(Fixtures fixtures) {
 
         Assert.Equal([1, 2], rendered.ToArray());
         Assert.Equal(3L, completed.Completed);
-        Assert.True((await RhinoHost.RunAsync(KeptFrames.Written(entry.Id, 0, KeptSize.Print, KeptSlot.Previous))).IsNone);
+        Assert.True(await RhinoHost.RunAsync((
+            from previous in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Print, KeptSlot.Previous)
+            from held in previous.Traverse(static frame => use(() => frame)).As()
+            select held.IsNone).Bracket().OnMainThread));
         Seq<Option<DocumentStamp>> stamps = await RhinoHost.RunAsync(Seq(0, 1, 2).MapM(moment => KeptFrames.Stamp(entry.Id, moment, KeptSize.Print)));
         Assert.All(stamps, stamp => Assert.Contains(sphere, Assert.Single(stamp.ToSeq()).Objects.Keys));
-        Assert.Equal(checkpoint.To(), Assert.Single(Directory.EnumerateFiles(folder.FullName)));
+        Assert.Empty(folder.EnumerateFiles());
     }
 }

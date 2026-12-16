@@ -80,23 +80,23 @@ auto restage_decal(ON_DecalObjectAttributesWrapper& decals, ON_DECAL_CRC crc, st
     });
 }
 
-auto edit_decals(ON_3dmObjectAttributes& attributes, const rasm_rhino_decal_edit& edit) -> std::expected<std::uint32_t, values::Rhino_error> {
+auto edit_decals(ON_3dmObjectAttributes& attributes, const rhino_decal_edit& edit) -> std::expected<std::uint32_t, values::Rhino_error> {
     ON_DecalObjectAttributesWrapper decals{attributes};
     return values::visit_enumerator(edit.kind,
         values::Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_decal_edit_kind_update>) {
+            [&](magic_enum::enum_constant<rhino_decal_edit_kind_update>) {
                 return values::present(static_cast<const ON_Decal*>(edit.data.decal), values::Rhino_error::invalid).and_then([&](const ON_Decal& decal) {
                     return store_decal(decals, edit.crc, decal);
                 });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_decal_edit_kind_transform>) {
+            [&](magic_enum::enum_constant<rhino_decal_edit_kind_transform>) {
                 return values::check(std::bit_cast<ON_Xform>(edit.data.transform)).and_then([&](const ON_Xform& by) {
                     return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.ApplyTransformation(by); });
                 });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_decal_edit_kind_show>) { return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.SetIsVisible(edit.data.visible); }); },
-            [&](magic_enum::enum_constant<rasm_rhino_decal_edit_kind_order>) { return move_decal(decals, edit.crc, edit.data.position).transform([&] { return edit.crc; }); },
-            [&](magic_enum::enum_constant<rasm_rhino_decal_edit_kind_cull>) { return values::require(decals.CullIdenticalDecals(), values::Rhino_error::declined).transform([] static { return 0U; }); }
+            [&](magic_enum::enum_constant<rhino_decal_edit_kind_show>) { return restage_decal(decals, edit.crc, [&](ON_Decal& staged) { staged.SetIsVisible(edit.data.visible); }); },
+            [&](magic_enum::enum_constant<rhino_decal_edit_kind_order>) { return move_decal(decals, edit.crc, edit.data.position).transform([&] { return edit.crc; }); },
+            [&](magic_enum::enum_constant<rhino_decal_edit_kind_cull>) { return values::require(decals.CullIdenticalDecals(), values::Rhino_error::declined).transform([] static { return 0U; }); }
         });
 }
 
@@ -106,23 +106,23 @@ auto remove_default_override(ON_3dmObjectAttributes& attributes) -> std::expecte
     return {};
 }
 
-auto restaged(const rasm_rhino_archive& staged, const rasm_rhino_rows& edited, std::invocable<ON_3dmObjectAttributes&> auto edit) {
+auto restaged(const rhino_archive& staged, const rhino_rows& edited, std::invocable<ON_3dmObjectAttributes&> auto edit) {
     return values::archived<ON_3dmObjectAttributes>(staged).and_then([&](const std::unique_ptr<ON_3dmObjectAttributes>& attributes) {
         return std::invoke(edit, *attributes).and_then([&](const auto&... answer) {
-            return values::written(*attributes, staged, [&edited](const rasm_rhino_archive& archive) { values::deliver(edited, std::views::single(archive)); }).transform([&] {
+            return values::written(*attributes, staged, [&edited](const rhino_archive& archive) { values::deliver(edited, std::views::single(archive)); }).transform([&] {
                 return (answer, ...);
             });
         });
     });
 }
 
-auto overrides_of(const CRhinoDoc& found, std::span<const rasm_rhino_uuid> objects) -> std::vector<rasm_rhino_override> {
+auto overrides_of(const CRhinoDoc& found, std::span<const rhino_uuid> objects) -> std::vector<rhino_override> {
     return objects
-           | std::views::transform([serial = found.RuntimeSerialNumber()](rasm_rhino_uuid id) { return values::borrowed(CRhinoObject::FromId(serial, std::bit_cast<ON_UUID>(id))); })
+           | std::views::transform([serial = found.RuntimeSerialNumber()](rhino_uuid id) { return values::borrowed(CRhinoObject::FromId(serial, std::bit_cast<ON_UUID>(id))); })
            | std::views::join
            | std::views::transform([](const CRhinoObject& object) static {
-                 return object.Attributes().m_dmref | std::views::transform([id = std::bit_cast<rasm_rhino_uuid>(object.ModelObjectId())](const ON_DisplayMaterialRef& ref) {
-                     return rasm_rhino_override{.object_id = id, .viewport = std::bit_cast<rasm_rhino_uuid>(ref.m_viewport_id), .material = std::bit_cast<rasm_rhino_uuid>(ref.m_display_material_id)};
+                 return object.Attributes().m_dmref | std::views::transform([id = std::bit_cast<rhino_uuid>(object.ModelObjectId())](const ON_DisplayMaterialRef& ref) {
+                     return rhino_override{.object_id = id, .viewport = std::bit_cast<rhino_uuid>(ref.m_viewport_id), .material = std::bit_cast<rhino_uuid>(ref.m_display_material_id)};
                  });
              })
            | std::views::join
@@ -131,7 +131,7 @@ auto overrides_of(const CRhinoDoc& found, std::span<const rasm_rhino_uuid> objec
 
 // --- [CONTROLS]
 
-auto control_of(const rasm_rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, values::Rhino_error> {
+auto control_of(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoMorphControl>, values::Rhino_error> {
     return values::object_of(object).and_then([](const CRhinoObject& found) static { return values::as<CRhinoMorphControl>(found); });
 }
 
@@ -153,7 +153,7 @@ auto install_control(const CRhinoMorphControl& original, std::unique_ptr<CRhinoM
     });
 }
 
-auto replace_volume(CRhinoDoc& doc, const CRhinoMorphControl& original, const ON_MorphControl& control) -> std::expected<rasm_rhino_uuid, values::Rhino_error> {
+auto replace_volume(CRhinoDoc& doc, const CRhinoMorphControl& original, const ON_MorphControl& control) -> std::expected<rhino_uuid, values::Rhino_error> {
     return values::require(is_grip_replaceable(original), values::Rhino_error::unsupported)
         .and_then([&original] { return values::present(original.Control(), values::Rhino_error::invalid); })
         .and_then([&control](const ON_MorphControl& previous) {
@@ -170,18 +170,18 @@ auto replace_volume(CRhinoDoc& doc, const CRhinoMorphControl& original, const ON
         .and_then([&](std::unique_ptr<CRhinoMorphControl> staged) {
             return install_control(original, std::move(staged), [&](CRhinoMorphControl& placed) { return doc.ReplaceObject(CRhinoObjRef{&original}, &placed); });
         })
-        .transform([](const CRhinoMorphControl& installed) static { return std::bit_cast<rasm_rhino_uuid>(installed.ModelObjectId()); });
+        .transform([](const CRhinoMorphControl& installed) static { return std::bit_cast<rhino_uuid>(installed.ModelObjectId()); });
 }
 
-auto place_cage(const ON_3dmObjectAttributes& attributes, const ON_MorphControl& control, std::predicate<CRhinoCageObject&> auto place) -> std::expected<rasm_rhino_uuid, values::Rhino_error> {
+auto place_cage(const ON_3dmObjectAttributes& attributes, const ON_MorphControl& control, std::predicate<CRhinoCageObject&> auto place) -> std::expected<rhino_uuid, values::Rhino_error> {
     auto placed = std::make_unique<CRhinoCageObject>(attributes);
     return values::require(std::cmp_equal(control.m_varient, std::to_underlying(modeling::Control_kind::cage)), values::Rhino_error::mismatched)
         .and_then([&] { return values::require(placed->SetCage(control.m_nurbs_cage), values::Rhino_error::invalid); })
         .and_then([&] { return values::require(std::invoke(place, *placed), values::Rhino_error::declined); })
-        .transform([&placed] { return std::bit_cast<rasm_rhino_uuid>(placed.release()->ModelObjectId()); });
+        .transform([&placed] { return std::bit_cast<rhino_uuid>(placed.release()->ModelObjectId()); });
 }
 
-auto set_cage(const rasm_rhino_object& object, const ON_MorphControl& control) -> std::expected<rasm_rhino_uuid, values::Rhino_error> {
+auto set_cage(const rhino_object& object, const ON_MorphControl& control) -> std::expected<rhino_uuid, values::Rhino_error> {
     const auto replace = [&control](CRhinoDoc& doc, const CRhinoObject& found) {
         const auto* const held = CRhinoMorphControl::Cast(&found);
         return held != nullptr ? replace_volume(doc, *held, control) : values::as<CRhinoCageObject>(found).and_then([&](const CRhinoCageObject& original) {
@@ -340,23 +340,23 @@ auto release(const CRhinoObject& captive, const ON_UUID& holder) -> std::expecte
 
 // --- [CHANGES]
 
-auto distinct_ids(std::span<const rasm_rhino_uuid> captives) -> std::expected<std::vector<ON_UUID>, values::Rhino_error> {
-    auto ids = captives | std::views::transform([](const rasm_rhino_uuid& id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
+auto distinct_ids(std::span<const rhino_uuid> captives) -> std::expected<std::vector<ON_UUID>, values::Rhino_error> {
+    auto ids = captives | std::views::transform([](const rhino_uuid& id) static { return std::bit_cast<ON_UUID>(id); }) | std::ranges::to<std::vector>();
     const bool unrepeated = (ids | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>()).size() == ids.size();
     return values::require(unrepeated, values::Rhino_error::invalid).transform([&ids] { return std::move(ids); });
 }
 
-auto change_captives(const CRhinoMorphControl& control, const std::vector<ON_UUID>& ids, rasm_rhino_captive_change_kind kind) -> std::expected<std::vector<ON_UUID>, values::Rhino_error> {
+auto change_captives(const CRhinoMorphControl& control, const std::vector<ON_UUID>& ids, rhino_captive_change_kind kind) -> std::expected<std::vector<ON_UUID>, values::Rhino_error> {
     const auto each_captive = [&ids, document = control.DocumentRuntimeSerialNumber()](std::invocable<const CRhinoObject&> auto act) {
         return values::each(ids, [&](const ON_UUID& id) { return values::present(CRhinoObject::FromId(document, id), values::Rhino_error::missing).and_then(act); }).transform([&ids] { return ids; });
     };
     return values::visit_enumerator(kind,
         values::Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_captive_change_kind_capture>) { return capture_pending(control, ids); },
-            [&](magic_enum::enum_constant<rasm_rhino_captive_change_kind_release>) {
+            [&](magic_enum::enum_constant<rhino_captive_change_kind_capture>) { return capture_pending(control, ids); },
+            [&](magic_enum::enum_constant<rhino_captive_change_kind_release>) {
                 return each_captive([holder = control.ModelObjectId()](const CRhinoObject& captive) { return release(captive, holder); });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_captive_change_kind_show_grips>) {
+            [&](magic_enum::enum_constant<rhino_captive_change_kind_show_grips>) {
                 return each_captive([&control](const CRhinoObject& captive) { return values::require(RhinoTurnOnCaptiveGrips(&control, &captive) != nullptr, values::Rhino_error::declined); });
             }
         });
@@ -364,7 +364,7 @@ auto change_captives(const CRhinoMorphControl& control, const std::vector<ON_UUI
 
 // --- [GRIPS]
 
-auto grips_of(const rasm_rhino_object& object) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, values::Rhino_error> {
+auto grips_of(const rhino_object& object) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, values::Rhino_error> {
     return values::object_of(object).and_then([](const CRhinoObject& owner) static { return values::present(owner.m_grips, values::Rhino_error::declined); });
 }
 
@@ -372,35 +372,35 @@ auto grips_of(const rasm_rhino_object& object) -> std::expected<std::reference_w
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rasm_rhino_status rasm_rhino_overrides_read(uint32_t document, const rasm_rhino_uuid* _Nullable ids, size_t count, rasm_rhino_rows overrides) noexcept {
+extern "C" rhino_status rhino_overrides_read(uint32_t document, const rhino_uuid* _Nullable ids, size_t count, rhino_rows overrides) noexcept {
     return values::boundary(
         [=](const auto&) {
-            return values::build_from(overrides_of, values::document_of(document), values::elements_of(ids, count)).transform([&overrides](const std::vector<rasm_rhino_override>& rows) {
+            return values::build_from(overrides_of, values::document_of(document), values::elements_of(ids, count)).transform([&overrides](const std::vector<rhino_override>& rows) {
                 values::deliver(overrides, rows);
             });
         },
         values::borrowed(overrides.receive));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_default_override_remove(rasm_rhino_archive staged, rasm_rhino_rows edited) noexcept {
+extern "C" rhino_status rhino_default_override_remove(rhino_archive staged, rhino_rows edited) noexcept {
     return values::boundary([staged, edited](const auto&) { return restaged(staged, edited, remove_default_override); }, values::borrowed(edited.receive));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_decal_edit_apply(rasm_rhino_archive staged, const rasm_rhino_decal_edit* edit, uint32_t* crc, rasm_rhino_rows edited) noexcept {
+extern "C" rhino_status rhino_decal_edit_apply(rhino_archive staged, const rhino_decal_edit* edit, uint32_t* crc, rhino_rows edited) noexcept {
     return values::boundary(
         values::borrowed(crc),
         [staged, edited](
-            const auto&, const rasm_rhino_decal_edit& change) { return restaged(staged, edited, [&change](ON_3dmObjectAttributes& attributes) { return edit_decals(attributes, change); }); },
+            const auto&, const rhino_decal_edit& change) { return restaged(staged, edited, [&change](ON_3dmObjectAttributes& attributes) { return edit_decals(attributes, change); }); },
         values::borrowed(edited.receive),
         values::borrowed(edit));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_control_set(rasm_rhino_object object, const void* control, rasm_rhino_uuid* id) noexcept {
+extern "C" rhino_status rhino_control_set(rhino_object object, const void* control, rhino_uuid* id) noexcept {
     return values::boundary(
         values::borrowed(id), [object, control] { return values::as<ON_MorphControl>(control).and_then([&object](const ON_MorphControl& shape) { return set_cage(object, shape); }); });
 }
 
-extern "C" rasm_rhino_status rasm_rhino_captives_read(rasm_rhino_object object, rasm_rhino_uuid* control, rasm_rhino_rows captives) noexcept {
+extern "C" rhino_status rhino_captives_read(rhino_object object, rhino_uuid* control, rhino_rows captives) noexcept {
     return values::boundary(
         values::borrowed(control),
         [object, captives](const auto&) {
@@ -418,15 +418,15 @@ extern "C" rasm_rhino_status rasm_rhino_captives_read(rasm_rhino_object object, 
                                      | std::views::transform([](const CRhinoObject& captive) static { return captive.ModelObjectId(); })
                                      | std::ranges::to<std::vector>();
                     values::deliver(captives, ids);
-                    return std::bit_cast<rasm_rhino_uuid>(holder.ModelObjectId());
+                    return std::bit_cast<rhino_uuid>(holder.ModelObjectId());
                 });
         },
         values::borrowed(captives.receive));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_captive_change_apply(const rasm_rhino_captive_change* change, rasm_rhino_rows changed) noexcept {
+extern "C" rhino_status rhino_captive_change_apply(const rhino_captive_change* change, rhino_rows changed) noexcept {
     return values::boundary(
-        [changed](const auto&, const rasm_rhino_captive_change& stated) {
+        [changed](const auto&, const rhino_captive_change& stated) {
             return values::require_main_thread()
                 .and_then([&stated] {
                     return values::build_from(std::bind_back(change_captives, stated.kind), control_of(stated.control), values::elements_of(stated.captives, stated.count).and_then(distinct_ids));
@@ -437,28 +437,28 @@ extern "C" rasm_rhino_status rasm_rhino_captive_change_apply(const rasm_rhino_ca
         values::borrowed(change));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_grips_commit(uint32_t document, const rasm_rhino_uuid* objects, size_t count, bool copies, bool regroups, rasm_rhino_rows ids) noexcept {
+extern "C" rhino_status rhino_grips_commit(uint32_t document, const rhino_uuid* objects, size_t count, bool copies, bool regroups, rhino_rows ids) noexcept {
     return values::boundary(
         [objects, count, ids, document, copies, regroups](const auto&) {
             ON_2dexMap groups;
             return values::require_main_thread()
                 .and_then([&] { return values::elements_of(objects, count); })
-                .and_then([&, remap = copies && regroups ? &groups : nullptr](std::span<const rasm_rhino_uuid> owners) {
-                    return values::traverse(owners, [&](const rasm_rhino_uuid& owner) {
+                .and_then([&, remap = copies && regroups ? &groups : nullptr](std::span<const rhino_uuid> owners) {
+                    return values::traverse(owners, [&](const rhino_uuid& owner) {
                         return grips_of({.document = document, .id = owner})
                             .and_then([](const CRhinoObjectGrips& grips) static { return values::present(grips.m_owner_object, values::Rhino_error::declined); })
                             .and_then([&](CRhinoObject& held) { return values::present(RhinoUpdateGripOwner(&held, copies, remap), values::Rhino_error::declined); })
-                            .transform([](const CRhinoObject& made) static { return std::bit_cast<rasm_rhino_uuid>(made.ModelObjectId()); });
+                            .transform([](const CRhinoObject& made) static { return std::bit_cast<rhino_uuid>(made.ModelObjectId()); });
                     });
                 })
-                .transform([&ids](const std::vector<rasm_rhino_uuid>& made) { values::deliver(ids, made); });
+                .transform([&ids](const std::vector<rhino_uuid>& made) { values::deliver(ids, made); });
         },
         values::borrowed(ids.receive));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_grips_drag(const rasm_rhino_grip_drag* drag) noexcept {
+extern "C" rhino_status rhino_grips_drag(const rhino_grip_drag* drag) noexcept {
     return values::boundary(
-        [](const rasm_rhino_grip_drag& stated) static {
+        [](const rhino_grip_drag& stated) static {
             return values::require_main_thread().and_then([&stated] {
                 return values::build_from(
                     [](const CRhinoObjectGrips& grips, CRhinoViewport& viewport, const ON_Line& pointer, const ON_3dVector& delta, std::span<const std::int32_t> indices) static {
@@ -481,7 +481,7 @@ extern "C" rasm_rhino_status rasm_rhino_grips_drag(const rasm_rhino_grip_drag* d
         values::borrowed(drag));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_cage_grip_read(rasm_rhino_object object, int32_t along_r, int32_t along_s, int32_t along_t, int32_t* grip) noexcept {
+extern "C" rhino_status rhino_cage_grip_read(rhino_object object, int32_t along_r, int32_t along_s, int32_t along_t, int32_t* grip) noexcept {
     return values::boundary(values::borrowed(grip), [=] {
         return values::require_main_thread()
             .and_then([&object] { return grips_of(object); })

@@ -14,96 +14,96 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_rhino_snapshot_change_kind : uint32_t {
-    rasm_rhino_snapshot_change_kind_save,
-    rasm_rhino_snapshot_change_kind_restore,
-    rasm_rhino_snapshot_change_kind_rename,
-    rasm_rhino_snapshot_change_kind_delete,
-    rasm_rhino_snapshot_change_kind_texts,
-    rasm_rhino_snapshot_change_kind_client_data,
-    rasm_rhino_snapshot_change_kind_client_state
-} rasm_rhino_snapshot_change_kind;
+typedef enum rhino_snapshot_change_kind : uint32_t {
+    rhino_snapshot_change_kind_save,
+    rhino_snapshot_change_kind_restore,
+    rhino_snapshot_change_kind_rename,
+    rhino_snapshot_change_kind_delete,
+    rhino_snapshot_change_kind_texts,
+    rhino_snapshot_change_kind_client_data,
+    rhino_snapshot_change_kind_client_state
+} rhino_snapshot_change_kind;
 
-typedef enum rasm_rhino_snapshot_read_kind : uint32_t {
-    rasm_rhino_snapshot_read_kind_clients,
-    rasm_rhino_snapshot_read_kind_client_data,
-    rasm_rhino_snapshot_read_kind_texts,
-    rasm_rhino_snapshot_read_kind_thumbnail
-} rasm_rhino_snapshot_read_kind;
+typedef enum rhino_snapshot_read_kind : uint32_t {
+    rhino_snapshot_read_kind_clients,
+    rhino_snapshot_read_kind_client_data,
+    rhino_snapshot_read_kind_texts,
+    rhino_snapshot_read_kind_thumbnail
+} rhino_snapshot_read_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_rhino_snapshot_restore {
-    const rasm_rhino_uuid* _Nullable clients;
+typedef struct rhino_snapshot_restore {
+    const rhino_uuid* _Nullable clients;
     size_t count;
     bool selected_clients;
     bool animates;
     bool warns_unsaved;
     uint8_t reserved[5];
-} rasm_rhino_snapshot_restore;
+} rhino_snapshot_restore;
 
-typedef struct rasm_rhino_snapshot_texts {
-    const rasm_rhino_text_pair* _Nullable pairs;
+typedef struct rhino_snapshot_texts {
+    const rhino_text_pair* _Nullable pairs;
     size_t count;
     bool replaces;
     uint8_t reserved[7];
-} rasm_rhino_snapshot_texts;
+} rhino_snapshot_texts;
 
-typedef struct rasm_rhino_snapshot_client_data {
-    rasm_rhino_uuid client;
+typedef struct rhino_snapshot_client_data {
+    rhino_uuid client;
     const uint8_t* _Nullable data;
     size_t length;
-} rasm_rhino_snapshot_client_data;
+} rhino_snapshot_client_data;
 
-typedef struct rasm_rhino_snapshot_client_state {
-    rasm_rhino_uuid client;
+typedef struct rhino_snapshot_client_state {
+    rhino_uuid client;
     bool states_enabled;
     bool enabled;
     bool states_partial;
     bool partial;
     uint8_t reserved[4];
-} rasm_rhino_snapshot_client_state;
+} rhino_snapshot_client_state;
 
-typedef union rasm_rhino_snapshot_change_data {
-    rasm_rhino_snapshot_restore clients;
-    rasm_rhino_text renamed;
-    rasm_rhino_snapshot_texts texts;
-    rasm_rhino_snapshot_client_data client_data;
-    rasm_rhino_snapshot_client_state client_state;
-} rasm_rhino_snapshot_change_data;
+typedef union rhino_snapshot_change_data {
+    rhino_snapshot_restore clients;
+    rhino_text renamed;
+    rhino_snapshot_texts texts;
+    rhino_snapshot_client_data client_data;
+    rhino_snapshot_client_state client_state;
+} rhino_snapshot_change_data;
 
-typedef struct rasm_rhino_snapshot_change {
-    rasm_rhino_text name;
-    rasm_rhino_snapshot_change_kind kind;
+typedef struct rhino_snapshot_change {
+    rhino_text name;
+    rhino_snapshot_change_kind kind;
     uint32_t reserved;
-    rasm_rhino_snapshot_change_data data;
-} rasm_rhino_snapshot_change;
+    rhino_snapshot_change_data data;
+} rhino_snapshot_change;
 
-typedef struct rasm_rhino_snapshot_client {
-    rasm_rhino_uuid id;
-    rasm_rhino_text name;
-    rasm_rhino_text category;
+typedef struct rhino_snapshot_client {
+    rhino_uuid id;
+    rhino_text name;
+    rhino_text category;
     bool enabled;
     bool partial;
     uint8_t reserved[6];
-} rasm_rhino_snapshot_client;
+} rhino_snapshot_client;
 
-typedef struct rasm_rhino_snapshot_request {
-    rasm_rhino_text name;
-    rasm_rhino_uuid client;
+typedef struct rhino_snapshot_request {
+    rhino_text name;
+    rhino_uuid client;
     int32_t width;
     int32_t height;
-    rasm_rhino_snapshot_read_kind kind;
+    rhino_snapshot_read_kind kind;
     uint32_t reserved;
-} rasm_rhino_snapshot_request;
+} rhino_snapshot_request;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_snapshot_change_apply(uint32_t document, const rasm_rhino_snapshot_change* change);
+[[gnu::nothrow]] rhino_status rhino_snapshot_change_apply(uint32_t document, const rhino_snapshot_change* change);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_snapshot_read(uint32_t document, const rasm_rhino_snapshot_request* request, rasm_rhino_rows rows);
+[[gnu::nothrow]] rhino_status rhino_snapshot_read(uint32_t document, const rhino_snapshot_request* request, rhino_rows rows);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_snapshot_camera_read(uint32_t document, rasm_rhino_text name, void* viewport);
+[[gnu::nothrow]] rhino_status rhino_snapshot_camera_read(uint32_t document, rhino_text name, void* viewport);
 
 #pragma clang assume_nonnull end
 

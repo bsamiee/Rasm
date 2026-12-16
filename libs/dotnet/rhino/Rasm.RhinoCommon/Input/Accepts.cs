@@ -120,12 +120,12 @@ internal static class Dimensions {
                 Rasm.UI.Editing.Quantities.Dimension.Spatial or Rasm.UI.Editing.Quantities.Dimension.Time => None,
             };
 
-        public rasm_rhino_number_format Format
+        public rhino_number_format Format
             => dimension switch {
-                Rasm.UI.Editing.Quantities.Dimension.Spatial { Power: 1 } => rasm_rhino_number_format.distance,
-                Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: UnitsNet.Units.AngleUnit.Radian } => rasm_rhino_number_format.radians,
-                Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: UnitsNet.Units.AngleUnit.Degree } => rasm_rhino_number_format.degrees,
-                Rasm.UI.Editing.Quantities.Dimension.Spatial or Rasm.UI.Editing.Quantities.Dimension.Angle or Rasm.UI.Editing.Quantities.Dimension.Physical or Rasm.UI.Editing.Quantities.Dimension.Number or Rasm.UI.Editing.Quantities.Dimension.Time => rasm_rhino_number_format.general,
+                Rasm.UI.Editing.Quantities.Dimension.Spatial { Power: 1 } => rhino_number_format.distance,
+                Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: UnitsNet.Units.AngleUnit.Radian } => rhino_number_format.radians,
+                Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: UnitsNet.Units.AngleUnit.Degree } => rhino_number_format.degrees,
+                Rasm.UI.Editing.Quantities.Dimension.Spatial or Rasm.UI.Editing.Quantities.Dimension.Angle or Rasm.UI.Editing.Quantities.Dimension.Physical or Rasm.UI.Editing.Quantities.Dimension.Number or Rasm.UI.Editing.Quantities.Dimension.Time => rhino_number_format.general,
             };
     }
 

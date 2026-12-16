@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+using CsCheck;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Types.Assistant;
@@ -8,88 +10,159 @@ using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Types;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.UI;
+using Rasm.UI.Editing;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Data;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 [Collection(typeof(Grasshopper2PlugIn))]
 public sealed class DataTypesAndMetaTests {
-
-    // --- [METADATA]
+    private sealed record Cut([property: Display(Name = "Piece.Mark")] string Mark, Option<int> Revision);
 
     [Fact]
-    public async Task WritingOneMetaEntryReplacesOnlyThatEntryAndReadsOnlyTheRequestedType() {
-        (Option<int> prior, Option<int> updatedCount, Option<string> updatedLabel, Option<string> wrongType) = await RhinoHost.RunAsync(IO.lift(static () => {
-            MetaField<int> count = new("Count");
-            MetaField<string> label = new("Label");
-            MetaData initial = count.Write(new MetaData(), 7).Bind(one => label.Write(one, "joint")).ThrowIfFail();
-            MetaData updated = count.Write(initial, 19).ThrowIfFail();
-            return (count.Read(initial), count.Read(updated), label.Read(updated), new MetaField<string>("Count").Read(updated));
+    public Task AnAbsentOptionalTagIsEmptyWhileAnAbsentRequiredTagNamesTheMissingMember()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Assert.True(MetaValue.TryCreate("B", out MetaValue mark, out _));
+            MetaData only = new(("Piece.Mark", mark));
+            Tagged<int, Cut> read = Tagged<int, Cut>.Of(Garden.Pear(5, only)).ThrowIfFail();
+            Assert.Equal(new Cut("B", None), read.Meta);
+            Fault<UIReason> error = Expect.FailedReason(Tagged<int, Cut>.Of(Garden.Pear(5, MetaData.Empty)), UIReason.Missing);
+            Assert.Equal(new Key.Named(nameof(Cut.Mark)), error.Subject);
         }));
-        Assert.Equal(Some(7), prior);
-        Assert.Equal(Some(19), updatedCount);
-        Assert.Equal(Some("joint"), updatedLabel);
-        Assert.True(wrongType.IsNone);
-    }
-
-    // --- [TREES]
 
     [Fact]
-    public async Task MatchingTreeRetainsTheSelectedPathAndOnlyTheSelectedItem() {
-        (int count, Seq<int> items, string path) = await RhinoHost.RunAsync(IO.lift(static () => {
-            Tree<int> tree = Garden.TreeFromArrays([[3, 5, 7], [11, 13, 17], [19, 23, 29]]);
-            Tree<int> matched = tree.Matching("{1}[2]").ThrowIfFail();
-            return (matched.PathCount, toSeq(matched.AllItems).Strict(), matched.Paths.First.ToString());
+    public Task ClearingARevisionRemovesTheOldTagWithoutErasingAnUnrelatedShopField()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Assert.True(MetaValue.TryCreate("West", out MetaValue shopName, out _));
+            Assert.True(MetaValue.TryCreate("A", out MetaValue prior, out _));
+            Assert.True(MetaValue.TryCreate(3, out MetaValue revision, out _));
+            MetaData issued = new(("Shop", shopName), ("Piece.Mark", prior), (nameof(Cut.Revision), revision));
+            Tagged<int, Cut> cut = Tagged<int, Cut>.Of(Garden.Pear(19, issued)).ThrowIfFail();
+            Assert.Equal(Some(3), cut.Meta.Revision);
+            Pear<int> revised = (cut with { Meta = new Cut("B", None) }).ToPear().ThrowIfFail();
+            Assert.False(revised.Meta.ContainsName(nameof(Cut.Revision)));
+            Assert.False(revised.Meta.ContainsName(nameof(Cut.Mark)));
+            Assert.True(revised.Meta.Get("Piece.Mark", out string mark));
+            Assert.True(revised.Meta.Get("Shop", out string shop));
+            Assert.Equal(("B", "West"), (mark, shop));
         }));
-        Assert.Equal(1, count);
-        Assert.Equal(Seq(17), items);
-        Assert.Equal("{1}", path);
+
+    [Fact]
+    public Task OverlappingMetadataWritesMatchIndependentLastValuesWithoutNumericWidening()
+        => RhinoHost.RunAsync(IO.lift(static () =>
+            Gen.Const(static () => (Atom(new MetaData()), Atom(ImmutableDictionary<string, int>.Empty)))
+                .SampleModelBased(
+                    Gen.OneOf("Count", "Part", "Grade").Select(Gen.Int)
+                        .Operation<Atom<MetaData>, Atom<ImmutableDictionary<string, int>>>(
+                            static (actual, row) => actual.Swap(meta => new MetaField<int>(row.Item1).Write(meta, row.Item2).ThrowIfFail()),
+                            static (model, row) => model.Swap(data => data.SetItem(row.Item1, row.Item2))),
+                    equal: static (actual, model) => model.Value.Count == actual.Value.Names().Count()
+                        && model.Value.All(row => actual.Value.Get(row.Key, out int value) && value == row.Value
+                            && new MetaField<double>(row.Key).Read(actual.Value).IsNone))));
+
+    [Fact]
+    public Task MappingASparseTreePreservesEmptyBranchesNullSitesAndPerItemMetadata()
+        => Gen.Int[1, 1000].Select(Gen.Int[1, 1000]).SampleAsync(static async (a, b) => {
+            MetaField<int> label = new("Piece");
+            MetaData first = label.Write(MetaData.Empty, 3).ThrowIfFail();
+            MetaData last = label.Write(MetaData.Empty, 7).ThrowIfFail();
+            Tree<int> source = Garden.TreeFromArrays<int>(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(2, 5), 1), [[a, 0], [], [b]],
+                [[first, MetaData.Empty], [], [last]], [[false, true], [], [false]]);
+            Tree<double> result = await RhinoHost.RunAsync(source.Each(static value => IO.pure(1d / value)));
+            Assert.Equal(source.Paths, result.Paths);
+            Assert.Equal([2, 0, 1], result.AllTwigs.Select(static twig => twig.LeafCount));
+            Assert.True(result.Twigs[0].NullAt(1));
+            Assert.Equal(1d, result.NonNullItems.First() * a, precision: 12);
+            Assert.Equal(1d, result.NonNullItems.Last() * b, precision: 12);
+            Assert.Equal([3, 7], result.NonNullPears.Select(pear => {
+                Assert.True(pear.Meta.Get(label.Name, out int piece));
+                return piece;
+            }));
+        });
+
+    [Fact]
+    public async Task FailedTreeItemsAreAllReportedInBranchOrderIncludingRepeatedValues() {
+        Tree<int> source = Garden.TreeFromArrays([[-9, 1, -3], [], [-5, -9]]);
+        Error failure = await source.Each(static value => value > 0 ? IO.pure(value) : IO.fail<int>(Fault.Of(RhinoReason.Invalid, value))).RequireFailureAsync();
+        Assert.Equal([-9, -3, -5, -9], failure.Failures<Fault<RhinoReason>>().Map(static fault => Assert.IsType<int>(fault.Subject)));
     }
 
     [Fact]
-    public async Task InvalidSiteRuleReportsUnreadableRatherThanReturningAnEmptyTree() {
-        Fin<Tree<int>> result = await RhinoHost.RunAsync(IO.lift(static () => Fin.Succ(Garden.TreeFromList([2, 7, 11]).Matching("{[?"))));
-        Fault<RhinoReason> error = result.RequireFailure().Single<Fault<RhinoReason>>();
-        Assert.Equal(RhinoReason.Unreadable, error.Reason);
-        Assert.Equal("{[?", error.Subject);
-    }
-
-    // --- [CONVERSIONS]
-
-    [Fact]
-    public async Task IntegerKeyConversionRoundsHalfAwayFromZeroAndRejectsOverflow() {
-        (Option<TypeDefinition> declared, Seq<(bool Converted, int Value)> rounded, bool overflow) = await RhinoHost.RunAsync(IO.lift(static () => (
-            TypeDefinition.Declared(typeof(SequenceNumber)),
-            Seq(0.49, 0.5, 1.5, int.MaxValue - 0.49)
-                .Map(static value => (ConversionServer.ConvertTQ(value, out SequenceNumber number), number is null ? -1 : (int)number)).Strict(),
-            ConversionServer.ConvertTQ<double, SequenceNumber>(int.MaxValue + 0.5, out _))));
-        Assert.Equal(Some(SequenceType.Definition), declared);
-        Assert.Equal(Seq((true, 0), (true, 1), (true, 2), (true, int.MaxValue)), rounded);
-        Assert.False(overflow);
-    }
-
-    // --- [PERSISTENCE]
+    public Task SelectingASiteUsesItsPathAndOriginalIndexAcrossNulls()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Tree<int> source = Garden.TreeFromArrays<int>(Paths.CreateConsecutive(3, new Grasshopper2.Data.Path(5), 0),
+                [[3], [5, 0, 7], [11]], nulls: [[false], [false, true, false], [false]]);
+            Tree<int> selected = source.Matching("{6}[2]").ThrowIfFail();
+            Assert.Equal(source.Paths[1], Assert.Single(selected.Paths.Forwards));
+            Assert.Equal(7, Assert.Single(selected.AllItems));
+        }));
 
     [Fact]
-    public async Task VersionAssistantRestoresAnArchivedKeyAndRejectsZeroAndMissingKeys()
-        => await RhinoHost.RunAsync(IO.lift(static () => {
-            Assert.Equal(Some(VersionType.Definition), TypeDefinition.Declared(typeof(OutputVersion)));
-            ITypeAssistant<OutputVersion> assistant = Assert.IsType<ITypeAssistant<OutputVersion>>(TypeAssistantServer.Find<OutputVersion>(), exactMatch: false);
+    public Task AnInvalidSiteExpressionReportsTheUnreadableInput()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Fault<RhinoReason> fault = Expect.FailedReason(Garden.TreeFromList([2, 7]).Matching("{[?"), RhinoReason.Unreadable);
+            Assert.Equal("{[?", fault.Subject);
+        }));
+
+    [Fact]
+    public Task AnIntegerKeyRoundsAtHalfStepsAndRejectsBothEndsOutsideItsDomain()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Gen.Int[0, int.MaxValue - 1].Sample(static lower => {
+                double middle = lower + 0.5;
+                Assert.True(ConversionServer.ConvertTQ(double.BitDecrement(middle), out SequenceNumber below));
+                Assert.True(ConversionServer.ConvertTQ(middle, out SequenceNumber tie));
+                Assert.Equal((lower, lower + 1), ((int)below, (int)tie));
+            });
+            Assert.False(ConversionServer.ConvertTQ<double, SequenceNumber>(-0.5, out _));
+            Assert.False(ConversionServer.ConvertTQ<double, SequenceNumber>(int.MaxValue + 0.5, out _));
+        }));
+
+    [Fact]
+    public Task AVersionKeyMustBeReadableByGrasshopperAndRejectAnInvalidStoredValue()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            ITypeAssistant<OutputVersion> assistant = Assert.IsAssignableFrom<ITypeAssistant<OutputVersion>>(TypeAssistantServer.Find<OutputVersion>());
             Node archive = Node.Create(nameof(OutputVersion));
-            Assert.True(assistant.Write(archive, "Version", OutputVersion.From(37).ThrowIfFail()));
+            Assert.True(assistant.Write(archive, "Saved", OutputVersion.From(37).ThrowIfFail()));
+            archive.Integer32("External", 41);
             archive.Integer32("Invalid", 0);
             GrasshopperIO.IReader read = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
-            Assert.Equal(37, read.Integer32("Version"));
-            Assert.True(assistant.Read(read, "Version", out OutputVersion restored));
-            Assert.Equal(37, (int)restored);
+            Assert.Equal(37, read.Integer32("Saved"));
+            Assert.True(assistant.Read(read, "External", out OutputVersion restored));
+            Assert.Equal(41, (int)restored);
             Assert.False(assistant.Read(read, "Invalid", out _));
             Assert.False(assistant.Read(read, "Missing", out _));
         }).OnMainThread);
-}
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
+    [Fact]
+    public Task ASequenceArchiveRefusesADictionaryBeforeItCanLoseDistinctKeysWithEqualValues()
+        => RhinoHost.RunAsync(IO.lift(static () => {
+            Node archive = Node.Create("Schedule");
+            ImmutableDictionary<string, int> quantities = ImmutableDictionary<string, int>.Empty.Add("Upper", 7).Add("Lower", 7);
+            _ = Expect.FailedReason(ShapeArchive.Stored<ImmutableDictionary<string, int>>().Write(archive, "Cuts", quantities), RhinoReason.Unsupported);
+            Assert.False(archive.HasItemOrNode("Cuts"));
+        }));
+
+    public static TheoryData<Action<GrasshopperIO.IWriter>, RhinoReason> BrokenSequences => new() {
+        { static row => row.Integer32(new GrasshopperIO.Name("Item", 0), 37), RhinoReason.Missing },
+        { static row => row.String(nameof(Seq<int>.Count), "2"), RhinoReason.Unreadable },
+        { static row => row.Integer32(nameof(Seq<int>.Count), -1), RhinoReason.OutOfRange },
+        { static row => {
+            row.Integer32(nameof(Seq<int>.Count), 2);
+            row.Integer32(new GrasshopperIO.Name("Item", 1), 37);
+        }, RhinoReason.Missing },
+    };
+
+    [Theory]
+    [MemberData(nameof(BrokenSequences), DisableDiscoveryEnumeration = true)]
+    public Task AnInvalidCountOrAbsentChildCannotSilentlyShortenASequence(Action<GrasshopperIO.IWriter> write, RhinoReason reason)
+        => RhinoHost.RunAsync(IO.lift(() => {
+            GrasshopperIO.IWriter root = Node.Create("Schedule");
+            write(root.CreateWriter("Cuts"));
+            GrasshopperIO.IReader reopened = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(root, pathHint: null), pathHint: null);
+            _ = Expect.FailedReason(ShapeArchive.Stored<Seq<int>>().Read(reopened, "Cuts"), reason);
+        }));
+}
 
 internal sealed class SequenceType : IDefined<TypeDefinition> {
     public static TypeDefinition Definition { get; } = new TypeDefinition<SequenceNumber>(new(0x127db764, 0xce60, 0x40a9, 0xb3, 0xb7, 0xb4, 0xc7, 0x01, 0x28, 0x26, 0xe3));

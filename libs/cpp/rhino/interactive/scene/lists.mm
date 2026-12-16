@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <expected>
+#include <flat_set>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -38,26 +39,26 @@ namespace {
 
 // --- [REDEFINITION]
 
-auto alike(const rasm_rhino_motion& left, const rasm_rhino_motion& right) -> bool { return left.kind == right.kind && left.axes == right.axes && identical(left.components, right.components); }
+auto alike(const rhino_motion& left, const rhino_motion& right) -> bool { return left.kind == right.kind && left.axes == right.axes && identical(left.components, right.components); }
 
-auto same_scalar(const Rows& rows, const rasm_rhino_scalar& from, const rasm_rhino_scalar& to) -> bool {
-    return identical(from.constant, to.constant) && std::ranges::equal(slice(rows.operations, from.program), slice(rows.operations, to.program), identical<rasm_rhino_operation>);
+auto same_scalar(const Rows& rows, const rhino_scalar& from, const rhino_scalar& to) -> bool {
+    return identical(from.constant, to.constant) && std::ranges::equal(slice(rows.operations, from.program), slice(rows.operations, to.program), identical<rhino_operation>);
 }
 
-auto same_scalars(const Rows& rows, rasm_rhino_range from, rasm_rhino_range to) -> bool {
+auto same_scalars(const Rows& rows, rhino_range from, rhino_range to) -> bool {
     return std::ranges::equal(slice(rows.scalars, from), slice(rows.scalars, to), std::bind_front(same_scalar, std::cref(rows)));
 }
 
 auto keeps(const List& live, const Rows& next) -> bool {
     const auto compatible = [&shown = *live.rows, &next](std::uint32_t held) {
-        const auto dragged = [held](const Rows& rows) { return drag_slice(rows, held, rows.motions, &rasm_rhino_drag::motions); };
+        const auto dragged = [held](const Rows& rows) { return drag_slice(rows, held, rows.motions, &rhino_drag::motions); };
         return held < next.parts.size() && shown.parts[held].input.kind == next.parts[held].input.kind
                && identical(shown.parts[held].step, next.parts[held].step) && identical(shown.parts[held].scroll, next.parts[held].scroll)
                && shown.facts[held].writes == next.facts[held].writes && std::ranges::equal(dragged(shown), dragged(next), alike);
     };
     const auto compatible_component = [&shown = live.rows->components, &next](std::uint32_t held) {
-        const rasm_rhino_component& before = shown[held];
-        const rasm_rhino_component& after = next.components[held];
+        const rhino_component& before = shown[held];
+        const rhino_component& after = next.components[held];
         return before.flags == after.flags && before.rest.count == after.rest.count && identical(before.range, after.range) && identical(before.soft, after.soft)
                && identical(before.increment, after.increment) && identical(before.origin, after.origin);
     };
@@ -98,8 +99,28 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
     };
 }
 
-auto adopt(List& list, List_snapshot next) -> void {
+auto departure_of(List& live, const Rows& next, Clock::time_point now) -> std::optional<Departure> {
+    const Rows& shown = *live.rows;
+    const std::flat_set<std::uint64_t> staying{std::from_range, next.facts | std::views::transform(&Part_facts::drawn)};
+    const auto leave_of = [&shown](std::uint32_t part) { return span_of(shown.styles[shown.parts[part].style].leave); };
+    auto parts = indices_of(shown.parts) | std::views::filter([&](std::uint32_t part) { return leave_of(part) > 0.0 && !staying.contains(shown.facts[part].drawn); })
+                 | std::ranges::to<std::vector>();
+    const auto drawn = [](const Evaluation& held) static { return !held.complete && held.frame.has_value(); };
+    const auto departed = [&] {
+        auto evaluations = std::exchange(live.evaluations, {});
+        std::erase_if(evaluations, std::not_fn(drawn));
+        List_snapshot snapshot = live;
+        snapshot.left = now;
+        const double longest = std::ranges::fold_left(parts | std::views::transform(leave_of), 0.0, std::ranges::max);
+        return Departure{.snapshot = std::move(snapshot), .evaluations = std::move(evaluations), .parts = std::move(parts), .until = Clock::after(now, longest)};
+    };
+    return parts.empty() || !std::ranges::any_of(live.evaluations, drawn) ? std::nullopt : std::optional{departed()};
+}
+
+auto adopt(List& list, List_snapshot next, Clock::time_point now) -> void {
     const Rows& rows = *next.rows;
+    std::erase_if(list.departures, [now](const Departure& held) { return held.until <= now; });
+    list.departures.append_range(departure_of(list, rows, now) | std::views::as_rvalue);
     std::erase_if(list.evaluations, [&rows](const Evaluation& held) {
         return held.placements.size() != rows.parts.size() || held.memos.size() != rows.programs.size() || held.built.size() != rows.primitives.size() || held.tracks.size() != rows.rails.size()
                || held.stack.size() < rows.stack;
@@ -107,10 +128,10 @@ auto adopt(List& list, List_snapshot next) -> void {
     std::ranges::for_each(list.evaluations, &Evaluation::forget);
     static_cast<List_snapshot&>(list) = std::move(next);
     const std::shared_ptr<const Scene> state = list.state.lock();
-    std::ranges::for_each(values::borrowed(state.get()), [&list](const Scene& held) { std::ranges::for_each(hosts_of(held, list.handle), [](const auto host) { host.value.get()->redefined(); }); });
+    std::ranges::for_each(values::borrowed(state.get()), [&list](const Scene& held) { std::ranges::for_each(hosts_of(held, list.handle) | std::views::values, &Host::redefined); });
 }
 
-auto decode(const Scene& state, const rasm_rhino_display_list& spec, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
+auto decode(const Scene& state, const rhino_display_list& spec, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal> {
     return validate_list_rows(state.viewport->drawings, spec, prior).and_then(prepare_list_parts);
 }
 
@@ -118,7 +139,7 @@ auto decode(const Scene& state, const rasm_rhino_display_list& spec, std::option
 
 // --- [DECODING]
 
-auto transition_of(const rasm_rhino_transition& transition) -> std::expected<rasm_rhino_transition, values::Rhino_error> {
+auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error> {
     const auto unit = [](double value) { return value >= 0.0 && value <= 1.0; };
     const auto physical = [&transition] {
         return std::isnormal(transition.seconds) && std::isfinite(transition.velocity) && transition.rest > 0.0 && transition.rest < 1.0 && std::isfinite(transition.bounce) && transition.bounce > -1.0;
@@ -126,70 +147,70 @@ auto transition_of(const rasm_rhino_transition& transition) -> std::expected<ras
     return values::require(std::isfinite(transition.seconds) && transition.seconds >= 0.0 && unit(transition.x1) && unit(transition.x2) && std::isfinite(transition.y1) && std::isfinite(transition.y2),
         values::Rhino_error::invalid)
         .and_then([&transition] { return values::enumerator_of(transition.easing); })
-        .and_then([&](rasm_rhino_easing easing) {
-            const bool moving = easing == rasm_rhino_easing_spring || easing == rasm_rhino_easing_decay;
+        .and_then([&](rhino_easing easing) {
+            const bool moving = easing == rhino_easing_spring || easing == rhino_easing_decay;
             return values::require(!moving || physical(), values::Rhino_error::invalid).transform([&transition] { return transition; });
         });
 }
 
-auto same(const Rows& rows, const rasm_rhino_motion& left, const rasm_rhino_motion& right) -> bool {
-    const auto origin = [](const rasm_rhino_motion& motion) { return std::array{motion.origin.x, motion.origin.y, motion.origin.z}; };
+auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool {
+    const auto origin = [](const rhino_motion& motion) { return std::array{motion.origin.x, motion.origin.y, motion.origin.z}; };
     return alike(left, right) && left.flags == right.flags && identical(left.plane, right.plane) && std::ranges::equal(origin(left), origin(right), std::bind_front(same_scalar, std::cref(rows)))
            && same_scalars(rows, left.spans, right.spans) && (!rides(left) || same(rows, rows.rails[left.rail], rows.rails[right.rail]));
 }
 
-auto same(const Rows& rows, const rasm_rhino_rail& from, const rasm_rhino_rail& to) -> bool {
+auto same(const Rows& rows, const rhino_rail& from, const rhino_rail& to) -> bool {
     return from.degree == to.degree && from.flags == to.flags && identical(from.curve, to.curve) && same_scalar(rows, from.from, to.from) && same_scalar(rows, from.to, to.to) && same_scalars(rows, from.places, to.places)
            && (from.places.count != 0U || rows.geometries[from.geometry] == rows.geometries[to.geometry]);
 }
 
 // --- [LIFETIME]
 
-auto settle(List& list) -> void {
+auto settle(List& list, Clock::time_point now) -> void {
     auto successor =
         values::borrowed(list.pending.get()).and_then([&list](const Rows& next) { return keeps(list, next) ? std::optional{successor_of(list, std::exchange(list.pending, nullptr))} : std::nullopt; });
-    std::ranges::for_each(successor, [&list](List_snapshot& next) { adopt(list, std::move(next)); });
+    std::ranges::for_each(successor, [&list, now](List_snapshot& next) { adopt(list, std::move(next), now); });
 }
 
-auto define(List& list, Rows rows) -> void {
+auto define(List& list, Rows rows, Clock::time_point now) -> void {
     list.pending = std::make_shared<const Rows>(std::move(rows));
-    settle(list);
+    settle(list, now);
 }
 
-auto access_of(const std::weak_ptr<Scene>& display, rasm_rhino_handle list) -> std::optional<List_access> {
+auto access_of(const std::weak_ptr<Scene>& display, rhino_handle list) -> std::optional<List_access> {
     const std::shared_ptr<Scene> state = display.lock();
     return values::borrowed(state.get()).and_then([&state, list](const Scene& held) {
         return held.lists.find(list).transform([&state](const std::shared_ptr<List>& found) { return std::optional{List_access{.state = state, .list = found}}; }).value_or(std::nullopt);
     });
 }
 
-auto add_list(Scene& state, const rasm_rhino_display_list& spec, rasm_rhino_display_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
-    return decode(state, spec, std::nullopt).transform_error(error_of).and_then([&state, callbacks](Rows rows) {
+auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callbacks callbacks, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
+    return decode(state, spec, std::nullopt).transform_error(error_of).and_then([&state, callbacks, now](Rows rows) {
         std::call_once(state.conducted, [&state] { state.conduit = hosts::conduit_of(state); });
-        return state.lists.add([&state, &rows, callbacks](rasm_rhino_handle added) -> std::expected<std::shared_ptr<List>, values::Rhino_error> {
+        return state.lists.add([&state, &rows, callbacks, now](rhino_handle added) -> std::expected<std::shared_ptr<List>, values::Rhino_error> {
             auto made = std::make_shared<List>(values::Registration{callbacks}, state.weak_from_this(), added, std::make_shared<const Rows>());
-            define(*made, std::move(rows));
+            define(*made, std::move(rows), now);
             made->registration.adopt();
             return made;
         });
     });
 }
 
-auto define_list(Scene& state, rasm_rhino_handle handle, const rasm_rhino_display_list& spec) -> std::expected<void, values::Rhino_error> {
-    return state.lists.find(handle).and_then([&state, &spec](const std::shared_ptr<List>& found) {
-        return decode(state, spec, *(found->pending ? found->pending : found->rows)).transform_error(error_of).transform([&target = *found](Rows rows) { define(target, std::move(rows)); });
+auto define_list(Scene& state, rhino_handle handle, const rhino_display_list& spec, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
+    return state.lists.find(handle).and_then([&state, &spec, now](const std::shared_ptr<List>& found) {
+        return decode(state, spec, *(found->pending ? found->pending : found->rows)).transform_error(error_of).transform([&target = *found, now](Rows rows) { define(target, std::move(rows), now); });
     });
 }
 
-auto read_refusal(const Scene& state, const rasm_rhino_display_list& spec) -> std::expected<rasm_rhino_refused_row, values::Rhino_error> {
+auto read_refusal(const Scene& state, const rhino_display_list& spec) -> std::expected<rhino_refused_row, values::Rhino_error> {
     return decode(state, spec, std::nullopt)
-        .transform([](const Rows&) static { return rasm_rhino_refused_row{}; })
-        .or_else([](const Refusal& refusal) static -> std::expected<rasm_rhino_refused_row, values::Rhino_error> {
-            return rasm_rhino_refused_row{.status = static_cast<rasm_rhino_status>(refusal.error), .pool = refusal.pool, .row = refusal.row};
+        .transform([](const Rows&) static { return rhino_refused_row{}; })
+        .or_else([](const Refusal& refusal) static -> std::expected<rhino_refused_row, values::Rhino_error> {
+            return rhino_refused_row{.status = static_cast<rhino_status>(refusal.error), .pool = refusal.pool, .row = refusal.row};
         });
 }
 
-auto release(Scene& state, rasm_rhino_handle handle) -> std::expected<void, values::Rhino_error> {
+auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::Rhino_error> {
     const auto refresh = [](const auto& retired) {
         values::Protected_region::end(retired);
         values::contain([&] {
@@ -199,7 +220,7 @@ auto release(Scene& state, rasm_rhino_handle handle) -> std::expected<void, valu
     };
     const auto release_hosts = [&] {
         const values::Protected_region region;
-        return values::each(hosts_of(state, handle), [&state](const auto& entry) { return state.hosts.take(entry.handle).transform(values::Protected_region::end); });
+        return values::each(hosts_of(state, handle) | std::views::keys, [&state](rhino_handle key) { return state.hosts.take(key).transform(values::Protected_region::end); });
     };
     return state.lists.take(handle)
         .and_then([&](const std::shared_ptr<List>& list) {

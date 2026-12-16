@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-#include "data/handles/pool.hpp"
+#include "data/handles/slot_map.hpp"
 #include "rhino/events/events.h"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
@@ -32,32 +32,32 @@ namespace rhino::events {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto bit_for(rasm_rhino_event_kind kind) noexcept -> std::uint64_t { return std::to_underlying(kind) < 64U ? std::uint64_t{1U} << std::to_underlying(kind) : 0U; }
+constexpr auto bit_for(rhino_event_kind kind) noexcept -> std::uint64_t { return std::to_underlying(kind) < 64U ? std::uint64_t{1U} << std::to_underlying(kind) : 0U; }
 
-constexpr auto bits_between(rasm_rhino_event_kind first, rasm_rhino_event_kind last) noexcept -> std::uint64_t { return bit_for(last) | (bit_for(last) - bit_for(first)); }
+constexpr auto bits_between(rhino_event_kind first, rhino_event_kind last) noexcept -> std::uint64_t { return bit_for(last) | (bit_for(last) - bit_for(first)); }
 
-inline constexpr auto application_kinds = bits_between(rasm_rhino_event_kind_update_object_mesh, rasm_rhino_event_kind_object_replaced);
-inline constexpr auto notification_kinds = bits_between(rasm_rhino_event_kind_change_object_select_state, rasm_rhino_event_kind_ui_file_macro_modified);
-inline constexpr auto rendering_kinds = bits_between(rasm_rhino_event_kind_lazy_timer, rasm_rhino_event_kind_texture_mapping_table_changed);
-inline constexpr auto render_window_kinds = bits_between(rasm_rhino_event_kind_render_window_channel, rasm_rhino_event_kind_render_window_post_effect_on_off);
+inline constexpr auto application_kinds = bits_between(rhino_event_kind_update_object_mesh, rhino_event_kind_object_replaced);
+inline constexpr auto notification_kinds = bits_between(rhino_event_kind_change_object_select_state, rhino_event_kind_ui_file_macro_modified);
+inline constexpr auto rendering_kinds = bits_between(rhino_event_kind_lazy_timer, rhino_event_kind_texture_mapping_table_changed);
+inline constexpr auto render_window_kinds = bits_between(rhino_event_kind_render_window_channel, rhino_event_kind_render_window_post_effect_on_off);
 inline constexpr auto all_kinds = application_kinds | notification_kinds | rendering_kinds | render_window_kinds;
-inline constexpr auto question_kinds = bit_for(rasm_rhino_event_kind_delete_layer_check);
-inline constexpr auto callback_kinds = bit_for(rasm_rhino_event_kind_before_post_read_view_update)
-                                       | bits_between(rasm_rhino_event_kind_display_update_begin, rasm_rhino_event_kind_display_update_ended)
-                                       | bits_between(rasm_rhino_event_kind_content_blossom_begin, rasm_rhino_event_kind_content_blossom_end)
-                                       | bits_between(rasm_rhino_event_kind_factory_deleting, rasm_rhino_event_kind_factory_deleted);
+inline constexpr auto question_kinds = bit_for(rhino_event_kind_delete_layer_check);
+inline constexpr auto callback_kinds = bit_for(rhino_event_kind_before_post_read_view_update)
+                                       | bits_between(rhino_event_kind_display_update_begin, rhino_event_kind_display_update_ended)
+                                       | bits_between(rhino_event_kind_content_blossom_begin, rhino_event_kind_content_blossom_end)
+                                       | bits_between(rhino_event_kind_factory_deleting, rhino_event_kind_factory_deleted);
 
-static_assert(std::popcount(all_kinds) == std::ssize(magic_enum::enum_values<rasm_rhino_event_kind>()));
+static_assert(std::popcount(all_kinds) == std::ssize(magic_enum::enum_values<rhino_event_kind>()));
 static_assert(std::popcount(application_kinds) + std::popcount(notification_kinds) + std::popcount(rendering_kinds) + std::popcount(render_window_kinds) == std::popcount(all_kinds));
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Event {
     std::vector<std::uint32_t> numbers{};
-    std::vector<rasm_rhino_uuid> ids{};
+    std::vector<rhino_uuid> ids{};
     std::vector<std::uint16_t> text{};
     std::size_t split{};
-    rasm_rhino_uuid id{};
+    rhino_uuid id{};
     std::uint32_t document{};
     std::uint32_t serial{};
     std::uint32_t value{};
@@ -80,7 +80,7 @@ struct Event {
         return std::move(*this).with_groups(&Event::text, rows.units(first), rows.units(second));
     }
 
-    auto encode(rasm_rhino_event_kind kind, std::span<std::int32_t> layers = {}) const -> rasm_rhino_event {
+    auto encode(rhino_event_kind kind, std::span<std::int32_t> layers = {}) const -> rhino_event {
         return {
             .ids = ids.data(),
             .numbers = numbers.data(),
@@ -107,7 +107,7 @@ struct Event {
 
 class Subscription {
 public:
-    Subscription(const rasm_rhino_watch& watch, rasm_rhino_watch_callbacks callbacks, std::shared_ptr<const std::atomic<bool>> open)
+    Subscription(const rhino_watch& watch, rhino_watch_callbacks callbacks, std::shared_ptr<const std::atomic<bool>> open)
         : kinds_{watch.kinds}, open_{std::move(open)}, registration_{std::in_place, callbacks}, headless_{watch.headless}, answers_{watch.answers} {}
 
     auto adopt() noexcept -> void {
@@ -120,14 +120,14 @@ public:
         const auto registration = std::exchange(registration_, std::nullopt);
     }
 
-    auto receives(rasm_rhino_event_kind kind, rasm_rhino_headless_flags origin = rasm_rhino_headless_flags_none) const noexcept -> bool {
+    auto receives(rhino_event_kind kind, rhino_headless_flags origin = rhino_headless_flags_none) const noexcept -> bool {
         return active() && (kinds_ & bit_for(kind)) != 0U && (std::to_underlying(origin) & ~std::to_underlying(headless_)) == 0U;
     }
 
 private:
     friend class Watcher;
 
-    auto ask(const rasm_rhino_event& event) const -> std::expected<void, values::Rhino_error> {
+    auto ask(const rhino_event& event) const -> std::expected<void, values::Rhino_error> {
         return registration_->ask(event).and_then([this] { return values::require(active(), values::Rhino_error::missing); });
     }
 
@@ -135,8 +135,8 @@ private:
 
     std::uint64_t kinds_;
     std::shared_ptr<const std::atomic<bool>> open_;
-    std::optional<values::Registration<rasm_rhino_watch_callbacks>> registration_;
-    rasm_rhino_headless_flags headless_;
+    std::optional<values::Registration<rhino_watch_callbacks>> registration_;
+    rhino_headless_flags headless_;
     bool answers_;
     std::atomic<bool> active_{false};
 };
@@ -164,10 +164,10 @@ public:
     auto subscribe(const std::shared_ptr<Subscription>& subscription) -> void;
 
 protected:
-    auto interested(rasm_rhino_event_kind kind) const -> bool;
+    auto interested(rhino_event_kind kind) const -> bool;
 
     template <std::invocable Make>
-    auto deliver(rasm_rhino_event_kind kind, Make make) const -> void {
+    auto deliver(rhino_event_kind kind, Make make) const -> void {
         values::contain([&] {
             const values::Protected_region region;
             const auto listeners = receiving(kind);
@@ -176,7 +176,7 @@ protected:
         });
     }
 
-    auto ask(rasm_rhino_event_kind kind, std::span<const std::int32_t> layers, const Event& event) const -> std::optional<std::vector<std::int32_t>>;
+    auto ask(rhino_event_kind kind, std::span<const std::int32_t> layers, const Event& event) const -> std::optional<std::vector<std::int32_t>>;
 
 private:
     friend class State;
@@ -195,7 +195,7 @@ private:
         return gate_.run([this] noexcept { return listeners_; });
     }
 
-    auto receiving(rasm_rhino_event_kind kind) const -> std::shared_ptr<const Listeners>;
+    auto receiving(rhino_event_kind kind) const -> std::shared_ptr<const Listeners>;
 
     auto listeners_with(const std::shared_ptr<Subscription>& subscription) const -> std::shared_ptr<const Listeners>;
 
@@ -203,9 +203,9 @@ private:
 
     auto drop_released() noexcept -> void;
 
-    static auto recipients(const Listeners& listeners [[clang::lifetimebound]], rasm_rhino_event_kind kind, rasm_rhino_headless_flags origin, Audience audience);
+    static auto recipients(const Listeners& listeners [[clang::lifetimebound]], rhino_event_kind kind, rhino_headless_flags origin, Audience audience);
 
-    static auto deliver_to(const std::shared_ptr<const Listeners>& listeners, rasm_rhino_event_kind kind, Event event) -> void;
+    static auto deliver_to(const std::shared_ptr<const Listeners>& listeners, rhino_event_kind kind, Event event) -> void;
 
     std::uint64_t covers_;
     std::atomic<std::uint64_t> wanted_{0U};
@@ -249,11 +249,11 @@ public:
 
     ~State();
 
-    auto watch(const rasm_rhino_watch& watch, rasm_rhino_watch_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+    auto watch(const rhino_watch& watch, rhino_watch_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
-    auto continue_main_loop() -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+    auto continue_main_loop() -> std::expected<rhino_handle, values::Rhino_error>;
 
-    auto release(rasm_rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
+    auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error>;
 
     auto close() noexcept -> void;
 
@@ -266,19 +266,19 @@ private:
         ON_UUID subject;
     };
 
-    auto targets(const rasm_rhino_watch& watch) -> std::expected<std::vector<std::shared_ptr<Source>>, values::Rhino_error>;
+    auto targets(const rhino_watch& watch) -> std::expected<std::vector<std::shared_ptr<Source>>, values::Rhino_error>;
 
     auto retire_idle_windows() noexcept -> void;
 
     std::shared_ptr<std::atomic<bool>> open_;
-    data::handles::Pool<std::shared_ptr<Subscription>, rasm_rhino_handle, values::Rhino_error> subscriptions_;
-    data::handles::Pool<std::shared_ptr<Continuous_loop>, rasm_rhino_handle, values::Rhino_error> loops_;
+    data::handles::Slot_map<std::shared_ptr<Subscription>, rhino_handle, values::Rhino_error> subscriptions_;
+    data::handles::Slot_map<std::shared_ptr<Continuous_loop>, rhino_handle, values::Rhino_error> loops_;
     std::vector<std::shared_ptr<Source>> sources_{};
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto origin_of(std::uint32_t document) -> rasm_rhino_headless_flags;
+auto origin_of(std::uint32_t document) -> rhino_headless_flags;
 
 auto application_watcher() -> std::unique_ptr<Watcher>;
 

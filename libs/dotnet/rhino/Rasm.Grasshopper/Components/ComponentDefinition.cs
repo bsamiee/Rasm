@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
@@ -20,25 +21,34 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
     public Option<Action<SolutionData, DisplayBag, CancellationToken>> Display { get; init; }
     public Func<Bake, Option<Bake>> Bakes { get; init; } = static bake => Some(bake);
 
-    public static ComponentDefinition Construct<T>(Guid id) where T : notnull => new(id, static (T value) => Garden.Pear(value));
+    private Option<Side> Expansion { get; init; }
 
-    public static ComponentDefinition Deconstruct<T>(Guid id) where T : notnull => new(id, static (Pear<T> value) => value.Item);
+    public static ComponentDefinition Construct<T>(Guid id) where T : notnull
+        => new(id, static (T value) => Garden.Pear(value)) { Expansion = Side.Input };
 
-    internal override (int Inputs, int Outputs) Sides {
-        get {
-            PortSet ports = Ports(PortSet.Of(Solve));
-            return (ports.Inputs.Count, ports.Outputs.Count);
-        }
-    }
+    public static ComponentDefinition Deconstruct<T>(Guid id) where T : notnull
+        => new(id, static (Pear<T> value) => value.Item) { Expansion = Side.Output };
+
+    private static readonly ConditionalWeakTable<ComponentDefinition, Lazy<Fin<PortSet>>> s_layouts = new();
+
+    internal Fin<PortSet> Layout => s_layouts.GetValue(this, static definition => new(() =>
+        Try.lift(() => PortSet.Of(definition.Solve, definition.Ports, definition.Expansion)).Run()
+            .MapFail(error => Fault.Of(RhinoReason.Invalid, definition.Id, inner: error)))).Value;
+
+    internal override (int Inputs, int Outputs) Sides
+        => Layout.Map(static ports => (
+                ports.Parameters.Sum(static port => port.Placement is Placement.Repeated repeat ? repeat.Minimum : 1),
+                ports.Outputs.Count))
+            .ThrowIfFail();
 
     internal override Fin<Type> Host<TMarker>()
-        => Ports(PortSet.Of(Solve)) switch {
-            { Unresolved.IsEmpty: false } ports => Fault.Of(RhinoReason.Missing, typeof(TMarker), inner: Error.Many(ports.Unresolved)),
-            var ports when ports.Inputs.Exists(static port => port.Placement is Placement.Repeated) && ports.Inputs.Exists(static port => port.Placement is Placement.Optional { Hidden: true })
+        => Layout.Bind(static Fin<Type> (ports) => ports switch {
+            { Unresolved.IsEmpty: false } => Error.Many(ports.Unresolved),
+            { Variable: true } when ports.Inputs.Exists(static port => port.Placement is Placement.Optional { Hidden: true })
                 => Fault.Of(RhinoReason.Unsupported, (typeof(TMarker), typeof(Placement.Repeated), typeof(Placement.Optional))),
-            var ports when ports.Inputs.Exists(static port => port.Placement is Placement.Repeated) => typeof(VariableHost<TMarker>),
+            { Variable: true } => typeof(VariableHost<TMarker>),
             _ => typeof(ModularHost<TMarker>),
-        };
+        });
 }
 
 public sealed record SolvePhases {
@@ -55,7 +65,14 @@ public closed record MetaMixing {
 
     internal Unit Applied(Component owner, Func<GrasshopperIO.Name, Guid> located)
         => this switch {
+            Standard { Behaviour: MixingBehaviour.User } => Custom(owner.Parameters, MixingRecipe.CreateDefaultRecipe(owner.Parameters)),
             Standard { Behaviour: var behaviour } => ignore(owner.Parameters.MetaMixingBehaviour = behaviour),
-            Recipe { Change: var change } => ignore(owner.Parameters.MetaMixingRecipe = change(MixingRecipe.CreateDefaultRecipe(owner.Parameters), located)),
+            Recipe { Change: var change } => Custom(owner.Parameters, change(MixingRecipe.CreateDefaultRecipe(owner.Parameters), located)),
         };
+
+    private static Unit Custom(ComponentParameters parameters, MixingRecipe recipe) {
+        parameters.MetaMixingRecipe = recipe;
+        parameters.MetaMixingBehaviour = MixingBehaviour.User;
+        return unit;
+    }
 }

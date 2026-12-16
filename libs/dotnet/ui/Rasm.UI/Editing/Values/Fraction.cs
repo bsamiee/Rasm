@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Text.Json.Serialization;
-using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using Rasm.UI.Mounting;
 
@@ -85,10 +84,10 @@ public sealed record ToneCurve {
     [JsonConstructor]
     private ToneCurve(Seq<UnitPoint> knots) : this(Validated(knots).ThrowIfFail()) { }
 
-    private ToneCurve(Seq<UnitPoint> knots, Seq<double> inputs, Seq<double> outputs)
-        => (Knots, _fitted) = (knots, (inputs[0], inputs[inputs.Count - 1], inputs.Count switch {
-            2 => Interpolate.Linear(inputs, outputs),
-            _ => Interpolate.CubicSplineMonotone(inputs, outputs),
+    private ToneCurve(Seq<UnitPoint> knots, double[] inputs, double[] outputs)
+        => (Knots, _fitted) = (knots, (inputs[0], inputs[^1], inputs.Length switch {
+            2 => LinearSpline.InterpolateSorted(inputs, outputs),
+            _ => CubicSpline.InterpolatePchipSorted(inputs, outputs),
         }));
 
     public static ToneCurve Identity { get; } = new([UnitPoint.Start, UnitPoint.BottomTrailing]);
@@ -100,7 +99,7 @@ public sealed record ToneCurve {
     [MethodShape]
     public static Fin<ToneCurve> Validated(Seq<UnitPoint> knots)
         => Fault.Unless(knots.Count >= 2 && knots.Zip(knots.Tail).ForAll(static pair => pair.First.X < pair.Second.X), UIReason.Order, knots)
-            .Map(_ => new ToneCurve(knots.Strict(), knots.Map(static knot => (double)(float)knot.X).Strict(), knots.Map(static knot => (double)(float)knot.Y).Strict()));
+            .Map(_ => new ToneCurve(knots.Strict(), [.. knots.Map(static knot => (double)(float)knot.X)], [.. knots.Map(static knot => (double)(float)knot.Y)]));
 
     public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] ToneCurve? other) => other is not null && Knots == other.Knots;
 

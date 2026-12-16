@@ -21,7 +21,7 @@ internal closed record PointerCapture {
 
     internal Seq<IO<Unit>> Cancelled
         => this switch {
-            Part { Track: var track } => track.Cancelled(),
+            Part part => part.Released + part.Track.Cancelled(),
             Handle or Pane => [],
         };
 
@@ -34,6 +34,21 @@ internal closed record PointerCapture {
 
     internal sealed record Part(Seq<Key> Owner, Seq<Key> Hit, Gesture.Press Press, Track Track) : PointerCapture(Owner, Hit) {
         internal bool Opened { get; init; }
+        internal Seq<IO<Unit>> Released { get; init; }
+
+        internal static Reply Began(Gesture.Press press, HitTarget aim, IO<Unit> activate) =>
+            new([], Some(new Track(_ => Began(press, aim, activate),
+                gesture => gesture is Gesture.Press up && (up.At == press.From || up.Dragged.IsNone) && aim.Owner.Bounds.Contains(up.At) ? [activate] : [],
+                static () => [])));
+
+        internal static Option<IO<Unit>> Activation(Gesture.Press press, HitTarget aim)
+            => (press.Clicks, aim.Owner.Part) switch {
+                (2, Parts.Part.Press button) => button.Activated.Map(run => run(aim.Owner.Bounds)),
+                (2, Parts.Part.Choose choose) => from run in choose.Activated
+                                                from tile in choose.Tiles(aim.Owner.Layout).Find(tile => aim.Hit.StartsWith(tile.Layout.Path))
+                                                select run(tile.Key),
+                _ => None,
+            };
     }
 
     internal sealed record Handle(Seq<Key> Owner, SKPoint From, float Start) : PointerCapture(Owner, Owner);
@@ -179,21 +194,20 @@ internal sealed record Pointers {
 
     internal Pointers Dismissed => this with { Help = None, Refusal = None };
 
+    internal Option<(Seq<Key> Node, Error Reason)> Rejected(HitMap map)
+        => Refusal || (from part in Part
+                       from owner in map.PartAt(part.Owner)
+                       from choose in Optional(owner.Part as Parts.Part.Choose)
+                       from error in choose.Order.Bind(static order => order.Refused)
+                       let target = choose.Tiles(owner.Layout).Find(tile => part.Hit.StartsWith(tile.Layout.Path))
+                       select (Node: target.Map(static tile => tile.Layout.Path).IfNone(part.Hit), Reason: error));
+
     internal (Pointers Next, Turn Turn) Dropped(HitMap map, Key pane, InputEvent.Drop drop)
-        => (drop.Phase == EditPhase.Cancel) switch {
-            true => (this with { Refusal = None }, Turn.Empty),
-            false => Accepting(map, pane, drop.At, None).Map(accept => accept(drop.Transfer)).Match(
-                Some: accepted => accepted.Match(
-                    Succ: effect => (this with { Refusal = None }, Turn.Empty with {
-                        Effects = (drop.Phase == EditPhase.Commit) switch {
-                            true => [effect],
-                            false => [],
-                        },
-                        Taken = true,
-                    }),
-                    Fail: error => (this with { Refusal = map.Dropped(pane, drop.At, None).Map(aim => (aim.Target, error)) }, Turn.Empty)),
-                None: () => (this with { Refusal = None }, Turn.Empty)),
-        };
+        => (drop.Phase == EditPhase.Cancel ? None : Accepted(map.Drops(pane, drop.At, None), drop.Transfer)).Match(
+            Some: result => result.Answer.Match(
+                Succ: effect => (this with { Refusal = None }, Turn.Empty with { Effects = drop.Phase == EditPhase.Commit ? [effect] : [], Taken = true }),
+                Fail: error => (this with { Refusal = Some((result.Path, error)) }, Turn.Empty)),
+            None: () => (this with { Refusal = None }, Turn.Empty));
 
     internal Pointers Hovering(StageLayout laid, StageLayout was, Pointers prior) {
         HitMap map = laid.Map;
@@ -244,7 +258,7 @@ internal sealed record Pointers {
                                select (part.Owner, overlay)).ToSeq());
 
     internal CursorShape Pointing(HitMap map, StageLayout laid, KeyModifiers modifiers)
-        => Refusal.Match(
+        => Rejected(map).Match(
             Some: static _ => CursorShape.NotAllowed,
             None: () => Capture.Match(
                 Some: static capture => capture switch {
@@ -293,15 +307,19 @@ internal sealed record Pointers {
            from at in held.Place.Plotted(held.Layout).Match(Some: plot => plot.At(local), None: () => Some((Vector2)(local - held.Frame.Location)))
            select preview(at);
 
-    internal static Option<Func<Transfer, Fin<IO<Unit>>>> Accepting(HitMap map, Key pane, SKPoint at, Option<Seq<Key>> source)
-        => from aim in map.Dropped(pane, at, source)
-           from drop in map.Node(aim.Target).Bind(static layout => layout.View.Behavior.Drop)
-           select (Func<Transfer, Fin<IO<Unit>>>)(transfer => drop.Accepted(transfer, aim.Child, aim.Placement));
+    internal static Option<(Seq<Key> Path, Fin<IO<Unit>> Answer)> Accepted(
+        Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> targets, Transfer transfer) {
+        Seq<(Seq<Key> Path, Fin<IO<Unit>> Answer)> replies = targets.Map(target =>
+            (target.Target, target.Drop.Accepted(transfer, target.Child, target.Placement)));
+        return replies.Find(reply => reply.Answer.Match(Succ: static _ => true,
+            Fail: error => error is not Fault<UIReason> fault || fault.Reason != Some(UIReason.Unfit) || !ReferenceEquals(fault.Subject, transfer))) || replies.Head;
+    }
 
     internal static Option<IO<Unit>> Received(HitMap map, Key pane, SKPoint at, IO<Transfer> lifted, Option<Seq<Key>> source)
         => from aimed in Aimed(map, pane, at)
-           from accept in Accepting(map, aimed.Pane, aimed.At, source)
-           select lifted.Bind(transfer => accept(transfer).IfFail(unitIO));
+           let targets = map.Drops(aimed.Pane, aimed.At, source)
+           where !targets.IsEmpty
+           select lifted.Bind(transfer => Accepted(targets, transfer).Map(static result => IO.lift(result.Answer).Bind(identity)).IfNone(unitIO));
 
     internal static Option<(Key Pane, SKPoint At)> Aimed(HitMap map, Key pane, SKPoint at)
         => from point in Staged(map, pane, at)

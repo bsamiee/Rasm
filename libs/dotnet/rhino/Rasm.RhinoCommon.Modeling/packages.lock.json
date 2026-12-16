@@ -174,11 +174,6 @@
           "NCalc.Domain": "7.7.0"
         }
       },
-      "SerializerFoundation": {
-        "type": "Transitive",
-        "resolved": "1.4.2",
-        "contentHash": "EA0K1OxHMO04Av1UTkuSEOkS2ZEAThACSZKz6HTY5tzCAUOBMAB+mBFLdEhz8VU6FRZ5CSqarsLl04HWBgTmjA=="
-      },
       "ShimSkiaSharp": {
         "type": "Transitive",
         "resolved": "5.2.5",
@@ -231,11 +226,12 @@
           "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "LanguageExt.Parsec": "[5.0.0-beta-78, )",
           "LanguageExt.Streaming": "[5.0.0-beta-78, )",
-          "MessagePack": "[4.1.1, )",
           "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "Mono.Unix": "[7.1.0-final.1.21458.1, )",
+          "Nerdbank.MessagePack": "[1.5.70-alpha, )",
           "NodaTime": "[3.3.7, )",
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
+          "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "System.Formats.Cbor": "[11.0.1, )",
@@ -266,8 +262,8 @@
           "HyperJet": "[0.4.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
+          "NetTopologySuite": "[2.6.0, )",
           "PolyType": "[2.0.0-rc.4, )",
-          "Rasm.Telemetry.Api": "[0.1.0, )",
           "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -280,7 +276,6 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
           "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "NodaTime": "[3.3.7, )",
-          "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
           "PolyType": "[2.0.0-rc.4, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Data": "[0.1.0, )",
@@ -289,11 +284,9 @@
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.UI": "[0.1.0, )",
           "SuperLinq": "[6.5.0, )",
-          "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
-          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },
@@ -466,15 +459,6 @@
         "resolved": "8.0.0",
         "contentHash": "+nmYgGQVhGXmvQd+AMYILZGTxOP4J9tOR3KbjoxMDDICRrSzHYB9v1aRRVnXkD1ZeBapscFWIf5B/ck3p9R1mg=="
       },
-      "MessagePack": {
-        "type": "CentralTransitive",
-        "requested": "[4.1.1, )",
-        "resolved": "4.1.1",
-        "contentHash": "K3Nf2mwp+yeFfZpmKrCMiJqrdMIUGrIxp0HwzO7JOfkWz4uxel4A3cczaZP5VOUUFVxmKyfOiwCzaQwQqEl5kw==",
-        "dependencies": {
-          "SerializerFoundation": "1.4.2"
-        }
-      },
       "Microsoft.Extensions.Caching.Abstractions": {
         "type": "CentralTransitive",
         "requested": "[10.0.15, 11.0.0)",
@@ -556,6 +540,16 @@
         "contentHash": "heWP8YpMkZGf+lMZxF2BAh5c1TxLv2OHeZrFm03+IlsYrRgfBp3SSO0fIHLytpfTw19jrvk/7c4UqvrANNZpNQ==",
         "dependencies": {
           "NCalc.Core": "7.7.0"
+        }
+      },
+      "Nerdbank.MessagePack": {
+        "type": "CentralTransitive",
+        "requested": "[1.5.70-alpha, )",
+        "resolved": "1.5.70-alpha",
+        "contentHash": "3Jo2SVPhNtSJ/u0YMr5Q9zJV30Ye1DYmWfGGQ8uyXqRwzbUkdCkeoPr2yv8ltLO2oLxgv6RioG2AWi2WsumeTQ==",
+        "dependencies": {
+          "Microsoft.VisualStudio.Validation": "17.13.22",
+          "PolyType": "2.0.0-rc.4"
         }
       },
       "NodaTime.Serialization.SystemTextJson": {

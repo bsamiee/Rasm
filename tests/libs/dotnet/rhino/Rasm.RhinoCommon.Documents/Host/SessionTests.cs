@@ -13,9 +13,8 @@ public sealed class SessionTests {
     public Task ConcurrentCallersEachRunOnTheMainThread()
         => Gen.Int[2, 16].SampleAsync(static async callers => {
             int[] tickets = [.. Enumerable.Range(0, callers)];
-            int[] completed = await Task.WhenAll(tickets.Select(static ticket => Task.Run(() =>
-                RhinoHost.RunAsync(IO.lift(() => RhinoApp.IsOnMainThread && !RhinoApp.InvokeRequired ? ticket : -1).OnMainThread),
-                TestContext.Current.CancellationToken)));
+            int[] completed = await Fixtures.TogetherAsync<int>([.. tickets.Select(static ticket =>
+                new Func<Task<int>>(() => RhinoHost.RunAsync(IO.lift(() => RhinoApp.IsOnMainThread && !RhinoApp.InvokeRequired ? ticket : -1).OnMainThread)))]);
             Assert.Equal(tickets, completed);
         });
 
@@ -42,6 +41,7 @@ public sealed class SessionTests {
 
     [Fact]
     public async Task ClosingCancelsAndDrainsPendingWorkBeforeCompleting() {
+        TimeSpan timeout = TimeSpan.FromSeconds(10);
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource canceled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -56,6 +56,7 @@ public sealed class SessionTests {
             Task<Unit> closing = RhinoHost.RunAsync(Session.Close);
             try {
                 await canceled.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
+                Expect.FailedReason(await Session.StartAsync(IO.pure(1)), RhinoReason.Unavailable);
                 Assert.False(closing.IsCompleted);
                 Assert.False(running.IsCompleted);
             } finally {
@@ -63,7 +64,7 @@ public sealed class SessionTests {
                 await closing.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);
             }
 
-            Assert.True(running.IsCompleted);
+            Assert.True(running.IsCompletedSuccessfully);
             return unit;
         })));
     }

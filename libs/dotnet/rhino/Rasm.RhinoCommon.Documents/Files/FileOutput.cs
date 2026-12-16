@@ -84,21 +84,19 @@ public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mo
     public Option<OutputConvention> Convention { get; init; }
 
     public Fin<Seq<OutputName>> Names(FileExtension extension, int count)
-        => toSeq(Enumerable.Range(SequenceNumber.MinValue.To(), count))
-            .Traverse(position => Conversions.Present(count > 1, position)
-                .Traverse(static number => SequenceNumber.From(number))
-                .As()
-                .Map(number => new OutputName(Scope, Version, [], number, extension)))
-            .As();
-}
+        => count switch {
+            < 0 => Fault.Of(RhinoReason.OutOfRange, count),
+            0 => Fin.Succ(Seq<OutputName>()),
+            1 => Seq(new OutputName(Scope, Version, [], None, extension)),
+            _ => toSeq(Enumerable.Range(SequenceNumber.MinValue.To(), count))
+                .Map(position => new OutputName(Scope, Version, [], Some(SequenceNumber.Create(position)), extension))
+                .Strict(),
+        };
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public static class Destinations {
-    public static IO<Seq<(OutputName Name, FilePath Path)>> Resolve(RhinoDoc doc, FileOutput output, Seq<OutputName> names)
-        => from document in IO.lift(() => Conversions.Present(doc.Path).Traverse(static path => FilePath.From(path)).As())
-           from place in IO.lift((output.Folder.Of(document), output.Stem.Of(document)).Apply(static (folder, stem) => (Folder: folder, Stem: stem)).As())
-           from planned in OutputName.Plan(place.Folder, place.Stem, names, output.Convention, output.Mode)
+    public IO<Seq<(OutputName Name, FilePath Path)>> Resolve(RhinoDoc doc, Seq<OutputName> names)
+        => from document in IO.lift(() => Conversions.Present(doc.Path).Traverse(static path => FilePath.From(path)).As()).OnMainThread
+           from place in IO.lift((Folder.Of(document), Stem.Of(document)).Apply(static (folder, stem) => (Folder: folder, Stem: stem)).As())
+           from planned in OutputName.Plan(place.Folder, place.Stem, names, Convention, Mode)
            from created in unless(planned.IsEmpty, IO.lift(() => ignore(Directory.CreateDirectory(place.Folder)))
                    .MapFail(error => error.HasException<IOException>() || error.HasException<UnauthorizedAccessException>()
                        ? Fault.Of(RhinoReason.Unwritable, place.Folder, inner: error)

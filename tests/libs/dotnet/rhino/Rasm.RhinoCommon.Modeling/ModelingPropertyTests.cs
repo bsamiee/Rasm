@@ -9,48 +9,76 @@ namespace Rasm.RhinoCommon.Modeling.Tests;
 
 public sealed class ModelingPropertyTests {
     [Fact]
+    public Task CuttingAScanPartitionsEveryReturnWithItsIntensityAndNormalEvenWhenThePlaneMisses()
+        => ModelGrid.Frame.Select(Gen.Int[-3, 3]).SampleAsync(static async (plane, shift) => {
+            using PointCloud scan = new();
+            Seq<(int Return, double Height)> samples = toSeq(Enumerable.Range(0, 5))
+                .Map(index => (Return: index, Height: index - 1.5d + shift)).Strict();
+            samples.Iter(row => scan.Add(plane.PointAt(row.Return, 0d, row.Height), row.Height > 0d ? plane.ZAxis : -plane.ZAxis,
+                System.Drawing.Color.Gray, row.Return * row.Return));
+            using CloudHalves halves = await RhinoHost.RunAsync(new CloudCut(plane).Run(ModelGrid.Model, scan));
+            Assert.All(Seq((Cloud: halves.Above, Positive: true), (Cloud: halves.Below, Positive: false)), half => {
+                Seq<(int Return, double Height)> expected = samples.Filter(row => (row.Height > 0d) == half.Positive);
+                Assert.Equal(!expected.IsEmpty, half.Cloud.IsSome);
+                half.Cloud.Iter(cloud => {
+                    Assert.NotSame(scan, cloud);
+                    Assert.Equal(expected.Count, cloud.Count);
+                    Assert.All(expected, row => {
+                        PointCloudItem hit = Assert.Single(cloud, item => item.Location.DistanceTo(plane.PointAt(row.Return, 0d, row.Height)) <= ModelGrid.Model.Absolute);
+                        Assert.Equal((double)(row.Return * row.Return), hit.PointValue);
+                        Assert.Equal(1, hit.Normal.IsParallelTo(half.Positive ? plane.ZAxis : -plane.ZAxis, ModelGrid.Model.Angle));
+                    });
+                });
+            });
+        }, iter: 24);
+
+    [Fact]
     public void DistanceIsZeroOnTheBoundaryAloneWhateverBoundsTheInterior()
-        => s_placement.Select(Gen.OneOf(0d, 0.1, 0.5, 1d, 2d, 1000d), Gen.Bool).Sample(static (placement, multiple, inside) => {
+        => ModelGrid.Frame.Select(Gen.OneOf(0d, 0.1, 0.5, 1d, 2d, 1000d), Gen.Bool).Sample(static (placement, multiple, inside) => {
             double offset = (inside ? -multiple : multiple) * ModelGrid.Model.Absolute;
             using Brep solid = new Box(placement, new Interval(-8, 8), new Interval(-6, 6), new Interval(-4, 4)).ToBrep();
             using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(-8, -6, -4, 8, 6, 4), 1, 1, 1);
             using Curve outline = new Rectangle3d(placement, new Interval(-8, 8), new Interval(-6, 6)).ToNurbsCurve();
             Point3d local = new(8d + offset, 1d, 0d);
-            double planar = Math.Max(Math.Abs(local.X) - 8d, Math.Abs(local.Y) - 6d);
-            double spatial = Math.Max(planar, Math.Abs(local.Z) - 4d);
             double tolerance = Math.Max(RhinoMath.ZeroTolerance, 0.01 * Math.Abs(offset));
-            Assert.Equal(spatial, Interior.Solid.Validated(solid).ThrowIfFail().Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y, local.Z)).ThrowIfFail(), tolerance);
-            Assert.Equal(spatial, Interior.Closed.Validated(mesh).ThrowIfFail().Distance(ModelGrid.Model, local).ThrowIfFail(), tolerance);
-            Assert.Equal(planar, Interior.Planar.Validated(outline, placement).ThrowIfFail()
+            Assert.Equal(offset, Interior.Solid.Validated(solid).ThrowIfFail().Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y, local.Z)).ThrowIfFail(), tolerance);
+            Assert.Equal(offset, Interior.Closed.Validated(mesh).ThrowIfFail().Distance(ModelGrid.Model, local).ThrowIfFail(), tolerance);
+            Assert.Equal(offset, Interior.Planar.Validated(outline, placement).ThrowIfFail()
                 .Distance(ModelGrid.Model, placement.PointAt(local.X, local.Y)).ThrowIfFail(), tolerance);
         });
 
-    [Fact]
-    public Task EachUnionedRegionNamesExactlyTheOperandsItCovers()
-        => s_placement.Select(Gen.Int[2, 4]).SampleAsync(static async (placement, count) => {
-            Transform place = Transform.PlaneToPlane(Plane.WorldXY, placement);
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task EachUnionedRegionNamesExactlyTheOperandsItCovers(bool planar)
+        => ModelGrid.Frame.Select(Gen.Int[2, 4]).SampleAsync(async (placement, count) => {
             Seq<Interval> spans = toSeq(Enumerable.Range(0, 2 * count))
-                .Map(static index => new Interval(index % 2 * 100 + index / 2 * 3, index % 2 * 100 + index / 2 * 3 + 4))
+                .Map(static index => index % 2 * 100 + index / 2 * 3)
+                .Map(static start => new Interval(start, start + 4))
                 .Strict();
-            Seq<Brep> sheets = spans.Map(static span => Sheet(span, new Interval(0d, 5d))).Strict();
-            Seq<Brep> boxes = spans.Map(static span => new Box(Plane.WorldXY, span, new Interval(0d, 5d), new Interval(0d, 2d)).ToBrep()).Strict();
-            try {
-                Assert.All(sheets + boxes, operand => Assert.True(operand.Transform(place)));
-                using Shapes<Brep> flat = await RhinoHost.RunAsync(
-                    new SolidBoolean(SetOperation.Union) { Planar = placement }.Run(ModelGrid.Model, new Operands<Brep>(sheets.Take(count), sheets.Skip(count))));
-                using Shapes<Brep> solid = await RhinoHost.RunAsync(
-                    new SolidBoolean(SetOperation.Union).Run(ModelGrid.Model, new Operands<Brep>(boxes.Take(count), boxes.Skip(count))));
-                Assert.All(Seq(flat, solid), regions => Assert.Equal(
-                    Seq(toSeq(Enumerable.Range(0, count)).Map(static step => 2 * step), toSeq(Enumerable.Range(0, count)).Map(static step => 2 * step + 1)),
-                    toSeq(regions.Sources.Map(static owners => toSeq(owners.Order())).OrderBy(static owners => owners[0]))));
-            } finally {
-                (sheets + boxes).Iter(static operand => operand.Dispose());
-            }
+            Interval depth = new(0d, 5d);
+            using Shapes<Brep> operands = new(spans.Map(span => {
+                using PlaneSurface patch = new(placement, span, depth);
+                return planar ? patch.ToBrep() : new Box(placement, span, depth, new Interval(0d, 2d)).ToBrep();
+            }).Strict());
+            using Shapes<Brep> regions = await RhinoHost.RunAsync(
+                new SolidBoolean(SetOperation.Union) { Planar = planar ? Some(placement) : None }
+                    .Run(ModelGrid.Model, new Operands<Brep>(operands.Values.Take(count), operands.Values.Skip(count))));
+            Assert.Equal(2, regions.Values.Count);
+            Assert.Equal(2, regions.Sources.Count);
+            Assert.All(Seq(0, 1), side => {
+                double length = 3d * count + 1d;
+                Point3d center = placement.PointAt(100d * side + length / 2d, depth.Mid, planar ? 0d : 1d);
+                int index = Assert.Single(Enumerable.Range(0, 2), i => regions.Values[i].GetBoundingBox(accurate: true).Center.DistanceTo(center) <= ModelGrid.Model.Absolute);
+                Brep region = regions.Values[index];
+                Assert.Equal(length * depth.Length * (planar ? 1d : 2d), planar ? region.GetArea() : region.GetVolume(), ModelGrid.Model.Absolute);
+                Assert.Equal(Enumerable.Range(0, count).Select(step => 2 * step + side), regions.Sources[index].Order());
+            });
         }, iter: 10);
 
     [Fact]
     public Task NormalsOfAClosedScanPointOutwardUnderAnyPlacement()
-        => s_placement.SampleAsync(static async placement => {
+        => ModelGrid.Frame.SampleAsync(static async placement => {
             const int Count = 600;
             Point3d[] scan = [.. Enumerable.Range(0, Count).Select(index => {
                 double height = 1d - 2d * (index + 0.5) / Count;
@@ -64,19 +92,12 @@ public sealed class ModelingPropertyTests {
             Assert.Equal(scan.Length, oriented.Count);
             Assert.All(oriented, (item, index) => {
                 Assert.Equal(scan[index], item.Location);
-                Assert.True(item.Normal * (item.Location - placement.Origin) > 0d);
+                Vector3d radial = item.Location - placement.Origin;
+                Vector3d gradient = (radial * placement.XAxis / 81d) * placement.XAxis
+                    + (radial * placement.YAxis / 49d) * placement.YAxis + (radial * placement.ZAxis / 36d) * placement.ZAxis;
+                Assert.Equal(1d, item.Normal.Length, ModelGrid.Model.Absolute);
+                Assert.True(item.Normal * gradient > double.Cos(double.Pi / 12d) * gradient.Length);
             });
         }, iter: 10);
 
-    private static readonly Gen<Plane> s_placement = ModelGrid.Offset.Select(ModelGrid.Turn, static (offset, turn) => {
-        Transform pose = Transform.Translation(offset) * Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin);
-        return new Plane(pose * Point3d.Origin, pose * Vector3d.XAxis, pose * Vector3d.YAxis);
-    });
-
-
-
-    private static Brep Sheet(Interval x, Interval y) {
-        using PlaneSurface surface = new(Plane.WorldXY, x, y);
-        return surface.ToBrep();
-    }
 }

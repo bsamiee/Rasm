@@ -9,7 +9,6 @@ using Grasshopper2.Types.Linguistic;
 using Grasshopper2.Types.Numeric;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Ports;
-using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -23,88 +22,114 @@ public sealed record Iteration<TInput>(TInput Input, Solving At) where TInput : 
 
 public sealed record Once<T>(T Value) where T : notnull;
 
-public sealed record Pinned<TPin, T>(Option<T> Value) where TPin : Pin<T>, new() where T : notnull;
+public sealed record Pinned<TPin, T>(Option<T> Value) where TPin : Pin<T>, new() where T : notnull {
+    internal static Guid Id { get; } = new TPin().PinTypeId;
+}
 
 public sealed record Indexing(Seq<int> Values, IndexModifier Modifier) {
     public Fin<Seq<int>> Within(int limit)
-        => Values
-            .Map(value => (Value: value, Mapped: Modifier.Map(value, limit)))
+        => Fault.Unless(limit > 0 || limit == 0 && Values.IsEmpty, RhinoReason.OutOfRange, limit)
+            .Bind(_ => Values.Map(value => (Value: value, Mapped: Modifier.Map(value, limit)))
             .Traverse(row => Conversions.Within(row.Mapped, limit).Map(_ => row.Mapped).MapFail(_ => Fault.Of(RhinoReason.OutOfRange, (row.Value, Modifier, limit))))
-            .As();
+            .As());
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class Solving {
+public sealed class Solving : IProgress<double> {
 
     // --- [STATE]
 
-    private readonly Atom<Seq<string>> _labels;
+    private readonly ComponentHost _host;
 
-    internal Solving(IDataAccess access, IDocumentObject owner, PortSet ports, Option<RhinoDoc> document, Atom<Seq<string>> labels, CancellationToken token)
-        => (Access, Owner, Ports, Document, _labels, Token) = (access, owner, ports, document, labels, token);
+    internal Solving(ComponentHost host, IDataAccess access, EnvIO environment)
+        => (_host, Access, Environment) = (host, access, environment);
 
     public int Index => Access.Index;
 
     public int Count => Access.Iterations;
 
-    public IDocumentObject Owner { get; }
+    public IDocumentObject Owner => _host.Owner;
 
-    public Option<RhinoDoc> Document { get; }
+    public Option<RhinoDoc> Document => _host.Document;
 
-    public CancellationToken Token { get; }
+    public CancellationToken Token => Environment.Token;
 
     public IDataAccess Access { get; }
 
-    internal PortSet Ports { get; }
+    internal EnvIO Environment { get; }
+
+    internal PortSet Ports => _host.Ports;
 
     internal Seq<Solving> Iterations { get; init; } = [];
 
-    internal HashMap<string, WidgetInstances> Widgets { get; init; }
+    internal HashMap<string, Widgets.WidgetInstances> Widgets => _host.Widgets;
 
     internal Fin<int> Located(Port port, Side side)
-        => Conversions.Cast<Component>(Owner, Owner.InstanceId)
-            .Bind(component => Wire.Found(component, side, port.Key).Map(static row => row.Index).ToFin(Fault.Of(RhinoReason.Missing, (port.Key, side))));
+        => _host.Indices.Find((side, port.Key)).ToFin(Fault.Of(RhinoReason.Missing, (port.Key, side)));
 
-    internal Seq<int> Repeated(GrasshopperIO.Name key)
-        => Conversions.Cast<Component>(Owner, Owner.InstanceId).ToSeq()
-            .Bind(component => toSeq(component.Parameters.Inputs).Map(static (parameter, index) => (Parameter: parameter, Index: index)))
-            .Filter(row => Wire.Repeats(row.Parameter, key))
-            .Map(static row => row.Index)
-            .Strict();
+    internal Seq<int> Repeated(GrasshopperIO.Name key) => _host.Series.Find(key).IfNone([]);
 
-    internal Option<T> Pinned<T>(Guid id) where T : notnull
-        => Conversions.Present(Access.GetItem(id, out T value), value)
-            || (Owner is IPinCushion cushion ? Valued<T>(cushion.Pins, id) : None);
-
-    private static Option<T> Valued<T>(Pins pins, Guid id) where T : notnull {
-        pins.GetPin(id, out IParameter pin);
-        return pin is IValuePin<T> valued ? Some(valued.Value) : None;
+    internal Option<T> Pinned<T>(Guid id) where T : notnull {
+        return Conversions.Present(Access.GetItem(id, out T value), value).Match(
+            Some: static held => Some(held),
+            None: () => {
+                _host.Owner.Pins.GetPin(id, out IParameter pin);
+                return Optional(pin as IParameter<T>).Bind(static parameter => toSeq(parameter.PersistentData.NonNullItems).Head)
+                    || Optional(pin as IDefaultPin<T>).Map(static defaults => defaults.Fallback);
+            });
     }
 
-    internal object? Kept<T>(string key, Once<T> value) where T : notnull {
-        Access.CustomData.Set(key, value);
-        return value;
+    internal Fin<object?> Once<T>(string key, Func<Fin<T>> read) where T : notnull {
+        FleetingCustomData data = Access.CustomData;
+        Func<Fin<object?>> result;
+        lock (data) {
+            _ = data.Get(key, out object? prior);
+            result = prior switch {
+                Once<T> value => () => value,
+                Lazy<Fin<object?>> held => () => held.Value,
+                _ => Started(),
+            };
+        }
+        return result();
+
+        Func<Fin<object?>> Started() {
+            Lazy<Fin<object?>> computation = new(() => read().Map(object? (item) => {
+                Once<T> value = new(item);
+                data.Set(key, value);
+                return value;
+            }));
+            data.Set(key, computation);
+            return () => computation.Value;
+        }
     }
 
     // --- [READS]
 
-    public bool Changed<TOwner, TMember>(Expression<Func<TOwner, TMember>> member)
-        => Ports.Inputs
-            .Filter(port => port.Reaches(typeof(TOwner), PortSet.Chain(member.Body)))
-            .Exists(port => Located(port, Side.Input).Exists(Access.HasInputChanged));
+    public bool Changed<TOwner, TMember>(Expression<Func<TOwner, TMember>> member) {
+        Seq<string> chain = PortSet.Chain(member.Body);
+        return Ports.Inputs
+            .Filter(port => port.Reaches(typeof(TOwner), chain))
+            .Exists(port => port.Placement is Placement.Repeated
+                ? Repeated(port.Key).Exists(Access.HasInputChanged)
+                : Located(port, Side.Input).Exists(Access.HasInputChanged));
+    }
 
     internal Fin<Conditions> Conditions
         => from tolerances in Tolerance
            select new Conditions(tolerances) { Progress = Some(Progress) };
 
-    internal Fin<Tolerances> Tolerance
-        => (Access.GetTolerance(out double absolute, out double relative), Access.GetTolerance(out Angle angle)) switch {
-            (true, _) => Tolerances.Validated(absolute, relative, angle.Radians),
-            (false, _) => (Conversions.Present(relative) || Document.Map(static document => document.ModelRelativeTolerance))
+    internal Fin<Tolerances> Tolerance {
+        get {
+            _ = Access.GetTolerance(out double absolute, out double relative);
+            _ = Access.GetTolerance(out Angle angle);
+            return (Conversions.Present(relative)
+                    || Conversions.Present(Access.GetItem(RelativeTolerancePin.Id, out double pinned), pinned)
+                    || Document.Map(static document => document.ModelRelativeTolerance))
                 .ToFin(Fault.Of(RhinoReason.Missing, nameof(relative)))
-                .Bind(held => Tolerances.Validated(absolute, held, angle.Radians)),
-        };
+                .Bind(held => Tolerances.Validated(absolute, held, angle.Radians));
+        }
+    }
 
     internal LengthUnit Length {
         get {
@@ -120,19 +145,20 @@ public sealed class Solving {
         }
     }
 
-    internal IProgress<double> Progress => new Progress<double>(share => Access.SetProgress((int)double.Round(double.Clamp(share, 0d, 1d) * 100d, MidpointRounding.ToEven)));
+    internal IProgress<double> Progress => this;
+
+    void IProgress<double>.Report(double value) => Access.SetProgress((int)double.Round(double.Clamp(value, 0d, 1d) * 100d));
 
     // --- [EFFECTS]
 
     public IO<Unit> Notify(params Seq<SolveNotice> notices) => IO.lift(() => notices.Iter(notice => notice.Sent(Access)));
 
-    public IO<Unit> Label(string text) => _labels.SwapIO(held => held.Add(text)).Map(static _ => unit);
+    public IO<Unit> Label(string text) => _host.Labels.SwapIO(held => held.Add(text)).Map(static _ => unit);
 
-    public static IO<Seq<TOut>> Each<T, TOut>(Seq<T> items, Func<T, IO<TOut>> body) => IO.env.Bind(env => IO.lift(() => Ran(items, body, env)));
-
-    private static Fin<Seq<TOut>> Ran<T, TOut>(Seq<T> items, Func<T, IO<TOut>> body, EnvIO env) {
+    public static IO<Seq<TOut>> Each<T, TOut>(Seq<T> items, Func<T, IO<TOut>> body) => IO.lift(env => {
         Fin<TOut>[] slots = new Fin<TOut>[items.Count];
-        ParallelBudget.For(0, items.Count, env.Token, index => slots[index] = body(items[index]).RunSafe(env));
-        return toSeq(slots).Map(static (slot, index) => slot.MapFail(error => Fault.Of(RhinoReason.Failed, typeof(T), index, error))).Traverse(static slot => slot).As();
-    }
+        ParallelBudget.For(0, slots.Length, env.Token, index => slots[index] = body(items[index]).RunSafe(env)
+            .MapFail(error => Fault.Of(RhinoReason.Failed, typeof(T), index, error)));
+        return toSeq(slots).Traverse(static slot => slot).As();
+    });
 }

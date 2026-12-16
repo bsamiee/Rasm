@@ -167,7 +167,13 @@ public closed record Figure : IInterpolated<Figure> {
                 from domain in source.Domain.Toward(other.Domain, progress)
                 from samples in source.Samples.Toward(other.Samples, progress)
                 select (Figure)(other with { Domain = domain, Samples = samples, Fill = Blended(source.Fill, other.Fill, progress) }),
-            (Graph source, Graph other) => source.Domain.Toward(other.Domain, progress).Map(Figure (domain) => other with { Domain = domain, Function = at => float.Lerp(source.Function(at), other.Function(at), progress) }),
+            (Graph source, Graph other) => source.Domain.Toward(other.Domain, progress).Map(Figure (domain) => other with {
+                Domain = domain,
+                Function = at => {
+                    double fraction = ((double)at - domain.From) / ((double)domain.To - domain.From);
+                    return float.Lerp(source.Probe(fraction), other.Probe(fraction), progress);
+                },
+            }),
             (Grid, Grid) => to,
             (Points source, Points other) when source.At.Count == other.At.Count => other with {
                 At = Lerped(source.At, other.At, progress),
@@ -190,7 +196,7 @@ public closed record Figure : IInterpolated<Figure> {
             (Path source, Path other) => toSeq(source.Vertices.Cons(source.Holes).Zip(other.Vertices.Cons(other.Holes), static (one, two) => Apart(one, two))).Fold(Apart(source.Widths, other.Widths), float.Hypot),
             (Region source, Region other) => float.Hypot(Apart(source.First, other.First), Apart(source.Second, other.Second)),
             (Curve source, Curve other) => float.Hypot(float.Hypot(source.Domain.Distance(other.Domain), source.Samples.Distance(other.Samples)), Apart(source.Fill, other.Fill)),
-            (Graph source, Graph other) => float.Hypot(source.Domain.Distance(other.Domain), source.Probed(other.Domain).Distance(other.Probed(other.Domain))),
+            (Graph source, Graph other) => float.Hypot(source.Domain.Distance(other.Domain), source.Probed.Distance(other.Probed)),
             (Points source, Points other) => float.Hypot(float.Hypot(Apart(source.At, other.At), Apart(source.Values, other.Values)), float.Hypot(Apart(source.Sizes, other.Sizes), Apart(source.Opacity, other.Opacity))),
             (Bars source, Bars other) => float.Hypot(float.Hypot(source.Domain.Distance(other.Domain), source.Values.Distance(other.Values)), source.Floor.Distance(other.Floor)),
             (Box source, Box other) => float.Hypot(other.At - source.At, source.Summary.Distance(other.Summary)),
@@ -402,10 +408,12 @@ public closed record Figure : IInterpolated<Figure> {
     }
 
     public sealed record Graph(AxisRange Domain, Func<float, float> Function) : Figure {
-        internal Samples Probed(AxisRange domain) => new(Generate.LinearSpacedMap(256, domain.From, domain.To, at => Function((float)at)));
+        internal Samples Probed => new(Generate.LinearSpacedMap(256, 0d, 1d, Probe));
+
+        internal float Probe(double fraction) => Function((float)double.Lerp(Domain.From, Domain.To, fraction));
 
         internal override Reach Reached(PhysicalAxis along)
-            => along.Switch(this, horizontal: static graph => Reach.Of(graph.Domain.From, graph.Domain.To), vertical: static graph => graph.Probed(graph.Domain).Reach);
+            => along.Switch(this, horizontal: static graph => Reach.Of(graph.Domain.From, graph.Domain.To), vertical: static graph => graph.Probed.Reach);
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) {
             Axis across = frame.Plane.Ruler(PhysicalAxis.Horizontal);

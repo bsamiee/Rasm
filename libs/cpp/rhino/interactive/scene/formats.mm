@@ -33,7 +33,7 @@ namespace {
 
 struct Stated {
     std::reference_wrapper<const Rows> rows;
-    std::reference_wrapper<const rasm_rhino_format> format;
+    std::reference_wrapper<const rhino_format> format;
     std::optional<const CRhinoDoc&> document;
     int digits;
 };
@@ -131,7 +131,7 @@ auto split_writer(const Stated& stated) -> std::function<std::optional<ON_wStrin
 
     const int places = std::clamp(stated.digits, 0, 15);
     return [stated, places, scale = std::pow(10.0, places)](double value) {
-        const auto peel = [&stated, scale](const Split& held, const rasm_rhino_piece& piece) {
+        const auto peel = [&stated, scale](const Split& held, const rhino_piece& piece) {
             const double unit = held.places > 0 ? scale : 1.0;
             const double part = std::fmod(held.rest, piece.radix);
             const double shown = std::round(part * unit) / unit;
@@ -161,7 +161,7 @@ auto item_writer(const Stated& stated) -> std::function<std::optional<ON_wString
 
 // --- [READING]
 
-auto angle_unit_of(const rasm_rhino_format& format) -> ON::AngleUnitSystem {
+auto angle_unit_of(const rhino_format& format) -> ON::AngleUnitSystem {
     constexpr std::array units{
         Angle_unit{.format = ON_DimStyle::angle_format::DecimalDegrees, .unit = ON::AngleUnitSystem::Degrees},
         Angle_unit{.format = ON_DimStyle::angle_format::DegMinSec, .unit = ON::AngleUnitSystem::Degrees},
@@ -199,7 +199,7 @@ auto split_value(const Stated& stated, const ON_wString& text, const ON_ParseSet
         std::expected<double, Parse_error> magnitude;
     };
 
-    const std::span<const rasm_rhino_piece> pieces = slice(stated.rows.get().pieces, stated.format.get().pieces);
+    const std::span<const rhino_piece> pieces = slice(stated.rows.get().pieces, stated.format.get().pieces);
     const std::wstring_view written{text};
     const bool negative = written.starts_with(L'-');
     const auto add = [&settings](const std::expected<double, Parse_error>& whole, std::wstring_view part, double radix) {
@@ -211,7 +211,7 @@ auto split_value(const Stated& stated, const ON_wString& text, const ON_ParseSet
             })
             .transform([radix](double sum) { return sum * radix; });
     };
-    const auto consume = [&stated, &add](const Split& held, const rasm_rhino_piece& piece) -> std::optional<Split> {
+    const auto consume = [&stated, &add](const Split& held, const rhino_piece& piece) -> std::optional<Split> {
         const std::wstring_view separator{text_of(stated.rows, piece.separator)};
         const std::size_t end = separator.empty() ? std::wstring_view::npos : held.remaining.find(separator);
         return end == std::wstring_view::npos
@@ -220,7 +220,7 @@ auto split_value(const Stated& stated, const ON_wString& text, const ON_ParseSet
     };
     const auto split = std::ranges::fold_left(pieces,
         pieces.empty() ? std::nullopt : std::optional{Split{.remaining = written.substr(negative ? 1U : 0U), .magnitude = 0.0}},
-        [&consume](const std::optional<Split>& held, const rasm_rhino_piece& piece) { return held.and_then([&](const Split& reached) { return consume(reached, piece); }); });
+        [&consume](const std::optional<Split>& held, const rhino_piece& piece) { return held.and_then([&](const Split& reached) { return consume(reached, piece); }); });
     return split ? add(split->magnitude, split->remaining, negative ? -1.0 : 1.0) : number_value(text, settings);
 }
 
@@ -243,25 +243,25 @@ auto factored_value(const Stated& stated, const ON_wString& text, const ON_Parse
 }
 
 auto item_value(const Stated& stated, const ON_wString& text, const ON_ParseSettings&) -> std::expected<double, Parse_error> {
-    const std::span<const rasm_rhino_range> items = slice(stated.rows.get().texts, stated.format.get().items);
-    const auto found = std::ranges::find_if(items, [&](rasm_rhino_range item) { return text_of(stated.rows, item).EqualOrdinal(text, true); });
+    const std::span<const rhino_range> items = slice(stated.rows.get().texts, stated.format.get().items);
+    const auto found = std::ranges::find_if(items, [&](rhino_range item) { return text_of(stated.rows, item).EqualOrdinal(text, true); });
     return found == items.end() ? std::unexpected{Parse_error::invalid} : std::expected<double, Parse_error>{static_cast<double>(found - items.begin())};
 }
 
 // --- [KINDS]
 
 struct Kind {
-    rasm_rhino_format_kind kind;
+    rhino_format_kind kind;
     auto (*writer)(const Stated& stated) -> std::function<std::optional<ON_wString>(double)>;
     auto (*read)(const Stated& stated, const ON_wString& text, const ON_ParseSettings& settings) -> std::expected<double, Parse_error>;
 };
 
 constexpr std::array kinds{
-    Kind{.kind = rasm_rhino_format_kind_length, .writer = &length_writer, .read = &length_value},
-    Kind{.kind = rasm_rhino_format_kind_angle, .writer = &angle_writer, .read = &angle_value},
-    Kind{.kind = rasm_rhino_format_kind_number, .writer = &number_writer, .read = &factored_value},
-    Kind{.kind = rasm_rhino_format_kind_split, .writer = &split_writer, .read = &split_value},
-    Kind{.kind = rasm_rhino_format_kind_item, .writer = &item_writer, .read = &item_value}
+    Kind{.kind = rhino_format_kind_length, .writer = &length_writer, .read = &length_value},
+    Kind{.kind = rhino_format_kind_angle, .writer = &angle_writer, .read = &angle_value},
+    Kind{.kind = rhino_format_kind_number, .writer = &number_writer, .read = &factored_value},
+    Kind{.kind = rhino_format_kind_split, .writer = &split_writer, .read = &split_value},
+    Kind{.kind = rhino_format_kind_item, .writer = &item_writer, .read = &item_value}
 };
 
 static_assert(indexed(kinds, &Kind::kind));
@@ -273,18 +273,18 @@ auto writer_of(const Stated& stated) {
 
 // --- [DISPLACEMENTS]
 
-auto dragged_motions(const Reader& reader) -> std::span<const rasm_rhino_motion> {
+auto dragged_motions(const Reader& reader) -> std::span<const rhino_motion> {
     const Rows& rows = reader.rows();
     const auto pressed = reader.list().interaction.held().and_then([&rows, &reader](std::uint32_t held) { return rows.parts[held].group == reader.row().group ? std::optional{held} : std::nullopt; });
-    return drag_slice(rows, pressed, rows.motions, &rasm_rhino_drag::motions);
+    return drag_slice(rows, pressed, rows.motions, &rhino_drag::motions);
 }
 
 auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const List_snapshot& list = reader.list();
     const Rows& rows = reader.rows();
-    const std::span<const rasm_rhino_motion> motions = dragged_motions(reader);
-    const auto turns = [](const rasm_rhino_motion& motion) { return motion.kind == rasm_rhino_motion_kind_rotate && moves_plane(motion) && std::has_single_bit(motion.axes); };
-    const auto written = motions | std::views::filter(std::not_fn(turns)) | std::views::transform([](const rasm_rhino_motion& motion) {
+    const std::span<const rhino_motion> motions = dragged_motions(reader);
+    const auto turns = [](const rhino_motion& motion) { return motion.kind == rhino_motion_kind_rotate && moves_plane(motion) && std::has_single_bit(motion.axes); };
+    const auto written = motions | std::views::filter(std::not_fn(turns)) | std::views::transform([](const rhino_motion& motion) {
         return indices_of(motion.components);
     }) | std::views::join | std::ranges::to<std::flat_set<std::uint32_t>>();
     const auto difference = [&reader, &list](std::uint32_t component) { return reader.value(component) - list.values[component].initial; };
@@ -295,7 +295,7 @@ auto displacement_of(const Reader& reader, std::optional<const CRhinoDoc&> docum
         const double by = moved(component) ? difference(component) : 0.0;
         return signed_text(by, format(rows, rows.formats[rows.components[component].format], by, document));
     };
-    const auto turned = [&](const rasm_rhino_motion& motion) {
+    const auto turned = [&](const rhino_motion& motion) {
         const auto axes_at = [first = motion.components.first](const Reader& source) {
             const ON_Plane plane = plane_at([&source, first](std::size_t index) { return source.value(first + static_cast<std::uint32_t>(index)); });
             return std::array{plane.xaxis, plane.yaxis, plane.zaxis};
@@ -327,25 +327,25 @@ auto formatting_of(std::optional<const CRhinoDoc&> document) -> Formatting {
     return {.units = units.m_unit_system, .mode = units.DistanceDisplayMode(), .precision = units.DistanceDisplayPrecision(), .dimstyle = dimstyle_of(document).ContentHash()};
 }
 
-auto scale_of(const rasm_rhino_format& format) -> double {
+auto scale_of(const rhino_format& format) -> double {
     switch (format.kind) {
-    case rasm_rhino_format_kind_angle:
+    case rhino_format_kind_angle:
         return ON::AngleUnitScale(ON::AngleUnitSystem::Radians, angle_unit_of(format));
-    case rasm_rhino_format_kind_number:
+    case rhino_format_kind_number:
         return format.factor;
-    case rasm_rhino_format_kind_length:
-    case rasm_rhino_format_kind_split:
-    case rasm_rhino_format_kind_item:
+    case rhino_format_kind_length:
+    case rhino_format_kind_split:
+    case rhino_format_kind_item:
         return 1.0;
     }
-    __builtin_verbose_trap("scene", "format kind outside rasm_rhino_format_kind");
+    __builtin_verbose_trap("scene", "format kind outside rhino_format_kind");
 }
 
-auto format(const Rows& rows, const rasm_rhino_format& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
+auto format(const Rows& rows, const rhino_format& format, double value, std::optional<const CRhinoDoc&> document) -> ON_wString {
     return writer_of({.rows = rows, .format = format, .document = document, .digits = format.digits})(value);
 }
 
-auto parse(const Rows& rows, const rasm_rhino_format& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Parse_error> {
+auto parse(const Rows& rows, const rhino_format& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Parse_error> {
     const ON_ParseSettings settings{units_of(document).m_unit_system, angle_unit_of(format), RhinoApp().AppSettings().AppearanceSettings().m_language_identifier};
     const Stated stated{.rows = rows, .format = format, .document = document, .digits = format.digits};
     return kinds[format.kind].read(stated, without(text, text_of(rows, format.suffix)), settings).and_then([](double value) {
@@ -355,17 +355,17 @@ auto parse(const Rows& rows, const rasm_rhino_format& format, const ON_wString& 
 
 // --- [GRADUATIONS]
 
-auto graduation_digits(const rasm_rhino_format& stated, const rasm_rhino_graduation& graduation, ON::OBSOLETE_DistanceDisplayMode mode) -> int {
-    const bool angular = stated.kind == rasm_rhino_format_kind_angle;
-    const bool fractional = stated.kind == rasm_rhino_format_kind_length && stated.dimension <= 1 && mode != ON::OBSOLETE_DistanceDisplayMode::Decimal;
+auto graduation_digits(const rhino_format& stated, const rhino_graduation& graduation, ON::OBSOLETE_DistanceDisplayMode mode) -> int {
+    const bool angular = stated.kind == rhino_format_kind_angle;
+    const bool fractional = stated.kind == rhino_format_kind_length && stated.dimension <= 1 && mode != ON::OBSOLETE_DistanceDisplayMode::Decimal;
     auto& place = fractional ? positional<2.0> : angular && ON_DimStyle::AngleFormatFromUnsigned(stated.angle) == ON_DimStyle::angle_format::DegMinSec ? sexagesimal : positional<10.0>;
-    return stated.digits >= 0 || graduation.marks.count != 0U || stated.kind == rasm_rhino_format_kind_item ? stated.digits : digits_of(graduation.step * scale_of(stated), angular ? 6 : 7, place);
+    return stated.digits >= 0 || graduation.marks.count != 0U || stated.kind == rhino_format_kind_item ? stated.digits : digits_of(graduation.step * scale_of(stated), angular ? 6 : 7, place);
 }
 
-auto tick_writer_of(const Rows& rows, const rasm_rhino_graduation& graduation, std::optional<const CRhinoDoc&> document) -> std::function<ON_wString(const Major&)> {
-    const rasm_rhino_format& stated = rows.formats[graduation.format];
+auto tick_writer_of(const Rows& rows, const rhino_graduation& graduation, std::optional<const CRhinoDoc&> document) -> std::function<ON_wString(const Major&)> {
+    const rhino_format& stated = rows.formats[graduation.format];
     const double items = stated.items.count;
-    const bool itemized = stated.kind == rasm_rhino_format_kind_item;
+    const bool itemized = stated.kind == rhino_format_kind_item;
     const bool wraps = graduation.marks.count == 0U && stated.items.count > 0U;
     return
         [write = writer_of({.rows = rows, .format = stated, .document = document, .digits = graduation_digits(stated, graduation, units_of(document).DistanceDisplayMode())}), items, itemized, wraps](
@@ -376,11 +376,11 @@ auto tick_writer_of(const Rows& rows, const rasm_rhino_graduation& graduation, s
 
 // --- [READOUTS]
 
-auto readout_digest_of(const Reader& reader, rasm_rhino_range readout) -> std::uint64_t {
-    const std::span<const rasm_rhino_readout_run> runs = slice(reader.rows().readout_runs, readout);
-    const bool displaced = std::ranges::contains(runs, rasm_rhino_readout_kind_displacement, &rasm_rhino_readout_run::kind);
-    auto components = (displaced ? dragged_motions(reader) : std::span<const rasm_rhino_motion>{})
-                      | std::views::transform([](const rasm_rhino_motion& motion) static { return indices_of(motion.components); })
+auto readout_digest_of(const Reader& reader, rhino_range readout) -> std::uint64_t {
+    const std::span<const rhino_readout_run> runs = slice(reader.rows().readout_runs, readout);
+    const bool displaced = std::ranges::contains(runs, rhino_readout_kind_displacement, &rhino_readout_run::kind);
+    auto components = (displaced ? dragged_motions(reader) : std::span<const rhino_motion>{})
+                      | std::views::transform([](const rhino_motion& motion) static { return indices_of(motion.components); })
                       | std::views::join;
     return std::ranges::fold_left(components, digest_of(reader, runs), [&reader](std::uint64_t digest, std::uint32_t component) {
         const auto [from, to] = std::array{reader.list().values[component].initial, reader.value(component)};
@@ -388,21 +388,21 @@ auto readout_digest_of(const Reader& reader, rasm_rhino_range readout) -> std::u
     });
 }
 
-auto readout_words_of(const Reader& reader, rasm_rhino_range readout, std::uint32_t font, std::optional<const CRhinoDoc&> document) -> std::vector<Word> {
+auto readout_words_of(const Reader& reader, rhino_range readout, std::uint32_t font, std::optional<const CRhinoDoc&> document) -> std::vector<Word> {
     const Rows& rows = reader.rows();
-    const auto stated = [&reader](const rasm_rhino_readout_run& run) { return !(evaluate(reader, run.unless) > 0.0); };
-    const auto written = [&](const rasm_rhino_readout_run& run) {
+    const auto stated = [&reader](const rhino_readout_run& run) { return !(evaluate(reader, run.unless) > 0.0); };
+    const auto written = [&](const rhino_readout_run& run) {
         switch (run.kind) {
-        case rasm_rhino_readout_kind_text:
+        case rhino_readout_kind_text:
             return text_of(rows, run.text);
-        case rasm_rhino_readout_kind_value:
+        case rhino_readout_kind_value:
             return format(rows, rows.formats[run.format], evaluate(reader, run.value), document);
-        case rasm_rhino_readout_kind_displacement:
+        case rhino_readout_kind_displacement:
             return displacement_of(reader, document);
         }
-        __builtin_verbose_trap("scene", "readout kind outside rasm_rhino_readout_kind");
+        __builtin_verbose_trap("scene", "readout kind outside rhino_readout_kind");
     };
-    return slice(rows.readout_runs, readout) | std::views::filter(stated) | std::views::transform([&](const rasm_rhino_readout_run& run) {
+    return slice(rows.readout_runs, readout) | std::views::filter(stated) | std::views::transform([&](const rhino_readout_run& run) {
         return Word{.text = written(run), .font = run.font.count == 0U ? font : run.font.first};
     }) | std::ranges::to<std::vector>();
 }

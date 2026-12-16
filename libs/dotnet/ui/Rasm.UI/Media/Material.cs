@@ -59,7 +59,7 @@ public closed record Material {
     public sealed record Hatch(ColorValue Color, float Angle, float Spacing, float Width) : Material {
         internal SKPaint Lined(SKColorF color, Option<SKBlender> blend) {
             using SKPathEffect lines = SKPathEffect.Create2DLine(Width, SKMatrix.CreateScale(Spacing, Spacing).PostConcat(SKMatrix.CreateRotationDegrees(Angle)));
-            return new SKPaint { IsAntialias = true, ColorF = color, PathEffect = lines, Blender = blend.ValueUnsafe() };
+            return new SKPaint { IsAntialias = true, ColorF = color, PathEffect = lines, Blender = blend.Match<SKBlender?>(static value => value, static () => null) };
         }
 
         internal override Option<SKShader> Shader(PaintTarget target)
@@ -83,10 +83,18 @@ public closed record Material {
 
     public sealed record Image(SKImage Source) : Material {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
+        public Option<SKShaderTileMode> Vertical { get; init; }
+        public SKSamplingOptions Sampling { get; init; } = new(SKFilterMode.Linear);
+        public Option<SKRect> Region { get; init; }
         public Option<Matrix3x2> Transform { get; init; }
 
-        internal override Option<SKShader> Shader(PaintTarget target)
-            => Source.ToShader(Tile, Tile, new SKSamplingOptions(SKFilterMode.Linear), Placed(target.Frame, Source.Info.Rect, Transform));
+        internal override Option<SKShader> Shader(PaintTarget target) {
+            SKRect frame = target.Frame;
+            SKMatrix matrix = Region.Match(
+                Some: region => ImageFit.Mapping(region, SKRect.Create(frame.Size)).PostConcat(Placed(frame, SKRect.Create(frame.Size), Transform)),
+                None: () => Placed(frame, Source.Info.Rect, Transform));
+            return Optional(Source.ToShader(Tile, Vertical.IfNone(Tile), Sampling, matrix));
+        }
     }
 
     public sealed record Art(Icon Icon) : Material {

@@ -143,19 +143,17 @@ public static class PluginShell {
            from id in GrasshopperIO.IO.TryGetIoId(host, out Guid stored) && declared.ForAll(wanted => wanted == stored) ? Fin.Succ(stored) : Fault.Of(RhinoReason.Mismatched, (host, declared))
            select id;
 
-    private static Fin<Type> Formed(ObjectDefinition definition, Type host)
-        => (from former in definition.Formerly
-            let sides = definition.Sides
-            select former switch {
-                Former.Identity { Id: var id } => Fault.Unless(GrasshopperIO.IO.RegisterRestorableType(host, id) || GrasshopperIO.IO.ResolveType(id) == host, RhinoReason.Taken, (host, id)),
-                Former.Grasshopper1 { ComponentId: var gh1, Rule: var rule } => Fault.Unless(
-                    ObjectProxies.RegisterMigrator(rule(Gh1MigrationRule.Identity(gh1.ToString("B"), definition.Id.ToString("B"), sides.Inputs, sides.Outputs))),
-                    RhinoReason.Declined,
-                    (host, gh1)),
-                Former.Migrator { Migration: var migration } => Fault.Unless(ObjectProxies.RegisterMigrator(migration), RhinoReason.Declined, (host, migration)),
-            })
-            .MapM(static registered => registered)
-            .Map(_ => host);
+    private static Fin<Type> Formed(ObjectDefinition definition, Type host) {
+        (int inputs, int outputs) = definition.Sides;
+        return definition.Formerly.FoldM(unit, (_, former) => former switch {
+            Former.Identity { Id: var id } => Fault.Unless(GrasshopperIO.IO.RegisterRestorableType(host, id) || GrasshopperIO.IO.ResolveType(id) == host, RhinoReason.Taken, (host, id)),
+            Former.Grasshopper1 { ComponentId: var gh1, Rule: var rule } => Fault.Unless(
+                ObjectProxies.RegisterMigrator(rule(Gh1MigrationRule.Identity(gh1.ToString("B"), definition.Id.ToString("B"), inputs, outputs))),
+                RhinoReason.Declined,
+                (host, gh1)),
+            Former.Migrator { Migration: var migration } => Fault.Unless(ObjectProxies.RegisterMigrator(migration), RhinoReason.Declined, (host, migration)),
+        }).As().Map(_ => host);
+    }
 
     private static Fin<Type> Refused(Type marker, Fin<Type> registered) => registered.MapFail(error => Fault.Of(RhinoReason.Declined, marker, inner: error));
 }

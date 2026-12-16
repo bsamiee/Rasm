@@ -17,6 +17,7 @@ using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
 using Rhino;
 using Rhino.DocObjects;
@@ -28,7 +29,7 @@ namespace Rasm.Grasshopper.Types;
 [SmartEnum]
 public sealed partial class Metric {
     public static readonly Metric Length = new(static parts => Mass(
-        LengthMassProperties.Compute(parts.Choose(static part => part is Curve curve ? Some(curve) : None)),
+        LengthMassProperties.Compute(parts.OfType<Curve>()),
         static mass => (mass.Length, mass.Centroid)));
 
     public static readonly Metric Area = new(static parts => Mass(AreaMassProperties.Compute(parts), static mass => (mass.Area, mass.Centroid)));
@@ -49,14 +50,15 @@ public abstract record TypeDefinition(Guid Id) {
     private protected static readonly AtomHashMap<Type, (TypeDefinition Definition, Func<Nomen, Access, AbstractParameter> Parameter)> s_entries =
         AtomHashMap<Type, (TypeDefinition Definition, Func<Nomen, Access, AbstractParameter> Parameter)>();
 
-    internal abstract Type Item { get; }
-
     internal abstract IO<Type> Registered<TMarker>() where TMarker : IDefined<TypeDefinition>;
 
-    internal Fin<AbstractParameter> Constructed(Nomen nomen, Access access)
-        => s_entries.Find(Item).ToFin(Fault.Of(RhinoReason.Missing, Item)).Bind(entry => Try.lift(() => entry.Parameter(nomen, access)).Run());
+    internal static Option<Fin<AbstractParameter>> Constructed<T>(Nomen nomen, Access access) where T : notnull
+        => s_entries.Find(typeof(T)).Map(entry => Try.lift(() => entry.Parameter(nomen, access)).Run());
 
     internal static Option<TypeDefinition> Declared(Type item) => s_entries.Find(item).Map(static entry => entry.Definition);
+
+    internal static Option<TypeDefinition<T>> Declared<T>() where T : notnull
+        => Declared(typeof(T)).Bind(static definition => Optional(definition as TypeDefinition<T>));
 
     public static Option<Func<Parameter<T>, Control>> Slider<T>() where T : notnull, IMinMaxValue<T> => DerivedDefaults<T>.Ranged(T.MinValue, T.MaxValue);
 }
@@ -75,28 +77,26 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
     public Option<Func<T, Curve>> Curve { get; init; }
     public Option<Func<T, Brep>> Surface { get; init; }
     public Option<Func<Pear<T>, RhinoDoc, Fin<Option<IPear>>>> Link { get; init; }
-    public Option<Func<Pear<T>, IO<Option<Pear<T>>>>> Pick { get; init; }
+    public Option<Func<Option<Pear<T>>, IO<Option<Pear<T>>>>> Pick { get; init; }
     public Seq<Conversion> Conversions { get; init; }
     public Seq<Preset<T>> Presets { get; init; } = DerivedDefaults<T>.Presets;
     public Option<Func<Parameter<T>, Control>> Control { get; init; }
     public Option<Type> Algebra { get; init; }
     public Func<ParameterDefinition<T>, ParameterDefinition<T>> Parameter { get; init; } = static parameter => parameter;
 
-    internal override Type Item => typeof(T);
-
     internal override IO<Type> Registered<TMarker>()
-        => from keyed in IO.lift(Fault.Unless(DerivedDefaults<T>.Keyed.IsNone || DerivedDefaults<T>.KeyAssistant.IsSome, RhinoReason.Missing, typeof(TMarker)))
+        => from valid in IO.lift(Fault.Unless(Algebra.ForAll(static type => type.IsAssignableTo(typeof(ArithmeticRepository))), RhinoReason.Mismatched, Algebra))
+           from host in IO.lift(() => TypeParameter<TMarker, T>.Definition.Host<TypeParameter<TMarker, T>>())
+           from keyed in IO.lift(Fault.Unless(DerivedDefaults<T>.Keyed.IsNone || DerivedDefaults<T>.KeyAssistant.IsSome, RhinoReason.Missing, typeof(TMarker)))
            from named in IO.lift(() => Name.Match(
                Some: static name => fun(() => Naming.AddName(typeof(T), name.Singular, name.Plural, name.Article))(),
                None: static () => fun(() => Naming.AddName(typeof(T)))()))
            from assisted in IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredAssistant<T>(this)), RhinoReason.Declined, typeof(TMarker)))
            from curved in Curve.Traverse(curve => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredCurveAssistant<T>(curve)), RhinoReason.Declined, typeof(TMarker)))).As()
            from surfaced in Surface.Traverse(surface => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredSurfaceAssistant<T>(surface)), RhinoReason.Declined, typeof(TMarker)))).As()
-           from converted in (DerivedConversions.Of<T>() + Conversions).Traverse(static conversion => conversion.Registered).As()
+           from converted in (DerivedConversions.Of<T>() + Conversions).MapM(static conversion => conversion.Registered)
                .MapFail(inner => Fault.Of(RhinoReason.Declined, typeof(TMarker), inner: inner))
-           from arithmetic in Algebra.Traverse(repository => IO.lift(() => Fault.Unless(repository.IsAssignableTo(typeof(ArithmeticRepository)), RhinoReason.Mismatched, repository)
-               .Bind(_ => Fault.Unless(Arithmetic.AddRepository(repository) > 0, RhinoReason.Declined, typeof(TMarker))))).As()
-           from host in IO.lift(new ParameterDefinition<T>(Id).Host<TypeParameter<TMarker, T>>())
+           from arithmetic in Algebra.Traverse(repository => IO.lift(() => Fault.Unless(Arithmetic.AddRepository(repository) > 0, RhinoReason.Declined, repository))).As()
            from entered in IO.lift(() => s_entries.AddOrUpdate(typeof(T), (this, static (nomen, access) => new ParameterHost<TypeParameter<TMarker, T>, T>(nomen, access))))
            select host;
 }
@@ -159,6 +159,11 @@ internal static class DerivedDefaults<T> where T : notnull {
 
     // --- [TEXT]
 
+    internal static Option<T> Choice(string text) {
+        string name = text.Trim();
+        return Presets.Find(preset => string.Equals(preset.Name, name, StringComparison.OrdinalIgnoreCase)).Map(static preset => preset.Value);
+    }
+
     internal static Option<TextForm<T>> Text
         => Keyed.Map(static keyed => new TextForm<T>(
                 value => KeyAssistant.Bind(key => keyed.Key(value).ToOption().Map(key.Format)).IfNone(() => Worded(value)),
@@ -169,24 +174,20 @@ internal static class DerivedDefaults<T> where T : notnull {
                     var refused => TextForm.Refused(RhinoReason.Unreadable, text, refused.Start, refused.After, Error.New(refused.Error)),
                 })))
             || s_shape switch {
-                StateShape.Choice { Items: var items } => Some(new TextForm<T>(
-                    Named,
-                    (_, text, _) => items.Find(item => string.Equals(item.Name, text.Trim(), StringComparison.OrdinalIgnoreCase))
-                        .Bind(static item => item.Item is T value ? Some(value) : None)
-                        .ToFin(TextForm.Refused(RhinoReason.Unreadable, text, 0, text.Length)))),
+                StateShape.Choice => Some(new TextForm<T>(Named,
+                    static (_, text, _) => Choice(text).ToFin(TextForm.Refused(RhinoReason.Unreadable, text, 0, text.Length)))),
                 StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => None,
             };
 
     internal static Option<Func<T, T, int>> Sort
-        => typeof(T).IsAssignableTo(typeof(IComparable<T>))
-            ? Some(new Func<T, T, int>(static (left, right) => System.Collections.Generic.Comparer<T>.Default.Compare(left, right)))
+        => typeof(T).IsAssignableTo(typeof(IComparable<T>)) || typeof(T).IsAssignableTo(typeof(IComparable))
+            ? Some(new Func<T, T, int>(System.Collections.Generic.Comparer<T>.Default.Compare))
             : Keyed.Map(static keyed => new Func<T, T, int>((left, right) => KeyAssistant.Bind(key => (from first in keyed.Key(left) from second in keyed.Key(right) select key.Sort(first, second)).ToOption()).IfNone(0)));
 
     // --- [VALUES]
 
-    internal static Seq<Preset<T>> Presets
-        => s_shape switch {
-            StateShape.Choice { Items: var items } => items.Choose(static item => item.Item is T value ? Some(new Preset<T>(item.Name, value)) : None),
+    internal static Seq<Preset<T>> Presets { get; } = s_shape switch {
+            StateShape.Choice { Items: var items } => items.Choose(static item => item.Item is T value ? Some(new Preset<T>(item.Name, value)) : None).Strict(),
             StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
         };
 

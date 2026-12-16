@@ -52,11 +52,9 @@ public abstract record Port {
 
     internal abstract Option<object> Fallback { get; }
 
-    internal abstract object Checked(IDataAccess access, object value);
+    internal Name Origin { get; init; } = Name.Empty;
 
-    internal abstract Option<Fin<object>> Placed(Solving at);
-
-    internal abstract Fin<object> Viewed(Solving at, object value);
+    internal abstract Fin<object?> Read(Solving at);
 
     internal abstract Option<BarItem> Row(IDocumentObject owner);
 
@@ -73,36 +71,39 @@ public sealed record Port<T> : Port where T : notnull {
 
     internal override Option<object> Fallback => Default.Map(static value => (object)value);
 
-    internal override object Checked(IDataAccess access, object value)
-        => (value, Rules.IsEmpty) switch {
-            (_, true) => value,
-            (Pear<T> pear, false) => Garden.Pear(Rules.Fold(pear.Item, (held, rule) => rule.Applied(access, held, Nomen.Name)), pear.Meta),
-            (Twig<T> twig, false) => Garden.TwigFromPears(twig.Pears.Select(pear => pear is null ? null : (Pear<T>)Checked(access, pear))),
-            (Tree<T> tree, false) => Garden.TreeFromTwigs(tree.Paths, tree.AllTwigs.Select(twig => (Twig<T>)Checked(access, twig))),
+    internal override Fin<object?> Read(Solving at)
+        => (Placement switch {
+            Placement.Panel => Default.ToFin(Fault.Of(RhinoReason.Missing, Key))
+                .Bind(fallback => ObjectValue.Of(at.Owner, Key, fallback, Nomen).Read.RunSafe(at.Environment))
+                .Map(static object? (value) => Garden.Pear(value)),
+            Placement.Pinned { Pin: var pin } => (at.Pinned<T>(pin) || Default)
+                .ToFin(Fault.Of(RhinoReason.Missing, (Key, pin))).Map(static object? (value) => Garden.Pear(value)),
+            Placement.Repeated => Repeated(at),
+            Placement.Wired or Placement.Optional or Placement.Viewport => at.Located(this, Side.Input).Bind(index => Wire.Read(at, index, this)),
+        }).Map(value => Checked(at, value ?? Default.Map(static object (item) => Garden.Pear(item)).ValueUnsafe())).Bind(value => (Placement, value) switch {
+            (Placement.Viewport, Pear<T> pear) => at.Widgets.Find(Key.ToString()).ToFin(Fault.Of(RhinoReason.Missing, Key))
+                .Bind(instances => Conversions.Cast<WidgetInstances<T>>(instances, Key))
+                .Bind(instances => instances.Read(at.Access, pear.Item))
+                .Map(object? (held) => pear.WithItem(held)),
+            (Placement.Wired or Placement.Optional or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport, _) => Fin.Succ(value),
+        });
+
+    private Fin<object?> Repeated(Solving at) {
+        Port<T> item = this with { Access = Access.Item };
+        return at.Repeated(Key)
+            .Traverse(index => Wire.Read(at, index, item).Bind(held => Conversions.Cast<Pear<T>>(held, Key)))
+            .As().Map(static object? (pears) => Garden.TwigFromPears(pears));
+    }
+
+    private object? Checked(Solving at, object? value) {
+        T Apply(T item) => Rules.Fold(item, (held, rule) => rule.Applied(at.Access, held, Nomen.Name));
+        return Rules.IsEmpty ? value : value switch {
+            Pear<T> pear => pear.WithItem(Apply(pear.Item)),
+            Twig<T> twig => Garden.TwigFromPears(twig.Pears.Select(pear => pear?.WithItem(Apply(pear.Item)))),
+            Tree<T> tree => tree.ConvertItems(Apply, token: at.Token),
             _ => value,
         };
-
-    internal override Option<Fin<object>> Placed(Solving at)
-        => Placement switch {
-            Placement.Panel => Some(Default.ToFin(Fault.Of(RhinoReason.Missing, Key))
-                .Bind(fallback => ObjectValue.Of(at.Owner, Key, fallback, Nomen).Read.RunSafe())
-                .Map(static object (value) => Garden.Pear(value))),
-            Placement.Pinned { Pin: var pin } => Some((at.Pinned<T>(pin) || Default).ToFin(Fault.Of(RhinoReason.Missing, (Key, pin))).Map(static object (value) => Garden.Pear(value))),
-            Placement.Repeated => Some(at.Repeated(Key)
-                .Traverse(index => Wire.Read(at, index, this with { Access = Access.Item }).Bind(held => Conversions.Cast<Pear<T>>(held, Key)))
-                .As()
-                .Map(static object (pears) => Garden.TwigFromPears(pears))),
-            Placement.Wired or Placement.Optional or Placement.Viewport => None,
-        };
-
-    internal override Fin<object> Viewed(Solving at, object value)
-        => (Placement, value) switch {
-            (Placement.Viewport, Pear<T> pear) => at.Widgets.Find(Key.ToString())
-                .Bind(static instances => Optional(instances as WidgetInstances<T>))
-                .Map(instances => instances.Read(at.Access, pear.Item).Map(static object (held) => Garden.Pear(held)))
-                .IfNone(value),
-            (Placement.Wired or Placement.Optional or Placement.Panel or Placement.Pinned or Placement.Repeated or Placement.Viewport, _) => value,
-        };
+    }
 
     internal override Option<BarItem> Row(IDocumentObject owner)
         => Placement is Placement.Panel
@@ -120,16 +121,20 @@ public sealed record Port<T> : Port where T : notnull {
         return choice;
     }
 
-    private Option<BarItem> Typed(Preference<T> preference, T current)
-        => Optional(TypeAssistantServer.Find<T>()).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
+    private Option<BarItem> Typed(Preference<T> preference, T current) {
+        TypeAssistantServer.FindOrMake<T>(out ITypeAssistant<T> editor);
+        return Optional(editor).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
             TextField field = new(icon: null, Nomen, assistant.Format(current));
+            Pear<T> prior = Garden.Pear(current);
+            Func<string, Result<T>> parse = memo<string, Result<T>>(text => assistant.Parse(constructor: null, text, prior));
+            field.Validator = text => parse(text).Success;
             field.TextChanged += (_, text) => {
-                Result<T> parsed = assistant.Parse(constructor: null, text, Garden.Pear(current));
-                field.Validator = _ => parsed.Success;
+                Result<T> parsed = parse(text);
                 _ = Conversions.Present(parsed.Success, parsed.Value).Iter(value => Written(preference, value));
             };
             return (BarItem)field;
         });
+    }
 
     private static Unit Written(Preference<T> preference, T value) => ignore(Session.Run(preference.Write(value)));
 }

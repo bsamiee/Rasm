@@ -1,4 +1,5 @@
 using System.Numerics;
+using CsCheck;
 using MathNet.Numerics.LinearAlgebra;
 using Rasm.Testing;
 using Rasm.UI.Editing;
@@ -10,138 +11,226 @@ using Xunit;
 
 namespace Rasm.UI.Tests.Plotting;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class TopologyTests {
+    [Fact]
+    public void TreemapTilesTheFrameInProportionToLeafWeights() {
+        Hierarchy root = Hierarchy.Group(new Key.Ordinal(0), [
+            Hierarchy.Leaf(new Key.Ordinal(1), 50f).ThrowIfFail(),
+            Hierarchy.Leaf(new Key.Ordinal(2), 30f).ThrowIfFail(),
+            Hierarchy.Leaf(new Key.Ordinal(3), 20f).ThrowIfFail(),
+        ]);
+        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(20f, 30f, 200f, 100f));
+        Seq<Arranged> arranged = Hierarchies.Treemap(frame, root).ThrowIfFail();
+        SKRect[] leaves = [.. arranged.Filter(tile => tile.Key != root.Key).OrderBy(static tile => Assert.IsType<Key.Ordinal>(tile.Key).Index)
+            .Map(static tile => Assert.IsType<Figure.Region>(tile.Figure))
+            .Map(static leaf => {
+                AxisRange x = Assert.Single(leaf.First.ToSeq());
+                AxisRange y = Assert.Single(leaf.Second.ToSeq());
+                return new SKRect(x.Low, y.Low, x.High, y.High);
+            })];
 
-    // --- [HIERARCHIES]
+        Expect.Close([0.5f, 0.3f, 0.2f], leaves.Select(static leaf => leaf.Width * leaf.Height).ToArray(), 1e-5f);
+        Assert.All(leaves, static leaf => {
+            Assert.InRange(leaf.Left, -1e-5f, 1f);
+            Assert.InRange(leaf.Top, -1e-5f, 1f);
+            Assert.InRange(leaf.Right, 0f, 1f + 1e-5f);
+            Assert.InRange(leaf.Bottom, 0f, 1f + 1e-5f);
+        });
+        Assert.All(from i in Enumerable.Range(0, leaves.Length)
+                   from j in Enumerable.Range(i + 1, leaves.Length - i - 1)
+                   select SKRect.Intersect(leaves[i], leaves[j]),
+            static overlap => Assert.InRange(overlap.Width * overlap.Height, 0f, 1e-6f));
+    }
 
     [Fact]
-    public void TreemapConservesAreaWithoutOverlapAndTreeLinksEveryNode() {
-        Hierarchy root = Hierarchy.Group(new Key.Named("root"), [
-            Hierarchy.Leaf(new Key.Named("a"), 50f).ThrowIfFail(),
-            Hierarchy.Leaf(new Key.Named("b"), 30f).ThrowIfFail(),
-            Hierarchy.Leaf(new Key.Named("c"), 20f).ThrowIfFail(),
+    public void ATreeConnectsAnUnbalancedBranchToItsActualParent() {
+        Key rootKey = new Key.Ordinal(0);
+        Key lone = new Key.Ordinal(1);
+        Key branch = new Key.Ordinal(2);
+        Key deep = new Key.Ordinal(3);
+        Hierarchy root = Hierarchy.Group(rootKey, [
+            Hierarchy.Leaf(lone, 1f).ThrowIfFail(),
+            Hierarchy.Group(branch, [Hierarchy.Leaf(deep, 1f).ThrowIfFail()]),
         ]);
-        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(0f, 0f, 200f, 100f));
-        Seq<Arranged> rects = Hierarchies.Treemap(frame, root).ThrowIfFail();
-        Seq<Figure.Region> leaves = rects.Tail.Map(static a => Assert.IsType<Figure.Region>(a.Figure)).Strict();
-        Assert.Equal(3, leaves.Count);
-
-        float totalArea = leaves.Sum(static r => MathF.Abs(r.First.IfNone(AxisRange.Unit).Span * r.Second.IfNone(AxisRange.Unit).Span));
-        Assert.Equal(1f, totalArea, precision: 3);
-
-        Assert.All(
-            from i in Enumerable.Range(0, leaves.Count)
-            from j in Enumerable.Range(i + 1, leaves.Count - i - 1)
-            select (First: leaves[i], Second: leaves[j]),
-            static pair => {
-                AxisRange x1 = pair.First.First.IfNone(AxisRange.Unit);
-                AxisRange y1 = pair.First.Second.IfNone(AxisRange.Unit);
-                AxisRange x2 = pair.Second.First.IfNone(AxisRange.Unit);
-                AxisRange y2 = pair.Second.Second.IfNone(AxisRange.Unit);
-                bool overlaps = float.Min(x1.High, x2.High) - float.Max(x1.Low, x2.Low) > 1e-4f
-                    && float.Min(y1.High, y2.High) - float.Max(y1.Low, y2.Low) > 1e-4f;
-                Assert.False(overlaps);
-            });
+        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(200f, 100f));
 
         Network tree = Hierarchies.Tree(frame, root);
-        Assert.Equal(4, tree.Nodes.Count);
-        Assert.Equal(3, tree.Links.Count);
+        HashMap<Key, Vector2> nodes = toHashMap(tree.Nodes.Map(static item => (item.Key, item.At)));
+        HashMap<Key, Key> parents = HashMap((lone, rootKey), (branch, rootKey), (deep, branch));
+
+        Assert.Equal(parents.Count, tree.Links.Count);
+        Assert.All(tree.Links, link => Assert.Equal([nodes[parents[link.Key]], nodes[link.Key]], Assert.IsType<Figure.Path>(link.Figure).Vertices));
+        Assert.True(nodes[rootKey].Y > nodes[branch].Y && nodes[branch].Y > nodes[deep].Y);
     }
 
-    // --- [FLOWS]
+    public static TheoryData<uint, uint, UIReason> InvalidSankeyLinks => new() {
+        { 2u, 0u, UIReason.Order },
+        { 1u, 2u, UIReason.Repeated },
+    };
 
-    [Fact]
-    public void SankeyRefusesCyclesAndRepeatedKeysAndChordRefusesCrowdedGaps() {
-        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(0f, 0f, 200f, 100f));
-        Key a = new Key.Named("a");
-        Key b = new Key.Named("b");
-        Key c = new Key.Named("c");
-
-        Seq<Flow> cyclic = [
-            Flow.Validated(new Key.Named("f1"), a, b, 10f).ThrowIfFail(),
-            Flow.Validated(new Key.Named("f2"), b, a, 5f).ThrowIfFail(),
+    [Theory]
+    [MemberData(nameof(InvalidSankeyLinks), DisableDiscoveryEnumeration = true)]
+    public void SankeyRefusesCyclesAndRepeatedLinkIdentityForDifferentReasons(uint secondId, uint secondTarget, UIReason reason) {
+        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(200f, 100f));
+        Key middle = new Key.Ordinal(1);
+        Seq<Flow> flows = [
+            Flow.Validated(new Key.Ordinal(1), new Key.Ordinal(0), middle, 10f).ThrowIfFail(),
+            Flow.Validated(new Key.Ordinal(secondId), middle, new Key.Ordinal(secondTarget), 5f).ThrowIfFail(),
         ];
-        Expect.FailedReason(Flows.Sankey(frame, cyclic, Fraction.Validated(0.1f).ThrowIfFail(), Fraction.Validated(0.1f).ThrowIfFail()), UIReason.Order);
 
-        Seq<Flow> duplicate = [
-            Flow.Validated(new Key.Named("dup"), a, b, 10f).ThrowIfFail(),
-            Flow.Validated(new Key.Named("dup"), b, c, 5f).ThrowIfFail(),
-        ];
-        Expect.FailedReason(Flows.Sankey(frame, duplicate, Fraction.Validated(0.1f).ThrowIfFail(), Fraction.Validated(0.1f).ThrowIfFail()), UIReason.Repeated);
-
-        Seq<Flow> dag = [
-            Flow.Validated(new Key.Named("e1"), a, b, 10f).ThrowIfFail(),
-            Flow.Validated(new Key.Named("e2"), b, c, 10f).ThrowIfFail(),
-        ];
-        Network sankey = Flows.Sankey(frame, dag, Fraction.Validated(0.1f).ThrowIfFail(), Fraction.Validated(0.1f).ThrowIfFail()).ThrowIfFail();
-        Assert.Equal(3, sankey.Nodes.Count);
-        Assert.Equal(2, sankey.Links.Count);
-
-        PlotPlane.Polar polar = new(new Axis.Periodic(AxisRange.Validated(0f, 360f).ThrowIfFail(), 12, 24), Some<Axis>(new Axis.Linear(AxisRange.Unit)));
-        Matrix<float> matrix = Matrix<float>.Build.DenseOfRowArrays([0f, 10f, 5f], [4f, 0f, 8f], [2f, 6f, 0f]);
-        Network chord = Flows.Chord(polar, [a, b, c], matrix, Fraction.Validated(0.05f).ThrowIfFail(), Fraction.Validated(0.8f).ThrowIfFail()).ThrowIfFail();
-        Assert.Equal(3, chord.Nodes.Count);
-        Assert.Equal(3, chord.Links.Count);
-
-        Expect.FailedReason(Flows.Chord(polar, [a, b, c], matrix, Fraction.Validated(0.4f).ThrowIfFail(), Fraction.Validated(0.8f).ThrowIfFail()), UIReason.Range);
+        Expect.FailedReason(Flows.Sankey(frame, flows, Fraction.Half, Fraction.MinValue), reason);
     }
 
-    // --- [DENSITIES]
+    [Fact]
+    public void SankeyPreservesEachBranchThicknessAtBothEnds() {
+        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(200f, 100f));
+        Key source = new Key.Ordinal(0);
+        Key light = new Key.Ordinal(1);
+        Key heavy = new Key.Ordinal(2);
+        Seq<Flow> flows = [
+            Flow.Validated(light, source, light, 1f).ThrowIfFail(),
+            Flow.Validated(heavy, source, heavy, 3f).ThrowIfFail(),
+        ];
+
+        Network network = Flows.Sankey(frame, flows, Fraction.Half, Fraction.MinValue).ThrowIfFail();
+        Expect.Close([0.25f, 0.25f, 0.75f, 0.75f], [.. network.Links.OrderBy(static link => Assert.IsType<Key.Ordinal>(link.Key).Index)
+            .SelectMany(static link => {
+                Seq<Vector2> path = Assert.IsType<Figure.Path>(link.Figure).Vertices;
+                return new[] { float.Abs(path[0].Y - path[3].Y), float.Abs(path[1].Y - path[2].Y) };
+            })], 1e-5f);
+    }
 
     [Fact]
-    public void ContoursEmitDisjointIslandsSeparatelyAndNestTrueHolesOnly() {
+    public void ChordNodeArcLengthsFollowOutgoingWeightWhenFlowsAreAsymmetric() {
+        Key[] groups = [new Key.Ordinal(0), new Key.Ordinal(1)];
+        Matrix<float> weights = Matrix<float>.Build.DenseOfRowArrays([0f, 2f], [6f, 0f]);
+        Fraction gap = Fraction.Validated(0.125f).ThrowIfFail();
+
+        Network chord = Flows.Chord(PlotPlane.Polar.Unit, toSeq(groups), weights, gap, Fraction.Half).ThrowIfFail();
+
+        Expect.Close([0f, 0.1875f, 0.3125f, 0.875f], [.. chord.Nodes
+            .OrderBy(static node => Assert.IsType<Key.Ordinal>(node.Key).Index)
+            .SelectMany(static node => {
+                AxisRange arc = Assert.Single(Assert.IsType<Figure.Region>(node.Figure).First.ToSeq());
+                return new[] { arc.From, arc.To };
+            })], 1e-6f);
+    }
+
+    [Theory]
+    [InlineData(0.5f, 6f)]
+    [InlineData(0.125f, -1f)]
+    [InlineData(0.125f, float.NaN)]
+    public void ChordRefusesMissingAngularSpaceOrInvalidFlowWeight(float gap, float reverse) {
+        Matrix<float> weights = Matrix<float>.Build.DenseOfRowArrays([0f, 2f], [reverse, 0f]);
+
+        Expect.FailedReason(Flows.Chord(PlotPlane.Polar.Unit, [new Key.Ordinal(0), new Key.Ordinal(1)], weights,
+            Fraction.Validated(gap).ThrowIfFail(), Fraction.Half), UIReason.Range);
+    }
+
+    [Theory]
+    [InlineData(0.2f, 1)]
+    [InlineData(-0.2f, 2)]
+    public void ContoursConnectDiagonalPeaksOnlyWhenTheSaddleIsAboveThreshold(float valley, int expectedIslands) {
+        Figure.Field field = new(2, 2, new Samples(new[] { 1f, valley, valley, 1f }));
+
+        Seq<Arranged> islands = Densities.Contours(PlotPlane.Cartesian.Unit, field, [0.5f]);
+
+        Assert.Equal(expectedIslands, islands.Count);
+        Assert.Equal(expectedIslands, islands.Map(static island => island.Key).Distinct().Count());
+        Assert.All(islands, static island => {
+            Figure.Path boundary = Assert.IsType<Figure.Path>(island.Figure);
+            Assert.True(boundary.Closed);
+            Assert.Empty(boundary.Holes);
+        });
+    }
+
+    [Fact]
+    public void AContourKeepsTheHoleInsideTheIslandItBelongsTo() {
         const int Size = 11;
-        float[] twoPeaks = [..
-            from r in Enumerable.Range(0, Size)
-            from c in Enumerable.Range(0, Size)
-            let d1 = float.Hypot(c - 2.5f, r - 5f)
-            let d2 = float.Hypot(c - 8.5f, r - 5f)
-            select float.Max(MathF.Exp(-(d1 * d1) / 2f), MathF.Exp(-(d2 * d2) / 2f))];
-        Seq<Arranged> islands = Densities.Contours(PlotPlane.Cartesian.Unit, new Figure.Field(Size, Size, new Samples(twoPeaks)), [0.5f]);
+        float[] field = [..
+            from y in Enumerable.Range(0, Size)
+            from x in Enumerable.Range(0, Size)
+            let radius = float.Hypot(x - 5f, y - 5f)
+            select radius is >= 1.5f and <= 3.5f || (x, y) is (0, 10) ? 1f : 0f];
+
+        Seq<Arranged> islands = Densities.Contours(PlotPlane.Cartesian.Unit, new Figure.Field(Size, Size, new Samples(field)), [0.5f]);
+
         Assert.Equal(2, islands.Count);
-        Assert.Equal(2, toHashSet(islands.Map(static a => a.Key)).Count);
-        Assert.True(islands.ForAll(static a => a.Figure is Figure.Path { Holes.IsEmpty: true }));
-
-        Assert.All(Seq((Valley: 0.2f, Islands: 1), (Valley: -0.2f, Islands: 2)), static saddle =>
-            Assert.Equal(saddle.Islands, Densities.Contours(PlotPlane.Cartesian.Unit,
-                new Figure.Field(2, 2, new Samples(new[] { 1f, saddle.Valley, saddle.Valley, 1f })), [0.5f]).Count));
-
-        float[] volcano = [..
-            from r in Enumerable.Range(0, Size)
-            from c in Enumerable.Range(0, Size)
-            let dist = float.Hypot(c - 5f, r - 5f)
-            select dist is >= 1.5f and <= 3.5f ? 1f : 0f];
-        Seq<Arranged> donut = Densities.Contours(PlotPlane.Cartesian.Unit, new Figure.Field(Size, Size, new Samples(volcano)), [0.5f]);
-        Arranged ring = Assert.Single(donut);
-        Figure.Path donutPath = Assert.IsType<Figure.Path>(ring.Figure);
-        Assert.Single(donutPath.Holes);
+        Figure.Path[] paths = [.. islands.Map(static island => Assert.IsType<Figure.Path>(island.Figure))];
+        Figure.Path ring = Assert.Single(paths, static path => path.Holes.Count == 1);
+        Assert.Empty(Assert.Single(paths, path => path != ring).Holes);
+        Assert.All(Assert.Single(ring.Holes), static boundary => {
+            Assert.InRange(boundary.X, 0.25f, 0.75f);
+            Assert.InRange(boundary.Y, 0.25f, 0.75f);
+        });
     }
 
     [Fact]
-    public void HexbinsConservePointCountDodgedKeepsSeparationAndMeshesCoverSites() {
-        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(0f, 0f, 200f, 200f));
-        Seq<Vector2> points = toSeq(Range(0, 25)).Map(static i => new Vector2(i % 5 * 0.2f + 0.1f, i / 5 * 0.2f + 0.1f)).Strict();
+    public void HexbinsCountCoincidentPointsAndOmitUnplaceableSamples() {
+        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(20f, 30f, 200f, 200f));
+        Seq<Vector2> points = [new(0.25f, 0.25f), new(0.25f, 0.25f), new(0.75f, 0.75f), new(0.25f, float.NaN)];
 
         Seq<Arranged> bins = Densities.Hexbins(frame, points, Factor.Validated(15f).ThrowIfFail());
-        Assert.Equal(points.Count, (int)bins.Sum(static b => b.Weight));
 
-        Factor radius = Factor.Validated(6f).ThrowIfFail();
-        Figure.Points dodged = Distributions.Dodged(frame, PhysicalAxis.Horizontal, [0.5f, 0.5f, 0.51f, 0.52f, 0.52f, 0.8f], radius);
-        Seq<SKPoint> placed = frame.Points(dodged.At);
-        Assert.All(
-            from i in Enumerable.Range(0, placed.Count)
-            from j in Enumerable.Range(i + 1, placed.Count - i - 1)
-            select SKPoint.Distance(placed[i], placed[j]),
-            distance => Assert.True(distance >= 2f * (float)radius - 0.1f));
+        Assert.Equal([1f, 2f], bins.Map(static bin => bin.Weight).Order().ToArray());
+    }
 
-        Seq<Vector2> sites = [new(0.1f, 0.1f), new(0.9f, 0.1f), new(0.5f, 0.9f), new(0.5f, 0.4f)];
+    [Fact]
+    public void DodgingPreservesAlongAxisPositionsAndSeparatesCoincidentMarks() {
+        const float Diameter = 12f;
+        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(200f, 200f));
+        Seq<float> values = [0.75f, 0.5f, 0.5f, 0.51f, 0.5f, 0.25f];
+
+        Seq<SKPoint> placed = frame.Points(Distributions.Dodged(frame, PhysicalAxis.Horizontal, values, Factor.Validated(Diameter / 2f).ThrowIfFail()).At);
+
+        Expect.Close(values.Map(static value => 200f * value).ToArray(), placed.Map(static point => point.X).ToArray(), 1e-4f);
+        Assert.All(from i in Enumerable.Range(0, placed.Count)
+                   from j in Enumerable.Range(i + 1, placed.Count - i - 1)
+                   select SKPoint.Distance(placed[i], placed[j]),
+            static distance => Assert.InRange(distance, Diameter - 1e-3f, float.MaxValue));
+    }
+
+    [Fact]
+    public void JitterStaysWithinTheCrossAxisBandAtAnyFrameHeight()
+        => Gen.Select(Gen.Int[80, 400], Gen.Int[4, 60], Gen.Int).Sample(static (height, width, seed) => {
+            PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(20f, 30f, 200f, height));
+            Seq<float> values = [0.75f, 0.25f, 0.5f];
+            Factor band = Factor.Validated(width).ThrowIfFail();
+
+            Seq<SKPoint> placed = frame.Points(Distributions.Jittered(frame, PhysicalAxis.Horizontal, values, band, seed).At);
+
+            Expect.Close([170f, 70f, 120f], placed.Map(static point => point.X).ToArray(), 1e-4f);
+            float middle = 30f + height / 2f;
+            Assert.All(placed, point => Assert.InRange(point.Y, middle - width / 2f - 1e-4f, middle + width / 2f + 1e-4f));
+        });
+
+    [Fact]
+    public void TriangulationUsesAnInteriorSiteWithoutChangingHullArea() {
+        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(200f, 100f));
+        Vector2 inner = new(0.5f, 0.375f);
+        Seq<Vector2> sites = [new(0.125f, 0.125f), new(0.875f, 0.125f), new(0.5f, 0.875f), inner, inner];
+
         Network mesh = Meshes.Triangulated(frame, sites);
-        Assert.NotEmpty(mesh.Nodes);
-        Assert.True(mesh.Hull.IsSome);
 
-        Seq<Arranged> voronoi = Meshes.Voronoi(frame, sites);
-        Assert.Equal(sites.Count, voronoi.Count);
+        Assert.Equal(3, mesh.Nodes.Count);
+        Assert.All(mesh.Nodes, node => Assert.Contains(Assert.IsType<Figure.Path>(node.Figure).Vertices,
+            vertex => Vector2.Distance(vertex, inner) <= 1e-6f));
+        Assert.Equal(5_625f, mesh.Nodes.Sum(static triangle => triangle.Weight), tolerance: 1e-3f);
+        Assert.DoesNotContain(Assert.Single(mesh.Hull.ToSeq()).Vertices, vertex => Vector2.Distance(vertex, inner) <= 1e-6f);
+    }
+
+    [Fact]
+    public void VoronoiClipsTheBisectorToTheFrameAndKeepsTheFirstCoincidentOwner() {
+        PlotFrame frame = PlotPlane.Cartesian.Unit.In(SKRect.Create(20f, 30f, 200f, 100f));
+        Seq<Vector2> sites = [new(0.125f, 0.5f), new(0.125f, 0.5f), new(float.NaN, float.NaN), new(0.625f, 0.5f)];
+
+        Seq<Arranged> cells = Meshes.Voronoi(frame, sites);
+        Arranged[] byOwner = [.. cells.OrderBy(static cell => Assert.IsType<Key.Ordinal>(cell.Key).Index)];
+
+        Assert.Equal<Key>([new Key.Ordinal(0), new Key.Ordinal(3)], byOwner.Select(static cell => cell.Key));
+        Expect.Close([7_500f, 12_500f], byOwner.Select(static cell => cell.Weight).ToArray(), 1e-3f);
+        Vector2[] leftRim = [.. Assert.IsType<Figure.Path>(byOwner[0].Figure).Vertices.OrderBy(static at => at.X).ThenBy(static at => at.Y)];
+        Expect.Close([0f, 0f, 0f, 1f, 0.375f, 0f, 0.375f, 1f],
+            [.. leftRim.SelectMany(static vertex => new[] { vertex.X, vertex.Y })], 1e-6f);
     }
 }

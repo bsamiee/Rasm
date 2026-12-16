@@ -72,14 +72,16 @@ public static class AppSettings {
             macro => IO.lift(() => Fault.Unless(macro.IsNone || ShortcutKeySettings.IsAcceptableKeyCombo(key, modifier), RhinoReason.Unsupported, (key, modifier)))
                 .Bind(_ => IO.lift(() => ShortcutKeySettings.SetMacro(key, modifier, Conversions.Unset(macro)))));
 
-    public static Preference<Seq<CommandName>> NeverRepeat { get; } = Commands(NeverRepeatList.CommandNames, static names => NeverRepeatList.SetList(names));
+    public static Preference<Seq<CommandName>> NeverRepeat { get; } = Commands(NeverRepeatList.CommandNames,
+        static names => Products.Accepted(() => NeverRepeatList.SetList(names) == names.Length));
 
-    public static Preference<Seq<CommandName>> AutoSaveBeforeCommands { get; } = Commands(FileSettings.AutoSaveBeforeCommands, FileSettings.SetAutoSaveBeforeCommands);
+    public static Preference<Seq<CommandName>> AutoSaveBeforeCommands { get; } = Commands(FileSettings.AutoSaveBeforeCommands,
+        static names => IO.lift(() => FileSettings.SetAutoSaveBeforeCommands(names)));
 
-    private static Preference<Seq<CommandName>> Commands(Func<string[]?> read, Action<string[]> write)
+    private static Preference<Seq<CommandName>> Commands(Func<string[]?> read, Func<string[], IO<Unit>> write)
         => Of(
             IO.lift(() => Conversions.Rows(read()).Choose(static name => Conversions.Present(name)).Traverse(CommandName.Validated).As()),
-            names => IO.lift(() => write([.. names])));
+            names => write([.. names]));
 
     // --- [FILES]
 
@@ -98,37 +100,48 @@ public static class AppSettings {
     public static Preference<bool> SearchPath(FolderPath folder)
         => Of(
             IO.lift(() => toSeq(FileSettings.GetSearchPaths()).Exists(path => FolderPath.From(path).ToOption().Exists(listed => string.Equals(listed.To(), folder.To(), StringComparison.OrdinalIgnoreCase)))),
-            listed => listed switch {
-                true => IO.lift(() => Conversions.Required(Conversions.Present(FileSettings.AddSearchPath(folder.To(), Conversions.Unset(Option<int>.None))), subject: folder)).Map(static _ => unit),
-                false => Products.Accepted(() => FileSettings.DeleteSearchPath(folder.To())),
-            });
+            listed => Products.Accepted(() => listed
+                ? FileSettings.AddSearchPath(folder.To(), Conversions.Unset(Option<int>.None)) >= 0
+                : FileSettings.DeleteSearchPath(folder.To())));
 
     private static Preference<Option<TPath>> Location<TPath>(Func<string?> read, Action<string> write) where TPath : DomainType<TPath, string>
         => Of(
             IO.lift(() => Conversions.Present(read()).Traverse(static text => TPath.From(text)).As()),
-            path => IO.lift(() => write(Conversions.Unset(path.Map(static held => held.To())))).OnMainThread);
+            path => IO.lift(() => write(Conversions.Unset(path.Map(static held => held.To())))));
 
     // --- [MODEL_AIDS]
 
     public static Preference<bool> DragStartsWindowSelection { get; } =
-        Of(IO.lift(static () => ModelAidSettings.DragStartsWindowSelection), static drag => IO.lift(() => ModelAidSettings.DragStartsWindowSelection = drag).Map(static _ => unit));
+        Setting(static () => ModelAidSettings.DragStartsWindowSelection, static drag => ModelAidSettings.DragStartsWindowSelection = drag);
 
-    public static Preference<bool> OrthoUseZ { get; } = Of(IO.lift(static () => ModelAidSettings.OrthoUseZ), static ortho => IO.lift(() => ModelAidSettings.OrthoUseZ = ortho).Map(static _ => unit));
+    public static Preference<bool> OrthoUseZ { get; } = Setting(static () => ModelAidSettings.OrthoUseZ, static ortho => ModelAidSettings.OrthoUseZ = ortho);
 
     public static Preference<bool> ShowLayoutDropShadow { get; } =
-        Of(IO.lift(static () => AppearanceSettings.ShowLayoutDropShadow), static shadow => IO.lift(() => AppearanceSettings.ShowLayoutDropShadow = shadow).Map(static _ => unit));
+        Setting(static () => AppearanceSettings.ShowLayoutDropShadow, static shadow => AppearanceSettings.ShowLayoutDropShadow = shadow);
 
     // --- [NUDGES]
 
+    private static readonly Preference<double> s_nudge = Setting(static () => ModelAidSettings.NudgeKeyStep, static value => ModelAidSettings.NudgeKeyStep = value);
+    private static readonly Preference<double> s_ctrl = Setting(static () => ModelAidSettings.CtrlNudgeKeyStep, static value => ModelAidSettings.CtrlNudgeKeyStep = value);
+    private static readonly Preference<double> s_shift = Setting(static () => ModelAidSettings.ShiftNudgeKeyStep, static value => ModelAidSettings.ShiftNudgeKeyStep = value);
+
     public static Preference<(UnitsNet.Length Nudge, UnitsNet.Length Ctrl, UnitsNet.Length Shift)> NudgeSteps(RhinoDoc doc)
         => Of(
-                IO.lift(static () => (Nudge: ModelAidSettings.NudgeKeyStep, Ctrl: ModelAidSettings.CtrlNudgeKeyStep, Shift: ModelAidSettings.ShiftNudgeKeyStep)),
-                static steps => IO.lift(() => (ModelAidSettings.NudgeKeyStep, ModelAidSettings.CtrlNudgeKeyStep, ModelAidSettings.ShiftNudgeKeyStep) = steps).Map(static _ => unit))
-            .Map(
-                steps => (Nudge: Quantities.From(steps.Nudge, doc.ModelUnits), Ctrl: Quantities.From(steps.Ctrl, doc.ModelUnits), Shift: Quantities.From(steps.Shift, doc.ModelUnits)),
-                steps => (Nudge: Quantities.As(steps.Nudge, doc.ModelUnits), Ctrl: Quantities.As(steps.Ctrl, doc.ModelUnits), Shift: Quantities.As(steps.Shift, doc.ModelUnits)));
+            from nudge in s_nudge.Read
+            from ctrl in s_ctrl.Read
+            from shift in s_shift.Read
+            let units = doc.ModelUnits
+            select (Nudge: Quantities.From(nudge, units), Ctrl: Quantities.From(ctrl, units), Shift: Quantities.From(shift, units)),
+            steps => IO.lift(() => doc.ModelUnits).Bind(units => Preference.Swap(
+                s_nudge.Swap(Quantities.As(steps.Nudge, units)),
+                s_ctrl.Swap(Quantities.As(steps.Ctrl, units)),
+                s_shift.Swap(Quantities.As(steps.Shift, units))).Map(unit)));
 
     // --- [HOSTS]
 
-    private static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull => Preference.Of(read, write, Some(Changed));
+    private static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull
+        => Of(IO.lift(read), value => IO.lift(() => write(value)));
+
+    private static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull
+        => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));
 }

@@ -4,87 +4,91 @@ using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.RhinoCommon.Modeling.SubDs;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum StripStyle : byte { Single = 1, Double, HalfLeft, HalfRight }
+
+public readonly union StripOffset(double, Interval);
+
 // --- [MODELS] --------------------------------------------------------------------------
+
+public closed record ChainSeed {
+    public sealed record Sorted(Seq<uint> Edges) : ChainSeed;
+
+    public sealed record Grown(uint Edge, ChainDirection Direction, SubDChainType Type) : ChainSeed {
+        public Option<int> Steps { get; init; }
+    }
+
+    public sealed record Boundary(uint Edge) : ChainSeed;
+}
 
 public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Closed) {
 
     // --- [CHAINS]
 
     public static IO<Seq<SubDChain>> Of(SubD subd, ChainSeed seed)
-        => seed switch {
-            ChainSeed.Sorted { Edges: var edges } => IO.lift(() => subd.Within(ComponentIndexType.SubdEdge, edges.Map(static edge => (int)edge)))
-                .Bind(_ => Products.Each(toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(subd, edges.Map(edge => subd.Edges.Find(edge))))
-                    .Map(links => Read(subd, toSeq(links), static chain => IO.pure(Shaped(chain)))))),
-            ChainSeed.Grown { Edge: var edge, Direction: var direction, Type: var type } => IO.lift(() => subd.Within(ComponentIndexType.SubdEdge, [(int)edge]))
-                .Bind(_ => Read(subd, [subd.Edges.Find(edge)], chain => IO.lift(() => chain.AddAllNeighbors(direction, type)).Map(_ => Shaped(chain))))
-                .Map(static chain => Seq(chain)),
-            ChainSeed.Boundary { Edge: var edge } => IO.lift(() =>
+        => Products.OnGeometry([subd], IO.lift(() => seed switch {
+            ChainSeed.Sorted sorted => Sorted(subd, sorted.Edges).Map(static chains => chains.Map(static links => Of(links)).Strict()),
+            ChainSeed.Boundary { Edge: var edge } =>
                 from held in subd.Within(ComponentIndexType.SubdEdge, [(int)edge])
-                from found in toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(subd, subd.Edges.Where(static naked => naked.FaceCount is 1)))
-                    .Map(static links => Bounding(toSeq(links)))
-                    .Find(links => links.Exists(link => link.Id == edge))
+                from found in toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(subd, subd.Edges.Where(static link => link.FaceCount is 1)))
+                    .Find(links => links.Any(link => link.Id == edge))
                     .ToFin(Fault.Of(RhinoReason.Missing, (ComponentIndexType.SubdEdge, edge)))
-                let closed = Looped(found)
-                let started = closed ? toSeq(found.SkipWhile(link => link.Id != edge)) + found.TakeWhile(link => link.Id != edge) : found
-                select Seq(new SubDChain(started.Map(static link => (Edge: link.Id, Reversed: link.ComponentDirection)).Strict(), closed))),
-        };
+                let boundary = Bounding(toSeq(found))
+                let chain = Of(boundary)
+                select Seq(chain.Closed ? chain with { Edges = toSeq(chain.Edges.SkipWhile(row => row.Edge != edge)) + chain.Edges.TakeWhile(row => row.Edge != edge) } : chain),
+            ChainSeed.Grown grown =>
+                from edge in Resolved(subd, grown.Edge)
+                from direction in Conversions.Known(grown.Direction)
+                from type in Conversions.Known(grown.Type)
+                from valid in Fault.Unless(grown.Steps.ForAll(static count => count >= 0), RhinoReason.OutOfRange, grown.Steps)
+                from chain in Grow(subd, edge, grown)
+                select Seq(chain),
+        }));
 
-    public IO<(Option<NurbsCurve> Edge, Option<NurbsCurve> Loft)> Curves(SubD subd)
-        => IO.lift(() => subd.Within(ComponentIndexType.SubdEdge, Edges.Map(static row => (int)row.Edge)))
-            .Bind(_ => Read(subd, Edges.Map(row => Directed(subd, row)), static chain =>
-                from edge in Products.Maybe(chain.ToNurbsCurve)
-                from loft in Products.Maybe(chain.ToLoftCurve)
-                select (edge, loft)));
+    private static Fin<SubDChain> Grow(SubD subd, SubDEdge edge, ChainSeed.Grown seed) {
+        using SubDEdgeChain chain = new(subd, edge);
+        long added = seed.Steps.Match(
+            Some: steps => Enumerable.Range(0, steps).Select(_ => (long)chain.AddOneNeighbor(seed.Direction, seed.Type)).TakeWhile(static count => count > 0).Sum(),
+            None: () => (long)chain.AddAllNeighbors(seed.Direction, seed.Type));
+        return Fault.Unless(chain.EdgeCount == added + 1, RhinoReason.Declined, seed).Map(_ => Of(toSeq(chain.Edges)));
+    }
 
-    // --- [EDGES]
+    private static Fin<SubDEdge> Resolved(SubD subd, uint id, Option<int> index = default)
+        => Optional(subd.Edges.Find(id)).ToFin(Fault.Of(RhinoReason.OutOfRange, (ComponentIndexType.SubdEdge, id), index));
 
-    internal static SubDEdge Directed(SubD subd, (uint Edge, bool Reversed) row)
-        => row.Reversed ? (SubDEdge)subd.Edges.Find(row.Edge).ReverseComponentDirection() : subd.Edges.Find(row.Edge);
+    private static SubDChain Of(Seq<SubDEdge> links)
+        => new(links.Map(static link => (link.Id, link.ComponentDirection)).Strict(), Looped(links));
 
-    internal static bool Looped(Seq<SubDEdge> edges) => edges.Count > 2 && edges[0].RelativeVertexFrom.Id == edges[^1].RelativeVertexTo.Id;
+    internal static bool Looped(Seq<SubDEdge> links) => links.Count > 2 && links[0].RelativeVertexFrom.Id == links[^1].RelativeVertexTo.Id;
+
+    internal static Fin<Seq<Seq<SubDEdge>>> Sorted(SubD subd, Seq<uint> edges)
+        => Products.Each(edges, (id, index) => Resolved(subd, id, index))
+            .Map(links => toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(subd, links)).Map(static chain => toSeq(chain)).Strict());
 
     internal static Seq<SubDEdge> Bounding(Seq<SubDEdge> naked)
         => naked[0].RelativeFaceLeft is null ? naked : naked.Rev().Map(static link => (SubDEdge)link.ReverseComponentDirection()).Strict();
 
-    private static IO<T> Read<T>(SubD subd, Seq<SubDEdge> links, Func<SubDEdgeChain, IO<T>> read)
-        => links switch {
-            [var first, ..] => use(() => new SubDEdgeChain(subd, first))
-                .Bind(chain => IO.lift(() => links.Tail.Iter(link => chain.AddEdge(link))).Bind(_ => read(chain)))
-                .Bracket(),
-            [] => IO.fail<T>(Fault.Of(RhinoReason.Missing, ComponentIndexType.SubdEdge)),
-        };
+    internal Fin<Seq<SubDEdge>> On(SubD subd)
+        => from present in Fault.Unless(!Edges.IsEmpty, RhinoReason.Missing, ComponentIndexType.SubdEdge)
+           from unique in Conversions.Unique(Edges, static row => row.Edge)
+           from links in Products.Each(unique, (row, index) => Resolved(subd, row.Edge, index)
+               .Map(link => row.Reversed ? (SubDEdge)link.ReverseComponentDirection() : link))
+           from joined in Fault.Unless(links.Zip(links.Tail).ForAll(static pair => pair.First.RelativeVertexTo.Id == pair.Second.RelativeVertexFrom.Id)
+               && Closed == Looped(links), RhinoReason.Invalid, this)
+           select links;
 
-    private static SubDChain Shaped(SubDEdgeChain chain)
-        => new(toSeq(chain.Edges).Map(static edge => (Edge: edge.Id, Reversed: edge.ComponentDirection)).Strict(), chain.IsClosedLoop);
-}
+    // --- [LIMIT CURVES]
 
-public closed record ChainSeed {
-    public sealed record Sorted(Seq<uint> Edges) : ChainSeed;
+    internal static IO<SubD> Evaluated(SubD subd)
+        => Products.Acquired(Products.Copied(subd, static copy => copy.UpdateSurfaceMeshCache(lazyUpdate: false)));
 
-    public sealed record Grown(uint Edge, ChainDirection Direction, SubDChainType Type) : ChainSeed;
-
-    public sealed record Boundary(uint Edge) : ChainSeed;
-}
-
-public closed record SubDStrip {
-    public sealed record Single(Seq<uint> Edges, double Offset) : SubDStrip;
-
-    public sealed record Double(Seq<uint> Edges, double Offset) : SubDStrip;
-
-    public sealed record Left(SubDChain Chain, double Offset) : SubDStrip;
-
-    public sealed record Right(SubDChain Chain, double Offset) : SubDStrip;
-
-    public sealed record Tapered(SubDChain Chain, double Start, double End) : SubDStrip;
-
-    // --- [LOWERING]
-
-    internal (byte Style, Interval Offsets, bool Variable, Seq<(uint Edge, bool Reversed)> Edges) Lowered
-        => this switch {
-            Single { Edges: var edges, Offset: var offset } => (1, new Interval(offset, offset), false, edges.Map(static edge => (Edge: edge, Reversed: false))),
-            Double { Edges: var edges, Offset: var offset } => (2, new Interval(offset, offset), false, edges.Map(static edge => (Edge: edge, Reversed: false))),
-            Left { Chain.Edges: var edges, Offset: var offset } => (3, new Interval(offset, offset), false, edges),
-            Right { Chain.Edges: var edges, Offset: var offset } => (4, new Interval(offset, offset), false, edges),
-            Tapered { Chain.Edges: var edges, Start: var start, End: var end } => (1, new Interval(start, end), true, edges),
-        };
+    public IO<(Option<NurbsCurve> Edge, Option<NurbsCurve> Loft)> Curves(SubD subd)
+        => Products.OnGeometry([subd],
+            (from evaluated in Evaluated(subd)
+             from links in IO.lift(() => On(evaluated))
+             from chain in use(() => new SubDEdgeChain(evaluated, links[0]))
+             from connected in IO.lift(() => links.Tail.FoldM(unit, (_, link) => Fault.Unless(chain.AddEdge(link) is 1, RhinoReason.Declined, link.Id)).As())
+             from curves in Products.Transfer(Seq(Products.Maybe(chain.ToNurbsCurve), Products.Maybe(chain.ToLoftCurve)))
+             select (curves[0], curves[1])).Bracket());
 }

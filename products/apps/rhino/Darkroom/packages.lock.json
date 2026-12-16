@@ -464,7 +464,6 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
           "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "NodaTime": "[3.3.7, )",
-          "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
           "PolyType": "[2.0.0-rc.4, )",
           "QuikGraph": "[2.5.0, )",
           "Rasm.Data": "[0.1.0, )",
@@ -473,11 +472,9 @@
           "Rasm.Traversals": "[0.1.0, )",
           "Rasm.UI": "[0.1.0, )",
           "SuperLinq": "[6.5.0, )",
-          "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )",
-          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )"
         }
       },

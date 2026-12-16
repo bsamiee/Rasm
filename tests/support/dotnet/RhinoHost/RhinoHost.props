@@ -1,8 +1,7 @@
 <Project>
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
 
     <PropertyGroup Label="Rhino Host" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true'">
-        <RhinoInProcess Condition="'$(RhinoInProcess)' == ''">true</RhinoInProcess> <!-- False drives the installed Rhino from outside, so the project neither boots Rhino.Inside nor compiles against RhinoCommon through the harness -->
+        <RhinoInProcess Condition="'$(RhinoInProcess)' == ''">true</RhinoInProcess>
         <CustomBeforeMicrosoftCSharpTargets>$(MSBuildThisFileDirectory)RhinoHost.targets</CustomBeforeMicrosoftCSharpTargets>
     </PropertyGroup>
 
@@ -35,9 +34,8 @@
         <Configuration Condition="'$(IsTestApplication)' == 'true'">Interface</Configuration>
         <RhinoMode>Interface</RhinoMode>
         <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
-        <Optimize Condition="'$(Configuration)' == '$(RhinoMode)'">true</Optimize> <!-- Only the plain mode configurations, so Debug and the checker configurations keep unoptimized code -->
-        <CreateHardLinksForCopyLocalIfPossible>false</CreateHardLinksForCopyLocalIfPossible> <!-- A library built while a host runs would otherwise change under the assembly that host loaded -->
-        <DebugSymbols>true</DebugSymbols> <!-- Host output never packs, so every configuration copies each native library's dSYM beside it for LLDB and crash reports -->
+        <Optimize Condition="'$(Configuration)' == '$(RhinoMode)'">true</Optimize>
+        <DebugSymbols>true</DebugSymbols>
     </PropertyGroup>
 
     <PropertyGroup Label="Benchmark Selection" Condition="'$(RhinoInProcess)' == 'true' and '$(IsTestApplication)' != 'true' and '$(RhinoMode)' == 'Interface'">
@@ -45,24 +43,20 @@
         <NxBenchSuite>$(RhinoMode)</NxBenchSuite>
     </PropertyGroup>
 
-    <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
-
     <ItemDefinitionGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true' and ('$(Configuration)' == '$(RhinoMode)' or '$(Configuration)' == 'guard-malloc')">
-        <ProjectReference SetConfiguration="Configuration=Release" /> <!-- Host modes share Release binaries of workspace libraries instead of building a separate copy per host configuration -->
+        <ProjectReference SetConfiguration="Configuration=Release" />
     </ItemDefinitionGroup>
-
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Rhino Runtime Assets" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true'">
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref;System.Drawing.Common" />
         <PackageReference Include="RhinoCommon" GeneratePathProperty="true" PrivateAssets="all">
             <ExcludeAssets Condition="$([MSBuild]::IsOSUnixLike())">compile;runtime</ExcludeAssets>
         </PackageReference>
-        <Reference Include="$(PkgRhinoCommon)/lib/net48/*.dll" Private="true" Condition="$([MSBuild]::IsOSUnixLike()) and '$(PkgRhinoCommon)' != ''" /> <!-- Mono provides Windows Forms 4, which the net48 assemblies reference -->
-        <Reference Include="$(MonoGac)/System.Windows.Forms/*/System.Windows.Forms.dll" Private="true" Condition="'$(MonoGac)' != ''" /> <!-- LanguageExt scans RhinoCommon metadata even in host-free tests -->
+        <Reference Include="$(PkgRhinoCommon)/lib/net48/*.dll" Private="true" Condition="$([MSBuild]::IsOSUnixLike()) and '$(PkgRhinoCommon)' != ''" />
+        <Reference Include="$(MonoGac)/System.Windows.Forms/*/System.Windows.Forms.dll" Private="true" Condition="'$(MonoGac)' != ''" />
     </ItemGroup>
 
-    <ItemGroup Label="Background Library" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''"> <!-- The outer build of a multi-targeting project imports this file and no RhinoHost.targets, and Nx reads native dependencies from that build -->
+    <ItemGroup Label="Background Library" Condition="'$(RhinoInProcess)' == 'true' and '$(TargetPlatformIdentifier)' == ''">
         <NativeLibrary Include="rasm-background" Member="tests/support/cpp/background/" Inserted="true" />
     </ItemGroup>
 </Project>

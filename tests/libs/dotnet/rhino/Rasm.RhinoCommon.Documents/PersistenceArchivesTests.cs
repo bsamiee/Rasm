@@ -2,7 +2,6 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using NodaTime;
 using Rasm.Data;
-using Rasm.Data.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -17,7 +16,8 @@ namespace Rasm.RhinoCommon.Documents.Tests;
 public sealed class SurveyData : AttachedDocuments;
 
 public sealed class PersistenceArchivesTests(Fixtures fixtures) {
-    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeTicks(0x0102_0304_0506_0708));
+    private static readonly Instant s_written = Instant.FromUnixTimeTicks(0x0102_0304_0506_0708);
+    private static readonly IO<Instant> s_now = IO.pure(s_written);
     private static readonly StoreCodec<int> s_integer = DictionaryCodec.Info<int>();
 
     [Fact]
@@ -41,8 +41,10 @@ public sealed class PersistenceArchivesTests(Fixtures fixtures) {
             select unit));
     }
 
-    [Fact]
-    public async Task ANewerRecordIsPreservedByteForByteWhenAnOlderWriterTriesToSave() {
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnOlderWriterCannotReplaceOrRemoveAnOpaqueFutureRecord(bool remove) {
         using Point geometry = new(Point3d.Origin);
         DictionaryCodec<int> codec = DictionaryCodec.Json<int>("Survey", 4);
         ArchivableDictionary future = new() { Version = codec.Version + 1, Name = codec.Name };
@@ -52,7 +54,7 @@ public sealed class PersistenceArchivesTests(Fixtures fixtures) {
         DictionaryOwner owner = DictionaryOwner.Of(IO.pure(geometry));
 
         Assert.Equal(Option<int>.None, await RhinoHost.RunAsync(owner.Load(codec)));
-        await Expect.FailReasonAsync(owner.Save(codec, 18), RhinoReason.Unreadable);
+        await Expect.FailReasonAsync(remove ? owner.Remove(codec) : owner.Save(codec, 18), RhinoReason.Unreadable);
         Assert.True(geometry.UserDictionary.TryGetDictionary(codec.Name, out ArchivableDictionary retained));
         Assert.Equal(future.Version, retained.Version);
         Assert.Equal("Opaque", Assert.Single(retained.Keys));
@@ -60,13 +62,20 @@ public sealed class PersistenceArchivesTests(Fixtures fixtures) {
         Assert.Equal(opaque, bytes);
     }
 
-    [Fact]
-    public async Task AnEntrySurvivesARealGeometryCopyAndCanBeReadWithoutTheStoreCodec() {
-        string path = Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "survey.3dm");
+    public static TheoryData<CodecKind, string, byte[]> Payloads => new() {
+        { CodecKind.Json, nameof(CodecKind.Json), "37"u8.ToArray() },
+        { CodecKind.MsgPack, nameof(CodecKind.MsgPack), [0x25] },
+        { CodecKind.Cbor, nameof(CodecKind.Cbor), [0x18, 0x25] },
+    };
+
+    [Theory]
+    [MemberData(nameof(Payloads), DisableDiscoveryEnumeration = true)]
+    public async Task ReopenedGeometryPreservesTheEncodingAndTimestampAlongsideUnrelatedData(CodecKind kind, string key, byte[] bytes) {
+        string path = await fixtures.PathAsync("survey.3dm");
         using Point owner = new(Point3d.Origin);
         Assert.True(owner.UserDictionary.Set("Custodian", "Design"));
         await RhinoHost.RunAsync(new AttachmentAddress.Entries(owner, "Schedules").Use(s_now,
-            static store => store.Run(Document.Put("Doors", "West", 37, s_integer, schemaVersion: 3))));
+            store => store.Run(Document.Put("Doors", "West", new EncodedBytes(kind, bytes), schemaVersion: 3))));
         using File3dm model = new();
         using ObjectAttributes attributes = new();
         Guid id = model.Objects.Add(owner, attributes);
@@ -81,13 +90,14 @@ public sealed class PersistenceArchivesTests(Fixtures fixtures) {
         Assert.True(doors.TryGetDictionary("West", out ArchivableDictionary entry));
         Assert.True(entry.TryGetInteger("Schema", out int version));
         Assert.Equal(3, version);
-        Assert.True(entry.TryGetBytes(CodecKind.Json.Key, out byte[] bytes));
-        Assert.Equal(37, JsonSerializer.Deserialize<int>(bytes));
+        Assert.Equal(s_written.ToUnixTimeTicks(), Assert.IsType<long>(entry["At"]));
+        Assert.Equal(bytes, Assert.IsType<byte[]>(entry[key]));
+        Assert.Equal(3, entry.Count);
     }
 
     [Fact]
     public async Task RevisingACopiedAttachmentCannotChangeTheOriginalsArchivedRecord() {
-        string path = Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "copies.3dm");
+        string path = await fixtures.PathAsync("copies.3dm");
         (Guid first, Guid second) = await RhinoHost.RunAsync(RhinoHost.Bound(
             from original in use(static () => new Point(Point3d.Origin))
             from placed in new AttachmentAddress.Attached(original, "Schedules", static () => new SurveyData()).Use(s_now,
@@ -111,22 +121,21 @@ public sealed class PersistenceArchivesTests(Fixtures fixtures) {
                 Assert.True(reader.ReadDictionary().TryGetDictionary("Schedules", out ArchivableDictionary schedules));
                 Assert.True(schedules.TryGetDictionary("Doors", out ArchivableDictionary doors));
                 Assert.True(doors.TryGetDictionary("West", out ArchivableDictionary entry));
-                Assert.True(entry.TryGetBytes(CodecKind.Json.Key, out byte[] bytes));
+                Assert.True(entry.TryGetBytes(nameof(CodecKind.Json), out byte[] bytes));
                 return JsonSerializer.Deserialize<int>(bytes) == row.Count;
             })));
     }
 
     [Fact]
     public async Task ObjectUserTextKeepsOtherScopesAndSurvivesAnArchiveWrite() {
-        string path = Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "objects.3dm");
+        string path = await fixtures.PathAsync("objects.3dm");
         Guid target = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from attributes in use(static () => new ObjectAttributes())
             from seeded in Products.Accepted(() => attributes.SetUserString("Hardware.Count", "17"))
             from id in IO.lift(() => doc.Objects.AddPoint(Point3d.Origin, attributes))
             from written in new AttachmentAddress.UserText(doc.Objects.FindId(id)).Use(s_now,
                 static store => store.Run(KeyValue.Set("Doors", "Count", 23, s_integer)))
-            from options in use(static () => new FileWriteOptions { SuppressDialogBoxes = true })
-            from saved in Products.Accepted(() => doc.Write3dmFile(path, options))
+            from saved in RhinoHost.Write(doc, path)
             select id));
 
         using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
@@ -134,13 +143,48 @@ public sealed class PersistenceArchivesTests(Fixtures fixtures) {
         Assert.Equal(("17", "23"), (attributes.GetUserString("Hardware.Count"), attributes.GetUserString("Doors.Count")));
     }
 
-    [Fact]
-    public async Task AnUnsupportedConditionalDeleteIsRefusedBeforeTheOwnerIsTouched() {
-        using Point point = new(Point3d.Origin);
-        Fin<Unit> planned = await RhinoHost.RunAsync(new AttachmentAddress.Entries(point, "Schedules").Use(s_now,
-            static store => IO.pure(store.Check(Document.Delete("Doors", "West", new Precondition.Exists())))));
+    public static TheoryData<Func<Store, Fin<Unit>>> ConditionalChanges => new() {
+        static store => store.Check(Document.Put("Doors", "West", 37, s_integer, new Precondition.Absent())),
+        static store => store.Check(Document.Delete("Doors", "West", new Precondition.Exists())),
+    };
 
+    [Theory]
+    [MemberData(nameof(ConditionalChanges), DisableDiscoveryEnumeration = true)]
+    public async Task PlanningAConditionalChangeFailsBeforeAttachingADictionary(Func<Store, Fin<Unit>> plan) {
+        using Point point = new(Point3d.Origin);
+        Fin<Unit> planned = await RhinoHost.RunAsync(new AttachmentAddress.Entries(point, "Schedules").Use(s_now, store => IO.pure(plan(store))));
         Expect.FailedReason(planned, DataReason.Unsupported);
         Assert.Equal(0, point.UserData.Count);
+    }
+
+    [Fact]
+    public async Task TwoEncodingsInOneEntryAreCorruptionEvenWhenOneWouldDecode() {
+        using Point point = new(Point3d.Origin);
+        ArchivableDictionary entry = new();
+        Assert.True(entry.Set(nameof(CodecKind.Json), "37"u8.ToArray()));
+        Assert.True(entry.Set(nameof(CodecKind.MsgPack), new byte[] { 0x29 }));
+        Assert.True(entry.Set("At", s_written.ToUnixTimeTicks()));
+        ArchivableDictionary doors = new();
+        Assert.True(doors.Set("West", entry));
+        ArchivableDictionary schedules = new();
+        Assert.True(schedules.Set("Doors", doors));
+        Assert.True(point.UserDictionary.Set("Schedules", schedules));
+
+        await Expect.FailReasonAsync(new AttachmentAddress.Entries(point, "Schedules").Use(s_now,
+            static store => store.Run(Document.Get("Doors", "West", s_integer))), DataReason.Unreadable);
+    }
+
+    [Fact]
+    public async Task ScanningASectionSkipsOtherScopesAndResumesAfterTheLastKeyRegardlessOfCase() {
+        using File3dm file = new();
+        KeyName section = KeyName.Validated("Survey").ThrowIfFail();
+        file.Strings.SetString(section, "Doors.A1", "17");
+        file.Strings.SetString(section, "Doors.a2", "18");
+        file.Strings.SetString(section, "Doors.A3", "19");
+        file.Strings.SetString(section, "DoorsExtra.A2", "20");
+        file.Strings.SetString("Hardware", "Doors.A11", "21");
+        Seq<string> keys = await RhinoHost.RunAsync(new AttachmentAddress.UserText(file, section).Use(s_now,
+            static store => store.Run(KeyValue.Scan("doors", new Page(Prefix: "A", After: "a1", Limit: 1)))));
+        Assert.Equal("a2", Assert.Single(keys));
     }
 }

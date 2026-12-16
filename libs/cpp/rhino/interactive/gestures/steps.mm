@@ -28,11 +28,11 @@ namespace {
 
 // --- [TICKS]
 
-auto visible_tick(const scene::Reader& owner, const rasm_rhino_ruler& ruler, const ON_Xform& gauge, double value) -> std::optional<double> {
+auto visible_tick(const scene::Reader& owner, const rhino_ruler& ruler, const ON_Xform& gauge, double value) -> std::optional<double> {
     const scene::Rows& rows = owner.rows();
     const std::vector<double> ticks = scene::slice(rows.graduations, ruler.graduations)
-                                      | std::views::filter([](const rasm_rhino_graduation& graduation) { return graduation.marks.count == 0U; })
-                                      | std::views::transform(&rasm_rhino_graduation::step)
+                                      | std::views::filter([](const rhino_graduation& graduation) { return graduation.marks.count == 0U; })
+                                      | std::views::transform(&rhino_graduation::step)
                                       | std::ranges::to<std::vector>();
     std::vector<double> values(ticks.size() + 1U, value);
     std::ranges::transform(ticks, values.begin() + 1, std::bind_front(std::plus{}, value));
@@ -50,7 +50,7 @@ auto visible_tick(const scene::Reader& owner, const rasm_rhino_ruler& ruler, con
     return found == entries.end() ? std::nullopt : std::optional{std::get<0>(*found)};
 }
 
-auto logarithmic(const rasm_rhino_component& component) noexcept -> bool { return component.curve.kind == rasm_rhino_scale_curve_kind_logarithmic; }
+auto logarithmic(const rhino_component& component) noexcept -> bool { return component.curve.kind == rhino_scale_curve_kind_logarithmic; }
 
 }
 
@@ -58,7 +58,7 @@ auto logarithmic(const rasm_rhino_component& component) noexcept -> bool { retur
 
 auto tick_of(const scene::Reader& reader, std::uint32_t component) -> std::optional<double> {
     const scene::Rows& rows = reader.rows();
-    const rasm_rhino_component& row = rows.components[component];
+    const rhino_component& row = rows.components[component];
     auto ticks = rulers_of(rows, reader.part(), component) | std::views::transform([&](const Located_ruler& location) {
         return visible_tick(reader.at(rows.owners[location.primitive]), location.row, gauge_of(reader), reader.list().values[component].current);
     }) | std::views::join;
@@ -67,11 +67,11 @@ auto tick_of(const scene::Reader& reader, std::uint32_t component) -> std::optio
 }
 
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double {
-    const rasm_rhino_component& row = reader.rows().components[component];
-    return magic_enum::enum_flags_test(row.flags, rasm_rhino_component_flags_adaptive) ? tick_of(reader, component).value_or(row.increment) : row.increment;
+    const rhino_component& row = reader.rows().components[component];
+    return magic_enum::enum_flags_test(row.flags, rhino_component_flags_adaptive) ? tick_of(reader, component).value_or(row.increment) : row.increment;
 }
 
-auto steps_of(const rasm_rhino_component& component, double increment, double value) -> std::optional<double> {
+auto steps_of(const rhino_component& component, double increment, double value) -> std::optional<double> {
     const bool ratio = logarithmic(component);
     const double origin = component.origin;
     const auto measured = [&] {
@@ -90,7 +90,7 @@ auto steps_of(const rasm_rhino_component& component, double increment, double va
     return usable ? steps() : std::nullopt;
 }
 
-auto round_to(const rasm_rhino_component& component, double increment, double value, double steps) -> double {
+auto round_to(const rhino_component& component, double increment, double value, double steps) -> double {
     return steps_of(component, increment, value)
         .transform([&component, increment, steps, value](double held) {
             const double count = std::round(held + steps);
@@ -105,24 +105,24 @@ auto round_to(const rasm_rhino_component& component, double increment, double va
 }
 
 auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from, double to) -> bool {
-    const rasm_rhino_component& row = rows.components[component];
-    const rasm_rhino_format& format = rows.formats[row.format];
+    const rhino_component& row = rows.components[component];
+    const rhino_format& format = rows.formats[row.format];
     const auto step = [&row](double value) { return std::round(steps_of(row, row.increment, value).value_or(value)); };
-    return (format.kind == rasm_rhino_format_kind_item || (format.kind == rasm_rhino_format_kind_number && format.digits == 0)) && std::islessgreater(step(from), step(to));
+    return (format.kind == rhino_format_kind_item || (format.kind == rhino_format_kind_number && format.digits == 0)) && std::islessgreater(step(from), step(to));
 }
 
 // --- [VALUES]
 
 auto step_value(const scene::List& list, std::uint32_t component, double value, double steps) -> double {
-    const rasm_rhino_component& row = list.rows->components[component];
+    const rhino_component& row = list.rows->components[component];
     const double stepped = round_to(row, row.increment, value, steps);
     const double round = row.range.t1 - row.range.t0 + row.increment;
-    const bool turns = list.rows->formats[row.format].kind == rasm_rhino_format_kind_item && std::isnormal(round);
+    const bool turns = list.rows->formats[row.format].kind == rhino_format_kind_item && std::isnormal(round);
     return turns ? stepped - (round * std::floor((stepped - row.range.t0) / round)) : scene::scale_of(row).wrapped(stepped);
 }
 
 auto increments_across(const scene::List& list, std::uint32_t component) -> double {
-    const rasm_rhino_component& row = list.rows->components[component];
+    const rhino_component& row = list.rows->components[component];
     const auto soft = std::bit_cast<ON_Interval>(row.soft);
     const ON_Interval shown = soft.IsInterval() ? soft : std::bit_cast<ON_Interval>(row.range);
     return std::max(steps_of(row, row.increment, shown.Max())
@@ -132,7 +132,7 @@ auto increments_across(const scene::List& list, std::uint32_t component) -> doub
 }
 
 auto rest_of(const scene::List_snapshot& list, std::uint32_t component) -> std::optional<double> {
-    const std::span<const rasm_rhino_scalar> rest = scene::slice(list.rows->scalars, list.rows->components[component].rest);
+    const std::span<const rhino_scalar> rest = scene::slice(list.rows->scalars, list.rows->components[component].rest);
     return rest.empty() ? std::nullopt : std::optional{rest.front().constant};
 }
 

@@ -62,7 +62,9 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
             .Strict();
         HashMap<Key, (Key Key, Option<int> Line, Seq<LineMark> Marks)> keyed = toHashMap(rows.Map(static row => (row.Key, row)));
         Seq<Key> keys = rows.Map(static row => row.Key);
-        List list = new Part.Choose(keys, Chosen).Listed(PhysicalAxis.Vertical, key => Lined(context, keyed[key]));
+        HashSet<int> starts = toHashSet(Clamped.Map(static fold => fold.Start.Value));
+        bool glyphs = Marks.Exists(static mark => mark.Glyph.IsSome);
+        List list = new Part.Choose(keys, Chosen.IfNone(Selection.Unbound)).Listed(PhysicalAxis.Vertical, key => Lined(context, keyed[key], starts, glyphs));
         View vertical = new Scroll(PhysicalAxis.Vertical, list with {
             Behavior = list.Behavior with { Lift = Lift.Text(key => keyed.Find(key).Bind(static row => row.Line).Map(at => Lines[at])) },
         }) {
@@ -71,20 +73,20 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
         return Wrap ? vertical : new Scroll(PhysicalAxis.Horizontal, vertical).Grown();
     }
 
-    private Flex Lined(Context context, (Key Key, Option<int> Line, Seq<LineMark> Marks) row)
+    private Flex Lined(Context context, (Key Key, Option<int> Line, Seq<LineMark> Marks) row, HashSet<int> starts, bool glyphs)
         => new(PhysicalAxis.Horizontal,
             new Flex(PhysicalAxis.Horizontal,
                 (Numbered ? Seq(Numbers(Lines.Count, context.Format.Culture)(row.Line.Map(static at => at + 1))) : [])
-                + (Marks.Exists(static mark => mark.Glyph.IsSome)
+                + (glyphs
                     ? Seq(row.Marks.Find(static mark => mark.Glyph.IsSome).Map(static mark => (View)new Layers { Style = new(mark.Glyph) { States = mark.States } })
                         .IfNone(static () => new Layers { Style = new(StyleRole.Status) { Opacity = Fraction.MinValue } }))
                     : [])
                 + (Folds.IsEmpty
                     ? []
                     : Seq(Outliner.Chevron(
-                        row.Line.Filter(line => Clamped.Exists(fold => fold.Start.Value == line)).Map(_ => !Shut.Contains(row.Key)),
-                        row.Line.Bind(_ => Closed.Filter(static closed => closed.Settable)).Map(closed => closed.Write(EditPhase.Commit, Shut.SymmetricExcept([row.Key]))))))) {
-                Style = new(StyleRole.Gutter) { States = Chosen.Bind(static chosen => chosen.Value).Exists(chosen => chosen.Holds(row.Key)) ? [StyleState.Chosen] : [] },
+                        row.Line.Filter(starts.Contains).Map(_ => !Shut.Contains(row.Key)),
+                        row.Line.Filter(starts.Contains).Bind(_ => Closed.Filter(static closed => closed.Settable)).Map(closed => closed.Write(EditPhase.Commit, Shut.SymmetricExcept([row.Key]))))))) {
+                Style = new(StyleRole.Gutter) { States = Selection.Of(Chosen).Holds(row.Key) ? [StyleState.Chosen] : [] },
                 BoxSizing = new BoxSizing(Sizing.Content, Sizing.Fill) { Sticks = Wrap ? None : Some(PhysicalAxis.Horizontal) },
             },
             new Text(row.Line.Map(at => Lines[at])

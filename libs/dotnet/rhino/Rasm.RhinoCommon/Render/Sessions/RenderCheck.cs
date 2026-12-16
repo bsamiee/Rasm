@@ -156,7 +156,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
     public static RenderCheck LinksReadable { get; } = Linked(static (_, links) =>
         links.Broken.Map(static broken => Found(CheckGrade.Refusal, RhinoReason.Unreadable, (broken.Link.Name, Stored(broken.Link.Target)), None, broken.Error))
-        + links.Graph.Cycles.Map(static cycle => Found(CheckGrade.Refusal, RhinoReason.Unreadable, cycle.Choose(Stored))));
+        + links.Graph.Components.Cyclic.Map(static cycle => Found(CheckGrade.Refusal, RhinoReason.Unreadable, cycle.Choose(Stored))));
 
     public static RenderCheck LinksCurrent { get; } = Linked(static (doc, links) =>
         links.Stale.Map(stale => Found(CheckGrade.Caution, RhinoReason.Mismatched, (stale.Name, Stored(stale.Target))) with {

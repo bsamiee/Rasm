@@ -30,7 +30,7 @@
             <_RhinoToolbarRuntime Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Filename', 'LanguageExt.Core')->WithMetadataValue('Extension', '.dll'))" />
             <_RhinoToolbarRuntime Include="@(ReferencePath->WithMetadataValue('Filename', 'LanguageExt.Core'))" Condition="'@(_RhinoToolbarRuntime)' == ''" />
         </ItemGroup>
-        <Copy SourceFiles="@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');@(_RhinoToolbarRuntime)" DestinationFolder="$(_RhinoToolbarTools)" UseHardlinksIfPossible="true" SkipUnchangedFiles="true">
+        <Copy SourceFiles="@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');@(_RhinoToolbarRuntime)" DestinationFolder="$(_RhinoToolbarTools)" SkipUnchangedFiles="true">
             <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
         </Copy>
         <Exec Command="&quot;$(_RhinoToolbarHost)&quot; &quot;@(RhinoToolbarWriter->'$(_RhinoToolbarTools)%(Filename)%(Extension)')&quot; &quot;$(MSBuildProjectFullPath)&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(_RhinoToolbarFile)&quot; &quot;$(_RhinoToolbarReferences)&quot;" StandardOutputImportance="low" />

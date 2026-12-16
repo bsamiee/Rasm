@@ -27,8 +27,8 @@ public sealed class RemovalTests {
                 select (removed, placed.Value, placed.Value.Select(id => doc.Objects.FindId(id).Id).ToArray(),
                     Assert.Single(placed.Record.ToSeq()), doc.GetUndoRecords().Select(static row => row.SerialNumber).ToArray(), doc.Redo())));
 
-        Assert.Equal(new[] { 1, 3, 4 }.Select(static index => (Some(RhinoReason.Declined), Some(index))),
-            result.RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
+        Assert.Equal(new[] { 1, 3, 4 }.Select(index => (Some(RhinoReason.Declined), Some(index), before[index])),
+            result.RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index, Assert.IsType<Guid>(fault.Subject))));
         Assert.Equal(before, after);
         Assert.Equal(prior, Assert.Single(undo));
         Assert.False(redo);
@@ -45,7 +45,8 @@ public sealed class RemovalTests {
             from removed in ObjectEdits.Remove(doc, new ObjectTarget.Ids([locked, ordinary]), Prune.Purge).Try().Run().As()
             select (removed, doc.Objects.Find(serial) is null, locked, doc.Objects.FindId(locked).Id)));
 
-        Assert.Equal(Some(0), Expect.FailedReason(result, RhinoReason.Declined).Index);
+        Fault<RhinoReason> refusal = result.RequireFailure().Single<Fault<RhinoReason>>();
+        Assert.Equal((Some(RhinoReason.Declined), Some(0), protectedId), (refusal.Reason, refusal.Index, Assert.IsType<Guid>(refusal.Subject)));
         Assert.True(gone);
         Assert.Equal(protectedId, retained);
     }

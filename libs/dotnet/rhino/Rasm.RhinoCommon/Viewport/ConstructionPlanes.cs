@@ -31,7 +31,7 @@ public sealed record ConstructionPlaneState(StateName Name, Option<ViewportTarge
 public sealed record ConstructionPlaneRestore(StateName Name, ViewportSet Viewports) : NamedRestore(ConstructionPlanes.Table, Name) {
     protected override IO<NamedWrite> Restore(RhinoDoc doc)
         => ConstructionPlanes.Found(doc, Name).Bind(plane =>
-            Viewport.Viewports.Restored(doc, Viewports, ConstructionPlanes.Held(doc, Viewports), viewport => IO.lift(() => viewport.PushConstructionPlane(plane))));
+            ConstructionPlanes.Held(doc, Viewports, Some<Func<RhinoViewport, IO<Unit>>>(viewport => ConstructionPlanes.Write(viewport, plane))));
 }
 
 // --- [TABLES] --------------------------------------------------------------------------
@@ -129,27 +129,31 @@ public sealed class ConstructionPlanes : NamedTable {
             >> ViewportLook.Axes.Write(viewport, plane.ShowAxes)
             >> ViewportLook.ConstructionZAxis.Write(viewport, plane.ShowZAxis);
 
-    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set)
-        => Viewports.Held(doc, set, static viewport => viewport.GetConstructionPlane(), static (viewport, plane) => IO.lift(() => viewport.PushConstructionPlane(plane)), static _ => { });
+    internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set, Option<Func<RhinoViewport, IO<Unit>>> apply = default)
+        => Viewports.Held<ConstructionPlane>(doc, set, Read, Write, apply);
 
     // --- [EXCHANGE]
 
     private static IO<NamedWrite> Transformed(RhinoDoc doc, NamedEntry entry, Transform xform)
-        => Found(doc, entry.Name).Bind(plane => Move(plane, xform) >> Written(doc, plane.Name, plane, nameof(NamedChange.Transform)));
+        => from dilation in IO.lift(Dilation(xform))
+           from plane in Found(doc, entry.Name)
+           from moved in Move(plane, xform, dilation)
+           from written in Written(doc, entry.Name, plane, nameof(NamedChange.Transform))
+           select written;
 
     private static IO<NamedWrite> Merged(RhinoDoc doc, FilePath path, Option<Seq<StateName>> names)
         => Table.Imported(doc, path, names, static archive => archive.AllNamedConstructionPlanes, static plane => plane.Name,
-            (plane, scaling) => Move(plane, scaling) >> Written(doc, plane.Name, plane, nameof(NamedChange.Import)));
+            (plane, scaling) => IO.lift(Dilation(scaling)).Bind(dilation => Move(plane, scaling, dilation) >> Written(doc, plane.Name, plane, nameof(NamedChange.Import))));
 
     private static IO<Unit> Archived(RhinoDoc doc, Seq<NamedEntry> entries, File3dm archive)
         => entries.MapM(entry => Found(doc, entry.Name).Bind(plane => IO.lift(() => archive.AllNamedConstructionPlanes.Add(plane)))).Map(unit);
 
-    internal static IO<Unit> Move(ConstructionPlane plane, Transform xform)
-        => from dilation in IO.lift(Dilation(xform))
-           from moved in IO.lift(() => {
-               Plane staged = plane.Plane;
-               return Fault.Unless(staged.Transform(xform), RhinoReason.Declined, xform).Map(_ => staged);
-           })
-           from scaled in IO.lift(() => { (plane.Plane, plane.GridSpacing, plane.SnapSpacing) = (moved, plane.GridSpacing * dilation, plane.SnapSpacing * dilation); })
-           select scaled;
+    internal static IO<Unit> Move(ConstructionPlane plane, Transform xform, double dilation)
+        => IO.lift(() => {
+            Plane moved = plane.Plane;
+            return Fault.Unless(moved.Transform(xform), RhinoReason.Declined, xform).Map(_ => {
+                (plane.Plane, plane.GridSpacing, plane.SnapSpacing) = (moved, plane.GridSpacing * dilation, plane.SnapSpacing * dilation);
+                return unit;
+            });
+        });
 }

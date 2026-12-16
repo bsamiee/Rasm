@@ -23,7 +23,7 @@ namespace rhino::interactive::hosts {
 struct Grip_owner {
     std::weak_ptr<scene::Scene> display;
     std::weak_ptr<Grips> grips;
-    rasm_rhino_handle list;
+    rhino_handle list;
     unsigned int document;
     ON_UUID object;
     std::uint64_t token{};
@@ -72,7 +72,7 @@ private:
 
 auto enable(const CRhinoObject& object,
     std::weak_ptr<scene::Scene> display,
-    rasm_rhino_handle list,
+    rhino_handle list,
     const ON_UUID& id,
     std::optional<std::uint32_t> inputs,
     std::function<std::unique_ptr<CRhinoObject>(gestures::Hold, scene::Clock::time_point)> drop,
@@ -80,6 +80,6 @@ auto enable(const CRhinoObject& object,
     std::weak_ptr<Grips> registration = {},
     std::uint64_t token = 0U) -> std::expected<std::reference_wrapper<CRhinoObjectGrips>, values::Rhino_error>;
 
-auto attach_grips(scene::Scene& display, Grips& grips, rasm_rhino_handle list, rasm_rhino_object object, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+auto attach_grips(scene::Scene& display, Grips& grips, rhino_handle list, rhino_object object, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 
 }

@@ -7,6 +7,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Parameters;
 using Grasshopper2.Undo;
 using Rasm.Grasshopper.Documents;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
@@ -14,8 +15,9 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
-using Wacton.Unicolour;
+using Rasm.UI.Eto.Styling;
 
 namespace Rasm.Grasshopper.Widgets;
 
@@ -23,18 +25,9 @@ namespace Rasm.Grasshopper.Widgets;
 
 internal readonly record struct WidgetAddress(int Twig, int Item);
 
-internal sealed record Instance<TState>(object Source, WidgetAddress At, TState State, Option<MetaData> Meta) where TState : notnull {
+internal sealed record Instance<TState>(WidgetInstances<TState> Source, WidgetAddress At, TState State, Option<MetaData> Meta) where TState : notnull {
     public Option<Color> Tint { get; init; }
     public WidgetPresence Presence { get; init; } = WidgetPresence.Shown;
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-internal static class DisplayWatch {
-    public static HostEvent<Unit> Of(Document document) => MainLoop.Idle.Choose(_ => Some(Read(document))).Distinct(static _ => unit, static settings => settings).Signal;
-
-    private static (bool Enabled, bool OnlySelected, bool DrawWires, bool DrawMeshes, Guises? Guises, Guises User) Read(Document document)
-        => (document.Display.Enabled, document.Display.OnlySelected, document.Display.DrawWires, document.Display.DrawMeshes, document.Display.Guises, Defaults.UserDefault);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -55,34 +48,43 @@ internal abstract class WidgetInstances {
     public abstract IO<Unit> Posed(HashMap<KnobAt, (double Start, double End)> values, double fraction);
 }
 
-internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display, ViewportWidget<TState> widget, Seq<(WidgetLink<TState> Link, AbstractParameter Parameter)> links)
+internal sealed class WidgetInstances<TState>(
+    Component owner, int display, ViewportWidget<TState> widget, Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> links)
     : WidgetInstances where TState : notnull {
 
     // --- [STATE]
 
-    private sealed record Gesture(Guid Id, Ref<Instance<TState>> Cell, TState Pressed, Seq<(AbstractParameter Parameter, ITree Data)> Prior);
+    private sealed record Gesture(Guid Id, Ref<Instance<TState>> Cell, TState Pressed) {
+        public HashMap<Guid, (AbstractParameter Parameter, ITree Data)> Prior { get; init; }
+    }
 
     private readonly Ref<HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>> _shown = Ref(HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>());
     private readonly Ref<Option<Gesture>> _gesture = Ref(Option<Gesture>.None);
     private readonly Ref<Option<EnvIO>> _scope = Ref(Option<EnvIO>.None);
     private readonly Atom<uint> _version = Atom(0u);
-    private readonly Seq<string> _captions = links.Map(static link => link.Link.Port.Nomen.Name).Strict();
 
     private Seq<Ref<Instance<TState>>> Cells
         => toSeq(_shown.Value.AsIterable().OrderBy(static slot => (slot.Key.Twig, slot.Key.Item)).Select(static slot => slot.Value.Value.Cell)).Strict();
 
-    private HashMap<WidgetAddress, TState> States => _shown.Value.Map(static slot => slot.Value.Cell.Value.State);
+    private Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> Editable => links.Filter(static link => !Driven(link.Parameter)).Strict();
 
-    private IO<Unit> Bumped => IO.lift(() => _version.Swap(static version => unchecked(version + 1u))).Map(static _ => unit);
+    private IO<Unit> Bumped => _version.SwapIO(static version => unchecked(version + 1u)).Map(unit);
 
     // --- [DISPLAY]
 
     public override BoundingBox Bounds
         => toSeq(_shown.Value.Values).Fold(BoundingBox.Empty, static (box, slot) => BoundingBox.Union(box, Session.Run(slot.Value.Widget.Bounds).IfFail(BoundingBox.Empty)));
 
-    public override bool Animates => !_shown.Value.IsEmpty && links.Exists(static link => !Driven(link.Parameter));
+    public override bool Animates {
+        get {
+            Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> editable = Editable;
+            return toSeq(_shown.Value.Values).Exists(slot => slot.Value.Cell.Value is { Presence.Enabled: true } row &&
+                editable.Exists(link => !link.Link.Split(row.State).IsEmpty));
+        }
+    }
 
-    public StateSource<TState> State => new(IO.lift(() => Cells.Map(static cell => cell.Value.State)), HostEvent.Of(_version).Signal.Feed, commit => Committed(Cells, commit)) { Locked = Locked };
+    public StateSource<TState> State => new(IO.lift(() => Cells.Map(static cell => cell.Value.State).Strict()), HostEvent.Of(_version).Signal.Feed,
+        commit => Committed(Cells, commit)) { Locked = Locked };
 
     private IO<HashSet<Key>> Locked => IO.lift(() => toHashSet(links.Filter(static link => Driven(link.Parameter)).Map(static link => link.Link.Key)));
 
@@ -92,14 +94,12 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
         WidgetAddress at = access.CountOut > 0 && access.AccessOut(0) is Access.Item && access.CoverageOut(0) is var coverage
             ? new WidgetAddress(coverage.TwigIndex, coverage.ItemIndex)
             : new WidgetAddress(0, access.Index);
-        return links.FoldM(state, (current, link) => link.Link.Read(access, Indexed(link.Parameter), at, current)).As().Map(read => {
+        return links.FoldM(state, (current, link) => link.Link.Read(access, owner.Parameters.IndexOfInput(link.Parameter), at, current)).As().Map(read => {
             access.CustomData.Add(new Instance<TState>(this, at, read,
                 access.CountIn > 0 && access.AccessIn(0) is Access.Item && access.GetIPear(0, out IPear pear) ? Optional(pear?.Meta) : None));
             return read;
         });
     }
-
-    private int Indexed(AbstractParameter parameter) => Optional(owner as Component).Map(component => component.Parameters.IndexOfInput(parameter)).IfNone(-1);
 
     // --- [PUBLICATION]
 
@@ -124,7 +124,7 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
         => from shown in IO.lift(() => _shown.Value)
            let addresses = toHashSet(rows.Map(static row => row.At))
            from cleared in toSeq(shown.Keys).Filter(at => !addresses.Contains(at)).MapM(at => Products.Clear(_shown, at))
-           from placed in rows.MapM(row => _shown.Value.Find(row.At).Match(
+           from placed in rows.MapM(row => shown.Find(row.At).Match(
                Some: slot => when(slot.Value.Cell.Value != row, IO.lift(() => atomic(() => slot.Value.Cell.Value = row)).Map(static _ => unit)).As(),
                None: () => Products.Replace(_shown, row.At, Shown(row)).Map(static _ => unit)))
            from bumped in Bumped
@@ -147,6 +147,7 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
         => IO.lift(() => {
             Guises guises = owner.Document?.Display.Guises ?? Defaults.UserDefault;
             Color standard = links.Choose(static link => Optional(link.Parameter.ColourOverride)).Head.Map(static colour => colour.ToEto()).IfNone(guises.Standard.Curves.Colour);
+            WidgetStyleSheet normal = Tinted(standard);
             WidgetStyleSheet selected = owner.Selected && owner.Document?.Display.OnlySelected is false && guises.Selected.Curves.HasColour ? Tinted(guises.Selected.Curves.Colour) : WidgetStyleSheet.Empty;
             bool visible = owner is { Activity: ObjectActivity.Enabled, Document: { State: DocumentState.Active, Display: { Enabled: true } shown } }
                 && (shown.DrawWires || shown.DrawMeshes)
@@ -156,84 +157,115 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
                 return row with {
                     Presence = stated with {
                         Visible = stated.Visible && visible,
-                        StyleSheet = Tinted(row.Tint.IfNone(standard)).Combine(stated.StyleSheet).Combine(selected),
+                        StyleSheet = row.Tint.Map(Tinted).IfNone(normal).Combine(stated.StyleSheet).Combine(selected),
                     },
                 };
             });
         });
 
     private static WidgetStyleSheet Tinted(Color colour)
-        => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, colour.R, colour.G, colour.B, colour.A)));
+        => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(EtoAppearance.Tone(colour)));
 
     private IO<Unit> Dressed
-        => Presented.Bind(present => IO.lift(() => Cells
-                .Map(cell => (Cell: cell, Next: present(cell.Value)))
-                .Filter(static held => held.Next.Presence != held.Cell.Value.Presence)
-                .Iter(static held => atomic(() => held.Cell.Value = held.Next))))
-            .Bind(_ => Bumped);
-
-    // --- [KNOBS]
-
-    public override IO<Seq<Knob>> Knobs
-        => IO.lift(() => Cells.Map(static cell => cell.Value).Filter(static row => row.Presence.Enabled).Bind(row => links
-            .Map((link, position) => (Link: link, Position: position))
-            .Filter(static held => !Driven(held.Link.Parameter))
-            .Bind(held => held.Link.Link.Split(row.State).Map((part, component) =>
-                new Knob(new KnobAt(display, row.At, held.Position, component), _captions[held.Position], part.Value, part.Scale)))).Strict());
-
-    public override IO<Unit> Posed(HashMap<KnobAt, (double Start, double End)> values, double fraction)
-        => from eased in IO.lift(() => widget.Easing.At(Fraction.Clamped((float)fraction)).Map(static at => at.Progress).IfNone(fraction))
-           from moves in IO.lift(() => Cells.Map(cell => (Cell: cell, Before: cell.Value.State, After: Interpolated(cell.Value, values, eased))).Strict())
-           from swapped in IO.lift(() => atomic(() => moves.Iter(move => move.Cell.Value = move.Cell.Value with { State = move.After })))
-           let moved = links.Filter(link => !Driven(link.Parameter) && moves.Exists(move => !link.Link.Same(move.Before, move.After))).Strict()
-           from stored in IO.lift(() => moved.Iter(link => {
-               link.Parameter.PersistentDataWeak = link.Link.Stored(link.Parameter, States);
-               link.Parameter.Expire();
-           }))
-           from bumped in Bumped
+        => from present in Presented
+           let changes = Cells.Map(cell => (Cell: cell, Next: present(cell.Value)))
+               .Filter(static held => held.Next.Presence != held.Cell.Value.Presence).Strict()
+           from dressed in unless(changes.IsEmpty, IO.lift(() => atomic(() => changes.Iter(static held => held.Cell.Value = held.Next))) >> Bumped).As()
            select unit;
 
-    private TState Interpolated(Instance<TState> row, HashMap<KnobAt, (double Start, double End)> values, double eased)
-        => links.Map((link, position) => (link.Link, Driven: Driven(link.Parameter), Position: position))
-            .Filter(static held => !held.Driven)
-            .Fold(row.State, (state, held) => held.Link.Joined(state, held.Link.Split(state)
-                    .Map((part, component) => values.Find(new KnobAt(display, row.At, held.Position, component)).Map(ends => double.Lerp(ends.Start, ends.End, eased)).IfNone(part.Value))
-                    .Strict())
-                .IfFail(state));
+    // --- [ANIMATION]
 
-    // --- [EDITS]
+    public override IO<Seq<Knob>> Knobs
+        => IO.lift(() => {
+            Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> editable = Editable;
+            return Cells.Map(static cell => cell.Value).Filter(static row => row.Presence.Enabled).Bind(row => editable
+                .Bind(link => link.Link.Split(row.State).Map((part, component) =>
+                    new Knob(new KnobAt(display, row.At, link.Position, component), link.Link.Caption, part.Value, part.Scale)))).Strict();
+        });
+
+    public override IO<Unit> Posed(HashMap<KnobAt, (double Start, double End)> values, double fraction)
+        => from available in IO.lift(() => Fault.Unless(_gesture.Value.IsNone, RhinoReason.Taken, owner.InstanceId))
+           from moved in IO.lift(() => {
+               double eased = widget.Easing.At(Fraction.Clamped((float)fraction)).Map(static at => at.Progress).IfNone(fraction);
+               Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> editable = Editable;
+               Fin<TState> Pose(Instance<TState> row) => editable.FoldM(row.State, (state, link) => {
+                   Seq<(double Value, Option<Scale> Scale)> parts = link.Link.Split(state);
+                   Seq<double> next = parts.Map((part, component) => values.Find(new KnobAt(display, row.At, link.Position, component))
+                       .Map(ends => double.Lerp(ends.Start, ends.End, eased)).IfNone(part.Value)).Strict();
+                   return next == parts.Map(static part => part.Value) ? Fin.Succ(state) : link.Link.Joined(state, next);
+               }).As();
+               return Cells.Filter(static cell => cell.Value.Presence.Enabled)
+                   .TraverseM(cell => Pose(cell.Value).Map(next => (Cell: cell, Next: next))).As();
+           })
+           from stored in Assigned(moved, None)
+           select unit;
+
+    // --- [GESTURES]
 
     private IO<Unit> Committed(Seq<Ref<Instance<TState>>> cells, Commit<TState> commit)
-        => from moves in IO.lift(() => cells.Traverse(cell => commit.Change(cell.Value.State).Map(next => (Cell: cell, Next: next))).As())
-           from gesture in _gesture.Exchange(static _ => None)
-           from written in Assigned(moves, new VerbNoun(commit.Name, owner.Nomen.Name), gesture.Map(static open => open.Id).IfNone(Guid.NewGuid))
+        => from open in IO.lift(() => _gesture.Value)
+           from available in IO.lift(Fault.Unless(open.ForAll(gesture => cells.Count is 1 && ReferenceEquals(cells[0], gesture.Cell)), RhinoReason.Taken, owner.InstanceId))
+           from moves in IO.lift(() => cells.Traverse(cell => commit.Change(open.Map(static gesture => gesture.Pressed).IfNone(cell.Value.State))
+               .Map(next => (Cell: cell, Next: next))).As())
+           from written in Assigned(moves, Some((new VerbNoun(commit.Name, owner.Nomen.Name), open.Map(static gesture => gesture.Id).IfNone(Guid.NewGuid))))
+           from closed in _gesture.Exchange(static _ => None)
            select unit;
 
     private IO<Unit> Drafted(Ref<Instance<TState>> cell, Option<TState> draft)
-        => draft.Match(
-            Some: state =>
-                from open in IO.lift(() => atomic(() => _gesture.Swap(held => held | Some(new Gesture(Guid.NewGuid(), cell, cell.Value.State, links.Map(static link => (link.Parameter, link.Parameter.PersistentDataWeak)).Strict())))))
-                from written in open.Traverse(gesture => Assigned(Seq((Cell: cell, Next: state)), new VerbNoun("Edit", owner.Nomen.Name), gesture.Id)).As()
-                select unit,
-            None: () =>
-                from closed in _gesture.Exchange(static _ => None)
-                from restored in closed.Traverse(gesture =>
-                    from reverted in IO.lift(() => atomic(() => gesture.Cell.Value = gesture.Cell.Value with { State = gesture.Pressed }))
-                    from applied in Applied(new VerbNoun("Edit", owner.Nomen.Name), gesture.Prior.Map(prior => (DocumentEdit)new DocumentEdit.Assign(prior.Parameter, prior.Data) { Gesture = gesture.Id }))
-                    select unit).As()
-                from bumped in Bumped
-                select unit);
-
-    private IO<Unit> Assigned(Seq<(Ref<Instance<TState>> Cell, TState Next)> moves, VerbNoun name, Guid gesture)
-        => from before in IO.lift(() => moves.Map(static move => (move.Cell, Before: move.Cell.Value.State, move.Next)).Strict())
-           from swapped in IO.lift(() => atomic(() => moves.Iter(move => move.Cell.Value = move.Cell.Value with { State = move.Next })))
-           let moved = links.Filter(link => !Driven(link.Parameter) && before.Exists(move => !link.Link.Same(move.Before, move.Next))).Strict()
-           from applied in when(!moved.IsEmpty, Applied(name, moved.Map(link => (DocumentEdit)new DocumentEdit.Assign(link.Parameter, link.Link.Stored(link.Parameter, States)) { Gesture = gesture }))).As()
-           from bumped in Bumped
+        => from open in IO.lift(() => _gesture.Value)
+           from available in IO.lift(Fault.Unless(open.ForAll(gesture => ReferenceEquals(gesture.Cell, cell)), RhinoReason.Taken, owner.InstanceId))
+           let name = new VerbNoun("Edit", owner.Nomen.Name)
+           from changed in draft.Match(
+               Some: state => {
+                   Gesture gesture = open.IfNone(() => new Gesture(Guid.NewGuid(), cell, cell.Value.State));
+                   return from prior in Assigned(Seq((Cell: cell, Next: state)), Some((name, gesture.Id)))
+                          from kept in _gesture.Exchange(_ => Some(gesture with { Prior = gesture.Prior.TryAddRange(prior) }))
+                          select unit;
+               },
+               None: () => open.Map(gesture =>
+                   from restored in Applied(name, gesture.Id, toSeq(gesture.Prior.Values))
+                   from closed in IO.lift(() => atomic(() => {
+                       cell.Value = cell.Value with { State = gesture.Pressed };
+                       _gesture.Value = None;
+                       return unit;
+                   }))
+                   from bumped in Bumped
+                   select unit).IfNone(unitIO))
            select unit;
 
-    private IO<Unit> Applied(VerbNoun name, Seq<DocumentEdit> edits)
-        => IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name)).Bind(document => DocumentEdit.Apply(document, name, edits)).Map(static _ => unit);
+    // --- [WRITES]
+
+    private IO<Seq<(Guid, (AbstractParameter Parameter, ITree Data))>> Assigned(
+        Seq<(Ref<Instance<TState>> Cell, TState Next)> moves, Option<(VerbNoun Name, Guid Gesture)> record)
+        => from changed in IO.lift(() => moves.Map(static move => (move.Cell, Before: move.Cell.Value, move.Next))
+               .Filter(static move => !Equals(move.Before.State, move.Next)).Strict())
+           let moved = links.Filter(link => changed.Exists(move => !link.Link.Same(move.Before.State, move.Next))).Strict()
+           let states = moved.IsEmpty ? HashMap<WidgetAddress, TState>() : _shown.Value.Map(static slot => slot.Value.Cell.Value.State)
+               .SetItems(changed.Map(static move => (move.Before.At, move.Next)))
+           from edits in IO.lift(moved.TraverseM(link =>
+               from writable in Fault.Unless(!Driven(link.Parameter), RhinoReason.Unwritable, link.Link.Key)
+               let prior = link.Parameter.PersistentDataWeak
+               from next in link.Link.Stored(prior, states)
+               select (link.Parameter, Prior: prior, Next: next)).As())
+           let prior = edits.Map(static edit => (edit.Parameter.InstanceId, (edit.Parameter, Data: edit.Prior))).Strict()
+           let writes = edits.Map(static edit => (edit.Parameter, Data: edit.Next)).Strict()
+           from applied in record.Match(
+               Some: edit => Applied(edit.Name, edit.Gesture, writes),
+               None: () => Persisted(writes).Catch(error => Persisted(prior.Map(static row => row.Item2))
+                   .MapFail(failed => Error.Many(error, failed)).Bind(_ => IO.fail<Unit>(error))).As())
+           from swapped in unless(changed.IsEmpty, IO.lift(() => atomic(() => changed.Iter(static move => move.Cell.Value = move.Cell.Value with { State = move.Next }))) >> Bumped).As()
+           select prior;
+
+    private static IO<Unit> Persisted(Seq<(AbstractParameter Parameter, ITree Data)> writes)
+        => IO.lift(() => writes.Iter(static write => {
+            write.Parameter.PersistentDataWeak = write.Data;
+            write.Parameter.Expire();
+        }));
+
+    private IO<Unit> Applied(VerbNoun name, Guid gesture, Seq<(AbstractParameter Parameter, ITree Data)> writes)
+        => when(!writes.IsEmpty, IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))
+            .Bind(document => DocumentEdit.Apply(document, name,
+                writes.Map(write => (DocumentEdit)new DocumentEdit.Assign(write.Parameter, write.Data) { Gesture = gesture }))).Map(unit)).As();
 
     // --- [LIFECYCLE]
 
@@ -242,11 +274,15 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
            from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))
            from kept in Products.Changed(() => _scope.Value, value => atomic(() => _scope.Value = value), Some(open))
            from cleared in Products.Released(_shown.Exchange(static _ => HashMap<WidgetAddress, Owned<(Ref<Instance<TState>> Cell, ShownWidget Widget)>>()).Map(static _ => unit))
+           from reset in Products.Released(_gesture.Exchange(static _ => None).Map(unit))
+           let display = document.Display
+           let changes = MainLoop.Idle.Choose(_ => Some((display.Enabled, display.OnlySelected, display.DrawWires, display.DrawMeshes, display.Guises, Defaults.UserDefault)))
+               .Distinct(static _ => unit, static settings => settings).Signal
            from dressed in (HostEvent.Of<ObjectEventArgs>(handler => owner.SelectedChanged += handler, handler => owner.SelectedChanged -= handler).Signal
                    + HostEvent.Of<ObjectEventArgs>(handler => owner.ActivityChanged += handler, handler => owner.ActivityChanged -= handler).Signal
                    + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal
                    + HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler).Signal
-                   + DisplayWatch.Of(document))
+                   + changes)
                .Within(_ => Dressed)
            select unit;
 }

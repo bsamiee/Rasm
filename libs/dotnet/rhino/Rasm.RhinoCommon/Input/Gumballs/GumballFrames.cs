@@ -38,18 +38,18 @@ public static class GumballFrames {
             GumballSource.Objects objects => IO.lift(() => Read(objects)).OnMainThread,
         };
 
-    internal static GumballFrame Raised(rasm_rhino_gumball_frame frame)
+    internal static GumballFrame Raised(rhino_gumball_frame frame)
         => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
 
-    internal static rasm_rhino_gumball_frame Lowered(GumballFrame frame)
+    internal static rhino_gumball_frame Lowered(GumballFrame frame)
         => new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode };
 
     private static unsafe Fin<GumballFrame> Read(GumballSource.Objects objects)
-        => Native.Value<rasm_rhino_gumball_frame>((objects.Document.RuntimeSerialNumber, objects.Ids), frame => Framed(objects, frame), objects.Document).Map(Raised);
+        => Native.Value<rhino_gumball_frame>((objects.Document.RuntimeSerialNumber, objects.Ids), frame => Framed(objects, frame), objects.Document).Map(Raised);
 
-    private static unsafe rasm_rhino_status Framed(GumballSource.Objects objects, rasm_rhino_gumball_frame* frame) {
+    private static unsafe rhino_status Framed(GumballSource.Objects objects, rhino_gumball_frame* frame) {
         fixed (Guid* ids = objects.Ids.AsSpan())
         fixed (Plane* plane = objects.Plane.ToSeq().AsSpan())
-            return HostNative.rasm_rhino_gumball_frame_read(objects.Document.RuntimeSerialNumber, ids, (nuint)objects.Ids.Count, plane, frame);
+            return HostNative.rhino_gumball_frame_read(objects.Document.RuntimeSerialNumber, ids, (nuint)objects.Ids.Count, plane, frame);
     }
 }

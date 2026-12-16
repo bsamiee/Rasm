@@ -76,7 +76,7 @@ class Defined_grips final : public CRhinoObjectGrips {
 public:
     // --- [PARTS]
 
-    static auto holds(const scene::Rows& rows, std::uint32_t part) -> bool { return part < rows.parts.size() && rows.parts[part].input.kind == rasm_rhino_input_kind_hold; }
+    static auto holds(const scene::Rows& rows, std::uint32_t part) -> bool { return part < rows.parts.size() && rows.parts[part].input.kind == rhino_input_kind_hold; }
 
     auto access() const -> std::optional<scene::List_access> { return scene::access_of(display_, list_); }
 
@@ -100,9 +100,9 @@ private:
 
     auto outdated(this auto& self [[clang::lifetimebound]], const std::shared_ptr<const scene::Rows>& rows) { return values::borrowed(self.stale(rows) ? &self : nullptr); }
 
-    static auto axes_of(const scene::Reader& reader, const rasm_rhino_motion& motion) -> std::optional<ON_Plane> {
+    static auto axes_of(const scene::Reader& reader, const rhino_motion& motion) -> std::optional<ON_Plane> {
         auto plane = scene::moves_plane(motion) ? scene::plane_at([&](std::size_t at) { return reader.value(motion.components.first + static_cast<std::uint32_t>(at)); })
-                     : motion.kind == rasm_rhino_motion_kind_outward ? scene::station_of(reader, motion)
+                     : motion.kind == rhino_motion_kind_outward ? scene::station_of(reader, motion)
                                                                      : scene::frame_at(reader, motion.plane, motion.origin);
         const auto align = [&] {
             std::array<ON_3dPoint, 1> points{};
@@ -112,7 +112,7 @@ private:
             adapted.Rotation(plane.xaxis, tangents.front(), plane.origin);
             return tangents.front().IsNotZero() && plane.Transform(adapted);
         };
-        return plane.IsValid() && (motion.kind != rasm_rhino_motion_kind_along || align()) ? std::optional{plane} : std::nullopt;
+        return plane.IsValid() && (motion.kind != rhino_motion_kind_along || align()) ? std::optional{plane} : std::nullopt;
     }
 
     auto place(scene::List& list, scene::Clock::time_point now) -> void {
@@ -121,8 +121,8 @@ private:
             grip.m_base_point = evaluation.placements[grip.part()].frame.origin;
             grip.SetPoint(grip.m_base_point);
             const scene::Reader reader{list, evaluation, grip.part()};
-            const auto motions = scene::drag_slice(*list.rows, grip.part(), list.rows->motions, &rasm_rhino_drag::motions);
-            auto frames = motions | std::views::transform([&](const rasm_rhino_motion& motion) { return axes_of(reader, motion); }) | std::views::join;
+            const auto motions = scene::drag_slice(*list.rows, grip.part(), list.rows->motions, &rhino_drag::motions);
+            auto frames = motions | std::views::transform([&](const rhino_motion& motion) { return axes_of(reader, motion); }) | std::views::join;
             const auto first = frames.begin();
             grip.axes(first == frames.end() ? ON_Plane::World_xy : *first);
         });
@@ -180,7 +180,7 @@ private:
     // --- [LIFETIME]
 
     std::weak_ptr<scene::Scene> display_;
-    rasm_rhino_handle list_;
+    rhino_handle list_;
     std::optional<std::uint32_t> inputs_;
     std::function<std::unique_ptr<CRhinoObject>(gestures::Hold, scene::Clock::time_point)> drop_;
     std::deque<Defined_grip> grips_;
@@ -193,7 +193,7 @@ private:
 
 public:
     Defined_grips(std::weak_ptr<scene::Scene> display,
-        rasm_rhino_handle list,
+        rhino_handle list,
         const ON_UUID& id,
         std::optional<std::uint32_t> inputs,
         std::function<std::unique_ptr<CRhinoObject>(gestures::Hold, scene::Clock::time_point)> drop,
@@ -294,7 +294,7 @@ public:
                     const auto parts = deleted | std::views::transform([&](int index) { return grips_[static_cast<std::size_t>(index)].part(); }) | std::ranges::to<std::vector>();
                     void* replacement = nullptr;
                     const auto accepted = !parts.empty() && m_owner_object != nullptr
-                                          && shown.list->registration.ask(rasm_rhino_display_event{
+                                          && shown.list->registration.ask(rhino_display_event{
                                               .values = nullptr,
                                               .text = {},
                                               .replacement = &replacement,
@@ -304,7 +304,7 @@ public:
                                               .object = values::identity_of(*m_owner_object),
                                               .component = {},
                                               .edit = 0U,
-                                              .kind = rasm_rhino_display_event_kind_grips_deleted,
+                                              .kind = rhino_display_event_kind_grips_deleted,
                                               .held = std::numeric_limits<std::uint32_t>::max(),
                                               .parts = parts.data(),
                                               .part_count = parts.size()
@@ -375,12 +375,12 @@ private:
             scene::List& list = *held.list;
             const scene::Rows& rows = *list.rows;
             const auto along = [&rows](const Defined_grip& grip) {
-                const auto motions = scene::drag_slice(rows, grip.part(), rows.motions, &rasm_rhino_drag::motions);
-                const auto found = std::ranges::find(motions, rasm_rhino_motion_kind_along, &rasm_rhino_motion::kind);
+                const auto motions = scene::drag_slice(rows, grip.part(), rows.motions, &rhino_drag::motions);
+                const auto found = std::ranges::find(motions, rhino_motion_kind_along, &rhino_motion::kind);
                 return values::borrowed(found == motions.end() ? nullptr : &*found);
             };
-            return along(grips_[slot]).and_then([&](const rasm_rhino_motion& motion)->std::optional<std::array<CRhinoGripObject*, sizeof...(directions)>> {
-                const rasm_rhino_rail& rail = rows.rails[motion.rail];
+            return along(grips_[slot]).and_then([&](const rhino_motion& motion)->std::optional<std::array<CRhinoGripObject*, sizeof...(directions)>> {
+                const rhino_rail& rail = rows.rails[motion.rail];
                 const auto position = [&](const Defined_grip& grip) -> std::optional<Rail_position> {
                     const auto next = along(grip);
                     return next && !grip.IsHidden() && scene::same(rows, rail, rows.rails[next->rail])
@@ -484,7 +484,7 @@ auto Defined_grip::Pick(const CRhinoPickContext& context, CRhinoObjRefArray& pic
                    ? owner_.access()
                          .transform([&](const scene::List_access& shown) {
                              return Defined_grips::holds(*shown.list->rows, part_)
-                                        ? scene::pick(*this, *shown.list, context, {.inputs = gestures::hold_inputs, .parts = rasm_rhino_range{.first = part_, .count = 1U}}, picked, now)
+                                        ? scene::pick(*this, *shown.list, context, {.inputs = gestures::hold_inputs, .parts = rhino_range{.first = part_, .count = 1U}}, picked, now)
                                         : 0;
                          })
                          .value_or(0)
@@ -596,7 +596,7 @@ auto Grips::owns_grips(const CRhinoObjectGrips& grips, std::uint64_t token) cons
 
 auto enable(const CRhinoObject& object,
     std::weak_ptr<scene::Scene> display,
-    rasm_rhino_handle list,
+    rhino_handle list,
     const ON_UUID& id,
     std::optional<std::uint32_t> inputs,
     std::function<std::unique_ptr<CRhinoObject>(gestures::Hold, scene::Clock::time_point)> drop,
@@ -609,7 +609,7 @@ auto enable(const CRhinoObject& object,
 
 namespace {
 
-auto attach_grips(scene::Scene& display, Grips& grips, rasm_rhino_handle list, const CRhinoObject& found, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+auto attach_grips(scene::Scene& display, Grips& grips, rhino_handle list, const CRhinoObject& found, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
     const Grip_owner owner{
         .display = display.weak_from_this(),
         .grips = grips.weak_from_this(),
@@ -618,7 +618,7 @@ auto attach_grips(scene::Scene& display, Grips& grips, rasm_rhino_handle list, c
         .object = found.ModelObjectId(),
         .token = grips.allocate_token()
     };
-    return scene::add_host(display, [&](rasm_rhino_handle) {
+    return scene::add_host(display, [&](rhino_handle) {
         grips.reserve_owner();
         auto grips_host = std::make_unique<Grips_host>(owner, grips.weak_from_this());
         return Defined_grips::enable(found, owner, grips.id(), now).transform([&](CRhinoObjectGrips&) {
@@ -630,7 +630,7 @@ auto attach_grips(scene::Scene& display, Grips& grips, rasm_rhino_handle list, c
 
 }
 
-auto attach_grips(scene::Scene& display, Grips& grips, rasm_rhino_handle list, rasm_rhino_object object, scene::Clock::time_point now) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+auto attach_grips(scene::Scene& display, Grips& grips, rhino_handle list, rhino_object object, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error> {
     return values::build_from(
         [&](const std::shared_ptr<scene::List>&, const CRhinoObject& found) { return attach_grips(display, grips, list, found, now); }, display.lists.find(list), values::object_of(object));
 }

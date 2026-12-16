@@ -8,7 +8,6 @@ using Rasm.UI.Layout;
 using Rasm.UI.Parts;
 using Rasm.UI.Typography;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.UI.Input;
 
@@ -130,11 +129,16 @@ public sealed partial class Act {
     internal bool Activates { get; }
     internal Seq<Shortcut> Keys { get; }
 
+    private static readonly Lazy<HashMap<KeyName, Seq<(KeyModifiers Modifiers, Act Act)>>> s_bindings = new(static () =>
+        toHashMap(toSeq(Items).Bind(act => act.Keys.Map(chord => (Key: Shortcut.Canonical(chord.Key), chord.Modifiers, Act: act)))
+            .GroupBy(static chord => chord.Key)
+            .Select(static group => (group.Key, toSeq(group.OrderByDescending(static chord => int.PopCount((int)chord.Modifiers))
+                .Select(static chord => (chord.Modifiers, chord.Act))).Strict()))));
+
     public static Option<Act> Of(KeyName key, KeyModifiers modifiers)
-        => toSeq(toSeq(Items)
-                .Bind(act => act.Keys.Filter(chord => chord.Struck(key, modifiers & chord.Modifiers)).Map(chord => (Act: act, Held: int.PopCount((int)chord.Modifiers))))
-                .MaxItemsBy(static struck => struck.Held))
-            .Head.Map(static struck => struck.Act);
+        => s_bindings.Value.Find(Shortcut.Canonical(key))
+            .Bind(chords => chords.Find(chord => modifiers.HasFlag(chord.Modifiers)))
+            .Map(static chord => chord.Act);
 
     private static Shortcut.Pressed Chord(KeyName key, KeyModifiers held = KeyModifiers.None) => new(key) { Modifiers = held };
 }

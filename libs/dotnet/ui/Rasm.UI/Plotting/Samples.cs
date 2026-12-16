@@ -30,7 +30,7 @@ public sealed class Samples : IInterpolated<Samples> {
         });
         _ordered = new(() => [.. MemoryMarshal.ToEnumerable(values).Where(float.IsFinite).Select(static value => (double)value).Order()]);
         _levels = new(() => toSeq(SuperEnumerable.Generate(Coarsened(values, values), static level => Coarsened(level.Low, level.High)).TakeWhile(static level => level.Low.Length > 1)).Strict());
-        _reach = new(() => Reach.Of(Runs((0, values.Length)).Map(run => Spread(run.Start, run.End, _levels.Value.Count - 1)).Fold((Low: float.PositiveInfinity, High: float.NegativeInfinity), Joined), values));
+        _reach = new(() => Reach.Measured(values));
     }
 
     public ReadOnlyMemory<float> Values { get; }
@@ -82,11 +82,12 @@ public sealed class Samples : IInterpolated<Samples> {
     internal Option<Datum> Nearest(AxisRange domain, float across)
         => DatumAt(domain, int.Clamp(int.CreateSaturating(Math.Round(Position(domain, across), MidpointRounding.ToEven)), 0, int.Max(0, Values.Length - 1)));
 
-    internal Option<Datum> Settled(AxisRange domain, int target, int sign)
-        => (sign, DatumAt(domain, System.Array.IndexOf(_finite.Value, value: true, target)), DatumAt(domain, System.Array.LastIndexOf(_finite.Value, value: true, target))) switch {
-            ( > 0, var after, var before) => after | before,
-            (_, var after, var before) => before | after,
-        };
+    internal Option<Datum> Settled(AxisRange domain, int target, int sign) {
+        int start = int.Clamp(target, 0, int.Max(0, Values.Length - 1));
+        Option<Datum> After() => DatumAt(domain, System.Array.IndexOf(_finite.Value, true, start));
+        Option<Datum> Before() => DatumAt(domain, System.Array.LastIndexOf(_finite.Value, true, start));
+        return Values.IsEmpty ? None : sign > 0 ? After() || Before() : Before() || After();
+    }
 
     internal (int Start, int End) Visible(PlotPlane plane, AxisRange domain) {
         (double first, double last) = (Position(domain, plane.Value(PhysicalAxis.Horizontal, 0f)), Position(domain, plane.Value(PhysicalAxis.Horizontal, 1f)));
@@ -98,14 +99,14 @@ public sealed class Samples : IInterpolated<Samples> {
         => int.Clamp(int.CreateSaturating(Math.Abs(Position(domain, plane.Value(PhysicalAxis.Horizontal, 1f)) - Position(domain, plane.Value(PhysicalAxis.Horizontal, 0f)))), 0, Values.Length);
 
     internal Seq<(int Start, int End)> Runs((int Start, int End) window) {
-        int end = int.Min(window.End, Values.Length);
+        int end = int.Clamp(window.End, 0, Values.Length);
         int Next(int from, bool finite) => System.Array.IndexOf(_finite.Value, finite, from, end - from) switch { < 0 => end, var at => at };
         (int Start, int End) Run(int from) {
             int start = Next(from, finite: true);
             return (start, Next(start, finite: false));
         }
 
-        return toSeq(SuperEnumerable.Generate(Run(int.Min(window.Start, end)), run => Run(run.End)).TakeWhile(static run => run.Start < run.End)).Strict();
+        return toSeq(SuperEnumerable.Generate(Run(int.Clamp(window.Start, 0, end)), run => Run(run.End)).TakeWhile(static run => run.Start < run.End)).Strict();
     }
 
     internal Seq<Vector2[]> Decimated(PlotPlane plane, AxisRange domain, float columns, Seq<(int Start, int End)> runs)
@@ -187,19 +188,31 @@ public sealed record Reach {
 
     public AxisRange Rounded => ((Cuts(Tenth) is [var low, .., var high] ? AxisRange.Validated(low, high).ToOption() : None) || Range).IfNone(AxisRange.Unit);
 
-    public static Reach Of(params ReadOnlySpan<float> values) => new Samples(values.ToArray()).Reach;
+    public static Reach Of(params ReadOnlySpan<float> values)
+        => values switch {
+            [] => Empty,
+            [var value] => float.IsFinite(value) ? new(value, value, value > 0f ? value : float.PositiveInfinity) : Empty,
+            [var first, var second] when float.IsFinite(first) && float.IsFinite(second) => new(float.Min(first, second), float.Max(first, second),
+                float.Min(first > 0f ? first : float.PositiveInfinity, second > 0f ? second : float.PositiveInfinity)),
+            _ => Measured(values.ToArray()),
+        };
 
     public Reach Joined(Reach other) => new(float.Min(_low, other._low), float.Max(_high, other._high), float.Min(_least, other._least));
 
     internal Seq<float> Cuts(float share)
         => (from range in Range
-            from nice in Axis.Nice(share * range.Span)
-            let first = Math.Floor(MathF.BitIncrement(range.Low) / nice.Step)
-            let count = (int)(Math.Ceiling(MathF.BitDecrement(range.High) / nice.Step) - first)
-            select toSeq(Enumerable.Range(0, count + 1).Select(index => (float)((first + index) * nice.Step)).ToArray())).IfNone([]);
+            from nice in Axis.Nice(float.Max(share * range.Span, float.Max(float.BitIncrement(range.Low) - range.Low, range.High - float.BitDecrement(range.High))))
+            let first = Math.Floor(range.Low / nice.Step)
+            let count = Math.Ceiling(range.High / nice.Step) - first
+            where count is > 0d and < int.MaxValue
+            select toSeq(Enumerable.Range(0, (int)count + 1)
+                .Select(index => float.CreateSaturating(double.Clamp((first + index) * nice.Step, -float.MaxValue, float.MaxValue))).Distinct()).Strict()).IfNone([]);
 
-    internal static Reach Of((float Low, float High) spread, ReadOnlyMemory<float> values)
-        => new(spread.Low, spread.High, spread.Low > 0f ? spread.Low : MemoryMarshal.ToEnumerable(values).Where(static value => value is > 0f and < float.PositiveInfinity).DefaultIfEmpty(float.PositiveInfinity).Min());
+    internal static Reach Measured(ReadOnlyMemory<float> values)
+        => MemoryMarshal.ToEnumerable(values).Where(float.IsFinite).Aggregate(
+            (Low: float.PositiveInfinity, High: float.NegativeInfinity, Least: float.PositiveInfinity),
+            static (range, value) => (float.Min(range.Low, value), float.Max(range.High, value), value > 0f ? float.Min(range.Least, value) : range.Least),
+            static range => new Reach(range.Low, range.High, range.Least));
 }
 
 [ComplexValueObject(SkipFactoryMethods = true)]

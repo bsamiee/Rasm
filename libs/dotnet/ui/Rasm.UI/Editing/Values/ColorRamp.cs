@@ -1,7 +1,6 @@
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using SkiaSharp;
-using SuperLinq;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 
@@ -17,7 +16,7 @@ public closed record ColorRamp {
 
     public Seq<Stop> Stops {
         get;
-        private protected init => (field, Segments) = (value, toSeq(value.AsEnumerable().Window(2, static pair => (Low: pair[0], High: pair[1]))).Strict());
+        private protected init => (field, Segments) = (value, value.Zip(value.Skip(1), static (low, high) => (low, high)).Strict());
     }
 
     private protected Seq<(Stop Low, Stop High)> Segments { get; private init; }
@@ -49,7 +48,7 @@ public closed record ColorRamp {
 
     private static Option<Seq<(Fraction At, SKColorF Color)>> Subdivided(Seq<Fraction> knots, Func<Fraction, Option<SKColorF>> color, ColourSpace blend)
         => from resolved in knots.Traverse(at => color(at).Map(held => new Sample(at, held, held.ToUnicolour()))).As()
-           from segments in toSeq(resolved.AsEnumerable().Window(2, static pair => (Low: pair[0], High: pair[1]))).Traverse(pair => Split(color, blend, pair.Low, pair.High).Map(inner => inner.Add(pair.High))).As()
+           from segments in resolved.Zip(resolved.Skip(1), static (low, high) => (Low: low, High: high)).Traverse(pair => Split(color, blend, pair.Low, pair.High).Map(inner => inner.Add(pair.High))).As()
            select (resolved.Take(1) + segments.Flatten()).Map(static sample => (sample.At, sample.Color));
 
     private static Option<Seq<Sample>> Split(Func<Fraction, Option<SKColorF>> color, ColourSpace blend, Sample low, Sample high)
@@ -105,7 +104,8 @@ public closed record ColorRamp {
 
         public override Option<ColorValue> At(Fraction at) => new ColorValue.Fixed(Map.Map((float)at));
 
-        internal override Option<ColorValue> Valued(double value) => new ColorValue.Fixed(Map.MapWithClipping(value, Under.ValueUnsafe(), Over.ValueUnsafe()));
+        internal override Option<ColorValue> Valued(double value) => new ColorValue.Fixed(Map.MapWithClipping(value, Under.Match<Unicolour?>(Some: identity, None: static () => null),
+            Over.Match<Unicolour?>(Some: identity, None: static () => null)));
 
         private static Seq<Stop> Sampled(Colourmap map)
             => Subdivided([Fraction.MinValue, Fraction.MaxValue], at => Some(map.Map((float)at).ToSKColorF()), ColourSpace.Rgb).ToSeq().Flatten()

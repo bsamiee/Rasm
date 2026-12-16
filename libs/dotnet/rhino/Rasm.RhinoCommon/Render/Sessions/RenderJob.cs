@@ -24,9 +24,9 @@ namespace Rasm.RhinoCommon.Render.Sessions;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum RegionOutput {
-    Window = (int)rasm_rhino_render_region_output.window,
-    Viewport = (int)rasm_rhino_render_region_output.viewport,
-    Enlarged = (int)rasm_rhino_render_region_output.enlarged,
+    Window = (int)rhino_render_region_output.window,
+    Viewport = (int)rhino_render_region_output.viewport,
+    Enlarged = (int)rhino_render_region_output.enlarged,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -139,7 +139,7 @@ public sealed unsafe record RenderJob {
            let view = View.IfNone(new RenderView.Active())
            from camera in new CameraSource.Rendered().Read(doc)
            from extent in RenderFraming.Extent.Read(doc)
-           let padded = camera.Sized(extent).Overscanned(Overscan)
+           from padded in IO.lift(camera.Sized(extent).Overscanned(Overscan))
            from value in RenderSettingsSource.Within(doc, [.. Activated(view), new RenderSize.Fixed(padded.Padded.Pixels).Chosen],
                padded.Padded.Within(doc, view.Target, Rendered(doc, Some(padded.DataWindow), finished)))
            select value;
@@ -212,8 +212,8 @@ public sealed unsafe record RenderJob {
            from session in IO.lift(after.Map(static held => held.Id).Filter(id => before.ForAll(prior => prior.Id != id)).ToFin(Fault.Of(RhinoReason.Declined, Renderer)))
            select session;
 
-    private rasm_rhino_render_request Request(Guid renderer, uint view, Rectangle area, RegionOutput output)
-        => new() { renderer = renderer, area = area, view = view, output = (rasm_rhino_render_region_output)output, preview = Preview, scripted = Mode is RunMode.Scripted };
+    private rhino_render_request Request(Guid renderer, uint view, Rectangle area, RegionOutput output)
+        => new() { renderer = renderer, area = area, view = view, output = (rhino_render_region_output)output, preview = Preview, scripted = Mode is RunMode.Scripted };
 
-    private static rasm_rhino_status Called(uint document, rasm_rhino_render_request request, uint* result) => HostNative.rasm_rhino_render_start(document, &request, result);
+    private static rhino_status Called(uint document, rhino_render_request request, uint* result) => HostNative.rhino_render_start(document, &request, result);
 }

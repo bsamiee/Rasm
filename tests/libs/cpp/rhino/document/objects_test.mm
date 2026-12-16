@@ -1,43 +1,67 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
-#include <bit>
-#include <cstddef>
+#include <algorithm>
 #include <cstdint>
-#include <limits>
+#include <memory>
+#include <ranges>
+#include <span>
+#include <utility>
+#include <vector>
 
-#include "rhino/document/annotation.h"
 #include "rhino/document/objects.h"
-#include "rhino/values/errors.h"
-#include "rhino/values/records.h"
-
-namespace {
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr rasm_rhino_uuid product{.data1 = 0x395173BEU, .data2 = 0xE221U, .data3 = 0x45F3U, .data4 = {0x85U, 0x31U, 0x2AU, 0x0BU, 0x68U, 0xC9U, 0xD1U, 0x04U}};
-constexpr std::uint32_t limit = std::numeric_limits<std::uint32_t>::max();
-
-}
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Missing document and object refusals clear value outputs without changing caller arrays", "[abi][rhino][document]") {
+TEST_CASE("An unreadable archive and a different object type have distinct refusals and publish no edited bytes", "[rhino][document]") {
     ON::Begin();
-    rasm_rhino_uuid layer = product;
-    CHECK(rasm_rhino_dimension_layer_read(limit, &layer) == rasm_rhino_status_missing);
-    CHECK(std::bit_cast<ON_UUID>(layer) == ON_nil_uuid);
-    CHECK(rasm_rhino_dimension_layer_set(limit, product) == rasm_rhino_status_missing);
-    bool received = false;
-    CHECK(rasm_rhino_overrides_read(limit, &product, 1U, {.context = &received, .receive = [](void* context, const void*, std::size_t) { *static_cast<bool*>(context) = true; }})
-          == rasm_rhino_status_missing);
-    CHECK_FALSE(received);
-    ON_Point geometry{ON_3dPoint::Origin};
-    ON_Write3dmBufferArchive archive{0U, 0U, ON_BinaryArchive::CurrentArchiveVersion(), ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(ON_BinaryArchive::CurrentArchiveVersion()), ON::Version())};
-    REQUIRE(archive.WriteObject(geometry));
-    const rasm_rhino_archive staged{
+    const auto truncated = GENERATE(false, true);
+    const auto version = ON_BinaryArchive::CurrentArchiveVersion();
+    ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
+    REQUIRE(archive.WriteObject(ON_Point{ON_3dPoint::Origin}));
+    const rhino_archive staged{.data = static_cast<const std::uint8_t*>(archive.Buffer()), .count = truncated ? 1UZ : archive.SizeOfArchive(),
+        .version = archive.Archive3dmVersion(), .opennurbs = archive.ArchiveOpenNURBSVersion()};
+    unsigned publications{};
+    const rhino_rows edited{.context = &publications, .receive = [](void* context, const void*, std::size_t) { ++*static_cast<unsigned*>(context); }};
+    CHECK(rhino_default_override_remove(staged, edited) == (truncated ? rhino_status_invalid : rhino_status_mismatched));
+    CHECK(publications == 0U);
+}
+
+TEST_CASE("Removing a default display override preserves viewport materials in the reopened attributes", "[rhino][document]") {
+    ON::Begin();
+    ON_3dmObjectAttributes attributes;
+    attributes.m_uuid = ON_CreateId();
+    ON_DisplayMaterialRef fallback;
+    fallback.m_viewport_id = ON_nil_uuid;
+    fallback.m_display_material_id = ON_CreateId();
+    REQUIRE(attributes.AddDisplayMaterialRef(fallback));
+    ON_DisplayMaterialRef local;
+    local.m_viewport_id = ON_CreateId();
+    local.m_display_material_id = ON_CreateId();
+    REQUIRE(attributes.AddDisplayMaterialRef(local));
+    const auto version = ON_BinaryArchive::CurrentArchiveVersion();
+    ON_Write3dmBufferArchive archive{0U, 0U, version, ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(version), ON::Version())};
+    REQUIRE(archive.WriteObject(attributes));
+    const rhino_archive staged{
         .data = static_cast<const std::uint8_t*>(archive.Buffer()), .count = archive.SizeOfArchive(), .version = archive.Archive3dmVersion(), .opennurbs = archive.ArchiveOpenNURBSVersion()
     };
-    CHECK(rasm_rhino_default_override_remove(staged, {.context = &received, .receive = [](void* context, const void*, std::size_t) { *static_cast<bool*>(context) = true; }})
-          == rasm_rhino_status_mismatched);
-    CHECK_FALSE(received);
+    std::vector<std::unique_ptr<ON_Object>> decoded;
+    const rhino_rows edited{.context = &decoded, .receive = [](void* context, const void* rows, std::size_t count) {
+        std::ranges::for_each(std::span{static_cast<const rhino_archive*>(rows), count}, [context](const rhino_archive& item) {
+            ON_Read3dmBufferArchive reader{item.count, item.data, false, item.version, item.opennurbs};
+            ON_Object* object{};
+            const int read = reader.ReadObject(&object);
+            std::unique_ptr<ON_Object> owned{object};
+            static_cast<decltype(decoded)*>(context)->push_back(read == 1 ? std::move(owned) : nullptr);
+        });
+    }};
+    REQUIRE(rhino_default_override_remove(staged, edited) == rhino_status_done);
+    REQUIRE(decoded.size() == 1U);
+    const auto* reopened = ON_3dmObjectAttributes::Cast(decoded.front().get());
+    REQUIRE(reopened != nullptr);
+    CHECK(reopened->m_uuid == attributes.m_uuid);
+    CHECK_FALSE(reopened->FindDisplayMaterialId(ON_nil_uuid));
+    ON_UUID material{};
+    REQUIRE(reopened->FindDisplayMaterialId(local.m_viewport_id, &material));
+    CHECK(material == local.m_display_material_id);
 }

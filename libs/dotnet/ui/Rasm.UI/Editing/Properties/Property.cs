@@ -33,43 +33,63 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     public Option<Func<TState, T>> Default { get; init; }
 
     public Bound<T> In(Snapshot<TState> state) {
-        Seq<Option<T>> held = state.Targets.Map(Read).Distinct().Strict();
-        return new(
-            Key, Name,
-            held.Count switch {
-                1 => held.Head.Bind(static value => value),
-                _ => None,
-            },
-            edit => state.Edited(this, edit.In(Read, (target, value) => Written(target, value) | Stopped(state.Targets, target, value)))) {
+        Seq<Option<T>> values = state.Targets.Map(Read).Strict();
+        Option<TState> first = state.Targets.Head;
+        Option<T> value = values.Head.Bind(static item => item);
+        bool mixed = values.Exists(item => item != value);
+        return new(Key, Name, mixed ? None : value, edit => {
+            Edit<TState> lifted = edit.In(Read, (target, next) => Written(target, next, state.Targets, edit.Phase));
+            return state.Edited(this, edit.Phase == EditPhase.Preview
+                ? lifted with { Border = Some(edit.In(Read, (target, next) => {
+                    Domain<T> domain = Domain(target);
+                    return Applied(target, domain, domain.Nearest(next).At);
+                }).Change) }
+                : lifted);
+        }) {
             Help = Help,
             Settable = Write.IsSome && !state.Locked.Exists(Key.Within),
-            Mixed = held.Count > 1,
+            Mixed = mixed,
             Refused = state.Refused.Find(Key),
             Format = state.Format,
-            Domain = state.Targets.Head.Map(Domain).IfNone(() => new Domain<T>.Any()),
-            Default = state.Default.Bind(Read) || state.Targets.Head.Filter(target => Read(target).IsSome).Bind(target => Default.Map(rest => rest(target))),
+            Domain = first.Map(Domain).IfNone(() => new Domain<T>.Any()),
+            Default = state.Default.Bind(Read) || value.Bind(_ => first.Bind(target => Default.Map(rest => rest(target)))),
         };
     }
 
-    public Fin<TState> Written(TState state, T value)
+    public Fin<TState> Written(TState state, T value) => Applied(state, Domain(state), value);
+
+    private Fin<TState> Applied(TState state, Domain<T> domain, T value)
         => from write in Write.ToFin(Fault.Of(UIReason.Derived, Key))
-           from held in Domain(state).Admitted(value)
+           from held in domain.Admitted(value)
            from next in write(state, held)
            select next;
 
-    private Fin<TState> Stopped(Seq<TState> targets, TState target, T value)
-        => from taken in targets.Map(other => Domain(other).Admitted(value)).Fold(Domain(target).Admitted(value), static (held, next) => held | next)
-           from next in Written(target, Domain(target).Nearest(value).At)
-           select next;
+    private Fin<TState> Written(TState target, T value, Seq<TState> targets, EditPhase phase) {
+        Domain<T> domain = Domain(target);
+        return phase != EditPhase.Preview && targets.Count > 1 && domain is Domain<T>.Measured
+            && domain.Nearest(value) is { Refusal.IsSome: true } stop && targets.Exists(other => Domain(other).Admitted(value).IsSucc)
+            ? Applied(target, domain, stop.At)
+            : Applied(target, domain, value);
+    }
 
     public override string Said(TState state, QuantityFormat format)
-        => Read(state).Map(value => string.Join(", ", Seq($"{Name} {Domain(state).Written(format, value)}") + Domain(state).LandmarkAt(value).Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq())).IfNone(Name);
+        => Read(state).Map(value => {
+            Domain<T> domain = Domain(state);
+            return string.Join(", ", Seq($"{Name} {domain.Written(format, value)}") + domain.LandmarkAt(value).Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq());
+        }).IfNone(Name);
 
     public override Option<Fin<TState>> Changed(TState state, Func<double, double> change)
         => from value in Read(state)
            from number in Domain<T>.Number(value)
            from made in Domain<T>.Numbered(Some(value), change(number))
            select made.Bind(held => Written(state, Domain(state).Nearest(held).At));
+
+    public Property<TState, TOther> Mapped<TOther>(Func<T, TOther> read, Func<TOther, Fin<T>> write) where TOther : notnull
+        => new(Key, Name, state => Read(state).Map(read)) {
+            Help = Help,
+            Write = Write.Map<Func<TState, TOther, Fin<TState>>>(_ => (state, value) => write(value).Bind(original => Written(state, original))),
+            Default = Default.Map<Func<TState, TOther>>(rest => state => read(rest(state))),
+        };
 
     public Property<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull
         => new(Key, Name, outer => read(outer).Bind(Read)) {

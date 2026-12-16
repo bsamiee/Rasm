@@ -1,5 +1,8 @@
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Parts;
+using Rasm.UI.Typography;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using SuperLinq;
@@ -38,6 +41,15 @@ internal sealed record Keyboard {
             false => this with { Focus = next },
         };
 
+    internal Part Editing(PartOwner owner)
+        => owner.Part is Part.Enter entry && Entering.Exists(session => session.Field == new Key.Path(owner.Path))
+            ? Entering.Map(session => (Part)(entry with {
+                Text = entry.Text with { Value = Some(session.Selection.Text) },
+                Selection = Some(new Bound<TextSelection>(entry.Text.Key, entry.Text.Name, Some(session.Selection),
+                    edit => entry.Selection.Map(selection => selection.Edited(edit)).IfNone(unitIO))),
+            })).IfNone(owner.Part)
+            : owner.Part;
+
     internal Keyboard Entered(Option<Track> track) => this with { Entering = track.Bind(static held => held.Entering) | Entering };
 
     internal (Keyboard Next, Seq<IO<Unit>> Effects) Committed
@@ -54,6 +66,6 @@ internal sealed record Keyboard {
                                                   select held with { Node = lead }).IfNone(held))
             .Filter(held => AccessibilityTree.Presents(map, held.Node)
             && (map.Owner(held.Node).IsSome || map.ScrollerAt(held.Node).IsSome || triggered.Exists(view => view.Anchor == held.Node)));
-        return this with { Focus = focus, Entering = Entering.Filter(session => focus.Exists(held => held.Node.Head == Some(session.Pane))) };
+        return this with { Focus = focus, Entering = Entering.Filter(session => focus.Exists(held => map.Owner(held.Node).Exists(owner => session.Field == new Key.Path(owner.Path)))) };
     }
 }

@@ -31,7 +31,10 @@ public closed record ThrustSubject {
     // --- [RUN]
 
     public IO<ThrustSection> Run(Conditions conditions)
-        => IO.lift(Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, this))
+        => IO.lift(Fault.Unless(Density is >= 0d and < double.PositiveInfinity && (this switch {
+                Ring ring => ring.Blocks is > 0 and < int.MaxValue,
+                Solids solids => solids.Blocks.Count >= 2,
+            }), RhinoReason.OutOfRange, this))
             .Bind(_ => this switch {
                 Ring ring => Ringed(conditions, ring),
                 Solids solids => Stacked(conditions, solids),
@@ -40,20 +43,22 @@ public closed record ThrustSubject {
 
     private IO<ThrustSection> Ringed(Conditions conditions, Ring ring)
         => Products.OnGeometry([ring.Intrados, ring.Extrados],
-            from frame in IO.lift(ring.Intrados.TryGetPlane(out Plane plane, conditions.Tolerances.Absolute) && ring.Extrados.IsInPlane(plane, conditions.Tolerances.Absolute)
+            from frame in IO.lift(() => ring.Intrados.TryGetPlane(out Plane plane, conditions.Tolerances.Absolute) && ring.Extrados.IsInPlane(plane, conditions.Tolerances.Absolute)
                     && plane.ZAxis.IsPerpendicularTo(Vector3d.ZAxis, conditions.Tolerances.Angle)
                 ? Upright(ring.Intrados.PointAtStart, Vector3d.CrossProduct(plane.ZAxis, Vector3d.ZAxis))
                 : Fault.Of(RhinoReason.Mismatched, (ring.Intrados.ObjectType, ring.Extrados.ObjectType)))
-            let fractions = toSeq(Generate.LinearSpaced(ring.Blocks + 1, 0d, 1d))
+            let spacing = new Spacing.Lengths(toSeq(Generate.LinearSpaced(ring.Blocks + 1, 0d, 1d)))
             let reversed = ring.Intrados.PointAtStart.DistanceTo(ring.Extrados.PointAtStart) > ring.Intrados.PointAtStart.DistanceTo(ring.Extrados.PointAtEnd)
-            from stations in IO.lift((new Spacing.Lengths(fractions).On(conditions.Tolerances, ring.Intrados), new Spacing.Lengths(fractions).On(conditions.Tolerances, ring.Extrados))
+            from stations in IO.lift((spacing.On(conditions.Tolerances, ring.Intrados), spacing.On(conditions.Tolerances, ring.Extrados))
                 .Apply((inner, outer) => inner.Zip(reversed ? outer.Rev() : outer).Strict())
                 .As()
                 .Bind(found => Fault.Unless(found.Count == ring.Blocks + 1, RhinoReason.Declined, ring.Blocks).Map(_ => found)))
-            from regions in Products.Acquired(Products.Transfer(stations.Zip(stations.Tail).Map(block => Region(conditions, ring, block.First, block.Second))))
+            let ends = stations.Map(station => (Inner: ring.Intrados.PointAt(station.First), Outer: ring.Extrados.PointAt(station.Second))).Strict()
+            from joints in Products.Acquired(Products.Transfer(ends.Map(end => Products.Of(() => new LineCurve(end.Inner, end.Outer)))))
+            from regions in Products.Each(stations.Zip(stations.Tail).Map((block, index) => Region(conditions, ring, block.First, block.Second, joints[index], joints[index + 1])))
             from report in Products.Acquired(MassProperties.Area.Run(conditions, regions.Map(static region => new MassSubject(region))))
             from section in IO.lift(Sectioned(conditions, frame,
-                stations.Map(station => new Joint(Planar(frame, ring.Intrados.PointAt(station.First)), Planar(frame, ring.Extrados.PointAt(station.Second)))),
+                ends.Map(end => new Joint(Planar(frame, end.Inner), Planar(frame, end.Outer))),
                 report.Parts.Map(static parts => (parts[0].Area, parts[0].Centroid))))
             select section);
 
@@ -62,7 +67,7 @@ public closed record ThrustSubject {
             from report in Products.Acquired(MassProperties.Volume.Run(conditions, solids.Blocks.Map(static block => new MassSubject(block))))
             let masses = report.Parts.Map(static parts => (parts[0].Volume, parts[0].Centroid)).Strict()
             from frame in IO.lift(Upright(masses[0].Centroid, masses[^1].Centroid - masses[0].Centroid))
-            from outlines in Products.Acquired(Products.Transfer(solids.Blocks.Map((block, index) => Outline(conditions, frame, block, index))))
+            from outlines in Products.Each(solids.Blocks.Map((block, index) => Outline(conditions, frame, block, index)))
             from shared in Products.Each(outlines.Zip(outlines.Tail).Map((pair, index) => new CurveCrossing.WithCurve(pair.Second).Run(conditions, pair.First)
                 .Bind(found => IO.lift(Shared(found, index + 1)))))
             from first in Springing(conditions, outlines[0], shared[0], 0)
@@ -79,28 +84,26 @@ public closed record ThrustSubject {
             select section);
 
     private Fin<ThrustSection> Sectioned(Conditions conditions, Plane frame, Seq<Joint> joints, Seq<(double Measure, Point3d Centroid)> masses)
-        => from weights in masses.Map(mass => Load.Weight(mass.Measure, Planar(frame, mass.Centroid), Density)).Traverse(identity).As()
+        => from weights in masses.Traverse(mass => Load.Weight(mass.Measure, Planar(frame, mass.Centroid), Density)).As()
            from placed in Loads.Traverse(load => Conversions.Within(load.Block, masses.Count)).As()
-           from ring in MasonryRing.Validated(joints, weights.Map((weight, block) => weight.Cons(Loads
-                       .Filter(load => load.Block == block)
-                       .Map(load => new Load(Planar(frame, load.At), Planar(frame, load.Force))))),
+           let applied = Loads.ToLookup(static load => load.Block, load => new Load(Planar(frame, load.At), Planar(frame, load.Force)))
+           from ring in MasonryRing.Validated(joints, weights.Map((weight, block) => weight.Cons(toSeq(applied[block]))),
                    conditions.Tolerances.Absolute)
            select new ThrustSection(frame, ring);
 
     // --- [SECTIONS]
 
-    private static IO<Curve> Region(Conditions conditions, Ring ring, (double Intrados, double Extrados) start, (double Intrados, double Extrados) end)
+    private static IO<Curve> Region(Conditions conditions, Ring ring, (double Intrados, double Extrados) start, (double Intrados, double Extrados) end, Curve opening, Curve closing)
         => from intrados in Products.Acquired(Products.Of(() => ring.Intrados.Trim(start.Intrados, end.Intrados)))
            from extrados in Products.Acquired(Products.Of(() => ring.Extrados.Trim(double.Min(start.Extrados, end.Extrados), double.Max(start.Extrados, end.Extrados))))
-           from opening in Products.Acquired(Products.Of<Curve>(() => new LineCurve(ring.Intrados.PointAt(start.Intrados), ring.Extrados.PointAt(start.Extrados))))
-           from closing in Products.Acquired(Products.Of<Curve>(() => new LineCurve(ring.Intrados.PointAt(end.Intrados), ring.Extrados.PointAt(end.Extrados))))
            from joined in Products.Acquired(Products.Many(() => Curve.JoinCurves([intrados, closing, extrados, opening], conditions.Tolerances.Absolute)))
            from region in IO.lift(joined is [{ IsClosed: true } only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Declined, (start, end, joined.Count)))
            select region;
 
     private static IO<Curve> Outline(Conditions conditions, Plane frame, Brep block, int index)
-        => from cut in Products.Acquired(Products.Many(() => Intersection.BrepPlane(block, frame, conditions.Tolerances.Absolute, out Curve[] curves, out _) ? curves : null))
-           from joined in Products.Acquired(Products.Many(() => Curve.JoinCurves(cut, conditions.Tolerances.Absolute)))
+        => from answer in IO.lift(() => (Accepted: Intersection.BrepPlane(block, frame, conditions.Tolerances.Absolute, true, out Curve[] curves, out _), Curves: curves))
+           from joined in Products.Acquired(Products.Many(() => answer.Curves, minimum: 0))
+           from cut in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, frame, index))
            from outline in IO.lift(joined is [{ IsClosed: true } only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Mismatched, joined.Count, index))
            select outline;
 
@@ -111,7 +114,7 @@ public closed record ThrustSubject {
                     CurveEvent.Touch => [],
                 })
                 .Strict() switch {
-            { IsEmpty: false } ends => ends.Bind(first => ends.Map(second => (First: first, Second: second))).MaxBy(static pair => pair.First.DistanceTo(pair.Second)),
+            { IsEmpty: false } ends => ends.Bind(first => ends.Map(second => (First: first, Second: second))).MaxBy(static pair => pair.First.DistanceToSquared(pair.Second)),
             _ => Fault.Of(RhinoReason.Missing, found.Events.Count, index),
         };
 

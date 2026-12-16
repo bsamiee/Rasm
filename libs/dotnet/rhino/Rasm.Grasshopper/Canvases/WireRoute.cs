@@ -13,7 +13,8 @@ namespace Rasm.Grasshopper.Canvases;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
-    private static readonly Atom<Option<WireRoute>> s_installed = Atom(Option<WireRoute>.None);
+    private static readonly Lock s_gate = new();
+    private static WireRoute? s_installed;
 
     public float Radius { get; init; }
     public Func<Option<(IParameter Source, IParameter Target)>, float, float> Opacity { get; init; } = static (_, _) => 1f;
@@ -25,9 +26,9 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     public static WireRoute Orthogonal(float stub = 60f, float flat = 3f, float slope = 0.01f)
         => new((source, target) => {
             float rise = Math.Abs(target.Y - source.Y);
-            float middle = (source.X + target.X) / 2f;
+            float middle = float.Lerp(source.X, target.X, 0.5f);
             float track = (rise - 2f * stub) switch {
-                >= 0f => (source.Y + target.Y) / 2f,
+                >= 0f => float.Lerp(source.Y, target.Y, 0.5f),
                 _ => Math.Max(source.Y, target.Y) + stub,
             };
             return (target.X >= source.X, rise < flat || rise < slope * (target.X - source.X)) switch {
@@ -39,19 +40,24 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
 
     // --- [INSTALLATION]
 
-    internal static WireRoute Installed => s_installed.Value.IfNone(Straight);
+    internal static WireRoute Installed => Volatile.Read(ref s_installed) ?? Straight;
 
     public IO<Unit> Install
-        => from free in IO.lift(() => Fault.Unless(WireShape.ShapeType is null, RhinoReason.Taken, WireShape.ShapeType))
-           from routed in Products.Acquired(
-               IO.lift(() => s_installed.Swap(_ => Some(this))).Bind(static _ => IO.lift(static () => WireShape.ShapeType = typeof(RoutedWire))),
-               static _ => when(
-                       IO.lift(static () => WireShape.ShapeType == typeof(RoutedWire)),
-                       IO.lift(static () => s_installed.Swap(static _ => None)).Bind(static _ => IO.lift(static () => WireShape.ShapeType = null)).Map(static _ => unit))
-                   .As()
-                   .Bind(static _ => Redrawn))
-           from redrawn in Redrawn
-           select unit;
+        => Products.Acquired(IO.lift(() => {
+            lock (s_gate) {
+                Type? current = WireShape.ShapeType;
+                return Fault.Unless(current is null && s_installed is null, RhinoReason.Taken, current ?? typeof(RoutedWire)).Map(_ => {
+                    WireShape.ShapeType = typeof(RoutedWire);
+                    Volatile.Write(ref s_installed, this);
+                    return unit;
+                });
+            }
+        }), _ => IO.lift(static () => {
+            lock (s_gate) {
+                Optional(WireShape.ShapeType).Filter(static type => type == typeof(RoutedWire)).Iter(static _ => WireShape.ShapeType = null);
+                Volatile.Write(ref s_installed, null);
+            }
+        }) >> Redrawn) >> Redrawn;
 
     private static IO<Unit> Redrawn => IO.lift(static () => Optional(Editor.Instance).Iter(static editor => editor.Canvas.ScheduleRedraw()));
 }
@@ -64,20 +70,30 @@ internal sealed class RoutedWire : WireShape {
 
     private readonly Polyline _line;
     private readonly float _opacity;
-    private readonly Lazy<PointF[][]> _solid;
-    private readonly Lazy<PointF[][]> _dashed;
+    private readonly Lazy<PointF[]> _solid;
+    private readonly Lazy<Seq<PointF[]>> _dashed;
 
     public RoutedWire(PointF source, PointF target) : this(WireRoute.Installed, source, target) { }
 
     internal RoutedWire(WireRoute route, PointF source, PointF target) : base(source, target) {
-        _line = (route.Path(source, target), route.Radius) switch {
-            ( { Count: > 2 } path, > 0f and var radius) => Filleted(path, radius),
-            var (path, _) => path,
-        };
-        _opacity = route.Opacity(Ends(source, target), (float)_line.Length);
-        _solid = new(() => [Points(_line)]);
-        _dashed = new(() => Dashed(_line));
-        Bounds = Boxed(_line.BoundingBox);
+        Polyline path = route.Path(source, target);
+        using Curve? curve = path.Count > 2 && route.Radius > 0f ? path.FilletCorners(path.CornerFillets(route.Radius)) : null;
+        using PolylineCurve? flat = curve?.ToPolyline(tolerance: 0.1, angleTolerance: 0d, minimumLength: 0d, maximumLength: 0d);
+        _line = flat?.ToPolyline() ?? path;
+        double length = _line.Length;
+        Option<(IParameter Source, IParameter Target)> ends =
+            from objects in Optional((Canvas.CurrentlyDrawingCanvas ?? Editor.Instance?.Canvas)?.Document?.Objects)
+            from start in Optional(objects.FindByOutlet(source))
+            from end in Optional(objects.FindByInlet(target))
+            select (start, end);
+        _opacity = route.Opacity(ends, (float)length);
+        _solid = new(() => Points(_line));
+        _dashed = new(() => {
+            double middle = _line.ParameterAtLength(length / 2d);
+            return [Points(_line.Trim(0d, middle)), Points(_line.Trim(middle, _line.SegmentCount).AsEnumerable().Reverse())];
+        });
+        BoundingBox bounds = _line.BoundingBox;
+        Bounds = RectangleF.FromSides((float)bounds.Min.X, (float)bounds.Min.Y, (float)bounds.Max.X, (float)bounds.Max.Y);
     }
 
     // --- [GEOMETRY]
@@ -89,26 +105,8 @@ internal sealed class RoutedWire : WireShape {
     public override float DistanceTo(PointF point) => _opacity > 0f ? Project(point).Distance(point) : float.PositiveInfinity;
 
     public override bool Intersects(RectangleF box)
-        => _opacity > 0f && Bounds.Intersects(box) && (box.Contains(Source) || toSeq(_line.GetSegments()).Exists(segment => new LineF(segment.From.ToPointF(), segment.To.ToPointF()).Intersect(box, out _, out _) > 0));
-
-    private static Polyline Filleted(Polyline path, float radius) {
-        using Curve curve = path.FilletCorners(path.CornerFillets(radius));
-        using PolylineCurve? flat = curve.ToPolyline(tolerance: 0.1, angleTolerance: 0d, minimumLength: 0d, maximumLength: 0d);
-        return Optional(flat).Map(static held => held.ToPolyline()).IfNone(path);
-    }
-
-    private static Option<(IParameter Source, IParameter Target)> Ends(PointF source, PointF target)
-        => from objects in Optional((Canvas.CurrentlyDrawingCanvas ?? Editor.Instance?.Canvas)?.Document?.Objects)
-           from start in Optional(objects.FindByOutlet(source))
-           from end in Optional(objects.FindByInlet(target))
-           select (start, end);
-
-    private static PointF[][] Dashed(Polyline line) {
-        double middle = line.ParameterAtLength(line.Length / 2d);
-        return [Points(line.Trim(0d, middle)), Points(line.Trim(middle, line.Count - 1).AsEnumerable().Reverse())];
-    }
-
-    private static RectangleF Boxed(BoundingBox box) => RectangleF.FromSides((float)box.Min.X, (float)box.Min.Y, (float)box.Max.X, (float)box.Max.Y);
+        => _opacity > 0f && Bounds.Intersects(box) && (box.Contains(Source) || box.Contains(Target) ||
+            Enumerable.Range(0, _line.SegmentCount).Any(at => new LineF(_line[at].ToPointF(), _line[at + 1].ToPointF()).Intersect(box, out _, out _) > 0));
 
     private static PointF[] Points(IEnumerable<Point3d> line) => [.. line.Select(static point => point.ToPointF())];
 
@@ -116,13 +114,16 @@ internal sealed class RoutedWire : WireShape {
 
     public override void Draw(Graphics graphics, Pen edge) {
         using Pen? faded = _opacity is > 0f and < 1f && edge.Brush is SolidBrush solid
-            ? new(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) { DashStyle = edge.DashStyle, LineCap = edge.LineCap, LineJoin = edge.LineJoin, MiterLimit = edge.MiterLimit }
+            ? new(solid.Color.WithA(solid.Color.A * _opacity), edge.Thickness) {
+                DashStyle = edge.DashStyle, LineCap = edge.LineCap, LineJoin = edge.LineJoin, MiterLimit = edge.MiterLimit,
+            }
             : null;
-        Seq<PointF[]> runs = _opacity switch {
-            <= 0f => [],
-            _ when edge.DashStyle is { IsSolid: false } => toSeq(_dashed.Value),
-            _ => toSeq(_solid.Value),
+        Pen ink = faded ?? edge;
+        Seq<PointF[]> runs = (_opacity, ink.DashStyle) switch {
+            (> 0f, { IsSolid: false }) => _dashed.Value,
+            (> 0f, _) => [_solid.Value],
+            _ => [],
         };
-        runs.Iter(run => graphics.DrawLines(faded ?? edge, run));
+        runs.Iter(run => graphics.DrawLines(ink, run));
     }
 }

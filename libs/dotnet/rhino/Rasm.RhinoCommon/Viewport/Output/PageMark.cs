@@ -1,5 +1,6 @@
 using System.Drawing;
 using Rasm.Drafting;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -39,6 +40,8 @@ public closed record PageMark {
                 from drawn in IO.lift(() => page.Pdf.DrawText(page.Number, words, at.X, at.Y, (float)text.Height.DtpPoints.ToDouble(), text.Font, text.Fill, edge.Color,
                     (float)edge.Width.DtpPoints.ToDouble(), (float)double.RadiansToDegrees(text.Rotation), text.Horizontal, text.Vertical))
                 select drawn,
+            Line { Rest.IsEmpty: true, Fill.IsNone: true } line => IO.lift(() => page.Pdf.DrawLine(
+                page.Number, page.Placed(line.Start), page.Placed(line.Next), line.Stroke, page.Dots(line.Width))),
             Line line => IO.lift(() => page.Pdf.DrawPolyline(
                 page.Number, [page.Placed(line.Start), page.Placed(line.Next), .. line.Rest.Map(page.Placed)], Conversions.Unset(line.Fill), line.Stroke, page.Dots(line.Width))),
             Image image => IO.lift(() => {
@@ -53,24 +56,26 @@ public closed record PdfSource {
 
     public sealed record Blank(Sheet Sheet, int Density, params Seq<PageMark> Marks) : PdfSource;
 
-    internal IO<Unit> Added(RhinoDoc doc, FilePdf pdf, PageText text, bool layers)
+    internal IO<Unit> Added(RhinoDoc doc, FilePdf pdf, CaptureOutput.Pdf output)
         => this switch {
-            Captured { Source: var source, Marks: var marks } => source.Pages(doc).Bind(pages => pages.MapM(page => Printed(pdf, page, text, layers, marks))).Map(static _ => unit).Bracket(),
+            Captured { Source: var source, Marks: var marks } => source.Pages(doc).Bind(pages =>
+                pages.MapM(page => (from settings in page.Decorated(output.Text)
+                                    from added in IO.lift(() => {
+                                        pdf.LayersAsOptionalContentGroups = output.Layers && !settings.RasterMode;
+                                        return new PdfPage(pdf, pdf.AddPage(settings), settings.Resolution, settings.MediaSize.Height, page.Format);
+                                    })
+                                    from drawn in added.Draw(marks)
+                                    select drawn).Bracket())).Map(unit).Bracket(),
             Blank { Sheet: var sheet, Density: var density, Marks: var marks } =>
-                from extent in IO.lift(() => (Width: Dots(sheet.Extent.Width, density), Height: Dots(sheet.Extent.Height, density)))
-                from number in IO.lift(() => pdf.AddPage(extent.Width, extent.Height, density))
-                from drawn in new PdfPage(pdf, number, density, extent.Height, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs))).Draw(marks)
+                from extent in IO.lift(() => sheet.Extent)
+                from size in IO.lift(CaptureRequest.Pixels(extent.Width.Inches.ToDouble(), extent.Height.Inches.ToDouble(), density, MidpointRounding.ToEven))
+                from added in IO.lift(() => {
+                    pdf.LayersAsOptionalContentGroups = output.Layers;
+                    return new PdfPage(pdf, pdf.AddPage(size.Width, size.Height, density), density, size.Height, runs => FieldFormulas.Format(doc, FieldFormulas.Text(runs)));
+                })
+                from drawn in added.Draw(marks)
                 select drawn,
         };
-
-    private static IO<Unit> Printed(FilePdf pdf, PrintedPage page, PageText text, bool layers, Seq<PageMark> marks)
-        => (from settings in page.Decorated(text)
-            from grouped in IO.lift(() => ignore(pdf.LayersAsOptionalContentGroups = layers && !settings.RasterMode))
-            from number in IO.lift(() => pdf.AddPage(settings))
-            from drawn in new PdfPage(pdf, number, settings.Resolution, settings.MediaSize.Height, page.Format).Draw(marks)
-            select drawn).Bracket();
-
-    private static int Dots(UnitsNet.Length length, int density) => int.CreateChecked(double.Round(length.Inches.ToDouble() * density, MidpointRounding.ToEven));
 }
 
 internal sealed record PdfPage(FilePdf Pdf, int Number, double Dpi, int Height, Func<Seq<FieldRun>, IO<string>> Format) {
@@ -78,5 +83,6 @@ internal sealed record PdfPage(FilePdf Pdf, int Number, double Dpi, int Height, 
 
     internal float Dots(UnitsNet.Length length) => (float)(length.Inches.ToDouble() * Dpi);
 
-    internal IO<Unit> Draw(Seq<PageMark> marks) => marks.MapM(mark => mark.Draw(this)).Map(static _ => unit);
+    internal IO<Unit> Draw(Seq<PageMark> marks)
+        => IO.lift(Fault.Unless(Number >= 0, RhinoReason.Declined, nameof(FilePdf.AddPage))).Bind(_ => marks.MapM(mark => mark.Draw(this))).Map(unit);
 }

@@ -22,7 +22,6 @@
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/interop.hpp"
 #include "rhino/values/records.h"
-#include "rhino/viewport/frames.hpp"
 
 namespace rhino::interactive::scene {
 
@@ -134,10 +133,10 @@ public:
 
 // --- [VALUES]
 
-auto samples_of(const Reader& reader, const rasm_rhino_path& path) {
-    const std::span<const rasm_rhino_scalar> samples = slice(reader.rows().scalars, path.samples);
-    const std::span<const rasm_rhino_scalar> spans = slice(reader.rows().scalars, path.spans);
-    const auto value = [&](const rasm_rhino_scalar& scalar) noexcept { return evaluate(reader, scalar); };
+auto samples_of(const Reader& reader, const rhino_path& path) {
+    const std::span<const rhino_scalar> samples = slice(reader.rows().scalars, path.samples);
+    const std::span<const rhino_scalar> spans = slice(reader.rows().scalars, path.spans);
+    const auto value = [&](const rhino_scalar& scalar) noexcept { return evaluate(reader, scalar); };
     const ON_Interval abscissa{value(spans[0]), value(spans[1])};
     const ON_Interval ordinate{value(spans[2]), value(spans[3])};
     const auto last = static_cast<double>(samples.size() - 1U);
@@ -148,8 +147,8 @@ auto samples_of(const Reader& reader, const rasm_rhino_path& path) {
 
 // --- [CURVES]
 
-auto curve_through(const std::ranges::sized_range auto& source, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve> {
-    const bool closed = magic_enum::enum_flags_test(flags, rasm_rhino_path_flags_closed);
+auto curve_through(const std::ranges::sized_range auto& source, int degree, rhino_path_flags flags) -> std::unique_ptr<ON_Curve> {
+    const bool closed = magic_enum::enum_flags_test(flags, rhino_path_flags_closed);
     ON_3dPointArray points;
     const int count = values::assign_range(points, source) ? points.Count() : 0;
     const auto linear = [&] -> std::unique_ptr<ON_Curve> {
@@ -167,13 +166,13 @@ auto curve_through(const std::ranges::sized_range auto& source, int degree, rasm
             const bool made = closed ? curve->CreatePeriodicUniformNurbs(3, order, count, points.Array()) : curve->CreateClampedUniformNurbs(3, order, count, points.Array());
             return made ? std::unique_ptr<ON_Curve>{std::move(curve)} : nullptr;
         };
-        return magic_enum::enum_flags_test(flags, rasm_rhino_path_flags_interpolated) ? std::unique_ptr<ON_Curve>{RhinoInterpCurve(usable_degree, points, nullptr, nullptr, closed ? 3 : 0)}
+        return magic_enum::enum_flags_test(flags, rhino_path_flags_interpolated) ? std::unique_ptr<ON_Curve>{RhinoInterpCurve(usable_degree, points, nullptr, nullptr, closed ? 3 : 0)}
                                                                                       : control();
     };
     return count < 2 ? nullptr : degree <= 1 ? linear() : nonlinear();
 }
 
-auto heads_of(rasm_rhino_arrow_type start, rasm_rhino_arrow_type end) -> decltype(Stroke::heads) {
+auto heads_of(rhino_arrow_type start, rhino_arrow_type end) -> decltype(Stroke::heads) {
     return {ON_Arrowhead::ArrowTypeFromUnsigned(static_cast<unsigned int>(start)), ON_Arrowhead::ArrowTypeFromUnsigned(static_cast<unsigned int>(end))};
 }
 
@@ -192,11 +191,11 @@ struct Gradient {
     double repeat;
 };
 
-auto gradient_of(const Reader& reader, rasm_rhino_range fill) -> std::optional<Gradient> {
-    const std::span<const rasm_rhino_gradient> stated = slice(reader.rows().gradients, fill);
-    const auto decoded = [&reader](const rasm_rhino_gradient& gradient) {
+auto gradient_of(const Reader& reader, rhino_range fill) -> std::optional<Gradient> {
+    const std::span<const rhino_gradient> stated = slice(reader.rows().gradients, fill);
+    const auto decoded = [&reader](const rhino_gradient& gradient) {
         return values::simple_array_of(slice(reader.rows().stops, gradient.stops),
-            [&reader](const rasm_rhino_stop& stop) { return ON_ColorStop{color_at(reader, stop.color_components, stop.color), evaluate(reader, stop.position)}; })
+            [&reader](const rhino_stop& stop) { return ON_ColorStop{color_at(reader, stop.color_components, stop.color), evaluate(reader, stop.position)}; })
             .transform([&](ON_SimpleArray<ON_ColorStop> stops) {
                 return std::optional{Gradient{
                     .type = static_cast<ON_GradientType>(gradient.type),
@@ -221,7 +220,7 @@ auto grade(decltype(Primitive_cache::fill) hatch, const std::optional<Gradient>&
     return hatch;
 }
 
-auto fill_of(const Reader& reader, rasm_rhino_range fill, const ON_Plane& plane, std::span<const Stroke> loops) -> decltype(Primitive_cache::fill) {
+auto fill_of(const Reader& reader, rhino_range fill, const ON_Plane& plane, std::span<const Stroke> loops) -> decltype(Primitive_cache::fill) {
     const ON_Xform local = ON_Xform::RotationTransformation(plane, ON_xy_plane);
     decltype(Primitive_cache::fill) hatch = std::make_unique<ON_Hatch>();
     hatch->SetPlane(plane);
@@ -239,9 +238,9 @@ auto fill_of(const Reader& reader, rasm_rhino_range fill, const ON_Plane& plane,
 
 // --- [SHAPES]
 
-auto normal_of(const rasm_rhino_shape& shape) noexcept -> CRhinoWidgetGeometry::eDrawNormal {
-    const bool backward = magic_enum::enum_flags_test(shape.flags, rasm_rhino_shape_flags_normal_backward);
-    return magic_enum::enum_flags_test(shape.flags, rasm_rhino_shape_flags_normal_forward) ? (backward ? CRhinoWidgetGeometry::dn_both : CRhinoWidgetGeometry::dn_forward)
+auto normal_of(const rhino_shape& shape) noexcept -> CRhinoWidgetGeometry::eDrawNormal {
+    const bool backward = magic_enum::enum_flags_test(shape.flags, rhino_shape_flags_normal_backward);
+    return magic_enum::enum_flags_test(shape.flags, rhino_shape_flags_normal_forward) ? (backward ? CRhinoWidgetGeometry::dn_both : CRhinoWidgetGeometry::dn_forward)
                                                                                            : (backward ? CRhinoWidgetGeometry::dn_backward : CRhinoWidgetGeometry::dn_none);
 }
 
@@ -254,33 +253,33 @@ struct Recording {
 
 struct Shape_row {
     auto (*record)(const Recording& to) -> void;
-    rasm_rhino_shape_kind kind;
+    rhino_shape_kind kind;
     eRhSnapGeom snaps;
 };
 
 constexpr std::array shape_rows{
     Shape_row{
-        .record = [](const Recording& to) static { Shape_source{}.AddBoxToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid); }, .kind = rasm_rhino_shape_kind_box, .snaps = sng_box
+        .record = [](const Recording& to) static { Shape_source{}.AddBoxToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid); }, .kind = rhino_shape_kind_box, .snaps = sng_box
     },
     Shape_row{
         .record = [](const Recording& to) static { Shape_source{}.AddPlaneToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, to.capped, to.normal); },
-        .kind = rasm_rhino_shape_kind_plane,
+        .kind = rhino_shape_kind_plane,
         .snaps = sng_plane_uvw
     },
     Shape_row{
         .record = [](const Recording& to) static { Shape_source{}.AddEllipsoidToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, to.sweep); },
-        .kind = rasm_rhino_shape_kind_ellipsoid,
+        .kind = rhino_shape_kind_ellipsoid,
         .snaps = sng_sphere
     },
     Shape_row{
         .record = [](const Recording& to) static { Shape_source{}.AddCylinderToDrawCache(to.recorder, ON_Xform::IdentityTransformation, ON_nil_uuid, to.capped, to.sweep); },
-        .kind = rasm_rhino_shape_kind_cylinder,
+        .kind = rhino_shape_kind_cylinder,
         .snaps = sng_cylinder
     }
 };
 static_assert(indexed(shape_rows, &Shape_row::kind));
 
-auto record_shape(const rasm_rhino_shape& shape) -> std::vector<Stroke> {
+auto record_shape(const rhino_shape& shape) -> std::vector<Stroke> {
     Recorder recorder{std::bit_cast<ON_Xform>(shape.unit)};
     CRhinoWidgetGeometry::CSweep sweep;
     sweep.angles = {.dHorzSweepSta = shape.sweep.horizontal.t0, .dHorzSweepEnd = shape.sweep.horizontal.t1, .dVertSweepSta = shape.sweep.vertical.t0, .dVertSweepEnd = shape.sweep.vertical.t1};
@@ -290,15 +289,15 @@ auto record_shape(const rasm_rhino_shape& shape) -> std::vector<Stroke> {
     sweep.iHighlightLonMod = shape.sweep.longitude_highlight;
     shape_rows[std::to_underlying(shape.kind)].record(
         {.recorder = recorder,
-            .capped = magic_enum::enum_flags_test(shape.flags, rasm_rhino_shape_flags_capped),
+            .capped = magic_enum::enum_flags_test(shape.flags, rhino_shape_flags_capped),
             .normal = normal_of(shape),
-            .sweep = identical(shape.sweep, rasm_rhino_sweep{}) ? nullptr : &sweep});
+            .sweep = identical(shape.sweep, rhino_sweep{}) ? nullptr : &sweep});
     return std::move(recorder).take();
 }
 
 // --- [BUILDS]
 
-auto outlined(const Reader& reader, rasm_rhino_range fill, std::vector<Stroke> strokes) -> Primitive_cache {
+auto outlined(const Reader& reader, rhino_range fill, std::vector<Stroke> strokes) -> Primitive_cache {
     ON_Plane plane;
     auto hatched = !strokes.empty() && strokes.front().curve->IsClosed() && strokes.front().curve->IsPlanar(&plane) ? fill_of(reader, fill, plane, strokes) : nullptr;
     return {.strokes = std::move(strokes), .fill = std::move(hatched)};
@@ -321,7 +320,7 @@ auto meshed_form(const ON_Brep& source, const ON_MeshParameters& parameters) -> 
     return form;
 }
 
-auto build_geometry(const Reader& reader, const rasm_rhino_geometry_primitive& geometry, rasm_rhino_range fill) -> Primitive_cache {
+auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geometry, rhino_range fill) -> Primitive_cache {
     const ON_wString& texture = text_of(reader.rows(), geometry.texture);
     const auto textured = [&] {
         ON_Material material;
@@ -359,7 +358,7 @@ auto build_geometry(const Reader& reader, const rasm_rhino_geometry_primitive& g
     });
 }
 
-auto build_sector(const Reader& reader, const rasm_rhino_sector& sector, rasm_rhino_range fill) -> Primitive_cache {
+auto build_sector(const Reader& reader, const rhino_sector& sector, rhino_range fill) -> Primitive_cache {
     const double inner = evaluate(reader, sector.inner);
     const double outer = evaluate(reader, sector.outer);
     const double from = evaluate(reader, sector.from);
@@ -395,7 +394,7 @@ auto build_sector(const Reader& reader, const rasm_rhino_sector& sector, rasm_rh
     return outer <= 0.0 ? Primitive_cache{} : equal(outer, inner) ? arc() : region();
 }
 
-auto build_path(const Reader& reader, const rasm_rhino_path& path, rasm_rhino_range fill) -> Primitive_cache {
+auto build_path(const Reader& reader, const rhino_path& path, rhino_range fill) -> Primitive_cache {
     auto curve = path.places.count > 0U ? curve_of(reader, path.places, path.degree, path.flags) : curve_through(samples_of(reader, path), path.degree, path.flags);
     return outlined(reader, fill, stroke_of(std::move(curve), heads_of(path.start_arrow, path.end_arrow)));
 }
@@ -403,20 +402,20 @@ auto build_path(const Reader& reader, const rasm_rhino_path& path, rasm_rhino_ra
 auto cache_of(const Reader& reader, std::uint32_t primitive) -> Primitive_cache {
     const Primitive& row = reader.rows().primitives[primitive];
     return row.shape.visit(values::Overloaded{
-        [&reader, fill = row.fill](const rasm_rhino_geometry_primitive& geometry) { return build_geometry(reader, geometry, fill); },
-        [&reader, fill = row.fill](const rasm_rhino_sector& sector) { return build_sector(reader, sector, fill); },
-        [&reader, fill = row.fill](const rasm_rhino_path& path) { return build_path(reader, path, fill); },
-        [&reader](const rasm_rhino_ruler& ruler) {
+        [&reader, fill = row.fill](const rhino_geometry_primitive& geometry) { return build_geometry(reader, geometry, fill); },
+        [&reader, fill = row.fill](const rhino_sector& sector) { return build_sector(reader, sector, fill); },
+        [&reader, fill = row.fill](const rhino_path& path) { return build_path(reader, path, fill); },
+        [&reader](const rhino_ruler& ruler) {
             const auto track = track_of(reader, ruler.rail);
             return Primitive_cache{.strokes = stroke_of(track ? ruler_curve_of(reader, ruler, *track) : nullptr, {})};
         },
-        [](const rasm_rhino_shape& shape) { return Primitive_cache{.strokes = record_shape(shape)}; },
-        [](const values::One_of<rasm_rhino_place, rasm_rhino_label, rasm_rhino_image, rasm_rhino_uuid> auto&) static { return Primitive_cache{}; }
+        [](const rhino_shape& shape) { return Primitive_cache{.strokes = record_shape(shape)}; },
+        [](const values::One_of<rhino_place, rhino_label, rhino_image, rhino_uuid> auto&) static { return Primitive_cache{}; }
     });
 }
 
 auto extent_of(const Reader& reader, std::uint32_t primitive, const Primitive_cache& built) -> ON_BoundingBox {
-    const auto stated = as<rasm_rhino_geometry_primitive>(reader.rows().primitives[primitive]).transform([&reader](const rasm_rhino_geometry_primitive& geometry) {
+    const auto stated = as<rhino_geometry_primitive>(reader.rows().primitives[primitive]).transform([&reader](const rhino_geometry_primitive& geometry) {
         return reader.rows().geometries[geometry.geometry].visit([](const auto& held) static { return held->BoundingBox(); });
     });
     const auto filled = values::borrowed(built.fill.get()).transform([](const ON_Hatch& hatch) static { return hatch.BoundingBox(); });
@@ -430,25 +429,25 @@ auto extent_of(const Reader& reader, std::uint32_t primitive, const Primitive_ca
 
 auto document_of(const Evaluation& evaluation) -> std::optional<const CRhinoDoc&> {
     return values::borrowed<const CRhinoViewport>(CRhinoViewport::FromRuntimeSerialNumber(evaluation.viewport)).and_then([](const CRhinoViewport& viewport) {
-        return values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(viewport::source_of(viewport).DocumentRuntimeSerialNumber()));
+        return values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(viewport.DocumentRuntimeSerialNumber()));
     });
 }
 
-auto object_of(std::optional<const CRhinoDoc&> document, const rasm_rhino_uuid& id) -> std::optional<const CRhinoObject&> {
+auto object_of(std::optional<const CRhinoDoc&> document, const rhino_uuid& id) -> std::optional<const CRhinoObject&> {
     return document.and_then([&id](const CRhinoDoc& found) { return values::borrowed(CRhinoObject::FromId(found.RuntimeSerialNumber(), std::bit_cast<ON_UUID>(id))); });
 }
 
-auto snaps_of(const rasm_rhino_shape& shape) noexcept -> eRhSnapGeom {
-    return shape.kind == rasm_rhino_shape_kind_plane && normal_of(shape) == CRhinoWidgetGeometry::dn_none ? sng_plane_uv : shape_rows[std::to_underlying(shape.kind)].snaps;
+auto snaps_of(const rhino_shape& shape) noexcept -> eRhSnapGeom {
+    return shape.kind == rhino_shape_kind_plane && normal_of(shape) == CRhinoWidgetGeometry::dn_none ? sng_plane_uv : shape_rows[std::to_underlying(shape.kind)].snaps;
 }
 
-auto image_box_of(const Reader& reader, const rasm_rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox {
+auto image_box_of(const Reader& reader, const rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox {
     const ON_2dPoint at{screen * place_of(reader, image.at)};
     const ON_2dVector half = 0.5 * reader.evaluation().dpi * ON_2dVector{evaluate(reader, image.width), evaluate(reader, image.height)};
     return ON_BoundingBox{at - half, at + half};
 }
 
-auto curve_of(const Reader& reader, rasm_rhino_range places, int degree, rasm_rhino_path_flags flags) -> std::unique_ptr<ON_Curve> { return curve_through(places_of(reader, places), degree, flags); }
+auto curve_of(const Reader& reader, rhino_range places, int degree, rhino_path_flags flags) -> std::unique_ptr<ON_Curve> { return curve_through(places_of(reader, places), degree, flags); }
 
 auto render_form(Solid& solid, CRhinoCacheHandle& filled, std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&> {
     const auto meshed = [&](const ON_Brep& source) -> const ON_Brep& {

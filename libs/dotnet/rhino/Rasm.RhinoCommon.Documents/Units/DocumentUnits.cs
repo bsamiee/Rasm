@@ -31,7 +31,7 @@ public sealed partial class Resolution {
         => Enumerable.Range(0, FinestPrecision).TakeWhile(digits => Of(display, digits, spaceUnit).Length > Length).Count();
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref UnitsNet.Length length)
-        => validationError = QuantityValue.IsFinite(length.Value) && QuantityValue.IsPositive(length.Value) ? null : Fault.Of(RhinoReason.OutOfRange, length);
+        => validationError = QuantityValue.IsFinite(length.Value) && length.Value > QuantityValue.Zero ? null : Fault.Of(RhinoReason.OutOfRange, length);
 }
 
 [ComplexValueObject(SkipFactoryMethods = true, SkipToString = true)]
@@ -51,20 +51,23 @@ public sealed partial class DocumentUnits {
             .Apply((known, _) => new DocumentUnits(length, tolerances, known, precision))
             .As();
 
-    public static IO<DocumentUnits> Read(RhinoDoc doc, Option<Space> space = default) => IO.lift(() => space.IfNone(Space.Model).Read(doc));
+    public static IO<DocumentUnits> Read(RhinoDoc doc, Option<Space> space = default) => IO.lift(() => space.IfNone(Space.Model).Read(doc)).OnMainThread;
 
-    public IO<Unit> Write(RhinoDoc doc, Option<Space> space = default, bool scale = false)
-        => from prior in Read(doc, space)
-           let held = space.IfNone(Space.Model)
-           from scaled in when(scale && prior.Length != Length, Products.Accepted(() => doc.AdjustLengthUnits(held == Space.Model, Length, scale: true))).As()
-           from written in unless(prior == this, UndoRecords.Write(doc, $"{held.Name} {nameof(DocumentUnits)}", IO.pure(prior), value => Assigned(doc, held, value), this)).As()
-           select written;
+    public IO<Unit> Write(RhinoDoc doc, Option<Space> space = default, bool scale = false) {
+        Space target = space.IfNone(Space.Model);
+        return (from prior in IO.lift(() => target.Read(doc))
+                from adjusted in when(scale && prior.Length != Length, Products.Accepted(() => doc.AdjustLengthUnits(target == Space.Model, Length, scale: true))).As()
+                from written in unless(prior == this, UndoRecords.Write(doc, $"{target.Name} {nameof(DocumentUnits)}", IO.pure(prior), value => value.Assigned(doc, target), this)).As()
+                select written).OnMainThread;
+    }
 
     public string Format(UnitsNet.Length length, bool appendUnit) => Localization.FormatNumber(Quantities.As(length, Length), Length, Display, Precision, appendUnit);
 
-    private static IO<Unit> Assigned(RhinoDoc doc, Space space, DocumentUnits value)
-        => unless(Read(doc, space).Map(held => held.Length == value.Length), Products.Accepted(() => doc.AdjustLengthUnits(space == Space.Model, value.Length, scale: false))).As()
-            >> IO.lift(() => space.Write(doc, value));
+    private IO<Unit> Assigned(RhinoDoc doc, Space space)
+        => IO.lift(() => {
+            bool model = space == Space.Model;
+            return Fault.Unless((model ? doc.ModelUnits : doc.PageUnits) == Length || doc.AdjustLengthUnits(model, Length, scale: false), RhinoReason.Declined, (space, Length));
+        }).Bind(_ => IO.lift(() => space.Write(doc, this)));
 }
 
 [SmartEnum]

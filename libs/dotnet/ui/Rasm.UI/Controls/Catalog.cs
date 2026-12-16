@@ -14,6 +14,7 @@ using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
+using SkiaSharp;
 using SuperLinq;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
@@ -95,9 +96,16 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
         Bound<Key> opened = Shown(nameof(Tabs), keys.Head);
         Part.Navigate navigation = new(Shown<PlotPlane>(nameof(Part.Navigate), PlotPlane.Cartesian.Unit));
         return toSeq(Seq<Arrangement>(new Arrangement.List(), new Arrangement.Outline(), new Arrangement.Frames(), new Arrangement.Gallery(), new Arrangement.Icons(),
+                new Arrangement.Sheets(SKMatrix.Identity, new Metric.Controls(1f), Factor.Unit, Limits.Open) { Callouts = true },
                 new Arrangement.Line(), new Arrangement.Table(), new Arrangement.Tabs())
             .Map(arrangement => (View)new Elements<string>(Items, s_face, s_named) { Arrangement = arrangement, Chosen = chosen, Numbered = true }))
             + [
+                new Form<Specimen>(Specimen, new Group<Specimen>(
+                    new Field<Specimen, string>(Property.Of<Specimen, string>(static value => value.Text)),
+                    new Field<Specimen, double>(Property.Of<Specimen, double>(static value => value.Amount))) {
+                    Arrangement = new Arrangement.Sentence { Separator = Specimen.Format.Culture.TextInfo.ListSeparator + " " },
+                }) { Layout = new SessionLayout(s_catalog) },
+                new Toggle(Property.Of<Specimen, bool>(static value => value.Switch).In(Specimen)) { Form = ControlForm.Momentary, Content = [new Text(nameof(ControlForm.Momentary))] },
                 new Table<string>(new Content<Seq<string>>.Ready(items), s_named, [new Column<string>(s_catalog, nameof(Catalog)) { Text = s_written }]) { Chosen = chosen, Numbered = true },
                 new ToolPanel<Specimen>(s_interface, Specimen, Shown<Key>(nameof(ToolPanel<>), new Key.Named(nameof(Specimen)))),
                 new Strip<Specimen>(Group.Derived<Specimen>().Bind(static group => group.Rows), Specimen) { Axis = PhysicalAxis.Horizontal },

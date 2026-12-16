@@ -25,65 +25,82 @@ public closed record CameraSource {
     public IO<CameraView> Read(RhinoDoc doc)
         => this switch {
             Port { Target: var target } => Viewports.With(doc, target, row => use(() => new ViewInfo(row.Viewport))
-                .Bind(view => IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view))))).Bracket()),
+                .Bind(view => IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view)))))).OnMainThread,
             Stored { View: var view } => IO.lift(() => Viewed(view, doc.ModelUnits)),
             Projected { Projection: var projection, Pixels: var pixels } => IO.lift(() => Viewed(projection, pixels, doc.ModelUnits, None)),
-            Named { View: var name } => NamedViews.Read(doc, name, view => IO.lift(Viewed(view, doc.ModelUnits))),
-            Rendered { View: var chosen } => chosen.Map(view => RenderSettingsSource.Within(doc, [view.Chosen], Sourced(doc))).IfNone(() => Sourced(doc)),
+            Named { View: var name } => NamedViews.Read(doc, name, view => IO.lift(Viewed(view, doc.ModelUnits))).OnMainThread,
+            Rendered { View: var chosen } => chosen.Fold(
+                (from source in use(() => new Rhino.Render.RenderSourceView(doc))
+                 from view in use(Products.Of(source.GetViewInfo))
+                 from camera in IO.lift(Viewed(view, doc.ModelUnits))
+                 select camera).Bracket(),
+                (read, view) => RenderSettingsSource.Within(doc, [view.Chosen], read)).OnMainThread,
         };
 
-    private static IO<CameraView> Sourced(RhinoDoc doc)
-        => use(() => new Rhino.Render.RenderSourceView(doc))
-            .Bind(source => use(Products.Of(source.GetViewInfo)))
-            .Bind(view => IO.lift(Viewed(view, doc.ModelUnits)))
-            .Bracket();
-
-    private static Fin<CameraView> Viewed(ViewInfo view, LengthUnit unit) => Viewed(view.Viewport, view.Viewport.ScreenPort.Size, unit, Some(FocalBlur.Of(view)));
+    private static Fin<CameraView> Viewed(ViewInfo view, LengthUnit unit) {
+        ViewportInfo camera = view.Viewport;
+        return Viewed(camera, camera.ScreenPort.Size, unit, Some(FocalBlur.Of(view)));
+    }
 
     private static Fin<CameraView> Viewed(ViewportInfo camera, Size pixels, LengthUnit unit, Option<FocalBlur> blur)
         => from pose in CameraPose.Of(camera)
-           from window in Fault.Unless(camera.GetFrustum(out double left, out double right, out double bottom, out double top, out double near, out double far), RhinoReason.Invalid, camera.FrustumAspect)
-               .Map(_ => new FrustumWindow(left, right, bottom, top, near, far))
+           from window in FrustumWindow.Read(camera)
            select new CameraView(pose, window, pixels, unit) { Blur = blur };
 }
 
 public closed record CameraFit {
-    public sealed record Geometry(Seq<GeometryBase> Shown, double Border) : CameraFit;
+    public readonly union Volume(BoundingBox, Sphere);
 
-    public sealed record Box(BoundingBox Shown) : CameraFit;
+    public readonly union Projection(DefinedViewportProjection, IsometricCamera);
 
-    public sealed record Standard(DefinedViewportProjection Projection) : CameraFit;
+    public readonly union Contents(Seq<GeometryBase>, BoundingBox);
 
-    public sealed record Isometric(IsometricCamera From) : CameraFit;
+    public sealed record Dolly(Contents Shown, double Border) : CameraFit;
+
+    public sealed record Extents(Volume Bounds, Option<double> HalfAngle = default) : CameraFit;
+
+    public sealed record Standard(Projection Direction) : CameraFit;
+
+    public sealed record Window(Rectangle Area) : CameraFit;
 
     public sealed record Photograph(Seq<(Point3d World, System.Drawing.Point Screen)> Pairs) : CameraFit;
 
     public IO<CameraPose> Pose(RhinoDoc doc, ViewportTarget target)
-        => Viewports.With(doc, target, row => this switch {
-            Geometry { Shown: var shown, Border: var border } => Fitted(row.Viewport, camera => Fault.Unless(camera.DollyExtents(shown, border), RhinoReason.Declined, shown.Count)),
-            Box { Shown: var box } => Fitted(row.Viewport, camera => Fault.Unless(camera.Extents(camera.CameraAngle, box), RhinoReason.Declined, box)),
-            Standard { Projection: var projection } => Posed(row.Viewport, copy => Fault.Unless(copy.SetProjection(projection, viewName: null, updateConstructionPlane: false), RhinoReason.Declined, projection)),
-            Isometric { From: var from } => Posed(row.Viewport, copy => Fault.Unless(copy.SetProjection(from, viewName: null, updateConstructionPlane: false), RhinoReason.Declined, from)),
-            Photograph { Pairs.Count: < 6 and var count } => IO.fail<CameraPose>(Fault.Of(RhinoReason.OutOfRange, count)),
-            Photograph { Pairs: var pairs } => Matched(row.View, pairs),
-        });
+        => Viewports.With(doc, target, row => (
+            this switch {
+                Dolly { Border: not (>= 0d and < double.PositiveInfinity) and var border } => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, border)),
+                Dolly dolly => Fitted(row.Viewport, camera => dolly.Shown switch {
+                    Seq<GeometryBase> geometry => camera.DollyExtents(geometry, dolly.Border),
+                    BoundingBox box => camera.DollyExtents(box, dolly.Border),
+                }),
+                Extents fit => Fitted(row.Viewport, camera => {
+                    double angle = fit.HalfAngle.IfNone(() => camera.CameraAngle);
+                    return fit.Bounds switch {
+                        BoundingBox box => camera.Extents(angle, box),
+                        Sphere sphere => camera.Extents(angle, sphere),
+                    };
+                }),
+                Window { Area: var area } when !Viewports.ContainsPixels(area) => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, area)),
+                Window { Area: var area } => Fitted(row.Viewport, camera => camera.ZoomToScreenRect(area)),
+                Standard { Direction: var direction } =>
+                    from copy in use(() => new RhinoViewport(row.Viewport))
+                    from set in Products.Accepted(() => direction switch {
+                        DefinedViewportProjection projection => copy.SetProjection(projection, viewName: null, updateConstructionPlane: false),
+                        IsometricCamera orientation => copy.SetProjection(orientation, viewName: null, updateConstructionPlane: false),
+                    })
+                    from camera in use(() => new ViewportInfo(copy))
+                    select camera,
+                Photograph { Pairs.Count: < 6 and var count } => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, count)),
+                Photograph { Pairs: var pairs } => Matched(row.View, pairs),
+            }).Bind(static camera => IO.lift(CameraPose.Of(camera)))).OnMainThread;
 
-    private static IO<CameraPose> Fitted(RhinoViewport viewport, Func<ViewportInfo, Fin<Unit>> fit)
-        => use(() => new ViewportInfo(viewport)).Bind(camera => IO.lift(fit(camera).Bind(_ => CameraPose.Of(camera)))).Bracket();
+    private IO<ViewportInfo> Fitted(RhinoViewport viewport, Func<ViewportInfo, bool> fit)
+        => use(() => new ViewportInfo(viewport)).Bind(camera => IO.lift(Fault.Unless(fit(camera), RhinoReason.Declined, this).Map(_ => camera)));
 
-    private static IO<CameraPose> Posed(RhinoViewport viewport, Func<RhinoViewport, Fin<Unit>> set)
-        => use(() => new RhinoViewport(viewport))
-            .Bind(copy => IO.lift(set(copy)).Bind(_ => use(() => new ViewportInfo(copy))))
-            .Bind(static camera => IO.lift(CameraPose.Of(camera)))
-            .Bracket();
-
-    private static unsafe IO<CameraPose> Matched(RhinoView view, Seq<(Point3d World, System.Drawing.Point Screen)> pairs)
-        => use(static () => new ViewportInfo())
-            .Bind(matched => IO.lift(() => Native.Value<Unit>(view.RuntimeSerialNumber, _ => {
-                fixed (Point3d* world = pairs.Map(static pair => pair.World).AsSpan())
-                fixed (System.Drawing.Point* screen = pairs.Map(static pair => pair.Screen).AsSpan())
-                    return HostNative.rasm_rhino_perspective_match(view.RuntimeSerialNumber, world, screen, (nuint)pairs.Count, (void*)Interop.NativeNonConstPointer(matched));
-            }, matched)).OnMainThread
-                .Bind(_ => IO.lift(CameraPose.Of(matched))))
-            .Bracket();
+    private static unsafe IO<ViewportInfo> Matched(RhinoView view, Seq<(Point3d World, System.Drawing.Point Screen)> pairs)
+        => use(static () => new ViewportInfo()).Bind(matched => IO.lift(() => Native.Value<Unit>(view.RuntimeSerialNumber, _ => {
+            fixed (Point3d* world = pairs.Map(static pair => pair.World).AsSpan())
+            fixed (System.Drawing.Point* screen = pairs.Map(static pair => pair.Screen).AsSpan())
+                return HostNative.rhino_perspective_match(view.RuntimeSerialNumber, world, screen, (nuint)pairs.Count, (void*)Interop.NativeNonConstPointer(matched));
+        }, matched).Map(_ => matched)));
 }

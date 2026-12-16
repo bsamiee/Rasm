@@ -183,7 +183,7 @@ auto context_at(const CRhinoViewport& viewport, ON_2dPoint screen) -> std::optio
 
 // --- [SUBJECTS]
 
-auto format_of(const scene::List& list [[clang::lifetimebound]], std::uint32_t component) -> const rasm_rhino_format&;
+auto format_of(const scene::List& list [[clang::lifetimebound]], std::uint32_t component) -> const rhino_format&;
 
 auto step_of(const scene::List& list, std::uint32_t part) -> std::optional<std::uint32_t>;
 

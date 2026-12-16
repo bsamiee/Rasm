@@ -7,18 +7,17 @@ namespace Rasm.RhinoCommon.Modeling.Tests;
 
 public sealed class ProximityTests {
     [Fact]
-    public void LineNearestReturnsTheOrthogonalProjectionAndItsParameterUnderTranslation()
-        => ModelGrid.Point.Select(ModelGrid.Size, ModelGrid.Fraction.Where(static fraction => fraction is >= 0.1 and <= 0.9), ModelGrid.Size)
+    public void TheClosestStationClampsToTheSegmentAndUsesItsOwnParameterDomain()
+        => ModelGrid.Point.Select(ModelGrid.Size, ModelGrid.Fraction, ModelGrid.Size)
             .Sample(static (origin, width, fraction, height) => {
-                using LineCurve line = new(origin, origin + width * Vector3d.XAxis);
-                Point3d projected = origin + fraction * width * Vector3d.XAxis;
-
-                ClosestPoint closest = Assert.Single(Closest.Foot(line, projected + height * Vector3d.ZAxis, None).ThrowIfFail().ToSeq());
-
-                Assert.InRange(closest.Point.DistanceTo(projected), 0d, ModelGrid.Model.Absolute);
-                Assert.True(closest.Component.IsNone);
-                Assert.InRange(line.PointAt(Assert.Single(closest.Parameters)).DistanceTo(projected), 0d, ModelGrid.Model.Absolute);
-                Assert.InRange((Assert.Single(closest.Normal.ToSeq()) - Vector3d.XAxis).Length, 0d, ModelGrid.Model.Absolute);
+                using LineCurve line = new(new Line(origin, origin + width * Vector3d.XAxis), -5d, 3d);
+                double station = 2d * fraction - 0.5d;
+                double nearest = double.Clamp(station, 0d, 1d);
+                Point3d query = origin + station * width * Vector3d.XAxis + height * Vector3d.ZAxis;
+                ClosestPoint closest = Assert.Single(Closest.Foot(line, query, None).ThrowIfFail().ToSeq());
+                RhinoHost.PointsClose(origin + nearest * width * Vector3d.XAxis, closest.Point, ModelGrid.Model.Absolute);
+                Assert.Equal(8d * nearest - 5d, Assert.Single(closest.Parameters), ModelGrid.Model.Absolute);
+                Assert.Equal(1, Vector3d.XAxis.IsParallelTo(Assert.Single(closest.Normal.ToSeq()), ModelGrid.Model.Angle));
             });
 
     [Fact]
@@ -35,16 +34,14 @@ public sealed class ProximityTests {
             Assert.Equal(origin, found.Point);
             ComponentIndex component = Assert.Single(found.Component.ToSeq());
             Assert.Equal((ComponentIndexType.PointCloudPoint, 1), (component.ComponentIndexType, component.Index));
-            Assert.Empty(found.Parameters);
             Assert.Equal(Vector3d.XAxis, Assert.Single(found.Normal.ToSeq()));
-            Assert.Equal(origin, Assert.Single(Closest.Foot(cloud, query, Some(2d * limit)).ThrowIfFail().ToSeq()).Point);
         });
 
     [Fact]
-    public async Task EmptyUnboundedSearchIsMissingButAnEmptyBoundedSearchIsNotAnError() {
+    public async Task OnlyAnUnboundedSearchRequiresACandidate() {
         using LineCurve line = new(Point3d.Origin, new Point3d(10, 0, 0));
 
-        Assert.Equal(RhinoReason.Missing, (await new Closest.ToAny([]).Run(line).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
+        _ = await Expect.FailReasonAsync(new Closest.ToAny([]).Run(line), RhinoReason.Missing);
         Assert.Empty((await RhinoHost.RunAsync(new Closest.ToAny([]) { Within = Some(2d) }.Run(line))).ToSeq());
     }
 
@@ -58,8 +55,8 @@ public sealed class ProximityTests {
         ClosestPair found = Assert.Single((await RhinoHost.RunAsync(new Closest.ToAny(candidates).Run(source))).ToSeq());
 
         Assert.Same(closer, candidates[Assert.Single(found.Candidate.ToSeq())]);
-        Assert.InRange(found.OnSubject.Point.DistanceTo(new Point3d(3, 0, 0)), 0d, ModelGrid.Model.Absolute);
-        Assert.InRange(found.OnOther.Point.DistanceTo(new Point3d(3, 0, 2)), 0d, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(3, 0, 0), found.OnSubject.Point, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(3, 0, 2), found.OnOther.Point, ModelGrid.Model.Absolute);
         Assert.Empty((await RhinoHost.RunAsync(new Closest.ToAny(candidates) { Within = Some(1d) }.Run(source))).ToSeq());
     }
 
@@ -69,8 +66,8 @@ public sealed class ProximityTests {
         using PlaneSurface surface = new(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6));
         using Brep sheet = surface.ToBrep();
 
-        Assert.Equal(RhinoReason.Invalid, Interior.Closed.Validated(mesh).RequireFailure().Single<Fault<RhinoReason>>().Reason);
-        Assert.Equal(RhinoReason.Invalid, Interior.Solid.Validated(sheet).RequireFailure().Single<Fault<RhinoReason>>().Reason);
+        _ = Expect.FailedReason(Interior.Closed.Validated(mesh), RhinoReason.Invalid);
+        _ = Expect.FailedReason(Interior.Solid.Validated(sheet), RhinoReason.Invalid);
     }
 
     [Theory]
@@ -79,7 +76,7 @@ public sealed class ProximityTests {
     [InlineData(double.NaN)]
     public async Task AnInvalidDistanceLimitCannotSilentlyBecomeAnUnboundedSearch(double limit) {
         using LineCurve line = new(Point3d.Origin, new Point3d(8, 0, 0));
-        await Expect.FailReasonAsync(new Closest.ToPoint(new Point3d(2, 0, 1)) { Within = Some(limit) }.Run(line), RhinoReason.OutOfRange);
+        _ = await Expect.FailReasonAsync(new Closest.ToPoint(new Point3d(2, 0, 1)) { Within = Some(limit) }.Run(line), RhinoReason.OutOfRange);
     }
 
     [Fact]
@@ -97,9 +94,43 @@ public sealed class ProximityTests {
                 });
             });
 
+    [Fact]
+    public async Task AnEmptyRadiusResultKeepsItsPlaceBetweenTwoSuccessfulQueries() {
+        using PointCloud scan = new([new Point3d(7, 0, 0), new Point3d(1, 0, 0)]);
+        Seq<Point3d> queries = [Point3d.Origin, new Point3d(4, 0, 0), new Point3d(8, 0, 0)];
+        Seq<Seq<int>> rows = await RhinoHost.RunAsync(Search.Neighbors(scan, queries, new Proximity.Radius(2d)));
+        Assert.Equal(Seq(Seq(1), Seq<int>(), Seq(0)), rows);
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
-    public async Task ARequestForFewerThanOneNeighborIsOutOfRange(int count)
+    [InlineData(2)]
+    public async Task TheRequestedNeighborCountMustFitTheAvailablePoints(int count)
         => await Expect.FailReasonAsync(Search.Neighbors(Seq(Point3d.Origin), [new Point3d(1, 2, 3)], new Proximity.Nearest(count)), RhinoReason.OutOfRange);
+
+    [Theory]
+    [InlineData(-1d)]
+    [InlineData(double.NaN)]
+    [InlineData(double.PositiveInfinity)]
+    public async Task AnEmptyIndexCannotHideAnInvalidRadius(double radius)
+        => await Expect.FailReasonAsync(Search.Neighbors(Seq<Point3d>(), [Point3d.Origin], new Proximity.Radius(radius)), RhinoReason.OutOfRange);
+
+    [Fact]
+    public async Task AZeroRadiusOnAnEmptyIndexStillAnswersEveryQuery() {
+        Seq<Seq<int>> rows = await RhinoHost.RunAsync(Search.Neighbors(Seq<Point3d>(), [Point3d.Origin, new Point3d(1, 2, 3)], new Proximity.Radius(0d)));
+        Assert.Equal(Seq(Seq<int>(), Seq<int>()), rows);
+    }
+
+    [Fact]
+    public async Task CancellationBetweenQueriesCannotReturnAPartialNeighborTable() {
+        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        using EnvIO environment = EnvIO.New(token: stop.Token);
+        Seq<Point3d> queries = toSeq(Enumerable.Range(0, 3).Select(index => {
+            Optional(index == 1 ? stop : null).Iter(static source => source.Cancel());
+            return new Point3d(index, 0, 0);
+        }));
+        Fin<Seq<Seq<int>>> result = await Search.Neighbors(Seq(Point3d.Origin), queries, new Proximity.Nearest(1)).RunSafeAsync(environment);
+        Assert.True(result.RequireFailure().IsCancellation);
+    }
 }

@@ -1,11 +1,13 @@
 using System.Globalization;
 using Rasm.Data.Files;
 using Rasm.Drafting;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
+using Rhino.FileIO;
 
 namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 
@@ -39,7 +41,7 @@ public sealed record StyleSpec {
 
     public static IO<StyleSpec> From(RhinoDoc doc, FilePath file)
         => IO.lift(() => file.Extension.Bind(static extension => StyleFile.TryGet(extension.To(), out StyleFile? kind) ? Some(kind) : None).ToFin(Fault.Of(RhinoReason.Unsupported, file)))
-            .Bind(kind => kind.Read(doc, file));
+            .Bind(kind => kind.Read(doc, file)).OnMainThread;
 }
 
 public sealed record StylePlan(
@@ -47,21 +49,27 @@ public sealed record StylePlan(
     Seq<RowPlan<SectionStyle, RowSpec<SectionStyle>>> SectionStyles, Seq<RowPlan<DimensionStyle, RowSpec<DimensionStyle>>> DimensionStyles);
 
 [SmartEnum<string>]
+[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 internal sealed partial class StyleFile {
     public static readonly StyleFile Model = new(".3dm", static (doc, path) =>
-        from native in IO.lift(() => (Read: SectionStyle.ReadFromFile(path.To(), out SectionStyle[] styles, out HatchPattern[] patterns), Styles: styles, Patterns: patterns))
-        from read in IO.lift(Fault.Unless(native.Read, RhinoReason.Unreadable, path))
-        from styles in Products.Acquired(Products.Many(() => native.Styles, required: false))
-        from patterns in Products.Acquired(Products.Many(() => native.Patterns, required: false))
-        let bound = toHashSet(styles.Choose(static style => Conversions.Present(style.BoundaryLinetypeIndex)))
-        from linetypes in bound.IsEmpty ? IO.pure(Seq<Linetype>()) : Products.Acquired(Products.Many(() => Linetype.ReadFromFile(path.To())))
-        let boundaries = linetypes.Filter(row => bound.Contains(row.Index)).Strict()
-        let byIndex = toHashMap(boundaries.Map(static row => (row.Index, row)))
-        from rows in IO.lift(styles.Traverse(style => Row(doc, style, patterns, byIndex)).As())
+        from read in Products.Acquired(new ArchiveSource.Located(path) {
+            Filter = Some((Tables: File3dm.TableTypeFilter.SectionStyle | File3dm.TableTypeFilter.Hatchpattern | File3dm.TableTypeFilter.Linetype, Objects: File3dm.ObjectTypeFilter.None)),
+        }.Opened, static read => IO.lift(read.Model.Dispose))
+        let styles = Conversions.Rows(read.Model.AllSectionStyles)
+        let hatches = toHashSet(styles.Choose(static style => Conversions.Present(style.HatchIndex)))
+        let boundaries = toHashSet(styles.Choose(static style => Conversions.Present(style.BoundaryLinetypeIndex)))
+        let patterns = Conversions.Rows(read.Model.AllHatchPatterns).Filter(row => hatches.Contains(row.Index)).Strict()
+        let lines = Conversions.Rows(read.Model.AllLinetypes).Filter(row => boundaries.Contains(row.Index)).Strict()
+        let fills = toHashMap(patterns.Map(static row => (row.Index, row.Name)))
+        let strokes = toHashMap(lines.Map(static row => (row.Index, row.Name)))
+        from sections in IO.lift(styles.Traverse(style =>
+            (Reference<HatchPattern>(style, style.HatchIndex, fills).Map(found => found.Map(pattern => SectionStyles.SetHatch(doc, pattern))),
+             Reference<Linetype>(style, style.BoundaryLinetypeIndex, strokes).Map(found => found.Map(line => SectionStyles.SetBoundary(doc, new LinetypeRef.Row(line)))))
+            .Apply((hatch, boundary) => new RowSpec<SectionStyle>(style.Name, SectionStyles.Table.Copied(style).Edits + hatch.ToSeq() + boundary.ToSeq())).As()).As())
         select new StyleSpec {
             HatchPatterns = patterns.Map(HatchPatterns.Table.Copied).Strict(),
-            Linetypes = boundaries.Map(Styles.Linetypes.Table.Copied).Strict(),
-            SectionStyles = rows,
+            Linetypes = lines.Map(Styles.Linetypes.Table.Copied).Strict(),
+            SectionStyles = sections,
         });
 
     public static readonly StyleFile Patterns = new(".pat", static (_, path) =>
@@ -73,13 +81,9 @@ internal sealed partial class StyleFile {
     [UseDelegateFromConstructor]
     internal partial IO<StyleSpec> Read(RhinoDoc doc, FilePath file);
 
-    private static Fin<RowSpec<SectionStyle>> Row(RhinoDoc doc, SectionStyle style, Seq<HatchPattern> patterns, HashMap<int, Linetype> linetypes)
-        => (Conversions.Present(style.HatchIndex).Traverse(index => Conversions.Within(index, patterns.Count)
-                .Map(_ => SectionStyles.SetHatch(doc, new ComponentRef<HatchPattern>.ByName(patterns[index].Name)))).As(),
-            Conversions.Present(style.BoundaryLinetypeIndex).Traverse(index => linetypes.Find(index)
-                .Map(row => SectionStyles.SetBoundary(doc, new LinetypeRef.Row(new ComponentRef<Linetype>.ByName(row.Name))))
-                .ToFin(Fault.Of(RhinoReason.Missing, (style.Name, nameof(Linetype), index)))).As())
-            .Apply((hatch, boundary) => new RowSpec<SectionStyle>(style.Name, SectionStyles.Table.Copied(style).Edits + hatch.ToSeq() + boundary.ToSeq())).As();
+    private static Fin<Option<ComponentRef<T>>> Reference<T>(SectionStyle style, int index, HashMap<int, string> names) where T : ModelComponent
+        => Conversions.Present(index).Traverse(key => names.Find(key).Map<ComponentRef<T>>(static name => new ComponentRef<T>.ByName(name))
+            .ToFin(Fault.Of(RhinoReason.Missing, (style.Name, typeof(T), key)))).As();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -102,20 +106,23 @@ public static class StyleSets {
 
     public static IO<RowChanges> Reconcile(RhinoDoc doc, StyleSpec spec, Option<IO<Unit>> reassign = default)
         => (from plan in Plan(doc, spec)
-            let hatches = Steps(doc, HatchPatterns.Table, plan.HatchPatterns)
-            let lines = Steps(doc, Linetypes.Table, plan.Linetypes)
-            let sections = Steps(doc, SectionStyles.Table, plan.SectionStyles)
-            let dimensions = Steps(doc, DimensionStyles.Table, plan.DimensionStyles)
-            from written in Seq(hatches.Writes, lines.Writes, sections.Writes, dimensions.Writes).MapM(static step => step)
+            let tables = Seq(
+                Steps(doc, HatchPatterns.Table, plan.HatchPatterns),
+                Steps(doc, Linetypes.Table, plan.Linetypes),
+                Steps(doc, SectionStyles.Table, plan.SectionStyles),
+                Steps(doc, DimensionStyles.Table, plan.DimensionStyles))
+            from written in tables.MapM(static table => table.Writes)
             from current in Seq(
                     spec.CurrentHatchPattern.Map(address => HatchPatterns.Table.MakeCurrent(doc, address)),
                     spec.LinetypeTable.Map(state => Linetypes.WriteTable(doc, state)),
                     spec.CurrentDimensionStyle.Map(address => DimensionStyles.Table.MakeCurrent(doc, address)),
                     reassign)
                 .Somes().MapM(static step => step)
-            from removed in Seq(dimensions.Removals, sections.Removals, lines.Removals, hatches.Removals).MapM(static step => step)
+            from removed in tables.Rev().MapM(static table => table.Removals)
             select RowChanges.All(written + removed)).OnMainThread;
 
-    private static (IO<RowChanges> Writes, IO<RowChanges> Removals) Steps<T>(RhinoDoc doc, Table<T> table, Seq<RowPlan<T, RowSpec<T>>> plan) where T : ModelComponent
-        => (table.Apply(doc, plan.Filter(static step => step is not RowPlan<T, RowSpec<T>>.Remove)), table.Apply(doc, plan.Filter(static step => step is RowPlan<T, RowSpec<T>>.Remove)));
+    private static (IO<RowChanges> Writes, IO<RowChanges> Removals) Steps<T>(RhinoDoc doc, Table<T> table, Seq<RowPlan<T, RowSpec<T>>> plan) where T : ModelComponent {
+        (Seq<RowPlan<T, RowSpec<T>>> removals, Seq<RowPlan<T, RowSpec<T>>> writes) = plan.Partition(static step => step is RowPlan<T, RowSpec<T>>.Remove);
+        return (table.Apply(doc, writes), table.Apply(doc, removals));
+    }
 }

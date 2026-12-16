@@ -75,7 +75,7 @@ public closed record Filter {
     private protected abstract Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input);
 
     internal static Option<SKImageFilter> Chained(Seq<Filter> filters, PaintTarget target, SKRect region)
-        => filters.Fold(Option<SKImageFilter>.None, (input, filter) => filter.Built(target, input.ValueUnsafe()).Map(built => input.Map(held => held.Using(_ => built)).IfNone(built)) | input)
+        => filters.Fold(Option<SKImageFilter>.None, (input, filter) => filter.Built(target, input.Match<SKImageFilter?>(static value => value, static () => null)).Map(built => input.Map(held => held.Using(_ => built)).IfNone(built)) | input)
             .Map(chained => {
                 using SKPaint probe = new() { ImageFilter = chained };
                 return probe.GetFastBounds(target.Frame, out _) ? chained : chained.Using(unbounded => SKImageFilter.CreateCrop(region, SKShaderTileMode.Decal, unbounded));

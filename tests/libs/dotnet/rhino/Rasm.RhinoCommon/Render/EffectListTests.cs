@@ -1,6 +1,8 @@
+using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.Frames;
 using Rhino;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
@@ -10,23 +12,41 @@ namespace Rasm.RhinoCommon.Tests.Render;
 
 public sealed class EffectListTests(Fixtures fixtures) {
     [Fact]
+    public async Task AnEffectInASavedFrameRejectsEditsBeforeTryingToOpenTheFile() {
+        FilePath path = FilePath.From(await fixtures.PathAsync("missing.rimage")).ThrowIfFail();
+        Guid id = Guid.NewGuid();
+        EffectListSource source = new EffectListSource.File(new FrameFile(path, new System.Drawing.Size(1, 1),
+            [new EffectEntry(id, nameof(EffectEntry), PostEffectType.ToneMapping, true, true, false)]));
+        ListEdit edit = new ListEdit.Selected(id);
+
+        Fault<RhinoReason> refusal = await Expect.FailReasonAsync(EffectList.Edit(source, edit), RhinoReason.Unsupported);
+        Assert.Equal((source, edit), refusal.Subject);
+    }
+
+    [Fact]
     public async Task RestoringACopiedStackRestoresTheHostSwitchesAndEffectOrder() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync((
             from saved in use(() => doc.RenderSettings)
             from snapshot in use(saved.Duplicate)
             from original in use(() => snapshot.PostEffects)
-            let before = original.Select(static row => (row.Id, row.Type, row.On, row.Shown)).ToArray()
-            let target = before.First(static row => row.Type != PostEffectType.ToneMapping)
-            from switched in EffectList.Edit(doc, new ListEdit.Switched(target.Id, !target.On, !target.Shown))
-            from changed in use(() => doc.RenderSettings)
-            from edited in use(() => changed.PostEffects)
-            from found in use(() => edited.PostEffectDataFromId(target.Id))
-            from observed in IO.lift(() => Assert.Equal((!target.On, !target.Shown), (found.On, found.Shown)))
+            from rows in Products.Acquired(Products.Many(() => original))
+            let pair = rows.Where(static row => row.Type != PostEffectType.ToneMapping)
+                .GroupBy(static row => row.Type).First(static group => group.Count() >= 2).Take(2).ToArray()
+            let first = pair[0].Id
+            let second = pair[1].Id
+            from modified in IO.lift(() => {
+                pair[0].On = !pair[0].On;
+                pair[0].Shown = !pair[0].Shown;
+                Assert.True(original.MovePostEffectBefore(second, first));
+            })
+            from changed in Products.Acquired(Products.Many(() => original))
+            let expected = changed.Map(static row => (row.Id, row.Type, row.On, row.Shown)).Strict()
             from copied in EffectList.Edit(doc, new ListEdit.CopiedFrom(snapshot))
             from restored in use(() => doc.RenderSettings)
             from effects in use(() => restored.PostEffects)
-            from compared in IO.lift(() => Assert.Equal(before, effects.Select(static row => (row.Id, row.Type, row.On, row.Shown))))
+            from live in Products.Acquired(Products.Many(() => effects))
+            from compared in IO.lift(() => Assert.Equal(expected, live.Map(static row => (row.Id, row.Type, row.On, row.Shown))))
             select unit).Bracket().OnMainThread);
     }
 

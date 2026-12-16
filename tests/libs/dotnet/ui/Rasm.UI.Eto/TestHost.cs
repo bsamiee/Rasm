@@ -7,18 +7,16 @@ using Xunit;
 
 namespace Rasm.UI.Eto.Tests;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class TestHost : IDisposable {
     private Application? _application;
 
-    public TestHost() => DispatchQueue.MainQueue.DispatchSync(() => _application = Attached(new Application(Platforms.macOS)));
+    public TestHost()
+        => DispatchQueue.MainQueue.DispatchSync(() => {
+            NSApplication.SharedApplication.ActivationPolicy = NSApplicationActivationPolicy.Prohibited;
+            Application application = new(Platforms.macOS);
+            application.Attach().Run();
+            _application = application;
+        });
 
     public void Dispose() => DispatchQueue.MainQueue.DispatchSync(() => _application?.Dispose());
-
-    private static Application Attached(Application application) {
-        NSApplication.SharedApplication.ActivationPolicy = NSApplicationActivationPolicy.Prohibited;
-        application.Attach().Run();
-        return application;
-    }
 }

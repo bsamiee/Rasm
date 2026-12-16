@@ -10,8 +10,8 @@ extern "C" {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[[gnu::nothrow]] bool rasm_background_install(const char* _Nullable preferences, const char* _Nullable alerts);
-[[gnu::nothrow]] void rasm_background_license_progress_set(int32_t active);
+[[gnu::nothrow]] bool background_install(const char* _Nullable preferences, const char* _Nullable alerts);
+[[gnu::nothrow]] void background_license_progress_set(int32_t active);
 
 #pragma clang assume_nonnull end
 

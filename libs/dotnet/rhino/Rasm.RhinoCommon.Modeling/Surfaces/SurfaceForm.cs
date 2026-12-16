@@ -59,7 +59,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
 
     public sealed record Hyperboloid([property: Range(double.Epsilon, double.MaxValue)] double Waist, double Axial, Interval Span) : SurfaceForm;
 
-    public sealed record Polynomial(PolynomialPatch Patch) : SurfaceForm;
+    public sealed record Polynomial(HomogeneousGrid Power, ParameterSpan U, ParameterSpan V) : SurfaceForm;
 
     public sealed record Hermite(HermiteGrid Grid) : SurfaceForm;
 
@@ -71,30 +71,34 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
 
     public IO<Shapes<Surface>> Run(Conditions conditions, Plane frame)
         => (this switch {
-            Flat { U: var u, V: var v, Control: var control } => Products.Of(() => control
-                .Map<Surface>(held => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))
-                .IfNone(() => new PlaneSurface(frame, u, v))),
+            Flat { U: var u, V: var v, Control: var control } => control.Match(
+                Some: held => IO.lift(SurfaceFit.Degrees(held.UDegree, held.VDegree, held.UPoints, held.VPoints))
+                    .Bind(_ => Products.Of<Surface>(() => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))),
+                None: () => Products.Of<Surface>(() => new PlaneSurface(frame, u, v))),
+            Covering { Padding: not ( >= 0d and < double.PositiveInfinity) } covering => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, covering.Padding)),
             Covering { Extent: var extent, Padding: var padding } => Products.Of<Surface>(() => extent switch {
                 BoundingBox box => PlaneSurface.CreatePseudoInfinitePlane(frame, box, padding),
                 Seq<Point3d> points => PlaneSurface.CreatePseudoInfinitePlane(frame, points, padding),
             }),
-            Spherical { Radius: var radius } => Products.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Sphere(frame, radius))),
-            Cylindrical { Radius: var radius, Height: var height } => Products.Of<Surface>(() =>
-                NurbsSurface.CreateFromCylinder(new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 })),
-            Conical { Radius: var radius, Height: var height } => Products.Of<Surface>(() => NurbsSurface.CreateFromCone(new Cone(frame, height, radius))),
-            Toroidal { Major: var major, Minor: var minor } => Products.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Torus(frame, major, minor))),
+            Spherical { Radius: var radius } => Radii(radius).Bind(_ => Products.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Sphere(frame, radius)))),
+            Cylindrical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Products.Of<Surface>(() =>
+                NurbsSurface.CreateFromCylinder(new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 }))),
+            Conical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Products.Of<Surface>(() => NurbsSurface.CreateFromCone(new Cone(frame, height, radius)))),
+            Toroidal { Major: var major, Minor: var minor } => Radii(major, minor).Bind(_ => Products.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Torus(frame, major, minor)))),
+            Hyperboloid { Waist: not ( > 0d and < double.PositiveInfinity) } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Waist)),
             Hyperboloid { Waist: var waist, Axial: var axial, Span: var span } => Products.Of<Surface>(() => RevSurface.Create(
                 new Line(frame.PointAt(waist, waist * span.T0, axial * span.T0), frame.PointAt(waist, waist * span.T1, axial * span.T1)),
                 new Line(frame.Origin, frame.ZAxis, 1d))),
-            Polynomial { Patch: var patch } => Placed(frame,
-                (from net in IO.lift(() => patch.Net)
+            Polynomial patch => Placed(frame,
+                (from net in IO.lift(() => patch.Power.Bernstein(patch.U, patch.V))
                  let cells = toSeq(Range(0, net.Rows))
-                     .Bind(u => toSeq(Range(0, net.Columns)).Map(v => (U: u, V: v, Point: new Point4d(net[u, v][0], net[u, v][1], net[u, v][2], net[u, v][3]))))
+                     .Bind(u => toSeq(Range(0, net.Columns)).Map(v => (U: u, V: v, Cell: net[u, v])))
                      .Strict()
                  from surface in Products.Acquired(IO.lift(() => Conversions.Required(NurbsSurface.Create(
-                     dimension: 3, isRational: cells.Exists(static cell => cell.Point.W is not 1d), net.Rows, net.Columns, net.Rows, net.Columns))))
+                     dimension: 3, isRational: cells.Exists(static cell => cell.Cell[3] is not 1d), net.Rows, net.Columns, net.Rows, net.Columns))))
+                 let points = surface.Points
                  from shaped in Products.Accepted(() =>
-                     cells.ForAll(cell => surface.Points.SetPoint(cell.U, cell.V, cell.Point))
+                     cells.ForAll(cell => points.SetPoint(cell.U, cell.V, new Point4d(cell.Cell[0], cell.Cell[1], cell.Cell[2], cell.Cell[3])))
                      && surface.KnotsU.CreateUniformKnots(1d) && surface.KnotsV.CreateUniformKnots(1d)
                      && surface.SetDomain(SurfaceDirection.U.Index, new Interval(patch.U.Start, patch.U.End))
                      && surface.SetDomain(SurfaceDirection.V.Index, new Interval(patch.V.Start, patch.V.End)))
@@ -102,13 +106,15 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                  select valid).BracketFail()),
             Hermite { Grid: var grid } => Placed(frame,
                 (from hermite in use(() => new HermiteSurface(grid.U.Count, grid.V.Count))
-                 let cells = grid.Stations.Map((station, index) => (U: index / grid.V.Count, V: index % grid.V.Count, Station: station)).Strict()
                  from spannedU in IO.lift(() => grid.U.ForEach((parameter, index) => hermite.SetUParameterAt(index, parameter)))
                  from spannedV in IO.lift(() => grid.V.ForEach((parameter, index) => hermite.SetVParameterAt(index, parameter)))
-                 from points in IO.lift(() => cells.Iter(cell => hermite.SetPointAt(cell.U, cell.V, cell.Station.Point)))
-                 from uTangents in IO.lift(() => cells.Iter(cell => hermite.SetUTangentAt(cell.U, cell.V, cell.Station.UTangent)))
-                 from vTangents in IO.lift(() => cells.Iter(cell => hermite.SetVTangentAt(cell.U, cell.V, cell.Station.VTangent)))
-                 from twists in IO.lift(() => cells.Iter(cell => hermite.SetTwistAt(cell.U, cell.V, cell.Station.Twist)))
+                 from assigned in IO.lift(() => grid.Stations.ForEach((station, index) => {
+                     (int u, int v) = int.DivRem(index, grid.V.Count);
+                     hermite.SetPointAt(u, v, station.Point);
+                     hermite.SetUTangentAt(u, v, station.UTangent);
+                     hermite.SetVTangentAt(u, v, station.VTangent);
+                     hermite.SetTwistAt(u, v, station.Twist);
+                 }))
                  from surface in Products.Of(hermite.ToNurbsSurface)
                  select surface).Bracket()),
             Ruled { Directrix: var directrix, Ruling: var ruling, U: var u, V: var v } =>
@@ -130,6 +136,9 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                      select (Surface)traced).BracketFail()
                  select surface).Bracket(),
         }).Map(static surface => new Shapes<Surface>(surface));
+
+    internal static IO<Unit> Radii(params Seq<double> radii)
+        => IO.lift(Products.Each(radii, static (radius, index) => Fault.Unless(radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, radius, index))).Map(unit);
 
     // --- [PLACEMENT]
 

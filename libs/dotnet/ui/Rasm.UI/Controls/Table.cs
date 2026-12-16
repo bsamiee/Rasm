@@ -48,6 +48,9 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
     public Option<Bound<Seq<ColumnLayout>>> Layout { get; init; }
     public Option<Bound<HashMap<Key, float>>> Sized { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }
+    public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
+    public Option<Func<Key, IO<Unit>>> Activated { get; init; }
+    public Func<T, Seq<Command<Unit>>> Actions { get; init; } = static _ => [];
     public Option<Func<Key, Edit<T>, IO<Unit>>> Edited { get; init; }
     public Search Find { get; init; } = Search.Everything;
     public Option<Func<T, Seq<T>>> Children { get; init; }
@@ -68,9 +71,13 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
 
     private HashSet<Key> Opened => Open.Bind(static open => open.Value).IfNone([]);
 
-    private Seq<(Column<T> Column, ColumnLayout Layout)> Shown
-        => toSeq(Layouts.Filter(static layout => !layout.Hidden).Choose(layout => Columns.Find(column => column.Key == layout.Column).Map(column => (Column: column, Layout: layout)))
-            .OrderByDescending(static held => held.Layout.Pinned)).Strict();
+    private Seq<(Column<T> Column, ColumnLayout Layout)> Shown {
+        get {
+            HashMap<Key, Column<T>> keyed = toHashMap(Columns.Map(static column => (column.Key, column)));
+            return toSeq(Layouts.Filter(static layout => !layout.Hidden).Choose(layout => keyed.Find(layout.Column).Map(column => (Column: column, Layout: layout)))
+                .OrderByDescending(static held => held.Layout.Pinned)).Strict();
+        }
+    }
 
     // --- [DRAWING]
 
@@ -134,17 +141,16 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
     private View Body(Context context, Seq<OutlineRow<Either<(Key Key, Seq<T> Rows), T>>> rows, Seq<(Column<T> Column, ColumnLayout Layout)> shown, Func<Option<int>, Seq<View>> gutter)
         => Listed(rows.Map(static row => row.Key), Lined(context, toHashMap(rows.Map(static row => (row.Key, row))), toHashMap(rows.Filter(static row => row.Item.IsRight).Map(static (row, index) => (row.Key, index + 1))), shown, gutter));
 
-    private View Listed(Seq<Key> keys, Func<Key, View> element)
-        => new Scroll(PhysicalAxis.Vertical, Lifting(Chosen.Map(chosen => new Part.Choose(keys, chosen).Listed(PhysicalAxis.Vertical, element)).IfNone(() => new List(PhysicalAxis.Vertical, keys, element)))) {
-            Rules = new ScrollRules { KeepsEnd = Follows },
-        }.Grown();
-
-    private List Lifting(List list)
-        => list with {
+    private View Listed(Seq<Key> keys, Func<Key, View> element) {
+        List list = Chosen.IsSome || Hovered.IsSome || Activated.IsSome
+            ? new Part.Choose(keys, Chosen.IfNone(Selection.Unbound)) { Hovered = Hovered, Activated = Activated }.Listed(PhysicalAxis.Vertical, element)
+            : new List(PhysicalAxis.Vertical, keys, element);
+        return new Scroll(PhysicalAxis.Vertical, list with {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            Behavior = list.Behavior with { Lift = Moved.Map(static _ => Lift.Of(static keys => new Transfer.Keys(keys.Map(static key => Seq(key))))) },
+            Behavior = list.Behavior with { Lift = Moved.Map(static _ => Lift.Of(static moving => new Transfer.Keys(moving.Map(static key => Seq(key))))) },
             Spoken = list.Spoken with { Role = Children.IsSome ? AccessRole.Tree : AccessRole.Grid },
-        };
+        }) { Rules = new ScrollRules { KeepsEnd = Follows } }.Grown();
+    }
 
     private Func<Key, View> Lined(Context context, HashMap<Key, OutlineRow<Either<(Key Key, Seq<T> Rows), T>>> keyed, HashMap<Key, int> numbers,
         Seq<(Column<T> Column, ColumnLayout Layout)> shown, Func<Option<int>, Seq<View>> gutter)
@@ -160,6 +166,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             Key = key,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
+                Menu = row.Item.Match(Left: static _ => Seq<Command<Unit>>(), Right: Actions),
                 Drop = Moved.Map(moved => Drop.Of<Transfer.Keys>((keys, target, placement) => target.ToFin(Fault.Of(UIReason.Missing, key)).Bind(over => moved(keys.Paths.Choose(static path => path.Last), over, placement))) with {
                     Nests = Children.IsSome,
                 }),
@@ -255,7 +262,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
 
     // --- [ARRANGEMENT]
 
-    private Selection Sorted => new Selection.Many(toHashSet(Sorts.Map(static entry => entry.Column))) { Anchor = Sorts.Head.Map(static entry => entry.Column) };
+    private Selection Sorted => new Selection.Many(Sorts.Map(static entry => entry.Column)) { Anchor = Sorts.Head.Map(static entry => entry.Column) };
 
     private Bound<Selection> Sorting(Context context, Seq<(Column<T> Column, ColumnLayout Layout)> shown)
         => new(new Key.Path(shown.Map(static held => held.Column.Key)), context.Format.Culture.TextInfo.Listed(shown.Map(static held => held.Column.Name)), Some(Sorted), edit => Sort
@@ -268,7 +275,12 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
     private Option<Bound<Seq<Key>>> Arranging
         => Layout.Map(layout => new Bound<Seq<Key>>(layout.Key, layout.Name, Some(Layouts.Map(static placed => placed.Column)), edit => layout.Edited(edit.In<Seq<ColumnLayout>>(
             placed => Some(Layouted(placed).Map(static held => held.Column)),
-            (placed, order) => order.Choose(key => Layouted(placed).Find(held => held.Column == key)) + Layouted(placed).Filter(held => !order.Exists(key => key == held.Column))))) {
+            (placed, order) => {
+                Seq<ColumnLayout> all = Layouted(placed).Strict();
+                HashMap<Key, ColumnLayout> indexed = toHashMap(all.Map(static column => (column.Column, column)));
+                HashSet<Key> visible = toHashSet(order);
+                return order.Choose(indexed.Find) + all.Filter(held => !visible.Contains(held.Column));
+            }))) {
             Settable = layout.Settable,
         });
 
@@ -296,11 +308,14 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             },
             None: () => Sorts.Add(new ColumnSort(key, ListSortDirection.Ascending)));
 
-    private Seq<ColumnSort> Ranked(Selection next, Seq<Key> keys)
-        => keys.Filter(next.Holds).Strict() switch {
+    private Seq<ColumnSort> Ranked(Selection next, Seq<Key> keys) {
+        HashSet<Key> visible = toHashSet(keys);
+        HashMap<Key, ColumnSort> sorted = toHashMap(Sorts.Map(static sort => (sort.Column, sort)));
+        return next.Ordered.Filter(visible.Contains).Strict() switch {
             [var only] when next.Lead == Some(only) => Sorts.ForAll(entry => entry.Column == only) ? Cycled(only) : [new ColumnSort(only, ListSortDirection.Ascending)],
-            var held => Sorts.Filter(entry => next.Holds(entry.Column)) + held.Filter(key => !Sorts.Exists(entry => entry.Column == key)).Map(static key => new ColumnSort(key, ListSortDirection.Ascending)),
+            var held => held.Map(key => sorted.Find(key).IfNone(() => new ColumnSort(key, ListSortDirection.Ascending))),
         };
+    }
 
     // --- [READERS]
 

@@ -60,6 +60,12 @@ public sealed partial class ElementChange {
         => toHashSet(node.Children.Filter(static child => child.Phase.Has(StyleState.Chosen)).Map(static child => child.Key));
 }
 
+[SmartEnum]
+public sealed partial class DetentKind {
+    public static readonly DetentKind Alignment = new();
+    public static readonly DetentKind Limit = new();
+}
+
 public closed record AccessibilityNotice {
     public sealed record Announced(Key Element, string Text, AccessLive Live) : AccessibilityNotice;
 
@@ -69,7 +75,7 @@ public closed record AccessibilityNotice {
 
     public sealed record LayoutChanged(Key Element) : AccessibilityNotice;
 
-    public sealed record Detent(Key Element) : AccessibilityNotice;
+    public sealed record Detent(Key Element, DetentKind Kind) : AccessibilityNotice;
 
     internal static Seq<AccessibilityNotice> Between(Key pane, AccessibilityTree was, AccessibilityTree now, QuantityFormat format) {
         HashMap<Key, AccessibilityNode> prior = toHashMap(was.Flattened.Map(static node => (node.Key, node)));
@@ -173,5 +179,7 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
     }
 
     private Seq<Act> Offered(PartOwner owner, Seq<Key> path)
-        => toSeq(Act.Items).Filter(act => act.Offered && owner.Part.Performed(new Gesture.Perform(act), new HitTarget(Tree, owner, path)).IsSome);
+        => s_offered.Filter(act => owner.Part.Performed(new Gesture.Perform(act), new HitTarget(Tree, owner, path)).IsSome);
+
+    private static readonly Seq<Act> s_offered = toSeq(Act.Items).Filter(static act => act.Offered).Strict();
 }

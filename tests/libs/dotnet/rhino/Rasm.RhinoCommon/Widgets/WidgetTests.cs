@@ -36,12 +36,11 @@ public sealed class WidgetTests(Fixtures fixtures) {
                         Removed = Some<Func<Guid, IO<Unit>>>(_ => IO.lift(() => ignore(released.TrySetResult()))),
                     },
                 })
-            from bounds in shown.Bounds
             from edited in IO.lift(() => {
                 Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
                 _ = doc.Objects.Transform(id, Transform.Translation(3, 0, 0), deleteOriginal: true);
             })
-            from retired in IO.liftAsync(environment => released.Task.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, environment.Token).ToUnit())
+            from retired in IO.liftAsync(environment => RhinoProcess.WaitForAsync(released.Task, nameof(ObjectResponses<Point3d>.Removed), TimeSpan.FromSeconds(10), environment.Token).ToUnit())
             from verified in IO.lift(() => {
                 Assert.Equal(new Point3d(3, 0, 0), Assert.Single(changes.Value));
                 Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject));
@@ -66,9 +65,10 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 }) { Output = output })
                 .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new Residence.Overlay { Document = Some(doc) }))
             from redrawn in IO.lift(view.Redraw)
+            from settings in use(() => new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))
             from captures in IO.lift(() => Seq(
                 new ViewCapture { Width = view.ActiveViewport.Size.Width, Height = view.ActiveViewport.Size.Height }.CaptureToBitmap(view),
-                ViewCapture.CaptureToBitmap(new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))))
+                ViewCapture.CaptureToBitmap(settings)))
             select captures.Map(bitmap => {
                 using System.Drawing.Bitmap held = Assert.IsType<System.Drawing.Bitmap>(bitmap);
                 int middle = held.Height / 2;

@@ -23,90 +23,93 @@ public sealed record CanvasDrag(Func<PointF, IO<Unit>> Move, IO<Unit> Restore) {
             minimum.Width.Equals(maximum.Width) ? 0 : ResizableAttributes<IDocumentObject>.EdgeSize,
             minimum.Height.Equals(maximum.Height) ? 0 : ResizableAttributes<IDocumentObject>.EdgeSize);
 
-    // --- [PROTOCOL]
+    // --- [CAPTURE]
 
     public static Unit Attach(Responses responder, Func<Option<Canvas>> snapping, Func<PointF, Option<CanvasDrag>> begin) {
-        Atom<Option<CanvasDrag>> held = Atom(Option<CanvasDrag>.None);
-        IO<Unit> unsnapped = IO.lift(() => snapping().Iter(static canvas => (canvas.SnapXAction, canvas.SnapYAction) = (null, null)));
-        Func<Func<CanvasDrag, IO<Unit>>, CanvasDrag, Response> ended = (finish, drag) => Ran(
-            IO.lift(() => held.Swap(static _ => None)).Bind(_ => unsnapped).Bind(_ => finish(drag)),
-            Response.Release);
-        responder.MouseDownHook += args => args.Buttons switch {
-            MouseButtons.Primary => held.Swap(_ => begin(args.ContentLocation)).Match(Some: static _ => Response.Capture, None: static () => Response.Ignored),
+        Ref<Option<CanvasDrag>> held = Ref(Option<CanvasDrag>.None);
+        IO<Unit> clear = IO.lift(() => snapping().Iter(static canvas => (canvas.SnapXAction, canvas.SnapYAction) = (null, null)));
+        Response Finish(Func<CanvasDrag, IO<Unit>> finish)
+            => Session.Run(held.Exchange(static _ => None).Bind(drag => drag
+                .Map(active => finish(active).Ensuring(clear).Map(Response.Release))
+                .IfNone(IO.pure(Response.Ignored)))).IfFail(Response.Release);
+        Response Start(PointF at) => begin(at).Match(
+            Some: drag => ignore(atomic(() => held.Value = Some(drag))).Return(Response.Capture),
+            None: static () => Response.Ignored);
+        responder.MouseDownHook += args => (args.Buttons, held.Value.IsSome) switch {
+            (MouseButtons.Primary, false) => Start(args.ContentLocation),
+            (MouseButtons.Primary, true) => Response.Handled,
             _ => Response.Ignored,
         };
-        responder.MouseDragHook += args => Pressed(held, args).Match(Some: drag => Ran(drag.Move(args.ContentLocation), Response.Handled), None: static () => Response.Ignored);
-        responder.MouseUpHook += args => Pressed(held, args).Match(Some: drag => ended(static held => held.Commit, drag), None: static () => Response.Ignored);
-        responder.KeyDownHook += args => held.Value.Match(
-            Some: drag => (args.Key, args.Modifiers) switch {
-                (Keys.Escape, _) => ended(static held => held.Restore, drag),
-                (Keys.S, Keys.None) => Ran(IO.lift(() => Settings.CanvasSnapToObjects.Value = !Settings.CanvasSnapToObjects.Value).Bind(_ => IO.lift(() => args.Handled = true)).Bind(_ => unsnapped), Response.Handled),
-                _ => Response.Handled,
-            },
+        responder.MouseDragHook += args => held.Value.Filter(_ => args.Buttons.HasFlag(MouseButtons.Primary)).Match(
+            Some: drag => ignore(Session.Run(drag.Move(args.ContentLocation))).Return(Response.Handled),
             None: static () => Response.Ignored);
-        responder.LostFocus += (_, _) => held.Value.Iter(drag => ended(static held => held.Restore, drag));
+        responder.MouseUpHook += args => args.Buttons is MouseButtons.Primary or MouseButtons.None
+            ? Finish(static drag => drag.Commit)
+            : Response.Ignored;
+        responder.KeyDownHook += args => (held.Value.IsSome, args.Key, args.Modifiers) switch {
+            (false, _, _) => Response.Ignored,
+            (true, Keys.Escape, _) => Finish(static drag => drag.Restore),
+            (true, Keys.S, Keys.None) => ignore(Session.Run(IO.lift(() => {
+                Settings.CanvasSnapToObjects.Value = !Settings.CanvasSnapToObjects.Value;
+                args.Handled = true;
+            }) >> clear)).Return(Response.Handled),
+            (true, _, _) => Response.Handled,
+        };
+        responder.LostFocus += (_, _) => Finish(static drag => drag.Restore);
         return unit;
     }
-
-    private static Option<CanvasDrag> Pressed(Atom<Option<CanvasDrag>> held, ResponseMouseArgs args) => held.Value.Filter(_ => args.Buttons is MouseButtons.Primary);
-
-    private static Response Ran(IO<Unit> effect, Response response) => ignore(Session.Run(effect)).Return(response);
 
     // --- [FRAMES]
 
     public static IO<Unit> Frame(FlexControl control, RectangleF bounds, SizeF minimum, SizeF maximum, Func<RectangleF, IO<Unit>> placed)
-        => Products.Acquired(
-                IO.lift(() => Tracked(control, bounds, minimum, maximum, placed)),
-                region => IO.lift(() => control.PopFocus(region)).Bind(_ => IO.lift(() => control.UnregisterIResponsive(region))).Bind(_ => IO.lift(() => control.Cursor = Cursors.Default)).Map(static _ => unit))
-            .Map(static _ => unit);
+        => Products.Acquired(IO.lift(() => {
+            ResponseHooks region = new() { RegionBoundary = bounds };
+            Padding bands = Bands(minimum, maximum);
+            Option<Canvas> canvas = Optional(control as Canvas);
+            IO<Unit> Show(RectangleF next)
+                => IO.lift(() => region.RegionBoundary = next).Bind(_ => placed(next)).Ensuring(IO.lift(region.OnRedrawRequired));
+            Option<CanvasDrag> Begin(PointF point) {
+                RectangleF start = region.RegionBoundary;
+                Option<(Canvas Canvas, SnappingConstraints Constraints)> snapping = canvas.Filter(static held => held.Document is not null)
+                    .Map(static held => (held, SnappingConstraints.CreateFromDocument(held.Document)));
+                ResizingFrame frame = new(start, minimum, maximum,
+                    snapping.Filter(static held => ReferenceEquals(held.Canvas, Editor.Instance?.Canvas)).Map(static held => held.Constraints).ValueUnsafe());
+                return frame.Begin(point, bands) switch {
+                    true => new CanvasDrag(location => IO.lift(() => frame.Continue(location)).Bind(_ => Show(frame.Resized)), Show(start)),
+                    false when start.Contains(point) => new CanvasDrag(location => IO.lift(() => Moved(snapping, start, point.SizeTo(location))).Bind(Show), Show(start)),
+                    false => None,
+                };
+            }
+            region.MouseOverHook += args => control.Cursor = new ResizingFrame(region.RegionBoundary, minimum, maximum).CursorAt(args.ContentLocation, bands) ?? Cursors.Default;
+            region.MouseLeaveHook += () => control.Cursor = Cursors.Default;
+            _ = Attach(region, () => canvas, Begin);
+            control.RegisterIResponsive(region);
+            return region;
+        }), region => IO.lift(() => {
+            control.PopFocus(region);
+            control.UnregisterIResponsive(region);
+            control.Cursor = Cursors.Default;
+        })).Map(unit);
 
-    private static ResponseHooks Tracked(FlexControl control, RectangleF bounds, SizeF minimum, SizeF maximum, Func<RectangleF, IO<Unit>> placed) {
-        ResponseHooks region = new() { RegionBoundary = bounds };
-        Padding bands = Bands(minimum, maximum);
-        Func<RectangleF, IO<Unit>> shown = next => IO.lift(() => region.RegionBoundary = next).Bind(_ => placed(next)).Bind(_ => IO.lift(region.OnRedrawRequired));
-        region.MouseOverHook += args => control.Cursor = Optional(new ResizingFrame(region.RegionBoundary, minimum, maximum).CursorAt(args.ContentLocation, bands)).IfNone(Cursors.Default);
-        region.MouseLeaveHook += () => control.Cursor = Cursors.Default;
-        control.RegisterIResponsive(region);
-        return Attach(region, () => Optional(control as Canvas), point => Began(control, region.RegionBoundary, point, bands, minimum, maximum, shown)).Return(region);
-    }
-
-    private static Option<CanvasDrag> Began(FlexControl control, RectangleF start, PointF point, Padding bands, SizeF minimum, SizeF maximum, Func<RectangleF, IO<Unit>> shown) {
-        Option<(Canvas Canvas, SnappingConstraints Constraints)> snapping = Optional(control as Canvas)
-            .Filter(static canvas => canvas.Document is not null)
-            .Map(static canvas => (canvas, SnappingConstraints.CreateFromDocument(canvas.Document)));
-        ResizingFrame frame = new(
-            start, minimum, maximum,
-            snapping.Filter(static held => ReferenceEquals(held.Canvas, Editor.Instance?.Canvas)).Map(static held => held.Constraints).ValueUnsafe(),
-            SnappingSettings.Current);
-        Option<Func<PointF, RectangleF>> step = frame.Begin(point, bands) switch {
-            true => Some<Func<PointF, RectangleF>>(location => fun<PointF>(frame.Continue)(location).Return(frame.Resized)),
-            false when start.Contains(point) => Some<Func<PointF, RectangleF>>(location => Moved(snapping, start, point.SizeTo(location), FlexControl.ShiftKeyDown)),
-            false => None,
+    private static RectangleF Moved(Option<(Canvas Canvas, SnappingConstraints Constraints)> snapping, RectangleF start, SizeF offset) {
+        bool orthogonal = FlexControl.ShiftKeyDown;
+        SizeF move = (orthogonal, float.Abs(offset.Width) > float.Abs(offset.Height)) switch {
+            (true, true) => new SizeF(offset.Width, 0f),
+            (true, false) => new SizeF(0f, offset.Height),
+            (false, _) => offset,
         };
-        return step.Map(next => new CanvasDrag(location => shown(next(location)), shown(start)));
-    }
-
-    private static RectangleF Moved(Option<(Canvas Canvas, SnappingConstraints Constraints)> snapping, RectangleF start, SizeF offset, bool orthogonal)
-        => snapping.Match(
-            Some: held => {
-                RectangleF visible = held.Canvas.VisibleFrame;
-                (SnappingAction? x, SnappingAction? y) = Settings.CanvasSnapToObjects.Value switch {
-                    true => Snapped(held.Constraints, start.Move(offset.Width, offset.Height), visible),
-                    false => (null, null),
-                };
-                (SnappingAction? snapX, SnappingAction? snapY, SizeF move) = (orthogonal, Math.Abs(offset.Width) > Math.Abs(offset.Height)) switch {
-                    (true, true) => (x, SnappingAction.HorizontalOrthoAction(start.Center.Round(), visible), new SizeF(offset.Width, 0f)),
-                    (true, false) => (SnappingAction.VerticalOrthoAction(start.Center.Round(), visible), y, new SizeF(0f, offset.Height)),
-                    (false, _) => (x, y, offset),
-                };
-                (held.Canvas.SnapXAction, held.Canvas.SnapYAction) = (snapX, snapY);
-                return start.Move(move.Width + (snapX?.ΔX ?? 0f), move.Height + (snapY?.ΔY ?? 0f));
-            },
-            None: () => start.Move(offset.Width, offset.Height));
-
-    private static (SnappingAction? Horizontal, SnappingAction? Vertical) Snapped(SnappingConstraints constraints, RectangleF moved, RectangleF visible) {
-        constraints.SnapRectangle(moved, SnappingSettings.Current, visible, out SnappingAction? horizontal, out SnappingAction? vertical);
-        return (horizontal, vertical);
+        RectangleF moved = start.Move(move.Width, move.Height);
+        return snapping.Map(held => {
+            RectangleF visible = held.Canvas.VisibleFrame;
+            (SnappingAction? x, SnappingAction? y) = Settings.CanvasSnapToObjects.Value ? Snap() : (null, null);
+            (SnappingAction? X, SnappingAction? Y) Snap() {
+                held.Constraints.SnapRectangle(moved, SnappingSettings.Current, visible, out SnappingAction? horizontal, out SnappingAction? vertical);
+                return (horizontal, vertical);
+            }
+            held.Canvas.SnapXAction = orthogonal && move.Width is 0f ? SnappingAction.VerticalOrthoAction(start.Center.Round(), visible) : x;
+            held.Canvas.SnapYAction = orthogonal && move.Height is 0f ? SnappingAction.HorizontalOrthoAction(start.Center.Round(), visible) : y;
+            return moved.Move(held.Canvas.SnapXAction?.ΔX ?? 0f, held.Canvas.SnapYAction?.ΔY ?? 0f);
+        }).IfNone(moved);
     }
 }
 

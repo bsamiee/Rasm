@@ -1,18 +1,70 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
 #endif
+using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
+using Rhino;
 using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 
 public sealed class AnnotationAndStylesTests {
+    [Fact]
+    public async Task AStyleCyclePreventsPendingWritesToTheOtherTables() {
+        StyleSpec spec = new() {
+            Linetypes = [new RowSpec<Linetype>("Centerline", [Step.Of<Linetype>(static line => line.SetSegments([2d, -1d]))])],
+            DimensionStyles = [
+                new DimensionStyleSpec("East", []) { Source = Some<ComponentRef<DimensionStyle>>(new ComponentRef<DimensionStyle>.ByName("West")) },
+                new DimensionStyleSpec("West", []) { Source = Some<ComponentRef<DimensionStyle>>(new ComponentRef<DimensionStyle>.ByName("East")) },
+            ],
+        };
+
+        (Fin<RowChanges> result, int added) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from before in IO.lift(() => doc.Linetypes.Count)
+            from changed in StyleSets.Reconcile(doc, spec).Try().Run().As()
+            select (changed, doc.Linetypes.Count - before)));
+
+        Expect.FailedReason(result, RhinoReason.Repeated);
+        Assert.Equal(0, added);
+    }
+
+    [Fact]
+    public async Task AnUnknownPageCannotFallBackToModelSpace() {
+        Guid missing = Guid.NewGuid();
+        (Fin<Guid> result, int count) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from text in use(() => TextEntity.Create("Note", Plane.WorldXY, doc.DimStyles.Current, false, 0d, 0d))
+            from result in Annotations.Add(doc, text, Some<AnnotationSpace>(new AnnotationSpace.Page(missing))).Try().Run().As()
+            select (result, doc.Objects.Count)));
+
+        Assert.Equal(missing, Assert.IsType<Guid>(Expect.FailedReason(result, RhinoReason.Missing).Subject));
+        Assert.Equal(0, count);
+    }
+
+    [Fact]
+    public async Task CombinedSilhouettesUseTheCutWeightBeforeTangentAndOmitDuplicates() {
+        HiddenLine tangent = new(HiddenLineDrawingSegment.Visibility.Visible, SilhouetteType.Tangent | SilhouetteType.Crease,
+            None, ComponentIndex.Unset, None, false, []);
+        HiddenLine cut = tangent with { Kind = tangent.Kind | SilhouetteType.SectionCut };
+        HiddenLine duplicate = cut with { Visibility = HiddenLineDrawingSegment.Visibility.Duplicate };
+        (double[] weights, Point3d start, Point3d original) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from first in use(static () => new LineCurve(Point3d.Origin, new Point3d(2, 0, 0)))
+            from second in use(static () => new LineCurve(Point3d.Origin, new Point3d(0, 3, 0)))
+            from attributes in use(doc.CreateDefaultAttributes)
+            from ids in HiddenLineObjects.Draw(doc, [(first, tangent), (second, duplicate), (second, cut)],
+                LineGroup.Group050, Transform.Translation(5, 7, 11), attributes)
+            select (ids.Map(id => doc.Objects.FindId(id).Attributes.PlotWeight).ToArray(),
+                Assert.IsAssignableFrom<Curve>(doc.Objects.FindId(ids[0]).Geometry).PointAtStart, first.PointAtStart)));
+
+        Assert.Equal([0.25d, 1d], weights);
+        Assert.Equal((new Point3d(5, 7, 11), Point3d.Origin), (start, original));
+    }
+
     [Fact]
     public async Task StaleSectionStyleIsRemovedBeforeItsHatchAndBoundaryLinetype() {
         (Seq<ComponentIdentity> removed, Guid hatchId, Guid lineId, Guid sectionId, bool remains, (bool Valid, string Log) audit) =
@@ -61,7 +113,7 @@ public sealed class AnnotationAndStylesTests {
             from current in Products.Accepted(() => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true))
             let source = doc.Linetypes.CurrentLinetypeSource
             let scale = doc.Linetypes.LinetypeScale
-            from result in Linetypes.WriteTable(doc, new LinetypeTableState(proposed, ObjectLinetypeSource.LinetypeFromObject, scale * 2)).Try().runFin.As()
+            from result in Linetypes.WriteTable(doc, new LinetypeTableState(proposed, ObjectLinetypeSource.LinetypeFromObject, scale * 2)).Try().Run().As()
             select (result, (index, source, scale) == (doc.Linetypes.CurrentLinetypeIndex, doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale))));
 
         Expect.FailedReason(outcome, reason);
@@ -73,7 +125,7 @@ public sealed class AnnotationAndStylesTests {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
     public async Task ClearingTheDimensionLayerReturnsNewAnnotationsToTheCurrentLayer() {
-        (int current, int special, int before, int after) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(static doc =>
+        (int current, int special, int before, int after) = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(static doc =>
             from layer in use(static () => new Layer { Name = "Measurements" })
             let alternate = doc.Layers.Add(layer)
             let original = doc.Layers.CurrentLayerIndex
@@ -91,8 +143,8 @@ public sealed class AnnotationAndStylesTests {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
     public async Task RepeatedUseOfOneAbsentTypefaceProducesOneReplacementCandidate() {
-        string family = $"Missing{Guid.NewGuid():N}";
-        MissingFontReading missing = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+        string family = $"Missing{Guid.NewGuid():N}"[..24];
+        MissingFontReading missing = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(doc =>
             from text in use(() => TextEntity.Create("East", Plane.WorldXY, doc.DimStyles.Current, false, 0d, 0d))
             from applied in IO.lift(() => { text.Font = new Font(family); })
             from one in Products.Accepted(() => doc.Objects.AddText(text) != Guid.Empty)
@@ -106,15 +158,19 @@ public sealed class AnnotationAndStylesTests {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
-    public async Task TextMeshAreaIsInModelUnits() {
-        (double stated, double measured) = await RhinoHost.RunAsync(RhinoHost.Native(RhinoHost.Headless(static doc =>
-            from tolerances in Tolerances.Read(doc)
-            from text in Fonts.Mesh(Font.FromQuartetProperties("Arial", bold: false, italic: false), "Rhino", 2d, tolerances)
-            from mesh in use(() => text.Geometry)
-            from area in use(() => AreaMassProperties.Compute(mesh))
-            select (text.TriangleArea, area.Area))));
-        Assert.True(measured > 0d);
-        Assert.Equal(measured, stated, measured * 1e-4);
+    public async Task DoublingGlyphHeightQuadruplesTheMeasuredInkArea() {
+        (double original, double stated, double measured) = await RhinoHost.RunAsync(RhinoHost.Native(
+            from font in IO.lift(static () => Font.FromQuartetProperties("Arial", bold: false, italic: false))
+            from small in Fonts.Mesh(font, "H", 2d, ModelGrid.Model)
+            from first in use(() => small.Geometry)
+            from initial in use(() => AreaMassProperties.Compute(first))
+            from large in Fonts.Mesh(font, "H", 4d, ModelGrid.Model)
+            from second in use(() => large.Geometry)
+            from final in use(() => AreaMassProperties.Compute(second))
+            select (initial.Area, large.TriangleArea, final.Area)));
+        Assert.True(original > 0d);
+        Assert.Equal(4 * original, measured, 4 * original * RhinoMath.SqrtEpsilon);
+        Assert.Equal(measured, stated, measured * ModelGrid.Model.Relative);
     }
 #endif
 
@@ -128,10 +184,11 @@ public sealed class AnnotationAndStylesTests {
                 ])
                 from text in use(Annotations.Create(doc, static style => TextEntity.Create("Label", Plane.WorldXY, style, wrapped: false, 0d, 0d),
                     Some<ComponentRef<DimensionStyle>>(new ComponentRef<DimensionStyle>.ById(parent.Id)), [
-                        Step.Of<DimensionStyle>(static row => { row.TextHeight = 7.5d; return true; }),
+                        Step.Set<DimensionStyle, double>(static row => row.TextHeight, static (row, height) => row.TextHeight = height, 7.5d),
                     ]))
-                from effective in use(() => text.GetDimensionStyle(parent))
-                select (parent.Id, text.DimensionStyleId, effective.TextHeight, effective.TextGap, parent.TextHeight, parent.TextGap, text.HasPropertyOverrides)));
+                let stored = doc.DimStyles.Find(parent.Id, ignoreDeleted: false)
+            from effective in use(() => text.GetDimensionStyle(stored))
+                select (parent.Id, text.DimensionStyleId, effective.TextHeight, effective.TextGap, stored.TextHeight, stored.TextGap, text.HasPropertyOverrides)));
 
         Assert.Equal(requested, used);
         Assert.Equal((7.5d, 1.25d, 3d, 1.25d, true), (height, gap, parentHeight, parentGap, overrides));
@@ -139,24 +196,25 @@ public sealed class AnnotationAndStylesTests {
 
     [Fact]
     public async Task LinetypeRetainsStrokeGapOrderWhenRemovingItsTaperWaist() {
-        double[] pattern = [5d, -2d, 1d, -4d];
+        int[] pattern = [5, -2, 1, -4];
         Point2d start = new(0d, 1d);
         Point2d waist = new(0.5d, 0.75d);
         Point2d end = new(1d, 0.25d);
         (double[] stored, Seq<double> decoded, Point2d[] tapered, Point2d[] simplified) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from row in Linetypes.Table.Put(doc, Some<ComponentRef<Linetype>>(new ComponentRef<Linetype>.ByName("Asymmetric dash")), [
-                Linetypes.SetPattern(toSeq(pattern).Map(static value => UnitsNet.Length.FromMillimeters(Quantities.Exact(value)))),
+                Linetypes.SetPattern(toSeq(pattern).Map(static value => UnitsNet.Length.FromMillimeters(value))),
                 Linetypes.SetTaper(start.Y, waist, end.Y),
             ])
             let before = row.GetTaperPoints()
-            from edited in Linetypes.Table.Put(doc, Some<ComponentRef<Linetype>>(new ComponentRef<Linetype>.ById(row.Id)), [Linetypes.SetTaper(start.Y, None, end.Y)])
+            from changed in Linetypes.Table.Put(doc, Some<ComponentRef<Linetype>>(new ComponentRef<Linetype>.ById(row.Id)), [Linetypes.SetTaper(start.Y, None, end.Y)])
+            let edited = doc.Linetypes.FindIndex(row.Index)
             select (Enumerable.Range(0, edited.SegmentCount).Select(index => {
                 edited.GetSegment(index, out double length, out bool solid);
                 return solid ? length : -length;
             }).ToArray(), Linetypes.Pattern(edited).Map(static value => value.Millimeters.ToDouble()).Strict(), before, edited.GetTaperPoints())));
 
-        Assert.Equal(pattern, stored);
-        Assert.Equal(pattern, decoded.ToArray());
+        Assert.Equal(pattern.Select(static value => (double)value), stored);
+        Assert.Equal(stored, decoded.ToArray());
         Assert.Equal([start, waist, end], tapered);
         Assert.Equal([start, end], simplified);
     }

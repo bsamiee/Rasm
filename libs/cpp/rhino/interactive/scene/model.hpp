@@ -27,7 +27,7 @@
 #include <variant>
 #include <vector>
 
-#include "data/handles/pool.hpp"
+#include "data/handles/slot_map.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/cache.hpp"
 #include "rhino/values/decoding.hpp"
@@ -56,13 +56,13 @@ namespace rhino::interactive::scene {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Operand : std::uint8_t { leaf, component, placed, state, binary };
+enum class Operand : std::uint8_t { leaf, component, placed, part, binary };
 
 enum class Program : std::uint8_t { unread, relative, shared };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-inline constexpr auto coordinates = static_cast<std::uint32_t>(sizeof(rasm_rhino_place) / sizeof(rasm_rhino_scalar));
+inline constexpr auto coordinates = static_cast<std::uint32_t>(sizeof(rhino_place) / sizeof(rhino_scalar));
 
 inline constexpr std::uint32_t plane_components = 3U * coordinates;
 
@@ -73,8 +73,8 @@ inline constexpr std::uint32_t pair = 2U;
 // --- [PRIMITIVES]
 
 struct Primitive {
-    rasm_rhino_range fill{};
-    std::variant<rasm_rhino_geometry_primitive, rasm_rhino_place, rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape, rasm_rhino_label, rasm_rhino_image, rasm_rhino_uuid> shape;
+    rhino_range fill{};
+    std::variant<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_uuid> shape;
 };
 
 // --- [ROWS]
@@ -105,6 +105,7 @@ struct Part_facts {
     std::vector<std::uint32_t> points{};
     std::vector<std::uint32_t> strokes{};
     std::vector<std::uint32_t> repeated{};
+    std::uint64_t drawn{};
     bool locked{};
     bool responsive{};
 
@@ -113,7 +114,7 @@ struct Part_facts {
 
 struct Refusal {
     values::Rhino_error error;
-    rasm_rhino_display_pool pool;
+    rhino_display_pool pool;
     std::uint32_t row;
 };
 
@@ -124,27 +125,27 @@ struct Refresh_rows {
 };
 
 struct Rows {
-    std::vector<rasm_rhino_component> components;
-    std::vector<rasm_rhino_landmark> landmarks;
+    std::vector<rhino_component> components;
+    std::vector<rhino_landmark> landmarks;
     std::vector<double> values;
-    std::vector<rasm_rhino_operation> operations;
-    std::vector<rasm_rhino_scalar> scalars;
-    std::vector<rasm_rhino_piece> pieces;
-    std::vector<rasm_rhino_format> formats;
-    std::vector<rasm_rhino_graduation> graduations;
-    std::vector<rasm_rhino_stop> stops;
-    std::vector<rasm_rhino_gradient> gradients;
-    std::vector<rasm_rhino_style> styles;
-    std::vector<rasm_rhino_readout_run> readout_runs;
-    std::vector<rasm_rhino_label_place> label_places;
-    std::vector<rasm_rhino_rail> rails;
-    std::vector<rasm_rhino_motion> motions;
-    std::vector<rasm_rhino_join> joins;
-    std::vector<rasm_rhino_snap_curve> snap_curves;
-    std::vector<rasm_rhino_drag> drags;
+    std::vector<rhino_operation> operations;
+    std::vector<rhino_scalar> scalars;
+    std::vector<rhino_piece> pieces;
+    std::vector<rhino_format> formats;
+    std::vector<rhino_graduation> graduations;
+    std::vector<rhino_stop> stops;
+    std::vector<rhino_gradient> gradients;
+    std::vector<rhino_style> styles;
+    std::vector<rhino_readout_run> readout_runs;
+    std::vector<rhino_label_place> label_places;
+    std::vector<rhino_rail> rails;
+    std::vector<rhino_motion> motions;
+    std::vector<rhino_join> joins;
+    std::vector<rhino_snap_curve> snap_curves;
+    std::vector<rhino_drag> drags;
     std::vector<Primitive> primitives;
-    std::vector<rasm_rhino_part> parts;
-    std::vector<rasm_rhino_range> texts;
+    std::vector<rhino_part> parts;
+    std::vector<rhino_range> texts;
     std::vector<ON_UUID> objects;
     std::vector<Font> fonts;
     std::vector<Geometry> geometries;
@@ -153,17 +154,19 @@ struct Rows {
     std::vector<Program> programs{};
     std::vector<std::uint32_t> rulers{};
     std::vector<std::uint32_t> ranked{};
+    std::vector<std::uint32_t> sighted{};
     std::vector<Part_facts> facts;
     Refresh_rows defined{};
     Refresh_rows valued{};
     Refresh_rows viewed{};
+    Refresh_rows sighting{};
     std::size_t stack{};
     double longest_transition{};
     double scale{};
-    rasm_rhino_range singular{};
-    rasm_rhino_range plural{};
-    rasm_rhino_range frame{};
-    rasm_rhino_presence_flags presence{};
+    rhino_range singular{};
+    rhino_range plural{};
+    rhino_range frame{};
+    rhino_presence_flags presence{};
     std::uint32_t alternate{};
     bool referencing{};
 };
@@ -176,7 +179,7 @@ struct Value {
     double requested{};
     double from{};
     Clock::time_point changed{};
-    rasm_rhino_transition transition{};
+    rhino_transition transition{};
 };
 
 struct Active_edit {
@@ -217,8 +220,8 @@ struct Mark_state {
 
 struct Change {
     Clock::time_point at{};
-    rasm_rhino_style_state from{};
-    rasm_rhino_style_state to{};
+    rhino_style_state from{};
+    rhino_style_state to{};
 };
 
 struct List_snapshot {
@@ -229,7 +232,15 @@ struct List_snapshot {
     std::uint64_t revision{};
     std::uint64_t defined{};
     Clock::time_point settled{};
+    std::optional<Clock::time_point> left{};
     Interaction interaction{};
+};
+
+struct Departure {
+    List_snapshot snapshot;
+    std::deque<Evaluation> evaluations;
+    std::vector<std::uint32_t> parts;
+    Clock::time_point until;
 };
 
 struct Drag_base {
@@ -241,14 +252,14 @@ struct Drag_base {
 
 class Host : public values::Protected_region::Retire_node {
 public:
-    explicit Host(rasm_rhino_handle list) noexcept
+    explicit Host(rhino_handle list) noexcept
         : list_{list} {}
 
     Host(Host&&) = delete("host owns the SDK object drawing its list");
     auto operator=(Host&&) -> Host& = delete("host owns the SDK object drawing its list");
     virtual ~Host();
 
-    auto list() const noexcept -> rasm_rhino_handle { return list_; }
+    auto list() const noexcept -> rhino_handle { return list_; }
 
     virtual auto shows(const CRhinoViewport& viewport) const -> bool = 0;
 
@@ -263,21 +274,22 @@ public:
     virtual auto redefined() -> void {}
 
 private:
-    rasm_rhino_handle list_;
+    rhino_handle list_;
 };
 
 struct Scene;
 
 struct List : values::Protected_region::Retire_node, List_snapshot {
-    List(values::Registration<rasm_rhino_display_callbacks> callbacks, std::weak_ptr<Scene> owner, rasm_rhino_handle id, std::shared_ptr<const Rows> initial_rows) noexcept
+    List(values::Registration<rhino_display_callbacks> callbacks, std::weak_ptr<Scene> owner, rhino_handle id, std::shared_ptr<const Rows> initial_rows) noexcept
         : List_snapshot{.rows = std::move(initial_rows)}, registration{std::move(callbacks)}, state{std::move(owner)}, handle{id} {}
 
-    values::Registration<rasm_rhino_display_callbacks> registration;
+    values::Registration<rhino_display_callbacks> registration;
     std::weak_ptr<Scene> state{};
     std::deque<Evaluation> evaluations{};
+    std::vector<Departure> departures{};
     std::shared_ptr<const Rows> pending{};
     std::weak_ptr<Active_edit> editing{};
-    rasm_rhino_handle handle{};
+    rhino_handle handle{};
 
     auto current(std::uint64_t definition) const noexcept -> bool { return !pending && defined == definition; }
 
@@ -291,8 +303,8 @@ struct Scene : std::enable_shared_from_this<Scene> {
     Scene(std::shared_ptr<viewport::State> viewport_state, std::uint32_t list_serial, std::uint32_t host_serial) noexcept;
 
     std::shared_ptr<viewport::State> viewport;
-    data::handles::Pool<std::shared_ptr<List>, rasm_rhino_handle, values::Rhino_error> lists;
-    data::handles::Pool<std::shared_ptr<Host>, rasm_rhino_handle, values::Rhino_error> hosts;
+    data::handles::Slot_map<std::shared_ptr<List>, rhino_handle, values::Rhino_error> lists;
+    data::handles::Slot_map<std::shared_ptr<Host>, rhino_handle, values::Rhino_error> hosts;
     std::unique_ptr<CRhinoDisplayConduit> conduit{};
     std::once_flag conducted{};
     std::flat_map<ON_Arrowhead::arrow_type, std::optional<double>> arrowhead_bases{};
@@ -315,7 +327,7 @@ struct State {
     State(const ON_UUID& product, std::shared_ptr<viewport::State> viewport, std::uint32_t first_pool);
     ~State();
 
-    auto release(rasm_rhino_handle handle) const noexcept -> std::expected<void, values::Rhino_error>;
+    auto release(rhino_handle handle) const noexcept -> std::expected<void, values::Rhino_error>;
     auto close() const noexcept -> void;
 
     std::shared_ptr<hosts::Widgets> widgets;
@@ -333,7 +345,7 @@ namespace rhino::interactive::scene {
 
 inline auto Reader::rows() const noexcept -> const Rows& { return *list().rows; }
 
-inline auto Reader::row() const noexcept -> const rasm_rhino_part& { return rows().parts[part_]; }
+inline auto Reader::row() const noexcept -> const rhino_part& { return rows().parts[part_]; }
 
 inline auto Reader::cache(std::uint32_t primitive) const noexcept -> Primitive_cache& {
     return source_ == Source::initial ? evaluation().ghosted[primitive - row().primitives.first] : evaluation().built[primitive];
@@ -365,51 +377,51 @@ constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]
     return gap <= ON_ZERO_TOLERANCE || gap <= (std::fabs(left) + std::fabs(right)) * ON_SQRT_EPSILON;
 }
 
-inline auto scale_of(const rasm_rhino_component& component) -> Scale {
+inline auto scale_of(const rhino_component& component) -> Scale {
     return {.range = std::bit_cast<ON_Interval>(component.range),
         .curve = component.curve,
-        .mirrored = magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_mirrored)};
+        .mirrored = magic_enum::enum_flags_test(component.flags, rhino_component_flags_mirrored)};
 }
 
 // --- [ROWS]
 
-constexpr auto holds(std::size_t size, rasm_rhino_range range) noexcept -> bool { return range.first <= size && range.count <= size - range.first; }
+constexpr auto holds(std::size_t size, rhino_range range) noexcept -> bool { return range.first <= size && range.count <= size - range.first; }
 
-constexpr auto contains(rasm_rhino_range range, std::uint32_t index) noexcept [[clang::nonallocating]] -> bool { return index - range.first < range.count; }
+constexpr auto contains(rhino_range range, std::uint32_t index) noexcept [[clang::nonallocating]] -> bool { return index - range.first < range.count; }
 
-constexpr auto last_of(rasm_rhino_range range) noexcept [[clang::nonallocating]] -> std::size_t { return std::size_t{range.first} + range.count - 1U; }
+constexpr auto last_of(rhino_range range) noexcept [[clang::nonallocating]] -> std::size_t { return std::size_t{range.first} + range.count - 1U; }
 
-constexpr auto indices_of(rasm_rhino_range range) noexcept { return std::views::iota(range.first, range.first + range.count); }
+constexpr auto indices_of(rhino_range range) noexcept { return std::views::iota(range.first, range.first + range.count); }
 
 constexpr auto indices_of(const std::ranges::sized_range auto& rows) noexcept { return std::views::indices(static_cast<std::uint32_t>(std::ranges::size(rows))); }
 
 template <std::ranges::contiguous_range Pool>
-constexpr auto slice(Pool& pool [[clang::lifetimebound]], rasm_rhino_range range) noexcept [[clang::nonallocating]] {
+constexpr auto slice(Pool& pool [[clang::lifetimebound]], rhino_range range) noexcept [[clang::nonallocating]] {
     return std::span{pool}.subspan(range.first, range.count);
 }
 
-inline auto places_of(Reader reader, rasm_rhino_range places) {
+inline auto places_of(Reader reader, rhino_range places) {
     const auto scalars = slice(reader.rows().scalars, places);
-    const std::mdspan<const rasm_rhino_scalar, std::extents<std::size_t, std::dynamic_extent, coordinates>> points{scalars.data(), scalars.size() / coordinates};
+    const std::mdspan<const rhino_scalar, std::extents<std::size_t, std::dynamic_extent, coordinates>> points{scalars.data(), scalars.size() / coordinates};
     return std::views::indices(points.extent(0))
-           | std::views::transform([reader, points](std::size_t at) { return place_of(reader, rasm_rhino_place{.x = points[at, 0], .y = points[at, 1], .z = points[at, 2]}); });
+           | std::views::transform([reader, points](std::size_t at) { return place_of(reader, rhino_place{.x = points[at, 0], .y = points[at, 1], .z = points[at, 2]}); });
 }
 
-inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rasm_rhino_drag&> {
+inline auto drag_of(const Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part) -> std::optional<const rhino_drag&> {
     return part.and_then([&rows](std::uint32_t index) {
-        const rasm_rhino_input& input = rows.parts[index].input;
-        return input.kind == rasm_rhino_input_kind_hold ? std::optional<const rasm_rhino_drag&>{rows.drags[input.drag]} : std::nullopt;
+        const rhino_input& input = rows.parts[index].input;
+        return input.kind == rhino_input_kind_hold ? std::optional<const rhino_drag&>{rows.drags[input.drag]} : std::nullopt;
     });
 }
 
 template <typename Element>
-auto drag_slice(const Rows& rows, std::optional<std::uint32_t> part, const std::vector<Element>& pool [[clang::lifetimebound]], rasm_rhino_range rasm_rhino_drag::* range) -> std::span<const Element> {
-    return slice(pool, drag_of(rows, part).transform([range](const rasm_rhino_drag& drag) { return drag.*range; }).value_or(rasm_rhino_range{}));
+auto drag_slice(const Rows& rows, std::optional<std::uint32_t> part, const std::vector<Element>& pool [[clang::lifetimebound]], rhino_range rhino_drag::* range) -> std::span<const Element> {
+    return slice(pool, drag_of(rows, part).transform([range](const rhino_drag& drag) { return drag.*range; }).value_or(rhino_range{}));
 }
 
 inline auto values_of(const List_snapshot& list, double Value::* field) -> std::vector<double> { return list.values | std::views::transform(field) | std::ranges::to<std::vector>(); }
 
-inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return magic_enum::enum_flags_test(rows.components[component].flags, rasm_rhino_component_flags_locked); }
+inline auto is_locked(const Rows& rows, std::uint32_t component) noexcept -> bool { return magic_enum::enum_flags_test(rows.components[component].flags, rhino_component_flags_locked); }
 
 template <typename Shape>
 constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::optional<const Shape&> {
@@ -423,13 +435,13 @@ auto as(const Geometry& geometry [[clang::lifetimebound]]) -> std::optional<cons
         values::Overloaded{[](const std::shared_ptr<const Derived>& held) static { return values::borrowed(held.get()); }, [](const auto&) static { return std::optional<const Derived&>{}; }});
 }
 
-inline auto frame_of(const rasm_rhino_plane& plane) -> ON_Plane {
+inline auto frame_of(const rhino_plane& plane) -> ON_Plane {
     return ON_Plane{std::bit_cast<ON_3dPoint>(plane.origin), std::bit_cast<ON_3dVector>(plane.xaxis), std::bit_cast<ON_3dVector>(plane.yaxis)};
 }
 
-constexpr auto rides(const rasm_rhino_motion& motion) noexcept -> bool { return motion.kind == rasm_rhino_motion_kind_along || motion.kind == rasm_rhino_motion_kind_outward; }
+constexpr auto rides(const rhino_motion& motion) noexcept -> bool { return motion.kind == rhino_motion_kind_along || motion.kind == rhino_motion_kind_outward; }
 
-constexpr auto moves_plane(const rasm_rhino_motion& motion) noexcept -> bool { return !rides(motion) && motion.components.count >= plane_components; }
+constexpr auto moves_plane(const rhino_motion& motion) noexcept -> bool { return !rides(motion) && motion.components.count >= plane_components; }
 
 auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
     const auto at = [&component](std::size_t first) { return ON_3dVector{component(first), component(first + 1U), component(first + 2U)}; };
@@ -438,7 +450,7 @@ auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
 
 // --- [SCALARS]
 
-template <std::invocable<const rasm_rhino_scalar&> Visit>
+template <std::invocable<const rhino_scalar&> Visit>
 struct Scalar_walk {
     std::reference_wrapper<const Rows> rows;
     Visit visit;
@@ -454,49 +466,49 @@ struct Scalar_walk {
 
     auto operator()(const std::ranges::input_range auto& nodes) const -> void { std::ranges::for_each(nodes, std::cref(*this)); }
 
-    auto operator()(const rasm_rhino_scalar& scalar) const -> void { std::invoke(visit, scalar); }
+    auto operator()(const rhino_scalar& scalar) const -> void { std::invoke(visit, scalar); }
 
-    auto operator()(const rasm_rhino_range& scalars) const -> void { (*this)(slice(rows.get().scalars, scalars)); }
+    auto operator()(const rhino_range& scalars) const -> void { (*this)(slice(rows.get().scalars, scalars)); }
 
-    auto operator()(const rasm_rhino_place& place) const -> void { (*this)(place.x, place.y, place.z); }
+    auto operator()(const rhino_place& place) const -> void { (*this)(place.x, place.y, place.z); }
 
-    auto operator()(const rasm_rhino_join& join) const -> void { (*this)(join.when); }
+    auto operator()(const rhino_join& join) const -> void { (*this)(join.when); }
 
-    auto operator()(const rasm_rhino_part& part) const -> void { (*this)(part.origin, part.repeat_offset, part.shown, part.repeat, part.repeat_rotation); }
+    auto operator()(const rhino_part& part) const -> void { (*this)(part.origin, part.repeat_offset, part.shown, part.repeat, part.repeat_rotation); }
 
-    auto operator()(const rasm_rhino_rail& rail) const -> void { (*this)(rail.from, rail.to, rail.places); }
+    auto operator()(const rhino_rail& rail) const -> void { (*this)(rail.from, rail.to, rail.places); }
 
-    auto operator()(const rasm_rhino_motion& motion) const -> void {
-        (*this)(motion.origin, motion.spans, slice(rows.get().rails, rides(motion) ? rasm_rhino_range{.first = motion.rail, .count = 1U} : rasm_rhino_range{}));
+    auto operator()(const rhino_motion& motion) const -> void {
+        (*this)(motion.origin, motion.spans, slice(rows.get().rails, rides(motion) ? rhino_range{.first = motion.rail, .count = 1U} : rhino_range{}));
     }
 
-    auto operator()(const rasm_rhino_readout_run& run) const -> void { (*this)(run.value, run.unless); }
+    auto operator()(const rhino_readout_run& run) const -> void { (*this)(run.value, run.unless); }
 
-    auto operator()(const rasm_rhino_graduation& graduation) const -> void { (*this)(graduation.marks); }
+    auto operator()(const rhino_graduation& graduation) const -> void { (*this)(graduation.marks); }
 
-    auto operator()(const rasm_rhino_stop& stop) const -> void { (*this)(stop.position, stop.color_components); }
+    auto operator()(const rhino_stop& stop) const -> void { (*this)(stop.position, stop.color_components); }
 
-    auto operator()(const rasm_rhino_paint& paint) const -> void { (*this)(paint.at, paint.color_components, slice(rows.get().stops, paint.stops)); }
+    auto operator()(const rhino_paint& paint) const -> void { (*this)(paint.at, paint.color_components, slice(rows.get().stops, paint.stops)); }
 
-    auto operator()(const rasm_rhino_gradient& gradient) const -> void { (*this)(gradient.from, gradient.to, gradient.repeat, slice(rows.get().stops, gradient.stops)); }
+    auto operator()(const rhino_gradient& gradient) const -> void { (*this)(gradient.from, gradient.to, gradient.repeat, slice(rows.get().stops, gradient.stops)); }
 
-    auto operator()(const rasm_rhino_state_style& styled) const -> void {
+    auto operator()(const rhino_state_style& styled) const -> void {
         (*this)(styled.fill, styled.stroke, styled.ink, styled.halo, styled.width, styled.opacity, styled.extent, styled.inner, styled.font_size);
     }
 
-    auto operator()(const rasm_rhino_style& style) const -> void { (*this)(style.preview, style.states); }
+    auto operator()(const rhino_style& style) const -> void { (*this)(style.preview, style.states); }
 
-    auto operator()(const rasm_rhino_sector& sector) const -> void { (*this)(sector.origin, sector.inner, sector.outer, sector.from, sector.to); }
+    auto operator()(const rhino_sector& sector) const -> void { (*this)(sector.origin, sector.inner, sector.outer, sector.from, sector.to); }
 
-    auto operator()(const rasm_rhino_path& path) const -> void { (*this)(path.places, path.samples, path.spans); }
+    auto operator()(const rhino_path& path) const -> void { (*this)(path.places, path.samples, path.spans); }
 
-    auto operator()(const rasm_rhino_ruler& ruler) const -> void { (*this)(ruler.drawn_from, ruler.drawn_to, rows.get().rails[ruler.rail], slice(rows.get().graduations, ruler.graduations)); }
+    auto operator()(const rhino_ruler& ruler) const -> void { (*this)(ruler.drawn_from, ruler.drawn_to, rows.get().rails[ruler.rail], slice(rows.get().graduations, ruler.graduations)); }
 
-    auto operator()(const rasm_rhino_label& label) const -> void { (*this)(label.at, label.along, slice(rows.get().readout_runs, label.readout)); }
+    auto operator()(const rhino_label& label) const -> void { (*this)(label.at, label.along, slice(rows.get().readout_runs, label.readout)); }
 
-    auto operator()(const rasm_rhino_image& image) const -> void { (*this)(image.at, image.width, image.height); }
+    auto operator()(const rhino_image& image) const -> void { (*this)(image.at, image.width, image.height); }
 
-    auto operator()(const values::One_of<rasm_rhino_geometry_primitive, rasm_rhino_shape, rasm_rhino_uuid> auto&) const -> void {}
+    auto operator()(const values::One_of<rhino_geometry_primitive, rhino_shape, rhino_uuid> auto&) const -> void {}
 
     auto operator()(const Primitive& primitive) const -> void {
         (*this)(slice(rows.get().gradients, primitive.fill));
@@ -509,42 +521,42 @@ Scalar_walk(const Rows&, Visit) -> Scalar_walk<Visit>;
 
 inline auto digest_of(const Reader& reader, const auto&... nodes) -> std::uint64_t {
     std::uint64_t digest = 0U;
-    const Scalar_walk walk{reader.rows(), [&](const rasm_rhino_scalar& scalar) { digest = mixed(digest, std::bit_cast<std::uint64_t>(evaluate(reader, scalar))); }};
+    const Scalar_walk walk{reader.rows(), [&](const rhino_scalar& scalar) { digest = mixed(digest, std::bit_cast<std::uint64_t>(evaluate(reader, scalar))); }};
     (walk(nodes), ...);
     return digest;
 }
 
 // --- [TEXT]
 
-constexpr auto key_of(rasm_rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
+constexpr auto key_of(rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
 
-inline auto text_of(const Rows& rows [[clang::lifetimebound]], rasm_rhino_range range) -> const ON_wString& { return rows.strings.find(key_of(range))->second; }
+inline auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(key_of(range))->second; }
 
-inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> const rasm_rhino_style& {
+inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> const rhino_style& {
     const Rows& rows = reader.rows();
-    return rows.styles[reader.evaluation().dark == magic_enum::enum_flags_test(rows.presence, rasm_rhino_presence_flags_dark) || rows.alternate == 0U ? style : style + rows.alternate];
+    return rows.styles[reader.evaluation().dark == magic_enum::enum_flags_test(rows.presence, rhino_presence_flags_dark) || rows.alternate == 0U ? style : style + rows.alternate];
 }
 
 inline auto lettering_of(const Reader& reader) -> const Lettering& { return reader.evaluation().refreshed->values.lettering; }
 
 // --- [HOSTS]
 
-inline auto hosts_of(const Scene& state [[clang::lifetimebound]], rasm_rhino_handle list) {
-    return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return entry.value.get()->list() == list; });
+inline auto hosts_of(const Scene& state [[clang::lifetimebound]], rhino_handle list) {
+    return state.hosts.entries() | std::views::filter([list](const auto entry) noexcept { return entry.second->list() == list; });
 }
 
-inline auto hosted(const Scene& state, rasm_rhino_handle list, const CRhinoViewport& viewport, auto (Host::*query)(const CRhinoViewport&) const->bool) -> bool {
-    const bool exclusive = std::ranges::any_of(state.hosts.entries(), [&viewport](const auto host) { return host.value.get()->excludes(viewport); });
-    return std::ranges::any_of(hosts_of(state, list), [&](const auto entry) {
-        const Host& host = *entry.value.get();
+inline auto hosted(const Scene& state, rhino_handle list, const CRhinoViewport& viewport, auto (Host::*query)(const CRhinoViewport&) const->bool) -> bool {
+    const bool exclusive = std::ranges::any_of(state.hosts.entries() | std::views::values, [&viewport](const auto& host) { return host->excludes(viewport); });
+    return std::ranges::any_of(hosts_of(state, list) | std::views::values, [&](const auto& held) {
+        const Host& host = *held;
         return (!exclusive || host.excludes(viewport)) && std::invoke(query, host, viewport);
     });
 }
 
 auto redraw(const Host& host) -> void;
 
-auto add_host(Scene& state, std::invocable<rasm_rhino_handle> auto make) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
-    return state.hosts.add(std::move(make)).transform([&state](rasm_rhino_handle handle) {
+auto add_host(Scene& state, std::invocable<rhino_handle> auto make) -> std::expected<rhino_handle, values::Rhino_error> {
+    return state.hosts.add(std::move(make)).transform([&state](rhino_handle handle) {
         const std::shared_ptr<Host> host = state.hosts.find(handle)->get();
         values::contain([&] {
             const values::Protected_region region;
@@ -556,46 +568,46 @@ auto add_host(Scene& state, std::invocable<rasm_rhino_handle> auto make) -> std:
 
 // --- [LISTS]
 
-constexpr auto refused_in(rasm_rhino_display_pool pool, std::uint32_t row = 0U) noexcept {
+constexpr auto refused_in(rhino_display_pool pool, std::uint32_t row = 0U) noexcept {
     return [pool, row](values::Rhino_error error) noexcept { return Refusal{.error = error, .pool = pool, .row = row}; };
 }
 
 constexpr auto error_of(const Refusal& refusal) noexcept -> values::Rhino_error { return refusal.error; }
 
-auto operand_of(rasm_rhino_operation_kind kind) noexcept -> Operand;
+auto operand_of(rhino_operation_kind kind) noexcept -> Operand;
 
-auto validate_list_rows(const decltype(viewport::State::drawings)& drawings, const rasm_rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
+auto validate_list_rows(const decltype(viewport::State::drawings)& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
 auto prepare_list_parts(Rows rows) -> std::expected<Rows, Refusal>;
 
-auto define(List& list, Rows rows) -> void;
+auto define(List& list, Rows rows, Clock::time_point now) -> void;
 
-auto transition_of(const rasm_rhino_transition& transition) -> std::expected<rasm_rhino_transition, values::Rhino_error>;
+auto transition_of(const rhino_transition& transition) -> std::expected<rhino_transition, values::Rhino_error>;
 
-auto same(const Rows& rows, const rasm_rhino_motion& left, const rasm_rhino_motion& right) -> bool;
+auto same(const Rows& rows, const rhino_motion& left, const rhino_motion& right) -> bool;
 
-auto same(const Rows& rows, const rasm_rhino_rail& from, const rasm_rhino_rail& to) -> bool;
+auto same(const Rows& rows, const rhino_rail& from, const rhino_rail& to) -> bool;
 
-auto access_of(const std::weak_ptr<Scene>& display, rasm_rhino_handle list) -> std::optional<List_access>;
+auto access_of(const std::weak_ptr<Scene>& display, rhino_handle list) -> std::optional<List_access>;
 
-auto settle(List& list) -> void;
+auto settle(List& list, Clock::time_point now) -> void;
 
-auto release(Scene& state, rasm_rhino_handle handle) -> std::expected<void, values::Rhino_error>;
+auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::Rhino_error>;
 
-auto add_list(Scene& state, const rasm_rhino_display_list& spec, rasm_rhino_display_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callbacks callbacks, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto define_list(Scene& state, rasm_rhino_handle handle, const rasm_rhino_display_list& spec) -> std::expected<void, values::Rhino_error>;
+auto define_list(Scene& state, rhino_handle handle, const rhino_display_list& spec, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto read_refusal(const Scene& state, const rasm_rhino_display_list& spec) -> std::expected<rasm_rhino_refused_row, values::Rhino_error>;
+auto read_refusal(const Scene& state, const rhino_display_list& spec) -> std::expected<rhino_refused_row, values::Rhino_error>;
 
-auto set_list_values(Scene& state, rasm_rhino_handle handle, std::uint32_t first, std::span<const double> given, rasm_rhino_transition transition, Clock::time_point now)
+auto set_list_values(Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now)
     -> std::expected<void, values::Rhino_error>;
 
-auto read_list_bounds(Scene& state, rasm_rhino_handle handle, Clock::time_point now) -> std::expected<rasm_rhino_bounding_box, values::Rhino_error>;
+auto read_list_bounds(Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;
 
-auto draw_list(Scene& state, rasm_rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto draw_list(Scene& state, rhino_handle handle, CRhinoDisplayPipeline& target, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
-auto ease(List& list, std::uint32_t first, std::span<const double> values, const rasm_rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void;
 

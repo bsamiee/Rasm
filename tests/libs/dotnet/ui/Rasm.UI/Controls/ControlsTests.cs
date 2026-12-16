@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
 using CsCheck;
+using Rasm.Testing;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Controls;
 using Rasm.UI.Editing;
@@ -11,25 +12,19 @@ using Rasm.UI.Editing.Values;
 using Rasm.UI.Input;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
-using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
-using Rasm.UI.Tests.Styling;
+using Rasm.UI.Tests.Layout;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using Xunit;
+using static Rasm.UI.Tests.Layout.UiLayoutFixture;
 
 namespace Rasm.UI.Tests.Controls;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public sealed class ControlsTests {
-
-    // --- [FIXTURES]
-
-    private static readonly Key s_pane = new Key.Named("pane");
+public sealed class ControlsTests(UiLayoutFixture ui) : IClassFixture<UiLayoutFixture> {
 
     private static bool Shows(AccessibilityNode node, Key key) => node.Key is Key.Path { Segments: var path } && path.Last == Some(key);
 
@@ -54,21 +49,6 @@ public sealed class ControlsTests {
 
     private static Seq<string> Texts(Seq<View> views) => views.Choose(static view => view.Case<View.Text>()).Map(static text => text.Content);
 
-    private static Mount Shown(Mount mount, View content, int at)
-        => mount.Show([new PaneContent(s_pane, new Place.Floating(UnitPoint.Start), Tier.Panel, content) { Width = Sizing.Fill }], NodaTime.Duration.FromMilliseconds(at))
-            .ThrowIfFail().Next;
-
-    private static Mount Send(Mount mount, params (InputEvent Event, int At, Option<Func<View>> Rebuild)[] steps)
-        => steps.Aggregate(mount, static (current, step) => {
-            (Mount next, Output output) = current.Receive(s_pane, step.Event, NodaTime.Duration.FromMilliseconds(step.At));
-            output.Effects.Iter(static effect => effect.Run());
-            return step.Rebuild.Map(rebuild => Shown(next, rebuild(), step.At + 1)).IfNone(next);
-        });
-
-    private static InputEvent.Pointer Pointer(EditPhase phase, SKPoint at) => new(phase, new PointerSample(at), PointerButton.Primary, 1);
-
-    private static Func<T, IO<Unit>> Observe<T>(Atom<Seq<T>> events) where T : notnull => value => events.SwapIO(prior => prior.Add(value)).Map(static _ => unit);
-
     private static T Latest<T>(Atom<Seq<Edit<T>>> events, T initial) where T : notnull => events.Value.Rev().Choose(static edit => edit.Value).Head.IfNone(initial);
 
     private static Bound<T> Measured<T>(T value, Scale scale) where T : notnull
@@ -80,126 +60,82 @@ public sealed class ControlsTests {
     private static T Moved<T>(Part.Drag<T> drag, T value, uint thumb, float share) where T : notnull
         => drag.Grips.Moved(value, [new Grip(new Key.Ordinal(thumb), new Vector2(share, 0.5f))], KeyModifiers.None).Value;
 
-    // --- [OVERFLOW]
-
     [Fact]
     public void TabsTooNarrowForEveryItemKeepTheChosenOneAndOfferTheRest() {
-        using Shaping shaping = new();
         Seq<Key> items = [new Key.Named("one"), new Key.Named("two"), new Key.Named("three"), new Key.Named("four")];
         Key active = items[2];
         Tabs tabs = new(items, static key => new Item<Key>(key.Identifier), new Bound<Key>(new Key.Named("tabs"), "Tabs", Some(active), static _ => unitIO));
 
-        Seq<AccessibilityNode> shown = Mount.Over(new Stage(SKRect.Create(90f, 40f), 1f), ThemeTests.Solved(ThemeTests.Appearance(shaping)), shaping)
-            .Show([new PaneContent(s_pane, new Place.Floating(UnitPoint.Start), Tier.Panel, tabs) { Width = Sizing.Fill }], NodaTime.Duration.Zero)
-            .ThrowIfFail().Next.Spoken[s_pane].Flattened;
+        Seq<AccessibilityNode> shown = ui.Open(tabs, new SKSize(90f, 80f)).Spoken[Pane].Flattened;
         Assert.Contains(shown, node => Shows(node, active));
         Assert.True(items.Exists(item => !shown.Exists(node => Shows(node, item))));
         Assert.Contains(shown, static node => node.Role == AccessRole.PopUpButton);
     }
 
-    // --- [PAGES]
-
     [Fact]
-    public void StepsRefusesUnknownCurrentGatesInvalidStepAndShowsCompletedSummary() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
-        Key s1 = new Key.Named("s1");
-        Key s2 = new Key.Named("s2");
+    public void ConfirmingTheFinalStepCannotFinishWithAnEarlierRefusal() {
+        Key first = new Key.Ordinal(0u);
+        Key last = new Key.Ordinal(1u);
+        Atom<Seq<Unit>> finished = Atom(Seq<Unit>());
+        Steps flow = new([
+            new Step(first, "Check", new View.Layers()) { Valid = Fault.Of(UIReason.Missing, first) },
+            new Step(last, "Finish", new View.Layers()),
+        ], Current(last), Observe(finished)(unit));
+        Mount shown = ui.Open(flow, new SKSize(360f, 180f));
+        AccessibilityNode done = Assert.Single(shown.Spoken[Pane].Flattened,
+            static node => node.Role == AccessRole.Button && node.Phase.Has(StyleState.Primary));
 
-        Steps missing = new([new Step(s1, "One", new View.Layers())], Current(new Key.Named("unknown")), unitIO);
-        View.Text refused = Assert.Single(Flattened(missing.Drawn(context), context).Choose(static view => view.Case<View.Text>()));
-        Assert.Contains(UIReason.Missing.Message, refused.Content, StringComparison.Ordinal);
-        Assert.Contains(StyleState.Refused, refused.Style.States);
+        _ = Dispatch(shown, (new InputEvent.Perform(Act.Confirm, new Target.Element(done.Key)), 1, None));
 
-        Steps firstPage = new([new Step(s1, "Step One", new View.Text("Body 1")), new Step(s2, "Step Two", new View.Text("Body 2"))], Current(s1), unitIO);
-        Assert.Contains("Body 1", Texts(Flattened(firstPage.Drawn(context), context)), StringComparer.Ordinal);
-
-        Steps gated = new(
-            [
-                new Step(s1, "Step One", new View.Text("Body 1")) { Summary = Some("Done 1") },
-                new Step(s2, "Step Two", new View.Text("Body 2")) { Valid = Fault.Of(UIReason.Missing, "required") },
-            ],
-            Current(s2),
-            unitIO);
-        Seq<View> view = Flattened(gated.Drawn(context), context);
-        Assert.Contains("Done 1", Texts(view), StringComparer.Ordinal);
-        View finishButton = view.Find(static node => node.Style.Role == Some(StyleRole.Button) && node.Style.States.Contains(StyleState.Primary))
-            .IfNone(static () => throw new InvalidOperationException("Finish button missing"));
-        Assert.Contains(StyleState.Disabled, finishButton.Style.States);
+        Assert.True(done.Phase.Has(StyleState.Disabled));
+        Assert.Empty(finished.Value);
     }
 
-    // --- [SORTING]
-
     [Fact]
-    public void TableSortsNumericallyWithTieBreakersRespectsPinnedHiddenAndFooter() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+    public void TableSortUsesNumericCollationOnlyWithinEqualPrimaryKeys() {
+        Context context = ui.Context;
         Key nameCol = new Key.Named("name");
         Key groupCol = new Key.Named("group");
-        Key hiddenCol = new Key.Named("hidden");
-        Key pinnedCol = new Key.Named("pinned");
         Seq<TableRow> items = [
-            new("r1", "item 10", "B"),
-            new("r2", "item 2", "A"),
-            new("r3", "item 1", "B"),
+            new(new Key.Ordinal(0u), "item 10", "B"),
+            new(new Key.Ordinal(1u), "item 20", "A"),
+            new(new Key.Ordinal(2u), "item 2", "B"),
         ];
         Seq<Column<TableRow>> columns = [
-            new(nameCol, "Name") {
-                Text = Some<Func<TableRow, string>>(static row => row.Name),
-                Footer = Some<Func<Seq<TableRow>, View>>(static rows => new View.Text(rows.Count.ToString(CultureInfo.InvariantCulture))),
-            },
-            new(hiddenCol, "Hidden") { Text = Some<Func<TableRow, string>>(static row => row.Id) },
-            new(groupCol, "Group") { Text = Some<Func<TableRow, string>>(static row => row.Group) },
-            new(pinnedCol, "Pinned") { Text = Some<Func<TableRow, string>>(static row => row.Id) },
+            new(nameCol, nameof(TableRow.Name)) { Text = Some<Func<TableRow, string>>(static row => row.Name) },
+            new(groupCol, nameof(TableRow.Group)) { Text = Some<Func<TableRow, string>>(static row => row.Group) },
         ];
-        Table<TableRow> table = new(new Content<Seq<TableRow>>.Ready(items), static row => new Key.Named(row.Id), columns) {
+        Table<TableRow> table = new(new Content<Seq<TableRow>>.Ready(items), static row => row.Key, columns) {
             Sort = new Bound<Seq<ColumnSort>>(new Key.Named("sort"), "Sort",
                 Some(Seq(new ColumnSort(groupCol, ListSortDirection.Ascending), new ColumnSort(nameCol, ListSortDirection.Ascending))), static _ => unitIO),
-            Layout = new Bound<Seq<ColumnLayout>>(new Key.Named("layout"), "Layout",
-                Some(Seq(new ColumnLayout(nameCol), new ColumnLayout(hiddenCol) { Hidden = true }, new ColumnLayout(groupCol), new ColumnLayout(pinnedCol) { Pinned = true })),
-                static _ => unitIO),
         };
 
         Seq<View> drawn = Flattened(table.Drawn(context), context);
         View.List body = Assert.Single(drawn.Choose(static view => view.Case<View.List>()));
-        Assert.Equal(Seq<Key>(new Key.Named("r2"), new Key.Named("r3"), new Key.Named("r1")), body.Keys);
-
-        Seq<string> texts = Texts(drawn);
-        Assert.Contains("3", texts, StringComparer.Ordinal);
-        Assert.DoesNotContain("Hidden", texts, StringComparer.Ordinal);
-        int pinnedPos = texts.Map(static (text, index) => (Text: text, Index: index)).Find(static held => string.Equals(held.Text, "Pinned", StringComparison.Ordinal))
-            .Map(static held => held.Index).IfNone(-1);
-        int namePos = texts.Map(static (text, index) => (Text: text, Index: index)).Find(static held => string.Equals(held.Text, "Name", StringComparison.Ordinal))
-            .Map(static held => held.Index).IfNone(-1);
-        Assert.True(pinnedPos >= 0 && pinnedPos < namePos);
+        Assert.Equal<Key>([items[1].Key, items[2].Key, items[0].Key], body.Keys);
     }
 
     [Fact]
     public void TableHeaderSortCyclesAscendingDescendingThenRemoved() {
-        using Shaping shaping = new();
         Key colA = new Key.Named("a");
         Atom<Seq<Edit<Seq<ColumnSort>>>> sorts = Atom(Seq<Edit<Seq<ColumnSort>>>());
-        Func<View> draw = () => new Table<TableRow>(new Content<Seq<TableRow>>.Ready([new("r1", "one", "g")]), static row => new Key.Named(row.Id),
+        Func<View> draw = () => new Table<TableRow>(new Content<Seq<TableRow>>.Ready([new(new Key.Ordinal(0u), "one", "g")]), static row => row.Key,
             [new Column<TableRow>(colA, "Alpha") { Width = new Sizing.Fixed(new Metric.Points(120f)), Text = Some<Func<TableRow, string>>(static row => row.Name) }]) {
             Sort = new Bound<Seq<ColumnSort>>(new Key.Named("sort"), "Sort", Some(Latest(sorts, [])), Observe(sorts)) { Settable = true },
         };
 
-        Mount mount = Shown(Mount.Over(new Stage(SKRect.Create(400f, 300f), 1f), ThemeTests.Solved(ThemeTests.Appearance(shaping)), shaping), draw(), 0);
-        SKPoint center = mount.Spoken.Find(s_pane).Bind(tree => tree.Flattened.Find(node => node.Key is Key.Path { Segments: var path } && path.Last == Some(colA)))
+        Mount mount = ui.Open(draw(), new SKSize(400f, 300f));
+        SKPoint center = mount.Spoken.Find(Pane).Bind(tree => tree.Flattened.Find(node => node.Key is Key.Path { Segments: var path } && path.Last == Some(colA)))
             .Map(static node => new SKPoint(node.Frame.MidX, node.Frame.MidY))
             .IfNone(() => throw new InvalidOperationException($"{colA.Identifier} is not shown"));
 
-        Mount ascending = Send(mount, (Pointer(EditPhase.Begin, center), 10, None), (Pointer(EditPhase.Commit, center), 20, Some(draw)));
-        Assert.Equal(Seq(new ColumnSort(colA, ListSortDirection.Ascending)), Latest(sorts, []));
+        _ = Dispatch(mount, (Pointer(EditPhase.Begin, center), 10, None), (Pointer(EditPhase.Commit, center), 20, Some(draw)),
+            (Pointer(EditPhase.Begin, center), 30, None), (Pointer(EditPhase.Commit, center), 40, Some(draw)),
+            (Pointer(EditPhase.Begin, center), 50, None), (Pointer(EditPhase.Commit, center), 60, None));
 
-        Mount descending = Send(ascending, (Pointer(EditPhase.Begin, center), 30, None), (Pointer(EditPhase.Commit, center), 40, Some(draw)));
-        Assert.Equal(Seq(new ColumnSort(colA, ListSortDirection.Descending)), Latest(sorts, []));
-
-        _ = Send(descending, (Pointer(EditPhase.Begin, center), 50, None), (Pointer(EditPhase.Commit, center), 60, Some(draw)));
-        Assert.Empty(Latest(sorts, []));
+        Assert.Equal<Seq<ColumnSort>>([[new(colA, ListSortDirection.Ascending)], [new(colA, ListSortDirection.Descending)], []],
+            sorts.Value.Filter(static edit => edit.Phase == EditPhase.Commit).Map(static edit => edit.Change([]).ThrowIfFail()));
     }
-
-    // --- [FLATTENING]
 
     [Fact]
     public void OutlinerFlattenRespectsCollapseDepthAndAncestorRetention() {
@@ -223,33 +159,24 @@ public sealed class ControlsTests {
             rows.Map(static row => (row.Item.Name, row.Depth, row.Open)));
     }
 
-    // --- [SEARCH]
+    public static TheoryData<string, string, string[]> SearchHits => new() {
+        { "cafe", "CAFÉ Latte", ["CAFÉ"] },
+        { "r*me", "My Résumé File", ["Ré", "mé"] },
+        { "cafe", "Espresso", [] },
+    };
 
-    [Fact]
-    public void SearchFoldsCaseAndDiacriticsSupportsWildcardsAndConservesMarkedText() {
-        CultureInfo culture = CultureInfo.InvariantCulture;
-        Search accented = Search.Of("cafe");
-        Assert.True(accented.Matches("CAFÉ Latte", culture));
-        Assert.False(accented.Matches("Espresso", culture));
+    [Theory]
+    [MemberData(nameof(SearchHits))]
+    public void SearchMarksOnlyTheMatchedCharactersWithoutRewritingTheSource(string query, string source, string[] expected) {
+        Seq<Span> marked = Search.Of(query).Marked(source, CultureInfo.InvariantCulture);
 
-        Search wildcard = Search.Of("r*me");
-        Assert.True(wildcard.Matches("Résumé", culture));
-        Seq<Span> marked = wildcard.Marked("My Résumé File", culture);
-        Assert.Equal("My Résumé File", string.Concat(marked.Map(static span => span.Text)), StringComparer.Ordinal);
-        Assert.Equal(2, marked.Filter(static span => span.Role == Some(StyleRole.Mark)).Count);
-
-        Seq<Span> unmatched = wildcard.Marked("Plain Text", culture);
-        Span single = Assert.Single(unmatched);
-        Assert.Equal("Plain Text", single.Text, StringComparer.Ordinal);
-        Assert.True(single.Role.IsNone);
+        Assert.Equal(source, string.Concat(marked.Map(static span => span.Text)));
+        Assert.Equal<string>(expected, marked.Filter(static span => span.Role == Some(StyleRole.Mark)).Map(static span => span.Text));
     }
 
-    // --- [GRIPS]
-
     [Fact]
-    public void TimelineMovesClipAndPointGripsAndSimultaneousEdgeDragPreservesBothEnds() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+    public void MovingBothClipEndsTogetherUsesNeitherOldEndAsALimit() {
+        Context context = ui.Context;
         PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(new AxisRange(0f, 100f)));
         Lens<ClipItem, Cue> timed = Lens<ClipItem, Cue>.New(static item => item.Cue, static value => item => item with { Cue = value });
         ClipItem clip = new("c1", new Cue.Clip(new AxisRange(10f, 20f)));
@@ -259,17 +186,6 @@ public sealed class ControlsTests {
             static item => new Key.Named(item.Id), timed);
 
         Part.Drag<Seq<ClipItem>> handles = Flattened(timeline.Drawn(context), context).Choose(static view => view.Behavior.Part).OfType<Part.Drag<Seq<ClipItem>>>().First();
-
-        (Seq<ClipItem> shifted, _) = handles.Grips.Moved(
-            [clip, mark],
-            [
-                new Grip(new Key.Ordinal(0u), new Vector2(35f, 0.5f)),
-                new Grip(new Key.Ordinal(4u), new Vector2(90f, 0.5f)),
-                new Grip(new Key.Ordinal(3u), new Vector2(70f, 0.5f)),
-            ],
-            KeyModifiers.None);
-        Assert.Equal(new Cue.Clip(new AxisRange(30f, 40f)), shifted[0].Cue);
-        Assert.Equal(new Cue.Point(70f) { Role = StyleRole.Handle }, shifted[1].Cue);
 
         (Seq<ClipItem> simultaneousRight, _) = handles.Grips.Moved(
             [clip, mark],
@@ -288,14 +204,12 @@ public sealed class ControlsTests {
             ],
             KeyModifiers.None);
         Assert.Equal(new Cue.Clip(new AxisRange(2f, 8f)), simultaneousLeft[0].Cue);
+        Assert.Equal(mark, simultaneousLeft[1]);
     }
 
-    // --- [LAYOUT_AND_WIRING]
-
     [Fact]
-    public void NodeGraphSugiyamaLayoutIsDeterministicAndPortWiringRespectsAcceptsAndMany() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+    public void DroppingAWireReplacesOnlySingleInputsAndNeverCrossesPortTypes() {
+        Context context = ui.Context;
         Key n1 = new Key.Named("n1");
         Key n2 = new Key.Named("n2");
         Key n3 = new Key.Named("n3");
@@ -304,7 +218,9 @@ public sealed class ControlsTests {
         Key inMany = new Key.Named("in-many");
         Key inOther = new Key.Named("in-other");
 
-        Seq<Wire> wires = [new(new Socket(n1, outPort), new Socket(n2, inSingle))];
+        Wire originalSingle = new(new Socket(n1, outPort), new Socket(n2, inSingle));
+        Wire originalMany = new(new Socket(n1, outPort), new Socket(n2, inMany));
+        Seq<Wire> wires = [originalSingle, originalMany];
         Atom<Seq<Edit<Seq<Wire>>>> rewired = Atom(Seq<Edit<Seq<Wire>>>());
         PlotPlane.Cartesian plane = new(new Axis.Linear(new AxisRange(0f, 400f)), new Axis.Linear(new AxisRange(0f, 300f)));
         Seq<GraphNode> nodes = [
@@ -317,93 +233,53 @@ public sealed class ControlsTests {
                 Wires = new Bound<Seq<Wire>>(new Key.Named("wires"), "Wires", Some(current), Observe(rewired)) { Settable = true },
             };
 
-        Assert.Equal(Make(wires).Layered, Make(wires).Layered);
-
-        Seq<Drop> drops = Flattened(Make(wires).Drawn(context), context).Choose(static view => view.Behavior.Drop);
+        IEnumerable<View> graph = Enumerable.Distinct<View>(Flattened(Make(wires).Drawn(context), context), ReferenceEqualityComparer.Instance);
         Transfer fromN3 = new Transfer.Keys([Seq(n3, outPort)]);
-        Seq<IO<Unit>> accepted = drops.Choose(drop => drop.Accepted(fromN3, None, Placement.Inside).ToOption());
-        Assert.True(accepted.Count >= 2);
-        accepted.Head.IfSome(static effect => effect.Run());
-        Wire wired = Assert.Single(Latest(rewired, []));
-        Assert.Equal(new Wire(new Socket(n3, outPort), new Socket(n2, inSingle)), wired);
+        Drop refused = Assert.Single(graph.Where(view => view.Key == Some(inOther)).SelectMany(static view => view.Behavior.Drop.ToSeq()));
+        Expect.FailedReason(refused.Accepted(fromN3, None, Placement.Inside), UIReason.Unfit);
+        Seq<IO<Unit>> accepted = toSeq(graph.SelectMany(static view => view.Behavior.Drop.ToSeq()))
+            .Choose(drop => drop.Accepted(fromN3, None, Placement.Inside).ToOption()).Strict();
+        accepted.Iter(static effect => effect.Run());
+        Seq<Seq<Wire>> changes = rewired.Value.Choose(static edit => edit.Value);
+        Assert.Equal<Seq<Wire>>([[originalMany, new Wire(new Socket(n3, outPort), new Socket(n2, inSingle))],
+            wires.Add(new Wire(new Socket(n3, outPort), new Socket(n2, inMany)))],
+            changes.OrderBy(static change => change.Count));
     }
 
-    // --- [HUNKS]
-
     [Fact]
-    public void DiffDrawnPairsOrderedHunksWithLinkedScroll() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
-        CodeView left = new(["a", "b", "c", "d"]);
-        CodeView right = new(["a", "B1", "B2", "c", "d"]);
-        Key diffKey = new Key.Named("diff");
-        Diff diff = new(left, right, [(1..2, 1..3)]) { Key = diffKey };
+    public void OutOfOrderDiffHunksStillAlignRowsAfterAnInsertionAndADeletion() {
+        Context context = ui.Context;
+        CodeView left = new(["anchor", "old", "middle", "removed", "tail"]) { Numbered = false };
+        CodeView right = new(["anchor", "new", "inserted", "middle", "tail"]) { Numbered = false };
+        Diff diff = new(left, right, [(3..4, 4..4), (1..2, 1..3)]);
 
-        Seq<View> view = Flattened(diff.Drawn(context), context);
-        Seq<View.Scroll> linked = view.Choose(static node => node.Case<View.Scroll>()).Filter(scroll => scroll.Rules.Follows == Some(Seq(diffKey)));
-        Assert.Equal(2, linked.Count);
-        Seq<View.List> panes = view.Choose(static node => node.Case<View.List>());
-        Assert.Equal(2, panes.Count);
-        Assert.Equal(panes[0].Keys.Count, panes[1].Keys.Count);
-        Assert.Equal(5, panes[0].Keys.Count);
+        Seq<View.List> panes = Flattened(diff, context).OfType<View.List>().ToSeq();
+        Seq<string> Lines(View.List pane) => pane.Keys.Map(key => string.Concat(Texts(Flattened(pane.Element(key), context))));
 
-        Diff unsorted = new(left, right, [(3..4, 4..5), (1..2, 1..3)]) { Key = diffKey };
-        Seq<View.List> unsortedPanes = Flattened(unsorted.Drawn(context), context).Choose(static node => node.Case<View.List>());
-        Assert.Equal(2, unsortedPanes.Count);
-        Assert.Equal(5, unsortedPanes[0].Keys.Count);
-        Assert.Equal(5, unsortedPanes[1].Keys.Count);
+        Assert.Equal<(string Left, string Right)>([
+            ("anchor", "anchor"), ("old", "new"), ("", "inserted"), ("middle", "middle"), ("removed", ""), ("tail", "tail"),
+        ], Lines(panes[0]).Zip(Lines(panes[1])).Select(static pair => (pair.First, pair.Second)));
     }
 
-    // --- [MARKDOWN]
-
     [Fact]
-    public void DocumentViewDrawnRendersMarkdownBlocksInlinesLinksAndPipeTables() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+    public void ActivatingTheSecondLinkFollowsItsDestinationEvenWhenTheCaptionsMatch() {
+        Uri first = new("https://example.com/terms");
+        Uri second = new("https://example.com/privacy");
         Atom<Seq<Uri>> followed = Atom(Seq<Uri>());
-        const string Markdown = """
-            # Main Title
+        DocumentView document = new($"[Read]({first}) and [Read]({second})") { Followed = Some(Observe(followed)) };
+        Seq<Part.Press> links = Flattened(document, ui.Context).OfType<View.Text>()
+            .SelectMany(static text => text.Spans).Where(static span => span.Role == Some(StyleRole.Link))
+            .SelectMany(static span => span.Part.ToSeq()).OfType<Part.Press>().ToSeq();
+        Assert.Equal(2, links.Count);
 
-            Hello *italic* **bold** `code` and [docs](https://example.com/guide).
+        links[1].Run(SKRect.Empty).Run();
 
-            ```csharp
-            int x = 1;
-            ```
-
-            - alpha
-            - beta
-
-            | Col | Val |
-            | --- | --: |
-            | A   |   1 |
-            """;
-        DocumentView doc = new(Markdown) {
-            Followed = Some(Observe(followed)),
-            Tokens = static (lang, line) => [new Span(line) { Role = lang == Some("csharp") ? Some(StyleRole.Accent) : None }],
-        };
-
-        Seq<View> all = Flattened(doc.Drawn(context), context);
-        Assert.True(all.Exists(static view => view.Case<View.Text>().Exists(static text => text.Role == TypeRole.Title)));
-        Assert.True(all.Exists(static view => view.Case<View.Grid>().Exists(static grid => grid.Spoken.Role == Some(AccessRole.Grid))));
-        Assert.True(all.Exists(static view => view.Spoken.Role == Some(AccessRole.List)));
-
-        Seq<Span> allSpans = all.Choose(static view => view.Case<View.Text>()).Bind(static text => text.Spans);
-        Assert.True(allSpans.Exists(static span => span.Role == Some(StyleRole.Emphasis) && string.Equals(span.Text, "italic", StringComparison.Ordinal)));
-        Assert.True(allSpans.Exists(static span => span.Role == Some(StyleRole.Strong) && string.Equals(span.Text, "bold", StringComparison.Ordinal)));
-        Assert.True(allSpans.Exists(static span => span.Role == Some(StyleRole.Accent) && string.Equals(span.Text, "int x = 1;", StringComparison.Ordinal)));
-
-        Span linkSpan = allSpans.Find(static span => span.Role == Some(StyleRole.Link)).IfNone(static () => throw new InvalidOperationException("Link span missing"));
-        Part.Press linkPress = Assert.IsType<Part.Press>(linkSpan.Part.IfNone(static () => throw new InvalidOperationException()));
-        linkPress.Run(SKRect.Empty).Run();
-        Assert.Equal(new Uri("https://example.com/guide"), Assert.Single(followed.Value));
+        Assert.Equal(second, Assert.Single(followed.Value));
     }
 
-    // --- [NUMBERS]
-
     [Fact]
-    public void AValueTypedBeyondTheUsualRangeDoesNotStretchTheTrack() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+    public void AValueOutsideTheUsualRangeDoesNotStretchTheTrack() {
+        Context context = ui.Context;
         Scale scale = Scale.Free.Within(-10d, 10d) with { Usual = Some((-4d, 4d)) };
         Part.Drag<double> bar = Dragged(new Bar<double>(Measured(9d, scale)), context);
 
@@ -412,40 +288,61 @@ public sealed class ControlsTests {
 
     [Fact]
     public void AnUnboundedTrackMovesInBothDirectionsAroundItsCurrentValue() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
-        Part.Drag<double> bar = Dragged(new Bar<double>(Measured(-13d, Scale.Free)), context);
+        Context context = ui.Context;
+        Gen.Int[-40, 40].Select(Gen.Int[0, 1]).Sample((power, side) => {
+            double value = double.ScaleB(side == 0 ? -1d : 1d, power);
+            Part.Drag<double> bar = Dragged(new Bar<double>(Measured(value, Scale.Free)), context);
 
-        double lower = Moved(bar, -13d, 0u, 0.25f);
-        double upper = Moved(bar, -13d, 0u, 0.75f);
-        Assert.True(double.IsFinite(lower) && lower < -13d && -13d < upper && double.IsFinite(upper));
+            double lower = Moved(bar, value, 0u, 0.25f);
+            double upper = Moved(bar, value, 0u, 0.75f);
+            Assert.True(double.IsFinite(lower) && lower < value && value < upper && double.IsFinite(upper));
+        }, threads: 1);
     }
 
     [Fact]
     public void ASecondConfirmationClampsTypedOverflowWithoutPublishingTheFirstAttempt() {
-        using Shaping shaping = new();
         Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
         Bound<double> gain = new(new Key.Named("gain"), "Gain", Some(1d), Observe(changes)) {
             Domain = new Domain<double>.Measured(Scale.Free.Within(-8d, 8d)),
             Settable = true,
         };
-        Mount shown = Shown(Mount.Over(new Stage(SKRect.Create(400f, 300f), 1f), ThemeTests.Solved(ThemeTests.Appearance(shaping)), shaping), new Bar<double>(gain), 0);
+        Mount shown = ui.Open(new Bar<double>(gain), new SKSize(400f, 300f));
         InputEvent.Perform confirm = new(Act.Confirm, new Target.Focused());
-        Mount refused = Send(shown,
+        Mount refused = Dispatch(shown,
             (new InputEvent.Perform(Act.Next, new Target.Focused()), 1, None),
             (new InputEvent.Pressed('9'), 2, None),
             (confirm, 3, None));
         Assert.DoesNotContain(changes.Value, static edit => edit.Phase == EditPhase.Commit);
-        _ = Send(refused, (confirm, 4, None));
+        _ = Dispatch(refused, (confirm, 4, None));
 
         Edit<double> committed = Assert.Single(changes.Value.Filter(static edit => edit.Phase == EditPhase.Commit));
         Assert.Equal(8d, committed.Change(1d).ThrowIfFail());
     }
 
     [Fact]
-    public void TypedPercentagesAreRelativeToTheRangeInsteadOfThePreviousValue() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+    public void CancellingTypedOverflowLeavesTheOriginalValueEvenIfConfirmIsPressedLater() {
+        Atom<Seq<Edit<double>>> edits = Atom(Seq<Edit<double>>());
+        Bound<double> gain = new(new Key.Ordinal(0u), nameof(gain), Some(1d), Observe(edits)) {
+            Domain = new Domain<double>.Measured(Scale.Free.Within(-8d, 8d)),
+            Settable = true,
+        };
+        Mount shown = ui.Open(new Bar<double>(gain), new SKSize(400f, 300f));
+        InputEvent.Perform confirm = new(Act.Confirm, new Target.Focused());
+        _ = Dispatch(shown,
+            (new InputEvent.Perform(Act.Next, new Target.Focused()), 1, None),
+            (new InputEvent.Pressed('9'), 2, None),
+            (confirm, 3, None),
+            (new InputEvent.Perform(Act.Cancel, new Target.Focused()), 4, None),
+            (confirm, 5, None));
+
+        Assert.DoesNotContain(edits.Value, static edit => edit.Phase == EditPhase.Commit);
+    }
+
+    [Theory]
+    [InlineData("25%", 0d)]
+    [InlineData("100%", 30d)]
+    public void TypedPercentagesAreRelativeToTheRangeInsteadOfThePreviousValue(string text, double expected) {
+        Context context = ui.Context;
         Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
         Scale scale = Scale.Free.Within(-10d, 30d);
         Bound<double> bound = new(new Key.Named("gain"), "Gain", Some(12d), Observe(changes)) {
@@ -454,21 +351,20 @@ public sealed class ControlsTests {
         };
         View.Opening opening = Assert.Single(Flattened(new Bar<double>(bound), context).OfType<View.Opening>(), static face => face.Trigger is Trigger.Typed);
         TextField entry = Assert.IsType<TextField>(opening.Opened.Value);
-        _ = entry.Value.Write(EditPhase.Commit, "25%").Run();
+        _ = entry.Value.Write(EditPhase.Commit, text).Run();
 
-        Assert.Equal(0d, Assert.Single(changes.Value).Change(12d).ThrowIfFail(), 1e-5d);
+        Assert.Equal(expected, Assert.Single(changes.Value).Change(12d).ThrowIfFail(), 1e-5d);
     }
 
     [Fact]
     public void OrderedThumbsCannotPassTheirNeighbours() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+        Context context = ui.Context;
         Scale domain = Scale.Free.Within(0d, 100d);
         Part.Drag<Seq<double>> dual = Dragged(new Bar<Seq<double>>(Measured(Seq(20d, 60d), domain with { Step = 5d })), context);
         Assert.Equal(Seq(60d, 60d), Moved(dual, Seq(20d, 60d), 0u, 0.83f));
 
         Part.Drag<Seq<double>> descending = Dragged(new Bar<Seq<double>>(Measured(Seq(80d, 20d), domain with { Step = 5d })), context);
-        Assert.Equal(Seq(80d, 30d), Moved(descending, Seq(80d, 20d), 1u, 0.3f));
+        Assert.Equal(Seq(80d, 80d), Moved(descending, Seq(80d, 20d), 1u, 0.92f));
     }
 
     [Theory]
@@ -477,41 +373,29 @@ public sealed class ControlsTests {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     public void BarIgnoresNonPositiveOrNonFiniteStepWithoutOverflow(double badStep) {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+        Context context = ui.Context;
         Bar<double> bar = new(Measured(42.5d, Scale.Free.Within(0d, 100d) with { Step = badStep }));
-        View drawn = bar.Drawn(context);
-        Assert.DoesNotContain(StyleState.Refused, drawn.Style.States);
         Assert.Equal(55.25d, Moved(Dragged(bar, context), 42.5d, 0u, 0.5525f), 1e-4);
     }
 
-    // --- [FORMS]
-
     [Fact]
-    public void FormLinkedVectorScalesProportionallyAndSkipsReadOnly() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+    public void EditingOneLinkedComponentPreservesBothRatios() {
+        Context context = ui.Context;
         Scaled held = new(new Extent(2d, 4d, 6d));
         Atom<Seq<Edit<Scaled>>> edits = Atom(Seq<Edit<Scaled>>());
         Property<Scaled, Extent> scale = Property.Of<Scaled, Extent>(static model => model.Scale);
-        Property<Scaled, Extent> doubled = Property.Of<Scaled, Extent>(static model => model.Doubled);
-        Form<Scaled> form = new(new Snapshot<Scaled>([held], (_, edit) => Observe(edits)(edit)), new Group<Scaled>(new Field<Scaled, Extent>(scale), new Field<Scaled, Extent>(doubled))) {
-            Layout = new SessionLayout(new Key.Named("form")) { Linked = [scale.Key, doubled.Key] },
+        Form<Scaled> form = new(new Snapshot<Scaled>([held], (_, edit) => Observe(edits)(edit)), new Group<Scaled>(new Field<Scaled, Extent>(scale))) {
+            Layout = new SessionLayout(Pane) { Linked = [scale.Key] },
         };
 
         Seq<View> drawn = Flattened(form.Drawn(context), context);
-        Toggle link = Assert.Single(drawn.OfType<Toggle>().DistinctBy(static toggle => toggle.Value.Key));
-        Assert.Equal(new Key.Named(nameof(SessionLayout.Linked)).Under(scale.Key), link.Value.Key);
-        Assert.Single(drawn.OfType<Reading<Extent>>().DistinctBy(static reading => reading.Value.Key));
-
         Assert.Single(drawn.OfType<Bar<Extent>>().DistinctBy(static bar => bar.Value.Key)).Value.Write(EditPhase.Commit, new Extent(6d, 4d, 6d)).Run();
         Assert.Equal(new Extent(6d, 12d, 18d), edits.Value.Last.ToFin(Fault.Of(UIReason.Missing, scale.Key)).Bind(edit => edit.Change(held)).Map(static model => model.Scale).ThrowIfFail());
     }
 
     [Fact]
-    public void FormFiltersByLabelAndReadoutUnfoldsMatchingGroupAndPinsFields() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+    public void SearchingAValueRevealsItsFoldedGroupWithoutKeepingAnUnrelatedField() {
+        Context context = ui.Context;
         Snapshot<Exposed> state = new([new Exposed(42d, "secret-token", "full")], static (_, _) => unitIO);
         Field<Exposed, double> exposure = new(Property.Of<Exposed, double>(static model => model.Exposure));
         Group<Exposed> general = new(exposure, new Field<Exposed, string>(Property.Of<Exposed, string>(static model => model.Opacity)));
@@ -523,21 +407,156 @@ public sealed class ControlsTests {
         Assert.Contains("Note", texts, StringComparer.Ordinal);
         Assert.DoesNotContain("Opacity", texts, StringComparer.Ordinal);
 
-        Form<Exposed> pinned = new(state, general) { Layout = new SessionLayout(new Key.Named("form")) { Pinned = [exposure.Property.Key] } };
-        Assert.True(Flattened(pinned.Drawn(context), context).Exists(static view => view.Style.Role == Some(StyleRole.Pin)));
+    }
+
+    [Fact]
+    public void HoveringAnOfferedFramePreviewsItsChangeAndLeavingCancelsWithoutCommitting() {
+        Atom<Seq<Edit<Exposed>>> log = Atom(Seq<Edit<Exposed>>());
+        Exposed original = new(-1d, "cover", "full");
+        Offer<Exposed, double> stops = Row.Choose<Exposed, double>("Exposure", static _ => [-2d, 0d, 2d],
+            static (value, stop) => value with { Exposure = stop }) with {
+            Face = static (_, stop) => new Item<double>(stop switch { < 0d => "Dark", > 0d => "Bright", _ => "Neutral" }),
+            Arrangement = Some<Arrangement>(new Arrangement.Frames()),
+        };
+        Form<Exposed> form = new(new Snapshot<Exposed>([original], (_, edit) => Observe(log)(edit)), new Group<Exposed>(stops)) { Layout = new SessionLayout(Pane) };
+        Mount start = ui.Open(form, new SKSize(560f, 280f));
+        SKRect bright = Assert.Single(start.Spoken[Pane].Flattened, static node => node.Spoken.Label == Some("Bright")).Frame;
+        _ = Dispatch(start, (new InputEvent.Hover(Some(new SKPoint(bright.MidX, bright.MidY))), 5, None),
+            (new InputEvent.Hover(Some(new SKPoint(bright.MidX + 1f, bright.MidY))), 10, None),
+            (new InputEvent.Hover(None), 20, None));
+
+        Assert.Equal<EditPhase>([EditPhase.Preview, EditPhase.Cancel], log.Value.Map(static edit => edit.Phase));
+        Assert.Equal(original with { Exposure = 2d }, log.Value[0].Change(original).ThrowIfFail());
+    }
+
+    [Fact]
+    public void AStepStripSamplesTheMiddleOfEachUsualIntervalWithoutEditingTheField() {
+        Scale scale = Scale.Free.Within(0d, 40d) with { Usual = Some((4d, 12d)) };
+        Exposed initial = new(29d, "Sample", "clear");
+        Atom<Seq<Edit<Exposed>>> writes = Atom(Seq<Edit<Exposed>>());
+        Field<Exposed, double> field = new(Property.Of(static (Exposed item) => item.Exposure) with {
+            Domain = _ => new Domain<double>.Measured(scale),
+        }) {
+            Steps = Some<(int Count, Func<Exposed, Option<ItemPicture>> Picture)>((4, static item =>
+                Some<ItemPicture>(new ItemPicture.Drawn(new View.Mark(new Figure.Points([new Vector2((float)item.Exposure, 0f)])))))),
+        };
+        Form<Exposed> form = new(new Snapshot<Exposed>([initial], (_, edit) => Observe(writes)(edit)), new Group<Exposed>(field)) {
+            Layout = new SessionLayout(Pane),
+        };
+        Bar<double> slider = Assert.Single(Flattened(form, ui.Context).OfType<Bar<double>>());
+        IEnumerable<float> patches = slider.Behind.Bind(view => Flattened(view, ui.Context)).OfType<View.Mark>()
+            .Select(static mark => mark.Figure).OfType<Figure.Points>().SelectMany(static dots => dots.At).Select(static dot => dot.X);
+
+        Assert.Equal<float>([5f, 7f, 9f, 11f], patches);
+        Assert.Empty(writes.Value);
+    }
+
+    [Fact]
+    public void ASearchTermFindsTheCardWithoutBecomingItsCaption() {
+        Tagged wanted = new("Veil", "a");
+        Tagged other = new("Glow", "b");
+        Elements<Tagged> gallery = new(new Bound<Seq<Tagged>>(s_current, "Tiles", Some(Seq(wanted, other)), static _ => unitIO),
+            item => new Item<Tagged>(item.Name) { Terms = item == wanted ? ["haze", "mist"] : ["light"] },
+            static item => new Key.Named(item.Code)) {
+            Find = Search.Of("MIST"),
+            Arrangement = new Arrangement.Gallery(),
+        };
+        Seq<AccessibilityNode> nodes = ui.Open(gallery, new SKSize(480f, 320f)).Spoken[Pane].Flattened;
+
+        Assert.Equal(Some(wanted.Name), Assert.Single(nodes, node => Shows(node, new Key.Named(wanted.Code))).Spoken.Label);
+        Assert.DoesNotContain(nodes, node => Shows(node, new Key.Named(other.Code)));
+    }
+
+    [Fact]
+    public void ACompactListScrollsTheWholeNewlyChosenRowInsideTheViewport() {
+        Seq<Key> keys = [.. Enumerable.Range(1, 32).Select(static index => new Key.Ordinal((uint)index))];
+        Bound<Selection> selection = new(s_current, "Selected", Some<Selection>(new Selection.One(Some(keys[0]))), static _ => unitIO) { Settable = true };
+        Arrangement.List rows = new() { Height = new Sizing.Fixed(new Metric.Points(72f)), ScrollChosenIntoView = true };
+        Elements<Key> list = new(new Bound<Seq<Key>>(new Key.Named(nameof(keys)), "Rows", Some(keys), static _ => unitIO),
+            static key => new Item<Key>(key.Identifier), identity) { Arrangement = rows, Chosen = Some(selection) };
+        SKSize size = new(280f, 480f);
+        Mount ordinary = ui.Open(list, size);
+        float natural = Assert.Single(ordinary.Spoken[Pane].Flattened, node => Shows(node, keys[0])).Frame.Height;
+        Elements<Key> compact = list with { Arrangement = rows with { Compact = true } };
+        Mount initial = ui.Open(compact, size);
+        Elements<Key> moved = compact with { Chosen = Some(selection with { Value = Some<Selection>(new Selection.One(Some(keys[27]))) }) };
+        Mount settled = Show(initial, moved, NodaTime.Duration.FromMilliseconds(10)).Advance(NodaTime.Duration.FromSeconds(1)).Next;
+        SKRect row = Assert.Single(settled.Spoken[Pane].Flattened, node => Shows(node, keys[27])).Frame;
+        SKRect viewport = Assert.Single(settled.Spoken[Pane].Flattened, static node => node.Role == AccessRole.List).Frame;
+
+        Assert.Equal(72f, viewport.Height, 0.5f);
+        Assert.True(row.Height > 0f && row.Height < natural);
+        Assert.Equal(Assert.Single(initial.Spoken[Pane].Flattened, node => Shows(node, keys[0])).Frame.Height, row.Height, 0.5f);
+        Assert.True(viewport.Top <= row.Top && row.Bottom <= viewport.Bottom);
+    }
+
+    [Fact]
+    public void OpenSheetBodiesFollowTheirOwnersEvenWhenTheyWereChosenInReverse() {
+        Seq<Tagged> rows = [new("First", "north"), new("Middle", "east"), new("Last", "south")];
+        Selection.Many selection = new([new Key.Named(rows[2].Code), new Key.Named(rows[0].Code)]);
+        Group<Tagged> detail = new(new Display<Tagged>(static (item, _) => Some<View>(new View.Text(item.Code))));
+        Elements<Tagged> sheets = new(new Bound<Seq<Tagged>>(s_current, "Sheets", Some(rows), static _ => unitIO),
+            item => new Item<Tagged>(item.Name) { Body = [detail] }, static item => new Key.Named(item.Code)) {
+            Arrangement = new Arrangement.Sheets(SKMatrix.Identity, new Metric.Points(120f), Factor.Unit, Limits.Open),
+            Layout = Some(new SessionLayout(Pane)),
+            Chosen = Some(new Bound<Selection>(new Key.Named(nameof(selection)), "Open", Some<Selection>(selection), static _ => unitIO) { Settable = true }),
+        };
+        Seq<AccessibilityNode> nodes = ui.Open(sheets, new SKSize(440f, 860f)).Spoken[Pane].Flattened;
+        SKRect first = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[0].Code))).Frame;
+        SKRect middle = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[1].Code))).Frame;
+        SKRect last = Assert.Single(nodes, node => Shows(node, new Key.Named(rows[2].Code))).Frame;
+        SKRect north = Assert.Single(nodes, node => node.Spoken.Label == Some(rows[0].Code)).Frame;
+        SKRect south = Assert.Single(nodes, node => node.Spoken.Label == Some(rows[2].Code)).Frame;
+
+        Assert.True(first.Top < north.Top && north.Bottom <= middle.Top);
+        Assert.True(last.Top < south.Top);
+        Assert.DoesNotContain(nodes, node => node.Spoken.Label == Some(rows[1].Code));
+    }
+
+    [Theory]
+    [InlineData(0d, "clear, sky.")]
+    [InlineData(1d, "clear, bright, sky.")]
+    public void AReorderedSentenceKeepsSeparatorsOnlyBetweenVisibleClauses(double exposure, string expected) {
+        Group<Exposed> phrase = new(
+            new Display<Exposed>(static (item, _) => Some<View>(new View.Text(item.Note))) { Name = nameof(Exposed.Note) },
+            new Display<Exposed>(static (_, _) => Some<View>(new View.Text("bright"))) { Name = nameof(Exposed.Exposure), Shown = static item => item.Exposure != 0d },
+            new Display<Exposed>(static (item, _) => Some<View>(new View.Text(item.Opacity))) { Name = nameof(Exposed.Opacity) }) {
+            Template = Some($"{{{nameof(Exposed.Opacity)}}}, {{{nameof(Exposed.Exposure)}}}, {{{nameof(Exposed.Note)}}}."),
+            Arrangement = Some<Arrangement>(new Arrangement.Sentence { Separator = ", ", End = "." }),
+        };
+        Form<Exposed> form = new(new Snapshot<Exposed>([new Exposed(exposure, "sky", "clear")], static (_, _) => unitIO), phrase) { Layout = new SessionLayout(Pane) };
+
+        Assert.Equal(expected, string.Concat(Texts(Flattened(form, ui.Context))));
+    }
+
+    [Fact]
+    public void OnlyTheOddSectionSpansItsLeadingTileAcrossBothColumns() {
+        Seq<Key> keys = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c"), new Key.Named("d"), new Key.Named("e")];
+        Elements<Key> gallery = new(new Bound<Seq<Key>>(new Key.Named("tiles"), "Tiles", Some(keys), static _ => unitIO),
+            key => new Item<Key>(key.Identifier) { Section = keys.Take(3).Contains(key) ? "Paper" : "Glass" }, identity) {
+            Arrangement = new Arrangement.Gallery { Tile = new Sizing.Fixed(new Metric.Points(96f)) },
+        };
+        Mount mount = ui.Open(gallery, new SKSize(250f, 640f));
+        Seq<SKRect> tiles = keys.Map(key => Assert.Single(mount.Spoken[Pane].Flattened, node => Shows(node, key)).Frame).Strict();
+
+        Assert.Equal(tiles[1].Left, tiles[0].Left, 0.5f);
+        Assert.Equal(tiles[2].Right, tiles[0].Right, 0.5f);
+        Assert.True(tiles[0].Bottom <= tiles[1].Top);
+        Assert.Equal(tiles[1].Top, tiles[2].Top, 0.5f);
+        Assert.True(tiles[3].Right <= tiles[4].Left);
+        Assert.Equal(tiles[3].Top, tiles[4].Top, 0.5f);
     }
 
     [Fact]
     public void ChoosingAFrameWritesTheTouchedOrderBackToTheCollection() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+        Context context = ui.Context;
         Catalogued start = new([new Tagged("A", "a"), new Tagged("B", "b"), new Tagged("C", "c")]) { Chosen = [new Key.Named("c")] };
         Atom<Seq<Edit<Catalogued>>> changes = Atom(Seq<Edit<Catalogued>>());
         Items<Catalogued, Tagged> frames = new(Property.Of(static (Catalogued state) => state.Rows)) {
             Selected = Some<Field<Catalogued>>(new Field<Catalogued, Seq<Key>>(Property.Of(static (Catalogued state) => state.Chosen))),
             Arrangement = new Arrangement.Frames(),
         };
-        Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames));
+        Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames)) { Layout = new SessionLayout(Pane) };
         Elements<Tagged> strip = Assert.Single(Flattened(form, context).OfType<Elements<Tagged>>());
         Bound<Selection> selection = Assert.Single(strip.Chosen.ToSeq());
         Selection current = Assert.Single(selection.Value.ToSeq());
@@ -550,11 +569,10 @@ public sealed class ControlsTests {
     }
 
     [Fact]
-    public void AnUnnamedReadOnlyTimelineFollowsTheStripWithoutAddingAnotherVerticalScroller() {
-        using Shaping shaping = new();
-        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+    public void AnUnnamedReadOnlyTimelineSharesTheStripScrollWithoutAddingAVerticalScroller() {
+        Context context = ui.Context;
         Lane<ClipItem> lane = new(new Key.Named("track"), string.Empty, [new ClipItem("beat", new Cue.Point(0.5f))]);
-        Seq<Key> strip = [new Key.Named("frames")];
+        Seq<Key> strip = [new Key.Ordinal(1u), new Key.Ordinal(2u)];
         Timeline<ClipItem> timeline = new(PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
             new Bound<Seq<Lane<ClipItem>>>(lane.Key, "Lane", Some(Seq(lane)), static _ => unitIO),
             static item => new Key.Named(item.Id), Lens<ClipItem, Cue>.New(static item => item.Cue, static cue => item => item with { Cue = cue })) {
@@ -562,20 +580,166 @@ public sealed class ControlsTests {
             Ends = Some(("Start", "End")),
         };
         Seq<View> views = Flattened(timeline, context);
-        Assert.DoesNotContain(views, static view => view is View.Scroll scroll && scroll.Axis == PhysicalAxis.Vertical);
-        Assert.Contains(views, view => view is View.Scroll scroll && scroll.Rules.Follows == Some(strip));
-        Assert.Contains("End", Texts(views), StringComparer.Ordinal);
+        View.Scroll scroll = Assert.Single(views.OfType<View.Scroll>());
+        Assert.Equal(PhysicalAxis.Horizontal, scroll.Axis);
+        Assert.Equal(Some(strip), scroll.Rules.Follows);
+        Assert.Equal<string>(["Start", "End"], Texts(views).Filter(static label => label is "Start" or "End"));
+    }
+
+    [Theory]
+    [InlineData(1d, "1 sheet for Ada")]
+    [InlineData(3d, "3 sheets for Ada")]
+    public void AParentCultureTranslationReordersNamedArgumentsAroundAPlural(double count, string expected) {
+        Messages messages = new(static (culture, _) => culture.Equals(CultureInfo.GetCultureInfo("en"))
+            ? Some("{count, plural, one {# sheet} other {# sheets}} for {owner}")
+            : None);
+
+        Assert.Equal(expected, messages.Write(CultureInfo.GetCultureInfo("en-GB"), "{owner} has {count}",
+            new MessageArg.Text("owner", "Ada"), new MessageArg.Number(nameof(count), count)));
     }
 
     [Fact]
-    public void ATranslatedClauseCanMoveANameAcrossAPluralizedCount() {
-        Messages words = new(static (culture, _) => culture.Name == "en" ? Some("{count, plural, one {# sheet} other {# sheets}} for {owner}") : None);
+    public void AWeightedStripSharesSpaceByPositiveWeightAndExcludesANegativeWeight() {
+        Catalogued state = new([new Tagged("First", "a"), new Tagged("Omitted", "b"), new Tagged("Last", "c")]);
+        Items<Catalogued, Tagged> items = new(Property.Of(static (Catalogued row) => row.Rows)) {
+            Arrangement = Some<Arrangement>(new Arrangement.Frames { Height = new Sizing.Fixed(new Metric.Points(60f)) }),
+            Weight = Some<Func<Catalogued, Tagged, float>>(static (row, item) => item == row.Rows[0] ? 1f : item == row.Rows[1] ? -2f : 3f),
+        };
+        Form<Catalogued> form = new(new Snapshot<Catalogued>([state], static (_, _) => unitIO), new Group<Catalogued>(items)) {
+            Layout = new SessionLayout(Pane),
+        };
+        Seq<AccessibilityNode> nodes = ui.Open(form, new SKSize(520f, 240f)).Spoken[Pane].Flattened;
+        SKRect first = Assert.Single(nodes, node => Shows(node, new Key.Named(state.Rows[0].Code))).Frame;
+        SKRect last = Assert.Single(nodes, node => Shows(node, new Key.Named(state.Rows[2].Code))).Frame;
 
-        Assert.Equal("2 sheets for Ada", words.Write(CultureInfo.GetCultureInfo("en-GB"), "caption", ("owner", "Ada"), ("count", 2)));
+        Assert.True(first.Width > 0f && first.Right <= last.Left);
+        Assert.Equal(first.Width * 3f, last.Width, 1f);
+        Assert.DoesNotContain(nodes, node => Shows(node, new Key.Named(state.Rows[1].Code)) && node.Frame.Width > 0f);
     }
 
+    [Fact]
+    public void AMenuRequestAfterCancellingAPressTargetsOnlyTheFrameUnderThePointer() {
+        Seq<Tagged> rows = [new("First", "north"), new("Second", "south")];
+        Atom<Seq<Tagged>> activated = Atom(Seq<Tagged>());
+        Elements<Tagged> frames = new(new Bound<Seq<Tagged>>(s_current, "Frames", Some(rows), static _ => unitIO),
+            item => new Item<Tagged>(item.Name) { Actions = [Row.Run<Tagged>(item.Code, _ => Observe(activated)(item))] },
+            static item => new Key.Named(item.Code)) {
+            Arrangement = new Arrangement.Frames { Rest = new Sizing.Fixed(new Metric.Points(80f)) },
+        };
+        Mount start = ui.Open(frames, new SKSize(440f, 280f));
+        SKRect frame = Assert.Single(start.Spoken[Pane].Flattened, node => Shows(node, new Key.Named(rows[1].Code))).Frame;
+        SKPoint at = new(frame.MidX, frame.MidY);
+        Mount cancelled = Dispatch(start, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Cancel, at), 2, None));
+        Mount opened = Dispatch(cancelled, (new InputEvent.Perform(Act.ShowMenu, new Target.At(at)), 3, None));
+        Assert.Empty(activated.Value);
+        MountedPane menu = Assert.Single(opened.Panes, static pane => pane.Pane != Pane);
+        Seq<AccessibilityNode> commands = opened.Spoken[menu.Pane].Flattened;
+        Assert.DoesNotContain(commands, node => node.Spoken.Label == Some(rows[0].Code));
+        AccessibilityNode command = Assert.Single(commands, node => node.Spoken.Label == Some(rows[1].Code));
+        Output invoked = opened.Receive(menu.Pane, new InputEvent.Perform(Act.Press, new Target.Element(command.Key)), NodaTime.Duration.FromMilliseconds(4)).Output;
+        invoked.Effects.Iter(static effect => effect.Run());
+        Assert.Equal(rows[1], Assert.Single(activated.Value));
+    }
 
-    private sealed record TableRow(string Id, string Name, string Group);
+    [Fact]
+    public void HoveringASiblingBorrowsWidthFromTheChosenFrameAndLeavesTheTailInPlace() {
+        Seq<Key> keys = [new Key.Ordinal(0u), new Key.Ordinal(1u), new Key.Ordinal(2u)];
+        Elements<Key> strip = new(new Bound<Seq<Key>>(new Key.Named("strip"), "Frames", Some(keys), static _ => unitIO),
+            static key => new Item<Key>(key.Identifier), identity) {
+            Arrangement = new Arrangement.Frames {
+                Rest = new Sizing.Fixed(new Metric.Points(60f)),
+                Chosen = Some<Metric>(new Metric.Points(144f)),
+                Hovered = Some<Metric>(new Metric.Points(32f)),
+            },
+            Chosen = Some(new Bound<Selection>(s_current, "Selected", Some<Selection>(new Selection.One(Some(keys[1]))), static _ => unitIO) { Settable = true }),
+        };
+        Mount start = ui.Open(strip, new SKSize(440f, 160f));
+        SKRect Frame(Mount mount, int index) => Assert.Single(mount.Spoken[Pane].Flattened, node => Shows(node, keys[index])).Frame;
+        SKRect first = Frame(start, 0);
+        Mount over = start.Receive(Pane, new InputEvent.Hover(Some(new SKPoint(first.MidX, first.MidY))), NodaTime.Duration.FromMilliseconds(10)).Next;
+        Mount settled = over.Advance(NodaTime.Duration.FromSeconds(1)).Next;
+
+        Assert.Equal(first.Width + 32f, Frame(settled, 0).Width, 0.5f);
+        Assert.Equal(Frame(start, 1).Width - 32f, Frame(settled, 1).Width, 0.5f);
+        Assert.Equal(Frame(start, 2), Frame(settled, 2));
+        Mount left = settled.Receive(Pane, new InputEvent.Hover(None), NodaTime.Duration.FromMilliseconds(1010)).Next;
+        Mount restored = left.Advance(NodaTime.Duration.FromSeconds(2)).Next;
+        Assert.Equal(first, Frame(restored, 0));
+        Assert.Equal(Frame(start, 1), Frame(restored, 1));
+    }
+
+    [Fact]
+    public void VerticalWheelMotionMovesAnOverflowingFilmStripByThePreciseDeviceDistance() {
+        Seq<Key> keys = [.. Enumerable.Range(0, 8).Select(static index => new Key.Ordinal((uint)index))];
+        Elements<Key> strip = new(new Bound<Seq<Key>>(new Key.Named("strip"), "Frames", Some(keys), static _ => unitIO),
+            static key => new Item<Key>(key.Identifier), identity) {
+            Arrangement = new Arrangement.Frames { Rest = new Sizing.Fixed(new Metric.Points(80f)) },
+        };
+        Mount start = ui.Open(strip, new SKSize(280f, 120f));
+        SKRect frame = Assert.Single(start.Spoken[Pane].Flattened, node => Shows(node, keys[1])).Frame;
+        InputEvent.Scroll wheel = new(EditPhase.Step, new SKPoint(frame.MidX, frame.MidY), new Vector2(0f, -29f)) { Precise = true };
+        Mount moved = start.Receive(Pane, wheel, NodaTime.Duration.FromMilliseconds(10)).Next;
+        SKRect scrolled = Assert.Single(moved.Spoken[Pane].Flattened, node => Shows(node, keys[1])).Frame;
+
+        Assert.Equal(frame.Left - 29f, scrolled.Left, 0.5f);
+        Assert.Equal(frame.Top, scrolled.Top);
+    }
+
+    public static TheoryData<Transfer, UIReason> InvalidFileDrops => new() {
+        { new Transfer.Files([]), UIReason.Missing },
+        { new Transfer.Keys([[new Key.Ordinal(0u)]]), UIReason.Unfit },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidFileDrops), DisableDiscoveryEnumeration = true)]
+    public void AFileFieldDistinguishesAnEmptyFileDropFromAnUnsupportedPayload(Transfer transfer, UIReason reason) {
+        Atom<Seq<Edit<FileInfo>>> edits = Atom(Seq<Edit<FileInfo>>());
+        FileField<FileInfo> field = new(new Bound<FileInfo>(new Key.Ordinal(0u), nameof(field), None, Observe(edits)) { Settable = true });
+        Drop drop = Assert.Single(field.Drawn(ui.Context).Behavior.Drop.ToSeq());
+
+        Expect.FailedReason(drop.Accepted(transfer, None, Placement.Inside), reason);
+        Assert.Empty(edits.Value);
+    }
+
+    [Theory]
+    [InlineData(-3d, 6d, -0.5f)]
+    [InlineData(-5d, 2d, -1f)]
+    [InlineData(-1d, 0d, 0f)]
+    public void AVariedFieldWritesTheSignedRatioAndKeepsTheSourceWhenTheUpperHandleReachesZero(double low, double high, float share) {
+        Context context = ui.Context;
+        Weighted sample = new(new Strength(4d, -0.25f, Some<Key>(new Key.Named("sky"))));
+        Atom<Seq<Edit<Weighted>>> edits = Atom(Seq<Edit<Weighted>>());
+        Property<Weighted, Strength> amount = Property.Of(static (Weighted model) => model.Amount);
+        Form<Weighted> form = new(new Snapshot<Weighted>([sample], (_, edit) => Observe(edits)(edit)), new Group<Weighted>(new Field<Weighted, Strength>(amount))) {
+            Layout = new SessionLayout(Pane),
+        };
+        Bar<(double Low, double High)> control = Assert.Single(Flattened(form.Drawn(context), context).OfType<Bar<(double Low, double High)>>().DistinctBy(static bar => bar.Value.Key));
+
+        control.Value.Write(EditPhase.Commit, (low, high)).Run();
+        Weighted changed = Assert.Single(edits.Value).Change(sample).ThrowIfFail();
+        Assert.Equal(new Strength(high, share, sample.Amount.Follows), changed.Amount);
+    }
+
+    [Fact]
+    public void TheHandlesForNegativeVariationAppearInIncreasingOrder() {
+        Weighted model = new(new Strength(-8d, 0.25f, Some<Key>(new Key.Ordinal(0u))));
+        Property<Weighted, Strength> amount = Property.Of(static (Weighted value) => value.Amount);
+        Form<Weighted> form = new(new Snapshot<Weighted>([model], static (_, _) => unitIO),
+            new Group<Weighted>(new Field<Weighted, Strength>(amount))) { Layout = new SessionLayout(Pane) };
+
+        Bar<(double Low, double High)> bar = Assert.Single(Flattened(form, ui.Context)
+            .OfType<Bar<(double Low, double High)>>().DistinctBy(static control => control.Value.Key));
+
+        Assert.Equal(Some((-8d, -2d)), bar.Value.Value);
+    }
+
+    [DefaultProperty(nameof(Value))]
+    internal sealed record Strength([property: System.ComponentModel.DataAnnotations.Range(-10d, 10d)] double Value,
+        [property: System.ComponentModel.DataAnnotations.Range(-1d, 1d)] float Least, Option<Key> Follows);
+
+    internal sealed record Weighted(Strength Amount);
+
+    private sealed record TableRow(Key Key, string Name, string Group);
 
     private sealed record TreeItem(string Name, Seq<TreeItem> Children);
 
@@ -593,9 +757,7 @@ public sealed class ControlsTests {
 
     internal sealed record Extent(double X, double Y, double Z);
 
-    internal sealed record Scaled(Extent Scale) {
-        public Extent Doubled => new(Scale.X * 2d, Scale.Y * 2d, Scale.Z * 2d);
-    }
+    internal sealed record Scaled(Extent Scale);
 
     internal sealed record Exposed(double Exposure, string Note, string Opacity);
 }

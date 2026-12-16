@@ -1,5 +1,7 @@
 using System.Drawing;
+using System.Runtime.InteropServices;
 using Rasm.Data.Files;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rhino.Render;
@@ -9,9 +11,46 @@ namespace Rasm.RhinoCommon.Tests.Render.Frames;
 
 public sealed class FrameFileTests(Fixtures fixtures) {
     [Fact]
+    public async Task ReopeningSeparateColorPlanesPreservesTransparencyOnlyWhenAlphaWasRequested() {
+        string path = await fixtures.PathAsync("colored.rimage");
+        Size size = new(3, 2);
+        System.Numerics.Vector4[] colors = PixelSamples.Create(size.Width, size.Height,
+            static at => new((at.X + 1) / 4f, at.Y / 2f, 0.875f, at.Index / 8f));
+        await RhinoHost.RunAsync(IO.lift(() => {
+            using RenderWindow window = Assert.IsType<RenderWindow>(RenderWindow.Create(size));
+            using (RenderWindow.Channel plane = Assert.IsAssignableFrom<RenderWindow.Channel>(window.OpenChannel(RenderWindow.StandardChannels.RGBA)))
+                plane.SetValues(new Rectangle(System.Drawing.Point.Empty, size),
+                    colors.Select(static pixel => new Rhino.Display.Color4f(pixel.X, pixel.Y, pixel.Z, pixel.W)).ToArray());
+            window.SaveRenderImageAs(path, saveAlpha: true);
+        }).OnMainThread);
+        FrameFile file = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
+        var rgba = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGBA).OnMainThread);
+        var rgb = await RhinoHost.RunAsync(file.Read(RenderWindow.StandardChannels.RGB).OnMainThread);
+        Assert.All(Enumerable.Range(0, size.Height), row => {
+            ReadOnlySpan<System.Numerics.Vector4> expected = colors.AsSpan(row * size.Width, size.Width);
+            Expect.Close(expected, MemoryMarshal.Cast<float, System.Numerics.Vector4>(rgba.Span.GetRowSpan(row)), 0f);
+            Expect.Close(expected.ToArray().Select(static pixel => pixel with { W = 1f }).ToArray(),
+                MemoryMarshal.Cast<float, System.Numerics.Vector4>(rgb.Span.GetRowSpan(row)), 0f);
+        });
+    }
+
+    [Fact]
+    public async Task ReadingAPlaneAfterItsFileWasTruncatedRefusesThePartialFrame() {
+        string path = await fixtures.PathAsync("interrupted.rimage");
+        await RhinoHost.RunAsync(IO.lift(() => {
+            using RenderWindow window = Assert.IsType<RenderWindow>(RenderWindow.Create(new Size(8, 4)));
+            Assert.True(window.AddChannel(RenderWindow.StandardChannels.DistanceFromCamera));
+            window.SaveRenderImageAs(path, saveAlpha: false);
+        }).OnMainThread);
+        FrameFile opened = await RhinoHost.RunAsync(FrameFile.Open(FilePath.From(path).ThrowIfFail()));
+        await File.WriteAllBytesAsync(path, [], TestContext.Current.CancellationToken);
+
+        await Expect.FailReasonAsync(opened.Read(RenderWindow.StandardChannels.DistanceFromCamera).OnMainThread, RhinoReason.Unreadable);
+    }
+
+    [Fact]
     public async Task SavedDepthKeepsPixelOrderAndWidensToOpaqueGrayscale() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        string path = Path.Join(folder.FullName, "depth.rimage");
+        string path = await fixtures.PathAsync("depth.rimage");
         Size size = new(3, 2);
         const RenderWindow.StandardChannels Channel = RenderWindow.StandardChannels.DistanceFromCamera;
         float[] depth = [1.25f, 19f, 2f, 8f, 5.5f, 13f];

@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 
@@ -9,14 +10,18 @@ public sealed record CloudHalves(Option<PointCloud> Above, Option<PointCloud> Be
 
 public sealed record CloudCut(Plane Plane) : IOperation<PointCloud, CloudHalves> {
     public IO<CloudHalves> Run(Conditions conditions, PointCloud cloud)
-        => from cut in IO.lift(() => (Answered: cloud.Split(Plane, out PointCloud? above, out PointCloud? below), Above: above, Below: below))
-           from halves in (cut.Above, cut.Below, cloud.Count) switch {
-               (null, null, 0) => IO.pure(Seq(Option<PointCloud>.None, None)),
-               (null, null, _) => Products.Copied(cloud).Map(copy => Plane.DistanceTo(cloud[0].Location) switch {
-                   > 0d => Seq(Some(copy), None),
-                   _ => Seq(None, Some(copy)),
-               }),
-               _ => Products.Transfer(Seq(Products.Maybe(() => cut.Above), Products.Maybe(() => cut.Below))),
-           }
-           select new CloudHalves(halves[0], halves[1]);
+        => Products.OnGeometry([cloud],
+            from valid in IO.lift(Fault.Unless(Plane.IsValid, RhinoReason.Invalid, Plane))
+            from cut in IO.lift(() => (Split: cloud.Split(Plane, out PointCloud? above, out PointCloud? below), Above: above, Below: below))
+            from halves in cut.Split switch {
+                true => Products.Transfer(Seq(Products.Of(() => cut.Above), Products.Of(() => cut.Below)))
+                    .Map(static parts => new CloudHalves(parts[0], parts[1])),
+                false when cloud.Count is 0 => IO.pure(new CloudHalves(None, None)),
+                false => IO.lift(() => {
+                    bool positive = Plane.DistanceTo(cloud.PointAt(0)) > 0d;
+                    return Fault.Unless(cloud.AsReadOnlyListOfPoints().Skip(1).All(point => (Plane.DistanceTo(point) > 0d) == positive),
+                        RhinoReason.Declined, Plane).Map(_ => positive);
+                }).Bind(positive => Products.Copied(cloud).Map(copy => positive ? new CloudHalves(copy, None) : new CloudHalves(None, copy))),
+            }
+            select halves);
 }

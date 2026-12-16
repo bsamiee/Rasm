@@ -28,8 +28,6 @@ public sealed record PlugInFilter {
     public bool Loaded { get; init; } = true;
     public bool Unloaded { get; init; } = true;
     public bool Localized { get; init; }
-
-    internal bool Admits(PlugInInfo info) => (Kinds & info.PlugInType) is not PlugInType.None && (info.IsLoaded ? Loaded : Unloaded);
 }
 
 public sealed record LoadOptions {
@@ -44,7 +42,8 @@ public static class InstalledPlugIns {
     // --- [READS]
 
     public static IO<Seq<PlugInInfo>> Find(PlugInFilter filter)
-        => Products.Many(() => PlugIn.GetInstalledPlugIns(filter.Localized).Keys.Select(PlugIn.GetPlugInInfo), required: false).Map(rows => rows.Filter(filter.Admits));
+        => Products.Many(() => PlugIn.GetInstalledPlugIns(filter.Localized).Keys.Select(PlugIn.GetPlugInInfo), minimum: 0)
+            .Map(rows => rows.Filter(info => (filter.Kinds & info.PlugInType) is not PlugInType.None && (info.IsLoaded ? filter.Loaded : filter.Unloaded)).Strict());
 
     public static Fin<Guid> Identity(PlugInReference plugIn)
         => (plugIn switch {
@@ -58,29 +57,38 @@ public static class InstalledPlugIns {
     // --- [LOADS]
 
     public static IO<Guid> Load(PlugInReference plugIn, LoadOptions options)
-        => plugIn switch {
-            PlugInReference.Located { Path: var path } => IO.lift(Fin<Guid> () => Optional(PlugIn.GetPlugInInfo(PlugIn.IdFromPath(path.To()))).Filter(static info => info.IsLoaded).Match(
-                Some: static Fin<Guid> (info) => info.Id,
-                None: () => Conversions.Known(PlugIn.LoadPlugIn(path.To(), out Guid loaded)).Bind(Fin<Guid> (result) => result switch {
-                    LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded
-                        => (Conversions.Present(loaded) || Conversions.Present(PlugIn.IdFromPath(path.To()))).ToFin(Fault.Of(RhinoReason.Missing, path)),
-                    LoadPlugInResult.NotRhinoPlugIn => Fault.Of(RhinoReason.Mismatched, path),
-                    LoadPlugInResult.ErrorUnknown => Fault.Of(RhinoReason.Unreadable, (path, LoadPlugInResult.ErrorUnknown)),
-                }))),
+        => IO.lift(() => plugIn switch {
+            PlugInReference.Located { Path: var path } => Load(path, options),
             PlugInReference.Filed or PlugInReference.Named or PlugInReference.Declared or PlugInReference.Keyed =>
-                from id in IO.lift(Identity(plugIn))
-                from info in IO.lift(() => Conversions.Required(PlugIn.GetPlugInInfo(id), subject: id))
-                from loaded in when(!info.IsLoaded, IO.lift(() => Fault.Unless(PlugIn.LoadPlugIn(id, options.Quiet, options.Forced), RhinoReason.Declined, id))).As()
-                select id,
-        };
+                Identity(plugIn).Bind(id => Conversions.Required(PlugIn.GetPlugInInfo(id), subject: id)).Bind(info => Load(info, options)),
+        });
+
+    private static Fin<Guid> Load(PlugInInfo info, LoadOptions options)
+        => info.IsLoaded || PlugIn.LoadPlugIn(info.Id, options.Quiet, options.Forced)
+            ? info.Id
+            : Fault.Of(RhinoReason.Declined, info.Id);
+
+    private static Fin<Guid> Load(FilePath path, LoadOptions options) {
+        string file = path.To();
+        return PlugIn.GetPlugInInfo(PlugIn.IdFromPath(file)) is { } known
+            ? Load(known, options)
+            : Conversions.Known(PlugIn.LoadPlugIn(file, out Guid loaded)).Bind(Fin<Guid> (result) => result switch {
+                LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded => loaded != Guid.Empty
+                    ? loaded
+                    : Conversions.Present(PlugIn.IdFromPath(file)).ToFin(Fault.Of(RhinoReason.Missing, path)),
+                LoadPlugInResult.NotRhinoPlugIn => Fault.Of(RhinoReason.Mismatched, path),
+                LoadPlugInResult.ErrorUnknown => Fault.Of(RhinoReason.Unreadable, (path, result)),
+            });
+    }
 
     // --- [PROTECTION]
 
     public static Preference<bool> LoadsSilently(Guid plugIn)
         => Preference.Of(
             IO.lift(Fin<bool> () => PlugIn.GetLoadProtection(plugIn, out bool silently) ? silently : Fault.Of(RhinoReason.Missing, plugIn)),
-            silently => from info in IO.lift(() => Conversions.Required(PlugIn.GetPlugInInfo(plugIn), subject: plugIn))
-                        from unloaded in IO.lift(Fault.Unless(!info.IsLoaded, RhinoReason.Unavailable, plugIn))
-                        from written in IO.lift(() => PlugIn.SetLoadProtection(plugIn, silently))
-                        select unit);
+            silently => IO.lift(() => PlugIn.GetPlugInInfo(plugIn) switch {
+                null => Fin.Fail<Unit>(Fault.Of(RhinoReason.Missing, plugIn)),
+                { IsLoaded: true } => Fault.Of(RhinoReason.Unavailable, plugIn),
+                _ => Fin.Succ(unit),
+            }) >> IO.lift(() => PlugIn.SetLoadProtection(plugIn, silently)));
 }

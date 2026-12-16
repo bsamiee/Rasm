@@ -9,7 +9,9 @@ namespace Rasm.RhinoCommon.Modeling.SubDs;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record SubDConversion : IOperation<Seq<GeometryBase>, Shapes<SubD>> {
-    public sealed record OfMeshes(SubDCreation Settings) : SubDConversion;
+    public sealed record OfMeshes : SubDConversion {
+        public Option<Func<SubDCreationOptions>> Settings { get; init; }
+    }
 
     public sealed record OfSurfaces : SubDConversion {
         public SubDFromSurfaceMethods Method { get; init; } = SubDFromSurfaceMethods.SubDFriendlyFit;
@@ -26,91 +28,54 @@ public closed record SubDConversion : IOperation<Seq<GeometryBase>, Shapes<SubD>
     // --- [CONVERSIONS]
 
     public IO<Shapes<SubD>> Run(Conditions conditions, Seq<GeometryBase> sources)
-        => this switch {
-            OfMeshes { Settings: var settings } => use(() => new SubDCreationOptions {
-                InteriorCreaseTest = settings.InteriorCreaseTest,
-                ConvexCornerTest = settings.ConvexCornerTest,
-                MaximumConvexCornerEdgeCount = settings.MaximumConvexCornerEdgeCount,
-                MaximumConvexCornerAngleRadians = settings.MaximumConvexCornerAngle,
-                ConcaveCornerTest = settings.ConcaveCornerTest,
-                MinimumConcaveCornerEdgeCount = settings.MinimumConcaveCornerEdgeCount,
-                MinimumConcaveCornerAngleRadians = settings.MinimumConcaveCornerAngle,
-                TextureCoordinateTest = settings.TextureCoordinateTest,
-                InterpolateMeshVertices = settings.InterpolateMeshVertices,
-            })
-                .Bind(options => Converted<Mesh>(sources, mesh => SubD.CreateFromMesh(mesh, options)))
-                .Bracket(),
-            OfSurfaces { Method: var method, Corners: var corners } => Converted<Surface>(sources, surface => SubD.CreateFromSurface(surface, method, corners)),
-            Joined { CreaseEdges: var creased, PreserveSymmetry: var symmetric } =>
-                from subds in IO.lift(Typed<SubD>(sources))
-                from joined in Products.Many(() => SubD.JoinSubDs(subds, conditions.Tolerances.Absolute, creased, symmetric))
-                select new Shapes<SubD>(joined),
-        };
+        => Products.OnGeometry(sources, this switch {
+            OfMeshes meshes => IO.lift(() => Typed<Mesh>(sources)).Bind(typed => meshes.Settings.Match(
+                Some: create => use(create).Bind(options => Converted(typed, mesh => SubD.CreateFromMesh(mesh, options))).Bracket(),
+                None: () => Converted(typed, SubD.CreateFromMesh))),
+            OfSurfaces surfaces => IO.lift(() => Typed<Surface>(sources)).Bind(typed =>
+                Converted(typed, surface => SubD.CreateFromSurface(surface, surfaces.Method, surfaces.Corners))),
+            Joined join => IO.lift(() => Typed<SubD>(sources))
+                .Bind(typed => Products.Many(() => SubD.JoinSubDs(typed, conditions.Tolerances.Absolute, join.CreaseEdges, join.PreserveSymmetry)))
+                .Map(static joined => new Shapes<SubD>(joined)),
+        });
 
-    private static IO<Shapes<SubD>> Converted<TSource>(Seq<GeometryBase> sources, Func<TSource, SubD?> convert) where TSource : GeometryBase
-        => from typed in IO.lift(Typed<TSource>(sources))
-           from made in Products.Transfer(typed.Map(source => Products.Of(() => convert(source))))
-           select new Shapes<SubD>(made) { Sources = made.Map(static (_, index) => Seq(index)).Strict() };
+    private static IO<Shapes<SubD>> Converted<T>(Seq<T> sources, Func<T, SubD?> convert) where T : GeometryBase
+        => Products.Many(() => sources.Map(source => convert(source)), minimum: 0)
+            .Map(static made => new Shapes<SubD>(made) { Sources = made.Map(static (_, index) => Seq(index)).Strict() });
 
-    private static Fin<Seq<TSource>> Typed<TSource>(Seq<GeometryBase> sources) where TSource : GeometryBase
-        => Products.Each(sources, static (source, index) => source is TSource held
+    private static Fin<Seq<T>> Typed<T>(Seq<GeometryBase> sources) where T : GeometryBase
+        => Products.Each(sources, static (source, index) => source is T held
             ? Fin.Succ(held)
-            : Fault.Of(RhinoReason.Mismatched, (source.ObjectType, typeof(TSource)), index));
-}
-
-public sealed record SubDCreation(
-    SubDCreationOptions.InteriorCreaseOption InteriorCreaseTest,
-    SubDCreationOptions.ConvexCornerOption ConvexCornerTest,
-    uint MaximumConvexCornerEdgeCount,
-    double MaximumConvexCornerAngle,
-    SubDCreationOptions.ConcaveCornerOption ConcaveCornerTest,
-    uint MinimumConcaveCornerEdgeCount,
-    double MinimumConcaveCornerAngle,
-    SubDCreationOptions.TextureCoordinateOption TextureCoordinateTest,
-    bool InterpolateMeshVertices) {
-
-    // --- [PRESETS]
-
-    public static SubDCreation Smooth => Read(SubDCreationOptions.Smooth);
-
-    public static SubDCreation InteriorCreases => Read(SubDCreationOptions.InteriorCreases);
-
-    public static SubDCreation ConvexCornersAndInteriorCreases => Read(SubDCreationOptions.ConvexCornersAndInteriorCreases);
-
-    public static SubDCreation ConvexAndConcaveCornersAndInteriorCreases => Read(SubDCreationOptions.ConvexAndConcaveCornersAndInteriorCreases);
-
-    private static SubDCreation Read(SubDCreationOptions preset) {
-        using SubDCreationOptions held = preset;
-        return new(
-            held.InteriorCreaseTest,
-            held.ConvexCornerTest,
-            held.MaximumConvexCornerEdgeCount,
-            held.MaximumConvexCornerAngleRadians,
-            held.ConcaveCornerTest,
-            held.MinimumConcaveCornerEdgeCount,
-            held.MinimumConcaveCornerAngleRadians,
-            held.TextureCoordinateTest,
-            held.InterpolateMeshVertices);
-    }
+            : Fault.Of(RhinoReason.Mismatched, (source.ObjectType, typeof(T)), index));
 }
 
 public sealed record LimitPatches(SubD.NurbsSurfaceType Size) : IOperation<SubD, LimitShapes> {
     public unsafe IO<LimitShapes> Run(Conditions conditions, SubD subject)
-        => use(static () => new SimpleArrayInt())
-            .Bind(IO<LimitShapes> (SimpleArrayInt regions) => use(static () => new SimpleArrayGeometryPointer())
-                .Bind(IO<LimitShapes> (SimpleArrayGeometryPointer surfaces) => IO.lift(Fin<LimitShapes> () => Native.Value<Unit>(Size, _ => ModelingNative.rasm_rhino_subd_patches_read(
-                            (void*)Interop.NativeGeometryConstPointer(subject), (byte)Size, (void*)regions.NonConstPointer(), (void*)surfaces.NonConstPointer()), subject)
-                    .Bind(Fin<LimitShapes> (Unit _) => Raised(regions.ToArray(), surfaces.ToNonConstArray())))))
-            .Bracket();
-
-    private static Fin<LimitShapes> Raised(int[] regions, GeometryBase[] surfaces)
-        => Products.Each(toSeq(surfaces), static (surface, index) => surface is NurbsSurface patch ? Fin.Succ(patch) : Fault.Of(RhinoReason.Mismatched, surface.ObjectType, index))
-            .Map(patches => new LimitShapes(patches) {
-                At = patches
-                    .Map((_, index) => index * (regions.Length / patches.Count))
-                    .Map(start => (Face: unchecked((uint)regions[start]), SubdivisionPath: toSeq(regions[(start + 2)..(start + 2 + regions[start + 1])]).Map(static corner => (ushort)corner).Strict()))
-                    .Strict(),
-            });
+        => Products.OnGeometry([subject],
+            (from regions in use(static () => new SimpleArrayInt())
+             from surfaces in use(static () => new SimpleArrayGeometryPointer())
+             from read in IO.lift(() => Native.Value<Unit>(Size, _ => ModelingNative.rhino_subd_patches_read(
+                 (void*)Interop.NativeGeometryConstPointer(subject), (byte)Size, (void*)regions.NonConstPointer(), (void*)surfaces.NonConstPointer()), subject, regions, surfaces))
+             let addresses = regions.ToArray()
+             from shaped in (from pieces in Products.Acquired(Products.Many(surfaces.ToNonConstArray, minimum: 0))
+                             let stride = pieces.IsEmpty ? 0 : addresses.Length / pieces.Count
+                             from aligned in IO.lift(Fault.Unless(stride * pieces.Count == addresses.Length && (pieces.IsEmpty || stride >= 2),
+                                 RhinoReason.Mismatched, (addresses.Length, pieces.Count)))
+                             from patches in IO.lift(Products.Each(pieces, (piece, index) => {
+                                 int start = index * stride;
+                                 int count = addresses[start + 1];
+                                 return piece is not NurbsSurface patch
+                                     ? Fin.Fail<NurbsSurface>(Fault.Of(RhinoReason.Mismatched, piece.ObjectType, index))
+                                     : Fault.Unless(count >= 0 && count <= stride - 2, RhinoReason.OutOfRange, count, index).Map(_ => patch);
+                             }))
+                             select new LimitShapes(patches) {
+                                 At = patches.Map((_, index) => {
+                                     int start = index * stride;
+                                     return (Face: unchecked((uint)addresses[start]), SubdivisionPath: toSeq(Enumerable.Range(start + 2, addresses[start + 1]))
+                                         .Map(at => (ushort)addresses[at]).Strict());
+                                 }).Strict(),
+                             }).BracketFail()
+             select shaped).Bracket());
 }
 
 public sealed record LimitShapes(params Seq<NurbsSurface> Values) : Shapes<NurbsSurface>(Values) {

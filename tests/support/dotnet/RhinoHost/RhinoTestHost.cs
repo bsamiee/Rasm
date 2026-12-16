@@ -1,8 +1,12 @@
+using System.Drawing;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Display;
 using Rhino.FileIO;
 using Rhino.Runtime;
 using Xunit;
@@ -17,12 +21,7 @@ using Xunit.v3;
 
 namespace Rasm.RhinoCommon.Host;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
-
-    // --- [CHECKS]
-
     public async ValueTask InitializeAsync() {
         _ = await RhinoProcess.Boot.RunAsync(TestContext.Current.CancellationToken).ConfigureAwait(false);
         Diagnose($"Rhino is licensed in {RhinoPlatform.Mode} mode.");
@@ -39,20 +38,22 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     private static void Diagnose(string line) => TestContext.Current.SendDiagnosticMessage(line);
 
-    // --- [EFFECTS]
-
     private sealed class TestSkin : Skin;
 
-    public static async Task<Fin<T>> RunSafeAsync<T>(IO<T> effect) {
-        using EnvIO environment = EnvIO.New(token: TestContext.Current.CancellationToken);
-        return await effect.RunSafeAsync(environment).ConfigureAwait(false);
-    }
+    public static Task<Fin<T>> RunSafeAsync<T>(IO<T> effect) => Expect.RunSafeAsync(effect);
 
     public static async Task<T> RunAsync<T>(IO<T> effect) => (await RunSafeAsync(effect).ConfigureAwait(false)).ThrowIfFail();
 
     public static IO<T> Bound<T>(IO<T> body) => RhinoProcess.Bound(new TestSkin()).Bind(_ => body).Bracket().OnMainThread;
 
     public static IO<T> Native<T>(IO<T> body) => RhinoProcess.Native.Bind(_ => body).Bracket().OnMainThread;
+
+    public static IO<T> Observed<T>(HostEvent<T> notice, IO<Unit> trigger, TimeSpan timeout)
+        => (from raised in IO.lift(static () => new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously))
+            from subscribed in notice.Subscribe(value => ignore(raised.TrySetResult(value))).OnMainThread
+            from started in trigger.OnMainThread
+            from received in Session.Waited(token => RhinoProcess.WaitForAsync(raised.Task, notice.Label, timeout, token), notice.Label)
+            select received).Bracket();
 
     internal static IO<Unit> CancelBeforeResume(CancellationTokenSource source)
         => IO.liftAsync(async () => {
@@ -61,10 +62,8 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
             return unit;
         });
 
-    // --- [DOCUMENTS]
-
     public static IO<Fixture<RhinoDoc>> Document { get; } =
-        from doc in RhinoProcess.Opened.OnMainThread
+        from doc in RhinoProcess.Opened(RhinoPlatform.Mode).OnMainThread
         select new Fixture<RhinoDoc>(doc, result =>
             IO.lift(static () => RhinoFaults.Current.Pending)
                 .Bind(pending => when(result is TestResult.Failed || pending, Attached(doc)).As())
@@ -72,23 +71,29 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     public static IO<T> Headless<T>(Func<RhinoDoc, IO<T>> body) => new DocumentSource.Headless().Use(doc => body(doc).OnMainThread);
 
-    public static (bool Valid, string Log) Audit(RhinoDoc doc) {
-        using TextLog log = new();
-        return (doc.Audit(log, attemptRepair: false), log.ToString());
-    }
+    public static (bool Valid, string Log) Audit(RhinoDoc doc) => RhinoProcess.Audit(doc);
+
+    public static IO<RhinoView> View(RhinoDoc doc, string title, DefinedViewportProjection projection, Size size)
+        => Products.Acquired(IO.lift(() => RhinoProcess.Floating(doc, title, projection, size)).OnMainThread,
+            static view => Products.Accepted(view.Close).OnMainThread);
+
+    public static void PointsClose(Point3d expected, Point3d actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
+        => Expect.Close(expected, actual, tolerance, static (first, second) => first.IsValid && second.IsValid ? first.DistanceTo(second) : double.NaN, context);
+
+    public static IO<Unit> Write(RhinoDoc doc, string path)
+        => (from options in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false, WriteUserData = true })
+            from saved in Products.Accepted(() => doc.Write3dmFile(path, options))
+            select saved).Bracket().OnMainThread;
 
     private static IO<Unit> Attached(RhinoDoc doc)
-        => (from folder in use(static () => Directory.CreateTempSubdirectory(), static folder => IO.lift(() => folder.Delete(recursive: true)))
-            let file = Path.Combine(folder.FullName, $"{doc.RuntimeSerialNumber}.3dm")
-            from written in Products.Accepted(() => doc.Write3dmFile(file, new FileWriteOptions { SuppressDialogBoxes = true }))
+        => (from folder in use(Fixtures.Folder, static owned => owned.Settle(TestResult.Failed))
+            let file = Path.Combine(folder.Value.FullName, $"{doc.RuntimeSerialNumber}.3dm")
+            from written in Write(doc, file)
             from attached in IO.lift(() => TestContext.Current.AddAttachment(Path.GetFileName(file), File.ReadAllBytes(file)))
             select unit).Bracket();
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 internal static partial class RhinoProcess {
-
     internal const string HostKind = "test";
 
     private static partial Task<int> RunAsync(string[] args, string launchDirectory)

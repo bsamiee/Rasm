@@ -63,9 +63,10 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
     // --- [PREVIEW]
 
     public static IO<Seq<(Vector2 From, Vector2 To)>> Preview(HatchPattern pattern, UnitsNet.Angle angle, Size pixels)
-        => IO.lift(() => toSeq(pattern.CreatePreviewGeometry(pixels.Width, pixels.Height, angle.Radians.ToDouble()))
-            .Map(static line => (From: new Vector2((float)line.FromX, (float)-line.FromY), To: new Vector2((float)line.ToX, (float)-line.ToY)))
-            .Strict());
+        => IO.lift(() => Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels)
+            .Map(_ => toSeq(pattern.CreatePreviewGeometry(pixels.Width, pixels.Height, angle.Radians.ToDouble()))
+                .Map(static line => (From: new Vector2((float)line.FromX, (float)-line.FromY), To: new Vector2((float)line.ToX, (float)-line.ToY)))
+                .Strict())).OnMainThread;
 
     public static IO<T> Displayed<T>(Hatch hatch, HatchPattern pattern, double scale, Func<(Seq<Curve> Bounds, Seq<Line> Lines, Option<Brep> Solid), IO<T>> body)
         => (from display in Products.Acquired(
@@ -73,7 +74,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
                     hatch.CreateDisplayGeometry(pattern, scale, out Curve[] bounds, out Line[] lines, out Brep solid);
                     return (Bounds: bounds, Lines: lines, Solid: solid);
                 }),
-                static made => IO.lift(() => (Conversions.Rows<GeometryBase>(made.Bounds) + Optional<GeometryBase>(made.Solid).ToSeq()).Iter(static part => part.Dispose())))
+                static made => IO.lift(() => Products.Disposed(Conversions.Rows<GeometryBase>(made.Bounds) + Optional<GeometryBase>(made.Solid).ToSeq())))
             from bounds in Products.Many(() => display.Bounds)
             from solid in Products.Maybe(() => display.Solid)
             from value in body((bounds, toSeq(display.Lines), solid))
@@ -83,10 +84,12 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 
     public static IO<int> FromDefaults(RhinoDoc doc, string name)
         => IO.lift(() => Optional(doc.HatchPatterns.FindName(name)).Filter(static live => !live.IsDeleted))
-            .Bind(found => found.Map(static live => IO.pure(live.Index)).IfNone(() =>
-                (from defaults in Products.Acquired(Products.Many(HatchPattern.GetDefaultHatchPatterns))
-                 from held in IO.lift(defaults.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))
-                 from added in Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName(held.Name)), Table.Copied(held).Edits)
-                 select added.Index).Bracket()))
+            .Bind(found => found.Match(
+                Some: static live => IO.pure(live.Index),
+                None: () =>
+                    (from defaults in Products.Acquired(Products.Many(HatchPattern.GetDefaultHatchPatterns))
+                     from held in IO.lift(defaults.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))
+                     from added in Table.Put(doc, Some<ComponentRef<HatchPattern>>(new ComponentRef<HatchPattern>.ByName(held.Name)), Table.Copied(held).Edits)
+                     select added.Index).Bracket()))
             .OnMainThread;
 }

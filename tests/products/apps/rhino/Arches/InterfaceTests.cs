@@ -3,51 +3,62 @@ using Arches.Masonry;
 using Arches.Profiles;
 using Arches.Widgets;
 using CsCheck;
+using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Xunit;
 
 namespace Arches.Tests;
 
-public sealed class InterfaceTests {
-    private static readonly ArchSpan s_span = ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail();
-
-    public static TheoryData<string, double, double, string> Limits => new() {
-        { nameof(ArchType.Segmental), 5d, 5.001, ArchReason.HalfCirclePassed.Message },
-        { nameof(ArchType.Segmental), -5d, -5.001, ArchReason.HalfCirclePassed.Message },
-        { nameof(ArchType.Segmental), 0.2, 0d, ArchReason.Sunk.Message },
-        { nameof(ArchType.Segmental), -0.2, -0.199, ArchReason.Sunk.Message },
-        { nameof(ArchType.Horseshoe), 5d, 4.999, ArchReason.HalfCircleMissed.Message },
-        { nameof(ArchType.PointedHorseshoe), double.Sqrt(125d / 3d), 6.45, ArchReason.NothingReturns.Message },
-        { nameof(ArchType.LobedHorseshoe), 5d, 4.999, ArchReason.LobeUnfooted.Message },
-        { nameof(ArchType.Drop), 5d, 4.999, ArchReason.HalfCircleMissed.Message },
-        { nameof(ArchType.ThreeCenteredOgee), 5d, 4.999, ArchReason.HaunchSinks.Message },
-        { nameof(ArchType.FourCenteredOgee), 5d / double.TanPi(1d / 8d), 12.072, ArchReason.HaunchStraightens.Message },
-        { nameof(ArchType.ReverseOgee), 0.4, 0.399, ArchReason.Sunk.Message },
-        { nameof(ArchType.ReverseOgee), 5d, 5.001, ArchReason.HaunchFolds.Message },
-        { nameof(ArchType.Depressed), 0.4, 0.399, ArchReason.Sunk.Message },
-        { nameof(ArchType.PseudoElliptical), 1.4, 1.399, "Flatter and its five centers no longer meet" },
-        { nameof(ArchType.PseudoElliptical), 5d, 5.001, ArchReason.HalfEllipse.Message },
-        { nameof(ArchType.Tudor), 2.5, 2.499, ArchReason.CrownLevel.Message },
-        { nameof(ArchType.Tudor), 10d * (double.Sqrt(4.25 - 2d * double.Sqrt(2d)) - double.Sqrt(0.5)), 4.853, ArchReason.PersianPassed.Message },
-        { nameof(ArchType.Catenary), 0.5, 0.499, ArchReason.Sunk.Message },
-        { nameof(ArchType.Parabolic), 0.5, 0.499, ArchReason.Sunk.Message },
-        { nameof(ArchType.Elliptical), 0.5, 0.499, ArchReason.Sunk.Message },
-        { nameof(ArchType.CamberedJack), 10d / 12d, 0.834, ArchReason.CamberPassed.Message },
+public sealed class InterfaceTests(Springings feet) {
+    public static TheoryData<string, double, double, IFaultReason> Limits => new() {
+        { nameof(ArchType.Segmental), 5d, 5.001, ArchReason.HalfCirclePassed },
+        { nameof(ArchType.Segmental), -5d, -5.001, ArchReason.HalfCirclePassed },
+        { nameof(ArchType.Segmental), 0.2, 0d, ArchReason.Sunk },
+        { nameof(ArchType.Segmental), -0.2, -0.199, ArchReason.Sunk },
+        { nameof(ArchType.Horseshoe), 5d, 4.999, ArchReason.HalfCircleMissed },
+        { nameof(ArchType.PointedHorseshoe), double.Sqrt(125d / 3d), 6.45, ArchReason.NothingReturns },
+        { nameof(ArchType.LobedHorseshoe), 5d, 4.999, ArchReason.LobeUnfooted },
+        { nameof(ArchType.Drop), 5d, 4.999, ArchReason.HalfCircleMissed },
+        { nameof(ArchType.ThreeCenteredOgee), 5d, 4.999, ArchReason.HaunchSinks },
+        { nameof(ArchType.FourCenteredOgee), 5d / double.TanPi(1d / 8d), 12.072, ArchReason.HaunchStraightens },
+        { nameof(ArchType.FourCenteredOgee), 5d, 4.999, ArchReason.HaunchSinks },
+        { nameof(ArchType.ThreeCenteredOgee), 5d / double.TanPi(1d / 8d), 12.072, ArchReason.HaunchStraightens },
+        { nameof(ArchType.Depressed), 5d, 5.001, ArchReason.HalfEllipse },
+        { nameof(ArchType.ReverseOgee), 0.4, 0.399, ArchReason.Sunk },
+        { nameof(ArchType.ReverseOgee), 5d, 5.001, ArchReason.HaunchFolds },
+        { nameof(ArchType.Depressed), 0.4, 0.399, ArchReason.Sunk },
+        { nameof(ArchType.PseudoElliptical), 5d, 5.001, ArchReason.HalfEllipse },
+        { nameof(ArchType.Tudor), 2.5, 2.499, ArchReason.CrownLevel },
+        { nameof(ArchType.Tudor), 10d * (double.Sqrt(4.25 - 2d * double.Sqrt(2d)) - double.Sqrt(0.5)), 4.853, ArchReason.PersianPassed },
+        { nameof(ArchType.Catenary), 0.5, 0.499, ArchReason.Sunk },
+        { nameof(ArchType.Parabolic), 0.5, 0.499, ArchReason.Sunk },
+        { nameof(ArchType.Elliptical), 0.5, 0.499, ArchReason.Sunk },
+        { nameof(ArchType.CamberedJack), 10d / 12d, 0.834, ArchReason.CamberPassed },
     };
 
     [Theory]
-    [MemberData(nameof(Limits))]
-    public void TheCrownStopsAtTheLastConstructibleRiseAndTypingPastItExplainsWhy(string type, double limit, double past, string explanation) {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.Get(type)), s_span), [], 1d);
-        Arch reached = ArchParts.Rise.Written(state, limit).ThrowIfFail().Arch;
-        Assert.Equal(limit, reached.Rise, 1e-9);
-        Assert.Equal(double.Abs(limit), reached.Shape.Profile.Rise * s_span.Length, 1e-8);
-        Fault<ArchReason> failure = ArchParts.Rise.Written(state, past).RequireFailure().Single<Fault<ArchReason>>();
-        Assert.Equal(explanation, failure.Reason.ToFin().ThrowIfFail().Message);
+    [MemberData(nameof(Limits), DisableDiscoveryEnumeration = true)]
+    public void TheCrownStopsAtTheLastConstructibleRiseAndTypingPastItExplainsWhy(string type, double limit, double past, IFaultReason reason) {
+        ArchState state = new(new Arch(ArchShape.First(ArchType.Get(type)), feet.Span), [], 1d);
+        ArchReason expected = Assert.IsType<ArchReason>(reason);
+        Expect.FailedReason(ArchParts.Rise.Written(state, past), expected);
         (double stop, Option<Error> refused) = ArchParts.Rise.Domain(state).Nearest(past);
         Assert.Equal(limit, stop, 1e-9);
-        Assert.Equal(failure.Reason, refused.ToFin().ThrowIfFail().Single<Fault<ArchReason>>().Reason);
+        Assert.Equal(expected, refused.ToFin().ThrowIfFail().Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
+        Arch reached = ArchParts.Rise.Written(state, limit).ThrowIfFail().Arch;
+        RhinoHost.PointsClose(new(0d, limit, 0d), reached.At(reached.Shape.Profile.Line.At(1d)), 1e-8);
+    }
+
+    [Fact]
+    public void TheFiveCenteredProfileStopsBeforeItsMiddleCentersCanNoLongerMeet() {
+        ArchState state = new(new Arch(ArchShape.First(ArchType.PseudoElliptical), feet.Span), [], 1d);
+        Arch last = ArchParts.Rise.Written(state, 1.4).ThrowIfFail().Arch;
+        Assert.Equal(3, last.Shape.Profile.Line.Arcs.Count);
+        RhinoHost.PointsClose(new(0d, 1.4, 0d), last.At(last.Shape.Profile.Line.At(1d)), 1e-8);
+        Error refusal = ArchParts.Rise.Written(state, 1.399).RequireFailure();
+        Assert.Equal("Flatter and its five centers no longer meet", refusal.Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail().Message);
     }
 
     [Fact]
@@ -67,40 +78,50 @@ public sealed class InterfaceTests {
 
     [Fact]
     public void AFixedBasketHandleChangesSpanAboutItsMiddleWhenTheCrownCrossesTheFloor()
-        => Gen.Int[1, 100].Sample(static rise => {
-            ArchState state = new(new Arch(ArchShape.First(ArchType.BasketHandle), s_span), [], 1d);
+        => Gen.Int[1, 100].Sample(rise => {
+            ArchState state = new(new Arch(ArchShape.First(ArchType.BasketHandle), feet.Span), [], 1d);
             Arch moved = ArchParts.Rise.Written(state, -rise).ThrowIfFail().Arch;
             Assert.Equal(0d, moved.Span.Start.X + moved.Span.End.X, 1e-9);
             Assert.Equal(4d * rise / (3d - double.Sqrt(3d)), moved.Length, 1e-9);
-            Assert.InRange(moved.Top.DistanceTo(new(0d, -rise, 0d)), 0d, 1e-9);
+            RhinoHost.PointsClose(new(0d, -rise, 0d), moved.Top, 1e-9);
         }, iter: 32);
 
     [Fact]
     public void RemovingTheKeyRestoresEqualVoussoirsAndAllowsAnEvenCount() {
-        ArchState plain = new(new Arch(ArchShape.First(ArchType.Semicircular), s_span) { Ring = new ArchRing(1d, 2d) { Count = 4 } }, [], 1d);
+        ArchState plain = new(feet.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 4 } }, [], 1d);
         ArchState keyed = ArchParts.Keystone.Written(plain, value: true).ThrowIfFail();
-        Assert.Equal(5, keyed.Stone.Count);
         RingSection section = keyed.Arch.Section.ToFin().ThrowIfFail();
+        Assert.Equal(5, section.Stones.Count);
+        Assert.Equal(1.25, (section.Stones[2].To - section.Stones[2].From) / section.Stones[0].To, 1e-9);
         Assert.Equal(6.25, section.Outer(1d, section.Raised(2)).Imaginary * keyed.Span, 1e-9);
         ArchState removed = ArchParts.Keystone.Written(keyed, value: false).ThrowIfFail();
         Assert.False(removed.Stone.Keystone);
-        Assert.All(removed.Arch.Section.ToFin().ThrowIfFail().Stones, static stone => Assert.Equal(0.4, stone.To - stone.From, 1e-9));
         ArchState even = ArchParts.Count.Written(removed, 4).ThrowIfFail();
-        Assert.Equal((4, 1d, 2d), (even.Stone.Count, even.Ring, even.Depth));
+        Assert.Equal(plain.Arch, even.Arch);
     }
 
     [Fact]
     public void AKeyCannotRoundTheLastAvailableStoneUpPastTheJointLimit() {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.Flat), s_span) { Ring = new ArchRing(1d, 2d) { Count = 7, Joint = 0.5, Keystone = true } }, [], 1d);
+        ArchState state = new(new Arch(ArchShape.First(ArchType.Flat), feet.Span) { Ring = new ArchRing(1d, 2d) { Count = 7, Joint = 0.5, Keystone = true } }, [], 1d);
         Expect.FailedReason(ArchParts.Count.Written(state, 8), ArchReason.StonesThin);
         Expect.FailedReason(ArchParts.Count.Written(state, 1), ArchReason.KeystoneAlone);
     }
 
     [Fact]
     public void AKeelRefusesAnOffsetThatWouldEraseItsHollowQuarterCircle() {
-        ArchState state = new(new Arch(ArchShape.First(ArchType.Keel), s_span) { Ring = new ArchRing(1d, 2d) }, [], 1d);
+        ArchState state = new(new Arch(ArchShape.First(ArchType.Keel), feet.Span) { Ring = new ArchRing(1d, 2d) }, [], 1d);
         Expect.FailedReason(ArchParts.Ring.Written(state, 2.5), ArchReason.HollowPassed);
         Expect.FailedReason(ArchParts.Foot.Written(state, 2.5), ArchReason.HollowPassed);
+    }
+
+    [Fact]
+    public void ThickeningTheFeetMayWidenAnAutomaticPierButCannotOverlapAFixedOne() {
+        Arch arch = feet.Semicircle with { Ring = new ArchRing(1d, 2d), Row = new ArchRow(2) };
+        ArchState automatic = new(arch, [], 1d);
+        Arch wider = ArchParts.Foot.Written(automatic, 1.5).ThrowIfFail().Arch;
+        RhinoHost.PointsClose(new(8d, 0d, 0d), wider.Stood[1].Span.Start, 1e-9);
+        ArchState fixedPier = new(arch with { Row = new ArchRow(2) { Pier = Some(2d) } }, [], 1d);
+        Expect.FailedReason(ArchParts.Foot.Written(fixedPier, 1.5), ArchReason.RingsOverlap);
     }
 
     [Fact]
@@ -110,6 +131,109 @@ public sealed class InterfaceTests {
         ArchState state = new(arch, [neighbor], 1d);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParts.Rise.Domain(state)).Scale;
         Landmark place = Assert.Single(scale.Landmarks, static mark => mark.Of.IsSome);
-        Assert.Equal(5.75, ArchParts.Rise.Written(state, place.At).ThrowIfFail().Arch.Top.Z, 1e-9);
+        RhinoHost.PointsClose(new(3.5, 0d, 5.75), ArchParts.Rise.Written(state, place.At).ThrowIfFail().Arch.Top, 1e-9);
     }
+
+    public static TheoryData<Key, double, double, IFaultReason> Stops => new() {
+        { ArchParts.Span.Key, 0.3, 0.299, ArchReason.SpanClosed },
+        { Property.Of(static (ArchState state) => state.Arch.Stilt).Key, 0d, -0.01, ArchReason.SpringingSunk },
+        { ArchParts.Ring.Key, 0d, -0.01, ArchReason.NoStones },
+        { ArchParts.Foot.Key, 0.25, 0.249, ArchReason.FootBreaks },
+        { ArchParts.Depth.Key, -0.05, -0.049, ArchReason.DepthClosed },
+        { ArchParts.Joint.Key, double.Tau / 9d, 0.70, ArchReason.JointsWide },
+        { Property.Of(static (ArchState state) => state.Pier).Key, 2d, 1.999, ArchReason.RingsOverlap },
+        { Property.Of(static (ArchState state) => state.Tilt).Key, double.Pi, 3.15, ArchReason.FlatOnFloor },
+        { Property.Of(static (ArchState state) => state.Arch.Ring, static (ArchRing ring) => ring.KeyWidth).Key, 0.5, 0.49, ArchReason.KeystoneNarrow },
+        { Property.Of(static (ArchState state) => state.Arch.Ring, static (ArchRing ring) => ring.KeyWidth).Key, 2d, 2.01, ArchReason.KeystoneWide },
+        { Property.Of(static (ArchState state) => state.Arch.Ring, static (ArchRing ring) => ring.KeyProjection).Key, 0d, -0.01, ArchReason.KeystoneSunk },
+        { Property.Of(static (ArchState state) => state.Arch.Ring, static (ArchRing ring) => ring.LeftJamb).Key, double.Pi / 3d, 1.05, ArchReason.JambLevel },
+        { Property.Of(static (ArchState state) => state.Arch.Ring, static (ArchRing ring) => ring.RightJamb).Key, double.Atan(-0.99), -0.8, ArchReason.JambsCross },
+    };
+
+    [Theory]
+    [MemberData(nameof(Stops), DisableDiscoveryEnumeration = true)]
+    public void AHandleStopsAtThePhysicalLimitThatTypingPastItNames(Key key, double limit, double beyond, IFaultReason reason) {
+        ArchState state = new(feet.Semicircle with { Ring = new ArchRing(1d, 10d) { Count = 9, Keystone = true }, Row = new ArchRow(2) }, [], 1d);
+        Property<ArchState, double> part = Assert.Single(ArchParts.All.OfType<Handle<ArchState, double>>(),
+            handle => handle.Offered(state) && handle.Value.Key == key).Member;
+        Expect.FailedReason(part.Written(state, beyond), Assert.IsType<ArchReason>(reason));
+        (double stopped, Option<Error> why) = part.Domain(state).Nearest(beyond);
+        Assert.Equal(limit, stopped, 1e-9);
+        Assert.Equal<IFaultReason>(reason, why.ToFin().ThrowIfFail().Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
+        _ = part.Written(state, stopped).ThrowIfFail();
+    }
+
+    public static TheoryData<string> Profiles => new(ArchType.Items.Select(static type => type.Key));
+
+    [Theory]
+    [MemberData(nameof(Profiles))]
+    public void AReachableLandmarkHasTheSameGeometryInBothUnitSystems(string type) {
+        Arch arch = new(ArchShape.First(ArchType.Get(type)), feet.Span) {
+            Ring = new ArchRing(0.75, 1d) { Foot = 1.125, Keystone = true }, Row = new ArchRow(2),
+        };
+        ArchState state = new(arch, [], 0.1);
+        Handle<ArchState, double>[] offered = [.. ArchParts.All.OfType<Handle<ArchState, double>>().Where(handle => handle.Offered(state))];
+        Assert.Contains(offered, static part => part.Value.Key == ArchParts.Rise.Key);
+        Assert.Contains(offered, static part => part.Value.Key == ArchParts.Ring.Key);
+        Assert.All(offered, part => {
+            Scale scale = Assert.IsType<Domain<double>.Measured>(part.Member.Domain(state)).Scale;
+            double current = part.Member.Read(state).ToFin().ThrowIfFail();
+            Assert.InRange(scale.Signed ? double.Abs(current) : current, scale.Low.At, scale.High.At);
+            Assert.All(scale.Landmarks, place => {
+                ArchState changed = part.Member.Written(state, place.At).ThrowIfFail();
+                ArchState metres = part.Member.Written(state with { Metres = 1d }, scale.Dimension is Rasm.UI.Editing.Quantities.Dimension.Spatial ? place.At * 10d : place.At).ThrowIfFail();
+                Assert.Equal(metres.Arch.Contour.Count, changed.Arch.Contour.Count);
+                Assert.All(metres.Arch.Contour.Zip(changed.Arch.Contour), static pair => RhinoHost.PointsClose(pair.First, pair.Second, 1e-8));
+                Assert.Equal(metres.Pier, changed.Pier, 1e-8);
+                Assert.Equal(metres.Stone.KeyWidth, changed.Stone.KeyWidth, 1e-8);
+                Assert.Equal(metres.Stone.KeyProjection, changed.Stone.KeyProjection, 1e-8);
+            });
+        });
+    }
+
+    [Fact]
+    public void AJackOffersItsSkewbackInsteadOfAFootAndCannotSlidePastEitherEnd() {
+        ArchState jack = new(new Arch(ArchShape.First(ArchType.Flat), feet.Span) { Ring = new ArchRing(1d, 2d) }, [], 1d);
+        Seq<Handle<ArchState>> offered = ArchParts.All.Filter(handle => handle.Offered(jack));
+        Assert.DoesNotContain(offered, static handle => handle.Value.Key == ArchParts.Foot.Key);
+        Assert.Contains(offered, static handle => handle.Value.Key == ArchParts.Slope.Key);
+        Expect.FailedReason(ArchParts.Slope.Written(jack, double.DegreesToRadians(44d)), ArchReason.AbutmentFlat);
+        Expect.FailedReason(ArchParts.Slope.Written(jack, double.DegreesToRadians(86d)), ArchReason.AbutmentSteep);
+    }
+
+    [Fact]
+    public void ChangingRelativesKeepsOnlyTheProportionsTheNextTypeCanTake() {
+        ArchState state = new(new Arch(ArchShape.First(ArchType.Horseshoe).Risen(-1.2), feet.Span), [], 1d);
+        ArchState lobed = ArchParts.Type.Written(state, ArchType.LobedHorseshoe).ThrowIfFail();
+        Assert.Equal(9, lobed.Lobes);
+        RhinoHost.PointsClose(new(0d, -12d, 0d), lobed.Arch.At(lobed.Arch.Shape.Profile.Line.At(1d)), 1e-8);
+        ArchState trefoil = lobed with { Relatives = Some(ArchFamily.Multifoil) };
+        ArchState chosen = ArchParts.Type.Written(trefoil, ArchType.Trefoil).ThrowIfFail();
+        ArchState pointed = ArchParts.Crown.Written(chosen, ArchCrown.Pointed).ThrowIfFail();
+        RhinoHost.PointsClose(new(0d, -2.5 * (1d + double.Sqrt(3d)), 0d), pointed.Arch.Top, 1e-8);
+        Assert.Equal(ArchCrown.Pointed, ArchParts.Type.Written(pointed, ArchType.Cinquefoil).ThrowIfFail().Crown);
+    }
+
+    [Fact]
+    public void RepeatedEditsKeepTheGothicTypeDeterminedByItsCompassRadius()
+        => Gen.Select(Gen.Bool, Gen.Int[2, 16], Gen.OneOf(-1d, 1d)).Array[2, 14].Sample(edits => {
+            ArchState start = new(new Arch(ArchShape.First(ArchType.Equilateral), feet.Span), [], 1d);
+            Seq<(ArchState Held, double Span, double Ratio)> states = toSeq(edits).Scan(
+                (Held: start, Span: 10d, Ratio: double.Sqrt(3d) / 2d), static (previous, edit) => {
+                    (bool resize, int size, double side) = edit;
+                    double ratio = side * (0.5 + size / 20d);
+                    return resize
+                        ? (ArchParts.Span.Written(previous.Held, size).ThrowIfFail(), (double)size, previous.Ratio)
+                        : (ArchParts.Rise.Written(previous.Held, previous.Span * ratio).ThrowIfFail(), previous.Span, ratio);
+                });
+            Assert.All(states.Tail, row => {
+                Arch arch = row.Held.Arch;
+                RhinoHost.PointsClose(new(-5d + row.Span, 0d, 0d), arch.Span.End, 1e-8);
+                RhinoHost.PointsClose(new(-5d + row.Span / 2d, row.Span * row.Ratio, 0d), arch.At(arch.Shape.Profile.Line.At(1d)), 1e-8);
+                double radius = 0.25 + row.Ratio * row.Ratio;
+                Assert.Equal(radius, arch.Shape.Profile.Arcs[0].Circle.Radius, 1e-9);
+                ArchType expected = double.Abs(radius - 1d) < 1e-9 ? ArchType.Equilateral : radius < 1d ? ArchType.Drop : ArchType.Lancet;
+                Assert.Equal(expected, row.Held.Type);
+            });
+        }, iter: 48);
 }

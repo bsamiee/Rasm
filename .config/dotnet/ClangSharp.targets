@@ -12,7 +12,7 @@
     <!-- [ITEM_DEFINITIONS] ────────────────────────────────────────────────────────── -->
 
     <ItemDefinitionGroup Label="Bindings">
-        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" />
+        <BindingHeader MethodClassName="NativeMethods" Namespace="$(RootNamespace)" Access="Internal" Bundled="true" />
     </ItemDefinitionGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -31,7 +31,7 @@
 
     <Target Name="ListBindingSets" Condition="'@(BindingHeader)' != ''">
         <ItemGroup>
-            <_BindingSet Include="@(BindingHeader->'%(MethodClassName)')" KeepMetadata="MethodClassName;Namespace;Access;LibraryPath;IncludeDirectory;Using;DigestEntry" KeepDuplicates="false" />
+            <_BindingSet Include="@(BindingHeader->'%(MethodClassName)')" KeepMetadata="MethodClassName;Namespace;Access;LibraryPath;IncludeDirectory;Using;DigestEntry;Bundled" KeepDuplicates="false" />
             <_BindingLibrary Include="@(_BindingSet->HasMetadata('LibraryPath'))" />
             <_BindingRemap Include="@(BindingRemap->HasMetadata('MethodClassName'))" />
             <_BindingRemap Include="@(BindingRemap->WithMetadataValue('MethodClassName', ''))" MethodClassName="%(_BindingSet.Identity)" />
@@ -134,12 +134,19 @@
             <_DigestEntry>@(_BindingLibrary->'%(DigestEntry)')</_DigestEntry>
         </PropertyGroup>
         <ItemGroup>
+            <_BoundNativeAsset Include="@(NativeAsset->WithMetadataValue('Filename', 'lib$(_DigestLibrary)')->WithMetadataValue('Preset', ''))" />
+        </ItemGroup>
+        <ReadLinesFromFile File="@(_BoundNativeAsset->'%(FullPath).digest')" Condition="'@(_BoundNativeAsset)' != '' and Exists('@(_BoundNativeAsset->'%(FullPath).digest')')">
+            <Output TaskParameter="Lines" PropertyName="_BuiltDigest" />
+        </ReadLinesFromFile>
+        <Error Condition="'$(_BuiltDigest)' != '' and !$(_BuiltDigest.Equals('$(_InterfaceDigest)', StringComparison.OrdinalIgnoreCase))" Text="@(_BoundNativeAsset) was built from older headers than $(MSBuildProjectName) binds, and nx build @(_BoundNativeAsset->'%(NxImplicitDependency)') writes the newer one" />
+        <ItemGroup>
             <_DigestLine Include="using Rasm.ClangSharp%3B" />
             <_DigestLine Include="@(_BindingLibrary->'namespace %(Namespace)%3B')" />
             <_DigestLine Include="static partial class $(_DigestClass) {" />
             <_DigestLine Include="    public const ulong InterfaceDigest = 0x$(_InterfaceDigest)UL%3B" />
             <_DigestLine Include="    static $(_DigestClass)() {" />
-            <_DigestLine Include="        BundledNativeLibrary.Register(typeof($(_DigestClass)).Assembly, &quot;$(_DigestLibrary)&quot;)%3B" />
+            <_DigestLine Include="        BundledNativeLibrary.Register(typeof($(_DigestClass)).Assembly, &quot;$(_DigestLibrary)&quot;)%3B" Condition="'@(_BindingLibrary->'%(Bundled)')' == 'true'" />
             <_DigestLine Include="        _ = $(_DigestEntry)(InterfaceDigest) switch { 0 => 0, var refused => throw new System.InvalidOperationException($&quot;$(_DigestClass) headers 0x{InterfaceDigest:X16} differ from $(_DigestLibrary): {refused}&quot;) }%3B" Condition="'$(_DigestEntry)' != ''" />
             <_DigestLine Include="    }" />
             <_DigestLine Include="}" />

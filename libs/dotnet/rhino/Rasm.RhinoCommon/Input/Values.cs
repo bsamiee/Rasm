@@ -179,9 +179,9 @@ public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request
             ProgressMessage = Conversions.Unset(Meter.Map(static meter => LocalText.Of(meter).Local)),
         })
             from prompted in IO.lift(() => getter.SetCommandPrompt(asked.Shown))
-            from guided in ConcurrentTasks.Traverse(tasks => IO.lift(() => Guide.Guided(getter, new rasm_rhino_getter_guide {
+            from guided in ConcurrentTasks.Traverse(tasks => IO.lift(() => Guide.Guided(getter, new rhino_getter_guide {
                 concurrent_tasks = tasks,
-                kind = rasm_rhino_getter_kind.cancel,
+                kind = rhino_getter_kind.cancel,
             }))).As()
             from reading in atomIO<Content<T>>(new Content<T>.Pending())
             let progress = new WorkProgress<T>(reading, Total)

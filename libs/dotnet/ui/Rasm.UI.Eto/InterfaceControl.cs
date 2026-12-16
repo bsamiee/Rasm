@@ -1,5 +1,6 @@
 using Eto;
 using Eto.Forms;
+using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Values;
@@ -14,7 +15,7 @@ namespace Rasm.UI.Eto;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 internal interface IPaneHostHandler {
-    public PaneHost Made(TimeProvider clock, Func<Key, Accessible, IO<Control>> native);
+    public PaneHost Made(TimeProvider clock, Func<Key, Option<AccessibilityNode>, IO<Control>> native, Option<Func<KeyGuardContext, bool>> interceptsKey);
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -27,13 +28,13 @@ public closed record PaneHost {
     public IPaneHost Hosted => this switch { AppKit appKit => appKit.Host, Raster raster => raster.Host };
 
     internal static Option<(UnitPoint Edge, SKRect Frame)> Edged(SKRect union, SKRect docked)
-        => Seq(
-                (Touches: docked.Left >= union.Right, Edge: UnitPoint.Trailing),
-                (Touches: docked.Right <= union.Left, Edge: UnitPoint.Leading),
-                (Touches: docked.Top >= union.Bottom, Edge: UnitPoint.Bottom),
-                (Touches: docked.Bottom <= union.Top, Edge: UnitPoint.Top))
-            .Find(static row => row.Touches)
-            .Map(row => (row.Edge, SKRect.Create(docked.Left - union.Left, docked.Top - union.Top, docked.Width, docked.Height)));
+        => ((docked.Left >= union.Right, docked.Right <= union.Left, docked.Top >= union.Bottom, docked.Bottom <= union.Top) switch {
+            (true, _, _, _) => Some(UnitPoint.Trailing),
+            (_, true, _, _) => Some(UnitPoint.Leading),
+            (_, _, true, _) => Some(UnitPoint.Bottom),
+            (_, _, _, true) => Some(UnitPoint.Top),
+            _ => Option<UnitPoint>.None,
+        }).Map(side => (side, SKRect.Create(docked.Left - union.Left, docked.Top - union.Top, docked.Width, docked.Height)));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -45,15 +46,17 @@ public sealed class InterfaceControl : Panel {
     private readonly TimeProvider _clock;
     private Option<IDisposable> _shown;
 
-    public InterfaceControl(TimeProvider clock) {
+    public InterfaceControl(TimeProvider clock, Option<Func<KeyGuardContext, bool>> interceptsKey = default) {
         _clock = clock;
+        IO<Control> Placed(Key key, Option<AccessibilityNode> node) => Native(key, node.Map(static held => held.Spoken).IfNone(Accessible.Derived));
+
         Host = Platform.Instance.Supports<IPaneHostHandler>()
-            ? Platform.Instance.CreateShared<IPaneHostHandler>().Made(clock, (key, spoken) => Native(key, spoken))
-            : new PaneHost.Raster(new RasterPaneHost(clock) { Native = (key, node) => Native(key, node.Map(static held => held.Spoken).IfNone(Accessible.Derived)) });
+            ? Platform.Instance.CreateShared<IPaneHostHandler>().Made(clock, Placed, interceptsKey)
+            : new PaneHost.Raster(new RasterPaneHost(clock) { Native = Placed });
         Content = Host switch {
             PaneHost.Raster raster => raster.Host.Docked,
             PaneHost.AppKit appKit when OperatingSystem.IsMacOS() => appKit.Host.Docked,
-            PaneHost.AppKit => null,
+            PaneHost.AppKit => throw new PlatformNotSupportedException(),
         };
     }
 
@@ -71,12 +74,13 @@ public sealed class InterfaceControl : Panel {
 
     private IO<Unit> Closed
         => IO.lift(() => {
-            _shown.Iter(static held => held.Dispose());
+            Option<IDisposable> prior = _shown;
             _shown = None;
+            return prior.Iter(static held => held.Dispose());
         });
 
     // --- [RELEASE]
 
     protected override void Dispose(bool disposing)
-        => when(!IsDisposed, when(disposing, Closed.Bind(_ => IO.lift(Host.Hosted.Dispose))).As().Bind(_ => IO.lift(() => base.Dispose(disposing)))).As().Run();
+        => when(!IsDisposed, when(disposing, Closed.Ensuring(IO.lift(Host.Hosted.Dispose))).As().Ensuring(IO.lift(() => base.Dispose(disposing)))).As().Run();
 }

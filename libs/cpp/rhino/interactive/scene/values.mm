@@ -61,37 +61,37 @@ struct Motion_sample {
     double moving;
 };
 
-constexpr auto controls_of(const rasm_rhino_transition& transition) noexcept -> std::array<double, 4> {
+constexpr auto controls_of(const rhino_transition& transition) noexcept -> std::array<double, 4> {
     switch (transition.easing) {
-    case rasm_rhino_easing_bezier:
-    case rasm_rhino_easing_spring:
-    case rasm_rhino_easing_decay:
+    case rhino_easing_bezier:
+    case rhino_easing_spring:
+    case rhino_easing_decay:
         return {transition.x1, transition.y1, transition.x2, transition.y2};
-    case rasm_rhino_easing_linear:
+    case rhino_easing_linear:
         return {0.0, 0.0, 1.0, 1.0};
-    case rasm_rhino_easing_ease_in:
+    case rhino_easing_ease_in:
         return {ease_control, 0.0, 1.0, 1.0};
-    case rasm_rhino_easing_ease_out:
+    case rhino_easing_ease_out:
         return {0.0, 0.0, 1.0 - ease_control, 1.0};
-    case rasm_rhino_easing_ease_in_out:
+    case rhino_easing_ease_in_out:
         return {ease_control, 0.0, 1.0 - ease_control, 1.0};
     }
-    __builtin_verbose_trap("scene", "transition easing outside rasm_rhino_easing");
+    __builtin_verbose_trap("scene", "transition easing outside rhino_easing");
 }
 
-auto physical(const rasm_rhino_transition& transition) noexcept -> bool { return transition.easing == rasm_rhino_easing_spring || transition.easing == rasm_rhino_easing_decay; }
+auto physical(const rhino_transition& transition) noexcept -> bool { return transition.easing == rhino_easing_spring || transition.easing == rhino_easing_decay; }
 
-auto damping_of(const rasm_rhino_transition& transition) noexcept -> double {
-    return transition.easing == rasm_rhino_easing_decay ? 1.0 : transition.bounce >= 0.0 ? 1.0 - transition.bounce : 1.0 / (1.0 + transition.bounce);
+auto damping_of(const rhino_transition& transition) noexcept -> double {
+    return transition.easing == rhino_easing_decay ? 1.0 : transition.bounce >= 0.0 ? 1.0 - transition.bounce : 1.0 / (1.0 + transition.bounce);
 }
 
-auto rate_of(const rasm_rhino_transition& transition) noexcept -> double {
-    return (transition.easing == rasm_rhino_easing_decay ? std::numbers::ln2 : 2.0 * std::numbers::pi) / transition.seconds;
+auto rate_of(const rhino_transition& transition) noexcept -> double {
+    return (transition.easing == rhino_easing_decay ? std::numbers::ln2 : 2.0 * std::numbers::pi) / transition.seconds;
 }
 
 auto root_of(double damping) noexcept -> double { return std::sqrt(std::fabs((1.0 - damping) * (1.0 + damping))); }
 
-auto sampled(const rasm_rhino_transition& transition, double elapsed) noexcept -> Motion_sample {
+auto sampled(const rhino_transition& transition, double elapsed) noexcept -> Motion_sample {
     const double damping = damping_of(transition);
     const double rate = rate_of(transition);
     const double start = transition.velocity / rate;
@@ -106,7 +106,7 @@ auto sampled(const rasm_rhino_transition& transition, double elapsed) noexcept -
     return {.remaining = even + ((damping - start) * odd), .moving = (start * even) + ((1.0 - (damping * start)) * odd)};
 }
 
-auto settling_of(const rasm_rhino_transition& transition) -> double {
+auto settling_of(const rhino_transition& transition) -> double {
     const double damping = damping_of(transition);
     const double rate = rate_of(transition);
     const double start = transition.velocity / rate;
@@ -119,7 +119,7 @@ auto settling_of(const rasm_rhino_transition& transition) -> double {
     return std::isfinite(phase) ? std::max(phase, 0.0) / rate : 0.0;
 }
 
-auto eased(const rasm_rhino_transition& transition, double time) -> double {
+auto eased(const rhino_transition& transition, double time) -> double {
     const auto [x1, y1, x2, y2] = controls_of(transition);
     std::array<double, 3> roots{};
     const int count = ON_SolveCubicEquation(1.0 + (3.0 * x1) - (3.0 * x2), (3.0 * x2) - (6.0 * x1), 3.0 * x1, -time, roots.data(), &roots[1], &roots[2]);
@@ -133,9 +133,9 @@ auto eased(const rasm_rhino_transition& transition, double time) -> double {
 
 }
 
-auto span_of(const rasm_rhino_transition& transition) -> double { return transition.seconds <= 0.0 ? 0.0 : physical(transition) ? settling_of(transition) : transition.seconds; }
+auto span_of(const rhino_transition& transition) -> double { return transition.seconds <= 0.0 ? 0.0 : physical(transition) ? settling_of(transition) : transition.seconds; }
 
-auto progress(const rasm_rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
+auto progress(const rhino_transition& transition, Clock::time_point since, Clock::time_point now) -> std::optional<double> {
     const double elapsed = Clock::elapsed(since, now);
     const double span = span_of(transition);
     const auto moved = [&] { return physical(transition) ? 1.0 - sampled(transition, elapsed).remaining : eased(transition, elapsed / span); };
@@ -144,7 +144,7 @@ auto progress(const rasm_rhino_transition& transition, Clock::time_point since, 
 
 // --- [VALUES]
 
-auto ease(List& list, std::uint32_t first, std::span<const double> values, const rasm_rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
+auto ease(List& list, std::uint32_t first, std::span<const double> values, const rhino_transition& transition, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     return values::require(
         std::in_range<std::uint32_t>(values.size()) && holds(list.values.size(), {.first = first, .count = static_cast<std::uint32_t>(values.size())}), values::Rhino_error::out_of_range)
         .and_then([&] { return values::require(std::ranges::all_of(values, [](double value) static { return std::isfinite(value); }), values::Rhino_error::invalid); })
@@ -233,17 +233,17 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
         std::ranges::for_each(change_of(list, part, state_of(list, part, list.interaction), state_of(list, part, next), now), std::bind_front(record, std::ref(list), part));
     });
     list.revision += std::exchange(list.interaction, next) == next ? 0U : 1U;
-    settle(list);
+    settle(list, now);
 }
 
-auto set_list_values(Scene& state, rasm_rhino_handle handle, std::uint32_t first, std::span<const double> given, rasm_rhino_transition transition, Clock::time_point now)
+auto set_list_values(Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now)
     -> std::expected<void, values::Rhino_error> {
     return state.lists.find(handle).and_then(
-        [&](std::shared_ptr<List>& held_list) { return transition_of(transition).and_then([&](const rasm_rhino_transition& checked) { return ease(*held_list, first, given, checked, now); }); });
+        [&](std::shared_ptr<List>& held_list) { return transition_of(transition).and_then([&](const rhino_transition& checked) { return ease(*held_list, first, given, checked, now); }); });
 }
 
-auto read_list_bounds(Scene& state, rasm_rhino_handle handle, Clock::time_point now) -> std::expected<rasm_rhino_bounding_box, values::Rhino_error> {
-    return state.lists.find(handle).transform([now](const std::shared_ptr<List>& held_list) { return std::bit_cast<rasm_rhino_bounding_box>(bounds_of(*held_list, std::nullopt, now)); });
+auto read_list_bounds(Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error> {
+    return state.lists.find(handle).transform([now](const std::shared_ptr<List>& held_list) { return std::bit_cast<rhino_bounding_box>(bounds_of(*held_list, std::nullopt, now)); });
 }
 
 }

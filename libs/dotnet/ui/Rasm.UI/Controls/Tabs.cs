@@ -20,6 +20,8 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
     private static readonly Key s_folded = new Key.Named("overflow");
 
     public Func<Key, bool> Enabled { get; init; } = static _ => true;
+    public Option<Func<Option<Key>, IO<Unit>>> Hovered { get; init; }
+    public Option<Func<Key, IO<Unit>>> Activated { get; init; }
     public Option<Func<Key, View>> Content { get; init; }
     public Option<Bound<Seq<Key>>> Order { get; init; }
     public PhysicalAxis Axis { get; init; } = PhysicalAxis.Horizontal;
@@ -31,10 +33,15 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
             Some: page => new Flex(Axis.Cross, Tablist, page.Grown()) { Gap = Gap.Row }.Grown(),
             None: () => Tablist);
 
-    private View Tablist
-        => (Keys.Exists(key => Face(key).Icon.IsSome)
-            ? new Fitted(Tabbed(key => Faced(Face(key)), Stacked), Tabbed(key => Iconic(Face(key)), Overflowed))
-            : Tabbed(key => Faced(Face(key)), Overflowed)).Stretched(Axis);
+    private View Tablist {
+        get {
+            HashMap<Key, Item<Key>> faces = toHashMap(Keys.Map(key => (key, Face(key))));
+            Tabs pages = this with { Face = key => faces[key] };
+            return (faces.Values.Any(static face => face.Icon.IsSome)
+                ? new Fitted(pages.Tabbed(key => Faced(faces[key]), pages.Stacked), pages.Tabbed(key => Iconic(faces[key]), pages.Overflowed))
+                : pages.Tabbed(key => Faced(faces[key]), pages.Overflowed)).Stretched(Axis);
+        }
+    }
 
     private View Tabbed(Func<Key, View> face, Func<Seq<View>, View> container)
         => Choosing.Drawn(member => container(Keys.Map(key => member(Tab(key, face(key)), key)))) with {
@@ -50,7 +57,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         };
 
     private Flex Tab(Key key, View face)
-        => new(PhysicalAxis.Horizontal, face.Cons(Order.Filter(static order => order.Settable).Map(order => (View)new Layers {
+        => new(PhysicalAxis.Horizontal, face.Cons(Order.Filter(order => order.Settable && !Face(key).Pinned).Map(order => (View)new Layers {
             Style = new(StyleRole.Dismiss),
             Behavior = Behavior.None with { Part = new Part.Press(_ => order.Write(EditPhase.Commit, order.Value.IfNone(Keys).Filter(held => held != key))) },
         }).ToSeq())) {
@@ -60,6 +67,9 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
 
     private Part.Choose Choosing
         => new(Keys.Filter(Enabled), Chosen.Focused(static key => Some<Selection>(new Selection.One(Some(key))), (_, chosen) => chosen.Lead.ToFin(Fault.Of(UIReason.Missing, Chosen.Key)))) {
+            Pinned = toHashSet(Keys.Filter(key => Face(key).Pinned)),
+            Hovered = Hovered,
+            Activated = Activated,
             Order = Order.Filter(_ => Keys.ForAll(Enabled)),
             Removable = Order.Exists(static order => order.Settable),
         };
@@ -147,7 +157,7 @@ public sealed record Breadcrumbs(Seq<Key> Path, Func<Key, Item<Key>> Face, Func<
 
     public override View Drawn(Context context)
         => new Overflowing(PhysicalAxis.Horizontal, Path.Map(Segment), hidden => new Flex(PhysicalAxis.Horizontal,
-            Tabs.Overflow(hidden, new Part.Choose(hidden, None), key => Tabs.Faced(Face(key)) with {
+            Tabs.Overflow(hidden, new Part.Choose(hidden, Selection.Unbound), key => Tabs.Faced(Face(key)) with {
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 Behavior = Behavior.None with { Part = new Part.Press(_ => Pressed(key)) },
             }),

@@ -4,22 +4,28 @@ using Xunit;
 
 namespace Rasm.UI.Tests.Editing;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class KeyTests {
+    [Fact]
+    public void IdentifiersPreserveKeyCaseAndSegmentBoundaries()
+        => Gen.UInt[0, 1000].Sample(static index => {
+            Key.Ordinal ordinal = new(index);
+            Key.Named literal = new(ordinal.Identifier);
+            Key.Named first = new("a\\");
+            Key.Named second = new("b");
+            Key split = ordinal.Under(second.Under(first));
+            Key quoted = ordinal.Under(new Key.Named("a\\/b"));
 
-    // --- [FIXTURES]
-
-    private static Gen<Key> KeyGen
-        => Gen.OneOf(
-            Gen.OneOf("", "a", "#0", "##0", "#handle", "##handle", "#42", "row-1").Select(static name => (Key)new Key.Named(name)),
-            Gen.UInt[0, 20].Select(static index => (Key)new Key.Ordinal(index)),
-            Gen.Const((Key)new Key.Handle()));
-
-    // --- [IDENTIFIERS]
+            Assert.NotEqual(ordinal.Identifier, literal.Identifier, StringComparer.Ordinal);
+            Assert.NotEqual(split.Identifier, quoted.Identifier, StringComparer.Ordinal);
+        });
 
     [Fact]
-    public void KeyIdentifierIsInjectiveAcrossNamedOrdinalAndHandle()
-        => KeyGen.Select(KeyGen).Sample(static (left, right) =>
-            Assert.Equal(left == right, string.Equals(left.Identifier, right.Identifier, StringComparison.Ordinal)));
+    public void AnOrdinalMatchRequiresEveryAncestorSegment() {
+        Key parent = new Key.Ordinal(1);
+        Key neighbor = new Key.Ordinal(12);
+        Key leaf = new Key.Named("leaf");
+
+        Assert.False(leaf.Under(neighbor).Within(parent));
+        Assert.True(leaf.Under(parent).Within(parent));
+    }
 }

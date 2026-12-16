@@ -15,6 +15,10 @@ using Wacton.Unicolour;
 
 namespace Rasm.RhinoCommon.Documents.Objects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public enum LightSpace { World, Camera }
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 [ComplexValueObject(SkipFactoryMethods = true)]
@@ -32,11 +36,11 @@ public sealed partial class ColorFilter {
 }
 
 public closed record LightShape {
-    public sealed record PointLight(Point3d Location, double Radius, bool CameraRelative) : LightShape;
+    public sealed record PointLight(Point3d Location, double Radius, LightSpace Space = LightSpace.World) : LightShape;
 
-    public sealed record SpotLight(Point3d Location, Vector3d Direction, Angle Angle, double HotSpot, double Radius, bool CameraRelative) : LightShape;
+    public sealed record SpotLight(Point3d Location, Vector3d Direction, Angle Angle, double HotSpot, double Radius, LightSpace Space = LightSpace.World) : LightShape;
 
-    public sealed record DirectionalLight(Point3d Location, Vector3d Direction, Angle Angle, bool CameraRelative) : LightShape;
+    public sealed record DirectionalLight(Point3d Location, Vector3d Direction, Angle Angle, LightSpace Space = LightSpace.World) : LightShape;
 
     public sealed record LinearLight(Point3d Location, Vector3d Length, Vector3d Width) : LightShape;
 
@@ -46,9 +50,9 @@ public closed record LightShape {
 
     public LightStyle Style
         => this switch {
-            PointLight point => point.CameraRelative ? LightStyle.CameraPoint : LightStyle.WorldPoint,
-            SpotLight spot => spot.CameraRelative ? LightStyle.CameraSpot : LightStyle.WorldSpot,
-            DirectionalLight directional => directional.CameraRelative ? LightStyle.CameraDirectional : LightStyle.WorldDirectional,
+            PointLight point => point.Space == LightSpace.Camera ? LightStyle.CameraPoint : LightStyle.WorldPoint,
+            SpotLight spot => spot.Space == LightSpace.Camera ? LightStyle.CameraSpot : LightStyle.WorldSpot,
+            DirectionalLight directional => directional.Space == LightSpace.Camera ? LightStyle.CameraDirectional : LightStyle.WorldDirectional,
             LinearLight => LightStyle.WorldLinear,
             RectangularLight => LightStyle.WorldRectangular,
             AmbientLight => LightStyle.Ambient,
@@ -69,11 +73,11 @@ public closed record LightShape {
 
     public static Fin<Option<LightShape>> Of(Light light)
         => Conversions.Known(light.LightStyle).Map(Option<LightShape> (style) => style switch {
-            LightStyle.CameraPoint or LightStyle.WorldPoint => new PointLight(light.Location, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera),
+            LightStyle.CameraPoint or LightStyle.WorldPoint => new PointLight(light.Location, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
             LightStyle.CameraSpot or LightStyle.WorldSpot => new SpotLight(
-                light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)), light.HotSpot, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera),
+                light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)), light.HotSpot, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
             LightStyle.CameraDirectional or LightStyle.WorldDirectional =>
-                new DirectionalLight(light.Location, light.Direction, Angle.FromDegrees(Quantities.Exact(light.Radius)), light.CoordinateSystem is CoordinateSystem.Camera),
+                new DirectionalLight(light.Location, light.Direction, Angle.FromDegrees(Quantities.Exact(light.Radius)), light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
             LightStyle.WorldLinear => new LinearLight(light.Location, light.Length, light.Width),
             LightStyle.WorldRectangular => new RectangularLight(light.Location, light.Length, light.Width, light.Direction),
             LightStyle.Ambient => new AmbientLight(),
@@ -91,50 +95,59 @@ public readonly union LightColor(Color, UnitsNet.Temperature, ColorFilter) {
 }
 
 public readonly union LightPower(Power, LuminousFlux, LuminousIntensity) {
-    internal Action<Light> Writer
+    internal (string Key, Action<Light> Apply) Setting
         => this switch {
-            Power stated => light => light.PowerWatts = stated.Watts.ToDouble(),
-            LuminousFlux flux => light => light.PowerLumens = flux.Lumens.ToDouble(),
-            LuminousIntensity intensity => light => light.PowerCandela = intensity.Candela.ToDouble(),
-        };
-
-    internal readonly string Key
-        => this switch {
-            Power => nameof(Light.PowerWatts),
-            LuminousFlux => nameof(Light.PowerLumens),
-            LuminousIntensity => nameof(Light.PowerCandela),
+            Power stated => (nameof(Light.PowerWatts), light => light.PowerWatts = stated.Watts.ToDouble()),
+            LuminousFlux flux => (nameof(Light.PowerLumens), light => light.PowerLumens = flux.Lumens.ToDouble()),
+            LuminousIntensity intensity => (nameof(Light.PowerCandela), light => light.PowerCandela = intensity.Candela.ToDouble()),
         };
 
     public static Option<LightPower> Of(Light light)
-        => Conversions.Present<LightPower>(light.PowerWatts > 0d, light.GetUserString(nameof(LightPower)) switch {
-            nameof(Light.PowerLumens) => LuminousFlux.FromLumens(Quantities.Exact(light.PowerLumens)),
-            nameof(Light.PowerCandela) => LuminousIntensity.FromCandela(Quantities.Exact(light.PowerCandela)),
-            _ => Power.FromWatts(Quantities.Exact(light.PowerWatts)),
-        });
+        => light.PowerWatts switch {
+            > 0d and var watts => Some<LightPower>(light.GetUserString(nameof(LightPower)) switch {
+                nameof(Light.PowerLumens) => LuminousFlux.FromLumens(Quantities.Exact(light.PowerLumens)),
+                nameof(Light.PowerCandela) => LuminousIntensity.FromCandela(Quantities.Exact(light.PowerCandela)),
+                _ => Power.FromWatts(Quantities.Exact(watts)),
+            }),
+            _ => None,
+        };
 }
 
 public sealed record LightSpec(
     Option<string> Name, bool Enabled, LightShape Shape, LightColor Color, double Intensity, Option<LightPower> Power, double ShadowIntensity, Vector3d AttenuationVector) {
+    public Option<Color> Ambient { get; init; }
+
+    public Option<Color> Specular { get; init; }
+
     public static Fin<Option<LightSpec>> Of(Light light)
         => LightShape.Of(light).Map(found => found.Map(shape => new LightSpec(
-            Conversions.Present(light.Name), light.IsEnabled, shape, light.Diffuse, light.Intensity, LightPower.Of(light), light.ShadowIntensity, light.AttenuationVector)));
+            Conversions.Present(light.Name), light.IsEnabled, shape, light.Diffuse, light.Intensity, LightPower.Of(light), light.ShadowIntensity, light.AttenuationVector) {
+                Ambient = Some(light.Ambient),
+                Specular = Some(light.Specular),
+            }));
 
-    public Step<Light> Written(float gamma)
-        => Step.Then<Light>(light => IO.lift(() => Write(light, gamma))) with {
-            Holds = Some<Func<Light, bool>>(light => {
-                using GeometryBase copy = light.Duplicate();
-                return copy is Light staged && EditStage.Archived<GeometryBase>(static held => held.Duplicate())(light, Write(staged, gamma));
-            }),
-        };
-
-    private Light Write(Light light, float gamma) {
+    public Step<Light> Written(float gamma) {
         (Color diffuse, double gain) = Color.Emitted(gamma);
-        (light.Diffuse, light.LightStyle, light.Name, light.IsEnabled, light.Intensity, light.ShadowIntensity, light.AttenuationVector, light.PowerWatts) =
-            (diffuse, Shape.Style, Conversions.Unset(Name), Enabled, Intensity * gain, ShadowIntensity, AttenuationVector, 0d);
-        Shape.Writer(light);
-        Power.Iter(held => held.Writer(light));
-        _ = light.SetUserString(nameof(LightPower), Power.Map(static held => held.Key).ValueUnsafe());
-        return light;
+        double intensity = Intensity * gain;
+        Option<(string Key, Action<Light> Apply)> power = Power.Map(static value => value.Setting);
+        string? key = power.Map(static setting => setting.Key).ValueUnsafe();
+        return Step.Then<Light>(light => IO.lift(() => {
+            (light.Diffuse, light.LightStyle, light.Name, light.IsEnabled, light.Intensity, light.ShadowIntensity, light.AttenuationVector) =
+                (diffuse, Shape.Style, Conversions.Unset(Name), Enabled, intensity, ShadowIntensity, AttenuationVector);
+            Shape.Writer(light);
+            Ambient.Iter(value => light.Ambient = value);
+            Specular.Iter(value => light.Specular = value);
+            power.Match(Some: setting => { setting.Apply(light); }, None: () => { light.PowerWatts = 0d; });
+            return Fault.Unless(string.Equals(light.GetUserString(nameof(LightPower)), key, StringComparison.Ordinal) || light.SetUserString(nameof(LightPower), key),
+                RhinoReason.Unwritable, nameof(LightPower)).Map(_ => light);
+        })) with {
+            Holds = Some<Func<Light, bool>>(light =>
+                light.IsEnabled == Enabled && light.Intensity == intensity && light.ShadowIntensity == ShadowIntensity &&
+                light.AttenuationVector == AttenuationVector && Conversions.Present(light.Name) == Name &&
+                Conversions.Same(light.Diffuse, diffuse) && Ambient.ForAll(value => Conversions.Same(light.Ambient, value)) &&
+                Specular.ForAll(value => Conversions.Same(light.Specular, value)) && LightPower.Of(light) == Power &&
+                LightShape.Of(light).Exists(found => found.Exists(shape => shape == Shape))),
+        };
     }
 }
 
@@ -164,72 +177,89 @@ public static class Lights {
     public static IO<float> PreProcessGamma(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
             from flow in use(() => settings.LinearWorkflow)
-            select flow.PreProcessColors ? flow.PreProcessGamma : 1f).Bracket();
+            select flow.PreProcessColors ? flow.PreProcessGamma : 1f).Bracket().OnMainThread;
 
     public static IO<Option<float>> PostProcessGamma(RhinoDoc doc)
         => (from settings in use(() => doc.RenderSettings)
             from flow in use(() => settings.LinearWorkflow)
             from effects in use(Products.Of(() => settings.PostEffects))
-            from held in Products.Acquired(Products.Many(() => effects, required: false))
-            select Conversions.Present(held.Exists(static data => data.Id == PostEffectUuids.Gamma && data.On && data.Shown), flow.PostProcessGamma)).Bracket();
+            from held in Products.Acquired(Products.Many(() => effects, minimum: 0))
+            select Conversions.Present(held.Exists(static data => data.Id == PostEffectUuids.Gamma && data.On && data.Shown), flow.PostProcessGamma)).Bracket().OnMainThread;
 
     // --- [READS]
 
     public static IO<Seq<LightState>> Read(RhinoDoc doc)
         => use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
             .Bind(client => IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
-                .Traverse(row => LightSpec.Of(row.LightGeometry)
-                    .Map(found => found.Map(spec => new LightState(row.Id, spec, client.GetLightSolo(row.LightGeometry), client.LightDescription(row.LightGeometry)))))
+                .Traverse(row => {
+                    Light light = row.LightGeometry;
+                    return LightSpec.Of(light).Map(found => found.Map(spec => new LightState(row.Id, spec, client.GetLightSolo(light), client.LightDescription(light))));
+                })
                 .As()
                 .Map(static rows => rows.Somes().Strict())))
             .Bracket()
             .OnMainThread;
 
     public static IO<Seq<(string Slot, LightObject Light)>> Slotted(RhinoDoc doc, KeyName owner)
-        => IO.lift(() => SlotKey(owner))
-            .Bind(key => IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
-                .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (Slot: slot, Light: row)))
-                .Strict()))
-            .OnMainThread;
+        => IO.lift(() => SlotKey(owner).Map(key => Slotted(doc, key))).OnMainThread;
+
+    private static Seq<(string Slot, LightObject Light)> Slotted(RhinoDoc doc, string key)
+        => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
+            .Choose(row => Conversions.Present(row.Attributes.GetUserString(key)).Map(slot => (Slot: slot, Light: row))).Strict();
 
     // --- [WRITES]
 
     public static IO<Guid> Put(RhinoDoc doc, Option<Guid> id, LightSpec spec, Option<ObjectAttributes> attributes = default)
-        => PreProcessGamma(doc).Bind(gamma => id.Match(
-            Some: held => Edited(doc, held, spec.Written(gamma)).Map(_ => held),
-            None: () => Added(doc, spec.Written(gamma), attributes).Map(static added => added.Id)));
+        => (from gamma in PreProcessGamma(doc)
+            let written = spec.Written(gamma)
+            from placed in id.Match(
+                Some: held =>
+                    from row in IO.lift(() => Conversions.Present(doc.Lights.Find(held, ignoreDeleted: true)).Map(index => doc.Lights[index]).ToFin(Fault.Of(RhinoReason.Missing, held)))
+                    from edited in Edited(doc, row, written)
+                    from styled in attributes.Traverse(style => Products.Accepted(() => doc.Objects.ModifyAttributes(held, style, quiet: true))).As()
+                    select held,
+                None: () => Added(doc, written, attributes).Map(static added => added.Id))
+            select placed).OnMainThread;
 
-    public static IO<RowChanges> Reconcile(RhinoDoc doc, KeyName owner, Seq<(string Slot, LightSpec Spec)> lights)
+    public static IO<(RowChanges Changes, Seq<Guid> Members)> Reconcile(RhinoDoc doc, KeyName owner, Seq<(string Slot, LightSpec Spec)> lights)
         => (from gamma in PreProcessGamma(doc)
             from key in IO.lift(() => SlotKey(owner))
-            from held in Slotted(doc, owner)
+            let held = Slotted(doc, key)
             from plan in IO.lift(() => RowPlan.Of(held, lights, static row => row.Slot, static light => light.Slot, StringComparer.Ordinal, Some(Prune.Delete)))
+            let retained = plan.Choose(static step => step is RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Change change
+                ? Some(change.Row.Light.Id) : None).Strict()
             from changes in plan.MapM(step => step switch {
                 RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Create create =>
                     (from attributes in use(doc.CreateDefaultAttributes)
-                     from keyed in Products.Accepted(() => attributes.SetUserString(key, create.Spec.Slot))
+                     from keyed in IO.lift(() => Fault.Unless(attributes.SetUserString(key, create.Spec.Slot), RhinoReason.Unwritable, create.Spec.Slot))
                      from added in Added(doc, create.Spec.Spec.Written(gamma), Some(attributes))
                      select new RowChanges { Created = [ComponentIdentity.Of(added)] }).Bracket(),
-                RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Change change
-                    when EditStage.Held(change.Row.Light.LightGeometry, [change.Spec.Spec.Written(gamma)]) => IO.pure(new RowChanges()),
                 RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Change change =>
-                    Edited(doc, change.Row.Light.Id, change.Spec.Spec.Written(gamma)).Map(_ => new RowChanges { Changed = [ComponentIdentity.Of(change.Row.Light)] }),
+                    Edited(doc, change.Row.Light, change.Spec.Spec.Written(gamma)),
                 RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Remove remove =>
                     from identity in IO.lift(() => ComponentIdentity.Of(remove.Row.Light))
-                    from removed in Products.Accepted(() => doc.Lights.Delete(remove.Row.Light))
+                    from removed in IO.lift(() => Fault.Unless(doc.Lights.Delete(remove.Row.Light), RhinoReason.Declined, identity))
                     select new RowChanges { Removed = [identity] },
                 RowPlan<(string Slot, LightObject Light), (string Slot, LightSpec Spec)>.Order => IO.pure(new RowChanges()),
             })
-            select RowChanges.All(changes)).OnMainThread;
+            let result = RowChanges.All(changes)
+            select (result, retained + result.Created.Map(static item => item.Id))).OnMainThread;
 
     private static IO<LightObject> Added(RhinoDoc doc, Step<Light> written, Option<ObjectAttributes> attributes)
         => (from staged in use(static () => new Light())
-            from light in EditStage.InPlace<Light>().Apply(staged, [written])
+            from light in written.Run(staged)
             from index in IO.lift(() => Conversions.Present(doc.Lights.Add(light, attributes.ValueUnsafe())).ToFin(Fault.Of(RhinoReason.Declined, light.LightStyle)))
-            select doc.Lights[index]).Bracket().OnMainThread;
+            select doc.Lights[index]).Bracket();
 
-    private static IO<Seq<Guid>> Edited(RhinoDoc doc, Guid id, Step<Light> written)
-        => ObjectEdits.Edit<Light>(doc, new ObjectTarget.Ids([id]), _ => [written], Some(ObjectModes.Ignored));
+    private static IO<RowChanges> Edited(RhinoDoc doc, LightObject row, Step<Light> written)
+        => (from live in IO.lift(() => row.LightGeometry)
+            let identity = ComponentIdentity.Of(row)
+            from staged in Products.Retained(live, EditStage.Geometry<Light>().Apply(live, [written]))
+            from changes in ReferenceEquals(live, staged)
+                ? IO.pure(new RowChanges())
+                : IO.lift(() => Fault.Unless(doc.Lights.Modify(row.Index, staged), RhinoReason.Declined, identity.Id))
+                    .Map(_ => new RowChanges { Changed = [identity] })
+            select changes).Bracket();
 
     private static Fin<string> SlotKey(KeyName owner) => Session.PlugIn.Map(plugIn => $"{plugIn.Id:N}.{owner}");
 }

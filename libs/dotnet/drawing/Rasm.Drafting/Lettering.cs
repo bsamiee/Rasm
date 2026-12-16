@@ -16,11 +16,12 @@ public sealed partial class LetteringForm {
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class LetteringStandard {
-    public static readonly LetteringStandard Iso3098 = new(zoneHeight: UnitsNet.Length.FromMillimeters(3.5m), form: LetteringForm.TypeB, height: static size => size.Sides.Long <= SheetSize.Standard.A2.Sides.Long ? UnitsNet.Length.FromMillimeters(2.5m) : UnitsNet.Length.FromMillimeters(3.5m));
-    public static readonly LetteringStandard AsmeY142 = new(zoneHeight: UnitsNet.Length.FromInches(0.24m), form: LetteringForm.TypeB, height: static _ => UnitsNet.Length.FromInches(0.12m));
+    public static readonly LetteringStandard Iso3098 = new(
+        UnitsNet.Length.FromMillimeters(3.5m),
+        static size => UnitsNet.Length.FromMillimeters(size.Sides.Long <= SheetSize.Standard.A2.Sides.Long ? 2.5m : 3.5m));
+    public static readonly LetteringStandard AsmeY142 = new(zoneHeight: UnitsNet.Length.FromInches(0.24m), height: static _ => UnitsNet.Length.FromInches(0.12m));
 
     public UnitsNet.Length ZoneHeight { get; }
-    public LetteringForm Form { get; }
 
     [UseDelegateFromConstructor]
     public partial UnitsNet.Length Height(SheetSize size);
@@ -36,22 +37,32 @@ public sealed partial class Terminator {
     internal QuantityValue Proportion { get; }
 }
 
-public sealed record StyleMetrics(SheetSize Size, DraftingConvention Convention, DrawingScale Scale) {
+public sealed record StyleMetrics {
 
     // --- [LETTERING]
 
-    public UnitsNet.Length Height => Convention.Lettering.Height(Size);
-    public UnitsNet.Length LineThickness => Height / Convention.Lettering.Form.Divisor;
-    public UnitsNet.Length LowercaseHeight => LineThickness * Convention.Lettering.Form.Lowercase;
+    public StyleMetrics(SheetSize size, DraftingConvention convention, DrawingScale scale, Option<LetteringForm> form = default) {
+        (Size, Convention, Scale, Form) = (size, convention, scale, form.IfNone(LetteringForm.TypeB));
+        Height = convention.Lettering.Height(size);
+        LineThickness = Height / Form.Divisor;
+        BaselineSpacing = LineThickness * Form.Pitch;
+    }
+
+    public SheetSize Size { get; }
+    public DraftingConvention Convention { get; }
+    public DrawingScale Scale { get; }
+    public LetteringForm Form { get; }
+    public UnitsNet.Length Height { get; }
+    public UnitsNet.Length LineThickness { get; }
+    public UnitsNet.Length BaselineSpacing { get; }
+    public UnitsNet.Length LowercaseHeight => LineThickness * Form.Lowercase;
     public UnitsNet.Length CharacterSpacing => LineThickness * 2;
-    public UnitsNet.Length BaselineSpacing => LineThickness * Convention.Lettering.Form.Pitch;
     public UnitsNet.Length Resolution => Scale.ToModel(LineThickness);
 
     // --- [DIMENSIONING]
 
     public UnitsNet.Length TerminatorLength => Height * Convention.Terminator.Proportion;
-    public UnitsNet.Length ExtensionOvershoot => LineThickness * 8;
-    public UnitsNet.Length ExtensionGap => LineThickness * 8;
+    public UnitsNet.Length ExtensionOffset => LineThickness * 8;
     public UnitsNet.Length DimensionLineSpacing => BaselineSpacing * 2;
     public UnitsNet.Length ReferenceLineLength => LineThickness * 20;
 }

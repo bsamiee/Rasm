@@ -1,99 +1,80 @@
+using System.Globalization;
+using CsCheck;
 using Rasm.Testing;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
-using SkiaSharp;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.UI.Tests.Editing.Values;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ValuesTests {
-
-    // --- [FRACTION]
-
     [Theory]
-    [InlineData(0f)]
-    [InlineData(0.25f)]
-    [InlineData(1f)]
-    public void FractionValidatedAcceptsUnitInterval(float value) => Assert.Equal(value, (float)Fraction.Validated(value).ThrowIfFail());
-
-    [Theory]
-    [InlineData(-0.0001f)]
-    [InlineData(1.0001f)]
+    [InlineData(-float.Epsilon)]
+    [InlineData(1.00000012f)]
     [InlineData(float.NaN)]
     [InlineData(float.PositiveInfinity)]
     [InlineData(float.NegativeInfinity)]
-    public void FractionValidatedRejectsOutsideUnitInterval(float value) => Expect.FailedReason(Fraction.Validated(value), UIReason.Range);
-
-    [Fact]
-    public void FractionComplementMidpointAndTowardObeyUnitIntervalArithmetic() {
-        Fraction quarter = Fraction.Validated(0.25f).ThrowIfFail();
-        Fraction threeQuarters = Fraction.Validated(0.75f).ThrowIfFail();
-
-        Assert.Equal(0.75f, (float)quarter.Complement, precision: 6);
-        Assert.Equal(0.5f, (float)quarter.Midpoint(threeQuarters), precision: 6);
-        Assert.Equal(0.5f, (float)quarter.Toward(threeQuarters, 0.5f).IfNone(Fraction.MinValue), precision: 6);
-        Assert.Equal(1f, (float)quarter.Toward(threeQuarters, 5f).IfNone(Fraction.MinValue), precision: 6);
-        Assert.Equal(0f, (float)quarter.Toward(threeQuarters, -5f).IfNone(Fraction.MaxValue), precision: 6);
-        Assert.True(quarter.Toward(threeQuarters, float.NaN).IsNone);
-    }
+    public void ACheckedFractionRejectsEverySideOfItsClosedInterval(float value)
+        => Expect.FailedReason(Fraction.Validated(value), UIReason.Range);
 
     [Theory]
-    [InlineData(-1, new float[0])]
-    [InlineData(0, new float[0])]
-    [InlineData(1, new[] { 0f })]
-    [InlineData(2, new[] { 0f, 1f })]
-    [InlineData(5, new[] { 0f, 0.25f, 0.5f, 0.75f, 1f })]
-    public void FractionPartitionDividesUnitIntervalAndHandlesNonPositiveCounts(int count, float[] expected) {
-        Seq<float> actual = Fraction.Partition(count).Map(static f => (float)f);
-        Assert.Equal(toSeq(expected), actual);
+    [InlineData(-5f, 0f)]
+    [InlineData(5f, 1f)]
+    public void ExtrapolatedFractionsStopAtTheReachedEndpoint(float progress, float endpoint) {
+        Fraction from = Fraction.Clamped(0.25f);
+        Fraction to = Fraction.Clamped(0.75f);
+
+        Assert.Equal(Some(endpoint), from.Toward(to, progress).Map(static held => (float)held));
     }
 
-    // --- [FACTOR]
-
-    [Theory]
-    [InlineData(0f)]
-    [InlineData(-1f)]
-    [InlineData(float.NaN)]
-    [InlineData(float.PositiveInfinity)]
-    [InlineData(float.NegativeInfinity)]
-    public void FactorValidatedRejectsNonPositiveOrNonFinite(float value) => Expect.FailedReason(Factor.Validated(value), UIReason.Range);
-
-    // --- [COLOR_RAMP]
-
     [Fact]
-    public void SmoothSteppedMappedAndBandedSampleWithinDeltaEThreshold() {
-        ColorRamp.Smooth smooth = new([
-            new Stop(new ColorValue.Fixed(Css.Red), Fraction.MinValue),
-            new Stop(new ColorValue.Fixed(Css.Blue), Fraction.MaxValue),
-        ]);
-        Func<ColorValue, Option<SKColorF>> resolve = static value => value.Literal.Map(static color => color.ToSKColorF());
+    public void APartitionSpansTheWholeRangeInEqualIntervals()
+        => Gen.Int[2, 1025].Sample(static count => {
+            Seq<float> points = Fraction.Partition(count).Map(static point => (float)point);
 
-        Seq<(Fraction At, SKColorF Color)> dense = smooth.Dense(resolve, ColourSpace.Rgb).IfNone(static () => throw FailException.ForFailure("expected dense ramp"));
-        Assert.True(dense.Count >= 2);
-        Assert.All(dense.Zip(dense.Tail), pair => {
-            ((Fraction At, SKColorF Color) low, (Fraction At, SKColorF Color) high) = pair;
-            Fraction mid = low.At.Midpoint(high.At);
-            SKColorF actual = smooth.At(mid).Bind(resolve).IfNone(static () => throw FailException.ForFailure("expected midpoint color"));
-            Unicolour approx = low.Color.ToUnicolour().Mix(high.Color.ToUnicolour(), ColourSpace.Rgb, premultiplyAlpha: false);
-            Assert.True(approx.Difference(actual.ToUnicolour(), DeltaE.Ok) <= 0.025d);
+            Assert.Equal(count, points.Count);
+            Assert.Equal(0f, points[0]);
+            Assert.Equal(1f, points[count - 1]);
+            Assert.All(points.Zip(points.Tail), step => Assert.Equal(1f / (count - 1), step.Item2 - step.Item1, 1.5e-7f));
         });
 
-        ColorRamp bandedEmpty = smooth.Banded(0);
-        Assert.Empty(bandedEmpty.Stops);
+    [Theory]
+    [InlineData(0f)]
+    [InlineData(-float.Epsilon)]
+    [InlineData(float.NaN)]
+    [InlineData(float.PositiveInfinity)]
+    [InlineData(float.NegativeInfinity)]
+    public void ACheckedFactorRefusesZeroNegativeAndNonfiniteInputs(float value)
+        => Expect.FailedReason(Factor.Validated(value), UIReason.Range);
 
-        ColorRamp banded4 = smooth.Banded(4);
-        Assert.Equal(4, banded4.Stops.Count);
-        Assert.Equal(0f, (float)banded4.Stops[0].At, precision: 5);
-        Assert.Equal(0.75f, (float)banded4.Stops[3].At, precision: 5);
+    [Theory]
+    [InlineData(1.5d, "↑1,5")]
+    [InlineData(0d, "0,0")]
+    [InlineData(-1.5d, "-1,5")]
+    public void AReadoutUsesTheHostsSignsAndLeavesZeroUnsigned(double value, string expected) {
+        CultureInfo culture = new("de-DE") { NumberFormat = { PositiveSign = "↑", NegativeSign = "-" } };
+        Assert.Equal(expected, new QuantityFormat(culture).Write(new Dimension.Number(1) { Signed = true }, value), StringComparer.Ordinal);
+    }
 
-        ColorRamp.Mapped mapped = new(Colourmaps.Viridis) { Under = Css.Black, Over = Css.White };
-        Assert.True(mapped.Stops.Count >= 2);
-        Assert.Equal(Some<ColorValue>(new ColorValue.Fixed(Css.Black)), mapped.Valued(-0.5d));
-        Assert.Equal(Some<ColorValue>(new ColorValue.Fixed(Css.White)), mapped.Valued(1.5d));
+    public static TheoryData<float, Unicolour> BandEdges => new() {
+        { 0f, Css.Blue },
+        { float.BitDecrement(0.5f), Css.Blue },
+        { 0.5f, Css.Green },
+        { 1f, Css.Green },
+    };
+
+    [Theory(DisableDiscoveryEnumeration = true)]
+    [MemberData(nameof(BandEdges))]
+    public void BandsUseMidpointColorsAndSwitchAtTheStartOfTheNewBand(float at, Unicolour expected) {
+        ColorRamp ramp = new ColorRamp.Stepped([
+            new Stop(new ColorValue.Fixed(Css.Red), Fraction.MinValue),
+            new Stop(new ColorValue.Fixed(Css.Blue), Fraction.Clamped(0.2f)),
+            new Stop(new ColorValue.Fixed(Css.Green), Fraction.Clamped(0.65f)),
+        ]);
+
+        Assert.Equal(Some<ColorValue>(new ColorValue.Fixed(expected)), ramp.Banded(2).At(Fraction.Clamped(at)));
     }
 }

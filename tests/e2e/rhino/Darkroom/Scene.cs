@@ -37,12 +37,12 @@ public static partial class Scene {
     internal static bool ProfileRequested => Environment.GetEnvironmentVariable(CyclesProfiling) is "1";
 
     public static void Start() {
-        string root = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_ROOT") ?? throw new InvalidOperationException("Missing desktop test directory");
+        string root = Environment.GetEnvironmentVariable("DARKROOM_TEST_ROOT") ?? throw new InvalidOperationException("Missing desktop test directory");
         string home = Environment.GetEnvironmentVariable("HOME") ?? throw new InvalidOperationException("Missing desktop scratch home");
         string support = Path.Combine(home, "Library", "Application Support");
-        string mode = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_MODE") ?? throw new InvalidOperationException("Missing desktop test mode");
-        string first = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_FIRST_SHELL") ?? throw new InvalidOperationException("Missing first Yak plug-in path");
-        string second = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_SECOND_SHELL") ?? throw new InvalidOperationException("Missing second Yak plug-in path");
+        string mode = Environment.GetEnvironmentVariable("DARKROOM_TEST_MODE") ?? throw new InvalidOperationException("Missing desktop test mode");
+        string first = Environment.GetEnvironmentVariable("DARKROOM_TEST_FIRST_SHELL") ?? throw new InvalidOperationException("Missing first Yak plug-in path");
+        string second = Environment.GetEnvironmentVariable("DARKROOM_TEST_SECOND_SHELL") ?? throw new InvalidOperationException("Missing second Yak plug-in path");
         string firstLibrary = Canonical(Path.Join(Path.GetDirectoryName(first.AsSpan()), "lib", NativeRhino));
         string secondLibrary = Path.Join(Path.GetDirectoryName(second.AsSpan()), "lib", NativeRhino);
         string scene = Path.Combine(root, mode + ".3dm");
@@ -90,14 +90,14 @@ public static partial class Scene {
         void Setup(object? sender, EventArgs args) {
             RhinoApp.Idle -= Setup;
             try {
-                Version sdkBuild = Version.Parse(Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_SDK_BUILD") ?? throw new InvalidOperationException("Missing Rhino SDK build"));
+                Version sdkBuild = Version.Parse(Environment.GetEnvironmentVariable("DARKROOM_TEST_SDK_BUILD") ?? throw new InvalidOperationException("Missing Rhino SDK build"));
                 Version hostBuild = RhinoApp.Version;
                 Require(hostBuild.Major == sdkBuild.Major && hostBuild >= sdkBuild,
                     string.Create(CultureInfo.InvariantCulture, $"Rhino {hostBuild} is incompatible with RhinoCommon {sdkBuild}. Tests require Rhino {sdkBuild.Major} at or above {sdkBuild}."));
                 Require(RhinoApp.CanSave, $"Rhino has no saving license ({RhinoApp.NodeType}, validated {RhinoApp.IsLicenseValidated})");
                 string applicationData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
                 Require(string.Equals(applicationData, support, StringComparison.Ordinal), "Rhino application data resolved to " + applicationData);
-                string deferred = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_DEFERRED") ?? throw new InvalidOperationException("Missing deferred Yak package directory");
+                string deferred = Environment.GetEnvironmentVariable("DARKROOM_TEST_DEFERRED") ?? throw new InvalidOperationException("Missing deferred Yak package directory");
                 Guid firstId = PlugIn.IdFromFileName(Path.GetFileName(first));
                 _ = Installed(firstId, first);
                 Guid deferredId = PlugIn.IdFromFileName(Path.GetFileName(second));

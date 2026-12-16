@@ -1,9 +1,12 @@
 using System.Collections.Generic;
+using System.Text.Encodings.Web;
+using System.Text.Unicode;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Runtime;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Documents.Annotation;
 
@@ -76,38 +79,34 @@ public static class FieldFormulas {
 
     // --- [RENDERING]
 
+    private static readonly JavaScriptEncoder s_argument = JavaScriptEncoder.Create(UnicodeRange.Create('0', '9'), UnicodeRange.Create('a', 'f'), UnicodeRange.Create('A', 'F'), UnicodeRange.Create('-', '-'));
+
+    private static readonly string s_percent = $"%<{Quoted("%")}>%";
+
     public static string Text(Seq<FieldRun> runs)
         => string.Concat(runs.Map(static run => run switch {
-            FieldRun.Literal { Text: var text } => text.Replace("%", $"%<{Quoted("%")}>%", StringComparison.Ordinal),
+            FieldRun.Literal { Text: var text } => text.Replace("%", s_percent, StringComparison.Ordinal),
             FieldRun.Evaluator { Function: var function, Arguments: var arguments } => $"%<{function}({string.Join(',', arguments.Map(static argument => argument.Match(Quoted, "None")))})>%",
         }));
 
     private static string Quoted(string text)
-        => $"""
-        u"{(Enum.TryParse(text, ignoreCase: true, out UnitSystem system) && string.Equals(Enum.GetName(system), text, StringComparison.OrdinalIgnoreCase) ? text : string.Concat(text.Select(static codeUnit => char.IsAsciiHexDigit(codeUnit) || codeUnit is '-' ? codeUnit.ToString() : $"\\u{(int)codeUnit:x4}")))}"
-        """;
+        => $"u\"{(Enum.TryParse(text, ignoreCase: true, out UnitSystem system) && string.Equals(Enum.GetName(system), text, StringComparison.OrdinalIgnoreCase) ? text : s_argument.Encode(text))}\"";
 
     // --- [EVALUATION]
 
     public static IO<string> Format(RhinoDoc doc, string text, Option<RhinoObject> obj = default, Option<RhinoObject> topParent = default, Option<InstanceObject> immediateParent = default)
-        => Products.Accepted(() => (TextFields.TryFormat(text, doc, obj.ValueUnsafe(), topParent.ValueUnsafe(), immediateParent.ValueUnsafe(), out string result), result));
+        => Products.Accepted(() => (TextFields.TryFormat(text, doc, obj.ValueUnsafe(), topParent.ValueUnsafe(), immediateParent.ValueUnsafe(), out string result), result)).OnMainThread;
 
     public static IO<Seq<Option<string>>> Parse(RhinoDoc doc, Seq<FieldRun> runs) {
-        Seq<FieldRun> evaluators = runs.Choose(static run => run switch {
-            FieldRun.Evaluator => Some(run),
-            FieldRun.Literal => Option<FieldRun>.None,
-        }).Strict();
-        return from values in evaluators.IsEmpty
-                   ? IO.pure(Seq<Option<string>>())
-                   : Products.Accepted(() => (TextFields.TryParse(Text(evaluators), doc, out List<string> parsed), parsed))
-                       .Map(static parsed => toSeq(parsed).Map(static value => Optional(value).Filter(static text => text is not "####")).Strict())
-               from aligned in IO.lift(Fault.Unless(values.Count == evaluators.Count, RhinoReason.Mismatched, (Fields: evaluators.Count, Values: values.Count)))
-               select runs.Zip(runs.Scan(0, static (total, run) => run switch {
-                   FieldRun.Evaluator => total + 1,
-                   FieldRun.Literal => total,
-               }), (run, at) => run switch {
-                   FieldRun.Literal { Text: var text } => Some(text),
-                   FieldRun.Evaluator => values[at],
-               }).Strict();
+        Seq<FieldRun> evaluators = runs.Filter(static run => run is FieldRun.Evaluator).Strict();
+        return (from values in evaluators.IsEmpty
+                    ? IO.pure(Seq<Option<string>>())
+                    : Products.Accepted(() => (TextFields.TryParse(Text(evaluators), doc, out List<string> parsed), parsed))
+                        .Map(static parsed => toSeq(parsed).Map(static value => Optional(value).Filter(static text => text is not "####")).Strict())
+                from aligned in IO.lift(Fault.Unless(values.Count == evaluators.Count, RhinoReason.Mismatched, (Fields: evaluators.Count, Values: values.Count)))
+                select toSeq(runs.IndexBy(static run => run is FieldRun.Evaluator)).Map(row => row.item switch {
+                    FieldRun.Literal literal => Some(literal.Text),
+                    FieldRun.Evaluator => values[row.index],
+                }).Strict()).OnMainThread;
     }
 }

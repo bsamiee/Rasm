@@ -22,19 +22,19 @@ public static class Telemetry {
     // --- [BINDING]
 
     public static IO<Unit> Bind(Either<Skin, PlugIn> host, Assembly assembly, Seq<string> instrumentation)
-        => IO.lift(() => new SessionLogger(() => Composed(host, assembly, instrumentation))).Bind(logger => Session.Bind(host, assembly, logger));
+        => Products.Transfer(() => new SessionLogger(Composed(host, assembly.GetName(), instrumentation)), logger => Session.Bind(host, assembly, logger));
 
     internal static IO<Unit> Realized
-        => IO.lift(static () => Session.Logger.Bind(static logger => Conversions.Cast<SessionLogger>(logger)).Bind(static held => held.Composed)).Map(static _ => unit);
+        => IO.lift(static () => Session.Logger.Bind(static logger => Conversions.Cast<SessionLogger>(logger)).Bind(static held => held.Composed)).Map(unit);
 
     // --- [COMPOSITION]
 
-    private static IO<ILogger> Composed(Either<Skin, PlugIn> host, Assembly assembly, Seq<string> instrumentation)
-        => from name in IO.lift(() => Conversions.Required(assembly.GetName().Name))
-           let version = Optional(assembly.GetName().Version).Map(static held => held.ToString())
+    private static IO<ILogger> Composed(Either<Skin, PlugIn> host, AssemblyName assembly, Seq<string> instrumentation)
+        => from name in IO.lift(() => Conversions.Required(assembly.Name))
+           let sources = instrumentation.Prepend(name).Distinct(StringComparer.Ordinal).ToArray()
            from node in IO.lift(() => host.Match(
                Left: static Fin<SettingsNode> (skin) => new SettingsNode(new SettingsRoot.SkinNode(skin)),
-               Right: static plugIn => Conversions.Identified(plugIn.GetType().Assembly).Map(static id => new SettingsNode(new SettingsRoot.PlugInNode(id)))))
+               Right: static _ => SettingsNode.Current))
            from settings in use(() => new ConfigurationRoot([
                new SettingsConfigurationProvider(node),
                new EnvironmentVariablesConfigurationProvider(ProcessEnvironment.Key(Some(name), "")),
@@ -44,27 +44,29 @@ public static class Telemetry {
                new ChainedConfigurationProvider(new ChainedConfigurationSource { Configuration = settings }),
            ]))
            from reloaded in node.Saved.Within(_ => IO.lift(settings.Reload).OnMainThread)
+           from resource in IO.lift(() => ResourceBuilder.CreateEmpty().AddService(name, serviceVersion: assembly.Version?.ToString())
+               .AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector().Build())
            from sdk in use(() => OpenTelemetrySdk.Create(sdk => sdk
-               .WithTracing(tracing => tracing.AddSource([name, .. instrumentation]))
-               .UseConfiguredExporters(configuration, RhinoApp.IsInternetAccessAllowed ? SignalExporter.Known : [], resource => resource
-                   .AddService(name, serviceVersion: version.ValueUnsafe())
-                   .AddOperatingSystemDetector().AddProcessDetector().AddProcessRuntimeDetector())
+               .ConfigureResource(target => target.AddAttributes(resource.Attributes))
+               .WithTracing(tracing => tracing.AddSource(sources))
+               .UseConfiguredExporters(configuration, RhinoApp.IsInternetAccessAllowed ? [Exporters.Otlp] : [])
                .Services
-               .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter([name, .. instrumentation]))
+               .ConfigureOpenTelemetryMeterProvider(metrics => metrics.AddMeter(sources))
                .AddSingleton<IConfiguration>(configuration)
-               .AddLogging(builder => builder.AddProvider(new CommandWindowLoggerProvider()).AddJsonLines(settings, name, version, [name]))))
+               .AddSingleton<ILoggerProvider, CommandWindowLoggerProvider>()
+               .AddLogging(builder => builder.AddJsonLines(settings, name, [name], resource))))
            select sdk.GetLoggerFactory().CreateLogger(name);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class SessionLogger : ILogger, IDisposable {
+file sealed class SessionLogger : ILogger, IDisposable {
     private readonly EnvIO _scope;
     private readonly Lazy<Fin<ILogger>> _composed;
 
-    internal SessionLogger(Func<IO<ILogger>> compose) {
+    internal SessionLogger(IO<ILogger> compose) {
         EnvIO scope = EnvIO.New(token: CancellationToken.None);
-        (_scope, _composed) = (scope, new Lazy<Fin<ILogger>>(() => Try.lift(() => compose().Run(scope)).Run()));
+        (_scope, _composed) = (scope, new Lazy<Fin<ILogger>>(() => compose.RunSafe(scope)));
     }
 
     internal Fin<ILogger> Composed => _composed.Value;
@@ -80,7 +82,7 @@ internal sealed class SessionLogger : ILogger, IDisposable {
 }
 
 [ProviderAlias("CommandWindow")]
-internal sealed class CommandWindowLoggerProvider : ILoggerProvider {
+file sealed class CommandWindowLoggerProvider : ILoggerProvider {
 
     // --- [STATE]
 
@@ -101,12 +103,15 @@ internal sealed class CommandWindowLoggerProvider : ILoggerProvider {
     public void Dispose() => ignore(_lines.Writer.TryComplete());
 }
 
-internal sealed class CommandWindowLogger(string category, ChannelWriter<string> lines) : ILogger {
+file sealed class CommandWindowLogger(string category, ChannelWriter<string> lines) : ILogger {
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
     public bool IsEnabled(LogLevel logLevel) => logLevel is >= LogLevel.Warning and not LogLevel.None;
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         => ignore(IsEnabled(logLevel)
-            && lines.TryWrite(exception is null ? $"{category}: {formatter(state, exception)}" : $"{category}: {formatter(state, exception)}: {exception.Message}"));
+            && lines.TryWrite(ErrorDiagnostics.Stated(state, exception).IfNone(() => exception switch {
+                null => $"{category}: {formatter(state, exception)}",
+                { Message: var message } => $"{category}: {formatter(state, exception)}: {message}",
+            })));
 }

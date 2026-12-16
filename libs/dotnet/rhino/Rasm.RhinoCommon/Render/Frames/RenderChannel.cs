@@ -95,14 +95,14 @@ public closed record RenderChannel {
 
     // --- [PIXELS]
 
-    internal static unsafe Fin<Memory2D<byte>> Pixels(Custom channel, rasm_rhino_channel_source source, Rectangle region)
+    internal static unsafe Fin<Memory2D<byte>> Pixels(Custom channel, rhino_channel_source source, Rectangle region)
         => Block(channel, region, channel.PixelSize, None, pixels => Received(source, pixels), channel);
 
-    internal static unsafe Fin<Unit> Pixels(Custom channel, rasm_rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<byte> pixels)
+    internal static unsafe Fin<Unit> Pixels(Custom channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<byte> pixels)
         => Block(channel, region, channel.PixelSize, Some(pixels), block => Sent(source, block), channel).Map(static _ => unit);
 
     internal static Fin<Memory2D<byte>> Block(
-        object subject, Rectangle region, int pixelBytes, Option<ReadOnlyMemory2D<byte>> seed, NativeEntry<rasm_rhino_pixels> fill, object held)
+        object subject, Rectangle region, int pixelBytes, Option<ReadOnlyMemory2D<byte>> seed, NativeEntry<rhino_pixels> fill, object held)
         => from valid in Fault.Unless(region is { X: >= 0, Y: >= 0, Width: > 0, Height: > 0 } && pixelBytes > 0, RhinoReason.OutOfRange, (subject, region, pixelBytes))
            let stride = (long)region.Width * pixelBytes
            from bounded in Fault.Unless(stride * region.Height <= System.Array.MaxLength, RhinoReason.OutOfRange, (subject, region, pixelBytes))
@@ -145,13 +145,13 @@ public closed record RenderChannel {
         return unit;
     }
 
-    private static unsafe rasm_rhino_status Received(rasm_rhino_channel_source source, rasm_rhino_pixels* pixels) => HostNative.rasm_rhino_channel_read(&source, pixels);
+    private static unsafe rhino_status Received(rhino_channel_source source, rhino_pixels* pixels) => HostNative.rhino_channel_read(&source, pixels);
 
-    private static unsafe rasm_rhino_status Sent(rasm_rhino_channel_source source, rasm_rhino_pixels* pixels) => HostNative.rasm_rhino_channel_write(&source, pixels);
+    private static unsafe rhino_status Sent(rhino_channel_source source, rhino_pixels* pixels) => HostNative.rhino_channel_write(&source, pixels);
 
-    private static unsafe rasm_rhino_status Filled(byte[] data, Rectangle region, int pixelBytes, NativeEntry<rasm_rhino_pixels> fill) {
+    private static unsafe rhino_status Filled(byte[] data, Rectangle region, int pixelBytes, NativeEntry<rhino_pixels> fill) {
         fixed (byte* first = data) {
-            rasm_rhino_pixels pixels = new() {
+            rhino_pixels pixels = new() {
                 data = first,
                 length = (nuint)data.Length,
                 stride = (nuint)region.Width * (nuint)pixelBytes,

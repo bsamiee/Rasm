@@ -31,15 +31,17 @@ internal closed record Gesture {
 
     internal sealed record Press(SKPoint From, Option<SKPoint> Dragged, PointerButton Button, int Clicks) : Gesture {
         internal SKPoint At => Dragged.IfNone(From);
+        internal SKPoint Pointer { get; init; } = From;
         internal Seq<StrokePoint> Trail { get; init; }
         internal Vector2 Scrolled { get; init; }
         internal bool Ended { get; init; }
         internal bool Clicked => Ended && Dragged.IsNone;
+        internal bool Bypasses => Modifiers.HasFlag(KeyModifiers.Option);
 
         internal Press Updated(PointerSample sample, float slop, NodaTime.Duration now)
             => (Dragged.IsSome || SKPoint.Distance(sample.At, From) >= slop) switch {
-                true => this with { Dragged = Some(sample.At), Trail = Trail.Add(new StrokePoint(new Vector2(sample.At.X, sample.At.Y), now) { Stylus = sample.Stylus }) },
-                false => this,
+                true => this with { Pointer = sample.At, Dragged = Some(sample.At), Trail = Trail.Add(new StrokePoint(new Vector2(sample.At.X, sample.At.Y), now) { Stylus = sample.Stylus }) },
+                false => this with { Pointer = sample.At },
             };
 
         internal Option<Figure.Region> Enclosed(PlotFrame frame)
@@ -57,11 +59,7 @@ internal closed record Gesture {
 
         internal Vector2 DeviceDelta => IsDirectionInvertedFromDevice ? -Delta : Delta;
 
-        internal PhysicalAxis Along
-            => (float.Abs(Delta.X) > float.Abs(Delta.Y)) switch {
-                true => PhysicalAxis.Horizontal,
-                false => PhysicalAxis.Vertical,
-            };
+        internal PhysicalAxis Along => float.Abs(Delta.X) > float.Abs(Delta.Y) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
     }
 
     internal sealed record Magnify(SKPoint About, float Magnification) : Gesture;

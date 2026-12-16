@@ -42,8 +42,8 @@ internal sealed class Desktop : IDisposable {
                     var entry = assembly.GetType("{{typeof(Scene).FullName}}", true).GetMethod("{{nameof(Scene.Start)}}");
                     ((Action)entry.CreateDelegate(typeof(Action)))();
                 } catch (Exception error) {
-                    var root = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_ROOT");
-                    var mode = Environment.GetEnvironmentVariable("RASM_DARKROOM_TEST_MODE");
+                    var root = Environment.GetEnvironmentVariable("DARKROOM_TEST_ROOT");
+                    var mode = Environment.GetEnvironmentVariable("DARKROOM_TEST_MODE");
                     var report = Path.Combine(root, mode + ".report");
                     File.WriteAllText(report + ".tmp", error.ToString());
                     File.Move(report + ".tmp", report, overwrite: true);
@@ -119,12 +119,12 @@ internal sealed class Desktop : IDisposable {
             "-batchmode", "-nosplash", "-runscript", $"_-ScriptEditor _Run \"{script}\"",
         ], home);
         start.Environment["RHINOCODE_BLOCK_INTERNET"] = bool.TrueString;
-        start.Environment["RASM_DARKROOM_TEST_ROOT"] = Root;
-        start.Environment["RASM_DARKROOM_TEST_MODE"] = mode;
-        start.Environment["RASM_DARKROOM_TEST_SDK_BUILD"] = s_sdkBuild.ToString();
-        start.Environment["RASM_DARKROOM_TEST_FIRST_SHELL"] = first;
-        start.Environment["RASM_DARKROOM_TEST_SECOND_SHELL"] = second;
-        start.Environment["RASM_DARKROOM_TEST_DEFERRED"] = held;
+        start.Environment["DARKROOM_TEST_ROOT"] = Root;
+        start.Environment["DARKROOM_TEST_MODE"] = mode;
+        start.Environment["DARKROOM_TEST_SDK_BUILD"] = s_sdkBuild.ToString();
+        start.Environment["DARKROOM_TEST_FIRST_SHELL"] = first;
+        start.Environment["DARKROOM_TEST_SECOND_SHELL"] = second;
+        start.Environment["DARKROOM_TEST_DEFERRED"] = held;
         Optional(job).Iter(path => start.Environment["DARKROOM_RENDER_JOB"] = path);
 
         using Process host = Process.Start(start) ?? throw new InvalidOperationException("Rhino did not start.");

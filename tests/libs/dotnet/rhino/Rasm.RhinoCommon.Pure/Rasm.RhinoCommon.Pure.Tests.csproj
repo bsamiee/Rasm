@@ -21,16 +21,8 @@
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
-    <ItemGroup Label="Identifiers and Hashing">
-        <PackageReference Include="System.IO.Hashing" />
-    </ItemGroup>
-
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
-    </ItemGroup>
-
-    <ItemGroup Label="Algorithms and Data Structures">
-        <PackageReference Include="QuikGraph" />
     </ItemGroup>
 
     <ItemGroup Label="Testing">
@@ -39,7 +31,6 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />

@@ -71,7 +71,10 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
     // --- [TRACKS]
 
     internal static Seq<Sizing> Sizes(Tracks tracks, int count)
-        => toSeq(Range(0, count)).Map(index => tracks.Sizes.At(tracks.AutoFill ? index % int.Max(1, tracks.Sizes.Count) : index).IfNone(Sizing.Content)).Strict();
+        => tracks switch {
+            { AutoFill: true, Sizes.IsEmpty: false } => toSeq(Range(0, count)).Map(index => tracks.Sizes[index % tracks.Sizes.Count]).Strict(),
+            _ => [.. tracks.Sizes.Take(count), .. Enumerable.Repeat(Sizing.Content, int.Max(0, count - tracks.Sizes.Count))],
+        };
 
     internal static int PerLine(LayoutNode layout, Tracks tracks, PhysicalAxis across, int most, int least)
         => tracks.AutoFill ? Repeats(layout, tracks, across, most) : int.Max(least, tracks.Sizes.Count);
@@ -80,8 +83,11 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         int period = int.Max(1, tracks.Sizes.Count);
         float space = across.Of(layout.ContentBox.Size);
         float gap = Layouts.Gap(layout);
-        float widest = Layouts.IntrinsicSize.MaxContent.Widest(layout.Members, across);
-        float pattern = Sizes(tracks, period).Sum(size => size.Based(widest, space, layout.Cascade.Theme) + gap);
+        Seq<Sizing> sizes = Sizes(tracks, period);
+        float widest = sizes.Exists(size => size is Sizing.Fit or Sizing.Grow || (size is Sizing.Share && !float.IsFinite(space)))
+            ? Layouts.IntrinsicSize.MaxContent.Widest(layout.Members, across)
+            : 0f;
+        float pattern = sizes.Sum(size => size.Based(widest, space, layout.Cascade.Theme) + gap);
         float fitting = pattern switch {
             > 0f => MathF.Floor((space + gap) / pattern),
             _ => float.PositiveInfinity,
@@ -120,7 +126,7 @@ internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, 
         Ruler ruler = Ruled(available.Along, spans, available.Space, track => Shared.Bind(key => available.Pass.Columns.Find((key, track))).IfNone(0f));
         return (from span in spans
                 let head = ruler.At(span.Index)
-                let last = ruler.At(span.Index + span.Span - 1)
+                let last = span.Span is 1 ? head : ruler.At(span.Index + span.Span - 1)
                 select Layouts.Aligned(available, span.Layout, available.Start + head.Start,
                     available.Along != Axis && span.Span > 1 && span.Index + span.Span == ruler.Count ? available.Space - head.Start : last.Start + last.Extent - head.Start, available.Along.Of(Align))).Strict();
     }
@@ -168,8 +174,8 @@ internal static partial class Layouts {
         Vector2 high = offset + 2f * viewport;
         return (from extent in lattice.Line
                 let step = extent + Gap(layout)
-                let first = lattice.LineAt(step, list.Axis.Of(low))
-                let last = lattice.LineAt(step, list.Axis.Of(high))
+                let first = step > 0f ? lattice.LineAt(step, list.Axis.Of(low)) : 0
+                let last = step > 0f ? lattice.LineAt(step, list.Axis.Of(high)) : lattice.Count - 1
                 let definite = lattice.Definite
                 let tracks = toSeq(Range(0, lattice.Tracks.Count)).Filter(track => definite.Map(ruler => ruler.At(track)).ForAll(held => held.Start + held.Extent >= list.Axis.Cross.Of(low) && held.Start <= list.Axis.Cross.Of(high))).Strict()
                 select toSeq(from line in toSeq(Range(first, last - first + 1)) from track in tracks select line * lattice.Tracks.Count + track)

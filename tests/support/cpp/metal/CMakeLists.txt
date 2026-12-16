@@ -1,39 +1,25 @@
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    return()
-endif()
-if((CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64") OR (NOT CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64"))
-    return()
-endif()
-
-project(rasm-test-metal LANGUAGES CXX)
-
-# --- [TARGETS] --------------------------------------------------------------------------
-
-add_library(rasm-test-metal-buffer INTERFACE)
-target_include_directories(rasm-test-metal-buffer INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/..")
-
 if(NOT VCPKG_TARGET_TRIPLET MATCHES "^xcode" OR NOT TARGET rasm-imaging-shaders)
     return()
 endif()
 
-enable_language(OBJCXX)
+project(rasm-test-metal LANGUAGES CXX OBJCXX)
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 find_library(metal_framework Metal NO_CACHE REQUIRED)
 find_library(foundation_framework Foundation NO_CACHE REQUIRED)
-find_library(iokit_framework IOKit NO_CACHE REQUIRED)
 include(metallib.cmake)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-test-metal-compute STATIC compute.mm pipeline_metrics.mm)
-target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp pipeline_metrics.hpp)
+add_library(rasm-test-metal-compute STATIC compute.mm)
+target_sources(rasm-test-metal-compute PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES buffer.hpp compute.hpp)
 target_link_libraries(rasm-test-metal-compute PRIVATE rasm-imaging-shaders PUBLIC "${metal_framework}" "${foundation_framework}")
 
 if(TARGET rasm-bench)
-    add_library(rasm-bench-metal STATIC gpu_case.mm workload.mm)
-    target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES gpu_case.hpp workload.hpp)
+    find_library(iokit_framework IOKit NO_CACHE REQUIRED)
+    add_library(rasm-bench-metal STATIC gpu_case.mm pipeline_metrics.mm workload.mm)
+    target_sources(rasm-bench-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES gpu_case.hpp pipeline_metrics.hpp workload.hpp)
     target_link_libraries(rasm-bench-metal PRIVATE "${iokit_framework}" PUBLIC rasm-bench rasm-test-metal-compute)
 endif()
 
@@ -41,11 +27,11 @@ if(NOT TARGET rasm-test-catch2)
     return()
 endif()
 
-add_library(rasm-test-metal STATIC compute_harness.mm)
-target_sources(rasm-test-metal PUBLIC FILE_SET HEADERS BASE_DIRS .. FILES compute_harness.hpp)
-target_link_libraries(rasm-test-metal PUBLIC rasm-test-metal-compute rasm-test-catch2)
+add_library(rasm-test-metal INTERFACE)
+target_sources(rasm-test-metal INTERFACE FILE_SET HEADERS BASE_DIRS .. FILES compute_harness.hpp)
+target_link_libraries(rasm-test-metal INTERFACE rasm-test-metal-compute rasm-test-catch2)
 
-add_executable(rasm-test-metal-tests compute_harness_test.mm)
+add_executable(rasm-test-metal-tests compute_test.mm)
 target_link_libraries(rasm-test-metal-tests PRIVATE rasm-test-metal)
-rasm_test_metallib(rasm-test-metal-tests SOURCES compute_probe.metal)
-rasm_test(rasm-test-metal-tests GPU TIMEOUT 60)
+test_metallib(rasm-test-metal-tests SOURCES compute_probe.metal)
+catch2_suite(rasm-test-metal-tests GPU TIMEOUT 60)

@@ -41,22 +41,27 @@ public closed record LinetypeRef {
 
     public sealed record Row(ComponentRef<Linetype> Address) : LinetypeRef;
 
-    private static readonly Seq<(Func<Linetype> BuiltIn, LinetypeRef Reference)> s_builtIns =
-        [(static () => Linetype.Continuous, new Continuous()), (static () => Linetype.ByLayer, new ByLayer()), (static () => Linetype.ByParent, new ByParent())];
+    private static readonly Lazy<Seq<(int Index, LinetypeRef Reference)>> s_builtIns = new(static () => [
+        BuiltIn(Linetype.Continuous, new Continuous()), BuiltIn(Linetype.ByLayer, new ByLayer()), BuiltIn(Linetype.ByParent, new ByParent()),
+        BuiltIn(Linetype.Hidden), BuiltIn(Linetype.Dashed), BuiltIn(Linetype.DashDot), BuiltIn(Linetype.Center), BuiltIn(Linetype.Border), BuiltIn(Linetype.Dots),
+    ]);
 
     public static Option<LinetypeRef> FromHost(int index)
-        => s_builtIns.Find(row => Indexed(row.BuiltIn) == index).Map(static row => row.Reference)
-            || Conversions.Present(index).Map(static held => (LinetypeRef)new Row(new ComponentRef<Linetype>.ByIndex(held)));
+        => index >= 0 ? Some<LinetypeRef>(new Row(new ComponentRef<Linetype>.ByIndex(index))) : s_builtIns.Value.Find(row => row.Index == index).Map(static row => row.Reference);
 
     public IO<int> Resolve(RhinoDoc doc)
-        => this switch {
-            Continuous or ByLayer or ByParent => IO.lift(() => s_builtIns.Find(row => row.Reference == this).Map(static row => Indexed(row.BuiltIn)).ToFin(Fault.Of(RhinoReason.Missing, this))),
-            Row { Address: var address } => address.Find(doc.Linetypes).Map(static found => found.Index),
-        };
+        => IO.lift(() => s_builtIns.Value.Find(row => row.Reference == this)).Bind(found => found.Match(
+            Some: static row => IO.pure(row.Index),
+            None: () => this switch {
+                Row { Address: ComponentRef<Linetype>.ByIndex { Index: < 0 } address } => IO.fail<int>(Fault.Of(RhinoReason.Missing, address)),
+                Row row => row.Address.Find(doc.Linetypes).Map(static held => held.Index),
+                Continuous or ByLayer or ByParent => IO.fail<int>(Fault.Of(RhinoReason.Missing, this)),
+            })).OnMainThread;
 
-    private static int Indexed(Func<Linetype> builtIn) {
-        using Linetype held = builtIn();
-        return held.Index;
+    private static (int Index, LinetypeRef Reference) BuiltIn(Linetype pattern, LinetypeRef? reference = null) {
+        using Linetype held = pattern;
+        int index = held.Index;
+        return (index, reference ?? new Row(new ComponentRef<Linetype>.ByIndex(index)));
     }
 }
 
@@ -120,13 +125,15 @@ public sealed class Layers : CurrentTable<Layer> {
 
     protected override Option<Action<RhinoDoc, Seq<int>>> Sort => Some<Action<RhinoDoc, Seq<int>>>(static (doc, indices) => doc.Layers.Sort(indices));
 
-    protected override Fin<Seq<string>> Arranged(Seq<string> keys)
-        => Products.Each(toSeq((keys.Bind(Lineage) + keys).Distinct(StringComparer.OrdinalIgnoreCase)), static (key, index) =>
-                Fault.Unless(ModelComponent.IsValidComponentName(Layer.GetLeafName(key)), RhinoReason.Unqualified, key, index).Map(_ => key))
-            .Map(static names => names.Choose(Conversions.Present).ToLookup(Layer.GetParentName, StringComparer.OrdinalIgnoreCase))
-            .Map(static children => toSeq(SuperEnumerable.TraverseDepthFirst("", parent => children[parent]).Skip(1)));
-
-    private static Seq<string> Lineage(string key) => toSeq(LanguageExt.List.unfold(key, static path => path.Length is 0 ? None : Some((path, Layer.GetParentName(path))))).Rev();
+    protected override Fin<Seq<RowSpec<Layer>>> Arranged(Seq<RowSpec<Layer>> rows) {
+        ILookup<string, RowSpec<Layer>> declared = rows.ToLookup(static row => row.Key, Names);
+        Seq<string> paths = toSeq(rows.Bind(static row => toSeq(LanguageExt.List.unfold(row.Key,
+            static path => Conversions.Present(Layer.GetParentName(path)))).Rev()).Distinct(Names));
+        return Products.Each(paths, static (path, index) => Fault.Unless(ModelComponent.IsValidComponentName(Layer.GetLeafName(path)), RhinoReason.Unqualified, path, index).Map(_ => path))
+            .Map(valid => valid.ToLookup(Layer.GetParentName, Names))
+            .Map(children => toSeq(SuperEnumerable.TraverseDepthFirst("", parent => children[parent]).Skip(1))
+                .Map(path => toSeq(declared[path]).Head.IfNone(() => new RowSpec<Layer>(path, []))).Strict());
+    }
 
     protected override Fin<Seq<Step<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key) {
         string leaf = Layer.GetLeafName(key);
@@ -149,13 +156,15 @@ public sealed class Layers : CurrentTable<Layer> {
             from kept in Table.Find(doc, target)
             from acyclic in IO.lift(() => Fault.Unless(!Holds(merged, kept), RhinoReason.Invalid, (merged.FullPath, kept.FullPath)))
             from free in IO.lift(() => Fault.Unless(Table.CurrentIndex(doc) != merged.Index, RhinoReason.Declined, merged.FullPath))
+            let children = Conversions.Rows(merged.GetChildren(allChildren: false))
+            let existing = Conversions.Rows(kept.GetChildren(allChildren: false)).Map(static child => child.Name).ToHashSet(Table.Names)
+            from available in IO.lift(Products.Each(children, (child, index) => Fault.Unless(!existing.Contains(child.Name), RhinoReason.Taken, child.FullPath, index)))
             from moved in ObjectEdits.Attributes(
                 doc,
                 ObjectTarget.All.Every(ObjectType.AnyObject, merged.Index),
                 _ => [Step.Set<ObjectAttributes, int>(static attributes => attributes.LayerIndex, static (attributes, index) => attributes.LayerIndex = index, kept.Index)],
                 Some(ObjectModes.Ignored))
-            from adopted in Conversions.Rows(merged.GetChildren(allChildren: false))
-                .MapM(child => Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(child.Id)), [Under(kept.Id)]))
+            from adopted in children.MapM(child => Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(child.Id)), [Under(kept.Id)]))
             from removed in Table.Remove(doc, new ComponentRef<Layer>.ById(merged.Id), Prune.Delete)
             select unit).OnMainThread;
 }

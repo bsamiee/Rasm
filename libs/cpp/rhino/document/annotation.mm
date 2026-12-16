@@ -35,7 +35,7 @@ struct Text_glyph {
 struct Glyph_shape {
     ON_SimpleArray<ON_2dPoint> vertices;
     ON_SimpleArray<ON_3udex> triangles;
-    rasm_rhino_glyph_mesh_metrics metrics;
+    rhino_glyph_mesh_metrics metrics;
     bool outlined;
 };
 
@@ -55,7 +55,7 @@ public:
                    : values::present(first == nullptr ? nullptr : first->Font(), values::Rhino_error::missing).and_then([&](const ON_Font& face) { return place(run, face); });
     }
 
-    auto write(ON_Mesh& mesh) -> rasm_rhino_glyph_mesh_metrics {
+    auto write(ON_Mesh& mesh) -> rhino_glyph_mesh_metrics {
         mesh = ON_Mesh{};
         mesh.m_dV.ON_SimpleArray<ON_3dPoint>::operator=(std::move(vertices_));
         mesh.m_F = std::move(faces_);
@@ -134,7 +134,7 @@ private:
     double tolerance_;
     double line_space_;
     ON_2dPoint pen_{ON_2dPoint::Origin};
-    rasm_rhino_glyph_mesh_metrics metrics_{};
+    rhino_glyph_mesh_metrics metrics_{};
     ankerl::unordered_dense::segmented_map<const ON_FontGlyph*, Glyph_shape> shapes_;
     ON_SimpleArray<ON_3dPoint> vertices_;
     ON_SimpleArray<ON_MeshFace> faces_;
@@ -150,7 +150,7 @@ struct Font_census {
 
 // --- [MESHES]
 
-auto text_mesh(const ON_Font& font, const ON_wString& source, double height, double tolerance, ON_Mesh& out) -> std::expected<rasm_rhino_glyph_mesh_metrics, values::Rhino_error> {
+auto text_mesh(const ON_Font& font, const ON_wString& source, double height, double tolerance, ON_Mesh& out) -> std::expected<rhino_glyph_mesh_metrics, values::Rhino_error> {
     ON_SimpleArray<const ON_FontGlyph*> glyphs;
     ON_TextBox bounds;
     ON_FontGlyph::GetGlyphList(source, &font, ON_UnicodeCodePoint::ON_LineFeed, glyphs, bounds);
@@ -166,7 +166,7 @@ auto text_mesh(const ON_Font& font, const ON_wString& source, double height, dou
 
 // --- [FONTS]
 
-auto managed_font(const ON_wString& family, const rasm_rhino_typeface& stated) -> std::expected<std::reference_wrapper<const ON_Font>, values::Rhino_error> {
+auto managed_font(const ON_wString& family, const rhino_typeface& stated) -> std::expected<std::reference_wrapper<const ON_Font>, values::Rhino_error> {
     return values::present(ON_Font::GetManagedFont(family.Array(),
                                ON_Font::FontWeightFromUnsigned(stated.weight),
                                ON_Font::FontStyleFromUnsigned(stated.style),
@@ -245,11 +245,11 @@ auto dimension_layer_of(const CRhinoDoc& document, const ON_UUID& layer) -> std:
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rasm_rhino_status rasm_rhino_text_mesh_create(
-    const rasm_rhino_typeface* font, rasm_rhino_text text, double height, double tolerance, void* mesh, rasm_rhino_glyph_mesh_metrics* metrics) noexcept {
+extern "C" rhino_status rhino_text_mesh_create(
+    const rhino_typeface* font, rhino_text text, double height, double tolerance, void* mesh, rhino_glyph_mesh_metrics* metrics) noexcept {
     return values::boundary(
         values::borrowed(metrics),
-        [=](const rasm_rhino_typeface& stated, ON_Mesh& out) {
+        [=](const rhino_typeface& stated, ON_Mesh& out) {
             return values::all(values::positive(height), values::positive(tolerance))
                 .and_then([&] { return values::build_from(std::bind_back(managed_font, std::cref(stated)), values::wide_text(stated.family)); })
                 .and_then([&](const ON_Font& face) { return values::wide_text(text).and_then([&](const ON_wString& source) { return text_mesh(face, source, height, tolerance, out); }); });
@@ -258,7 +258,7 @@ extern "C" rasm_rhino_status rasm_rhino_text_mesh_create(
         values::borrowed(static_cast<ON_Mesh*>(mesh)));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rasm_rhino_rows names) noexcept {
+extern "C" rhino_status rhino_missing_fonts_read(uint32_t document, uint32_t* missing, rhino_rows names) noexcept {
     return values::boundary(
         values::borrowed(missing),
         [document, names](const auto&) {
@@ -273,16 +273,16 @@ extern "C" rasm_rhino_status rasm_rhino_missing_fonts_read(uint32_t document, ui
         values::borrowed(names.receive));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_dimension_layer_read(uint32_t document, rasm_rhino_uuid* layer) noexcept {
+extern "C" rhino_status rhino_dimension_layer_read(uint32_t document, rhino_uuid* layer) noexcept {
     return values::boundary(values::borrowed(layer), [document] {
         return values::document_of(document).transform([](const CRhinoDoc& found) {
             const CRhinoDocProperties& properties = found.Properties();
-            return std::bit_cast<rasm_rhino_uuid>(properties.UseDimensionLayer() ? dimension_layer_of(found, properties.DimensionLayerId()).value_or(ON_nil_uuid) : ON_nil_uuid);
+            return std::bit_cast<rhino_uuid>(properties.UseDimensionLayer() ? dimension_layer_of(found, properties.DimensionLayerId()).value_or(ON_nil_uuid) : ON_nil_uuid);
         });
     });
 }
 
-extern "C" rasm_rhino_status rasm_rhino_dimension_layer_set(uint32_t document, rasm_rhino_uuid layer) noexcept {
+extern "C" rhino_status rhino_dimension_layer_set(uint32_t document, rhino_uuid layer) noexcept {
     return values::boundary([document, layer] {
         return values::document_of(document).and_then([decoded = std::bit_cast<ON_UUID>(layer)](CRhinoDoc& found) {
             CRhinoDocProperties& properties = found.Properties();

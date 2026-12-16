@@ -29,7 +29,7 @@ namespace rhino::interactive::gestures {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(rasm_rhino_input_kind_hold);
+inline constexpr std::uint32_t hold_inputs = 1U << std::to_underlying(rhino_input_kind_hold);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -53,7 +53,7 @@ struct Motion_start {
 
 struct Located_ruler {
     std::uint32_t primitive;
-    std::reference_wrapper<const rasm_rhino_ruler> row;
+    std::reference_wrapper<const rhino_ruler> row;
 };
 
 struct Candidate {
@@ -97,10 +97,10 @@ struct Event {
     ON_3dPoint point{ON_3dPoint::Origin};
     std::span<const std::uint16_t> text{};
     std::optional<void*&> replacement{};
-    rasm_rhino_object object{};
-    rasm_rhino_component_index component{std::bit_cast<rasm_rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)};
+    rhino_object object{};
+    rhino_component_index component{std::bit_cast<rhino_component_index>(ON_COMPONENT_INDEX::UnsetComponentIndex)};
     std::uint32_t edit{};
-    rasm_rhino_display_event_kind kind;
+    rhino_display_event_kind kind;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -122,7 +122,7 @@ struct Anchors {
 struct Caption_key {
     ON_wString text;
     std::shared_ptr<const scene::Rows> rows;
-    const rasm_rhino_style* style;
+    const rhino_style* style;
     std::array<double, 2> measures;
 
     auto operator==(const Caption_key&) const -> bool = default;
@@ -139,10 +139,10 @@ struct Drag {
     std::vector<double> initials;
     std::vector<double> workspace;
     std::vector<Motion_start> motions;
-    std::vector<rasm_rhino_motion> outer;
-    std::vector<rasm_rhino_range> frames;
+    std::vector<rhino_motion> outer;
+    std::vector<rhino_range> frames;
     std::vector<std::uint32_t> order;
-    std::vector<rasm_rhino_join> joins;
+    std::vector<rhino_join> joins;
     std::vector<Candidate> candidates{};
     std::optional<Anchors> anchors{};
     std::optional<Capture> capture{};
@@ -212,25 +212,25 @@ inline auto stepped_turn(const ON_Plane& base, const ON_3dVector& axis, const ON
     return plane.Rotate(stepped(signed_turn(from, to, axis), step), axis, base.origin) ? std::optional{plane} : std::nullopt;
 }
 
-auto placement_of(const scene::Reader& reader, std::span<const rasm_rhino_motion> motions, std::span<const double> values) -> ON_Xform;
+auto placement_of(const scene::Reader& reader, std::span<const rhino_motion> motions, std::span<const double> values) -> ON_Xform;
 
-auto outer_of(const scene::Reader& reader) -> std::vector<rasm_rhino_motion>;
+auto outer_of(const scene::Reader& reader) -> std::vector<rhino_motion>;
 
-inline auto carriers_of(const scene::Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rasm_rhino_motion> {
-    const std::span<const rasm_rhino_motion> own = scene::slice(rows.motions, rows.parts[part].motions);
-    const std::span<const rasm_rhino_motion> dragged = scene::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions);
-    const auto carries = [dragged](const rasm_rhino_motion& motion) {
-        return std::ranges::contains(dragged, motion.components.first, [](const rasm_rhino_motion& held) { return held.components.first; });
+inline auto carriers_of(const scene::Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rhino_motion> {
+    const std::span<const rhino_motion> own = scene::slice(rows.motions, rows.parts[part].motions);
+    const std::span<const rhino_motion> dragged = scene::drag_slice(rows, part, rows.motions, &rhino_drag::motions);
+    const auto carries = [dragged](const rhino_motion& motion) {
+        return std::ranges::contains(dragged, motion.components.first, [](const rhino_motion& held) { return held.components.first; });
     };
     return dragged.empty() || std::ranges::any_of(own, carries) ? own : dragged;
 }
 
 inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part, std::uint32_t component) {
-    return scene::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions) | std::views::filter([component](const rasm_rhino_motion& motion) {
-        return motion.kind == rasm_rhino_motion_kind_along && scene::contains(motion.components, component);
-    }) | std::views::transform([&rows](const rasm_rhino_motion& motion) {
+    return scene::drag_slice(rows, part, rows.motions, &rhino_drag::motions) | std::views::filter([component](const rhino_motion& motion) {
+        return motion.kind == rhino_motion_kind_along && scene::contains(motion.components, component);
+    }) | std::views::transform([&rows](const rhino_motion& motion) {
         return rows.rulers | std::views::transform([&rows](std::uint32_t primitive) {
-            const auto ruler = scene::as<rasm_rhino_ruler>(rows.primitives[primitive]);
+            const auto ruler = scene::as<rhino_ruler>(rows.primitives[primitive]);
             return Located_ruler{.primitive = primitive, .row = std::cref(*ruler)};
         }) | std::views::filter([rail = motion.rail](const Located_ruler& ruler) { return ruler.row.get().rail == rail; });
     }) | std::views::join;
@@ -242,9 +242,9 @@ auto tick_of(const scene::Reader& reader, std::uint32_t component) -> std::optio
 
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double;
 
-auto steps_of(const rasm_rhino_component& component, double increment, double value) -> std::optional<double>;
+auto steps_of(const rhino_component& component, double increment, double value) -> std::optional<double>;
 
-auto round_to(const rasm_rhino_component& component, double increment, double value, double steps) -> double;
+auto round_to(const rhino_component& component, double increment, double value, double steps) -> double;
 
 auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from, double to) -> bool;
 

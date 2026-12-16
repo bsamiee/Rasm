@@ -1,3 +1,6 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
+using Rasm.UI.Rendering;
 using SkiaSharp;
 
 namespace Rasm.UI.Media;
@@ -48,11 +51,49 @@ public sealed partial class ImageRendering {
         };
 }
 
-public closed record ImageSource {
+public closed record ImageSource : IDisposable {
+    public abstract void Dispose();
     public abstract SKImageInfo Info { get; }
 
     public sealed record Still(SKImage Image) : ImageSource {
         public override SKImageInfo Info => Image.Info;
+        public override void Dispose() => Image.Dispose();
+    }
+
+    public sealed record Backed(SKImageInfo Info, Func<PaintDevice, Fin<SKImage>> Open, Action Release) : ImageSource {
+        private sealed class References {
+            internal int Count = 1;
+        }
+
+        private readonly References _references = new();
+        private int _disposed;
+
+        public override SKImageInfo Info { get; } = Info;
+        public Func<PaintDevice, Fin<SKImage>> Open { get; } = Open;
+        public Action Release { get; } = Release;
+
+        private Backed(Backed source) : base(source) {
+            (Info, Open, Release, _references) = (source.Info, source.Open, source.Release, source._references);
+            int count = Volatile.Read(ref _references.Count);
+            while (count is > 0 and < int.MaxValue) {
+                int observed = Interlocked.CompareExchange(ref _references.Count, count + 1, count);
+                if (observed == count) return;
+                count = observed;
+            }
+            _disposed = 1;
+        }
+
+        public Option<Backed> Retain() => new Backed(this) switch {
+            { _disposed: 0 } lease => Some(lease),
+            _ => None,
+        };
+
+        public override void Dispose() {
+            if (Interlocked.Exchange(ref _disposed, 1) == 0 && Interlocked.Decrement(ref _references.Count) == 0) Release();
+        }
+
+        public bool Equals([NotNullWhen(true)] Backed? other) => ReferenceEquals(_references, other?._references);
+        public override int GetHashCode() => RuntimeHelpers.GetHashCode(_references);
     }
 
     public sealed record Encoded : ImageSource {
@@ -60,6 +101,7 @@ public closed record ImageSource {
             => (Data, FrameCount, Info) = (data, codec.FrameCount, codec.Info.WithSize(Oriented(codec.EncodedOrigin, codec.Info.Size).Shown));
 
         public override SKImageInfo Info { get; }
+        public override void Dispose() => Data.Dispose();
         public SKData Data { get; }
         public int FrameCount { get; }
 

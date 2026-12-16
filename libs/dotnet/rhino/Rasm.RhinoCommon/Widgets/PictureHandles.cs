@@ -21,24 +21,25 @@ public static class PictureHandles {
                 + Handles.Of(sheet.Dragged(line.Part(new Key.Named(nameof(UnitLine.From)), static held => held.From, static (held, from) => held with { From = from })))
                 + Handles.Of(sheet.Dragged(line.Part(new Key.Named(nameof(UnitLine.To)), static held => held.To, static (held, to) => held with { To = to })));
 
-        public Widget Area(Bound<UnitRect> area)
-            => new WidgetPart(new Primitive.Path(sheet.Placed(area, 0), new ScalarPoint(sheet.Placed(area, 2).X, sheet.Placed(area, 0).Y, sheet.Placed(area, 0).Z),
-                    sheet.Placed(area, 2), new ScalarPoint(sheet.Placed(area, 0).X, sheet.Placed(area, 2).Y, sheet.Placed(area, 2).Z)) { Closed = true }) { Role = WidgetRole.Line }
+        public Widget Area(Bound<UnitRect> area) {
+            (ScalarPoint low, ScalarPoint high) = (sheet.Placed(area, 0), sheet.Placed(area, 2));
+            return new WidgetPart(new Primitive.Path(low, new ScalarPoint(high.X, low.Y, low.Z), high, new ScalarPoint(low.X, high.Y, high.Z)) { Closed = true }) { Role = WidgetRole.Line }
                 + Handles.Of(sheet.Dragged(area.Part(new Key.Named(nameof(UnitRect.Low)), static held => held.Low, static (held, low) => held with { Low = low })))
                 + Handles.Of(sheet.Dragged(area.Part(new Key.Named(nameof(UnitRect.High)), static held => held.High, static (held, high) => held with { High = high })));
+        }
 
         public Widget Each(Seq<Bound> values)
-            => values.Fold(Widget.Empty, (widget, value) => widget + value switch {
-                Bound<UnitPoint> at => sheet.Point(at),
+            => Monoid.combine(values.Map(value => value switch {
+                Bound<UnitPoint> at => (Widget)sheet.Point(at),
                 Bound<Vector2> share => sheet.Point(share),
                 Bound<UnitLine> line => sheet.Line(line),
                 Bound<UnitRect> area => sheet.Area(area),
                 _ => Widget.Empty,
-            });
+            }));
 
         private Drag Dragged(Bound at)
             => new(new Motion.Translate(at, sheet.Plane, Axes.XY) {
-                Spans = BoundComponents.For(at).Bind(codec => codec.Rows(at)).Map(rows => rows.Map((row, index) => index switch {
+                Spans = at.Rows.Map(rows => rows.Map((row, index) => index switch {
                     0 => ((Scalar)(sheet.X.T0 + row.Range.T0 * sheet.X.Length), (Scalar)(sheet.X.T0 + row.Range.T1 * sheet.X.Length)),
                     _ => ((Scalar)(sheet.Y.T1 - row.Range.T0 * sheet.Y.Length), (Scalar)(sheet.Y.T1 - row.Range.T1 * sheet.Y.Length)),
                 })).IfFail(Seq<(Scalar, Scalar)>()),

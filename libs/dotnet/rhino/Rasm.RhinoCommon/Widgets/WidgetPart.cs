@@ -78,19 +78,14 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
         => Placed(scope).Map(moved => moved * Primitives.Filter(static primitive => primitive is not Primitive.Geometry).Bind(static primitive => primitive.Positions).Head.Map(place => place.Value(scope)).IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
 
     internal Option<PointRequest> Held(ScalarScope scope, PickMoment on, Func<IO<Unit>, IO<Unit>> together)
-        => Input is PartInput.Hold { Drag: var drag } ? Some(new PointRequest {
-            Guide = drag.Guide with { Constraint = drag.Guide.Constraint || drag.Path(scope, Anchor(scope)) },
-            Base = Some(drag.Base.Map(place => place.Value(scope)).IfNone(Anchor(scope))),
-            Distance = drag.Distance,
-            On = on,
-            SnapPoints = drag.SnapPoints,
-            ConstructionPoints = drag.ConstructionPoints,
-            Handlers = [PointHandler.MouseMove(move => together(Moved(scope, move.Point, EditPhase.Preview)))],
-        }) : None;
+        => Input switch {
+            PartInput.Hold { Drag: var drag } => drag.Requested(scope, Anchor(scope), on, together),
+            PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => None,
+        };
 
     internal IO<Unit> Moved(ScalarScope scope, Point3d to, EditPhase phase)
         => Input switch {
-            PartInput.Hold { Drag: var drag } => IO.lift(drag.Written(scope, Anchor(scope), to, phase)).Bind(static writes => writes.Traverse(static write => write).As()).Map(static _ => unit),
+            PartInput.Hold { Drag: var drag } => drag.Moved(scope, Anchor(scope), to, phase),
             PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => unitIO,
         };
 

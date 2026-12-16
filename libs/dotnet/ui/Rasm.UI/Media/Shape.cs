@@ -100,7 +100,7 @@ public readonly partial struct Corners {
     internal Corners Fitted(SKSize size) {
         Vector4 sides = Clockwise + Vector4.Shuffle(Clockwise, 1, 2, 3, 0);
         Vector4 ratios = Vector4.ConditionalSelect(Vector4.GreaterThan(sides, Vector4.Zero), new Vector4(size.Width, size.Height, size.Width, size.Height) / sides, Vector4.One);
-        return new(Clockwise * float.Min(1f, float.Min(float.Min(ratios.X, ratios.Y), float.Min(ratios.Z, ratios.W))));
+        return new(Clockwise * float.Clamp(float.Min(float.Min(ratios.X, ratios.Y), float.Min(ratios.Z, ratios.W)), 0f, 1f));
     }
 }
 
@@ -154,16 +154,16 @@ public closed record Icon {
 public closed record PathEffect {
     internal bool Timed
         => this switch {
-            Dash { Drift: not 0f } => true,
+            Dash { Drift: not 0f } or Stamp { Drift: not 0f } => true,
             Dash or Trim or Stamp or Corner => false,
         };
 
     internal SKPathEffect? Effect(float width, float clock)
         => this switch {
-            Dash dash => SKPathEffect.CreateDash([.. dash.Rhythm.Map(beat => beat * width)], dash.Drift * width * clock),
+            Dash dash => SKPathEffect.CreateDash([.. dash.Rhythm.Map(beat => beat * width)], (dash.Phase + dash.Drift * clock) * width),
             Trim { From: var from, To: var to } when from > to => SKPathEffect.CreateTrim((float)to, (float)from, SKTrimPathEffectMode.Inverted),
             Trim { From: var from, To: var to } => SKPathEffect.CreateTrim((float)from, (float)to),
-            Stamp { Mark.Path: var mark, Advance: var advance } => SKPathEffect.Create1DPath(mark, (float)advance, 0f, SKPath1DPathEffectStyle.Rotate),
+            Stamp stamp => SKPathEffect.Create1DPath(stamp.Mark.Path, (float)stamp.Advance, stamp.Phase + stamp.Drift * clock, stamp.Style),
             Corner { Radius: var radius } => SKPathEffect.CreateCorner((float)radius),
         };
 
@@ -171,6 +171,7 @@ public closed record PathEffect {
         private Dash(Seq<float> rhythm) => Rhythm = rhythm;
 
         public Seq<float> Rhythm { get; }
+        public float Phase { get; init; }
         public float Drift { get; init; }
 
         [MethodShape]
@@ -181,7 +182,11 @@ public closed record PathEffect {
 
     public sealed record Trim(Fraction From, Fraction To) : PathEffect;
 
-    public sealed record Stamp(Shape.Outlined Mark, Factor Advance) : PathEffect;
+    public sealed record Stamp(Shape.Outlined Mark, Factor Advance) : PathEffect {
+        public SKPath1DPathEffectStyle Style { get; init; } = SKPath1DPathEffectStyle.Rotate;
+        public float Phase { get; init; }
+        public float Drift { get; init; }
+    }
 
     public sealed record Corner(Factor Radius) : PathEffect;
 }

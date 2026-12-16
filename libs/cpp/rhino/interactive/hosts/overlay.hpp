@@ -203,15 +203,15 @@ public:
 
     auto attach(const std::shared_ptr<scene::List>& list) -> std::expected<void, values::Rhino_error>;
 
-    auto detach(rasm_rhino_handle list, std::optional<scene::Clock::time_point> now) -> void;
+    auto detach(rhino_handle list, std::optional<scene::Clock::time_point> now) -> void;
 
     auto shows(const CRhinoViewport& viewport) const -> bool;
 
-    auto list_of(rasm_rhino_handle list) const -> std::shared_ptr<scene::List>;
+    auto list_of(rhino_handle list) const -> std::shared_ptr<scene::List>;
 
-    auto part_of(Part part) const -> std::optional<Held_row<rasm_rhino_part>> { return row_of(list_of(part.list), &scene::Rows::parts, part.part); }
+    auto part_of(Part part) const -> std::optional<Held_row<rhino_part>> { return row_of(list_of(part.list), &scene::Rows::parts, part.part); }
 
-    auto with_list(rasm_rhino_handle list, std::invocable<scene::List&> auto work) const -> void {
+    auto with_list(rhino_handle list, std::invocable<scene::List&> auto work) const -> void {
         const std::shared_ptr<scene::List> held = list_of(list);
         std::ranges::for_each(values::borrowed(held.get()), std::move(work));
     }
@@ -236,7 +236,7 @@ public:
 
 class Attachment final : public scene::Host {
 public:
-    Attachment(rasm_rhino_handle list, std::shared_ptr<Overlay> overlay);
+    Attachment(rhino_handle list, std::shared_ptr<Overlay> overlay);
     ~Attachment() noexcept override;
 
     auto shows(const CRhinoViewport& viewport) const -> bool override;
@@ -268,7 +268,7 @@ auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional
 
 auto end_entry(Overlay& overlay) -> void;
 
-auto add_ui_object(scene::Scene& display, Overlays& overlays, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now)
-    -> std::expected<rasm_rhino_handle, values::Rhino_error>;
+auto add_ui_object(scene::Scene& display, Overlays& overlays, rhino_handle list, const rhino_overlay& overlay, scene::Clock::time_point now)
+    -> std::expected<rhino_handle, values::Rhino_error>;
 
 }

@@ -1,3 +1,5 @@
+using BitFaster.Caching;
+using BitFaster.Caching.Lru;
 using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Controls;
@@ -24,7 +26,10 @@ public sealed partial class PanelState {
     public static readonly PanelState Docked = new();
     public static readonly PanelState Undocked = new();
     public static readonly PanelState Collapsed = new();
+    public static readonly PanelState Closed = new();
 }
+
+public sealed record SessionView(Stage Stage, PanelState Panel, Key Tool, bool Hidden);
 
 public sealed record SessionLayout(Key Tool) {
     public PanelState Panel { get; init; } = PanelState.Docked;
@@ -57,44 +62,47 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     // --- [STATE]
 
+    private static readonly Key s_edge = new Key.Named(nameof(EdgeHandle));
     private static readonly Key s_tools = new Key.Named("tools");
     private static readonly Key s_notices = new Key.Named("notices");
     private static readonly Key s_question = new Key.Named("question");
     private static readonly Key s_search = new Key.Named("search");
     private static readonly Key s_switches = new Key.Named("switches");
     private static readonly Shortcut s_unbound = new Shortcut.Pressed(ConsoleKey.NoName) { Modifiers = KeyModifiers.None };
-    private static readonly Seq<(Key Key, Seq<Key> Segments)> s_properties = Property.Derived<TState>().Map(static property => (property.Key, new Key.Path([property.Key]).Segments)).Filter(static property => !property.Segments.IsEmpty).Strict();
+    private static readonly Seq<(Key Key, Seq<Key> Segments)> s_properties = toSeq(Property.Derived<TState>().Map(static property => (property.Key, new Key.Path([property.Key]).Segments))
+        .Filter(static property => !property.Segments.IsEmpty).OrderByDescending(static property => property.Segments.Count)).Strict();
 
     private sealed record Held(Mount Mount, SessionState State, Snapshot<TState> Snapshot) {
         internal Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Toasts { get; init; }
         internal uint Told { get; init; }
         internal Option<(PaneContent Pane, IO<Unit> Dismissed)> Question { get; init; }
         internal Option<(string Query, Seq<Row<TState>> Rows)> Search { get; init; }
-        internal bool Typing { get; init; }
+        internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden);
         internal HashMap<KeyName, (KeyModifiers Modifiers, IO<Unit> Released)> Holding { get; init; }
         internal Option<(Shortcut.Pressed Next, Binding Binding, NodaTime.Duration Due)> Pending { get; init; }
         internal HashMap<Seq<Key>, Well> Wells { get; init; }
-        internal HashMap<object, Fin<ImageSource>> Answers { get; init; }
-        internal Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictured { get; init; } = static _ => None;
+        internal Seq<Lifetime<ImageSource>> Retiring { get; init; }
+        internal Wake Wake { get; init; } = new Wake.Event();
+        internal int Starts { get; init; }
+        internal bool Slow { get; init; }
+        internal Option<NodaTime.Duration> LastFrame { get; init; }
     }
 
     private sealed record Binding(Shortcut Keys, Func<Held, Fin<(Held Next, Output Output)>> Struck) {
         internal Option<IO<Unit>> Released { get; init; }
     }
 
-    private sealed record Well(ItemPicture.Live Picture, SKSizeI Size, Option<SKRect> Seen) {
-        internal Option<(object Identity, SKSizeI Size, Fin<ImageSource> Image)> Shown { get; init; }
-        internal Option<EnvIO> Lease { get; init; }
-
-        internal bool Current => Shown.Exists(shown => shown.Size == Size && shown.Identity.Equals(Picture.Identity));
-
-        internal Well Laid(ItemPicture.Live picture, SKSizeI size, Option<SKRect> seen)
-            => (seen.IsSome && size == Size && picture.Identity.Equals(Picture.Identity)) switch {
-                true => this with { Picture = picture, Seen = seen },
-                false => new Well(picture, size, seen) { Shown = Shown },
-            };
+    private sealed record Well(ItemPicture.Live Picture, SKSizeI Pixels, SKRect Frame, SKRect Clip) {
+        internal (object Identity, SKSizeI Pixels) Key => (Picture.Identity, Pixels);
+        internal Option<((object Identity, SKSizeI Pixels) Key, EnvIO Scope)> Running { get; init; }
+        internal Option<((object Identity, SKSizeI Pixels) Key, Fin<Lifetime<ImageSource>> Result)> Shown { get; init; }
+        internal bool Current => Shown.Exists(shown => shown.Key.Equals(Key));
+        internal Option<Lifetime<ImageSource>> Image => Shown.Bind(static shown => shown.Result.ToOption());
     }
 
+    private readonly LivePicturePolicy _policy;
+    private readonly IScopedCache<(object Identity, SKSizeI Pixels), ImageSource> _pictures;
+    private volatile bool _disposed;
     private readonly IPaneHost _host;
     private readonly StateSource<SessionLayout> _layout;
     private readonly Interface<TState> _declared;
@@ -110,6 +118,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private InterfaceSession(IPaneHost host, StateSource<SessionLayout> layout, Interface<TState> declared, TimeProvider clock, Option<SynchronizationContext> context, Held held) {
         (_host, _layout, _declared, _clock, _context, _held, _epoch) = (host, layout, declared, clock, context, held, clock.GetTimestamp());
+        _policy = declared.LivePictures.IfNone(LivePicturePolicy.Default);
+        _pictures = new ConcurrentLruBuilder<(object Identity, SKSizeI Pixels), ImageSource>()
+            .WithCapacity(_policy.CacheCapacity).AsScopedCache().WithAtomicGetOrAdd().Build();
         _messages = declared.Messages | Messages.Of(typeof(Mount).Assembly);
         _timer = clock.CreateTimer(_ => Elapsed(), state: null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
     }
@@ -128,8 +139,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         => from checkd in IO.lift(() => declared.Checked)
            from stage in host.Stage
            from appearance in host.Appearance
-           from theme in Solved(checkd, appearance, None)
            from snapshot in store.Now
+           from theme in IO.lift(() => checkd.Theme(snapshot, Theme.Of(appearance)).Solved(appearance))
            from kept in layout.Read
            from context in IO.syncContext
            let session = new InterfaceSession<TState>(host, layout, checkd, clock, context, new Held(
@@ -138,25 +149,33 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                snapshot))
            from shown in session.Stepped(held => session.Reshown(held, held.State))
            from listened in host.Listen(session.Answered)
-           from snapshots in store.Changed.ReduceIO(unit, (_, next) => session.Posted(session.Stepped(held => session.Reshown(held with { Snapshot = next }, held.State))).Map(static _ => Reduced.Continue(unit))).Fork()
+           from snapshots in store.Changed.ReduceIO(unit, (_, next) => session.Posted(session.Stepped(held => session.Reshown(held with { Snapshot = next with { Hovered = held.State.Hovered } }, held.State))).Map(static _ => Reduced.Continue(unit))).Fork()
            from layouts in layout.Changed.ReduceIO(unit, (_, _) => session.Posted(layout.Read.Bind(read => session.Stepped(held => session.Reshown(held, held.State with { Layout = read.Head.IfNone(held.State.Layout) }))))
                .Map(static _ => Reduced.Continue(unit))).Fork()
            from _ in session._following.SwapIO(_ => Seq(snapshots, layouts))
            select session;
 
-    public void Dispose()
-        => ignore((
-            from following in _following.ValueIO
-            from cancelled in following.MapM(static fork => fork.Cancel)
-            from stopped in IO.lift(() => _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan))
-            from held in IO.lift(() => Volatile.Read(ref _held))
-            from released in (held.Question.Map(static question => question.Dismissed).ToSeq() + toSeq(held.Holding.Values).Map(static holding => holding.Released)).MapM(static effect => effect)
-            from ended in toSeq(held.Wells.Values).Choose(static well => well.Lease).MapM(static lease => IO.lift(() => lease.Source.Cancel()))
-            from applied in _host.Apply(held.Mount.Panes.Map(static PaneChange (pane) => new PaneChange.Closed(pane.Pane)))
-            from halted in _host.Run(frames: false)
-            from completed in _changes.Complete()
-            from disposed in IO.lift(fun(_timer.Dispose))
-            select unit).RunSafe());
+    public void Dispose() {
+        Held held;
+        lock (_gate) {
+            if (_disposed) return;
+            _disposed = true;
+            held = _held;
+        }
+        _timer.Dispose();
+        Seq<Well> wells = toSeq(held.Wells.Values);
+        wells.Choose(static well => well.Running).Iter(static running => running.Scope.Source.Cancel());
+        Seq<IO<Unit>> releasing = held.Question.Map(static question => question.Dismissed).ToSeq()
+            + held.Mount.Released
+            + toSeq(held.Holding.Values).Map(static holding => holding.Released);
+        (_following.Value.Map(static fork => fork.Cancel) + releasing
+            + Seq(_host.Apply(held.Mount.Panes.Map(static PaneChange (pane) => new PaneChange.Closed(pane.Pane))), _host.Run(frames: false)))
+            .Iter(static effect => ignore(effect.RunSafe()));
+        toSeq(held.Mount.Laid.Trees.Values).Iter(static tree => tree.Outlines.Dispose());
+        (held.Retiring + wells.Choose(static well => well.Image)).Iter(static image => image.Dispose());
+        ignore(_changes.Complete().RunSafe());
+        _pictures.Clear();
+    }
 
     // --- [STEPS]
 
@@ -181,8 +200,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     public IO<SKImage> Picture(Option<Key> region, float scale, Option<SKImage> behind = default)
         => from appearance in _host.Appearance
-           from theme in Solved(_declared, appearance, MotionLevel.None)
-           from mount in Mounted
+           from held in IO.lift(() => Volatile.Read(ref _held))
+           let mount = held.Mount
+           from theme in IO.lift(() => (_declared.Theme(held.Snapshot, Theme.Of(appearance)) with { Motion = MotionLevel.None }).Solved(appearance))
            let still = mount.Measured(mount.Stage, theme, Now).Next
            let window = still.Stage.Detached(region)
            let area = region.Bind(key => still.Stage.Regions.Find(held => held.Key == key)).Map(static held => held.Frame).IfNone(still.Stage.Bounds)
@@ -191,14 +211,11 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                    .Map(pane => (pane.Painting, SKRect.Create(pane.Frame.Location - area.Location, pane.Frame.Size), pane.Opacity))) { Behind = behind }, scale)
            select picture;
 
-    private static IO<SolvedTheme> Solved(Interface<TState> declared, HostAppearance appearance, Option<MotionLevel> motion)
-        => IO.lift(() => motion.Fold(declared.Theme(Theme.Of(appearance)), static (theme, level) => theme with { Motion = level }).Solved(appearance));
-
     private (PaneContent Pane, IO<Unit> Dismissed) Questioned<TAnswer>(Question<TAnswer> question, Snapshot<TAnswer> snapshot, TaskCompletionSource<Option<TAnswer>> answered, Held held) where TAnswer : notnull {
         IO<Unit> dismissed = IO.lift(() => ignore(answered.TrySetResult(None)));
         return (new PaneContent(s_question, new Place.Modal(), Tier.Modal, new View.Flex(PhysicalAxis.Vertical,
             new View.Text(question.Title) { Role = TypeRole.Title },
-            new Form<TAnswer>(snapshot, question.Groups) { Layout = held.State.Layout, Relaid = Relaid, Pictures = held.Pictured },
+            new Form<TAnswer>(snapshot, question.Groups) { Layout = held.State.Layout, Relaid = Relaid },
             new Strip<TAnswer>(Seq<Row<TAnswer>>(
                 Row.Run<TAnswer>(_messages.Write(held.Mount.Theme.Host.Format.Culture, "Cancel"), _ => dismissed),
                 Row.Run<TAnswer>(question.Accept.IfNone(() => _messages.Write(held.Mount.Theme.Host.Format.Culture, "OK")), state => snapshot.Refused.Keys.ToSeq().Head.Match(
@@ -219,15 +236,19 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             HostSignal.Received received => Stepped(held => Untaken(held, received.Event, held.Mount.Receive(received.Pane, received.Event, Now))),
             HostSignal.Staged staged => Stepped(held =>
                 from settled in Settled(held, held.Mount.Measured(staged.Stage, held.Mount.Theme, Now))
-                let released = Unheld(settled.Next, (_, _) => staged.Stage.Activity != Activity.Active)
+                let released = Unheld(staged.Stage.Activity == Activity.Active ? settled.Next : settled.Next with { Pending = None }, (_, _) => staged.Stage.Activity != Activity.Active)
                 select (released.Next, settled.Output.Combine(released.Output))).Map(static _ => false),
-            HostSignal.Appeared appeared => from theme in Solved(_declared, appeared.Appearance, None)
-                                            from stepped in Stepped(held => Settled(held, held.Mount.Measured(held.Mount.Stage, theme, Now)))
-                                            select false,
+            HostSignal.Appeared appeared => Stepped(held =>
+                _declared.Theme(held.Snapshot, Theme.Of(appeared.Appearance)).Solved(appeared.Appearance)
+                    .Bind(theme => Settled(held, held.Mount.Measured(held.Mount.Stage, theme, Now)))).Map(static _ => false),
             HostSignal.Pointed pointed => Show(state => state with { Spot = pointed.Spot }).Map(static _ => false),
-            HostSignal.Ticked ticked => Stepped(held => Settled(held, held.Mount.Advance(ticked.Target))).Map(static _ => false),
+            HostSignal.Ticked ticked => Stepped(held => Settled(held with {
+                Starts = 0,
+                Slow = held.Snapshot.Held.IsSome && held.LastFrame.Exists(prior => (ticked.Target - prior).TotalSeconds > 1d / 30d),
+                LastFrame = held.Snapshot.Held.IsSome ? Some(ticked.Target) : None,
+            }, held.Mount.Advance(ticked.Target))).Map(static _ => false),
             HostSignal.Closed closed => Stepped(held => (closed.Pane == s_tools, closed.Pane == s_question, closed.Pane == s_search) switch {
-                (true, _, _) when _declared.Collapses => Ran(held, Relaid(static layout => layout with { Panel = PanelState.Collapsed })),
+                (true, _, _) when _declared.Collapses => Ran(held, Relaid(static layout => layout with { Panel = PanelState.Closed })),
                 (true, _, _) => Ran(held, Relaid(identity)),
                 (false, true, _) => held.Question.Map(question => Ran(held, question.Dismissed)).IfNone(() => Unchanged(held)),
                 (false, false, true) => Reshown(held with { Search = None }, held.State),
@@ -240,42 +261,51 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private Fin<(Held Next, Output Output)> Untaken(Held held, InputEvent input, (Mount Next, Output Output) stepped)
         => from settled in Settled(held, stepped)
-           let released = Unheld(settled.Next, (_, modifiers) => modifiers != input.Modifiers)
+           let released = Unheld(settled.Next, (_, modifiers) => input is InputEvent.Unfocused || modifiers != input.Modifiers)
            from answered in (input, stepped.Output.Taken) switch {
-               (InputEvent.Pressed pressed, false) => Chorded(released.Next, pressed).IfNone(() => Unchanged(released.Next)),
+               (InputEvent.Pressed pressed, false) => Chorded(released.Next, pressed).IfNone(() => Unchanged(released.Next with { Pending = None })),
                (InputEvent.Released lifted, false) => released.Next.Holding.Find(Shortcut.Canonical(lifted.Key))
                    .Map(holding => Ran(released.Next with { Holding = released.Next.Holding.Remove(Shortcut.Canonical(lifted.Key)) }, holding.Released))
                    .IfNone(() => Unchanged(released.Next)),
-               (InputEvent.Pressed or InputEvent.Released, true)
+               (InputEvent.Pressed, true) => Unchanged(released.Next with { Pending = None }),
+               (InputEvent.Released, true)
                    or (InputEvent.Pointer or InputEvent.Hover or InputEvent.Scroll or InputEvent.Magnify or InputEvent.Rotate or InputEvent.Composed or InputEvent.Inserted
                        or InputEvent.Unfocused or InputEvent.Drop or InputEvent.Perform or InputEvent.Pasted or InputEvent.Picked, _) => Unchanged(released.Next),
            }
            select (answered.Next, settled.Output.Combine(released.Output).Combine(answered.Output));
 
     private Option<Fin<(Held Next, Output Output)>> Chorded(Held held, InputEvent.Pressed pressed)
-        => (held.Pending.Filter(pending => pending.Due >= Now && pending.Next.Struck(pressed.Key, pressed.Modifiers)).Map(pending => pending.Binding.Struck(held with { Pending = None }))
-            || Bindings(held, keys => (!held.Typing || !keys.Rests) && keys.Struck(pressed.Key, pressed.Modifiers)).Head
+        => (Shortcut.Canonical(pressed.Key) is ConsoleKey.Escape
+            ? Cancelled(held with { Pending = None })
+            : held.Pending.Filter(pending => pending.Due > Now && pending.Next.Struck(pressed.Key, pressed.Modifiers)).Map(pending => pending.Binding.Struck(held with { Pending = None }))
+            || Bindings(held, keys => (held.Mount.Keys.Entering.IsNone || !keys.Rests) && keys.Struck(pressed.Key, pressed.Modifiers)).Head
                 .Map(binding => binding.Keys switch {
                     Shortcut.Pressed { Then: var then } => then.Match(
                         Some: next => Unchanged(held with { Pending = Some((next, binding, Now + held.Mount.Waits.Chord)) }),
                         None: () => binding.Struck(held with { Pending = None })),
-                    Shortcut.Held => binding.Struck(held with {
+                    Shortcut.Held when pressed.Repeated || held.Holding.ContainsKey(Shortcut.Canonical(pressed.Key)) => Unchanged(held),
+                   Shortcut.Held => binding.Struck(held with {
                         Pending = None,
                         Holding = binding.Released.Fold(held.Holding, (holding, released) => holding.AddOrUpdate(Shortcut.Canonical(pressed.Key), (pressed.Modifiers, released))),
                     }),
                 })
-            || (pressed.Key is ConsoleKey.Escape, held.Search.IsSome, held.Question) switch {
-                (false, _, _) => None,
-                (true, true, _) => Some(Reshown(held with { Search = None }, held.State)),
-                (true, false, { IsSome: true } question) => question.Map(open => Ran(held, open.Dismissed)),
-                (true, false, _) => _declared.Panes.Rev().Find(pane => pane.Open.IsSome && Opened(held.Snapshot, pane)).Bind(static pane => pane.Open)
-                    .Map(open => Ran(held, open.Member.In(held.Snapshot).Write(EditPhase.Commit, value: false))),
-            })
+            )
             .Map(static struck => struck.Map(static done => (done.Next, done.Output with { Taken = true })));
+
+    private Option<Fin<(Held Next, Output Output)>> Cancelled(Held held)
+        => (held.Search.IsSome, held.Question) switch {
+            (true, _) => Some(Reshown(held with { Search = None }, held.State)),
+            (false, { IsSome: true } question) => question.Map(open => Ran(held, open.Dismissed)),
+            (false, _) => held.Snapshot.Targets.Head.Bind(head => _declared.Cancel(head, held.View,
+                    held.State.Hidden ? Some(Show(static state => state with { Hidden = false })) : None))
+                .Map(effect => Ran(held, effect))
+                || _declared.Panes.Rev().Find(pane => pane.Open.IsSome && Visible(held, pane) && Opened(held.Snapshot, pane))
+                    .Bind(static pane => pane.Open).Map(open => Ran(held, open.Member.In(held.Snapshot).Write(EditPhase.Commit, value: false))),
+        };
 
     private Seq<Binding> Bindings(Held held, Func<Shortcut, bool> struck)
         => _declared.Hide.Filter(struck).Map(keys => new Binding(keys, next => Reshown(next, next.State with { Hidden = !next.State.Hidden }))).ToSeq()
-            + _declared.Search.Filter(struck).Map(keys => new Binding(keys, next => Searched(next, _declared.Rows))).ToSeq()
+            + _declared.Search.Filter(struck).Map(keys => new Binding(keys, next => Searched(next, _declared.Rows(next.View)))).ToSeq()
             + toSeq(Interface<TState>.Within(_declared.Commands)
                     .Choose(row => (row.Key.Bind(held.State.Layout.Keys.Find).Map(static keys => (Keys: keys, Kept: true)) | row.Keys.Map(static keys => (Keys: keys, Kept: false)))
                         .Filter(bound => struck(bound.Keys))
@@ -309,46 +339,53 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     // --- [PANES]
 
-    private Fin<(Held Next, Output Output)> Reshown(Held held, SessionState state)
-        => from shown in held.Mount.Show(Panes(held, state), Now)
-           let focused = (state.Focused == held.State.Focused) switch {
-               true => (shown.Next, Output: Output.Empty),
-               false => shown.Next.Focus(state.Focused, Now),
-           }
-           select (held with { Mount = focused.Next, State = state }, shown.Output.Combine(focused.Output));
+    private Fin<(Held Next, Output Output)> Reshown(Held held, SessionState state) {
+        Held next = held with { State = state, Snapshot = held.Snapshot with { Hovered = state.Hovered } };
+        SolvedTheme solved = held.Mount.Theme;
+        Theme theme = _declared.Theme(next.Snapshot, Theme.Of(solved.Host));
+        Fin<SolvedTheme> chosen = theme == solved.Theme ? Fin.Succ(solved) : theme.Solved(solved.Host);
+        return from current in chosen
+               let stage = held.Mount.Laid with {
+                   Theme = current, Shaping = current.Host.Shaping,
+                   Pictures = state.Layout.Tool == held.State.Layout.Tool ? held.Mount.Laid.Pictures : [],
+               }
+               from shown in (held.Mount with { Laid = stage }).Show(Panes(next), Now)
+               let focused = state.Focused == held.State.Focused ? (Next: shown.Next, Output: Output.Empty) : shown.Next.Focus(state.Focused, Now)
+               select (next with { Mount = focused.Next }, shown.Output.Combine(focused.Output));
+    }
 
     private Fin<(Held Next, Output Output)> Searched(Held held, Seq<Row<TState>> rows) => Reshown(held with { Search = Some(("", rows)) }, held.State);
 
-    private Seq<PaneContent> Panes(Held held, SessionState state) {
-        Held shown = held with { Snapshot = Refusing(held) };
-        return state.Hidden switch {
-            true => [],
-            false => Received(shown.Snapshot, Tools(shown, state.Layout)
-                + _declared.Panes.Filter(pane => shown.Snapshot.Targets.Head.Exists(pane.Shown) && Opened(shown.Snapshot, pane) && _declared.Shows(pane, shown.Snapshot, state.Layout.Tool)).Map(pane => Kept(new PaneContent(
-                    new Key.Named(pane.Name),
-                    pane.Place,
-                    pane.Tier.IfNone(Tier.Card),
-                    new Form<TState>(shown.Snapshot, Interface<TState>.Grouped(pane.Groups)) { Layout = state.Layout, Relaid = Relaid, Arrangement = pane.Arrangement, Pictures = shown.Pictured }) {
-                    Width = pane.Width,
-                    Entrance = pane.Entrance,
-                    Captured = pane.Captured,
-                }, state.Layout))
-                + held.Toasts.IsEmpty switch {
-                    true => [],
-                    false => Seq(new PaneContent(s_notices, _declared.NoticesAt, Tier.Card,
-                        new Notices(held.Toasts, key => Stepped(next => Reshown(next with { Toasts = next.Toasts.Filter(toast => toast.Key != key) }, next.State)).Map(static _ => unit)))),
-                }
-                + held.Question.Map(static question => question.Pane).ToSeq()
-                + held.Search.Map(search => new PaneContent(s_search, new Place.Modal(), Tier.Menu, new Menu<TState>(Closing(search.Rows), Closing(shown.Snapshot, search.Rows)) {
-                    Query = Some(new Bound<string>(s_search, nameof(Interface<>.Search), Some(search.Query), edit => Stepped(next => Reshown(next with {
-                        Search = (edit.Phase == EditPhase.Cancel) switch {
-                            true => None,
-                            false => next.Search.Map(open => edit.Change(open.Query).Map(query => open with { Query = query }).IfFail(open)),
-                        },
-                    }, next.State)).Map(static _ => unit)) { Settable = true }),
-                    Preview = key => Recording(state.Layout, search.Rows, key),
-                })).ToSeq()),
-        };
+    private bool Visible(Held held, Pane<TState> pane)
+        => (!held.State.Hidden || pane.WhileHidden) && held.Snapshot.Targets.Head.Exists(head => pane.Shown(head, held.View))
+            && _declared.Shows(pane, held.Snapshot, held.State.Layout.Tool);
+
+    private Seq<PaneContent> Panes(Held held) {
+        Snapshot<TState> snapshot = Refusing(held);
+        SessionLayout layout = held.State.Layout;
+        Seq<Pane<TState>> visible = _declared.Panes.Filter(pane => Visible(held, pane)).Strict();
+        Seq<PaneContent> panes = visible.Filter(pane => Opened(snapshot, pane)).Map(pane => {
+            View content = new Form<TState>(snapshot, Interface<TState>.Grouped(pane.Groups)) {
+                Layout = layout, Relaid = Relaid, Arrangement = pane.Arrangement,
+            };
+            return Kept(new PaneContent(new Key.Named(pane.Name), pane.Place, pane.Tier.IfNone(Tier.Card),
+                held.State.Hidden ? content.WithState(StyleState.Inactive) : content) {
+                Width = pane.Width, Height = pane.Height, Entrance = pane.Entrance, Captured = pane.Captured,
+            }, layout);
+        });
+        return held.State.Hidden ? panes : Received(snapshot,
+            Tools(snapshot, layout, visible) + panes
+            + (held.Toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(s_notices, _declared.NoticesAt, Tier.Card,
+                new Notices(held.Toasts, key => Stepped(next => Reshown(next with { Toasts = next.Toasts.Filter(toast => toast.Key != key) }, next.State)).Map(static _ => unit)))))
+            + held.Question.Map(static question => question.Pane).ToSeq()
+            + held.Search.Map(search => new PaneContent(s_search, new Place.Modal(), Tier.Menu, new Menu<TState>(Closing(search.Rows), Closing(snapshot, search.Rows)) {
+                Query = Some(new Bound<string>(s_search, nameof(Interface<>.Search), Some(search.Query), edit => Stepped(next =>
+                    next.Search.Match(
+                        Some: open => edit.Phase == EditPhase.Cancel ? Reshown(next with { Search = None }, next.State)
+                            : edit.Change(open.Query).Bind(query => Reshown(next with { Search = Some(open with { Query = query }) }, next.State)),
+                        None: () => Unchanged(next))).Map(static _ => unit)) { Settable = true }),
+                Preview = key => Recording(layout, search.Rows, key),
+            })).ToSeq());
     }
 
     private Snapshot<TState> Refusing(Held held)
@@ -359,31 +396,22 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 select (open.Property.Key, unfit))),
         };
 
-    private Seq<PaneContent> Tools(Held shown, SessionLayout layout)
-        => (_declared.Tools.IsEmpty, _declared.Collapses ? layout.Panel : PanelState.Docked) switch {
-            (true, _) => Switching(shown.Snapshot, layout.Tool),
-            (false, var panel) => panel.Switch(
-                (Session: this, Shown: shown, Layout: layout),
-                docked: static held => Seq(new PaneContent(s_tools, held.Session._declared.ToolsAt, Tier.Panel, held.Session.Paneled(held.Shown, held.Layout)))
-                    + held.Session.Switching(held.Shown.Snapshot, held.Layout.Tool),
-                undocked: static held => Seq(held.Session.Kept(new PaneContent(s_tools, new Place.Floating(UnitPoint.Center) { Movable = true }, Tier.Panel, held.Session.Paneled(held.Shown, held.Layout)), held.Layout))
-                    + held.Session.Switching(held.Shown.Snapshot, held.Layout.Tool),
-                collapsed: static held => Seq(new PaneContent(s_tools, new Place.Beside(), Tier.Strip, new View.Flex(PhysicalAxis.Vertical,
-                    new EdgeHandle(held.Session.Bounded(new Key.Named(nameof(SessionLayout.Panel)), held.Layout.Panel, static (next, panel) => next with { Panel = panel }), Side.Near),
-                    new Strip<TState>(held.Session._declared.Shown(held.Shown.Snapshot).Map(tool => (Row<TState>)(Row.Run<TState>(tool.Name, _ =>
-                            held.Session.Relaid(next => next with { Tool = tool.Key, Panel = PanelState.Docked })) with { Icon = tool.Icon, Help = tool.Help }))
-                        + held.Session.Switches(held.Shown.Snapshot, held.Layout.Tool), held.Shown.Snapshot))))),
+    private Seq<PaneContent> Tools(Snapshot<TState> snapshot, SessionLayout layout, Seq<Pane<TState>> visible) {
+        PanelState panel = layout.Panel;
+        Seq<Row<TState>> switches = visible.Choose(static pane => pane.Open.Map(Row<TState> (open) => open with { Name = pane.Name }));
+        Seq<PaneContent> actions = switches.IsEmpty ? [] : [new PaneContent(s_switches, new Place.Beside(), Tier.Strip, new Strip<TState>(switches, snapshot))];
+        Seq<PaneContent> edge = _declared.Collapses && (panel == PanelState.Docked || panel == PanelState.Collapsed)
+            ? [new PaneContent(s_edge, new Place.Beside(), Tier.Strip,
+                new EdgeHandle(Bounded(new Key.Named(nameof(SessionLayout.Panel)), panel, static (next, value) => next with { Panel = value }), Side.Near))]
+            : [];
+        Place place = panel == PanelState.Undocked ? new Place.Floating(UnitPoint.Center) { Movable = true } : _declared.ToolsAt;
+        return panel switch {
+            var state when state == PanelState.Closed => [],
+            _ when _declared.Tools.IsEmpty => actions,
+            var state when state == PanelState.Collapsed && _declared.Collapses => edge + actions,
+            _ => Seq(Kept(new PaneContent(s_tools, place, Tier.Panel, Paneled(snapshot, layout)), layout)) + edge + actions,
         };
-
-    private Seq<PaneContent> Switching(Snapshot<TState> snapshot, Key tool)
-        => Switches(snapshot, tool) switch {
-            { IsEmpty: true } => [],
-            var switches => [new PaneContent(s_switches, new Place.Beside(), Tier.Strip, new Strip<TState>(switches, snapshot))],
-        };
-
-    private Seq<Row<TState>> Switches(Snapshot<TState> snapshot, Key tool)
-        => _declared.Panes.Filter(pane => snapshot.Targets.Head.Exists(pane.Shown) && _declared.Shows(pane, snapshot, tool))
-            .Choose(static pane => pane.Open.Map(Row<TState> (open) => open with { Name = pane.Name }));
+    }
 
     private Seq<PaneContent> Received(Snapshot<TState> snapshot, Seq<PaneContent> contents)
         => _declared.Dropped
@@ -391,15 +419,14 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 .Bind(static run => run.ToFin(Fault.Of(UIReason.Missing, typeof(TState))))))
             .Fold(contents, static (held, drop) => held.Map(content => content with { Content = content.Content with { Behavior = content.Content.Behavior with { Drop = drop } } }));
 
-    private ToolPanel<TState> Paneled(Held shown, SessionLayout layout) {
+    private ToolPanel<TState> Paneled(Snapshot<TState> snapshot, SessionLayout layout) {
         Key query = new Key.Named(nameof(SessionLayout.Queries)).Under(layout.Tool);
-        return new(_declared, shown.Snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), layout.Tool, static (next, tool) => next with { Tool = tool })) {
+        return new(_declared, snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), layout.Tool, static (next, tool) => next with { Tool = tool })) {
             Query = Some(new Bound<string>(query, nameof(SessionLayout.Queries), layout.Queries.Find(query),
                 edit => IO.lift(() => edit.From(layout.Queries.Find(query))).Bind(text => Relaid(next => next with { Queries = next.Queries.AddOrUpdate(query, text) }))) {
                 Settable = true,
             }),
             Layout = Some(Bounded(new Key.Named(nameof(SessionState.Layout)), layout, static (_, next) => next)),
-            Pictures = shown.Pictured,
         };
     }
 
@@ -415,7 +442,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private Bound<T> Bounded<T>(Key key, T value, Func<SessionLayout, T, SessionLayout> written) where T : notnull
         => new(key, key.Identifier, Some(value), edit => (edit.Phase == EditPhase.Commit) switch {
-            true => Relaid(layout => edit.Change(value).Map(next => written(layout, next)).IfFail(layout)),
+            true => IO.lift(() => edit.Change(value)).Bind(next => Relaid(layout => written(layout, next))),
             false => unitIO,
         }) {
             Settable = true,
@@ -453,94 +480,156 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     // --- [RUN]
 
-    private static Fin<(Held Next, Output Output)> Settled(Held held, (Mount Next, Output Output) stepped)
-        => (held with {
-            Mount = stepped.Next,
-            Typing = toSeq(stepped.Output.Changes.OfType<PaneChange.Entering>()).Last.Map(static entering => entering.Session.IsSome).IfNone(held.Typing),
-            State = (stepped.Next.Hovered == held.Mount.Hovered) switch {
-                true => held.State,
-                false => held.State with {
-                    Hovered = stepped.Next.Hovered.Map(static key => new Key.Path([key]).Segments).Bind(static path =>
-                        toSeq(s_properties.Filter(property => path.Window(property.Segments.Count).Any(run => run.SequenceEqual(property.Segments))).MaxItemsBy(static property => property.Segments.Count))
-                            .Head.Map(static property => property.Key)),
-                },
-            },
+    private static Fin<(Held Next, Output Output)> Settled(Held held, (Mount Next, Output Output) stepped) {
+        Mount mount = stepped.Next;
+        Option<Key> hover = mount.Pointers.Hover.Head == held.Mount.Pointers.Hover.Head ? held.State.Hovered : mount.Pointers.Hover.Head.Bind(path => {
+            Seq<Key> segments = new Key.Path(path).Segments;
+            return mount.Laid.Map.Owners(path).Choose(owner => owner.Part is Part.Choose choose
+                ? choose.Tiles(owner.Layout).Find(tile => path.StartsWith(tile.Layout.Path)).Map(static tile => tile.Key)
+                : None).Head
+                || s_properties.Find(property => segments.Window(property.Segments.Count).Any(run => run.SequenceEqual(property.Segments))).Map(static property => property.Key);
+        });
+        return (held with {
+            Mount = mount,
+            State = hover == held.State.Hovered ? held.State : held.State with { Hovered = hover },
+            Snapshot = hover == held.Snapshot.Hovered ? held.Snapshot : held.Snapshot with { Hovered = hover },
         }, stepped.Output);
+    }
 
     private IO<bool> Stepped(Func<Held, Fin<(Held Next, Output Output)>> step)
-        => from stepped in IO.lift(() => Locked(held => step(held).Bind(next => Refreshed(held, next))))
-           from applied in _host.Apply(stepped.Output.Changes)
-           from lifted in stepped.Output.Lifted.MapM(static lift => lift)
-           from carried in _host.Apply(lifted)
-           from ran in stepped.Output.Effects.MapM(static effect => effect)
-           from framed in _host.Run(stepped.Output.Wake is Wake.Frame)
-           from armed in IO.lift(() => _timer.Change(stepped.Output.Wake switch {
-               Wake.At at => NodaTime.Duration.Max(at.Due - Now, NodaTime.Duration.Zero).ToTimeSpan(),
-               Wake.Frame or Wake.Event => Timeout.InfiniteTimeSpan,
-           }, Timeout.InfiniteTimeSpan))
-           from posted in (stepped.Prior == stepped.Next.State) switch {
-               true => unitIO,
-               false => _changes.Post(stepped.Next.State),
-           }
-           select stepped.Output.Taken;
+        => IO.lift(() => Locked(held => step(held).Bind(next => _disposed ? Unchanged(held) : Refreshed(held, next))))
+            .Bind(stepped => _disposed ? IO.pure(false) :
+                from applied in _host.Apply(stepped.Output.Changes)
+                from lifted in stepped.Output.Lifted.MapM(static lift => lift)
+                from carried in _host.Apply(lifted)
+                from framed in _host.Run(stepped.Next.Wake is Wake.Frame)
+                from armed in IO.lift(() => _timer.Change(stepped.Next.Wake switch {
+                    Wake.At at => NodaTime.Duration.Max(at.Due - Now, NodaTime.Duration.Zero).ToTimeSpan(),
+                    Wake.Frame or Wake.Event => Timeout.InfiniteTimeSpan,
+                }, Timeout.InfiniteTimeSpan))
+                from posted in stepped.Prior == stepped.Next.State ? unitIO : _changes.Post(stepped.Next.State)
+                from ran in stepped.Output.Effects.MapM(static effect => effect)
+                select stepped.Output.Taken);
 
     private Fin<(Held Next, Output Output)> Refreshed(Held prior, (Held Next, Output Output) stepped) {
-        (Held leased, Seq<IO<Unit>> effects) = Leased(stepped.Next);
-        Output output = stepped.Output.Combine(Output.Empty with { Effects = effects });
-        return (leased.Answers == stepped.Next.Answers && toHashSet(leased.Mount.Laid.Unfit.Keys) == toHashSet(prior.Mount.Laid.Unfit.Keys)) switch {
-            true => (leased, output),
-            false => from shown in Reshown(leased, leased.State)
-                     let again = Leased(shown.Next)
-                     select (again.Next, output.Combine(shown.Output).Combine(Output.Empty with { Effects = again.Effects })),
-        };
+        Held next = stepped.Next;
+        bool changed = next.State.Hovered != prior.State.Hovered || next.Mount.Stage != prior.Mount.Stage || next.Mount.Laid.Unfit != prior.Mount.Laid.Unfit;
+        return (changed ? Reshown(next, next.State) : Unchanged(next))
+            .Bind(shown => Pictured(prior, shown.Next, stepped.Output.Combine(shown.Output)));
     }
 
-    private (Held Next, Seq<IO<Unit>> Effects) Leased(Held held) {
-        HashMap<Seq<Key>, Well> laid = HashMap<Seq<Key>, Well>().TryAddRange(held.Mount.Laid.Pictured.Map(at =>
-            (at.Path, held.Wells.Find(at.Path).Map(well => well.Laid(at.Picture, at.Size, at.Seen)).IfNone(() => new Well(at.Picture, at.Size, at.Seen)))));
-        HashMap<(object Identity, SKSizeI Size), Fin<ImageSource>> done = HashMap<(object Identity, SKSizeI Size), Fin<ImageSource>>()
-            .TryAddRange((toSeq(held.Wells.Values) + toSeq(laid.Values)).Choose(static well => well.Shown).Map(static shown => ((shown.Identity, shown.Size), shown.Image)));
-        HashMap<Seq<Key>, Well> shared = laid.Map(well => done.Find((well.Picture.Identity, well.Size)).Filter(_ => !well.Current)
-            .Map(image => well with { Shown = Some((well.Picture.Identity, well.Size, image)), Lease = None })
-            .IfNone(well));
-        Seq<EnvIO> ended = toSeq(held.Wells.Values).Choose(static well => well.Lease).Filter(lease => !shared.Exists((_, well) => well.Lease.Exists(kept => ReferenceEquals(kept, lease))));
-        Option<(Seq<Key> Path, Well Well, EnvIO Lease)> started = toSeq(toSeq(shared.AsIterable())
-                .Filter(static entry => entry.Value.Seen.IsSome && !entry.Value.Current)
-                .OrderBy(static entry => entry.Value.Shown.IsSome)
-                .ThenBy(static entry => entry.Value.Seen.Map(static seen => seen.Top).IfNone(0f))
-                .ThenBy(static entry => entry.Value.Seen.Map(static seen => seen.Left).IfNone(0f)))
-            .Head
-            .Filter(_ => !shared.Exists(static (_, well) => well.Lease.IsSome))
-            .Map(entry => (entry.Key, entry.Value, _context.Match(Some: static context => EnvIO.New(syncContext: context), None: static () => EnvIO.New())));
-        HashMap<Seq<Key>, Well> wells = started.Map(lease => shared.SetItem(lease.Path, lease.Well with { Lease = Some(lease.Lease) })).IfNone(shared);
-        HashMap<object, Fin<ImageSource>> answers = HashMap<object, Fin<ImageSource>>()
-            .TryAddRange(toSeq(wells.Values.OrderByDescending(static well => well.Current)).Choose(static well => well.Shown.Map(shown => (well.Picture.Identity, shown.Image))));
+    private Fin<(Held Next, Output Output)> Pictured(Held prior, Held held, Output output) {
+        Mount mount = held.Mount;
+        bool switched = prior.State.Layout.Tool != held.State.Layout.Tool;
+        HashMap<Seq<Key>, Well> laid = toHashMap(mount.Laid.Pictured.Map(at => {
+            Well well = new(at.Picture, at.Size, at.Frame, at.Clip);
+            Well next = switched ? well : held.Wells.Find(at.Path).Map(old => well with { Running = old.Running, Shown = old.Shown }).IfNone(well);
+            return (at.Path, next.Current || !_pictures.ScopedTryGet(next.Key, out Lifetime<ImageSource>? image)
+                ? next : next with { Shown = Some((next.Key, Fin.Succ(image))) });
+        }));
+        HashMap<Seq<Key>, Fin<ImageSource>> pictures = toHashMap(toSeq(laid.AsIterable()).Choose(entry =>
+            entry.Value.Shown.Map(shown => (entry.Key, shown.Result.Map(static lifetime => lifetime.Value)))));
+        Held ready = held with { Wells = laid };
+        return (pictures == mount.Laid.Pictures ? Unchanged(ready) :
+            (mount with { Laid = mount.Laid with { Pictures = pictures } }).Show(mount.Laid.Contents, Now)
+                .Map(shown => (Next: ready with { Mount = shown.Next }, shown.Output)))
+            .Map(shown => Scheduled(prior, held, shown.Next, output.Combine(shown.Output)))
+            .MapFail(error => {
+                toSeq(laid.AsIterable()).Choose(entry => entry.Value.Image.Filter(image =>
+                    !prior.Wells.Find(entry.Key).Bind(static well => well.Image).Exists(was => ReferenceEquals(was, image)))).Iter(static image => image.Dispose());
+                return error;
+            });
+    }
+
+    private (Held Next, Output Output) Scheduled(Held prior, Held incoming, Held held, Output output) {
+        Mount mount = held.Mount;
+        HitMap map = mount.Laid.Map;
+        bool dragging = held.Snapshot.Held.IsSome;
+        bool visible = mount.Stage.Activity != Activity.Hidden && !mount.Laid.Frames.IsEmpty;
+        bool slow = dragging && held.Slow && prior.Snapshot.Held == held.Snapshot.Held;
+        int starts = dragging && held.Snapshot.Held == prior.Snapshot.Held ? held.Starts : 0;
+        float margin = mount.Theme.Points(_policy.PrefetchMargin);
+        Option<SKPoint> pointer = mount.Pointers.Pointer.Bind(at => Pointers.Staged(map, at.Pane, at.At));
+        Option<Seq<Key>> capture = mount.Pointers.Capture.Map(static part => part.Owner);
+        Option<Seq<Key>> field = held.Snapshot.Held.Map(static key => new Key.Path([key]).Segments);
+        Seq<(Seq<Key> Path, Well Well)> wells = toSeq(held.Wells.AsIterable()).Map(static entry => (entry.Key, entry.Value)).Strict();
+        Seq<((object Identity, SKSizeI Pixels) Key, EnvIO Scope)> active = wells.Choose(static entry => entry.Well.Running).Strict();
+        HashSet<(object Identity, SKSizeI Pixels)> running = toHashSet(active.Map(static job => job.Key));
+        int room = visible ? int.Max(0, _policy.Concurrency - active.Count) : 0;
+        int budget = dragging ? int.Min(room, int.Max(0, _policy.DragBudget - starts)) : room;
+        Seq<(Seq<Key> Path, Well Well)> pending = room == 0 ? [] : toSeq(wells
+            .Filter(entry => !entry.Well.Current && entry.Well.Running.IsNone && !running.Contains(entry.Well.Key)
+                && entry.Well.Frame.IntersectsWith(SKRect.Inflate(entry.Well.Clip, margin, margin)) && Allowed(entry.Path))
+            .Select(entry => (Entry: entry, Rank: Rank(entry.Path, entry.Well), Distance: Distance(entry.Well.Frame)))
+            .OrderBy(static job => job.Rank).ThenBy(static job => job.Distance)
+            .ThenBy(static job => job.Entry.Well.Frame.Top).ThenBy(static job => job.Entry.Well.Frame.Left)
+            .Select(static job => job.Entry).DistinctBy(static job => job.Well.Key).Take(budget == int.MaxValue ? budget : budget + 1)).Strict();
+        Seq<(Seq<Key> Path, Well Well, EnvIO Scope)> started = pending.Take(budget).Map(entry => (entry.Path, entry.Well,
+            _context.Match(Some: static context => EnvIO.New(syncContext: context), None: static () => EnvIO.New()))).Strict();
+        Seq<IO<Unit>> cancelled = toSeq(incoming.Wells.Values).Choose(static well => well.Running)
+            .Filter(job => !active.Exists(other => ReferenceEquals(job.Scope, other.Scope)))
+            .Map(static job => IO.lift(fun(job.Scope.Source.Cancel)));
+        Seq<Lifetime<ImageSource>> retired = prior.Retiring + toSeq(prior.Wells.AsIterable()).Choose(entry =>
+            entry.Value.Image.Filter(image => !held.Wells.Find(entry.Key).Bind(static well => well.Image).Exists(next => ReferenceEquals(image, next))));
+        HashSet<ImageSource> drawn = retired.IsEmpty ? [] : toHashSet(mount.Panes.Bind(static pane => pane.Painting.Roots)
+            .Bind(static root => root.Preorder).Choose(static layout => layout.View.Case<View.Image>().Map(static image => image.Source)));
+        Wake wake = dragging && room > 0 && pending.Count > budget && _policy.DragBudget > 0
+            ? new Wake.Frame() : ReferenceEquals(mount, prior.Mount) ? prior.Wake : output.Wake;
         return (held with {
-                Wells = wells,
-                Answers = answers,
-                Pictured = (answers == held.Answers) switch {
-                    true => held.Pictured,
-                    false => live => answers.Find(live.Identity),
-                },
-            },
-            ended.Map(static lease => IO.lift(() => lease.Source.Cancel())) + started.Map(lease => Started(lease.Path, lease.Well, lease.Lease)).ToSeq());
+            Wake = wake,
+            Wells = held.Wells.AddOrUpdateRange(started.Map(job => (job.Path, job.Well with { Running = Some((job.Well.Key, job.Scope)) }))),
+            Retiring = retired.Filter(image => drawn.Contains(image.Value)).Strict(),
+            Starts = starts + started.Count,
+            Slow = slow,
+            LastFrame = dragging ? held.LastFrame : None,
+        }, output with {
+            Effects = cancelled + retired.Filter(image => !drawn.Contains(image.Value)).Map(static image => IO.lift(fun(image.Dispose)))
+                + started.Map(job => Started(job.Path, job.Well, job.Scope)) + output.Effects,
+        });
+
+        bool Allowed(Seq<Key> path) {
+            return !dragging || !path.Inits.Rev().Choose(map.Node)
+                .Filter(static node => node.View.Style.Role == Some(StyleRole.Field) || node.View.Spoken.Role == Some(AccessRole.Slider))
+                .Exists(node => slow || capture.Exists(owner => owner.StartsWith(node.Path) || path.StartsWith(owner))
+                    || field.Exists(key => !key.IsEmpty && new Key.Path(path).Segments.Window(key.Count).Any(run => run.SequenceEqual(key))));
+        }
+
+        int Rank(Seq<Key> path, Well well) => (well.Frame.IntersectsWith(well.Clip), pointer) switch {
+            (false, _) => 3,
+            (true, var at) when at.Exists(point => well.Frame.Contains(point) && well.Clip.Contains(point)) => 0,
+            (true, _) when capture.Exists(owner => owner.Head == path.Head) => 1,
+            _ => 2,
+        };
+
+        float Distance(SKRect frame) => pointer.Map(at => SKPoint.Distance(at, new SKPoint(frame.MidX, frame.MidY))).IfNone(0f);
     }
 
-    private IO<Unit> Started(Seq<Key> path, Well well, EnvIO lease)
-        => IO.liftVAsync(_ => well.Picture.Render(well.Size)
-                .Map(static image => Fin.Succ<ImageSource>(new ImageSource.Still(image)))
-                .Catch(static error => IO.pure(Fin.Fail<ImageSource>(error))).As()
-                .Bind(shown => Stepped(next => Landed(next, path, lease, shown)))
-                .Post()
-                .RunAsync(lease))
-            .Finally(IO.lift(fun(lease.Dispose)))
-            .Fork()
-            .Map(static _ => unit);
+    private IO<Unit> Started(Seq<Key> path, Well well, EnvIO scope)
+        => IO.liftVAsync(() => well.Picture.Render(well.Pixels).RunAsync(scope)).Try().Run().As()
+            .Bind(result => Posted(Stepped(held => Landed(held, path, scope, result))))
+            .Ensuring(IO.lift(fun(scope.Dispose))).Fork().Map(static _ => unit);
 
-    private static Fin<(Held Next, Output Output)> Landed(Held held, Seq<Key> path, EnvIO lease, Fin<ImageSource> image)
-        => (held.Wells.Find(path).Filter(well => well.Lease.Exists(kept => ReferenceEquals(kept, lease)))
-            .Map(well => held with { Wells = held.Wells.SetItem(path, well with { Shown = Some((well.Picture.Identity, well.Size, image)), Lease = None }) })
-            .IfNone(held), Output.Empty);
+    private Fin<(Held Next, Output Output)> Landed(Held held, Seq<Key> path, EnvIO scope, Fin<ImageSource> result) {
+        Option<((object Identity, SKSizeI Pixels) Key, EnvIO Scope)> running = held.Wells.Find(path)
+            .Bind(static well => well.Running).Filter(job => !_disposed && ReferenceEquals(job.Scope, scope));
+        return running.Match(
+            Some: job => {
+                Fin<Lifetime<ImageSource>> answer = result.Bind(image => Try.lift(() => _pictures.ScopedGetOrAdd(job.Key,
+                    static (_, source) => new Scoped<ImageSource>(source), image)).Run().MapFail(error => image.Using(_ => error)));
+                Well well = held.Wells[path];
+                bool current = well.Key.Equals(job.Key);
+                answer.ToOption().Filter(_ => !current).Iter(static lease => lease.Dispose());
+                return Unchanged(held with {
+                    Wells = held.Wells.SetItem(path, well with {
+                        Running = None, Shown = current ? Some((job.Key, answer)) : well.Shown,
+                    }),
+                });
+            },
+            None: () => {
+                result.Iter(static image => image.Dispose());
+                return Unchanged(held);
+            });
+    }
 
     private Fin<(SessionState Prior, Held Next, Output Output)> Locked(Func<Held, Fin<(Held Next, Output Output)>> step) {
         lock (_gate) {

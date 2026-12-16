@@ -1,4 +1,3 @@
-using QuikGraph;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -18,6 +17,31 @@ public closed record PlannedMember {
     public sealed record Shape(GeometryBase Geometry) : PlannedMember;
 
     public sealed record Instance(string Definition, Transform Xform) : PlannedMember;
+
+    internal IO<(GeometryBase Geometry, ObjectAttributes Attributes)> In(RhinoDoc doc, int index)
+        => from geometry in this switch {
+               Shape shape => IO.pure(shape.Geometry),
+               Instance instance => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(instance.Definition), index, instance.Definition))
+                   .Bind(found => use(() => new InstanceReferenceGeometry(found.Id, instance.Xform))).Map(static GeometryBase (made) => made),
+           }
+           from defaults in use(doc.CreateDefaultAttributes)
+           from attributes in Products.Retained(defaults, EditStage.InPlace<ObjectAttributes>().Apply(defaults, Attributes))
+           select (geometry, attributes);
+
+    internal Fin<bool> Matches(InstanceDefinitionTable table, Point3d origin, RhinoObject stored) {
+        Vector3d offset = Point3d.Origin - origin;
+        bool held = EditStage.Held(stored.Attributes, Attributes);
+        using GeometryBase? translated = held && this is Shape source && origin != Point3d.Origin ? source.Geometry.DuplicateShallow() : null;
+        return (held, this, stored.Geometry) switch {
+            (false, _, _) => false,
+            (true, Instance instance, InstanceReferenceGeometry reference) => table.Find(instance.Definition)?.Id == reference.ParentIdefId
+                && Transform.Translation(offset) * instance.Xform == reference.Xform,
+            (true, Instance, _) => false,
+            (true, Shape shape, var live) when origin == Point3d.Origin => GeometryBase.GeometryEquals(shape.Geometry, live),
+            (true, Shape, var live) => Conversions.Required(translated).Bind(copy => Fault.Unless(copy.Translate(offset), RhinoReason.Declined, origin)
+                .Map(_ => GeometryBase.GeometryEquals(copy, live))),
+        };
+    }
 }
 
 public closed record PlannedDefinition(DefinitionMetadata Metadata) {
@@ -26,7 +50,7 @@ public closed record PlannedDefinition(DefinitionMetadata Metadata) {
             Embedded embedded => embedded.Members.Choose(static member => member switch {
                 PlannedMember.Instance { Definition: var nested } => Some(nested),
                 PlannedMember.Shape => None,
-            }),
+            }).Strict(),
             FromFile => [],
         };
 
@@ -56,141 +80,112 @@ public static class Plans {
         => Planned(doc, definitions, prune).Bind(static edits => edits.MapM(static edit => edit.Write)).Map(RowChanges.All).OnMainThread;
 
     private static IO<Seq<(RowPlan<InstanceDefinition, PlannedDefinition> Step, IO<RowChanges> Write)>> Planned(RhinoDoc doc, Seq<PlannedDefinition> planned, Option<Prune> prune)
-        => from rows in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)).Filter(static row => !row.IsReference).Strict())
-           from steps in IO.lift(
-               from unique in Conversions.Unique(planned, static spec => spec.Metadata.Name, StringComparer.OrdinalIgnoreCase)
-               from ordered in Ordered(unique)
-               from matched in RowPlan.Of(rows, ordered, static row => row.Name, static spec => spec.Metadata.Name, StringComparer.OrdinalIgnoreCase, prune)
-               select matched)
-           from nesting in DefinitionGraph.Read(doc)
-           from written in steps.MapM(step => Pending(doc, step).Map(write => write.Map(held => (Step: step, Write: held))))
-           let placed = planned.Bind(static spec => spec.Nested).ToHashSet(StringComparer.OrdinalIgnoreCase)
-           let stale = toHashMap(steps.Choose(step => step switch {
-               RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove when !placed.Contains(remove.Row.Name) => Some((remove.Row.Id, remove)),
-               RowPlan<InstanceDefinition, PlannedDefinition>.Remove or RowPlan<InstanceDefinition, PlannedDefinition>.Create
-                   or RowPlan<InstanceDefinition, PlannedDefinition>.Change or RowPlan<InstanceDefinition, PlannedDefinition>.Order => None,
-           }))
-           let rewritten = prune == Some(Prune.Purge)
-               ? HashSet<Guid>()
-               : toHashSet(steps.Choose(static step => step switch {
-                   RowPlan<InstanceDefinition, PlannedDefinition>.Change { Row: var row, Spec: PlannedDefinition.Embedded } => Some(row.Id),
-                   RowPlan<InstanceDefinition, PlannedDefinition>.Change or RowPlan<InstanceDefinition, PlannedDefinition>.Create
-                       or RowPlan<InstanceDefinition, PlannedDefinition>.Remove or RowPlan<InstanceDefinition, PlannedDefinition>.Order => None,
-               }))
-           let removed = nesting.Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find)
-               .Map(remove => (Step: (RowPlan<InstanceDefinition, PlannedDefinition>)remove, Write: Removed(doc, remove).Map(static row => new RowChanges { Removed = [row] })))
-           select (written.Somes() + removed).Strict();
-
-    private static IO<Option<IO<RowChanges>>> Pending(RhinoDoc doc, RowPlan<InstanceDefinition, PlannedDefinition> step)
-        => step switch {
-            RowPlan<InstanceDefinition, PlannedDefinition>.Create { Spec: var spec } =>
-                IO.pure(Some(Written(doc, spec, Put(doc, None, spec)).Map(static row => new RowChanges { Created = [row] }))),
-            RowPlan<InstanceDefinition, PlannedDefinition>.Change { Row: var row, Spec: var spec } =>
-                from stored in Stored(doc.InstanceDefinitions, row, spec)
-                from metadata in IO.lift(() => DefinitionMetadata.Of(row))
-                select Conversions.Present(!stored || metadata != spec.Metadata, Written(doc, spec, Changed(doc, row, spec, stored)).Map(static changed => new RowChanges { Changed = [changed] })),
-            RowPlan<InstanceDefinition, PlannedDefinition>.Remove or RowPlan<InstanceDefinition, PlannedDefinition>.Order => IO.pure(Option<IO<RowChanges>>.None),
-        };
-
-    // --- [ORDER]
-
-    private static Fin<Seq<PlannedDefinition>> Ordered(Seq<PlannedDefinition> planned) {
-        ILookup<string, PlannedDefinition> parents = planned.Bind(static row => row.Nested.Map(nested => (Nested: nested, Parent: row)))
-            .ToLookup(static pair => pair.Nested, static pair => pair.Parent, StringComparer.OrdinalIgnoreCase);
-        return planned.ToBidirectionalGraph(row => parents[row.Metadata.Name].Select(parent => new SEquatableEdge<PlannedDefinition>(row, parent)), allowParallelEdges: false)
-            .SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle.Map(static row => row.Metadata.Name).Strict()));
-    }
+        => (from rows in IO.lift(() => Conversions.Rows(doc.InstanceDefinitions.GetList(ignoreDeleted: true)))
+            let names = StringComparer.OrdinalIgnoreCase
+            from unique in IO.lift(Conversions.Unique(planned, static spec => spec.Metadata.Name, names))
+            let references = unique.ToDictionary(static spec => spec.Metadata.Name, static spec => spec.Nested, names)
+            from ordered in IO.lift(RowPlan.Ordered(unique, static spec => spec.Metadata.Name, spec => references[spec.Metadata.Name], names))
+            let available = rows.Map(static row => row.Name).Concat(references.Keys).ToHashSet(names)
+            from valid in IO.lift(ordered.Traverse(spec => spec switch {
+                PlannedDefinition.Embedded embedded => Products.Each(embedded.Members, (member, index) => member switch {
+                    PlannedMember.Instance instance => Fault.Unless(available.Contains(instance.Definition), RhinoReason.Missing, instance.Definition, index)
+                        .Bind(_ => Fault.Unless(instance.Xform.IsValid, RhinoReason.Invalid, instance.Xform, index)),
+                    PlannedMember.Shape shape => Fault.Unless(shape.Geometry.IsValidWithLog(out string log), RhinoReason.Invalid, log, index),
+                }).Map(static _ => unit),
+                PlannedDefinition.FromFile source => source.Paths.Beside(doc, source.Path).Map(static _ => unit),
+            }).As())
+            let steps = RowPlan.Matched(rows.Filter(static row => !row.IsReference), ordered, static row => row.Name, static spec => spec.Metadata.Name, names, prune)
+            from writes in steps.MapM(step => step switch {
+                RowPlan<InstanceDefinition, PlannedDefinition>.Create create => IO.pure(Some((Step: step,
+                    Write: Put(doc, None, create.Spec).Map(static row => new RowChanges { Created = [ComponentIdentity.Of(row)] })))),
+                RowPlan<InstanceDefinition, PlannedDefinition>.Change change => Stored(doc.InstanceDefinitions, change.Row, change.Spec).Map(stored =>
+                    Conversions.Present(!stored || DefinitionMetadata.Of(change.Row) != change.Spec.Metadata,
+                        (Step: step, Write: Changed(doc, change.Row, change.Spec, stored)))),
+                RowPlan<InstanceDefinition, PlannedDefinition>.Remove or RowPlan<InstanceDefinition, PlannedDefinition>.Order =>
+                    IO.pure(Option<(RowPlan<InstanceDefinition, PlannedDefinition> Step, IO<RowChanges> Write)>.None),
+            })
+            let pending = writes.Somes().Strict()
+            let removed = prune.ToSeq().Bind(mode => {
+                System.Collections.Generic.HashSet<string> placed = references.Values.SelectMany(static nested => nested).ToHashSet(names);
+                HashSet<Guid> retained = toHashSet(ordered.OfType<PlannedDefinition.Embedded>().SelectMany(static spec => spec.Members)
+                    .OfType<PlannedMember.Shape>().Select(static member => member.Geometry).OfType<InstanceReferenceGeometry>().Select(static geometry => geometry.ParentIdefId));
+                HashMap<Guid, RowPlan<InstanceDefinition, PlannedDefinition>.Remove> stale = toHashMap(steps.OfType<RowPlan<InstanceDefinition, PlannedDefinition>.Remove>()
+                    .Where(remove => !placed.Contains(remove.Row.Name) && !retained.Contains(remove.Row.Id)).Select(static remove => (remove.Row.Id, remove)));
+                HashSet<Guid> rewritten = mode == Prune.Purge ? [] : toHashSet(pending.Map(static write => write.Step)
+                    .OfType<RowPlan<InstanceDefinition, PlannedDefinition>.Change>().Where(static change => change.Spec is PlannedDefinition.Embedded).Select(static change => change.Row.Id));
+                return stale.IsEmpty ? Seq<RowPlan<InstanceDefinition, PlannedDefinition>.Remove>() : DefinitionGraph.Of(rows).Removable(toHashSet(stale.Keys), rewritten).Choose(stale.Find);
+            })
+            select (pending + removed.Map(remove => (Step: (RowPlan<InstanceDefinition, PlannedDefinition>)remove, Write: Removed(doc, remove)))).Strict()).OnMainThread;
 
     // --- [CHANGES]
 
-    private static IO<ComponentIdentity> Written(RhinoDoc doc, PlannedDefinition planned, IO<Unit> write)
-        => write.Bind(_ => IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(planned.Metadata.Name), subject: planned.Metadata.Name).Map(ComponentIdentity.Of)));
+    private static IO<RowChanges> Changed(RhinoDoc doc, InstanceDefinition live, PlannedDefinition spec, bool stored)
+        => from row in stored ? IO.pure(live) : Put(doc, Some(live), spec)
+           let metadata = spec.Metadata
+           from named in unless(DefinitionMetadata.Of(row) == metadata, Products.Accepted(() => doc.InstanceDefinitions.Modify(
+               row, metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription), quiet: true))).As()
+           select new RowChanges { Changed = [ComponentIdentity.Of(row)] };
 
-    private static IO<Unit> Changed(RhinoDoc doc, InstanceDefinition live, PlannedDefinition planned, bool stored)
-        => from written in unless(stored, Put(doc, Some(live), planned)).As()
-           from held in IO.lift(Conversions.Required(doc.InstanceDefinitions.Find(planned.Metadata.Name), subject: planned.Metadata.Name))
-           from metadata in IO.lift(() => DefinitionMetadata.Of(held))
-           from named in when(metadata != planned.Metadata, Products.Accepted(() => doc.InstanceDefinitions.Modify(
-               held, planned.Metadata.Name, Conversions.Unset(planned.Metadata.Description), Conversions.Unset(planned.Metadata.Url), Conversions.Unset(planned.Metadata.UrlDescription), quiet: true))).As()
-           select unit;
-
-    private static IO<Unit> Put(RhinoDoc doc, Option<InstanceDefinition> live, PlannedDefinition planned)
-        => (planned, Linked: live.Filter(static row => row.IsLinkedType)) switch {
-            (PlannedDefinition.Embedded embedded, var linked) =>
-                (from freed in linked.Traverse(row => Products.Accepted(() => doc.InstanceDefinitions.DestroySourceArchive(row, quiet: true))).As()
-                 from members in embedded.Members.Map((member, index) => Owned(doc, member, index)).MapM(static owned => owned)
-                 from added in Products.Accepted(() => doc.InstanceDefinitions.Add(
-                     embedded.Metadata.Name, Conversions.Unset(embedded.Metadata.Description), Conversions.Unset(embedded.Metadata.Url), Conversions.Unset(embedded.Metadata.UrlDescription),
-                     embedded.BasePoint, members.Map(static member => member.Geometry), members.Map(static member => member.Attributes), live.IsSome) >= 0)
-                 select unit).Bracket(),
-            (PlannedDefinition.FromFile source, var linked) => linked.Match(
+    private static IO<InstanceDefinition> Put(RhinoDoc doc, Option<InstanceDefinition> live, PlannedDefinition planned) {
+        InstanceDefinitionTable table = doc.InstanceDefinitions;
+        DefinitionMetadata metadata = planned.Metadata;
+        Option<InstanceDefinition> linked = live.Filter(static row => row.IsLinkedType);
+        return planned switch {
+            PlannedDefinition.Embedded embedded =>
+                (from members in embedded.Members.Map((member, index) => member.In(doc, index)).MapM(static owned => owned)
+                 from freed in linked.Traverse(row => Products.Accepted(() => table.DestroySourceArchive(row, quiet: true))).As()
+                 from index in IO.lift(() => Conversions.Present(table.Add(
+                     metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
+                     embedded.BasePoint, members.Map(static member => member.Geometry), members.Map(static member => member.Attributes), live.IsSome))
+                     .ToFin(Fault.Of(RhinoReason.Declined, metadata.Name)))
+                 from row in IO.lift(Conversions.Required(table[index], subject: metadata.Name))
+                 select row).Bracket(),
+            PlannedDefinition.FromFile source => linked.Match(
                 Some: row =>
                     from relinked in Links.Relink(doc, row, source.Path, source.Update, source.Layers, source.Paths)
                     from skipped in IO.lift(() => { row.SkipNestedLinkedDefinitions = source.SkipNested; })
-                    from reloaded in Products.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(row))
-                    select reloaded,
-                None: () => Created(doc, source, live.IsSome ? InstanceDefinitionNameConflictResolution.Redefine : InstanceDefinitionNameConflictResolution.KeepCurrent)),
+                    from reloaded in Products.Accepted(() => table.RefreshLinkedBlock(row))
+                    select row,
+                None: () =>
+                    from index in IO.lift(() => Conversions.Required(Conversions.Present(table.CreateFromFile(
+                        source.Path.To(), metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
+                        source.Update, source.Layers, live.IsSome ? InstanceDefinitionNameConflictResolution.Redefine : InstanceDefinitionNameConflictResolution.KeepCurrent, source.SkipNested)),
+                        subject: source.Path))
+                    from made in IO.lift(Conversions.Required(table[index], subject: source.Path))
+                    from named in IO.lift(Fault.Unless(string.Equals(made.Name, metadata.Name, StringComparison.OrdinalIgnoreCase), RhinoReason.Taken, (source.Path, made.Name)))
+                    from relative in when(made.IsLinkedType && PathStyle.Of(made) != source.Paths, Links.Relink(doc, made, source.Path, source.Update, source.Layers, source.Paths)).As()
+                    select made),
         };
+    }
 
-    private static IO<Unit> Created(RhinoDoc doc, PlannedDefinition.FromFile source, InstanceDefinitionNameConflictResolution conflict)
-        => from index in IO.lift(() => Conversions.Required(Conversions.Present(doc.InstanceDefinitions.CreateFromFile(
-               source.Path.To(), source.Metadata.Name, Conversions.Unset(source.Metadata.Description), Conversions.Unset(source.Metadata.Url), Conversions.Unset(source.Metadata.UrlDescription),
-               source.Update, source.Layers, conflict, source.SkipNested)), subject: source.Path))
-           from made in IO.lift(Conversions.Required(doc.InstanceDefinitions[index], subject: source.Path))
-           from named in IO.lift(Fault.Unless(string.Equals(made.Name, source.Metadata.Name, StringComparison.OrdinalIgnoreCase), RhinoReason.Taken, (source.Path, made.Name)))
-           from relative in when(source.Paths == PathStyle.Relative, Links.Relink(doc, made, source.Path, source.Update, source.Layers, source.Paths)).As()
-           select unit;
-
-    private static IO<ComponentIdentity> Removed(RhinoDoc doc, RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove)
-        => from held in IO.lift(() => ComponentIdentity.Of(remove.Row))
-           from removed in Products.Accepted(() => remove.Prune.Switch(
-               (Table: doc.InstanceDefinitions, remove.Row.Index),
-               delete: static state => state.Table.Delete(state.Index, deleteReferences: false, quiet: true),
-               purge: static state => state.Table.Purge(state.Index)))
-           select held;
+    private static IO<RowChanges> Removed(RhinoDoc doc, RowPlan<InstanceDefinition, PlannedDefinition>.Remove remove)
+        => IO.lift(() => {
+            ComponentIdentity identity = ComponentIdentity.Of(remove.Row);
+            return Fault.Unless(remove.Prune.Switch(
+                (Table: doc.InstanceDefinitions, remove.Row.Index),
+                delete: static state => state.Table.Delete(state.Index, deleteReferences: false, quiet: true),
+                purge: static state => state.Table.Purge(state.Index)), RhinoReason.Declined, identity)
+                .Map(_ => new RowChanges { Removed = [identity] });
+        });
 
     // --- [COMPARISON]
 
     private static IO<bool> Stored(InstanceDefinitionTable table, InstanceDefinition live, PlannedDefinition planned)
         => planned switch {
-            PlannedDefinition.Embedded embedded =>
-                from comparable in IO.lift(() => !live.IsLinkedType && live.ObjectCount == embedded.Members.Count)
-                from pairs in IO.lift(() => comparable ? embedded.Members.Zip(Conversions.Rows(live.GetObjects())) : [])
-                from same in pairs.FoldM(comparable, (held, pair) => held ? Same(table, pair.First, embedded.BasePoint, pair.Second) : IO.pure(value: false))
-                select same,
+            PlannedDefinition.Embedded embedded => IO.lift(() => {
+                bool comparable = !live.IsLinkedType && live.ObjectCount == embedded.Members.Count;
+                Seq<RhinoObject> members = comparable ? Conversions.Rows(live.GetObjects()) : [];
+                return comparable && members.Count == embedded.Members.Count
+                    ? embedded.Members.Zip(members, (member, row) => member.Matches(table, embedded.BasePoint, row))
+                        .Find(static result => !result.Exists(static same => same)).IfNone(Fin.Succ(true))
+                    : Fin.Succ(false);
+            }),
             PlannedDefinition.FromFile source => IO.lift(() =>
                 live.UpdateType == source.Update
                 && string.Equals(live.SourceArchive, source.Path.To(), StringComparison.Ordinal)
                 && (source.Update is not InstanceDefinitionUpdateType.Linked || live.LayerStyle == source.Layers)
                 && live.SkipNestedLinkedDefinitions == source.SkipNested
-                && (source.Paths == PathStyle.Absolute || PathStyle.Of(live) == source.Paths)
+                && (!live.IsLinkedType || PathStyle.Of(live) == source.Paths)
                 && !live.ArchiveFileStatus.Outdated),
         };
-
-    private static IO<bool> Same(InstanceDefinitionTable table, PlannedMember planned, Point3d basePoint, RhinoObject stored)
-        => EditStage.Held(stored.Attributes, planned.Attributes)
-            ? Shaped(table, planned, None).Match(
-                Succ: shape =>
-                    (from geometry in shape
-                     from placed in basePoint == Point3d.Origin ? IO.pure(geometry) : use(() => geometry.DuplicateShallow())
-                     from moved in unless(ReferenceEquals(placed, geometry), Products.Accepted(() => placed.Translate(Point3d.Origin - basePoint))).As()
-                     select GeometryBase.GeometryEquals(placed, stored.Geometry)).Bracket(),
-                Fail: static _ => IO.pure(value: false))
-            : IO.pure(value: false);
-
-    // --- [MEMBERS]
-
-    private static Fin<IO<GeometryBase>> Shaped(InstanceDefinitionTable table, PlannedMember member, Option<int> index)
-        => member switch {
-            PlannedMember.Shape { Geometry: var geometry } => IO.pure(geometry),
-            PlannedMember.Instance nested => Conversions.Required(table.Find(nested.Definition), index, nested.Definition)
-                .Map(found => use(() => new InstanceReferenceGeometry(found.Id, nested.Xform)).Map(static GeometryBase (made) => made)),
-        };
-
-    private static IO<(GeometryBase Geometry, ObjectAttributes Attributes)> Owned(RhinoDoc doc, PlannedMember member, int index)
-        => from shape in IO.lift(() => Shaped(doc.InstanceDefinitions, member, index))
-           from geometry in shape
-           from defaults in use(doc.CreateDefaultAttributes)
-           from attributes in EditStage.InPlace<ObjectAttributes>().Apply(defaults, member.Attributes)
-           select (geometry, attributes);
 }

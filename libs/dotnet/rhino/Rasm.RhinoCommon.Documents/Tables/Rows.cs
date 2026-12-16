@@ -1,6 +1,8 @@
 using System.Collections.Generic;
+using QuikGraph;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
 using Rhino.FileIO;
@@ -18,6 +20,10 @@ public closed record ComponentRef<T> where T : ModelComponent {
 
     private static ModelComponentType Kind { get; } = ManifestTable.GetModelComponentTypeFromGenericType<T>();
 
+    public static IEqualityComparer<string> Names { get; } = EqualityComparer<string>.Create(
+        static (left, right) => string.Equals(left, right, StringComparison.Ordinal) || new NameHash(left, Guid.Empty, Kind) == new NameHash(right, Guid.Empty, Kind),
+        static name => new NameHash(name, Guid.Empty, Kind).GetHashCode());
+
     public IO<T> Find(RhinoDocCommonTable<T> table, bool deleted = false)
         => IO.lift(() => (this switch {
             ById { Id: var id } => Optional(table.Document.Manifest.FindId<T>(id)),
@@ -25,26 +31,16 @@ public closed record ComponentRef<T> where T : ModelComponent {
             ByName { Name: var name } => Fault.Unless(
                     ModelComponent.ModelComponentTypeRequiresUniqueName(Kind) && !ModelComponent.ModelComponentTypeIncludesParent(Kind), RhinoReason.Unsupported, Kind)
                 .Map(_ => Optional(table.Document.Manifest.FindName<T>(name, Guid.Empty))),
-        })
-            .Bind(found => found.Filter(row => deleted || !row.IsDeleted).ToFin(Fault.Of(RhinoReason.Missing, (Address: this, Kind)))));
+        }).Bind(found => found.Filter(row => deleted || !row.IsDeleted).ToFin(Fault.Of(RhinoReason.Missing, (Address: this, Kind)))));
 
-    internal IO<T> OrAdded(IO<T> found, Func<string, IO<T>> add)
+    internal IO<T> Put(IO<T> lookup, Func<T, IO<T>> change, Func<string, IO<T>> create)
         => this switch {
-            ByName { Name: var name } => found | @catch(
-                    static error => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing),
-                    _ => add(name)),
-            ById or ByIndex => found,
+            ById or ByIndex => lookup.Bind(change),
+            ByName name => (lookup.Map(static row => Some(row))
+                | @catch(static error => error.Count is 1 && error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason == Some(RhinoReason.Missing),
+                    static _ => IO.pure(Option<T>.None)))
+                .Bind(found => found.Match(Some: change, None: () => create(name.Name))),
         };
-}
-
-public static class ComponentRef {
-    public static IEqualityComparer<string> Names<T>() where T : ModelComponent {
-        Lazy<bool> ignoresCase = new(static () => ModelComponent.ModelComponentTypeIgnoresCase(ManifestTable.GetModelComponentTypeFromGenericType<T>()));
-        return EqualityComparer<string>.Create(
-            (left, right) => string.Equals(left, right, StringComparison.Ordinal)
-                || new NameHash(left, Guid.Empty, ignoresCase.Value) == new NameHash(right, Guid.Empty, ignoresCase.Value),
-            name => new NameHash(name, Guid.Empty, ignoresCase.Value).GetHashCode());
-    }
 }
 
 public sealed record ComponentIdentity(Guid Id, ModelComponentType Type) {
@@ -89,12 +85,25 @@ public sealed record RowChanges {
 public static class RowPlan {
     public static Fin<Seq<RowPlan<TRow, TSpec>>> Of<TRow, TSpec>(
         Seq<TRow> rows, Seq<TSpec> specs, Func<TRow, string> rowKey, Func<TSpec, string> key, IEqualityComparer<string> names, Option<Prune> prune)
-        => from wanted in Conversions.Unique(specs, key, names)
-           let held = rows.ToLookup(rowKey, names)
-           let keys = wanted.Map(key).ToHashSet(names)
-           select (wanted.Map(spec => toSeq(held[key(spec)]).Head.Match<RowPlan<TRow, TSpec>>(
-                   Some: row => new RowPlan<TRow, TSpec>.Change(row, spec),
-                   None: () => new RowPlan<TRow, TSpec>.Create(spec)))
-               + prune.ToSeq().Bind(removal => toSeq(held).Bind(named => toSeq(named.Skip(keys.Contains(named.Key) ? 1 : 0)))
-                   .Map<RowPlan<TRow, TSpec>>(row => new RowPlan<TRow, TSpec>.Remove(row, removal)))).Strict();
+        => Conversions.Unique(specs, key, names).Map(unique => Matched(rows, unique, rowKey, key, names, prune));
+
+    internal static Seq<RowPlan<TRow, TSpec>> Matched<TRow, TSpec>(
+        Seq<TRow> rows, Seq<TSpec> specs, Func<TRow, string> rowKey, Func<TSpec, string> key, IEqualityComparer<string> names, Option<Prune> prune) {
+        ILookup<string, TRow> held = rows.ToLookup(rowKey, names);
+        Seq<(string Key, TSpec Spec)> wanted = specs.Map(spec => (key(spec), spec)).Strict();
+        Seq<RowPlan<TRow, TSpec>> writes = wanted.Map(item => toSeq(held[item.Key]).Head.Match<RowPlan<TRow, TSpec>>(
+            Some: row => new RowPlan<TRow, TSpec>.Change(row, item.Spec),
+            None: () => new RowPlan<TRow, TSpec>.Create(item.Spec)));
+        return (writes + prune.ToSeq().Bind(removal => {
+            System.Collections.Generic.HashSet<string> keys = wanted.Map(static item => item.Key).ToHashSet(names);
+            return toSeq(held).Bind(group => toSeq(group.Skip(keys.Contains(group.Key) ? 1 : 0)))
+                .Map<RowPlan<TRow, TSpec>>(row => new RowPlan<TRow, TSpec>.Remove(row, removal));
+        })).Strict();
+    }
+
+    internal static Fin<Seq<T>> Ordered<T>(Seq<T> rows, Func<T, string> key, Func<T, Seq<string>> sources, IEqualityComparer<string> names) where T : notnull {
+        ILookup<string, T> dependents = rows.Bind(row => sources(row).Map(source => (Source: source, Row: row))).ToLookup(static pair => pair.Source, static pair => pair.Row, names);
+        return rows.ToBidirectionalGraph(row => dependents[key(row)].Select(child => new SEquatableEdge<T>(row, child)), allowParallelEdges: false)
+            .SourceFirst(cycle => Fault.Of(RhinoReason.Repeated, cycle.Map(key).Strict()));
+    }
 }

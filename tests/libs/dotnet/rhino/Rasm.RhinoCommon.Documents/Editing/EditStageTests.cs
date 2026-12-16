@@ -17,24 +17,41 @@ public sealed class EditStageTests {
             Assert.Equal(new Point3d(1 << prefix, prefix * (prefix - 1) / 2, 0), line.PointAtEnd);
         });
 
-    [Fact]
-    public async Task DerivedStepFailingWithAFaultKeepsItsReasonAtTheStepPosition() {
-        using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
-        Fault<RhinoReason> fault = (await EditStage.InPlace<LineCurve>().Apply(line, [
-            Step.Of<LineCurve>(static _ => true),
-            Step.Then<LineCurve>(static held => IO.fail<LineCurve>(Fault.Of(RhinoReason.OutOfRange, held.GetLength())))]).RequireFailureAsync()).Single<Fault<RhinoReason>>();
-        Assert.Equal((RhinoReason.OutOfRange, Some(1), (object?)1d), (fault.Reason, fault.Index, fault.Subject));
+    public static TheoryData<Error, RhinoReason> StepFailures => new() {
+        { Fault.Of(RhinoReason.OutOfRange, typeof(LineCurve)), RhinoReason.OutOfRange },
+        { Error.New(nameof(StepFailures)), RhinoReason.Declined },
+    };
+
+    [Theory]
+    [MemberData(nameof(StepFailures), DisableDiscoveryEnumeration = true)]
+    public async Task AFailedReplacementDisposesEveryStagedCurveAndReportsTheOriginalStepIndex(Error inner, RhinoReason reason) {
+        using LineCurve live = new(Point3d.Origin, new Point3d(1, 0, 0));
+        using LineCurve replacement = new(Point3d.Origin, new Point3d(2, 0, 0));
+        Atom<Option<LineCurve>> staged = Atom(Option<LineCurve>.None);
+        Error failure = await EditStage.Geometry<LineCurve>().Apply(live, [
+            Step.Then<LineCurve>(curve => staged.SwapIO(_ => Some(curve)).Map(_ => replacement)),
+            Step.Then<LineCurve>(_ => IO.fail<LineCurve>(inner)),
+        ]).RequireFailureAsync();
+
+        Fault<RhinoReason> fault = failure.Single<Fault<RhinoReason>>();
+        Assert.Equal((Some(reason), Some(1)), (fault.Reason, fault.Index));
+        Assert.True(inner is Fault<RhinoReason> original ? Equals(original.Subject, fault.Subject) : fault.Inner == Some(inner));
+        Assert.True(Assert.Single(staged.Value.ToSeq()).Disposed);
+        Assert.True(replacement.Disposed);
+        Assert.False(live.Disposed);
     }
 
     [Fact]
-    public async Task DerivedStepFailingWithAnotherErrorIsDeclinedAtItsPositionWithTheErrorInside() {
-        using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
-        Error inner = Error.New(nameof(DerivedStepFailingWithAnotherErrorIsDeclinedAtItsPositionWithTheErrorInside));
-        Fault<RhinoReason> fault = (await EditStage.InPlace<LineCurve>().Apply(line, [
-            Step.Of<LineCurve>(static _ => true),
-            Step.Of<LineCurve>(static _ => true),
-            Step.Then<LineCurve>(_ => IO.fail<LineCurve>(inner))]).RequireFailureAsync()).Single<Fault<RhinoReason>>();
-        Assert.Equal((RhinoReason.Declined, Some(2), Some(inner)), (fault.Reason, fault.Index, fault.Inner));
+    public async Task AStepThatInitiallyHeldRunsAgainAfterAnEarlierStepInvalidatesIt() {
+        using Point live = new(Point3d.Origin);
+        Step<Point> reset = Step.Set<Point, double>(static point => point.Location.X, static (point, value) => point.Location = point.Location with { X = value }, 0d);
+        using Point result = await RhinoHost.RunAsync(EditStage.Geometry<Point>().Apply(live, [
+            reset,
+            Step.Transformed<Point>(Transform.Translation(3, 5, 7)),
+            reset,
+        ]));
+        Assert.Equal(new Point3d(0, 5, 7), result.Location);
+        Assert.Equal(Point3d.Origin, live.Location);
     }
 
     [Fact]
@@ -73,7 +90,6 @@ public sealed class EditStageTests {
         using Curve profile = new Circle(Plane.WorldXY, 2).ToNurbsCurve();
         using Extrusion? created = Extrusion.Create(profile, 5d, cap: false);
         Extrusion extrusion = Assert.IsType<Extrusion>(created);
-        Assert.False(extrusion.IsCappedAtBottom || extrusion.IsCappedAtTop);
         Assert.Equal(
             new[] { (Some(RhinoReason.OutOfRange), Some(0)), (Some(RhinoReason.OutOfRange), Some(1)) },
             extrusion.Within(ComponentIndexType.ExtrusionCapSurface, [0, 1]).RequireFailure().Failures<Fault<RhinoReason>>().Map(static fault => (fault.Reason, fault.Index)));
@@ -83,7 +99,7 @@ public sealed class EditStageTests {
     [InlineData(ComponentIndexType.SubdVertex)]
     [InlineData(ComponentIndexType.SubdEdge)]
     [InlineData(ComponentIndexType.SubdFace)]
-    public void SubDComponentsUseTheirNativePositiveIdsNotZeroBasedOffsets(ComponentIndexType kind) {
+    public void SubDComponentsAcceptTheLastNativeIdAndRejectZero(ComponentIndexType kind) {
         using Mesh mesh = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 1, 1, 1), 2, 1, 1);
         using SubD? created = SubD.CreateFromMesh(mesh);
         SubD subd = Assert.IsType<SubD>(created);

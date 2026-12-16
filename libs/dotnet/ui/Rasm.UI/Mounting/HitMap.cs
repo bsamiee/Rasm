@@ -74,7 +74,8 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
     private static System.Collections.Generic.IEnumerable<(LayoutNode Layout, NodePlace Place, SKPoint Local)> Touched(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint at)
         => (from local in place.Local(at)
             where layout.View.Traced.IsSome || NodePlace.Absolute(layout.Touch, place.Origin).Contains(local)
-            select layout.Children.Rev().AsEnumerable().SelectMany(child => Touched(tree, child, place.Within(layout, child, tree.Offsets), at)).Append((Layout: layout, Place: place, Local: local))).IfNone([]);
+            let children = layout.View.Style.Role.IsSome && layout.Style.Cascaded.Clips && !Holds(tree, layout, place, local, 0f) ? Seq<LayoutNode>() : layout.PaintOrder.Rev()
+            select children.AsEnumerable().SelectMany(child => Touched(tree, child, place.Within(layout, child, tree.Offsets), at)).Append((Layout: layout, Place: place, Local: local))).IfNone([]);
 
     private static System.Collections.Generic.IEnumerable<(LayoutNode Layout, NodePlace Place, SKPoint Local)> Touched(PaneTree tree, SKPoint at)
         => Touched(tree, tree.Layout, NodePlace.Root(tree.Layout, tree.Window), at);
@@ -129,12 +130,12 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
     internal Seq<(PartOwner Owner, Seq<Key> Hit)> Chain(Seq<Seq<Key>> hits)
         => toSeq(hits.Choose(hit => Owner(hit).Map(owner => (Owner: owner, Hit: hit))).DistinctBy(static held => held.Owner.Path));
 
-    internal Seq<Scroller> Scrollers(Seq<Seq<Key>> hits, Vector2 delta)
-        => hits.Head.Map(static hit => hit.Inits.Rev()).IfNone([]).Choose(path => Tree(path).Bind(tree => tree.ScrollerAt(path))).Filter(scroller => scroller.Scrolls(delta));
+    internal Seq<Scroller> Scrollers(Seq<Seq<Key>> hits)
+        => hits.Head.Map(static hit => hit.Inits.Rev()).IfNone([]).Choose(path => Tree(path).Bind(tree => tree.ScrollerAt(path)));
 
     // --- [DROPS]
 
-    internal Option<(Seq<Key> Target, Option<Key> Child, Placement Placement)> Dropped(Key pane, SKPoint at, Option<Seq<Key>> source)
+    internal Seq<(Seq<Key> Target, Drop Drop, Option<Key> Child, Placement Placement)> Drops(Key pane, SKPoint at, Option<Seq<Key>> source)
         => (from over in Hit(pane, at).Head.ToSeq()
             from target in over.Inits.Rev()
             where source != Some(target)
@@ -146,5 +147,5 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
             from placement in layout.View.MainAxis.Match(
                 Some: axis => Fraction.Validated((axis.Of(at) - axis.Of(frame.Location)) / axis.Of(frame.Size)).ToOption().Map(along => Placement.At(along, drop.Nests)),
                 None: static () => Some(Placement.Inside)).ToSeq()
-            select (Target: target, Child: child.Bind(static held => held.View.Key), Placement: placement)).Head;
+            select (Target: target, Drop: drop, Child: child.Bind(static held => held.View.Key), Placement: placement));
 }

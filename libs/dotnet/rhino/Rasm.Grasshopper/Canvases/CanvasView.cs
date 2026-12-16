@@ -25,60 +25,59 @@ public closed record CanvasView {
 
     // --- [VIEWING]
 
-    public IO<Unit> Show(Canvas canvas, float margin = 20f)
-        => Bounds(canvas).Bind(bounds => IO.lift(() => canvas.Navigate(bounds.AdjustSides(margin), (canvas.MinimumZoom, Math.Max(1f, canvas.Projection.Zoom)), Grasshopper2.UI.Animation.Duration.Normal)));
+    public IO<Unit> Show(Canvas canvas, float margin = 20f, Option<(float Min, float Max)> zoom = default, Option<TimeSpan> duration = default)
+        => Bounds(canvas).Bind(bounds => IO.lift(() => {
+            RectangleF frame = bounds.AdjustSides(margin);
+            (float min, float max) limits = zoom.IfNone(() => (canvas.MinimumZoom, float.Max(1f, canvas.Projection.Zoom)));
+            duration.Match(Some: time => canvas.Navigate(frame, limits, time), None: () => canvas.Navigate(frame, limits));
+        }));
 
-    internal IO<RectangleF> Bounds(Canvas canvas) => IO.lift(() => Conversions.Required(canvas.Document, subject: this).Bind(Framed));
-
-    private Fin<RectangleF> Framed(Document document)
-        => this switch {
-            Objects { Query: var query } => Optional(query.Find(document).Map(static item => item.Attributes.AggregateBounds))
-                .Filter(static boxes => !boxes.IsEmpty)
-                .Map(static boxes => boxes.BoundingBox())
-                .ToFin(Fault.Of(RhinoReason.Missing, query)),
-            Region { Box: var box } => box,
-            Named { Name: var name } => toSeq(document.NamedViews.Views)
-                .Find(view => string.Equals(view.Name, name, StringComparison.Ordinal))
-                .Bind(view => Conversions.Present(view.ResolveRectangle(document, out RectangleF frame), frame))
-                .ToFin(Fault.Of(RhinoReason.Missing, name)),
-        };
+    internal IO<RectangleF> Bounds(Canvas canvas)
+        => IO.lift(() => Conversions.Required(canvas.Document, subject: this).Bind<RectangleF>(document => this switch {
+            Objects objects => objects.Query.Find(document) switch {
+                [] => Fault.Of(RhinoReason.Missing, objects.Query),
+                var rows => rows.Map(static item => item.Attributes.AggregateBounds).BoundingBox(),
+            },
+            Region region => region.Box,
+            Named named => Optional(document.NamedViews.Views.FirstOrDefault(view => string.Equals(view.Name, named.Name, StringComparison.OrdinalIgnoreCase)))
+                .ToFin(Fault.Of(RhinoReason.Missing, named.Name))
+                .Bind(view => Conversions.Present(view.ResolveRectangle(document, out RectangleF frame), frame).ToFin(Fault.Of(RhinoReason.Missing, view))),
+        }));
 
     // --- [EDITS]
 
     public static IO<Unit> Edit<T>(Canvas canvas, RectangleF frame, IDocumentObject owner, T current, Func<T, Seq<DocumentEdit>> edits) where T : notnull
         => from assistant in IO.lift(static () => Conversions.Required(TypeAssistantServer.Find<T>(), subject: typeof(T).Name))
            from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))
-           from last in IO.lift(() => Atom((Value: current, Applied: Option<Applied>.None, Beneath: current)))
-           from shown in IO.lift(() => canvas.ShowInlineEditor(
-               frame,
-               assistant.Format(current),
-               text => Session.Run(IO.lift(() => assistant.Parse(null, text, Garden.Pear(current))).Bind(parsed => Accepted(document, owner, assistant, last, edits, parsed)))
-                   .IfFail(error => Result<T>.Fail(error.Message, text)),
-               () => ignore(Session.Run(Cancelled(document, owner, assistant, last, edits, current)))))
+           from matched in IO.lift(Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity))
+           from shown in IO.lift(() => {
+               (T Value, Option<Applied> Applied, T Beneath) last = (current, None, current);
+               Pear<T> initial = Garden.Pear(current);
+               IO<Applied> Apply(T value) => IO.lift(() => edits(value)).Bind(changes => DocumentEdit.Apply(document, ("Edit", owner.Nomen.Name), changes));
+               IO<Unit> Change(T value) =>
+                   from attached in IO.lift(() => Fault.Unless(ReferenceEquals(document, owner.Document), RhinoReason.Mismatched, owner.InstanceId))
+                   let held = last
+                   from withdrawn in held.Applied.Map(static applied => applied.Withdraw).IfNone(IO.pure(value: false))
+                   let prior = withdrawn ? held.Beneath : held.Value
+                   from reset in when(withdrawn, IO.lift(() => last = (prior, None, prior)).Map(unit)).As()
+                   from applied in (assistant.Same(prior, value)
+                       ? IO.pure(Option<Applied>.None)
+                       : Apply(value).Map(static record => Some(record))
+                           .Catch(IO<Option<Applied>> (Error error) => when(withdrawn, Apply(held.Value)
+                               .Bind(restored => IO.lift(() => last = (held.Value, Some(restored), prior))).Map(unit)).As()
+                               .MapFail(failed => Error.Many(error, failed))
+                               .Bind(_ => IO.fail<Option<Applied>>(error))).As())
+                   from kept in IO.lift(() => last = (value, applied, prior))
+                   select unit;
+               IResult Accept(string text)
+                   => Session.Run(
+                       from active in IO.lift(() => Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity))
+                       from parsed in IO.lift(() => assistant.Parse(null, text, initial))
+                       from updated in (parsed.Success && !assistant.Same(parsed.Value, last.Value) ? Change(parsed.Value) : unitIO)
+                       select parsed).IfFail(error => Result<T>.Fail(error.Message, text));
+               canvas.ShowInlineEditor(frame, assistant.Format(current), Accept, () => ignore(Session.Run(Change(current))));
+           })
            select unit;
-
-    private static IO<IResult> Accepted<T>(
-        Document document, IDocumentObject owner, ITypeAssistant<T> assistant, Atom<(T Value, Option<Applied> Applied, T Beneath)> last, Func<T, Seq<DocumentEdit>> edits, Result<T> parsed)
-        where T : notnull
-        => (parsed.Success && !assistant.Same(parsed.Value, last.Value.Value)) switch {
-            true =>
-                from held in last.ValueIO
-                from withdrawn in Withdrawn(held.Applied)
-                from applied in DocumentEdit.Apply(document, ("Edit", owner.Nomen.Name), edits(parsed.Value))
-                from kept in last.SwapIO(_ => (parsed.Value, Some(applied), withdrawn ? held.Beneath : held.Value))
-                select (IResult)parsed,
-            false => IO.pure<IResult>(parsed),
-        };
-
-    private static IO<Unit> Cancelled<T>(
-        Document document, IDocumentObject owner, ITypeAssistant<T> assistant, Atom<(T Value, Option<Applied> Applied, T Beneath)> last, Func<T, Seq<DocumentEdit>> edits, T current)
-        where T : notnull
-        => from held in last.ValueIO
-           from withdrawn in Withdrawn(held.Applied)
-           from restored in unless(assistant.Same(withdrawn ? held.Beneath : held.Value, current), DocumentEdit.Apply(document, ("Edit", owner.Nomen.Name), edits(current)).Map(static _ => unit)).As()
-           select unit;
-
-    private static IO<bool> Withdrawn(Option<Applied> applied) => applied.Map(static held => held.Withdraw).IfNone(IO.pure(value: false));
 }
 
 public sealed record CanvasCapture(Size Size) {
@@ -88,7 +87,9 @@ public sealed record CanvasCapture(Size Size) {
     public bool Messages { get; init; } = true;
 
     public IO<Bitmap> Of(Canvas canvas)
-        => View.Map(view => view.Bounds(canvas))
-            .IfNone(() => IO.pure(RectangleF.Empty))
-            .Bind(region => IO.lift(() => Optional(canvas.DrawToBitmap(region, Size.Width, Size.Height, Background, Wires, Messages)).ToFin(Fault.Of(RhinoReason.Unfinished, this))));
+        => from sized in IO.lift(() => Fault.Unless(Size is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, Size))
+           from region in View.Traverse(view => view.Bounds(canvas)).As()
+           from bitmap in IO.lift(() => Optional(canvas.DrawToBitmap(region.IfNone(RectangleF.Empty), Size.Width, Size.Height, Background, Wires, Messages))
+               .ToFin(Fault.Of(RhinoReason.Unfinished, this)))
+           select bitmap;
 }

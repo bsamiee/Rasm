@@ -20,7 +20,7 @@ public closed record Scalar {
     public sealed record Constant(double Amount) : Scalar;
 
     public sealed record Read(Bound Of, int Component) : Scalar {
-        internal rasm_rhino_operation_kind Kind { get; init; } = rasm_rhino_operation_kind.component;
+        internal rhino_operation_kind Kind { get; init; } = rhino_operation_kind.component;
     }
 
     public sealed record Placed(WidgetPart Of, int Axis) : Scalar;
@@ -29,10 +29,12 @@ public closed record Scalar {
 
     public sealed record State(WidgetPart Of) : Scalar;
 
-    public sealed record Applied : Scalar {
-        internal Applied(rasm_rhino_operation_kind operation, Scalar left, Scalar right) => (Operation, Left, Right) = (operation, left, right);
+    public sealed record Seen(WidgetPart Of) : Scalar;
 
-        internal rasm_rhino_operation_kind Operation { get; }
+    public sealed record Applied : Scalar {
+        internal Applied(rhino_operation_kind operation, Scalar left, Scalar right) => (Operation, Left, Right) = (operation, left, right);
+
+        internal rhino_operation_kind Operation { get; }
 
         internal Scalar Left { get; }
 
@@ -40,18 +42,18 @@ public closed record Scalar {
     }
 
     public sealed record Uniform : Scalar {
-        internal Uniform(rasm_rhino_operation_kind kind, KeyModifiers modifiers) => (Kind, Modifiers) = (kind, modifiers);
+        internal Uniform(rhino_operation_kind kind, KeyModifiers modifiers) => (Kind, Modifiers) = (kind, modifiers);
 
-        internal rasm_rhino_operation_kind Kind { get; }
+        internal rhino_operation_kind Kind { get; }
 
         internal KeyModifiers Modifiers { get; }
     }
 
     // --- [UNIFORMS]
 
-    public static Scalar PointSize { get; } = new Uniform(rasm_rhino_operation_kind.point_size, KeyModifiers.None);
+    public static Scalar PointSize { get; } = new Uniform(rhino_operation_kind.point_size, KeyModifiers.None);
 
-    public static Scalar Held(KeyModifiers modifiers) => new Uniform(rasm_rhino_operation_kind.modifier, modifiers);
+    public static Scalar Held(KeyModifiers modifiers) => new Uniform(rhino_operation_kind.modifier, modifiers);
 
     internal static uint Masked(KeyModifiers modifiers)
         => toSeq(Enum.GetValues<KeyModifiers>()).Filter(modifier => modifiers.HasFlag(modifier)).Fold(0u, static (mask, modifier) => mask | modifier switch {
@@ -82,47 +84,48 @@ public closed record Scalar {
 
     // --- [OPERATORS]
 
-    private static Scalar Folded(rasm_rhino_operation_kind operation, Scalar left, Scalar right)
+    private static Scalar Folded(rhino_operation_kind operation, Scalar left, Scalar right)
         => (operation, left, right) switch {
             (_, Constant { Amount: var first }, Constant { Amount: var second }) when Evaluated(operation, first, second).Filter(double.IsFinite) is { IsSome: true } folded
                 => folded.Map(static value => (Scalar)value).IfNone(s_zero),
-            (rasm_rhino_operation_kind.add, Constant { Amount: 0d }, _) or (rasm_rhino_operation_kind.multiply, Constant { Amount: 1d }, _) => right,
-            (rasm_rhino_operation_kind.add or rasm_rhino_operation_kind.subtract, _, Constant { Amount: 0d }) => left,
-            (rasm_rhino_operation_kind.multiply or rasm_rhino_operation_kind.divide or rasm_rhino_operation_kind.power, _, Constant { Amount: 1d }) => left,
-            (rasm_rhino_operation_kind.multiply, Constant { Amount: 0d }, _) or (rasm_rhino_operation_kind.multiply, _, Constant { Amount: 0d }) => s_zero,
+            (rhino_operation_kind.add, Constant { Amount: 0d }, _) or (rhino_operation_kind.multiply, Constant { Amount: 1d }, _) => right,
+            (rhino_operation_kind.add or rhino_operation_kind.subtract, _, Constant { Amount: 0d }) => left,
+            (rhino_operation_kind.multiply or rhino_operation_kind.divide or rhino_operation_kind.power, _, Constant { Amount: 1d }) => left,
+            (rhino_operation_kind.multiply, Constant { Amount: 0d }, _) or (rhino_operation_kind.multiply, _, Constant { Amount: 0d }) => s_zero,
             _ => new Applied(operation, left, right),
         };
 
-    private static Option<double> Evaluated(rasm_rhino_operation_kind operation, double left, double right)
+    private static Option<double> Evaluated(rhino_operation_kind operation, double left, double right)
         => operation switch {
-            rasm_rhino_operation_kind.add => left + right,
-            rasm_rhino_operation_kind.subtract => left - right,
-            rasm_rhino_operation_kind.multiply => left * right,
-            rasm_rhino_operation_kind.divide => left / right,
-            rasm_rhino_operation_kind.minimum => double.MinNumber(left, right),
-            rasm_rhino_operation_kind.maximum => double.MaxNumber(left, right),
-            rasm_rhino_operation_kind.less => left < right ? 1d : 0d,
-            rasm_rhino_operation_kind.equal => left.Equals(right) ? 1d : 0d,
-            rasm_rhino_operation_kind.power => double.Pow(left, right),
-            rasm_rhino_operation_kind.logarithm => double.Log(left, right),
-            rasm_rhino_operation_kind.cosine => left * double.Cos(right),
-            rasm_rhino_operation_kind.sine => left * double.Sin(right),
-            rasm_rhino_operation_kind.arctangent => double.Atan2(left, right),
-            rasm_rhino_operation_kind.constant or rasm_rhino_operation_kind.component or rasm_rhino_operation_kind.initial or rasm_rhino_operation_kind.requested
-                or rasm_rhino_operation_kind.placed or rasm_rhino_operation_kind.point_at or rasm_rhino_operation_kind.state or rasm_rhino_operation_kind.modifier or rasm_rhino_operation_kind.point_size => None,
+            rhino_operation_kind.add => left + right,
+            rhino_operation_kind.subtract => left - right,
+            rhino_operation_kind.multiply => left * right,
+            rhino_operation_kind.divide => left / right,
+            rhino_operation_kind.minimum => double.MinNumber(left, right),
+            rhino_operation_kind.maximum => double.MaxNumber(left, right),
+            rhino_operation_kind.less => left < right ? 1d : 0d,
+            rhino_operation_kind.equal => left.Equals(right) ? 1d : 0d,
+            rhino_operation_kind.power => double.Pow(left, right),
+            rhino_operation_kind.logarithm => double.Log(left, right),
+            rhino_operation_kind.cosine => left * double.Cos(right),
+            rhino_operation_kind.sine => left * double.Sin(right),
+            rhino_operation_kind.arctangent => double.Atan2(left, right),
+            rhino_operation_kind.constant or rhino_operation_kind.component or rhino_operation_kind.initial or rhino_operation_kind.requested
+                or rhino_operation_kind.placed or rhino_operation_kind.point_at or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier
+                or rhino_operation_kind.point_size => None,
         };
 
-    public static Scalar operator +(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.add, left, right);
+    public static Scalar operator +(Scalar left, Scalar right) => Folded(rhino_operation_kind.add, left, right);
 
-    public static Scalar operator -(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.subtract, left, right);
+    public static Scalar operator -(Scalar left, Scalar right) => Folded(rhino_operation_kind.subtract, left, right);
 
     public static Scalar operator -(Scalar value) => 0d - value;
 
-    public static Scalar operator *(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.multiply, left, right);
+    public static Scalar operator *(Scalar left, Scalar right) => Folded(rhino_operation_kind.multiply, left, right);
 
-    public static Scalar operator /(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.divide, left, right);
+    public static Scalar operator /(Scalar left, Scalar right) => Folded(rhino_operation_kind.divide, left, right);
 
-    public static Scalar operator <(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.less, left, right);
+    public static Scalar operator <(Scalar left, Scalar right) => Folded(rhino_operation_kind.less, left, right);
 
     public static Scalar operator >(Scalar left, Scalar right) => right < left;
 
@@ -130,23 +133,23 @@ public closed record Scalar {
 
     public static Scalar operator >=(Scalar left, Scalar right) => right <= left;
 
-    public Scalar Power(Scalar exponent) => Folded(rasm_rhino_operation_kind.power, this, exponent);
+    public Scalar Power(Scalar exponent) => Folded(rhino_operation_kind.power, this, exponent);
 
-    public Scalar Logarithm(Scalar @base) => Folded(rasm_rhino_operation_kind.logarithm, this, @base);
+    public Scalar Logarithm(Scalar @base) => Folded(rhino_operation_kind.logarithm, this, @base);
 
-    public Scalar Min(Scalar other) => Folded(rasm_rhino_operation_kind.minimum, this, other);
+    public Scalar Min(Scalar other) => Folded(rhino_operation_kind.minimum, this, other);
 
-    public Scalar Max(Scalar other) => Folded(rasm_rhino_operation_kind.maximum, this, other);
+    public Scalar Max(Scalar other) => Folded(rhino_operation_kind.maximum, this, other);
 
-    public Scalar Is(Scalar other) => Folded(rasm_rhino_operation_kind.equal, this, other);
+    public Scalar Is(Scalar other) => Folded(rhino_operation_kind.equal, this, other);
 
     public Scalar Choose(Scalar then, Scalar otherwise) => this * then + (1d - this) * otherwise;
 
-    public Scalar Cosine(Scalar angle) => Folded(rasm_rhino_operation_kind.cosine, this, angle);
+    public Scalar Cosine(Scalar angle) => Folded(rhino_operation_kind.cosine, this, angle);
 
-    public Scalar Sine(Scalar angle) => Folded(rasm_rhino_operation_kind.sine, this, angle);
+    public Scalar Sine(Scalar angle) => Folded(rhino_operation_kind.sine, this, angle);
 
-    public Scalar Arctangent(Scalar x) => Folded(rasm_rhino_operation_kind.arctangent, this, x);
+    public Scalar Arctangent(Scalar x) => Folded(rhino_operation_kind.arctangent, this, x);
 
     // --- [EVALUATION]
 
@@ -157,8 +160,9 @@ public closed record Scalar {
             Placed { Of: var part, Axis: var axis } => scope.Placed(part, axis),
             PointAt { Of: var part } => scope.PointAt(part),
             State { Of: var part } => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Fold(0d, static (held, state) => double.Max(held, (double)state.Lowered)),
+            Seen { Of: var part } => scope.Seen(part),
             Applied { Operation: var operation, Left: var left, Right: var right } => Evaluated(operation, left.Value(scope), right.Value(scope)).IfNone(double.NaN),
-            Uniform { Kind: rasm_rhino_operation_kind.point_size } => scope.PointSize,
+            Uniform { Kind: rhino_operation_kind.point_size } => scope.PointSize,
             Uniform { Modifiers: var modifiers } => scope.Held.HasFlag(modifiers) ? 1d : 0d,
         };
 }
@@ -199,6 +203,8 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
 
 public sealed record ScalarScope(Func<Bound, int, double> Component, Func<WidgetPart, int, double> Placed, Func<WidgetPart, WidgetStyleState, bool> In, KeyModifiers Held, double PointSize) {
     public Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;
+
+    public Func<WidgetPart, double> Seen { get; init; } = static _ => 1d;
 
     internal static ScalarScope Still { get; } = Resting(static (_, _) => false, KeyModifiers.None, 1d);
 
@@ -370,9 +376,11 @@ public static class Scalars {
     extension(Bound value) {
         public Scalar Number(int component = 0) => new Scalar.Read(value, component);
 
-        public Scalar Initial(int component = 0) => new Scalar.Read(value, component) { Kind = rasm_rhino_operation_kind.initial };
+        public Scalar Initial(int component = 0) => new Scalar.Read(value, component) { Kind = rhino_operation_kind.initial };
 
-        public Scalar Requested(int component = 0) => new Scalar.Read(value, component) { Kind = rasm_rhino_operation_kind.requested };
+        public Scalar Requested(int component = 0) => new Scalar.Read(value, component) { Kind = rhino_operation_kind.requested };
+
+        internal Fin<Seq<ComponentRow>> Rows => BoundComponents.For(value).Bind(codec => codec.Rows(value));
     }
 
     extension<T>(Bound<T> value) where T : notnull {

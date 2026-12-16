@@ -68,7 +68,7 @@ internal sealed record QueueJob(Option<FilePath> Model, uint Document, Seq<Queue
     public IO<(QueueJob Job, FilePath File)> Packed(RhinoDoc doc, OutputFolder folder, Stem stem)
         => from stamp in IO.lift(static () => NamePart.From(LocalDateTimePattern.ExtendedIso.Format(
                DarkroomPlugIn.Clock.GetLocalNow().DateTime.ToLocalDateTime().With(TimeAdjusters.TruncateToSecond))))
-           from placed in Destinations.Resolve(doc, new FileOutput(folder, stem), [
+           from placed in new FileOutput(folder, stem).Resolve(doc, [
                new OutputName([stamp], new OutputVersioning.Unversioned(), [], None, s_model),
                new OutputName([stamp], new OutputVersioning.Unversioned(), [], None, s_json),
                new OutputName([stamp], new OutputVersioning.Unversioned(), [s_schema], None, s_json),

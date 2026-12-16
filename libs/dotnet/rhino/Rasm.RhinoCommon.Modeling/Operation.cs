@@ -1,7 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling;
@@ -22,14 +21,21 @@ public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where T
 
 public static class Operations {
     extension<TSubject, TShapes>(IOperation<TSubject, TShapes> operation) where TShapes : Shapes {
-        public IO<Batch<TShapes>> Each(Conditions conditions, Seq<TSubject> subjects)
-            => subjects.Map(static (subject, index) => (Subject: subject, Index: index)).MapM(row =>
-                    from made in Products.Acquired(operation.Run(conditions with { Progress = None }, row.Subject)).Map(Fin.Succ)
-                        | @catch(static error => error.IsExpected && !error.IsCancellation, static error => IO.pure(Fin.Fail<TShapes>(error)))
+        public IO<Batch<TShapes>> Each(Conditions conditions, Seq<TSubject> subjects) {
+            Conditions single = conditions with { Progress = None };
+            return subjects.Map(static (subject, index) => (Subject: subject, Index: index))
+                .FoldM(new Batch<TShapes>([], []), (batch, row) =>
+                    from next in Products.Acquired(IO.pure(row.Subject).Bind(subject => operation.Run(single, subject)))
+                        .Map(made => batch with {
+                            Made = batch.Made.Add((row.Index, made)),
+                            Findings = batch.Findings + made.Findings,
+                        })
+                        | @catch(static error => !error.Is(Errors.Cancelled) && !error.HasException<OperationCanceledException>(),
+                            error => IO.pure(batch with { Refused = batch.Refused.Add((row.Index, error)) }))
                     from reported in IO.lift(() => conditions.Progress.Iter(progress => progress.Report((row.Index + 1d) / subjects.Count)))
-                    select (Source: row.Index, Made: made))
-                .Map(Batch<TShapes>.Of)
+                    select next)
                 .BracketFail();
+        }
     }
 
     extension(Error error) {

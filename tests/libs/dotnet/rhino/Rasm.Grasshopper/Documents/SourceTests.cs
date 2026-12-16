@@ -1,0 +1,162 @@
+using Eto.Drawing;
+using Grasshopper2.Components;
+using Grasshopper2.Data;
+using Grasshopper2.Doc;
+using Grasshopper2.Framework;
+using Grasshopper2.Parameters;
+using Grasshopper2.Parameters.Special;
+using Grasshopper2.UI.Canvas;
+using Grasshopper2.Undo;
+using Rasm.Data.Files;
+using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Tests.Components;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Xunit;
+
+namespace Rasm.Grasshopper.Tests.Documents;
+
+[Collection(typeof(Grasshopper2PlugIn))]
+public sealed class SourceTests(Fixtures fixtures) {
+    [Fact]
+    public Task ACoreRequirementCannotEnterPackageRestorationEvenWhenItsPluginIsMissing()
+        => RhinoHost.RunAsync((
+            from id in IO.lift(Guid.NewGuid)
+            let core = new PluginRequirement(id, nameof(PluginServer), new Version(1, 0), true, [Guid.NewGuid()])
+            let requirements = new PluginRequirements([core])
+            from restored in PluginRestore.Restore(requirements, Installation.Fleeting)
+            from observed in IO.lift(() => Assert.Empty(restored))
+            select unit));
+
+    [Fact]
+    public async Task ACopyContainsTheUnsavedEditWithoutMovingTheOriginalOrClosingABorrowedDocument() {
+        FilePath original = FilePath.From(await fixtures.PathAsync("balance.ghz")).ThrowIfFail();
+        FilePath copy = FilePath.From(await fixtures.PathAsync("revision.ghz")).ThrowIfFail();
+        double[] differences = await RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>(Garden.TreeFromList([11d]), Garden.TreeFromList([7d]))
+            from saved in new GrasshopperTarget.File(original).Write(graph.Document, FileContents.Objects)
+            from edited in DocumentEdit.Apply(graph.Document, ("Change", "Stock"),
+                new DocumentEdit.Assign(graph.Component.Parameters.Input(0), Garden.TreeFromList([23d])))
+            from copied in new GrasshopperTarget.Copy(copy).Write(graph.Document, FileContents.Objects)
+            from borrowed in new GrasshopperSource.File(original).Open(new Opening { Blocking = [graph.Document] }).Bracket()
+            from associated in IO.lift(() => {
+                Assert.Same(graph.Document, borrowed);
+                Assert.Equal(original.To(), borrowed.File.Path);
+                Assert.NotEqual(DocumentState.Closed, borrowed.State);
+            })
+            from older in new GrasshopperSource.File(original).Open(new Opening())
+            from newer in use(() => {
+                DocumentIO reader = new(null, false, false, false, false);
+                Assert.True(reader.Open(copy.To()));
+                return reader.Document;
+            }, static document => IO.lift(document.Close).OnMainThread)
+            from first in Solutions.Solve(older, SolutionMode.Headless)
+            from second in Solutions.Solve(newer, SolutionMode.Headless)
+            let id = graph.Component.InstanceId
+            select new[] {
+                Assert.Single(Definition.Output<double>(older.Objects.FindComponent(id)).AllItems),
+                Assert.Single(Definition.Output<double>(newer.Objects.FindComponent(id)).AllItems),
+            }).Bracket());
+        Assert.Equal([4d, 16d], differences);
+    }
+
+    [Theory]
+    [InlineData(1, 17d, true)]
+    [InlineData(2, 5d, false)]
+    public async Task RecoveryPrefersTheOriginalOnlyAfterItsTimestampPassesTheOneSecondMargin(int advance, double expected, bool modified) {
+        string original = await fixtures.PathAsync("original.ghz");
+        string autosave = await fixtures.PathAsync("unsaved.ghz");
+        (double value, bool changed, string path) = await RhinoHost.RunAsync((
+            from graph in Definition.With<Subtraction>(Garden.TreeFromList([9d]), Garden.TreeFromList([4d]))
+            from entry in IO.lift(() => {
+                DocumentIO writer = new(graph.Document, false, false, false, false);
+                Assert.True(writer.SaveCopy(original, FileContents.Objects));
+                graph.Component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromList([21d]);
+                Assert.True(writer.SaveCopy(autosave, FileContents.Objects));
+                return new SessionEntry(original, true, autosave, File.GetLastWriteTimeUtc(original).AddSeconds(-advance));
+            }).OnMainThread
+            from recovered in new GrasshopperSource.Recovered(entry).Open(new Opening())
+            let state = recovered.Modified
+            from report in Solutions.Solve(recovered, SolutionMode.Headless)
+            select (Assert.Single(Definition.Output<double>(recovered.Objects.FindComponent(graph.Component.InstanceId)).AllItems),
+                state, recovered.File.Path)).Bracket());
+        Assert.Equal((expected, modified, original), (value, changed, path));
+    }
+
+    [Fact]
+    public async Task AMissingFileReportsItsPathWithoutReplacingTheCurrentDocument() {
+        FilePath path = FilePath.From(await fixtures.PathAsync("absent.ghz")).ThrowIfFail();
+        await RhinoHost.RunAsync((
+            from current in GrasshopperHost.Inert
+            let bag = new DocumentBag(current)
+            from failed in new GrasshopperSource.File(path).Open(new Opening { Bag = Some(bag) }).Try().Run().As()
+            from observed in IO.lift(() => {
+                Assert.Equal(path.To(), Expect.FailedReason(failed, RhinoReason.Missing).Subject);
+                Assert.Same(current, bag.Current);
+                Assert.Single(bag.All);
+            })
+            select unit).Bracket().OnMainThread);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task ReturningAChildInvokesOnlyTheRequestedHandlerAndCannotPopItsParentFirst(bool accept)
+        => RhinoHost.RunAsync((
+            from parent in GrasshopperHost.Inert
+            let bag = new DocumentBag(parent)
+            from child in new GrasshopperSource.Empty().Open(new Opening { Bag = Some(bag), Parent = Some(parent) })
+            from released in Products.Released(() => child.Close())
+            let decisions = Atom(Seq<bool>())
+            from handlers in IO.lift(() => {
+                Assert.True(bag.RegisterAcceptHandler(child, _ => decisions.Swap(rows => rows.Add(true))));
+                Assert.True(bag.RegisterRejectHandler(child, _ => decisions.Swap(rows => rows.Add(false))));
+            })
+            let target = accept ? (GrasshopperTarget)new GrasshopperTarget.Parent(bag) : new GrasshopperTarget.Discard(bag)
+            from failed in target.Write(parent, FileContents.All).Try().Run().As()
+            from untouched in IO.lift(() => {
+                Assert.Equal(parent.Identity, Expect.FailedReason(failed, RhinoReason.Missing).Subject);
+                Assert.Same(child, bag.Current);
+                Assert.Empty(decisions.Value);
+            })
+            from returned in target.Write(child, FileContents.All)
+            from observed in IO.lift(() => {
+                Assert.Same(parent, bag.Current);
+                Assert.Equal(accept, Assert.Single(decisions.Value));
+            })
+            select unit).Bracket().OnMainThread);
+
+    [Fact]
+    public Task MergingTheSameDefinitionTwiceKeepsBothCopiesWiredLocallyAndUndoRemovesOnlyTheSecond()
+        => RhinoHost.RunAsync((
+            from source in Definition.With<Subtraction>(Garden.TreeFromList([13d]), Garden.TreeFromList([2d]))
+            let output = new Relay()
+            from content in IO.lift(() => {
+                Assert.True(source.Document.Objects.Add(output, new PointF(320, 0)));
+                Assert.True(Connections.Connect(source.Component.Parameters.Output(0), output, ActionList.Empty));
+                GrasshopperIO.DataBase.Node node = GrasshopperIO.DataBase.Node.Create(nameof(Document));
+                source.Document.Store(node, FileContents.Objects);
+                return GrasshopperIO.IO.WriteNodeToByteArray(node, pathHint: null);
+            })
+            from document in GrasshopperHost.Inert
+            from first in use(() => new MemoryStream(content, writable: false))
+            from second in use(() => new MemoryStream(content, writable: false))
+            from left in DocumentEdit.Apply(document, ("Merge", "Left"),
+                new DocumentEdit.Merge(new GrasshopperSource.Content(first), new PointF(-300, 20)))
+            from right in DocumentEdit.Apply(document, ("Merge", "Right"),
+                new DocumentEdit.Merge(new GrasshopperSource.Content(second), new PointF(300, 20)))
+            from observed in IO.lift(() => {
+                Assert.Equal(4, document.Objects.Count);
+                Assert.All(new[] { left, right }, copy => {
+                    Component component = Assert.Single(copy.Placed.OfType<Component>());
+                    Relay relay = Assert.Single(copy.Placed.OfType<Relay>());
+                    Assert.True(Connections.IsWhole(component.Parameters.Output(0), relay));
+                    Assert.NotEqual(source.Component.InstanceId, component.InstanceId);
+                });
+                document.Undo.Undo();
+                Assert.Equal(left.Placed.Select(static item => item.InstanceId).Order(), document.Objects.Forwards.Select(static item => item.InstanceId).Order());
+                document.Undo.Redo();
+                Assert.Equal(2, document.Objects.AllWires.Count());
+            })
+            select unit).Bracket().OnMainThread);
+}

@@ -42,15 +42,15 @@ auto clients_in(const CRhinoDocProperties& properties, const ON_wString& name) -
 
 // --- [CHANGES]
 
-auto clients_of(const rasm_rhino_snapshot_restore& stated) -> std::expected<std::optional<ON_SimpleArray<ON_UUID>>, values::Rhino_error> {
-    return values::decode_optional(stated.selected_clients ? std::optional<const rasm_rhino_snapshot_restore&>{stated} : std::nullopt, [](const rasm_rhino_snapshot_restore& held) static {
-        return values::elements_of(held.clients, held.count).and_then([](std::span<const rasm_rhino_uuid> ids) static {
-            return values::simple_array_of(ids, std::bit_cast<ON_UUID, rasm_rhino_uuid>);
+auto clients_of(const rhino_snapshot_restore& stated) -> std::expected<std::optional<ON_SimpleArray<ON_UUID>>, values::Rhino_error> {
+    return values::decode_optional(stated.selected_clients ? std::optional<const rhino_snapshot_restore&>{stated} : std::nullopt, [](const rhino_snapshot_restore& held) static {
+        return values::elements_of(held.clients, held.count).and_then([](std::span<const rhino_uuid> ids) static {
+            return values::simple_array_of(ids, std::bit_cast<ON_UUID, rhino_uuid>);
         });
     });
 }
 
-auto user_string_of(const rasm_rhino_text_pair& pair) -> std::expected<ON_UserString, values::Rhino_error> {
+auto user_string_of(const rhino_text_pair& pair) -> std::expected<ON_UserString, values::Rhino_error> {
     return values::build_from(
         [](const ON_wString& key, const ON_wString& value) static {
             ON_UserString text;
@@ -74,29 +74,29 @@ auto rename_snapshot(CRhinoDocProperties& properties, const ON_wString& name, co
         });
 }
 
-auto change_snapshot(CRhinoDocProperties& properties, const ON_wString& name, const rasm_rhino_snapshot_change& change) -> std::expected<void, values::Rhino_error> {
+auto change_snapshot(CRhinoDocProperties& properties, const ON_wString& name, const rhino_snapshot_change& change) -> std::expected<void, values::Rhino_error> {
     const auto accepted = [](bool changed) static { return values::require(changed, values::Rhino_error::declined); };
     return values::visit_enumerator(change.kind,
         values::Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_snapshot_change_kind_save>) {
+            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_save>) {
                 return clients_of(change.data.clients).and_then([&](const auto& clients) { return accepted(clients ? properties.SaveSnapshot(name, *clients) : properties.SaveSnapshot(name)); });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_snapshot_change_kind_restore>) {
+            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_restore>) {
                 const auto& stated = change.data.clients;
                 return clients_of(stated).and_then([&](const auto& clients) {
                     return accepted(
                         clients ? properties.RestoreSnapshot(name, *clients, !stated.animates, !stated.warns_unsaved) : properties.RestoreSnapshot(name, !stated.animates, !stated.warns_unsaved));
                 });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_snapshot_change_kind_rename>) {
+            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_rename>) {
                 return values::wide_text(change.data.renamed).and_then([&](const ON_wString& renamed) { return rename_snapshot(properties, name, renamed); });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_snapshot_change_kind_delete>) { return accepted(properties.DeleteSnapshot(name)); },
-            [&](magic_enum::enum_constant<rasm_rhino_snapshot_change_kind_texts>) {
+            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_delete>) { return accepted(properties.DeleteSnapshot(name)); },
+            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_texts>) {
                 const auto& texts = change.data.texts;
                 const auto set = [&](const ON_wString& key, const wchar_t* _Nullable value) { return accepted(properties.SnapshotsSetUserString(name, key, value)); };
                 return values::elements_of(texts.pairs, texts.count)
-                    .and_then([](std::span<const rasm_rhino_text_pair> pairs) static { return values::traverse(pairs, user_string_of); })
+                    .and_then([](std::span<const rhino_text_pair> pairs) static { return values::traverse(pairs, user_string_of); })
                     .and_then([&](const std::vector<ON_UserString>& stated) {
                         ON_ClassArray<ON_wString> stored;
                         const int listed = texts.replaces ? properties.SnapshotsGetUserStringKeys(name, stored) : 0;
@@ -108,7 +108,7 @@ auto change_snapshot(CRhinoDocProperties& properties, const ON_wString& name, co
                         });
                     });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_snapshot_change_kind_client_data>) {
+            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_client_data>) {
                 const auto& stated = change.data.client_data;
                 return values::elements_of(stated.data, stated.length).and_then([&](std::span<const std::uint8_t> bytes) {
                     ON_Buffer buffer;
@@ -117,7 +117,7 @@ auto change_snapshot(CRhinoDocProperties& properties, const ON_wString& name, co
                     });
                 });
             },
-            [&](magic_enum::enum_constant<rasm_rhino_snapshot_change_kind_client_state>) {
+            [&](magic_enum::enum_constant<rhino_snapshot_change_kind_client_state>) {
                 const auto& stated = change.data.client_state;
                 const auto client = std::bit_cast<ON_UUID>(stated.client);
                 return accepted(!stated.states_enabled || properties.SnapshotsEnableClient(name, client, stated.enabled)).and_then([&] {
@@ -129,7 +129,7 @@ auto change_snapshot(CRhinoDocProperties& properties, const ON_wString& name, co
 
 // --- [READS]
 
-auto client_rows(const CRhinoDocProperties& properties, const ON_wString& name, values::Text_rows& texts) -> std::expected<std::vector<rasm_rhino_snapshot_client>, values::Rhino_error> {
+auto client_rows(const CRhinoDocProperties& properties, const ON_wString& name, values::Text_rows& texts) -> std::expected<std::vector<rhino_snapshot_client>, values::Rhino_error> {
     return clients_in(properties, name).transform([&](const ON_SimpleArray<ON_UUID>& clients) {
         return clients | std::views::transform([&](const ON_UUID& id) {
             ON_wString title;
@@ -140,8 +140,8 @@ auto client_rows(const CRhinoDocProperties& properties, const ON_wString& name, 
             properties.SnapshotsClientCategory(id, category);
             properties.SnapshotsIsClientEnabled(name, id, enabled);
             properties.SnapshotsIsClientEnabledForPartialRestore(name, id, partial);
-            return rasm_rhino_snapshot_client{
-                .id = std::bit_cast<rasm_rhino_uuid>(id), .name = texts.view(title), .category = texts.view(category), .enabled = enabled, .partial = partial, .reserved = {}
+            return rhino_snapshot_client{
+                .id = std::bit_cast<rhino_uuid>(id), .name = texts.view(title), .category = texts.view(category), .enabled = enabled, .partial = partial, .reserved = {}
             };
         }) | std::ranges::to<std::vector>();
     });
@@ -165,13 +165,13 @@ constexpr auto valid_size(long width, long height) noexcept -> bool { return wid
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rasm_rhino_status rasm_rhino_snapshot_change_apply(uint32_t document, const rasm_rhino_snapshot_change* change) noexcept {
+extern "C" rhino_status rhino_snapshot_change_apply(uint32_t document, const rhino_snapshot_change* change) noexcept {
     return values::boundary(
-        [document](const rasm_rhino_snapshot_change& asked) {
+        [document](const rhino_snapshot_change& asked) {
             return values::wide_text(asked.name).and_then([&](const ON_wString& name) {
                 return values::require(name.IsNotEmpty(), values::Rhino_error::invalid)
                     .and_then([&] {
-                        return asked.kind == rasm_rhino_snapshot_change_kind_save ? values::document_of(document).transform([](CRhinoDoc& found) static { return std::ref(found.Properties()); })
+                        return asked.kind == rhino_snapshot_change_kind_save ? values::document_of(document).transform([](CRhinoDoc& found) static { return std::ref(found.Properties()); })
                                                                                   : snapshot_at(document, name);
                     })
                     .and_then([&](CRhinoDocProperties& properties) { return change_snapshot(properties, name, asked); });
@@ -180,33 +180,33 @@ extern "C" rasm_rhino_status rasm_rhino_snapshot_change_apply(uint32_t document,
         values::borrowed(change));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_snapshot_read(uint32_t document, const rasm_rhino_snapshot_request* request, rasm_rhino_rows rows) noexcept {
+extern "C" rhino_status rhino_snapshot_read(uint32_t document, const rhino_snapshot_request* request, rhino_rows rows) noexcept {
     return values::boundary(
-        [document, rows](const auto&, const rasm_rhino_snapshot_request& asked) {
+        [document, rows](const auto&, const rhino_snapshot_request& asked) {
             return values::wide_text(asked.name).and_then([&](const ON_wString& name) {
                 values::Text_rows texts;
                 const auto snapshot = snapshot_at(document, name);
                 return values::visit_enumerator(asked.kind,
                     values::Overloaded{
-                        [&](magic_enum::enum_constant<rasm_rhino_snapshot_read_kind_clients>) {
+                        [&](magic_enum::enum_constant<rhino_snapshot_read_kind_clients>) {
                             return snapshot.and_then([&](const CRhinoDocProperties& properties) { return client_rows(properties, name, texts); }).transform([&rows](const auto& clients) {
                                 values::deliver(rows, clients);
                             });
                         },
-                        [&](magic_enum::enum_constant<rasm_rhino_snapshot_read_kind_client_data>) {
+                        [&](magic_enum::enum_constant<rhino_snapshot_read_kind_client_data>) {
                             return snapshot.and_then([&](const CRhinoDocProperties& properties) { return client_bytes(properties, name, std::bit_cast<ON_UUID>(asked.client)); })
                                 .transform([&rows](const auto& bytes) { values::deliver(rows, bytes); });
                         },
-                        [&](magic_enum::enum_constant<rasm_rhino_snapshot_read_kind_texts>) {
+                        [&](magic_enum::enum_constant<rhino_snapshot_read_kind_texts>) {
                             return snapshot.transform([&](const CRhinoDocProperties& properties) {
                                 ON_ClassArray<ON_UserString> strings;
                                 properties.SnapshotsGetUserStrings(name, strings);
                                 values::deliver(rows, strings | std::views::transform([&texts](const ON_UserString& held) {
-                                    return rasm_rhino_text_pair{.key = texts.view(held.m_key), .value = texts.view(held.m_string_value)};
+                                    return rhino_text_pair{.key = texts.view(held.m_key), .value = texts.view(held.m_string_value)};
                                 }) | std::ranges::to<std::vector>());
                             });
                         },
-                        [&](magic_enum::enum_constant<rasm_rhino_snapshot_read_kind_thumbnail>) {
+                        [&](magic_enum::enum_constant<rhino_snapshot_read_kind_thumbnail>) {
                             CRhinoDib image;
                             return values::require(valid_size(asked.width, asked.height), values::Rhino_error::out_of_range)
                                 .and_then([&snapshot] { return snapshot; })
@@ -215,7 +215,7 @@ extern "C" rasm_rhino_status rasm_rhino_snapshot_read(uint32_t document, const r
                                 })
                                 .and_then([&image] { return values::require(valid_size(image.Width(), image.Height()), values::Rhino_error::out_of_range); })
                                 .and_then([&image] { return values::pixels_of(image); })
-                                .transform([&rows](const rasm_rhino_pixels& pixels) { values::deliver(rows, std::views::single(pixels)); });
+                                .transform([&rows](const rhino_pixels& pixels) { values::deliver(rows, std::views::single(pixels)); });
                         }
                     });
             });
@@ -224,7 +224,7 @@ extern "C" rasm_rhino_status rasm_rhino_snapshot_read(uint32_t document, const r
         values::borrowed(request));
 }
 
-extern "C" rasm_rhino_status rasm_rhino_snapshot_camera_read(uint32_t document, rasm_rhino_text name, void* viewport) noexcept {
+extern "C" rhino_status rhino_snapshot_camera_read(uint32_t document, rhino_text name, void* viewport) noexcept {
     return values::boundary(
         [document, name](ON_Viewport& camera) {
             return values::wide_text(name).and_then([&](const ON_wString& named) {

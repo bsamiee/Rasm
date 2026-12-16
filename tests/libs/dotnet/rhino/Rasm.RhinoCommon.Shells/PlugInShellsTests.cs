@@ -18,7 +18,7 @@ file sealed class ProjectOptions(string shells, string registrations) : Analyzer
     private static readonly Options s_empty = new(FrozenDictionary<string, string>.Empty);
 
     public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(new Dictionary<string, string> {
-        ["build_property.PlugInBody"] = "lib/Body.dll",
+        ["build_property.PlugInBody"] = shells.Length == 0 ? "" : "lib/Body.dll",
         ["build_property.PlugInShellTypes"] = shells,
         ["build_property.PlugInRegistrationTypes"] = registrations,
     }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase));
@@ -34,8 +34,17 @@ public sealed class ShellFixture {
         "Body",
         references: Assert.IsType<string>(AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator)
             .Where(path => path.StartsWith(RuntimeEnvironment.GetRuntimeDirectory(), StringComparison.Ordinal))
+            .Append(typeof(Assert).Assembly.Location)
             .Select(static path => MetadataReference.CreateFromFile(path)),
         options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
+
+    public static void Invoke(Compilation body) {
+        using MemoryStream image = new();
+        EmitResult emitted = body.WithOptions(body.Options.WithOutputKind(OutputKind.ConsoleApplication))
+            .Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        Assert.IsAssignableFrom<MethodInfo>(Assembly.Load(image.ToArray()).EntryPoint).CreateDelegate<Action>()();
+    }
 
     public (Compilation Output, ImmutableArray<Diagnostic> Diagnostics) Generate(
         string source, string shells = "", string registrations = "", Compilation? body = null) {
@@ -60,10 +69,10 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
             using System;
             namespace Hosts {
                 public interface IRender;
-                public abstract class Engine {
-                    public virtual int Render(int width) => width;
-                    public abstract int Render(int width, bool blowup);
-                    public abstract bool Load(int mode, ref string message, out int status);
+                public class Engine {
+                    public virtual int Render(int width, bool blowup, int quality) => quality;
+                    public virtual int Render(int width, bool blowup) => -1;
+                    public virtual bool Load(int mode, ref string message, out int status) => throw new NotSupportedException();
                     public virtual string? Label(string key) => key;
                     protected int Read(int key) => key;
                     protected string Read(string key) => key;
@@ -89,12 +98,19 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
                 }
             }
             namespace Sample {
-                public sealed partial class Draft : Hosts.IRender;
+                public sealed partial class Draft : Hosts.IRender {
+                    public static void Main() {
+                        var callbacks = PlugInEntry.Draft(new Hosts.Engine(), id => id + 3, key => key.ToUpperInvariant());
+                        Xunit.Assert.Equal(17, callbacks.Render(7, true));
+                        Xunit.Assert.Equal((false, "LOAD", -5), callbacks.Load(-5));
+                        Xunit.Assert.Null(callbacks.Label("title"));
+                    }
+                }
                 public sealed partial class Draft : IDisposable { public void Dispose() { } }
             }
             """, Shells);
         Assert.Empty(diagnostics);
-        Assert.Empty(body.GetDiagnostics(TestContext.Current.CancellationToken).Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        ShellFixture.Invoke(body);
         (Compilation shell, ImmutableArray<Diagnostic> errors) = fixture.Generate("""
             using Hosts;
             public static class Consumer {
@@ -111,8 +127,10 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
         EmitResult emitted = shell.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
         INamedTypeSymbol engine = Assert.IsAssignableFrom<INamedTypeSymbol>(shell.GetTypeByMetadataName("Draft"));
-        IMethodSymbol render = Assert.Single(engine.GetMembers("Render").OfType<IMethodSymbol>());
-        Assert.Equal([SpecialType.System_Int32, SpecialType.System_Boolean], render.OverriddenMethod!.Parameters.Select(static parameter => parameter.Type.SpecialType));
+        INamedTypeSymbol host = Assert.IsAssignableFrom<INamedTypeSymbol>(engine.BaseType);
+        IMethodSymbol overload = Assert.Single(host.GetMembers("Render").OfType<IMethodSymbol>(), static method => method.Parameters.Length == 2);
+        IMethodSymbol render = Assert.Single(engine.GetMembers(overload.Name).OfType<IMethodSymbol>());
+        Assert.True(SymbolEqualityComparer.Default.Equals(overload, render.OverriddenMethod));
     }
 
     [Fact]
@@ -126,36 +144,52 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
                 public abstract class Host;
                 public abstract class Effect;
                 public abstract class Stack<T> : Effect where T : Stack<T>, new();
-                public sealed record Row(string Kind, Type Type);
+                public enum Kind { Ordinary, Layered }
+                public sealed record Row(Kind Kind, Type Type);
                 public static class Rows {
-                    public static Row Ordinary<T>() where T : Effect => new("ordinary", typeof(T));
-                    public static Row Layered<T>() where T : Stack<T>, new() => new("layered", typeof(T));
+                    public static Row Ordinary<T>() where T : Effect => new(Kind.Ordinary, typeof(T));
+                    public static Row Layered<T>() where T : Stack<T>, new() => new(Kind.Layered, typeof(T));
                 }
                 public static class Binding {
-                    public static Action<string[]> Bind<T>(Host host, IEnumerable<Row> entries) where T : IDefinition =>
-                        output => entries.Select(row => $"{row.Kind} {row.Type.Name}").ToArray().CopyTo(output, 0);
+                    public static Func<Row[]> Bind<T>(Host host, IEnumerable<Row> entries) where T : IDefinition => () => entries.ToArray();
                 }
                 internal sealed class Owner : Host, IDefinition {
                     internal sealed class Contrast : Stack<Contrast>;
-                    public static void Main(string[] output) => PlugInEntry.Owner(new Owner())(output);
+                    public static void Main() {
+                        Row[] rows = PlugInEntry.Owner(new Owner())();
+                        Xunit.Assert.Equal(new Row[] {
+                            new(Kind.Ordinary, typeof(Grain)), new(Kind.Layered, typeof(Contrast))
+                        }, rows.OrderBy(row => row.Kind));
+                    }
                 }
                 internal sealed partial class Grain : Effect;
                 internal sealed partial class Grain;
                 internal abstract class Incomplete : Effect;
                 internal sealed class Open<T> : Effect;
+                internal sealed class Foreign<T> { public sealed class Nested : Effect; }
             }
             """, "T:Effects.Binding", "T:Effects.Rows");
         Assert.Empty(diagnostics);
-        using MemoryStream image = new();
-        EmitResult emitted = body.WithOptions(body.Options.WithOutputKind(OutputKind.ConsoleApplication)).Emit(image, cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
-        string[] rows = new string[2];
-        Assert.IsType<MethodInfo>(Assembly.Load(image.ToArray()).EntryPoint, exactMatch: false).CreateDelegate<Action<string[]>>()(rows);
-        Assert.Equal(["layered Contrast", "ordinary Grain"], rows.Order(StringComparer.Ordinal));
+        ShellFixture.Invoke(body);
+    }
+
+    [Theory]
+    [InlineData("public static System.Func<int> Draft(Host Value, System.Func<int> absent) => absent;", "SHELL002")]
+    [InlineData("public static System.Func<bool> Draft(Host Unsupported) => () => true;", "SHELL003")]
+    public void AStaleBodyThatNoLongerFitsTheHostReportsAShellErrorWithoutASourceLocation(string entry, string code) {
+        (Compilation body, _) = fixture.Generate($"""
+            public class Host { public virtual int Value() => 0; }
+            public static class PlugInEntry { {{entry}} }
+            """);
+        Diagnostic diagnostic = Assert.Single(fixture.Generate("", "T:Hosts.Binding", body: body).Diagnostics);
+        Assert.Equal(code, diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+        Assert.Equal(Location.None, diagnostic.Location);
     }
 
     public static TheoryData<string, string, string, string> InvalidBindings => [
         ("T:Hosts.Absent", "", "", "SHELL001"),
+        ("", "T:Hosts.Absent", "", "SHELL001"),
         ("T:Hosts.ByMember", "", "Definition", "SHELL002"),
         ("T:Hosts.ByOverride", "", "Definition", "SHELL003"),
         ("T:Hosts.First|T:Hosts.Second", "", "Definition", "SHELL004"),
@@ -195,7 +229,7 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
         Diagnostic diagnostic = Assert.Single(fixture.Generate(Source, shells, registrations).Diagnostics);
         Assert.Equal(code, diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
-        Assert.Equal(subject, Source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
+        Assert.Equal(subject, diagnostic.Location.SourceTree?.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan) ?? string.Empty);
         Assert.Equal(subject.Length == 0, diagnostic.Location == Location.None);
     }
 }

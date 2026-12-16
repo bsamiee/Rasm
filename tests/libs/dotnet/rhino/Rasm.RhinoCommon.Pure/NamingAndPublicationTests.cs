@@ -20,11 +20,15 @@ public sealed class NamingAndPublicationTests {
     public void SavingAsADifferentVersionMovesRelativeOutputAndPreservesDotsInTheFileStem() {
         OutputFolder beside = OutputFolder.Validated("//renders/final").ThrowIfFail();
         Stem name = Stem.Validated("").ThrowIfFail();
-        string parent = Path.Combine(Path.GetTempPath(), "project");
-        FilePath document = FilePath.From(Path.Combine(parent, "tower.v2.3dm")).ThrowIfFail();
+        string previous = Path.Combine(Path.GetTempPath(), "draft");
+        string current = Path.Combine(Path.GetTempPath(), "issue");
+        Option<FilePath> draft = Some(FilePath.From(Path.Combine(previous, "tower.v1.3dm")).ThrowIfFail());
+        Option<FilePath> issued = Some(FilePath.From(Path.Combine(current, "tower.v2.3dm")).ThrowIfFail());
 
-        Assert.Equal(Path.Combine(parent, "renders", "final"), beside.Of(Some(document)).ThrowIfFail().To());
-        Assert.Equal("tower.v2", name.Of(Some(document)).ThrowIfFail().To());
+        Assert.Equal(Path.Combine(previous, "renders", "final"), beside.Of(draft).ThrowIfFail().To());
+        Assert.Equal("tower.v1", name.Of(draft).ThrowIfFail().To());
+        Assert.Equal(Path.Combine(current, "renders", "final"), beside.Of(issued).ThrowIfFail().To());
+        Assert.Equal("tower.v2", name.Of(issued).ThrowIfFail().To());
     }
 
     [Fact]

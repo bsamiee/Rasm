@@ -64,7 +64,7 @@ public static class EffectList {
     public static IO<Seq<EffectEntry>> Read(EffectListSource source)
         => source switch {
             EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, static scope => Collected(scope.Settings, static effects =>
-                from held in Products.Acquired(Products.Many(() => effects, required: false))
+                from held in Products.Acquired(Products.Many(() => effects, minimum: 0))
                 from selected in IO.lift(() => ToneMapper(Conversions.Present(effects.GetSelectedPostEffect(ToneMappingStage, out Guid id), id)))
                 select held.Map(data => new EffectEntry(data.Id, data.LocalName, data.Type, data.On, data.Shown, data.Id == selected)).Strict())),
             EffectListSource.Section { Host: var host } => IO.lift(() => Listed(host)
@@ -177,6 +177,6 @@ public static class EffectList {
     private static IO<T> Collected<T>(RenderSettings settings, Func<PostEffectCollection, IO<T>> body) => use(Products.Of(() => settings.PostEffects)).Bind(body).Bracket();
 
     private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id)
-        => Products.Acquired(Products.Many(() => effects, required: false)).Map(held => held.Find(data => data.Id == id));
+        => Products.Acquired(Products.Many(() => effects, minimum: 0)).Map(held => held.Find(data => data.Id == id));
     private static IO<PostEffectData> Data(PostEffectCollection effects, Guid id) => Found(effects, id).Bind(found => IO.lift(Conversions.Required(found, subject: id)));
 }

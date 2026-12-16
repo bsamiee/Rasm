@@ -1,6 +1,8 @@
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
@@ -33,22 +35,26 @@ public static class HiddenLineObjects {
 
     public static IO<Seq<Guid>> Draw(
         RhinoDoc doc, Seq<(Curve Curve, HiddenLine Line)> lines, LineGroup lineGroup, Transform placement, ObjectAttributes attributes,
-        Seq<RhinoObject> subjects = default, Seq<ClippingPlaneObject> clippers = default)
-        => (from styles in toSeq(LineRole.Items).MapM(role => Styled(doc, lineGroup, role, attributes).Map(style => (Role: role, Style: style))).Map(static held => toHashMap(held))
-            from tolerances in Tolerances.Read(doc)
-            from strokes in lines.Choose(line => line.Line.Role.Map(role => (line.Curve, Style: styles[role]))).MapM(stroke =>
-                Placed(stroke.Curve, placement).Bind(curve => Added(doc, curve, stroke.Style)).Bracket())
-            from hatches in toSeq(lines
-                    .Choose(line =>
-                        from subject in line.Line.Subject
-                        from clip in line.Line.Clip
-                        from source in subjects.At(subject)
-                        where line.Line is { Visibility: HiddenLineDrawingSegment.Visibility.Visible or HiddenLineDrawingSegment.Visibility.Duplicate }
-                            && line.Line.Kind.HasFlag(SilhouetteType.SectionCut)
-                        select (Source: source, Clip: clip, line.Curve))
-                    .GroupBy(static cut => (cut.Source, cut.Clip)))
-                .MapM(cut => Sectioned(doc, tolerances, cut.Key.Source, clippers.At(cut.Key.Clip), toSeq(cut).Map(static held => held.Curve).Strict(), placement, attributes))
-            select strokes + hatches.Flatten()).Bracket();
+        Seq<RhinoObject> subjects = default, Seq<ClippingPlaneObject> clippers = default, Option<Guid> viewport = default)
+        => (from valid in IO.lift(Fault.Unless(placement.IsValid, RhinoReason.Invalid, placement))
+            let strokes = lines.Choose(item => item.Line.Role.Map(role => (item.Curve, Role: role))).Strict()
+            from styles in strokes.Map(static item => item.Role).Distinct().MapM(role => Styled(doc, lineGroup, role, attributes).Map(style => (role, style)))
+            let byRole = toHashMap(styles)
+            let cuts = toSeq(lines.Choose(item =>
+                    from subject in item.Line.Subject
+                    from clip in item.Line.Clip
+                    where item.Line.Visibility is HiddenLineDrawingSegment.Visibility.Visible or HiddenLineDrawingSegment.Visibility.Duplicate
+                        && item.Line.Kind.HasFlag(SilhouetteType.SectionCut)
+                    from source in subjects.At(subject)
+                    from clipper in clippers.At(clip)
+                    select (Source: source, Clipper: clipper, item.Curve))
+                .GroupBy(static cut => (cut.Source, cut.Clipper), static cut => cut.Curve)).Strict()
+            from curves in strokes.MapM(item => use(EditStage.Geometry<Curve>().Apply(item.Curve, [Step.Transformed<Curve>(placement)]))
+                .Map(curve => new GeometryPair(curve, Some(byRole[item.Role]))))
+            from fills in cuts.IsEmpty ? IO.pure(Seq<Seq<GeometryPair>>()) : Tolerances.Read(doc).Bind(tolerances => cuts.MapM(cut =>
+                Sectioned(doc, cut.Key.Source, cut.Key.Clipper, viewport.IfNone(attributes.ViewportId), toSeq(cut), tolerances.Absolute, placement, attributes)))
+            from ids in ObjectEdits.Add(doc, curves + fills.Flatten())
+            select ids).Bracket().OnMainThread;
 
     private static IO<ObjectAttributes> Styled(RhinoDoc doc, LineGroup lineGroup, LineRole role, ObjectAttributes attributes)
         => from held in use(attributes.Duplicate)
@@ -62,30 +68,24 @@ public static class HiddenLineObjects {
            })
            select held;
 
-    private static IO<Curve> Placed(Curve source, Transform placement)
-        => from copy in use(Products.Of(source.DuplicateCurve))
-           from moved in Products.Accepted(() => copy.Transform(placement))
-           select copy;
-
-    private static IO<Guid> Added(RhinoDoc doc, GeometryBase geometry, ObjectAttributes attributes)
-        => IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.Add(geometry, attributes))));
-
     // --- [SECTIONS]
 
-    private static IO<Seq<Guid>> Sectioned(
-        RhinoDoc doc, Tolerances tolerances, RhinoObject source, Option<ClippingPlaneObject> clipper, Seq<Curve> cuts, Transform placement, ObjectAttributes attributes)
-        => (from style in clipper.Traverse(held => use(Products.Of(() => source.Attributes.ComputedSectionStyle(doc, held.Attributes, computeColors: true, Guid.Empty)))).As()
-            from fill in style.Traverse(held => Filled(doc, held, attributes).Map(filled => filled.Map(fill => (Style: held, fill.Pattern, fill.Attributes)))).As()
-            from added in fill.Flatten().Traverse(filled =>
-                from loops in Products.Acquired(Products.Many(() => Curve.JoinCurves(cuts, tolerances.Absolute)))
-                from hatches in Products.Acquired(Products.Many(() => Hatch.Create(
-                    loops.Filter(static loop => loop.IsClosed), filled.Pattern, filled.Style.HatchRotationRadians, filled.Style.HatchScale, tolerances.Absolute), required: false))
-                from ids in hatches.MapM(hatch => Placed(doc, hatch, placement, filled.Attributes))
-                select ids).As()
-            select added.ToSeq().Flatten()).Bracket();
+    private static IO<Seq<GeometryPair>> Sectioned(RhinoDoc doc, RhinoObject source, ClippingPlaneObject clipper, Guid viewport,
+        Seq<Curve> cuts, double tolerance, Transform placement, ObjectAttributes attributes)
+        => from style in use(Products.Of(() => source.Attributes.ComputedSectionStyle(doc, clipper.Attributes, computeColors: true, viewport)))
+           from fill in Filled(doc, style, attributes)
+           from areas in fill.Traverse(filled => Hatched(filled, style, cuts, tolerance, placement)).As()
+           select areas.IfNone(Seq<GeometryPair>());
 
-    private static IO<Guid> Placed(RhinoDoc doc, Hatch hatch, Transform placement, ObjectAttributes attributes)
-        => Products.Accepted(() => hatch.Transform(placement)) >> IO.lift(() => hatch.ScalePattern(placement)) >> Added(doc, hatch, attributes);
+    private static IO<Seq<GeometryPair>> Hatched((int Pattern, ObjectAttributes Attributes) filled, SectionStyle style, Seq<Curve> cuts, double tolerance, Transform placement)
+        => from loops in Products.Acquired(Products.Many(() => Curve.JoinCurves(cuts, tolerance)))
+           let closed = loops.Filter(static loop => loop.IsClosed).Strict()
+           from hatches in closed.IsEmpty ? IO.pure(Seq<Hatch>()) : Products.Acquired(Products.Many(() => Hatch.Create(
+               closed, filled.Pattern, style.HatchRotationRadians, style.HatchScale, tolerance), minimum: 0))
+           from transformed in hatches.MapM(hatch => Products.Accepted(() => hatch.Transform(placement))
+               >> IO.lift(() => hatch.ScalePattern(placement))
+               >> IO.pure(new GeometryPair(hatch, Some(filled.Attributes))))
+           select transformed;
 
     private static IO<Option<(int Pattern, ObjectAttributes Attributes)>> Filled(RhinoDoc doc, SectionStyle style, ObjectAttributes attributes)
         => from held in use(attributes.Duplicate)
@@ -96,7 +96,8 @@ public static class HiddenLineObjects {
                }),
                ( { IsSome: true } hatched, _) => IO.pure(hatched),
                (_, SectionBackgroundFillMode.SolidColor) =>
-                   from solid in HatchPatterns.FromDefaults(doc, HatchPattern.Defaults.Solid.Name)
+                   from basic in use(static () => HatchPattern.Defaults.Solid)
+                   from solid in HatchPatterns.FromDefaults(doc, basic.Name)
                    from colored in IO.lift(() => {
                        (held.ColorSource, held.ObjectColor, held.PlotColorSource, held.PlotColor) = (
                            ObjectColorSource.ColorFromObject, style.BackgroundFillColor,

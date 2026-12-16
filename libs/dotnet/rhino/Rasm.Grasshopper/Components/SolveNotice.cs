@@ -28,25 +28,27 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
     public static SolveNotice Warning(string text, Option<string> details = default) => new(MessageLevel.Warning, text) { Details = details };
 
     public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error)
-        => toSeq(error.AsIterable())
-            .Filter(static leaf => !leaf.Is(Errors.Cancelled))
-            .Map(leaf => new SolveNotice(leaf.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> { Reason: var reason } && reason.Exists(static held => held == RhinoReason.Missing) ? absent : MessageLevel.Error, leaf.Message) {
-                Details = leaf.Inner.Map(static cause => cause.Message),
-            })
-            .Strict();
+        => toSeq(error.AsIterable()).Choose(leaf => Notice(leaf, absent)).Strict();
 
-    internal static Unit Reported(IDataAccess access, Error error, MessageLevel absent = MessageLevel.Error) {
-        _ = toSeq(error.AsIterable()).Filter(static leaf => leaf.IsExceptional).Iter(static leaf => Session.Failed(leaf));
-        return Of(error, absent).Iter(notice => notice.Sent(access));
-    }
+    private static Option<SolveNotice> Notice(Error leaf, MessageLevel absent)
+        => leaf.Is(Errors.Cancelled) ? None : Some(new SolveNotice(
+            leaf is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing) ? absent : MessageLevel.Error,
+            leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) });
+
+    internal static Unit Reported(IDataAccess access, Error error, MessageLevel absent = MessageLevel.Error)
+        => toSeq(error.AsIterable()).Iter(leaf => Notice(leaf, absent).Iter(notice => {
+            _ = leaf.IsExceptional ? Session.Failed(leaf) : unit;
+            _ = notice.Sent(access);
+        }));
 
     internal Unit Sent(IDataAccess access) {
         MessageAction[] actions = [.. Remedies.Map(static remedy => remedy.Action)];
-        return fun<Message>(access.AddMessage)(Level switch {
-            MessageLevel.Error => Message.Error(Text, Details.ValueUnsafe(), actions),
-            MessageLevel.Warning => Message.Warning(Text, Details.ValueUnsafe(), actions),
-            MessageLevel.Remark or MessageLevel.None => Message.Remark(Text, Details.ValueUnsafe(), actions),
-        });
+        string? details = Details.ValueUnsafe();
+        return Level switch {
+            MessageLevel.Error => fun(() => access.AddError(Text, details, actions))(),
+            MessageLevel.Warning => fun(() => access.AddWarning(Text, details, actions))(),
+            MessageLevel.Remark or MessageLevel.None => fun(() => access.AddRemark(Text, details, actions))(),
+        };
     }
 }
 

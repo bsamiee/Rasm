@@ -9,6 +9,7 @@
 #include <array>
 #include <cctype>
 #include <format>
+#include <map>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -18,6 +19,7 @@
 
 #include "bench/metric.hpp"
 #include "bench/oracle.hpp"
+#include "metal/workload.hpp"
 
 namespace rasm::bench {
 
@@ -27,14 +29,13 @@ using test::metal::Commit_mode;
 using test::metal::Commit_timing;
 using test::metal::Compute_harness;
 using test::metal::Copy;
-using test::metal::Counter_capabilities;
 using test::metal::Overloaded;
 using test::metal::Pass_timing;
-using test::metal::Pipeline_inspector;
 using test::metal::Pipeline_metrics;
-using test::metal::Step;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr double timed_ticks = 1000.0;
 
 constexpr std::array gpu_metrics{
     Metric{.name = "*_ns", .unit = Unit::nanoseconds},
@@ -45,6 +46,46 @@ constexpr std::array gpu_metrics{
     Metric{.name = "simd_width", .polarity = Polarity::higher, .sampling = Sampling::context},
     Metric{.name = "occupancy_ratio", .polarity = Polarity::higher, .sampling = Sampling::context},
     Metric{.name = "mpix_per_sec", .polarity = Polarity::higher, .unit = Unit::megapixels_per_second}
+};
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+struct Gpu_case {
+    struct Submission {
+        test::metal::Gpu_commit commit;
+        std::size_t frames;
+        std::size_t last;
+    };
+
+    struct Totals {
+        double encode_ns{};
+        double cpu_wait_ns{};
+        double gpu_stall_ns{};
+        std::size_t frames{};
+        std::size_t submissions{};
+        std::map<std::string, double, std::less<>> spans{};
+    };
+
+    auto schedule(std::size_t repeats) -> void;
+    auto step() -> std::expected<double, std::string>;
+    auto drain() -> std::expected<std::size_t, std::string>;
+    auto record_counters(benchmark::State& state, const Totals& totals, NSUInteger gpu_allocated_bytes) const -> void;
+
+    const test::metal::Compute_harness& harness_;
+    const std::vector<std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy, test::metal::Compiled_render>>>& frames_;
+    std::vector<std::uint64_t> expected_;
+    const std::function<std::chrono::steady_clock::time_point()>& clock_;
+    test::metal::Residency_scope residency_;
+    test::metal::Pipeline_metrics pipeline_;
+    const Gpu_workload& workload_;
+    std::vector<std::vector<std::variant<test::metal::Kernel, test::metal::Fill, test::metal::Copy, test::metal::Compiled_render>>> batches_{};
+    std::optional<Submission> pending_{};
+    std::size_t repeats_{};
+    std::size_t next_{};
+    double previous_end_{};
+    std::optional<Totals> recorded_{};
+
+    auto measure(benchmark::State& state) -> void;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -74,61 +115,41 @@ auto sanitized_metric_label(std::string_view raw) -> std::string {
            | std::ranges::to<std::string>();
 }
 
-auto counter_sets_summary(Counter_capabilities caps) -> std::string {
-    return std::format("timestamp={},stage_utilization={},statistic={}", caps.has_timestamp ? 1 : 0, caps.has_stage_utilization ? 1 : 0, caps.has_statistic ? 1 : 0);
 }
 
-auto sampling_points_summary(Counter_capabilities caps) -> std::string {
-    return std::format("stage={},draw={},dispatch={},tile={},blit={}",
-        caps.at_stage_boundary ? 1 : 0,
-        caps.at_draw_boundary ? 1 : 0,
-        caps.at_dispatch_boundary ? 1 : 0,
-        caps.at_tile_dispatch_boundary ? 1 : 0,
-        caps.at_blit_boundary ? 1 : 0);
-}
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-auto Gpu_case::open(const Compute_harness& harness,
-    std::span<const std::vector<Step>> frames,
-    std::variant<id<MTLBuffer>, id<MTLTexture>> output,
-    std::function<std::chrono::steady_clock::time_point()> clock,
-    Gpu_case_options options) -> std::expected<Gpu_case, std::string> {
-    return test::metal::collected(frames | std::views::transform([&harness](const auto& frame) { return harness.compile(frame); }))
+auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_workload& workload) -> std::expected<void, std::string> {
+    const auto& harness = context.harness;
+    const auto& output = workload.output;
+    return test::metal::collected(workload.frames | std::views::transform([&](const auto& frame) { return harness.compile(frame); }))
         .transform_error(described)
-        .and_then([&](auto compiled) -> std::expected<Gpu_case, std::string> {
-            std::vector<id<MTLAllocation>> used{options.heap};
-            used.append_range(compiled | std::views::transform([](const auto& frame) { return test::metal::allocations(frame); }) | std::views::join);
-            return harness.residency_scope(used, clock).transform_error(described).and_then([&](test::metal::Residency_scope residency) -> std::expected<Gpu_case, std::string> {
-                const Overloaded copied_source{
-                    [](const Copy& copy, id<MTLBuffer> buffer) { return buffer == copy.destination && copy.source.length == buffer.length ? copy.source : static_cast<id<MTLBuffer>>(nil); },
-                    [](const auto&, id<MTLBuffer>) { return static_cast<id<MTLBuffer>>(nil); },
-                    [](const auto&, id<MTLTexture>) { return static_cast<id<MTLBuffer>>(nil); }
+        .and_then([&](const auto& compiled) {
+            return harness.residency_scope(compiled, context.clock).transform_error(described).and_then([&](test::metal::Residency_scope residency) {
+                const auto reference = [&](const auto& frame) {
+                    const auto* copy = frame.size() == 1U ? std::get_if<Copy>(&frame.front()) : nullptr;
+                    const auto* buffer = std::get_if<id<MTLBuffer>>(&output);
+                    const bool direct = copy != nullptr && buffer != nullptr && *buffer == copy->destination && (*buffer).length == copy->source.length;
+                    return direct ? digest_of(harness, copy->source)
+                                  : test::metal::collected(frame | std::views::transform([&](const auto& command) {
+                                        return harness.commit(std::span{&command, 1U}, residency).and_then([](const test::metal::Gpu_commit& made) { return made.wait(); });
+                                    })).transform_error(described).and_then([&](const auto&) { return digest_of(harness, output); });
                 };
-                return test::metal::collected(compiled | std::views::transform([&](const auto& frame) {
-                    const id<MTLBuffer> source = frame.size() == 1U ? std::visit(copied_source, frame.front(), output) : nil;
-                    return source != nil ? digest_of(harness, source)
-                                         : harness.commit(frame, residency)
-                                               .and_then([](const test::metal::Gpu_commit& made) { return made.wait(); })
-                                               .transform_error(described)
-                                               .and_then([&](const Commit_timing&) { return digest_of(harness, output); });
-                })).and_then([&](std::vector<std::uint64_t> expected) -> std::expected<Gpu_case, std::string> {
+                return test::metal::collected(compiled | std::views::transform(reference)).and_then([&](std::vector<std::uint64_t> expected) {
                     auto ordered = expected;
                     std::ranges::sort(ordered);
                     const bool distinct = expected.size() >= 2U && std::ranges::adjacent_find(ordered) == ordered.end();
-                    const Pipeline_metrics metrics = !distinct           ? Pipeline_metrics{}
-                                                     : options.inspector ? options.inspector->get().inspect_graph(compiled.front())
-                                                                         : Pipeline_inspector::open(harness).inspect_graph(compiled.front());
-                    return distinct ? std::expected<Gpu_case, std::string>{Gpu_case{
-                                          harness, std::move(compiled), std::move(output), std::move(expected), std::move(clock), std::move(residency), metrics, options
-                                      }}
-                                    : std::unexpected{std::string{"Alternating frames produced equal output digests, so a skipped dispatch would pass the oracle"}};
+                    return test::metal::require(distinct, test::metal::Compute_failure::readback, "Alternating frames must produce distinct output digests")
+                        .transform_error(described)
+                        .transform([&] {
+                            Gpu_case{harness, compiled, std::move(expected), context.clock, std::move(residency), context.inspector.inspect_graph(compiled.front()), workload}.measure(state);
+                        });
                 });
             });
         });
 }
+
+// --- [SERVICES] ------------------------------------------------------------------------
 
 auto Gpu_case::schedule(std::size_t repeats) -> void {
     repeats_ = repeats;
@@ -144,7 +165,7 @@ auto Gpu_case::step() -> std::expected<double, std::string> {
     const auto submit = [this] {
         const std::size_t start = next_;
         next_ = (start + repeats_) % frames_.size();
-        return harness_.commit(batches_[start], residency_, options_.mode, clock_).transform_error(described).transform([&](test::metal::Gpu_commit made) {
+        return harness_.commit(batches_[start], residency_, workload_.mode, clock_).transform_error(described).transform([&](test::metal::Gpu_commit made) {
             return Submission{.commit = std::move(made), .frames = repeats_, .last = (start + repeats_ - 1U) % frames_.size()};
         });
     };
@@ -187,8 +208,6 @@ auto Gpu_case::record_counters(benchmark::State& state, const Totals& totals, NS
     state.counters["gpu_stall_ns"] = benchmark::Counter{totals.gpu_stall_ns / submissions_divisor};
     state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(gpu_allocated_bytes)};
     state.counters["resource_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.resource_bytes + pipeline_.allocated_bytes)};
-    state.counters["heap_bytes"] = benchmark::Counter{static_cast<double>(options_.heap != nil ? options_.heap.size : 0U)};
-    state.counters["heap_used_bytes"] = benchmark::Counter{static_cast<double>(options_.heap != nil ? options_.heap.usedSize : 0U)};
     state.counters["residency_ns"] = benchmark::Counter{res_metrics.residency_ns};
     state.counters["residency_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.residency_bytes)};
     state.counters["residency_allocations"] = benchmark::Counter{static_cast<double>(res_metrics.allocation_count)};
@@ -204,18 +223,18 @@ auto Gpu_case::record_counters(benchmark::State& state, const Totals& totals, NS
     state.counters["pipeline_alu_instructions"] = benchmark::Counter{static_cast<double>(pipeline_.air.alu)};
     state.counters["pipeline_texture_instructions"] = benchmark::Counter{static_cast<double>(pipeline_.air.texture)};
     state.counters["pipeline_memory_instructions"] = benchmark::Counter{static_cast<double>(pipeline_.air.memory)};
-    std::ranges::for_each(totals.spans, [&, kind = options_.mode == Commit_mode::pass_timestamps ? "pass" : "stage"](const auto& span) {
+    std::ranges::for_each(totals.spans, [&, kind = workload_.mode == Commit_mode::pass_timestamps ? "pass" : "stage"](const auto& span) {
         state.counters[std::format("{}_{}_ns", kind, span.first)] = benchmark::Counter{span.second / frames_divisor};
     });
     const std::array workloads{
         std::pair{
-            options_.pixels,
+            workload_.pixels,
             +[](benchmark::State& measured, std::size_t pixels) {
                 measured.counters["mpix_per_sec"] = benchmark::Counter{static_cast<double>(measured.iterations()) * static_cast<double>(pixels) / 1.0e6, benchmark::Counter::kIsRate};
             }
         },
-        std::pair{options_.bytes, +[](benchmark::State& measured, std::size_t bytes) { measured.SetBytesProcessed(measured.iterations() * static_cast<std::int64_t>(bytes)); }},
-        std::pair{options_.complexity, +[](benchmark::State& measured, std::size_t complexity) { measured.SetComplexityN(static_cast<benchmark::ComplexityN>(complexity)); }}
+        std::pair{workload_.bytes, +[](benchmark::State& measured, std::size_t bytes) { measured.SetBytesProcessed(measured.iterations() * static_cast<std::int64_t>(bytes)); }},
+        std::pair{workload_.complexity, +[](benchmark::State& measured, std::size_t complexity) { measured.SetComplexityN(static_cast<benchmark::ComplexityN>(complexity)); }}
     };
     std::ranges::for_each(workloads | std::views::filter([](const auto& row) { return row.first > 0U; }), [&state](const auto& row) { row.second(state, row.first); });
 }
@@ -255,9 +274,9 @@ auto Gpu_case::measure(benchmark::State& state) -> void {
                                  allocated_delta = allocated_after > allocated_before ? allocated_after - allocated_before : 0U;
                                  return measured.and_then([&] { return drained; });
                              })
-                             .and_then([this](std::size_t frame) { return digest_of(harness_, output_).transform([&](std::uint64_t value) { return value == expected_[frame]; }); });
+                             .and_then([this](std::size_t frame) { return digest_of(harness_, workload_.output).transform([&](std::uint64_t value) { return value == expected_[frame]; }); });
     const bool ok = matched.value_or(false);
-    verify_oracle(state, ok, matched ? std::string_view{"GPU output differs from the digest its frame produced before warmup"} : std::string_view{matched.error()});
+    verify_oracle(state, ok, matched ? std::string_view{"Batched GPU output differs from the independently completed passes"} : std::string_view{matched.error()});
     std::ranges::for_each(std::exchange(recorded_, std::nullopt) | std::views::filter([&state](const Totals&) { return !state.skipped(); }),
         [&](const Totals& totals) { record_counters(state, totals, allocated_delta); });
 }
@@ -271,15 +290,22 @@ auto record_gpu_context() -> void {
         const auto cores = registry_number(accelerator, CFSTR("gpu-core-count"));
         IOObjectRelease(accelerator);
         const auto name = std::format("{}", gpu.name.UTF8String);
-        const Counter_capabilities caps = test::metal::query_counter_capabilities(gpu);
+        const auto counter = [sets = gpu.counterSets](MTLCommonCounterSet target) {
+            return std::ranges::any_of(std::views::indices(sets.count), [=](NSUInteger index) { return [sets[index].name isEqualToString:target]; });
+        };
+        const auto sampling = [gpu](MTLCounterSamplingPoint point) { return static_cast<bool>([gpu supportsCounterSampling:point]); };
         return std::vector<std::pair<std::string, std::string>>{
             {"gpu", cores.transform([&name](long long count) { return std::format("{} {}-core", name, count); }).value_or(name)},
             {"gpu_arch", gpu.architecture.name.UTF8String},
             {"gpu_max_working_set_bytes", std::to_string(gpu.recommendedMaxWorkingSetSize)},
             {"gpu_max_threadgroup_bytes", std::to_string(gpu.maxThreadgroupMemoryLength)},
             {"gpu_timestamp_hz", std::to_string([gpu queryTimestampFrequency])},
-            {"gpu_counter_sets", counter_sets_summary(caps)},
-            {"gpu_counter_sampling", sampling_points_summary(caps)}
+            {"gpu_counter_sets", std::format("timestamp={:d},stage_utilization={:d},statistic={:d}",
+                counter(MTLCommonCounterSetTimestamp), counter(MTLCommonCounterSetStageUtilization), counter(MTLCommonCounterSetStatistic))},
+            {"gpu_counter_sampling", std::format("stage={:d},draw={:d},dispatch={:d},tile={:d},blit={:d}",
+                sampling(MTLCounterSamplingPointAtStageBoundary), sampling(MTLCounterSamplingPointAtDrawBoundary),
+                sampling(MTLCounterSamplingPointAtDispatchBoundary), sampling(MTLCounterSamplingPointAtTileDispatchBoundary),
+                sampling(MTLCounterSamplingPointAtBlitBoundary))}
         };
     };
     std::ranges::for_each(test::metal::select_device().transform(described_by).value_or({}), [](const auto& row) { benchmark::AddCustomContext(row.first, row.second); });

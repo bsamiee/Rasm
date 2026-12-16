@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents.Tests.Annotation;
 using CsCheck;
 #if !WINDOWS
 using System.Runtime.Versioning;
@@ -10,12 +11,12 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
-using Rhino.PlugIns;
 using Rhino.Runtime;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Blocks;
 
+[Collection<FieldEvaluation>]
 public sealed class InstancesTests(Fixtures fixtures) {
     [Fact]
     public async Task PlacementAndPreviewRejectAForeignDefinitionEvenWhenItsIndexAndNameMatch() {
@@ -25,8 +26,8 @@ public sealed class InstancesTests(Fixtures fixtures) {
             RhinoHost.Headless(source => RhinoHost.Headless(target =>
                 from foreign in IO.lift(() => source.InstanceDefinitions[source.InstanceDefinitions.Add("Marker", "", Point3d.Origin, [original])])
                 from local in IO.lift(() => target.InstanceDefinitions[target.InstanceDefinitions.Add(foreign.Name, "", Point3d.Origin, [other])])
-                from attempt in Instances.Place(target, foreign.Id, [Transform.Identity]).Try().runFin.As()
-                from shown in use(foreign.Preview(target, Guid.Empty, default, default, decorations: false, new(24, 24))).Map(unit).Bracket().Try().runFin.As()
+                from attempt in Instances.Place(target, foreign.Id, [Transform.Identity]).Try().Run().As()
+                from shown in use(foreign.Preview(target, Guid.Empty, default, default, decorations: false, new(24, 24))).Map(unit).Bracket().Try().Run().As()
                 select (foreign.Index, local.Index, foreign.Id, local.Id, attempt, shown, target.Objects.ObjectCount(new ObjectEnumeratorSettings())))));
 
         Assert.Equal(foreignIndex, localIndex);
@@ -37,14 +38,27 @@ public sealed class InstancesTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task AnInvalidTransformAfterAValidPlacementLeavesNoInstanceBehind() {
+        using Point point = new(Point3d.Origin);
+        (Fin<Seq<Guid>> result, int count) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from index in IO.lift(() => doc.InstanceDefinitions.Add("Pin", "", Point3d.Origin, [point]))
+            let definition = doc.InstanceDefinitions[index]
+            from result in Instances.Place(doc, definition.Id, [Transform.Identity, Transform.Unset]).Try().Run().As()
+            select (result, definition.GetReferences(0).Length)));
+
+        Assert.Equal(Some(1), Expect.FailedReason(result, RhinoReason.Invalid).Index);
+        Assert.Equal(0, count);
+    }
+
+    [Fact]
     public async Task BlockAttributeAndPlacementSurviveArchiveAndRedo() {
-        string path = Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "Marker.3dm");
+        string path = await fixtures.PathAsync("Marker.3dm");
         const string Key = "Tag";
         const string Value = "D-27";
         string fieldCode = FieldFormulas.Text([FieldFormulas.Field(nameof(TextFields.UserText), "block", Key, "Door tag", "Unset")]);
-        const string Engine = "RhinoDLR_Python.rhp";
+
         (Guid id, Guid definition, string field, bool undone, Point3d redo, (bool Valid, string Log) audit) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            (from engine in when(OperatingSystem.IsMacOS(), IO.lift(() => PlugIn.LoadPlugIn(Path.Combine(HostUtils.RhinoAssemblyDirectory, "ManagedPlugIns", Engine, Engine), out _)).Map(unit)).As()
+            (from engine in FieldEvaluation.Load
              from style in use(() => doc.DimStyles.Current)
              from text in use(Products.Of(() => TextEntity.Create(fieldCode, Plane.WorldXY, style, wrapped: false, rectWidth: 0d, rotationRadians: 0d)))
              from block in IO.lift(() => doc.InstanceDefinitions[doc.InstanceDefinitions.Add("Door tag", "", Point3d.Origin, [text])])
@@ -53,8 +67,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
              let id = Assert.Single(placed.Value)
              let live = Assert.IsType<InstanceObject>(doc.Objects.FindId(id))
              from fields in live.AttributeFields()
-             from options in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false })
-             from saved in Products.Accepted(() => doc.Write3dmFile(path, options))
+             from saved in RhinoHost.Write(doc, path)
              from reverted in UndoRecords.Undo(doc)
              let undone = doc.Objects.FindId(id) is null
              from restored in UndoRecords.Redo(doc)
@@ -64,7 +77,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
         Assert.Equal(Value, field);
         Assert.True(undone);
         Point3d expected = new(7d, 11d, 13d);
-        Assert.Equal(expected, redo);
+        RhinoHost.PointsClose(expected, redo, RhinoMath.ZeroTolerance);
         Assert.True(audit.Valid, audit.Log);
         using File3dm model = Assert.IsType<File3dm>(File3dm.Read(path));
         File3dmObject archived = Assert.IsType<File3dmObject>(model.Objects.FindId(id));
@@ -89,7 +102,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
 
         Assert.Equal(childId, definitionId);
         Assert.True(removed);
-        Assert.Equal(0d, point.DistanceTo(outer * (inner * mark.Location)), RhinoMath.ZeroTolerance);
+        RhinoHost.PointsClose(outer * (inner * mark.Location), point, RhinoMath.ZeroTolerance);
     }
 
     [Fact]
@@ -114,16 +127,20 @@ public sealed class InstancesTests(Fixtures fixtures) {
     public async Task ExplodingANonUniformlyScaledCircleProducesAnEllipse() {
         using ArcCurve circle = new(new Circle(3d));
         Transform scale = Transform.Scale(Plane.WorldXY, 3d, 2d, 1d);
-        BoundingBox bounds = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        (BoundingBox bounds, double area, bool retained) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from definition in IO.lift(() => doc.InstanceDefinitions[doc.InstanceDefinitions.Add("Circle", "", Point3d.Origin, [circle])])
             from placed in Instances.Place(doc, definition.Id, [scale])
             let instance = Assert.IsType<InstanceObject>(doc.Objects.FindId(Assert.Single(placed)))
             from exploded in Instances.Explode(doc, new ObjectTarget.Ids([instance.Id]), nested: true, deleteInstances: false)
             let outline = Assert.IsType<Curve>(Assert.IsType<RhinoObject>(doc.Objects.FindId(Assert.Single(exploded)), exactMatch: false).Geometry, exactMatch: false)
-            select outline.GetBoundingBox(accurate: true)));
+            from measure in use(() => AreaMassProperties.Compute(outline))
+            select (outline.GetBoundingBox(accurate: true), measure.Area, doc.Objects.FindId(Assert.Single(placed)) is InstanceObject)));
 
-        Assert.Equal(0d, bounds.Min.DistanceTo(new Point3d(-9d, -6d, 0d)), RhinoMath.SqrtEpsilon);
-        Assert.Equal(0d, bounds.Max.DistanceTo(new Point3d(9d, 6d, 0d)), RhinoMath.SqrtEpsilon);
+        Assert.True(retained);
+        Assert.Equal(54d * Math.PI, area, ModelGrid.Model.Absolute);
+
+        RhinoHost.PointsClose(new Point3d(-9d, -6d, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
+        RhinoHost.PointsClose(new Point3d(9d, 6d, 0d), bounds.Max, RhinoMath.SqrtEpsilon);
     }
 
     [Fact]
@@ -133,7 +150,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
             from definition in IO.lift(() => source.InstanceDefinitions[source.InstanceDefinitions.Add("Marker", "", Point3d.Origin, [mark])])
             from ids in Instances.Place(source, definition.Id, [Transform.Identity])
             let id = Assert.Single(ids)
-            from attempt in Instances.Explode(target, new ObjectTarget.Ids([id]), nested: true, deleteInstances: true).Try().runFin.As()
+            from attempt in Instances.Explode(target, new ObjectTarget.Ids([id]), nested: true, deleteInstances: true).Try().Run().As()
             select (id, attempt, source.Objects.FindId(id) is not null, target.Objects.ObjectCount(new ObjectEnumeratorSettings())))));
 
         Fault<RhinoReason> fault = result.RequireFailure().Single<Fault<RhinoReason>>();
@@ -144,7 +161,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public Task ChangingTheInsertionPlaneRebasesAllMembersAndCompensatesEveryPlacementOnlyWhenRequested()
+    public Task ChangingTheInsertionPlaneRebasesTheMemberAndCompensatesEveryPlacementOnlyWhenRequested()
         => ModelGrid.Point.Select(ModelGrid.Point, Gen.Bool).SampleAsync(static async (point, origin, keep) => {
             Plane insertion = new(origin, Vector3d.YAxis, -Vector3d.XAxis);
             Point3d local = new(point.Y - origin.Y, origin.X - point.X, point.Z - origin.Z);
@@ -163,9 +180,9 @@ public sealed class InstancesTests(Fixtures fixtures) {
                     Assert.IsType<InstanceObject>(doc.Objects.FindId(two)).InstanceXform * rebased)));
 
             Point3d placed = keep ? point : local;
-            Assert.Equal(0d, member.DistanceTo(local), ModelGrid.Model.Absolute);
-            Assert.Equal(0d, a.DistanceTo(first * placed), ModelGrid.Model.Absolute);
-            Assert.Equal(0d, b.DistanceTo(second * placed), ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(local, member, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(first * placed, a, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(second * placed, b, ModelGrid.Model.Absolute);
         });
 
 #if !WINDOWS
@@ -173,13 +190,13 @@ public sealed class InstancesTests(Fixtures fixtures) {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
     public async Task ResettingOneLinkedLayerRestoresItsSourceColorAndLeavesOtherOverridesAlone() {
-        string path = Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "elevation.3dm");
+        string path = await fixtures.PathAsync("elevation.3dm");
         using File3dm file = new();
         using ObjectAttributes steel = new() { LayerIndex = file.AllLayers.AddLayer("Steel", System.Drawing.Color.Red) };
         using ObjectAttributes glass = new() { LayerIndex = file.AllLayers.AddLayer("Glass", System.Drawing.Color.Green) };
         file.Objects.AddPoint(Point3d.Origin, steel);
         file.Objects.AddPoint(new Point3d(1, 2, 3), glass);
-        Assert.True(file.Write(path, 8));
+        Assert.True(file.Write(path, new File3dmWriteOptions()));
 
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         (LinkedLayer reading, int reset, int retained) = await RhinoHost.RunAsync(RhinoHost.Bound(
@@ -202,7 +219,7 @@ public sealed class InstancesTests(Fixtures fixtures) {
 
         Assert.Equal(System.Drawing.Color.Red.ToArgb(), reading.Authored.Color.ToArgb());
         Assert.Equal(System.Drawing.Color.Blue.ToArgb(), reading.Current.Color.ToArgb());
-        Assert.Equal((reading.Authored.Color.ToArgb(), System.Drawing.Color.Blue.ToArgb()), (reset, retained));
+        Assert.Equal((System.Drawing.Color.Red.ToArgb(), System.Drawing.Color.Blue.ToArgb()), (reset, retained));
     }
 #endif
 }

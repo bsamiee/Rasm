@@ -1,4 +1,3 @@
-using NetTopologySuite;
 using NetTopologySuite.Geometries;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -17,7 +16,7 @@ public sealed record PlanarRegion {
 
     [MethodShape]
     public static Fin<PlanarRegion> Validated(Curve boundary, Seq<Curve> holes)
-        => (Fault.Unless(boundary.IsClosed, RhinoReason.Invalid, boundary.IsClosed), Products.Each(holes, static (hole, index) => Fault.Unless(hole.IsClosed, RhinoReason.Invalid, hole.IsClosed, index)))
+        => (Fault.Unless(boundary.IsClosed, RhinoReason.Invalid, nameof(Boundary)), Products.Each(holes, static (hole, index) => Fault.Unless(hole.IsClosed, RhinoReason.Invalid, nameof(Holes), index)))
             .Apply((_, _) => new PlanarRegion(boundary, holes))
             .As();
 }
@@ -28,61 +27,51 @@ public sealed record PlanarSubject(Plane Plane) {
     public Seq<Curve> Curves { get; init; }
 
     public Seq<PlanarRegion> Regions { get; init; }
-}
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+    internal IO<GeometryCollection> Collection(Tolerances tolerances)
+        => from points in Sites(tolerances)
+           from curves in Products.Each(Curves.Map((curve, index) => Vertices(tolerances, curve, index)
+               .Map(static vertices => GeometryFactory.Default.CreateLineString([.. vertices]))))
+           from regions in Polygons(tolerances)
+           from present in IO.lift(Fault.Unless(!(points.IsEmpty && curves.IsEmpty && regions.IsEmpty), RhinoReason.Missing, nameof(PlanarSubject)))
+           select GeometryFactory.Default.CreateGeometryCollection([.. points.Map(static at => GeometryFactory.Default.CreatePoint(at)), .. curves, .. regions]);
 
-internal static class PlanarCoordinates {
+    internal IO<Seq<Coordinate>> Sites(Tolerances tolerances)
+        => IO.lift(() => Fault.Unless(Plane.IsValid, RhinoReason.Invalid, Plane)
+            .Bind(_ => Products.Each(Points, (point, index) => Local(tolerances, point, index))));
 
-    // --- [ANALYSIS]
+    internal IO<MultiPolygon> Polygonal(Tolerances tolerances)
+        => from plane in IO.lift(() => Fault.Unless(Plane.IsValid, RhinoReason.Invalid, Plane))
+           from present in IO.lift(Fault.Unless(!Regions.IsEmpty, RhinoReason.Missing, nameof(Regions)))
+           from polygons in Polygons(tolerances)
+           let shape = GeometryFactory.Default.CreateMultiPolygon([.. polygons])
+           from valid in IO.lift(Fault.Unless(shape.IsValid, RhinoReason.Invalid, nameof(Regions)))
+           select shape;
 
-    internal static GeometryFactory Factory { get; } = NtsGeometryServices.Instance.CreateGeometryFactory();
+    private IO<Seq<Polygon>> Polygons(Tolerances tolerances)
+        => Products.Each(Regions.Map((region, index) =>
+            from shell in Vertices(tolerances, region.Boundary, index)
+            from holes in Products.Each(region.Holes.Map(hole => Vertices(tolerances, hole, index)))
+            select GeometryFactory.Default.CreatePolygon(GeometryFactory.Default.CreateLinearRing([.. shell]),
+                [.. holes.Map(static hole => GeometryFactory.Default.CreateLinearRing([.. hole]))])));
 
-    internal static IO<T> Analyzed<TInput, T>(PlanarSubject subject, IO<TInput> read, Func<TInput, Fin<T>> analysis)
-        => from valid in IO.lift(() => (
-                   Fault.Unless(subject.Plane.IsValid, RhinoReason.Invalid, subject.Plane),
-                   Fault.Unless(!(subject.Points.IsEmpty && subject.Curves.IsEmpty && subject.Regions.IsEmpty), RhinoReason.Missing, nameof(PlanarSubject)))
-               .Apply(static (_, _) => unit)
-               .As())
-           from input in read
-           from analyzed in IO.lift(analysis(input))
-           select analyzed;
+    private IO<Seq<Coordinate>> Vertices(Tolerances tolerances, Curve curve, int index)
+        => Products.OnGeometry([curve],
+            (from points in IO.lift(() => curve.TryGetPolyline(out Polyline polyline) ? Some(polyline) : Option<Polyline>.None)
+             from polyline in points.Match(Some: static line => IO.pure(line), None: () =>
+                 Products.Acquired(Products.Of(() => curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0d, 0d))).Map(static lines => lines.ToPolyline()))
+             from vertices in IO.lift(Products.Each(toSeq(polyline), (vertex, _) => Local(tolerances, vertex, index)))
+             let closed = curve.IsClosed
+             from enough in IO.lift(Fault.Unless(vertices.Count >= (closed ? 4 : 2), RhinoReason.OutOfRange, vertices.Count, index))
+             select closed ? vertices.Init.Add(vertices[0].Copy()) : vertices).Bracket());
 
-    // --- [INPUT]
+    private Fin<Coordinate> Local(Tolerances tolerances, Point3d point, int index)
+        => !point.IsValid || !Plane.RemapToPlaneSpace(point, out Point3d local) ? Fault.Of(RhinoReason.Invalid, point, index)
+            : double.Abs(local.Z) <= tolerances.Absolute ? new Coordinate(local.X, local.Y) : Fault.Of(RhinoReason.OutOfRange, local.Z, index);
 
-    internal static IO<GeometryCollection> Collection(Tolerances tolerances, PlanarSubject subject)
-        => from points in IO.lift(() => Products.Each(subject.Points, (point, index) => Local(tolerances, subject.Plane, point, index).Map(static at => Factory.CreatePoint(at))))
-           from curves in Products.Each(subject.Curves.Map((curve, index) => Vertices(tolerances, subject.Plane, curve, index).Map(static vertices => Factory.CreateLineString([.. vertices]))))
-           from regions in Products.Each(subject.Regions.Map((region, index) => Shape(tolerances, subject.Plane, region, index)))
-           select Factory.CreateGeometryCollection([.. points, .. curves, .. regions]);
+    internal Point3d World(Coordinate at) => Plane.PointAt(at.X, at.Y);
 
-    internal static IO<MultiPolygon> Polygonal(Tolerances tolerances, Plane plane, Seq<PlanarRegion> regions)
-        => Products.Each(regions.Map((region, index) => Shape(tolerances, plane, region, index))).Map(static shapes => Factory.CreateMultiPolygon([.. shapes]));
+    internal Line Segment(LineString line) => new(World(line.GetCoordinateN(0)), World(line.GetCoordinateN(1)));
 
-    internal static IO<Polygon> Shape(Tolerances tolerances, Plane plane, PlanarRegion region, int index)
-        => from shell in Vertices(tolerances, plane, region.Boundary, index)
-           from holes in Products.Each(region.Holes.Map(hole => Vertices(tolerances, plane, hole, index)))
-           select Factory.CreatePolygon(Factory.CreateLinearRing([.. shell]), [.. holes.Map(static hole => Factory.CreateLinearRing([.. hole]))]);
-
-    internal static IO<Seq<Coordinate>> Vertices(Tolerances tolerances, Plane plane, Curve curve, int index)
-        => (from lines in Products.Acquired(Products.Of(() => curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0d, 0d)))
-            from vertices in IO.lift(Products.Each(toSeq(lines.ToPolyline()), (vertex, _) => Local(tolerances, plane, vertex, index)))
-            from ring in IO.lift(curve.IsClosed
-                ? Fault.Unless(vertices.Count >= 4, RhinoReason.OutOfRange, vertices.Count, index).Map(_ => vertices.Init.Add(vertices[0].Copy()))
-                : vertices)
-            select ring).Bracket();
-
-    internal static Fin<Coordinate> Local(Tolerances tolerances, Plane plane, Point3d point, int index)
-        => (point - plane.Origin) switch {
-            var offset when double.Abs(offset * plane.ZAxis) <= tolerances.Absolute => new Coordinate(offset * plane.XAxis, offset * plane.YAxis),
-            var offset => Fault.Of(RhinoReason.OutOfRange, offset * plane.ZAxis, index),
-        };
-
-    // --- [OUTPUT]
-
-    internal static Point3d World(Plane plane, Coordinate at) => plane.PointAt(at.X, at.Y);
-
-    internal static Line Segment(Plane plane, LineString segment) => new(World(plane, segment.GetCoordinateN(0)), World(plane, segment.GetCoordinateN(1)));
-
-    internal static Polyline Ring(Plane plane, LineString ring) => [.. ring.Coordinates.Select(at => World(plane, at))];
+    internal Polyline Ring(LineString ring) => [.. ring.Coordinates.Select(World)];
 }

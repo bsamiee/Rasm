@@ -9,36 +9,31 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class ControlsTests(Fixtures fixtures) {
-
-    // --- [ROLLBACK]
-
     [Fact]
-    public async Task RefusedCageEditPreservesThePreviousUndoAndLeavesNoControlOrCaptive() {
+    public async Task RefusingTheSecondCaptiveRollsBackTheFirstAndLeavesTheEarlierUndoIntact() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from before in Commits.Commit(doc, "Place capture targets",
-                from captive in PlaceCaptive(doc)
-                from dot in IO.lift(() => Conversions.Required(Conversions.Present(doc.Objects.AddTextDot("Reference", Point3d.Origin))))
-                select (captive, dot),
-                Some<Redraw>(new Redraw.Silent()))
-            from undo in IO.lift(() => toSeq(doc.GetUndoRecords()).Map(static record => record.SerialNumber).Strict())
-            from fault in IO.liftVAsync(async environment =>
-                (await Caged(doc, [before.Value.captive, before.Value.dot]).RunSafeAsync(environment)).RequireFailure().Single<Fault<RhinoReason>>())
-            from capture in Controls.Of(doc, before.Value.captive)
-            from verified in IO.lift(() => {
-                Assert.Equal(RhinoReason.Declined, fault.Reason);
-                Assert.True(capture.IsNone);
-                Assert.Equal(toHashSet(Seq(before.Value.captive, before.Value.dot)), toHashSet(doc.Objects.GetObjectList(ObjectType.AnyObject).Select(static item => item.Id)));
-                Assert.Equal(Assert.Single(before.Record.ToSeq()), Assert.Single(undo.Take(1)));
-                Assert.Equal(undo, toSeq(doc.GetUndoRecords()).Map(static record => record.SerialNumber));
+            from solid in use(static () => Brep.CreateFromBox(new BoundingBox(-1, -1, -1, 1, 1, 1)))
+            from prior in Commits.Commit(doc, "Place capture targets", IO.lift(() =>
+                (Solid: doc.Objects.AddBrep(solid), Dot: doc.Objects.AddTextDot("Reference", Point3d.Origin))), new Redraw.Silent())
+            let objects = Seq(prior.Value.Solid, prior.Value.Dot)
+            from control in Cage
+            from attempt in Commits.Commit(doc, "Capture both",
+                from id in Controls.Set(doc, control, new ControlPlace.Control())
+                from changed in Controls.Edit(doc, new CaptiveEdit(CaptiveChange.Capture, id, objects))
+                select changed, new Redraw.Silent()).Try().Run().As()
+            from captured in Controls.Of(doc, prior.Value.Solid)
+            from unchanged in IO.lift(() => {
+                Expect.FailedReason(attempt, RhinoReason.Declined);
+                Assert.True(captured.IsNone);
+                Assert.Equal(toHashSet(objects), toHashSet(doc.Objects.GetObjectList(ObjectType.AnyObject).Select(static item => item.Id)));
             })
-            from undone in UndoRecords.Undo(doc)
-            from vanished in IO.lift(() => Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject)))
+            from record in IO.lift(() => Assert.Equal(Assert.Single(prior.Record.ToSeq()), Assert.Single(doc.GetUndoRecords()).SerialNumber))
+            from undone in Products.Accepted(doc.Undo)
+            from empty in IO.lift(() => Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject)))
             select unit));
     }
 
@@ -46,41 +41,33 @@ public sealed class ControlsTests(Fixtures fixtures) {
     public async Task UndoAndRedoRemoveAndRestoreTheCageAndItsCaptureInOneStep() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(
-            from placed in Commits.Commit(doc, "Place captive", PlaceCaptive(doc), Some<Redraw>(new Redraw.Silent()))
-            let captive = placed.Value
-            from edited in Caged(doc, [captive])
-            from captured in Controls.Of(doc, captive)
-            from verified in IO.lift(() => Assert.Equal(Some(edited.Value), captured))
-            from undone in UndoRecords.Undo(doc)
-            from detached in Controls.Of(doc, captive)
+            from solid in use(static () => Brep.CreateFromBox(new BoundingBox(-1, -1, -1, 1, 1, 1)))
+            let captive = doc.Objects.AddBrep(solid)
+            from control in Cage
+            from edited in Commits.Commit(doc, "Edit cage",
+                from id in Controls.Set(doc, control, new ControlPlace.Control())
+                from changed in Controls.Edit(doc, new CaptiveEdit(CaptiveChange.Capture, id, [captive]))
+                from shown in Grips.Show(doc, new ObjectTarget.Ids([id]), GripSet.ControlPoints)
+                select id, new Redraw.Silent())
+            from enabled in IO.lift(() => Assert.True(doc.Objects.FindId(edited.Value).GripsOn))
+            from undone in Products.Accepted(doc.Undo)
             from cleared in IO.lift(() => {
                 Assert.NotNull(doc.Objects.FindId(captive));
-                Assert.Null(doc.Objects.FindId(edited.Value.Control));
-                Assert.True(detached.IsNone);
+                Assert.Null(doc.Objects.FindId(edited.Value));
             })
-            from redone in UndoRecords.Redo(doc)
+            from redone in Products.Accepted(doc.Redo)
             from recaptured in Controls.Of(doc, captive)
-            from restored in IO.lift(() => Assert.Equal(Some(edited.Value), recaptured))
+            from restored in IO.lift(() => {
+                Assert.NotNull(doc.Objects.FindId(edited.Value));
+                Assert.Equal(Some(new CaptiveSet(edited.Value, [captive])), recaptured);
+            })
             select unit));
     }
 
-    // --- [INPUTS]
-
-    private static IO<Committed<CaptiveSet>> Caged(RhinoDoc doc, Seq<Guid> captives)
-        => Commits.Commit(doc, "Edit cage",
-            (from origin in use(static () => new Line(new Point3d(-2, 0, 0), new Point3d(2, 0, 0)).ToNurbsCurve())
-             from target in use(static () => new Line(new Point3d(-2, 0, 1), new Point3d(2, 0, 1)).ToNurbsCurve())
-             from control in use(() => new MorphControl(origin, target))
-             from id in Controls.Set(doc, control, new ControlPlace.Control())
-             from changed in Controls.Edit(doc, new CaptiveEdit(CaptiveChange.Capture, id, captives))
-             from shown in Grips.Show(doc, new ObjectTarget.Ids([id]), GripSet.ControlPoints)
-             select new CaptiveSet(id, changed)).Bracket(),
-            Some<Redraw>(new Redraw.Silent()));
-
-    private static IO<Guid> PlaceCaptive(RhinoDoc doc)
-        => IO.lift(() => {
-            using Brep brep = Brep.CreateFromBox(new BoundingBox(new Point3d(-1, -1, -1), new Point3d(1, 1, 1)));
-            return Conversions.Required(Conversions.Present(doc.Objects.AddBrep(brep)));
-        });
+    private static IO<MorphControl> Cage =>
+        from origin in use(static () => new Line(new Point3d(-2, 0, 0), new Point3d(2, 0, 0)).ToNurbsCurve())
+        from target in use(static () => new Line(new Point3d(-2, 0, 1), new Point3d(2, 0, 1)).ToNurbsCurve())
+        from control in use(() => new MorphControl(origin, target))
+        select control;
 }
 #endif

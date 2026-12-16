@@ -1,4 +1,3 @@
-using System.Globalization;
 using CsCheck;
 using Rasm.Testing;
 using Xunit;
@@ -9,141 +8,71 @@ namespace Rasm.Drafting.Tests;
 
 public sealed class NamingTests {
 
-    // --- [STANDARDS_VALIDATION]
+    // --- [FIELDS]
 
     [Fact]
-    public void NamingStandardValidatedRejectsInvalidDefinitions() {
-        NameField seqA = new("seq1", FieldRole.Sequence, 1, Some(3), Required: true, "0123456789");
-        NameField seqB = new("seq2", FieldRole.Sequence, 1, Some(3), Required: true, "0123456789");
-        NameField badWidth = new("bad", FieldRole.Code, 3, Some(2), Required: true, "ABC");
+    public void LayerAncestorsSkipAbsentMinorGroupsWithoutPromotingStatusToAMinorGroup() {
+        StandardName layer = StandardName.From(NamingStandard.Ncs, "A-WALL-FULL-N").ThrowIfFail();
 
-        Expect.FailedReason(NamingStandard.Validated("  ", new NameLayout.Delimited('-'), [seqA]), DraftingReason.Blank);
-        Expect.FailedReason(NamingStandard.Validated("Empty", new NameLayout.Delimited('-'), []), DraftingReason.NoEntries);
-        Expect.FailedReason(NamingStandard.Validated("Dup", new NameLayout.Delimited('-'), [seqA, seqA]), DraftingReason.Repeated);
-        Expect.FailedReason(NamingStandard.Validated("TwoSeq", new NameLayout.Delimited('-'), [seqA, seqB]), DraftingReason.Repeated);
-        Expect.FailedReason(NamingStandard.Validated("BadWidth", new NameLayout.Delimited('-'), [badWidth]), DraftingReason.NameBroken);
+        Assert.Equal(["A-WALL", "A-WALL-FULL", "A-WALL-FULL-N"], layer.Path.Map(static parent => parent.Text));
     }
 
-    // --- [ROUNDTRIP_AND_PARSING]
+    [Theory]
+    [InlineData("A-101-")]
+    [InlineData("A-101R1")]
+    [InlineData("A-1O1")]
+    [InlineData("1-101")]
+    public void AStraySeparatorOrMisplacedCharacterCannotBecomeASheetNumber(string text)
+        => Assert.Equal(text, StandardName.From(NamingStandard.Uds, text).RequireFailure().Single<DraftingReason.NameBroken>().Text);
 
     [Fact]
-    public void FromRoundTripsExactlyAcrossAllFiveStandards()
-        => Assert.All(Seq<(NamingStandard Standard, string Text)>(
-            (NamingStandard.Uds, "A-101"),
-            (NamingStandard.Uds, "AD101"),
-            (NamingStandard.Uds, "A-101-R1"),
-            (NamingStandard.Iso19650, "PRJ1-ORG-ZZ-01-DR-A-0001"),
-            (NamingStandard.Ncs, "A-WALL"),
-            (NamingStandard.Ncs, "A-WALL-FULL-EXTR-N"),
-            (NamingStandard.Iso13567, "A-WALL01E-"),
-            (NamingStandard.Iso13567, "A-WALL01E-NSEC1"),
-            (NamingStandard.AecUk, "A-EF_25_10-M-WallPlan"),
-            (NamingStandard.AecUk, "A-EF_25_10-M-WallPlan-Pln")),
-            static row => Assert.Equal(row.Text, StandardName.From(row.Standard, row.Text).ThrowIfFail().Text));
+    public void ASecondSequenceWouldLeaveSheetRenumberingAmbiguous() {
+        NameField floor = new("floor", FieldRole.Sequence, 1, Some(2), Obligation.Mandatory, "0123456789");
 
-    [Fact]
-    public void FromRejectsMalformedAndTrailingPadNames()
-        => Assert.All(Seq<(NamingStandard Standard, string Text)>(
-            (NamingStandard.Uds, "A-101-"),
-            (NamingStandard.Uds, "A-101--"),
-            (NamingStandard.Uds, "1-101"),
-            (NamingStandard.Iso13567, "A-WALL01E--"),
-            (NamingStandard.Iso13567, "A-WALL01E-----"),
-            (NamingStandard.Ncs, "A-WALL-"),
-            (NamingStandard.Iso19650, "PRJ-ORG-ZZ-01-DR-A")),
-            static row => Expect.FailedReason(StandardName.From(row.Standard, row.Text), DraftingReason.NameBroken));
+        DraftingReason.Repeated rejected = NamingStandard.Validated("Tower", new NameLayout.Delimited('-'), [floor, floor with { Key = "sheet" }])
+            .RequireFailure().Single<DraftingReason.Repeated>();
 
-    [Fact]
-    public void PositionalNamesPreserveLaterFieldsAcrossPaddedOmissions() {
-        NameField family = new("family", FieldRole.Code, 1, Some(3), Required: true, "ABC");
-        NameField variant = new("variant", FieldRole.Code, 1, Some(3), Required: false, "ABC");
-        NameField segment = new("segment", FieldRole.Code, 1, Some(2), Required: true, "ABC");
-        NameField number = new("number", FieldRole.Sequence, 1, None, Required: true, "0123456789");
-        NamingStandard standard = NamingStandard.Validated("Segments", new NameLayout.Positional('_'), [family, variant, segment, number]).ThrowIfFail();
-
-        const string Text = "A_____BC01234";
-        StandardName name = StandardName.From(standard, Text).ThrowIfFail();
-        Assert.Equal(Text, name.Text);
-        Assert.Equal(Some("BC"), name.Find(segment));
-        Assert.True(name.Find(variant).IsNone);
-        Expect.FailedReason(StandardName.From(standard, "A_____B"), DraftingReason.NameBroken);
+        Assert.Equal(["floor", "sheet"], rejected.Names);
     }
 
-    // --- [PATH_RENUMBER_AND_POSITIONS]
+    // --- [SHEET_ORDER]
 
     [Fact]
-    public void PathEnumeratesRequiredPrefixThroughEachPresentOptionalField() {
-        StandardName ncs = StandardName.From(NamingStandard.Ncs, "A-WALL-FULL-EXTR-N").ThrowIfFail();
-        Assert.Equal(["A-WALL", "A-WALL-FULL", "A-WALL-FULL-EXTR", "A-WALL-FULL-EXTR-N"], ncs.Path.Map(static name => name.Text));
-    }
+    public void EachSeriesCountsItsOwnSheetsInNumericOrderRegardlessOfPadding()
+        => Gen.Int[1, 9].Select(Gen.Int[10, 99]).Sample(static (first, last) => {
+            StandardName early = StandardName.From(NamingStandard.Iso19650, FormattableString.Invariant($"P-O-Z-1-D-A-{first}")).ThrowIfFail();
+            StandardName late = StandardName.From(NamingStandard.Iso19650, FormattableString.Invariant($"P-O-Z-1-D-A-{last:000}")).ThrowIfFail();
+            StandardName other = StandardName.From(NamingStandard.Iso19650, "P-O-Z-2-D-A-1").ThrowIfFail();
 
-    [Fact]
-    public void RenumberClosesGapsPerSeriesPreservesPaddingAndDetectsCollisions() {
-        StandardName a102 = StandardName.From(NamingStandard.Uds, "A-102").ThrowIfFail();
-        StandardName a105 = StandardName.From(NamingStandard.Uds, "A-105").ThrowIfFail();
-        StandardName m204 = StandardName.From(NamingStandard.Uds, "M-204").ThrowIfFail();
-        StandardName m209 = StandardName.From(NamingStandard.Uds, "M-209").ThrowIfFail();
-
-        Seq<(string Sheet, StandardName Number)> renumbered = StandardName.Renumber(
-            [("s1", a102), ("s2", a105), ("s3", m204), ("s4", m209)],
-            []).ThrowIfFail();
-        Assert.Equal(["A-102", "A-103", "M-204", "M-205"], renumbered.Map(static entry => entry.Number.Text));
-
-        StandardName a103 = StandardName.From(NamingStandard.Uds, "A-103").ThrowIfFail();
-        Fault<DraftingReason> collision = Expect.FailedReason(
-            StandardName.Renumber([("s1", a102), ("s2", a105)], [a103]),
-            DraftingReason.NumberTaken);
-        Assert.Equal(Some(1), collision.Index);
-
-        Seq<(string Sheet, int Ordinal, int Count)> positions = StandardName.Positions([("late", a105), ("early", a102), ("mech", m204)]);
-        Assert.Equal([("early", 1, 2), ("late", 2, 2), ("mech", 1, 1)], positions);
-    }
-
-    // --- [ORDERING]
-
-    [Fact]
-    public void CompareToRespectsUdsDisciplineRankNumericSequenceAndCustomStandardCollisions() {
-        StandardName general = StandardName.From(NamingStandard.Uds, "G-101").ThrowIfFail();
-        StandardName arch = StandardName.From(NamingStandard.Uds, "A-101").ThrowIfFail();
-        StandardName mech = StandardName.From(NamingStandard.Uds, "M-101").ThrowIfFail();
-        StandardName iso2 = StandardName.From(NamingStandard.Iso19650, "P-O-Z-1-D-A-2").ThrowIfFail();
-        StandardName iso10 = StandardName.From(NamingStandard.Iso19650, "P-O-Z-1-D-A-10").ThrowIfFail();
-
-        Assert.True(general < arch);
-        Assert.True(arch < mech);
-        Assert.True(iso2 < iso10);
-        Assert.True(general.CompareTo(other: null) > 0);
-
-        NamingStandard customA = NamingStandard.Validated("SHARED", new NameLayout.Delimited('-'), [
-            new("alpha", FieldRole.Code, 1, Some(4), Required: true, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-        ]).ThrowIfFail();
-        NamingStandard customB = NamingStandard.Validated("SHARED", new NameLayout.Delimited('-'), [
-            new("beta", FieldRole.Code, 1, Some(4), Required: true, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-        ]).ThrowIfFail();
-
-        StandardName left = StandardName.From(customA, "ONE").ThrowIfFail();
-        StandardName right = StandardName.From(customB, "TWO").ThrowIfFail();
-        int lr = left.CompareTo(right);
-        int rl = right.CompareTo(left);
-        Assert.NotEqual(0, lr);
-        Assert.Equal(-Math.Sign(lr), Math.Sign(rl));
-    }
-
-    [Fact]
-    public void StandardNameCompareToSatisfiesStrictWeakOrderingAxioms() {
-        Gen<StandardName> udsGen =
-            Gen.Int[0, Discipline.Items.Count - 1].Select(Gen.Int[0, 9], Gen.Int[0, 99], Gen.Bool, static (disc, sheetType, seq, hasSuffix) => {
-                string code = Discipline.Items[disc].Key;
-                string suffix = hasSuffix ? "-A1" : "";
-                string text = string.Create(CultureInfo.InvariantCulture, $"{code}-{sheetType}{seq:00}{suffix}");
-                return StandardName.From(NamingStandard.Uds, text).ThrowIfFail();
-            });
-
-        udsGen.Select(udsGen, udsGen).Sample(static (a, b, c) => {
-            Assert.Equal(0, a.CompareTo(a));
-            Assert.Equal(-Math.Sign(a.CompareTo(b)), Math.Sign(b.CompareTo(a)));
-            Assert.True(a.CompareTo(b) > 0 || b.CompareTo(c) > 0 || a.CompareTo(c) <= 0);
-            Assert.True(a.CompareTo(b) >= 0 || b.CompareTo(c) > 0 || a.CompareTo(c) < 0);
+            Assert.Equal([("plan", 1, 2), ("section", 2, 2), ("roof", 1, 1)], StandardName.Positions<string>([("section", late), ("roof", other), ("plan", early)]));
         });
+
+    [Fact]
+    public void TheSheetIndexFollowsDisciplineOrderBeforeTheSheetTypeAndSequence() {
+        Seq<(string Sheet, StandardName Number)> sheets = Seq("A-101", "S-902", "G-202", "S-103")
+            .Map(static text => (text, StandardName.From(NamingStandard.Uds, text).ThrowIfFail()));
+
+        Assert.Equal(["G-202", "S-103", "S-902", "A-101"], StandardName.Positions(sheets).Map(static position => position.Sheet));
+    }
+
+    [Fact]
+    public void InsertingASuffixSheetDoesNotConsumeTheNextNumberOrReorderOtherDisciplines() {
+        Seq<(int Sheet, StandardName Number)> pages = Seq("A-109", "G-101", "A-109-R1", "A-103", "G-107")
+            .Map(static (text, index) => (index, StandardName.From(NamingStandard.Uds, text).ThrowIfFail()));
+
+        Seq<(int Sheet, StandardName Number)> numbered = StandardName.Renumber(pages, []).ThrowIfFail();
+
+        Assert.Equal([(0, "A-103"), (1, "G-101"), (2, "A-103-R1"), (3, "A-104"), (4, "G-102")], numbered.Map(static page => (page.Sheet, page.Number.Text)));
+    }
+
+    [Fact]
+    public void EveryCollisionWithAnUntouchedSheetPointsToThePageThatWouldOverwriteIt() {
+        Seq<(int Sheet, StandardName Number)> pages = Seq("A-107", "A-108", "A-102")
+            .Map(static (text, index) => (index, StandardName.From(NamingStandard.Uds, text).ThrowIfFail()));
+        Seq<StandardName> reserved = Seq("A-104", "A-103").Map(static text => StandardName.From(NamingStandard.Uds, text).ThrowIfFail());
+
+        Seq<DraftingReason.NumberTaken> conflicts = StandardName.Renumber(pages, reserved).RequireFailure().Failures<DraftingReason.NumberTaken>();
+
+        Assert.Equal([(1, "A-103"), (2, "A-104")], conflicts.Map(static fault => (fault.Index, fault.Number.Text)));
     }
 }

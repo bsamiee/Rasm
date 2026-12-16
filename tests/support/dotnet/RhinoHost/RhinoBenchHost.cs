@@ -1,8 +1,6 @@
 using System.Runtime.InteropServices;
-using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.Filters;
 using Rasm.Benchmarking;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 
@@ -10,23 +8,8 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Host;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public static class RhinoBenchHost {
-
-    // --- [TOOLCHAIN]
-
-    internal static IConfig CreateConfig(string launchDirectory)
-        => BenchmarkEntry.Configured(BenchHost.Rhino, BenchmarkEntry.ResolveArtifactsPath(typeof(RhinoBenchHost).Assembly, launchDirectory))
-            .AddFilter(new SimpleFilter(static benchmark =>
-                (RhinoPlatform.Mode is not RhinoMode.Headless || !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))) &&
-                (OperatingSystem.IsMacOS() || !benchmark.Descriptor.HasCategory("macOS"))));
-
-    // --- [EFFECTS]
-
-    public static Fin<T> RunSafe<T>(IO<T> effect) => Session.Run(effect);
-
-    public static T Run<T>(IO<T> effect) => RunSafe(effect).ThrowIfFail();
+    public static T Run<T>(IO<T> effect) => Session.Run(effect).ThrowIfFail();
 
     public static T OnMainThread<T>(Func<T> body) => Run(IO.lift(body).OnMainThread);
 
@@ -34,41 +17,30 @@ public static class RhinoBenchHost {
 
     public static IO<Unit> Native => RhinoProcess.Native.OnMainThread;
 
-    // --- [DOCUMENTS]
+    public static (T Value, EnvIO Scope) OpenSession<T>(IO<T> setup) {
+        EnvIO scope = EnvIO.New(token: CancellationToken.None);
+        try {
+            return (Run(setup.OnMainThread.Scoped(Some(scope))), scope);
+        } catch {
+            _ = OnMainThread(scope.Dispose);
+            throw;
+        }
+    }
 
-    public static RhinoDoc OpenDocument() => Run(RhinoProcess.Opened.OnMainThread);
+    public static RhinoDoc OpenDocument() => Run(RhinoProcess.Opened(RhinoPlatform.Mode).OnMainThread);
 
-    public static RhinoDoc OpenHeadlessDocument() => Run(IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(file3dmTemplatePath: null))).OnMainThread);
+    public static RhinoDoc OpenHeadlessDocument() => Run(RhinoProcess.Opened(RhinoMode.Headless).OnMainThread);
 
     public static Unit CloseDocument(RhinoDoc doc) => Run(RhinoProcess.Closed(doc).OnMainThread);
-
-    public static T WithDocument<T>(Func<RhinoDoc, T> body)
-        => Run(use(RhinoProcess.Opened, static doc => RhinoProcess.Closed(doc))
-            .Bind(doc => IO.lift(() => body(doc)))
-            .Bracket()
-            .OnMainThread);
-
-    public static T WithHeadlessDocument<T>(Func<RhinoDoc, T> body) => Run(new DocumentSource.Headless().Use(doc => IO.lift(() => body(doc)).OnMainThread));
-
-    // --- [CHECKS]
-
-    public static Unit CheckFaults(string phase) => Run(RhinoFaults.Current.Checked(phase, Console.Error.WriteLine));
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 internal static partial class RhinoProcess {
-
     internal const string HostKind = "benchmark";
 
     private static partial Task<int> RunAsync(string[] args, string launchDirectory)
-        => (BenchmarkEntry.ParseArguments(args), RhinoBenchHost.CreateConfig(launchDirectory)) switch {
-            ((true, _, { } options), var config) when !options.Informational =>
-                Boot.Bind(_ => Finished(
-                        IO.liftAsync(environment => BenchmarkEntry.RunAsync(typeof(RhinoBenchHost).Assembly, args, config, environment.Token)),
-                        "after benchmarks",
-                        Console.Error.WriteLine))
-                    .RunAsync(CancellationToken.None).AsTask(),
-            (_, var config) => BenchmarkEntry.RunAsync(typeof(RhinoBenchHost).Assembly, args, config, CancellationToken.None),
-        };
+        => BenchmarkEntry.RunAsync(typeof(RhinoBenchHost).Assembly, args, BenchHost.Rhino, launchDirectory,
+            new SimpleFilter(static benchmark =>
+                (RhinoPlatform.Mode is not RhinoMode.Headless || !benchmark.Descriptor.HasCategory(nameof(RhinoMode.Interface))) &&
+                (OperatingSystem.IsMacOS() || !benchmark.Descriptor.HasCategory("macOS"))),
+            static work => Boot.Bind(_ => Finished(work, "after benchmarks", Console.Error.WriteLine)));
 }

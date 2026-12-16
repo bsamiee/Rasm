@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.History;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
@@ -20,10 +21,13 @@ namespace Rasm.RhinoCommon.Commands;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record CommandDefinition(string EnglishName, CommandInput Input) {
+    public Presentation Presentation { get; init; } = EnglishName;
     public Option<HistoryReplay> History { get; init; }
     public Option<HelpTopic> Help { get; init; }
     public Option<Func<Command>> Shell { get; init; }
     public Option<CommandProperties> Properties => Input.Properties;
+
+    public CommandItem<Macro>.Run Item => new(Presentation, Macro.Of(this));
 
     public Fin<Unit> Accepts(MacroStep.Assign step) => Properties.ToFin(Fault.Of(RhinoReason.Missing, step.Option)).Bind(properties => properties.Accepts(step));
 
@@ -68,19 +72,19 @@ public closed record CommandInput {
     public static CommandInput Editing<TState>(RhinoInterface<TState> view) where TState : notnull
         => new Document(run => iff(
             run.Mode is RunMode.Scripted,
-            view.Panel.Floated(run.Document, None).Bind(_ => Edited(run.Document, view.Panel.Presentation.Text, Property.Derived<TState>(), view.State(run.Document))),
+            view.Panel.Floated(run.Document, None).Bind(_ => Edited(run, view.Panel.Presentation.Text, Property.Derived<TState>(), view.State(run.Document))),
             view.Show(run.Document).Map(static _ => unit)).As()) {
             Properties = CommandProperties.Of(Option<TState>.None, Property.Derived<TState>()),
         };
 
     public static CommandInput Editing<TState>(
-        string prompt, Seq<Handle<TState>> handles, Func<CommandRun, IO<StateSource<TState>>> source, Func<CommandRun, StateSource<TState>, Seq<Command<TState>>>? commands = null) where TState : notnull
+        string prompt, Seq<Handle<TState>> handles, Func<CommandRun, IO<StateSource<TState>>> source, Func<CommandRun, StateSource<TState>, Seq<Command<TState>>> commands) where TState : notnull
         => new Document(run => source(run).Bind(held => Edited(
-            run.Document, prompt, new Func<TState, Seq<Property<TState>>>(state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict()), held, commands?.Invoke(run, held) ?? []))) {
+            run, prompt, new Func<TState, Seq<Property<TState>>>(state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict()), held, commands(run, held)))) {
             Properties = CommandProperties.Of(Option<TState>.None, handles.Map(static handle => handle.Value)),
         };
 
-    private static IO<Unit> Edited<TState>(RhinoDoc doc, string prompt, StageProperties<TState> properties, StateSource<TState> source, Seq<Command<TState>> commands = default) where TState : notnull {
+    private static IO<Unit> Edited<TState>(CommandRun run, string prompt, StageProperties<TState> properties, StateSource<TState> source, Seq<Command<TState>> commands = default) where TState : notnull {
         IO<TState> read = source.Read.Bind(static targets => IO.lift(targets.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))));
         return read.Bind(first => new Stages<TState, Unit>(first, _ =>
             Prompt.Of(prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), static _ => IO.pure<StageStep<TState, Unit>>(new StageStep<TState, Unit>.Done(unit))) with {
@@ -88,8 +92,8 @@ public closed record CommandInput {
             }) {
             Properties = properties,
             Commands = commands,
-            Changed = (_, commit) => source.Write(commit).Bind(_ => read).Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false }),
-        }.Ask(doc));
+            Changed = (_, commit) => run.Commit(commit.Name, source.Write(commit)).Bind(_ => run.Tell(commit.Name)).Bind(_ => read).Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false }),
+        }.Ask(run.Document));
     }
 
     public sealed record Document(Func<CommandRun, IO<Unit>> Body) : CommandInput;
@@ -121,6 +125,14 @@ public closed record SelectionAnswer {
 public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command) {
     public Preference<TState> Stored<TState>(Seq<Property<TState>> properties, TState fallback) where TState : notnull
         => Preference.Of(new PreferenceSource.Node(new SettingsNode(new SettingsRoot.CommandNode(Command))), properties, fallback);
+
+    public IO<T> Commit<T>(string said, IO<T> edit)
+        => from committed in Commits.Commit(Document, said, edit, Some<Redraw>(new Redraw.AllViews(Deferred: true)))
+           from open in IO.lift(() => Document.UndoRecordingIsActive).OnMainThread
+           from named in when(open, UndoRecords.Describe(Document, LocalText.Of(said).Local)).As()
+           select committed.Value;
+
+    public IO<Unit> Tell(string said) => IO.lift(() => RhinoApp.WriteLine(LocalText.Of(said).Local)).OnMainThread;
 }
 
 file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, Fin<Unit>> Admits) where TState : notnull {

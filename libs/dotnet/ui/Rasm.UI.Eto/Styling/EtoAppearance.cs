@@ -15,10 +15,6 @@ namespace Rasm.UI.Eto.Styling;
 
 public static class EtoAppearance {
 
-    // --- [STATE]
-
-    private static readonly NodaTime.Duration s_unstatedRepeat = NodaTime.Duration.FromSeconds(1d / 30d);
-
     // --- [READING]
 
     [SupportedOSPlatformGuard("windows")]
@@ -35,7 +31,7 @@ public static class EtoAppearance {
                 font.Size,
                 height,
                 UI.Styling.Rounding.Standard.Share,
-                OperatingSystem.IsWindows() ? Repeated() : OperatingSystem.IsMacOS() ? AppKitAppearance.Repeat : s_unstatedRepeat,
+                OperatingSystem.IsWindows() ? Repeated() : OperatingSystem.IsMacOS() ? AppKitAppearance.Repeat : NodaTime.Duration.FromSeconds(1d / 30d),
                 new QuantityFormat(CultureInfo.CurrentUICulture),
                 shaping) {
                 CodeFace = new TextFace { Family = FontFamilies.MonospaceFamilyName },
@@ -44,15 +40,13 @@ public static class EtoAppearance {
         });
 
     [SupportedOSPlatform("windows")]
-    private static NodaTime.Duration Repeated() => NodaTime.Duration.FromSeconds(1d / (2.5d + System.Windows.SystemParameters.KeyboardSpeed * 27.5d / 31d));
+    private static NodaTime.Duration Repeated() => NodaTime.Duration.FromMilliseconds(new System.Windows.Controls.Primitives.RepeatButton().Interval);
 
     public static Unicolour Tone(Color color) => new(ColourSpace.Rgb, color.R, color.G, color.B, color.A);
 
     [SupportedOSPlatform("windows")]
     private static HashSet<DisplayChoice> Chosen()
-        => toHashSet(Seq(
-                (Holds: System.Windows.SystemParameters.HighContrast, Choice: DisplayChoice.MoreContrast),
-                (Holds: System.Windows.SystemParameters.HighContrast, Choice: DisplayChoice.WithoutColor),
+        => toHashSet((System.Windows.SystemParameters.HighContrast ? Seq(DisplayChoice.MoreContrast, DisplayChoice.WithoutColor) : Seq<DisplayChoice>()) + Seq(
                 (Holds: Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "EnableTransparency", 1) is 0, Choice: DisplayChoice.LessTransparency),
                 (Holds: !System.Windows.SystemParameters.ClientAreaAnimation, Choice: DisplayChoice.LessMotion))
             .Filter(static row => row.Holds)
@@ -61,34 +55,41 @@ public static class EtoAppearance {
     // --- [WATCHING]
 
     public static IO<IDisposable> Watch(Control control, IO<Unit> changed)
-        => (from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
-            from watched in IO.lift(() => Themed(control, changed).Bind(_ => Wpf(control) ? Preferred(changed) : IO.pure(unit)).Run(scope))
-            select scope).Map(static IDisposable (scope) => scope);
-
-    private static IO<Unit> Themed(Control control, IO<Unit> changed)
-        => use(
+        => Observed(use(
             () => {
                 EventHandler<EventArgs> themed = (_, _) => ignore(changed.RunSafe());
                 control.ThemeChanged += themed;
                 return themed;
             },
-            held => control.ThemeChanged -= held).Map(static _ => unit);
+            held => control.ThemeChanged -= held).Bind(_ => Wpf(control) ? Preferred(control, changed) : IO.pure(unit)));
+
+    internal static IO<IDisposable> Observed<T>(IO<T> observers)
+        => IO.lift(() => {
+            EnvIO scope = EnvIO.New(token: CancellationToken.None);
+            return observers.RunSafe(scope).Map<IDisposable>(_ => scope)
+                .MapFail(error => fun(scope.Dispose)().Return(error));
+        });
 
     [SupportedOSPlatform("windows")]
-    private static IO<Unit> Preferred(IO<Unit> changed)
-        => use(
+    private static IO<Unit> Preferred(Control control, IO<Unit> changed) {
+        void Posted() => Application.Instance.AsyncInvoke(() => {
+            if (!control.IsDisposed) ignore(changed.RunSafe());
+        });
+
+        return use(
             () => {
-                UserPreferenceChangedEventHandler preferred = (_, _) => ignore(changed.RunSafe());
+                UserPreferenceChangedEventHandler preferred = (_, _) => Posted();
                 SystemEvents.UserPreferenceChanged += preferred;
                 return preferred;
             },
             static held => SystemEvents.UserPreferenceChanged -= held)
         .Bind(_ => use(
             () => {
-                EventHandler displayed = (_, _) => ignore(changed.RunSafe());
+                EventHandler displayed = (_, _) => Posted();
                 SystemEvents.DisplaySettingsChanged += displayed;
                 return displayed;
             },
             static held => SystemEvents.DisplaySettingsChanged -= held))
         .Map(static _ => unit);
+    }
 }

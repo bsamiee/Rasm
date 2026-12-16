@@ -1,3 +1,4 @@
+using System.Numerics;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -23,12 +24,19 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
     // --- [STATE]
 
     private static readonly Key s_added = new Key.Named(nameof(Added));
+    private static readonly StyleRole s_current = new(StyleRole.Card);
 
     public Arrangement Arrangement { get; init; } = new Arrangement.List();
     public Option<Func<T, Seq<T>>> Children { get; init; }
     public Option<Bound<HashSet<Key>>> Open { get; init; }
     public Option<Bound<Selection>> Chosen { get; init; }
     public Search Find { get; init; } = Search.Everything;
+    public Func<T, bool> Holds { get; init; } = static _ => true;
+    public Option<Func<T, float>> Weight { get; init; }
+    public Option<Key> Hover { get; init; }
+    public Option<Func<Option<T>, IO<Unit>>> Hovered { get; init; }
+    public Option<Func<T, IO<Unit>>> Activated { get; init; }
+    public Option<Func<T, Edit<string>, IO<Unit>>> Renamed { get; init; }
     public bool Ordered { get; init; } = true;
     public bool Removable { get; init; } = true;
     public Option<IO<Unit>> Added { get; init; }
@@ -49,55 +57,48 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
     public override View Drawn(Context context) => (this with { Face = value => Face(value).In(context.Format.Culture) }).Laid(context);
 
     private View Laid(Context context) {
+        Seq<OutlineRow<(T Item, Item<T> Face)>> rows = Arrangement is Arrangement.Table or Arrangement.Tabs ? [] : Rows(context,
+            Arrangement is Arrangement.Outline ? Children.IfNone(static () => static _ => []) : static _ => []).Strict();
         View drawn = Arrangement switch {
-            Arrangement.List or Arrangement.Form => Listed(Rows(context, static _ => []), context),
-            Arrangement.Outline => Listed(Rows(context, Children.IfNone(static () => static _ => [])), context),
-            Arrangement.Frames frames => new Scroll(PhysicalAxis.Horizontal, Lister(Rows(context, static _ => []), PhysicalAxis.Horizontal, (rows, row) =>
-                Carded(rows, row, new BoxSizing(Sizing.Content, frames.Height) { Aspect = Chosen.Bind(static chosen => chosen.Value).Exists(chosen => chosen.Holds(row.Key)) ? Some(Aspect) : None },
-                    new StyleSheet([(StyleRole.Card, new ViewStyle {
-                        Aspect = Factor.Unit,
-                        States = [(StyleState.HoverWithin, new ViewStyle { Aspect = Factor.Clamped(((float)Aspect + 1f) / 2f) })],
-                    })])))) {
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            },
-            Arrangement.Gallery gallery => new Scroll(PhysicalAxis.Vertical, Sectioned(Rows(context, static _ => []), list => list with { Across = new Tracks(gallery.Tile) { AutoFill = true } },
-                (rows, row) => Carded(rows, row, BoxSizing.Content with { Width = Sizing.Fill, Aspect = Aspect }, StyleSheet.Empty))).Grown(),
-            Arrangement.Icons => Segmented(Rows(context, static _ => []), static (row, _) => row.Item.Face.Icon.Map(static icon => (View)new Glyph(icon)).IfNone(() => new Text(row.Item.Face.Name))),
-            Arrangement.Line => Segmented(Rows(context, static _ => []), (row, held) => Faced(context, row.Item.Face, held) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }),
-            Arrangement.Table => new Table<T>(new Content<Seq<T>>.Ready(Current), Identity, Group.Derived<T>().Bind(static group => group.Rows).Bind(Fields)
-                .Map(Column.Of)) {
-                Chosen = Chosen,
-                Find = Find,
-                Children = Children,
-                Open = Open,
-                Numbered = Numbered,
-                Follows = Follows,
-                Moved = Ordered && Items.Settable ? Some(Reordered) : None,
-                Edited = Items.Settable ? Some<Func<Key, Edit<T>, IO<Unit>>>((key, edit) => Applied([key], edit)) : None,
-                Sized = Layout.Map(layout => Form.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))), layout, Relaid)),
-            },
-            Arrangement.Tabs => Tabbed(toHashMap(Current.Map(item => (Identity(item), item)))),
+            Arrangement.List list => Listed(rows, context, list),
+            Arrangement.Form or Arrangement.Outline => Listed(rows, context, new Arrangement.List { Height = Sizing.Fill, ScrollChosenIntoView = true }),
+            Arrangement.Frames frames => Frames(rows, context, frames),
+            Arrangement.Sheets sheets => Sheets(rows, context, sheets),
+            Arrangement.Gallery gallery => Gallery(rows, context, gallery),
+            Arrangement.Icons => Segmented(rows, static (row, _) => row.Item.Face.Icon.Map(static icon => (View)new Glyph(icon)).IfNone(() => new Text(row.Item.Face.Name))),
+            Arrangement.Line or Arrangement.Sentence => Segmented(rows, (row, held) => Faced(context, row.Item.Face, held).Stretched(PhysicalAxis.Horizontal)),
+            Arrangement.Table => Tabulated(),
+            Arrangement.Tabs => Tabbed(Current.Filter(Holds).Strict()),
         };
         return Items.Mixed ? drawn.WithState(StyleState.Mixed) : drawn;
     }
 
     private Seq<OutlineRow<(T Item, Item<T> Face)>> Rows(Context context, Func<T, Seq<T>> children)
         => Outliner.Flatten(
-            Current.Map(Paired),
+            Current.Filter(Holds).Map(Paired),
             held => children(held.Item).Map(Paired),
             held => Identity(held.Item),
             held => !Find.Terms.IsEmpty || Opened(Identity(held.Item)),
-            held => Find.Terms.IsEmpty || held.Face.Name.Cons(held.Face.Note.ToSeq()).Exists(text => Find.Matches(text, context.Format.Culture)));
+            held => Find.Terms.IsEmpty || (held.Face.Name.Cons(held.Face.Note.ToSeq()) + held.Face.Terms + held.Face.Section.ToSeq()).Exists(text => Find.Matches(text, context.Format.Culture)));
 
     private (T Item, Item<T> Face) Paired(T item) => (item, Face(item));
 
     // --- [ROWS]
 
-    private View Listed(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Context context)
-        => Resized(new Scroll(PhysicalAxis.Vertical, Sectioned(rows, static list => list, (_, row) => Element(context, row, Held([row.Item.Item])))) {
+    private View Listed(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Context context, Arrangement.List list) {
+        Part.Choose choose = Chooser(rows) with { Reveal = list.ScrollChosenIntoView };
+        View scroll = choose.Drawn(member => new Scroll(PhysicalAxis.Vertical,
+            new Flex(PhysicalAxis.Vertical, Sectioned(rows, section => new Flex(PhysicalAxis.Vertical, section.Map(row =>
+                member(Element(context, row, Held([row.Item.Item])), row.Key))) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal))
+                + Addition.ToSeq()) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal)) {
             Rules = new ScrollRules { KeepsEnd = Follows },
+            BoxSizing = new BoxSizing(Sizing.Fill, list.Height),
+            Style = new(StyleRole.Flex) { States = list.Compact ? [StyleState.Compact] : [] },
+            Behavior = Transfers(choose),
             Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.Tree : AccessRole.List },
-        }.Grown(), rows.Count * context.Theme.Control);
+        });
+        return list.Height is Sizing.Fixed ? scroll : Resized(scroll, rows.Count * context.Theme.Control);
+    }
 
     private View Resized(View list, float full)
         => (from layout in Layout
@@ -126,7 +127,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
                     + row.Item.Face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
                     + row.Item.Face.Value.Map(value => Form.Control(value, held)).ToSeq()
                     + Actioned(row.Item.Face, held)
-                    + (Removable && Items.Settable ? Some(Items.Write(EditPhase.Commit, Current.Filter(item => Identity(item) != row.Key))) : None).Map(static remove => (View)new Layers {
+                    + (Removable && Items.Settable && !row.Item.Face.Pinned ? Some(Items.Write(EditPhase.Commit, Current.Filter(item => Identity(item) != row.Key))) : None).Map(static remove => (View)new Layers {
                         Style = new(StyleRole.Dismiss),
                         Behavior = Behavior.None with { Part = new Part.Press(_ => remove) { Delete = remove } },
                         Spoken = Accessible.Derived with { Role = AccessRole.Button },
@@ -144,7 +145,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
         => new(PhysicalAxis.Horizontal,
             face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
             + face.Picture.Map(picture => LivePicture.Pictured(picture, Pictures)).ToSeq()
-            + Seq<View>(new Text(Find.Marked(face.Name, context.Format.Culture)) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 } })
+            + Seq(Captioned(held, face, new Text(Find.Marked(face.Name, context.Format.Culture)) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 } }))
             + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, Layout = new TextLayout { MaxLines = 1 } }).ToSeq()
             + face.On.Map(on => Form.Control(on, held)).ToSeq()) {
             Align = UnitPoint.Leading,
@@ -161,33 +162,216 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
 
     // --- [TILES]
 
-    private View Carded(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, OutlineRow<(T Item, Item<T> Face)> row, BoxSizing sizing, StyleSheet rules) {
+    private View Captioned(Snapshot<T> held, Item<T> face, View caption)
+        => (from rename in Renamed
+            from item in held.Targets.Head
+            let name = new Bound<string>(Identity(item), face.Name, Some(face.Name), edit => rename(item, edit)) { Settable = true, Format = Items.Format }
+            select caption with { Behavior = caption.Behavior with { Part = new Part.Enter(name, new TextRules()) } }).IfNone(caption);
+
+    private View Carded(OutlineRow<(T Item, Item<T> Face)> row, int index, BoxSizing sizing, Look style, Option<Metric> minimum = default) {
         Snapshot<T> held = Held([row.Item.Item]);
-        Option<Shortcut> shortcut = Numbered
-            ? rows.Take(9).Map(static shown => shown.Key).Position(row.Key).Map(static at => (Shortcut)new Shortcut.Pressed(ConsoleKey.D1 + at) { Modifiers = KeyModifiers.None })
+        Item<T> face = row.Item.Face;
+        Option<Shortcut> shortcut = Numbered && index < (int)ConsoleKey.D9 - (int)ConsoleKey.D0
+            ? Some<Shortcut>(new Shortcut.Pressed(ConsoleKey.D1 + index) { Modifiers = KeyModifiers.None })
             : None;
-        View card = Card(row.Item.Face, held, Bodied(row.Item.Face, held, row.Key, Layout, Relaid, Pictures), shortcut, Pictures);
+        View name = Captioned(held, face, new Text(face.Name) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 } });
+        Option<View> caption = Arrangement is Arrangement.Sheets { Callouts: true } ? None
+            : Some(minimum.Map(width => (View)new Fitted(name with {
+                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill with { Limits = new Limits(width, None) } },
+            }, new Layers())).IfNone(name));
+        Seq<View> body = Arrangement is Arrangement.Sheets ? [] : Bodied(face, held, row.Key, Layout, Relaid, Pictures);
+        View card = Card(face, held, body, shortcut, Pictures, caption);
         return card with {
             BoxSizing = sizing,
-            Style = card.Style with { Rules = rules },
-            Behavior = Behavior.None with { Menu = Acting(row.Item.Face.Actions, row.Item.Item) },
+            Style = style,
+            Behavior = card.Behavior with { Menu = Acting(face.Actions, row.Item.Item) },
         };
     }
 
+    private View Gallery(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Context context, Arrangement.Gallery gallery) {
+        float basis = gallery.Tile.Based(context.Theme.Control * (float)Aspect, context.Width, context.Theme);
+        int count = int.Clamp(int.CreateSaturating(context.Width / float.Max(1f, basis)), 1, int.Max(2, rows.Count));
+        Tracks columns = new(toSeq(Enumerable.Repeat(Sizing.Fill, count)));
+        Part.Choose choose = Chooser(rows);
+        return choose.Drawn(member => new Scroll(PhysicalAxis.Vertical,
+            new Flex(PhysicalAxis.Vertical, Sectioned(rows, section => new Grid(columns, [section.Map((row, index) => {
+                int span = gallery.FillOdd && count >= 2 && index == 0 && (int.IsOddInteger(section.Count) || !Find.Terms.IsEmpty) ? 2 : 1;
+                BoxSizing sizing = BoxSizing.Content with { Width = Sizing.Fill, Span = new CellSpan(span, 1), Aspect = Factor.Clamped((float)Aspect * span) };
+                return member(Carded(row, index, sizing, new Look(StyleRole.Card)), row.Key);
+            })]).Stretched(PhysicalAxis.Horizontal)) + Addition.ToSeq()) { Gap = Gap.Group }.Stretched(PhysicalAxis.Horizontal)) {
+            Behavior = Transfers(choose),
+        }.Grown());
+    }
+
+    private View Frames(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Context context, Arrangement.Frames frames) {
+        SolvedTheme theme = context.Theme;
+        Seq<(OutlineRow<(T Item, Item<T> Face)> Row, float Weight)> weighted = rows
+            .Map(row => (Row: row, Weight: Weight.Map(weight => float.Max(0f, weight(row.Item.Item))).IfNone(1f)))
+            .Filter(static item => item.Weight > 0f && float.IsFinite(item.Weight)).Strict();
+        Seq<OutlineRow<(T Item, Item<T> Face)>> shown = weighted.Map(static item => item.Row).Strict();
+        Part.Choose choose = Chooser(shown);
+        Behavior transfers = Transfers(choose);
+        return frames.Compact.Match(
+            Some: compact => context.Width < theme.Points(compact.BelowWidth)
+                ? Film(compact.Compact)
+                : new Fitted(Film(frames) with { BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content with { Limits = new Limits(compact.BelowHeight, None) }) },
+                    Film(compact.Compact)) { Along = PhysicalAxis.Vertical },
+            None: () => Film(frames));
+
+        View Film(Arrangement.Frames film) {
+            float height = film.Height.Based(theme.Control, context.Width, theme);
+            float rest = film.Rest.Based(height, context.Width, theme);
+            float least = film.Rest.Limits.Solved(theme).Least;
+            Option<Key> lead = Chosen.Bind(static chosen => chosen.Value).Bind(static value => value.Lead).Filter(key => choose.Keys.Exists(held => held == key));
+            Option<int> over = Hover.Bind(key => choose.Keys.Position(key));
+            float selected = film.Chosen.Map(theme.Points).IfNone(float.Max(rest, height * (float)Aspect));
+            float delta = film.Hovered.Map(theme.Points).IfNone(float.Max(0f, (selected - rest) * (float)Fraction.Half));
+            float gap = theme.Points(Gap.Cell);
+            bool dense = Weight.IsNone && least < rest && shown.Count * rest + (lead.IsSome ? float.Max(0f, selected - rest) : 0f) + gap * int.Max(0, shown.Count - 1) > context.Width;
+            float spacing = dense ? film.DenseGap.Map(theme.Points).IfNone(gap) : gap;
+            float room = float.Max(0f, context.Width - spacing * int.Max(0, shown.Count - 1) - (Added.IsSome ? height + spacing : 0f));
+            double total = weighted.Sum(static item => (double)item.Weight);
+            Seq<Option<float>> fixedWidths = weighted.Map((item, index) =>
+                Weight.IsSome ? Some((float)(room * (item.Weight / total)))
+                : lead == Some(item.Row.Key) ? Some(selected)
+                : !dense ? Some(rest)
+                : over.Bind(at => int.Abs(index - at) switch {
+                    0 => Some(rest),
+                    var distance => film.Neighbours.At(distance - 1).Map(theme.Points),
+                })).Strict();
+            int elastic = fixedWidths.Count(static width => width.IsNone);
+            float fixedTotal = fixedWidths.Sum(static width => width.IfNone(0f));
+            float normal = elastic == 0 ? rest : float.Clamp((room - fixedTotal) / elastic, least, float.Max(rest, least));
+            float excess = fixedTotal - (shown.Count - elastic) * least;
+            float reduction = dense && excess > 0f ? float.Clamp((room - shown.Count * least) / excess, 0f, 1f) : 1f;
+            float Reduced(float width) => float.Lerp(least, float.Max(least, width), reduction);
+            float borrow = Weight.IsSome ? 0f : float.Min(delta, lead.IsSome ? float.Max(0f, Reduced(selected) - rest) : float.Max(0f, room - fixedTotal - elastic * least));
+            StyleSheet band = new([(StyleRole.Flex, ViewStyle.Unpainted with {
+                Lengths = [(StyleLength.Gap, new Metric.Points(spacing))],
+                States = [(StyleState.HoverWithin, new ViewStyle {
+                    Within = [(s_current, new ViewStyle {
+                        States = [(StyleState.Chosen, new ViewStyle {
+                            Aspect = Ratio(Reduced(selected) - borrow), States = [(StyleState.HoverWithin, new ViewStyle { Aspect = Ratio(Reduced(selected)) })],
+                        })],
+                    })],
+                })],
+            })]);
+            return choose.Drawn(member => new Scroll(PhysicalAxis.Horizontal,
+                new Flex(PhysicalAxis.Horizontal, weighted.Zip(fixedWidths).Map((pair, index) => {
+                    OutlineRow<(T Item, Item<T> Face)> row = pair.First.Row;
+                    float width = dense ? pair.Second.Map(Reduced).IfNone(normal) : pair.Second.IfNone(normal);
+                    bool active = lead == Some(row.Key);
+                    ViewStyle shape = new() {
+                        Aspect = Ratio(width),
+                        Lengths = [(StyleLength.Inset, new Metric.Points(0f))],
+                        States = [(StyleState.HoverWithin, new ViewStyle { Aspect = Ratio(active ? width : width + borrow) })],
+                    };
+                    Look style = new(active && Weight.IsNone ? s_current : StyleRole.Card) { Rules = new([(StyleRole.Card, shape)]) };
+                    BoxSizing sizing = new(Sizing.Content, new Sizing.Fixed(new Metric.Points(height)));
+                    return member(Carded(row, index, sizing, style, film.CaptionMin), row.Key);
+                }) + Addition.ToSeq()) { Style = new(StyleRole.Flex) { Rules = band } }) {
+                BoxSizing = new BoxSizing(Sizing.Fill, film.Height),
+                Behavior = transfers,
+            });
+
+            Factor Ratio(float width) => Factor.Clamped(width / float.Max(float.Epsilon, height));
+        }
+    }
+
+    private View Sheets(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Context context, Arrangement.Sheets sheets) {
+        SolvedTheme theme = context.Theme;
+        float width = theme.Points(sheets.Width);
+        float height = width / (float)sheets.Aspect;
+        float pitch = sheets.Pitch.Clamped(sheets.Rise.Map(theme.Points).IfNone(height), theme);
+        float beat = theme.Points(Gap.Row);
+        Metric dot = new Metric.Points(theme.Points(Gap.Cell));
+        Stroke guide = new(new ColorValue.Ink(Ink.Soft)) {
+            Patterns = PathEffect.Dash.Validated([beat, beat]).ToOption().Map(static dash => Seq<PathEffect>(dash)).ToSeq(),
+        };
+        View rail = new Plotted(PlotPlane.Cartesian.Unit, new Pinned(PlotPlane.Cartesian.Unit.Center,
+            new Mark(new Figure.Path([new Vector2(0f, (float)Fraction.Half), new Vector2(1f, (float)Fraction.Half)])) {
+                Style = new(StyleRole.Line) { Rules = new([(StyleRole.Line, new ViewStyle { Strokes = Seq(guide) })]) },
+            }.Grown())) { BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(dot)) };
+        StyleSheet rules = new([(StyleRole.Flex, ViewStyle.Unpainted with {
+            Reverse = true, Lengths = [(StyleLength.Gap, new Metric.Points(0f))],
+        })]);
+        Part.Choose choose = Chooser(rows);
+        return choose.Drawn(member => new Scroll(PhysicalAxis.Vertical, new Flex(PhysicalAxis.Vertical, rows.Map((row, index) => {
+            Item<T> face = row.Item.Face;
+            bool open = Chosen.Bind(static chosen => chosen.Value).Exists(current => current.Holds(row.Key)) || Opened(row.Key);
+            BoxSizing size = new(new Sizing.Fixed(sheets.Width), new Sizing.Fixed(new Metric.Points(height)));
+            Look look = new(StyleRole.Card) { Transform = sheets.Tilt };
+            View tile = Carded(row, index, size, look);
+            View header = sheets.Callouts
+                ? new Flex(PhysicalAxis.Horizontal, tile, rail, new Layers {
+                    Style = new(face.Omitted ? StyleRole.Ring : StyleRole.Handle),
+                    BoxSizing = new BoxSizing(new Sizing.Fixed(dot), new Sizing.Fixed(dot)),
+                },
+                    Captioned(Held([row.Item.Item]), face, new Text(face.Name) { Role = TypeRole.Label })) { Align = UnitPoint.Center }
+                : tile;
+            float advance = open || index == rows.Count - 1 ? height : pitch;
+            View shown = advance == height ? header : new Layers(header) {
+                BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Points(advance))),
+                Align = UnitPoint.Start,
+            };
+            Seq<View> body = open ? Bodied(face, Held([row.Item.Item]), row.Key, Layout, Relaid, Pictures) : [];
+            return member(new Flex(PhysicalAxis.Vertical, shown.Cons(body)) {
+                Style = new(StyleRole.ListRow) {
+                    States = face.Omitted ? [StyleState.Disabled] : [],
+                    Rules = new([(StyleRole.ListRow, new ViewStyle {
+                        Lengths = [(StyleLength.Inset, new Metric.Points(0f)), (StyleLength.Extent, new Metric.Points(0f))],
+                    })]),
+                },
+                Behavior = tile.Behavior,
+                Spoken = tile.Spoken,
+                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            }, row.Key);
+        }) + Addition.ToSeq()) { Style = new(StyleRole.Flex) { Rules = rules }, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } }) {
+            Behavior = Transfers(choose),
+        }.Grown());
+    }
+
     private View Segmented(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Func<OutlineRow<(T Item, Item<T> Face)>, Snapshot<T>, View> faced)
-        => Chooser(rows.Map(static row => row.Key), Chains(rows)).Drawn(member => new Flex(PhysicalAxis.Horizontal, rows.Map(row => member(faced(row, Held([row.Item.Item])) with {
+        => Chooser(rows).Drawn(member => new Flex(PhysicalAxis.Horizontal, rows.Map(row => member(faced(row, Held([row.Item.Item])) with {
             Behavior = Behavior.None with { Menu = Acting(row.Item.Face.Actions, row.Item.Item) },
         }, row.Key))));
 
-    private View Tabbed(HashMap<Key, T> keyed)
-        => Chosen.Map(chosen => (View)new Tabs(Current.Map(Identity), key => keyed.Find(key).Map(item => Face(item)).Map(static face => new Item<Key>(face.Name) {
-            Icon = face.Icon, Note = face.Note, Picture = face.Picture, Progress = face.Progress,
-        }).IfNone(() => new Item<Key>(key.Identifier)), chosen.Focused(held => held.Lead || Current.Head.Map(Identity),
+    private View Tabbed(Seq<T> items) {
+        HashMap<Key, (T Item, Item<T> Face)> keyed = toHashMap(items.Map(item => (Identity(item), Paired(item))));
+        return Chosen.Match<View>(
+            Some: chosen => new Tabs(items.Map(Identity), key => keyed.Find(key).Map(static row => new Item<Key>(row.Face.Name) {
+                Icon = row.Face.Icon, Note = row.Face.Note, Picture = row.Face.Picture, Progress = row.Face.Progress,
+                Pinned = row.Face.Pinned, Terms = row.Face.Terms,
+            }).IfNone(() => new Item<Key>(key.Identifier)), chosen.Focused(held => held.Lead || items.Head.Map(Identity),
                 static (_, key) => new Selection.One(Some(key)))) {
-            Order = Ordering,
-            Content = Some<Func<Key, View>>(key => keyed.Find(key).Bind(item => Bodied(Face(item), Held([item]), key, Layout, Relaid, Pictures).Head).IfNone(() => new Layers())),
-        })
-            .IfNone(() => new Flex(PhysicalAxis.Horizontal, Current.Map(item => (View)new Text(Face(item).Name))));
+                Order = Ordering,
+                Hovered = Hovered.Map<Func<Option<Key>, IO<Unit>>>(hover => key => hover(key.Bind(keyed.Find).Map(static row => row.Item))),
+                Activated = Activated.Map<Func<Key, IO<Unit>>>(activate => key => IO.lift(keyed.Find(key).ToFin(Fault.Of(UIReason.Missing, key))).Bind(row => activate(row.Item))),
+                Content = Some<Func<Key, View>>(key => keyed.Find(key).Bind(row => Bodied(row.Face, Held([row.Item]), key, Layout, Relaid, Pictures).Head)
+                    .IfNone(static () => new Layers())),
+            },
+            None: () => new Flex(PhysicalAxis.Horizontal, items.Map(item => (View)new Text(keyed[Identity(item)].Face.Name))));
+    }
+
+    private View Tabulated() {
+        Seq<T> items = Current.Filter(Holds).Strict();
+        HashMap<Key, T> keyed = toHashMap(items.Map(item => (Identity(item), item)));
+        Seq<Column<T>> columns = Group.Derived<T>().Bind(static group => group.Rows).Bind(Fields).Map(Column.Of);
+        return new Table<T>(new Content<Seq<T>>.Ready(items), Identity, columns) {
+            Chosen = Chosen,
+            Hovered = Hovered.Map<Func<Option<Key>, IO<Unit>>>(hover => key => hover(key.Bind(keyed.Find))),
+            Activated = Activated.Map<Func<Key, IO<Unit>>>(activate => key => IO.lift(keyed.Find(key).ToFin(Fault.Of(UIReason.Missing, key))).Bind(activate)),
+            Actions = item => Acting(Face(item).Actions, item),
+            Find = Find,
+            Children = Children,
+            Open = Open,
+            Numbered = Numbered,
+            Follows = Follows,
+            Moved = Ordered && Items.Settable ? Some(Reordered) : None,
+            Edited = Items.Settable ? Some<Func<Key, Edit<T>, IO<Unit>>>((key, edit) => Applied([key], edit)) : None,
+            Sized = Layout.Map(layout => Form.Sized(Unfolding(new Key.Named(nameof(SessionLayout.Sized))), layout, Relaid)),
+        };
+    }
 
     private static Seq<Field<T>> Fields(Row<T> row)
         => row switch {
@@ -198,14 +382,14 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
 
     // --- [CARDS]
 
-    internal static View Card(Item<T> face, Snapshot<T> held, Seq<View> body, Option<Shortcut> shortcut, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
+    internal static View Card(Item<T> face, Snapshot<T> held, Seq<View> body, Option<Shortcut> shortcut, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures, Option<View> caption)
         => new Layers(
             face.Picture.Map(picture => LivePicture.Pictured(picture, pictures)).IfNone(() => new Layers { Style = new(StyleRole.Well) }).Grown(),
             new Flex(PhysicalAxis.Vertical,
                 Seq<View>(new Flex(PhysicalAxis.Horizontal,
                     shortcut.Map(static key => (View)new Text(key.Spelled) { Style = new(StyleRole.Badge), Layout = new TextLayout { VerticalAlignment = Fraction.Half } }).ToSeq()
                     + face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
-                    + Seq<View>(new Text(face.Name) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 } })
+                    + caption.ToSeq()
                     + face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
                     + face.On.Map(on => Form.Control(on, held)).ToSeq()) { Align = UnitPoint.Leading })
                 + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note }).ToSeq()
@@ -221,55 +405,51 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
 
     // --- [CHOICE]
 
-    private List Lister(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, PhysicalAxis axis, Func<Seq<OutlineRow<(T Item, Item<T> Face)>>, OutlineRow<(T Item, Item<T> Face)>, View> element) {
-        HashMap<Key, OutlineRow<(T Item, Item<T> Face)>> keyed = toHashMap(rows.Map(static row => (row.Key, row)));
-        HashMap<Key, Seq<T>> chains = Chains(rows);
-        List list = Chooser(rows.Map(static row => row.Key), chains).Listed(axis, key => element(rows, keyed[key]));
-        return list with {
-            Keys = Added.IsSome ? list.Keys.Add(s_added) : list.Keys,
-            Element = key => key == s_added
-                ? Added.Map(add => (View)new Layers(new Layers { Style = new(StyleRole.Add) }) {
-                    Style = new(list.Rows),
-                    Behavior = Behavior.None with { Part = new Part.Press(_ => add) },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Button },
-                }).IfNone(() => new Layers())
-                : list.Element(key),
-            Behavior = list.Behavior with {
-                Lift = Lifted.Map(lift => Lift.Of(moving => lift(moving.Choose(key => chains.Find(key))))),
-                Drop = Dropped,
-            },
-        };
-    }
+    private Option<View> Addition => Added.Map(add => (View)new Layers(new Layers { Style = new(StyleRole.Add) }) {
+        Key = s_added,
+        Style = new(StyleRole.ListRow),
+        Behavior = Behavior.None with { Part = new Part.Press(_ => add) },
+        Spoken = Accessible.Derived with { Role = AccessRole.Button },
+    });
 
-    private View Sectioned(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Func<List, List> shaped,
-        Func<Seq<OutlineRow<(T Item, Item<T> Face)>>, OutlineRow<(T Item, Item<T> Face)>, View> element)
-        => (List: shaped(Lister(rows, PhysicalAxis.Vertical, element)), Sections: toSeq(rows.GroupAdjacent(row => Children.IsSome ? None : row.Item.Face.Section)).Strict()) switch {
-            (var list, [] or [{ Key.IsNone: true }]) => list,
-            (var list, var sections) => new Flex(list.Axis, sections.Map((section, index) => section.Key.Map(static name => (View)new Text(name) {
+    private Seq<View> Sectioned(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Func<Seq<OutlineRow<(T Item, Item<T> Face)>>, View> section)
+        => toSeq(rows.GroupAdjacent(row => Children.IsSome ? None : row.Item.Face.Section)).Bind(group =>
+            group.Key.Map(static name => (View)new Text(name) {
                 Role = TypeRole.Label,
                 Style = new(StyleRole.Header),
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = PhysicalAxis.Vertical },
                 Spoken = Accessible.Derived with { Role = AccessRole.Heading },
-            }).ToSeq().Add(list with {
-                Keys = toSeq(section).Map(static row => row.Key) + (index == sections.Count - 1 ? list.Keys.Filter(static key => key == s_added) : []),
-            })).Flatten()) {
-                Gap = Gap.Group,
-                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
-            },
+            }).ToSeq().Add(section(toSeq(group).Strict())));
+
+    private Behavior Transfers(Part.Choose choose)
+        => Behavior.None with {
+            Lift = choose.Lifted.Map(static lift => new Lift(lift)),
+            Drop = Dropped,
         };
 
-    private Part.Choose Chooser(Seq<Key> keys, HashMap<Key, Seq<T>> chains)
-        => new(keys, Chosen) {
+    private Part.Choose Chooser(Seq<OutlineRow<(T Item, Item<T> Face)>> rows) {
+        HashMap<Key, T> keyed = toHashMap(rows.Map(static row => (row.Key, row.Item.Item)));
+        return new Part.Choose(rows.Map(static row => row.Key).Strict(), Chosen.IfNone(Selection.Unbound)) {
             Order = Ordering,
             Ordered = Ordered,
             Removable = Removable,
-            Lifted = Lifted.Map<Func<Seq<Key>, IO<Transfer>>>(lift => moving => IO.pure(lift(moving.Choose(key => chains.Find(key))))),
+            Pinned = toHashSet(rows.Filter(static row => row.Item.Face.Pinned).Map(static row => row.Key)),
+            Lifted = Lifted.Map<Func<Seq<Key>, IO<Transfer>>>(lift => {
+                HashMap<Key, Seq<T>> chains = Chains(rows);
+                return moving => IO.pure(lift(moving.Choose(chains.Find)));
+            }),
             Viewed = Viewed,
+            Hovered = Hovered.Map<Func<Option<Key>, IO<Unit>>>(hover => key => hover(key.Bind(keyed.Find))),
+            Activated = Activated.Map<Func<Key, IO<Unit>>>(activate => key => IO.lift(keyed.Find(key).ToFin(Fault.Of(UIReason.Missing, key))).Bind(activate)),
         };
+    }
 
     private Bound<Seq<Key>> Ordering
         => Items.Focused(items => Some(items.Map(Identity)),
-            (items, keys) => keys.Traverse(key => items.Find(item => Identity(item) == key).ToFin(Fault.Of(UIReason.Missing, key))).As()) with {
+            (items, keys) => {
+                HashMap<Key, T> keyed = toHashMap(items.Map(item => (Identity(item), item)));
+                return keys.Traverse(key => keyed.Find(key).ToFin(Fault.Of(UIReason.Missing, key))).As();
+            }) with {
             Settable = Items.Settable && (Ordered || Removable),
         };
 
@@ -320,7 +500,7 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
 
     private View Laid(Context context) {
         int columns = int.Max(1, (int)(context.Width / context.Theme.Points(Tile)));
-        return new Part.Choose(Items.Map(Identity), Chosen).Drawn(member => new Grid(new Tracks(toSeq(Enumerable.Repeat(Sizing.Fill, columns))), [Items.Map(item => member(Placed(item, columns, context.Format), Identity(item)))]) {
+        return new Part.Choose(Items.Map(Identity), Chosen.IfNone(Selection.Unbound)).Drawn(member => new Grid(new Tracks(toSeq(Enumerable.Repeat(Sizing.Fill, columns))), [Items.Map(item => member(Placed(item, columns, context.Format), Identity(item)))]) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         });
     }
@@ -331,7 +511,7 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
         Snapshot<T> held = new([item], (_, _) => IO.fail<Unit>(Fault.Of(UIReason.Derived, key))) { Format = format };
         CellSpan wanted = Span(item);
         CellSpan span = new(int.Clamp(wanted.Columns, 1, columns), int.Max(1, wanted.Rows));
-        return Elements<T>.Card(face, held, Elements<T>.Bodied(face, held, key, Layout, Relaid, Pictures), None, Pictures) with {
+        return Elements<T>.Card(face, held, Elements<T>.Bodied(face, held, key, Layout, Relaid, Pictures), None, Pictures, Some<View>(new Text(face.Name) { Role = TypeRole.Label })) with {
             Key = key,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Span = span, Aspect = Factor.Validated(span.Columns * (float)Cell / span.Rows).ToOption() },
         };
@@ -344,7 +524,7 @@ internal sealed record LivePicture(ItemPicture.Live Picture, Option<Fin<ImageSou
             Some: static shown => shown.Match(
                 Succ: static source => new Layers(Well([]), Covered(source).Grown()),
                 Fail: static reason => Well([StyleState.Refused]) with { Behavior = Behavior.None with { Help = Some<View>(new Text(reason.Message) { Role = TypeRole.Note }) } }),
-            None: static () => Well([StyleState.Busy]));
+            None: static () => Well([]));
 
     internal static View Pictured(ItemPicture picture, Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
         => picture switch {

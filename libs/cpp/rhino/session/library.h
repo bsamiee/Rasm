@@ -14,52 +14,52 @@ extern "C" {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum rasm_rhino_hold_kind : uint32_t {
-    rasm_rhino_hold_kind_snapshot,
-    rasm_rhino_hold_kind_history_recording,
-    rasm_rhino_hold_kind_content_changes,
-    rasm_rhino_hold_kind_main_loop
-} rasm_rhino_hold_kind;
+typedef enum rhino_hold_kind : uint32_t {
+    rhino_hold_kind_snapshot,
+    rhino_hold_kind_history_recording,
+    rhino_hold_kind_content_changes,
+    rhino_hold_kind_main_loop
+} rhino_hold_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-typedef struct rasm_rhino_content_hold {
+typedef struct rhino_content_hold {
     int32_t expected_changes;
     bool wait_cursor;
     uint8_t reserved[3];
-} rasm_rhino_content_hold;
+} rhino_content_hold;
 
-typedef union rasm_rhino_hold_data {
+typedef union rhino_hold_data {
     uint32_t document;
-    rasm_rhino_content_hold contents;
-} rasm_rhino_hold_data;
+    rhino_content_hold contents;
+} rhino_hold_data;
 
-typedef struct rasm_rhino_hold {
-    rasm_rhino_hold_kind kind;
-    rasm_rhino_hold_data data;
-} rasm_rhino_hold;
+typedef struct rhino_hold {
+    rhino_hold_kind kind;
+    rhino_hold_data data;
+} rhino_hold;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 // --- [LIBRARY]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_interface_verify(uint64_t digest);
+[[gnu::nothrow]] rhino_status rhino_interface_verify(uint64_t digest);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_open(rasm_rhino_uuid product, rasm_rhino_session* _Nullable* _Nonnull session);
+[[gnu::nothrow]] rhino_status rhino_open(rhino_uuid product, rhino_session* _Nullable* _Nonnull session);
 
-[[gnu::nothrow]] void rasm_rhino_close(rasm_rhino_session* _Nullable session);
+[[gnu::nothrow]] void rhino_close(rhino_session* _Nullable session);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_release(rasm_rhino_session* session, rasm_rhino_handle handle);
+[[gnu::nothrow]] rhino_status rhino_release(rhino_session* session, rhino_handle handle);
 
 // --- [HOLDS]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_hold_add(rasm_rhino_session* session, const rasm_rhino_hold* hold, rasm_rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_hold_add(rhino_session* session, const rhino_hold* hold, rhino_handle* handle);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_hold_restore(rasm_rhino_session* session, rasm_rhino_handle handle);
+[[gnu::nothrow]] rhino_status rhino_hold_restore(rhino_session* session, rhino_handle handle);
 
 // --- [WATCHES]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_watch_register(rasm_rhino_session* session, const rasm_rhino_watch* watch, rasm_rhino_watch_callbacks callbacks, rasm_rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_watch_register(rhino_session* session, const rhino_watch* watch, rhino_watch_callbacks callbacks, rhino_handle* handle);
 
 #pragma clang assume_nonnull end
 

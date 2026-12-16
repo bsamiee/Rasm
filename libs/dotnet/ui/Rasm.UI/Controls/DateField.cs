@@ -19,7 +19,6 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record DateField<T>(Bound<T> Value) : View.Component where T : notnull {
-    private static readonly int s_week = Enum.GetValues<DayOfWeek>().Length;
     private static readonly Clock<LocalDate> s_dates = new(
         static held => (held.Day - 1, held.Calendar.GetDaysInMonth(held.Year, held.Month)),
         static (held, units, gear) => gear.Switch(
@@ -27,7 +26,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             fine: static step => step.Held.PlusDays(step.Units),
             normal: static step => step.Held.PlusDays(step.Units),
             coarse: static step => step.Held.PlusYears(step.Units))) {
-        Days = Some(Lens<LocalDate, LocalDate>.New(static held => held, static day => _ => day)),
+        Days = Some(Lens.identity<LocalDate>()),
     };
     private static readonly Clock<LocalTime> s_times = new(
         static held => (held.Minute, NodaConstants.MinutesPerHour),
@@ -65,7 +64,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             Bound<LocalTime> time => Dated(time, LocalTimePattern.Create("T", culture), s_times, context),
             Bound<LocalDateTime> moment => Dated(
                 moment.Focused(held => Some(held.WithCalendar(system)), static (held, shown) => shown.WithCalendar(held.Calendar)),
-                LocalDateTimePattern.Create("G", culture),
+                LocalDateTimePattern.Create("G", culture).WithCalendar(system),
                 s_moments,
                 context),
             Bound<DateInterval> interval => new Flex(PhysicalAxis.Horizontal,
@@ -82,7 +81,7 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
     private View Daily(Bound<LocalDate> date, CalendarSystem system, Context context)
         => Dated(
             date.Focused(held => Some(held.WithCalendar(system)), static (held, shown) => shown.WithCalendar(held.Calendar)),
-            LocalDatePattern.Create("d", context.Format.Culture),
+            LocalDatePattern.Create("d", context.Format.Culture).WithCalendar(system),
             s_dates,
             context);
 
@@ -113,18 +112,21 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
         LocalDate shown = days.Get(held);
         DayOfWeek first = culture.DateTimeFormat.FirstDayOfWeek;
         LocalDate start = shown.With(DateAdjusters.StartOfMonth).With(DateAdjusters.PreviousOrSame(first.ToIsoDayOfWeek()));
-        int weeks = Period.Between(start, shown.With(DateAdjusters.EndOfMonth), PeriodUnits.Days).Days / s_week + 1;
+        int weeks = Period.Between(start, shown.With(DateAdjusters.EndOfMonth), PeriodUnits.Days).Days / NodaConstants.DaysPerWeek + 1;
+        Seq<int> weekdays = toSeq(Range(0, NodaConstants.DaysPerWeek)).Strict();
+        View Arrow(int direction) => Controls.Form.Arrow(direction,
+            new Part.Press(_ => bound.Write(EditPhase.Commit, days.Set(shown.PlusMonths(direction), held))));
         return new(PhysicalAxis.Vertical,
             new Flex(PhysicalAxis.Horizontal,
-                Controls.Form.Arrow(-1, new Part.Press(_ => bound.Write(EditPhase.Commit, days.Set(shown.PlusMonths(-1), held)))),
-                new Text(LocalDatePattern.Create("Y", culture).Format(shown)) { Role = TypeRole.Title, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
-                Controls.Form.Arrow(1, new Part.Press(_ => bound.Write(EditPhase.Commit, days.Set(shown.PlusMonths(1), held))))) {
+                Arrow(-1),
+                new Text(LocalDatePattern.Create("Y", culture).WithCalendar(shown.Calendar).Format(shown)) { Role = TypeRole.Title, BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
+                Arrow(1)) {
                 Align = UnitPoint.Center,
             },
             new Grid(
-                new Tracks(toSeq(Range(0, s_week)).Map(static _ => Sizing.Fill)),
-                toSeq(Range(0, s_week)).Map(offset => (View)new Text(culture.DateTimeFormat.AbbreviatedDayNames[((int)first + offset) % s_week]) { Role = TypeRole.Note })
-                    .Cons(toSeq(Range(0, weeks)).Map(row => toSeq(Range(0, s_week)).Map(column => start.PlusDays(row * s_week + column)).Map(date => (View)new Text(date.Day.ToString(culture)) {
+                new Tracks(weekdays.Map(static _ => Sizing.Fill)),
+                weekdays.Map(offset => (View)new Text(culture.DateTimeFormat.AbbreviatedDayNames[((int)first + offset) % NodaConstants.DaysPerWeek]) { Role = TypeRole.Note })
+                    .Cons(toSeq(Range(0, weeks)).Map(row => weekdays.Map(column => start.PlusDays(row * NodaConstants.DaysPerWeek + column)).Map(date => (View)new Text(date.Day.ToString(culture)) {
                         Role = TypeRole.Body,
                         Style = new(StyleRole.Cell) { States = (date == shown ? [StyleState.Chosen] : HashSet<StyleState>()).Union(date.Month == shown.Month ? [] : [StyleState.Disabled]) },
                         Behavior = Behavior.None with { Part = new Part.Press(_ => bound.Write(EditPhase.Commit, days.Set(date, held))) },
@@ -145,10 +147,14 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
     private sealed record Clock<TDate>(Func<TDate, (int Index, int Count)> Placed, Func<TDate, int, Gear, TDate> Shifted) where TDate : notnull {
         public Option<Lens<TDate, LocalDate>> Days { get; init; }
 
-        public float Share(TDate held) => (float)Placed(held).Index / Units(held);
+        public float Share(TDate held) {
+            (int index, int count) = Placed(held);
+            return (float)index / int.Max(count - 1, 1);
+        }
 
-        public TDate Moved(TDate held, float share, Gear gear) => Shifted(held, (int)float.Round(share * Units(held), MidpointRounding.ToEven) - Placed(held).Index, gear);
-
-        private int Units(TDate held) => int.Max(Placed(held).Count - 1, 1);
+        public TDate Moved(TDate held, float share, Gear gear) {
+            (int index, int count) = Placed(held);
+            return Shifted(held, (int)float.Round(share * int.Max(count - 1, 1), MidpointRounding.ToEven) - index, gear);
+        }
     }
 }

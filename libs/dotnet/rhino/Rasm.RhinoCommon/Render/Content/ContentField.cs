@@ -70,44 +70,44 @@ public closed record ParameterOwner {
 
     // --- [VARIANTS]
 
-    private static Fin<(rasm_rhino_variant Value, string Text, byte[] Bytes)> Variant(object? value)
+    private static Fin<(rhino_variant Value, string Text, byte[] Bytes)> Variant(object? value)
         => value switch {
-            null => Held(rasm_rhino_variant_kind.@null, []),
-            bool flag => Held(rasm_rhino_variant_kind.@bool, [flag ? 1d : 0d]),
-            int number => Held(rasm_rhino_variant_kind.integer, [number]),
-            float number => Held(rasm_rhino_variant_kind.@float, [number]),
-            double number => Held(rasm_rhino_variant_kind.@double, [number]),
+            null => Held(rhino_variant_kind.@null, []),
+            bool flag => Held(rhino_variant_kind.@bool, [flag ? 1d : 0d]),
+            int number => Held(rhino_variant_kind.integer, [number]),
+            float number => Held(rhino_variant_kind.@float, [number]),
+            double number => Held(rhino_variant_kind.@double, [number]),
             Color color => Variant(new Color4f(color)),
-            Color4f color => Held(rasm_rhino_variant_kind.color, [color.R, color.G, color.B, color.A]),
-            Vector2d vector => Held(rasm_rhino_variant_kind.vector2, [vector.X, vector.Y]),
-            Point2d point => Held(rasm_rhino_variant_kind.vector2, [point.X, point.Y]),
-            Vector3d vector => Held(rasm_rhino_variant_kind.vector3, [vector.X, vector.Y, vector.Z]),
-            Point3d point => Held(rasm_rhino_variant_kind.vector3, [point.X, point.Y, point.Z]),
-            Point4d point => Held(rasm_rhino_variant_kind.point4, [point.X, point.Y, point.Z, point.W]),
-            Transform xform => Held(rasm_rhino_variant_kind.matrix, [.. Enumerable.Range(0, 16).Select(entry => xform[entry / 4, entry % 4])]),
-            Guid id => Held(rasm_rhino_variant_kind.uuid, []).Map(held => held with { Value = held.Value with { id = id } }),
-            DateTime time => Held(rasm_rhino_variant_kind.time, []).Map(held => held with { Value = held.Value with { time = new DateTimeOffset(time).ToUnixTimeSeconds() } }),
-            string text => Held(rasm_rhino_variant_kind.@string, []).Map(held => held with { Text = text }),
-            byte[] bytes => Held(rasm_rhino_variant_kind.buffer, []).Map(held => held with { Bytes = bytes }),
+            Color4f color => Held(rhino_variant_kind.color, [color.R, color.G, color.B, color.A]),
+            Vector2d vector => Held(rhino_variant_kind.vector2, [vector.X, vector.Y]),
+            Point2d point => Held(rhino_variant_kind.vector2, [point.X, point.Y]),
+            Vector3d vector => Held(rhino_variant_kind.vector3, [vector.X, vector.Y, vector.Z]),
+            Point3d point => Held(rhino_variant_kind.vector3, [point.X, point.Y, point.Z]),
+            Point4d point => Held(rhino_variant_kind.point4, [point.X, point.Y, point.Z, point.W]),
+            Transform xform => Held(rhino_variant_kind.matrix, [.. Enumerable.Range(0, 16).Select(entry => xform[entry / 4, entry % 4])]),
+            Guid id => Held(rhino_variant_kind.uuid, []).Map(held => held with { Value = held.Value with { id = id } }),
+            DateTime time => Held(rhino_variant_kind.time, []).Map(held => held with { Value = held.Value with { time = new DateTimeOffset(time).ToUnixTimeSeconds() } }),
+            string text => Held(rhino_variant_kind.@string, []).Map(held => held with { Text = text }),
+            byte[] bytes => Held(rhino_variant_kind.buffer, []).Map(held => held with { Bytes = bytes }),
             _ => Fault.Of(RhinoReason.Unsupported, value.GetType()),
         };
 
-    private static Fin<(rasm_rhino_variant Value, string Text, byte[] Bytes)> Held(rasm_rhino_variant_kind kind, ReadOnlySpan<double> values) {
-        rasm_rhino_variant held = new() { kind = kind };
+    private static Fin<(rhino_variant Value, string Text, byte[] Bytes)> Held(rhino_variant_kind kind, ReadOnlySpan<double> values) {
+        rhino_variant held = new() { kind = kind };
         values.CopyTo(held.values);
         return (held, "", []);
     }
 
-    private static unsafe rasm_rhino_status Written(RenderContent content, string name, string extra, (rasm_rhino_variant Value, string Text, byte[] Bytes) held) {
+    private static unsafe rhino_status Written(RenderContent content, string name, string extra, (rhino_variant Value, string Text, byte[] Bytes) held) {
         fixed (char* parameter = name, requirement = extra, text = held.Text)
         fixed (byte* bytes = held.Bytes) {
-            rasm_rhino_variant variant = held.Value with { text = new() { units = (ushort*)text, count = (nuint)held.Text.Length }, bytes = bytes, count = (nuint)held.Bytes.Length };
-            return HostNative.rasm_rhino_content_requirement_write(
+            rhino_variant variant = held.Value with { text = new() { units = (ushort*)text, count = (nuint)held.Text.Length }, bytes = bytes, count = (nuint)held.Bytes.Length };
+            return HostNative.rhino_content_requirement_write(
                 (void*)content.CppPointer,
                 new() { units = (ushort*)parameter, count = (nuint)name.Length },
                 new() { units = (ushort*)requirement, count = (nuint)extra.Length },
                 &variant,
-                rasm_rhino_requirement_context.program);
+                rhino_requirement_context.program);
         }
     }
 }

@@ -19,39 +19,39 @@ public sealed class MetalTests(Fixtures fixtures) {
     [Fact]
     public async Task TheNearMeshOccludesTheFarMeshInColorAndDepth() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        await RhinoHost.RunAsync(RhinoHost.Native(IO.lift(() => {
-            RhinoView view = Assert.IsType<RhinoView>(doc.Views.Add(nameof(MetalTests), DefinedViewportProjection.Top, new Rectangle(0, 0, 240, 180), floating: true));
-            using RhinoViewport port = view.MainViewport;
-            using Mesh near = Colored(new Interval(0, 4), new Interval(0, 4), 2, Color.Red);
-            using Mesh far = Colored(new Interval(-4, 4), new Interval(-4, 4), 0, Color.Blue);
-            BoundingBox bounds = new(new Point3d(-5, -5, -1), new Point3d(5, 5, 3));
-            Assert.True(port.ZoomBoundingBox(bounds));
-            EventHandler<CalculateBoundingBoxEventArgs> include = (_, args) =>
-                Conversions.Present(args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, args).Iter(held => held.IncludeBoundingBox(bounds));
-            DisplayPipeline.CalculateBoundingBox += include;
-            try {
-                Rectangle region = new(70, 25, 120, 110);
-                ((Color Top, Color Left, Color Bottom) colors, (double Top, double Left, double Bottom, double Min, double Max) depths) = Capture(doc, view, near, far, region, new Size(240, 180));
-                Assert.True(colors.Top.R > colors.Top.B && colors.Left.B > colors.Left.R && colors.Bottom.B > colors.Bottom.R, $"First capture colors {colors}");
-                Assert.InRange(depths.Top, 0d, 1d);
-                Assert.InRange(depths.Left, 0d, 1d);
-                Assert.True(depths.Top < depths.Left, string.Create(CultureInfo.InvariantCulture, $"First capture top depth {depths.Top}, left {depths.Left}, bottom {depths.Bottom}"));
-                Assert.Equal(depths.Left, depths.Bottom, precision: 5);
-                Assert.Equal(depths.Top, depths.Min, precision: 5);
-                Assert.Equal(depths.Left, depths.Max, precision: 5);
+        await RhinoHost.RunAsync(RhinoHost.Native(
+            RhinoHost.View(doc, nameof(MetalTests), DefinedViewportProjection.Top, new Size(240, 180)).Bind(view => IO.lift(() => {
+                using RhinoViewport port = view.MainViewport;
+                using Mesh near = Colored(new Interval(0, 4), new Interval(0, 4), 2, Color.Red);
+                using Mesh far = Colored(new Interval(-4, 4), new Interval(-4, 4), 0, Color.Blue);
+                BoundingBox bounds = new(new Point3d(-5, -5, -1), new Point3d(5, 5, 3));
+                Assert.True(port.ZoomBoundingBox(bounds));
+                EventHandler<CalculateBoundingBoxEventArgs> include = (_, args) =>
+                    Conversions.Present(args.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber, args).Iter(held => held.IncludeBoundingBox(bounds));
+                DisplayPipeline.CalculateBoundingBox += include;
+                try {
+                    Rectangle region = new(70, 25, 120, 110);
+                    ((Color Top, Color Left, Color Bottom) colors, (double Top, double Left, double Bottom, double Min, double Max) depths) = Capture(doc, view, near, far, region, new Size(240, 180));
+                    Assert.True(colors.Top.R > colors.Top.B && colors.Left.B > colors.Left.R && colors.Bottom.B > colors.Bottom.R, $"First capture colors {colors}");
+                    Assert.InRange(depths.Top, 0d, 1d);
+                    Assert.InRange(depths.Left, 0d, 1d);
+                    Assert.True(depths.Top < depths.Left, string.Create(CultureInfo.InvariantCulture, $"First capture top depth {depths.Top}, left {depths.Left}, bottom {depths.Bottom}"));
+                    Assert.Equal(depths.Left, depths.Bottom, precision: 5);
+                    Assert.Equal(depths.Top, depths.Min, precision: 5);
+                    Assert.Equal(depths.Left, depths.Max, precision: 5);
 
-                Assert.True(near.Transform(Transform.Translation(0, -4, 1)));
-                Assert.True(far.Transform(Transform.Translation(0, 0, -1)));
-                (colors, depths) = Capture(doc, view, near, far, region, new Size(260, 200));
-                Assert.True(colors.Top.B > colors.Top.R && colors.Left.B > colors.Left.R && colors.Bottom.R > colors.Bottom.B, $"Second capture colors {colors}");
-                Assert.True(depths.Bottom < depths.Left, string.Create(CultureInfo.InvariantCulture, $"Second capture top depth {depths.Top}, left {depths.Left}, bottom {depths.Bottom}"));
-                Assert.Equal(depths.Left, depths.Top, precision: 5);
-                Assert.Equal(depths.Bottom, depths.Min, precision: 5);
-                Assert.Equal(depths.Left, depths.Max, precision: 5);
-            } finally {
-                DisplayPipeline.CalculateBoundingBox -= include;
-            }
-        })));
+                    Assert.True(near.Transform(Transform.Translation(0, -4, 1)));
+                    Assert.True(far.Transform(Transform.Translation(0, 0, -1)));
+                    (colors, depths) = Capture(doc, view, near, far, region, new Size(260, 200));
+                    Assert.True(colors.Top.B > colors.Top.R && colors.Left.B > colors.Left.R && colors.Bottom.R > colors.Bottom.B, $"Second capture colors {colors}");
+                    Assert.True(depths.Bottom < depths.Left, string.Create(CultureInfo.InvariantCulture, $"Second capture top depth {depths.Top}, left {depths.Left}, bottom {depths.Bottom}"));
+                    Assert.Equal(depths.Left, depths.Top, precision: 5);
+                    Assert.Equal(depths.Bottom, depths.Min, precision: 5);
+                    Assert.Equal(depths.Left, depths.Max, precision: 5);
+                } finally {
+                    DisplayPipeline.CalculateBoundingBox -= include;
+                }
+            }))));
     }
 
     private static ((Color Top, Color Left, Color Bottom) Colors, (double Top, double Left, double Bottom, double Min, double Max) Depths) Capture(RhinoDoc doc, RhinoView view, Mesh near, Mesh far, Rectangle region, Size pixels) {

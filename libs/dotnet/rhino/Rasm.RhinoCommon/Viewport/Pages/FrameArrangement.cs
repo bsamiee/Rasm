@@ -1,4 +1,3 @@
-using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino;
 
@@ -15,6 +14,9 @@ public sealed partial class FrameAlignment {
     private readonly double _fraction;
 
     public Vector3d Shift(BoundingBox frame, BoundingBox target) => target.PointAt(_fraction, _fraction, _fraction) - frame.PointAt(_fraction, _fraction, _fraction);
+
+    internal Vector3d Shift(BoundingBox frame, BoundingBox target, FrameAlignment down)
+        => (target.PointAt(_fraction, down._fraction, 0d) - frame.PointAt(_fraction, down._fraction, 0d)) with { Z = 0d };
 }
 
 [SmartEnum]
@@ -47,13 +49,14 @@ public closed record FrameArrangement {
 
     public Seq<(Guid Id, Vector3d Offset)> Offsets(BoundingBox region, HashMap<Guid, BoundingBox> frames)
         => this switch {
-            Grid { Rows: var rows, Across: var across, Down: var down } => Cells(region, rows).Choose(cell => frames.Find(cell.Item).Map(frame => (Id: cell.Item, Offset:
-                PaperAxis.Horizontal.Along(across.Shift(frame, cell.Cell)) + PaperAxis.Vertical.Along(down.Shift(frame, cell.Cell))))),
+            Grid { Rows: var rows, Across: var across, Down: var down } => Cells(region, rows)
+                .Choose(cell => frames.Find(cell.Item).Map(frame => (Id: cell.Item, Offset: across.Shift(frame, cell.Cell, down)))),
             Align { Ids: var ids, Axis: var axis, Alignment: var alignment } => ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Offset: axis.Along(alignment.Shift(frame, region))))),
-            Distribute { Ids: var ids, Axis: var axis } => Spaced(axis, region, ids.Choose(id => frames.Find(id).Map(frame => (Id: id, Frame: frame)))),
+            Distribute { Ids: var ids, Axis: var axis } => Spaced(axis.Along(region.Diagonal), ids.Choose(id => frames.Find(id)
+                .Map(frame => (Id: id, Origin: axis.Along(region.Min - frame.Min), Width: axis.Along(frame.Diagonal)))).Strict()),
         };
 
-    public static BoundingBox Field(PaperRectangle field, LengthUnit page)
+    public static BoundingBox Field((UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top) field, LengthUnit page)
         => new(Quantities.As(field.Left, page), Quantities.As(field.Bottom, page), 0d, Quantities.As(field.Right, page), Quantities.As(field.Top, page), 0d);
 
     public static BoundingBox Clear(BoundingBox field, BoundingBox keepOut)
@@ -70,8 +73,8 @@ public closed record FrameArrangement {
         => rows.Map((row, r) => row.Map((item, c) => (Item: item, Cell: new BoundingBox(
             region.PointAt((double)c / row.Count, 1d - (r + 1d) / rows.Count, 0d), region.PointAt((c + 1d) / row.Count, 1d - (double)r / rows.Count, 1d))))).Flatten();
 
-    private static Seq<(Guid Id, Vector3d Offset)> Spaced(PaperAxis axis, BoundingBox region, Seq<(Guid Id, BoundingBox Frame)> rows) {
-        Vector3d gap = rows.Fold(axis.Along(region.Diagonal), (free, row) => free - axis.Along(row.Frame.Diagonal)) / (rows.Count + 1);
-        return rows.Zip(rows.Scan(gap, (start, row) => start + axis.Along(row.Frame.Diagonal) + gap), (row, start) => (row.Id, Offset: axis.Along(region.Min - row.Frame.Min) + start));
+    private static Seq<(Guid Id, Vector3d Offset)> Spaced(Vector3d extent, Seq<(Guid Id, Vector3d Origin, Vector3d Width)> rows) {
+        Vector3d gap = rows.Fold(extent, static (free, row) => free - row.Width) / (rows.Count + 1d);
+        return rows.Zip(rows.Scan(gap, (start, row) => start + row.Width + gap), static (row, start) => (row.Id, Offset: row.Origin + start));
     }
 }

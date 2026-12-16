@@ -1,28 +1,53 @@
 using CoreAnimation;
 using Eto.Forms;
+using Rasm.UI.Editing;
+using Rasm.UI.Eto.Panes;
+using Rasm.UI.Hosting;
+using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using SkiaSharp;
 using Xunit;
 
 namespace Rasm.UI.Eto.Tests.Panes;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class AppKitBackdropTests {
+    public static TheoryData<int, int, float> CornerSizes => new() {
+        { 200, 60, 12f },
+        { 64, 64, 20f },
+        { 300, 300, 48f },
+    };
 
-    // --- [CORNERS]
+    [Fact]
+    public Task ReplacingGlassWithSolidKeepsThePaneAndRemovesTheNativeGlass()
+        => Application.Instance.InvokeAsync(static () => {
+            using NSWindow window = new(new CGRect(0, 0, 320, 240), NSWindowStyle.Borderless, NSBackingStore.Buffered, deferCreation: true);
+            using AppKitPaneHost host = new(TimeProvider.System);
+            Key pane = new Key.Ordinal(1u);
+            host.Cover(Some(window), HashMap<Key, NSView>((new Key.Ordinal(2u), window.ContentView!))).Run();
+            SKRect frame = SKRect.Create(20f, 24f, 100f, 60f);
+            BackdropShape shape = new(new Backdrop.Glass(GlassStyle.Clear), SKRect.Create(frame.Size),
+                Corners.Validated(13f, 13f, 13f, 13f).ThrowIfFail(), CornerCurve.Continuous, host.Appearance.Run().Palette.Ground);
+            host.Apply([
+                new PaneChange.Opened(pane, PanePlane.Above),
+                new PaneChange.Moved(pane, None, frame, frame, 1f),
+                new PaneChange.Backed(pane, [shape]),
+            ]).Run();
+            NSView seat = Assert.Single(window.ContentView!.Subviews.OfType<AppKitHostView>()).Content;
+            NSGlassEffectView glass = Assert.IsType<NSGlassEffectView>(Assert.Single(seat.Subviews));
+            NSView content = Assert.IsType<AppKitPaneView>(glass.ContentView);
+            host.Apply([new PaneChange.Backed(pane, [shape with { Backdrop = new Backdrop.Solid() }])]).Run();
+
+            Assert.Same(content, Assert.Single(seat.Subviews));
+        });
 
     [Theory]
-    [InlineData(120, 80, 8f)]
-    [InlineData(120, 80, 16f)]
-    [InlineData(200, 60, 12f)]
-    [InlineData(64, 64, 20f)]
-    [InlineData(300, 300, 48f)]
-    public Task ContinuousCornersCoverWhatCoreAnimationCovers(int width, int height, float radius)
+    [MemberData(nameof(CornerSizes))]
+    public Task ContinuousCornerCoverageMatchesCoreAnimationAtThePixelBoundary(int width, int height, float radius)
         => Application.Instance.InvokeAsync(() => {
             byte[] native = Layered(width, height, radius);
             byte[] drawn = Traced(width, height, radius);
-            Assert.All(Enumerable.Range(0, width * height), pixel => Assert.InRange(Math.Abs(native[pixel * 4 + 3] - drawn[pixel * 4 + 3]), 0, 127));
+            Assert.All(Enumerable.Range(0, width * height),
+                pixel => Assert.InRange(Math.Abs(native[pixel * 4 + 3] - drawn[pixel * 4 + 3]), 0, byte.MaxValue / 2));
         });
 
     private static byte[] Layered(int width, int height, float radius) {

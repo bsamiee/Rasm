@@ -67,7 +67,7 @@ public static class Conversions {
 
     public static Option<Color> Present(Color color) => Present(!color.IsEmpty, color);
 
-    public static Option<uint> Serial(RhinoDoc? document) => Optional(document).Map(static value => value.RuntimeSerialNumber);
+    public static Option<uint> Serial(RhinoDoc? document) => Optional(document).Bind(static value => Present(value.RuntimeSerialNumber));
 
     // --- [SEQUENCES]
 
@@ -75,9 +75,10 @@ public static class Conversions {
 
     public static Fin<Seq<TRow>> Unique<TRow, TKey>(Seq<TRow> rows, Func<TRow, TKey> key, IEqualityComparer<TKey>? comparer = null)
         where TKey : notnull
-        => rows.Map(key).ToHashSet(comparer).Count == rows.Count
-            ? rows
-            : Error.Many(toSeq(rows.CountBy(key, comparer)).Filter(static counted => counted.Value > 1).Map<Error>(static counted => Fault.Of(RhinoReason.Repeated, counted.Key)));
+        => toSeq(rows.CountBy(key, comparer)).Filter(static counted => counted.Value > 1).Strict() switch {
+            { IsEmpty: true } => rows,
+            var duplicates => Error.Many(duplicates.Map<Error>(static counted => Fault.Of(RhinoReason.Repeated, counted.Key))),
+        };
 
     // --- [TIME]
 
@@ -99,7 +100,7 @@ public static class Conversions {
     // --- [GEOMETRY]
 
     public static Fin<Quaternion> Turn(Transform rotation)
-        => new Plane(Point3d.Origin, new Vector3d(rotation.M00, rotation.M10, rotation.M20), new Vector3d(rotation.M01, rotation.M11, rotation.M21)) switch {
+        => new Plane(Point3d.Origin, rotation * Vector3d.XAxis, rotation * Vector3d.YAxis) switch {
             { IsValid: true } frame => Quaternion.Rotation(Plane.WorldXY, frame),
             _ => Fault.Of(RhinoReason.Invalid, rotation),
         };
@@ -127,13 +128,13 @@ public static class Conversions {
     // --- [VALUES]
 
     public static Fin<T> Required<T>(T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class
-        => value is { } held ? held : Fault.Of(RhinoReason.Missing, subject ?? (member, line), index);
+        => Required(Optional(value), index, subject, member, line);
 
     public static Fin<T> Required<T>(T? value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : struct
-        => value is { } held ? held : Fault.Of(RhinoReason.Missing, subject ?? (member, line), index);
+        => Required(Optional(value), index, subject, member, line);
 
     public static Fin<T> Required<T>(Option<T> value, Option<int> index = default, object? subject = null, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => value.IsSome ? (T)value : Fault.Of(RhinoReason.Missing, subject ?? (member, line), index);
+        => value.Match(Fin.Succ, () => Fin.Fail<T>(Fault.Of(RhinoReason.Missing, subject ?? (member, line), index)));
 
     public static Fin<Unit> Unreported(string? report, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
         => string.IsNullOrEmpty(report) ? unit : Fault.Of(RhinoReason.Declined, (member, line), inner: Error.New(report));

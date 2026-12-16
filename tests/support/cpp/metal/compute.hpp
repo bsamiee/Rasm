@@ -28,11 +28,12 @@
 
 #include "metal/buffer.hpp"
 
-namespace rasm::test::metal {
+namespace test::metal {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Gpu_feature : std::uint8_t { quad_permute, quad_ballot, quad_reduction, simd_permute, simd_reduction, simd_matrix };
+template <typename T>
+concept Readback = std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>);
 
 enum class Commit_mode : std::uint8_t { unmeasured, pass_timestamps, stage_timestamps_precise };
 
@@ -54,9 +55,9 @@ struct Texture_binding {
     id<MTLTexture> _Nullable texture;
 };
 
-struct Threadgroup_memory {
-    NSUInteger index{};
-    NSUInteger length{};
+struct Texture_layout {
+    NSUInteger bytes_per_row{};
+    std::optional<NSUInteger> slices{};
 };
 
 struct Function_constant {
@@ -76,19 +77,11 @@ struct Dispatch {
     std::vector<Buffer_binding> buffers{};
     std::vector<Texture_binding> textures{};
     std::optional<MTLSize> threadgroup{};
-    std::vector<Threadgroup_memory> threadgroup_memory{};
     std::vector<id<MTLAllocation>> indirect_resources{};
     std::vector<Function_constant> constants{};
     std::optional<Stitched_graph> stitched{};
     std::optional<MTLSize> threadgroups{};
     std::string pass_label{};
-
-    auto over(this Dispatch self, MTLSize extent, std::span<const Texture_binding> leading_textures, std::span<const Buffer_binding> leading_buffers = {}) -> Dispatch {
-        self.grid = extent;
-        self.buffers.insert_range(self.buffers.begin(), leading_buffers);
-        self.textures.insert_range(self.textures.begin(), leading_textures);
-        return self;
-    }
 };
 
 struct Render_attachment {
@@ -124,7 +117,6 @@ struct Render_draw {
     MTLPrimitiveType primitive{MTLPrimitiveTypeTriangle};
     NSUInteger vertex_count{3U};
     NSUInteger instance_count{1U};
-    NSUInteger base_instance{0U};
 };
 
 struct Render_pass {
@@ -184,17 +176,6 @@ struct Commit_timing {
     std::vector<Pass_timing> spans{};
 };
 
-struct Counter_capabilities {
-    bool has_timestamp;
-    bool has_stage_utilization;
-    bool has_statistic;
-    bool at_stage_boundary;
-    bool at_draw_boundary;
-    bool at_dispatch_boundary;
-    bool at_tile_dispatch_boundary;
-    bool at_blit_boundary;
-};
-
 struct Residency_metrics {
     double residency_ns;
     NSUInteger residency_bytes;
@@ -204,7 +185,7 @@ struct Residency_metrics {
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, readback, feature };
+enum class Compute_failure : std::uint8_t { device, queue, library, function, pipeline, buffer, texture, grid, binding, command, timestamp, readback, feature };
 
 struct Compute_error {
     Compute_failure kind;
@@ -263,55 +244,52 @@ auto pipeline_descriptor(id<MTLLibrary> _Nonnull library, const Dispatch& dispat
 
 auto pipeline_descriptor(id<MTLLibrary> _Nonnull library, const Render_draw& draw, std::span<const MTLPixelFormat> color_formats) -> std::expected<MTL4RenderPipelineDescriptor*, Compute_error>;
 
-auto allocations(std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> commands) -> std::vector<id<MTLAllocation>>;
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Residency_scope {
 public:
-    Residency_scope(id<MTL4CommandQueue> _Nonnull queue, id<MTLResidencySet> _Nonnull set, Residency_metrics metrics) noexcept
-        : queue_{queue}, set_{set}, metrics_{metrics} {}
-
-    Residency_scope(const Residency_scope&) = delete;
-
-    Residency_scope(Residency_scope&& other) noexcept
-        : queue_{std::exchange(other.queue_, nil)}, set_{std::exchange(other.set_, nil)}, metrics_{other.metrics_} {}
-
-    auto operator=(const Residency_scope&) -> Residency_scope& = delete;
-
-    auto operator=(Residency_scope&& other) noexcept -> Residency_scope& {
-        Residency_scope taken{std::move(other)};
-        std::swap(queue_, taken.queue_);
-        std::swap(set_, taken.set_);
-        std::swap(metrics_, taken.metrics_);
-        return *this;
-    }
-
-    ~Residency_scope() {
-        [queue_ removeResidencySet:static_cast<id<MTLResidencySet> _Nonnull>(set_)];
-        [set_ endResidency];
-    }
-
     auto metrics() const noexcept -> Residency_metrics { return metrics_; }
 
-    auto serves(id<MTL4CommandQueue> _Nonnull queue) const noexcept -> bool { return queue_ == queue; }
-
 private:
-    id<MTL4CommandQueue> _Nullable queue_;
-    id<MTLResidencySet> _Nullable set_;
+    friend class Compute_harness;
+
+    struct Membership {
+        id<MTL4CommandQueue> _Nonnull queue;
+        id<MTLResidencySet> _Nonnull set;
+
+        Membership(id<MTL4CommandQueue> _Nonnull owner, id<MTLResidencySet> _Nonnull resources) noexcept
+            : queue{owner}, set{resources} {
+            [set requestResidency];
+            [queue addResidencySet:set];
+        }
+
+        Membership(Membership&&) = delete;
+        auto operator=(Membership&&) -> Membership& = delete;
+
+        ~Membership() {
+            [queue removeResidencySet:set];
+            [set endResidency];
+        }
+    };
+
+    Residency_scope(std::shared_ptr<Membership> membership, Residency_metrics metrics) noexcept
+        : membership_{std::move(membership)}, metrics_{metrics} {}
+
+    std::shared_ptr<Membership> membership_;
     Residency_metrics metrics_;
 };
 
 class Gpu_commit {
 public:
+    auto wait() const -> std::expected<Commit_timing, Compute_error>;
+
+private:
+    friend class Compute_harness;
     struct Report;
 
     Gpu_commit(std::shared_ptr<Report> report, double encode_ns, std::function<std::chrono::steady_clock::time_point()> clock) noexcept
         : report_{std::move(report)}, encode_ns_{encode_ns}, clock_{std::move(clock)} {}
 
-    auto wait() const -> std::expected<Commit_timing, Compute_error>;
-
-private:
     std::shared_ptr<Report> report_;
     double encode_ns_;
     std::function<std::chrono::steady_clock::time_point()> clock_;
@@ -324,20 +302,25 @@ public:
     static auto open(const std::filesystem::path& library_path) -> std::expected<Compute_harness, Compute_error>;
 
     auto device() const noexcept -> id<MTLDevice> _Nonnull;
-    auto library() const noexcept -> id<MTLLibrary> _Nonnull;
-    auto queue() const noexcept -> id<MTL4CommandQueue> _Nonnull;
-    auto library_path() const noexcept -> const std::filesystem::path&;
 
     // --- [RESOURCES]
 
-    auto buffer(std::span<const std::byte> bytes) const -> std::expected<id<MTLBuffer>, Compute_error>;
+    template <typename Values>
+        requires std::ranges::contiguous_range<const Values> && std::ranges::sized_range<const Values> && std::is_trivially_copyable_v<std::ranges::range_value_t<const Values>>
+    auto upload(const Values& values) const -> std::expected<id<MTLBuffer>, Compute_error> {
+        @autoreleasepool {
+            const auto bytes = std::as_bytes(std::span{values});
+            return require(!bytes.empty() && bytes.size() <= device().maxBufferLength, Compute_failure::buffer, "Shared buffer size is outside device limits").and_then([&] {
+                return present([device() newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared], Compute_failure::buffer, "Cannot allocate shared buffer");
+            });
+        }
+    }
+
     auto buffer(NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error>;
-    auto texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial = {}, NSUInteger bytes_per_row = 0) const
+    auto texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial = {}, Texture_layout layout = {}) const
         -> std::expected<id<MTLTexture>, Compute_error>;
-    auto texture_array(MTLSize extent, NSUInteger slices, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial = {}) const -> std::expected<id<MTLTexture>, Compute_error>;
-    auto memoryless_texture(MTLSize extent, MTLPixelFormat format) const -> std::expected<id<MTLTexture>, Compute_error>;
-    auto heap(NSUInteger size, MTLStorageMode storage = MTLStorageModeShared) const -> std::expected<id<MTLHeap>, Compute_error>;
-    auto residency_scope(std::span<const id<MTLAllocation>> allocations, const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const
+    auto residency_scope(std::span<const std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>> frames,
+        const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const
         -> std::expected<Residency_scope, Compute_error>;
 
     // --- [SUBMISSION]
@@ -354,21 +337,19 @@ public:
 
     // --- [READBACK]
 
-    template <typename T>
-        requires std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>)
+    template <Readback T>
     auto read(id<MTLBuffer> _Nullable buffer) const -> std::expected<std::vector<T>, Compute_error> {
-        const bool valid =
-            buffer != nil && buffer.device == device() && buffer.storageMode == MTLStorageModeShared && buffer.contents != nullptr && buffer.length != 0 && buffer.length % sizeof(T) == 0;
+        const auto bytes = buffer != nil && buffer.device == device() ? buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)) : std::span<const std::byte>{};
+        const bool valid = !bytes.empty() && bytes.size() % sizeof(T) == 0U;
         return valid ? [&] -> std::expected<std::vector<T>, Compute_error> {
-            std::vector<T> output(buffer.length / sizeof(T));
-            std::ranges::copy(buffer_span<const std::byte>(static_cast<id<MTLBuffer> _Nonnull>(buffer)), std::as_writable_bytes(std::span{output}).begin());
+            std::vector<T> output(bytes.size() / sizeof(T));
+            std::ranges::copy(bytes, std::as_writable_bytes(std::span{output}).begin());
             return output;
         }()
                      : std::unexpected{Compute_error{.kind = Compute_failure::readback, .detail = "Expected a shared buffer with complete output elements"}};
     }
 
-    template <typename T>
-        requires std::is_trivially_copyable_v<T> && std::default_initializable<T> && std::same_as<T, std::remove_cv_t<T>> && (!std::same_as<T, bool>)
+    template <Readback T>
     auto read_texture(id<MTLTexture> _Nullable texture) const -> std::expected<std::vector<T>, Compute_error> {
         const auto layout = footprint(MTLSizeMake(texture.width, texture.height, 1), texture.pixelFormat);
         const bool valid = texture != nil && texture.device == device() && texture.storageMode == MTLStorageModeShared && texture.textureType == MTLTextureType2D && !texture.framebufferOnly && layout
@@ -384,7 +365,11 @@ public:
     }
 
 private:
+    friend class Pipeline_inspector;
     struct State;
+
+    auto library() const noexcept -> id<MTLLibrary> _Nonnull;
+    auto library_path() const noexcept -> const std::filesystem::path&;
 
     struct Footprint {
         NSUInteger row_bytes;
@@ -416,14 +401,6 @@ private:
 
 auto select_device() -> std::expected<id<MTLDevice>, Compute_error>;
 
-auto supporting(id<MTLDevice> _Nonnull device, std::span<const Gpu_feature> features) -> std::expected<void, Compute_error>;
-
 auto supporting(id<MTLDevice> _Nonnull device, std::string_view capability, bool holds) -> std::expected<void, Compute_error>;
-
-auto query_counter_capabilities(id<MTLDevice> _Nonnull device) -> Counter_capabilities;
-
-auto heap_buffer(id<MTLHeap> _Nonnull backing, NSUInteger length) -> std::expected<id<MTLBuffer>, Compute_error>;
-
-auto heap_texture(id<MTLHeap> _Nonnull backing, MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage) -> std::expected<id<MTLTexture>, Compute_error>;
 
 }

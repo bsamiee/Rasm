@@ -35,7 +35,7 @@
         <PackageReference Include="Highs.Native" />
     </ItemGroup>
 
-    <ItemGroup Label="Workspace Projects">
-        <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+    <ItemGroup Label="Geospatial">
+        <PackageReference Include="NetTopologySuite" />
     </ItemGroup>
 </Project>

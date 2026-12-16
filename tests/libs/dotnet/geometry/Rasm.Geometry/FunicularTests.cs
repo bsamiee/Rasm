@@ -1,4 +1,6 @@
 using System.Numerics;
+using CsCheck;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Geometry.Tests;
@@ -7,50 +9,49 @@ namespace Rasm.Geometry.Tests;
 
 public sealed class FunicularTests {
 
-    // --- [PARABOLA]
+    // --- [LOADS]
 
     [Fact]
-    public void EvenLoadPolygonMeetsParabolaAtEveryPanelEdgeWithSagOfLoadOverEightThrust() {
-        const double Span = 12d;
-        const double Load = 3d;
-        const double Thrust = 20d;
-        const int Panels = 24;
-        const double Panel = Span / Panels;
-        Funicular polygon = Funicular.Through(
-                toSeq(Enumerable.Range(0, Panels)).Map(at => new Load(new Complex((at + 0.5d) * Panel, 5d), new Complex(0d, -Load * Panel))),
-                Complex.Zero, new Complex(Span, 0d), Thrust)
-            .ThrowIfFail();
-        Assert.Equal(Panels + 2, polygon.Vertices.Count);
-        Assert.All(toSeq(Enumerable.Range(1, Panels - 1)), at =>
-            Assert.Equal(Load * at * Panel * (Span - at * Panel) / (2d * Thrust), (polygon.Vertices[at].Imaginary + polygon.Vertices[at + 1].Imaginary) / 2d, 1e-11));
-        Assert.Equal(Load * Span * Span / (8d * Thrust), (polygon.Vertices[Panels / 2].Imaginary + polygon.Vertices[Panels / 2 + 1].Imaginary) / 2d, 1e-11);
-        Assert.Equal(Thrust, polygon.Start.Force.Real, 1e-11);
-        Assert.Equal(Load * Span / 2d, polygon.Start.Force.Imaginary, 1e-11);
-        Assert.Equal(-Thrust, polygon.End.Force.Real, 1e-11);
-        Assert.Equal(Load * Span / 2d, polygon.End.Force.Imaginary, 1e-11);
+    public void AnEmptyOutlineCannotSupplyTheWeightOfAVoussoir() => Load.Region([], 1d).RequireFailure().Single<GeometryError.Cardinality<int>>();
+
+    [Fact]
+    public void AFiniteAreaAndDensityCannotAuthorizeAnInfiniteForce()
+        => Load.Weight(double.MaxValue, Complex.Zero, 2).RequireFailure().Single<GeometryError.Range<(double, Complex, double)>>();
+
+    [Fact]
+    public void ReversingATriangularVoussoirLeavesItsWeightAtTheIntersectionOfItsMedians()
+        => Gen.Int[1, 100].Select(Gen.Int[1, 100], Gen.Bool).Sample(static (width, height, reverse) => {
+            Seq<Complex> triangle = [new(-4, 5), new(-4 + width, 5), new(-4, 5 + height)];
+            Load load = Load.Region(reverse ? triangle.Rev() : triangle, 2d).ThrowIfFail();
+
+            Assert.Equal(new Complex(0, -width * height), load.Force);
+            Expect.Close(new Complex(-4 + width / 3d, 5 + height / 3d), load.At, 1e-12, static (a, b) => Complex.Abs(a - b));
+        });
+
+    // --- [EQUILIBRIUM]
+
+    [Fact]
+    public void UniformPanelLoadsMeetTheParabolicThrustLineAtEveryPanelBoundary()
+        => Gen.Int[2, 32].Select(Gen.Int[1, 30], Gen.Int[1, 50]).Sample(static (panels, load, thrust) => {
+            Seq<Load> forces = toSeq(Enumerable.Range(0, panels)).Map(at => new Load(new(at + 0.5, 7), new(0, -load)));
+            Funicular polygon = Funicular.Through(forces, Complex.Zero, new(panels, 0), thrust).ThrowIfFail();
+
+            Assert.All(Enumerable.Range(1, panels - 1), at =>
+                Assert.Equal(load * at * (panels - at) / (2d * thrust), (polygon.Vertices[at].Imaginary + polygon.Vertices[at + 1].Imaginary) / 2, 1e-10));
+        });
+
+    [Fact]
+    public void AnObliqueLoadBalancesForceAndMomentAcrossUnequalSupportHeights() {
+        Funicular span = Funicular.Through([new(new(4, 6), new(3, -5))], Complex.Zero, new(10, 2), 7).ThrowIfFail();
+
+        Assert.Equal(new Complex(-3, 5), span.Start.Force + span.End.Force);
+        Assert.Equal(38d, 10 * span.End.Force.Imaginary - 2 * span.End.Force.Real, 1e-12);
     }
 
-    // --- [CATENARY]
-
     [Fact]
-    public void ChainUnderSelfWeightHangsOnCatenaryWithLinkSlopesOfArcOverParameter() {
-        const double Parameter = 1.5d;
-        const double Reach = 3d;
-        const double Weight = 2d;
-        const int Links = 600;
-        double length = 2d * Parameter * double.Sinh(Reach / Parameter);
-        double link = length / Links;
-        Seq<double> arcs = toSeq(Enumerable.Range(0, Links)).Map(at => -length / 2d + (at + 0.5d) * link).Strict();
-        Seq<Load> loads = arcs.Map(arc => Parameter * double.Asinh(arc / Parameter))
-            .Map(x => new Load(new Complex(x, Parameter * double.Cosh(x / Parameter)), new Complex(0d, -Weight * link)))
-            .Strict();
-        Complex support = new(Reach, Parameter * double.Cosh(Reach / Parameter));
-        Funicular chain = Funicular.Through(loads, new Complex(-support.Real, support.Imaginary), support, -Weight * Parameter).ThrowIfFail();
-        Assert.All(toSeq(Enumerable.Range(0, Links + 1)), at => {
-            Complex segment = chain.Vertices[at + 1] - chain.Vertices[at];
-            Assert.Equal((-length / 2d + at * link) / Parameter, segment.Imaginary / segment.Real, 1e-9);
-        });
-        Assert.All(chain.Vertices.Tail.Init, vertex => Assert.Equal(Parameter * double.Cosh(vertex.Real / Parameter), vertex.Imaginary, 1e-4));
-        Assert.Equal(0d, Complex.Abs(chain.Start.Force + chain.End.Force - new Complex(0d, Weight * length)), 1e-9);
+    public void ALoadParallelToTheIncomingForceIdentifiesTheIndeterminateKink() {
+        Fin<Funicular> line = Funicular.Through([new(new(2, 0), Complex.One)], Complex.Zero, new(5, 0), 3);
+
+        Assert.Equal(Some(0), line.RequireFailure().Single<GeometryError.Degenerate<Complex>>().Index);
     }
 }

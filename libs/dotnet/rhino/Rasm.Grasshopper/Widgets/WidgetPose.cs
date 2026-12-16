@@ -5,6 +5,8 @@ using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Extensions;
 using GrasshopperIO;
 using GrasshopperIO.DataBase;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Quantities;
 
@@ -18,9 +20,10 @@ internal sealed record Knob(KnobAt At, string Caption, double Value, Option<Scal
     internal Option<(double Low, double High)> Ends
         => Scale.Map(static scale => (Low: scale.Low.At, High: scale.High.At)).Filter(static ends => double.IsFinite(ends.Low) && double.IsFinite(ends.High));
 
-    internal long Steps(double start, double end)
-        => Scale.Filter(static scale => scale.Step is > 0d and < double.PositiveInfinity).Filter(_ => Ends.IsSome)
-            .Map(scale => (long)double.Round(double.Abs(end - start) / scale.Step, MidpointRounding.ToEven))
+    internal long Frames(double start, double end)
+        => Scale.Filter(static scale => scale.Step is > 0d and < double.PositiveInfinity)
+            .Filter(_ => Ends.IsSome && double.IsFinite(start) && double.IsFinite(end) && !start.Equals(end))
+            .Map(scale => long.CreateSaturating(double.Ceiling(double.Abs(end - start) / scale.Step) + 1d))
             .IfNone(0L);
 }
 
@@ -35,12 +38,13 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
         => state switch {
             WidgetPose own => Some(own),
             var foreign when GrasshopperIO.IO.TryGetIoId(foreign.GetType(), out Guid id) && GrasshopperIO.IO.TryGetIoId(typeof(WidgetPose), out Guid kept) && id == kept
-                => Try.lift(() => new WidgetPose(((IReader)Node.Create(nameof(WidgetPose), foreign)).FindReader(nameof(WidgetPose)))).Run().ToOption(),
+                => Try.lift(() => new WidgetPose(((IReader)Node.Create(nameof(WidgetPose), foreign)).FindReader(nameof(WidgetPose)))).Run()
+                    .Match(Succ: static restored => Some(restored), Fail: error => Session.Failed(Fault.Of(RhinoReason.Invalid, id, inner: error)).Return(Option<WidgetPose>.None)),
             _ => None,
         };
 
     public void Store(IWriter writer) {
-        Seq<(KnobAt Key, double Value)> pairs = toSeq(Values.AsIterable());
+        Seq<(KnobAt Key, double Value)> pairs = toSeq(Values.AsIterable()).Strict();
         writer.Integer32Array(nameof(KnobAt.Display), [.. pairs.Map(static pair => pair.Key.Display)]);
         writer.Integer32Array(nameof(WidgetAddress.Twig), [.. pairs.Map(static pair => pair.Key.At.Twig)]);
         writer.Integer32Array(nameof(WidgetAddress.Item), [.. pairs.Map(static pair => pair.Key.At.Item)]);
@@ -56,8 +60,12 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
         int[] items = reader.Integer32Array(nameof(WidgetAddress.Item));
         int[] positions = reader.Integer32Array(nameof(KnobAt.Position));
         int[] components = reader.Integer32Array(nameof(KnobAt.Component));
-        return toHashMap(toSeq(reader.Number64Array(nameof(Values)))
-            .Map((value, at) => (new KnobAt(displays[at], new WidgetAddress(twigs[at], items[at]), positions[at], components[at]), value)));
+        double[] values = reader.Number64Array(nameof(Values));
+        return (from sized in Fault.Unless(Seq(displays, twigs, items, positions, components).ForAll(column => column.Length == values.Length),
+                    RhinoReason.Mismatched, (displays.Length, twigs.Length, items.Length, positions.Length, components.Length, values.Length))
+                let rows = toSeq(values).Map((value, at) => (Key: new KnobAt(displays[at], new WidgetAddress(twigs[at], items[at]), positions[at], components[at]), value)).Strict()
+                from unique in Conversions.Unique(rows, static row => row.Key)
+                select toHashMap(unique)).ThrowIfFail();
     }
 
     public void Display(Context context, RectangleF bounds, Color background)
@@ -79,19 +87,16 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
             Of(knobs, static knob => knob.Ends.Map(static ends => ends.High).IfNone(knob.Value))));
 
     public static IO<long> Frames(Seq<WidgetInstances> widgets, WidgetPose start, WidgetPose end)
-        => Knobs(widgets).Map(knobs => knobs.Fold(0L, (most, knob) => long.Max(most, knob.Steps(
-            start.Values.Find(knob.At).IfNone(knob.Value),
-            end.Values.Find(knob.At).IfNone(knob.Value)))));
+        => Knobs(widgets).Map(knobs => knobs.Map(knob => knob.Frames(start.Values.Find(knob.At).IfNone(knob.Value),
+            end.Values.Find(knob.At).IfNone(knob.Value))).Max(0L));
 
-    public static IO<WidgetPose> Animate(Seq<WidgetInstances> widgets, WidgetPose start, WidgetPose end, long frame, long total)
-        => from posed in widgets.MapM(widget => widget.Posed(
-               start.Values.Map((at, value) => (Start: value, End: end.Values.Find(at).IfNone(value))),
-               total switch {
-                   > 1L => double.Clamp((double)frame / (total - 1L), 0d, 1d),
-                   _ => 0d,
-               }))
-           from knobs in Knobs(widgets)
-           select Of(knobs, static knob => knob.Value);
+    public static IO<WidgetPose> Animate(Seq<WidgetInstances> widgets, WidgetPose start, WidgetPose end, long frame, long total) {
+        double fraction = total > 1L ? double.Clamp((double)frame / (total - 1L), 0d, 1d) : 0d;
+        HashMap<KnobAt, (double Start, double End)> values = start.Values.Map((at, value) => (value, end.Values.Find(at).IfNone(value)));
+        return from posed in widgets.MapM(widget => widget.Posed(values, fraction))
+               from knobs in Knobs(widgets)
+               select Of(knobs, static knob => knob.Value);
+    }
 
     private static IO<Seq<Knob>> Knobs(Seq<WidgetInstances> widgets) => widgets.MapM(static widget => widget.Knobs).Map(static knobs => knobs.Flatten().Strict());
 }

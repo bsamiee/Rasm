@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
@@ -19,38 +20,33 @@ public static class Fonts {
 
     // --- [MISSING]
 
-    public static IO<MissingFontReading> Missing(RhinoDoc doc)
-        => iff(
-                IO.lift(static () => Native.Available),
-                Counted(doc),
-                from objects in ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.TextDot).In(doc)
-                from styles in IO.lift(() => Conversions.Rows(doc.DimStyles).Filter(static style => !style.IsDeleted).Map(static style => style.Font).Strict())
-                let geometry = objects.Choose(static item => Optional(item.Geometry)).Strict()
-                let dots = toSeq(geometry.OfType<TextDot>().Select(static dot => dot.FontFace)).Filter(static face => !string.IsNullOrEmpty(face)).Strict()
-                select new MissingFontReading(None, toSeq(
-                        (styles + toSeq(geometry.OfType<AnnotationBase>()).Bind(static annotation => Seq(annotation.Font, annotation.FirstCharFont)))
-                        .Filter(static font => font is { IsInstalled: false })
-                        .Map(static font => Conversions.Present(font.PostScriptName).IfNone(font.FamilyName))
-                        .Concat(dots.IsEmpty ? [] : dots.Except(Font.InstalledFonts().SelectMany(static font => new[] {
-                            font.FamilyName, font.EnglishFamilyName, font.LogfontName, font.PostScriptName, font.FamilyPlusFaceName,
-                        }), StringComparer.OrdinalIgnoreCase))
-                        .Where(static name => !string.IsNullOrEmpty(name))
-                        .Distinct(StringComparer.OrdinalIgnoreCase))
-                    .Strict()))
-            .As()
-            .OnMainThread;
+    public static unsafe IO<MissingFontReading> Missing(RhinoDoc doc)
+        => iff(IO.lift(static () => Native.Available),
+            IO.lift(() => Native.Rows<uint, rhino_text, string>(doc.RuntimeSerialNumber, Native.Text,
+                (missing, rows) => DocumentNative.rhino_missing_fonts_read(doc.RuntimeSerialNumber, missing, rows))
+                .Map(static read => new MissingFontReading(Some(read.Value), Candidates(read.Rows)))),
+            from objects in ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.TextDot).In(doc)
+            let geometry = objects.Choose(static item => Optional(item.Geometry)).Strict()
+            let styles = DimensionStyles.Table.Live(doc).Map(static style => style.Font)
+            let fonts = styles + toSeq(geometry.OfType<AnnotationBase>()).Bind(static annotation => Seq(annotation.Font, annotation.FirstCharFont))
+            let missing = fonts.Filter(static font => font is { IsInstalled: false })
+                .Map(static font => Conversions.Present(font.PostScriptName).IfNone(() => font.FamilyName))
+            let dots = Candidates(toSeq(geometry.OfType<TextDot>()).Map(static dot => dot.FontFace))
+            let unknown = dots.IsEmpty ? Seq<string>() : toSeq(dots.Except(Font.InstalledFonts().SelectMany(static font => new[] {
+                font.FamilyName, font.EnglishFamilyName, font.LogfontName, font.PostScriptName, font.FamilyPlusFaceName, font.QuartetName, font.EnglishQuartetName,
+            }), StringComparer.OrdinalIgnoreCase))
+            select new MissingFontReading(None, Candidates(missing + unknown))).As().OnMainThread;
 
-    private static unsafe IO<MissingFontReading> Counted(RhinoDoc doc)
-        => IO.lift(() => Native.Rows<uint, rasm_rhino_text, string>(
-                doc.RuntimeSerialNumber, Native.Text, (missing, rows) => DocumentNative.rasm_rhino_missing_fonts_read(doc.RuntimeSerialNumber, missing, rows))
-            .Map(static read => new MissingFontReading(Some(read.Value), read.Rows)));
+    private static Seq<string> Candidates(Seq<string> names)
+        => toSeq(names.Filter(static name => !string.IsNullOrWhiteSpace(name)).Distinct(StringComparer.OrdinalIgnoreCase)).Strict();
 
     // --- [MESHES]
 
     public static unsafe IO<TextMesh> Mesh(Font font, string text, double height, Tolerances tolerances)
-        => Products.Transfer(static () => new Mesh(), mesh => IO.lift(() =>
-                Native.Value<rasm_rhino_glyph_mesh_metrics>(text, metrics => Native.Sent(font.FamilyName, family => Native.Sent(text, sent => {
-                    rasm_rhino_typeface stated = new() {
+        => IO.lift(Fault.Unless(height is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, height))
+            .Bind(_ => Products.Transfer(static () => new Mesh(), mesh => IO.lift(() =>
+                Native.Value<rhino_glyph_mesh_metrics>(text, metrics => Native.Sent(font.FamilyName, family => Native.Sent(text, sent => {
+                    rhino_typeface stated = new() {
                         family = family,
                         weight = (uint)font.Weight,
                         style = (uint)font.Style,
@@ -58,8 +54,8 @@ public static class Fonts {
                         underlined = font.Underlined,
                         strikeout = font.Strikeout,
                     };
-                    return DocumentNative.rasm_rhino_text_mesh_create(&stated, sent, height, tolerances.Absolute, (void*)Interop.NativeGeometryNonConstPointer(mesh), metrics);
+                    return DocumentNative.rhino_text_mesh_create(&stated, sent, height, tolerances.Absolute, (void*)Interop.NativeGeometryNonConstPointer(mesh), metrics);
                 })), mesh)
-                    .Map(found => new TextMesh(mesh, found.boundary_area, found.triangle_area, found.errors, found.warnings))))
+                    .Map(found => new TextMesh(mesh, found.boundary_area, found.triangle_area, found.errors, found.warnings)))))
             .OnMainThread;
 }

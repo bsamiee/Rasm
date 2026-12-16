@@ -1,192 +1,27 @@
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Microsoft.Win32.SafeHandles;
 using NLog.Config;
 using NLog.Extensions.Logging;
 using NLog.Layouts;
 using NLog.Targets;
+using OpenTelemetry.Resources;
 
 namespace Rasm.Telemetry;
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [ERRORS] --------------------------------------------------------------------------
 
-[SmartEnum<string>]
-public sealed partial class LogTarget {
-    public static readonly LogTarget Stderr = new("stderr", static (_, _, record) => new ConsoleTarget { StdErr = true, Layout = record }, static (_, _) => None);
-    public static readonly LogTarget File = new("file", static (file, name, record) => new PlatformAtomicFileTarget {
-        FileName = Layout.FromLiteral(Path.Join(file.Directory, $"{name}.log")),
-        ArchiveAboveSize = file.Size,
-        ArchiveEvery = file.Age,
-        MaxArchiveFiles = file.Files - 1,
-        Layout = record,
-    }, static (file, name) => Some(Stderr.Open(file, name, "${message}${onexception:inner=\\: ${exception:format=Message}}")));
-
-    [UseDelegateFromConstructor]
-    internal partial Target Open(LogFile file, string name, Layout record);
-
-    [UseDelegateFromConstructor]
-    internal partial Option<Target> Mirror(LogFile file, string name);
-}
-
-public sealed record LogFile(LogTarget Target, string Directory, long Size, FileArchivePeriod Age, int Files) {
-    public static LogFile Default(string directory) => new(LogTarget.File, directory, 8L << 20, FileArchivePeriod.Day, 7);
-}
-
-public sealed record SettingRejection(string Setting, string Value, string Accepted);
-
-public sealed record LogSettings(LogFile File, Seq<LoggerFilterRule> Rules, Seq<SettingRejection> Rejected) {
-    public static LogSettings Read(IConfiguration settings, string name, Seq<string> roots)
-        => LogSetting.Items.Aggregate(
-            new LogSettings(LogFile.Default(UserFolder.Log.Of(settings, name)), roots.Map(static root => new LoggerFilterRule(providerName: null, root, LogLevel.Information, filter: null)), UserFolder.Rejected(settings)),
-            (read, setting) => setting.Applied(settings, roots, read),
-            read => read with { Rejected = read.Rejected.Map(rejection => rejection with { Setting = ProcessEnvironment.Key(Some(name), rejection.Setting) }) });
-}
-
-[SmartEnum<string>]
-internal sealed partial class LogSetting {
-
-    // --- [TABLES]
-
-    private static readonly FrozenDictionary<string, FileArchivePeriod> s_archivePeriods =
-        Enum.GetValues<FileArchivePeriod>().ToFrozenDictionary(static period => period.ToString(), StringComparer.OrdinalIgnoreCase);
-
-    private static readonly FrozenDictionary<string, LogLevel> s_levels = Enum.GetValues<LogLevel>().Select(static level => (Alias: level.ToString(), Least: level))
-        .Concat(NLog.LogLevel.AllLevels.Select(static level => (Alias: level.Name, Least: (LogLevel)level.Ordinal)))
-        .DistinctBy(static level => level.Alias, StringComparer.OrdinalIgnoreCase)
-        .ToFrozenDictionary(static level => level.Alias, static level => level.Least, StringComparer.OrdinalIgnoreCase);
-
-    private static readonly string s_levelNames = string.Join(", ", s_levels.Keys);
-
-    // --- [ITEMS]
-
-    public static readonly LogSetting Target = new("LOG_TARGET", string.Join(", ", LogTarget.Items.Select(static target => target.Key)), None,
-        static (read, text, _) => LogTarget.TryGet(text, out LogTarget? target) ? Some(read with { File = read.File with { Target = target } }) : None);
-    public static readonly LogSetting Size = new("LOG_SIZE", "a positive byte count", None,
-        static (read, text, _) => long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out long size) && size > 0 ? Some(read with { File = read.File with { Size = size } }) : None);
-    public static readonly LogSetting Age = new("LOG_AGE", string.Join(", ", Enum.GetNames<FileArchivePeriod>()), None,
-        static (read, text, _) => s_archivePeriods.TryGetValue(text, out FileArchivePeriod age) ? Some(read with { File = read.File with { Age = age } }) : None);
-    public static readonly LogSetting Files = new("LOG_FILES", "a positive file count", None,
-        static (read, text, _) => int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out int files) && files > 0 ? Some(read with { File = read.File with { Files = files } }) : None);
-    public static readonly LogSetting Level = new("LOG_LEVEL", s_levelNames, None,
-        static (read, text, roots) => s_levels.TryGetValue(text, out LogLevel least)
-            ? Some(read with { Rules = read.Rules + roots.Map(root => new LoggerFilterRule(providerName: null, root, least, filter: null)) })
-            : None);
-    public static readonly LogSetting Filter = new("LOG_FILTER", $"scope=level pairs with level {s_levelNames}", ',',
-        static (read, pair, _) => pair.Split('=', StringSplitOptions.TrimEntries) is [var scope, var level] && s_levels.TryGetValue(level, out LogLevel least)
-            ? Some(read with { Rules = read.Rules.Add(new LoggerFilterRule(providerName: null, scope, least, filter: null)) })
-            : None);
-
-    public string Accepted { get; }
-
-    private readonly Option<char> _separator;
-
-    // --- [READS]
-
-    [UseDelegateFromConstructor]
-    private partial Option<LogSettings> Parsed(LogSettings read, string text, Seq<string> roots);
-
-    internal LogSettings Applied(IConfiguration settings, Seq<string> roots, LogSettings read)
-        => Optional(settings[Key]).ToSeq()
-            .Bind(text => _separator.Map(separator => toSeq(text.Split(separator, StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries))).IfNone(() => [text]))
-            .Fold(read, (held, piece) => Parsed(held, piece, roots).IfNone(() => held with { Rejected = held.Rejected.Add(new SettingRejection(Key, piece, Accepted)) }));
-}
+internal sealed record SettingRejection(string Setting, string Value, string Accepted);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed partial class JsonLinesLoggerProvider : ILoggerProvider {
-
-    // --- [STATE]
-
-    private readonly NLogLoggerProvider _provider = new(new NLogProviderOptions { CaptureEventId = EventIdCaptureType.None, IncludeScopes = false, ShutdownOnDispose = true }, new NLog.LogFactory { AutoShutdown = false });
-    private readonly Atom<(HashSet<SettingRejection> Seen, Seq<SettingRejection> Fresh)> _reported = Atom((HashSet<SettingRejection>(), Seq<SettingRejection>()));
-    private readonly JsonLayout _layout;
-    private readonly Option<IDisposable> _reload;
-    private readonly ILogger _logger;
-    private readonly string _name;
-    private readonly Option<LogLevel> _mirror;
-    private readonly Seq<SettingRejection> _startupRejected;
-
-    internal JsonLinesLoggerProvider(IOptionsMonitor<LogSettings> settings, Seq<SettingRejection> startupRejected, string name, Option<string> version, Option<LogLevel> mirror) {
-        _name = name;
-        _mirror = mirror;
-        _startupRejected = startupRejected;
-        _layout = new() {
-            Attributes = {
-                new JsonAttribute("timestamp", "${date:universalTime=true:format=yyyy-MM-ddTHH\\:mm\\:ss.ffffffZ}"),
-                new JsonAttribute("severity_text", "${level:uppercase=true}"),
-                new JsonAttribute("severity_number", Layout<string>.FromMethod(static entry => (entry.Level.Ordinal * 4 + 1).ToString(CultureInfo.InvariantCulture)), encode: false),
-                new JsonAttribute("body", "${message:raw=true}"),
-                new JsonAttribute("scope", "${logger}"),
-                Span("trace_id", static activity => activity.TraceId.ToHexString()),
-                Span("span_id", static activity => activity.SpanId.ToHexString()),
-                Span("trace_flags", static activity => ((byte)activity.ActivityTraceFlags).ToString("x2", CultureInfo.InvariantCulture)),
-                new JsonAttribute("attributes", new JsonLayout {
-                    RenderEmptyObject = false,
-                    IncludeEventProperties = true,
-                    ExcludeProperties = { "CodeFunctionName", "ErrorType", "ErrorMessage", "exception.type", "exception.message", "exception.stacktrace" },
-                    Attributes = {
-                        new JsonAttribute("code.function.name", "${event-properties:CodeFunctionName}"),
-                        new JsonAttribute("error.type", "${event-properties:ErrorType}"),
-                        new JsonAttribute("error.message", "${event-properties:ErrorMessage}"),
-                        new JsonAttribute("exception.type", "${exception:format=Type}"),
-                        new JsonAttribute("exception.message", "${exception:format=Message}"),
-                        new JsonAttribute("exception.stacktrace", "${when:when=level>=LogLevel.Error:inner=${exception:format=ToString}}"),
-                    },
-                }),
-                new JsonAttribute("resource", Layout.FromLiteral(new JsonLayout {
-                    Attributes = {
-                        new JsonAttribute("service.name", Layout.FromLiteral(name)),
-                        new JsonAttribute("service.version", version.Map(Layout.FromLiteral).IfNone(Layout.Empty)),
-                        new JsonAttribute("process.pid", "${processid}", encode: false),
-                    },
-                }.Render(NLog.LogEventInfo.CreateNullEvent())), encode: false),
-            },
-        };
-        _logger = _provider.CreateLogger(typeof(JsonLinesLoggerProvider).ToString());
-        Apply(settings.CurrentValue);
-        _reload = Optional(settings.OnChange(Apply));
-    }
-
-    // --- [LOGGERS]
-
-    public ILogger CreateLogger(string categoryName) => _provider.CreateLogger(categoryName);
-
-    public void Dispose() {
-        _reload.Iter(static subscription => subscription.Dispose());
-        _provider.Dispose();
-        _provider.LogFactory.Dispose();
-    }
-
-    private void Apply(LogSettings read) {
-        LoggingConfiguration configuration = new(_provider.LogFactory);
-        configuration.AddRuleForAllLevels(read.File.Target.Open(read.File, _name, _layout));
-        (from least in _mirror from mirror in read.File.Target.Mirror(read.File, _name) select (Least: least, Target: mirror))
-            .Iter(rule => configuration.AddRule(NLog.LogLevel.FromOrdinal((int)rule.Least), NLog.LogLevel.Fatal, rule.Target));
-        _provider.LogFactory.Configuration = configuration;
-        Seq<SettingRejection> asked = (read.Rejected + _startupRejected).Distinct().Strict();
-        _reported.Swap(state => (state.Seen.Union(asked), asked.Filter(rejection => !state.Seen.Contains(rejection)).Strict())).Fresh
-            .Iter(rejection => Rejected(_logger, rejection.Setting, rejection.Value, rejection.Accepted));
-    }
-
-    // --- [RECORDS]
-
-    private static JsonAttribute Span(string name, Func<Activity, string> read)
-        => new(name, Layout<string?>.FromMethod(_ => Activity.Current is { TraceId: var trace } activity && trace != default ? read(activity) : null));
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Setting refused, default stands: {variable}={value}, accepts {accepted}")]
-    private static partial void Rejected(ILogger logger, string variable, string value, string accepted);
-}
-
-internal sealed class LogSettingsFactory(IConfiguration settings, string program, Seq<string> roots) : IOptionsFactory<LogSettings> {
-    public LogSettings Create(string name) => LogSettings.Read(settings, program, roots);
-}
-
-internal sealed partial class PlatformAtomicFileTarget : AtomicFileTarget {
+internal sealed partial class DarwinFileTarget : AtomicFileTarget {
     protected override Stream CreateFileStream(string filePath, int bufferSize)
         => OperatingSystem.IsMacOS() && ConcurrentWrites && KeepFileOpen && !ReplaceFileContentsOnEachWrite
             ? AppendStream.At(filePath)
@@ -232,20 +67,128 @@ internal sealed partial class PlatformAtomicFileTarget : AtomicFileTarget {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class JsonLinesLoggerExtensions {
-    extension(ILoggingBuilder builder) {
-        public ILoggingBuilder AddJsonLines(IConfiguration settings, string name, Option<string> version, Seq<string> roots, Option<LogLevel> mirror = default) {
-            builder.Services.AddOptions<LoggerFilterOptions>().Configure(options => {
-                options.MinLevel = LogLevel.Warning;
-                LogSettings.Read(settings, name, roots).Rules.Iter(options.Rules.Add);
-            });
-            builder.Services
-                .AddSingleton<IOptionsFactory<LogSettings>>(_ => new LogSettingsFactory(settings, name, roots))
-                .AddSingleton<IOptionsChangeTokenSource<LogSettings>>(new ConfigurationChangeTokenSource<LogSettings>(settings))
-                .AddSingleton<IOptionsChangeTokenSource<LoggerFilterOptions>>(new ConfigurationChangeTokenSource<LoggerFilterOptions>(settings))
-                .TryAddEnumerable(ServiceDescriptor.Singleton<ILoggerProvider, JsonLinesLoggerProvider>(services => new JsonLinesLoggerProvider(
-                    services.GetRequiredService<IOptionsMonitor<LogSettings>>(), toSeq(services.GetServices<SettingRejection>()), name, version, mirror)));
-            return builder;
-        }
+internal static class LogSettings {
+    private static readonly FrozenDictionary<string, FileArchivePeriod> s_periods =
+        Enum.GetValues<FileArchivePeriod>().ToFrozenDictionary(static period => period.ToString(), StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenDictionary<string, LogLevel> s_levels = Enum.GetValues<LogLevel>().Select(static level => (Name: level.ToString(), Value: level))
+        .Concat(NLog.LogLevel.AllLevels.Select(static level => (level.Name, Value: (LogLevel)level.Ordinal)))
+        .DistinctBy(static level => level.Name, StringComparer.OrdinalIgnoreCase)
+        .ToFrozenDictionary(static level => level.Name, static level => level.Value, StringComparer.OrdinalIgnoreCase);
+
+    private static readonly string s_levelNames = string.Join(", ", s_levels.Keys);
+
+    internal static (Func<Layout, Target> Open, Seq<LoggerFilterRule> Rules, Seq<SettingRejection> Rejected) Read(IConfiguration settings, string name, Seq<string> roots) {
+        const string Filter = "LOG_FILTER";
+        (string directory, Seq<SettingRejection> folders) = UserFolder.Read(settings, name);
+        var size = Setting("LOG_SIZE", 8L << 20, "a positive byte count", Positive<long>);
+        var files = Setting("LOG_FILES", 7, "a positive file count", Positive<int>);
+        var age = Setting("LOG_AGE", FileArchivePeriod.Day, string.Join(", ", s_periods.Keys), static text => s_periods.TryGetValue(text, out FileArchivePeriod period) ? period : None);
+        var level = Setting("LOG_LEVEL", LogLevel.Information, s_levelNames, static text => s_levels.TryGetValue(text, out LogLevel least) ? least : None);
+        Func<Layout, Target> file = layout => new DarwinFileTarget {
+            FileName = Layout.FromLiteral(Path.Join(directory, $"{name}.log")),
+            ArchiveAboveSize = size.Value,
+            ArchiveEvery = age.Value,
+            MaxArchiveFiles = files.Value - 1,
+            Layout = layout,
+        };
+        var targets = new Dictionary<string, Func<Layout, Target>>(StringComparer.OrdinalIgnoreCase) {
+            ["file"] = file,
+            ["stderr"] = static layout => new ConsoleTarget { StdErr = true, Layout = layout },
+        };
+        var target = Setting("LOG_TARGET", file, string.Join(", ", targets.Keys), text => targets.TryGetValue(text, out var open) ? Some(open) : None);
+        Seq<(string Text, Option<LoggerFilterRule> Rule)> filters = Optional(settings[Filter]).ToSeq()
+            .Bind(static text => toSeq(text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)))
+            .Map(static text => (text, Parse(text))).Strict();
+        Seq<SettingRejection> rejected = folders + Seq(target.Rejected, size.Rejected, age.Rejected, files.Rejected, level.Rejected).Somes()
+            + filters.Filter(static pair => pair.Rule.IsNone).Map(static pair => new SettingRejection(Filter, pair.Text, $"scope=level pairs with level {s_levelNames}"));
+        return (
+            target.Value,
+            roots.Map(root => new LoggerFilterRule(providerName: null, root, level.Value, filter: null)) + filters.Choose(static pair => pair.Rule),
+            rejected.Map(rejection => rejection with { Setting = ProcessEnvironment.Key(Some(name), rejection.Setting) }));
+
+        (T Value, Option<SettingRejection> Rejected) Setting<T>(string key, T fallback, string accepted, Func<string, Option<T>> parse)
+            => settings[key] is { } text
+                ? parse(text).Match<(T, Option<SettingRejection>)>(Some: static value => (value, None), None: () => (fallback, new SettingRejection(key, text, accepted)))
+                : (fallback, None);
+
+        static Option<T> Positive<T>(string text) where T : struct, System.Numerics.IBinaryInteger<T>
+            => T.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out T value) && value > T.Zero ? value : None;
+
+        static Option<LoggerFilterRule> Parse(string text)
+            => text.Split('=', StringSplitOptions.TrimEntries) is [var scope, var value]
+                && scope.IndexOf('*') == scope.LastIndexOf('*') && s_levels.TryGetValue(value, out LogLevel least)
+                ? new LoggerFilterRule(providerName: null, scope, least, filter: null)
+                : None;
     }
 }
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+public static class Logging {
+    extension(ILoggingBuilder builder) {
+        public ILoggingBuilder AddJsonLines(
+            IConfiguration settings, string name, Seq<string> roots, Resource? resource = null, Option<LogLevel> mirror = default, Action<LoggingConfiguration>? configure = null) {
+            Resource detected = resource ?? ResourceBuilder.CreateEmpty().AddService(name).AddProcessDetector().Build();
+            Layout attributes = Layout.FromLiteral(JsonSerializer.Serialize(detected.Attributes.ToDictionary(StringComparer.Ordinal)));
+            var reported = Atom((Seen: ImmutableHashSet<SettingRejection>.Empty, Fresh: Seq<SettingRejection>()));
+            builder.Services.AddRedaction();
+            builder.Services
+                .AddProcessLogEnricher()
+                .AddSingleton(static _ => new NLog.LogFactory())
+                .AddSingleton<IOptionsChangeTokenSource<LoggerFilterOptions>>(new ConfigurationChangeTokenSource<LoggerFilterOptions>(settings))
+                .AddOptions<LoggerFilterOptions>()
+                .Configure<NLog.LogFactory, IEnumerable<SettingRejection>>((filters, factory, startup) => {
+                    var read = LogSettings.Read(settings, name, roots);
+                    filters.MinLevel = LogLevel.Warning;
+                    read.Rules.Iter(filters.Rules.Add);
+                    LoggingConfiguration configuration = new(factory);
+                    Target target = read.Open(Record(attributes));
+                    configuration.AddRuleForAllLevels(target);
+                    mirror.Filter(least => least != LogLevel.None && target is FileTarget).Iter(least =>
+                        configuration.AddRule(NLog.LogLevel.FromOrdinal((int)least), NLog.LogLevel.Fatal,
+                            new ConsoleTarget { StdErr = true, Layout = "${message}${onexception:inner=\\: ${exception:format=Message}}" }));
+                    configure?.Invoke(configuration);
+                    factory.Configuration = configuration;
+                    Seq<SettingRejection> asked = (read.Rejected + toSeq(startup)).Distinct().Strict();
+                    reported.Swap(state => (state.Seen.Union(asked), asked.Filter(item => !state.Seen.Contains(item)).Strict())).Fresh
+                        .Iter(rejection => factory.GetLogger(nameof(LogSettings)).Warn("Setting refused, default stands: {variable}={value}, accepts {accepted}", rejection.Setting, rejection.Value, rejection.Accepted));
+                });
+            ILoggingBuilder logging = builder.EnableEnrichment().EnableRedaction().AddNLog(
+                new NLogProviderOptions { CaptureEventId = EventIdCaptureType.None, RemoveLoggerFactoryFilter = false },
+                static services => services.GetRequiredService<NLog.LogFactory>());
+            return settings.GetSection("RandomProbabilisticSampler").Exists() ? logging.AddRandomProbabilisticSampler(settings) : logging;
+        }
+    }
+
+    // --- [RECORDS]
+
+    private static JsonLayout Record(Layout resource) => new() {
+        Attributes = {
+            new JsonAttribute("timestamp", "${date:universalTime=true:format=yyyy-MM-ddTHH\\:mm\\:ss.ffffffZ}"),
+            new JsonAttribute("severity_text", "${level:uppercase=true}"),
+            new JsonAttribute("severity_number", Layout<string>.FromMethod(static entry => (entry.Level.Ordinal * 4 + 1).ToString(CultureInfo.InvariantCulture)), encode: false),
+            new JsonAttribute("body", "${message:raw=true}"),
+            new JsonAttribute("scope", "${logger}"),
+            Span("trace_id", static activity => activity.TraceId.ToHexString()),
+            Span("span_id", static activity => activity.SpanId.ToHexString()),
+            Span("trace_flags", static activity => ((byte)activity.ActivityTraceFlags).ToString("x2", CultureInfo.InvariantCulture)),
+            new JsonAttribute("attributes", new JsonLayout {
+                RenderEmptyObject = false,
+                IncludeEventProperties = true,
+                IncludeScopeProperties = true,
+                ExcludeProperties = { "exception.type", "exception.message", "exception.stacktrace" },
+                Attributes = {
+                    new JsonAttribute("exception.type", "${exception:format=Type}"),
+                    new JsonAttribute("exception.message", "${exception:format=Message}"),
+                    new JsonAttribute("exception.stacktrace", "${when:when=level>=LogLevel.Error:inner=${exception:format=ToString}}"),
+                },
+            }),
+            new JsonAttribute("resource", resource, encode: false),
+        },
+    };
+
+    private static JsonAttribute Span(string name, Func<Activity, string> read)
+        => new(name, Layout<string?>.FromMethod(_ => Activity.Current is { TraceId: var trace } activity && trace != default ? read(activity) : null));
+}
+

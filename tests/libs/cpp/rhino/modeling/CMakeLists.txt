@@ -6,8 +6,18 @@ project(rasm-rhino-modeling-tests LANGUAGES CXX OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_executable(rasm-rhino-modeling-tests modeling_cages_test.mm)
-target_link_libraries(rasm-rhino-modeling-tests PRIVATE rasm-rhino magic_enum::magic_enum rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenImageIO)
+add_executable(
+    rasm-rhino-modeling-tests
+    breps_test.mm
+    curves_test.mm
+    deformation/cages_test.mm
+    deformation/morphs_test.mm
+    meshes_test.mm
+    proximity_test.mm
+    subds_test.mm
+    surfaces_test.mm
+)
+target_link_libraries(rasm-rhino-modeling-tests PRIVATE rasm-rhino rhino_sdk_cpp::RhCore rhino_sdk_cpp::OpenImageIO)
 set_target_properties(rasm-rhino-modeling-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
 reuse_rhino_headers(rasm-rhino-modeling-tests)
-rasm_test(rasm-rhino-modeling-tests TIMEOUT 30)
+catch2_suite(rasm-rhino-modeling-tests TIMEOUT 30)

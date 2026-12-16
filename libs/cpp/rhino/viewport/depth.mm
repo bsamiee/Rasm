@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -24,10 +25,11 @@
 #include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
 #include "rhino/values/records.h"
+#include "rhino/viewport/frames.hpp"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct rasm_rhino_depth_scene {
+struct rhino_depth_scene {
     struct Rows {
         float low{std::numeric_limits<float>::infinity()};
         float high{-std::numeric_limits<float>::infinity()};
@@ -80,9 +82,9 @@ struct Band {
     std::uint32_t width;
     std::uint32_t lower;
     std::uint32_t upper;
-    std::span<const rasm_rhino_depth_scene::Rows> triangles{};
+    std::span<const rhino_depth_scene::Rows> triangles{};
 
-    auto crosses(rasm_rhino_depth_scene::Rows rows) const noexcept -> bool { return rows.high >= static_cast<float>(lower) - 1.0F && rows.low <= static_cast<float>(upper) + 2.0F; }
+    auto crosses(rhino_depth_scene::Rows rows) const noexcept -> bool { return rows.high >= static_cast<float>(lower) - 1.0F && rows.low <= static_cast<float>(upper) + 2.0F; }
 
     auto shade(const ON_DepthImagePixel& pixel, ON__UINT_PTR id, double depth) const noexcept -> bool {
         const auto index = (std::size_t{upper - pixel.m_j} * width) + pixel.m_i;
@@ -97,7 +99,7 @@ struct Band {
 
 // --- [READS]
 
-auto read_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rasm_rhino_region region, std::span<float> pixels, std::optional<float&> nearest, std::optional<float&> farthest)
+auto read_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rhino_region region, std::span<float> pixels, std::optional<float&> nearest, std::optional<float&> farthest)
     -> std::expected<void, values::Rhino_error> {
     const ON_2iSize frame = pipeline.GetFrameSize();
     const auto width = static_cast<std::size_t>(region.width);
@@ -122,16 +124,16 @@ auto read_depth(CRhinoDisplayPipeline& pipeline, int frame_height, rasm_rhino_re
 
 // --- [CAPTURE]
 
-auto rows_of(const ON_DepthImage& image, const ON_3dPoint& point) -> rasm_rhino_depth_scene::Rows {
+auto rows_of(const ON_DepthImage& image, const ON_3dPoint& point) -> rhino_depth_scene::Rows {
     constexpr auto unbounded = std::numeric_limits<float>::infinity();
     ON_3dPoint placed;
     const auto status = image.ProjectPoint(point, placed);
     const bool bounded = (status & (ON_DepthImage::znear_clip | ON_DepthImage::zbehind_clip | ON_DepthImage::degenerate)) == 0U;
-    return bounded ? rasm_rhino_depth_scene::Rows{.low = static_cast<float>(placed.y), .high = static_cast<float>(placed.y)} : rasm_rhino_depth_scene::Rows{.low = -unbounded, .high = unbounded};
+    return bounded ? rhino_depth_scene::Rows{.low = static_cast<float>(placed.y), .high = static_cast<float>(placed.y)} : rhino_depth_scene::Rows{.low = -unbounded, .high = unbounded};
 }
 
-auto triangles_of(const ON_DepthImage& image, std::optional<const ON_Mesh&> source) -> std::expected<std::unique_ptr<const rasm_rhino_depth_scene::Triangles>, values::Rhino_error> {
-    auto held = std::make_unique<rasm_rhino_depth_scene::Triangles>();
+auto triangles_of(const ON_DepthImage& image, std::optional<const ON_Mesh&> source) -> std::expected<std::unique_ptr<const rhino_depth_scene::Triangles>, values::Rhino_error> {
+    auto held = std::make_unique<rhino_depth_scene::Triangles>();
     auto& mesh = held->mesh;
     const auto located = [&](unsigned int vertex) {
         return values::filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& location) {
@@ -140,47 +142,47 @@ auto triangles_of(const ON_DepthImage& image, std::optional<const ON_Mesh&> sour
     };
     return values::require(source && !source->IsEmpty() && mesh.Set(&*source, false) && mesh.ProjectMesh(image) != ON_DepthImage::VISIBILITY::unset, values::Rhino_error::declined)
         .and_then([&] { return values::traverse(std::views::indices(static_cast<unsigned int>(mesh.m_V_count)), located); })
-        .transform([&](const std::vector<rasm_rhino_depth_scene::Rows>& vertices) {
+        .transform([&](const std::vector<rhino_depth_scene::Rows>& vertices) {
             const auto corners = std::views::counted(mesh.m_T, static_cast<std::ptrdiff_t>(mesh.m_T_count * mesh.m_T_stride));
             held->rows = std::views::indices(mesh.m_T_count) | std::views::transform([&](std::size_t triangle) {
-                return std::ranges::fold_left(corners.subspan(triangle * mesh.m_T_stride, 3U), rasm_rhino_depth_scene::Rows{}, [&](auto rows, unsigned int vertex) { return rows | vertices[vertex]; });
+                return std::ranges::fold_left(corners.subspan(triangle * mesh.m_T_stride, 3U), rhino_depth_scene::Rows{}, [&](auto rows, unsigned int vertex) { return rows | vertices[vertex]; });
             }) | std::ranges::to<std::vector>();
-            held->covered = std::ranges::fold_left(held->rows, rasm_rhino_depth_scene::Rows{}, std::bit_or{});
-            return std::unique_ptr<const rasm_rhino_depth_scene::Triangles>{std::move(held)};
+            held->covered = std::ranges::fold_left(held->rows, rhino_depth_scene::Rows{}, std::bit_or{});
+            return std::unique_ptr<const rhino_depth_scene::Triangles>{std::move(held)};
         });
 }
 
-auto capture_meshes(const ON_DepthImage& image, const std::ranges::sized_range auto& meshes) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
-    return values::traverse(meshes, std::bind_front(triangles_of, std::cref(image))).transform([](auto triangles) static -> rasm_rhino_depth_scene::Geometry { return std::move(triangles); });
+auto capture_meshes(const ON_DepthImage& image, const std::ranges::sized_range auto& meshes) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
+    return values::traverse(meshes, std::bind_front(triangles_of, std::cref(image))).transform([](auto triangles) static -> rhino_depth_scene::Geometry { return std::move(triangles); });
 }
 
-auto capture_mesh(const ON_DepthImage& image, const std::unique_ptr<ON_Mesh>& mesh) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+auto capture_mesh(const ON_DepthImage& image, const std::unique_ptr<ON_Mesh>& mesh) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
     return capture_meshes(image, std::array{values::borrowed<const ON_Mesh>(mesh.get())});
 }
 
-auto capture(const ON_DepthImage& image, const ON_Mesh& mesh, const ON_MeshParameters&) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+auto capture(const ON_DepthImage& image, const ON_Mesh& mesh, const ON_MeshParameters&) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
     return capture_meshes(image, std::array{values::borrowed(&mesh)});
 }
 
-auto capture(const ON_DepthImage& image, const ON_Point& point, const ON_MeshParameters&) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
-    return std::vector{rasm_rhino_depth_scene::Point{.location = point.point, .rows = rows_of(image, point.point)}};
+auto capture(const ON_DepthImage& image, const ON_Point& point, const ON_MeshParameters&) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
+    return std::vector{rhino_depth_scene::Point{.location = point.point, .rows = rows_of(image, point.point)}};
 }
 
-auto capture(const ON_DepthImage& image, const ON_PointCloud& cloud, const ON_MeshParameters&) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
-    std::vector<rasm_rhino_depth_scene::Point> points;
+auto capture(const ON_DepthImage& image, const ON_PointCloud& cloud, const ON_MeshParameters&) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
+    std::vector<rhino_depth_scene::Point> points;
     points.reserve(static_cast<std::size_t>(cloud.PointCount() - cloud.HiddenPointCount()));
     points.append_range(std::views::indices(cloud.PointCount()) | std::views::filter([&cloud](int index) { return !cloud.PointIsHidden(index); }) | std::views::transform([&](int index) {
-        return rasm_rhino_depth_scene::Point{.location = cloud[index], .rows = rows_of(image, cloud[index])};
+        return rhino_depth_scene::Point{.location = cloud[index], .rows = rows_of(image, cloud[index])};
     }));
     return points;
 }
 
-auto capture(const ON_DepthImage&, const ON_Curve& curve, const ON_MeshParameters&) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+auto capture(const ON_DepthImage&, const ON_Curve& curve, const ON_MeshParameters&) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
     auto copy = std::make_unique<ON_NurbsCurve>();
-    return values::require(curve.GetNurbForm(*copy) > 0, values::Rhino_error::declined).transform([&] -> rasm_rhino_depth_scene::Geometry { return std::move(copy); });
+    return values::require(curve.GetNurbForm(*copy) > 0, values::Rhino_error::declined).transform([&] -> rhino_depth_scene::Geometry { return std::move(copy); });
 }
 
-auto capture(const ON_DepthImage& image, const ON_Brep& brep, const ON_MeshParameters& parameters) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+auto capture(const ON_DepthImage& image, const ON_Brep& brep, const ON_MeshParameters& parameters) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
     const auto tessellated = [&](values::Rhino_error) {
         ON_SimpleArray<ON_Mesh*> meshes;
         const auto cleanup = boost::scope::make_scope_exit([&meshes] noexcept { std::ranges::for_each(meshes, std::default_delete<ON_Mesh>{}); });
@@ -194,33 +196,33 @@ auto capture(const ON_DepthImage& image, const ON_Brep& brep, const ON_MeshParam
     });
 }
 
-auto capture(const ON_DepthImage& image, const ON_Extrusion& extrusion, const ON_MeshParameters& parameters) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+auto capture(const ON_DepthImage& image, const ON_Extrusion& extrusion, const ON_MeshParameters& parameters) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
     return capture_meshes(image, std::array{values::borrowed(extrusion.Mesh(ON::render_mesh))}).or_else([&](values::Rhino_error) {
         return capture_mesh(image, std::unique_ptr<ON_Mesh>{ON_Extrusion{extrusion}.CreateMesh(parameters)});
     });
 }
 
-auto capture(const ON_DepthImage& image, const ON_SubD& subd, const ON_MeshParameters& parameters) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+auto capture(const ON_DepthImage& image, const ON_SubD& subd, const ON_MeshParameters& parameters) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
     return capture_mesh(image, std::unique_ptr<ON_Mesh>{ON_SubD{subd}.GetSurfaceMesh(parameters.SubDDisplayParameters(), nullptr)});
 }
 
-auto capture(const ON_DepthImage& image, const ON_Surface& surface, const ON_MeshParameters& parameters) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+auto capture(const ON_DepthImage& image, const ON_Surface& surface, const ON_MeshParameters& parameters) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
     return capture_mesh(image, std::unique_ptr<ON_Mesh>{surface.CreateMesh(parameters)});
 }
 
 template <typename... None>
     requires(sizeof...(None) == 0U)
-auto capture_as(const ON_DepthImage&, const ON_Geometry&, const ON_MeshParameters&) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+auto capture_as(const ON_DepthImage&, const ON_Geometry&, const ON_MeshParameters&) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
     return std::unexpected{values::Rhino_error::unsupported};
 }
 
 template <typename Shape, typename... Rest>
-auto capture_as(const ON_DepthImage& image, const ON_Geometry& source, const ON_MeshParameters& parameters) -> std::expected<rasm_rhino_depth_scene::Geometry, values::Rhino_error> {
+auto capture_as(const ON_DepthImage& image, const ON_Geometry& source, const ON_MeshParameters& parameters) -> std::expected<rhino_depth_scene::Geometry, values::Rhino_error> {
     const auto* const shape = Shape::Cast(&source);
     return shape == nullptr ? capture_as<Rest...>(image, source, parameters) : capture(image, *shape, parameters);
 }
 
-auto capture_object(const ON_DepthImage& image, const rasm_rhino_depth_object& entry) -> std::expected<rasm_rhino_depth_scene::Object, values::Rhino_error> {
+auto capture_object(const ON_DepthImage& image, const rhino_depth_object& entry) -> std::expected<rhino_depth_scene::Object, values::Rhino_error> {
     return values::require(entry.id != 0U, values::Rhino_error::invalid)
         .and_then([&] {
             return values::build_from(
@@ -230,21 +232,21 @@ auto capture_object(const ON_DepthImage& image, const rasm_rhino_depth_object& e
                 values::as<ON_Geometry>(entry.geometry),
                 values::mesh_parameters_of(entry.mesh_parameters));
         })
-        .transform([id = entry.id](rasm_rhino_depth_scene::Geometry geometry) { return rasm_rhino_depth_scene::Object{.geometry = std::move(geometry), .id = id}; });
+        .transform([id = entry.id](rhino_depth_scene::Geometry geometry) { return rhino_depth_scene::Object{.geometry = std::move(geometry), .id = id}; });
 }
 
-auto equation_of(const rasm_rhino_plane& plane) -> std::expected<ON_PlaneEquation, values::Rhino_error> {
+auto equation_of(const rhino_plane& plane) -> std::expected<ON_PlaneEquation, values::Rhino_error> {
     return values::plane_of(plane).transform([](const ON_Plane& side) static { return side.plane_equation; });
 }
 
-auto capture_scene(const ON_Viewport& view, std::uint32_t width, std::uint32_t height, std::span<const rasm_rhino_depth_object> entries, std::vector<ON_PlaneEquation> planes)
-    -> std::expected<std::unique_ptr<rasm_rhino_depth_scene>, values::Rhino_error> {
-    auto scene = std::make_unique<rasm_rhino_depth_scene>(view, width, height, std::move(planes));
+auto capture_scene(const ON_Viewport& view, std::uint32_t width, std::uint32_t height, std::span<const rhino_depth_object> entries, std::vector<ON_PlaneEquation> planes)
+    -> std::expected<std::unique_ptr<rhino_depth_scene>, values::Rhino_error> {
+    auto scene = std::make_unique<rhino_depth_scene>(view, width, height, std::move(planes));
     ON_DepthImage image;
     return values::require(width != 0U && height != 0U && std::in_range<int>(width) && std::in_range<int>(height), values::Rhino_error::invalid)
         .and_then([&] { return scene->aim(image, 0U, 1U); })
         .and_then([&] { return values::traverse(entries, std::bind_front(capture_object, std::cref(image))); })
-        .transform([&scene](std::vector<rasm_rhino_depth_scene::Object> captured) {
+        .transform([&scene](std::vector<rhino_depth_scene::Object> captured) {
             scene->objects = std::move(captured);
             return std::move(scene);
         });
@@ -252,7 +254,7 @@ auto capture_scene(const ON_Viewport& view, std::uint32_t width, std::uint32_t h
 
 // --- [DRAWING]
 
-auto draw(ON_DepthImage& image, Band& band, const rasm_rhino_depth_scene::Object& object) -> bool {
+auto draw(ON_DepthImage& image, Band& band, const rhino_depth_scene::Object& object) -> bool {
     ON_DepthImagePointShader point_shader;
     point_shader.m_context = &band;
     point_shader.m_shade_pixel_function = [](void* context, ON__UINT_PTR id, double depth, const ON_DepthImagePixel* pixel) static {
@@ -260,7 +262,7 @@ auto draw(ON_DepthImage& image, Band& band, const rasm_rhino_depth_scene::Object
     };
 
     return object.geometry.visit(values::Overloaded{
-        [&](const std::vector<std::unique_ptr<const rasm_rhino_depth_scene::Triangles>>& meshes) {
+        [&](const std::vector<std::unique_ptr<const rhino_depth_scene::Triangles>>& meshes) {
             return std::ranges::all_of(meshes, [&](const auto& held) {
                 Band mesh_band{.depths = band.depths, .ids = band.ids, .width = band.width, .lower = band.lower, .upper = band.upper, .triangles = held->rows};
                 ON_DepthImageTriangleShader shader;
@@ -276,13 +278,13 @@ auto draw(ON_DepthImage& image, Band& band, const rasm_rhino_depth_scene::Object
             });
         },
         [&](const std::unique_ptr<const ON_NurbsCurve>& curve) { return image.DrawNurbsCurve(*curve, object.id, &point_shader); },
-        [&](const std::vector<rasm_rhino_depth_scene::Point>& points) {
+        [&](const std::vector<rhino_depth_scene::Point>& points) {
             return std::ranges::all_of(points, [&](const auto& point) { return !band.crosses(point.rows) || image.Draw3dPoint(point.location, object.id, &point_shader); });
         }
     });
 }
 
-auto render_band(const rasm_rhino_depth_scene& scene, std::uint32_t top, std::uint32_t rows, std::span<double> depths, std::span<std::uint32_t> ids) -> std::expected<void, values::Rhino_error> {
+auto render_band(const rhino_depth_scene& scene, std::uint32_t top, std::uint32_t rows, std::span<double> depths, std::span<std::uint32_t> ids) -> std::expected<void, values::Rhino_error> {
     ON_DepthImage image;
     return values::require(rows != 0U && top < scene.height && rows <= scene.height - top && std::uint64_t{scene.width} * rows == depths.size(), values::Rhino_error::invalid)
         .and_then([&] { return scene.aim(image, scene.height - top - rows, rows); })
@@ -296,12 +298,42 @@ auto render_band(const rasm_rhino_depth_scene& scene, std::uint32_t top, std::ui
 
 }
 
+// --- [READS]
+
+auto seen(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& place) -> bool {
+    const ON_Viewport& viewport = pipeline.VP();
+    const ON_2iSize frame = pipeline.GetFrameSize();
+    ON_Xform screen;
+    ON_Xform world;
+    ON_4iRect port{};
+    double pixels = 0.0;
+    const bool projected = !pipeline.RequiresCompleteDraw() && viewport.GetXform(ON::world_cs, ON::screen_cs, screen) && viewport.GetXform(ON::screen_cs, ON::world_cs, world)
+                           && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top) && viewport.GetWorldToScreenScale(place, &pixels) && pixels > 0.0
+                           && port.Width() != 0 && port.Height() != 0;
+    const auto covered = [&] {
+        const ON_3dPoint at = screen * place;
+        const auto column = static_cast<int>(std::floor((at.x - port.left) * frame.cx / port.Width()));
+        const auto row = static_cast<int>(std::floor((at.y - port.top) * frame.cy / port.Height()));
+        float depth = 1.0F;
+        const bool read = column >= 0 && row >= 0 && column < frame.cx && row < frame.cy && pipeline.GetDepthBuffer(&depth, column, frame.cy - 1 - row, 1, 1);
+        return read && depth < 1.0F && (world * ON_3dPoint{at.x, at.y, static_cast<double>(depth)} - place) * viewport.CameraZ() > 1.0 / pixels;
+    };
+    return pipeline.IsVisible(place) && !(projected && covered());
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 // --- [READS]
 
-extern "C" rasm_rhino_status rasm_rhino_depth_read(
-    void* pipeline, int32_t frame_height, rasm_rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest) noexcept {
+extern "C" rhino_status rhino_depth_seen(void* pipeline, rhino_point place, bool* seen) noexcept {
+    return values::boundary(
+        values::borrowed(seen),
+        [=](CRhinoDisplayPipeline& target) { return values::point_of(place).transform([&target](const ON_3dPoint& at) { return viewport::seen(target, at); }); },
+        values::borrowed(static_cast<CRhinoDisplayPipeline*>(pipeline)));
+}
+
+extern "C" rhino_status rhino_depth_read(
+    void* pipeline, int32_t frame_height, rhino_region region, float* pixels, size_t count, float* _Nullable nearest, float* _Nullable farthest) noexcept {
     return values::boundary(
         [=](CRhinoDisplayPipeline& target) {
             return values::elements_of(pixels, count).and_then([&](std::span<float> buffer) {
@@ -313,17 +345,17 @@ extern "C" rasm_rhino_status rasm_rhino_depth_read(
 
 // --- [SCENES]
 
-extern "C" rasm_rhino_status rasm_rhino_depth_scene_create(const void* projection,
+extern "C" rhino_status rhino_depth_scene_create(const void* projection,
     uint32_t width,
     uint32_t height,
-    const rasm_rhino_depth_object* _Nullable objects,
+    const rhino_depth_object* _Nullable objects,
     size_t object_count,
-    const rasm_rhino_plane* _Nullable clipping,
+    const rhino_plane* _Nullable clipping,
     size_t clipping_count,
-    rasm_rhino_depth_scene* _Nullable* _Nonnull scene) noexcept {
+    rhino_depth_scene* _Nullable* _Nonnull scene) noexcept {
     return values::boundary(values::borrowed(scene), [=] {
         return values::build_from(
-            [&](const ON_Viewport& view, std::span<const rasm_rhino_depth_object> entries, std::vector<ON_PlaneEquation> planes) {
+            [&](const ON_Viewport& view, std::span<const rhino_depth_object> entries, std::vector<ON_PlaneEquation> planes) {
                 return capture_scene(view, width, height, entries, std::move(planes));
             },
             values::as<ON_Viewport>(projection),
@@ -334,11 +366,11 @@ extern "C" rasm_rhino_status rasm_rhino_depth_scene_create(const void* projectio
     });
 }
 
-extern "C" void rasm_rhino_depth_scene_destroy(rasm_rhino_depth_scene* _Nullable scene) noexcept { const std::unique_ptr<rasm_rhino_depth_scene> owned{scene}; }
+extern "C" void rhino_depth_scene_destroy(rhino_depth_scene* _Nullable scene) noexcept { const std::unique_ptr<rhino_depth_scene> owned{scene}; }
 
-extern "C" rasm_rhino_status rasm_rhino_depth_scene_render(const rasm_rhino_depth_scene* scene, uint32_t top, uint32_t rows, double* depths, uint32_t* ids, size_t pixel_count) noexcept {
+extern "C" rhino_status rhino_depth_scene_render(const rhino_depth_scene* scene, uint32_t top, uint32_t rows, double* depths, uint32_t* ids, size_t pixel_count) noexcept {
     return values::boundary(
-        [=](const rasm_rhino_depth_scene& captured) {
+        [=](const rhino_depth_scene& captured) {
             return values::build_from([&](std::span<double> depth, std::span<std::uint32_t> id) { return render_band(captured, top, rows, depth, id); },
                 values::elements_of(depths, pixel_count),
                 values::elements_of(ids, pixel_count));

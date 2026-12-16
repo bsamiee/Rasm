@@ -17,32 +17,29 @@
 #include <CoreFoundation/CFString.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSBundle.h>
+#import <Foundation/NSCharacterSet.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSUserDefaults.h>
 #include <boost/scope/scope_exit.hpp>
-#include <boost/scope/unique_fd.hpp>
-#include <fcntl.h>
 #import <objc/runtime.h>
 #include <os/lock.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <bit>
-#include <cerrno>
 #include <concepts>
 #include <cstddef>
 #include <cstdint>
-#include <format>
+#include <cstdio>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -78,6 +75,8 @@ struct Config {
     std::string alerts_path;
 };
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
 class Background {
 public:
     static auto install(std::string_view preferences, std::string_view alerts, NSString* application) -> bool;
@@ -106,22 +105,6 @@ private:
 
 namespace {
 
-// --- [LOGGING]
-
-template <typename State, std::invocable<const State&> Step>
-auto exhaust(State state, Step step) noexcept -> void {
-    for (std::optional<State> held{std::move(state)}; held.has_value(); held = std::invoke(step, *held)) {
-    }
-}
-
-auto write_record(int file, std::string_view record) noexcept -> void {
-    exhaust(std::span{record}, [file](std::span<const char> pending) {
-        const auto written = pending.empty() ? 0 : ::write(file, pending.data(), pending.size());
-        const bool advanced = written > 0 || (written < 0 && errno == EINTR);
-        return advanced ? std::optional{pending.subspan(static_cast<std::size_t>(std::max(written, decltype(written){0})))} : std::nullopt;
-    });
-}
-
 // --- [BOUNDARIES]
 
 template <typename Fallback, std::invocable Operation>
@@ -137,7 +120,7 @@ auto contain(Operation&& operation) noexcept -> void {
         try {
             std::invoke(std::forward<Operation>(operation));
         } catch (...) {
-            write_record(STDERR_FILENO, "[background] Unable to record the refused window\n");
+            std::fputs("[background] Unable to record the refused window\n", stderr);
         }
     }
 }
@@ -183,23 +166,19 @@ constexpr Interposition<std::remove_pointer_t<decltype(Function)>> redirection{
 
 // --- [REFUSALS]
 
-auto write_stderr(std::string_view line) -> void { write_record(STDERR_FILENO, std::format("[background] {}\n", line)); }
-
 auto append_alert(const Config& cfg, std::string_view line) -> void {
-    const std::unique_ptr<std::remove_pointer_t<filesec_t>, decltype(&filesec_free)> permissions{filesec_init(), &filesec_free};
-    const mode_t mode = 0644;
-    const bool permitted = permissions && filesec_set_property(permissions.get(), FILESEC_MODE, &mode) == 0;
-    const boost::scope::unique_fd file{permitted ? ::openx_np(cfg.alerts_path.c_str(), O_WRONLY | O_CREAT | O_APPEND, permissions.get()) : -1};
-    auto record = std::string{line};
-    std::ranges::replace(record, '\n', ' ');
-    record += '\n';
-    write_record(file.get(), record);
+    std::ofstream file{cfg.alerts_path, std::ios::app};
+    file.exceptions(std::ios::failbit | std::ios::badbit);
+    file << line << '\n';
+    file.close();
 }
 
 auto refuse(NSString* const line) -> void {
-    NSData* const text = [line dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
+    NSString* const flattened = [[line componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
+    NSData* const text = [flattened dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
     const std::string_view record{static_cast<const char*>(text.bytes), text.length};
-    write_stderr(record);
+    std::fwrite(record.data(), 1UZ, record.size(), stderr);
+    std::fputc('\n', stderr);
     std::ranges::for_each(Background::configuration(), [record](const Config& cfg) { append_alert(cfg, record); });
 }
 
@@ -225,8 +204,6 @@ struct Hook {
 };
 
 struct Discard {
-    using pointer = IMP;
-
     static auto operator()(IMP implementation) noexcept -> void { imp_removeBlock(implementation); }
 };
 
@@ -234,7 +211,7 @@ struct Replacement {
     Class owner;
     SEL selector;
     Method _Nonnull method;
-    std::unique_ptr<void, Discard> implementation;
+    std::unique_ptr<std::remove_pointer_t<IMP>, Discard> implementation;
 
     auto install() -> void { class_replaceMethod(owner, selector, implementation.release(), method_getTypeEncoding(method)); }
 };
@@ -246,29 +223,26 @@ auto hook(Class owner, SEL selector, Body body) {
                     const auto replacement = imp_implementationWithBlock(^Result(Receiver receiver, Arguments... arguments) {
                         return std::invoke(body, receiver, [=](Arguments... passed) { return std::invoke(original, receiver, selector, passed...); }, arguments...);
                     });
-                    return Replacement{.owner = owner, .selector = selector, .method = method, .implementation = std::unique_ptr<void, Discard>{replacement}};
+                    return Replacement{.owner = owner, .selector = selector, .method = method, .implementation = std::unique_ptr<std::remove_pointer_t<IMP>, Discard>{replacement}};
                 }};
 }
 
-auto document_window(NSWindow* window) -> std::optional<NSWindow*> { return [window isKindOfClass:MRDocumentWindow.class] ? std::optional{window} : std::nullopt; }
-
 auto hide_document(NSWindow* window, std::invocable<NSWindowOrderingMode, NSInteger> auto order) -> void {
-    std::ranges::for_each(document_window(window), [&order](NSWindow* document) {
-        document.alphaValue = 0;
-        document.ignoresMouseEvents = YES;
+    const auto document = [window isKindOfClass:MRDocumentWindow.class] ? std::optional{window} : std::nullopt;
+    std::ranges::for_each(document, [&order](NSWindow* held) {
+        held.alphaValue = 0;
+        held.ignoresMouseEvents = YES;
         std::invoke(order, NSWindowBelow, 0);
     });
 }
 
 auto document_class(NSString* type) -> Class {
     NSArray<NSDictionary<NSString*, NSString*>*>* const rows = rhino().infoDictionary[@"CFBundleDocumentTypes"];
-    __block Class found = Nil;
-    [rows enumerateObjectsUsingBlock:^(NSDictionary<NSString*, NSString*>* row, NSUInteger, BOOL* stop) {
-        NSString* const declared = row[@"NSDocumentClass"];
-        found = declared != nil && [row[@"CFBundleTypeName"] isEqualToString:type] ? NSClassFromString(declared) : Nil;
-        *stop = found != Nil;
-    }];
-    return found;
+    const auto indices = std::views::indices(rows.count);
+    const auto found = std::ranges::find_if(indices, [rows, type](NSUInteger index) {
+        return [rows[index][@"CFBundleTypeName"] isEqualToString:type] && rows[index][@"NSDocumentClass"] != nil && NSClassFromString(rows[index][@"NSDocumentClass"]) != Nil;
+    });
+    return found == indices.end() ? Nil : NSClassFromString(rows[*found][@"NSDocumentClass"]);
 }
 
 auto text_of(std::string_view bytes) -> NSString* _Nullable { return bytes.empty() ? nil : [[NSString alloc] initWithBytes:bytes.data() length:bytes.size() encoding:NSUTF8StringEncoding]; }
@@ -365,12 +339,15 @@ auto Background::apply(Config requested) -> bool {
     Interposition<decltype(CFPreferencesGetAppIntegerValue)> get_app_integer_value{redirection<CFPreferencesGetAppIntegerValue, 1>};
     Interposition<decltype(CFPreferencesCopyValue)> copy_value{redirection<CFPreferencesCopyValue, 1>};
     Interposition<decltype(CFPreferencesSetValue)> set_value{redirection<CFPreferencesSetValue, 2>};
+    Interposition<decltype(CFPreferencesCopyMultiple)> copy_multiple{redirection<CFPreferencesCopyMultiple, 1>};
+    Interposition<decltype(CFPreferencesSetMultiple)> set_multiple{redirection<CFPreferencesSetMultiple, 2>};
+    Interposition<decltype(CFPreferencesAppValueIsForced)> forced{redirection<CFPreferencesAppValueIsForced, 1>};
     Interposition<decltype(CFPreferencesSynchronize)> synchronize{redirection<CFPreferencesSynchronize, 0>};
     Interposition<decltype(CFPreferencesCopyKeyList)> copy_key_list{redirection<CFPreferencesCopyKeyList, 0>};
     Interposition<decltype(TransformProcessType)> transform_process_type{
         .replacement = [](const ProcessSerialNumber* const process, const ProcessApplicationTransformState state) -> OSStatus {
             return state == kProcessTransformToBackgroundApplication ? TransformProcessType(process, state) : contain<OSStatus>(noErr, [state] {
-                write_stderr(std::format("refused TransformProcessType({})", static_cast<unsigned int>(state)));
+                std::fprintf(stderr, "[background] refused TransformProcessType(%u)\n", static_cast<unsigned int>(state));
                 return static_cast<OSStatus>(noErr);
             });
         },
@@ -378,7 +355,7 @@ auto Background::apply(Config requested) -> bool {
     };
 } interposed{};
 
-extern "C" bool rasm_background_install(const char* const preferences, const char* const alerts) noexcept {
+extern "C" bool background_install(const char* const preferences, const char* const alerts) noexcept {
     @autoreleasepool {
         NSString* const application = NSProcessInfo.processInfo.processName;
         return contain(false, [preferences, alerts, application] {
@@ -387,4 +364,4 @@ extern "C" bool rasm_background_install(const char* const preferences, const cha
     }
 }
 
-extern "C" void rasm_background_license_progress_set(const std::int32_t active) noexcept { Background::license_progress = active != 0; }
+extern "C" void background_license_progress_set(const std::int32_t active) noexcept { Background::license_progress = active != 0; }

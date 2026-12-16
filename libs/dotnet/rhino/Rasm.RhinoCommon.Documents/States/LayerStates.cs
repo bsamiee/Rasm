@@ -36,22 +36,21 @@ public sealed record LayerStateMask(RestoreLayerProperties Properties, bool Mode
 
     private static IO<Guid> Panel => IO.lift(static () => Conversions.Required(Conversions.Present(PlugIn.IdFromName("Commands"))));
 
-    private static IO<Option<PersistentSettings>> Settings(Guid panel)
-        => IO.lift(() => Conversions.Present(PersistentSettings.FromPlugInId(panel).TryGetChild(nameof(LayerStates), out PersistentSettings held), held));
-
     public static IO<LayerStateMask> Read(RhinoDoc doc)
-        => from panel in Panel
-           from settings in Settings(panel)
-           from read in IO.lift(() => s_keys.Fold(Default, (mask, key) => key.Read(mask, Conversions.Present(doc.Strings.GetValue(panel.ToString(), key.Name)), settings))).OnMainThread
-           select read;
+        => Panel.Map(panel => {
+            string section = panel.ToString();
+            Option<PersistentSettings> settings = Conversions.Present(
+                PersistentSettings.FromPlugInId(panel).TryGetChild(nameof(LayerStates), out PersistentSettings child), child);
+            return s_keys.Fold(Default, (mask, key) => key.Read(mask, Conversions.Present(doc.Strings.GetValue(section, key.Name)), settings));
+        }).OnMainThread;
 
-    public IO<Unit> Write(RhinoDoc doc) => Panel.Bind(panel => IO.lift(() => s_keys.Iter(key => doc.Strings.SetString(panel.ToString(), key.Name, key.Text(this))))).OnMainThread;
+    public IO<Unit> Write(RhinoDoc doc)
+        => Panel.Map(static panel => panel.ToString()).Bind(section => IO.lift(() =>
+            s_keys.Iter(key => doc.Strings.SetString(section, key.Name, key.Text(this))))).OnMainThread;
 
     public IO<Unit> WriteDefaults()
-        => from panel in Panel
-           from settings in IO.lift(() => PersistentSettings.FromPlugInId(panel).AddChild(nameof(LayerStates)))
-           from stored in IO.lift(() => s_keys.Iter(key => key.Store(this, settings)))
-           select stored;
+        => Panel.Bind(panel => IO.lift(() => Conversions.Required(PersistentSettings.FromPlugInId(panel).AddChild(nameof(LayerStates)))))
+            .Bind(settings => IO.lift(() => s_keys.Iter(key => key.Store(this, settings)))).OnMainThread;
 }
 
 internal sealed record MaskKey(
@@ -67,10 +66,9 @@ internal sealed record MaskKey(
         where T : IParsable<T>
         => new(
             name,
-            (mask, text, settings) => (text.Bind(static held => T.TryParse(held, CultureInfo.InvariantCulture, out T? parsed) ? Some(parsed) : Option<T>.None)
-                    || settings.Bind(held => load(held, name)))
+            (mask, text, settings) => text.Bind(static held => T.TryParse(held, CultureInfo.InvariantCulture, out T? parsed) ? Some(parsed) : Option<T>.None)
                 .Map(held => put(mask, held))
-                .IfNone(mask),
+                .IfNone(() => settings.Bind(held => load(held, name)).Fold(mask, put)),
             mask => string.Create(CultureInfo.InvariantCulture, $"{get(mask)}"),
             (mask, settings) => store(settings, name, get(mask)));
 }
@@ -80,22 +78,19 @@ public sealed record LayerState(StateName Name) : NamedState(LayerStates.Table, 
 
     public Seq<(ComponentRef<Layer> Layer, Seq<Step<Layer>> Edits)> Edits { get; init; }
 
-    protected internal override IO<NamedWrite> Save(RhinoDoc doc)
-        => iff(
-                Edits.IsEmpty,
-                LayerStates.Saved(doc, Name, Viewport),
-                NamedStates.Held(
-                    doc, [LayerStates.Table],
-                    Edits.MapM(edit => Layers.Table.Put(doc, Some(edit.Layer), edit.Edits)).Bind(_ => LayerStates.Saved(doc, Name, Viewport)),
-                    Viewport))
-            .As();
+    protected internal override IO<NamedWrite> Save(RhinoDoc doc) {
+        IO<NamedWrite> save = LayerStates.Saved(doc, Name, Viewport);
+        return Edits.IsEmpty ? save : NamedStates.Held(doc, [LayerStates.Table],
+            Edits.MapM(edit => Layers.Table.Put(doc, Some(edit.Layer), edit.Edits)).Bind(_ => save), Viewport);
+    }
 }
 
 public sealed record LayerStateRestore(StateName Name, Option<LayerStateMask> Mask = default, Option<Seq<Guid>> Viewports = default) : NamedRestore(LayerStates.Table, Name) {
     protected internal override IO<NamedWrite> Restore(RhinoDoc doc)
         => from mask in Mask.Map(IO.pure).IfNone(() => LayerStateMask.Read(doc))
-           from restored in Viewports.Map(static ids => ids.Map(static id => Some(id))).IfNone([None])
-               .MapM(viewport => LayerStates.Restored(doc, Name, mask.Effective, viewport))
+           let effective = mask.Effective
+           from restored in Viewports.Map(static ids => ids.Distinct().Map(static id => Some(id))).IfNone([None])
+               .MapM(viewport => LayerStates.Restored(doc, Name, effective, viewport))
            select NamedWrite.Undoable;
 }
 
@@ -137,19 +132,23 @@ public sealed class LayerStates : NamedTable {
 
     private static IO<NamedWrite> Imported(RhinoDoc doc, FilePath path)
         => from filed in new DocumentSource.Headless().Use(headless =>
-               IO.lift(() => headless.NamedLayerStates.Import(path.To())).Bind(_ => IO.lift(() => Conversions.Rows(headless.NamedLayerStates.Names))))
+               from imported in IO.lift(() => headless.NamedLayerStates.Import(path.To()))
+               from names in IO.lift(() => Conversions.Rows(headless.NamedLayerStates.Names))
+               from complete in IO.lift(Fault.Unless(imported == names.Count, RhinoReason.Unreadable, path))
+               select names)
            from live in IO.lift(() => toHashSet(Conversions.Rows(doc.NamedLayerStates.Names)))
-           from asides in filed.Filter(live.Contains).MapM(name => Aside(doc, name))
-           let held = NamedWrite.All(asides)
-           from imported in held.OrUndo(Products.Accepted(() => doc.NamedLayerStates.Import(path.To()) > 0 || filed.IsEmpty))
-           select NamedWrite.All([held, .. filed.Map(name => new NamedWrite(Deleted(doc, name)))]);
+           from held in NamedWrite.Sequence(filed.Filter(live.Contains), name => Aside(doc, name))
+           let undo = NamedWrite.All([held, .. filed.Map(name => new NamedWrite(DeleteIfPresent(doc, name)))])
+           from imported in undo.OrUndo(IO.lift(() => Fault.Unless(doc.NamedLayerStates.Import(path.To()) == filed.Count, RhinoReason.Declined, path)))
+           select undo;
 
     private static IO<NamedWrite> Aside(RhinoDoc doc, string name)
         => from held in IO.lift(static () => Guid.NewGuid().ToString())
            from renamed in Renamed(doc, name, held)
-           select new NamedWrite(
-               Renamed(doc, held, name),
-               IO.lift(() => Conversions.Present(doc.NamedLayerStates.FindName(held))).Bind(found => found.Traverse(_ => Deleted(doc, held)).As()).Map(unit));
+           select new NamedWrite(Renamed(doc, held, name), DeleteIfPresent(doc, held));
+
+    private static IO<Unit> DeleteIfPresent(RhinoDoc doc, string name)
+        => when(IO.lift(() => doc.NamedLayerStates.FindName(name) >= 0), Deleted(doc, name)).As();
 
     private static IO<Unit> Stored(RhinoDoc doc, string name, Option<Guid> viewport) => Products.Accepted(() => doc.NamedLayerStates.Save(name, Conversions.Unset(viewport)) >= 0);
 

@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -11,12 +12,12 @@ namespace Rasm.RhinoCommon.Widgets;
 
 [Flags]
 public enum CurveSnaps {
-    None = (int)rasm_rhino_snap_curve_flags.none,
-    Near = (int)rasm_rhino_snap_curve_flags.near,
-    Tangent = (int)rasm_rhino_snap_curve_flags.tangent,
-    Perpendicular = (int)rasm_rhino_snap_curve_flags.perpendicular,
-    Quadrant = (int)rasm_rhino_snap_curve_flags.quadrant,
-    Drawn = (int)rasm_rhino_snap_curve_flags.drawn,
+    None = (int)rhino_snap_curve_flags.none,
+    Near = (int)rhino_snap_curve_flags.near,
+    Tangent = (int)rhino_snap_curve_flags.tangent,
+    Perpendicular = (int)rhino_snap_curve_flags.perpendicular,
+    Quadrant = (int)rhino_snap_curve_flags.quadrant,
+    Drawn = (int)rhino_snap_curve_flags.drawn,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -39,16 +40,18 @@ public sealed partial class Axes {
 
 [SmartEnum]
 public sealed partial class CurveExtent {
-    public static readonly CurveExtent Segment = new(rasm_rhino_snap_curve_extent.segment);
-    public static readonly CurveExtent Infinite = new(rasm_rhino_snap_curve_extent.infinite);
-    public static readonly CurveExtent Ray = new(rasm_rhino_snap_curve_extent.ray);
+    public static readonly CurveExtent Segment = new(rhino_snap_curve_extent.segment);
+    public static readonly CurveExtent Infinite = new(rhino_snap_curve_extent.infinite);
+    public static readonly CurveExtent Ray = new(rhino_snap_curve_extent.ray);
 
-    internal rasm_rhino_snap_curve_extent Lowered { get; }
+    internal rhino_snap_curve_extent Lowered { get; }
 }
 
 public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scalar To) {
     public ScaleCurve Scaling { get; init; } = new ScaleCurve.Linear();
     public bool ByLength { get; init; } = true;
+
+    public static Rail Around(Circle circle) => new(new ArcCurve(circle), 0d, double.Tau);
 
     // --- [PLACES]
 
@@ -135,7 +138,7 @@ public closed record Motion {
     }
 
     public Motion Times(Scalar factor)
-        => factor is Scalar.Constant { Amount: 1d } ? this : this with { Spans = BoundComponents.For(By).Bind(codec => codec.Rows(By)).Map(rows => rows.Map(row => (factor * row.Range.T0, factor * row.Range.T1))).IfFail(Seq<(Scalar, Scalar)>()) };
+        => factor is Scalar.Constant { Amount: 1d } ? this : this with { Spans = By.Rows.Map(rows => rows.Map(row => (factor * row.Range.T0, factor * row.Range.T1))).IfFail(Seq<(Scalar, Scalar)>()) };
 
     internal Plane Frame
         => this switch {
@@ -155,14 +158,13 @@ public closed record Motion {
 
     internal Scalar Pace
         => (from span in Spans.Head
-            from row in BoundComponents.For(By).Bind(codec => codec.Rows(By)).ToOption().Bind(static rows => rows.Head)
+            from row in By.Rows.ToOption().Bind(static rows => rows.Head)
             let slope = (span.To - span.From) / row.Range.Length
             select slope.Max(-slope)).IfNone(1d);
 
     // --- [PLACEMENT]
 
-    private Fin<Seq<(Interval Range, double Value)>> Held(ScalarScope scope)
-        => BoundComponents.For(By).Bind(codec => codec.Rows(By)).Map(rows => rows.Map((row, index) => (row.Range, Value: scope.Component(By, index))));
+    internal Seq<(Interval Range, double Value)> Held(ScalarScope scope, Seq<ComponentRow> rows) => rows.Map((row, index) => (row.Range, Value: scope.Component(By, index))).Strict();
 
     private double Mapped(ScalarScope scope, int index, Interval range, double value)
         => Spans.At(index).Map(span => span.From.Value(scope) + (span.To.Value(scope) - span.From.Value(scope)) * range.Length switch {
@@ -173,8 +175,10 @@ public closed record Motion {
     private double Slope(ScalarScope scope, int index, Interval range)
         => Spans.At(index).Map(span => (span.To.Value(scope) - span.From.Value(scope)) / range.Length).Filter(static slope => double.IsFinite(slope) && slope is not 0d).IfNone(1d);
 
-    internal Fin<Transform> Placed(ScalarScope scope)
-        => Held(scope).Bind(held => this switch {
+    internal Fin<Transform> Placed(ScalarScope scope) => By.Rows.Bind(rows => Placed(scope, Held(scope, rows)));
+
+    internal Fin<Transform> Placed(ScalarScope scope, Seq<(Interval Range, double Value)> held)
+        => this switch {
             Translate { Plane: var plane, Axes: var axes } => Transform.Translation(axes.Along(plane)
                 .Zip(held.Map((row, index) => Mapped(scope, index, row.Range, row.Value)))
                 .Fold(Vector3d.Zero, static (offset, pair) => offset + pair.First * pair.Second)),
@@ -192,7 +196,7 @@ public closed record Motion {
                                                                from station in outward.Station(scope, None)
                                                                let raised = Transform.Translation(station.ZAxis * Mapped(scope, 0, row.Range, row.Value))
                                                                select follows ? raised * Transform.PlaneToPlane(Plane.WorldXY, station) : raised,
-        });
+        };
 
     private static Transform Scaled(Plane plane, Axes axes, Seq<double> factors)
         => Transform.Scale(plane, Factor(axes, Axes.X, factors), Factor(axes, Axes.Y, factors), Factor(axes, Axes.Z, factors));
@@ -203,8 +207,8 @@ public closed record Motion {
             _ => factors.At(System.Numerics.BitOperations.PopCount(axes.Mask & (axis.Mask - 1u))).IfNone(1d),
         };
 
-    internal Fin<Seq<double>> Moved(ScalarScope scope, Point3d start, Point3d end)
-        => Held(scope).Bind(held => this switch {
+    internal Fin<Seq<double>> Moved(ScalarScope scope, Seq<(Interval Range, double Value)> held, Point3d start, Point3d end)
+        => this switch {
             Translate { Plane: var plane, Axes: var axes } => axes.Along(plane)
                 .Zip(held)
                 .Map((pair, index) => pair.Second.Value + (end - start) * pair.First / Slope(scope, index, pair.Second.Range)),
@@ -223,38 +227,38 @@ public closed record Motion {
             Outward outward => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
                                from station in outward.Station(scope, Some(start))
                                select Seq(row.Value + (end - start) * station.ZAxis / Slope(scope, 0, row.Range)),
-        });
+        };
 
     // --- [TIMING]
 
-    private static readonly Seq<(Easing Easing, rasm_rhino_easing Lowered)> s_easings = [
-        (Easing.Linear, rasm_rhino_easing.linear),
-        (Easing.EaseIn, rasm_rhino_easing.ease_in),
-        (Easing.EaseOut, rasm_rhino_easing.ease_out),
-        (Easing.EaseInOut, rasm_rhino_easing.ease_in_out),
+    private static readonly Seq<(Easing Easing, rhino_easing Lowered)> s_easings = [
+        (Easing.Linear, rhino_easing.linear),
+        (Easing.EaseIn, rhino_easing.ease_in),
+        (Easing.EaseOut, rhino_easing.ease_out),
+        (Easing.EaseInOut, rhino_easing.ease_in_out),
     ];
 
-    internal static Fin<rasm_rhino_transition> Timed(TimingCurve timing, bool lessMotion)
+    internal static Fin<rhino_transition> Timed(TimingCurve timing, bool lessMotion)
         => (timing, lessMotion) switch {
-            (_, true) or (TimingCurve.Instant, _) => new rasm_rhino_transition(),
-            (TimingCurve.Eased { Length: var length, Easing: var easing }, _) => new rasm_rhino_transition {
+            (_, true) or (TimingCurve.Instant, _) => new rhino_transition(),
+            (TimingCurve.Eased { Length: var length, Easing: var easing }, _) => new rhino_transition {
                 seconds = length.TotalSeconds,
-                easing = s_easings.Find(row => row.Easing == easing).Map(static row => row.Lowered).IfNone(rasm_rhino_easing.bezier),
+                easing = s_easings.Find(row => row.Easing == easing).Map(static row => row.Lowered).IfNone(rhino_easing.bezier),
                 x1 = easing.X1,
                 y1 = easing.Y1,
                 x2 = easing.X2,
                 y2 = easing.Y2,
             },
-            (TimingCurve.Spring { Response: var response, Bounce: var bounce, Rest: var rest, Initial: var initial }, _) => new rasm_rhino_transition {
+            (TimingCurve.Spring { Response: var response, Bounce: var bounce, Rest: var rest, Initial: var initial }, _) => new rhino_transition {
                 seconds = response.TotalSeconds,
-                easing = rasm_rhino_easing.spring,
+                easing = rhino_easing.spring,
                 bounce = bounce,
                 velocity = initial,
                 rest = (float)rest,
             },
-            (TimingCurve.Decay { HalfLife: var half, Rest: var rest, Initial: var initial }, _) => new rasm_rhino_transition {
+            (TimingCurve.Decay { HalfLife: var half, Rest: var rest, Initial: var initial }, _) => new rhino_transition {
                 seconds = half.TotalSeconds,
-                easing = rasm_rhino_easing.decay,
+                easing = rhino_easing.decay,
                 velocity = initial,
                 rest = (float)rest,
             },
@@ -304,32 +308,48 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
     // --- [WRITES]
 
-    internal Fin<Seq<IO<Unit>>> Written(ScalarScope scope, Point3d start, Point3d end, EditPhase phase)
-        => Motions.FoldM((Scope: scope, Start: start, End: end, Writes: Seq<IO<Unit>>()), (outer, motion) =>
-                from codec in BoundComponents.For(motion.By)
-                from rows in codec.Rows(motion.By)
-                from asked in motion.Moved(scope, outer.Start, outer.End)
-                let values = asked.Map((value, index) => rows.At(index).Map(row => row.Scale.Nearest(value).At).IfNone(value)).ToArray()
-                from write in codec.Written(motion.By, values, phase)
-                let moved = outer.Scope with { Component = (bound, index) => ReferenceEquals(bound, motion.By) ? values[index] : outer.Scope.Component(bound, index) }
-                from before in Returned(motion, scope)
-                from after in Returned(motion, moved)
-                select (moved, before * outer.Start, after * outer.End, outer.Writes.Add(write)))
-            .As().Map(static outer => outer.Writes);
+    internal PointRequest Requested(ScalarScope scope, Point3d anchor, PickMoment on, Func<IO<Unit>, IO<Unit>> together)
+        => new() {
+            Guide = Guide with { Constraint = Guide.Constraint || Path(scope, anchor) },
+            Base = Some(Base.Map(place => place.Value(scope)).IfNone(anchor)),
+            Distance = Distance,
+            On = on,
+            SnapPoints = SnapPoints,
+            ConstructionPoints = ConstructionPoints,
+            Handlers = [PointHandler.MouseMove(move => together(Moved(scope, anchor, move.Point, EditPhase.Preview)))],
+        };
 
-    private static Fin<Transform> Returned(Motion motion, ScalarScope scope)
-        => motion.Placed(scope).Bind(placed => placed.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Declined, placed));
+    internal IO<Unit> Moved(ScalarScope scope, Point3d start, Point3d end, EditPhase phase)
+        => IO.lift(Motions.Map(static (motion, index) => (Motion: motion, Index: index)).FoldM((Scope: scope, Start: start, End: end, Writes: Seq<IO<Unit>>()), (outer, step) =>
+                    from codec in BoundComponents.For(step.Motion.By)
+                    from rows in codec.Rows(step.Motion.By)
+                    let held = step.Motion.Held(outer.Scope, rows)
+                    from asked in step.Motion.Moved(outer.Scope, held, outer.Start, outer.End)
+                    let values = asked.Map((value, index) => rows.At(index).Map(row => row.Scale.Nearest(value).At).IfNone(value)).ToArray()
+                    from write in codec.Written(step.Motion.By, values, phase)
+                    let moved = outer.Scope with { Component = (bound, index) => ReferenceEquals(bound, step.Motion.By) ? values[index] : outer.Scope.Component(bound, index) }
+                    from carried in step.Index == Motions.Count - 1
+                        ? Fin.Succ((Start: outer.Start, End: outer.End))
+                        : (Returned(step.Motion, outer.Scope, held), Returned(step.Motion, moved, step.Motion.Held(moved, rows)))
+                            .Apply((before, after) => (Start: before * outer.Start, End: after * outer.End)).As()
+                    select (moved, carried.Start, carried.End, outer.Writes.Add(write)))
+                .As())
+            .Bind(static outer => outer.Writes.MapM(static write => write))
+            .Map(static _ => unit);
+
+    private static Fin<Transform> Returned(Motion motion, ScalarScope scope, Seq<(Interval Range, double Value)> held)
+        => motion.Placed(scope, held).Bind(placed => placed.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Declined, placed));
 }
 
 internal static class ScaleCurves {
     extension(ScaleCurve curve) {
-        internal rasm_rhino_scale_curve Lowered
+        internal rhino_scale_curve Lowered
             => curve switch {
-                ScaleCurve.Linear => new rasm_rhino_scale_curve { kind = rasm_rhino_scale_curve_kind.linear },
-                ScaleCurve.Log { Base: var radix } => new rasm_rhino_scale_curve { kind = rasm_rhino_scale_curve_kind.logarithmic, parameter = radix },
-                ScaleCurve.SymmetricLog { Threshold: var threshold } => new rasm_rhino_scale_curve { kind = rasm_rhino_scale_curve_kind.symmetric_logarithmic, parameter = threshold },
-                ScaleCurve.Power { Exponent: var exponent } => new rasm_rhino_scale_curve { kind = rasm_rhino_scale_curve_kind.power, parameter = exponent },
-                ScaleCurve.Periodic { Period: var period } => new rasm_rhino_scale_curve { kind = rasm_rhino_scale_curve_kind.periodic, parameter = period },
+                ScaleCurve.Linear => new rhino_scale_curve { kind = rhino_scale_curve_kind.linear },
+                ScaleCurve.Log { Base: var radix } => new rhino_scale_curve { kind = rhino_scale_curve_kind.logarithmic, parameter = radix },
+                ScaleCurve.SymmetricLog { Threshold: var threshold } => new rhino_scale_curve { kind = rhino_scale_curve_kind.symmetric_logarithmic, parameter = threshold },
+                ScaleCurve.Power { Exponent: var exponent } => new rhino_scale_curve { kind = rhino_scale_curve_kind.power, parameter = exponent },
+                ScaleCurve.Periodic { Period: var period } => new rhino_scale_curve { kind = rhino_scale_curve_kind.periodic, parameter = period },
             };
     }
 }

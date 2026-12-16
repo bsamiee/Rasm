@@ -1,26 +1,24 @@
 using System.Diagnostics;
+using System.Drawing;
 using System.Runtime.CompilerServices;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
+using Rhino.Display;
+using Rhino.FileIO;
 using Rhino.PlugIns;
 using Rhino.Runtime;
 using Rhino.Runtime.InProcess;
 
 namespace Rasm.RhinoCommon.Host;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 public enum RhinoMode {
     Headless = 0,
     Interface = 1,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class RhinoFaults {
-
     internal static RhinoFaults Current { get; } = new();
 
     private readonly string? _alerts = RhinoPlatform.AlertLog;
@@ -53,35 +51,50 @@ internal sealed class RhinoFaults {
 }
 
 internal sealed class RhinoStartup {
-
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly Atom<(bool Initialized, Option<bool> Allowed)> _state = Atom((Initialized: false, Allowed: Option<bool>.None));
+    private enum State { Starting, Permitted, Denied, Waiting, Licensed }
+
+    private readonly Lock _gate = new();
+    private State _state;
 
     internal bool Ready => _completion.Task.IsCompletedSuccessfully;
 
-    internal void Initialized(bool canSave) => Settled(_state.Swap(held => (true, held.Allowed | Some(canSave))));
+    internal void Initialized() {
+        lock (_gate)
+            Transition(_state switch {
+                State.Permitted => State.Licensed,
+                State.Starting when RhinoApp.CanSave => State.Licensed,
+                _ => State.Waiting,
+            });
+    }
 
     internal void LicenseChanged(object? sender, LicenseStateChangedEventArgs args) {
-        _ = when(!args.CallingRhinoCommonAllowed && Ready, IO.lift(static () => RhinoFaults.Current.Reported(
-            nameof(RhinoApp.LicenseStateChanged), new InvalidOperationException("Rhino no longer permits licensed operations.")))).As().Run();
-        Settled(_state.Swap(held => (held.Initialized, Some(args.CallingRhinoCommonAllowed))));
+        lock (_gate)
+            Transition((_state, args.CallingRhinoCommonAllowed) switch {
+                (State.Waiting or State.Licensed, true) => State.Licensed,
+                (State.Waiting or State.Licensed, false) => State.Waiting,
+                (_, true) => State.Permitted,
+                (_, false) => State.Denied,
+            });
+    }
+
+    private void Transition(State next) {
+        _ = (_state, next) switch {
+            (State.Licensed, State.Waiting) => IO.lift(static () => RhinoFaults.Current.Reported(nameof(RhinoApp.LicenseStateChanged),
+                new InvalidOperationException("Rhino no longer permits licensed operations."))).Run(),
+            (_, State.Licensed) => ignore(_completion.TrySetResult()),
+            _ => unit,
+        };
+        _state = next;
     }
 
     internal bool Failed(Exception error) => _completion.TrySetException(error);
 
-    internal Task WaitAsync(CancellationToken cancellation)
-        => _completion.Task.WaitAsync(Debugger.IsAttached ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(2), TimeProvider.System, cancellation);
-
-    private void Settled((bool Initialized, Option<bool> Allowed) state)
-        => _ = when(state.Initialized && state.Allowed.Exists(static allowed => allowed), IO.lift(() => { _ = _completion.TrySetResult(); })).As().Run();
+    internal Task LicensedAsync(CancellationToken cancellation)
+        => RhinoProcess.WaitForAsync(_completion.Task, "Rhino initialization and license", TimeSpan.FromMinutes(2), cancellation);
 }
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 internal static partial class RhinoPlatform {
-
-    // --- [CONFIGURATION]
-
     internal static RhinoMode Mode { get; } = Enum.Parse<RhinoMode>(Option(nameof(RhinoMode)));
 
     internal static Version SdkBuild { get; } = Version.Parse(Option("RhinoSdkBuild"));
@@ -91,11 +104,9 @@ internal static partial class RhinoPlatform {
             ? value
             : throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
 
-    // --- [PLATFORM]
-
     internal static partial string? AlertLog { get; }
 
-    internal static partial IDisposable? Prepare(string application, string scratchPrefix, string hostKind);
+    internal static partial IDisposable? Prepare(string application, string hostKind);
 
     internal static partial IDisposable? Reserve(string hostKind);
 
@@ -111,20 +122,30 @@ internal static partial class RhinoPlatform {
 }
 
 internal static partial class RhinoProcess {
-
     private static readonly ManualResetEventSlim s_requested = new();
     private static readonly RhinoStartup s_booted = new();
     private static readonly TaskCompletionSource s_shutdownRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private static readonly TaskCompletionSource s_stopped = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    // --- [LIFETIME]
-
     internal static bool Booted => s_booted.Ready;
+
+    internal static async Task WaitForAsync(Task completion, string expected, TimeSpan timeout, CancellationToken cancellation) {
+        try {
+            await completion.WaitAsync(Debugger.IsAttached ? Timeout.InfiniteTimeSpan : timeout, TimeProvider.System, cancellation).ConfigureAwait(false);
+        } catch (TimeoutException error) when (!completion.IsFaulted) {
+            throw new TimeoutException($"Timed out waiting for {expected} after {timeout}.", error);
+        }
+    }
+
+    internal static async Task<T> WaitForAsync<T>(Task<T> completion, string expected, TimeSpan timeout, CancellationToken cancellation) {
+        await WaitForAsync((Task)completion, expected, timeout, cancellation).ConfigureAwait(false);
+        return await completion.ConfigureAwait(false);
+    }
 
     internal static IO<Unit> Boot
         => IO.liftVAsync(static environment => {
             s_requested.Set();
-            return new ValueTask(s_booted.WaitAsync(environment.Token)).ToUnit();
+            return new ValueTask(s_booted.LicensedAsync(environment.Token)).ToUnit();
         });
 
     internal static IO<T> Finished<T>(IO<T> work, string phase, Action<string> write)
@@ -132,22 +153,33 @@ internal static partial class RhinoProcess {
             from faults in RhinoFaults.Current.Checked(phase, write).Try().runFin.As()
             from stopped in IO.liftVAsync(static environment => {
                 _ = s_shutdownRequested.TrySetResult();
-                return new ValueTask(s_stopped.Task.WaitAsync(environment.Token)).ToUnit();
+                return new ValueTask(WaitForAsync(s_stopped.Task, "RhinoCore shutdown", TimeSpan.FromMinutes(2), environment.Token)).ToUnit();
             }).Try().runFin.As()
             select (ran, faults, stopped).Apply(static (value, _, _) => value).As())
         .Bind(static outcome => IO.lift(outcome));
 
-    // --- [DOCUMENTS]
-
-    internal static IO<RhinoDoc> Opened
-        => IO.lift(static () => Conversions.Required(RhinoPlatform.Mode switch {
+    internal static IO<RhinoDoc> Opened(RhinoMode mode)
+        => IO.lift(() => Conversions.Required(mode switch {
             RhinoMode.Headless => RhinoDoc.CreateHeadless(file3dmTemplatePath: null),
             RhinoMode.Interface => RhinoPlatform.Untitled(),
         }));
 
-    internal static IO<Unit> Closed(RhinoDoc doc) => IO.lift(() => RhinoPlatform.Close(doc, HostKind));
+    internal static IO<Unit> Closed(RhinoDoc doc)
+        => IO.lift(() => doc.IsHeadless).Bind(headless => headless ? IO.lift(doc.Dispose) : IO.lift(() => {
+            doc.Modified = false;
+            RhinoPlatform.Close(doc, HostKind);
+        }));
 
-    // --- [SESSIONS]
+    internal static (bool Valid, string Log) Audit(RhinoDoc doc) {
+        using TextLog log = new();
+        return (doc.Audit(log, attemptRepair: false), log.ToString());
+    }
+
+    internal static RhinoView Floating(RhinoDoc doc, string title, DefinedViewportProjection projection, Size size) {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size.Width, nameof(size));
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(size.Height, nameof(size));
+        return Conversions.Required(doc.Views.Add(title, projection, new Rectangle(System.Drawing.Point.Empty, size), floating: true)).ThrowIfFail();
+    }
 
     internal static IO<Unit> Bound(Either<Skin, PlugIn> host) => use(Session.Bind(host, typeof(RhinoProcess).Assembly, NullLogger.Instance), static _ => Session.Close);
 
@@ -158,21 +190,24 @@ internal static partial class RhinoProcess {
            from bound in Bound(plugIn)
            select bound;
 
-    // --- [ENTRY]
-
     private static partial Task<int> RunAsync(string[] args, string launchDirectory);
 
     [STAThread]
     private static int Main(string[] args) {
         string launchDirectory = Environment.CurrentDirectory;
-        using IDisposable? profile = RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"), $"rasm-rhino-{HostKind}-", HostKind);
-        using JoinableTaskContext mainThread = new();
-        JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
-        using WaitHandle completed = ((IAsyncResult)run.Task).AsyncWaitHandle;
-        Func<int, int> ended = WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is 0 && !run.Task.IsCompleted ? Started(run.Task) : static status => status;
-        int status = run.Join(CancellationToken.None);
-        Environment.CurrentDirectory = launchDirectory;
-        profile?.Dispose();
+        Func<int, int> ended;
+        int status;
+        using (RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"), HostKind)) {
+            try {
+                using JoinableTaskContext mainThread = new();
+                JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
+                using WaitHandle completed = ((IAsyncResult)run.Task).AsyncWaitHandle;
+                ended = WaitHandle.WaitAny([s_requested.WaitHandle, completed]) is 0 && !run.Task.IsCompleted ? Started(run.Task) : static code => code;
+                status = run.Join(CancellationToken.None);
+            } finally {
+                Environment.CurrentDirectory = launchDirectory;
+            }
+        }
         return ended(status);
     }
 
@@ -222,7 +257,7 @@ internal static partial class RhinoProcess {
             };
             _ = when(!RhinoApp.CanSave && RhinoPlatform.Mode is RhinoMode.Interface, IO.lift(RhinoPlatform.RequestWindowedLicense)).As().Run();
             _ = RhinoFaults.Current.Check("during startup");
-            s_booted.Initialized(RhinoApp.CanSave);
+            s_booted.Initialized();
             RhinoPlatform.Pump(core, Task.WhenAny(run, s_shutdownRequested.Task), HostKind);
             return unit;
         } finally {

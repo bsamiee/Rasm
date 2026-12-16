@@ -42,11 +42,6 @@
 
     <ItemGroup Label="Time">
         <PackageReference Include="NodaTime" />
-        <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
-    </ItemGroup>
-
-    <ItemGroup Label="Identifiers and Hashing">
-        <PackageReference Include="System.IO.Hashing" />
     </ItemGroup>
 
     <ItemGroup Label="Memory and Concurrency">
@@ -55,7 +50,6 @@
 
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
-        <PackageReference Include="UnitsNet.Serialization.SystemTextJson" />
     </ItemGroup>
 
     <ItemGroup Label="Algorithms and Data Structures">

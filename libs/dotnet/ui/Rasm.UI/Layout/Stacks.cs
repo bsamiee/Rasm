@@ -61,8 +61,9 @@ internal static partial class Layouts {
             .Map(line => (Members: line, Extent: IntrinsicSize.MaxContent.Widest(line, stack.Axis.Cross))).Strict();
         SKRect box = layout.ContentBox;
         float share = float.Max(0f, stack.Axis.Cross.Of(box.Size) - Summed(lines.Map(static line => line.Extent), gap)) / int.Max(1, lines.Count);
-        Ruler ruler = Ruler.Of(lines.Map(line => line.Extent + share), gap);
-        return lines.Map((line, index) => (line.Members, Start: stack.Axis.Cross.Of(box.Location) + ruler.At(index).Start, ruler.At(index).Extent)).Strict();
+        return toSeq(lines.Offsets(stack.Axis.Cross.Of(box.Location),
+            (start, line) => start + line.Extent + share + gap,
+            (line, start) => (line.Members, Start: start, Extent: line.Extent + share))).Strict();
     }
 
     private static Seq<LayoutNode> Along(AvailableSpace available, Seq<LayoutNode> children, UnitPoint align) {
@@ -74,8 +75,10 @@ internal static partial class Layouts {
                                           select (Sizing: sizing, Basis: Basis(child, available.Along, space),
                                               Floor: available.Along == PhysicalAxis.Horizontal ? IntrinsicSize.MinContent.Reach(child, available.Along) : sizing.Floor(0f, theme)), space, theme), gap);
         float shift = float.Max(0f, available.Space - ruler.Total) * available.Along.Of(align);
-        return children.Map((child, index) => Placed(available.Pass, child, available.Along,
-            available.Flowed(available.Start + shift + ruler.At(index).Start, ruler.At(index).Extent), ruler.At(index).Extent)).Strict();
+        return children.Map((child, index) => {
+            (float start, float extent) = ruler.At(index);
+            return Placed(available.Pass, child, available.Along, available.Flowed(available.Start + shift + start, extent), extent);
+        }).Strict();
     }
 
     private static Seq<LayoutNode> Across(AvailableSpace available, Seq<LayoutNode> children, Option<Baseline> baseline, float align) {
@@ -145,7 +148,7 @@ internal static partial class Layouts {
         Seq<(LayoutNode Item, Key Key, float Extent)> measured = items.Choose(item => item.Path.Last.Map(key => (Item: item, Key: key, Extent: Basis(item, along, float.PositiveInfinity) + gap))).Strict();
         (Seq<(LayoutNode Item, Key Key, float Extent)> kept, Seq<(LayoutNode Item, Key Key, float Extent)> loose) = measured.Partition(item => view.Kept.Contains(item.Key));
         float spare = room - kept.Sum(static item => item.Extent) - Basis(rest, along, float.PositiveInfinity);
-        HashSet<Key> dropped = Extent(IntrinsicSize.MaxContent, layout, view, along) <= room ? []
+        HashSet<Key> dropped = measured.Sum(static item => item.Extent) - gap <= room ? []
             : toHashSet(view.From.Map(start: loose.Rev(), end: loose).Offsets(0f, static (end, item) => end + item.Extent, static (item, start) => (item.Key, End: start + item.Extent))
                 .SkipWhile(item => item.End <= spare).Select(static item => item.Key));
         Seq<Key> hidden = loose.Map(static item => item.Key).Filter(dropped.Contains).Strict();

@@ -12,8 +12,11 @@ public sealed class RowPlanTests {
         Seq<RowPlan<(int Id, string Name), string>> changes = RowPlan.Of(rows, Seq("ink"), static row => row.Name,
             identity, StringComparer.OrdinalIgnoreCase, Prune.Purge).ThrowIfFail();
 
-        Assert.Equal(7, Assert.Single(changes.OfType<RowPlan<(int Id, string Name), string>.Change>()).Row.Id);
-        Assert.Equal(Set(9, 11), toSet(changes.OfType<RowPlan<(int Id, string Name), string>.Remove>().Select(static removed => removed.Row.Id)));
+        Assert.Equal(new RowPlan<(int Id, string Name), string>.Change((7, "Ink"), "ink"), changes[0]);
+        Assert.Equivalent(new[] {
+            new RowPlan<(int Id, string Name), string>.Remove((9, "INK"), Prune.Purge),
+            new RowPlan<(int Id, string Name), string>.Remove((11, "Pencil"), Prune.Purge),
+        }, changes.Tail.ToArray(), strict: true);
     }
 
     [Fact]

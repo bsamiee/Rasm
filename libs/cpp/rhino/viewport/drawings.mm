@@ -88,7 +88,7 @@ constexpr auto bytes_per_pixel(CRhinoDisplayEngine::PixelFormat format) noexcept
     std::unreachable();
 }
 
-auto bitmap_of(const rasm_rhino_pixels& pixels) -> std::expected<Drawing, values::Rhino_error> {
+auto bitmap_of(const rhino_pixels& pixels) -> std::expected<Drawing, values::Rhino_error> {
     return values::build_from(
         [&pixels](std::span<const std::byte> bytes, CRhinoDisplayEngine::PixelFormat format) -> std::expected<Drawing, values::Rhino_error> {
             const std::size_t bpp = bytes_per_pixel(format);
@@ -111,7 +111,7 @@ auto bitmap_of(const rasm_rhino_pixels& pixels) -> std::expected<Drawing, values
         values::enumerator_of(static_cast<CRhinoDisplayEngine::PixelFormat>(pixels.format)));
 }
 
-auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error> {
+auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {
     return values::require(destination.width > 0 && destination.height > 0, values::Rhino_error::invalid)
         .and_then([&] { return values::present(pipeline.Engine(), values::Rhino_error::declined); })
         .and_then([&](CRhinoDisplayEngine& engine) {
@@ -130,7 +130,7 @@ auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rasm_rhino_regi
         });
 }
 
-auto framed(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rasm_rhino_region& destination, int border) -> std::expected<void, values::Rhino_error> {
+auto framed(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, int border) -> std::expected<void, values::Rhino_error> {
     const int slice = (std::min(bitmap.width, bitmap.height) - 1) / 2;
     const int edge = std::clamp(border, 0, std::min(destination.width, destination.height) / 2);
     const auto cuts = [](int start, int whole, int end) { return std::array{std::array{start, end}, std::array{start + end, whole - (2 * end)}, std::array{start + whole - end, end}}; };
@@ -181,26 +181,26 @@ auto framed(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rasm_rhino_re
 
 // --- [OUTLINES]
 
-constexpr auto corner = [](const rasm_rhino_path_segment& segment, std::size_t index) static { return std::bit_cast<ON_2dPoint>(std::span{segment.points}[index]); };
+constexpr auto corner = [](const rhino_path_segment& segment, std::size_t index) static { return std::bit_cast<ON_2dPoint>(std::span{segment.points}[index]); };
 
-constexpr auto opens = +[](CRhino2dDisplayPath& outline, const rasm_rhino_path_segment& segment) static {
+constexpr auto opens = +[](CRhino2dDisplayPath& outline, const rhino_path_segment& segment) static {
     start_native_figure(&outline);
     move_native_path(&outline, corner(segment, 0U));
 };
 
 constexpr auto extensions = std::to_array<decltype(opens)>(
-    {[](CRhino2dDisplayPath& outline, const rasm_rhino_path_segment& segment) static { line_native_path(&outline, corner(segment, 0U)); },
-        [](CRhino2dDisplayPath& outline, const rasm_rhino_path_segment& segment) static { quadratic_native_path(&outline, corner(segment, 0U), corner(segment, 1U)); },
-        [](CRhino2dDisplayPath& outline, const rasm_rhino_path_segment& segment) static { cubic_native_path(&outline, corner(segment, 0U), corner(segment, 1U), corner(segment, 2U)); }});
+    {[](CRhino2dDisplayPath& outline, const rhino_path_segment& segment) static { line_native_path(&outline, corner(segment, 0U)); },
+        [](CRhino2dDisplayPath& outline, const rhino_path_segment& segment) static { quadratic_native_path(&outline, corner(segment, 0U), corner(segment, 1U)); },
+        [](CRhino2dDisplayPath& outline, const rhino_path_segment& segment) static { cubic_native_path(&outline, corner(segment, 0U), corner(segment, 1U), corner(segment, 2U)); }});
 
 constexpr auto closings = std::to_array<decltype(opens)>(
-    {[](CRhino2dDisplayPath&, const rasm_rhino_path_segment&) static {}, [](CRhino2dDisplayPath& outline, const rasm_rhino_path_segment&) static { close_native_figure(&outline); }});
+    {[](CRhino2dDisplayPath&, const rhino_path_segment&) static {}, [](CRhino2dDisplayPath& outline, const rhino_path_segment&) static { close_native_figure(&outline); }});
 
-auto outline_of(std::span<const rasm_rhino_path_segment> segments) -> std::expected<std::unique_ptr<CRhino2dDisplayPath, Release_path>, values::Rhino_error> {
-    const auto shaped = [](const rasm_rhino_path_segment& segment) static {
+auto outline_of(std::span<const rhino_path_segment> segments) -> std::expected<std::unique_ptr<CRhino2dDisplayPath, Release_path>, values::Rhino_error> {
+    const auto shaped = [](const rhino_path_segment& segment) static {
         return segment.point_count >= 1U && segment.point_count <= extensions.size() && (!segment.starts || segment.point_count == 1U);
     };
-    const auto append = [](CRhino2dDisplayPath& outline, const rasm_rhino_path_segment& segment) static {
+    const auto append = [](CRhino2dDisplayPath& outline, const rhino_path_segment& segment) static {
         std::ranges::for_each(std::array{segment.starts ? opens : extensions[segment.point_count - 1U], closings[segment.closes ? 1U : 0U]}, [&](auto step) { step(outline, segment); });
     };
     return values::require(!segments.empty() && segments.front().starts && std::ranges::all_of(segments, shaped), values::Rhino_error::invalid).transform([segments, append] {
@@ -212,12 +212,12 @@ auto outline_of(std::span<const rasm_rhino_path_segment> segments) -> std::expec
 
 // --- [FILLS]
 
-auto gradient_of(const rasm_rhino_path_gradient& gradient) -> std::expected<Path::Fill, values::Rhino_error> {
+auto gradient_of(const rhino_path_gradient& gradient) -> std::expected<Path::Fill, values::Rhino_error> {
     return values::require(std::in_range<int>(gradient.count), values::Rhino_error::invalid).and_then([&gradient] {
         return values::build_from(
-            [&gradient](std::span<const rasm_rhino_color> colors, std::span<const float> stops) {
+            [&gradient](std::span<const rhino_color> colors, std::span<const float> stops) {
                 return Path::Fill{Path::Gradient{
-                    .colors = colors | std::views::transform([](rasm_rhino_color color) static { return std::bit_cast<std::int32_t>(color.argb); }) | std::ranges::to<std::vector>(),
+                    .colors = colors | std::views::transform([](rhino_color color) static { return std::bit_cast<std::int32_t>(color.argb); }) | std::ranges::to<std::vector>(),
                     .stops = stops | std::views::transform([](float stop) static { return static_cast<double>(stop); }) | std::ranges::to<std::vector>(),
                     .from = ON_3dPoint{gradient.from.x, gradient.from.y, 0.0},
                     .to = ON_3dPoint{gradient.to.x, gradient.to.y, 0.0},
@@ -231,7 +231,7 @@ auto gradient_of(const rasm_rhino_path_gradient& gradient) -> std::expected<Path
 }
 
 auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, values::Rhino_error> {
-    const rasm_rhino_pixels source{
+    const rhino_pixels source{
         .data = bitmap.pixels.data(),
         .length = bitmap.pixels.size(),
         .stride = static_cast<std::size_t>(bitmap.row_stride),
@@ -244,7 +244,7 @@ auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, value
     return values::require(bitmap.format == CRhinoDisplayEngine::PixelFormat::BGRA8, values::Rhino_error::unsupported).and_then([&] {
         auto image = std::make_unique<CRhinoDib>(bitmap.width, bitmap.height, static_cast<int>(source.pixel_size * CHAR_BIT));
         return values::pixels_of(*image)
-            .and_then([&source](const rasm_rhino_pixels& target) {
+            .and_then([&source](const rhino_pixels& target) {
                 return values::build_from(
                     [](auto to, auto from) { std::ranges::for_each(std::views::zip(from, to), [](const auto& rows) static { std::ranges::copy(std::get<0>(rows), std::get<1>(rows).begin()); }); },
                     values::rows_of(target),
@@ -254,7 +254,7 @@ auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, value
     });
 }
 
-auto texture_of(decltype(State::drawings)& drawings, const rasm_rhino_path_texture& texture) -> std::expected<Path::Fill, values::Rhino_error> {
+auto texture_of(decltype(State::drawings)& drawings, const rhino_path_texture& texture) -> std::expected<Path::Fill, values::Rhino_error> {
     return values::build_from(
         [&texture](std::unique_ptr<CRhinoDib> image, const ON_Xform& placement) { return Path::Fill{Path::Texture{.image = std::move(image), .placement = placement, .opacity = texture.opacity}}; },
         drawings.find(texture.bitmap)
@@ -268,22 +268,22 @@ auto texture_of(decltype(State::drawings)& drawings, const rasm_rhino_path_textu
         values::check(std::bit_cast<ON_Xform>(texture.placement)));
 }
 
-auto fill_of(decltype(State::drawings)& drawings, const rasm_rhino_path_fill& fill) -> std::expected<Path::Fill, values::Rhino_error> {
+auto fill_of(decltype(State::drawings)& drawings, const rhino_path_fill& fill) -> std::expected<Path::Fill, values::Rhino_error> {
     return values::visit_enumerator(fill.kind,
         values::Overloaded{
-            [](magic_enum::enum_constant<rasm_rhino_path_fill_kind_none>) static -> std::expected<Path::Fill, values::Rhino_error> { return {}; },
-            [&fill](magic_enum::enum_constant<rasm_rhino_path_fill_kind_color>) -> std::expected<Path::Fill, values::Rhino_error> {
+            [](magic_enum::enum_constant<rhino_path_fill_kind_none>) static -> std::expected<Path::Fill, values::Rhino_error> { return {}; },
+            [&fill](magic_enum::enum_constant<rhino_path_fill_kind_color>) -> std::expected<Path::Fill, values::Rhino_error> {
                 return Path::Fill{Path::Color{.argb = std::bit_cast<std::int32_t>(fill.data.color.argb)}};
             },
-            [&fill](magic_enum::enum_constant<rasm_rhino_path_fill_kind_gradient>) -> std::expected<Path::Fill, values::Rhino_error> { return gradient_of(fill.data.gradient); },
-            [&](magic_enum::enum_constant<rasm_rhino_path_fill_kind_texture>) -> std::expected<Path::Fill, values::Rhino_error> { return texture_of(drawings, fill.data.texture); }
+            [&fill](magic_enum::enum_constant<rhino_path_fill_kind_gradient>) -> std::expected<Path::Fill, values::Rhino_error> { return gradient_of(fill.data.gradient); },
+            [&](magic_enum::enum_constant<rhino_path_fill_kind_texture>) -> std::expected<Path::Fill, values::Rhino_error> { return texture_of(drawings, fill.data.texture); }
         });
 }
 
 // --- [PATHS]
 
-auto path_of(decltype(State::drawings)& drawings, const rasm_rhino_path_drawing& path) -> std::expected<Drawing, values::Rhino_error> {
-    return values::require(path.fill.kind != rasm_rhino_path_fill_kind_none || path.stroke != nullptr, values::Rhino_error::invalid).and_then([&] {
+auto path_of(decltype(State::drawings)& drawings, const rhino_path_drawing& path) -> std::expected<Drawing, values::Rhino_error> {
+    return values::require(path.fill.kind != rhino_path_fill_kind_none || path.stroke != nullptr, values::Rhino_error::invalid).and_then([&] {
         return values::build_from(
             [](std::unique_ptr<CRhino2dDisplayPath, Release_path> outline, std::optional<std::unique_ptr<CRhinoDisplayPen, Release_pen>> pen, Path::Fill fill) static {
                 return Drawing{Path{
@@ -298,7 +298,7 @@ auto path_of(decltype(State::drawings)& drawings, const rasm_rhino_path_drawing&
     });
 }
 
-auto draw(Path& path, CRhinoDisplayPipeline& pipeline, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error> {
+auto draw(Path& path, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {
     const ON_Xform2d placed = ON_Xform2d::TranslationTransformation(destination.x, destination.y);
     return values::present(pipeline.Engine(), values::Rhino_error::declined).transform([&](CRhinoDisplayEngine& engine) {
         path.fill.visit(values::Overloaded{
@@ -326,7 +326,7 @@ auto draw(Path& path, CRhinoDisplayPipeline& pipeline, const rasm_rhino_region& 
 
 // --- [PREVIEWS]
 
-auto zebra_of(const rasm_rhino_zebra_preview& settings) -> std::expected<CRhinoZebraAnalysisSettings, values::Rhino_error> {
+auto zebra_of(const rhino_zebra_preview& settings) -> std::expected<CRhinoZebraAnalysisSettings, values::Rhino_error> {
     CRhinoZebraAnalysisSettings zebra = CRhinoZebraAnalysisSettings::Default;
     zebra.m_stripe_direction = settings.vertical ? BYTE{1} : BYTE{0};
     zebra.m_show_isoparms = settings.isocurves ? BYTE{1} : BYTE{0};
@@ -336,7 +336,7 @@ auto zebra_of(const rasm_rhino_zebra_preview& settings) -> std::expected<CRhinoZ
     return zebra;
 }
 
-auto curvature_of(const rasm_rhino_curvature_preview& settings) -> std::expected<CRhinoCurvatureAnalysisSettings, values::Rhino_error> {
+auto curvature_of(const rhino_curvature_preview& settings) -> std::expected<CRhinoCurvatureAnalysisSettings, values::Rhino_error> {
     CRhinoCurvatureAnalysisSettings curvature = CRhinoCurvatureAnalysisSettings::Default;
     return values::enumerator_of(static_cast<decltype(curvature.m_style)>(settings.style)).transform([&](auto selected) {
         curvature.m_style = selected;
@@ -350,7 +350,7 @@ auto curvature_of(const rasm_rhino_curvature_preview& settings) -> std::expected
     });
 }
 
-auto draft_angle_of(const rasm_rhino_draft_angle_preview& settings) -> std::expected<CRhinoDraftAngleAnalysisSettings, values::Rhino_error> {
+auto draft_angle_of(const rhino_draft_angle_preview& settings) -> std::expected<CRhinoDraftAngleAnalysisSettings, values::Rhino_error> {
     CRhinoDraftAngleAnalysisSettings draft = CRhinoDraftAngleAnalysisSettings::Default;
     draft.SetAngleRangeDegrees(std::bit_cast<ON_Interval>(settings.degrees));
     draft.m_up = std::bit_cast<ON_3dVector>(settings.up);
@@ -360,7 +360,7 @@ auto draft_angle_of(const rasm_rhino_draft_angle_preview& settings) -> std::expe
 }
 
 template <typename Analysis>
-auto draw_preview(CRhinoDisplayPipeline& target, const rasm_rhino_preview& preview, const std::expected<Analysis, values::Rhino_error>& analysis, auto draw)
+auto draw_preview(CRhinoDisplayPipeline& target, const rhino_preview& preview, const std::expected<Analysis, values::Rhino_error>& analysis, auto draw)
     -> std::expected<void, values::Rhino_error> {
     const ON_Color tint = values::color_of(preview.color);
     return values::build_from(
@@ -378,7 +378,7 @@ auto draw_preview(CRhinoDisplayPipeline& target, const rasm_rhino_preview& previ
         values::mesh_parameters_of(preview.mesh_parameters));
 }
 
-auto outlined(const rasm_rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error> {
+auto outlined(const rhino_object& object) -> std::expected<std::reference_wrapper<const CRhinoObject>, values::Rhino_error> {
     return values::require(!ON_UuidIsNil(std::bit_cast<ON_UUID>(object.id)), values::Rhino_error::invalid).and_then([&object] { return values::object_of(object); });
 }
 
@@ -386,21 +386,21 @@ auto outlined(const rasm_rhino_object& object) -> std::expected<std::reference_w
 
 // --- [DRAWINGS]
 
-auto add_drawing(State& state, const rasm_rhino_drawing& drawing) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
-    return state.drawings.add([&](rasm_rhino_handle) {
+auto add_drawing(State& state, const rhino_drawing& drawing) -> std::expected<rhino_handle, values::Rhino_error> {
+    return state.drawings.add([&](rhino_handle) {
         return values::visit_enumerator(drawing.kind,
             values::Overloaded{
-                [&](magic_enum::enum_constant<rasm_rhino_drawing_kind_bitmap>) -> std::expected<Drawing, values::Rhino_error> { return bitmap_of(drawing.data.bitmap); },
-                [&](magic_enum::enum_constant<rasm_rhino_drawing_kind_path>) -> std::expected<Drawing, values::Rhino_error> { return path_of(state.drawings, drawing.data.path); }
+                [&](magic_enum::enum_constant<rhino_drawing_kind_bitmap>) -> std::expected<Drawing, values::Rhino_error> { return bitmap_of(drawing.data.bitmap); },
+                [&](magic_enum::enum_constant<rhino_drawing_kind_path>) -> std::expected<Drawing, values::Rhino_error> { return path_of(state.drawings, drawing.data.path); }
             });
     });
 }
 
-auto draw(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination) -> std::expected<void, values::Rhino_error> {
+auto draw(State& state, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {
     return state.drawings.find(drawing).and_then([&](Drawing& found) { return found.visit([&](auto& held) { return draw(held, pipeline, destination); }); });
 }
 
-auto draw_framed(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handle drawing, const rasm_rhino_region& destination, int border) -> std::expected<void, values::Rhino_error> {
+auto draw_framed(State& state, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination, int border) -> std::expected<void, values::Rhino_error> {
     return state.drawings.find(drawing).and_then([&](Drawing& found) {
         return found.visit(values::Overloaded{
             [&](Bitmap& bitmap) { return framed(bitmap, pipeline, destination, border); },
@@ -411,32 +411,32 @@ auto draw_framed(State& state, CRhinoDisplayPipeline& pipeline, rasm_rhino_handl
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rasm_rhino_status rasm_rhino_preview_draw(void* pipeline, const rasm_rhino_preview* preview) noexcept {
+extern "C" rhino_status rhino_preview_draw(void* pipeline, const rhino_preview* preview) noexcept {
     return values::boundary(
-        [](CRhinoDisplayPipeline& target, const rasm_rhino_preview& described) static {
+        [](CRhinoDisplayPipeline& target, const rhino_preview& described) static {
             return values::visit_enumerator(described.kind,
                 values::Overloaded{
-                    [&](magic_enum::enum_constant<rasm_rhino_preview_kind_zebra>) -> std::expected<void, values::Rhino_error> {
+                    [&](magic_enum::enum_constant<rhino_preview_kind_zebra>) -> std::expected<void, values::Rhino_error> {
                         return draw_preview(
                             target, described, zebra_of(described.data.zebra), [](CRhinoDisplayPipeline& host, const auto&... arguments) static { host.DrawZebraPreview(arguments...); });
                     },
-                    [&](magic_enum::enum_constant<rasm_rhino_preview_kind_curvature>) -> std::expected<void, values::Rhino_error> {
+                    [&](magic_enum::enum_constant<rhino_preview_kind_curvature>) -> std::expected<void, values::Rhino_error> {
                         return draw_preview(
                             target, described, curvature_of(described.data.curvature), [](CRhinoDisplayPipeline& host, const auto&... arguments) static { host.DrawCurvaturePreview(arguments...); });
                     },
-                    [&](magic_enum::enum_constant<rasm_rhino_preview_kind_draft_angle>) -> std::expected<void, values::Rhino_error> {
+                    [&](magic_enum::enum_constant<rhino_preview_kind_draft_angle>) -> std::expected<void, values::Rhino_error> {
                         return draw_preview(target, described, draft_angle_of(described.data.draft_angle), [](CRhinoDisplayPipeline& host, const auto&... arguments) static {
                             host.DrawDraftAnglePreview(arguments...);
                         });
                     },
-                    [&](magic_enum::enum_constant<rasm_rhino_preview_kind_silhouette>) -> std::expected<void, values::Rhino_error> {
-                        const rasm_rhino_silhouette_preview& settings = described.data.silhouette;
+                    [&](magic_enum::enum_constant<rhino_preview_kind_silhouette>) -> std::expected<void, values::Rhino_error> {
+                        const rhino_silhouette_preview& settings = described.data.silhouette;
                         return outlined(described.object).and_then([&](const CRhinoObject& object) {
                             return values::require(target.DrawSilhouette(&object, settings.thickness, values::color_of(described.color), settings.pattern), values::Rhino_error::declined);
                         });
                     },
-                    [&](magic_enum::enum_constant<rasm_rhino_preview_kind_technical_wires>) -> std::expected<void, values::Rhino_error> {
-                        const rasm_rhino_technical_preview& settings = described.data.technical_wires;
+                    [&](magic_enum::enum_constant<rhino_preview_kind_technical_wires>) -> std::expected<void, values::Rhino_error> {
+                        const rhino_technical_preview& settings = described.data.technical_wires;
                         return values::build_from(
                             [&](const CRhinoObject& object, CRhinoDisplayEngine& engine) {
                                 engine.DrawTechnicalWires(object, values::color_of(described.color), settings.border, settings.silhouette, settings.crease);

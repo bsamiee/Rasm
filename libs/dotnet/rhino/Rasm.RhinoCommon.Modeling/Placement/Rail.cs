@@ -18,10 +18,15 @@ public closed record Alignment {
 
     internal Fin<Seq<Plane>> Frames(Curve path, Seq<double> at)
         => this switch {
-            Freeform => Minimized(path, at),
+            Freeform => at switch {
+                [] => Seq<Plane>(),
+                [var only] => Fault.Unless(path.PerpendicularFrameAt(only, out Plane frame), RhinoReason.Declined, only).Map(_ => Seq(frame)),
+                _ when path.IsClosed => Looped(path, at),
+                _ => Railed(path, at, None),
+            },
             Frenet => Products.Each(at, (t, index) =>
                 Fault.Unless(path.FrameAt(t, out Plane frame), RhinoReason.Declined, t, index).Map(_ => new Plane(frame.Origin, frame.YAxis, frame.ZAxis))),
-            Roadlike { Up: var up } => Railed(path, at, up),
+            Roadlike { Up: var up } => Fault.Unless(up.Unitize(), RhinoReason.Invalid, up).Bind(_ => Railed(path, at, up)),
             Surface { Trim.Face: var face } => Products.Each(at.Map(t => (Point: path.PointAt(t), Tangent: path.TangentAt(t))), (ray, index) =>
                 from normal in Fault.Unless(face.ClosestPoint(ray.Point, out double u, out double v), RhinoReason.Declined, ray.Point, index).Map(_ => face.NormalAt(u, v))
                 let side = Vector3d.CrossProduct(ray.Tangent, normal)
@@ -29,23 +34,19 @@ public closed record Alignment {
                 select new Plane(ray.Point, normal, side)),
         };
 
-    private static Fin<Seq<Plane>> Minimized(Curve path, Seq<double> at)
-        => at switch {
-            [] => Seq<Plane>(),
-            _ when path.IsClosed && at[^1] < path.Domain.T1 => Looped(path, at, at[0] > path.Domain.T0 ? path.Domain.T0.Cons(at) : at),
-            [var only] => Fault.Unless(path.PerpendicularFrameAt(only, out Plane frame), RhinoReason.Declined, only).Map(_ => Seq(frame)),
-            _ => Railed(path, at, None),
-        };
-
-    private static Fin<Seq<Plane>> Looped(Curve path, Seq<double> at, Seq<double> loop)
-        => from frames in Railed(path, loop.Add(path.Domain.T1), None)
-           let residual = Turn(frames[^1], frames[0])
-           select frames.Init.Skip(loop.Count - at.Count).Map((frame, index) => Spun(frame, residual * path.Domain.NormalizedParameterAt(at[index]))).Strict();
+    private static Fin<Seq<Plane>> Looped(Curve path, Seq<double> at) {
+        Interval domain = path.Domain;
+        int skip = at[0] > domain.T0 ? 1 : 0;
+        Seq<double> loop = skip is 0 ? at : domain.T0.Cons(at);
+        return from frames in Railed(path, at[^1] < domain.T1 ? loop.Add(domain.T1) : loop, None)
+               let residual = Turn(frames[^1], frames[0])
+               select at.Map((parameter, index) => Spun(frames[index + skip], residual * domain.NormalizedParameterAt(parameter))).Strict();
+    }
 
     private static Fin<Seq<Plane>> Railed(Curve path, Seq<double> at, Option<Vector3d> up) {
         using NurbsCurve? converted = path is NurbsCurve ? null : path.ToNurbsCurve();
         return from nurbs in Conversions.Required(path as NurbsCurve ?? converted)
-               from parameters in Products.Each(at, (t, index) =>
+               from parameters in path is NurbsCurve ? Fin.Succ(at) : Products.Each(at, (t, index) =>
                    Fault.Unless(path.GetNurbsFormParameterFromCurveParameter(t, out double parameter), RhinoReason.Declined, t, index).Map(_ => parameter))
                let frames = up.Match(Some: normal => nurbs.CreatePlanarRailFrames(parameters, normal), None: () => nurbs.CreateRailFrames(parameters))
                from whole in Fault.Unless(frames.Length == at.Count, RhinoReason.Declined, (Frames: frames.Length, Stations: at.Count))
@@ -56,16 +57,14 @@ public closed record Alignment {
 
     internal static double Turn(Plane from, Plane to) => Math.Atan2(to.ZAxis * Vector3d.CrossProduct(from.XAxis, to.XAxis), from.XAxis * to.XAxis);
 
-    internal static Plane Spun(Plane frame, double angle) {
-        (double sin, double cos) = double.SinCos(angle);
-        return frame with { XAxis = cos * frame.XAxis + sin * frame.YAxis, YAxis = cos * frame.YAxis - sin * frame.XAxis };
-    }
+    internal static Plane Spun(Plane frame, double angle) => frame.Rotate(angle, frame.ZAxis) ? frame : Plane.Unset;
 }
 
 public sealed record Rail(Curve Path) {
     public Alignment Alignment { get; init; } = new Alignment.Freeform();
 
-    public static Fin<Rail> Along(BrepEdge edge) => Conversions.Required(toSeq(edge.TrimIndices()).Head, subject: edge.ComponentIndex()).Map(trim => Along(edge.Brep.Trims[trim]));
+    public static Fin<Rail> Along(BrepEdge edge) => Conversions.Required(toSeq(edge.TrimIndices()).Head, subject: edge.ComponentIndex()).Bind(trim => Along(edge.Brep.Trims[trim]));
 
-    public static Rail Along(BrepTrim trim) => new(trim.Edge) { Alignment = new Alignment.Surface(trim) };
+    public static Fin<Rail> Along(BrepTrim trim)
+        => Conversions.Required(trim.Edge, subject: trim.ComponentIndex()).Map(edge => new Rail(edge) { Alignment = new Alignment.Surface(trim) });
 }

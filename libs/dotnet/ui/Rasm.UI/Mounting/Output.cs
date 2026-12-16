@@ -65,12 +65,15 @@ internal sealed record Turn : Monoid<Turn> {
         (Option<TextSession> Was, Option<TextSession> Now) entering, (Option<Key> Was, Option<Key> Now) keyed, Wake wake) {
         bool shown = laid.Stage.Activity != Activity.Hidden;
         bool revealed = prior.Stage.Activity == Activity.Hidden && shown;
-        HashMap<Key, MountedPane> was = toHashMap(panes.Was.Map(static pane => (pane.Pane, pane)));
-        HashSet<Key> kept = toHashSet(panes.Now.Map(static pane => pane.Pane));
-        Seq<Key> gone = toSeq(was.Keys).Filter(pane => !kept.Contains(pane)).Strict();
-        Seq<PaneTree> fresh = laid.Frames.Choose(frame => laid.Trees.Find(frame.Pane)).Filter(tree => !prior.Trees.Find(tree.Pane).Exists(held => ReferenceEquals(held, tree))).Strict();
+        HashMap<Key, PanePlane> planes = toHashMap(panes.Now.Map(static pane => (pane.Pane, pane.Plane)));
+        HashMap<Key, MountedPane> was = toHashMap(panes.Was.Filter(pane => planes.Find(pane.Pane).Exists(plane => plane == pane.Plane)).Map(static pane => (pane.Pane, pane)));
+        Seq<Key> gone = panes.Was.Map(static pane => pane.Pane).Filter(pane => !planes.ContainsKey(pane)).Strict();
+        Seq<Key> replaced = panes.Was.Map(static pane => pane.Pane).Filter(pane => planes.ContainsKey(pane) && !was.ContainsKey(pane)).Strict();
+        Seq<PaneTree> fresh = laid.Frames.Choose(frame => laid.Trees.Find(frame.Pane))
+            .Filter(tree => !was.ContainsKey(tree.Pane) || !prior.Trees.Find(tree.Pane).Exists(held => ReferenceEquals(held, tree))).Strict();
         Seq<PaneChange> changes =
-            panes.Now.Filter(pane => !was.ContainsKey(pane.Pane)).Map(static PaneChange (pane) => new PaneChange.Opened(pane.Pane, pane.Plane))
+            replaced.Map(static PaneChange (pane) => new PaneChange.Closed(pane))
+            + panes.Now.Filter(pane => !was.ContainsKey(pane.Pane)).Map(static PaneChange (pane) => new PaneChange.Opened(pane.Pane, pane.Plane))
             + panes.Now.Filter(pane => was.Find(pane.Pane).ForAll(held => (held.Region, held.Frame, held.Clip, held.Opacity) != (pane.Region, pane.Frame, pane.Clip, pane.Opacity)))
                 .Map(static PaneChange (pane) => new PaneChange.Moved(pane.Pane, pane.Region, pane.Frame, pane.Clip, pane.Opacity))
             + panes.Now.Filter(pane => was.Find(pane.Pane).ForAll(held => held.Backdrops != pane.Backdrops)).Map(static PaneChange (pane) => new PaneChange.Backed(pane.Pane, pane.Backdrops))
@@ -86,24 +89,24 @@ internal sealed record Turn : Monoid<Turn> {
                 }),
                 false => [],
             }
-            + fresh.Filter(tree => prior.Trees.Find(tree.Pane).Map(static held => held.Placed).IfNone([]) != tree.Placed)
+            + fresh.Filter(tree => !was.ContainsKey(tree.Pane) || prior.Trees.Find(tree.Pane).Map(static held => held.Placed).IfNone([]) != tree.Placed)
                 .Map(static PaneChange (tree) => new PaneChange.Placed(tree.Pane, tree.Placed))
-            + laid.Frames.Choose(frame => laid.Spoken.Find(frame.Pane).Map(tree => (frame.Pane, Tree: tree, Prior: prior.Spoken.Find(frame.Pane), Notices: Noticed.Find(frame.Pane).IfNone([]))))
+            + laid.Frames.Choose(frame => laid.Spoken.Find(frame.Pane).Map(tree => (frame.Pane, Tree: tree, Prior: prior.Spoken.Find(frame.Pane).Filter(_ => was.ContainsKey(frame.Pane)), Notices: Noticed.Find(frame.Pane).IfNone([]))))
                 .Choose(held => (held.Prior.Exists(before => ReferenceEquals(before, held.Tree)), held.Notices.IsEmpty) switch {
                     (true, true) => Option<PaneChange>.None,
                     (true, false) => Some<PaneChange>(new PaneChange.Spoken(held.Pane, held.Tree, held.Notices)),
                     (false, _) => Some<PaneChange>(new PaneChange.Spoken(held.Pane, held.Tree,
                         AccessibilityNotice.Between(held.Pane, held.Prior.IfNone(AccessibilityTree.Empty), held.Tree, laid.Theme.Host.Format) + held.Notices)),
                 })
-            + (cursor.Now == cursor.Was) switch {
+            + (cursor.Now == cursor.Was && replaced.IsEmpty) switch {
                 true => [],
                 false => Seq<PaneChange>(new PaneChange.Pointing(cursor.Now)),
             }
-            + (entering.Now == entering.Was) switch {
+            + (entering.Now == entering.Was && (entering.Now.IsNone || replaced.IsEmpty)) switch {
                 true => [],
                 false => Seq<PaneChange>(new PaneChange.Entering(entering.Now)),
             }
-            + (keyed.Now == keyed.Was) switch {
+            + (keyed.Now == keyed.Was && !keyed.Now.Exists(key => replaced.Exists(held => held == key))) switch {
                 true => [],
                 false => Seq<PaneChange>(new PaneChange.Focused(keyed.Now)),
             }
@@ -114,11 +117,13 @@ internal sealed record Turn : Monoid<Turn> {
 
     private static Seq<TouchShape> Touching(PaneTree tree)
         => tree.Index.Values.ToSeq()
-            .Filter(layout => layout.HasBackground && !layout.Path.Inits.Exists(prefix => prefix.Count > 0 && prefix.Count < layout.Path.Count && tree.Index.Find(prefix).Exists(static above => above.HasBackground)))
-            .Choose(layout => from frame in tree.Frame(layout.Path)
-                              let inner = layout.Preorder
-                              let menu = inner.Exists(static held => !held.View.Behavior.Menu.IsEmpty || held.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held })
-                              let scroll = inner.Exists(static held => held.View.Case<View.Scroll>().IsSome || held.View.Behavior.Part.Exists(static part => part is Part.Navigate))
-                              let zoom = inner.Exists(static held => held.View.Behavior.Part.Exists(static part => part is Part.Navigate))
-                              select new TouchShape(frame, layout.Corners, Touches.Press | (menu ? Touches.Menu : Touches.None) | (scroll ? Touches.Scroll : Touches.None) | (zoom ? Touches.Magnify : Touches.None)));
+            .Filter(layout => Interactive(layout) && !layout.Path.Inits.Exists(prefix => prefix.Count > 0 && prefix.Count < layout.Path.Count && tree.Index.Find(prefix).Exists(Interactive)))
+            .Choose(layout => tree.Visible(layout.Path).Map(frame => new TouchShape(frame, layout.Corners, layout.Preorder.Fold(Touches.Press, static (flags, node) =>
+                flags | (!node.View.Behavior.Menu.IsEmpty || node.View is View.Opening { Trigger: Trigger.Secondary or Trigger.Held }
+                    || node.View.Behavior.Part.Exists(static part => part is Part.Press { Secondary.IsSome: true }) ? Touches.Menu : Touches.None)
+                    | (node.View.Behavior.Part.Exists(static part => part is Part.Navigate) ? Touches.Scroll | Touches.Magnify
+                        : node.View.Case<View.Scroll>().IsSome ? Touches.Scroll : Touches.None)))));
+
+    private static bool Interactive(LayoutNode node)
+        => node.HasBackground || node.View.Behavior.Part.IsSome || node.View.Behavior.Drop.IsSome || !node.View.Behavior.Menu.IsEmpty || node.View is View.Opening;
 }

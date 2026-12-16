@@ -24,17 +24,17 @@ namespace Rasm.RhinoCommon.Render.Frames;
 [Flags]
 public enum OverlayFeatures {
     None = 0,
-    Points = (int)rasm_rhino_overlay_features_flags.points,
-    Lights = (int)rasm_rhino_overlay_features_flags.lights,
-    MeshWires = (int)rasm_rhino_overlay_features_flags.mesh_wires,
-    Isocurves = (int)rasm_rhino_overlay_features_flags.isocurves,
-    Edges = (int)rasm_rhino_overlay_features_flags.edges,
-    Text = (int)rasm_rhino_overlay_features_flags.text,
-    Curves = (int)rasm_rhino_overlay_features_flags.curves,
-    Annotations = (int)rasm_rhino_overlay_features_flags.annotations,
-    SubDWires = (int)rasm_rhino_overlay_features_flags.subd_wires,
-    SectionFill = (int)rasm_rhino_overlay_features_flags.section_fill,
-    SectionBoundary = (int)rasm_rhino_overlay_features_flags.section_boundary,
+    Points = (int)rhino_overlay_features_flags.points,
+    Lights = (int)rhino_overlay_features_flags.lights,
+    MeshWires = (int)rhino_overlay_features_flags.mesh_wires,
+    Isocurves = (int)rhino_overlay_features_flags.isocurves,
+    Edges = (int)rhino_overlay_features_flags.edges,
+    Text = (int)rhino_overlay_features_flags.text,
+    Curves = (int)rhino_overlay_features_flags.curves,
+    Annotations = (int)rhino_overlay_features_flags.annotations,
+    SubDWires = (int)rhino_overlay_features_flags.subd_wires,
+    SectionFill = (int)rhino_overlay_features_flags.section_fill,
+    SectionBoundary = (int)rhino_overlay_features_flags.section_boundary,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -185,10 +185,10 @@ public closed record OverlayFormat {
             Rgba or Coverage => None,
         };
 
-    internal rasm_rhino_overlay_format Native
+    internal rhino_overlay_format Native
         => this switch {
-            Rgba or Over => rasm_rhino_overlay_format.rgba,
-            Coverage => rasm_rhino_overlay_format.coverage,
+            Rgba or Over => rhino_overlay_format.rgba,
+            Coverage => rhino_overlay_format.coverage,
         };
 }
 
@@ -203,15 +203,15 @@ public static class FrameOverlay {
             .Bracket()
             .OnMainThread;
 
-    private static unsafe rasm_rhino_status Drawn(RhinoDoc doc, ViewInfo view, Guid displayMode, OverlayFeatures features, OverlayFormat format, rasm_rhino_pixels* pixels) {
-        rasm_rhino_render_overlay overlay = new() {
+    private static unsafe rhino_status Drawn(RhinoDoc doc, ViewInfo view, Guid displayMode, OverlayFeatures features, OverlayFormat format, rhino_pixels* pixels) {
+        rhino_render_overlay overlay = new() {
             view = RenderFrame.Viewed(view),
             mode = displayMode,
             document = doc.RuntimeSerialNumber,
-            features = (rasm_rhino_overlay_features_flags)features,
+            features = (rhino_overlay_features_flags)features,
             format = format.Native,
             combines = format is OverlayFormat.Over,
         };
-        return HostNative.rasm_rhino_render_overlay_read(&overlay, pixels);
+        return HostNative.rhino_render_overlay_read(&overlay, pixels);
     }
 }

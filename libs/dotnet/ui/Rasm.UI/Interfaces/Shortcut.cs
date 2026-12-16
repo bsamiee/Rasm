@@ -36,6 +36,12 @@ public closed record Shortcut(KeyName Key) {
 
     public override int GetHashCode() => HashCode.Combine(EqualityContract, Modifiers, Typed);
 
+    internal Seq<(KeyName Key, KeyModifiers Modifiers)> Sequence
+        => this switch {
+            Pressed { Then: var then } => [(Typed, Modifiers), .. then.ToSeq().Bind(static next => next.Sequence)],
+            Held => [(Typed, Modifiers)],
+        };
+
     internal bool Struck(KeyName key, KeyModifiers modifiers) => modifiers == Modifiers && Canonical(key) == Typed;
 
     internal static KeyName Canonical(KeyName key)

@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
 using Rhino;
 using Rhino.DocObjects;
-using Rhino.FileIO;
 using Rhino.Render;
 using Xunit;
 
@@ -30,8 +29,7 @@ public sealed class ContentTests(Fixtures fixtures) {
             })
             from resolved in Contents.Resolve(doc, RenderContentKind.Material, source)
             let id = resolved.Id
-            from options in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false })
-            from written in Products.Accepted(() => doc.Write3dmFile(model, options))
+            from written in RhinoHost.Write(doc, model)
             select id));
         await RhinoHost.RunAsync(IO.lift(() => {
             using RhinoDoc reopened = RhinoDoc.OpenHeadless(model);
@@ -39,6 +37,27 @@ public sealed class ContentTests(Fixtures fixtures) {
             Assert.False(restored.Hidden);
             Assert.False(restored.IsHiddenByAutoDelete);
         }).OnMainThread);
+    }
+
+    [Fact]
+    public async Task EvaluatingAPlacedTextureUndoesTheObjectTransformBeforeNormalizingTheMappingBox() {
+        MappingFrame frame = new(Plane.WorldXY, new Interval(-2, 6), new Interval(1, 5), new Interval(-3, 3), Capped: false);
+        Transform local = Transform.Translation(12, -7, 0) * Transform.Rotation(Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin);
+        TexturePlacement placement = new(1, new TextureShape.Planar(frame)) { Local = Some(local) };
+        var samples = await RhinoHost.RunAsync(placement.Evaluate([
+            (new Point3d(9, -7, 0), Vector3d.ZAxis),
+            (new Point3d(8, -3, 0), Vector3d.ZAxis),
+        ]).OnMainThread);
+
+        Assert.Collection(samples,
+            first => {
+                Assert.Equal(0.25d, first.Texture.X, RhinoMath.ZeroTolerance);
+                Assert.Equal(0.5d, first.Texture.Y, RhinoMath.ZeroTolerance);
+            },
+            second => {
+                Assert.Equal(0.75d, second.Texture.X, RhinoMath.ZeroTolerance);
+                Assert.Equal(0.75d, second.Texture.Y, RhinoMath.ZeroTolerance);
+            });
     }
 
     [Fact]

@@ -30,6 +30,28 @@ public sealed class CaptureTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task ACancelledStreamEncoderClosesBothOpenedStreamsAndNeverOpensTheThird() {
+        using MemoryStream first = new();
+        using MemoryStream second = new();
+        MemoryStream[] streams = [first, second];
+        Atom<Seq<int>> opened = Atom(Seq<int>());
+        PictureSource pictures = new PictureSource.Made(Seq(3, 5, 7).Map(static width => IO.lift(() => new Bitmap(width, 1))));
+        CaptureDestination.Streams target = new(index => opened.SwapIO(prior => prior.Add(index)).Map<Stream>(_ => streams[index]));
+        CaptureOutput output = new CaptureOutput.Pictures(IterableNE.singleton(pictures), FileExtension.Create(".png"), (bitmap, _, stream) =>
+            bitmap.Width == 5 ? IO.fail<Unit>(Errors.Cancelled) : IO.lift(() => bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png)));
+
+        Error failure = await RhinoHost.Headless(doc => Captures.Save(doc, output, target)).RequireFailureAsync();
+
+        Assert.True(Errors.Cancelled.Is(failure));
+        Assert.Equal(Seq(0, 1), opened.Value);
+        Assert.All(streams, static stream => Assert.False(stream.CanWrite));
+        using MemoryStream encoded = new(first.ToArray());
+        using Bitmap image = new(encoded);
+        Assert.Equal(new Size(3, 1), image.Size);
+        Assert.Empty(second.ToArray());
+    }
+
+    [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AFailedCleanCaptureRestoresTheActiveDetailAndOnlyTheOriginalSelection() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
@@ -45,12 +67,12 @@ public sealed class CaptureTests(Fixtures fixtures) {
         ViewportSet views = new ViewportSet.Every(ViewTypeFilter.Page, Details: true);
         IO<Unit> interrupted = IO.lift(() => {
             Assert.Equal(Guid.Empty, page.ActiveDetailId);
-                    Assert.Empty(doc.Objects.GetSelectedObjects(true, false));
+            Assert.Empty(doc.Objects.GetSelectedObjects(true, false));
         }) >> IO.fail<Unit>(Fault.Of(RhinoReason.Declined, detail));
         await Expect.FailReasonAsync(Captures.Clean(doc, views, interrupted).OnMainThread, RhinoReason.Declined);
         await RhinoHost.RunAsync(IO.lift(() => {
             Assert.Equal(detail, page.ActiveDetailId);
-            Assert.Equal(selected, Assert.Single(doc.Objects.GetSelectedObjects(includeLights: true, includeGrips: false)).Id);
+            Assert.Equal(selected, Assert.Single(doc.Objects.GetSelectedObjects(true, false)).Id);
         }).OnMainThread);
     }
 }

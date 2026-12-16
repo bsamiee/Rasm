@@ -1,0 +1,55 @@
+using System.Runtime.InteropServices;
+using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Objects;
+using Rhino.DocObjects;
+using Xunit;
+
+namespace Rasm.RhinoCommon.Documents.Tests.Objects;
+
+[Guid("b82732ea-de4c-47c3-8902-83552d9e6bf0")]
+public sealed class StationPoint : DefinedPointObject<StationPoint, int>, IDefined<CustomObjectDefinition<int>> {
+    public StationPoint() { }
+
+    private StationPoint(Point point) : base(point) { }
+
+    public static CustomObjectDefinition<int> Definition { get; } = new(
+        DictionaryCodec.Json<int>(nameof(StationPoint), 1),
+        static (_, distance) => IO.lift<GeometryBase>(() => new Point(new Point3d(distance, 0, 0))),
+        static (distance, motion) => checked((int)(motion * new Point3d(distance, 0, 0)).X)) {
+        Shell = static geometry => geometry is Point point ? Fin.Succ<RhinoObject>(new StationPoint(point)) : Fault.Of(RhinoReason.Mismatched, geometry),
+    };
+}
+
+public sealed class CustomObjectsTests {
+    [Fact]
+    public async Task SelectionPrioritizesTheTouchedStationAndSkipsUnrelatedGeometryWithoutAttachingData() {
+        CustomObjectDefinition<int> definition = StationPoint.Definition;
+        (Seq<int> distances, int before, int after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from first in definition.Add(doc, 17)
+            from touched in definition.Add(doc, 23)
+            let other = doc.Objects.AddPoint(Point3d.Origin)
+            let ordinary = doc.Objects.FindId(other).Geometry
+            let count = ordinary.UserData.Count
+            from selected in Products.Accepted(() => doc.Objects.Select(new[] { first, other, touched }) == 3)
+            from read in definition.Selected(doc, touched).Read
+            select (read, count, ordinary.UserData.Count)));
+
+        Assert.Equal([23, 17], distances.ToArray());
+        Assert.Equal(before, after);
+    }
+
+    [Fact]
+    public async Task EditingAStationRebuildsItsGeometryUnderTheSameIdAndUndoRestoresTheOldLocation() {
+        CustomObjectDefinition<int> definition = StationPoint.Definition;
+        (Point3d moved, Point3d restored) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from id in definition.Add(doc, 17)
+            from edited in Commits.Commit(doc, nameof(StationPoint), definition.Edit(doc, doc.Objects.FindId(id), static value => value + 6), new Redraw.Silent())
+            let location = Assert.IsType<Point>(doc.Objects.FindId(id).Geometry).Location
+            from undone in Products.Accepted(doc.Undo)
+            select (location, Assert.IsType<Point>(doc.Objects.FindId(id).Geometry).Location)));
+
+        Assert.Equal((new Point3d(23, 0, 0), new Point3d(17, 0, 0)), (moved, restored));
+    }
+}

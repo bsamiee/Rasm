@@ -1,61 +1,82 @@
+using System.ComponentModel;
 using System.Diagnostics.Metrics;
 using System.Globalization;
 using BenchmarkDotNet.Diagnosers;
+using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
 internal readonly record struct Completion(double GpuSeconds, double ScheduleSeconds);
 
-public sealed class MetalGpuDiagnoser : CaseDiagnoser, IDisposable {
-    private static readonly Atom<Option<MetalGpuDiagnoser>> s_active = Atom(Option<MetalGpuDiagnoser>.None);
-    private readonly Lazy<CommandBuffers> _buffers;
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    public MetalGpuDiagnoser(TimeProvider clock) {
-        _buffers = new Lazy<CommandBuffers>(() => new CommandBuffers(clock));
-        _ = s_active.Swap(held => held.IsNone ? Some(this) : throw new InvalidOperationException("A Metal benchmark session is already collecting GPU measurements."));
+public static class MetalGpuDiagnoser {
+    public static void ExpectCommandBuffers(int count = 1) => MetalGpuCollector.Expect(count);
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class MetalGpuCollector : CaseDiagnoser, IDisposable {
+    private static readonly Atom<Option<MetalGpuCollector>> s_active = Atom(Option<MetalGpuCollector>.None);
+
+    internal MetalGpuCollector(TimeProvider clock) : base(nameof(MetalGpuDiagnoser)) {
+        Buffers = new CommandBuffers(clock);
         try {
-            _ = Buffers;
+            _ = s_active.Swap(held => held.IsNone ? Some(this) : throw new InvalidOperationException("A Metal benchmark session is already collecting GPU measurements."));
         } catch {
-            Dispose();
+            Buffers.Dispose();
             throw;
         }
     }
 
-    internal static MetalGpuDiagnoser Active
-        => s_active.Value.IfNone(static () => throw new InvalidOperationException("No Metal benchmark session is collecting GPU measurements."));
+    internal CommandBuffers Buffers { get; }
 
-    internal CommandBuffers Buffers => _buffers.Value;
+    internal static CommandBuffers Active
+        => s_active.Value.Map(static collector => collector.Buffers).IfNone(static () => throw new InvalidOperationException("No Metal benchmark session is collecting GPU measurements."));
 
-    public static void ExpectCommandBuffers(int count = 1) => Active.Buffers.Expect(count);
+    internal static void Expect(int count) => _ = s_active.Value.Iter(active => active.Buffers.Expect(count));
 
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => new(typeof(MetalGpuHandler), serializedConfig: null);
 
     public void Dispose() {
         try {
-            _ = (_buffers.IsValueCreated ? Some(Buffers) : None).Iter(static buffers => buffers.Dispose());
+            Buffers.Dispose();
         } finally {
             _ = s_active.Swap(held => held.Filter(active => !ReferenceEquals(active, this)));
         }
     }
 }
 
-public sealed class MetalGpuHandler : IterationHandler<long> {
-    private readonly CommandBuffers _buffers = MetalGpuDiagnoser.Active.Buffers;
+[EditorBrowsable(EditorBrowsableState.Never)]
+public sealed class MetalGpuHandler : IInProcessDiagnoserHandler, IDisposable {
+    private readonly CommandBuffers _buffers = MetalGpuCollector.Active;
+    private readonly IterationRecorder<long> _recorder;
     private (long Expected, long Failures) _base;
 
-    protected override Fin<long> Mark() => _buffers.Expected;
+    public MetalGpuHandler() => _recorder = new(() => _buffers.Expected, ClosedAsync, OpenedAsync);
 
-    private protected override async ValueTask OpenedAsync(CancellationToken cancellationToken) {
+    public void Initialize(string? serializedConfig) { }
+
+    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken)
+        => _recorder.HandleAsync(signal, cancellationToken);
+
+    public string SerializeResults() => _recorder.SerializeResults();
+
+    public void Dispose() => _recorder.Dispose();
+
+    private async ValueTask OpenedAsync(CancellationToken cancellationToken) {
         (long expected, long failures, _) = await _buffers.DrainedAsync(cancellationToken).ConfigureAwait(false);
         _base = (expected, failures);
     }
 
-    private protected override async ValueTask<CaseReading> ClosedAsync(Seq<(long Start, long Stop, long Operations)> windows, CancellationToken cancellationToken) {
+    private async ValueTask<CaseReading> ClosedAsync(Seq<(long Start, long Stop, long Operations)> windows, CancellationToken cancellationToken) {
         (long expected, long failures, Seq<Completion> completions) = await _buffers.DrainedAsync(cancellationToken).ConfigureAwait(false);
         DigestValidator.RequireEqual("Completed command buffers during the actual stage", expected - _base.Expected, (long)completions.Count);
         return (failures - _base.Failures, windows.Count(static window => window.Stop <= window.Start)) switch {
-            (> 0L and var failed, _) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"{failed} Metal command buffers failed during the actual stage.")),
+            ( > 0L and var failed, _) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"{failed} Metal command buffers failed during the actual stage.")),
             (_, var idle) when idle == windows.Count => new CaseReading(),
             (_, > 0) => throw new InvalidDataException("An actual iteration committed no command buffer it reported through ExpectCommandBuffers, while others did."),
             _ => new CaseReading()
@@ -80,44 +101,6 @@ internal sealed class CommandBuffers : IDisposable {
     private long _failures;
     private Seq<Completion> _completions = [];
     private (long Target, TaskCompletionSource Reached)? _waiter;
-
-    internal long Expected => Interlocked.Read(ref _expected);
-
-
-    internal void Expect(int count) {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
-        _ = Interlocked.Add(ref _expected, count);
-    }
-
-    internal async ValueTask<(long Expected, long Failures, Seq<Completion> Completions)> DrainedAsync(CancellationToken cancellationToken) {
-        long target = Expected;
-        TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        lock (_gate) {
-            _waiter = _completed < target ? (target, reached) : null;
-            _ = _waiter is null && reached.TrySetResult();
-        }
-
-        try {
-            await reached.Task.WaitAsync(s_drainTimeout, _clock, cancellationToken).ConfigureAwait(false);
-        } catch (TimeoutException error) {
-            throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Metal completions stopped at {Completed} of {target} expected command buffers."), error);
-        } finally {
-            lock (_gate)
-                _waiter = _waiter is { Reached: var pending } && pending == reached ? null : _waiter;
-        }
-
-        lock (_gate) {
-            (Seq<Completion> taken, _completions, _completed) = (_completions, Seq<Completion>(), target);
-            return (target, Interlocked.Read(ref _failures), taken);
-        }
-    }
-
-    private long Completed {
-        get {
-            lock (_gate)
-                return _completed;
-        }
-    }
 
     internal CommandBuffers(TimeProvider clock) {
         _clock = clock;
@@ -144,6 +127,40 @@ internal sealed class CommandBuffers : IDisposable {
         _listener.SetMeasurementEventCallback<double>(static (_, value, _, state) => (state as Action<double>)?.Invoke(value));
         _listener.SetMeasurementEventCallback<long>(static (_, value, _, state) => (state as Action<long>)?.Invoke(value));
         _listener.Start();
+    }
+
+    internal long Expected => Interlocked.Read(ref _expected);
+
+    internal void Expect(int count) {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
+        _ = Interlocked.Add(ref _expected, count);
+    }
+
+    internal async ValueTask<(long Expected, long Failures, Seq<Completion> Completions)> DrainedAsync(CancellationToken cancellationToken) {
+        long target = Expected;
+        TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate) {
+            _waiter = _completed < target ? (target, reached) : null;
+            _ = _waiter is null && reached.TrySetResult();
+        }
+
+        try {
+            await reached.Task.WaitAsync(s_drainTimeout, _clock, cancellationToken).ConfigureAwait(false);
+        } catch (TimeoutException error) {
+            long completed;
+            lock (_gate)
+                completed = _completed;
+
+            throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"Metal completions stopped at {completed} of {target} expected command buffers."), error);
+        } finally {
+            lock (_gate)
+                _waiter = _waiter is { Reached: var pending } && pending == reached ? null : _waiter;
+        }
+
+        lock (_gate) {
+            (Seq<Completion> taken, _completions, _completed) = (_completions, Seq<Completion>(), target);
+            return (target, Interlocked.Read(ref _failures), taken);
+        }
     }
 
     public void Dispose() {

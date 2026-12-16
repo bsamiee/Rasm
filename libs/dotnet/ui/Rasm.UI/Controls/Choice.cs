@@ -21,6 +21,8 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
     public Option<Seq<T>> Offered { get; init; }
     public Func<T, Item<T>> Face { get; init; } = static value => Item.Named(unit, value);
     public Option<Bound<string>> Query { get; init; }
+    public Search Find { get; init; } = Search.Everything;
+    public Option<Key> Hover { get; init; }
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
     // --- [DRAWING]
@@ -55,40 +57,18 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
                     Face = Face,
                 },
             Chosen<T>.One or Chosen<T>.Many => Form.Match(
-                Some: form => form.Switch(
+                Some: form => form.SwitchPartially(
                     shown,
-                    lever: Collapsible,
-                    check: Collapsible,
-                    button: Collapsible,
-                    bar: Collapsible,
-                    scrub: Collapsible,
-                    stepper: Collapsible,
-                    dial: Collapsible,
-                    meter: Collapsible,
-                    gauge: Collapsible,
-                    pad: Collapsible,
-                    sphere: Collapsible,
+                    @default: static (held, _) => Collapsible(held),
                     menu: static held => held.Choice.Menu(held.Choose, held.Offered, held.Keyed, held.Context),
                     radio: static held => held.Choice.Radio(held.Choose, held.Offered),
-                    ring: static held => held.Choice.Ring(held.Choose, held.Offered),
-                    wheel: Collapsible,
-                    swatches: Collapsible,
-                    entry: Collapsible,
-                    paragraph: Collapsible,
-                    search: Collapsible,
-                    secret: Collapsible,
-                    code: Collapsible,
-                    tokens: Collapsible,
-                    path: Collapsible,
-                    stat: Collapsible,
-                    spark: Collapsible,
-                    summary: Collapsible),
+                    ring: static held => held.Choice.Ring(held.Choose, held.Offered)),
                 None: () => Arrangement.Match(
                     Some: arrangement => arrangement switch {
                         Interfaces.Arrangement.Form => Collapsible(shown),
                         Interfaces.Arrangement.Line => Segments(choose, offered),
                         Interfaces.Arrangement.Tabs or Interfaces.Arrangement.Icons or Interfaces.Arrangement.List or Interfaces.Arrangement.Outline
-                            or Interfaces.Arrangement.Table or Interfaces.Arrangement.Frames or Interfaces.Arrangement.Gallery => Listed(arrangement, choose, offered, keyed, Search.Everything),
+                            or Interfaces.Arrangement.Table or Interfaces.Arrangement.Frames or Interfaces.Arrangement.Gallery or Interfaces.Arrangement.Sheets or Interfaces.Arrangement.Sentence => Listed(arrangement, choose, offered, keyed, Search.Everything),
                     },
                     None: () => Collapsible(shown))),
         };
@@ -109,7 +89,7 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
     private Opening Menu(Part.Choose choose, Seq<(Key Key, T Item)> offered, HashMap<T, Key> keyed, Context context)
         => new(
             new Flex(PhysicalAxis.Horizontal,
-                choose.Selection.Bind(static bound => bound.Value).Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key)).Map(static entry => entry.Item)).Filter(static chosen => !chosen.IsEmpty).Match(
+                choose.Chosen.Value.Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key)).Map(static entry => entry.Item)).Filter(static chosen => !chosen.IsEmpty).Match(
                     Some: chosen => chosen.Count switch {
                         1 => chosen.Head.Map(Faced).IfNone(Bound.Blank),
                         _ => new Text(context.Format.Culture.TextInfo.Listed(chosen.Map(value => Face(value).Name))) { Role = TypeRole.Body, Layout = new() { MaxLines = 1 } },
@@ -154,8 +134,10 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
             Face,
             value => keyed.Find(value).IfNone(() => new Key.Named(Face(value).Name))) {
             Arrangement = arrangement,
-            Chosen = choose.Selection,
-            Find = find,
+            Chosen = choose.Chosen,
+            Hovered = choose.Hovered.Map<Func<Option<T>, IO<Unit>>>(hover => value => hover(value.Bind(keyed.Find))),
+            Find = find.Terms.IsEmpty ? Find : find,
+            Hover = Hover,
             Pictures = Pictures,
         };
 
@@ -186,8 +168,8 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
         => Value switch {
             Chosen<T>.One { Value: var one } => one.Focused(value => Some<Selection>(new Selection.One(keyed.Find(value))),
                 (_, chosen) => chosen.Lead.Bind(valued.Find).ToFin(Fault.Of(UIReason.Missing, chosen))),
-            Chosen<T>.Many { Values: var many } => many.Focused(values => Some<Selection>(new Selection.Many(toHashSet(toSeq(values).Choose(keyed.Find)))),
-                (_, chosen) => toHashSet(valued.Filter((key, _) => chosen.Holds(key)).Values)),
+            Chosen<T>.Many { Values: var many } => many.Focused(values => Some<Selection>(new Selection.Many(toSeq(values).Choose(keyed.Find))),
+                (_, chosen) => toHashSet(chosen.Ordered.Choose(valued.Find))),
         };
 }
 
@@ -206,9 +188,10 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
+        bool momentary = Form == ControlForm.Momentary;
         Check check = Check.Of(Value.Value);
         HashSet<StyleState> states = toHashSet(check.State.ToSeq()).Union(Value.Marks).Union(Value.Settable ? [] : [StyleState.Disabled]);
-        (Seq<View> Face, StyleRole Role, AccessRole Spoken) shown = Form.SwitchPartially(
+        (Seq<View> Face, StyleRole Role, AccessRole Spoken) shown = (momentary ? ControlForm.Button : Form).SwitchPartially(
             (Toggle: this, Check: check, States: states),
             @default: static (held, _) => (held.Toggle.Content.Add(new Layers(
                 new Flex(PhysicalAxis.Horizontal, s_spacer, s_spacer),
@@ -226,11 +209,20 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
         return new Flex(PhysicalAxis.Horizontal, shown.Face) {
             Align = UnitPoint.Center,
             Style = new(shown.Role) { States = states },
-            Behavior = Behavior.None with { Part = Flipped(Value) },
-            Spoken = Accessible.Derived with { Role = shown.Spoken, Label = Value.Name, Help = Value.Help },
+            Behavior = Behavior.None with {
+                Part = Flipped(Value, Form),
+            },
+            Spoken = Accessible.Derived with { Role = momentary ? AccessRole.Button : shown.Spoken, Label = Value.Name, Help = Value.Help },
         };
     }
 
-    internal static Option<Part> Flipped(Bound<bool> value)
-        => value.Settable ? Some<Part>(new Part.Press(_ => value.Write(EditPhase.Commit, !value.Value.IfNone(noneValue: false))) { Reset = value.Reset }) : None;
+    internal static Option<Part> Flipped(Bound<bool> value, ControlForm form)
+        => (value.Settable, form == ControlForm.Momentary) switch {
+            (false, _) => None,
+            (true, true) => Some<Part>(new Part.Press(static _ => unitIO) {
+                Held = Some<Func<bool, IO<Unit>>>(down => value.Write(EditPhase.Commit, down)),
+                Reset = value.Reset,
+            }),
+            (true, false) => Some<Part>(new Part.Press(_ => value.Write(EditPhase.Commit, !value.Value.IfNone(noneValue: false))) { Reset = value.Reset }),
+        };
 }

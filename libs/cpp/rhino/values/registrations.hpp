@@ -25,7 +25,7 @@ concept Releasing = std::is_trivially_copyable_v<Callbacks> && requires(const Ca
 
 template <typename Callbacks, typename Event>
 concept Answering = Releasing<Callbacks> && requires(const Callbacks& callbacks, const Event& event) {
-    { callbacks.on(callbacks.context, &event) } -> std::same_as<rasm_rhino_status>;
+    { callbacks.on(callbacks.context, &event) } -> std::same_as<rhino_status>;
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------

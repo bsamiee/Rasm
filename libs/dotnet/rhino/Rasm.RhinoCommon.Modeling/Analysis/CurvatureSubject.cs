@@ -19,46 +19,55 @@ public closed record CurvatureSubject {
         public bool Laplacian { get; init; }
     }
 
-    // --- [RUN]
+    // --- [QUERIES]
+
+    public static IO<MeshCurvatureStats> Statistics(CurvatureStyle style, params Seq<Mesh> meshes)
+        => Products.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh),
+            IO.lift(Conversions.Known(style)).Bind(kind => Products.Of(() => MeshCurvatureStats.CreateFromMeshes(meshes, kind))));
 
     public IO<Seq<Option<SurfaceCurvature>>> Run(Conditions conditions)
         => this switch {
             OnSurface of => Products.OnGeometry([of.Surface], IO.lift(() => of.At.Traverse(of.Surface.Within).As().Map(points => points
-                .Map(uv => (of.Surface is BrepFace face && face.IsPointOnFace(uv.X, uv.Y, conditions.Tolerances.Absolute) is PointFaceRelation.Exterior) || of.Surface.IsAtSingularity(uv.X, uv.Y, exact: false)
+                .Map(uv => of.Surface.IsAtSingularity(uv.X, uv.Y, exact: false)
+                    || of.Surface is BrepFace face && face.IsPointOnFace(uv.X, uv.Y, conditions.Tolerances.Absolute) is PointFaceRelation.Exterior
                     ? None
                     : Optional(of.Surface.CurvatureAt(uv.X, uv.Y)))
                 .Strict()))),
             OnSubD of => Products.OnGeometry([of.SubD], IO.lift(() => of.At.Map(parameter => Optional(SurfaceCurvature.CreateFromSubD(of.SubD, parameter, of.Extraordinary))).Strict())),
-            OnMesh { Mesh.HasPrincipalCurvatures: true } of => Products.OnGeometry([of.Mesh], IO.lift(() => Principal(of.Mesh))),
-            OnMesh of => Products.OnGeometry([of.Mesh], IO.lift(() => Native.Available
-                ? Computed(of.Mesh, of.Laplacian)
-                : (Approximated(of.Mesh, CurvatureStyle.GaussianCurvature), Approximated(of.Mesh, CurvatureStyle.MeanCurvature))
-                    .Apply(static (gaussian, mean) => gaussian.Zip(mean, static (k, h) => (Conversions.Present(k), Conversions.Present(h))
-                        .Apply(static (gauss, average) => SurfaceCurvature.CreateFromGaussianAndMeanCurvatures(gauss, -average))
-                        .As()
-                        .Bind(static made => Optional(made))).Strict()).As())),
+            OnMesh of => Products.OnGeometry([of.Mesh], IO.lift(() => of.Mesh.HasPrincipalCurvatures
+                ? Fin.Succ(Principal(of.Mesh))
+                : Native.Available ? Computed(of.Mesh, of.Laplacian) : Approximated(of.Mesh))),
         };
 
     private static Seq<Option<SurfaceCurvature>> Principal(Mesh mesh)
-        => toSeq(mesh.PrincipalCurvatures).Map(static curvature => Optional(curvature).Bind(static held => Optional(SurfaceSigned(held)))).Strict();
+        => toSeq(mesh.PrincipalCurvatures).Map(static curvature => {
+            using SurfaceCurvature? stored = curvature;
+            return stored is null ? None : Optional(SurfaceCurvature.CreateFromPrincipalCurvatures(-stored.Kappa(1), -stored.Kappa(0)));
+        }).Strict();
 
-    private static SurfaceCurvature? SurfaceSigned(SurfaceCurvature stored) {
-        using SurfaceCurvature held = stored;
-        return SurfaceCurvature.CreateFromGaussianAndMeanCurvatures(held.Gaussian, -held.Mean);
+    private static Fin<Seq<Option<SurfaceCurvature>>> Approximated(Mesh mesh) {
+        Fin<Seq<double>> Values(CurvatureStyle style)
+            => mesh.ComputeCurvatureApproximation((int)style, out double[] values) ? toSeq(values) : Fault.Of(RhinoReason.Declined, style);
+
+        return from gaussian in Values(CurvatureStyle.GaussianCurvature)
+               from mean in Values(CurvatureStyle.MeanCurvature)
+               from complete in Fault.Unless(gaussian.Count == mesh.Vertices.Count && mean.Count == gaussian.Count, RhinoReason.Mismatched, (gaussian.Count, mean.Count))
+               select gaussian.Zip(mean, static (k, h) =>
+                   from product in Conversions.Present(k)
+                   from average in Conversions.Present(h)
+                   from curvature in Optional(SurfaceCurvature.CreateFromGaussianAndMeanCurvatures(product, -average))
+                   select curvature).Strict();
     }
 
     [SupportedOSPlatform("macos")]
     private static unsafe Fin<Seq<Option<SurfaceCurvature>>> Computed(Mesh mesh, bool laplacian)
         => Native.Geometry<Mesh>((mesh.ObjectType, laplacian), made => {
-            rasm_rhino_mesh_edit edit = new() { kind = rasm_rhino_mesh_edit_kind.compute_curvature, data = new() { uses_laplacian = laplacian } };
-            return ModelingNative.rasm_rhino_mesh_edit_apply((void*)Interop.NativeGeometryConstPointer(mesh), &edit, (void**)made);
+            rhino_mesh_edit edit = new() { kind = rhino_mesh_edit_kind.compute_curvature, data = new() { uses_laplacian = laplacian } };
+            return ModelingNative.rhino_mesh_edit_apply((void*)Interop.NativeGeometryConstPointer(mesh), &edit, (void**)made);
         }, mesh).Map(static copy => {
             using Mesh computed = copy;
             return Principal(computed);
         });
-
-    private static Fin<Seq<double>> Approximated(Mesh mesh, CurvatureStyle style)
-        => mesh.ComputeCurvatureApproximation((int)style, out double[] values) ? toSeq(values) : Fault.Of(RhinoReason.Declined, style);
 }
 
 public sealed record WallThickness([property: Range(double.Epsilon, double.MaxValue)] double Maximum) {
@@ -66,11 +75,12 @@ public sealed record WallThickness([property: Range(double.Epsilon, double.MaxVa
 
     public IO<Seq<MeshThicknessMeasurement>> Run(Seq<Mesh> meshes)
         => from limits in IO.lift((
-               Fault.Unless(Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange, Maximum),
+               Fault.Unless(Maximum is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, Maximum),
                SharpAngle.Traverse(static angle => Fault.Unless(angle is > 0d and <= double.Pi, RhinoReason.OutOfRange, angle)).As()).Apply(static (_, _) => unit).As())
            from token in cancelToken
            from measured in Products.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh), IO.lift(() => Conversions.Rows(SharpAngle.Match(
                Some: angle => Mesh.ComputeThickness(meshes, Maximum, angle, token),
                None: () => Mesh.ComputeThickness(meshes, Maximum, token)))))
+           from completed in IO.lift(token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : Fin.Succ(unit))
            select measured;
 }

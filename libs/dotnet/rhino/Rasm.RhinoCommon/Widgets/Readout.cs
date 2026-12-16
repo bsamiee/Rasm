@@ -64,7 +64,7 @@ public ref struct ReadoutText {
         => scalar switch {
             Scalar.Read { Of: var bound, Component: var component } => BoundComponents.For(bound).ToOption().Bind(codec => codec.Formats(bound).At(component)),
             Scalar.Applied { Left: var left, Right: var right } => FormatOf(left) || FormatOf(right),
-            Scalar.Constant or Scalar.Placed or Scalar.PointAt or Scalar.State or Scalar.Uniform => None,
+            Scalar.Constant or Scalar.Placed or Scalar.PointAt or Scalar.State or Scalar.Seen or Scalar.Uniform => None,
         };
 }
 

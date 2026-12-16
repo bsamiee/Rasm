@@ -37,7 +37,7 @@ struct Carry {
 
 struct Solving {
     scene::Reader reader;
-    std::reference_wrapper<const rasm_rhino_motion> motion;
+    std::reference_wrapper<const rhino_motion> motion;
     std::reference_wrapper<const Motion_start> pressed;
     std::reference_wrapper<const Sample> sample;
     std::span<const double> initial;
@@ -55,7 +55,7 @@ struct Solving {
 };
 
 struct Motion_kind {
-    rasm_rhino_motion_kind kind;
+    rhino_motion_kind kind;
     std::array<GUMBALL_MODE, 1U << scene::coordinates> modes;
     void (*solve)(const Solving& solving);
     bool (*shift)(const Solving& solving, CRhinoGumballFrame& dragged);
@@ -70,10 +70,10 @@ auto position_of(const Solving& solving, std::size_t index, double value) -> dou
 
 auto value_of(const Solving& solving, std::size_t index, double placed) -> double {
     const scene::Rows& rows = solving.reader.rows();
-    const rasm_rhino_motion& motion = solving.motion;
-    const std::span<const rasm_rhino_scalar> spans = scene::slice(rows.scalars, motion.spans);
+    const rhino_motion& motion = solving.motion;
+    const std::span<const rhino_scalar> spans = scene::slice(rows.scalars, motion.spans);
     const auto ranged = [&] {
-        const rasm_rhino_component& component = rows.components[motion.components.first + index];
+        const rhino_component& component = rows.components[motion.components.first + index];
         const ON_Interval reach{evaluate(solving.reader, spans[2U * index]), evaluate(solving.reader, spans[(2U * index) + 1U])};
         return std::isnormal(reach.Length()) ? scene::scale_of(component).value_at(reach.NormalizedParameterAt(placed)).value_or(solving.current[index]) : solving.current[index];
     };
@@ -128,7 +128,7 @@ auto solve_turn(const Solving& solving, const ON_Xform& target) -> void {
 }
 
 auto solve_rotation(const Solving& solving) -> void {
-    const rasm_rhino_motion& motion = solving.motion;
+    const rhino_motion& motion = solving.motion;
     const Frame& frame = solving.frame();
     const ON_3dPoint& origin = frame.plane.origin;
     const auto one_axis = [&] {
@@ -223,7 +223,7 @@ auto place_scale(const Frame& frame, const CRhinoGumballFrame& gumball, const CR
 // --- [SLIDING]
 
 auto solve_along(const Solving& solving) -> void {
-    const rasm_rhino_rail& rail = solving.reader.rows().rails[solving.motion.get().rail];
+    const rhino_rail& rail = solving.reader.rows().rails[solving.motion.get().rail];
     const Motion_start& pressed = solving.pressed;
     double parameter{};
     solving.next[0] =
@@ -235,7 +235,7 @@ auto solve_along(const Solving& solving) -> void {
                     double reached{};
                     return head.IsIncreasing() && !pressed.rail->GetLength(&reached, 1.0e-8, &head) ? std::nullopt : std::optional{reached / whole};
                 };
-                return magic_enum::enum_flags_test(rail.flags, rasm_rhino_rail_flags_by_length) ? pressed.length.and_then(length_fraction) : std::optional{domain.NormalizedParameterAt(at)};
+                return magic_enum::enum_flags_test(rail.flags, rhino_rail_flags_by_length) ? pressed.length.and_then(length_fraction) : std::optional{domain.NormalizedParameterAt(at)};
             })
             .and_then([&](double along) {
                 const scene::Scale scale{.range = ON_Interval{evaluate(solving.reader, rail.from), evaluate(solving.reader, rail.to)}, .curve = rail.curve};
@@ -248,40 +248,40 @@ auto solve_along(const Solving& solving) -> void {
 
 constexpr std::array motion_kinds{
     Motion_kind{
-        .kind = rasm_rhino_motion_kind_translate,
+        .kind = rhino_motion_kind_translate,
         .modes = {gb_mode_nothing, gb_mode_translatex, gb_mode_translatey, gb_mode_translatexy, gb_mode_translatez, gb_mode_translatezx, gb_mode_translateyz, gb_mode_translatefree},
         .solve = solve_translation,
         .shift = shift_translation,
         .place = place_translation
     },
     Motion_kind{
-        .kind = rasm_rhino_motion_kind_rotate,
+        .kind = rhino_motion_kind_rotate,
         .modes = {gb_mode_nothing, gb_mode_rotatex, gb_mode_rotatey, gb_mode_nothing, gb_mode_rotatez, gb_mode_nothing, gb_mode_nothing, gb_mode_nothing},
         .solve = solve_rotation,
         .shift = shift_rotation,
         .place = place_rotation
     },
     Motion_kind{
-        .kind = rasm_rhino_motion_kind_scale,
+        .kind = rhino_motion_kind_scale,
         .modes = {gb_mode_nothing, gb_mode_scalex, gb_mode_scaley, gb_mode_scalexy, gb_mode_scalez, gb_mode_scalezx, gb_mode_scaleyz, gb_mode_nothing},
         .solve = solve_scale,
         .shift = shift_scale,
         .place = place_scale
     },
     Motion_kind{
-        .kind = rasm_rhino_motion_kind_along,
+        .kind = rhino_motion_kind_along,
         .modes = {},
         .solve = solve_along,
         .shift = [](const Solving&, CRhinoGumballFrame&) { return false; },
         .place = [](const Frame&, const CRhinoGumballFrame&, const CRhinoGumballFrame&, double) -> std::optional<ON_Plane> { return std::nullopt; }
     },
-    Motion_kind{.kind = rasm_rhino_motion_kind_outward, .modes = {}, .solve = solve_translation, .shift = shift_translation, .place = place_translation}
+    Motion_kind{.kind = rhino_motion_kind_outward, .modes = {}, .solve = solve_translation, .shift = shift_translation, .place = place_translation}
 };
 
 static_assert(scene::indexed(motion_kinds, &Motion_kind::kind));
 
 auto solve_plane(const Solving& solving, double step) -> void {
-    const rasm_rhino_motion& motion = solving.motion;
+    const rhino_motion& motion = solving.motion;
     const Motion_kind& kind = motion_kinds[motion.kind];
     const GUMBALL_MODE mode = kind.modes[motion.axes];
     const Sample& sample = solving.sample;
@@ -308,16 +308,16 @@ auto solve_plane(const Solving& solving, double step) -> void {
 
 // --- [MAPS]
 
-auto placement_of(const scene::Reader& reader, std::span<const rasm_rhino_motion> motions, std::span<const double> values) -> ON_Xform {
-    return std::ranges::fold_left(motions, ON_Xform::IdentityTransformation, [&](const ON_Xform& product, const rasm_rhino_motion& motion) {
+auto placement_of(const scene::Reader& reader, std::span<const rhino_motion> motions, std::span<const double> values) -> ON_Xform {
+    return std::ranges::fold_left(motions, ON_Xform::IdentityTransformation, [&](const ON_Xform& product, const rhino_motion& motion) {
         return ON_Xform{product * motion_of(reader, motion, scene::slice(values, motion.components))};
     });
 }
 
-auto outer_of(const scene::Reader& reader) -> std::vector<rasm_rhino_motion> {
+auto outer_of(const scene::Reader& reader) -> std::vector<rhino_motion> {
     const scene::Rows& rows = reader.rows();
-    return scene::slice(rows.motions, reader.row().motions) | std::views::filter([&](const rasm_rhino_motion& motion) {
-        return std::ranges::none_of(scene::drag_slice(rows, reader.part(), rows.motions, &rasm_rhino_drag::motions), [&](const rasm_rhino_motion& held) { return scene::same(rows, motion, held); })
+    return scene::slice(rows.motions, reader.row().motions) | std::views::filter([&](const rhino_motion& motion) {
+        return std::ranges::none_of(scene::drag_slice(rows, reader.part(), rows.motions, &rhino_drag::motions), [&](const rhino_motion& held) { return scene::same(rows, motion, held); })
                && std::ranges::none_of(scene::indices_of(motion.components), [&](std::uint32_t component) { return std::ranges::binary_search(rows.facts[reader.part()].writes, component); });
     }) | std::ranges::to<std::vector>();
 }
@@ -326,14 +326,14 @@ auto outer_of(const scene::Reader& reader) -> std::vector<rasm_rhino_motion> {
 
 auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample, std::span<const double> currents, std::span<double> requested, const std::flat_map<std::uint32_t, double>& increments)
     -> void {
-    const std::span<const rasm_rhino_motion> motions = scene::drag_slice(reader.rows(), reader.part(), reader.rows().motions, &rasm_rhino_drag::motions);
+    const std::span<const rhino_motion> motions = scene::drag_slice(reader.rows(), reader.part(), reader.rows().motions, &rhino_drag::motions);
     const ON_Xform into = placement_of(reader, drag.outer, currents).Inverse();
     const auto carried_past = [&](const Carry& carry, std::size_t index) {
         return Carry{.pointer = motion_of(reader, motions[index], scene::slice(requested, motions[index].components)).Inverse() * carry.pointer, .start = drag.motions[index].inverse * carry.start};
     };
     std::ranges::for_each(std::views::indices(motions.size()), [&](std::size_t index) {
         const Carry carry = std::ranges::fold_left(std::views::indices(index), Carry{.pointer = into, .start = into}, carried_past);
-        const rasm_rhino_motion& motion = motions[index];
+        const rhino_motion& motion = motions[index];
         const Solving solving{
             .reader = reader,
             .motion = motion,

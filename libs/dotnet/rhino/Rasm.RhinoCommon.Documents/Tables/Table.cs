@@ -9,13 +9,21 @@ using SuperLinq;
 
 namespace Rasm.RhinoCommon.Documents.Tables;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+[SmartEnum]
+public sealed partial class RowOrigin {
+    public static readonly RowOrigin Local = new();
+    public static readonly RowOrigin Reference = new();
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public abstract class Table<T> where T : ModelComponent {
 
     // --- [ROWS]
 
-    public virtual IEqualityComparer<string> Names { get; } = ComponentRef.Names<T>();
+    public virtual IEqualityComparer<string> Names { get; } = ComponentRef<T>.Names;
 
     protected abstract RhinoDocCommonTable<T> Host(RhinoDoc doc);
 
@@ -43,32 +51,35 @@ public abstract class Table<T> where T : ModelComponent {
 
     protected virtual bool Unchanged(T live, T staged) => EditStage.Archived<T>(Copy)(live, staged);
 
-    protected virtual Fin<Seq<string>> Arranged(Seq<string> keys) => keys;
+    protected virtual Fin<Seq<RowSpec<T>>> Arranged(Seq<RowSpec<T>> rows)
+        => Products.Each(rows, static (row, index) => Fault.Unless(ModelComponent.IsValidComponentName(row.Key), RhinoReason.Unqualified, row.Key, index).Map(_ => row));
 
     protected virtual Fin<Seq<Step<T>>> Placed(RhinoDoc doc, Option<T> live, string key)
         => Fault.Unless(ModelComponent.IsValidComponentName(key), RhinoReason.Unqualified, key)
             .Map(_ => Seq(Step.Set<T, string>(static row => row.Name, static (row, name) => row.Name = name, key)));
 
-    public IO<T> Put(RhinoDoc doc, Option<ComponentRef<T>> address, Seq<Step<T>> edits, bool reference = false)
-        => address.Match(
-                Some: held => held.OrAdded(
-                    Find(doc, held).Bind(live => new EditStage<T>(
-                            Copy: row => IO.lift(() => Copy(row)),
-                            Unchanged: Unchanged,
-                            Commit: (row, staged) => Products.Accepted(() => Write(doc, staged, row.Index)).Map(_ => row))
-                        .Apply(live, edits)),
-                    name => Added(doc, Some(name), edits, reference)),
-                None: () => Added(doc, None, edits, reference))
-            .Bracket().OnMainThread;
+    public IO<T> Put(RhinoDoc doc, Option<ComponentRef<T>> address, Seq<Step<T>> edits, Option<RowOrigin> origin = default)
+        => IO.lift(() => origin.IfNone(RowOrigin.Local).Map(
+                local: Fin.Succ<Func<RhinoDoc, T, int>>(Insert),
+                reference: Reference.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Reference), typeof(T))))))
+            .Bind(insert => address.Match(
+                Some: held => held.Put(Find(doc, held), row => Edited(doc, row, edits).Map(_ => row), name => Added(doc, insert, Some(name), edits)),
+                None: () => Added(doc, insert, None, edits))).Bracket().OnMainThread;
 
-    private IO<T> Added(RhinoDoc doc, Option<string> key, Seq<Step<T>> edits, bool reference)
-        => from insert in IO.lift(() => reference ? Reference.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Reference), typeof(T)))) : Fin.Succ(Insert))
-           from fresh in use(Fresh)
-           from placed in IO.lift(() => Placed(doc, None, key.IfNone(() => FreeName(doc))))
-           from staged in EditStage.InPlace<T>().Apply(fresh, placed + edits)
-           from index in IO.lift(() => Conversions.Present(insert(doc, staged)).ToFin(Fault.Of(RhinoReason.Declined, staged.Name)))
-           from added in Find(doc, new ComponentRef<T>.ByIndex(index))
-           select added;
+    private IO<bool> Edited(RhinoDoc doc, T live, Seq<Step<T>> edits)
+        => Products.Retained(live, new EditStage<T>(
+            Copy: row => IO.lift(() => Copy(row)),
+            Unchanged: Unchanged,
+            Commit: (row, staged) => IO.lift(() => Fault.Unless(Write(doc, staged, row.Index), RhinoReason.Declined, row.Id)).Map(_ => staged))
+            .Apply(live, edits)).Map(result => !ReferenceEquals(live, result)).Bracket();
+
+    private IO<T> Added(RhinoDoc doc, Func<RhinoDoc, T, int> insert, Option<string> key, Seq<Step<T>> edits)
+        => (from placed in IO.lift(() => Placed(doc, None, key.IfNone(() => FreeName(doc))))
+            from fresh in use(Fresh)
+            from staged in Products.Retained(fresh, EditStage.InPlace<T>().Apply(fresh, placed + edits))
+            from index in IO.lift(() => Conversions.Present(insert(doc, staged)).ToFin(Fault.Of(RhinoReason.Declined, staged.Name)))
+            from added in Find(doc, new ComponentRef<T>.ByIndex(index))
+            select added).Bracket();
 
     // --- [REMOVALS]
 
@@ -85,72 +96,70 @@ public abstract class Table<T> where T : ModelComponent {
     public IO<ComponentIdentity> Remove(RhinoDoc doc, ComponentRef<T> address, Prune prune)
         => (from row in Find(doc, address)
             from free in IO.lift(() => Fault.Unless(!InUse(doc)(row), RhinoReason.Taken, Key(row)))
-            from removed in Removed(doc, row, prune)
-            select removed).Bracket().OnMainThread;
+            from removed in IO.lift(() => Removed(doc, row, prune))
+            select removed).OnMainThread;
 
     public IO<int> PurgeUnused(RhinoDoc doc)
-        => IO.lift(() => Unused.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(PurgeUnused), typeof(T))))).Bind(purge => IO.lift(() => purge(doc))).OnMainThread;
+        => IO.lift(() => Unused.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(PurgeUnused), typeof(T)))).Map(purge => purge(doc))).OnMainThread;
 
     private Fin<Func<RhinoDoc, T, bool>> Removal(Prune prune)
         => prune.Map(delete: Fin.Succ(Delete), purge: Purge.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(T)))));
 
-    private IO<ComponentIdentity> Removed(RhinoDoc doc, T row, Prune prune)
-        => from removal in IO.lift(() => Removal(prune))
-           from held in IO.lift(() => (Identity: ComponentIdentity.Of(row), Key: Key(row)))
-           from gone in IO.lift(() => Fault.Unless(removal(doc, row), RhinoReason.Declined, held.Key))
-           select held.Identity;
+    private Fin<ComponentIdentity> Removed(RhinoDoc doc, T row, Prune prune)
+        => from remove in Removal(prune)
+           let identity = ComponentIdentity.Of(row)
+           let key = Key(row)
+           from gone in Fault.Unless(remove(doc, row), RhinoReason.Declined, key)
+           select identity;
 
     // --- [PLANS]
 
     internal RowSpec<T> Copied(T source)
-        => new(source.Name, [new Step<T>(
-            staged =>
-                from copy in use(() => Copy(source))
-                from named in IO.lift(() => copy.Name = staged.Name)
-                select copy,
-            source.Name)]);
+        => new(source.Name, [new Step<T>(staged => Products.Transfer(() => Copy(source), copy => IO.lift(() => {
+            copy.Name = staged.Name;
+            return copy;
+        })), source.Name)]);
 
     public IO<Seq<RowPlan<T, RowSpec<T>>>> Plan(RhinoDoc doc, Seq<RowSpec<T>> rows, Option<Prune> prune = default)
         => IO.lift(() =>
             from removal in prune.Traverse(Removal).As()
-            from unique in Conversions.Unique(rows, static spec => spec.Key, Names)
-            from arranged in Arranged(unique.Map(static spec => spec.Key))
-            let declared = unique.ToLookup(static spec => spec.Key, Names)
+            from arranged in Conversions.Unique(rows, static spec => spec.Key, Names).Bind(Arranged)
             let live = Live(doc).Filter(static row => !row.IsReference).Strict()
-            from matched in RowPlan.Of(live, arranged.Map(key => toSeq(declared[key]).Head.IfNone(() => new RowSpec<T>(key, []))).Strict(), Key, static spec => spec.Key, Names, prune)
-            let removed = toHashMap(matched.Choose(static step => step switch {
-                RowPlan<T, RowSpec<T>>.Remove remove => Some((remove.Row.Id, step)),
-                RowPlan<T, RowSpec<T>>.Create or RowPlan<T, RowSpec<T>>.Change or RowPlan<T, RowSpec<T>>.Order => None,
-            }))
-            let keys = live.Map(Key)
-            let order = prune.IsSome ? arranged : toSeq(arranged.Union(keys, Names))
-            select (matched.Filter(step => step switch {
+            let matched = RowPlan.Matched(live, arranged, Key, static spec => spec.Key, Names, prune)
+            let writes = matched.Filter(step => step switch {
                 RowPlan<T, RowSpec<T>>.Create => true,
-                RowPlan<T, RowSpec<T>>.Change { Row: var row, Spec: var spec } => !Placed(doc, Some(row), spec.Key).Exists(placed => EditStage.Held(row, placed + spec.Edits)),
+                RowPlan<T, RowSpec<T>>.Change change => !Placed(doc, Some(change.Row), change.Spec.Key).Exists(placed => EditStage.Held(change.Row, placed + change.Spec.Edits)),
                 RowPlan<T, RowSpec<T>>.Remove or RowPlan<T, RowSpec<T>>.Order => false,
             })
-                + (removed.IsEmpty ? [] : Nested(live).Choose(row => removed.Find(row.Id)))
-                + Sort.Filter(_ => !order.SequenceEqual(keys, Names)).Map<RowPlan<T, RowSpec<T>>>(_ => new RowPlan<T, RowSpec<T>>.Order(order)).ToSeq()).Strict())
-            .OnMainThread;
+            let removed = toHashMap(matched.Choose(step => step is RowPlan<T, RowSpec<T>>.Remove remove ? Some((remove.Row.Id, step)) : None))
+            let ordered = Sort.Bind(_ => {
+                Seq<string> keys = live.Map(Key).Strict();
+                Seq<string> wanted = arranged.Map(static spec => spec.Key);
+                Seq<string> order = prune.IsSome ? wanted : toSeq(wanted.Union(keys, Names)).Strict();
+                return Conversions.Present<RowPlan<T, RowSpec<T>>>(!order.SequenceEqual(keys, Names), new RowPlan<T, RowSpec<T>>.Order(order));
+            })
+            select (writes + (removed.IsEmpty ? [] : Nested(live).Choose(row => removed.Find(row.Id)))
+                + ordered.ToSeq()).Strict()).OnMainThread;
 
-    public IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<T, RowSpec<T>>> plan) {
-        Lazy<Func<T, bool>> used = new(() => InUse(doc));
-        return plan.MapM(step => step switch {
-            RowPlan<T, RowSpec<T>>.Create { Spec: var spec } => Added(doc, Some(spec.Key), spec.Edits, reference: false)
+    public IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<T, RowSpec<T>>> plan)
+        => IO.lift(() => new Lazy<Func<T, bool>>(() => InUse(doc))).Bind(used => plan.MapM(step => step switch {
+            RowPlan<T, RowSpec<T>>.Create create => Added(doc, Insert, Some(create.Spec.Key), create.Spec.Edits)
                 .Map(static row => new RowChanges { Created = [ComponentIdentity.Of(row)] }),
-            RowPlan<T, RowSpec<T>>.Change { Row: var row, Spec: var spec } =>
-                from placed in IO.lift(() => Placed(doc, Some(row), spec.Key))
-                from edited in Put(doc, Some<ComponentRef<T>>(new ComponentRef<T>.ById(row.Id)), placed + spec.Edits)
-                select new RowChanges { Changed = [ComponentIdentity.Of(edited)] },
-            RowPlan<T, RowSpec<T>>.Remove { Row: var row, Prune: var prune } => iff(
-                    IO.lift(() => used.Value(row)),
-                    IO.pure(new RowChanges()),
-                    Removed(doc, row, prune).Map(static removed => new RowChanges { Removed = [removed] }))
-                .As(),
-            RowPlan<T, RowSpec<T>>.Order { Keys: var keys } => Sorted(doc, keys).Map(static _ => new RowChanges()),
-        })
-            .Map(RowChanges.All).Bracket().OnMainThread;
-    }
+            RowPlan<T, RowSpec<T>>.Change change =>
+                from live in Find(doc, new ComponentRef<T>.ById(change.Row.Id))
+                from placed in IO.lift(() => Placed(doc, Some(live), change.Spec.Key))
+                from edited in Edited(doc, live, placed + change.Spec.Edits)
+                select edited ? new RowChanges { Changed = [ComponentIdentity.Of(live)] } : new RowChanges(),
+            RowPlan<T, RowSpec<T>>.Remove remove => Find(doc, new ComponentRef<T>.ById(remove.Row.Id)).Bind(row => IO.lift(() => used.Value(row)
+                ? Fin.Succ(new RowChanges())
+                : Removed(doc, row, remove.Prune).Map(static identity => new RowChanges { Removed = [identity] }))),
+            RowPlan<T, RowSpec<T>>.Order order => IO.lift(() => Sort.ToFin(Fault.Of(RhinoReason.Unsupported, (nameof(Sort), typeof(T)))).Map(sort => {
+                Seq<T> rows = Live(doc);
+                ILookup<string, T> owned = rows.Filter(static row => !row.IsReference).ToLookup(Key, Names);
+                sort(doc, toSeq(order.Keys.Bind(key => toSeq(owned[key])).UnionBy(rows, static row => row.Id)).Map(static row => row.Index).Strict());
+                return new RowChanges();
+            })),
+        })).Map(RowChanges.All).Bracket().OnMainThread;
 
     public IO<RowChanges> Reconcile(RhinoDoc doc, Seq<RowSpec<T>> rows, Option<Prune> prune = default) => Plan(doc, rows, prune).Bind(plan => Apply(doc, plan));
 
@@ -159,10 +168,6 @@ public abstract class Table<T> where T : ModelComponent {
         ILookup<Option<Guid>, T> children = rows.ToLookup(row => Parent(row).Filter(ids.Contains));
         return toSeq(children[None].SelectMany(root => SuperEnumerable.TraverseDepthFirst(root, row => children[Some(row.Id)])).Reverse());
     }
-
-    private IO<Unit> Sorted(RhinoDoc doc, Seq<string> keys)
-        => IO.lift(() => Live(doc)).Map(rows => (Rows: rows, Owned: rows.Filter(static row => !row.IsReference).ToLookup(Key, Names)))
-            .Bind(held => IO.lift(() => Sort.Iter(sort => sort(doc, toSeq(keys.Bind(key => toSeq(held.Owned[key])).UnionBy(held.Rows, static row => row.Id)).Map(static row => row.Index).Strict()))));
 }
 
 public abstract class CurrentTable<T> : Table<T> where T : ModelComponent {
@@ -173,5 +178,5 @@ public abstract class CurrentTable<T> : Table<T> where T : ModelComponent {
     public IO<T> Current(RhinoDoc doc) => IO.lift(() => CurrentIndex(doc)).Bind(index => Find(doc, new ComponentRef<T>.ByIndex(index))).OnMainThread;
 
     public IO<Unit> MakeCurrent(RhinoDoc doc, ComponentRef<T> address)
-        => Find(doc, address).Bind(row => unless(IO.lift(() => CurrentIndex(doc) == row.Index), Products.Accepted(() => Activate(doc, row.Index))).As()).OnMainThread;
+        => Find(doc, address).Bind(row => IO.lift(() => Fault.Unless(CurrentIndex(doc) == row.Index || Activate(doc, row.Index), RhinoReason.Declined, address))).OnMainThread;
 }

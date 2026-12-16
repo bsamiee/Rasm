@@ -1,5 +1,3 @@
-using SuperLinq;
-
 namespace Rasm.UI.Editing;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -21,7 +19,12 @@ public closed record Key {
     public Key Under(Key outer) => new Path([outer, this]);
 
     public bool Within(Key outer)
-        => new Path([outer]).Segments is var held && new Path([this]).Segments is var inner && inner.Count >= held.Count && inner.Take(held.Count).Equals(held);
+        => (this, outer) switch {
+            (Path inner, Path parent) => inner.Segments.StartsWith(parent.Segments),
+            (Path inner, _) => inner.Segments.Head == Some(outer),
+            (_, Path parent) => parent.Segments.IsEmpty || parent.Segments is [var only] && only == this,
+            _ => this == outer,
+        };
 
     private static string Escaped(string name) => name.Replace(Escape, Escape + Escape, StringComparison.Ordinal).Replace(Joint, Escape + Joint, StringComparison.Ordinal);
 
@@ -46,9 +49,11 @@ public closed record Key {
 internal static class SeqPositions {
     extension(Seq<Key> path) {
         internal Option<int> Position(Key key)
-            => path.IndexOf(key) switch {
+            => path.AsSpan().IndexOf(key) switch {
                 >= 0 and var index => Some(index),
                 _ => None,
             };
+
+        internal bool StartsWith(Seq<Key> prefix) => path.AsSpan().StartsWith(prefix.AsSpan());
     }
 }

@@ -1,12 +1,14 @@
 using System.Numerics;
+using Arches.Masonry;
 using Arches.Profiles;
+using Arches.Widgets;
 using CsCheck;
 using Rasm.Geometry;
 using Xunit;
 
 namespace Arches.Tests;
 
-public sealed class ProfilesTests {
+public sealed class ProfilesTests(Springings feet) {
     public static TheoryData<string, double> Proportions => new() {
         { nameof(ArchType.Semicircular), 0.5 },
         { nameof(ArchType.Segmental), double.Sqrt(3d) / 6d },
@@ -40,42 +42,61 @@ public sealed class ProfilesTests {
     [Theory]
     [MemberData(nameof(Proportions))]
     public Task BothHalvesMeetAtTheTraditionalRiseEvenWhenTurnedOverOnASlope(string type, double proportion)
-        => Gen.Select(ModelGrid.Point, Gen.Int[2, 20], ModelGrid.Fraction).SampleAsync(async (middle, size, fraction) => {
+        => Gen.Select(ModelGrid.Point, Gen.Int[2, 20], Gen.Int[1, 499]).SampleAsync(async (middle, size, station) => {
             Vector3d half = new(0d, 4d * size, 3d * size);
             Vector3d up = new(0d, -0.6, 0.8);
             ArchShape shape = ArchShape.First(ArchType.Get(type));
-            Arch arch = new(shape.Risen(-shape.Rise), ArchSpan.Validated(middle - half, middle + half, Vector3d.XAxis).ThrowIfFail());
+            ArchShape turned = shape.Risen(-shape.Rise);
+            Assert.Equal(ArchType.Get(type), turned.Type);
+            Arch arch = new(turned, ArchSpan.Validated(middle - half, middle + half, Vector3d.XAxis).ThrowIfFail());
             using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, arch));
             Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
             Assert.True(line.IsValidWithLog(out string log), log);
-            Assert.InRange(line.PointAtStart.DistanceTo(middle - half), 0d, ModelGrid.Model.Absolute);
-            Assert.InRange(line.PointAtEnd.DistanceTo(middle + half), 0d, ModelGrid.Model.Absolute);
-            Assert.InRange(line.PointAtNormalizedLength(0.5).DistanceTo(middle - up * (10d * size * proportion)), 0d, ModelGrid.Model.Absolute);
-            Point3d left = line.PointAtNormalizedLength(fraction / 2d);
-            Point3d right = line.PointAtNormalizedLength(1d - fraction / 2d);
+            RhinoHost.PointsClose(middle - half, line.PointAtStart, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(middle + half, line.PointAtEnd, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(middle - up * (10d * size * proportion), line.PointAtNormalizedLength(0.5), ModelGrid.Model.Absolute);
+            Point3d left = line.PointAtNormalizedLength(station / 1000d);
+            Point3d right = line.PointAtNormalizedLength(1d - station / 1000d);
             Assert.Equal(middle.X, left.X, ModelGrid.Model.Absolute);
-            Assert.InRange(right.DistanceTo(Transform.Mirror(middle, half / half.Length) * left), 0d, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(Transform.Mirror(middle, half / half.Length) * left, right, ModelGrid.Model.Absolute);
         }, iter: 6);
 
-    [Fact]
-    public Task AUniformChainAParabolicCableAndAnEllipseFollowDifferentLawsBetweenCrownAndFoot()
-        => Gen.Select(Gen.Int[3, 30], Gen.Int[1, 19]).SampleAsync(static async (radius, station) => {
-            ArchSpan span = ArchSpan.Validated(new(-radius, 0d, 0d), new(radius, 0d, 0d), Vector3d.ZAxis).ThrowIfFail();
+    public static TheoryData<string, Func<double, double, (double Height, double Fall)>> Curves => new() {
+        { nameof(ArchType.Catenary), static (x, _) => (double.Cosh(1d) - double.Cosh(x), double.Sinh(x)) },
+        { nameof(ArchType.Parabolic), static (x, drop) => (drop * (1d - x * x), 2d * drop * x) },
+        { nameof(ArchType.Elliptical), static (x, drop) => (drop * double.Sqrt(1d - x * x), drop * x / double.Sqrt(1d - x * x)) },
+    };
+
+    [Theory]
+    [MemberData(nameof(Curves), DisableDiscoveryEnumeration = true)]
+    public Task AtEqualSagTheCurveAndItsBedsFollowTheAnalyticProfile(string type, Func<double, double, (double Height, double Fall)> ordinate)
+        => Gen.Select(Gen.Int[3, 30], Gen.Int[1, 19]).SampleAsync(async (radius, station) => {
             double x = station / 20d;
             double drop = double.Cosh(1d) - 1d;
-            await Assert.AllAsync(Seq<(ArchType Type, double Height)>(
-                (ArchType.Catenary, double.Cosh(1d) - double.Cosh(x)),
-                (ArchType.Parabolic, drop * (1d - x * x)),
-                (ArchType.Elliptical, drop * double.Sqrt(1d - x * x))),
-                async row => {
-                    Arch arch = new(ArchShape.First(row.Type).Risen(drop / 2d), span);
-                    using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, arch));
-                    Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
-                    Point3d on = new(radius * x, radius * row.Height, 0d);
-                    Assert.True(line.ClosestPoint(on, out double parameter));
-                    Assert.InRange(line.PointAt(parameter).DistanceTo(on), 0d, ModelGrid.Model.Absolute);
-                });
-        }, iter: 12);
+            (double height, double falling) = ordinate(x, drop);
+            ArchShape shape = ArchShape.First(ArchType.Get(type)).Risen(drop / 2d);
+            Arch arch = new(shape, ArchSpan.Create(new(-radius, 0d, 0d), new(radius, 0d, 0d), Vector3d.ZAxis));
+            using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, arch));
+            Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
+            Point3d on = new(radius * x, radius * height, 0d);
+            Assert.True(line.ClosestPoint(on, out double parameter));
+            RhinoHost.PointsClose(on, line.PointAt(parameter), ModelGrid.Model.Absolute);
+            RingSection section = new(shape, new ArchRing(0.05, 0.1));
+            double along = 2d * line.GetLength(new Interval(line.Domain.T0, parameter)) / line.GetLength();
+            Complex bed = section.Outer(along) - section.Inner(along);
+            Assert.Equal(0d, bed.Real - falling * bed.Imaginary, 1e-4);
+        }, iter: 8);
+
+    [Fact]
+    public async Task AnEvenLobedHorseshoeKeepsTheCrownGripOnTheCuspInsteadOfItsEnclosingCircle() {
+        ArchState state = new(new Arch(ArchShape.First(ArchType.LobedHorseshoe), feet.Span), [], 1d);
+        Arch even = ArchParts.Lobes.Written(state, 6).ThrowIfFail().Arch;
+        using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, even));
+        Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
+        Point3d cusp = line.PointAtNormalizedLength(0.5);
+        Assert.True(cusp.Y < line.GetBoundingBox(true).Max.Y - ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(cusp, even.Top, ModelGrid.Model.Absolute);
+    }
 
     [Fact]
     public void RoundedFoilsTouchOneEnclosingCircleAndEvenCountsPutACuspAtTheCrown()
@@ -87,20 +108,42 @@ public sealed class ProfilesTests {
             Assert.Equal(int.IsEvenInteger(count), profile.Rise < 0.5 - 1e-9);
             Assert.Equal(int.IsEvenInteger(count), double.Abs(profile.Line.Outward(1d).Real) > 1e-9);
             Assert.Equal(0.5, profile.Bedding.At(1d).Imaginary, 1e-9);
+            Assert.All(lobes.Zip(lobes.Skip(1)), pair => {
+                Assert.Equal(0d, Complex.Abs(pair.First.End - pair.Second.Start), 1e-9);
+                Assert.True(Complex.Abs(pair.First.Tangent(1d) - pair.Second.Tangent(0d)) > 1e-6);
+            });
         }, iter: 128);
 
-    [Fact]
-    public void TheTwoOgeesReverseCurvatureTangentiallyOnTheLineFromFootToCrown()
-        => Gen.Int[51, 120].Sample(static percent => {
+    [Theory]
+    [InlineData(nameof(ArchType.ThreeCenteredOgee), 2)]
+    [InlineData(nameof(ArchType.FourCenteredOgee), 3)]
+    public void AnOgeeReversesCurvatureTangentiallyOnTheLineFromFootToCrown(string type, int shares)
+        => Gen.Int[51, 120].Sample(percent => {
             double rise = percent / 100d;
-            Assert.All(Seq((Type: ArchType.ThreeCenteredOgee, Radius: 0.5), (Type: ArchType.FourCenteredOgee, Radius: 1d / 3d)), row => {
-                Seq<CircularArc> arcs = ArchShape.First(row.Type).Risen(rise).Profile.Line.Arcs;
-                CircularArc haunch = arcs[0];
-                CircularArc hollow = arcs[1];
-                Assert.Equal(row.Radius, haunch.Circle.Radius, 1e-9);
-                Assert.Equal((haunch.End.Real + 0.5) * 2d * rise, haunch.End.Imaginary, 1e-9);
-                Assert.Equal(haunch.Circle.Radius + hollow.Circle.Radius, Complex.Abs(hollow.Center - haunch.Center), 1e-9);
-                Assert.Equal(rise, hollow.Center.Imaginary, 1e-9);
-            });
-        }, iter: 64);
+            Seq<CircularArc> arcs = ArchShape.First(ArchType.Get(type)).Risen(rise).Profile.Line.Arcs;
+            CircularArc haunch = arcs[0];
+            CircularArc hollow = arcs[1];
+            Assert.Equal(1d / shares, haunch.Circle.Radius, 1e-9);
+            Assert.Equal((haunch.End.Real + 0.5) * 2d * rise, haunch.End.Imaginary, 1e-9);
+            Assert.Equal(0d, Complex.Abs(haunch.Tangent(1d) - hollow.Tangent(0d)), 1e-9);
+            Assert.True(haunch.Sweep * hollow.Sweep < 0d);
+            Assert.Equal(rise, hollow.Center.Imaginary, 1e-9);
+        }, iter: 32);
+
+    [Theory]
+    [InlineData(nameof(ArchType.BasketHandle), 2)]
+    [InlineData(nameof(ArchType.Depressed), 2)]
+    [InlineData(nameof(ArchType.PseudoElliptical), 3)]
+    [InlineData(nameof(ArchType.Persian), 2)]
+    [InlineData(nameof(ArchType.Tudor), 2)]
+    public void ChangingCompassCentersLeavesNoCornerBetweenTheSpringingAndTheCrown(string type, int centers) {
+        Seq<CircularArc> half = ArchShape.First(ArchType.Get(type)).Profile.Line.Arcs;
+        Assert.Equal(centers, half.Count);
+        Assert.Equal(0d, half[0].Tangent(0d).Real, 1e-9);
+        Assert.All(half.Zip(half.Skip(1)), pair => {
+            Assert.Equal(0d, Complex.Abs(pair.First.End - pair.Second.Start), 1e-9);
+            Assert.Equal(0d, Complex.Abs(pair.First.Tangent(1d) - pair.Second.Tangent(0d)), 1e-9);
+            Assert.NotEqual(pair.First.Center, pair.Second.Center);
+        });
+    }
 }

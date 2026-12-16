@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using UnitsNet;
@@ -7,15 +8,18 @@ namespace Rasm.Drafting;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record DraftingConvention {
-    private DraftingConvention(UnitsNet.Length binding, UnitsNet.Length border, bool rowsFromTop, bool columnsFromRight, LetteringStandard lettering, Terminator terminator, RevisionAlphabet revisions,
+    // --- [CONVENTIONS]
+
+    private DraftingConvention(UnitsNet.Length binding, UnitsNet.Length border, ListSortDirection rowOrder, ListSortDirection columnOrder,
+        LetteringStandard lettering, Terminator terminator, RevisionAlphabet revisions,
         string zoneLetters, Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, Seq<UnitsNet.Length>> divisions, Option<UnitsNet.Length> topRightZonesUpTo = default, Option<(UnitsNet.Length Reach, UnitsNet.Length TitleBlock)> centering = default)
-        => (Binding, Border, RowsFromTop, ColumnsFromRight, TopRightZonesUpTo, Centering, Lettering, Terminator, Revisions, ZoneLetters, Divisions) =
-        (binding, border, rowsFromTop, columnsFromRight, topRightZonesUpTo, centering, lettering, terminator, revisions, zoneLetters, divisions);
+        => (Binding, Border, RowOrder, ColumnOrder, TopRightZonesUpTo, Centering, Lettering, Terminator, Revisions, ZoneLetters, Divisions) =
+            (binding, border, rowOrder, columnOrder, topRightZonesUpTo, centering, lettering, terminator, revisions, zoneLetters, divisions);
 
     public UnitsNet.Length Binding { get; }
     public UnitsNet.Length Border { get; }
-    public bool RowsFromTop { get; }
-    public bool ColumnsFromRight { get; }
+    public ListSortDirection RowOrder { get; }
+    public ListSortDirection ColumnOrder { get; }
     public Option<UnitsNet.Length> TopRightZonesUpTo { get; }
     public Option<(UnitsNet.Length Reach, UnitsNet.Length TitleBlock)> Centering { get; }
     public LetteringStandard Lettering { get; }
@@ -24,33 +28,40 @@ public sealed record DraftingConvention {
     public string ZoneLetters { get; }
     public Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, Seq<UnitsNet.Length>> Divisions { get; }
 
-    private const string IsoZoneLetters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+    // --- [ZONING]
 
-    public static readonly DraftingConvention Iso = new(UnitsNet.Length.FromMillimeters(20), UnitsNet.Length.FromMillimeters(10), rowsFromTop: true, columnsFromRight: false,
-        LetteringStandard.Iso3098, Terminator.ClosedArrow, RevisionAlphabet.Iso, IsoZoneLetters,
+    private const string ZoneAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+
+    public static readonly DraftingConvention Iso = new(UnitsNet.Length.FromMillimeters(20), UnitsNet.Length.FromMillimeters(10), ListSortDirection.Descending, ListSortDirection.Ascending,
+        LetteringStandard.Iso3098, Terminator.ClosedArrow, RevisionAlphabet.Iso, ZoneAlphabet,
         static (side, _, _) => {
-            int half = (int)QuantityValue.Round(side / UnitsNet.Length.FromMillimeters(100), MidpointRounding.ToEven);
-            return Stepped(side / 2, UnitsNet.Length.FromMillimeters(50), 1 - half, half - 1);
+            UnitsNet.Length pitch = UnitsNet.Length.FromMillimeters(50);
+            int half = (int)QuantityValue.Round(side / (pitch * 2), MidpointRounding.ToEven);
+            return Stepped(side / 2, pitch, 1 - half, half - 1);
         },
         topRightZonesUpTo: UnitsNet.Length.FromMillimeters(210), centering: (Reach: UnitsNet.Length.FromMillimeters(10), TitleBlock: UnitsNet.Length.FromMillimeters(180)));
-    public static readonly DraftingConvention Asme = new(UnitsNet.Length.FromInches(0.5m), UnitsNet.Length.FromInches(0.5m), rowsFromTop: false, columnsFromRight: true,
-        LetteringStandard.AsmeY142, Terminator.ClosedArrow, RevisionAlphabet.Asme, IsoZoneLetters,
+    public static readonly DraftingConvention Asme = new(UnitsNet.Length.FromInches(0.5m), UnitsNet.Length.FromInches(0.5m), ListSortDirection.Ascending, ListSortDirection.Descending,
+        LetteringStandard.AsmeY142, Terminator.ClosedArrow, RevisionAlphabet.Asme, ZoneAlphabet,
         static (side, _, _) => {
             int count = 2 * (int)QuantityValue.Round(side / UnitsNet.Length.FromInches(11), MidpointRounding.ToPositiveInfinity);
             return Stepped(UnitsNet.Length.Zero, side / count, 1, count - 1);
         });
-    public static readonly DraftingConvention Ncs = new(UnitsNet.Length.FromInches(1.5m), UnitsNet.Length.FromInches(0.75m), rowsFromTop: false, columnsFromRight: false,
-        LetteringStandard.AsmeY142, Terminator.Oblique, RevisionAlphabet.Asme, IsoZoneLetters,
-        static (_, first, last) => Stepped(first, UnitsNet.Length.FromInches(1.5m), 1, (int)QuantityValue.Round((last - first) / UnitsNet.Length.FromInches(1.5m), MidpointRounding.ToPositiveInfinity) - 1));
+    public static readonly DraftingConvention Ncs = new(UnitsNet.Length.FromInches(1.5m), UnitsNet.Length.FromInches(0.75m), ListSortDirection.Ascending, ListSortDirection.Ascending,
+        LetteringStandard.AsmeY142, Terminator.Oblique, RevisionAlphabet.Asme, ZoneAlphabet,
+        static (_, first, last) => {
+            UnitsNet.Length pitch = UnitsNet.Length.FromInches(1.5m);
+            return Stepped(first, pitch, 1, (int)QuantityValue.Round((last - first) / pitch, MidpointRounding.ToPositiveInfinity) - 1);
+        });
 
     [MethodShape]
-    public static Fin<DraftingConvention> Validated(UnitsNet.Length binding, UnitsNet.Length border, bool rowsFromTop, bool columnsFromRight, LetteringStandard lettering, Terminator terminator, RevisionAlphabet revisions,
+    public static Fin<DraftingConvention> Validated(UnitsNet.Length binding, UnitsNet.Length border, ListSortDirection rowOrder, ListSortDirection columnOrder,
+        LetteringStandard lettering, Terminator terminator, RevisionAlphabet revisions,
         string zoneLetters, Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, Seq<UnitsNet.Length>> divisions, Option<UnitsNet.Length> topRightZonesUpTo = default, Option<(UnitsNet.Length Reach, UnitsNet.Length TitleBlock)> centering = default)
-        => (Fault.Unless(Seq(binding, border).ForAll(Measured) && topRightZonesUpTo.ForAll(Measured) && centering.ForAll(static held => Measured(held.Reach) && Measured(held.TitleBlock)),
-                DraftingReason.Measure, (binding, border, topRightZonesUpTo, centering)),
-         Fault.Unless(zoneLetters.Length > 0, DraftingReason.NoEntries, nameof(ZoneLetters)),
-         Fault.Unless(zoneLetters.ToHashSet().Count == zoneLetters.Length, DraftingReason.Repeated, zoneLetters))
-            .Apply((_, _, _) => new DraftingConvention(binding, border, rowsFromTop, columnsFromRight, lettering, terminator, revisions, zoneLetters, divisions, topRightZonesUpTo, centering)).As();
+        => (guard<Error>(Measured(binding) && Measured(border) && topRightZonesUpTo.ForAll(Measured) && centering.ForAll(static held => Measured(held.Reach) && Measured(held.TitleBlock)),
+                () => new DraftingReason.Margins(binding, border, topRightZonesUpTo, centering)).ToFin(),
+            guard<Error>(zoneLetters.Length > 0, static () => new DraftingReason.NoEntries(nameof(ZoneLetters))).ToFin(),
+            guard<Error>(zoneLetters.ToHashSet().Count == zoneLetters.Length, () => new DraftingReason.Repeated(toSeq(zoneLetters).Map(static symbol => symbol.ToString()))).ToFin())
+            .Apply((_, _, _) => new DraftingConvention(binding, border, rowOrder, columnOrder, lettering, terminator, revisions, zoneLetters, divisions, topRightZonesUpTo, centering)).As();
 
     private static Seq<UnitsNet.Length> Stepped(UnitsNet.Length origin, UnitsNet.Length pitch, int first, int last)
         => toSeq(Enumerable.Range(first, int.Max(0, last - first + 1))).Map(step => origin + pitch * step);
@@ -69,22 +80,32 @@ public closed partial class SheetSize {
 
     [SmartEnum<string>(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
     public sealed partial class Standard : SheetSize {
+        // --- [ISO_5457]
+
         public static readonly Standard A0 = new("A0", (UnitsNet.Length.FromMillimeters(841), UnitsNet.Length.FromMillimeters(1189)), DraftingConvention.Iso);
         public static readonly Standard A1 = new("A1", (UnitsNet.Length.FromMillimeters(594), UnitsNet.Length.FromMillimeters(841)), DraftingConvention.Iso);
         public static readonly Standard A2 = new("A2", (UnitsNet.Length.FromMillimeters(420), UnitsNet.Length.FromMillimeters(594)), DraftingConvention.Iso);
         public static readonly Standard A3 = new("A3", (UnitsNet.Length.FromMillimeters(297), UnitsNet.Length.FromMillimeters(420)), DraftingConvention.Iso);
         public static readonly Standard A4 = new("A4", (UnitsNet.Length.FromMillimeters(210), UnitsNet.Length.FromMillimeters(297)), DraftingConvention.Iso);
+
+        // --- [ANSI]
+
         public static readonly Standard AnsiA = new("ANSI A", (UnitsNet.Length.FromInches(8.5m), UnitsNet.Length.FromInches(11)), DraftingConvention.Asme);
         public static readonly Standard AnsiB = new("ANSI B", (UnitsNet.Length.FromInches(11), UnitsNet.Length.FromInches(17)), DraftingConvention.Asme);
         public static readonly Standard AnsiC = new("ANSI C", (UnitsNet.Length.FromInches(17), UnitsNet.Length.FromInches(22)), DraftingConvention.Asme);
         public static readonly Standard AnsiD = new("ANSI D", (UnitsNet.Length.FromInches(22), UnitsNet.Length.FromInches(34)), DraftingConvention.Asme);
         public static readonly Standard AnsiE = new("ANSI E", (UnitsNet.Length.FromInches(34), UnitsNet.Length.FromInches(44)), DraftingConvention.Asme);
+
+        // --- [ARCHITECTURAL]
+
         public static readonly Standard ArchA = new("ARCH A", (UnitsNet.Length.FromInches(9), UnitsNet.Length.FromInches(12)), DraftingConvention.Ncs);
         public static readonly Standard ArchB = new("ARCH B", (UnitsNet.Length.FromInches(12), UnitsNet.Length.FromInches(18)), DraftingConvention.Ncs);
         public static readonly Standard ArchC = new("ARCH C", (UnitsNet.Length.FromInches(18), UnitsNet.Length.FromInches(24)), DraftingConvention.Ncs);
         public static readonly Standard ArchD = new("ARCH D", (UnitsNet.Length.FromInches(24), UnitsNet.Length.FromInches(36)), DraftingConvention.Ncs);
         public static readonly Standard ArchE1 = new("ARCH E1", (UnitsNet.Length.FromInches(30), UnitsNet.Length.FromInches(42)), DraftingConvention.Ncs);
         public static readonly Standard ArchE = new("ARCH E", (UnitsNet.Length.FromInches(36), UnitsNet.Length.FromInches(48)), DraftingConvention.Ncs);
+
+        // --- [DESIGNATION]
 
         public override string Name => Key;
     }
@@ -96,13 +117,11 @@ public closed partial class SheetSize {
         [MethodShape]
         public static Fin<Custom> Validated(string name, UnitsNet.Length width, UnitsNet.Length height, DraftingConvention convention) {
             string trimmed = name.Trim();
-            return (Fault.Unless(trimmed.Length > 0, DraftingReason.Blank, name),
-                 Fault.Unless(!Standard.TryGet(trimmed, out _), DraftingReason.Repeated, name),
-                 Fault.Unless(
-                     DraftingConvention.Measured(width) && DraftingConvention.Measured(height)
-                     && UnitMath.Min(width, height) > UnitMath.Max(convention.Binding + convention.Border, convention.Border * 2),
-                     DraftingReason.Measure,
-                     (width, height)))
+            return (guard<Error>(trimmed.Length > 0, () => new DraftingReason.Blank(name)).ToFin(),
+                    guard<Error>(!Standard.TryGet(trimmed, out _), () => new DraftingReason.Repeated([trimmed])).ToFin(),
+                    guard<Error>(DraftingConvention.Measured(width) && DraftingConvention.Measured(height)
+                        && UnitMath.Min(width, height) > UnitMath.Max(convention.Binding + convention.Border, convention.Border * 2),
+                        () => new DraftingReason.Extent(width, height, convention)).ToFin())
                 .Apply((_, _, _) => new Custom(trimmed, width <= height ? (width, height) : (height, width), convention)).As();
         }
     }
@@ -117,73 +136,32 @@ public sealed partial class SheetOrientation {
     public partial (UnitsNet.Length Width, UnitsNet.Length Height) Extent(SheetSize size);
 }
 
-public sealed record PaperRectangle(UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top);
-
-public sealed record ZoneGrid(Seq<UnitsNet.Length> Columns, Seq<UnitsNet.Length> Rows, DraftingConvention Convention, bool AllEdges) {
-    public string Column(int index) => (Convention.ColumnsFromRight ? Columns.Count + 1 - index : index + 1).ToString(CultureInfo.InvariantCulture);
-    public string Row(int index) {
-        (int cycle, int letter) = int.DivRem(Convention.RowsFromTop ? Rows.Count - index : index, Convention.ZoneLetters.Length);
-        return new(Convention.ZoneLetters[letter], cycle + 1);
-    }
-}
-
 public closed record FrameMark {
     public sealed record Stroke(LineWeight Weight, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points) : FrameMark;
 
     public sealed record Label(string Text, (UnitsNet.Length X, UnitsNet.Length Y) Center, UnitsNet.Length Height) : FrameMark;
 }
 
-public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, DraftingConvention Convention) {
-    public (UnitsNet.Length Width, UnitsNet.Length Height) Extent => Orientation.Extent(Size);
+public sealed record Sheet {
 
-    public PaperRectangle Field => Inset(Extent);
+    // --- [FORMAT]
 
-    public ZoneGrid Zones => Grid(Extent, Field);
-
-    private PaperRectangle Inset((UnitsNet.Length Width, UnitsNet.Length Height) extent) {
-        (UnitsNet.Length left, UnitsNet.Length bottom) = (UnitMath.Min(Convention.Binding, extent.Width), UnitMath.Min(Convention.Border, extent.Height));
-        return new(left, bottom, UnitMath.Max(left, extent.Width - Convention.Border), UnitMath.Max(bottom, extent.Height - Convention.Border));
+    public Sheet(SheetSize size, SheetOrientation orientation, DraftingConvention convention) {
+        (Size, Orientation, Convention) = (size, orientation, convention);
+        Extent = orientation.Extent(size);
+        UnitsNet.Length left = UnitMath.Min(convention.Binding, Extent.Width);
+        UnitsNet.Length bottom = UnitMath.Min(convention.Border, Extent.Height);
+        Field = (left, bottom, UnitMath.Max(left, Extent.Width - convention.Border), UnitMath.Max(bottom, Extent.Height - convention.Border));
+        Columns = Divisions(Extent.Width, Field.Left, Field.Right);
+        Rows = Divisions(Extent.Height, Field.Bottom, Field.Top);
+        AllEdges = convention.TopRightZonesUpTo.ForAll(limit => size.Sides.Short > limit);
     }
 
-    private ZoneGrid Grid((UnitsNet.Length Width, UnitsNet.Length Height) extent, PaperRectangle field)
-        => new(
-            toSeq(Convention.Divisions(extent.Width, field.Left, field.Right).Order()), toSeq(Convention.Divisions(extent.Height, field.Bottom, field.Top).Order()),
-            Convention, Convention.TopRightZonesUpTo.ForAll(limit => Size.Sides.Short > limit));
-
-    public Seq<FrameMark> Frame {
-        get {
-            (UnitsNet.Length width, UnitsNet.Length height) = Extent;
-            PaperRectangle paper = Inset((width, height));
-            (ZoneGrid zones, UnitsNet.Length letter) = (Grid((width, height), paper), Convention.Lettering.ZoneHeight);
-            Option<UnitsNet.Length> reach = Convention.Centering.Map(static centering => centering.Reach);
-            Option<UnitsNet.Length> blocked = Convention.Centering.Map(centering => width / 2 < paper.Right - centering.TitleBlock ? centering.Reach : UnitsNet.Length.Zero);
-            return Seq<FrameMark>(new FrameMark.Stroke(LineWeight.ExtraWide, [(paper.Left, paper.Bottom), (paper.Right, paper.Bottom), (paper.Right, paper.Top), (paper.Left, paper.Top), (paper.Left, paper.Bottom)]))
-                + Edges(zones.Columns, (paper.Left, paper.Right), width, letter, zones.Column, static (along, across) => (along, across),
-                    [(paper.Top, height, true, reach), (paper.Bottom, UnitsNet.Length.Zero, zones.AllEdges, blocked)])
-                + Edges(zones.Rows, (paper.Bottom, paper.Top), height, letter, zones.Row, static (along, across) => (across, along),
-                    [(paper.Right, width, true, reach), (paper.Left, UnitsNet.Length.Zero, zones.AllEdges, reach)]);
-        }
-    }
-
-    private static Seq<FrameMark> Edges(
-        Seq<UnitsNet.Length> divisions, (UnitsNet.Length Near, UnitsNet.Length Far) span, UnitsNet.Length edge, UnitsNet.Length letter, Func<int, string> label, Func<UnitsNet.Length, UnitsNet.Length, (UnitsNet.Length X, UnitsNet.Length Y)> at,
-        Seq<(UnitsNet.Length Inner, UnitsNet.Length Outer, bool Zoned, Option<UnitsNet.Length> Reach)> bands)
-        => (from band in bands
-            where band.Zoned
-            from mark in divisions.Map(division => (FrameMark)new FrameMark.Stroke(LineWeight.Wide, [at(division, band.Inner), at(division, band.Outer)]))
-                + span.Near.Cons(divisions).Zip(divisions.Add(span.Far)).Map((zone, index) =>
-                    (FrameMark)new FrameMark.Label(label(index), at((zone.First + zone.Second) / 2, (band.Inner + band.Outer) / 2), letter))
-            select mark)
-        + (from band in bands
-           from inward in band.Reach.ToSeq()
-           select (FrameMark)new FrameMark.Stroke(LineWeight.ExtraWide, [at(edge / 2, band.Outer), at(edge / 2, band.Inner < band.Outer ? band.Inner - inward : band.Inner + inward)]));
-
-    public Option<string> Locate(UnitsNet.Length x, UnitsNet.Length y)
-        => (Field, Zones) switch {
-            var (field, zones) when x >= field.Left && x <= field.Right && y >= field.Bottom && y <= field.Top
-                => zones.Row(zones.Rows.Count(division => division <= y)) + zones.Column(zones.Columns.Count(division => division <= x)),
-            _ => None,
-        };
+    public SheetSize Size { get; }
+    public SheetOrientation Orientation { get; }
+    public DraftingConvention Convention { get; }
+    public (UnitsNet.Length Width, UnitsNet.Length Height) Extent { get; }
+    public (UnitsNet.Length Left, UnitsNet.Length Bottom, UnitsNet.Length Right, UnitsNet.Length Top) Field { get; }
 
     public static Option<Sheet> Match(Seq<SheetSize> sizes, UnitsNet.Length width, UnitsNet.Length height, UnitsNet.Length tolerance)
         => (from size in sizes
@@ -191,4 +169,59 @@ public sealed record Sheet(SheetSize Size, SheetOrientation Orientation, Draftin
             let extent = orientation.Extent(size)
             where extent.Width.Equals(width, tolerance) && extent.Height.Equals(height, tolerance)
             select new Sheet(size, orientation, size.Convention)).Head;
+
+    // --- [ZONES]
+
+    public Seq<UnitsNet.Length> Columns { get; }
+    public Seq<UnitsNet.Length> Rows { get; }
+    public bool AllEdges { get; }
+
+    public string Column(int index) => (Convention.ColumnOrder == ListSortDirection.Descending ? Columns.Count + 1 - index : index + 1).ToString(CultureInfo.InvariantCulture);
+
+    public string Row(int index) {
+        (int cycle, int letter) = int.DivRem(Convention.RowOrder == ListSortDirection.Descending ? Rows.Count - index : index, Convention.ZoneLetters.Length);
+        return new(Convention.ZoneLetters[letter], cycle + 1);
+    }
+
+    public Option<string> Locate(UnitsNet.Length x, UnitsNet.Length y)
+        => x >= Field.Left && x <= Field.Right && y >= Field.Bottom && y <= Field.Top ? Row(Zone(Rows, y)) + Column(Zone(Columns, x)) : None;
+
+    private Seq<UnitsNet.Length> Divisions(UnitsNet.Length side, UnitsNet.Length near, UnitsNet.Length far)
+        => toSeq(Convention.Divisions(side, near, far).Filter(at => at > near && at < far).Distinct().Order()).Strict();
+
+    private static int Zone(Seq<UnitsNet.Length> divisions, UnitsNet.Length coordinate)
+        => divisions.AsSpan().BinarySearch(coordinate) switch {
+            < 0 and var insertion => ~insertion,
+            var boundary => boundary + 1,
+        };
+
+    // --- [FRAME]
+
+    public Seq<FrameMark> Frame {
+        get {
+            (UnitsNet.Length width, UnitsNet.Length height) = Extent;
+            (UnitsNet.Length left, UnitsNet.Length bottom, UnitsNet.Length right, UnitsNet.Length top) = Field;
+            Option<UnitsNet.Length> reach = Convention.Centering.Map(static centering => centering.Reach);
+            Option<UnitsNet.Length> blocked = Convention.Centering.Map(centering => width / 2 < right - centering.TitleBlock ? centering.Reach : UnitsNet.Length.Zero);
+            return Seq<FrameMark>(new FrameMark.Stroke(LineWeight.ExtraWide, [(left, bottom), (right, bottom), (right, top), (left, top), (left, bottom)]))
+                + Edges(Columns, (left, right), width, Column, static (along, across) => (along, across), [(top, height, reach), (bottom, UnitsNet.Length.Zero, blocked)])
+                + Edges(Rows, (bottom, top), height, Row, static (along, across) => (across, along), [(right, width, reach), (left, UnitsNet.Length.Zero, reach)]);
+        }
+    }
+
+    private Seq<FrameMark> Edges(
+        Seq<UnitsNet.Length> divisions, (UnitsNet.Length Near, UnitsNet.Length Far) span, UnitsNet.Length edge,
+        Func<int, string> label, Func<UnitsNet.Length, UnitsNet.Length, (UnitsNet.Length X, UnitsNet.Length Y)> at,
+        Seq<(UnitsNet.Length Inner, UnitsNet.Length Outer, Option<UnitsNet.Length> Reach)> bands) {
+        Seq<(string Text, UnitsNet.Length Center)> labels = span.Near.Cons(divisions).Zip(divisions.Add(span.Far))
+            .Map((zone, index) => (label(index), (zone.First + zone.Second) / 2)).Strict();
+        return (from band in (AllEdges ? bands : bands.Take(1))
+                let center = (band.Inner + band.Outer) / 2
+                from mark in divisions.Map(division => (FrameMark)new FrameMark.Stroke(LineWeight.Wide, [at(division, band.Inner), at(division, band.Outer)]))
+                    + labels.Map(zone => (FrameMark)new FrameMark.Label(zone.Text, at(zone.Center, center), Convention.Lettering.ZoneHeight))
+                select mark)
+            + (from band in bands
+               from inward in band.Reach.ToSeq()
+               select (FrameMark)new FrameMark.Stroke(LineWeight.ExtraWide, [at(edge / 2, band.Outer), at(edge / 2, band.Inner < band.Outer ? band.Inner - inward : band.Inner + inward)]));
+    }
 }

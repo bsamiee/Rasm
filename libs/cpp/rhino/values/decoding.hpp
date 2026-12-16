@@ -191,6 +191,6 @@ constexpr auto held_flags(Rows&& rows) -> Flags {
 
 // --- [HANDLES]
 
-constexpr auto operator==(const rasm_rhino_handle& left, const rasm_rhino_handle& right) noexcept -> bool {
+constexpr auto operator==(const rhino_handle& left, const rhino_handle& right) noexcept -> bool {
     return left.index == right.index && left.generation == right.generation && left.pool == right.pool;
 }

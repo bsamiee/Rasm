@@ -59,7 +59,9 @@ public sealed record Scale(Dimension Dimension) {
         };
 
     public (double At, Option<Error> Refusal) Nearest(double value)
-        => Passed(value).Match(
+        => !double.IsFinite(value)
+            ? (double.IsNegative(value) ? Stated.Low : Stated.High, Some<Error>(Fault.Of(UIReason.Range, value)))
+            : Passed(value).Match(
             Some: limit => (Held(value, limit), limit.Refusal || Some<Error>(Fault.Of(UIReason.Range, value))),
             None: () => (Bounded(value), Option<Error>.None));
 
@@ -104,17 +106,25 @@ public sealed record Scale(Dimension Dimension) {
 
     internal bool Endless => Usual.IsNone && !(double.IsFinite(Stated.Low) && double.IsFinite(Stated.High));
 
-    internal (double Low, double High) Ends => (Usual || Grasped.Filter(_ => Endless).Map(held => (Low: Reached(held.Low, -1d), High: Reached(held.High, 1d)))).IfNone(Stated);
+    internal (double Low, double High) Ends => Grasped.IfNone(Stated);
 
     internal Scale Over(Seq<double> values) {
-        Seq<double> held = values.IsEmpty ? [Origin] : values;
-        (double low, double high) = (Enumerable.Min(held), Enumerable.Max(held));
-        return Endless ? this with { Grasped = Some((low, high)) } : this with { Usual = Some((double.Min(low, Ends.Low), double.Max(high, Ends.High))) };
+        return this with {
+            Grasped = Endless
+                ? values.Filter(double.IsFinite).Fold((Low: double.PositiveInfinity, High: double.NegativeInfinity),
+                    static (held, value) => (double.Min(held.Low, value), double.Max(held.High, value))) switch {
+                        (double.PositiveInfinity, _) => Some((Reached(Origin, -1d), Reached(Origin, 1d))),
+                        var (low, high) => Some((Reached(low, -1d), Reached(high, 1d))),
+                    }
+                : Usual,
+        };
     }
 
-    private double Reached(double value, double side) {
+    private double Reached(double value, double direction) {
         double at = Curve.Warped(value);
-        return double.Clamp(Curve.Unwarped(at + side * (Curve.Warped(value + Grain(value) * 100d) - at)), Stated.Low, Stated.High);
+        double span = Curve.Warped(value + Grain(value) * 100d) - at;
+        double end = Curve.Unwarped(at + direction * span);
+        return double.Clamp(double.IsNaN(end) ? value : end, double.Max(double.MinValue, Stated.Low), double.Min(double.MaxValue, Stated.High));
     }
 
     private double Grain(double value)
@@ -128,7 +138,7 @@ public sealed record Scale(Dimension Dimension) {
     // --- [LANDMARKS]
 
     public Option<double> Whole { get; init; }
-    public Seq<Landmark> Landmarks { get => field.Filter(mark => Passed(mark.At).IsNone); init; }
+    public Seq<Landmark> Landmarks { get => field.Filter(mark => double.IsFinite(mark.At) && Passed(mark.At).IsNone); init; }
 
     public Option<Landmark> LandmarkAt(double value) => Landmarks.Find(mark => Sized(value).AlmostEqualRelative(mark.At, Nearness));
 
@@ -138,28 +148,50 @@ public sealed record Scale(Dimension Dimension) {
     public double Origin { get; init; }
     public ScaleCurve Curve { get; init; } = new ScaleCurve.Linear();
 
-    private double Span => Curve.Warped(Ends.High) - Curve.Warped(Ends.Low);
+    internal Seq<double> Sampled((double Low, double High) range, Seq<double> shares, bool centered) {
+        (double start, double end) = (Curve.Warped(range.Low), Curve.Warped(range.High));
+        double grain = Grain(range.Low);
+        return shares.Map(share => Curve.Unwarped(double.Lerp(start, end, share)))
+            .Map(value => centered ? Bounded(value) : Caught(Settled(value, grain)));
+    }
 
-    public double Moved(double value, double share, Gear gear)
-        => Span switch {
-            not 0d and > double.NegativeInfinity and < double.PositiveInfinity and var span => Caught(Settled(Curve.Unwarped(Curve.Warped(value) + share * gear.Factor * span),
-                Grasped.Filter(_ => Endless).Map(held => Grain(held.Low) * Gear.Fine.Factor).IfNone(() => Grain(value)) * gear.Factor)),
-            _ => value,
-        };
+    public double Moved(double value, double share, Gear gear) {
+        (double low, double high) = Ends;
+        double span = Curve.Warped(high) - Curve.Warped(low);
+        double grid = Endless && Grasped.IsSome ? Grain(low) * Gear.Fine.Factor : Grain(value);
+        return span is not 0d and > double.NegativeInfinity and < double.PositiveInfinity
+            ? Caught(Settled(Curve.Unwarped(Curve.Warped(value) + share * gear.Factor * span), grid * gear.Factor))
+            : value;
+    }
 
-    public double Nudged(double value, int steps, Gear gear) => Settled(value + steps * Grain(value) * gear.Factor, Grain(value) * gear.Factor);
+    public double Nudged(double value, int steps, Gear gear) {
+        double grid = Grain(value) * gear.Factor;
+        return Settled(value + steps * grid, grid);
+    }
 
-    public Fraction Share(double value)
-        => Span switch {
-            not 0d and > double.NegativeInfinity and < double.PositiveInfinity and var span => Fraction.Clamped((float)((Curve.Warped(value) - Curve.Warped(Ends.Low)) / span)),
+    public Fin<(int Lane, Limit Value)> Scrubbed(double anchor, double travel, double rise, Factor pitch, Factor spacing, Seq<Factor> steps) {
+        int lane = int.Clamp(int.CreateSaturating(double.Floor(rise / (float)spacing)), 0, int.Max(0, steps.Count - 1));
+        return from valid in Fault.Unless(double.IsFinite(anchor) && double.IsFinite(travel) && double.IsFinite(rise), UIReason.Range, (anchor, travel, rise))
+               from step in steps.At(lane).ToFin(Fault.Of(UIReason.Missing, steps))
+               let value = anchor + double.Round(travel / (float)pitch, MidpointRounding.ToEven) * (float)step
+               let stop = Nearest(value)
+               select (lane, new Limit(stop.At, stop.Refusal));
+    }
+
+    public Fraction Share(double value) {
+        (double low, double high) = Ends;
+        double start = Curve.Warped(low);
+        return (Curve.Warped(high) - start) switch {
+            not 0d and > double.NegativeInfinity and < double.PositiveInfinity and var span => Fraction.Clamped((float)((Curve.Warped(value) - start) / span)),
             _ => Fraction.MinValue,
         };
+    }
 
     private double Settled(double value, double grid)
-        => Bounded(grid switch {
+        => Bounded(double.Clamp(grid switch {
             > 0d and < double.PositiveInfinity => Origin + double.Round((value - Origin) / grid, MidpointRounding.ToEven) * grid,
             _ => value,
-        });
+        }, double.MinValue, double.MaxValue));
 
     private double Caught(double value) => Landmarks.Find(mark => double.Abs(Sized(value) - mark.At) <= Step).Map(mark => Held(value, mark.At)).IfNone(value);
 }

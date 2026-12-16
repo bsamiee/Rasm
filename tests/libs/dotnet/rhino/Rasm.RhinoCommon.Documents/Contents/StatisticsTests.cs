@@ -1,5 +1,6 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents.Contents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino.DocObjects;
 using Xunit;
@@ -17,7 +18,7 @@ public sealed class StatisticsTests {
                 let index = doc.Layers.Add(leaf)
                 from obsolete in use(() => new ObjectAttributes { LayerIndex = index })
                 let removed = doc.Objects.AddPoint(Point3d.Origin, obsolete)
-                from deleted in IO.lift(() => doc.Objects.Delete(removed, true))
+                from deleted in Products.Accepted(() => doc.Objects.Delete(removed, true))
                 from added in toSeq(modes).Map((mode, at) => (Mode: mode, At: at)).MapM(row =>
                     from attributes in use(() => new ObjectAttributes { LayerIndex = index, Mode = row.Mode })
                     select doc.Objects.AddPoint(new Point3d(row.At + 1, 0, 0), attributes))
@@ -28,6 +29,6 @@ public sealed class StatisticsTests {
             Assert.All(modes.GroupBy(static mode => mode), group => Assert.Equal(group.Count(), report.Modes[group.Key]));
             Assert.False(report.LayerUsage.ContainsKey(parent));
             Assert.Equal(modes.Length, report.LayerUsage[child]);
-            Assert.Equal(report.LayerDepths[parent] + 1, report.LayerDepths[child]);
+            Assert.Equal((0, 1), (report.LayerDepths[parent], report.LayerDepths[child]));
         });
 }

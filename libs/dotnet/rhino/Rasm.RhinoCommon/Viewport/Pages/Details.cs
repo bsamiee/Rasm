@@ -41,12 +41,12 @@ public static class Details {
 
     public static IO<Seq<DetailReading>> Read(DetailSource source)
         => source switch {
-            DetailSource.Page { View: var page } => IO.lift(() => (Layers: Live(page.Document), Details: toSeq(page.GetDetailViews())))
+            DetailSource.Page { View: var page } => IO.lift(() => (Layers: Live(page.Document), Details: Conversions.Rows(page.GetDetailViews())))
                 .Bind(found => found.Details.MapM(detail => IO.lift(Conversions.Required(detail.DetailGeometry, subject: detail.Id))
                     .Bind(geometry => Reading(detail.Id, geometry, detail.Attributes, Some(detail.IsActive), found.Layers)))),
             DetailSource.Archived { Model: var model, Layout: var page } => IO.lift(() => (
                     Layers: Conversions.Rows(model.AllLayers).Filter(static layer => !layer.IsDeleted).Strict(),
-                    Details: toSeq(model.Objects).Choose(row => row switch {
+                    Details: Conversions.Rows(model.Objects).Choose(row => row switch {
                         { Geometry: DetailView geometry, Attributes: { Space: ActiveSpace.PageSpace } attributes } when attributes.ViewportId == page =>
                             Some((row.Id, Geometry: geometry, Attributes: attributes)),
                         _ => None,
@@ -55,15 +55,17 @@ public static class Details {
         };
 
     private static IO<DetailReading> Reading(Guid id, DetailView geometry, ObjectAttributes attributes, Option<bool> active, Seq<Layer> layers)
-        => from state in IO.lift(State(geometry, attributes, active, layers))
+        => from state in IO.lift(State(geometry, attributes, active))
            from boundary in use(Products.Of(() => geometry.Boundary))
-           from viewport in use(() => new ViewportInfo(geometry.Viewport))
-           select new DetailReading(id, state, boundary, viewport);
+           let projection = geometry.Viewport
+           let hidden = Hidden(layers, projection.Id)
+           from viewport in use(() => new ViewportInfo(projection))
+           select new DetailReading(id, state with { Layers = Some(hidden) }, boundary, viewport);
 
-    private static Fin<DetailState> State(DetailView geometry, ObjectAttributes attributes, Option<bool> active, Seq<Layer> layers)
-        => Conversions.Present(geometry.IsParallelProjection && geometry.PageToModelRatio > 0d, geometry.PageToModelRatio)
+    private static Fin<DetailState> State(DetailView geometry, ObjectAttributes attributes, Option<bool> active)
+        => Optional(geometry.PageToModelRatio).Filter(static ratio => ratio > 0d)
             .Traverse(static ratio => DrawingScale.Validated(ratio < 1d ? QuantityValue.Inverse(1d / ratio) : ratio)).As()
-            .Map(scale => new DetailState(Conversions.Present(attributes.Name), scale, geometry.IsProjectionLocked, active, Some(Hidden(layers, geometry.Viewport.Id))));
+            .Map(scale => new DetailState(Conversions.Present(attributes.Name), scale, geometry.IsProjectionLocked, active));
 
     private static Seq<Layer> Live(RhinoDoc doc) => Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Strict();
 
@@ -73,27 +75,33 @@ public static class Details {
     // --- [WRITES]
 
     public static IO<Guid> Add(RhinoPageView page, string title, BoundingBox frame, DefinedViewportProjection projection)
-        => Products.Of(() => page.AddDetailView(title, new Point2d(frame.Min), new Point2d(frame.Max), projection)).Map(static detail => detail.Id);
+        => IO.lift(Fault.Unless(frame.IsValid && frame.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, frame))
+            .Bind(_ => Products.Of(() => page.AddDetailView(title, new Point2d(frame.Min), new Point2d(frame.Max), projection)))
+            .Map(static detail => detail.Id);
 
     public static IO<Unit> Write(RhinoDoc doc, Guid detail, DetailState wanted)
         => from found in ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, detail)
-           from page in Products.Of(() => found.Object.ParentPageView)
-           from held in IO.lift(() => State(found.Geometry, found.Object.Attributes, Some(found.Object.IsActive), Live(doc)))
-           let change = wanted.Except(held)
+           from held in IO.lift(() => State(found.Geometry, found.Object.Attributes, Some(found.Object.IsActive)))
+           let change = (wanted with { Layers = None }).Except(held)
            let viewport = found.Geometry.Viewport.Id
-           from activated in change.Active.Traverse(active => Viewports.Activate(page, Conversions.Present(active, detail))).As()
-           from scaled in change.Scale.Traverse(scale => Products.Accepted(() => found.Geometry.SetScale(
-               Quantities.As(scale.ToModel(Quantities.From(1d, doc.PageUnits)), doc.ModelUnits), doc.ModelUnits, 1d, doc.PageUnits))).As()
+           from scaled in change.Scale.Traverse(scale => Products.Accepted(() => {
+               LengthUnit page = doc.PageUnits;
+               LengthUnit model = doc.ModelUnits;
+               return found.Geometry.SetScale(Quantities.As(scale.ToModel(Quantities.From(1d, page)), model), model, 1d, page);
+           })).As()
            from locked in change.ProjectionLocked.Traverse(value => IO.lift(() => ignore(found.Geometry.IsProjectionLocked = value))).As()
            from committed in when(change.Scale.IsSome || change.ProjectionLocked.IsSome, Products.Accepted(found.Object.CommitChanges)).As()
-           from layered in change.Layers.Traverse(layers => toSeq(layers.AsIterable()).MapM(row => Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(row.Key)), [
+           from layered in wanted.Layers.Traverse(edits => toSeq(edits.AsIterable()).MapM(row => Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ById(row.Key)), [
                Step.Set<Layer, bool>(layer => layer.PerViewportIsVisible(viewport), (layer, visible) => layer.SetPerViewportVisible(viewport, visible), row.Value)]))).As()
            from named in change.Name.Traverse(name => ObjectEdits.Attributes(doc, new ObjectTarget.Ids([detail]), _ => [
                Step.Set<ObjectAttributes, string>(static attributes => attributes.Name, static (attributes, value) => attributes.Name = value, name)], ObjectModes.Ignored)).As()
+           from activated in change.Active.Traverse(active => Products.Of(() => found.Object.ParentPageView)
+               .Bind(page => Viewports.Activate(page, Conversions.Present(active, detail)))).As()
            select unit;
 
     public static IO<Seq<Guid>> Arrange(RhinoDoc doc, BoundingBox region, FrameArrangement arrangement)
-        => from ids in IO.lift(Conversions.Unique(arrangement.Members, identity))
+        => from valid in IO.lift(Fault.Unless(region.IsValid && region.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, region))
+           from ids in IO.lift(Conversions.Unique(arrangement.Members, identity))
            from found in ids.MapM(id => ObjectTarget.Resolve<DetailViewObject, DetailView>(doc, id)).Map(static rows => toHashMap(rows.Map(static row => (row.Object.Id, row))))
            from moved in IO.lift(() => Products.Each(
                arrangement.Offsets(region, found.Map(static row => row.Geometry.GetBoundingBox(accurate: true))).Filter(static row => !row.Offset.IsZero), (row, index) =>

@@ -151,6 +151,7 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
             Domain<ColorRamp>.Offered { Items: var items } => items.Map(static ramp => (Item.Named(unit, ramp).Name, Value: ramp)),
             Domain<ColorRamp>.Any or Domain<ColorRamp>.Measured or Domain<ColorRamp>.Text or Domain<ColorRamp>.File => [],
         };
+        HashMap<ColorRamp, string> names = toHashMap(offered.DistinctBy(static preset => preset.Value).Select(static preset => (preset.Value, preset.Name)));
         View bar = Value.Value.Map(ramp => new Part.Drag<ColorRamp>(Value, Grips.Ramp) {
             Chosen = Chosen,
             Face = (key, _) => Stopped(key),
@@ -160,7 +161,7 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
         return new Flex(PhysicalAxis.Horizontal, Seq(bar) + (offered.IsEmpty ? [] : Seq<View>(new Choice<ColorRamp>(new Chosen<ColorRamp>.One(Value)) {
             Form = ControlForm.Menu,
             Offered = offered.Map(static preset => preset.Value),
-            Face = ramp => new Item<ColorRamp>(offered.Find(preset => preset.Value.Equals(ramp)).Map(static preset => preset.Name).IfNone(() => Item.Named(unit, ramp).Name)) {
+            Face = ramp => new Item<ColorRamp>(names.Find(ramp).IfNone(() => Item.Named(unit, ramp).Name)) {
                 Picture = new ItemPicture.Drawn(Painted(ramp)),
             },
         }))) {
@@ -173,7 +174,7 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
 
     private Opening Stopped(Key key)
         => new(
-            new Layers { Style = new(StyleRole.Stop) { States = Chosen.Bind(static chosen => chosen.Value).Exists(held => held.Holds(key)) ? [StyleState.Chosen] : [] } },
+            new Layers { Style = new(StyleRole.Stop) { States = Selection.Of(Chosen).Holds(key) ? [StyleState.Chosen] : [] } },
             new Lazy<View>(() => new ColorBar(Value.Focused(
                 ramp => ramp.Stops.At(key).Bind(static stop => stop.Color.Literal),
                 (ramp, color) => ramp.WithStops(ramp.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = new ColorValue.Fixed(color) } : stop))) with { Key = key.Under(Value.Key) }) {
@@ -197,19 +198,20 @@ public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
     // --- [DRAWING]
 
     public override View Drawn(Context context) {
-        View editor = Value.Value.Map(curve => new Part.Drag<ToneCurve>(Value, Grips.Curve) { Chosen = Chosen }.Drawn(Plane, Behind
+        Option<Mark> graph = Value.Value.Map(Graphed);
+        View editor = graph.Map(mark => new Part.Drag<ToneCurve>(Value, Grips.Curve) { Chosen = Chosen }.Drawn(Plane, Behind
             + Underlay.Map(underlay => (View)new Mark(new Figure.Curve(Plane.X.Domain, underlay) { Fill = new Floor.Baseline(Plane.Y.Domain.From) }) { Style = new(StyleRole.Trace) }).ToSeq()
             + toSeq(PhysicalAxis.Items).Map(static along => (View)new Mark(new Figure.Grid(along)) { Style = new(StyleRole.Grid) })
             + (Plane.X == Plane.Y ? Seq<View>(new Mark(new Figure.Path([new Vector2(Plane.X.Domain.From), new Vector2(Plane.X.Domain.To)])) { Style = new(StyleRole.GridFine) }) : [])
             + References.Map(reference => (View)new Mark(new Figure.Graph(Plane.X.Domain, input => (float)reference(input))) { Style = new(StyleRole.Trace) })
-            + Seq<View>(Graphed(curve)))).IfNone(Bound.Blank) with {
+            + Seq<View>(mark))).IfNone(Bound.Blank) with {
             Style = new(StyleRole.Well) { States = Value.Marks },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         };
         View drawn = Form == ControlForm.Pad
             ? editor
-            : new Opening(Value.Value.Map(curve => (View)new Plotted(Plane, new Pinned(Plane.Center, Graphed(curve))) {
+            : new Opening(graph.Map(mark => (View)new Plotted(Plane, new Pinned(Plane.Center, mark)) {
                 Style = new(StyleRole.Field) { States = Value.Marks },
             }).IfNone(Bound.Blank), new Lazy<View>(() => editor)) {
                 Trigger = new Trigger.Press(),

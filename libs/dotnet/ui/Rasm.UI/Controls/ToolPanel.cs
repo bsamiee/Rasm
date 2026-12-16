@@ -21,33 +21,63 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context)
-        => Declared.Page(State, Open.Value).Match(
-            Some: tool => Declared.Shown(State).Count > 1 ? new Fitted(Paneled(tool, Some(Switcher)), Switcher) { Along = PhysicalAxis.Horizontal } : Paneled(tool, None),
-            None: () => new Layers { Style = new(StyleRole.Panel) });
+    public override View Drawn(Context context) {
+        Seq<Tool<TState>> tools = Declared.Shown(State).Strict();
+        Option<Tool<TState>> current = Open.Value.Bind(key => tools.Find(tool => tool.Key == key)) || tools.Head;
+        return Layout.Bind(static bound => bound.Value).Exists(static layout => layout.Panel == PanelState.Closed)
+            ? new Layers()
+            : current.Match(Some: tool => Paneled(tool, tools), None: static () => new Layers { Style = new(StyleRole.Panel) });
+    }
 
-    private View Paneled(Tool<TState> tool, Option<View> switcher)
-        => new Layers(
-            new Flex(Declared.Switcher.Side.Map(near: PhysicalAxis.Horizontal, far: PhysicalAxis.Horizontal, top: PhysicalAxis.Vertical, bottom: PhysicalAxis.Vertical),
-                Declared.Switcher.Side.Map(near: true, far: false, top: true, bottom: false)
-                    ? switcher.ToSeq().Add(Body(tool))
-                    : Seq(Body(tool)) + switcher.ToSeq()).Grown(),
+    private View Paneled(Tool<TState> tool, Seq<Tool<TState>> tools) {
+        Side side = Declared.Switcher.Side;
+        PhysicalAxis axis = side.Map(near: PhysicalAxis.Horizontal, far: PhysicalAxis.Horizontal, top: PhysicalAxis.Vertical, bottom: PhysicalAxis.Vertical);
+        Option<View> tabs = tools.Count > 1 ? Some(Switcher(tools, axis.Cross)) : None;
+        Option<View> search = Query.Map(query => (View)new TextField(query) { Form = ControlForm.Search, Spoken = Accessible.Derived with { Shortcut = Declared.Search } });
+        Option<View> rail = side == Side.Top
+            ? search.Map(field => tabs.Map<View>(pages => new SwitcherRow(pages, field)).IfNone(field)) || tabs
+            : tabs;
+        View body = Body(tool, side == Side.Top ? None : search);
+        View panel = new Layers(
+            new Flex(axis, side == Side.Near || side == Side.Top ? rail.ToSeq().Add(body) : body.Cons(rail.ToSeq())).Grown(),
             new Flex(PhysicalAxis.Vertical, new Layers().Grown(), new Layers { Style = new(StyleRole.Wash) }.Stretched(PhysicalAxis.Horizontal)).Grown()) {
             Style = new(StyleRole.Panel) { Tint = State.Targets.Head.Bind(tool.Hue) },
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
         }.Grown();
+        return rail.Filter(_ => tabs.IsSome).Map(view => (View)new Fitted(panel, view) { Along = PhysicalAxis.Horizontal }).IfNone(panel);
+    }
 
-    private View Body(Tool<TState> tool)
-        => new Flex(PhysicalAxis.Vertical, [
+    private View Body(Tool<TState> tool, Option<View> search) {
+        Search filter = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything);
+        return new Flex(PhysicalAxis.Vertical, [
             Title(tool),
-            .. Query.Map(query => new TextField(query) { Form = ControlForm.Search, Spoken = Accessible.Derived with { Shortcut = Declared.Search } }).ToSeq(),
+            .. search.ToSeq(),
             new Scroll(PhysicalAxis.Vertical, new Form<TState>(State, Interface<TState>.Grouped(tool.Groups)) {
                 Layout = Layout.Bind(static layout => layout.Value).IfNone(() => new SessionLayout(tool.Key)),
                 Relaid = change => Layout.Map(layout => layout.Edited(new Edit<SessionLayout>(EditPhase.Commit, held => change(held)))).IfNone(unitIO),
-                Filter = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything),
+                Filter = filter,
+                Results = Declared.SearchArrangement.Filter(_ => !filter.Terms.IsEmpty),
                 Pictures = Pictures,
             }).Grown(),
         ]).Grown();
+    }
+
+    private sealed record SwitcherRow(View Pages, View Search) : View.Component {
+        public override View Drawn(Context context) {
+            Sizing collapsed = new Sizing.Fixed(new Metric.Points(context.Theme.Control));
+            return new Layers(
+                new Flex(PhysicalAxis.Horizontal, Pages.Stretched(PhysicalAxis.Horizontal), new Layers { BoxSizing = new BoxSizing(collapsed, Sizing.Content) }),
+                new SearchBox(Search, collapsed) { Style = new(StyleRole.Flex) }) {
+                Align = UnitPoint.Trailing,
+                BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
+            };
+        }
+    }
+
+    private sealed record SearchBox(View Search, Sizing Collapsed) : View.Component {
+        public override View Drawn(Context context)
+            => Search with { BoxSizing = Search.BoxSizing with { Width = context.Phase.Has(StyleState.FocusWithin) ? new Sizing.Fixed(new Metric.Points(context.Width)) : Collapsed } };
+    }
 
     private Flex Title(Tool<TState> tool)
         => new(PhysicalAxis.Horizontal,
@@ -61,20 +91,27 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
             Style = new(StyleRole.Header),
         };
 
-    private View Switcher
-        => Declared.Switcher.Arrangement switch {
-            Arrangement.List => new Menu<TState>(Declared.Shown(State).Map(tool => (Row<TState>)new Operation<TState>(_ => Open.Write(EditPhase.Commit, tool.Key)) { Name = tool.Name, Icon = tool.Icon, Help = tool.Help }), State),
-            Arrangement.Icons or Arrangement.Tabs or Arrangement.Form or Arrangement.Line or Arrangement.Outline or Arrangement.Table or Arrangement.Frames or Arrangement.Gallery
-                => new Tabs(Declared.Shown(State).Map(static tool => tool.Key), key => Declared.Shown(State).Find(tool => tool.Key == key).Map(static tool => new Item<Key>(tool.Name) { Icon = tool.Icon, Note = tool.Help }).IfNone(() => new Item<Key>(key.Identifier)), Open) {
-                    Axis = Declared.Switcher.Side.Map(near: PhysicalAxis.Vertical, far: PhysicalAxis.Vertical, top: PhysicalAxis.Horizontal, bottom: PhysicalAxis.Horizontal),
+    private View Switcher(Seq<Tool<TState>> tools, PhysicalAxis axis) {
+        HashMap<Key, Tool<TState>> keyed = toHashMap(tools.Map(static tool => (tool.Key, tool)));
+        return Declared.Switcher.Arrangement switch {
+            Arrangement.List => new Menu<TState>(tools.Map(tool => (Row<TState>)new Operation<TState>(_ => Open.Write(EditPhase.Commit, tool.Key)) {
+                Name = tool.Name, Icon = tool.Icon, Help = tool.Help,
+            }), State),
+            Arrangement.Icons or Arrangement.Tabs or Arrangement.Form or Arrangement.Line or Arrangement.Outline or Arrangement.Table
+                or Arrangement.Frames or Arrangement.Gallery or Arrangement.Sheets or Arrangement.Sentence
+                => new Tabs(tools.Map(static tool => tool.Key), key => keyed.Find(key)
+                    .Map(static tool => new Item<Key>(tool.Name) { Icon = tool.Icon, Note = tool.Help })
+                    .IfNone(() => new Item<Key>(key.Identifier)), Open) {
+                    Axis = axis,
                     Style = new(StyleRole.Switcher),
                 },
         };
+    }
 }
 
 public sealed record EdgeHandle(Bound<PanelState> Panel, Side Side) : View.Component {
     public override View Drawn(Context context)
-        => new Layers {
+        => Panel.Value.Exists(static state => state == PanelState.Closed) ? new Layers() : new Layers {
             Style = new(StyleRole.EdgeHandle) { States = Collapsed ? [StyleState.Chosen] : [] },
             Behavior = Behavior.None with { Part = Panel.Settable ? new Part.Press(_ => Panel.Write(EditPhase.Commit, Collapsed ? PanelState.Docked : PanelState.Collapsed)) : None },
             Spoken = Accessible.Derived with {

@@ -27,13 +27,14 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
     public override View Drawn(Context context) => (this with { Value = Value with { Format = context.Format } }).Stated(context);
 
     private View Stated(Context context) {
-        Scale scale = Numbers<T>.Scaled(Value.Domain);
-        Option<double> number = Numbered(Value.Value);
+        Option<Seq<double>> values = Numbers<T>.Derived.Bind(numbers => Value.Value.Map(value => numbers.Read(value).Strict()));
+        Scale domain = Numbers<T>.Scaled(Value.Domain);
+        Scale scale = domain.Over(values.IfNone([]));
+        Option<double> number = values.Bind(static held => held.Head);
         Option<ColorValue> tint = from ramp in Thresholds from held in number from color in ramp.At(scale.Share(held)) select color;
-        Option<Seq<double>> series = StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value }
-            ? from numbers in Numbers<T>.Derived from held in Value.Value select numbers.Read(held)
-            : None;
-        View text = Value.Text.Map(held => (View)new Text(held) { Role = TypeRole.Value, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Readout) { States = Value.Marks } })
+        Option<Seq<double>> series = values.Filter(static _ => StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value });
+        Option<string> label = Value.Text;
+        View text = label.Map(held => (View)new Text(held) { Role = TypeRole.Value, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Readout) { States = Value.Marks } })
             .IfNone(Bound.Blank);
         View shown = (Form || series.Map(static _ => ControlForm.Spark)).Match(
             Some: form => form.SwitchPartially(
@@ -52,7 +53,7 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
                 Role = shown.Spoken.Role || Some(AccessRole.Status),
                 Label = Value.Name,
                 Help = Value.Help,
-                Value = number.Map(held => (AccessValue)new AccessValue.Ranged(held, scale.Low, scale.High)) || Value.Text.Map<AccessValue>(static held => new AccessValue.Text(held)),
+                Value = number.Map(held => (AccessValue)new AccessValue.Ranged(held, domain.Ends.Low, domain.Ends.High)) || label.Map<AccessValue>(static held => new AccessValue.Text(held)),
             },
         };
     }
@@ -79,10 +80,11 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
             new Flex(PhysicalAxis.Horizontal,
                 Seq(shown.Map(held => (View)new Text(held.Figure) { Role = TypeRole.Figure, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Stat) { States = Value.Marks } }).IfNone(Bound.Blank))
                 + shown.Bind(static held => held.Unit).Map(static unit => (View)new Text(unit) { Role = TypeRole.Label, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Caption) }).ToSeq()
-                + (from prior in Numbered(Prior)
+                + (from prior in Numbers<T>.Derived.Bind(numbers => Prior.Bind(value => numbers.Read(value).Head))
                    from held in number
                    let change = held - prior
-                   select (View)new Text((change > 0d ? context.Format.Culture.NumberFormat.PositiveSign : "") + prior switch {
+                   let sign = change > 0d && !(prior == 0d && scale.Dimension is Dimension.Number { Signed: true }) ? context.Format.Culture.NumberFormat.PositiveSign : string.Empty
+                   select (View)new Text(sign + prior switch {
                        0d => context.Format.Write(scale.Dimension, change),
                        _ => context.Format.Write(Scale.Percent.Dimension, change / double.Abs(prior)),
                    }) {
@@ -109,8 +111,6 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
             BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         };
-
-    private static Option<double> Numbered(Option<T> value) => from numbers in Numbers<T>.Derived from held in value from first in numbers.Read(held).Head select first;
 
     private static Fraction Fractioned(Scale scale, Option<double> number) => number.Map(scale.Share).IfNone(Fraction.MinValue);
 }

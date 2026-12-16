@@ -29,13 +29,11 @@ public sealed partial class PanePlane {
 }
 
 public readonly record struct TouchShape(SKRect Frame, Corners Corners, Touches Takes) {
-    private static readonly Seq<Vector2> s_outward = [new(-1f, -1f), new(1f, -1f), new(1f, 1f), new(-1f, 1f)];
-
     public bool Holds(SKPoint at) {
-        Vector2 local = new(at.X - Frame.MidX, at.Y - Frame.MidY);
-        Vector2 half = new(Frame.Width / 2f, Frame.Height / 2f);
-        return Frame.Contains(at) && toSeq(Corners.Fitted(Frame.Size).Radii).Zip(s_outward).ForAll(corner =>
-            Vector2.Max(corner.Second * local - half + new Vector2(corner.First), Vector2.Zero).LengthSquared() <= corner.First * corner.First);
+        Vector4 radii = Corners.Fitted(Frame.Size).Clockwise;
+        Vector4 dx = Vector4.Max(Vector4.Zero, radii - new Vector4(at.X - Frame.Left, Frame.Right - at.X, Frame.Right - at.X, at.X - Frame.Left));
+        Vector4 dy = Vector4.Max(Vector4.Zero, radii - new Vector4(at.Y - Frame.Top, at.Y - Frame.Top, Frame.Bottom - at.Y, Frame.Bottom - at.Y));
+        return Frame.Contains(at) && Vector4.LessThanOrEqualAll(dx * dx + dy * dy, radii * radii);
     }
 }
 
@@ -87,7 +85,7 @@ public sealed record PlacedControls<TControl>(
     public IO<Unit> Released => toSeq(Controls.Values).FoldM(unit, (_, held) => Removed(held.Control));
 
     public IO<PlacedControls<TControl>> Reconciled(PaneChange.Placed placed, Option<AccessibilityTree> spoken)
-        => from _ in toSeq(Controls.Except(placed.Controls.Keys).Values).FoldM(unit, (_, held) => Removed(held.Control))
+        => from _ in toSeq(Controls.AsIterable()).Filter(held => !placed.Controls.ContainsKey(held.Key)).FoldM(unit, (_, held) => Removed(held.Value.Control))
            from kept in toSeq(placed.Controls.AsIterable()).MapM(wanted => Controls.Find(wanted.Key)
                .Map(held => held.At == wanted.Value ? IO.pure(held.Control) : Moved(held.Control, wanted.Value))
                .IfNone(() => Added(wanted.Key, wanted.Value, spoken.Bind(tree => tree.Find(wanted.Key))))

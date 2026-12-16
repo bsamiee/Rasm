@@ -1,11 +1,12 @@
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Modes;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns.Licenses;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Traversals;
 using Rhino.PlugIns;
 using Rhino.Runtime;
 
@@ -14,10 +15,15 @@ namespace Rasm.RhinoCommon.PlugIns;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ComputeEndpoint(string Path, Type Type) {
-    internal static IO<Unit> Registered(Seq<ComputeEndpoint> endpoints)
-        => IO.lift(static () => Conversions.Rows(HostUtils.GetCustomComputeEndpoints()).Map(static held => new ComputeEndpoint(held.Item1, held.Item2)))
-            .Bind(held => endpoints.Filter(endpoint => !held.Exists(row => row == endpoint)).MapM(static endpoint => IO.lift(() => HostUtils.RegisterComputeEndpoint(endpoint.Path, endpoint.Type))))
-            .Map(static _ => unit);
+    internal static IO<Unit> Register(Seq<ComputeEndpoint> endpoints)
+        => unless(endpoints.IsEmpty,
+            from installed in IO.lift(static () => HostUtils.GetCustomComputeEndpoints().ToLookup(static row => row.Item1, static row => row.Item2, StringComparer.Ordinal))
+            from requested in IO.lift(Conversions.Unique(toSeq(endpoints.Distinct()).Strict(), static endpoint => endpoint.Path, StringComparer.Ordinal))
+            from free in IO.lift(requested.Traverse(endpoint => Fault.Unless(
+                installed[endpoint.Path].All(type => type == endpoint.Type), RhinoReason.Taken, endpoint)).As())
+            from registered in IO.lift(() => requested.Filter(endpoint => !installed.Contains(endpoint.Path))
+                .Iter(static endpoint => HostUtils.RegisterComputeEndpoint(endpoint.Path, endpoint.Type)))
+            select unit).As();
 }
 
 public sealed record PlugInDefinition {
@@ -25,7 +31,7 @@ public sealed record PlugInDefinition {
     public Option<PlugInLoadTime> LoadTime { get; init; }
     public Option<LicenseDefinition> License { get; init; }
     public Seq<PlugInReference> Dependencies { get; init; }
-    public Seq<string> AssemblyFolders { get; init; }
+    public Seq<OutputFolder> AssemblyFolders { get; init; }
     public Seq<CommandDefinition> Commands { get; init; }
     public Seq<HostView> Views { get; init; }
     public Option<RuiFile> Toolbars { get; init; }

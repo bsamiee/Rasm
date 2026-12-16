@@ -22,52 +22,52 @@ extern "C" {
 
 // --- [DRAWINGS]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_drawing_add(rasm_rhino_session* session, const rasm_rhino_drawing* drawing, rasm_rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_drawing_add(rhino_session* session, const rhino_drawing* drawing, rhino_handle* handle);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_drawing_draw(rasm_rhino_session* session, void* pipeline, rasm_rhino_handle handle, rasm_rhino_region destination);
+[[gnu::nothrow]] rhino_status rhino_drawing_draw(rhino_session* session, void* pipeline, rhino_handle handle, rhino_region destination);
 
 // --- [PIPELINES]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_pipeline_register(rasm_rhino_session* session, const rasm_rhino_pipeline* pipeline, rasm_rhino_pipeline_callbacks callbacks, rasm_rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_pipeline_register(rhino_session* session, const rhino_pipeline* pipeline, rhino_pipeline_callbacks callbacks, rhino_handle* handle);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_realtime_mode_register(
-    rasm_rhino_session* session, const rasm_rhino_realtime_mode* mode, rasm_rhino_realtime_callbacks callbacks, rasm_rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_realtime_mode_register(
+    rhino_session* session, const rhino_realtime_mode* mode, rhino_realtime_callbacks callbacks, rhino_handle* handle);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_realtime_state_set(rasm_rhino_session* session, rasm_rhino_handle mode, uint32_t instance, const rasm_rhino_realtime_state* state);
+[[gnu::nothrow]] rhino_status rhino_realtime_state_set(rhino_session* session, rhino_handle mode, uint32_t instance, const rhino_realtime_state* state);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_viewport_settings_add(rasm_rhino_session* session, const rasm_rhino_viewport_settings* settings, rasm_rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_viewport_settings_add(rhino_session* session, const rhino_viewport_settings* settings, rhino_handle* handle);
 
 // --- [LISTS]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_add(rasm_rhino_session* session, const rasm_rhino_display_list* list, rasm_rhino_display_callbacks callbacks, rasm_rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_display_list_add(rhino_session* session, const rhino_display_list* list, rhino_display_callbacks callbacks, rhino_handle* handle);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_define(rasm_rhino_session* session, rasm_rhino_handle handle, const rasm_rhino_display_list* list);
+[[gnu::nothrow]] rhino_status rhino_display_list_define(rhino_session* session, rhino_handle handle, const rhino_display_list* list);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_refusal_read(rasm_rhino_session* session, const rasm_rhino_display_list* list, rasm_rhino_refused_row* refused);
+[[gnu::nothrow]] rhino_status rhino_display_list_refusal_read(rhino_session* session, const rhino_display_list* list, rhino_refused_row* refused);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_values_set(
-    rasm_rhino_session* session, rasm_rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rasm_rhino_transition transition);
+[[gnu::nothrow]] rhino_status rhino_display_list_values_set(
+    rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_bounds_read(rasm_rhino_session* session, rasm_rhino_handle handle, rasm_rhino_bounding_box* bounds);
+[[gnu::nothrow]] rhino_status rhino_display_list_bounds_read(rhino_session* session, rhino_handle handle, rhino_bounding_box* bounds);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_draw(rasm_rhino_session* session, rasm_rhino_handle handle, void* pipeline);
+[[gnu::nothrow]] rhino_status rhino_display_list_draw(rhino_session* session, rhino_handle handle, void* pipeline);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_display_list_drag(rasm_rhino_session* session, rasm_rhino_handle handle, uint32_t document);
+[[gnu::nothrow]] rhino_status rhino_display_list_drag(rhino_session* session, rhino_handle handle, uint32_t document);
 
 // --- [PICKS]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_pick_filter_register(
-    rasm_rhino_session* session, const rasm_rhino_pick_filter* filter, rasm_rhino_pick_filter_callbacks callbacks, rasm_rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_pick_filter_register(
+    rhino_session* session, const rhino_pick_filter* filter, rhino_pick_filter_callbacks callbacks, rhino_handle* handle);
 
 // --- [HOSTS]
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_host_add(rasm_rhino_session* session, rasm_rhino_handle list, const rasm_rhino_host* host, rasm_rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_host_add(rhino_session* session, rhino_handle list, const rhino_host* host, rhino_handle* handle);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_host_rebind(rasm_rhino_session* session, rasm_rhino_handle host, rasm_rhino_uuid from, rasm_rhino_uuid to);
+[[gnu::nothrow]] rhino_status rhino_host_rebind(rhino_session* session, rhino_handle host, rhino_uuid from, rhino_uuid to);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_host_focus(rasm_rhino_session* session, uint32_t document);
+[[gnu::nothrow]] rhino_status rhino_host_focus(rhino_session* session, uint32_t document);
 
-[[gnu::nothrow]] rasm_rhino_status rasm_rhino_host_widgets_read(rasm_rhino_session* session, rasm_rhino_object object, rasm_rhino_rows handles);
+[[gnu::nothrow]] rhino_status rhino_host_widgets_read(rhino_session* session, rhino_object object, rhino_rows handles);
 
 #pragma clang assume_nonnull end
 

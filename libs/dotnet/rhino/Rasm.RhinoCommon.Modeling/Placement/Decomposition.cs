@@ -27,13 +27,16 @@ public closed record Decomposition {
         };
 
     public static Fin<Decomposition> Of(Transform xform, double tolerance)
-        => !xform.IsAffine ? Fault.Of(RhinoReason.Unsupported, xform)
-        : xform.DecomposeRigid(out Vector3d rigidTranslation, out Transform rigidRotation, tolerance) is not TransformRigidType.NotRigid ? new Rigid(rigidTranslation, rigidRotation)
-        : xform.DecomposeSimilarity(out Vector3d similarTranslation, out double dilation, out Transform similarRotation, tolerance) is not TransformSimilarityType.NotSimilarity
-            ? new Similarity(similarTranslation, dilation, similarRotation)
-        : xform.DecomposeAffine(out Vector3d affineTranslation, out Transform affineRotation, out Transform orthogonal, out Vector3d diagonal)
-            ? new Affine(affineTranslation, affineRotation, orthogonal, diagonal)
-        : Fault.Unless(xform.DecomposeAffine(out Vector3d translation, out Transform linear), RhinoReason.Declined, xform).Map(Decomposition (_) => new Singular(translation, linear));
+        => xform switch {
+            { IsAffine: false } => Fault.Of(RhinoReason.Unsupported, xform),
+            _ when tolerance is not (>= 0d and < double.PositiveInfinity) => Fault.Of(RhinoReason.OutOfRange, tolerance),
+            _ when xform.DecomposeRigid(out Vector3d offset, out Transform turn, tolerance) is TransformRigidType.Rigid => new Rigid(offset, turn),
+            _ when xform.DecomposeSimilarity(out Vector3d translation, out double scale, out Transform rotation, tolerance) is not TransformSimilarityType.NotSimilarity =>
+                double.Abs(scale + 1d) <= tolerance ? new Rigid(translation, Transform.Scale(Point3d.Origin, -1d) * rotation) : new Similarity(translation, scale, rotation),
+            _ when xform.DecomposeAffine(out Vector3d shift, out Transform spin, out Transform axes, out Vector3d factors) => new Affine(shift, spin, axes, factors),
+            _ when xform.DecomposeAffine(out Vector3d origin, out Transform linear) => new Singular(origin, linear),
+            _ => Fault.Of(RhinoReason.Declined, xform),
+        };
 
     // --- [INTERPOLATION]
 
@@ -42,12 +45,15 @@ public closed record Decomposition {
            from oriented in Fault.Unless(ends.Start.Orientation == ends.End.Orientation, RhinoReason.Mismatched, (ends.Start.Orientation, ends.End.Orientation))
            let start = ends.Start
            let end = ends.End
-           let nearer = (start.Turn.A * end.Turn.A + start.Turn.B * end.Turn.B + start.Turn.C * end.Turn.C + start.Turn.D * end.Turn.D) switch {
-               < 0d => end.Turn * -1d,
-               _ => end.Turn,
-           }
-           select fun((double t) => Conversions.Within(new Interval(0d, 1d), t)
-               .Bind(at => Turned(Quaternion.Slerp(start.Turn, nearer, at)).Map(turn => Placed(start.Translation + at * (end.Translation - start.Translation), turn * Blend(start.Stretch, end.Stretch, at)))));
+           let nearer = (start.Turn.Conjugate * end.Turn).Scalar < 0d ? end.Turn * -1d : end.Turn
+           select fun((double t) => {
+               Vector3d Blend(Vector3d axis) => (1d - t) * (start.Stretch * axis) + t * (end.Stretch * axis);
+
+               return from at in Conversions.Within(new Interval(0d, 1d), t)
+                      from turn in Turned(Quaternion.Slerp(start.Turn, nearer, at))
+                      select Transform.Translation((1d - at) * start.Translation + at * end.Translation) * turn
+                          * Transform.Shear(Plane.WorldXY, Blend(Vector3d.XAxis), Blend(Vector3d.YAxis), Blend(Vector3d.ZAxis));
+           });
 
     private Fin<(Vector3d Translation, Quaternion Turn, double Orientation, Transform Stretch)> Polar
         => this switch {
@@ -68,14 +74,4 @@ public closed record Decomposition {
     }
 
     internal static Fin<Transform> Turned(Quaternion turn) => Fault.Unless(turn.GetRotation(out Transform rotation), RhinoReason.Invalid, turn).Map(_ => rotation);
-
-    private static Transform Placed(Vector3d translation, Transform linear) => linear with { M03 = translation.X, M13 = translation.Y, M23 = translation.Z };
-
-    private static Transform Blend(Transform start, Transform end, double t)
-        => new() {
-            M00 = double.Lerp(start.M00, end.M00, t), M01 = double.Lerp(start.M01, end.M01, t), M02 = double.Lerp(start.M02, end.M02, t),
-            M10 = double.Lerp(start.M10, end.M10, t), M11 = double.Lerp(start.M11, end.M11, t), M12 = double.Lerp(start.M12, end.M12, t),
-            M20 = double.Lerp(start.M20, end.M20, t), M21 = double.Lerp(start.M21, end.M21, t), M22 = double.Lerp(start.M22, end.M22, t),
-            M33 = 1d,
-        };
 }

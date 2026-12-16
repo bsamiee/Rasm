@@ -27,6 +27,7 @@ public sealed class NativeDeformationTests {
                 Assert.True(Assert.Single(state.ToSeq()).Holds);
                 Transform flip = Transform.Mirror(mirror);
                 Point3d[] actual = [.. result.Vertices.Select(static vertex => vertex.ControlNetPoint)];
+                Assert.Equal(primary.Length, actual.Count(point => mirror.DistanceTo(point) < -ModelGrid.Model.Absolute));
                 Assert.All(primary, point => {
                     Assert.Contains(point, actual);
                     Assert.Contains(flip * point, actual);
@@ -35,7 +36,7 @@ public sealed class NativeDeformationTests {
                 Assert.Contains(seed.ComponentIndex(), pair);
                 ComponentIndex partner = Assert.Single(pair, item => !item.Equals(seed.ComponentIndex()));
                 Assert.Equal(ComponentIndexType.SubdFace, partner.ComponentIndexType);
-                Assert.InRange(result.Faces.Find(partner.Index).ControlNetCenterPoint.DistanceTo(flip * seed.ControlNetCenterPoint), 0d, ModelGrid.Model.Absolute);
+                RhinoHost.PointsClose(flip * seed.ControlNetCenterPoint, result.Faces.Find(partner.Index).ControlNetCenterPoint, ModelGrid.Model.Absolute);
             })
             select unit));
     }
@@ -50,7 +51,7 @@ public sealed class NativeDeformationTests {
         Assert.Equal(posts.Count, moved.Count);
         Assert.All(moved.Chunk(2), post => {
             Assert.True(rising.ClosestPoint(post[0], out double at));
-            Assert.InRange(post[0].DistanceTo(rising.PointAt(at)), 0d, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(rising.PointAt(at), post[0], ModelGrid.Model.Absolute);
             Assert.InRange((post[1] - post[0] - 2d * Vector3d.YAxis).Length, 0d, ModelGrid.Model.Absolute);
         });
     }
@@ -67,7 +68,7 @@ public sealed class NativeDeformationTests {
                 let control = box.PointAt(r / 2d, s, t) + (r == 1 ? 2d : 0d) * axes.ZAxis
                 select control.ToVector3D())).ThrowIfFail();
             Morph.Lattice lattice = new(box, net);
-            CageDefinition cage = lattice.ToCage().ThrowIfFail();
+            CageDefinition cage = CageDefinition.From(box, net).ThrowIfFail();
             Point3d sample = box.PointAt(u, v, w);
             Point3d expected = sample + 4d * u * (1d - u) * axes.ZAxis;
             (Seq<Point3d> direct, Seq<Point3d> editable) = await RhinoHost.RunAsync(RhinoHost.Bound(
@@ -75,8 +76,8 @@ public sealed class NativeDeformationTests {
                 from control in new CageControl.Volume(cage).Create()
                 from moved in new Morph.Cage(new MorphCage.Control(control)).Points(ModelGrid.Model, [sample])
                 select (mapped, moved)));
-            Assert.InRange(Assert.Single(direct).DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
-            Assert.InRange(Assert.Single(editable).DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(expected, Assert.Single(direct), ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(expected, Assert.Single(editable), ModelGrid.Model.Absolute);
         }, iter: 16);
 }
 #endif

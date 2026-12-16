@@ -68,10 +68,10 @@ struct Settings {
     std::vector<ON_3dPoint> snap_points{};
     std::vector<ON_3dPoint> construction_points{};
     std::vector<CRhinoObjRef> previews{};
-    rasm_rhino_drag_flags flags{};
+    rhino_drag_flags flags{};
     int elevator{};
 
-    auto sets(rasm_rhino_drag_flags bit) const -> bool { return magic_enum::enum_flags_test(flags, bit); }
+    auto sets(rhino_drag_flags bit) const -> bool { return magic_enum::enum_flags_test(flags, bit); }
 };
 
 class Snap_exclusions {
@@ -89,36 +89,36 @@ private:
 
 // --- [DECODING]
 
-auto constraint_of(const rasm_rhino_constraint& stated, std::invocable auto geometry) -> std::expected<Constraint, values::Rhino_error> {
+auto constraint_of(const rhino_constraint& stated, std::invocable auto geometry) -> std::expected<Constraint, values::Rhino_error> {
     static constexpr auto shaped = [](auto shape) static { return Constraint{std::move(shape)}; };
     return values::visit_enumerator(stated.kind,
         values::Overloaded{
-            [](magic_enum::enum_constant<rasm_rhino_constraint_kind_none>) { return Constraint{}; },
-            [&stated](magic_enum::enum_constant<rasm_rhino_constraint_kind_line>) { return values::line_of(stated.data.line).transform(shaped); },
-            [&stated](magic_enum::enum_constant<rasm_rhino_constraint_kind_arc>) { return values::arc_of(stated.data.arc).transform(shaped); },
-            [&stated](magic_enum::enum_constant<rasm_rhino_constraint_kind_circle>) { return values::circle_of(stated.data.circle).transform(shaped); },
-            [&stated](magic_enum::enum_constant<rasm_rhino_constraint_kind_plane>) { return values::plane_of(stated.data.plane).transform(shaped); },
-            [&stated](magic_enum::enum_constant<rasm_rhino_constraint_kind_sphere>) { return values::sphere_of(stated.data.sphere).transform(shaped); },
-            [&stated](magic_enum::enum_constant<rasm_rhino_constraint_kind_cylinder>) { return values::cylinder_of(stated.data.cylinder).transform(shaped); },
-            [&](magic_enum::enum_constant<rasm_rhino_constraint_kind_geometry>) {
+            [](magic_enum::enum_constant<rhino_constraint_kind_none>) { return Constraint{}; },
+            [&stated](magic_enum::enum_constant<rhino_constraint_kind_line>) { return values::line_of(stated.data.line).transform(shaped); },
+            [&stated](magic_enum::enum_constant<rhino_constraint_kind_arc>) { return values::arc_of(stated.data.arc).transform(shaped); },
+            [&stated](magic_enum::enum_constant<rhino_constraint_kind_circle>) { return values::circle_of(stated.data.circle).transform(shaped); },
+            [&stated](magic_enum::enum_constant<rhino_constraint_kind_plane>) { return values::plane_of(stated.data.plane).transform(shaped); },
+            [&stated](magic_enum::enum_constant<rhino_constraint_kind_sphere>) { return values::sphere_of(stated.data.sphere).transform(shaped); },
+            [&stated](magic_enum::enum_constant<rhino_constraint_kind_cylinder>) { return values::cylinder_of(stated.data.cylinder).transform(shaped); },
+            [&](magic_enum::enum_constant<rhino_constraint_kind_geometry>) {
                 return values::build_from([&stated](std::shared_ptr<const ON_Geometry> shape,
                                               double offset) { return Constraint{Geometric{.shape = std::move(shape), .offset = offset, .wire_density = stated.wire_density, .face = stated.face}}; },
                     geometry(),
                     values::valid(stated.offset));
             },
-            [](magic_enum::enum_constant<rasm_rhino_constraint_kind_construction_plane>) { return Constraint{Construction_plane{}}; },
-            [](magic_enum::enum_constant<rasm_rhino_constraint_kind_target_plane>) { return Constraint{Target_plane{}}; },
-            [&stated](magic_enum::enum_constant<rasm_rhino_constraint_kind_virtual_plane>) {
+            [](magic_enum::enum_constant<rhino_constraint_kind_construction_plane>) { return Constraint{Construction_plane{}}; },
+            [](magic_enum::enum_constant<rhino_constraint_kind_target_plane>) { return Constraint{Target_plane{}}; },
+            [&stated](magic_enum::enum_constant<rhino_constraint_kind_virtual_plane>) {
                 return values::plane_of(stated.data.plane).transform([](const ON_Plane& plane) { return Constraint{Virtual_plane{.plane = plane}}; });
             }
         });
 }
 
-auto bounds_of(std::optional<const rasm_rhino_bounding_box&> stated) -> std::expected<std::optional<ON_BoundingBox>, values::Rhino_error>;
+auto bounds_of(std::optional<const rhino_bounding_box&> stated) -> std::expected<std::optional<ON_BoundingBox>, values::Rhino_error>;
 
 // --- [SHAPES]
 
-auto rail_of(const scene::Reader& reader, const rasm_rhino_rail& rail) -> std::shared_ptr<const ON_Curve>;
+auto rail_of(const scene::Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve>;
 
 auto settings_of(const scene::Reader& reader, std::span<const Motion_start> starts, const ON_Xform& motions, const ON_3dPoint& start, std::uint32_t document)
     -> std::expected<Settings, values::Rhino_error>;

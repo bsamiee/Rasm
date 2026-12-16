@@ -24,11 +24,16 @@ public sealed class DecompositionTests {
 
     [Fact]
     public void MirrorPairsInterpolateWithinTheMirroredOrientation()
-        => s_mirror.Select(s_mirror).Sample(static (start, end) => {
+        => ModelGrid.Mirror.Select(ModelGrid.Mirror).Sample(static (start, end) => {
             Decomposition first = Decomposition.Of(start, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition last = Decomposition.Of(end, RhinoMath.ZeroTolerance).ThrowIfFail();
-            Transform midpoint = first.Toward(last).Bind(static at => at(0.5)).ThrowIfFail();
+            Func<double, Fin<Transform>> between = first.Toward(last).ThrowIfFail();
+            Transform midpoint = between(0.5).ThrowIfFail();
             Assert.Equal(-1d, midpoint.Determinant, RhinoMath.SqrtEpsilon);
+            Point3d point = new(3, -4, 7);
+            RhinoHost.PointsClose(start * point, between(0d).ThrowIfFail() * point, RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(end * point, between(1d).ThrowIfFail() * point, RhinoMath.SqrtEpsilon);
+            RhinoHost.PointsClose(last.Toward(first).Bind(static at => at(0.5)).ThrowIfFail() * point, midpoint * point, RhinoMath.SqrtEpsilon);
         });
 
     [Fact]
@@ -82,7 +87,7 @@ public sealed class DecompositionTests {
 
     [Fact]
     public void InterpolatingAMirrorTowardsARotationFailsAsMismatched()
-        => s_mirror.Select(s_classified).Sample(static (mirror, rotated) =>
+        => ModelGrid.Mirror.Select(s_classified).Sample(static (mirror, rotated) =>
             Assert.Equal(
                 RhinoReason.Mismatched,
                 Decomposition.Of(mirror, RhinoMath.ZeroTolerance).ThrowIfFail()
@@ -96,10 +101,9 @@ public sealed class DecompositionTests {
             Decomposition to = Decomposition.Of(Transform.Scale(Plane.WorldXY, x, y, z), RhinoMath.ZeroTolerance).ThrowIfFail();
             Transform interpolated = from.Toward(to).Bind(at => at(t)).ThrowIfFail();
             Point3d expected = new(double.Lerp(point.X, x * point.X, t), double.Lerp(point.Y, y * point.Y, t), double.Lerp(point.Z, z * point.Z, t));
-            Assert.InRange((interpolated * point).DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
+            RhinoHost.PointsClose(expected, (interpolated * point), ModelGrid.Model.Absolute);
         });
 
-    private static readonly Gen<Transform> s_rotation = ModelGrid.Turn.Select(static turn => Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin));
 
     private static readonly Gen<double> s_factor = Gen.Int[100, 10_000].Select(static units => units / 1000d);
 
@@ -111,15 +115,21 @@ public sealed class DecompositionTests {
         select Transform.Scale(Plane.WorldXY, x, y, z);
 
     private static readonly Gen<(Transform Xform, Type Kind)> s_classified = Gen.OneOf(
-        ModelGrid.Offset.Select(s_rotation, static (offset, turn) => (Transform.Translation(offset) * turn, typeof(Decomposition.Rigid))),
-        ModelGrid.Offset.Select(s_rotation, s_factor.Where(static factor => Math.Abs(factor - 1d) > 0.01), static (offset, turn, factor) =>
+        ModelGrid.Offset.Select(ModelGrid.Rotation, static (offset, turn) => (Transform.Translation(offset) * turn, typeof(Decomposition.Rigid))),
+        ModelGrid.Offset.Select(ModelGrid.Rotation, s_factor.Where(static factor => Math.Abs(factor - 1d) > 0.01), static (offset, turn, factor) =>
             (Transform.Translation(offset) * turn * Transform.Scale(Point3d.Origin, factor), typeof(Decomposition.Similarity))),
-        ModelGrid.Offset.Select(s_rotation, s_stretch, static (offset, turn, stretch) => (Transform.Translation(offset) * turn * stretch, typeof(Decomposition.Affine))),
-        ModelGrid.Offset.Select(s_rotation, s_stretch, s_rotation, static (offset, turn, stretch, frame) =>
+        ModelGrid.Offset.Select(ModelGrid.Rotation, s_stretch, static (offset, turn, stretch) => (Transform.Translation(offset) * turn * stretch, typeof(Decomposition.Affine))),
+        ModelGrid.Offset.Select(ModelGrid.Rotation, s_stretch, ModelGrid.Rotation, static (offset, turn, stretch, frame) =>
             (Transform.Translation(offset) * turn * stretch * frame, typeof(Decomposition.Affine))));
 
-    private static readonly Gen<Transform> s_mirror =
-        ModelGrid.Point.Select(ModelGrid.Offset.Where(static normal => normal.Length > 1d), static (origin, normal) => Transform.Mirror(new Plane(origin, normal)));
+    [Fact]
+    public void ACollapsedAxisCanBeReconstructedButCannotBeInterpolated() {
+        Transform flatten = Transform.Translation(3d, 5d, 7d) * Transform.Scale(Plane.WorldXY, 2d, 0d, 4d);
+        Decomposition collapsed = Decomposition.Of(flatten, RhinoMath.ZeroTolerance).ThrowIfFail();
+        RhinoHost.PointsClose(new Point3d(1, 5, 19), collapsed.Composed * new Point3d(-1, 8, 3), RhinoMath.SqrtEpsilon);
+        Decomposition rigid = Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail();
+        _ = Expect.FailedReason(collapsed.Toward(rigid), RhinoReason.Unsupported);
+    }
 
     private static double Deviation(Transform left, Transform right)
         => left.ToDoubleArray(true).Zip(right.ToDoubleArray(true), static (a, b) => double.Abs(a - b) / (1d + double.Abs(b))).Max();

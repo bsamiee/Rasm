@@ -123,10 +123,9 @@ public closed record TimingCurve {
            let root = double.Sqrt(double.Abs((1d - damping) * (1d + damping)))
            let angle = root * phase
            let decay = double.Exp(-phase * (damping > 1d ? 1d / (damping + root) : damping))
-           let ratio = double.Tanh(angle)
            let parts = damping switch {
-               < 1d => (Even: decay * double.Cos(angle), Odd: decay * double.Sin(angle) / root),
-               > 1d => (Even: decay / (1d + ratio), Odd: decay / (1d + ratio) * ratio / root),
+               < 1d => double.SinCos(angle) switch { var (sin, cos) => (Even: decay * cos, Odd: decay * sin / root) },
+               > 1d => (-0.5d * decay * double.ExpM1(-2d * angle)) switch { var half => (Even: decay - half, Odd: half / root) },
                _ => (Even: decay, Odd: phase * decay),
            }
            let remaining = parts.Even + (damping - start) * parts.Odd
@@ -145,8 +144,6 @@ public sealed partial class Easing {
     public static Easing EaseInOut { get; } = new(0.42d, 0d, 0.58d, 1d);
     public static Easing Smoothstep { get; } = new(1d / 3d, 0d, 2d / 3d, 1d);
 
-    private static readonly double s_accuracy = MathF.BitIncrement(1f) - 1f;
-
     public double X1 { get; }
     public double Y1 { get; }
     public double X2 { get; }
@@ -164,7 +161,7 @@ public sealed partial class Easing {
         => ((double)(float)time, Orders[0]) switch {
             (var at, var (across, up)) when across.Equals(up) => Some((at, 1d)),
             (var at, _) when at is 0d or 1d => Some((at, Slope(at))),
-            (var at, var (across, up)) => Brent.TryFindRoot(s => across.Evaluate(s) - at, 0d, 1d, s_accuracy, maxIterations: 64, out double s) ? Some((up.Evaluate(s), Slope(s))) : None,
+            (var at, var (across, up)) => Brent.TryFindRoot(s => across.Evaluate(s) - at, 0d, 1d, Precision.DoublePrecision, maxIterations: 100, out double s) ? Some((up.Evaluate(s), Slope(s))) : None,
         };
 
     private double Slope(double s)

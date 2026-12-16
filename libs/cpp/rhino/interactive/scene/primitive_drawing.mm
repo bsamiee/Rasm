@@ -111,7 +111,7 @@ auto ink_of(ON_Color color, const Look& look, float spread, const std::optional<
     const std::array pattern{static_cast<float>(look.dash_on * look.dpi), static_cast<float>(look.dash_off * look.dpi)};
     const bool dashed = pattern[0] > 0.0F && pattern[1] > 0.0F;
     const float thickness = static_cast<float>(look.width * look.dpi) + spread;
-    const rasm_rhino_pen stated{
+    const rhino_pen stated{
         .pattern = dashed ? pattern.data() : nullptr,
         .pattern_count = dashed ? pattern.size() : 0U,
         .color = {.argb = values::argb_of(color)},
@@ -181,7 +181,7 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
     const double extent = look.extent * look.dpi;
     const auto halo = halo_of(look);
     const Layer base{.spread = 0.0F, .stroke = painted(look.stroke, look.opacity), .accent = painted(look.ink, look.opacity)};
-    const auto ticks = as<rasm_rhino_ruler>(reader.rows().primitives[primitive]) ? std::span<const ON_Line>{marks_of(reader, primitive, view, pipeline).lines} : std::span<const ON_Line>{};
+    const auto ticks = as<rhino_ruler>(reader.rows().primitives[primitive]) ? std::span<const ON_Line>{marks_of(reader, primitive, view, pipeline).lines} : std::span<const ON_Line>{};
     const auto marks = ticks.empty() ? std::nullopt : std::optional{ticks};
     const bool layered = built.strokes.size() > 1U || marks.has_value();
     const auto trace = [&](const Layer& layer) {
@@ -273,14 +273,14 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
 
 // --- [PRIMITIVES]
 
-auto draw(List& list, Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw(const List_snapshot& list, Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     Primitive_cache& built = reader.cache(primitive);
     list.rows->primitives[primitive].shape.visit(values::Overloaded{
-        [&](const rasm_rhino_geometry_primitive& geometry) {
+        [&](const rhino_geometry_primitive& geometry) {
             draw_cache(state, reader, primitive, look, view, pipeline);
             draw_geometry(pipeline, reader, list.rows->geometries[geometry.geometry], built, look);
         },
-        [&](const rasm_rhino_label&) {
+        [&](const rhino_label&) {
             const bool backed = std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill != nullptr; });
             std::ranges::for_each(accepted_labels(reader, primitive), [&](const Candidate& candidate) {
                 const Run& run = *built.text->run;
@@ -298,18 +298,18 @@ auto draw(List& list, Scene& state, const Reader& reader, std::uint32_t primitiv
                 backed ? write(pipeline, run, candidate.anchor.at, candidate.anchor.angle, look) : label(pipeline, run, candidate.anchor, look, list.interaction.focused == reader.part(), *state.viewport);
             });
         },
-        [&](const rasm_rhino_image& image) {
+        [&](const rhino_image& image) {
             std::ranges::for_each(values::borrowed(pipeline.Engine()),
                 [&](const CRhinoDisplayEngine& engine) { blit(*state.viewport, image, pipeline, rectangle_of(image_box_of(reader, image, engine.WorldToScreen(true))), look); });
         },
-        [&](const rasm_rhino_uuid& item) {
+        [&](const rhino_uuid& item) {
             std::ranges::for_each(object_of(values::borrowed<const CRhinoDoc>(pipeline.GeometrySource()), item), [&](const CRhinoObject& object) {
                 const ON_Xform placed = pipeline.ModelTransform();
                 pipeline.DrawObject(&object, &placed, painted(look.stroke, look.opacity).value_or(ON_Color::UnsetColor));
             });
         },
-        [&](const rasm_rhino_place& point) { draw(pipeline, std::array{place_of(reader, point)}, look); },
-        [&](const values::One_of<rasm_rhino_sector, rasm_rhino_path, rasm_rhino_ruler, rasm_rhino_shape> auto&) { draw_cache(state, reader, primitive, look, view, pipeline); }
+        [&](const rhino_place& point) { draw(pipeline, std::array{place_of(reader, point)}, look); },
+        [&](const values::One_of<rhino_sector, rhino_path, rhino_ruler, rhino_shape> auto&) { draw_cache(state, reader, primitive, look, view, pipeline); }
     });
 }
 

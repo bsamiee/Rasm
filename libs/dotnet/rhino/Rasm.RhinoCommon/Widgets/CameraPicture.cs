@@ -38,10 +38,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
            from presenters in atomIO(HashMap<nint, Lazy<ViewportPresenter>>())
            from released in Products.Released(IO.lift(() => toSeq(presenters.Value.Values).Filter(static presenter => presenter.IsValueCreated).Iter(static presenter => presenter.Value.Dispose())))
            let held = (Pictures: pictures, Shown: shown, Running: running, Presenters: presenters, Document: document, Tolerances: tolerances, Scope: scope)
-           from enabled in new Display.Conduits.Conduit(
-                   new ConduitChannel.Drawn(FrameStage.Overlay, args => Painted(args, held, overlay: true)),
-                   new ConduitChannel.Drawn(FrameStage.Foreground, args => Painted(args, held, overlay: false)))
-               .Enable(new Redraw.Overlays())
+           from enabled in new Display.Conduits.Conduit(new ConduitChannel.Drawn(FrameStage.Overlay, args => Painted(args, held))).Enable(new Redraw.Overlays())
            from trimmed in HostEvent.Of(pictures).Within(current => (toSeq(running.Value.Keys) + toSeq(shown.Value.Keys)).Distinct()
                .Filter(identity => !current.Exists(picture => picture.Identity.Equals(identity)))
                .MapM(identity => Products.Clear(running, identity) >> Products.Clear(shown, identity))
@@ -52,13 +49,10 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     private static void Painted(
         DrawEventArgs args,
         (Atom<Seq<CameraPicture>> Pictures, Ref<HashMap<object, Owned<(object Content, Size Size, TextureLease Texture)>>> Shown, Ref<HashMap<object, Owned<(object Content, Size Size)>>> Running,
-            Atom<HashMap<nint, Lazy<ViewportPresenter>>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held,
-        bool overlay)
+            Atom<HashMap<nint, Lazy<ViewportPresenter>>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held)
         => ignore(args.Viewport.ParentView?.Document?.RuntimeSerialNumber == held.Document.RuntimeSerialNumber
             ? Session.Run(MetalFrame.Read(args.Display, held.Tolerances.Absolute)
-                .Bind(frame => overlay || frame.Print.IsSome
-                    ? held.Pictures.Value.Filter(picture => picture.Stands(args.Viewport, held.Tolerances)).Traverse(picture => picture.Placed(args, frame, held)).As().Map(static _ => unit)
-                    : unitIO)
+                .Bind(frame => held.Pictures.Value.Filter(picture => picture.Stands(args.Viewport, held.Tolerances)).Traverse(picture => picture.Placed(args, frame, held)).As().Map(static _ => unit))
                 .Scoped(Some(held.Scope)))
             : unit);
 

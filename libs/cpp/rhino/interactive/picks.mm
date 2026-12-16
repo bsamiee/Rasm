@@ -19,7 +19,7 @@
 #include <utility>
 #include <vector>
 
-#include "data/handles/pool.hpp"
+#include "data/handles/slot_map.hpp"
 #include "rhino/interactive/picks.h"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.h"
@@ -37,17 +37,17 @@ namespace {
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr values::Correspondence answers{
-    values::Row{.encoded = rasm_rhino_choice_kind_one, .decoded = 1},
-    values::Row{.encoded = rasm_rhino_choice_kind_only, .decoded = 3},
-    values::Row{.encoded = rasm_rhino_choice_kind_all, .decoded = 4},
-    values::Row{.encoded = rasm_rhino_choice_kind_other_selection, .decoded = 5}
+    values::Row{.encoded = rhino_choice_kind_one, .decoded = 1},
+    values::Row{.encoded = rhino_choice_kind_only, .decoded = 3},
+    values::Row{.encoded = rhino_choice_kind_all, .decoded = 4},
+    values::Row{.encoded = rhino_choice_kind_other_selection, .decoded = 5}
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Pick_rule {
     std::uint32_t attributes;
-    rasm_rhino_object_type types;
+    rhino_object_type types;
     std::uint32_t styles;
     ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher> ids;
 };
@@ -58,14 +58,14 @@ struct Pick_rule {
 
 constexpr auto style_bit(std::uint32_t style) noexcept -> std::uint32_t { return 1U << style; }
 
-auto decode_styles(std::span<const rasm_rhino_pick_style> styles) -> std::expected<std::uint32_t, values::Rhino_error> {
-    const bool known = std::ranges::all_of(styles, [](rasm_rhino_pick_style style) static { return style <= std::uint32_t{CRhinoPickContext::crossing_pick}; });
+auto decode_styles(std::span<const rhino_pick_style> styles) -> std::expected<std::uint32_t, values::Rhino_error> {
+    const bool known = std::ranges::all_of(styles, [](rhino_pick_style style) static { return style <= std::uint32_t{CRhinoPickContext::crossing_pick}; });
     return values::require(known, values::Rhino_error::invalid).transform([styles] {
         return styles.empty() ? std::numeric_limits<std::uint32_t>::max() : std::ranges::fold_left(styles | std::views::transform(style_bit), 0U, std::bit_or{});
     });
 }
 
-auto decode_rule(const rasm_rhino_pick_filter& description) -> std::expected<Pick_rule, values::Rhino_error> {
+auto decode_rule(const rhino_pick_filter& description) -> std::expected<Pick_rule, values::Rhino_error> {
     using enum CRhinoGetObject::GEOMETRY_ATTRIBUTE_FILTER;
     constexpr std::uint32_t parent_attributes = wire_curve
                                                 | closed_curve
@@ -83,8 +83,8 @@ auto decode_rule(const rasm_rhino_pick_filter& description) -> std::expected<Pic
                                                 | open_mesh;
     const std::uint32_t attributes = description.attributes == accept_all_attributes ? 0U : description.attributes;
     return values::build_from(
-        [&description](std::uint32_t parent, std::span<const rasm_rhino_uuid> ids, std::uint32_t styles) {
-            return Pick_rule{.attributes = parent, .types = description.types, .styles = styles, .ids = ids | std::views::transform([](rasm_rhino_uuid id) static {
+        [&description](std::uint32_t parent, std::span<const rhino_uuid> ids, std::uint32_t styles) {
+            return Pick_rule{.attributes = parent, .types = description.types, .styles = styles, .ids = ids | std::views::transform([](rhino_uuid id) static {
                                  return std::bit_cast<ON_UUID>(id);
                              }) | std::ranges::to<ankerl::unordered_dense::set<ON_UUID, ON_UuidHasher>>()};
         },
@@ -95,26 +95,26 @@ auto decode_rule(const rasm_rhino_pick_filter& description) -> std::expected<Pic
 
 // --- [CHOICES]
 
-auto candidate_of(const rasm_rhino_object_component& stated) -> std::expected<CRhinoObjRef, values::Rhino_error> {
+auto candidate_of(const rhino_object_component& stated) -> std::expected<CRhinoObjRef, values::Rhino_error> {
     return values::reference_of(stated).and_then(
         [](std::optional<CRhinoObjRef> named) { return values::require(named.has_value(), values::Rhino_error::invalid).transform([&named] { return *std::move(named); }); });
 }
 
-auto choose(const rasm_rhino_choice_request& request) -> std::expected<rasm_rhino_choice, values::Rhino_error> {
-    const auto ask = [&request](CRhinoView& view, const std::vector<CRhinoObjRef>& candidates) -> std::expected<rasm_rhino_choice, values::Rhino_error> {
+auto choose(const rhino_choice_request& request) -> std::expected<rhino_choice, values::Rhino_error> {
+    const auto ask = [&request](CRhinoView& view, const std::vector<CRhinoObjRef>& candidates) -> std::expected<rhino_choice, values::Rhino_error> {
         const int preferred = request.preferred >= 0 && std::cmp_less(request.preferred, candidates.size()) ? request.preferred : -1;
         int selected{-1};
         const int answer =
             RhinoChooseOneObject(&view, POINT{.x = request.at.x, .y = request.at.y}, static_cast<int>(candidates.size()), candidates.data(), &selected, preferred, nullptr, request.offers_all);
         return answers.encode(answer)
-            .transform([selected](rasm_rhino_choice_kind kind) {
-                return std::expected<rasm_rhino_choice, values::Rhino_error>{rasm_rhino_choice{.kind = kind, .index = kind == rasm_rhino_choice_kind_all ? -1 : selected}};
+            .transform([selected](rhino_choice_kind kind) {
+                return std::expected<rhino_choice, values::Rhino_error>{rhino_choice{.kind = kind, .index = kind == rhino_choice_kind_all ? -1 : selected}};
             })
             .value_or(std::unexpected{values::Rhino_error::declined});
     };
     return values::require_main_thread()
         .and_then([&request] { return values::elements_of(request.candidates, request.count); })
-        .and_then([](std::span<const rasm_rhino_object_component> candidates) {
+        .and_then([](std::span<const rhino_object_component> candidates) {
             return values::require(!candidates.empty() && std::in_range<int>(candidates.size()), values::Rhino_error::invalid).and_then([candidates] {
                 return values::traverse(candidates, candidate_of);
             });
@@ -128,7 +128,7 @@ auto choose(const rasm_rhino_choice_request& request) -> std::expected<rasm_rhin
 
 class Defined_pick_filter final : public values::Protected_region::Retire_node {
 public:
-    Defined_pick_filter(Pick_rule rule, rasm_rhino_pick_filter_callbacks callbacks, std::shared_ptr<const std::atomic<bool>> open)
+    Defined_pick_filter(Pick_rule rule, rhino_pick_filter_callbacks callbacks, std::shared_ptr<const std::atomic<bool>> open)
         : rule_{std::move(rule)},
           getter_{rule_.attributes != 0U ? std::optional<CRhinoGetObject>{std::in_place} : std::nullopt},
           registration_{callbacks.on != nullptr ? std::optional{values::Registration{callbacks}} : std::nullopt},
@@ -137,7 +137,7 @@ public:
     }
 
     auto adopt() noexcept -> void {
-        std::ranges::for_each(registration_, &values::Registration<rasm_rhino_pick_filter_callbacks>::adopt);
+        std::ranges::for_each(registration_, &values::Registration<rhino_pick_filter_callbacks>::adopt);
         enabled_.store(true, std::memory_order_release);
     }
 
@@ -145,7 +145,7 @@ public:
 
     auto enabled() const noexcept -> bool { return enabled_.load(std::memory_order_acquire) && open_->load(std::memory_order_acquire); }
 
-    auto allows(const CRhinoPickContext& context, std::optional<const CRhinoObject&> object, rasm_rhino_pick_flags flags) const -> bool {
+    auto allows(const CRhinoPickContext& context, std::optional<const CRhinoObject&> object, rhino_pick_flags flags) const -> bool {
         return !enabled() || (object && passes(context, *object) && accepts(context, *object, flags));
     }
 
@@ -159,11 +159,11 @@ private:
                && (rule_.ids.empty() || rule_.ids.contains(object.ModelObjectId())) && (!getter_ || matches_attributes());
     }
 
-    auto accepts(const CRhinoPickContext& context, const CRhinoObject& object, rasm_rhino_pick_flags flags) const -> bool {
+    auto accepts(const CRhinoPickContext& context, const CRhinoObject& object, rhino_pick_flags flags) const -> bool {
         std::uint32_t accepted{};
         return !registration_
                || (registration_
-                       ->ask(rasm_rhino_pick_filter_event{
+                       ->ask(rhino_pick_filter_event{
                            .accepted = &accepted,
                            .object = object.RuntimeSerialNumber(),
                            .object_type = std::to_underlying(object.ObjectType()),
@@ -178,7 +178,7 @@ private:
 
     Pick_rule rule_;
     std::optional<CRhinoGetObject> getter_;
-    std::optional<values::Registration<rasm_rhino_pick_filter_callbacks>> registration_;
+    std::optional<values::Registration<rhino_pick_filter_callbacks>> registration_;
     std::shared_ptr<const std::atomic<bool>> open_;
     std::atomic<bool> enabled_{};
 };
@@ -189,12 +189,12 @@ class Pick_dispatcher final : public CRhinoPickFilter {
 public:
     Pick_dispatcher() { Register(); }
 
-    auto attach(const std::shared_ptr<Defined_pick_filter>& filter, data::handles::Pool<std::shared_ptr<Defined_pick_filter>, rasm_rhino_handle, values::Rhino_error>& handles)
-        -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+    auto attach(const std::shared_ptr<Defined_pick_filter>& filter, data::handles::Slot_map<std::shared_ptr<Defined_pick_filter>, rhino_handle, values::Rhino_error>& handles)
+        -> std::expected<rhino_handle, values::Rhino_error> {
         return gate_.run([&] {
             auto next = retained_besides(filter);
             next->push_back(filter);
-            return handles.add([&](rasm_rhino_handle) { return filter; }).transform([&](rasm_rhino_handle handle) {
+            return handles.add([&](rhino_handle) { return filter; }).transform([&](rhino_handle handle) {
                 filter->adopt();
                 publish(std::move(next));
                 return handle;
@@ -211,17 +211,17 @@ public:
     }
 
 private:
-    static auto flags_of(const CRhinoPickContext& context, bool ignore_selection, bool ignore_locking, bool ignore_visibility) -> rasm_rhino_pick_flags {
+    static auto flags_of(const CRhinoPickContext& context, bool ignore_selection, bool ignore_locking, bool ignore_visibility) -> rhino_pick_flags {
         return values::held_flags(std::array{
-            values::Row{.encoded = rasm_rhino_pick_flags_sub_object_selection, .decoded = context.m_bSubSelect},
-            values::Row{.encoded = rasm_rhino_pick_flags_pick_groups, .decoded = context.m_bPickGroups},
-            values::Row{.encoded = rasm_rhino_pick_flags_ignore_selection, .decoded = ignore_selection},
-            values::Row{.encoded = rasm_rhino_pick_flags_ignore_layer_locking, .decoded = ignore_locking},
-            values::Row{.encoded = rasm_rhino_pick_flags_ignore_layer_visibility, .decoded = ignore_visibility}
+            values::Row{.encoded = rhino_pick_flags_sub_object_selection, .decoded = context.m_bSubSelect},
+            values::Row{.encoded = rhino_pick_flags_pick_groups, .decoded = context.m_bPickGroups},
+            values::Row{.encoded = rhino_pick_flags_ignore_selection, .decoded = ignore_selection},
+            values::Row{.encoded = rhino_pick_flags_ignore_layer_locking, .decoded = ignore_locking},
+            values::Row{.encoded = rhino_pick_flags_ignore_layer_visibility, .decoded = ignore_visibility}
         });
     }
 
-    auto judge(const CRhinoPickContext& context, std::optional<const CRhinoObject&> candidate, rasm_rhino_pick_flags flags) const -> bool {
+    auto judge(const CRhinoPickContext& context, std::optional<const CRhinoObject&> candidate, rhino_pick_flags flags) const -> bool {
         const values::Protected_region region;
         return values::contain(false, [&] {
             const auto filters = gate_.run([this] { return current_; });
@@ -263,14 +263,14 @@ Pick_filters::Pick_filters(std::uint32_t serial)
     static_cast<void>(dispatcher());
 }
 
-auto Pick_filters::add(const rasm_rhino_pick_filter& described, rasm_rhino_pick_filter_callbacks callbacks) -> std::expected<rasm_rhino_handle, values::Rhino_error> {
+auto Pick_filters::add(const rhino_pick_filter& described, rhino_pick_filter_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     return decode_rule(described).and_then([this, callbacks](Pick_rule rule) {
         auto filter = std::make_unique<Defined_pick_filter>(std::move(rule), callbacks, open_);
         return dispatcher().attach(std::shared_ptr<Defined_pick_filter>{filter.release(), values::Release_on_main_thread<Defined_pick_filter>{}}, filters_);
     });
 }
 
-auto Pick_filters::release(rasm_rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
+auto Pick_filters::release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
     return filters_.take(handle).transform([](std::shared_ptr<Defined_pick_filter> filter) static noexcept {
         filter->disable();
         values::contain([&filter] { dispatcher().detach(filter); });
@@ -282,7 +282,7 @@ auto Pick_filters::close() noexcept -> void { open_->store(false, std::memory_or
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rasm_rhino_status rasm_rhino_object_choose(const rasm_rhino_choice_request* request, rasm_rhino_choice* choice) noexcept {
+extern "C" rhino_status rhino_object_choose(const rhino_choice_request* request, rhino_choice* choice) noexcept {
     return values::boundary(values::borrowed(choice), choose, values::borrowed(request));
 }
 

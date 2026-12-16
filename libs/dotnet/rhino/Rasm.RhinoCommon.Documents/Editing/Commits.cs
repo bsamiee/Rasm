@@ -30,33 +30,37 @@ public static class Commits {
     public static IO<Committed<T>> Commit<T>(RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default)
         => IO.lift(() => (doc.UndoRecordingEnabled, doc.UndoRecordingIsActive)).Bind(state => state switch {
             (false, _) => IO.fail<Committed<T>>(Fault.Of(RhinoReason.Unavailable, nameof(RhinoDoc.UndoRecordingEnabled))),
-            (true, true) => redraw.Match(Some: drawn => Drawn(doc, drawn, edit), None: () => edit).Map(static value => new Committed<T>(value, None)),
-            (true, false) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), IO.liftVAsync(environment =>
-                (from begun in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)))
-                 from value in edit.Scoped(Some(environment)).Catch(IO<T> (Error error) => Ended(doc, begun).Bind(IO<Unit> (Option<uint> kept) => when(kept.IsSome, UndoRecords.Undo(doc) >> IO.lift(doc.ClearRedoRecords)).As()).MapFail(Error (Error failed) => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
-                 from record in Ended(doc, begun)
-                 select new Committed<T>(value, record)).RunAsync(CancellationToken.None))),
-        });
+            (true, true) => redraw.Fold(edit, (body, policy) => Drawn(doc, policy, body)).Map(static value => new Committed<T>(value, None)),
+            (true, false) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), Recorded(doc, name, edit)),
+        }).OnMainThread;
 
-    private static IO<Option<uint>> Ended(RhinoDoc doc, Option<uint> begun)
-        => begun.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
-            .Bind(_ => IO.lift(() => begun.Filter(serial => toSeq(doc.GetUndoRecords()).Head.Map(static entry => entry.SerialNumber) == Some(serial))));
+    private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, string name, IO<T> edit)
+        => IO.env.Bind(scope => (
+            from serial in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)).ToFin(Fault.Of(RhinoReason.Unavailable, name)))
+            from outcome in IO.liftVAsync(() => edit.RunAsync(scope)).Try().Run().As()
+            from ended in IO.lift(() => Fault.Unless(doc.EndUndoRecord(serial), RhinoReason.Declined, serial)).OnMainThread
+                .MapFail(failure => outcome.Match<Error>(_ => failure, original => Error.Many(Seq(original, failure))))
+            from record in IO.lift(() => Conversions.Present(doc.GetUndoRecords() is [var first, ..] && first.SerialNumber == serial, serial)).OnMainThread
+            from committed in outcome.Match(
+                Succ: value => IO.pure(new Committed<T>(value, record)),
+                Fail: error => when(record.IsSome, UndoRecords.Undo(doc) >> IO.lift(doc.ClearRedoRecords).OnMainThread).As()
+                    .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Committed<T>>(error))
+            select committed).Uninterrupted);
 
     // --- [REDRAW]
 
     public static IO<T> Drawn<T>(RhinoDoc doc, Redraw redraw, IO<T> body)
-        => IO.liftVAsync(environment => Redrawn(doc, redraw, body.Scoped(Some(environment))).RunAsync(CancellationToken.None));
-
-    private static IO<T> Redrawn<T>(RhinoDoc doc, Redraw redraw, IO<T> scoped)
         => redraw switch {
-            Redraw.Silent => scoped,
-            Redraw.View view => scoped.Ensuring(IO.lift(view.Target.Redraw)),
-            Redraw.AllViews all => scoped.Ensuring(IO.lift(() => doc.Views.Redraw(all.Deferred))),
-            Redraw.Overlays overlays => scoped.Ensuring(IO.lift(() =>
-                overlays.Target.Match(Some: static view => Seq(view), None: () => toSeq(doc.Views.GetViewList(ViewTypeFilter.All))).Iter(static view => view.RedrawOverlays()))),
-            Redraw.Suppressed suppressed => IO.lift(() => doc.Views.RedrawEnabled).Bind(prior =>
-                (IO.lift(() => doc.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false)) >> scoped).Ensuring(Products.Each(Seq(
-                    IO.lift(() => doc.Views.EnableRedraw(prior, redrawDocument: false, suppressed.RepaintLayers)),
-                    when(prior, IO.lift(() => doc.Views.Redraw(suppressed.Deferred))).As())))),
+            Redraw.Silent => body,
+            Redraw.View view => body.Ensuring(IO.lift(view.Target.Redraw).OnMainThread),
+            Redraw.AllViews all => body.Ensuring(IO.lift(() => doc.Views.Redraw(all.Deferred)).OnMainThread),
+            Redraw.Overlays overlays => body.Ensuring(IO.lift(() => overlays.Target
+                .Match(Some: static view => Seq(view), None: () => toSeq(doc.Views.GetViewList(ViewTypeFilter.All)))
+                .Iter(static view => view.RedrawOverlays())).OnMainThread),
+            Redraw.Suppressed suppressed => IO.lift(() => doc.Views.RedrawEnabled).OnMainThread.Bind(prior =>
+                (IO.lift(() => doc.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false)).OnMainThread >> body)
+                    .Ensuring(Products.Each(Seq(
+                        IO.lift(() => doc.Views.EnableRedraw(prior, redrawDocument: false, suppressed.RepaintLayers)),
+                        when(prior, IO.lift(() => doc.Views.Redraw(suppressed.Deferred))).As())).OnMainThread)),
         };
 }

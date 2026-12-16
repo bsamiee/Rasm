@@ -43,8 +43,8 @@ internal sealed record EffectHandles(WidgetState<DarkroomState> Room, GradedFram
             CoverageSource.Shape => Frame.Camera.Sheet.Area(Sourced<CoverageSource.Shape>(effect, at).Under<UnitRect>(
                 shape => Some(shape.Region.Bounds(Frame.Extent)),
                 (shape, area) => shape.Region.Filling(area, Frame.Extent).Map(region => shape with { Region = region })).Of(static area => area)),
-            CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color or CoverageSource.Distance or CoverageSource.Elevation
-                or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
+            CoverageSource.Clouds or CoverageSource.Scattered or CoverageSource.Image or CoverageSource.Light or CoverageSource.Color or CoverageSource.Peaks or CoverageSource.Distance or CoverageSource.Elevation
+                or CoverageSource.Sky or CoverageSource.Facing or CoverageSource.Objects or CoverageSource.Materials or CoverageSource.Subject => Widget.Empty,
         };
 
     private WidgetState<TSource> Sourced<TSource>(Guid effect, int at) where TSource : CoverageSource

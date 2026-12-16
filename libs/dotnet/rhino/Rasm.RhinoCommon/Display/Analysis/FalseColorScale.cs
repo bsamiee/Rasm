@@ -17,17 +17,18 @@ public sealed record FalseColorScale(Interval Range, ColorRamp Ramp) {
 
     public Fin<Func<double, Color>> Tabulate()
         => from stops in Fault.Unless(!Ramp.Stops.IsEmpty, RhinoReason.Missing, Ramp)
-           from range in Fault.Unless(Range.IsValid, RhinoReason.Invalid, Range)
-           from count in Fault.Unless(Samples > 1, RhinoReason.OutOfRange, Samples)
-           from table in toSeq(Enumerable.Sequence(0, Samples - 1, 1))
-               .Traverse(sample => Ramp.At(Fraction.Clamped(sample / (float)(Samples - 1))).Bind(static color => color.Literal)
-                   .ToFin(Fault.Of(RhinoReason.Unsupported, (Ramp, Sample: sample))))
-               .As()
-           let colors = table.Map(RhinoTheme.ToColor).ToArray()
-           select fun((double value) => Range.NormalizedParameterAt(value) switch {
-               var fraction when RhinoMath.IsValidDouble(fraction) => colors[(int)Math.Round(double.Clamp(fraction, 0d, 1d) * (colors.Length - 1), MidpointRounding.ToEven)],
+           from range in Fault.Unless(Range.IsValid && !Range.IsSingleton, RhinoReason.Invalid, Range)
+           from count in Fault.Unless(Samples > 1 && Samples <= System.Array.MaxLength, RhinoReason.OutOfRange, Samples)
+           let last = Samples - 1
+           from table in toSeq(Enumerable.Range(0, Samples)).FoldM(Seq<Color>(), (colors, sample) => Ramp.At(Fraction.Clamped(sample / (float)last))
+               .Bind(static color => color.Literal)
+               .Map(RhinoTheme.ToColor)
+               .ToFin(Fault.Of(RhinoReason.Unsupported, (Ramp, Sample: sample))).Map(colors.Add)).As()
+           let colors = table.ToArray()
+           select fun((double value) => RhinoMath.IsValidDouble(value) ? Range.NormalizedParameterAt(double.Clamp(value, Range.Min, Range.Max)) switch {
+               var fraction when RhinoMath.IsValidDouble(fraction) => colors[(int)Math.Round(double.Clamp(fraction, 0d, 1d) * last, MidpointRounding.ToEven)],
                _ => Color.Transparent,
-           });
+           } : Color.Transparent);
 
     // --- [LEGEND]
 

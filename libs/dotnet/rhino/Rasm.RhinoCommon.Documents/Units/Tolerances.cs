@@ -21,7 +21,7 @@ public sealed partial class Tolerances {
     public static IO<Tolerances> Read(RhinoDoc doc, Option<Space> space = default) => DocumentUnits.Read(doc, space).Map(static units => units.Tolerances);
 
     public bool Matches(Plane left, Plane right)
-        => (left.Origin - right.Origin).SquareLength <= Absolute * Absolute
+        => left.IsValid && right.IsValid && left.Origin.DistanceToSquared(right.Origin) <= Absolute * Absolute
         && left.XAxis.IsParallelTo(right.XAxis, Angle) is 1
         && left.YAxis.IsParallelTo(right.YAxis, Angle) is 1;
 }

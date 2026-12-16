@@ -47,25 +47,25 @@ public sealed record Guide {
 
     // --- [SWITCHES]
 
-    private static readonly Seq<(GuidePermits Permit, Action<GetPoint, bool> Set, rasm_rhino_drag_flags Drag)> s_permits = [
-        (GuidePermits.ObjectSnap, static (getter, on) => getter.PermitObjectSnap(on), rasm_rhino_drag_flags.object_snap),
-        (GuidePermits.Ortho, static (getter, on) => getter.PermitOrthoSnap(on), rasm_rhino_drag_flags.ortho),
-        (GuidePermits.TrackingLine, static (getter, on) => getter.EnableDrawLineFromPoint(on), rasm_rhino_drag_flags.tracking_line),
-        (GuidePermits.From, static (getter, on) => getter.PermitFromOption(on), rasm_rhino_drag_flags.from),
-        (GuidePermits.Constraints, static (getter, on) => getter.PermitConstraintOptions(on), rasm_rhino_drag_flags.none),
-        (GuidePermits.Tab, static (getter, on) => getter.PermitTabMode(on), rasm_rhino_drag_flags.tab),
+    private static readonly Seq<(GuidePermits Permit, Action<GetPoint, bool> Set, rhino_drag_flags Drag)> s_permits = [
+        (GuidePermits.ObjectSnap, static (getter, on) => getter.PermitObjectSnap(on), rhino_drag_flags.object_snap),
+        (GuidePermits.Ortho, static (getter, on) => getter.PermitOrthoSnap(on), rhino_drag_flags.ortho),
+        (GuidePermits.TrackingLine, static (getter, on) => getter.EnableDrawLineFromPoint(on), rhino_drag_flags.tracking_line),
+        (GuidePermits.From, static (getter, on) => getter.PermitFromOption(on), rhino_drag_flags.from),
+        (GuidePermits.Constraints, static (getter, on) => getter.PermitConstraintOptions(on), rhino_drag_flags.none),
+        (GuidePermits.Tab, static (getter, on) => getter.PermitTabMode(on), rhino_drag_flags.tab),
     ];
 
-    private Seq<(bool On, rasm_rhino_guide_flags Getter, rasm_rhino_drag_flags Drag)> Switches
+    private Seq<(bool On, rhino_guide_flags Getter, rhino_drag_flags Drag)> Switches
         => [
-            .. s_permits.Map(row => (Permits.HasFlag(row.Permit), rasm_rhino_guide_flags.none, row.Drag)),
-            (ProjectsSnaps, rasm_rhino_guide_flags.projects_snaps, rasm_rhino_drag_flags.projects_snaps),
-            (DrawsShadedMeshes, rasm_rhino_guide_flags.shaded_meshes, rasm_rhino_drag_flags.shaded_meshes),
-            (TimesOutAtOnce, rasm_rhino_guide_flags.immediate_timeout, rasm_rhino_drag_flags.none),
-            (Constraint.Exists(static held => held is GuideConstraint.OnConstructionPlane { ThroughBase: true }), rasm_rhino_guide_flags.through_base, rasm_rhino_drag_flags.through_base),
-            (Constraint.Exists(static held => held is GuideConstraint.OnGeometry { PicksOffGeometry: true }), rasm_rhino_guide_flags.off_object, rasm_rhino_drag_flags.off_object),
-            (DrawBounds.IsSome, rasm_rhino_guide_flags.none, rasm_rhino_drag_flags.draw_bounds),
-            (CurveMarks is not CurveSnapMarks.None, rasm_rhino_guide_flags.none, rasm_rhino_drag_flags.curve_marks),
+            .. s_permits.Map(row => (Permits.HasFlag(row.Permit), rhino_guide_flags.none, row.Drag)),
+            (ProjectsSnaps, rhino_guide_flags.projects_snaps, rhino_drag_flags.projects_snaps),
+            (DrawsShadedMeshes, rhino_guide_flags.shaded_meshes, rhino_drag_flags.shaded_meshes),
+            (TimesOutAtOnce, rhino_guide_flags.immediate_timeout, rhino_drag_flags.none),
+            (Constraint.Exists(static held => held is GuideConstraint.OnConstructionPlane { ThroughBase: true }), rhino_guide_flags.through_base, rhino_drag_flags.through_base),
+            (Constraint.Exists(static held => held is GuideConstraint.OnGeometry { PicksOffGeometry: true }), rhino_guide_flags.off_object, rhino_drag_flags.off_object),
+            (DrawBounds.IsSome, rhino_guide_flags.none, rhino_drag_flags.draw_bounds),
+            (CurveMarks is not CurveSnapMarks.None, rhino_guide_flags.none, rhino_drag_flags.curve_marks),
         ];
 
     // --- [MANAGED]
@@ -105,25 +105,25 @@ public sealed record Guide {
     private unsafe Fin<Unit> Point(GetPoint getter)
         => Native.Sent(Conversions.Unset(Preview), preview => {
             Option<GeometryBase> geometry = NativeGeometry;
-            rasm_rhino_constraint constraint = LowerConstraint(static _ => 0U);
-            rasm_rhino_object_component start = BaseReference;
-            rasm_rhino_object excluded = ExcludedObject;
+            rhino_constraint constraint = LowerConstraint(static _ => 0U);
+            rhino_object_component start = BaseReference;
+            rhino_object excluded = ExcludedObject;
             BoundingBox bounds = DrawBounds.IfNone(BoundingBox.Empty);
-            return Guided(getter, new rasm_rhino_getter_guide {
+            return Guided(getter, new rhino_getter_guide {
                 geometry = (void*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(0),
                 constraint = geometry.IsSome ? &constraint : null,
                 base_object = BaseObject.IsSome ? &start : null,
                 excluded = Excluded.IsSome ? &excluded : null,
                 draw_bounds = DrawBounds.IsSome ? &bounds : null,
                 preview = preview,
-                flags = Switches.Filter(static row => row.On).Fold(rasm_rhino_guide_flags.none, static (flags, row) => flags | row.Getter),
-                kind = rasm_rhino_getter_kind.point,
+                flags = Switches.Filter(static row => row.On).Fold(rhino_guide_flags.none, static (flags, row) => flags | row.Getter),
+                kind = rhino_getter_kind.point,
             }, geometry.ToSeq());
         });
 
-    internal static unsafe Fin<Unit> Guided(GetBaseClass getter, rasm_rhino_getter_guide guide, params Seq<GeometryBase> held) {
+    internal static unsafe Fin<Unit> Guided(GetBaseClass getter, rhino_getter_guide guide, params Seq<GeometryBase> held) {
         Fin<Unit> set = Native.Available
-            ? HostNative.rasm_rhino_getter_guide_set((void*)Prompt.Pointer(getter), &guide).ToFin(getter.GetType(), unit)
+            ? HostNative.rhino_getter_guide_set((void*)Prompt.Pointer(getter), &guide).ToFin(getter.GetType(), unit)
             : Fault.Of(RhinoReason.Unavailable, getter.GetType());
         GC.KeepAlive(getter);
         GC.KeepAlive(held);
@@ -132,14 +132,14 @@ public sealed record Guide {
 
     // --- [DRAGS]
 
-    internal rasm_rhino_drag_flags Flags => Switches.Filter(static row => row.On).Fold(rasm_rhino_drag_flags.none, static (flags, row) => flags | row.Drag);
+    internal rhino_drag_flags Flags => Switches.Filter(static row => row.On).Fold(rhino_drag_flags.none, static (flags, row) => flags | row.Drag);
 
-    internal rasm_rhino_object_component BaseReference => BaseObject.Map(static held => SnapReference.Of(held).Lowered).IfNone(default(rasm_rhino_object_component));
+    internal rhino_object_component BaseReference => BaseObject.Map(static held => SnapReference.Of(held).Lowered).IfNone(default(rhino_object_component));
 
-    internal rasm_rhino_object ExcludedObject => Excluded.Map(static held => SnapReference.Of(held).Lowered.@object).IfNone(default(rasm_rhino_object));
+    internal rhino_object ExcludedObject => Excluded.Map(static held => SnapReference.Of(held).Lowered.@object).IfNone(default(rhino_object));
 
-    internal rasm_rhino_constraint LowerConstraint(Func<GeometryBase, uint> register)
-        => Constraint.Map(held => held.Lowered(register)).IfNone(new rasm_rhino_constraint { kind = rasm_rhino_constraint_kind.none });
+    internal rhino_constraint LowerConstraint(Func<GeometryBase, uint> register)
+        => Constraint.Map(held => held.Lowered(register)).IfNone(new rhino_constraint { kind = rhino_constraint_kind.none });
 }
 
 public closed record GuideConstraint {
@@ -174,27 +174,12 @@ public closed record GuideConstraint {
 
     internal Option<Plane> Frame(Point3d at)
         => (this switch {
-            OnGeometry { Geometry: Brep brep, Face: var face } => Framed(face.Map(index => (GeometryBase)brep.Faces[index]).IfNone(brep), at),
-            OnGeometry { Geometry: var geometry } => Framed(geometry, at),
+            OnGeometry { Geometry: Brep brep, Face: var face } => FaceHit.Framed(face.Map(index => (GeometryBase)brep.Faces[index]).IfNone(brep), at),
+            OnGeometry { Geometry: var geometry } => FaceHit.Framed(geometry, at),
             OnPlane { Plane: var plane } => Some(plane),
             OnVirtualPlane { Plane: var plane } => Some(plane),
             OnSegment or OnLine or OnArc or OnCircle or OnSphere or OnCylinder or OnConstructionPlane or OnTargetPlane => None,
         }).Map(frame => frame with { Origin = at });
-
-    private static Option<Plane> Framed(GeometryBase geometry, Point3d at)
-        => geometry switch {
-            Curve curve => curve.ClosestPoint(at, out double t) && curve.FrameAt(t, out Plane frame) ? Some(frame) : None,
-            BrepFace face => face.ClosestPoint(at, out double u, out double v) && face.FrameAt(u, v, out Plane frame)
-                ? Some(face.OrientationIsReversed ? new Plane(frame.Origin, frame.YAxis, frame.XAxis) : frame)
-                : None,
-            Surface surface => surface.ClosestPoint(at, out double u, out double v) && surface.FrameAt(u, v, out Plane frame) ? Some(frame) : None,
-            Brep brep => brep.ClosestPoint(at, out Point3d _, out ComponentIndex component, out double _, out double _, 0d, out Vector3d _)
-                    && component.ComponentIndexType is ComponentIndexType.BrepFace
-                ? Framed(brep.Faces[component.Index], at)
-                : None,
-            Mesh mesh => Optional(mesh.ClosestMeshPoint(at, 0d)).Map(found => new Plane(found.Point, mesh.NormalAt(found))),
-            _ => None,
-        };
 
     internal IO<Unit> Applied(GetPoint getter)
         => this switch {
@@ -215,24 +200,24 @@ public closed record GuideConstraint {
             OnVirtualPlane { Plane: var plane } => Products.Accepted(() => getter.ConstrainToVirtualCPlaneIntersection(plane)),
         };
 
-    internal rasm_rhino_constraint Lowered(Func<GeometryBase, uint> register)
+    internal rhino_constraint Lowered(Func<GeometryBase, uint> register)
         => this switch {
-            OnSegment { From: var from, To: var to } => new() { kind = rasm_rhino_constraint_kind.line, data = new() { line = new Line(from, to) } },
-            OnLine { Line: var line } => new() { kind = rasm_rhino_constraint_kind.line, data = new() { line = line } },
-            OnArc { Arc: var arc } => new() { kind = rasm_rhino_constraint_kind.arc, data = new() { arc = arc } },
-            OnCircle { Circle: var circle } => new() { kind = rasm_rhino_constraint_kind.circle, data = new() { circle = circle } },
-            OnPlane { Plane: var plane } => new() { kind = rasm_rhino_constraint_kind.plane, data = new() { plane = plane } },
-            OnSphere { Sphere: var sphere } => new() { kind = rasm_rhino_constraint_kind.sphere, data = new() { sphere = sphere } },
-            OnCylinder { Cylinder: var cylinder } => new() { kind = rasm_rhino_constraint_kind.cylinder, data = new() { cylinder = cylinder } },
+            OnSegment { From: var from, To: var to } => new() { kind = rhino_constraint_kind.line, data = new() { line = new Line(from, to) } },
+            OnLine { Line: var line } => new() { kind = rhino_constraint_kind.line, data = new() { line = line } },
+            OnArc { Arc: var arc } => new() { kind = rhino_constraint_kind.arc, data = new() { arc = arc } },
+            OnCircle { Circle: var circle } => new() { kind = rhino_constraint_kind.circle, data = new() { circle = circle } },
+            OnPlane { Plane: var plane } => new() { kind = rhino_constraint_kind.plane, data = new() { plane = plane } },
+            OnSphere { Sphere: var sphere } => new() { kind = rhino_constraint_kind.sphere, data = new() { sphere = sphere } },
+            OnCylinder { Cylinder: var cylinder } => new() { kind = rhino_constraint_kind.cylinder, data = new() { cylinder = cylinder } },
             OnGeometry held => new() {
-                kind = rasm_rhino_constraint_kind.geometry,
+                kind = rhino_constraint_kind.geometry,
                 data = new() { geometry = register(held.Geometry) },
                 offset = held.Offset,
                 wire_density = Conversions.Unset(held.WireDensity),
                 face = Conversions.Unset(held.Face),
             },
-            OnConstructionPlane => new() { kind = rasm_rhino_constraint_kind.construction_plane },
-            OnTargetPlane => new() { kind = rasm_rhino_constraint_kind.target_plane },
-            OnVirtualPlane { Plane: var plane } => new() { kind = rasm_rhino_constraint_kind.virtual_plane, data = new() { plane = plane } },
+            OnConstructionPlane => new() { kind = rhino_constraint_kind.construction_plane },
+            OnTargetPlane => new() { kind = rhino_constraint_kind.target_plane },
+            OnVirtualPlane { Plane: var plane } => new() { kind = rhino_constraint_kind.virtual_plane, data = new() { plane = plane } },
         };
 }

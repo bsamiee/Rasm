@@ -1,123 +1,221 @@
-using System.Collections.Concurrent;
 using System.Drawing;
 using System.Text.Json;
+using CommunityToolkit.HighPerformance;
 using Darkroom.Interface;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue;
+using Rasm.Data;
 using Rasm.Data.Files;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.RhinoCommon.Documents.Attachments;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.Render.Effects;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
+using Rasm.UI.Editing;
+using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Geometry;
+using Rhino.Render;
 using SkiaSharp;
+using TinyEXR;
 using Xunit;
 
 namespace Darkroom.Tests;
 
 [Collection<RenderCollection>]
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
-public sealed class DeliveryTests(Fixtures fixtures) {
+public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
     [Fact]
-    public async Task LinearPrintsKeepSceneExposureButSkipImageFormationAndPrintEffects() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        OutputCapture capture = new([new OutputTarget.Exr(OutputDepth.Float32, Alpha: true)],
-            new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()), new Stem.Literal(NamePart.Create("Study")), Overwrite: false);
+    public async Task ThePhoneJpegFollowsTheSuppliedGradeAndNeverSubstitutesAnotherMoment() {
+        QueuedRender shot = QueuedRender.Of(new RenderView.Active());
+        (RhinoDoc doc, _) = await studio.PhotographAsync(shot);
+        EffectKind<SceneExposure> kind = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<SceneExposure>>());
+        Guid film = Guid.NewGuid();
+        EffectChain Grade(float stops) => EffectCatalog.Standard.Initial.Applied(
+            new EffectEdit.Insert(new Effect<SceneExposure>(film, kind, new SceneExposure(stops)))).ThrowIfFail();
+
+        var pictures = await RhinoHost.RunAsync((
+            from low in KeptFrames.PhonePicture(doc, shot, Grade(-4))
+            from missing in KeptFrames.PhonePicture(doc, shot, Grade(4), moment: 1)
+            from high in KeptFrames.PhonePicture(doc, shot, Grade(4))
+            select (low, missing, high)).OnMainThread);
+
+        Assert.True(pictures.missing.IsNone);
+        using SKData bytes = SKData.CreateCopy(Assert.Single(pictures.high.ToSeq()).Picture.Span);
+        using SKCodec codec = SKCodec.Create(bytes);
+        Assert.Equal(SKEncodedImageFormat.Jpeg, codec.EncodedFormat);
+        using SKBitmap bright = SKBitmap.Decode(codec);
+        using SKBitmap dark = SKBitmap.Decode(Assert.Single(pictures.low.ToSeq()).Picture.Span);
+        Assert.Equal((dark.Width, dark.Height), (bright.Width, bright.Height));
+        Assert.True(bright.Pixels.Average(static c => c.Green) > dark.Pixels.Average(static c => c.Green));
+    }
+
+    [Fact]
+    public async Task TheAssignedStopDoublesLinearLightInsideThePrintWindowWithoutBakingTheDisplayGrade() {
         EffectKind<SceneExposure> exposure = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<SceneExposure>>());
         Effect posterize = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<Posterize>>()).First;
         Look.Stack bright = new(Guid.NewGuid(), "Bright", LookPlace.Document, EffectCatalog.Standard.Initial.Applied(
             new EffectEdit.Insert(new Effect<SceneExposure>(Guid.NewGuid(), exposure, new SceneExposure(1f))),
             new EffectEdit.Insert(posterize)).ThrowIfFail());
         LookLibrary library = LookLibrary.Validated([.. StandardLooks.All, bright], hasStudioFolder: false).ThrowIfFail();
-        QueuedRender raw = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Raw") };
-        QueuedRender lit = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Light"), Look = Some(bright.Id) };
-        Seq<QueuedRender> shots = await fixtures.TakeAsync(Studio.Prints([raw, lit]));
-        CameraView camera = await RhinoHost.RunAsync(Studio.Photograph(doc, shots).OnMainThread);
-        _ = await RhinoHost.RunAsync(IO.lift(() => doc.Views.ActiveView.ActiveViewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5))).OnMainThread);
+        QueuedRender shot = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Light"), Look = Some(bright.Id) };
+        (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(shot);
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        OutputCapture capture = new([new OutputTarget.Exr(OutputDepth.Float32, Alpha: true)],
+            new OutputFolder.Absolute(FolderPath.Create(folder.FullName)), new Stem.Literal(NamePart.Create("Study")), Overwrite: false);
+        Memory2D<float> raw = await RhinoHost.RunAsync((
+            from moved in IO.lift(() => doc.Views.ActiveView.ActiveViewport.SetCameraLocations(Point3d.Origin, new Point3d(-8, 16, 5)))
+            from found in KeptFrames.Find(doc, shot.Id, 0, KeptSize.Print)
+            from frame in use(IO.lift(found.ToFin(Error.New("Missing negative"))))
+            from pixels in frame.Read(RenderWindow.StandardChannels.RGBA, Some(new Rectangle(12, 8, 96, 64)))
+            select pixels).Bracket().OnMainThread);
 
-        Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)> results = await RhinoHost.RunAsync(
-            capture.Delivered(doc, library, None, EffectChain.Empty, shots).OnMainThread);
-        FilePath negative = Assert.Single(Assert.Single(results, row => row.Print.Id == raw.Id).Written.ThrowIfFail());
-        FilePath positive = Assert.Single(Assert.Single(results, row => row.Print.Id == lit.Id).Written.ThrowIfFail());
-        PixelFrame before = await RhinoHost.RunAsync(ImageFile.Read(negative.To()));
-        PixelFrame after = await RhinoHost.RunAsync(ImageFile.Read(positive.To()));
-
-        Assert.Equal(new Size(96, 64), before.Window.Size);
-        Assert.Equal(before.Window, after.Window);
-        Assert.Contains(Enumerable.Range(0, before.Block.Length), index => index % 4 != 3 && before.Block[index] > 0.01f);
-        Assert.All(Enumerable.Range(0, before.Block.Length), index => {
-            float expected = before.Block[index] * (index % 4 == 3 ? 1f : 2f);
-            Assert.Equal(expected, after.Block[index], 0.002f * float.Max(1, float.Abs(expected)));
+        var result = Assert.Single(await RhinoHost.RunAsync(capture.Delivered(doc, library, None, EffectChain.Empty, [shot]).OnMainThread));
+        FilePath file = Assert.Single(result.Written.ThrowIfFail());
+        Assert.Equal(ExrResult.Success, Exr.LoadEXR(file.To(), out float[] rgba, out int width, out int height));
+        Assert.Equal((96, 64), (width, height));
+        Assert.Equal((width * 4, height), (raw.Width, raw.Height));
+        Assert.Contains(Enumerable.Range(0, raw.Width * raw.Height), i => i % 4 != 3 && raw.Span[i / raw.Width, i % raw.Width] > 0.01f);
+        Assert.All(Enumerable.Range(0, raw.Height), y => {
+            ReadOnlySpan<float> row = raw.Span.GetRowSpan(y);
+            float[] expected = [.. row.ToArray().Select(static (value, lane) => lane % 4 == 3 ? value : value * 2f)];
+            Expect.Close(expected, rgba.AsSpan(y * row.Length, row.Length), 0.002f);
         });
-        FileMetadata metadata = await RhinoHost.RunAsync(ImageFile.Metadata(positive.To()));
-        string json = Assert.Single(metadata.Fields.Find(nameof(CameraView)).ToSeq());
-        Assert.Equal(camera, JsonSerializer.Deserialize(json, DictionaryCodec.Info<CameraView>()));
+        Header header = Assert.Single(Assert.IsType<TinyEXR.Image>(ExrFile.LoadFromFile(file.To()).Value).Parts).Header;
+        HeaderAttribute pose = Assert.Single(header.Attributes, static field => field.Name == nameof(CameraView));
+        Assert.Equal(camera, JsonSerializer.Deserialize(pose.Data, DictionaryCodec.Info<CameraView>()));
     }
 
     [Fact]
-    public async Task LayeredTiffsWithTheSameSuffixKeepDistinctSheetsAndOnlyOmitTheChosenFilmOrStage() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+    public async Task ThreeTiffsInOneDeliveryKeepTheirOwnPrecisionAndSheetSelection() {
+        QueuedRender shot = QueuedRender.Of(new RenderView.Active());
+        (RhinoDoc doc, _) = await studio.PhotographAsync(shot);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        Seq<QueuedRender> shots = await fixtures.TakeAsync(Studio.Prints([QueuedRender.Of(new RenderView.Active())]));
-        CameraView view = await RhinoHost.RunAsync(Studio.Photograph(doc, shots).OnMainThread);
-        Effect grain = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<FilmGrain>>()).First;
+        Effect<FilmGrain> grain = new(Guid.NewGuid(), Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<FilmGrain>>()),
+            FilmGrain.Default with { Intensity = 0.25f });
         Effect poster = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<Posterize>>()).First;
         EffectChain stack = EffectCatalog.Standard.Initial.Applied(new EffectEdit.Insert(grain), new EffectEdit.Insert(poster)).ThrowIfFail();
         OutputCapture capture = new([
-            new OutputTarget.Layered(OutputDepth.Float32) { Mode = LayeredMode.ByEffect }.ToggledLayer(new LayerKey.Effect(grain.Id)),
-            new OutputTarget.Layered(OutputDepth.UInt16) { Mode = LayeredMode.ByStage }.ToggledLayer(new LayerKey.Stage(EffectStage.Display)),
-            new OutputTarget.Layered(OutputDepth.UInt8) { Mode = LayeredMode.MattesOnly },
-        ], new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()), new Stem.Literal(NamePart.Create("Layers")), Overwrite: false);
+            new OutputTarget.Layered(OutputDepth.Float32) { Omitted = [new LayerKey.Effect(grain.Id)] },
+            new OutputTarget.Layered(OutputDepth.UInt16) { Mode = LayeredMode.ByStage, Omitted = [new LayerKey.Stage(EffectStage.Display)] },
+            new OutputTarget.Layered(OutputDepth.UInt8) { Mode = LayeredMode.MattesOnly, Omitted = [new LayerKey.Matte(MatteKind.Materials)] },
+        ], new OutputFolder.Absolute(FolderPath.Create(folder.FullName)), new Stem.Literal(NamePart.Create("Layers")), Overwrite: false);
 
-        Seq<FilePath> files = Assert.Single(await RhinoHost.RunAsync(
-            capture.Delivered(doc, LookLibrary.Empty, None, stack, shots).OnMainThread)).Written.ThrowIfFail();
+        OutputCapture complete = capture with {
+            Stem = new Stem.Literal(NamePart.Create("Complete")),
+            Targets = [new OutputTarget.Layered(OutputDepth.Float32),
+                new OutputTarget.Layered(OutputDepth.UInt16) { Mode = LayeredMode.ByStage },
+                new OutputTarget.Layered(OutputDepth.UInt8) { Mode = LayeredMode.MattesOnly }],
+        };
+        var reference = Assert.Single(await RhinoHost.RunAsync(complete.Delivered(doc, LookLibrary.Empty, None, stack, [shot]).OnMainThread));
+        Seq<ImageFile.Document> before = await RhinoHost.RunAsync(reference.Written.ThrowIfFail().MapM(static path => ImageFile.Document.Read(path.To())));
+        var result = Assert.Single(await RhinoHost.RunAsync(capture.Delivered(doc, LookLibrary.Empty, None, stack, [shot]).OnMainThread));
+        Seq<FilePath> files = result.Written.ThrowIfFail();
         Assert.Distinct(files);
         Seq<ImageFile.Document> documents = await RhinoHost.RunAsync(files.MapM(static path => ImageFile.Document.Read(path.To())));
         Assert.Equal(Seq(OutputDepth.Float32, OutputDepth.UInt16, OutputDepth.UInt8), documents.Map(static file => file.Depth));
         Assert.All(documents, static file => Assert.Equal(new Size(96, 64), file.Merged.Window.Size));
-        Seq<string> films = await RhinoHost.RunAsync(ImageFile.Layers(files[0].To()));
+
+        Seq<string> films = documents[0].Layers.Map(static layer => layer.Name);
         Assert.Contains(poster.Kind.Name, films);
-        Assert.DoesNotContain(grain.Kind.Name, films);
-        Seq<ExplodedLayer> stages = await RhinoHost.RunAsync(FileRows.InspectLayers(files[1], view).OnMainThread);
-        Assert.Contains(stages, static layer => layer.Key == new LayerKey.Stage(EffectStage.SceneLight));
-        Assert.DoesNotContain(stages, static layer => layer.Key == new LayerKey.Stage(EffectStage.Display));
-        Seq<ExplodedLayer> mattes = await RhinoHost.RunAsync(FileRows.InspectLayers(files[2], view).OnMainThread);
-        Assert.Contains(mattes, static layer => layer.Key is LayerKey.Raw);
-        Assert.Contains(mattes, static layer => layer.Key == new LayerKey.Matte(MatteKind.Objects));
-        Assert.DoesNotContain(mattes, static layer => layer.Key is LayerKey.Stage or LayerKey.Effect or LayerKey.Beauty);
+        Assert.Contains("Light", documents[1].Layers.Map(static layer => layer.Name));
+        Seq<string> mattes = documents[2].Layers.Map(static layer => layer.Name);
+        Assert.Equal(new[] { "Distance", nameof(MatteKind.Objects), "Render" }, mattes.Order(StringComparer.Ordinal));
+        string[] excluded = [grain.Kind.Name, "Print", nameof(MatteKind.Materials)];
+        Assert.All(documents, (document, index) => {
+            Seq<string> original = before[index].Layers.Map(static layer => layer.Name);
+            Assert.Single(original, name => name == excluded[index]);
+            Assert.Equal(original.Filter(name => name != excluded[index]), document.Layers.Map(static layer => layer.Name));
+        });
     }
 
     [Fact]
-    public async Task AMissingPrintDoesNotSuppressLaterFilesOrCountAsWritten() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+    public async Task OmittingDepthFromOneMultipartExrLeavesTheSiblingFilesDepthReadable() {
+        QueuedRender shot = QueuedRender.Of(new RenderView.Active());
+        (RhinoDoc doc, _) = await studio.PhotographAsync(shot);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        OutputTarget.Exr full = new(OutputDepth.Float32) { Reader = Some(LayerReader.Blender) };
+        OutputTarget.Exr flat = full with { Omitted = [new LayerKey.Channel(GuideRole.Depth.Channel)] };
+        OutputCapture capture = new([full, flat], new OutputFolder.Absolute(FolderPath.Create(folder.FullName)),
+            new Stem.Literal(NamePart.Create("Atrium")), Overwrite: false);
+
+        var result = Assert.Single(await RhinoHost.RunAsync(capture.Delivered(doc, LookLibrary.Empty, None, EffectChain.Empty, [shot]).OnMainThread));
+        Seq<FilePath> files = result.Written.ThrowIfFail();
+        Seq<string> all = await RhinoHost.RunAsync(ImageFile.Layers(files[0].To()));
+        Seq<string> reduced = await RhinoHost.RunAsync(ImageFile.Layers(files[1].To()));
+
+        Assert.NotEmpty(reduced);
+        Assert.Equal([nameof(GuideRole.Depth)], all.Except(reduced).ToArray());
+        Assert.Empty(reduced.Except(all));
+        PixelFrame depth = await RhinoHost.RunAsync(ImageFile.Read(files[0].To(), Some(nameof(GuideRole.Depth))));
+        Assert.Contains(Enumerable.Range(0, depth.Size.Width * depth.Size.Height), i => depth.Block[i * 4] is > 0f and < float.PositiveInfinity);
+    }
+
+    [Fact]
+    public async Task InspectingAWrittenTiffUsesItsOwnCameraAndLayersAndASecondClickClosesIt() {
+        QueuedRender shot = QueuedRender.Of(new RenderView.Active());
+        (RhinoDoc doc, CameraView camera) = await studio.PhotographAsync(shot);
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        OutputCapture capture = new([new OutputTarget.Layered(OutputDepth.UInt16) { Mode = LayeredMode.ByStage }],
+            new OutputFolder.Absolute(FolderPath.Create(folder.FullName)), new Stem.Literal(NamePart.Create("Atrium")), Overwrite: false);
+        var result = Assert.Single(await RhinoHost.RunAsync(capture.Delivered(doc, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, [shot]).OnMainThread));
+        FilePath file = Assert.Single(result.Written.ThrowIfFail());
+        ImageFile.Document disk = await RhinoHost.RunAsync(ImageFile.Document.Read(file.To()));
+        var inspection = await RhinoHost.RunAsync((
+            from changed in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Switch to JPEG",
+                queue => queue with { Output = capture with { Targets = [new OutputTarget.Jpeg()] } }))
+            from viewport in IO.lift(() => doc.Views.ActiveView.ActiveViewport)
+            from orbit in IO.lift(() => viewport.SetCameraLocations(new Point3d(1, 2, 3), new Point3d(-12, 20, 8)))
+            let away = viewport.CameraLocation
+            let state = DarkroomState.Of(doc)
+            from before in state.Read
+            from inspected in FileRows.Inspect(Assert.Single(before), file)
+            from during in state.Read
+            let opened = Assert.Single(during)
+            let sheets = Assert.Single(FileRows.Exploded.Rows.OfType<Items<DarkroomState, string>>(), row => row.Shown(opened))
+            let labels = Assert.Single(sheets.Member.Read(opened).ToSeq()).Strict()
+            let location = viewport.CameraLocation
+            from closed in FileRows.Inspect(opened, file)
+            from after in state.Read
+            select (away, location, labels, opened.View.Inspecting, Closed: Assert.Single(after).View.Inspecting)).Bracket().OnMainThread);
+
+        Assert.Equal(Some(file), inspection.Inspecting);
+        Assert.NotEqual(inspection.away, inspection.location);
+        RhinoHost.PointsClose(camera.Pose.Frame.Origin, inspection.location, RhinoMath.SqrtEpsilon);
+        Assert.NotEmpty(disk.Layers);
+        Assert.Equal(disk.Layers.Map(static layer => layer.Name).Order(StringComparer.Ordinal), inspection.labels.Order(StringComparer.Ordinal));
+        Assert.True(inspection.Closed.IsNone);
+    }
+
+    [Fact]
+    public async Task AMissingMiddlePrintDoesNotSuppressEitherNeighborOrClaimTheirFiles() {
+        QueuedRender first = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Entry") };
         QueuedRender missing = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Roof") };
-        QueuedRender ready = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Court") };
-        Seq<QueuedRender> shots = await fixtures.TakeAsync(Studio.Prints([ready]));
-        _ = await RhinoHost.RunAsync(Studio.Photograph(doc, shots).OnMainThread);
-        OutputCapture capture = new([new OutputTarget.Png(), new OutputTarget.Jpeg()],
-            new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()), new Stem.Literal(NamePart.Create("House")), Overwrite: false);
-        ConcurrentQueue<(FilePath Path, long Bytes)> reported = new();
+        QueuedRender last = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Court") };
+        (RhinoDoc doc, _) = await studio.PhotographAsync(first, last);
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        FolderPath root = FolderPath.Create(folder.FullName);
+        OutputCapture capture = new([new OutputTarget.Png(), new OutputTarget.Jpeg()], new OutputFolder.Absolute(root),
+            new Stem.Literal(NamePart.Create("House")), Overwrite: false);
 
-        Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)> results = await RhinoHost.RunAsync(capture.Delivered(
-            doc, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, [missing, ready],
-            Some<Func<FilePath, long, IO<Unit>>>((path, bytes) => IO.lift(() => reported.Enqueue((path, bytes))))).OnMainThread);
+        var results = await RhinoHost.RunAsync(capture.Delivered(doc, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, [first, missing, last]).OnMainThread);
 
-        Assert.Equal(Seq(missing.Id, ready.Id), results.Map(static row => row.Print.Id));
-        Expect.FailedReason(results[0].Written, DarkroomReason.Missing);
-        Seq<FilePath> files = results[1].Written.ThrowIfFail();
-        Assert.Equal(2, files.Count);
-        Assert.Equal(files.Map(static path => (path, new FileInfo(path.To()).Length)).ToArray(), reported.ToArray());
+        Assert.Equal(Seq(first.Id, missing.Id, last.Id), results.Map(static row => row.Print.Id));
+        Expect.FailedReason(results[1].Written, DarkroomReason.Missing);
+        Seq<FilePath> files = results[0].Written.ThrowIfFail() + results[2].Written.ThrowIfFail();
+        Assert.Equal(4, files.Count);
+        Assert.Distinct(files);
+        Assert.Equal(toHashSet(files), toHashSet(await RhinoHost.RunAsync(root.Files([]))));
         Assert.All(files, static path => {
             using SKBitmap bitmap = SKBitmap.Decode(path.To());
             Assert.Equal((96, 64), (bitmap.Width, bitmap.Height));
@@ -125,76 +223,140 @@ public sealed class DeliveryTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task CancellingAfterTheFirstPublishedPrintLeavesItReadableAndNeverStartsTheNextOne() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        QueuedRender first = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Garden") };
-        QueuedRender next = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Court") };
-        Seq<QueuedRender> shots = await fixtures.TakeAsync(Studio.Prints([first, next]));
-        _ = await RhinoHost.RunAsync(Studio.Photograph(doc, shots).OnMainThread);
-        OutputCapture capture = new([new OutputTarget.Png()], new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()),
-            new Stem.Literal(NamePart.Create("Study")), Overwrite: false);
-        ConcurrentQueue<FilePath> written = new();
-
-        Fin<Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)>> cancelled = await RhinoHost.RunSafeAsync(capture.Delivered(
-            doc, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, shots, Some<Func<FilePath, long, IO<Unit>>>((path, _) =>
-                IO.lift(() => written.Enqueue(path)).Bind(static _ => IO.fail<Unit>(Errors.Cancelled)))).OnMainThread);
-
-        Assert.True(cancelled.RequireFailure().Is(Errors.Cancelled));
-        string path = Assert.Single(Directory.EnumerateFiles(folder.FullName, "*.png"));
-        Assert.Equal(path, Assert.Single(written).To());
-        Assert.Contains("Garden", Path.GetFileName(path), StringComparison.OrdinalIgnoreCase);
-        using SKBitmap print = SKBitmap.Decode(path);
-        Assert.Equal((96, 64), (print.Width, print.Height));
-    }
-
-    [Fact]
-    public async Task DeliveryPublishesOnlyTheMarkedPrintAndItsCompanionsAndAccountsForEveryByte() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+    public async Task DeliveryReportsProgressForTheMarkedPrintAndBothReadableCompanionsOnly() {
         QueuedRender chosen = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Pool") };
         QueuedRender other = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Roof") };
-        Seq<QueuedRender> shots = await fixtures.TakeAsync(Studio.Prints([chosen, other]));
-        _ = await RhinoHost.RunAsync(Studio.Photograph(doc, shots).OnMainThread);
-        OutputCapture capture = new([new OutputTarget.Png()], new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()),
-            new Stem.Literal(NamePart.Create("Model")), Overwrite: false) { ExportLut = true, ExportStMap = true };
-        DarkroomState room = new(doc, EffectCatalog.Standard.Initial, None, LookLibrary.Empty, new RenderQueue(shots, capture),
-            new RunReading(None, false, None, new RenderFindings([])) { Kept = [chosen.Id, other.Id] }, DeliveryReading.Idle,
-            new PictureReading(None), new DarkroomView { LeftOut = [other.Id] });
+        (RhinoDoc doc, _) = await studio.PhotographAsync(chosen, other);
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        FolderPath root = FolderPath.Create(folder.FullName);
+        OutputTarget.Png png = new();
+        OutputCapture capture = new([png], new OutputFolder.Absolute(root), new Stem.Literal(NamePart.Create("Model")), Overwrite: false) {
+            ExportLut = true, ExportStMap = true,
+        };
+        DarkroomState room = Studio.Room(doc);
+        RenderQueue queue = new([chosen, other], capture);
+        StateSource<DeliveryReading> delivery = DeliveryReading.Of(doc);
+        Atom<Seq<(int Done, int Total)>> progress = Atom(Seq<(int Done, int Total)>());
+        var delivered = await RhinoHost.RunAsync((
+            from scheduled in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Prepare both views", _ => queue))
+            from graded in StackEffect.Of<DarkroomEffect>(doc).Write(new Commit<EffectChain>("Apply the grade", _ => room.Stack))
+            from planned in DeliveryPlan.Of(room with {
+                Queue = queue, Run = room.Run with { Kept = [chosen.Id, other.Id] }, View = new DarkroomView { LeftOut = [other.Id] },
+            })
+            from watching in HostEvent.Of(delivery.Changed).Within(_ =>
+                from read in delivery.Read
+                from noted in progress.SwapIO(prior => prior + read.Choose(static state => state.Active))
+                select unit)
+            from sent in DeliveryReading.Deliver(doc, planned)
+            from status in delivery.Read
+            select (Plan: planned, Report: Assert.Single(status))).Bracket().OnMainThread);
 
-        (DeliveryPlan plan, DeliveryReading report) = await RhinoHost.RunAsync((
-            from planned in DeliveryPlan.Of(room)
-            from sent in DeliveryReading.Deliver(doc, planned, capture, room.Looks, room.ActiveLook, room.Stack, room.Deliverable)
-            from status in DeliveryReading.Of(doc).Read
-            select (planned, Assert.Single(status))).OnMainThread);
-
-        Assert.Equal(Seq(chosen.Id), plan.Files.Choose(static file => file.Entry));
+        DeliveryReading report = delivered.Report;
+        Assert.Equal(Seq(chosen.Id), delivered.Plan.Files.Choose(static file => file.Entry));
+        Assert.Equal(delivered.Plan.Files.Sum(static file => file.EstimatedBytes), delivered.Plan.TotalBytes);
+        Assert.Contains(progress.Value, static step => step is { Done: > 0 and < 3, Total: 3 });
+        Assert.Equal(progress.Value.OrderBy(static step => step.Done), progress.Value);
         Assert.True(report.Active.IsNone);
         Assert.True(report.Failure.IsNone);
-        Assert.True(report.AllWritten(plan));
-        Assert.Equal([".cube", ".exr", ".png"], folder.EnumerateFiles().Select(static file => file.Extension).Order(StringComparer.Ordinal).ToArray());
-        Assert.Equal(plan.Files.Map(static file => file.Path.To()).Order(), folder.EnumerateFiles().Select(static file => file.FullName).Order());
-        Assert.All(plan.Files, file => Assert.Equal(Some(new FileInfo(file.Path.To()).Length), report.Written.Find(file.Path)));
+        Assert.True(report.AllWritten(delivered.Plan));
+        Seq<FilePath> files = await RhinoHost.RunAsync(root.Files([]));
+        Assert.Equal(3, files.Count);
+        Assert.Equal(toHashSet(files), toHashSet(delivered.Plan.Files.Map(static file => file.Path)));
+        Assert.Equal(toHashSet(files), toHashSet(report.Written.Keys));
+        Assert.All(files, path => Assert.Equal(Some(new FileInfo(path.To()).Length), report.Written.Find(path)));
+        FilePath print = Assert.Single(files, path => path.Extension == Some(png.Extension));
+        using SKBitmap image = SKBitmap.Decode(print.To());
+        Assert.Equal((96, 64), (image.Width, image.Height));
+        FilePath table = Assert.Single(files, path => path.Extension == Some(FileExtension.Create(LutFormat.Cube.Extension)));
+        ColorTransform grade = await RhinoHost.RunAsync(LutFormat.Read(table.To()));
+        Assert.Single(grade.Steps.OfType<ColorTransform.Cube>());
+        FilePath map = Assert.Single(files, path => path.Extension == new OutputExport.StMap().Extension);
+        Header header = Assert.Single(Assert.IsType<TinyEXR.Image>(ExrFile.LoadFromFile(map.To()).Value).Parts).Header;
+        Assert.All(header.Channels, static channel => Assert.Equal(PixelType.Float, channel.PixelType));
+        CameraView expected = await RhinoHost.RunAsync(new CameraSource.Rendered().Read(doc).OnMainThread);
+        HeaderAttribute pose = Assert.Single(header.Attributes, static field => field.Name == nameof(CameraView));
+        Assert.Equal(expected, JsonSerializer.Deserialize(pose.Data, DictionaryCodec.Info<CameraView>()));
+        PixelFrame coordinates = await RhinoHost.RunAsync(ImageFile.Read(map.To()));
+        int middle = coordinates.Size.Height / 2;
+        Assert.True(coordinates.View.Span[middle, 0].X < coordinates.View.Span[middle, coordinates.Size.Width - 1].X);
     }
 
     [Fact]
-    public async Task SimultaneousKeepBesideDeliveriesCannotOverwriteEachOtherOrAnEarlierPrint() {
-        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+    public async Task APrintLostAfterPlanningLeavesTheOtherFileWrittenAndTheDeliveryIncomplete() {
+        QueuedRender missing = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Upper") };
+        QueuedRender ready = QueuedRender.Of(new RenderView.Active()) with { Name = Some("Lower") };
+        (RhinoDoc doc, _) = await studio.PhotographAsync(missing, ready);
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        Seq<QueuedRender> shots = await fixtures.TakeAsync(Studio.Prints([QueuedRender.Of(new RenderView.Active())]));
-        _ = await RhinoHost.RunAsync(Studio.Photograph(doc, shots).OnMainThread);
-        OutputCapture capture = new([new OutputTarget.Png()],
-            new OutputFolder.Absolute(FolderPath.From(folder.FullName).ThrowIfFail()), new Stem.Literal(NamePart.Create("Gate")), Overwrite: false);
-        IO<Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)>> deliver = capture.Delivered(doc, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, shots);
-        FilePath prior = Assert.Single(Assert.Single(await RhinoHost.RunAsync(deliver.OnMainThread)).Written.ThrowIfFail());
-        byte[] original = await File.ReadAllBytesAsync(prior.To(), TestContext.Current.CancellationToken);
+        FolderPath root = FolderPath.Create(folder.FullName);
+        OutputCapture capture = OutputCapture.Default with { Folder = new OutputFolder.Absolute(root), Stem = new Stem.Literal(NamePart.Create("Floor")) };
+        DarkroomState room = Studio.Room(doc);
+        RenderQueue queue = new([missing, ready], capture);
+        DeliveryPlan plan = await RhinoHost.RunAsync((
+            from scheduled in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Prepare floors", _ => queue))
+            from planned in DeliveryPlan.Of(room with { Queue = queue, Run = room.Run with { Kept = [missing.Id, ready.Id] } })
+            from lost in KeptFrames.Drop([missing.Id])
+            select planned).OnMainThread);
 
-        Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)>[] pair = await Task.WhenAll(
-            RhinoHost.RunAsync(deliver.OnMainThread), RhinoHost.RunAsync(deliver.OnMainThread));
+        _ = await RhinoHost.RunSafeAsync(DeliveryReading.Deliver(doc, plan).OnMainThread);
+        DeliveryReading report = Assert.Single(await RhinoHost.RunAsync(DeliveryReading.Of(doc).Read.OnMainThread));
 
-        string[] paths = [prior.To(), .. pair.Select(static rows => Assert.Single(Assert.Single(rows).Written.ThrowIfFail()).To())];
-        Assert.Distinct(paths);
-        Assert.Equal(paths.Order(), Directory.EnumerateFiles(folder.FullName, "*.png").Order());
-        Assert.Equal(original, await File.ReadAllBytesAsync(prior.To(), TestContext.Current.CancellationToken));
+        FilePath expected = Assert.Single(plan.Files, file => file.Entry == Some(ready.Id)).Path;
+        Assert.Equal(expected, Assert.Single(await RhinoHost.RunAsync(root.Files([]))));
+        Assert.Equal(expected, Assert.Single(report.Written.Keys));
+        Assert.False(report.AllWritten(plan));
+        Assert.True(report.Active.IsNone);
+        Expect.FailedReason(Fin.Fail<Unit>(Assert.Single(report.Failure.ToSeq())), DarkroomReason.Missing);
+    }
+
+    [Fact]
+    public async Task AColorTableOmitsSpatialEffectsAndCreateNewCannotReplaceAnExistingTable() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        FilePath file = FilePath.Create(await fixtures.PathAsync("Grade.cube"));
+        Effect<FilmGrain> grain = new(Guid.NewGuid(), Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<FilmGrain>>()),
+            FilmGrain.Default with { Intensity = 0.25f });
+        Effect bloom = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<Bloom>>()).First with { On = false };
+        EffectKind<SceneExposure> exposure = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<SceneExposure>>());
+        EffectChain stack = EffectChain.Validated([grain, bloom, new Effect<SceneExposure>(Guid.NewGuid(), exposure, new SceneExposure(1f))]).ThrowIfFail();
+        OutputExport.Lut table = new(new EffectLut(Size: 5));
+
+        Seq<string> omitted = await RhinoHost.RunAsync(table.OmittedForLut(doc, stack).OnMainThread);
+        Assert.Equal(Seq(grain.Kind.Name), omitted);
+        _ = await RhinoHost.RunAsync(table.WriteTo(doc, stack, file, FileWriteMode.CreateNew).OnMainThread);
+        byte[] saved = await File.ReadAllBytesAsync(file.To(), TestContext.Current.CancellationToken);
+        ColorTransform read = await RhinoHost.RunAsync(LutFormat.Read(file.To()));
+        Assert.Equal(3 * 5 * 5 * 5, Assert.Single(read.Steps.OfType<ColorTransform.Cube>()).Lattice.Data.Length);
+
+        _ = await Expect.FailReasonAsync(table.WriteTo(doc, EffectChain.Empty, file, FileWriteMode.CreateNew).OnMainThread, DataReason.Taken);
+        Assert.Equal(saved, await File.ReadAllBytesAsync(file.To(), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ConcurrentKeepBesideWritersKeepBothExposuresAndLeaveTheOccupiedPathUntouched() {
+        QueuedRender shot = QueuedRender.Of(new RenderView.Active());
+        (RhinoDoc doc, _) = await studio.PhotographAsync(shot);
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        FolderPath root = FolderPath.Create(folder.FullName);
+        OutputCapture capture = new([new OutputTarget.Exr(OutputDepth.Float32)], new OutputFolder.Absolute(root),
+            new Stem.Literal(NamePart.Create("Gate")), Overwrite: false);
+        EffectKind<SceneExposure> exposure = Assert.Single(EffectCatalog.Standard.Kinds.OfType<EffectKind<SceneExposure>>());
+        async Task<FilePath> Deliver(float stops) {
+            EffectChain stack = EffectChain.Validated([new Effect<SceneExposure>(Guid.NewGuid(), exposure, new SceneExposure(stops))]).ThrowIfFail();
+            var rows = await RhinoHost.RunAsync(capture.Delivered(doc, LookLibrary.Empty, None, stack, [shot]).OnMainThread);
+            return Assert.Single(Assert.Single(rows).Written.ThrowIfFail());
+        }
+        FilePath prior = await Deliver(0f);
+        byte[] sentinel = Guid.NewGuid().ToByteArray();
+        await File.WriteAllBytesAsync(prior.To(), sentinel, TestContext.Current.CancellationToken);
+
+        FilePath[] pair = await Fixtures.TogetherAsync(() => Deliver(-1f), () => Deliver(1f));
+
+        Assert.Distinct(pair.Prepend(prior));
+        Assert.Equal(toHashSet(pair.Prepend(prior)), toHashSet(await RhinoHost.RunAsync(root.Files([]))));
+        Assert.Equal(sentinel, await File.ReadAllBytesAsync(prior.To(), TestContext.Current.CancellationToken));
+        PixelFrame dim = await RhinoHost.RunAsync(ImageFile.Read(pair[0].To()));
+        PixelFrame bright = await RhinoHost.RunAsync(ImageFile.Read(pair[1].To()));
+        Assert.Contains(Enumerable.Range(0, dim.Block.Length), i => i % 4 != 3 && dim.Block[i] > 0.001f);
+        Assert.All(Enumerable.Range(0, dim.Block.Length / 4), i =>
+            Expect.Close([4f * dim.Block[i * 4], 4f * dim.Block[i * 4 + 1], 4f * dim.Block[i * 4 + 2]], bright.Block.Slice(i * 4, 3), 0.002f));
     }
 }

@@ -7,6 +7,8 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
+public enum PatchBoundary { Default, Fixed, Free }
+
 public enum NetworkFailure {
     None = 0,
     Sorting = 1,
@@ -76,7 +78,7 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
         public Option<(double Relative, double Zero)> Curvature { get; init; }
         public Option<double> InternalTolerance { get; init; }
         public Option<Surface> Initial { get; init; }
-        public Option<bool> PreserveEdges { get; init; }
+        public PatchBoundary Boundary { get; init; }
     }
 
     public sealed record Blend : Patch {
@@ -88,7 +90,12 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
     // --- [RUN]
 
     public unsafe IO<Shapes<Brep>> Run(Conditions conditions, Seq<GeometryBase> boundary)
-        => this switch {
+        => Products.OnGeometry([.. boundary.Filter(static item => item is not null), .. (this switch {
+            Network network => network.Crossing.ToSeq().Bind(static cross => cross.V.Map(static GeometryBase (curve) => curve)),
+            Fitted fitted => fitted.Start.ToSeq().Map(static GeometryBase (start) => start.Surface),
+            Variational patch => patch.Inner.Map(static GeometryBase (inner) => inner.Curve) + patch.Initial.ToSeq().Map(static GeometryBase (surface) => surface),
+            Planar or Edges or Blend => Seq<GeometryBase>(),
+        })], this switch {
             Planar => IO.lift(() => Curves(boundary))
                 .Bind(curves => Products.Many(() => (Brep.CreatePlanarBrepsWithIndexMap(curves, conditions.Tolerances.Absolute, out int[][] sources), sources))
                     .Map(static made => new Shapes<Brep>(made.Values) { Sources = toSeq(made.Out).Map(static row => toSeq(row)).Strict() })
@@ -99,18 +106,20 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
             }),
             Network { Continuity: var continuity, Crossing: var crossing, Interior: var interior } =>
                 (from curves in IO.lift(() => Curves(boundary))
+                 let accuracy = interior.IfNone(conditions.Tolerances.Absolute)
                  from made in IO.lift(() => crossing.Match(
                      Some: across => (Surface: NurbsSurface.CreateNetworkSurface(
                          curves, across.UEnds.Start, across.UEnds.End, across.V, across.VEnds.Start, across.VEnds.End,
-                         conditions.Tolerances.Absolute, interior.IfNone(conditions.Tolerances.Absolute), conditions.Tolerances.Angle, out int error), Failure: (NetworkFailure)error),
+                         conditions.Tolerances.Absolute, accuracy, conditions.Tolerances.Angle, out int error), Failure: (NetworkFailure)error),
                      None: () => (Surface: NurbsSurface.CreateNetworkSurface(
-                         curves, continuity, conditions.Tolerances.Absolute, interior.IfNone(conditions.Tolerances.Absolute), conditions.Tolerances.Angle, out int error), Failure: (NetworkFailure)error)))
-                 from surface in Products.Acquired(Products.Maybe(() => made.Surface))
+                         curves, continuity, conditions.Tolerances.Absolute, accuracy, conditions.Tolerances.Angle, out int error), Failure: (NetworkFailure)error)))
+                 from surface in Products.Acquired(IO.pure(Optional(made.Surface)))
                  from held in IO.lift(made.Failure switch {
                      NetworkFailure.None => surface.ToFin(Fault.Of(RhinoReason.Missing, nameof(NurbsSurface.CreateNetworkSurface))),
                      var failure => Fault.Of(RhinoReason.Declined, Seq<Finding>(new Finding.Code(failure))),
                  })
-                 from brep in Products.Of(() => Brep.CreateFromSurface(held))
+                 from valid in Products.Of(() => held)
+                 from brep in Products.Of(() => Brep.CreateFromSurface(valid))
                  select new Shapes<Brep>(brep)).Bracket(),
             Fitted { Spans: var spans, Trim: var trim, Tangent: var tangent, PointSpacing: var spacing, Flexibility: var flexibility, Start: var start, FixedSides: var fixedSides } =>
                 Products.Of(() => Brep.CreatePatch(
@@ -119,29 +128,29 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
                     .Map(static brep => new Shapes<Brep>(brep)),
             Variational variational =>
                 (from curves in IO.lift(() => Curves(boundary))
-                 from defaults in IO.lift(static () => new Brep.VariationalPatchSettings())
-                 let settings = new Brep.VariationalPatchSettings {
-                     Tolerance = conditions.Tolerances.Absolute,
-                     AngleToleranceRadians = conditions.Tolerances.Angle,
-                     InternalTolerance = variational.InternalTolerance.IfNone(defaults.InternalTolerance / defaults.Tolerance * conditions.Tolerances.Absolute),
-                     CurvatureRelativeTolerance = variational.Curvature.Map(static held => held.Relative).IfNone(defaults.CurvatureRelativeTolerance),
-                     CurvatureZeroTolerance = variational.Curvature.Map(static held => held.Zero).IfNone(defaults.CurvatureZeroTolerance),
-                     DegreeU = variational.Degree.Map(static held => held.U).IfNone(defaults.DegreeU),
-                     DegreeV = variational.Degree.Map(static held => held.V).IfNone(defaults.DegreeV),
-                     SpanCountU = variational.Spans.Map(static held => held.U).IfNone(defaults.SpanCountU),
-                     SpanCountV = variational.Spans.Map(static held => held.V).IfNone(defaults.SpanCountV),
-                     Domain = variational.Domain.IfNone(defaults.Domain),
-                     Stretching = variational.Energy.Map(static held => held.Stretching).IfNone(defaults.Stretching),
-                     Bending = variational.Energy.Map(static held => held.Bending).IfNone(defaults.Bending),
-                     RocBending = variational.Energy.Map(static held => held.RocBending).IfNone(defaults.RocBending),
-                     UVRotation = variational.UVRotation.IfNone(defaults.UVRotation),
-                     MaxRefinements = variational.MaxRefinements.IfNone(defaults.MaxRefinements),
-                     InitialSurface = variational.Initial.ValueUnsafe() ?? defaults.InitialSurface,
-                     PreserveEdges = variational.PreserveEdges.IfNone(defaults.PreserveEdges),
-                 }
+                 from bounded in IO.lift(Products.Each(toSeq(variational.EdgeContinuity.Keys), (index, _) => Conversions.Within(index, curves.Count)))
+                 from settings in IO.lift(() => {
+                     Brep.VariationalPatchSettings options = new() {
+                         Tolerance = conditions.Tolerances.Absolute,
+                         AngleToleranceRadians = conditions.Tolerances.Angle,
+                     };
+                     variational.InternalTolerance.Iter(value => options.InternalTolerance = value);
+                     variational.Curvature.Iter(value => (options.CurvatureRelativeTolerance, options.CurvatureZeroTolerance) = value);
+                     variational.Degree.Iter(value => (options.DegreeU, options.DegreeV) = value);
+                     variational.Spans.Iter(value => (options.SpanCountU, options.SpanCountV) = value);
+                     variational.Domain.Iter(value => options.Domain = value);
+                     variational.Energy.Iter(value => (options.Stretching, options.Bending, options.RocBending) = value);
+                     variational.UVRotation.Iter(value => options.UVRotation = value);
+                     variational.MaxRefinements.Iter(value => options.MaxRefinements = value);
+                     variational.Initial.Iter(value => options.InitialSurface = value);
+                     Conversions.Present(variational.Boundary is not PatchBoundary.Default, variational.Boundary)
+                         .Iter(mode => options.PreserveEdges = mode is PatchBoundary.Fixed);
+                     return options;
+                 })
                  from environment in IO.env
                  from patched in IO.lift(() => (Patch: Brep.CreateVariationalPatch(
-                     curves.Map((curve, index) => new Brep.CurveConstraint(curve, variational.EdgeContinuity.Find(index).IfNone(Continuity.C0_continuous))),
+                     curves.Map((curve, index) => variational.EdgeContinuity.Find(index)
+                         .Map(kind => new Brep.CurveConstraint(curve, kind)).IfNone(() => new Brep.CurveConstraint(curve))),
                      variational.Inner.Map(static inner => new Brep.CurveConstraint(inner.Curve, inner.Continuity)),
                      variational.Points.Map(static point => new Brep.PointConstraint(point)),
                      settings, variational.Threaded, environment.Token, conditions.Progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result))
@@ -149,9 +158,17 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
                  from made in IO.lift(environment.Token.IsCancellationRequested
                      ? Errors.Cancelled
                      : Conversions.Unreported(held.IsNone ? patched.Result.Error : null).Bind(_ => Conversions.Required(held)))
+                 let checks = Seq(
+                         (Kind: Continuity.C0_continuous, Interior: false, Met: patched.Result.G0),
+                         (Kind: Continuity.G1_continuous, Interior: false, Met: patched.Result.G1),
+                         (Kind: Continuity.G2_continuous, Interior: false, Met: patched.Result.G2),
+                         (Kind: Continuity.C0_continuous, Interior: true, Met: patched.Result.G0Int))
+                     .Choose(static row => Optional(row.Met).Map(met => (row.Kind, row.Interior, Met: met))).Strict()
                  select new Shapes<Brep>(made) {
-                     Findings = s_checks.Choose(check => Optional(check.Read(patched.Result)).Map(met => met switch { true => check.Met, false => check.Missed }))
-                         + Conversions.Present(patched.Result.Warning).Map<Finding>(static warning => new Finding.Log(warning)).ToSeq(),
+                     Findings = [
+                         .. Conversions.Present<Finding>(!checks.IsEmpty, new Finding.Smoothness(checks)).ToSeq(),
+                         .. Conversions.Present(patched.Result.Warning).Map<Finding>(static warning => new Finding.Log(warning)).ToSeq(),
+                     ],
                  }).BracketFail(),
             Blend { Continuity: not (BlendContinuity.Position or BlendContinuity.Tangency or BlendContinuity.Curvature) } blend => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Blend), blend.Continuity))),
             Blend { Spans: var spans, Continuity: var continuity, Center: var center } =>
@@ -159,14 +176,14 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
                  from profile in use(() => new SimpleArrayCurvePointer(curves))
                  from surfaces in use(static () => new SimpleArrayGeometryPointer())
                  from made in IO.lift(() => Native.Value<byte>(nameof(Blend), _ => {
-                     rasm_rhino_multi_blend options = center switch {
-                         BlendCenter.Automatic => new rasm_rhino_multi_blend { kind = rasm_rhino_multi_blend_center_kind.automatic },
-                         BlendCenter.Position { Point: var point } => new rasm_rhino_multi_blend { kind = rasm_rhino_multi_blend_center_kind.center, center = point },
-                         BlendCenter.Oriented { Point: var point, Normal: var normal } => new rasm_rhino_multi_blend {
-                             kind = rasm_rhino_multi_blend_center_kind.center_and_normal, center = point, normal = normal,
+                     rhino_multi_blend options = center switch {
+                         BlendCenter.Automatic => new rhino_multi_blend { kind = rhino_multi_blend_center_kind.automatic },
+                         BlendCenter.Position { Point: var point } => new rhino_multi_blend { kind = rhino_multi_blend_center_kind.center, center = point },
+                         BlendCenter.Oriented { Point: var point, Normal: var normal } => new rhino_multi_blend {
+                             kind = rhino_multi_blend_center_kind.center_and_normal, center = point, normal = normal,
                          },
                      } with { tolerance = conditions.Tolerances.Absolute, angle_tolerance = conditions.Tolerances.Angle, spans = spans, continuity = (int)continuity };
-                     return ModelingNative.rasm_rhino_multi_blend_create((void*)profile.ConstPointer(), &options, (void*)surfaces.NonConstPointer());
+                     return ModelingNative.rhino_multi_blend_create((void*)profile.ConstPointer(), &options, (void*)surfaces.NonConstPointer());
                  }, [.. curves]))
                  from patches in Products.Acquired(Products.Many(surfaces.ToNonConstArray))
                  from faces in IO.lift(Products.Each(patches, static (piece, index) => piece switch {
@@ -175,18 +192,11 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
                  }))
                  from breps in Products.Transfer(faces.Map(static face => Products.Of(() => Brep.CreateFromSurface(face))))
                  select new Shapes<Brep>(breps)).Bracket(),
-        };
+        });
 
     // --- [LOWERING]
 
     private static readonly Seq<IsoStatus> s_sides = [IsoStatus.West, IsoStatus.South, IsoStatus.East, IsoStatus.North];
-
-    private static readonly Seq<(Func<Brep.VariationalPatchResult, bool?> Read, Finding Met, Finding Missed)> s_checks = [
-        (static result => result.G0, new Finding.Smoothness.EdgeMet(Continuity.C0_continuous), new Finding.Smoothness.EdgeMissed(Continuity.C0_continuous)),
-        (static result => result.G1, new Finding.Smoothness.EdgeMet(Continuity.G1_continuous), new Finding.Smoothness.EdgeMissed(Continuity.G1_continuous)),
-        (static result => result.G2, new Finding.Smoothness.EdgeMet(Continuity.G2_continuous), new Finding.Smoothness.EdgeMissed(Continuity.G2_continuous)),
-        (static result => result.G0Int, new Finding.Smoothness.InteriorMet(), new Finding.Smoothness.InteriorMissed()),
-    ];
 
     private static Fin<Seq<Curve>> Curves(Seq<GeometryBase> boundary)
         => Products.Each(boundary, static (item, index) => item switch {

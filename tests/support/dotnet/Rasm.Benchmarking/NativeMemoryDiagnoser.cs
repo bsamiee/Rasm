@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Globalization;
 using System.Text.Json;
 using BenchmarkDotNet.Columns;
@@ -9,13 +10,17 @@ using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-internal readonly record struct Footprint(long CurrentBytes, long IntervalPeakBytes);
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
-public sealed class NativeMemoryDiagnoser : CaseDiagnoser {
+public static class NativeMemoryDiagnoser {
     public const string StableFootprint = nameof(StableFootprint);
+}
 
+// --- [SERVICES] ------------------------------------------------------------------------
+
+internal sealed class NativeMemoryCollector() : CaseDiagnoser(nameof(NativeMemoryDiagnoser)) {
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase)
-        => new(typeof(NativeMemoryHandler), JsonSerializer.Serialize(benchmarkCase.Descriptor.HasCategory(StableFootprint), ReadingJson.Default.Boolean));
+        => new(typeof(NativeMemoryHandler), JsonSerializer.Serialize(benchmarkCase.Descriptor.HasCategory(NativeMemoryDiagnoser.StableFootprint), ReadingJson.Default.Boolean));
 
     private protected override IEnumerable<Metric> Metrics(CaseReading reading) => reading.Totals.Select(static total => new Metric(new BytesDescriptor(total.Key), total.Value));
 
@@ -31,6 +36,7 @@ public sealed class NativeMemoryDiagnoser : CaseDiagnoser {
     }
 }
 
+[EditorBrowsable(EditorBrowsableState.Never)]
 public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
     private const string Status = "/proc/self/status";
 
@@ -88,7 +94,8 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
 
     private static Fin<Footprint> Sample()
         => OperatingSystem.IsMacOS() ? DarwinKernel.ProcessFootprint()
-        : !OperatingSystem.IsLinux() ? new Footprint() : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.IndexOf(':', StringComparison.Ordinal) switch {
+        : !OperatingSystem.IsLinux() ? new Footprint()
+        : Try.lift(static () => File.ReadLines(Status).Aggregate((Current: (long?)null, Peak: (long?)null), static (held, line) => line.IndexOf(':', StringComparison.Ordinal) switch {
             >= 0 and var at when line.AsSpan(0, at) is "VmRSS" => (Kibibytes(line.AsSpan(at + 1)), held.Peak),
             >= 0 and var at when line.AsSpan(0, at) is "VmHWM" => (held.Current, Kibibytes(line.AsSpan(at + 1))),
             _ => held,

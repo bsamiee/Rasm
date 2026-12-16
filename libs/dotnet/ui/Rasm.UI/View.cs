@@ -34,57 +34,39 @@ public closed record View {
     public View Grown() => this with { BoxSizing = BoxSizing with { Width = Sizing.Fill, Height = Sizing.Fill } };
 
     public View Stretched(PhysicalAxis along)
-        => along.Switch(
-            this,
-            horizontal: static view => view with { BoxSizing = view.BoxSizing with { Width = Sizing.Fill, Height = Sizing.Content } },
-            vertical: static view => view with { BoxSizing = view.BoxSizing with { Width = Sizing.Content, Height = Sizing.Fill } });
+        => this with {
+            BoxSizing = BoxSizing with {
+                Width = along.Map(horizontal: Sizing.Fill, vertical: Sizing.Content),
+                Height = along.Map(horizontal: Sizing.Content, vertical: Sizing.Fill),
+            },
+        };
 
     internal static View Divider(PhysicalAxis container)
         => new Layers { Style = new(StyleRole.Divider), Spoken = Accessible.Derived with { Role = AccessRole.Separator } }.Stretched(container.Cross);
 
     // --- [PROJECTIONS]
 
-    internal Option<TCase> Case<TCase>() where TCase : View
-        => this switch {
-            TCase held => held,
-            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => None,
-        };
+    internal Option<TCase> Case<TCase>() where TCase : View => Optional(this as TCase);
 
-    internal bool AcceptsBackground
-        => this switch {
-            Mark or Image => false,
-            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Text or Glyph or Native or Component => true,
-        };
+    internal bool AcceptsBackground => this is not (Mark or Image);
 
-    internal bool Covers
-        => this switch {
-            Mark or Text or Glyph or Image or Native => true,
-            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Component => false,
-        };
+    internal bool Covers => this is Mark or Text or Glyph or Image or Native;
 
-    internal bool Shrinks
-        => this switch {
-            Grid or List or Scroll or Plotted or Image => true,
-            Flex or Layers or Fitted or Overflowing or Opening or Mark or Text or Glyph or Native or Component => false,
-        };
+    internal bool Shrinks => this is Grid or List or Scroll or Plotted or Image;
 
-    internal bool InheritsStates
-        => Style.Role.IsNone || this switch {
-            Text or Glyph => true,
-            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Image or Native or Component => false,
-        };
+    internal bool InheritsStates => Style.Role.IsNone || this is Text or Glyph;
 
     internal bool Animated
         => this switch {
-            Glyph { Icon: Icon.Art { Animated: true } } or Image { Source: ImageSource.Encoded { FrameCount: > 1 } } => true,
-            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => false,
+            Glyph { Icon: Icon.Art { Animated: true } } => true,
+            Image image => image.Source switch {
+                ImageSource.Encoded encoded => encoded.FrameCount > 1,
+                ImageSource.Still or ImageSource.Backed => false,
+            },
+            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Native or Component => false,
         };
 
-    internal bool Hovers
-        => this switch {
-            Plotted { Hovered.IsSome: true } => true,
-            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Image or Native or Component => false,
-        };
+    internal bool Hovers => this is Plotted { Hovered.IsSome: true };
 
     internal Option<Text> Written
         => this switch {
@@ -105,12 +87,7 @@ public closed record View {
 
     internal Option<Figure> Traced => Case<Mark>().Map(static mark => mark.Figure);
 
-    internal bool Clips(View child)
-        => this switch {
-            Scroll => true,
-            Plotted => child is Mark,
-            Flex or Grid or List or Layers or Fitted or Overflowing or Opening or Mark or Text or Glyph or Image or Native or Component => false,
-        };
+    internal bool Clips(View child) => this is Scroll || (this is Plotted && child is Mark);
 
     // --- [CASES]
 

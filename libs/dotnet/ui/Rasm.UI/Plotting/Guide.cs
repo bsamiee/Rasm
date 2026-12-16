@@ -4,7 +4,6 @@ using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Styling;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.UI.Plotting;
 
@@ -63,7 +62,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
     private LayoutNode Plotted(AvailableSpace available, View.Plotted plot) {
         (Seq<LayoutNode> generated, Seq<LayoutNode> callers) = available.Layout.Members.Partition(static member => member.Path.Last.Exists(static last => last == s_grids || last == s_labels));
         return available.Along.Switch(
-            (Shared: this, Room: available, Plot: plot, Content: available.Layout.ContentBox, Generated: generated, Callers: callers),
+            (Shared: this, Room: available.Pass.Mirrors ? available with { Pass = available.Pass with { Mirrors = false } } : available, Plot: plot, Content: available.Layout.ContentBox, Generated: generated, Callers: callers),
             horizontal: static held => {
                 Seq<LayoutNode> provisional = Layouts.Pins(held.Room, held.Content, held.Callers.Zip(held.Plot.Views), held.Plot.Plane.In(held.Content).Point);
                 return held.Room.Layout with { Data = held.Content, Members = provisional + held.Generated, Children = provisional };
@@ -114,7 +113,7 @@ internal sealed record Gutter(Vector2 Start, Vector2 End) {
             Seq<(float Value, LayoutNode Layout)> labels = Labels(spacing);
             float widest = labels.Map(label => guide.Along.Of(Turned(label.Layout))).Max(0f) + tick[StyleLength.Gap];
             Seq<SKPoint> anchors = frame.Points(guide.Anchors(frame.Plane, labels.Map(static label => label.Value)));
-            float apart = anchors.Window(2, pair => MathF.Abs(guide.Along.Of(pair[1]) - guide.Along.Of(pair[0]))).DefaultIfEmpty(float.PositiveInfinity).Min();
+            float apart = anchors.Zip(anchors.Skip(1), (a, b) => float.Abs(guide.Along.Of(b - a))).DefaultIfEmpty(float.PositiveInfinity).Min();
             (float fitted, Seq<(float Value, LayoutNode Layout)> kept) = (widest > apart + overlap, widest > spacing) switch {
                 (true, true) => (widest, Labels(widest)),
                 (true, false) => (widest, labels),

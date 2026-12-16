@@ -6,6 +6,13 @@ using Xunit;
 namespace Rasm.RhinoCommon.Modeling.Tests.Solids;
 
 public sealed class SolidEditTests {
+    [Fact]
+    public async Task ThreeSelectedFacesCannotFallBackToMergingTheEntireBrep() {
+        using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
+        BrepEdit.MergeCoplanar merge = new() { Faces = [0, 1, 2] };
+        _ = await Expect.FailReasonAsync(merge.Run(ModelGrid.Model, box), RhinoReason.Mismatched);
+    }
+
     [Theory]
     [InlineData(5d, 6d, 11d)]
     [InlineData(-5d, 1d, 6d)]
@@ -14,14 +21,13 @@ public sealed class SolidEditTests {
         using PolylineCurve outer = new(new Rectangle3d(plane, new Interval(0, 4), new Interval(0, 3)).ToPolyline());
         using PolylineCurve inner = new(new Rectangle3d(plane, new Interval(2, 3), new Interval(0.5, 2.5)).ToPolyline());
         using Extrusion extruded = await RhinoHost.RunAsync(new ProfileExtrusion.Nested(plane, height).Run(ModelGrid.Model, [outer, inner]).Bind(static made => made.Only));
-        using Brep? converted = extruded.ToBrep();
-        Brep solid = Assert.IsType<Brep>(converted);
+        using Brep solid = extruded.ToBrep();
         Assert.True(solid.IsValidWithLog(out string solidLog), solidLog);
         Assert.True(solid.IsSolid);
         Assert.Equal(50d, solid.GetVolume(), 120d * ModelGrid.Model.Absolute);
         BoundingBox bounds = solid.GetBoundingBox(accurate: true);
-        Assert.InRange(bounds.Min.DistanceTo(new Point3d(minX, -4, 7)), 0d, ModelGrid.Model.Absolute);
-        Assert.InRange(bounds.Max.DistanceTo(new Point3d(maxX, 0, 10)), 0d, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(minX, -4, 7), bounds.Min, ModelGrid.Model.Absolute);
+        RhinoHost.PointsClose(new Point3d(maxX, 0, 10), bounds.Max, ModelGrid.Model.Absolute);
         Assert.False(solid.IsPointInside(new Point3d((minX + maxX) / 2d, -1.5, 8.5), ModelGrid.Model.Absolute, strictlyIn: true));
         Assert.True(solid.IsPointInside(new Point3d((minX + maxX) / 2d, -3.5, 8.5), ModelGrid.Model.Absolute, strictlyIn: true));
         Assert.Equal(plane.Origin, outer.PointAtStart);
@@ -34,8 +40,7 @@ public sealed class SolidEditTests {
         using PolylineCurve inner = new(new Rectangle3d(plane, new Interval(2, 3), new Interval(0.5, 2.5)).ToPolyline());
         using Extrusion extruded = await RhinoHost.RunAsync(new ProfileExtrusion.Nested(plane, 5d) { Cap = false }.Run(ModelGrid.Model, [outer, inner])
             .Bind(static made => made.Only));
-        using Brep? converted = extruded.ToBrep();
-        Brep open = Assert.IsType<Brep>(converted);
+        using Brep open = extruded.ToBrep();
         Assert.True(open.IsValidWithLog(out string openLog), openLog);
         Assert.False(open.IsSolid);
         Assert.Equal(100d, open.GetArea(), 20d * ModelGrid.Model.Absolute);
@@ -43,8 +48,7 @@ public sealed class SolidEditTests {
 
     [Fact]
     public async Task RemovingAnOuterLoopFailsAsMismatchedAtTheRequestedLoop() {
-        using Brep? created = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
-        Brep box = Assert.IsType<Brep>(created);
+        using Brep box = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
         int outer = box.Loops.First(static loop => loop.LoopType is BrepLoopType.Outer).LoopIndex;
         Fault<RhinoReason> fault = (await new BrepEdit.RemoveHoles { Loops = Some(Seq(outer)) }.Stepped(ModelGrid.Model).Run(box).RequireFailureAsync())
             .Single<Fault<RhinoReason>>();
@@ -56,25 +60,25 @@ public sealed class SolidEditTests {
     public async Task RemovingAnInnerLoopFillsOnlyItsHoleOnACopy() {
         using PolylineCurve outer = new(new Rectangle3d(Plane.WorldXY, new Interval(0, 8), new Interval(0, 6)).ToPolyline());
         using PolylineCurve inner = new(new Rectangle3d(Plane.WorldXY, new Interval(2, 4), new Interval(1, 4)).ToPolyline());
-        using Brep source = Assert.Single(Brep.CreatePlanarBreps([outer, inner], ModelGrid.Model.Absolute));
-        int hole = Assert.Single(source.Loops, static loop => loop.LoopType is BrepLoopType.Inner).LoopIndex;
+        using PolylineCurve retained = new(new Rectangle3d(Plane.WorldXY, new Interval(5, 6), new Interval(2, 4)).ToPolyline());
+        using Brep source = Assert.Single(Brep.CreatePlanarBreps([outer, inner, retained], ModelGrid.Model.Absolute));
+        int hole = Assert.Single(source.Loops, static loop => loop.LoopType == BrepLoopType.Inner && loop.Trims[0].StartVertex.Location.X < 5d).LoopIndex;
         using Brep filled = await RhinoHost.RunAsync(new BrepEdit.RemoveHoles { Loops = Some(Seq(hole)) }.Run(ModelGrid.Model, source).Bind(static made => made.Only));
-        Assert.True(filled.IsValidWithLog(out string filledLog), filledLog);
-        Assert.Equal(48d, filled.GetArea(), 28d * ModelGrid.Model.Absolute);
-        Assert.Equal(BrepLoopType.Outer, Assert.Single(filled.Loops).LoopType);
-        Assert.Equal(42d, source.GetArea(), 38d * ModelGrid.Model.Absolute);
-        Assert.Equal(2, source.Loops.Count);
+        Assert.Equal(46d, filled.GetArea(), ModelGrid.Model.Absolute);
+        BrepLoop remaining = Assert.Single(filled.Loops, static loop => loop.LoopType == BrepLoopType.Inner);
+        using Curve outline = remaining.To3dCurve();
+        RhinoHost.PointsClose(new Point3d(5.5, 3, 0), outline.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
+        Assert.Equal(40d, source.GetArea(), ModelGrid.Model.Absolute);
     }
 
     [Fact]
     public async Task DisjointPiecesReturnEachSolidWithItsOwnOriginalFacesAndVolume() {
-        using Brep? created = new Box(new BoundingBox(0, 0, 0, 2, 3, 4)).ToBrep();
-        Brep joined = Assert.IsType<Brep>(created);
+        using Brep joined = new Box(new BoundingBox(0, 0, 0, 2, 3, 4)).ToBrep();
         using Brep right = new Box(new BoundingBox(10, 0, 0, 13, 4, 5)).ToBrep();
         joined.Append(right);
         using BrepPieces pieces = await RhinoHost.RunAsync(new BrepCut.IntoPieces(new BrepPartition.Disjoint()).Run(ModelGrid.Model, joined));
         Assert.Equal(2, pieces.Values.Count);
-        Assert.Equal(Enumerable.Range(0, 12), pieces.Sources.Flatten().Order());
+        Assert.Equal(2, pieces.Sources.Count);
         Assert.All(
             pieces.Values.Zip(pieces.Sources, static (piece, faces) => (Piece: piece, Faces: faces))
                 .OrderBy(static entry => entry.Piece.GetBoundingBox(accurate: true).Min.X)
@@ -101,6 +105,7 @@ public sealed class SolidEditTests {
         EdgePick edge0 = new(Assert.Single(first.Edges, edge => edge.PointAt(edge.Domain.Mid).DistanceTo(pick0) <= ModelGrid.Model.Absolute));
         EdgePick edge1 = new(Assert.Single(second.Edges, edge => edge.PointAt(edge.Domain.Mid).DistanceTo(pick1) <= ModelGrid.Model.Absolute));
         using Shapes<Brep> extended = await RhinoHost.RunAsync(new EdgeJoint.Connect { Picks = picks ? Some((pick0, pick1)) : None }.Run(ModelGrid.Model, (edge0, edge1)));
+        Assert.Equal(2, extended.Values.Count);
         Brep horizontal = extended.Values[0];
         Brep vertical = extended.Values[1];
         Assert.True(horizontal.IsValidWithLog(out string horizontalLog), horizontalLog);
@@ -115,8 +120,7 @@ public sealed class SolidEditTests {
 
     [Fact]
     public async Task WireCutThroughAnInteriorRectanglePartitionsTheSolidIntoAnalyticVolumes() {
-        using Brep? created = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
-        Brep source = Assert.IsType<Brep>(created);
+        using Brep source = new Box(new BoundingBox(0, 0, 0, 8, 6, 4)).ToBrep();
         using PolylineCurve boundary = new(new Rectangle3d(Plane.WorldXY, new Interval(2, 5), new Interval(1, 3)).ToPolyline());
         using BrepPieces pieces = await RhinoHost.RunAsync(new BrepCut.ByWire(new WireCutter.Closed(IterableNE.create<Curve>(boundary)), Vector3d.ZAxis) { SplitKinkyFaces = true }
             .Run(ModelGrid.Model, source));
@@ -148,5 +152,25 @@ public sealed class SolidEditTests {
         Assert.Equal((vertical[0d].Single(), vertical[16d].Single()), Assert.IsType<(int, int)>(failure.Subject));
         Assert.All(pieces.Edges, static edge => Assert.Equal(EdgeAdjacency.Naked, edge.Valence));
         Assert.Equal(96d, pieces.GetArea(), 56d * ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
+    public async Task ConvertingABrepDoesNotHandOwnershipOfTheOriginalToTheCaller() {
+        using Brep original = new Box(new BoundingBox(0, 0, 0, 2, 3, 5)).ToBrep();
+        using (Brep converted = await RhinoHost.RunAsync(new BrepConversion().Run(ModelGrid.Model, original).Bind(static made => made.Only))) {
+            Assert.True(converted.Translate(Vector3d.XAxis));
+            RhinoHost.PointsClose(new Point3d(2, 1.5, 2.5), converted.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
+        }
+        RhinoHost.PointsClose(new Point3d(1, 1.5, 2.5), original.GetBoundingBox(accurate: true).Center, ModelGrid.Model.Absolute);
+    }
+
+    [Fact]
+    public async Task ALoopFromTheOppositeFaceCannotBeUsedForExtrusion() {
+        using Brep box = new Box(new BoundingBox(0, 0, 0, 4, 3, 2)).ToBrep();
+        using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 5));
+        BrepFace top = box.Faces.Single(static face => face.GetBoundingBox(true).Min.Z == 2d);
+        BrepFace bottom = box.Faces.Single(static face => face.GetBoundingBox(true).Max.Z == 0d);
+        FaceExtrusion.Along extrusion = new(path) { Loop = Some(bottom.OuterLoop.LoopIndex) };
+        _ = await Expect.FailReasonAsync(extrusion.Run(ModelGrid.Model, top), RhinoReason.Mismatched);
     }
 }

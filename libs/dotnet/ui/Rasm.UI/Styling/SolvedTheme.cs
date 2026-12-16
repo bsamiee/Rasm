@@ -1,8 +1,10 @@
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
+using Rasm.UI.Media;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using SuperLinq;
+using MathNet.Numerics.RootFinding;
 using Wacton.Unicolour;
 
 namespace Rasm.UI.Styling;
@@ -18,7 +20,7 @@ public sealed record SolvedTheme {
     // --- [SOLVED]
 
     internal SolvedTheme(Theme theme, HostAppearance host, (double Strong, double Soft, double Mark) floors, Unicolour ground, HashMap<Ink, Unicolour> inks, Unicolour accent,
-        (double Resting, double Hover, double Press) fills, HashMap<TypeRole, SolvedType> types, float stem) {
+        (double Resting, double Hover, double Press) fills, HashMap<TypeRole, SolvedType> types, float stem, ViewStyle wash) {
         (Theme, Host, Floors, Ground, Inks, Accent, Types, Stem) = (theme, host, floors, ground, inks, accent, types, stem);
         Fills = [(StyleState.Rest, fills.Resting), (StyleState.Hovered, fills.Hover), (StyleState.Pressed, fills.Press), (StyleState.Dragged, fills.Press), (StyleState.Disabled, 0d)];
         Control = theme.Metrics.Control;
@@ -27,6 +29,10 @@ public sealed record SolvedTheme {
             false => MotionLevel.Full,
         });
         Timing = theme.Timing.At(Motion);
+        Sheet = StyleSheet.Base
+            .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(StyleLength.Inset, Tiered(held).Inset)] })))
+                .AddOrUpdate(StyleRole.Wash, wash)))
+            .Combine(theme.Rules);
         Seq<Unicolour> hues = s_categorical.Map(colour => new Unicolour(theme.Palette.Gamut, ColourSpace.Oklch, colour.Rgb.Byte255 switch {
             { R: var red, G: var green, B: var blue } when red == green && green == blue => (accent.Oklch.L, 0d, 0d),
             _ => (accent.Oklch.L, accent.Oklch.C, colour.Oklch.H),
@@ -41,6 +47,7 @@ public sealed record SolvedTheme {
     public bool Dark => Theme.Palette.Dark;
     public MotionLevel Motion { get; }
     public Timing Timing { get; }
+    internal StyleSheet Sheet { get; }
 
     private (double Strong, double Soft, double Mark) Floors { get; }
     private Unicolour Ground { get; }
@@ -73,35 +80,44 @@ public sealed record SolvedTheme {
 
     // --- [PANES]
 
-    public PaneColors Over(Tier tier, Option<(Unicolour Darkest, Unicolour Lightest)> beneath) {
+    public PaneColors Over(Tier tier, Option<(float Darkest, float Lightest)> beneath) {
         TierStyle style = Tiered(tier);
-        Unicolour ground = tier == Tier.Panel ? Host.Palette.Ground.ConvertToConfiguration(Theme.Palette.Gamut).MapToRgbGamut() : Ground;
-        double opacity = (Panel: tier == Tier.Panel, style.Backdrop, beneath.IsSome, Clear: Kept(ground, 0d, beneath), Opaque: Kept(ground, 1d, beneath)) switch {
-            (true, _, _, _, _) or (_, Backdrop.Solid, _, _, _) or (_, _, false, _, _) => 1d,
-            (false, Backdrop.Blur or Backdrop.Glass, true, >= 0d, _) => (float)style.Least,
-            (false, Backdrop.Blur or Backdrop.Glass, true, _, < 0d) => 1d,
-            (false, Backdrop.Blur or Backdrop.Glass, true, _, _) => double.Max((float)style.Least, PaneColors.Passing(alpha => Kept(ground, alpha, beneath), 0d, 1d).IfNone(1d)),
+        bool panel = tier == Tier.Panel;
+        bool light = !panel && !Host.Palette.Dark && style.LightSurface.IsSome && beneath.Exists(pair => pair.Darkest >= style.LightThreshold);
+        Configuration gamut = Theme.Palette.Gamut;
+        Unicolour ground = panel ? Ground : (light ? style.LightSurface : style.Surface)
+            .Map(color => color.ConvertToConfiguration(gamut).MapToRgbGamut()).IfNone(Ground);
+        double surface = ground.RelativeLuminance;
+        (double Darkest, double Lightest) range = beneath.Match(
+            Some: static pair => (double.Clamp(pair.Darkest, 0d, 1d), double.Clamp(pair.Lightest, 0d, 1d)),
+            None: () => (surface, surface));
+        double least = (float)style.Least;
+        double most = (float)style.Most;
+        double ink = light ? 0d : Inks[Ink.Strong].RelativeLuminance;
+        double opacity = (panel, style.Backdrop, beneath.IsSome) switch {
+            (true, _, _) or (_, Backdrop.Solid, _) => 1d,
+            (_, _, false) => most,
+            _ when light && style.LightOpacity.IsSome => double.Clamp((float)style.LightOpacity.IfNone(style.Most), least, most),
+            _ when Margin(least) >= 0d => least,
+            _ when Margin(most) < 0d => most,
+            _ => PaneColors.Passing(Margin, least, most).IfNone(most),
         };
-        Seq<Unicolour> grounds = Composited(ground, opacity, beneath);
-        return new PaneColors(
-            ground,
-            Fraction.Clamped((float)opacity),
-            Inks.Map((ink, shade) => ink == Ink.Faint ? shade : PaneColors.Raised(shade, grounds, opacity switch {
-                < 1d => Floors.Soft,
-                _ => ink.Map(strong: Floors.Strong, soft: Floors.Soft, mark: Floors.Mark, faint: 1d),
-            }, Theme.Palette.Gamut).Shade),
-            PaneColors.Raised(Accent, grounds, Floors.Mark, Theme.Palette.Gamut).Shade,
-            Fills,
-            Theme.Palette.Gamut);
+        (double Darkest, double Lightest) grounds = Composite(opacity);
+        double accentFloor = style.AccentFloor.IfNone(Floors.Mark);
+        double reference = style.MarkSurface.IfNone(() => Dark ? Ground : Inks[Ink.Strong]).RelativeLuminance;
+        Unicolour lightInk = light ? Host.Palette.Ink.ConvertToConfiguration(gamut).MapToRgbGamut() : Inks[Ink.Strong];
+        return new PaneColors(ground, Fraction.Clamped((float)opacity),
+            Inks.Map((level, shade) => level == Ink.Faint
+                ? light ? lightInk.WithAlpha(shade.Alpha.A) : shade
+                : PaneColors.Raised(light ? lightInk : shade, grounds,
+                    level.Map(strong: Floors.Strong, soft: Floors.Soft, mark: Floors.Mark, faint: 1d), gamut).Shade),
+            PaneColors.Raised(Accent, grounds, accentFloor, gamut).Shade,
+            PaneColors.Raised(Theme.Palette.Accent, (reference, reference), style.MarkFloor.IfNone(Floors.Strong), gamut).Shade,
+            Fills, gamut, grounds, accentFloor);
+
+        (double, double) Composite(double alpha) => (double.Lerp(range.Darkest, surface, alpha), double.Lerp(range.Lightest, surface, alpha));
+        double Margin(double alpha) => PaneColors.Contrast(ink, Composite(alpha)) - Floors.Soft;
     }
-
-    private double Kept(Unicolour ground, double opacity, Option<(Unicolour Darkest, Unicolour Lightest)> beneath)
-        => Composited(ground, opacity, beneath).Min(under => Inks[Ink.Strong].Contrast(under)) - Floors.Soft;
-
-    private Seq<Unicolour> Composited(Unicolour ground, double opacity, Option<(Unicolour Darkest, Unicolour Lightest)> beneath)
-        => beneath.Match(
-            Some: under => Seq(under.Darkest, under.Lightest).Map(region => new Unicolour(Theme.Palette.Gamut, ColourSpace.Rgb, ground.Rgb.Tuple, opacity).Blend(region, BlendMode.Normal)),
-            None: () => Seq(ground));
 
     private static Seq<Unicolour> Arranged(Seq<Unicolour> chosen, Seq<Unicolour> left)
         => (from last in chosen.Last
@@ -135,14 +151,18 @@ public sealed record PaneColors {
 
     // --- [SOLVED]
 
-    internal PaneColors(Unicolour ground, Fraction opacity, HashMap<Ink, Unicolour> inks, Unicolour accent, HashMap<StyleState, double> fills, Configuration gamut)
-        => (Ground, Opacity, Inks, Accent, Fills, Gamut) = (ground, opacity, inks, accent, fills, gamut);
+    internal PaneColors(Unicolour ground, Fraction opacity, HashMap<Ink, Unicolour> inks, Unicolour accent, Unicolour mark,
+        HashMap<StyleState, double> fills, Configuration gamut, (double Darkest, double Lightest) grounds, double accentFloor)
+        => (Ground, Opacity, Inks, Accent, Mark, Fills, Gamut, Grounds, AccentFloor) = (ground, opacity, inks, accent, mark, fills, gamut, grounds, accentFloor);
 
+    private (double Darkest, double Lightest) Grounds { get; }
+    private double AccentFloor { get; }
     public Unicolour Ground { get; }
     public Fraction Opacity { get; }
 
     private HashMap<Ink, Unicolour> Inks { get; }
-    private Unicolour Accent { get; }
+    public Unicolour Accent { get; }
+    public Unicolour Mark { get; }
     private HashMap<StyleState, double> Fills { get; }
     private Configuration Gamut { get; }
 
@@ -150,7 +170,7 @@ public sealed record PaneColors {
 
     public Unicolour Inked(Ink ink) => Inks[ink];
 
-    public Unicolour Hued(Hue hue) => new Unicolour(Gamut, ColourSpace.Oklch, Accent.Oklch.L, Accent.Oklch.C, hue.Degrees).MapToRgbGamut();
+    public Unicolour Hued(Hue hue) => Raised(new Unicolour(Gamut, ColourSpace.Oklch, Accent.Oklch.L, Accent.Oklch.C, hue.Degrees), Grounds, AccentFloor, Gamut).Shade;
 
     public Unicolour Fill(StyleState tone) => new(Gamut, ColourSpace.Rgb, Inks[Ink.Strong].Rgb.Tuple, Fills.Find(tone).IfNone(() => Fills[StyleState.Rest]));
 
@@ -160,28 +180,32 @@ public sealed record PaneColors {
             _ => Ground,
         };
 
-    internal static (Unicolour Shade, double Reached) Raised(Unicolour color, Seq<Unicolour> grounds, double ratio, Configuration gamut) {
+    internal static double Contrast(double ink, (double Darkest, double Lightest) grounds) {
+        double nearest = double.Clamp(ink, grounds.Darkest, grounds.Lightest);
+        return (double.Max(nearest, ink) + 0.05d) / (double.Min(nearest, ink) + 0.05d);
+    }
+
+    internal static (Unicolour Shade, double Reached) Raised(Unicolour color, (double Darkest, double Lightest) grounds, double ratio, Configuration gamut) {
         Unicolour held = color.ConvertToConfiguration(gamut).MapToRgbGamut();
-        Func<Unicolour, double> reached = shade => grounds.Min(ground => shade.Contrast(ground));
-        Func<double, Unicolour> lit = lightness => new Unicolour(gamut, ColourSpace.Oklch, lightness, held.Oklch.C, held.Oklch.H, held.Alpha.A).MapToRgbGamut();
-        Seq<(double From, double To)> spans = (held.Oklch.L - Enumerable.Average(grounds, static ground => ground.Oklch.L)) switch {
-            >= 0d => [(held.Oklch.L, 1d), (held.Oklch.L, 0d)],
-            _ => [(held.Oklch.L, 0d), (held.Oklch.L, 1d)],
-        };
-        Unicolour shade = (reached(held) - ratio) switch {
-            >= 0d => held,
-            _ => spans.Find(span => reached(lit(span.To)) >= ratio)
-                .Map(span => Passing(lightness => reached(lit(lightness)) - ratio, span.From, span.To).Map(lit).IfNone(() => lit(span.To)))
-                .IfNone(() => spans.Map(span => lit(span.To)).OrderByDescending(reached).First()),
-        };
-        return (shade, reached(shade));
+        double reached = Contrast(held.RelativeLuminance, grounds);
+        return reached >= ratio ? (held, reached) : Adjusted();
+
+        (Unicolour, double) Adjusted() {
+            double black = Contrast(0d, grounds);
+            double white = Contrast(1d, grounds);
+            double end = (black >= ratio, white >= ratio) switch {
+                (true, true) => held.RelativeLuminance < (grounds.Darkest + grounds.Lightest) / 2d ? 0d : 1d,
+                _ => black > white ? 0d : 1d,
+            };
+            Unicolour Lit(double lightness) => new Unicolour(gamut, ColourSpace.Oklch, lightness, held.Oklch.C, held.Oklch.H, held.Alpha.A).MapToRgbGamut();
+            double Margin(double lightness) => Contrast(Lit(lightness).RelativeLuminance, grounds) - ratio;
+            Unicolour shade = Lit(Passing(Margin, held.Oklch.L, end).IfNone(end));
+            return (shade, Contrast(shade.RelativeLuminance, grounds));
+        }
     }
 
     internal static Option<double> Passing(Func<double, double> margin, double failing, double passing)
-        => Some(SuperEnumerable.Generate((Failing: failing, Passing: passing), held => ((held.Failing + held.Passing) / 2d) switch {
-            var middle when margin(middle) >= 0d => (held.Failing, middle),
-            var middle => (middle, held.Passing),
-        })
-                .First(static held => double.Abs(held.Passing - held.Failing) <= Accuracy).Passing)
-            .Filter(found => found.CompareTo(passing) is not 0);
+        => Brent.TryFindRoot(margin, double.Min(failing, passing), double.Max(failing, passing), Accuracy, Iterations, out double root)
+            ? Some(double.Clamp(root + double.CopySign(Accuracy, passing - failing), double.Min(failing, passing), double.Max(failing, passing)))
+            : None;
 }

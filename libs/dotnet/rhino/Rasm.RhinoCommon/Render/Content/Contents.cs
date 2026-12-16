@@ -266,13 +266,13 @@ public static class Contents {
     // --- [EDITOR]
 
     public static unsafe IO<Seq<Guid>> Selection(RhinoDoc doc, RenderContentKind kind)
-        => IO.lift(() => Native.Rows<Guid, Guid>(kind, identity, rows => HostNative.rasm_rhino_content_selection_read(doc.RuntimeSerialNumber, (rasm_rhino_content_kind)kind, *rows)))
+        => IO.lift(() => Native.Rows<Guid, Guid>(kind, identity, rows => HostNative.rhino_content_selection_read(doc.RuntimeSerialNumber, (rhino_content_kind)kind, *rows)))
             .OnMainThread;
 
     public static unsafe IO<Unit> Select(RhinoDoc doc, RenderContentKind kind, Seq<Guid> contents)
         => IO.lift(() => Native.Value<byte>((kind, contents), _ => {
             fixed (Guid* ids = contents.AsSpan())
-                return HostNative.rasm_rhino_content_selection_set(doc.RuntimeSerialNumber, (rasm_rhino_content_kind)kind, ids, (nuint)contents.Count);
+                return HostNative.rhino_content_selection_set(doc.RuntimeSerialNumber, (rhino_content_kind)kind, ids, (nuint)contents.Count);
         })).Map(static _ => unit).OnMainThread;
 
     public static unsafe IO<T> Batch<T>(IO<T> work, Option<int> expectedChanges = default, bool waitCursor = false)
@@ -281,11 +281,11 @@ public static class Contents {
             Native.Acquire((expectedChanges, waitCursor), (session, handle) => Held(session, handle, expectedChanges, waitCursor)).Bind(_ => work).Bracket(),
             work).As();
 
-    private static unsafe rasm_rhino_status Held(rasm_rhino_session* session, rasm_rhino_handle* handle, Option<int> expectedChanges, bool waitCursor) {
-        rasm_rhino_hold hold = new() {
-            kind = rasm_rhino_hold_kind.content_changes,
+    private static unsafe rhino_status Held(rhino_session* session, rhino_handle* handle, Option<int> expectedChanges, bool waitCursor) {
+        rhino_hold hold = new() {
+            kind = rhino_hold_kind.content_changes,
             data = new() { contents = new() { expected_changes = Conversions.Unset(expectedChanges), wait_cursor = waitCursor } },
         };
-        return DocumentNative.rasm_rhino_hold_add(session, &hold, handle);
+        return DocumentNative.rhino_hold_add(session, &hold, handle);
     }
 }

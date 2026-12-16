@@ -39,47 +39,46 @@ public sealed record MassProperties<T> where T : class, IDisposable {
     // --- [RUN]
 
     public IO<MassReport<T>> Run(Conditions conditions, Seq<MassSubject> subjects)
-        => (from densities in IO.lift(subjects.Map(static (subject, index) => (Subject: subject, Index: index))
-                .Traverse(static row => Fault.Unless(Validator.TryValidateObject(row.Subject, new(row.Subject), validationResults: null, validateAllProperties: true), RhinoReason.OutOfRange,
-                    row.Subject.Density, row.Index)).As())
-            from parts in Products.Transfer(subjects.Map((subject, index) => Placed(conditions.Tolerances, subject, index)))
-            let measured = parts.Flatten().Strict()
-            from held in Products.Acquired(IO.pure(measured))
+        => (from accepted in IO.lift(Products.Each(subjects, static (subject, index) =>
+                Fault.Unless(subject.Density is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, subject.Density, index)
+                    .Bind(_ => Fault.Unless(subject.Placements.ForAll(static placement => placement.IsValid), RhinoReason.Invalid, subject.Placements, index))))
+            from parts in Products.Transfer(subjects.Map((subject, index) => Products.OnGeometry([subject.Source], Placed(conditions.Tolerances, subject, index))))
+            from measured in Products.Acquired(IO.pure(parts.Flatten().Strict()))
             let weights = subjects.Zip(parts).Bind(static row => row.Second.Map(_ => row.First.Density)).Strict()
-            from total in weights.Exists(static weight => weight > 0d) switch {
-                true => Products.Of(() => _weighted(measured, weights)).Map(static summed => Some(summed)),
-                false => IO.pure(Option<T>.None),
-            }
+            from total in weights.Exists(static weight => weight > 0d)
+                ? Products.Of(() => _weighted(measured, weights)).Map(static summed => Some(summed))
+                : IO.pure(Option<T>.None)
             select new MassReport<T>(parts, total)).BracketFail();
 
     private IO<Seq<T>> Placed(Tolerances tolerances, MassSubject subject, int index) {
-        IO<GeometryBase> sourced = Products.OnGeometry([subject.Source], subject.Source switch {
+        IO<GeometryBase> sourced = subject.Source switch {
             BrepFace face => Products.Acquired(Products.Of<GeometryBase>(() => face.DuplicateFace(duplicateMeshes: false))),
             Extrusion extrusion => Products.Acquired(Products.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
             Surface surface => Products.Acquired(Products.Of<GeometryBase>(surface.ToBrep)),
             SubD subd => subject.Limit.Match(Some: options => Products.Acquired(Products.Of<GeometryBase>(() => subd.ToBrep(options))), None: () => IO.pure<GeometryBase>(subd)),
             var geometry => IO.pure(geometry),
-        });
-        return (subject.Placements switch {
-            { IsEmpty: true } => sourced.Bind(source => _compute(this, tolerances, source, index).Map(static part => Seq(part))),
-            var placements => sourced.Bind(source => _moved.Filter(_ => placements.Exists(Similar))
-                .Map(move => Products.Acquired(_compute(this, tolerances, source, index))
-                    .Bind(computed => Products.Transfer(placements.Map(xform => Similar(xform) ? Moved(computed, move, xform) : Recomputed(tolerances, source, xform, index)))))
-                .IfNone(() => Products.Transfer(placements.Map(xform => Recomputed(tolerances, source, xform, index))))),
+        };
+        Seq<(Transform Placement, bool Affine)> instances = subject.Placements.Map(xform => (xform, _moved.IsSome && xform.IsAffine && xform.Determinant != 0d)).Strict();
+        return sourced.Bind(source => instances switch {
+            [] => _compute(this, tolerances, source, index).Map(static part => Seq(part)),
+            _ => (from original in _moved.Filter(_ => instances.Exists(static row => row.Affine))
+                      .Traverse(move => Products.Acquired(_compute(this, tolerances, source, index)).Map(part => (Part: part, Move: move))).As()
+                  from parts in Products.Transfer(instances.Map(row => original.Filter(_ => row.Affine).Match(
+                      Some: value => Moved(value.Part, value.Move, row.Placement),
+                      None: () => Recomputed(tolerances, source, row.Placement, index))))
+                  select parts),
         }).Bracket();
     }
 
     private IO<T> Moved(T computed, Func<T, Transform, bool> move, Transform xform)
         => (from copy in Products.Acquired(Products.Of(() => _weighted([computed], [1d])))
-            from moved in Products.Accepted(() => move(copy, xform))
+            from moved in IO.lift(() => Fault.Unless(xform.IsIdentity || move(copy, xform), RhinoReason.Declined, xform))
             select copy).BracketFail();
 
     private IO<T> Recomputed(Tolerances tolerances, GeometryBase source, Transform xform, int index)
         => Products.Acquired(EditStage.Geometry<GeometryBase>().Apply(source, [Step.Transformed<GeometryBase>(xform)]))
             .Bind(placed => _compute(this, tolerances, placed, index))
             .Bracket();
-
-    private static bool Similar(Transform xform) => xform.SimilarityType is not TransformSimilarityType.NotSimilarity;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

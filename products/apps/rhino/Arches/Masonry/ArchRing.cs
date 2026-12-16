@@ -10,6 +10,11 @@ namespace Arches.Masonry;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record ArchRing(double Crown, double Depth) {
+    public double Depth { get; init { field = value; Deepest = None; } } = Depth;
+
+    [JsonIgnore]
+    public Option<double> Deepest { get; init; }
+
     public double Taper { get; init; } = 1d;
 
     [JsonIgnore]
@@ -56,22 +61,35 @@ internal sealed record ArchRing(double Crown, double Depth) {
 
     // --- [SIZE]
 
-    private const double UsualDepth = 0.25;
-
-    public static ArchRing Shares(ArchShape shape) => new(shape.Type.Family == ArchFamily.Flat ? 1d / 10d : 1d / 12d, UsualDepth);
+    public static ArchRing Shares(ArchShape shape) => new(shape.Type.Family == ArchFamily.Flat ? 1d / 10d : 1d / 12d, 0.25) { Deepest = Some(0.8) };
 
     public ArchRing Sized(double span, double metres)
-        => this with { Crown = Crown * span, Joint = Joint / metres, Depth = Depth.Equals(UsualDepth) ? double.Min(Depth * span, 0.8 / metres) : Depth * span };
+        => this with { Crown = Crown * span, Joint = Joint / metres, Depth = Deepest.Map(deepest => double.Min(Depth * span, deepest / metres)).IfNone(Depth * span) };
 
     public ArchRing Shared(double span, double metres) => this with { Crown = Crown / span, Joint = Joint * metres, Depth = Depth / span };
 
     public ArchRing Scaled(double along, double up, double through) => this with { Crown = Crown * up, Joint = Joint * along, Depth = Depth * through };
 }
 
-internal sealed record RingSection(ArchShape Shape, ArchRing Ring) {
+internal sealed record RingSection {
     private const double Miter = 4d;
 
-    private ArchProfile Profile => Shape.Profile;
+    public RingSection(ArchShape shape, ArchRing ring) {
+        (Shape, Ring, Profile) = (shape, ring, shape.Profile);
+        (int side, int middle) = int.DivRem(ring.Count, 2);
+        double half = side + middle * (ring.Keystone ? ring.KeyWidth : 1d) / 2d;
+        Seq<double> left = toSeq(Range(0, side + 1)).Map(stone => stone / half).Strict();
+        double gap = ring.Joint / Length;
+        Beds = (left + (middle is 0 ? left.Init : left).Rev().Map(static along => 2d - along)).Strict();
+        Stones = Beds.Zip(Beds.Tail).Map((pair, stone) => (From: pair.First + (stone is 0 ? 0d : gap), To: pair.Second - (stone == ring.Count - 1 ? 0d : gap))).Strict();
+        Joins = Profile.Arcs.Scan(0d, static (reached, arc) => reached + arc.Length).Tail.Map(reached => reached / Profile.Bedding.Length).Strict();
+    }
+
+    public ArchShape Shape { get; }
+
+    public ArchRing Ring { get; }
+
+    private ArchProfile Profile { get; }
 
     public double Length => 2d * Profile.Bedding.Length;
 
@@ -81,21 +99,9 @@ internal sealed record RingSection(ArchShape Shape, ArchRing Ring) {
 
     public Option<int> Middle => int.IsOddInteger(Ring.Count) ? Some(Ring.Count / 2) : None;
 
-    public Seq<double> Beds {
-        get {
-            (int side, int middle) = int.DivRem(Ring.Count, 2);
-            double half = side + middle * (Ring.Keystone ? Ring.KeyWidth : 1d) / 2d;
-            Seq<double> left = toSeq(Range(0, side + 1)).Map(stone => stone / half).Strict();
-            return (left + (middle is 0 ? left.Init : left).Rev().Map(static along => 2d - along)).Strict();
-        }
-    }
+    public Seq<double> Beds { get; }
 
-    public Seq<(double From, double To)> Stones {
-        get {
-            (Seq<double> beds, double gap) = (Beds, Ring.Joint / Length);
-            return beds.Zip(beds.Tail).Map((pair, stone) => (From: pair.First + (stone is 0 ? 0d : gap), To: pair.Second - (stone == Ring.Count - 1 ? 0d : gap))).Strict();
-        }
-    }
+    public Seq<(double From, double To)> Stones { get; }
 
     public double Raised(int stone) => Middle == Some(stone) ? Ring.KeyProjection : 0d;
 
@@ -134,7 +140,7 @@ internal sealed record RingSection(ArchShape Shape, ArchRing Ring) {
             .Find(row => double.Min(along, 2d - along) <= row.End + ArchProfile.Tolerance)
             .Map(row => (along > 1d ? -Complex.Conjugate(row.Center) : row.Center, row.Arc));
 
-    private Seq<double> Joins => Profile.Arcs.Scan(0d, static (reached, arc) => reached + arc.Length).Tail.Map(reached => reached / Profile.Bedding.Length).Strict();
+    private Seq<double> Joins { get; }
 
     // --- [EXTRADOS]
 
@@ -191,19 +197,20 @@ internal sealed record RingSection(ArchShape Shape, ArchRing Ring) {
             ? (Intrados(0d, 2d) + Seq<Complex>(new(-Strokes.Foot.Real, floor), new(-Haunch.Real, floor)) + Extrados(0d, 2d).Rev() + Seq<Complex>(new(Haunch.Real, floor), new(Strokes.Foot.Real, floor))).Strict()
             : Closed(0d, 2d, 0d);
 
-    public Seq<Seq<Complex>> Faces => Stones.Map((stone, index) => Closed(stone.From, stone.To, Raised(index))).Strict();
+    public Seq<Complex> Face(int stone) => Closed(Stones[stone].From, Stones[stone].To, Raised(stone));
+
+    public Seq<Seq<Complex>> Faces => Stones.Map((_, stone) => Face(stone)).Strict();
 
     // --- [LOADS]
 
-    public Fin<MasonryRing> Masonry(Option<double> above)
+    public Fin<MasonryRing> Masonry(Option<double> top)
         => from blocks in Stones.Map((stone, index) => (Outer: Extrados(stone.From, stone.To, Raised(index)), Inner: Intrados(stone.From, stone.To))).Traverse(outline =>
-               Load.Region(outline.Inner + outline.Outer.Rev(), 1d).Map(weight => weight.Cons(above.Map(height => Wall(outline.Outer, height)).ToSeq()))).As()
+               Load.Region(outline.Inner + outline.Outer.Rev(), 1d).Map(weight => weight.Cons(top.Map(height => Wall(outline.Outer, height)).ToSeq()))).As()
            from ring in MasonryRing.Validated(Beds.Map(along => new Joint(Inner(along), Outer(along))).Strict(), blocks, ArchProfile.Tolerance)
            select ring;
 
-    private Load Wall(Seq<Complex> outer, double above) {
+    private static Load Wall(Seq<Complex> outer, double top) {
         (double left, double right) = (outer.Min(static at => at.Real), outer.Max(static at => at.Real));
-        double height = double.Max(Outer(1d).Imaginary + above - (outer[0].Imaginary + outer[^1].Imaginary) / 2d, 0d);
-        return new Load(new((left + right) / 2d, Outer(1d).Imaginary), new(0d, -(right - left) * height));
+        return new Load(new((left + right) / 2d, top), new(0d, -(right - left) * double.Max(top - (outer[0].Imaginary + outer[^1].Imaginary) / 2d, 0d)));
     }
 }

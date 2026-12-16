@@ -22,7 +22,7 @@ public sealed class PlansTests {
 
             (string[] installed, (string Parent, string Child)[] links) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
                 from written in Plans.Reconcile(doc, plans)
-                let rows = written.Created.Map(row => doc.InstanceDefinitions.FindId(row.Id)).ToArray()
+                let rows = doc.InstanceDefinitions.Where(static row => !row.IsDeleted).OrderBy(static row => row.Index).ToArray()
                 select (rows.Select(static row => row.Name).ToArray(),
                     rows.SelectMany(row => row.GetObjects().Select(static member => member.Geometry).OfType<InstanceReferenceGeometry>()
                         .Select(child => (row.Name, doc.InstanceDefinitions.FindId(child.ParentIdefId).Name))).ToArray())));
@@ -43,10 +43,42 @@ public sealed class PlansTests {
             .Add(new PlannedDefinition.Embedded(new DefinitionMetadata("T"), Point3d.Origin, [new PlannedMember.Instance(ring[0], Transform.Identity)]))
             .Add(new PlannedDefinition.Embedded(new DefinitionMetadata("U"), Point3d.Origin, [new PlannedMember.Instance("T", Transform.Identity)]))
             .Strict();
-        Error error = (await RhinoHost.Headless(doc => Plans.Plan(doc, plans)).RequireFailureAsync()).Single<Error>();
-        Fault<RhinoReason> fault = Assert.IsType<Fault<RhinoReason>>(Assert.Single(error.AsIterable().ToSeq()));
-        Assert.Equal(RhinoReason.Repeated, fault.Reason);
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(RhinoHost.Headless(doc => Plans.Plan(doc, plans)), RhinoReason.Repeated);
         Assert.Equal(ring.Order(StringComparer.Ordinal), Assert.IsType<Seq<string>>(fault.Subject).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public Task ReapplyingRebasedMembersInAnotherOrderLeavesTheDefinitionTableUntouched()
+        => ModelGrid.Point.Select(ModelGrid.Rigid).SampleAsync(static async (origin, placement) => {
+            using Point mark = new(new Point3d(1, 2, 3));
+            PlannedDefinition.Embedded child = new(new DefinitionMetadata("Datum"), origin, [new PlannedMember.Shape(mark)]);
+            PlannedDefinition.Embedded parent = new(new DefinitionMetadata("Bay"), origin, [new PlannedMember.Instance(child.Metadata.Name, placement)]);
+            await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+                from written in Plans.Reconcile(doc, [parent, child])
+                let reference = Assert.IsType<InstanceReferenceGeometry>(Assert.Single(doc.InstanceDefinitions.Find(parent.Metadata.Name).GetObjects()).Geometry)
+                let position = reference.Xform * Point3d.Origin
+                from plan in Plans.Plan(doc, [child, parent])
+                from observed in IO.lift(() => {
+                    RhinoHost.PointsClose(placement * Point3d.Origin - (origin - Point3d.Origin), position, ModelGrid.Model.Absolute);
+                    Assert.Empty(plan);
+                })
+                select unit));
+        });
+
+    [Fact]
+    public async Task MissingNestedMembersAreReportedBeforeAnIndependentDefinitionCanBeInstalled() {
+        using Point mark = new(Point3d.Origin);
+        PlannedDefinition.Embedded independent = new(new DefinitionMetadata("Datum"), Point3d.Origin, [new PlannedMember.Shape(mark)]);
+        PlannedDefinition.Embedded broken = new(new DefinitionMetadata("Facade"), Point3d.Origin, [
+            new PlannedMember.Shape(mark), new PlannedMember.Instance("Unknown", Transform.Identity),
+        ]);
+        (Fin<RowChanges> result, int count) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from attempt in Plans.Reconcile(doc, [independent, broken]).Try().Run().As()
+            select (attempt, doc.InstanceDefinitions.Count)));
+
+        Fault<RhinoReason> missing = Expect.FailedReason(result, RhinoReason.Missing);
+        Assert.Equal(Some(1), missing.Index);
+        Assert.Equal(0, count);
     }
 
     [Fact]
@@ -95,7 +127,6 @@ public sealed class PlansTests {
         from edges in Gen.Bool.Array2D[count, count]
         from order in Gen.Shuffle(Enumerable.Range(0, count).ToArray())
         from basePoint in ModelGrid.Point
-        from offset in ModelGrid.Offset
-        from turn in ModelGrid.Turn
-        select (count, edges, order, basePoint, Transform.Translation(offset) * Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin));
+        from placement in ModelGrid.Rigid
+        select (count, edges, order, basePoint, placement);
 }

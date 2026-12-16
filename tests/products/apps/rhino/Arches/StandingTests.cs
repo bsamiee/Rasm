@@ -10,12 +10,10 @@ using Xunit;
 
 namespace Arches.Tests;
 
-public sealed class StandingTests {
-    private static readonly Arch s_halfCircle = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Validated(new(-5d, 0d, 0d), new(5d, 0d, 0d), Vector3d.ZAxis).ThrowIfFail());
-
+public sealed class StandingTests(Springings feet) {
     [Fact]
     public void NinetyNineDryVoussoirsLoseEquilibriumAtThePublishedLeastThickness() {
-        Arch arch = s_halfCircle with { Ring = new ArchRing(1d, 2d) { Count = 99 } };
+        Arch arch = feet.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 99 } };
         ArchState state = new(arch, [], 1d);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParts.Ring.Domain(state)).Scale;
         Landmark least = Assert.Single(scale.Landmarks, static mark => mark.Name == "Thinnest that stands");
@@ -32,7 +30,7 @@ public sealed class StandingTests {
 
     [Fact]
     public void TheMiddleThirdMarkCarriesTheActualKeyAndTaperInsideEveryBedsCentralThird() {
-        ArchState state = new(s_halfCircle with {
+        ArchState state = new(feet.Semicircle with {
             Ring = new ArchRing(1d, 2d) { Count = 13, Taper = 1.4, KeyWidth = 1.75, KeyProjection = 0.5 },
         }, [], 1d);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParts.Ring.Domain(state)).Scale;
@@ -47,34 +45,73 @@ public sealed class StandingTests {
             Assert.True(joint.Normal > 0d);
         });
         Assert.Contains(standing.Line.Joints, static joint => double.Abs(joint.Eccentricity) >= 0.33);
+        Arch below = ArchParts.Ring.Written(state, 0.99 * middle.At).ThrowIfFail().Arch;
+        Assert.False(Standing.Of(below).Exists(static solution => solution.Stability == Stability.MiddleThird));
     }
 
     [Fact]
     public Task SimultaneousRingEditsBalanceTheWeightAndMomentOfEachSeparateArch()
-        => Gen.Select(Gen.Int[13, 49], Gen.Int[7, 11]).SampleAsync(static async (count, percent) => {
-            ArchShape shape = s_halfCircle.Shape;
-            Arch first = new(shape, s_halfCircle.Span) { Ring = new ArchRing(percent / 10d, 1d) { Count = count } };
+        => Gen.Select(Gen.Int[7, 24], Gen.Int[7, 11]).SampleAsync(async (pairs, percent) => {
+            int count = 2 * pairs;
+            Arch first = feet.Semicircle with { Ring = new ArchRing(percent / 10d, 1d) { Count = count } };
             Arch second = first with { Ring = new ArchRing(1.5, 3d) { Count = 2 * count } };
-            CancellationToken token = TestContext.Current.CancellationToken;
-            Standing[] results = await Task.WhenAll(
-                Task.Run(() => Standing.Of(first).ToFin().ThrowIfFail(), token),
-                Task.Run(() => Standing.Of(second).ToFin().ThrowIfFail(), token));
+            Standing[] results = await Fixtures.TogetherAsync(
+                () => Task.FromResult(Standing.Of(first).ToFin().ThrowIfFail()),
+                () => Task.FromResult(Standing.Of(second).ToFin().ThrowIfFail()));
             Assert.All(results, (solved, index) => {
                 (int stones, double radius) = index is 0 ? (count, 0.5 + percent / 100d) : (2 * count, 0.65);
                 double weight = double.Pi * (radius * radius - 0.25) / 2d;
                 double tolerance = weight * 0.0002;
                 Seq<JointThrust> beds = solved.Line.Joints;
                 Assert.Equal(stones + 1, beds.Count);
+                double halfMoment = (radius * radius * radius - 0.125) / 3d;
+                double reaction = (-beds[0].At.Real * weight / 2d - halfMoment) / beds[stones / 2].At.Imaginary;
+                Assert.True(reaction > 0d);
+                Assert.Equal(reaction / weight, solved.Push, 0.0002);
                 Assert.Equal(weight, solved.Weight, tolerance);
-                Assert.True(solved.Push > 0d);
                 Assert.All(beds, (bed, at) => {
                     double share = (double)at / stones;
-                    double moment = (radius * radius * radius - 0.125) * double.SinPi(share) / 3d;
+                    double moment = halfMoment * double.SinPi(share);
                     Assert.InRange(Complex.Abs(bed.At), 0.5 - 1e-8, radius + 1e-8);
                     Assert.Equal(weight * (0.5 - share), bed.Force.Imaginary, tolerance);
-                    Assert.Equal(weight * solved.Push, bed.Force.Real, tolerance);
+                    Assert.Equal(reaction, bed.Force.Real, tolerance);
+                    Assert.Equal(0d, (bed.At * Complex.FromPolarCoordinates(1d, double.Pi * share)).Imaginary, 1e-8);
                     Assert.Equal(beds[0].At.Real * weight / 2d + moment, (Complex.Conjugate(bed.At) * bed.Force).Imaginary, tolerance);
                 });
             });
         }, iter: 6);
+
+    [Fact]
+    public void TheLeastThicknessUnderAWallIsTheBoundaryForThatLoadAlone() {
+        Arch arch = feet.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 31 }, Wall = Some(new ArchWall(9d, 2d)) };
+        ArchState loaded = new(arch, [], 1d);
+        ArchState bare = new(arch with { Wall = None }, [], 1d);
+        Landmark dry = Assert.Single(Standing.Places(bare), static mark => mark.Name == "Thinnest that stands");
+        Landmark walled = Assert.Single(Standing.Places(loaded), static mark => mark.Name == "Thinnest that stands");
+        Assert.NotEqual(dry.At, walled.At, 4);
+        Arch less = ArchParts.Ring.Written(loaded, walled.At * 0.99).ThrowIfFail().Arch;
+        Arch more = ArchParts.Ring.Written(loaded, walled.At * 1.01).ThrowIfFail().Arch;
+        Assert.True(Standing.Of(less).IsNone);
+        Assert.Equal(Stability.Edge, Standing.Of(more).ToFin().ThrowIfFail().Stability);
+    }
+
+    [Fact]
+    public void GrowingTheWallAddsOnlyTheStripAboveTheSameLoadedRing() {
+        Arch arch = feet.Semicircle with { Ring = new ArchRing(2d, 2d) { Count = 40 }, Stilt = 1.5 };
+        using Brep wall = Brep.CreateFromBox(new BoundingBox(-10d, 0d, -2d, 10d, 10d, 0d));
+        Arch loaded = arch with { Wall = Some(WallOpening.Around(wall, arch)) };
+        Arch taller = arch with { Wall = Some(new ArchWall(13d, 2d)) };
+        double lower = Standing.Of(loaded).ToFin().ThrowIfFail().Weight * 100d;
+        double upper = Standing.Of(taller).ToFin().ThrowIfFail().Weight * 100d;
+        double missingSectors = 49d * (double.Pi - 40d * double.SinPi(1d / 40d));
+        Assert.Equal(14d * 8.5 - double.Pi * 25d / 2d, lower, missingSectors);
+        Assert.Equal(14d * 3d, upper - lower, 1e-8);
+    }
+
+    [Fact]
+    public void AThinHorseshoeCannotAdvertiseSupportInTheMiddleThird() {
+        Arch arch = new(ArchShape.First(ArchType.Horseshoe), feet.Span) { Ring = new ArchRing(10d / 12d, 1d) };
+        Assert.True(Standing.Of(arch).IsNone);
+        Assert.DoesNotContain(Standing.Places(new ArchState(arch, [], 1d)), static mark => mark.Name == "Middle third");
+    }
 }

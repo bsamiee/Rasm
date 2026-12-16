@@ -8,6 +8,7 @@ using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
+using Rasm.UI.Styling;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -28,6 +29,7 @@ public closed record Row<TState> where TState : notnull {
         init;
     }
 
+    public Seq<string> Terms { get; init; } = [];
     public Option<string> Help { get; init; }
     public Option<Icon> Icon { get => field || Name.Bind(static name => Media.Icon.Embedded(typeof(TState).Assembly, name).ToOption()); init; }
     public Option<Shortcut> Keys { get; init; }
@@ -45,6 +47,7 @@ public closed record Row<TState> where TState : notnull {
     private protected static TRow Lifted<TOuter, TRow>(Row<TState> row, TRow lifted, Func<TOuter, Option<TState>> read) where TOuter : notnull where TRow : Row<TOuter>
         => (TRow)(((Row<TOuter>)lifted) with {
             Name = row.Name,
+            Terms = row.Terms,
             Help = row.Help,
             Icon = row.Icon,
             Keys = row.Keys,
@@ -62,9 +65,21 @@ public abstract record Field<TState> : Row<TState> where TState : notnull {
     public Option<Group<TState>> Folded { get; init; }
     public Seq<Command<TState>> Actions { get; init; }
 
+    public Option<(int Count, Func<TState, Option<ItemPicture>> Picture)> Steps { get; init; }
+    public Option<(Command<TState> Command, Func<TState, bool> Active)> Action { get; init; }
+
     internal abstract Option<ControlForm> Form { get; }
 
     public abstract TResult Read<TResult>(FieldReader<TState, TResult> reader);
+
+    private protected TField Nested<TOuter, TField>(TField field, Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
+        where TOuter : notnull where TField : Field<TOuter>
+        => (TField)(((Field<TOuter>)Row<TState>.Lifted(this, field, read)) with {
+            Folded = Folded.Map(group => group.Under(read, write)),
+            Actions = Actions.Map(action => action.Under(read, write)),
+            Steps = Steps.Map<(int, Func<TOuter, Option<ItemPicture>>)>(steps => (steps.Count, outer => read(outer).Bind(steps.Picture))),
+            Action = Action.Map<(Command<TOuter>, Func<TOuter, bool>)>(action => (action.Command.Under(read, write), outer => read(outer).Exists(action.Active))),
+        });
 
     internal abstract Field<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
 }
@@ -91,13 +106,11 @@ public sealed record Field<TState, T>(Property<TState, T> Member) : Field<TState
     public override TResult Read<TResult>(FieldReader<TState, TResult> reader) => reader.Read(this);
 
     internal override Field<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => Lifted(this, new Field<TOuter, T>(Member.Under(read, write)) {
+        => Nested(new Field<TOuter, T>(Member.Under(read, write)) {
             Control = Control,
             Face = Faced(Face, read),
             Presets = Presets,
-            Folded = Folded.Map(group => group.Under(read, write)),
-            Actions = Actions.Map(action => action.Under(read, write)),
-        }, read);
+        }, read, write);
 }
 
 public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<TState> where TState : notnull where T : notnull {
@@ -112,6 +125,10 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
     public Option<Func<T, Key>> Identity { get; init; } = s_identity;
     public Option<Field<TState>> Selected { get; init; }
     public Option<Command<TState>> Added { get; init; }
+    public Option<Func<TState, T, float>> Weight { get; init; }
+    public Option<Func<TState, Option<T>, IO<Unit>>> Hovered { get; init; }
+    public Option<Func<TState, T, IO<Unit>>> Activated { get; init; }
+    public Option<Func<TState, T, Edit<string>, IO<Unit>>> Renamed { get; init; }
     public bool Ordered { get; init; } = true;
     public bool Removable { get; init; } = true;
 
@@ -129,19 +146,23 @@ public sealed record Items<TState, T>(Property<TState, Seq<T>> Member) : Field<T
             }).IfNone(static () => new Key.Path([])));
     }
 
-    internal override Items<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
-        => Lifted(this, new Items<TOuter, T>(Member.Under(read, write)) {
+    internal override Items<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) {
+        IO<TState> Owner(TOuter outer) => IO.lift(read(outer).ToFin(Fault.Of(UIReason.Missing, Member.Key)));
+        return Nested(new Items<TOuter, T>(Member.Under(read, write)) {
             Control = Control,
             Holds = (outer, item) => read(outer).Exists(state => Holds(state, item)),
             Face = Faced(Face, read),
             Identity = Identity,
+            Weight = Weight.Map<Func<TOuter, T, float>>(weight => (outer, item) => read(outer).Map(state => weight(state, item)).IfNone(0f)),
+            Hovered = Hovered.Map<Func<TOuter, Option<T>, IO<Unit>>>(hovered => (outer, item) => Owner(outer).Bind(state => hovered(state, item))),
+            Activated = Activated.Map<Func<TOuter, T, IO<Unit>>>(activated => (outer, item) => Owner(outer).Bind(state => activated(state, item))),
+            Renamed = Renamed.Map<Func<TOuter, T, Edit<string>, IO<Unit>>>(renamed => (outer, item, edit) => Owner(outer).Bind(state => renamed(state, item, edit))),
             Selected = Selected.Map(field => field.Under(read, write)),
             Added = Added.Map(command => command.Under(read, write)),
             Ordered = Ordered,
             Removable = Removable,
-            Folded = Folded.Map(group => group.Under(read, write)),
-            Actions = Actions.Map(action => action.Under(read, write)),
-        }, read);
+        }, read, write);
+    }
 }
 
 public abstract record Command<TState> : Row<TState> where TState : notnull {
@@ -220,6 +241,8 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
 
     public Option<Field<TState, bool>> On { get; init; }
     public Seq<Command<TState>> Actions { get; init; }
+    public Option<string> Template { get; init; }
+    public Func<TState, Seq<MessageArg>> Args { get; init; } = static _ => [];
     public bool Folded { get; init; }
 
     // --- [LIFTING]
@@ -234,6 +257,8 @@ public sealed record Group<TState>(params Seq<Row<TState>> Rows) : Row<TState> w
             On = On.Map(on => on.Under(read, write)),
             Actions = Actions.Map(action => action.Under(read, write)),
             Folded = Folded,
+            Template = Template,
+            Args = outer => read(outer).Map(Args).IfNone([]),
         }, read);
 
     // --- [SHAPES]
@@ -369,7 +394,11 @@ public closed record Arrangement {
 
     public sealed record Icons : Arrangement;
 
-    public sealed record List : Arrangement;
+    public sealed record List : Arrangement {
+        public Sizing Height { get; init; } = Sizing.Content;
+        public bool Compact { get; init; }
+        public bool ScrollChosenIntoView { get; init; }
+    }
 
     public sealed record Outline : Arrangement;
 
@@ -377,9 +406,28 @@ public closed record Arrangement {
 
     public sealed record Frames : Arrangement {
         public Sizing Height { get; init; } = Sizing.Content;
+        public Sizing Rest { get; init; } = Sizing.Content;
+        public Option<Metric> Chosen { get; init; }
+        public Option<Metric> Hovered { get; init; }
+        public Seq<Metric> Neighbours { get; init; } = [];
+        public Option<Metric> DenseGap { get; init; }
+        public Option<Metric> CaptionMin { get; init; }
+        public Option<(Metric BelowWidth, Metric BelowHeight, Frames Compact)> Compact { get; init; }
+    }
+
+    public sealed record Sheets(SKMatrix Tilt, Metric Width, Factor Aspect, Limits Pitch) : Arrangement {
+        public Option<Metric> Rise { get; init; }
+        public bool Callouts { get; init; }
+    }
+
+    public sealed record Sentence : Arrangement {
+        public Option<string> Separator { get; init; }
+        public Option<string> End { get; init; }
+        public Option<TypeRole> Role { get; init; }
     }
 
     public sealed record Gallery : Arrangement {
+        public bool FillOdd { get; init; } = true;
         public Sizing Tile { get; init; } = Sizing.Content;
     }
 
@@ -398,6 +446,7 @@ public sealed partial class ControlForm {
 
     public static readonly ControlForm Lever = new(s_flag);
     public static readonly ControlForm Check = new(s_flag);
+    public static readonly ControlForm Momentary = new(s_flag);
     public static readonly ControlForm Button = new(s_flag);
     public static readonly ControlForm Bar = new(static shape => s_series(shape) || Numbers(shape, 2, int.MaxValue));
     public static readonly ControlForm Scrub = new(Measured);
@@ -445,6 +494,9 @@ public closed record FieldForm<T> where T : notnull {
 
 public sealed record Item<T>(string Name) where T : notnull {
     internal Option<T> Formatted { get; init; }
+    public Seq<string> Terms { get; init; } = [];
+    public bool Pinned { get; init; }
+    public bool Omitted { get; init; }
     public Option<string> Section { get; init; }
     public Option<Icon> Icon { get; init; }
     public Option<ItemPicture> Picture { get; init; }
@@ -463,7 +515,10 @@ public closed record ItemPicture {
 
     public sealed record Drawn(View View) : ItemPicture;
 
-    public sealed record Live(object Identity, Func<SKSizeI, IO<SKImage>> Render) : ItemPicture;
+    public sealed record Live(object Identity, Func<SKSizeI, IO<ImageSource>> Render) : ItemPicture {
+        public static Live Of(object identity, Func<SKSizeI, IO<SKImage>> render)
+            => new(identity, size => render(size).Map(static image => (ImageSource)new ImageSource.Still(image)));
+    }
 }
 
 public closed record Progress {

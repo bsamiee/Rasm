@@ -1,0 +1,289 @@
+using System.Globalization;
+using System.Xml.Linq;
+using Arches.Commands;
+using Arches.Masonry;
+using Arches.Profiles;
+using Rasm.Data.Files;
+using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling;
+using Rasm.RhinoCommon.PlugIns;
+using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Viewport;
+using Rhino;
+using Rhino.ApplicationSettings;
+using Rhino.Commands;
+using Rhino.DocObjects;
+using Rhino.UI;
+using Xunit;
+
+namespace Arches.Tests;
+
+public sealed class CommandSession : IAsyncLifetime {
+    private readonly string _shell = Assert.IsType<string>(AppContext.GetData("RhinoPlugIn"));
+
+    internal XDocument File => XDocument.Load(Path.ChangeExtension(_shell, ".rui"));
+
+    public async ValueTask InitializeAsync()
+        => _ = await RhinoHost.RunAsync(InstalledPlugIns.Load(new PlugInReference.Located(FilePath.From(_shell).ThrowIfFail()), new()).OnMainThread
+            .Bind(static _ => MainLoop.Turn));
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IClassFixture<CommandSession> {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheSemicircularFlyoutUsesTheFirstPickAsTheFootOrMiddleAndEndsOnTheSecondPick(bool centered) {
+        string type = MacroStep.Of(ArchPlacement.Type, ArchType.Semicircular).Text.ThrowIfFail();
+        string both = MacroStep.Of(ArchPlacement.BothSides, true).Text.ThrowIfFail();
+        string script = Assert.Single(session.File.Descendants("macro_item").Select(static row => row.Element("script")?.Value).OfType<string>(),
+            text => text.EndsWith(centered ? $"{type} {both}" : type, StringComparison.Ordinal));
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+
+        await RhinoHost.RunAsync((
+            from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY))).OnMainThread
+            let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
+            let span = new Line(new Point3d(-3d * metre, metre, 0d), new Point3d(7d * metre, metre, 0d))
+            let start = centered ? span.PointAt(0.5) : span.From
+            let invocation = string.Create(CultureInfo.InvariantCulture, $"{script} _{nameof(Placing.Plane)}=_{nameof(ArchPlane.CPlane)} {start} {span.To}")
+            from drawn in Products.Script(doc, invocation).OnMainThread
+            from placed in IO.lift(() => {
+                RhinoObject selected = Assert.Single(doc.Objects);
+                Assert.True(selected.IsSelected(checkSubObjects: false) > 0);
+                Curve curve = Assert.IsType<Curve>(selected.Geometry, exactMatch: false);
+                RhinoHost.PointsClose(span.From, curve.PointAtStart, doc.ModelAbsoluteTolerance);
+                RhinoHost.PointsClose(span.To, curve.PointAtEnd, doc.ModelAbsoluteTolerance);
+                RhinoHost.PointsClose(new Point3d(2d * metre, 6d * metre, 0d), curve.PointAtNormalizedLength(0.5), doc.ModelAbsoluteTolerance);
+                Assert.Contains(nameof(ArchFamily.Circular), Assert.Single(doc.GetUndoRecords()).Description, StringComparison.OrdinalIgnoreCase);
+                return selected.Id;
+            }).OnMainThread
+            from undone in UndoRecords.Undo(doc).OnMainThread
+            from removed in IO.lift(() => Assert.Null(doc.Objects.FindId(placed))).OnMainThread
+            select removed).OnMainThread);
+    }
+
+    public static TheoryData<string, string, double, bool> Placements => new() {
+        { nameof(ArchFamily.Circular), nameof(ArchType.Segmental), -1d, true },
+        { nameof(ArchFamily.Horseshoe), nameof(ArchType.PointedHorseshoe), 4d, true },
+        { nameof(ArchFamily.Gothic), nameof(ArchType.Drop), 3d, true },
+        { nameof(ArchFamily.Ogee), nameof(ArchType.Tented), 2d * double.Sqrt(3d), false },
+        { nameof(ArchFamily.ThreeCentered), nameof(ArchType.BasketHandle), 3d - double.Sqrt(3d), false },
+        { nameof(ArchFamily.FourCentered), nameof(ArchType.Keel), 1d + double.Sqrt(3d), false },
+        { nameof(ArchFamily.Multifoil), nameof(ArchType.Quatrefoil), 2d / (1d + 2d * double.SinPi(1d / 12d)), false },
+        { nameof(ArchFamily.Catenary), nameof(ArchType.Elliptical), 1d, true },
+        { nameof(ArchFamily.Flat), nameof(ArchType.CamberedJack), 0.2, true },
+    };
+
+    [Theory]
+    [MemberData(nameof(Placements))]
+    public async Task AFamilyScriptEndsOnItsLastPickAndSelectsTheNamedProfile(string family, string type, double height, bool chosen) {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync((
+            from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY))).OnMainThread
+            let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
+            let end = new Point3d(4d * metre, 0d, 0d)
+            let top = new Point3d(2d * metre, height * metre, 0d)
+            let crown = chosen ? string.Create(CultureInfo.InvariantCulture, $" {top}") : string.Empty
+            let script = string.Create(CultureInfo.InvariantCulture, $"_-{family}{nameof(Arch)} _{nameof(Placing.Type)}=_{type} 0,0,0 {end}{crown}")
+            from drawn in Products.Script(doc, script)
+            from placed in IO.lift(() => {
+                RhinoObject selected = Assert.Single(doc.Objects);
+                Assert.True(selected.IsSelected(checkSubObjects: false) > 0);
+                Assert.Equal(ArchType.Get(type), Arch.Definition.State(selected).ThrowIfFail().Shape.Type);
+                Curve line = Assert.IsType<Curve>(selected.Geometry, exactMatch: false);
+                RhinoHost.PointsClose(end, line.PointAtEnd, doc.ModelAbsoluteTolerance);
+                RhinoHost.PointsClose(top, line.PointAtNormalizedLength(0.5), doc.ModelAbsoluteTolerance);
+            })
+            select placed).OnMainThread);
+    }
+
+    [Fact]
+    public async Task ReplacingTheSecondPickRecomputesTheTudorLimitsAndARefusalKeepsTheCrownPromptOpen() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync((
+            from oriented in Viewports.With(doc, new ViewportTarget.Active(), static view => IO.lift(() => view.Viewport.SetConstructionPlane(Plane.WorldXY))).OnMainThread
+            let metre = LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits)
+            let history = RhinoApp.CommandHistoryWindowText.Length
+            let command = Macro.Of(ArchPlacement.Definitions[ArchFamily.FourCentered], MacroStep.Of(ArchPlacement.Type, ArchType.Tudor)) with { Scripted = true, Entry = MacroEntry.Input }
+            let script = string.Create(CultureInfo.InvariantCulture, $"{command.Text.ThrowIfFail()} 0,0,0 {5d * metre},0,0 _Undo {4d * metre},0,0 {2d * metre} {1.5 * metre}")
+            from drawn in Products.Script(doc, script).OnMainThread
+            from corrected in IO.lift(() => {
+                Curve arch = Assert.IsType<Curve>(Assert.Single(doc.Objects).Geometry, exactMatch: false);
+                Assert.Equal(4d * metre, arch.PointAtEnd.X, doc.ModelAbsoluteTolerance);
+                Assert.Equal(1.5 * metre, arch.GetBoundingBox(true).Max.Y, doc.ModelAbsoluteTolerance);
+                string refusal = RhinoApp.CommandHistoryWindowText[history..];
+                Rasm.UI.Editing.Quantities.Dimension.Spatial length = new();
+                Assert.Contains(ArchReason.PersianPassed.Message, refusal, StringComparison.Ordinal);
+                Assert.Contains(RhinoQuantities.Of(doc).Write(length, 1d), refusal, StringComparison.Ordinal);
+                Assert.Contains(RhinoQuantities.Of(doc).Write(length, 2d * (double.Sqrt(17d - 8d * double.Sqrt(2d)) - double.Sqrt(2d))), refusal, StringComparison.Ordinal);
+            }).OnMainThread
+            select corrected).OnMainThread);
+    }
+
+    [Fact]
+    public async Task AShortSecondPickExplainsWhyFewerStonesFitThanWereTypedAtTheFirstPrompt() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Macro command = Macro.Of(ArchPlacement.Definitions[ArchFamily.Circular],
+            MacroStep.Of(ArchPlacement.Type, ArchType.Semicircular),
+            new MacroStep.Assign(nameof(Placing.Stones), ScriptValue.On),
+            new MacroStep.Assign(nameof(ArchRing.Count), new ScriptValue.Number(15d))) with { Scripted = true, Entry = MacroEntry.Input };
+        await RhinoHost.RunAsync((
+            from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
+            let history = RhinoApp.CommandHistoryWindowText.Length
+            let script = string.Create(CultureInfo.InvariantCulture, $"{command.Text.ThrowIfFail()} 0,0,0 {0.4 * metre},0,0")
+            from drawn in Products.Script(doc, script)
+            from placed in IO.lift(() => {
+                Brep ring = Assert.IsType<Brep>(Assert.Single(doc.Objects).Geometry);
+                using Shapes<Brep> stones = new(toSeq(ring.GetConnectedComponents()));
+                Assert.Equal((int)double.Floor(0.2 * double.Pi / 0.05), stones.Values.Count);
+                Assert.Contains(ArchReason.StonesThin.Message, RhinoApp.CommandHistoryWindowText[history..], StringComparison.Ordinal);
+            })
+            select placed).OnMainThread);
+    }
+
+    [Fact]
+    public async Task OppositeJambAnglesTypedIntoArchEditSkewTheBackWithoutChangingItsWidth() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync((
+            from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
+            let span = ArchSpan.Create(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis)
+            let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, 2d * metre) { Count = 5 }) }
+            from id in Arch.Definition.Add(doc, arch)
+            from selected in Products.Accepted(() => doc.Objects.Select(id))
+            let edit = Macro.Of(ArchEditing.Edit, new MacroStep.Assign(nameof(ArchRing.LeftJamb), new ScriptValue.Number(-45d)),
+                new MacroStep.Assign(nameof(ArchRing.RightJamb), new ScriptValue.Number(45d)), new MacroStep.Enter()) with { Scripted = true, Entry = MacroEntry.Input }
+            from edited in edit.Run(doc).OnMainThread
+            from measured in IO.lift(() => {
+                Brep result = Assert.IsType<Brep>(doc.Objects.FindId(id).Geometry);
+                BoundingBox back = new(result.Vertices.Select(static vertex => vertex.Location)
+                    .Where(point => double.Abs(point.Z + 2d * metre) <= doc.ModelAbsoluteTolerance));
+                Assert.Equal(-4d * metre, back.Min.X, doc.ModelAbsoluteTolerance);
+                Assert.Equal(8d * metre, back.Max.X, doc.ModelAbsoluteTolerance);
+                Assert.Equal(-6d * metre, result.GetBoundingBox(true).Min.X, doc.ModelAbsoluteTolerance);
+            }).OnMainThread
+            select measured).OnMainThread);
+    }
+
+    [Fact]
+    public async Task MovingAWalledRingRecutsTheFullThicknessAndLeavesTheUncutParentHidden() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Arch arch = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(new Point3d(-5d, 0d, 0d), new Point3d(5d, 0d, 0d), Vector3d.ZAxis)) {
+            Ring = Some(new ArchRing(1d, 0.5) { Count = 5 }),
+        };
+        await RhinoHost.RunAsync((
+            from recording in Products.Changed(static () => HistorySettings.RecordingEnabled, static value => HistorySettings.RecordingEnabled = value, true)
+            from replay in Products.Changed(static () => HistorySettings.UpdateEnabled, static value => HistorySettings.UpdateEnabled = value, true)
+            from wall in use(static () => Brep.CreateFromBox(new BoundingBox(-10d, -1d, -2d, 10d, 10d, 0d)))
+            let parent = doc.Objects.AddBrep(wall)
+            from ring in Arch.Definition.Add(doc, arch)
+            from picked in Products.Accepted(() => doc.Objects.Select(parent))
+            from opened in Macro.Of(WallOpening.Definition).Run(doc).OnMainThread
+            from cut in IO.lift(() => {
+                Assert.True(doc.Objects.FindId(parent).IsHidden);
+                RhinoObject child = Assert.Single(doc.Objects, obj => !obj.IsHidden && obj.Id != ring);
+                Brep pierced = Assert.IsType<Brep>(child.Geometry);
+                Assert.False(pierced.IsPointInside(new Point3d(-5.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
+                Assert.True(pierced.IsPointInside(new Point3d(7.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
+                return child.Id;
+            }).OnMainThread
+            from cleared in IO.lift(() => doc.Objects.UnselectAll())
+            from selected in Products.Accepted(() => doc.Objects.Select(ring))
+            from moved in RhinoHost.Observed(
+                DocumentEvents.ObjectReplaced.In(doc).Choose<Guid>(change => change.Added.Id == cut || change.Deleted.Exists(old => old.Id == cut) ? Some(cut) : None),
+                Products.Script(doc, "! _Move w0,0,0 w2,0,0"), TimeSpan.FromSeconds(10))
+            from recut in IO.lift(() => {
+                Brep remaining = Assert.IsType<Brep>(doc.Objects.FindId(cut).Geometry);
+                Assert.True(remaining.IsPointInside(new Point3d(-5.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
+                Assert.False(remaining.IsPointInside(new Point3d(7.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
+                Assert.Equal(2d, doc.Objects.FindId(ring).Geometry.GetBoundingBox(true).Diagonal.Z, doc.ModelAbsoluteTolerance);
+            }).OnMainThread
+            select recut).Bracket().OnMainThread);
+    }
+
+    [Fact]
+    public async Task AnArchOnAParallelWallCannotCutThisWallOrLeaveAHistoryChild() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        (Guid parent, Guid arch, int start) = await RhinoHost.RunAsync((
+            from wall in use(static () => Brep.CreateFromBox(new BoundingBox(-2d, -1d, -22d, 8d, 10d, -20d)))
+            let id = doc.Objects.AddBrep(wall)
+            let span = ArchSpan.Create(Point3d.Origin, new Point3d(6d, 0d, 0d), Vector3d.ZAxis)
+            from added in Arch.Definition.Add(doc, new Arch(ArchShape.First(ArchType.Semicircular), span))
+            from picked in Products.Accepted(() => doc.Objects.Select(id))
+            select (id, added, RhinoApp.CommandHistoryWindowText.Length)).Bracket().OnMainThread);
+
+        _ = await RhinoHost.RunSafeAsync(Macro.Of(WallOpening.Definition).Run(doc).OnMainThread);
+        await RhinoHost.RunAsync(IO.lift(() => {
+            Assert.Equal(Result.Failure, Command.LastCommandResult);
+            Assert.Contains(ArchReason.WallMissed.Message, RhinoApp.CommandHistoryWindowText[start..], StringComparison.Ordinal);
+            Assert.False(doc.Objects.FindId(parent).IsHidden);
+            Assert.Equal(new[] { parent, arch }.Order(), doc.Objects.Select(static obj => obj.Id).Order());
+            Assert.Empty(doc.GetUndoRecords());
+        }).OnMainThread);
+    }
+
+    [Fact]
+    public async Task ALineAmongRingsRefusesSeparationWithoutLeavingLooseStonesOrDeletingAnArch() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        (Guid left, Guid line, Guid right, int history) = await RhinoHost.RunAsync((
+            from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
+            let shape = ArchShape.First(ArchType.Semicircular)
+            let ring = new ArchRing(metre / 2d, metre) { Count = 3 }
+            from first in Arch.Definition.Add(doc, new Arch(shape, ArchSpan.Create(Point3d.Origin, new Point3d(4d * metre, 0d, 0d), Vector3d.ZAxis)) { Ring = Some(ring) })
+            from middle in Arch.Definition.Add(doc, new Arch(shape, ArchSpan.Create(new Point3d(6d * metre, 0d, 0d), new Point3d(10d * metre, 0d, 0d), Vector3d.ZAxis)))
+            from last in Arch.Definition.Add(doc, new Arch(shape, ArchSpan.Create(new Point3d(12d * metre, 0d, 0d), new Point3d(16d * metre, 0d, 0d), Vector3d.ZAxis)) { Ring = Some(ring) })
+            from selected in Products.Accepted(() => doc.Objects.Select(first) && doc.Objects.Select(middle) && doc.Objects.Select(last))
+            select (first, middle, last, RhinoApp.CommandHistoryWindowText.Length)).OnMainThread);
+
+        _ = await RhinoHost.RunSafeAsync(Macro.Of(ArchEditing.Stones).Run(doc).OnMainThread);
+        await RhinoHost.RunAsync(IO.lift(() => {
+            Assert.Equal(new[] { left, line, right }.Order(), doc.Objects.Select(static obj => obj.Id).Order());
+            Assert.All(doc.Objects, static obj => Assert.True(Arch.Definition.State(obj).IsSucc));
+            Assert.Equal(Result.Failure, Command.LastCommandResult);
+            Assert.Empty(doc.GetUndoRecords());
+            Assert.Contains(ArchReason.Line.Message, RhinoApp.CommandHistoryWindowText[history..], StringComparison.Ordinal);
+        }).OnMainThread);
+    }
+
+    [Fact]
+    public async Task SeparatingStonesNumbersTheGroupFromTheLeftAndUndoRestoresTheEditableRing() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync((
+            from metre in IO.lift(() => LengthUnit.Scale(in LengthUnit.Meters, doc.ModelUnits))
+            let span = ArchSpan.Create(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis)
+            let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, KeyProjection = metre }) }
+            from id in Arch.Definition.Add(doc, arch)
+            from selected in Products.Accepted(() => doc.Objects.Select(id))
+            from separated in Macro.Of(ArchEditing.Stones).Run(doc).OnMainThread
+            from numbered in IO.lift(() => {
+                Assert.Null(doc.Objects.FindId(id));
+                RhinoObject[] stones = [.. doc.Objects.OrderBy(static stone => stone.Geometry.GetBoundingBox(true).Center.X)];
+                Assert.Equal(5, stones.Length);
+                Assert.Single(stones.Select(static stone => Assert.Single(stone.GetGroupList())).Distinct());
+                Assert.All(stones, (stone, index) => {
+                    Assert.Equal((index + 1).ToString(CultureInfo.InvariantCulture), stone.Attributes.Name);
+                    Brep block = Assert.IsType<Brep>(stone.Geometry);
+                    Assert.True(block.IsSolid);
+                    double area = (index is 2 ? 4d : 11d / 12d) * double.Pi * metre * metre;
+                    double volume = block.GetVolume();
+                    Assert.Equal(area * metre / 2d, volume, area * doc.ModelAbsoluteTolerance);
+                    string label = Localization.FormatVolume(volume, doc.ModelUnits.ToUnitSystem(out double _), doc.DimStyles.Current, alternate: false);
+                    Assert.Equal(label, stone.Attributes.GetUserString(nameof(VolumeMassProperties.Volume)));
+                    Assert.True(Arch.Definition.State(stone).IsFail);
+                });
+            }).OnMainThread
+            from undone in UndoRecords.Undo(doc).OnMainThread
+            from restored in IO.lift(() => {
+                RhinoObject original = Assert.Single(doc.Objects);
+                Assert.Equal(id, original.Id);
+                Arch recovered = Arch.Definition.State(original).ThrowIfFail();
+                Assert.Equal(arch.Ring, recovered.Ring);
+                Assert.Equal(7d * metre, original.Geometry.GetBoundingBox(true).Max.Y, doc.ModelAbsoluteTolerance);
+            }).OnMainThread
+            select restored).OnMainThread);
+    }
+}
