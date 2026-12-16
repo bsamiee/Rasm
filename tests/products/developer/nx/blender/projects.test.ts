@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import blender from '@rasm/nx-blender';
 import { refused } from '@rasm/testing-nx/refused';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Effect, Record, Schema, Struct } from 'effect';
+import { Effect, Formatter, Record, Schema, Struct } from 'effect';
 import { Yaml } from 'effect/encoding';
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
 import { readNxJson } from 'nx/src/config/nx-json';
@@ -14,8 +14,10 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const manifest = (id: string, version = '1.2.3', extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
+const lock = (members: Record.ReadonlyRecord<string, string>, header: readonly string[] = []) =>
+    ['version = 1', ...header, '[manifest]', `members = ${Formatter.formatJson(Record.keys(members))}`, ...Record.collect(members, (name, at) => `[[package]]\nname = "${name}"\nsource = { virtual = "${at}" }`)].join('\n');
 
-const Workflow = Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) })) });
+const Workflow = Schema.Struct({ jobs: Schema.Record(Schema.String, Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), with: Schema.optionalKey(Schema.Struct({ runs: Schema.optionalKey(Schema.String) })), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) })) });
 
 const Published = Schema.Struct({ credentials: Schema.Array(Schema.String), commands: Schema.String.pipe(Schema.Array, Schema.Array) });
 
@@ -28,7 +30,7 @@ describe('@rasm/nx-blender project inference', () => {
         const graph = await workspace
             .write({
                 'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-                'libs/python/blender/uv.lock': ['version = 1', 'required-markers = [', `    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",`, `    "platform_machine == 'x86_64' and sys_platform == 'linux'",`, ']'].join('\n'),
+                'libs/python/blender/uv.lock': lock({ 'rasm-darkroom': '../../../products/apps/blender/darkroom' }, ['required-markers = [', `    "platform_machine == 'arm64' and platform_python_implementation == 'CPython' and sys_platform == 'darwin'",`, `    "platform_machine == 'x86_64' and sys_platform == 'linux'",`, ']']),
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\n',
                 'products/apps/blender/darkroom/blender_manifest.toml': manifest('darkroom', '0.1.0', 'platforms = ["windows-x64"]\n'),
                 'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
@@ -67,13 +69,10 @@ describe('@rasm/nx-blender project inference', () => {
     });
 
     it('discovers 20 glob-matched products across an external uv workspace with zero per-product config and respects exclude patterns', async ({ workspace }) => {
-        const products = Record.fromEntries(
-            Array.from({ length: 20 }, (_, index) => {
-                const slug = `addon_${String(index + 1).padStart(2, '0')}`;
-                return [[`products/apps/blender/${slug}/blender_manifest.toml`, manifest(slug, '0.2.0')] as const, [`products/apps/blender/${slug}/pyproject.toml`, `[project]\nname = "pkg-${slug}"\nversion = "0.2.0"\n`] as const];
-            }).flat(),
-        );
-        const graph = await workspace.write({ 'libs/python/blender/uv.lock': 'version = 1\n', 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\nexclude = ["../../../products/apps/blender/addon_20"]\n', ...products }).graph(blender);
+        const slugs = Array.from({ length: 20 }, (_, index) => `addon_${String(index + 1).padStart(2, '0')}`);
+        const products = Record.fromEntries(slugs.flatMap((slug) => [[`products/apps/blender/${slug}/blender_manifest.toml`, manifest(slug, '0.2.0')] as const, [`products/apps/blender/${slug}/pyproject.toml`, `[project]\nname = "pkg-${slug}"\nversion = "0.2.0"\n`] as const]));
+        const members = Record.fromEntries(slugs.filter((slug) => slug !== 'addon_20').map((slug) => [`pkg-${slug}`, `../../../products/apps/blender/${slug}`] as const));
+        const graph = await workspace.write({ 'libs/python/blender/uv.lock': lock(members), 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\nexclude = ["../../../products/apps/blender/addon_20"]\n', ...products }).graph(blender);
 
         expect(Record.keys(graph.nodes).filter((name) => name.startsWith('pkg-addon_'))).toHaveLength(20);
         expect(graph.nodes['pkg-addon_01']?.data.targets?.['pack']?.options).toMatchObject({ workspace: 'libs/python/blender' });
@@ -84,7 +83,7 @@ describe('@rasm/nx-blender project inference', () => {
     it('detects probe extensions from co-located test/bench scripts, records metadata.host without unapproved tags, and suppresses release, attach, install, and publish', async ({ workspace }) => {
         workspace.write({
             'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-            'libs/python/blender/uv.lock': 'version = 1\n',
+            'libs/python/blender/uv.lock': lock({ 'rasm-extension-tests': '../../../tests/libs/python/blender/extension' }),
             'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../tests/libs/python/blender/*"]\n',
             'tests/libs/python/blender/extension/blender_manifest.toml': manifest('rasm_extension_tests', '0.1.0'),
             'tests/libs/python/blender/extension/pyproject.toml': '[project]\nname = "rasm-extension-tests"\nversion = "0.1.0"\n',
@@ -125,7 +124,14 @@ describe('@rasm/nx-blender project inference', () => {
     it('infers mirrored and explicit external host test suites wired to their owning extension pack target', async ({ workspace }) => {
         const graph = await workspace
             .write({
-                'libs/python/blender/uv.lock': 'version = 1\n',
+                'libs/python/blender/uv.lock': lock({
+                    'rasm-darkroom': '../../../products/apps/blender/darkroom',
+                    'rasm-darkroom-tests': '../../../tests/products/apps/blender/darkroom',
+                    'rasm-bench-darkroom': '../../../tests/benchmarks/python/blender/darkroom',
+                    'rasm-blender-bench': '../../../tests/benchmarks/python/blender/extension',
+                    'rasm-blender-host': '../../../tests/support/python/blender_host',
+                    'darkroom-tests': '../../../custom-suite',
+                }),
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/benchmarks/python/blender/*", "../../../tests/support/python/blender_host", "../../../custom-suite"]\n',
                 'products/apps/blender/darkroom/blender_manifest.toml': manifest('darkroom', '0.1.0'),
                 'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
@@ -203,7 +209,7 @@ describe('@rasm/nx-blender project inference', () => {
         const workflowVars = new Set(
             Record.values(jobs)
                 .flatMap(({ steps }) => steps)
-                .filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/v.test(run))
+                .filter((step) => [step.run, step.with?.runs].some((command) => command !== undefined && /\bnx run-many --targets=nx-release-publish\b/v.test(command)))
                 .flatMap(({ env = {} }) => Record.keys(env)),
         );
         const graph = await workspace

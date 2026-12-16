@@ -17,6 +17,8 @@ const BASE_FILES = {
     'tools/main.spec.py': 'VALUE = 1\n',
 };
 
+const darkroomLock = (version: number) => `version = ${version}\n[manifest]\nmembers = ["rasm-darkroom"]\n[[package]]\nname = "rasm-darkroom"\nsource = { virtual = "../../../products/apps/blender/darkroom" }\n`;
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/nx-blender task hashing', () => {
@@ -28,12 +30,12 @@ describe('@rasm/nx-blender task hashing', () => {
             project: 'rasm-darkroom',
             target: 'pack',
             base: {
-                'libs/python/blender/uv.lock': 'version = 1\n',
+                'libs/python/blender/uv.lock': darkroomLock(1),
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*"]\n',
                 'products/apps/blender/darkroom/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "darkroom"\nversion = "0.1.0"\n',
                 'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
             },
-            edited: { 'libs/python/blender/uv.lock': 'version = 2\n' },
+            edited: { 'libs/python/blender/uv.lock': darkroomLock(2) },
             changes: true,
         },
         { case: 'check target ignores unrelated uv.lock edit', project: 'marker_tools', target: 'check', base: {}, edited: { 'uv.lock': 'version = 2\n' }, changes: false },

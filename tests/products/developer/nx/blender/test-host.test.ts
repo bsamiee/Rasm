@@ -7,7 +7,7 @@ import { decodeBlenderBenchmark } from '@rasm/nx-blender/executors/test-host/dec
 import { testHost } from '@rasm/nx-blender/executors/test-host/executor';
 import { refused } from '@rasm/testing-nx/refused';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Effect, Formatter } from 'effect';
+import { Effect, Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
@@ -22,6 +22,7 @@ const BENCH_VERDICT = { blender_version: '5.4.0', blender_build_hash: '51d3ae372
 const PEAK_BYTES = 134_742_016;
 
 const manifest = (id: string, version: string, extra = '') => `schema_version = "1.0.0"\nid = "${id}"\nversion = "${version}"\n${extra}`;
+const lock = (members: Record.ReadonlyRecord<string, string>) => ['version = 1', '[manifest]', `members = ${Formatter.formatJson(Record.keys(members))}`, ...Record.collect(members, (name, at) => `[[package]]\nname = "${name}"\nsource = { virtual = "${at}" }`)].join('\n');
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -30,7 +31,12 @@ const setupSuite = async (workspace: Workspace) => {
         .install(PLUGIN_MANIFEST)
         .write({
             '.gitignore': 'node_modules\n.bin\n.artifacts\n',
-            'libs/python/blender/uv.lock': 'version = 1\n',
+            'libs/python/blender/uv.lock': lock({
+                'rasm-darkroom': '../../../products/apps/blender/darkroom',
+                'rasm-darkroom-tests': '../../../tests/products/apps/blender/darkroom',
+                'rasm-bench-darkroom': '../../../tests/benchmarks/python/blender/darkroom',
+                'rasm-blender-host': '../../../tests/support/python/blender_host',
+            }),
             'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/benchmarks/python/blender/*", "../../../tests/support/python/blender_host"]\n',
             'tests/support/python/blender_host/project.json': '{ "name": "rasm-blender-host" }',
             'tests/support/python/blender_host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "rasm.blender_host.runner:main"\n',
@@ -124,7 +130,7 @@ describe('@rasm/nx-blender:test-host', () => {
             .install(PLUGIN_MANIFEST)
             .write({
                 '.gitignore': 'node_modules\n.bin\n.artifacts\n',
-                'libs/python/blender/uv.lock': 'version = 1\n',
+                'libs/python/blender/uv.lock': lock({ 'probe-tests': '../../../tests/libs/python/blender/extension', 'rasm-blender-host': '../../../tests/support/python/blender_host' }),
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../tests/libs/python/blender/*", "../../../tests/support/python/blender_host"]\n',
                 'tests/support/python/blender_host/project.json': '{ "name": "rasm-blender-host" }',
                 'tests/support/python/blender_host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "rasm.blender_host.runner:main"\n',
@@ -146,7 +152,7 @@ describe('@rasm/nx-blender:test-host', () => {
             .install(PLUGIN_MANIFEST)
             .write({
                 '.gitignore': 'node_modules\n.bin\n.artifacts\n',
-                'libs/python/blender/uv.lock': 'version = 1\n',
+                'libs/python/blender/uv.lock': lock({ 'rasm-darkroom': '../../../products/apps/blender/darkroom', 'rasm-darkroom-tests': '../../../tests/products/apps/blender/darkroom', 'rasm-blender-host': '../../../tests/support/python/blender_host' }),
                 'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/products/apps/blender/*", "../../../tests/support/python/blender_host"]\n',
                 'tests/support/python/blender_host/project.json': '{ "name": "rasm-blender-host" }',
                 'tests/support/python/blender_host/pyproject.toml': '[project]\nname = "rasm-blender-host"\nversion = "0.1.0"\n[project.scripts]\nrasm-blender-pytest = "rasm.blender_host.runner:main"\n',

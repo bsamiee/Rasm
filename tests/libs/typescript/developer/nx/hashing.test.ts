@@ -110,7 +110,7 @@ describe('executor inputs', () => {
     });
 
     it.for([
-        { case: 'installed from outside the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [fileURLToPath(import.meta.resolve('@rasm/nx/package.json'))], externalDependencies: [manifest.name] },
+        { case: 'linked from outside the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [fileURLToPath(import.meta.resolve('@rasm/nx/package.json'))] },
         { case: 'installed in node_modules with a project.json', base: { 'node_modules/@fixture/runner/package.json': '{ "name": "@fixture/runner", "version": "1.0.0" }', 'node_modules/@fixture/runner/project.json': '{}' }, executor: '@fixture/runner:run', installed: [], externalDependencies: ['@fixture/runner'] },
         { case: 'held by no workspace member', base: { 'package.json': '{ "name": "repo", "private": true, "workspaces": ["app"] }' }, executor: '@fixture/runner:run', installed: ['tools/runner/package.json'] },
         { case: 'available in the host process but absent from the workspace', base: {}, executor: `${manifest.name}:clean`, installed: [] },

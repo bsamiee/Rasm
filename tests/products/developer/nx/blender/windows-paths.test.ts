@@ -14,7 +14,14 @@ vi.mock(import('node:path'), async (actual) => {
 
 const FILES = {
     'nx.json': '{ "release": { "projects": ["tag:release"], "projectsRelationship": "independent" } }',
-    'libs/python/blender/uv.lock': 'version = 1\n',
+    'libs/python/blender/uv.lock': [
+        'version = 1',
+        '[manifest]',
+        'members = ["rasm-darkroom", "rasm-darkroom-tests", "rasm-extension-tests"]',
+        '[[package]]\nname = "rasm-darkroom"\nsource = { virtual = "../../../products/apps/blender/darkroom" }',
+        '[[package]]\nname = "rasm-darkroom-tests"\nsource = { virtual = "../../../tests/products/apps/blender/darkroom" }',
+        '[[package]]\nname = "rasm-extension-tests"\nsource = { virtual = "../../../tests/libs/python/blender/extension" }',
+    ].join('\n'),
     'libs/python/blender/pyproject.toml': '[tool.uv.workspace]\nmembers = ["../../../products/apps/blender/*", "../../../tests/libs/python/blender/*", "../../../tests/products/apps/blender/*"]\n',
     'products/apps/blender/darkroom/blender_manifest.toml': 'schema_version = "1.0.0"\nid = "darkroom"\nversion = "0.1.0"\n',
     'products/apps/blender/darkroom/pyproject.toml': '[project]\nname = "rasm-darkroom"\nversion = "0.1.0"\n',
