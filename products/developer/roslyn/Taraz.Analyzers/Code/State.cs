@@ -518,7 +518,7 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
             ImmutableArray<(IArgumentOperation Argument, ISymbol Called)> retried = [.. Effects.Retried(found)];
             if (CallGraph.s_kinds.Contains(found.Kind)) _graph.See(found, analysis);
 
-            if (Effects.Classified(found, analysis) is { } effect) _effects.GetOrAdd(CallGraph.Caller(found, analysis), static _ => new()).Enqueue(effect);
+            if (Effects.Classified(found, analysis) is { } effect) Held(CallGraph.Caller(found, analysis)).Enqueue(effect);
 
             foreach ((IArgumentOperation argument, ISymbol called) in retried.Where(static row => row.Argument.Parameter?.Type.TypeKind is TypeKind.Delegate))
                 _retried.Enqueue((argument.Syntax.GetLocation(), Label(called), [.. _graph.Targets(argument.Value, analysis)]));
@@ -547,7 +547,7 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
                 .Concat(_graph.Reached([root], Sourced, Effects.Mutations.Defers)
                     .Where(row => row.Bodies.Any(body => Held(body).Any(effect => effect.Leaves(body, root)))).Select(static row => row.Site));
 
-        private IEnumerable<Effect> Held(ISymbol body) => _effects.TryGetValue(body, out ConcurrentQueue<Effect>? held) ? held : [];
+        private ConcurrentQueue<Effect> Held(ISymbol body) => _effects.GetOrAdd(body, static _ => new());
     }
 }
 
