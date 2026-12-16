@@ -168,7 +168,6 @@ pub enum PdfError {
     }))]
     Configuration(ConfigurationError),
     #[error("{}", match .0 {
-        LoadPdfError::Decryption(DecryptionError::MissingIDEntry) => "encrypted document lacks its file identifier",
         LoadPdfError::Decryption(DecryptionError::PasswordProtected) => "document opens only with its password",
         LoadPdfError::Decryption(DecryptionError::InvalidEncryption) => "document encryption dictionary is malformed",
         LoadPdfError::Decryption(DecryptionError::UnsupportedAlgorithm) => "document encryption uses an unsupported algorithm",
