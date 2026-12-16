@@ -40,10 +40,8 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
         from queue in RenderQueue.Of(run.Document).Read.Bind(static read => IO.lift(read.Head.ToFin(Fault.Of(DarkroomReason.Missing, nameof(RenderQueue)))))
         from capture in new Stages<OutputEdit, OutputCapture>(new OutputEdit(queue.Output, 0), static edit => Prompt.Of(
                 "Output targets", new ValueRequest<Unit>(new Domain<Unit>.Any()), (Entered<Unit> _) => IO.pure<StageStep<OutputEdit, OutputCapture>>(new StageStep<OutputEdit, OutputCapture>.Done(edit.Capture))) with {
-            Options = PromptOptions.Of(OutputEdit.Properties(edit), edit, commit => IO.lift(commit.Change(edit))
-                .Map(StageStep<OutputEdit, OutputCapture> (next) => new StageStep<OutputEdit, OutputCapture>.Next(next) { Undoable = false })),
             Accepts = new() { Nothing = new NothingEntry<StageStep<OutputEdit, OutputCapture>>(None, IO.pure<StageStep<OutputEdit, OutputCapture>>(new StageStep<OutputEdit, OutputCapture>.Done(edit.Capture))) },
-        }) { Commands = OutputEdit.Commands }.Ask(run.Document)
+        }) { Properties = OutputEdit.Properties, Commands = OutputEdit.Commands }.Ask(run.Document)
         from written in RenderQueue.Of(run.Document).Write(new Commit<RenderQueue>(nameof(RenderQueue.Output), held => held with { Output = capture }))
         select written));
 }
@@ -56,22 +54,21 @@ internal sealed record OutputEdit(OutputCapture Capture, int Current) {
 
     // --- [ROWS]
 
-    public static Seq<Property<OutputEdit>> Properties(OutputEdit edit)
-        => [
-            Property.Of(static (OutputEdit held) => held.Capture.Folder),
-            Property.Of(static (OutputEdit held) => held.Capture.Stem),
-            Property.Of(static (OutputEdit held) => held.Capture.Overwrite),
-            .. edit.Target.ToSeq().Bind(static target => target switch {
-                OutputTarget.Png => Lifted<OutputTarget.Png>(),
-                OutputTarget.Tiff => Lifted<OutputTarget.Tiff>(),
-                OutputTarget.Exr => Lifted<OutputTarget.Exr>(),
-                OutputTarget.Dng => Lifted<OutputTarget.Dng>(),
-                OutputTarget.Layered => Lifted<OutputTarget.Layered>(),
-                OutputTarget.Jpeg => Lifted<OutputTarget.Jpeg>(),
-                OutputTarget.Bmp => Lifted<OutputTarget.Bmp>(),
-                OutputTarget.Targa => Lifted<OutputTarget.Targa>(),
-            }),
-        ];
+    public static Func<OutputEdit, Seq<Property<OutputEdit>>> Properties { get; } = static edit => [
+        Property.Of(static (OutputEdit held) => held.Capture.Folder),
+        Property.Of(static (OutputEdit held) => held.Capture.Stem),
+        Property.Of(static (OutputEdit held) => held.Capture.Overwrite),
+        .. edit.Target.ToSeq().Bind(static target => target switch {
+            OutputTarget.Png => Lifted<OutputTarget.Png>(),
+            OutputTarget.Tiff => Lifted<OutputTarget.Tiff>(),
+            OutputTarget.Exr => Lifted<OutputTarget.Exr>(),
+            OutputTarget.Dng => Lifted<OutputTarget.Dng>(),
+            OutputTarget.Layered => Lifted<OutputTarget.Layered>(),
+            OutputTarget.Jpeg => Lifted<OutputTarget.Jpeg>(),
+            OutputTarget.Bmp => Lifted<OutputTarget.Bmp>(),
+            OutputTarget.Targa => Lifted<OutputTarget.Targa>(),
+        }),
+    ];
 
     public static Seq<Command<OutputEdit>> Commands { get; } = [
         new Offer<OutputEdit, OutputTarget>(static _ => OutputTarget.Offered, static (edit, target) => new OutputEdit(edit.Capture.Added(target), edit.Capture.Targets.Count)) {

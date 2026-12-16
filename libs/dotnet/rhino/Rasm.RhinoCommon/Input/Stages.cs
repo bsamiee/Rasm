@@ -18,8 +18,16 @@ public closed record StageStep<TState, T> {
     public sealed record Done(T Value) : StageStep<TState, T>;
 }
 
+public readonly union StageProperties<TState>(Seq<Property<TState>>, Func<TState, Seq<Property<TState>>>) where TState : notnull {
+    public Seq<Property<TState>> Read(TState state)
+        => this switch {
+            Seq<Property<TState>> held => held,
+            Func<TState, Seq<Property<TState>>> read => read(state),
+        };
+}
+
 public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageStep<TState, T>>> Prompt) where TState : notnull {
-    public Seq<Property<TState>> Properties { get; init; }
+    public StageProperties<TState> Properties { get; init; } = Seq<Property<TState>>.Empty;
     public Seq<Command<TState>> Commands { get; init; }
     public Func<TState, Commit<TState>, IO<StageStep<TState, T>>> Changed { get; init; } =
         static (state, commit) => IO.lift(commit.Change(state)).Map(StageStep<TState, T> (next) => new StageStep<TState, T>.Next(next) { Undoable = false });
@@ -40,13 +48,13 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
 
     private Prompt<StageStep<TState, T>> Prompted(Prompt<StageStep<TState, T>> asked, TState current, Option<StageStep<TState, T>.Next> back)
         => asked with {
-            Options = Conversions.Present(!Properties.IsEmpty || !Commands.IsEmpty, PromptOptions.Of<TState, StageStep<TState, T>>(
-                    Properties,
-                    current,
-                    commit => Changed(current, commit),
-                    Commands))
-                .Map(made => made with { Rows = asked.Options.ToSeq().Bind(static held => held.Rows) + made.Rows })
-                || asked.Options,
+            Options = (Properties.Read(current), Commands) switch {
+                ([], []) => asked.Options,
+                (var properties, var commands) => Some(new PromptOptions<StageStep<TState, T>> {
+                    Rows = asked.Options.ToSeq().Bind(static held => held.Rows)
+                        + PromptOptions.Of<TState, StageStep<TState, T>>(properties, current, commit => Changed(current, commit), commands).Rows,
+                }),
+            },
             Accepts = asked.Accepts with {
                 Undo = asked.Accepts.Undo || back.Map(static held => IO.pure<StageStep<TState, T>>(held)),
                 Refused = asked.Accepts.Refused || Some<Func<Error, IO<StageStep<TState, T>>>>(static reason => IO.pure<StageStep<TState, T>>(new StageStep<TState, T>.Retry(reason))),
