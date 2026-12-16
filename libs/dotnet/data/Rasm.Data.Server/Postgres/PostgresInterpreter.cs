@@ -80,17 +80,19 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             Some(IsolationLevel.ReadCommitted),
             scope);
 
-    internal Fin<IO<IO<T>>> Locked<T>(Func<DataConnection, NpgsqlConnection, IO<T>> run, Option<Scope> scope = default)
+    internal Fin<IO<IO<T>>> Locked<T>(Func<DataConnection, Instant, IO<T>> run, Option<Scope> scope = default)
         => Session(
             SqlAccess.Direct,
-            (db, _) =>
+            (db, at) =>
+                from backend in IO.liftAsync(env => db.ExecuteAsync<int>("SELECT pg_backend_pid()", env.Token))
+                let connection = (NpgsqlConnection)db.OpenDbConnection()
+                from direct in guard<Error>(backend == connection.ProcessID, static () => Fault.Of(DataReason.Unsupported, "pooler in place of a server session on the direct connection"))
                 from bounded in IO.liftAsync(env => db.ExecuteAsync(
                     $"SET lock_timeout = '{Milliseconds(Sources.Address.Limits.Lock)}'; SET statement_timeout = 0; SET transaction_timeout = 0",
                     env.Token))
-                let connection = (NpgsqlConnection)db.OpenDbConnection()
                 let key = unchecked((int)(uint)(ContentKeys.Of("schema", hash => hash.Text(Sources.Address.DatabaseSchema)) & uint.MaxValue))
                 from locked in IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit())
-                from value in run(db, connection).Ensuring(IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit()))
+                from value in run(db, at).Ensuring(IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit()))
                 select value,
             scope: scope);
 
@@ -112,7 +114,41 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
     // --- [SCHEMA]
 
     protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
-        => PostgresSchema.Reconcile(Sources, mode).Bind(reconcile => Locked((_, connection) => reconcile(connection)));
+        => PostgresSchema.Reconcile(Sources, mode).Bind(reconcile => Locked((db, at) => reconcile((NpgsqlConnection)db.OpenDbConnection(), at)));
+
+    protected override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention)
+        => PostgresSchema.Upkeep(Sources, retention)
+            .Bind(upkeep => Locked((db, at) =>
+                from cleared in Cleared<NpgsqlTid>(db, at, RowId, mode, retention)
+                from done in upkeep(at).Chores.MapM(chore => Worked(db, mode, chore.Step, chore.Found))
+                from found in upkeep(at).Checks.MapM(check => Checked(db, check.Observers, check.Found))
+                select cleared + done.Flatten() + found.Flatten()))
+            .Map(static stage => stage | @catch(
+                DataReason.Unsupported.IsCauseOf,
+                static error => IO.pure(IO.pure(Seq<MaintenanceStep>(new MaintenanceStep.Finding(nameof(PostgresConnections.Direct), error.Message))))));
+
+    private static IO<Seq<TRow>> Found<TRow>(DataConnection db, Seq<string> queries)
+        => queries.IsEmpty
+            ? IO.pure(Seq<TRow>())
+            : IO.liftAsync(env => db.QueryToArrayAsync<TRow>(
+                    $"SELECT * FROM ({string.Join(" UNION ALL ", queries)}) AS found({string.Join(", ", typeof(TRow).GetProperties().Select(static column => PostgresSources.Quote(column.Name)))})",
+                    env.Token))
+                .Map(static rows => toSeq(rows));
+
+    private static IO<Seq<MaintenanceStep>> Worked(DataConnection db, MaintenanceMode mode, Func<Chore, MaintenanceStep> step, Seq<string> queries)
+        => Found<Chore>(db, queries).Bind(rows => rows.MapM(row => mode switch {
+            MaintenanceMode.Inspect => IO.pure(step(row)),
+            MaintenanceMode.Apply => IO.liftAsync(env => db.ExecuteAsync(row.Statement, env.Token)).Map(_ => step(row)) | @catch(
+                static error => error.HasException<PostgresException>(),
+                error => IO.pure<MaintenanceStep>(new MaintenanceStep.Finding(row.Subject, error.Message, row.Statement))),
+        }));
+
+    private IO<Seq<MaintenanceStep>> Checked(DataConnection direct, Seq<SqlAccess> observers, Seq<string> queries)
+        => observers
+            .MapM(access => access is SqlAccess.Direct ? Found<Finding>(direct, queries) : Opened(access, None, db => Found<Finding>(db, queries)))
+            .Map(static seen => seen.Tail
+                .Fold(seen[0], static (held, other) => held.Filter(row => other.Exists(same => string.Equals(same.Subject, row.Subject, StringComparison.Ordinal))))
+                .Map<MaintenanceStep>(static row => new MaintenanceStep.Finding(row.Subject, row.Reason, Optional(row.Remedy))));
 
     // --- [EVENTS]
 
@@ -331,11 +367,37 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix) => IO.pure(IO.pure(Sources.Notices.Heard(channel, prefix)));
 
+    protected override Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels) {
+        string slot = PostgresSources.Slot(Sources.Address, subscriber);
+        IO<Unit> prepared = Opened(SqlAccess.Direct, None, db => IO.liftAsync(env => db.ExecuteAsync(
+                "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = @slot AND invalidation_reason IS NOT NULL",
+                new { slot },
+                env.Token))
+            .Bind(_ => IO.liftAsync(env => db.ExecuteAsync(
+                """
+                WITH started AS MATERIALIZED (
+                    SELECT pg_create_logical_replication_slot(@slot, 'pgoutput', false, false, true) WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = @slot))
+                SELECT pg_logical_emit_message(true, @slot, '') FROM started
+                """,
+                new { slot },
+                env.Token).ToUnit())));
+        return IO.pure(IO.pure(new Source<Option<ChangeNotice>>(SourceT
+                .liftIO<IO, Atom<Option<PostgresFeed>>>(PostgresFeed.Held)
+                .Bind(open => SourceT.foreverM(PostgresFeed
+                    .Next(open, prepared, Sources.Replication(subscriber), PostgresSources.Channel(Sources.Address), slot, Now)
+                    .MapFail(Faulted))))
+            .Map(found => found.ToSeq().Bind(notice => channels
+                .Filter(channel => notice.Channel.Length is 0 || string.Equals(channel, notice.Channel, StringComparison.Ordinal))
+                .Map(channel => notice with { Channel = channel })))
+            .Filter(static heard => !heard.IsEmpty)
+            .Bind(static heard => heard.Map(Source.pure).Aggregate(static (first, second) => first + second))));
+    }
+
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
         => Session(SqlAccess.Write, (db, _) => IO
             .liftAsync(env => db.ExecuteAsync(
-                "SELECT pg_notify(@channel, @payload)",
-                new { channel = PostgresSources.Published(Sources.Address), payload = PostgresListener.Written(channel, message) },
+                "SELECT pg_notify(@channel, @payload), CASE WHEN current_setting('effective_wal_level') = 'logical' THEN pg_logical_emit_message(true, @channel, @payload) END",
+                new { channel = PostgresSources.Channel(Sources.Address), payload = PostgresListener.Written(channel, message) },
                 env.Token))
             .Map(static _ => Option<long>.None));
 

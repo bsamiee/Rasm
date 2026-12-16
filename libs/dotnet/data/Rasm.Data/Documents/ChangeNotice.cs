@@ -22,6 +22,14 @@ public sealed record ChangeNotice(string Channel, string Key, ChangeKind Kind, O
             .Unless(scope.IsNone, DataReason.Unsupported, (Channel: channel, Scope: scope))
             .Bind(_ => target.Watch(channel, prefix)));
 
+    public static Op<Source<ChangeNotice>> Follow(string subscriber, Seq<string> channels)
+        => new Planned<Source<ChangeNotice>>(Idempotent: true, (target, scope) => (
+                Fault.Unless(scope.IsNone, DataReason.Unsupported, (Subscriber: subscriber, Scope: scope)),
+                Fault.Unless(!string.IsNullOrWhiteSpace(subscriber) && !channels.IsEmpty, DataReason.Invalid, (Subscriber: subscriber, Channels: channels)))
+            .Apply(static (_, _) => unit)
+            .As()
+            .Bind(_ => target.Follow(subscriber, channels)));
+
     public static Op<Option<long>> Publish(string channel, string message) => new Planned<Option<long>>(Idempotent: false, (target, _) => target.Publish(channel, message));
 
     public static IO<LiveView<T>> Bind<T>(Store store, Op<Seq<T>> read, string channel, Func<T, string> keyOf, Func<T, Op<Unit>> write, Option<string> prefix = default)

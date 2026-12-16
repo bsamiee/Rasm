@@ -29,8 +29,8 @@ public abstract record StoreAddress {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class Store : IAsyncDisposable {
-    private static readonly Func<Error, bool> s_transient = static error => toSeq(error.AsIterable())
-        .Exists(static leaf => Seq(DataReason.Contended, DataReason.Unavailable, DataReason.Throttled).Exists(reason => reason.IsCauseOf(leaf)));
+    private static readonly Func<Error, bool> s_contended = Caused(DataReason.Contended);
+    private static readonly Func<Error, bool> s_transient = Caused(DataReason.Contended, DataReason.Unavailable, DataReason.Throttled);
 
     private readonly Option<ExecutionPolicy> _policy;
     private readonly Option<Scope> _ambient;
@@ -45,10 +45,14 @@ public sealed class Store : IAsyncDisposable {
         => _policy.Fold(
             IO.lift(() => op.Plan(Interpreter, _ambient)).Flatten().Flatten(),
             (effect, policy) => policy.Trace.Fold(
-                policy.Retry.Filter(_ => op.IsIdempotent && _ambient.IsNone).Fold(effect, (once, schedule) => once.RetryWhile(schedule, policy.RetryWhen.IfNone(s_transient))),
+                policy.Retry.Filter(_ => _ambient.IsNone).Fold(effect, (once, schedule) => once.RetryWhile(
+                    schedule,
+                    error => (op.IsAtomic && s_contended(error)) || (op.IsIdempotent && policy.RetryWhen.IfNone(s_transient)(error)))),
                 static (retried, source) => source.Span($"{nameof(Store)}.{nameof(Run)}", retried, ActivityKind.Client)));
 
     public ValueTask DisposeAsync() => _ambient.IsNone ? Interpreter.DisposeAsync() : ValueTask.CompletedTask;
+
+    private static Func<Error, bool> Caused(params Seq<DataReason> reasons) => error => toSeq(error.AsIterable()).Exists(leaf => reasons.Exists(reason => reason.IsCauseOf(leaf)));
 }
 
 public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
@@ -118,7 +122,7 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     protected internal virtual Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope) where TRow : class
         => Fault
             .Unless(
-                mode is WriteMode.Insert or WriteMode.BulkCopy || Mapping.GetEntityDescriptor(typeof(TRow)).Columns.Any(static column => column.IsPrimaryKey),
+                mode is WriteMode.Insert or WriteMode.BulkCopy || Mapping.GetEntityDescriptor(typeof(TRow)).Columns.Any(column => column.IsPrimaryKey && !(column.IsIdentity && mode is WriteMode.Upsert)),
                 DataReason.Invalid,
                 (Row: typeof(TRow), Mode: mode))
             .Bind(_ => Connected(SqlAccess.Write, Some(IsolationLevel.ReadCommitted), scope, db => rows.IsEmpty ? IO.pure(0L) : Written(db, mode, rows)));
@@ -142,6 +146,8 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
             db => Statement(typeof(TRow), token => db.GetTable<TRow>().Where(predicate).DeleteAsync(token)).Map(static count => (long)count)));
 
     protected internal virtual Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => Refused();
+
+    protected internal virtual Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention) => Refused();
 
     internal virtual Fin<IO<IO<T>>> Connected<T>(SqlAccess access, Option<IsolationLevel> isolation, Option<Scope> scope, Func<DataConnection, IO<T>> body)
         => Connection(scope).Map(open => (scope.IsSome ? open.Bind(body) : useAsync(open).Bind(body).Bracket()).Staged());
@@ -232,6 +238,8 @@ public abstract class StoreInterpreter(IO<Instant> now) : IAsyncDisposable {
     // --- [NOTICES]
 
     protected internal virtual Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix) => Refused();
+
+    protected internal virtual Fin<IO<IO<Source<ChangeNotice>>>> Follow(string subscriber, Seq<string> channels) => Refused();
 
     protected internal virtual Fin<IO<IO<Option<long>>>> Publish(string channel, string message) => Refused();
 }

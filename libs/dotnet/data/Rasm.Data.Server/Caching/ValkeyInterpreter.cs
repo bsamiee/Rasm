@@ -182,7 +182,7 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
             from sent in IO.lift(() => through.HashFieldSetAndSetExpiryAsync(
                 stored,
                 [
-                    .. s_document.Zip<RedisValue, RedisValue, HashEntry>(
+                    .. s_document.Zip(
                         [revision.To(), ticks, content.Bytes.Length, version.Map(static held => (RedisValue)held).IfNone(RedisValue.EmptyString), content.Kind.Key, content.Bytes],
                         static (name, value) => new HashEntry(name, value)),
                 ],

@@ -234,6 +234,7 @@ internal static class RemoteHooks {
     internal static RemoteHook<(string Keyspace, Option<string> Prefix, Option<int> Limit), Seq<string>> ScanValues { get; } = new(nameof(StoreInterpreter.ScanValues));
     internal static RemoteHook<(WriteMode Mode, Seq<EncodedBytes> Rows), long> WriteRows { get; } = new(nameof(StoreInterpreter.WriteRows));
     internal static RemoteHook<SchemaMode, Seq<SchemaStep>> Reconcile { get; } = new(nameof(StoreInterpreter.Reconcile));
+    internal static RemoteHook<(MaintenanceMode Mode, Retention Retention), Seq<MaintenanceStep>> Maintain { get; } = new(nameof(StoreInterpreter.Maintain));
     internal static RemoteHook<(StreamKey Stream, Seq<EncodedBytes> Events, Option<Precondition> When, Seq<(string Kind, string Value)> Tags), StreamReceipt> AppendEvents { get; } =
         new(nameof(StoreInterpreter.AppendEvents));
     internal static RemoteHook<(Option<StreamKey> Stream, Seq<(string Kind, string Value)> Tags, long FromSequence, Option<int> Limit), Seq<RecordedEvent<EncodedBytes>>> ReadEvents { get; } =
@@ -274,6 +275,7 @@ internal static class RemoteHooks {
         RemoveValue.Served(static (target, arguments, _) => target.RemoveValue(arguments.Keyspace, arguments.Key, arguments.When)),
         ScanValues.Served(static (target, arguments, _) => target.ScanValues(arguments.Keyspace, arguments.Prefix, arguments.Limit)),
         Reconcile.Served(static (target, mode, _) => target.Reconcile(mode)),
+        Maintain.Served(static (target, arguments, _) => target.Maintain(arguments.Mode, arguments.Retention)),
         Enqueue.Served(static (target, arguments, _) => target.Enqueue(
             arguments.Queue, arguments.Partition, arguments.Data, arguments.Priority, arguments.MaxAttempts, arguments.Delay, arguments.Dedupe)),
         Lease.Served(static (target, arguments, _) => target.Lease(arguments.Queue, arguments.Worker, arguments.Lease, arguments.Count, arguments.Partition)),

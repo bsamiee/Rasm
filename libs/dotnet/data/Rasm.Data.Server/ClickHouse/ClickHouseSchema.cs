@@ -129,7 +129,7 @@ file sealed class TableReader(ClickHouseDatabase database) : EntityReader<(Seq<S
             SchemaSpec<T>.Default { Column: var column, Expression: var expression } => Some((column.MemberName, $"DEFAULT {expression}")),
             SchemaSpec<T>.Computed { Column: var column, Expression: var expression } => Some((column.MemberName, $"ALIAS {expression}")),
             SchemaSpec<T>.Stored { Column: var column, Expression: var expression } => Some((column.MemberName, $"MATERIALIZED {expression}")),
-            SchemaSpec<T>.Traffic or SchemaSpec<T>.Index or SchemaSpec<T>.TemporalUnique or SchemaSpec<T>.Bm25 or SchemaSpec<T>.Vector or SchemaSpec<T>.Check or SchemaSpec<T>.ForeignKey => None,
+            SchemaSpec<T>.Traffic or SchemaSpec<T>.Index or SchemaSpec<T>.Statistics or SchemaSpec<T>.Notices or SchemaSpec<T>.Partitioned or SchemaSpec<T>.TemporalUnique or SchemaSpec<T>.Bm25 or SchemaSpec<T>.Vector or SchemaSpec<T>.Check or SchemaSpec<T>.ForeignKey => None,
         }));
         Seq<(string Name, Fin<string> Definition)> columns = toSeq(entity.Columns).Map(column => (column.ColumnName, ClickHouseTypes.Named(database.Mapping, column).Map(type => string.Join(' ', Seq(
             Some(type),

@@ -59,6 +59,8 @@ public closed record Scope {
 public abstract record Op<T> : K<Op, T> {
     protected internal virtual bool IsIdempotent => false;
 
+    protected internal virtual bool IsAtomic => true;
+
     protected internal abstract Fin<IO<IO<T>>> Plan(StoreInterpreter target, Option<Scope> scope);
 
     public Op<TOut> Map<TOut>(Func<T, TOut> map) => Op.Map(map, this).As();
@@ -69,7 +71,7 @@ public abstract record Op<T> : K<Op, T> {
                 target.Accepts(scope),
                 Plan(target, Some(scope)))
             .Apply((_, _, _) => target.RunScope(scope, scoped => Plan(scoped, Some(scope))).Staged())
-            .As());
+            .As()) { Atomic = IsAtomic || scope is not Scope.Batch };
 }
 
 public sealed record EngineOp<TEngine, T>(bool Idempotent, Func<TEngine, Option<Scope>, Fin<IO<IO<T>>>> Planner) : Op<T> where TEngine : StoreInterpreter {
@@ -80,7 +82,11 @@ public sealed record EngineOp<TEngine, T>(bool Idempotent, Func<TEngine, Option<
 }
 
 internal sealed record Planned<T>(bool Idempotent, Func<StoreInterpreter, Option<Scope>, Fin<IO<IO<T>>>> Planner) : Op<T> {
+    internal bool Atomic { get; init; } = true;
+
     protected internal override bool IsIdempotent => Idempotent;
+
+    protected internal override bool IsAtomic => Atomic;
 
     protected internal override Fin<IO<IO<T>>> Plan(StoreInterpreter target, Option<Scope> scope) => Planner(target, scope);
 }
@@ -91,7 +97,7 @@ public sealed class Op : Applicative<Op> {
     public static K<Op, TValue> Pure<TValue>(TValue value) => new Planned<TValue>(Idempotent: true, (_, _) => IO.pure(IO.pure(value)));
 
     public static K<Op, TResult> Map<TSource, TResult>(Func<TSource, TResult> f, K<Op, TSource> ma)
-        => new Planned<TResult>(ma.As().IsIdempotent, (target, scope) => ma.As().Plan(target, scope).Map(stage => stage.Map(read => read.Map(f))));
+        => new Planned<TResult>(ma.As().IsIdempotent, (target, scope) => ma.As().Plan(target, scope).Map(stage => stage.Map(read => read.Map(f)))) { Atomic = ma.As().IsAtomic };
 
     public static K<Op, TResult> Apply<TSource, TResult>(K<Op, Func<TSource, TResult>> mf, K<Op, TSource> ma)
         => new Planned<TResult>(mf.As().IsIdempotent && ma.As().IsIdempotent, (target, scope) => (mf.As().Plan(target, scope), ma.As().Plan(target, scope))
@@ -101,7 +107,7 @@ public sealed class Op : Applicative<Op> {
                 select from apply in functionRead
                        from value in argumentRead
                        select apply(value))
-            .As());
+            .As()) { Atomic = mf.As().IsIdempotent && ma.As().IsAtomic };
 
     public static K<Op, TResult> Apply<TSource, TResult>(K<Op, Func<TSource, TResult>> mf, Memo<Op, TSource> ma) => Apply(mf, ma.Value);
 }

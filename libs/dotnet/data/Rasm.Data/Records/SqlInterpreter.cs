@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Data;
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Text;
 using LinqToDB;
@@ -141,9 +142,9 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
 
     public static StoreSchema Owned(StoreSchema schema, string prefix = "", Option<string> database = default)
         => schema
-            .Entity(Celled<Stored<EncodedBytes>>($"{prefix}documents", database))
-            .Entity(Celled<EncodedBytes>($"{prefix}values", database))
-            .Entity<WorkRow>(
+            .Entity(Celled<Stored<EncodedBytes>>($"{prefix}documents", database), Noticed(database, static (CellRow<Stored<EncodedBytes>> row) => row.Scope))
+            .Entity(Celled<EncodedBytes>($"{prefix}values", database), Noticed(database, static (CellRow<EncodedBytes> row) => row.Scope))
+            .Entity(
                 map => map
                     .HasAttribute(Named($"{prefix}work", database))
                     .HasPrimaryKey(static row => row.Queue, 0)
@@ -167,7 +168,11 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
                         Descending: [ColumnRef.Of(static (WorkRow row) => row.Priority)]),
                     new SchemaSpec<WorkRow>.Check($"{prefix}work_status", Filter.In(static (WorkRow row) => row.Status, toSeq(Enum.GetValues<WorkStatus>()))),
                     new SchemaSpec<WorkRow>.Traffic(Workload.Hot),
+                    .. Noticed(database, static row => row.Queue, ColumnRef.Of(static (WorkRow row) => row.Status)),
                 ]);
+
+    private static Seq<SchemaSpec<TRow>> Noticed<TRow>(Option<string> database, Expression<Func<TRow, string>> channel, params Seq<ColumnRef<TRow>> of) where TRow : class
+        => database.ToSeq().Map<SchemaSpec<TRow>>(_ => new SchemaSpec<TRow>.Notices(ColumnRef.Of(channel), of));
 
     private static TableAttribute Named(string table, Option<string> database) => new(table) { Schema = database.ValueUnsafe(), IsColumnAttributeRequired = false };
 
@@ -213,8 +218,6 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
         => Session(SqlAccess.Read, (db, at) => IO
             .liftAsync(env => Paged<EncodedBytes>(db, keyspace, at, prefix, limit).Select(static row => row.Key).ToArrayAsync(env.Token))
             .Map(static keys => toSeq(keys)));
-
-    protected static IO<int> Expired(DataConnection db, Instant at) => IO.liftAsync(env => db.GetTable<CellRow<EncodedBytes>>().DeleteAsync(row => row.ExpiresAt <= at, env.Token));
 
     // --- [CELLS]
 
@@ -353,14 +356,14 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
             let due = partition.Fold(
                 Items(db, queue).Where(row => row.VisibleAt <= at),
                 static (rows, stated) => rows.Where(row => row.Partition == stated))
-            from lapsed in IO.liftAsync(env => Reopened(Claimed(db, due.Where(static row => row.Status == WorkStatus.Leased)), at).UpdateAsync(env.Token))
+            from lapsed in IO.liftAsync(env => Reopened(Claimed(db, queue, due.Where(static row => row.Status == WorkStatus.Leased)), at).UpdateAsync(env.Token))
             let next = due
                 .Where(static row => row.Status == WorkStatus.Ready)
                 .OrderByDescending(static row => row.Priority)
                 .ThenBy(static row => row.VisibleAt)
                 .ThenBy(static row => row.Id)
                 .Take(count)
-            from leased in IO.liftVAsync(env => Claimed(db, next)
+            from leased in IO.liftVAsync(env => Claimed(db, queue, next)
                 .Set(static row => row.Status, WorkStatus.Leased)
                 .Set(static row => row.Attempts, static row => row.Attempts + 1)
                 .Set(static row => row.Fence, static row => row.Fence + 1)
@@ -454,9 +457,9 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
                     .Bind(_ => Queued(db, at, row)));
     }
 
-    private IQueryable<WorkRow> Claimed(DataConnection db, IQueryable<WorkRow> rows) {
+    private IQueryable<WorkRow> Claimed(DataConnection db, string queue, IQueryable<WorkRow> rows) {
         IQueryable<WorkId> free = Unlocked(rows).Select(static row => row.Id).AsCte();
-        return db.GetTable<WorkRow>().TagQuery(nameof(Lease)).Where(row => free.Contains(row.Id));
+        return Items(db, queue, nameof(Lease)).Where(row => free.Contains(row.Id));
     }
 
     private static IUpdatable<WorkRow> Moved(IQueryable<WorkRow> rows, WorkStatus next, Instant at)
@@ -510,6 +513,34 @@ public abstract class SqlInterpreter(IO<Instant> now, IAsyncDisposable resources
     private static IQueryable<WorkRow> Items(DataConnection db, string queue, [CallerMemberName] string operation = "")
         => db.GetTable<WorkRow>().TagQuery(operation).Where(row => row.Queue == queue);
 
+    // --- [MAINTENANCE]
+
+    private const int Batch = 10_000;
+
+    protected IO<Seq<MaintenanceStep>> Cleared<TId>(DataConnection db, Instant at, string rowId, MaintenanceMode mode, Retention retention)
+        => from values in Removed<CellRow<EncodedBytes>, TId>(db, rowId, mode, rows => rows.Where(row => row.ExpiresAt <= at))
+           from work in retention.FinishedWork
+               .Map(kept => at - kept)
+               .Traverse(before => Removed<WorkRow, TId>(db, rowId, mode, rows => rows
+                   .Where(static row => row.Status != WorkStatus.Ready && row.Status != WorkStatus.Leased)
+                   .Where(row => row.UpdatedAt <= before && (row.HeldKey == null || row.DedupeFor == null || SqlFunctions.Passed(row.UpdatedAt, row.DedupeFor, at)))))
+               .As()
+           select values + work.ToSeq().Flatten();
+
+    private IO<Seq<MaintenanceStep>> Removed<TRow, TId>(DataConnection db, string rowId, MaintenanceMode mode, Func<IQueryable<TRow>, IQueryable<TRow>> spent) where TRow : class
+        => (mode switch {
+            MaintenanceMode.Inspect => IO.liftAsync(env => spent(db.GetTable<TRow>()).LongCountAsync(env.Token)),
+            MaintenanceMode.Apply => +Monad.recur(0L, removed => IO
+                .liftAsync(env => {
+                    IQueryable<TId> taken = Unlocked(spent(db.GetTable<TRow>()).Take(Batch)).Select(row => Sql.TableField<TRow, TId>(row, rowId)).AsCte();
+                    return db.GetTable<TRow>().TagQuery(nameof(Maintain)).Where(row => taken.Contains(Sql.TableField<TRow, TId>(row, rowId))).DeleteAsync(env.Token);
+                })
+                .Map(count => count < Batch ? Next.Done<long, long>(removed + count) : Next.Loop<long, long>(removed + count))),
+        })
+            .Map(count => Emptied(db.MappingSchema.GetEntityDescriptor(typeof(TRow)).Name.ToString(), count));
+
+    protected static Seq<MaintenanceStep> Emptied(string subject, long count) => count is 0 ? [] : Seq<MaintenanceStep>(new MaintenanceStep.Removed(subject, count));
+
     // --- [SEARCH]
 
     protected Fin<IO<IO<Seq<Hit<TRow>>>>> Searched<TRow, TId>(SearchMode mode, int limit, string rowId, Seq<ColumnDescriptor> fields,
@@ -560,4 +591,8 @@ file static class SqlFunctions {
     [Sql.Expression(ProviderName.PostgreSQL, "coalesce(octet_length({0}::text), octet_length({1}))::bigint", ServerSideOnly = true)]
     [Sql.Expression(ProviderName.SQLite, "octet_length(coalesce({0}, {1}))", ServerSideOnly = true)]
     internal static long ByteCount(string? json, byte[]? bytes) => throw new ServerSideOnlyException(nameof(ByteCount));
+
+    [Sql.Expression(ProviderName.PostgreSQL, "{0} + {1} <= {2}", ServerSideOnly = true, IsPredicate = true)]
+    [Sql.Expression(ProviderName.SQLite, "{0} + {1} / 100 <= {2}", ServerSideOnly = true, IsPredicate = true)]
+    internal static bool Passed(Instant from, NodaTime.Duration? span, Instant at) => throw new ServerSideOnlyException(nameof(Passed));
 }

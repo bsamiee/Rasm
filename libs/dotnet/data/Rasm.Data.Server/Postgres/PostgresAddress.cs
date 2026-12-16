@@ -32,7 +32,13 @@ public enum ConflictAction {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly union PostgresSource(string, NpgsqlDataSource);
+public readonly union PostgresSource(string, NpgsqlDataSource) {
+    internal string Stated
+        => this switch {
+            NpgsqlDataSource held => held.ConnectionString,
+            string connection => connection,
+        };
+}
 
 public readonly union DecisionTarget(StreamKey, EventTagQuery);
 
@@ -212,7 +218,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
 
     private static IO<long> Copied(Stream source, Stream destination)
         => use(static () => MemoryPool<byte>.Shared.Rent(ushort.MaxValue))
-            .Bind(chunk => +Monad.recur<IO, long, long>(0L, count =>
+            .Bind(chunk => +Monad.recur(0L, count =>
                 from read in IO.liftVAsync(env => source.ReadAsync(chunk.Memory, env.Token))
                 from written in IO.liftVAsync(env => destination.WriteAsync(chunk.Memory[..read], env.Token).ToUnit())
                 select read is 0 ? Next.Done<long, long>(count) : Next.Loop<long, long>(count + chunk.Memory.Span[..read].Count((byte)'\n'))))

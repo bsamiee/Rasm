@@ -126,11 +126,16 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => Session(SqlAccess.Direct, (db, _) => Database.Schema.Reconcile(db, mode));
 
-    internal static IO<Unit> Optimize(DataConnection db, Instant at)
-        => from analyzed in db.Executed("PRAGMA optimize;")
-           from expired in Expired(db, at)
-           from vacuumed in db.Executed("PRAGMA incremental_vacuum;")
-           select vacuumed;
+    protected override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention)
+        => Fault
+            .Unless(retention.SilentSubscribers.IsNone, DataReason.Unsupported, (Engine: typeof(SqliteInterpreter), retention.SilentSubscribers))
+            .Bind(_ => Session(SqlAccess.Write, (db, at) =>
+                from cleared in Cleared<long>(db, at, "rowid", mode, retention)
+                from merged in Database.Schema.Merged(db, mode)
+                from freed in IO.liftAsync(env => db.ExecuteAsync<long>("SELECT freelist_count FROM pragma_freelist_count", env.Token))
+                from settled in when(mode is MaintenanceMode.Apply, db.Executed("PRAGMA incremental_vacuum; PRAGMA optimize;"))
+                from found in Database.Schema.Damaged(db)
+                select cleared + merged + Emptied("freelist", freed) + found));
 
     // --- [EVENTS]
 

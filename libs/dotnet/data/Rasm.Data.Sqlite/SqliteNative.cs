@@ -14,7 +14,18 @@ internal static class SqliteNative {
     ];
     private static readonly HashMap<Architecture, string> s_architectures = HashMap((Architecture.Arm64, "arm64"), (Architecture.X64, "x64"));
 
-    internal static Lazy<Fin<Unit>> Provider { get; } = new(static () => Located(static files => files.Sqlite).Bind(Loaded));
+    internal static Lazy<Fin<Unit>> Provider { get; } = new(static () =>
+        from path in Located(static files => files.Sqlite)
+        from bound in (from handle in Try.lift(() => SQLitePCL.NativeLibrary.Load(path))
+                       from setup in Try.lift(() => SQLite3Provider_dynamic_cdecl.Setup("e_sqlite3", SQLitePCL.NativeLibrary.Setup(handle)))
+                       from provided in Try.lift(() => raw.SetProvider(new SQLite3Provider_dynamic_cdecl()))
+                       from frozen in Try.lift(() => raw.FreezeProvider())
+                       select frozen)
+            .Run()
+            .MapFail(error => Fault.Of(DataReason.Unavailable, path, inner: error))
+        let build = (Path: path, Version: raw.sqlite3_libversion_number(), Fts5: raw.sqlite3_compileoption_used("ENABLE_FTS5"), ThreadSafe: raw.sqlite3_threadsafe())
+        from built in Fault.Unless(build is { Version: >= 3_053_000, Fts5: not 0, ThreadSafe: not 0 }, DataReason.Unavailable, build)
+        select built);
 
     internal static Lazy<Option<string>> Vector { get; } = new(static () => Located(static files => files.Vector).Map(static path => path.To()).ToOption());
 
@@ -27,16 +38,4 @@ internal static class SqliteNative {
                .Choose(static relative => (FilePath.Of(typeof(SqliteNative).Assembly, relative) | FilePath.From(Path.Join(AppContext.BaseDirectory, relative))).ToOption())
            from path in candidates.Find(static candidate => File.Exists(candidate)).ToFin(Fault.Of(DataReason.Unavailable, candidates))
            select path;
-
-    private static Fin<Unit> Loaded(FilePath path)
-        => from bound in (from handle in Try.lift(() => SQLitePCL.NativeLibrary.Load(path))
-                          from setup in Try.lift(() => SQLite3Provider_dynamic_cdecl.Setup("e_sqlite3", SQLitePCL.NativeLibrary.Setup(handle)))
-                          from provided in Try.lift(() => raw.SetProvider(new SQLite3Provider_dynamic_cdecl()))
-                          from frozen in Try.lift(() => raw.FreezeProvider())
-                          select frozen)
-               .Run()
-               .MapFail(error => Fault.Of(DataReason.Unavailable, path, inner: error))
-           let build = (Path: path, Version: raw.sqlite3_libversion_number(), Fts5: raw.sqlite3_compileoption_used("ENABLE_FTS5"), ThreadSafe: raw.sqlite3_threadsafe())
-           from built in Fault.Unless(build is { Version: >= 3_053_000, Fts5: not 0, ThreadSafe: not 0 }, DataReason.Unavailable, build)
-           select built;
 }

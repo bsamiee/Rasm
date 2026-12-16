@@ -158,6 +158,8 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
 
     protected internal override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => Remote(RemoteHooks.Reconcile, mode);
 
+    protected internal override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention) => Remote(RemoteHooks.Maintain, (mode, retention));
+
     // --- [EVENTS]
 
     protected internal override Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
@@ -209,7 +211,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
             BlobSource.Stored { Key: var key } => Remote(RemoteHooks.WriteBlob, (target, None, Some(key), headers, when)),
             BlobSource.File { Path: var path } => Uploaded(target, headers, when, path.Opened().Bind(RemoteFrame.Chunks)),
             BlobSource.Writer { Encode: var encode } => Uploaded(target, headers, when,
-                (from pipe in IO.lift(static () => new System.IO.Pipelines.Pipe(new PipeOptions(useSynchronizationContext: false)))
+                (from pipe in IO.lift(static () => new Pipe(new PipeOptions(useSynchronizationContext: false)))
                  from encoding in use(Completed(pipe.Writer, encode(pipe.Writer.AsStream())).Fork(), static fork => fork.Cancel)
                  select pipe.Reader.AsStream())
                 .Bind(RemoteFrame.Chunks)),
@@ -290,7 +292,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
             .Bind(opened => IO.lift(opened.First.Expect<RemoteFrame.Ran>().Bind(ran => hook.Read(ran.Replies, 0)).Map(reply => (Reply: reply, opened.Body))));
 
     private IO<Stream> Piped(HttpResponseMessage response, PipeReader body, BlobRead read, BlobMeta meta)
-        => from pipe in IO.lift(static () => new System.IO.Pipelines.Pipe(new PipeOptions(useSynchronizationContext: false)))
+        => from pipe in IO.lift(static () => new Pipe(new PipeOptions(useSynchronizationContext: false)))
            from pump in Completed(pipe.Writer, RemoteFrame.Received(body)
                    .ReduceIO(unit, (_, frame) => IO.lift(frame.Expect<RemoteFrame.Chunk>())
                        .Bind(chunk => IO.liftVAsync(env => pipe.Writer.WriteAsync(chunk.Bytes, env.Token)))

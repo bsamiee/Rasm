@@ -2,9 +2,12 @@ using System.Globalization;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
+using LinqToDB.DataProvider.SQLite;
 using LinqToDB.Mapping;
+using Microsoft.Data.Sqlite;
 using Rasm.Data.Records;
 using Rasm.Traversals;
+using SQLitePCL;
 
 namespace Rasm.Data.Sqlite;
 
@@ -103,7 +106,7 @@ internal sealed record SqliteTable(EntityDescriptor Descriptor, string Name, str
 
     internal Option<string> Unindexed
         => Vector.Map(vector => $"""
-            SELECT {$"{vector.Name}:".Quoted('\'')} || rowid || ' -> ' || {Name.Quoted('\'')} FROM (
+            SELECT {vector.Name.Quoted('\'')}, 'row ' || rowid || ' of ' || {Name.Quoted('\'')} || ' is not indexed' FROM (
                 SELECT {RowId.Quoted()} AS rowid FROM {Name.Quoted()} WHERE {vector.Column.ColumnName.Quoted()} IS NOT NULL EXCEPT SELECT rowid FROM {vector.Name.Quoted()})
             """);
 
@@ -159,6 +162,8 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
     }
 
     private sealed record LiveColumn(string Table, string Name);
+
+    private sealed record Damage(string Subject, string Reason);
 
     // --- [DECLARATION]
 
@@ -324,6 +329,40 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
                 from committed in IO.liftAsync(env => db.CommitTransactionAsync(env.Token).ToUnit())
                 select steps).Bracket())
             .Ensuring(db.Executed("PRAGMA foreign_keys = ON;"));
+
+    // --- [MAINTENANCE]
+
+    internal IO<Seq<MaintenanceStep>> Merged(DataConnection db, MaintenanceMode mode)
+        => toSeq(Tables.Values)
+            .Choose(static table => table.Lexical)
+            .MapM(lexical =>
+                from segments in IO.liftAsync(env => db.ExecuteAsync<long>($"SELECT count(DISTINCT segid) FROM {$"{lexical.Name}_idx".Quoted()}", env.Token))
+                from merged in when(
+                    segments > 1 && mode is MaintenanceMode.Apply,
+                    IO.liftAsync(env => db.FTS5OptimizeAsync(db.GetTable<IndexRow>().TableName(lexical.Name), env.Token).ToUnit()))
+                select segments > 1 ? Some<MaintenanceStep>(new MaintenanceStep.Rebuilt(lexical.Name)) : None)
+            .Map(static rows => rows.Somes());
+
+    internal IO<Seq<MaintenanceStep>> Damaged(DataConnection db)
+        => from rows in IO.liftAsync(env => db.QueryToArrayAsync<Damage>(
+               string.Join(
+                   " UNION ALL ",
+                   """
+                   SELECT 'database' AS "Subject", integrity_check AS "Reason" FROM pragma_integrity_check WHERE integrity_check <> 'ok'
+                   UNION ALL
+                   SELECT "table", 'row ' || coalesce(rowid, '') || ' refers to no row of ' || parent FROM pragma_foreign_key_check
+                   """.Cons(toSeq(Tables.Values).Choose(static table => table.Unindexed))),
+               env.Token))
+           from lexical in toSeq(Tables.Values)
+               .Choose(static table => table.Lexical)
+               .MapM(index => db.Executed($"INSERT INTO {index.Name.Quoted()}({index.Name.Quoted()}, rank) VALUES('integrity-check', 1)").Map(static _ => Option<Damage>.None) | @catch(
+                   static error => error.Exception.Exists(static thrown => thrown is SqliteException { SqliteErrorCode: raw.SQLITE_CORRUPT }),
+                   error => IO.pure(Some(new Damage(index.Name, error.Message)))))
+           let refills = toSeq(Tables.Values).Bind(static table => table.Refills)
+           select (toSeq(rows) + lexical.Somes()).Map<MaintenanceStep>(damage => new MaintenanceStep.Finding(
+               damage.Subject,
+               damage.Reason,
+               Some(string.Join("; ", refills.Filter(refill => string.Equals(refill.Name, damage.Subject, StringComparison.Ordinal)).Map(static refill => refill.Sql))).Filter(static sql => sql is not "")));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -425,13 +464,14 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
 
     private Fin<Lowered<T>> Parts<T>(SchemaSpec<T> spec, EntityDescriptor table, string rowId) where T : class
         => spec switch {
-            SchemaSpec<T>.Index { Name: var index, Kind: var kind, Columns: var members, Where: var where, Descending: var descending } => (
-                    kind switch {
-                        IndexKind.BTree => Fin.Succ("CREATE INDEX"),
-                        IndexKind.Unique => "CREATE UNIQUE INDEX",
-                        IndexKind.Gin => Fault.Of(DataReason.Unsupported, (table.ObjectType, spec)),
+            SchemaSpec<T>.Index { Name: var index, Kind: var kind, Columns: var members, Where: var where, Descending: var descending, Include: var included } => (
+                    (kind, included.IsEmpty) switch {
+                        (IndexKind.BTree, _) => Fin.Succ("CREATE INDEX"),
+                        (IndexKind.Unique, true) => "CREATE UNIQUE INDEX",
+                        (IndexKind.Unique, false) or (IndexKind.UniqueNullsNotDistinct or IndexKind.Gin or IndexKind.Gist or IndexKind.Brin or IndexKind.Hash, _)
+                            => Fault.Of(DataReason.Unsupported, (table.ObjectType, spec)),
                     },
-                    members.Traverse(member => Named(table, member.MemberName).Map(column => descending.Exists(held => held == member) ? $"{column.ColumnName.Quoted()} DESC" : column.ColumnName.Quoted())).As(),
+                    (members + included).Traverse(member => Named(table, member.MemberName).Map(column => descending.Exists(held => held == member) ? $"{column.ColumnName.Quoted()} DESC" : column.ColumnName.Quoted())).As(),
                     where.Traverse(filter => Condition(filter, table)).As())
                 .Apply((create, columns, condition) => new Lowered<T>([new SqliteObject(
                     SqliteObjectKind.Index,
@@ -441,7 +481,8 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
                     + $"({string.Join(", ", columns)}){string.Concat(condition.Map(static text => $" WHERE {text}").ToSeq())}")]))
                 .As(),
             SchemaSpec<T>.Traffic => new Lowered<T>([]),
-            SchemaSpec<T>.TemporalUnique => Fault.Of(DataReason.Unsupported, (table.ObjectType, spec)),
+            SchemaSpec<T>.TemporalUnique or SchemaSpec<T>.Statistics or SchemaSpec<T>.Notices or SchemaSpec<T>.Partitioned or SchemaSpec<T>.ForeignKey { Period.IsSome: true }
+                => Fault.Of(DataReason.Unsupported, (table.ObjectType, spec)),
             SchemaSpec<T>.Bm25 { Name: var index, Columns: var weighted, Config: var config } => (
                     weighted
                         .Traverse(entry => Named(table, entry.Column.MemberName).Bind(column => SqliteStorage.Declared(column)
@@ -485,7 +526,7 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
                 .Map(columns => new Lowered<T>([], Constraints: [
                     $"CONSTRAINT {constraint.Quoted()} FOREIGN KEY ({string.Join(", ", columns.Map(static column => column.Local))}) "
                     + $"REFERENCES {mapping.GetEntityDescriptor(target).Name.Name.Quoted()}({string.Join(", ", columns.Map(static column => column.Remote))}) "
-                    + $"ON DELETE {action switch { DeleteAction.Restrict => "RESTRICT", DeleteAction.Cascade => "CASCADE", DeleteAction.SetNull => "SET NULL" }}",
+                    + $"ON DELETE {action switch { DeleteAction.NoAction => "NO ACTION", DeleteAction.Restrict => "RESTRICT", DeleteAction.Cascade => "CASCADE", DeleteAction.SetNull => "SET NULL" }}",
                 ])),
         };
 

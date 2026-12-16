@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using System.Reflection;
 using LinqToDB.Mapping;
 using MessagePack;
+using NodaTime;
 
 namespace Rasm.Data.Records;
 
@@ -16,10 +17,15 @@ public enum SchemaMode {
 public enum IndexKind {
     BTree,
     Unique,
+    UniqueNullsNotDistinct,
     Gin,
+    Gist,
+    Brin,
+    Hash,
 }
 
 public enum DeleteAction {
+    NoAction,
     Restrict,
     Cascade,
     SetNull,
@@ -50,10 +56,25 @@ public enum VectorQuantization {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public readonly union NoticeChannel<T>(string, ColumnRef<T>) where T : class {
+    public TResult Match<TResult>(Func<string, TResult> named, Func<ColumnRef<T>, TResult> read)
+        => this switch {
+            ColumnRef<T> column => read(column),
+            string name => named(name),
+        };
+}
+
 public closed record SchemaSpec<T>(string Name) where T : class {
-    public sealed record Index(string Name, IndexKind Kind, Seq<ColumnRef<T>> Columns, Option<Filter<T>> Where = default, Seq<ColumnRef<T>> Descending = default) : SchemaSpec<T>(Name);
+    public sealed record Index(string Name, IndexKind Kind, Seq<ColumnRef<T>> Columns, Option<Filter<T>> Where = default, Seq<ColumnRef<T>> Descending = default,
+        Seq<ColumnRef<T>> Include = default) : SchemaSpec<T>(Name);
+
+    public sealed record Statistics(string Name, Seq<ColumnRef<T>> Columns) : SchemaSpec<T>(Name);
 
     public sealed record Traffic(Workload Workload) : SchemaSpec<T>(nameof(Traffic));
+
+    public sealed record Notices(NoticeChannel<T> Channel, Seq<ColumnRef<T>> Of = default) : SchemaSpec<T>(nameof(Notices));
+
+    public sealed record Partitioned(ColumnRef<T> Column, PeriodUnits Period, int Ahead, int Keep) : SchemaSpec<T>(nameof(Partitioned));
 
     public sealed record TemporalUnique(string Name, Seq<ColumnRef<T>> Keys, ColumnRef<T> Period) : SchemaSpec<T>(Name);
 
@@ -71,21 +92,23 @@ public closed record SchemaSpec<T>(string Name) where T : class {
     public sealed record Stored(string Name, ColumnRef<T> Column, string Expression) : SchemaSpec<T>(Name);
 
     public sealed record ForeignKey : SchemaSpec<T> {
-        internal ForeignKey(string name, Type target, Seq<(ColumnRef<T> From, string To)> columns, DeleteAction onDelete)
-            : base(name) => (Target, Columns, OnDelete) = (target, columns, onDelete);
+        internal ForeignKey(string name, Type target, Seq<(ColumnRef<T> From, string To)> columns, DeleteAction onDelete, Option<(ColumnRef<T> From, string To)> period)
+            : base(name) => (Target, Columns, OnDelete, Period) = (target, columns, onDelete, period);
 
         public Type Target { get; }
 
         public Seq<(ColumnRef<T> From, string To)> Columns { get; }
 
         public DeleteAction OnDelete { get; }
+
+        public Option<(ColumnRef<T> From, string To)> Period { get; }
     }
 
     internal Option<ColumnRef<T>> Generated
         => this switch {
             Stored { Column: var column } => Some(column),
             Computed { Column: var column } => Some(column),
-            Index or Traffic or TemporalUnique or Bm25 or Vector or Check or Default or ForeignKey => None,
+            Index or Statistics or Traffic or Notices or Partitioned or TemporalUnique or Bm25 or Vector or Check or Default or ForeignKey => None,
         };
 }
 
@@ -231,6 +254,12 @@ public sealed class StoreSchema {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class SchemaSpec {
-    public static SchemaSpec<T> ForeignKey<T, TTarget>(string name, Seq<(ColumnRef<T> From, ColumnRef<TTarget> To)> columns, DeleteAction onDelete = DeleteAction.Restrict)
-        where T : class where TTarget : class => new SchemaSpec<T>.ForeignKey(name, typeof(TTarget), columns.Map(static pair => (pair.From, To: pair.To.MemberName)), onDelete);
+    public static SchemaSpec<T> ForeignKey<T, TTarget>(string name, Seq<(ColumnRef<T> From, ColumnRef<TTarget> To)> columns, DeleteAction onDelete = DeleteAction.Restrict,
+        Option<(ColumnRef<T> From, ColumnRef<TTarget> To)> period = default) where T : class where TTarget : class
+        => new SchemaSpec<T>.ForeignKey(
+            name,
+            typeof(TTarget),
+            columns.Map(static pair => (pair.From, To: pair.To.MemberName)),
+            onDelete,
+            period.Map(static pair => (pair.From, To: pair.To.MemberName)));
 }
