@@ -33,8 +33,9 @@ public class SceneBatchBenchmarks {
             && _updates.Materials.ForAll(pair => merged.Materials[pair.Key] == pair.Value));
     }
 
-    private SceneBatch Frame(int first) => new() {
-        Transforms = toHashMap(Range(first, Instances).Select(index => ((uint)index, Transform.Translation(index % 64, index / 64, first * 0.01)))),
-        Materials = toHashMap(Range(first, Instances).Select(index => ((uint)index, (uint)((index + first / 64) % 19)))),
-    };
+    private SceneBatch Frame(int first)
+        => new() {
+            Transforms = toHashMap(Range(first, Instances).Select(index => ((uint)index, Transform.Translation(index % 64, index / 64, first * 0.01)))),
+            Materials = toHashMap(Range(first, Instances).Select(index => ((uint)index, (uint)((index + first / 64) % 19)))),
+        };
 }

@@ -46,7 +46,7 @@ public sealed class InstalledPlugInsTests {
         Guid unknown = Guid.NewGuid();
         Assert.Null(await RhinoHost.RunAsync(IO.lift(() => PlugIn.GetPlugInInfo(unknown)).OnMainThread));
         await Expect.FailReasonAsync(InstalledPlugIns.Load(unknown, new LoadOptions()).OnMainThread, RhinoReason.Missing);
-        await Expect.FailReasonAsync(InstalledPlugIns.LoadsSilently(unknown).Write(true).OnMainThread, RhinoReason.Missing);
+        await Expect.FailReasonAsync(InstalledPlugIns.LoadsSilently(unknown).Write(value: true).OnMainThread, RhinoReason.Missing);
     }
 
     [Fact]
@@ -61,7 +61,7 @@ public sealed class InstalledPlugInsTests {
         await Expect.FailReasonAsync(InstalledPlugIns.LoadsSilently(id).Write(!silent).OnMainThread, RhinoReason.Unavailable);
 
         Assert.Equal((true, silent), await RhinoHost.RunAsync(IO.lift(() => {
-            PlugInInfo actual = PlugIn.GetPlugInInfo(id);
+            PlugInInfo actual = Assert.IsType<PlugInInfo>(PlugIn.GetPlugInInfo(id));
             actual.IsLoadProtected(out bool retained);
             return (actual.IsLoaded, retained);
         }).OnMainThread));

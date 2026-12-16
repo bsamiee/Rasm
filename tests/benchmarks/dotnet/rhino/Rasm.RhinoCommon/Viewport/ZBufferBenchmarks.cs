@@ -41,7 +41,7 @@ public class ZBufferBenchmarks {
     public static IEnumerable<ZBufferCase> Cases()
         => from mode in Seq(ViewportDisplayMode.Wireframe, ViewportDisplayMode.Shaded, ViewportDisplayMode.Rendered)
            from samples in Seq(10, 1_000)
-           select new ZBufferCase(string.Create(CultureInfo.InvariantCulture, $"{JsonNamingPolicy.KebabCaseLower.ConvertName(mode.ToString())}-{samples}"), mode, samples);
+           select new ZBufferCase(string.Create(CultureInfo.InvariantCulture, $"{JsonNamingPolicy.KebabCaseLower.ConvertName(mode.Key)}-{samples}"), mode, samples);
 
     [GlobalSetup]
     public void Prepare() {

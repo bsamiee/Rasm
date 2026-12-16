@@ -21,7 +21,6 @@ public sealed record DepthImageCase(string Name, Size Extent, int? Workers, bool
 [BenchmarkCategory("Viewport", "macOS", CpuCounterDiagnoser.ProcessCounters)]
 [SupportedOSPlatform("macos")]
 public class DepthImageBenchmarks {
-    private const int Solids = 64;
     private RhinoDoc? _document;
     private DepthSource.Computed? _source;
     private ImmutableArray<Mesh> _meshes = [];
@@ -39,7 +38,7 @@ public class DepthImageBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         _document = RhinoBenchHost.OpenDocument();
-        _meshes = DeterministicFixtures.CreateClosedMeshBoxes(Solids, subdivisions: 8, cellSize: 10d, perturbation: 0.25d, seed: 331u);
+        _meshes = DeterministicFixtures.CreateClosedMeshBoxes(count: 64, subdivisions: 8, cellSize: 10d, perturbation: 0.25d, seed: 331u);
         BoundingBox bounds = _meshes.Aggregate(BoundingBox.Empty, static (box, mesh) => BoundingBox.Union(box, mesh.GetBoundingBox(accurate: true)));
         ViewportInfo projection = new();
         DigestValidator.Require(Case.Name, projection.ChangeToPerspectiveProjection(bounds.Diagonal.Length, symmetricFrustum: true, lensLength: 50d));
@@ -74,7 +73,7 @@ public class DepthImageBenchmarks {
     }
 
     private ulong Digest((ReadOnlyMemory2D<double> Depths, Option<ReadOnlyMemory2D<uint>> Ids) image) {
-        ReadOnlyMemory2D<uint> ids = image.Ids.IfNone(() => throw new InvalidDataException("Depth reading holds no object ids."));
+        ReadOnlyMemory2D<uint> ids = image.Ids.IfNone(static () => throw new InvalidDataException("Depth reading holds no object ids."));
         DigestValidator.Require(Case.Name, (image.Depths.Width, image.Depths.Height) == (Case.Extent.Width, Case.Extent.Height) && (ids.Width, ids.Height) == (image.Depths.Width, image.Depths.Height));
         return image.Depths.TryGetMemory(out ReadOnlyMemory<double> depth) && ids.TryGetMemory(out ReadOnlyMemory<uint> marks) && marks.Span.ContainsAnyExcept(0u)
             ? DigestValidator.HashSpan(depth.Span) ^ DigestValidator.HashSpan(marks.Span)

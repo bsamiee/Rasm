@@ -68,6 +68,7 @@ public sealed class MotionTests(Fixtures fixtures) {
                 shares.Swap(held => held.Add(share));
                 return share * share / 2d;
             }, new Redraw.Silent()) {
+                Clock = TimeProvider.System,
                 Frames = Some<Func<Func<NodaTime.Duration, bool>, IO<Unit>>>(tick => IO.lift(() => toSeq(ticks).Iter(at => ignore(tick(NodaTime.Duration.FromSeconds(at)))))),
             }
             from handle in move.Drive(doc)

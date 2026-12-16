@@ -24,7 +24,7 @@ public sealed class PlugInIconTests {
             try {
                 Assembly plugIn = isolated.LoadFromAssemblyPath(shell);
                 string icon = plugIn.GetCustomAttributes<PlugInDescriptionAttribute>().Single(static description => description.DescriptionType is DescriptionType.Icon).Value;
-                using Bitmap read = DrawingUtilities.LoadBitmapWithScaleDown(icon, size, plugIn);
+                using Bitmap read = Assert.IsType<Bitmap>(DrawingUtilities.LoadBitmapWithScaleDown(icon, size, plugIn));
                 return (read.Size, Enumerable.Range(0, size * size).Any(pixel => read.GetPixel(pixel % size, pixel / size).A > 0));
             } finally {
                 isolated.Unload();

@@ -26,7 +26,7 @@ public abstract class FixturePlugIn : IDefined<PlugInDefinition> {
         },
         new Macro("SampleCommand", []));
 
-    private static readonly Toolbar s_bar = new(new Presentation("SampleBar") { Caption = "Sample Bar" }, [[s_run]]);
+    private static readonly ToolbarDefinition s_bar = new(new Presentation("SampleBar") { Caption = "Sample Bar" }, [[s_run]]);
 
     static PlugInDefinition IDefined<PlugInDefinition>.Definition { get; } = new() {
         Toolbars = Some(new RuiFile {
@@ -82,9 +82,9 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
         CommandItem<Macro>.Choice flyoutChoice = new(new Presentation("FlyoutChoice") { Caption = "Choices" }, [choiceA, choiceB]);
         CommandItem<Macro>.Menu subMenu = new(new Presentation("FlyoutMenu") { Caption = "More" }, [[choiceB]]) { Primary = Some(choiceB) };
 
-        Toolbar mainBar = new(new Presentation("MainBar") { Caption = "Main Bar", Display = Some(ButtonDisplay.Icon) }, [[primary], [flyoutChoice, subMenu]]);
-        Toolbar sideBar = new(new Presentation("SideBar") { Caption = "Side Bar" }, [[choiceB]]);
-        Toolbar detailBar = new(new Presentation("DetailBar") { Caption = "Details" }, [[choiceB]]);
+        ToolbarDefinition mainBar = new(new Presentation("MainBar") { Caption = "Main Bar", Display = Some(ButtonDisplay.Icon) }, [[primary], [flyoutChoice, subMenu]]);
+        ToolbarDefinition sideBar = new(new Presentation("SideBar") { Caption = "Side Bar" }, [[choiceB]]);
+        ToolbarDefinition detailBar = new(new Presentation("DetailBar") { Caption = "Details" }, [[choiceB]]);
         ToolbarContainer detailGroup = new(new Presentation("DetailGroup") { Caption = "Detail Group" }, IterableNE.create(new ToolbarTab(detailBar)));
         ToolbarContainer sideGroup = new(new Presentation("SideGroup") { Caption = "Side Group", Platforms = HostPlatforms.Mac },
             IterableNE.create(new ToolbarTab(sideBar) { Sidebar = Some(detailGroup) }));

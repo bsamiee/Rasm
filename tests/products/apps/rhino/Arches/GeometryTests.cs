@@ -32,8 +32,7 @@ public sealed class GeometryTests {
 
     // --- [PROFILES]
 
-    public static IEnumerable<TheoryDataRow<string>> ProfileCases
-        => ArchType.Items.Select(static type => new TheoryDataRow<string>(type.Key));
+    public static IEnumerable<TheoryDataRow<string>> ProfileCases => ArchType.Items.Select(static type => new TheoryDataRow<string>(type.Key));
 
     [Theory]
     [MemberData(nameof(ProfileCases))]

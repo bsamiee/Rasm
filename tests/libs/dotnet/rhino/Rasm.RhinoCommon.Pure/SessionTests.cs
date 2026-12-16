@@ -10,7 +10,7 @@ public sealed class SessionTests {
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task CancellationBeforeOrDuringExecutionReleasesOwnedResourcesOnce(bool before) {
+    public async Task CancellationReleasesOnceWhatARunAcquiredAndNothingElse(bool before) {
         using CancellationTokenSource cancellation = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
         using EnvIO scope = EnvIO.New(token: cancellation.Token);
         using EnvIO owned = EnvIO.New(token: cancellation.Token);
@@ -25,6 +25,6 @@ public sealed class SessionTests {
         })).Bracket().Scoped(Some(scope)));
 
         Assert.True(Errors.Cancelled.Is(result.RequireFailure()));
-        Assert.Equal(1, releases.Value);
+        Assert.Equal(before ? 0 : 1, releases.Value);
     }
 }

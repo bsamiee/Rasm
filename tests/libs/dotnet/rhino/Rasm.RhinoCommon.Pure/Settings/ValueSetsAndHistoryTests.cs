@@ -130,7 +130,7 @@ public sealed class ValueSetsAndHistoryTests {
         BindingGroup group = new([ValueBinding.Of("box", 1, pref.State)]);
         HistoryScope.ApplicationScope scope = new(Atom(HashMap<Guid, ValueHistory>()));
         FakeTimeProvider clock = new();
-        HistoryBinding history = new(Guid.NewGuid(), "Box", group, scope, HistoryLimits.Default, IO.lift(() => Instant.FromDateTimeOffset(clock.GetUtcNow())));
+        HistoryBinding history = new(Guid.NewGuid(), "Box", group, scope, HistoryLimits.Default, IO.lift(clock.GetCurrentInstant));
         ValueSet middle = ValueSet.Fields("box", 5);
         ValueSet last = ValueSet.Fields("box", 9);
         ValueDiff change = middle.Diff(last);
@@ -156,10 +156,8 @@ public sealed class ValueSetsAndHistoryTests {
 
     // --- [GENERATORS]
 
-    private static readonly Gen<EntryKey> s_key = Gen.Int[0, 4].Select(static i => EntryKey.Named("owner", string.Create(CultureInfo.InvariantCulture, $"p{i}")));
-
     private static readonly Gen<ValueSet> s_valueSet =
-        s_key.Select(Gen.Int[0, 4].Select(static v => v.ToString(CultureInfo.InvariantCulture)))
+        Gen.Int[0, 4].Select(static i => EntryKey.Named("owner", string.Create(CultureInfo.InvariantCulture, $"p{i}"))).Select(Gen.Int[0, 4].Select(static v => v.ToString(CultureInfo.InvariantCulture)))
             .Array[0, 6]
             .Select(static pairs => new ValueSet(HashMap<EntryKey, string>().AddOrUpdateRange(pairs)));
 }

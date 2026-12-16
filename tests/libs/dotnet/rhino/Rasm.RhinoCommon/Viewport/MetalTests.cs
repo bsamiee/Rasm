@@ -25,7 +25,7 @@ public sealed class MetalTests(Fixtures fixtures) {
     public async Task TheNearMeshOccludesTheFarMeshInColorAndDepth() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         await RhinoHost.RunAsync(RhinoHost.Native(IO.lift(() => {
-            RhinoView view = doc.Views.Add(nameof(MetalTests), DefinedViewportProjection.Top, new Rectangle(0, 0, 240, 180), floating: true);
+            RhinoView view = Assert.IsType<RhinoView>(doc.Views.Add(nameof(MetalTests), DefinedViewportProjection.Top, new Rectangle(0, 0, 240, 180), floating: true));
             using RhinoViewport port = view.MainViewport;
             using Mesh near = Colored(new Interval(0, 4), new Interval(0, 4), 2, Color.Red);
             using Mesh far = Colored(new Interval(-4, 4), new Interval(-4, 4), 0, Color.Blue);
@@ -61,33 +61,35 @@ public sealed class MetalTests(Fixtures fixtures) {
 
     private static ((Color Top, Color Left, Color Bottom) Colors, (double Top, double Left, double Bottom, double Min, double Max) Depths) Capture(RhinoDoc doc, RhinoView view, Mesh near, Mesh far, Rectangle region, Size pixels) {
         Atom<Option<Rectangle>> samples = Atom(Option<Rectangle>.None);
-        EventHandler<DrawEventArgs> draw = (_, raised) => Conversions.Present(raised.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && raised.Display.FrameSize == pixels, raised).Iter(args => {
-            using IMTLCommandQueue queue = Session.Run(MetalFrame.Read(args.Display, doc.ModelAbsoluteTolerance).Map(static frame => frame.Queue)).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Rhino did not expose a Metal command queue"));
-            args.Display.PushDepthTesting(enable: false);
-            args.Display.PushDepthWriting(enable: false);
-            try {
-                DrawState.Around([new DrawState.Testing(true), new DrawState.Writing(true)], pipeline => {
-                    pipeline.DrawMeshFalseColors(near);
-                    pipeline.DrawMeshFalseColors(far);
-                })(args.Display);
-            } finally {
-                args.Display.PopDepthWriting();
-                args.Display.PopDepthTesting();
-            }
+        EventHandler<DrawEventArgs> draw = (_, raised) => {
+            Option<Rectangle> drawn = Conversions.Present(raised.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && raised.Display.FrameSize == pixels, raised).Map(args => {
+                using IMTLCommandQueue queue = Session.Run(MetalFrame.Read(args.Display, doc.ModelAbsoluteTolerance).Map(static frame => frame.Queue)).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Rhino did not expose a Metal command queue"));
+                args.Display.PushDepthTesting(enable: false);
+                args.Display.PushDepthWriting(enable: false);
+                try {
+                    DrawState.Around([new DrawState.Testing(Enabled: true), new DrawState.Writing(Enabled: true)], pipeline => {
+                        pipeline.DrawMeshFalseColors(near);
+                        pipeline.DrawMeshFalseColors(far);
+                    })(args.Display);
+                } finally {
+                    args.Display.PopDepthWriting();
+                    args.Display.PopDepthTesting();
+                }
 
-            using RhinoViewport viewport = args.Viewport;
-            Rectangle sampled = Samples(viewport);
-            samples.Swap(_ => Some(sampled));
-        });
+                using RhinoViewport viewport = args.Viewport;
+                return Samples(viewport);
+            });
+            _ = samples.Swap(held => drawn | held);
+        };
         DisplayPipeline.PostDrawObjects += draw;
         try {
             return Session.Run(DepthReading.Read(doc, new DepthSource.Drawn(new ViewportTarget.Serial(view.RuntimeSerialNumber), Some(pixels), Some(region)), reading =>
-                from color in reading.Color
+                from color in reading.Picture
                 from depths in reading.Depths
                 from range in reading.Range
                 from read in IO.lift(() => {
                     Bitmap bitmap = color.IfNone(static () => throw new InvalidOperationException("The drawn depth reading holds no color"));
-                    (int Hits, double Near, double Far) extremes = range.IfNone(static () => throw new InvalidOperationException("The drawn depth reading holds no hit"));
+                    (int _, double near, double far) = range.IfNone(static () => throw new InvalidOperationException("The drawn depth reading holds no hit"));
                     Rectangle drawn = Assert.Single(samples.Value.ToSeq());
                     Assert.Equal(pixels, bitmap.Size);
                     Assert.Equal((region.Width, region.Height), (depths.Width, depths.Height));
@@ -97,7 +99,7 @@ public sealed class MetalTests(Fixtures fixtures) {
                     int left = drawn.Left - region.Left;
                     int right = drawn.Right - 1 - region.Left;
                     return ((bitmap.GetPixel(drawn.Right - 1, drawn.Top), bitmap.GetPixel(drawn.Left, drawn.Top), bitmap.GetPixel(drawn.Right - 1, drawn.Bottom - 1)),
-                            (depths.Span[top, right], depths.Span[top, left], depths.Span[bottom, right], extremes.Near, extremes.Far));
+                            (depths.Span[top, right], depths.Span[top, left], depths.Span[bottom, right], near, far));
                 })
                 select read)).ThrowIfFail();
         } finally {

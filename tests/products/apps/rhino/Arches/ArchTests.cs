@@ -50,8 +50,7 @@ public sealed class ArchTests {
     [InlineData(0.001)]
     [InlineData(4.999)]
     [InlineData(-4.999)]
-    public void ExplicitRisenAcceptsTheToleranceInsetBoundaries(double requested)
-        => Assert.Equal(requested, Segmental(3d).Risen(s_tolerance, requested).ThrowIfFail().Rise);
+    public void ExplicitRisenAcceptsTheToleranceInsetBoundaries(double requested) => Assert.Equal(requested, Segmental(3d).Risen(s_tolerance, requested).ThrowIfFail().Rise);
 
     // --- [PERSISTENCE]
 

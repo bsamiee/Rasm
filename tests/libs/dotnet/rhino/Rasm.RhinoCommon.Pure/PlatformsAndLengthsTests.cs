@@ -33,7 +33,8 @@ public sealed class PlatformsAndLengthsTests {
 
     // --- [TOLERANCES_BOUNDARIES]
 
-    public static MatrixTheoryData<double, double, double> AcceptedToleranceLimits => new(
+    public static MatrixTheoryData<double, double, double> AcceptedToleranceLimits
+        => new(
         [double.Epsilon, 0.01d, double.MaxValue],
         [double.Epsilon, 0.01d, Math.BitDecrement(1d)],
         [double.Epsilon, 0.1d, Math.BitDecrement(Math.PI), Math.PI]);
@@ -47,7 +48,8 @@ public sealed class PlatformsAndLengthsTests {
         Assert.Equal(angle, valid.Angle);
     }
 
-    public static TheoryData<double, double, double> RejectedToleranceLimits => [
+    public static TheoryData<double, double, double> RejectedToleranceLimits
+        => [
         .. Seq(0d, -double.Epsilon, double.NaN, double.PositiveInfinity, double.NegativeInfinity)
             .Bind(static value => Seq((value, 0.01d, 0.1d), (0.01d, value, 0.1d), (0.01d, 0.01d, value))),
         (0.01d, 1d, 0.1d),
@@ -65,10 +67,15 @@ public sealed class PlatformsAndLengthsTests {
     [Theory]
     [InlineData(DistanceDisplayMode.Decimal, -1)]
     [InlineData(DistanceDisplayMode.Fractional, 9)]
-    [InlineData((DistanceDisplayMode)99, 4)]
-    public void DocumentUnitsRejectUnknownDisplayOrOutOfRangePrecision(DistanceDisplayMode display, int precision) {
+    public void DocumentUnitsRejectOutOfRangePrecision(DistanceDisplayMode display, int precision) {
         Tolerances valid = Tolerances.Validated(0.01, 0.01, 0.01).ThrowIfFail();
         _ = Expect.FailedReason(DocumentUnits.Validated(default, valid, display, precision), RhinoReason.OutOfRange);
+    }
+
+    [Fact]
+    public void DocumentUnitsRejectAnUnknownDisplayAsUnsupported() {
+        Tolerances valid = Tolerances.Validated(0.01, 0.01, 0.01).ThrowIfFail();
+        _ = Expect.FailedReason(DocumentUnits.Validated(default, valid, (DistanceDisplayMode)99, 4), RhinoReason.Unsupported);
     }
 
     [Theory]

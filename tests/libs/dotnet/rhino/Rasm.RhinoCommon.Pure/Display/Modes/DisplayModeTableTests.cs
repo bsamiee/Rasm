@@ -73,7 +73,8 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
         Assert.False(value.Holds(value.Path, package));
     }
 
-    public static TheoryData<string> InvalidColours => [
+    public static TheoryData<string> InvalidColours
+        => [
         .. Seq("-1", "256", "NaN", "Infinity", "-Infinity")
             .Bind(static channel => Seq($"{channel},20,30", $"10,{channel},30", $"10,20,{channel}")),
         "10.5,20,30", "10,20.5,30", "10,20,30.5",
@@ -81,8 +82,7 @@ public sealed class DisplayModeTableTests(Fixtures fixtures) {
 
     [Theory]
     [MemberData(nameof(InvalidColours))]
-    public void ModeValueColourRejectsNonByteChannelsWithoutThrowing(string host)
-        => Assert.False(new ModeValue.Colour(Color.FromArgb(10, 20, 30)).Holds(host, None));
+    public void ModeValueColourRejectsNonByteChannelsWithoutThrowing(string host) => Assert.False(new ModeValue.Colour(Color.FromArgb(10, 20, 30)).Holds(host, None));
 
     // --- [MODE_TABLE_INI]
 

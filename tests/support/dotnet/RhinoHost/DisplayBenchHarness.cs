@@ -9,14 +9,14 @@ namespace Rasm.RhinoCommon.Host;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum]
+[SmartEnum<string>]
 public sealed partial class ViewportDisplayMode {
-    public static readonly ViewportDisplayMode Wireframe = new(static () => DisplayModeDescription.WireframeId);
-    public static readonly ViewportDisplayMode Shaded = new(static () => DisplayModeDescription.ShadedId);
-    public static readonly ViewportDisplayMode Rendered = new(static () => DisplayModeDescription.RenderedId);
-    public static readonly ViewportDisplayMode Arctic = new(static () => DisplayModeDescription.AmbientOcclusionId);
-    public static readonly ViewportDisplayMode Ghosted = new(static () => DisplayModeDescription.GhostedId);
-    public static readonly ViewportDisplayMode Monochrome = new(static () => DisplayModeDescription.MonochromeId);
+    public static readonly ViewportDisplayMode Wireframe = new(nameof(Wireframe), static () => DisplayModeDescription.WireframeId);
+    public static readonly ViewportDisplayMode Shaded = new(nameof(Shaded), static () => DisplayModeDescription.ShadedId);
+    public static readonly ViewportDisplayMode Rendered = new(nameof(Rendered), static () => DisplayModeDescription.RenderedId);
+    public static readonly ViewportDisplayMode Arctic = new(nameof(Arctic), static () => DisplayModeDescription.AmbientOcclusionId);
+    public static readonly ViewportDisplayMode Ghosted = new(nameof(Ghosted), static () => DisplayModeDescription.GhostedId);
+    public static readonly ViewportDisplayMode Monochrome = new(nameof(Monochrome), static () => DisplayModeDescription.MonochromeId);
 
     [UseDelegateFromConstructor]
     public partial Guid Id();

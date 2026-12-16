@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Pure.Tests;
 public sealed class GraduationTests {
     [Fact]
     public void GraduationSeriesAreStrictlyMonotonicWithPositiveDivisions() {
-        Seq<Graduation> numbers = Graduation.Number(decimals: 2, span: 100d, new Rasm.UI.Editing.Quantities.Dimension.Length());
+        Seq<Graduation> numbers = Graduation.Number(decimals: 2, span: 100d, new Rasm.UI.Editing.Quantities.Dimension.Spatial());
         AssertMonotonic(numbers);
         Assert.Equal(0.01d, numbers[0].Step, precision: 12);
         Assert.True(numbers[^1].Step >= 100d);

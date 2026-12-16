@@ -44,7 +44,7 @@ public sealed class ToolbarsTests(Fixtures fixtures) {
             let native = Assert.IsType<ToolbarGroup>(opened.GetGroup(expected.Presentation.Name))
             from ready in MainLoop.Turn
             from hidden in IO.lift(() => Assert.NotEqual(expected.Visible, native.Visible)).OnMainThread
-            from loaded in InstalledPlugIns.Load(new PlugInReference.Located(plugIn), new LoadOptions()).OnMainThread
+            from loaded in InstalledPlugIns.Load(new PlugInReference.Located(plugIn), new()).OnMainThread
             from idle in MainLoop.Turn
             from inspected in IO.lift(() => {
                 Assert.Equal(loaded, opened.Id);

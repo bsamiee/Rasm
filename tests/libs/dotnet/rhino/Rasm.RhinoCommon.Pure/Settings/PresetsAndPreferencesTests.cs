@@ -31,8 +31,7 @@ public sealed class PresetsAndPreferencesTests(Fixtures fixtures) {
     [InlineData("bad:name")]
     [InlineData("bad*name")]
     [InlineData("line\nbreak")]
-    public void PresetNameRejectsBlankAndReservedCharacters(string raw)
-        => _ = Expect.FailedReason(PresetName.Validated(raw), RhinoReason.Unqualified);
+    public void PresetNameRejectsBlankAndReservedCharacters(string raw) => _ = Expect.FailedReason(PresetName.Validated(raw), RhinoReason.Unqualified);
 
     // --- [PRESET_SHELF]
 
