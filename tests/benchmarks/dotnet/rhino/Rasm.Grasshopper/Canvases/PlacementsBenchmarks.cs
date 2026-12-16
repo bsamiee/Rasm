@@ -8,7 +8,6 @@ using Rasm.Grasshopper.Benchmarks.Documents;
 using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Host;
 
 namespace Rasm.Grasshopper.Benchmarks.Canvases;
 
@@ -42,15 +41,15 @@ public class PlacementsBenchmarks {
         _ = Grasshopper2BenchPlugIn.EnsureLoaded();
         _ladder = RhinoBenchHost.Run(DocFixtures.Built(Case.Components));
         try {
-            _ = RhinoBenchHost.OnUiThread(_ladder.Document.Undo.Clear);
-            _initial = RhinoBenchHost.OnUiThread(Pivots);
+            _ = RhinoBenchHost.OnMainThread(_ladder.Document.Undo.Clear);
+            _initial = RhinoBenchHost.OnMainThread(Pivots);
             DigestValidator.Require($"{Case.Name}-moved", Move());
-            _expected = DigestValidator.RequireNonZeroDigest(Case.Name, RhinoBenchHost.OnUiThread(Pivots));
+            _expected = DigestValidator.RequireNonZeroDigest(Case.Name, RhinoBenchHost.OnMainThread(Pivots));
             DigestValidator.Require($"{Case.Name}-changed-pivots", _expected != _initial);
             Reset();
-            DigestValidator.RequireEqual($"{Case.Name}-initial", _initial, RhinoBenchHost.OnUiThread(Pivots));
+            DigestValidator.RequireEqual($"{Case.Name}-initial", _initial, RhinoBenchHost.OnMainThread(Pivots));
         } catch {
-            _ = RhinoBenchHost.OnUiThread(_ladder.Document.Close);
+            _ = RhinoBenchHost.OnMainThread(_ladder.Document.Close);
             throw;
         }
     }
@@ -64,27 +63,28 @@ public class PlacementsBenchmarks {
     }
 
     [IterationCleanup]
-    public void Reset() => RhinoBenchHost.OnUiThread(() => {
-        History history = ProceduralFixtures.Required(_ladder).Document.Undo;
-        Optional(history.FirstUndo).Iter(record => {
-            history.Undo();
-            history.Remove(record);
+    public void Reset()
+        => RhinoBenchHost.OnMainThread(() => {
+            History history = ProceduralFixtures.Required(_ladder).Document.Undo;
+            Optional(history.FirstUndo).Iter(record => {
+                history.Undo();
+                history.Remove(record);
+            });
         });
-    });
 
     [GlobalCleanup]
     public void Verify() {
         try {
-            DigestValidator.RequireEqual($"{Case.Name}-initial", _initial, RhinoBenchHost.OnUiThread(Pivots));
+            DigestValidator.RequireEqual($"{Case.Name}-initial", _initial, RhinoBenchHost.OnMainThread(Pivots));
             DigestValidator.Require($"{Case.Name}-moved", Move());
-            DigestValidator.RequireEqual(Case.Name, _expected, RhinoBenchHost.OnUiThread(Pivots));
+            DigestValidator.RequireEqual(Case.Name, _expected, RhinoBenchHost.OnMainThread(Pivots));
         } finally {
-            _ = RhinoBenchHost.OnUiThread(() => _ladder?.Document.Close());
+            _ = RhinoBenchHost.OnMainThread(() => _ladder?.Document.Close());
         }
     }
 
     private ulong Pivots() {
         Ladder ladder = ProceduralFixtures.Required(_ladder);
-        return DigestValidator.HashSpan([.. ladder.Objects.Map(id => ladder.Document.Objects.Find(id).Attributes.Pivot)]);
+        return DigestValidator.HashSpan([.. ladder.Objects.Map(id => ProceduralFixtures.Required(ladder.Document.Objects.Find(id)).Attributes.Pivot)]);
     }
 }

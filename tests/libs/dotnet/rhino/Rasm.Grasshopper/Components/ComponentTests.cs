@@ -21,9 +21,9 @@ public sealed record Difference(double Value);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class Subtraction : IDefined<ObjectDefinition> {
+internal sealed class Subtraction : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(
-        new("6e32c3f3-7f19-578a-bf3f-12ffb0ed9c0b"),
+        new(0x6e32c3f3, 0x7f19, 0x578a, 0xbf, 0x3f, 0x12, 0xff, 0xb0, 0xed, 0x9c, 0x0b),
         static Fin<Difference> (double minuend, double subtrahend) => Fault.Unless(minuend >= subtrahend, RhinoReason.Invalid, subtrahend).Map(_ => new Difference(minuend - subtrahend)));
 
     // --- [INPUTS]
@@ -38,7 +38,8 @@ public sealed class Subtraction : IDefined<ObjectDefinition> {
            })
            select (document, component);
 
-    public static Seq<double> Solved(Component component) => toSeq(component.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None).AllItems).Strict();
+    public static Seq<double> Solved(Component component)
+        => toSeq(Assert.IsType<Tree<double>>(component.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None), exactMatch: false).AllItems).Strict();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

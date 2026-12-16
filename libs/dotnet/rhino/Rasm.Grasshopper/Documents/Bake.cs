@@ -25,8 +25,8 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 
     internal BakeContext Context(Bake bake)
         => this switch {
-            RhinoDoc document => new BakeContext(bake.Process, bake.Source, document, bake.Fallback.Map(static held => held.Duplicate()).ValueUnsafe(), bake.Pattern, bake.Meta),
-            File3dm file => new BakeContext(bake.Process, bake.Source, file, bake.Fallback.Map(static held => held.Duplicate()).ValueUnsafe(), bake.Pattern, bake.Meta),
+            RhinoDoc document => new BakeContext(bake.Process, Conversions.Unset(bake.Source), document, bake.Fallback.Map(static held => held.Duplicate()).ValueUnsafe(), bake.Pattern, bake.Meta),
+            File3dm file => new BakeContext(bake.Process, Conversions.Unset(bake.Source), file, bake.Fallback.Map(static held => held.Duplicate()).ValueUnsafe(), bake.Pattern, bake.Meta),
         };
 
     internal Action Layers(Bake bake)
@@ -95,7 +95,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
         };
 }
 
-public sealed record Bake(string Process, Guid Source, ITree Values) {
+public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
     public StashOverwriteMode Edited { get; init; }
     public BakeUpdateMode Mode { get; init; } = BakeUpdateMode.Update;
     public UserPattern Pattern { get; init; }
@@ -117,7 +117,7 @@ public sealed record Bake(string Process, Guid Source, ITree Values) {
         };
 
     public static string[] Shapes(Func<Bake, Option<Bake>> rule, BakeContext context, BakeUpdateMode mode, params Seq<ITree> values)
-        => rule(new Bake(context.ProcessName, context.ProcessGuid, Garden.MergeITrees([.. values])) {
+        => rule(new Bake(context.ProcessName, Conversions.Present(context.ProcessGuid), Garden.MergeITrees([.. values])) {
             Mode = mode,
             Pattern = context.UserPattern,
             Meta = context.MetaPattern,
@@ -134,7 +134,7 @@ public sealed record Bake(string Process, Guid Source, ITree Values) {
     private IO<Seq<Guid>> Reconciled(BakeTarget target)
         => (from layers in IO.lift(target.Layers(this))
             from context in use(() => target.Context(this), static held => held.FallbackAttributes.Dispose())
-            from earlier in IO.lift(() => Mode is BakeUpdateMode.Add || Source == Guid.Empty ? [] : target.Baked(Source))
+            from earlier in IO.lift(() => Source.Filter(_ => Mode is not BakeUpdateMode.Add).ToSeq().Bind(target.Baked))
             let entries = toSeq(
                 from twig in Values.AllTwigs.Index()
                 from leaf in twig.Item.Pears.Index()
@@ -177,7 +177,7 @@ public sealed record Bake(string Process, Guid Source, ITree Values) {
         };
 
     private IO<Guid> Written(BakeTarget target, Entry entry, ((int Twig, int Item, int Part) Slot, GeometryBase Shape) part, ObjectAttributes styled, Option<Guid> prior)
-        => entry.Owned(part.Shape).Bind(shape => IO.lift(() => target.Write(new BakeKey(Process, Source, part.Slot.Twig, part.Slot.Item, part.Slot.Part), shape, styled, prior)));
+        => entry.Owned(part.Shape).Bind(shape => IO.lift(() => target.Write(new BakeKey(Process, Conversions.Unset(Source), part.Slot.Twig, part.Slot.Item, part.Slot.Part), shape, styled, prior)));
 
     private sealed record Entry(IPear Pear, Seq<((int Twig, int Item, int Part) Slot, GeometryBase Shape)> Parts) {
         internal IO<GeometryBase> Owned(GeometryBase shape)

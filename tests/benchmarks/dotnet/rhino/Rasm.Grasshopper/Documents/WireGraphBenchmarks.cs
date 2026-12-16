@@ -3,7 +3,6 @@ using BenchmarkDotNet.Attributes;
 using QuikGraph;
 using Rasm.Benchmarking;
 using Rasm.Grasshopper.Documents;
-using Rasm.RhinoCommon.Host;
 
 namespace Rasm.Grasshopper.Benchmarks.Documents;
 

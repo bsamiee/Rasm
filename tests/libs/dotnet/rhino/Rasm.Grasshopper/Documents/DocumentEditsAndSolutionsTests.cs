@@ -8,8 +8,6 @@ using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Host;
-using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
@@ -29,9 +27,9 @@ public sealed class DocumentEditsAndSolutionsTests {
             from b in Placed(document, new Relay { UserName = "target" })
             from wire in Wired(document, new WireEdit.Connect(a, b))
             from before in IO.lift(() => document.Undo.CentralUndoSequence.Count())
-            from failure in IO.liftAsync(() => DocumentEdit.Apply(document, new VerbNoun("Rename", "Chain"),
+            from failure in IO.liftVAsync(environment => DocumentEdit.Apply(document, new VerbNoun("Rename", "Chain"),
                 new DocumentEdit.Wire(new WireEdit.Rename(a, Side.Output, "edited")),
-                new DocumentEdit.Effect(static _ => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, "abort")))).RunSafeAsync().AsTask())
+                new DocumentEdit.Effect(static _ => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, "abort")))).RunSafeAsync(environment))
             select AssertRestored(a, b, before, document, failure.Map(static _ => unit))).Bracket());
 
     [Fact]
@@ -99,7 +97,7 @@ public sealed class DocumentEditsAndSolutionsTests {
             from right in Inert
             from a in Placed(left, new Relay())
             from b in Placed(right, new Relay())
-            from failed in IO.liftAsync(() => Wired(left, new WireEdit.Connect(a, b)).RunSafeAsync().AsTask())
+            from failed in IO.liftVAsync(environment => Wired(left, new WireEdit.Connect(a, b)).RunSafeAsync(environment))
             select AssertDisconnected(a, b, failed)).Bracket());
 
     [Theory]
@@ -110,7 +108,7 @@ public sealed class DocumentEditsAndSolutionsTests {
             from document in Inert
             from component in Placed(document, new ModularHost<Subtraction>())
             let input = component.Parameters.Input(0)
-            from failed in IO.liftAsync(() => Wired(document, splice ? new WireEdit.Splice(input) : new WireEdit.Retype(input)).RunSafeAsync().AsTask())
+            from failed in IO.liftVAsync(environment => Wired(document, splice ? new WireEdit.Splice(input) : new WireEdit.Retype(input)).RunSafeAsync(environment))
             select AssertAttached(component, input, failed)).Bracket());
 
     [Fact]
@@ -134,7 +132,7 @@ public sealed class DocumentEditsAndSolutionsTests {
     public async Task DisabledSolutionsFailAsDeclinedAndTheSameDocumentCanSolveAfterRestoration() {
         (Fin<SolutionReport> declined, Seq<double> output) = await RhinoHost.RunAsync((
             from placed in Subtraction.Placed([11.0], [3.0])
-            from refused in Solutions.Paused([], IO.liftAsync(() => Solutions.Solve(placed.Document, SolutionMode.Headless).RunSafeAsync().AsTask()))
+            from refused in Solutions.Paused([], IO.liftVAsync(environment => Solutions.Solve(placed.Document, SolutionMode.Headless).RunSafeAsync(environment)))
             from solved in Solutions.Solve(placed.Document, SolutionMode.Headless)
             select (refused, Subtraction.Solved(placed.Component))).Bracket());
         Assert.Equal(RhinoReason.Declined, declined.RequireFailure().Single<Fault<RhinoReason>>().Reason);

@@ -282,9 +282,11 @@ public closed record DocumentEdit {
                 }
                 select unit,
             SideEdit.Show { Parameter: var parameter, Shown: var shown } when component is ModularComponent modular =>
-                from list in IO.lift(() => component.Parameters.IsInput(parameter) ? modular.ModularInputs : modular.ModularOutputs)
-                from index in IO.lift(() => Conversions.Present(list.IndexOf(parameter)).ToFin(Fault.Of(RhinoReason.OutOfRange, (component.Nomen.Name, parameter.Nomen.Name))))
-                from toggled in IO.lift(shown ? () => list.Show(index, actions) : () => list.Hide(index, actions))
+                from found in IO.lift(() => Seq(modular.ModularInputs, modular.ModularOutputs)
+                    .Choose(list => Conversions.Present(list.IndexOf(parameter)).Map(index => (List: list, Index: index)))
+                    .Head
+                    .ToFin(Fault.Of(RhinoReason.OutOfRange, (component.Nomen.Name, parameter.Nomen.Name))))
+                from toggled in IO.lift(shown ? () => found.List.Show(found.Index, actions) : () => found.List.Hide(found.Index, actions))
                 select unit,
             SideEdit.Show => IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, component.Nomen.Name)),
             SideEdit.Create { Side: var side, At: var at } =>

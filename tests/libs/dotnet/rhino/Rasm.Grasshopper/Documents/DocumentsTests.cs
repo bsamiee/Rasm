@@ -1,4 +1,5 @@
 using CsCheck;
+using Grasshopper2;
 using Eto.Drawing;
 using Grasshopper2.Data;
 using Grasshopper2.Diagnostics;
@@ -10,7 +11,6 @@ using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Tests.Components;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Host;
 using Rasm.Traversals;
 using Xunit;
 
@@ -142,5 +142,5 @@ public sealed class DocumentsTests(Fixtures fixtures) {
 
     private static IO<Seq<double>> Evaluated(Document document, string input, Seq<double> values)
         => Solutions.Evaluate(document, Map((input, Garden.ITreeFromList(values))))
-            .Map(static evaluated => toSeq(evaluated.Outputs["y"].TryConvert<double>(CancellationToken.None).AllItems).Strict());
+            .Map(static evaluated => toSeq(Assert.IsType<Tree<double>>(evaluated.Outputs["y"].TryConvert<double>(CancellationToken.None), exactMatch: false).AllItems).Strict());
 }

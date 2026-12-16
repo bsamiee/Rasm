@@ -4,7 +4,6 @@ using BenchmarkDotNet.Attributes;
 using Grasshopper2.Data;
 using Rasm.Benchmarking;
 using Rasm.Grasshopper.Documents;
-using Rasm.RhinoCommon.Host;
 using Rhino.FileIO;
 
 namespace Rasm.Grasshopper.Benchmarks.Documents;
@@ -81,8 +80,7 @@ public class BakesBenchmarks : IDisposable {
             target.Dispose();
         });
 
-    private Seq<Guid> Reconciled(File3dm target)
-        => RhinoBenchHost.Run(new Bake("Facade Anchors", s_process, ProceduralFixtures.Required(_anchors)).Into(target));
+    private Seq<Guid> Reconciled(File3dm target) => RhinoBenchHost.Run(new Bake("Facade Anchors", s_process, ProceduralFixtures.Required(_anchors)).Into(target));
 
     private T WithBake<T>(Func<File3dm, Seq<Guid>, T> read) {
         using File3dm? fresh = _baked is null ? new File3dm() : null;
@@ -90,13 +88,13 @@ public class BakesBenchmarks : IDisposable {
         return read(target, Reconciled(target));
     }
 
-    private Unit Checked() => WithBake((target, written) => {
-        Seq<Point3d> located = written.Choose(id => Optional(target.Objects.FindId(id)?.Geometry as Point).Map(static point => point.Location)).Strict();
-        DigestValidator.Require(Case.Name, written.Count == Case.Items && target.Objects.Count == Case.Items && located.Count == Case.Items);
-        DigestValidator.RequireEqual(Case.Name, _expected, Digest(located));
-        return unit;
-    });
+    private Unit Checked()
+        => WithBake((target, written) => {
+            Seq<Point3d> located = written.Choose(id => Optional(target.Objects.FindId(id)?.Geometry as Point).Map(static point => point.Location)).Strict();
+            DigestValidator.Require(Case.Name, written.Count == Case.Items && target.Objects.Count == Case.Items && located.Count == Case.Items);
+            DigestValidator.RequireEqual(Case.Name, _expected, Digest(located));
+            return unit;
+        });
 
-    private static ulong Digest(IEnumerable<Point3d> points)
-        => DigestValidator.HashSpan([.. points.OrderBy(static point => point.Z).ThenBy(static point => point.X)]);
+    private static ulong Digest(IEnumerable<Point3d> points) => DigestValidator.HashSpan([.. points.OrderBy(static point => point.Z).ThenBy(static point => point.X)]);
 }

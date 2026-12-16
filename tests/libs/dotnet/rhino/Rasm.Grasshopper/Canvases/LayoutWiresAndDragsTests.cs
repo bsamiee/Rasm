@@ -11,8 +11,6 @@ using Rasm.Grasshopper.Canvases;
 using Rasm.Grasshopper.Documents;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Host;
-using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Canvases;
@@ -145,7 +143,7 @@ public sealed class LayoutWiresAndDragsTests {
     [Fact]
     public async Task OversizedFilletClampsToHalfTheShorterSegmentAndKeepsBothEndpoints() {
         (float cornerDistance, float startDistance, float endDistance, RectangleF bounds) = await RhinoHost.RunAsync(IO.lift(static () => {
-            RoutedWire wire = new(RoundedRoute, new PointF(0, 0), new PointF(10, 2));
+            RoutedWire wire = new(s_roundedRoute, new PointF(0, 0), new PointF(10, 2));
             return (wire.DistanceTo(new PointF(10, 0)), wire.DistanceTo(new PointF(0, 0)), wire.DistanceTo(new PointF(10, 2)), wire.Bounds);
         }));
         Assert.InRange(cornerDistance, 0.3f, 0.5f);
@@ -157,7 +155,7 @@ public sealed class LayoutWiresAndDragsTests {
     [Fact]
     public async Task InvisibleRouteIsNotHitTestableEvenWhereItsLineCrossesTheBox() {
         (float distance, bool intersects) = await RhinoHost.RunAsync(IO.lift(static () => {
-            RoutedWire wire = new(InvisibleRoute, new PointF(0, 0), new PointF(100, 0));
+            RoutedWire wire = new(s_invisibleRoute, new PointF(0, 0), new PointF(100, 0));
             return (wire.DistanceTo(new PointF(50, 0)), wire.Intersects(new RectangleF(45, -5, 10, 10)));
         }));
         Assert.Equal(float.PositiveInfinity, distance);
@@ -168,7 +166,7 @@ public sealed class LayoutWiresAndDragsTests {
     public async Task ASecondRouteFailsAsTakenAndClosingTheScopeRestoresTheNativeRoute() {
         (Fin<Unit> taken, Type? restored) = await RhinoHost.RunAsync(
             from refused in (WireRoute.Straight.Install
-                >> IO.liftAsync(static () => WireRoute.Orthogonal().Install.Bracket().RunSafeAsync().AsTask())).Bracket()
+                >> IO.liftVAsync(static environment => WireRoute.Orthogonal().Install.Bracket().RunSafeAsync(environment))).Bracket()
             select (refused, WireShape.ShapeType));
         Assert.Equal(RhinoReason.Taken, taken.RequireFailure().Single<Fault<RhinoReason>>().Reason);
         Assert.Null(restored);
@@ -199,9 +197,9 @@ public sealed class LayoutWiresAndDragsTests {
 
     // --- [SHAPES]
 
-    private static readonly WireRoute RoundedRoute = new(static (source, target) => [new(source.X, source.Y, 0), new(target.X, source.Y, 0), new(target.X, target.Y, 0)]) { Radius = 100f };
+    private static readonly WireRoute s_roundedRoute = new(static (source, target) => [new(source.X, source.Y, 0), new(target.X, source.Y, 0), new(target.X, target.Y, 0)]) { Radius = 100f };
 
-    private static readonly WireRoute InvisibleRoute = WireRoute.Straight with {
+    private static readonly WireRoute s_invisibleRoute = WireRoute.Straight with {
         Opacity = static (ends, length) => (ends.IsNone, length) switch {
             (true, > 0f) => 0f,
             _ => 1f,

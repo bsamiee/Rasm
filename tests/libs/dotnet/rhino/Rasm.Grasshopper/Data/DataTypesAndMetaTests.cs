@@ -72,27 +72,27 @@ public sealed class DataTypesAndMetaTests {
     // --- [PERSISTENCE]
 
     [Fact]
-    public async Task VersionAssistantRestoresAnArchivedKeyAndRejectsZeroAndMissingKeys() => await RhinoHost.RunAsync((VersionType.Definition.Registered(typeof(VersionType)) >> IO.lift(static () => {
-        ITypeAssistant<OutputVersion>? assistant = TypeAssistantServer.Find<OutputVersion>();
-        Assert.NotNull(assistant);
-        Node archive = Node.Create(nameof(OutputVersion));
-        Assert.True(assistant.Write(archive, "Version", OutputVersion.From(37).ThrowIfFail()));
-        archive.Integer32("Invalid", 0);
-        GrasshopperIO.IReader read = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
-        Assert.Equal(37, read.Integer32("Version"));
-        Assert.True(assistant.Read(read, "Version", out OutputVersion restored));
-        Assert.Equal(37, (int)restored);
-        Assert.False(assistant.Read(read, "Invalid", out _));
-        Assert.False(assistant.Read(read, "Missing", out _));
-    })).As().OnMainThread);
+    public async Task VersionAssistantRestoresAnArchivedKeyAndRejectsZeroAndMissingKeys()
+        => await RhinoHost.RunAsync((VersionType.Definition.Registered(typeof(VersionType)) >> IO.lift(static () => {
+            ITypeAssistant<OutputVersion> assistant = Assert.IsType<ITypeAssistant<OutputVersion>>(TypeAssistantServer.Find<OutputVersion>(), exactMatch: false);
+            Node archive = Node.Create(nameof(OutputVersion));
+            Assert.True(assistant.Write(archive, "Version", OutputVersion.From(37).ThrowIfFail()));
+            archive.Integer32("Invalid", 0);
+            GrasshopperIO.IReader read = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
+            Assert.Equal(37, read.Integer32("Version"));
+            Assert.True(assistant.Read(read, "Version", out OutputVersion restored));
+            Assert.Equal(37, (int)restored);
+            Assert.False(assistant.Read(read, "Invalid", out _));
+            Assert.False(assistant.Read(read, "Missing", out _));
+        })).OnMainThread);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 file sealed class SequenceType : IDefined<TypeDefinition> {
-    public static TypeDefinition Definition { get; } = new TypeDefinition<SequenceNumber>(new("127db764-ce60-40a9-b3b7-b4c7012826e3"));
+    public static TypeDefinition Definition { get; } = new TypeDefinition<SequenceNumber>(new(0x127db764, 0xce60, 0x40a9, 0xb3, 0xb7, 0xb4, 0xc7, 0x01, 0x28, 0x26, 0xe3));
 }
 
 file sealed class VersionType : IDefined<TypeDefinition> {
-    public static TypeDefinition Definition { get; } = new TypeDefinition<OutputVersion>(new("042e9735-ba86-4335-b1b8-673eae3b4d8e"));
+    public static TypeDefinition Definition { get; } = new TypeDefinition<OutputVersion>(new(0x042e9735, 0xba86, 0x4335, 0xb1, 0xb8, 0x67, 0x3e, 0xae, 0x3b, 0x4d, 0x8e));
 }

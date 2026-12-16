@@ -1,40 +1,43 @@
-using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
-using Rasm.Grasshopper.Data;
 using Grasshopper2.Doc;
-using Grasshopper2.Parameters.Standard;
-using Grasshopper2.Parameters;
-using Rasm.Grasshopper.Widgets;
-using Rasm.Grasshopper.Components;
-using Rasm.RhinoCommon.Widgets;
 using Grasshopper2.Eto.Drawing;
 using Grasshopper2.Parameters.Special;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Skinning;
-using Rasm.Grasshopper.Doc;
+using Grasshopper2.Undo;
+using Rasm.Grasshopper.Components;
+using Rasm.Grasshopper.Data;
+using Rasm.Grasshopper.Documents;
+using Rasm.Grasshopper.Objects;
+using Rasm.Grasshopper.Ports;
+using Rasm.Grasshopper.Styling;
+using Rasm.Grasshopper.Types;
+using Rasm.Grasshopper.Widgets;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Eto.Styling;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Widgets;
 
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal sealed record WidgetState(double Value) : IDefined<TypeDefinition> {
+    public static TypeDefinition Definition { get; } = new TypeDefinition<WidgetState>(new(0x5d0c8a4e, 0x3b71, 0x4f2a, 0x9e, 0x16, 0x7c, 0x4b, 0x2d, 0x8f, 0x1a, 0x63));
+}
+
+internal sealed record WidgetRead(WidgetState State);
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class WidgetProbe : DefinedComponent {
-
-    public WidgetProbe() : base(new Nomen("Widget Probe", "Reads a widget value at output coverage", "Tests", "Widgets")) { }
-
-    public WidgetProbe(GrasshopperIO.IReader reader) : base(reader) { }
-
-    protected override Func<IDataAccess, Fin<Unit>> Define(Ports ports) {
-        Func<IDataAccess, Fin<double>> input = ports.Input(Port.Item(new NumberParameter("Input", "I", "Coverage")));
-        WidgetInput<double> values = ports.WidgetInput(new NumberParameter("Values", "V", "Widget tree", Access.Tree), static (double state) => state, static (_, value) => value);
-        Func<IDataAccess, double, Fin<double>> widget = ports.Widget(static _ => Widget.Empty, static _ => WidgetPresence.Shown, values);
-        Func<IDataAccess, double, Unit> output = ports.Output(Port.Item(new NumberParameter("Read", "R", "Read widget value")));
-        return access =>
-            from fallback in input(access)
-            from value in widget(access, fallback)
-            select output(access, value);
-    }
+internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
+    public static ObjectDefinition Definition { get; } = new ComponentDefinition(new(0xa3e7f2c9, 0x6d18, 0x4b05, 0x8f, 0x4e, 0x2c, 0x91, 0xd7, 0xb6, 0xe5, 0x08), static (WidgetRead read) => read.State.Value) {
+        Ports = static ports => ports.With(
+            static (WidgetRead read) => read.State,
+            static port => port with { Placement = new Placement.Viewport(new ViewportWidget<WidgetState>(new WidgetDefinition<WidgetState>(static _ => Widget.Empty))) }),
+    };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -48,32 +51,31 @@ public sealed class WidgetsAndThemeTests {
     public async Task WidgetReadsClampBothTwigAndItemToTheLastAvailableValue() {
         Seq<double> values = await RhinoHost.RunAsync((
             from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
-            from component in DocumentEdits.Add(document, new WidgetProbe())
+            from component in DocumentEdit.Added(document, new ModularHost<WidgetProbe>())
+            from link in IO.lift(() => toSeq(component.ModularInputs.OptionalParameters).Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(WidgetState.Value))))
             from fed in IO.lift(() => {
-                component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromArrays<double>([[2, 3, 5], [7, 11, 13], [17, 19, 23]]);
-                component.Parameters.Input(1).PersistentDataWeak = Garden.TreeFromArrays<double>([[31, 37], [41]]);
+                component.ModularInputs.Show(component.ModularInputs.IndexOf(link), ActionList.Empty);
+                component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromArrays<WidgetState>([[new(2), new(3), new(5)], [new(7), new(11), new(13)], [new(17), new(19), new(23)]]);
+                link.PersistentDataWeak = Garden.TreeFromArrays<double>([[31, 37], [41]]);
             })
-            from solved in Solutions.Run(document, SolutionMode.Headless)
-            select toSeq(component.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None).AllItems).Strict()).Bracket());
+            from solved in Solutions.Solve(document, SolutionMode.Headless)
+            select toSeq(Assert.IsType<Tree<double>>(component.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None), exactMatch: false).AllItems).Strict()).Bracket());
         Assert.Equal(Seq(31d, 37d, 37d, 41d, 41d, 41d, 41d, 41d, 41d), values);
     }
 
     [Fact]
     public Task WidgetEditsPreserveBranchPathsAndMetadataWhenExtendingTheTree()
         => RhinoHost.RunAsync(IO.lift(static () => {
-            MetaName label = MetaName.Create("Label");
+            MetaField<string> label = new(MetaName.Create("Label"));
             MetaData meta = label.Write(new MetaData(), "beam").ThrowIfFail();
             Paths paths = Paths.Zero + 5;
-            NumberParameter parameter = new("Values", "V", "Widget tree", Access.Tree) {
-                PersistentData = Garden.TreeFromArrays<double>(paths, [[3, 7]], [[meta, meta]]),
-            };
-            WidgetInput<double> input = WidgetInput<double>.Of(parameter, static value => value, static (_, value) => value);
-            input.Write(HashMap((new WidgetAddress(0, 1), 11d), (new WidgetAddress(1, 0), 13d)));
-            Tree<double> tree = parameter.PersistentData;
+            Tree<double> tree = WidgetLink<WidgetState, double>.Written(
+                Garden.TreeFromArrays<double>(paths, [[3, 7]], [[meta, meta]]),
+                HashMap((new WidgetAddress(0, 1), 11d), (new WidgetAddress(1, 0), 13d)));
             Assert.Equal(paths.First, tree.Paths.First);
             Assert.Equal(paths.First.Offset(1, 1), tree.Paths.Last);
             Assert.Equal([3d, 11d, 13d], tree.AllItems);
-            Assert.Equal(Some("beam"), label.Read<string>(tree.Twigs[0][1].Meta));
+            Assert.Equal(Some("beam"), label.Read(tree.Twigs[0][1].Meta));
         }));
 
     // --- [PREFERENCES]
@@ -82,12 +84,12 @@ public sealed class WidgetsAndThemeTests {
     public async Task DetachedObjectPreferenceStoresValuesAndLeavesOtherPreferenceKeysUnchanged() {
         (int fallback, int stored, string otherName) = await RhinoHost.RunAsync(
             from relay in IO.lift(static () => new Relay())
-            let count = GrasshopperPreferences.Object(relay, "Count", 7, new Nomen("Count", "Test count"))
-            let name = GrasshopperPreferences.Object(relay, "Name", "unset", new Nomen("Name", "Test name"))
+            let count = ObjectValue.Of(relay, "Count", 7, new Nomen("Count", "Test count"))
+            let name = ObjectValue.Of(relay, "Name", "unset", new Nomen("Name", "Test name"))
             from prior in count.Read
             from named in name.Write("brace")
             from written in count.Write(29)
-            from picked in GrasshopperPreferences.Object(relay, "Count", 11, new Nomen("Count", "Test count")).Read
+            from picked in ObjectValue.Of(relay, "Count", 11, new Nomen("Count", "Test count")).Read
             from other in name.Read
             select (prior, picked, other));
         Assert.Equal((7, 29, "brace"), (fallback, stored, otherName));
@@ -98,9 +100,9 @@ public sealed class WidgetsAndThemeTests {
         Atom<Seq<int>> observed = Atom(Seq<int>());
         (int actual, int reverted, int restored, int count) = await RhinoHost.RunAsync(RhinoHost.Bound(
             from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
-            from relay in DocumentEdits.Add(document, new Relay())
-            let preference = GrasshopperPreferences.Object(relay, "Count", 7, new Nomen("Count", "Test count"))
-            from subscribed in preference.Changed(value => IO.lift(() => observed.Swap(values => values.Add(value))).Map(unit))
+            from relay in DocumentEdit.Added(document, new Relay())
+            let preference = ObjectValue.Of(relay, "Count", 7, new Nomen("Count", "Test count"))
+            from subscribed in preference.Changed(value => IO.lift(() => observed.Swap(values => values.Add(value))).Map(static _ => unit))
             from written in preference.Write(29)
             from changed in preference.Read
             from noop in preference.Write(29)
@@ -119,7 +121,7 @@ public sealed class WidgetsAndThemeTests {
     [Fact]
     public async Task TintLeavesStatusIconsTentativeAndInheritedBindingsUntouched()
         => await RhinoHost.RunAsync(IO.lift(static () => {
-            Func<PropertyId, Option<Binding>> tint = GrasshopperTheme.Tinted(OpenColor.Family.Gray, OpenColor.Family.Blue);
+            SkinRule tint = new SkinRule.Tinted(EtoAppearance.Tone(OpenColor.Create(OpenColor.Family.Gray, 6)), EtoAppearance.Tone(OpenColor.Create(OpenColor.Family.Blue, 6)));
             SkinDefinition baseline = SkinDefinition.Default;
             Seq<PropertyId> excluded = toSeq(SkinProperties.All).Filter(id =>
                 SkinProperties.Family(id) is PropertyId.Messaging or PropertyId.Icons ||
@@ -127,7 +129,7 @@ public sealed class WidgetsAndThemeTests {
             Seq<PropertyId> eligible = toSeq(SkinProperties.All).Filter(id => !excluded.Exists(other => other == id) && baseline[id].Kind is PropertyType.Colour).Strict();
             Assert.NotEmpty(excluded);
             Assert.NotEmpty(eligible);
-            Assert.All(excluded, id => Assert.True(tint(id).IsNone, SkinProperties.ToToken(id)));
-            Assert.All(eligible, id => Assert.True(tint(id).IsSome, SkinProperties.ToToken(id)));
+            Assert.All(excluded, id => Assert.True(tint.Bound(id, baseline).IsNone, SkinProperties.ToToken(id)));
+            Assert.All(eligible, id => Assert.True(tint.Bound(id, baseline).IsSome, SkinProperties.ToToken(id)));
         }));
 }

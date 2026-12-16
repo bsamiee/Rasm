@@ -5,8 +5,6 @@ using Grasshopper2.Parameters.Special;
 using Grasshopper2.Undo;
 using QuikGraph;
 using Rasm.Grasshopper.Documents;
-using Rasm.RhinoCommon.Host;
-using Rasm.Traversals;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Documents;
