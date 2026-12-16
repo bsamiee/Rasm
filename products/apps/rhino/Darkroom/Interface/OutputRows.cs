@@ -1,5 +1,6 @@
 using Darkroom.Output;
 using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.UI;
 using Rasm.UI.Interfaces;
 
 namespace Darkroom.Interface;
@@ -28,4 +29,14 @@ internal static class OutputRows {
         })
         from ran in answer.Traverse(export => export.Run(room.Document)).As()
         select unit));
+
+    public static Command<DarkroomState> Marked { get; } = Row.Run<DarkroomState>("Export marked", static room => FinSucc(
+        from delivered in room.Queue.Output.Delivered(room.Document, room.Stack, room.Queue.Entries.Filter(entry => room.View.Marked.Contains(entry.Id)))
+        from shown in DarkroomPanel.Interface.Show(room.Document)
+        from told in delivered.MapM(row => shown.Session.Tell(new Toast(row.Written.Match(
+            Succ: files => LocalText.Of("{0}: {1} files exported", row.Print.Label, files.Count).Local,
+            Fail: error => LocalText.Of("{0} was not exported: {1}", row.Print.Label, error.Message).Local))))
+        select unit)) with {
+        Shown = static room => !room.View.Marked.IsEmpty,
+    };
 }

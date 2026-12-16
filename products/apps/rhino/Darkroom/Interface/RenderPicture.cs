@@ -28,6 +28,11 @@ internal static class RenderPicture {
             PictureKind.Plain => frame.Run(EffectChain.Empty, extent),
             PictureKind.Stops => IO.lift(FalseColored(room.Stack)).Bind(stack => frame.Run(stack, extent)),
             PictureKind.Channel { Source: var channel } => frame.Shown(channel, extent),
+            PictureKind.Keyed { Key: var key, Against: var against } => frame.Run(room.Stack, extent, key, against switch {
+                CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
+                CompareSide.Channel { Source: var source } => Some<FramePicture>(source),
+                CompareSide.Model => None,
+            }),
         });
 
     // --- [TILES]

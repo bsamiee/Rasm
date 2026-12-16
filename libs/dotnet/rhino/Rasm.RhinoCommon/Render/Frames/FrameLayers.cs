@@ -51,7 +51,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     // --- [LAYERS]
 
-    public IO<Seq<ExrLayer<PixelFrame>>> Read(RenderFrame frame, Option<Seq<RenderChannel>> channels = default)
+    public IO<Seq<ExrLayer<PixelFrame>>> Read(IRenderedFrame frame, Option<Seq<RenderChannel>> channels = default)
         => from held in frame.Channels
            from size in frame.Size
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))

@@ -6,11 +6,13 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Interfaces;
+using Rhino;
 
 namespace Darkroom.Output;
 
@@ -30,8 +32,24 @@ internal sealed record OutputCapture(Seq<OutputTarget> Targets, OutputFolder Fol
 
     public OutputCapture Added(OutputTarget target) => this with { Targets = Targets.Add(target) };
 
-    public Func<TakeFrame, IO<IterableNE<StagedFile>>> Files(EffectChain stack)
-        => frame => Parts.MapM(part => part.Target.Staged(frame, stack, part.Parts))
+    public Func<TakeFrame, IO<IterableNE<StagedFile>>> Files(EffectChain stack) => frame => Staged(FramePrint.Of(frame), stack);
+
+    public IO<Seq<(QueuedRender Print, Fin<Seq<FilePath>> Written)>> Delivered(RhinoDoc doc, EffectChain stack, Seq<QueuedRender> prints)
+        => prints.MapM(print => Delivered(doc, stack, print)
+            .Map(written => (Print: print, Written: Fin.Succ(written)))
+            .Catch(static _ => true, error => IO.pure((Print: print, Written: Fin.Fail<Seq<FilePath>>(error)))));
+
+    private IO<Seq<FilePath>> Delivered(RhinoDoc doc, EffectChain stack, QueuedRender print)
+        => (from found in KeptFrames.Find(doc, print.Id)
+            from frame in use(IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, print.Label))))
+            from kept in IO.lift(frame.Print)
+            from staged in Staged(kept, stack)
+            from scope in IO.lift(NamePart.From(print.Label))
+            from written in RenderFrame.Published(doc, Output with { Scope = [scope] }, toSeq(staged))
+            select written.Map(static row => row.Path)).Bracket();
+
+    private IO<IterableNE<StagedFile>> Staged(FramePrint print, EffectChain stack)
+        => Parts.MapM(part => part.Target.Staged(print, stack, part.Parts))
             .Bind(staged => IO.lift(staged.AsIterableNE().ToFin(Fault.Of(DarkroomReason.Missing, nameof(Targets)))));
 
     // --- [COMMANDS]

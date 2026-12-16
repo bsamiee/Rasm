@@ -35,18 +35,26 @@ internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceD
 
 internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f, [property: Range(0f, 16f)] float High = 8f,
     [property: Range(2, 65536)] int Samples = 4096) {
-    public IO<Seq<(Vector4 Color, float Low, float High)>> Bands(EffectChain stack)
-        => from run in DarkroomEffect.Definition.Run(None, stack)
-           let formation = stack.Effects.Choose(static effect => Optional(effect as Effect<ImageFormation>).Map(static held => held.State)).Head.IfNone(ImageFormation.Default)
-           from view in IO.lift(formation.View.FalseColored.Transform(run.Working, formation.Shown(run.Display)))
-           from samples in IO.lift(PixelExtent.Validated(Samples, 1))
-           from rendered in PassEncoder.Rendered(view.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples)
-           select ViewTransform.Bands(MemoryMarshal.Cast<float, Vector4>(rendered.Block), Low, High);
+    public static ImageFormation Formation(EffectChain stack)
+        => stack.Effects.Choose(static effect => Optional(effect as Effect<ImageFormation>).Map(static held => held.State)).Head.IfNone(ImageFormation.Default);
 
-    public IO<ColorRamp> Ramp(EffectChain stack)
-        => Bands(stack).Map(ColorRamp (bands) => new ColorRamp.Stepped(bands.Map(band => new Stop(
+    public IO<Seq<(Vector4 Color, float Low, float High)>> Bands(ImageFormation formation, StackRun run)
+        => Rendered(formation.View.FalseColored, formation, run).Map(rendered => ViewTransform.Bands(MemoryMarshal.Cast<float, Vector4>(rendered.Block), Low, High));
+
+    public IO<Seq<double>> Response(ImageFormation formation, StackRun run)
+        => Rendered(formation.View, formation, run)
+            .Map(rendered => toSeq(MemoryMarshal.Cast<float, Vector4>(rendered.Block).ToArray()).Map(texel => (double)Vector3.Dot(run.Working.Luminance, texel.AsVector3())).Strict());
+
+    public IO<ColorRamp> Ramp(ImageFormation formation, StackRun run)
+        => Bands(formation, run).Map(ColorRamp (bands) => new ColorRamp.Stepped(bands.Map(band => new Stop(
             new ColorValue.Fixed(new Unicolour(ColourSpace.Rgb, band.Color.X, band.Color.Y, band.Color.Z)),
             Fraction.Clamped((High - Low) switch { > 0f and var span => (band.Low - Low) / span, _ => 0f })))));
+
+    private IO<PixelFrame> Rendered(ToneMapping view, ImageFormation formation, StackRun run)
+        => from transform in IO.lift(view.Transform(run.Working, formation.Shown(run.Display)))
+           from samples in IO.lift(PixelExtent.Validated(Samples, 1))
+           from rendered in PassEncoder.Rendered(transform.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), Low, High, samples), samples)
+           select rendered;
 }
 
 internal closed record OutputExport {
@@ -96,7 +104,8 @@ internal closed record OutputExport {
                     OutputDepth.Float32, ExrCompression.Zip, Multipart: false), metadata)),
             Legend { Choice: var choice } =>
                 from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
-                from bands in choice.Bands(stack)
+                from run in DarkroomEffect.Definition.Run(Some(doc), stack)
+                from bands in choice.Bands(LegendChoice.Formation(stack), run)
                 from printed in IO.lift(() => bands.Iter(static band => RhinoApp.WriteLine(LocalText.Of(
                     "{0:+0.00;-0.00} to {1:+0.00;-0.00} stops: {2:0.###} {3:0.###} {4:0.###}", band.Low, band.High, band.Color.X, band.Color.Y, band.Color.Z).Local))).OnMainThread
                 select printed,

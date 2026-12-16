@@ -6,9 +6,10 @@ using Darkroom.Queue;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
-using Rasm.Metal;
+using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Viewport;
@@ -35,7 +36,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     // --- [MEASUREMENTS]
 
     private static readonly Seq<string> s_planes = ["Red", "Green", "Blue", "Light"];
-    private static readonly Fin<PixelExtent> s_response = PixelExtent.Validated(64, 1);
+    private const int ResponseSamples = 64;
 
     public required Gamut Working { get; init; }
     public HashMap<Measurement, MeasuredValue> Measured { get; init; }
@@ -108,6 +109,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view) {
         Atom<Option<(object Key, GradedFrame Frame, ForkIO<Unit> Following)>> held = Atom(Option<(object Key, GradedFrame Frame, ForkIO<Unit> Following)>.None);
         Atom<HashMap<Measurement, MeasuredValue>> measured = Atom(HashMap<Measurement, MeasuredValue>());
+        Atom<Option<((ImageFormation Formation, DisplayDevice Device, LegendChoice Range) Key, ColorAxis Legend, Seq<double> Response)>> formed =
+            Atom(Option<((ImageFormation Formation, DisplayDevice Device, LegendChoice Range) Key, ColorAxis Legend, Seq<double> Response)>.None);
         Conduit<Unit, Unit> arrived = Conduit.make(Buffer<Unit>.Newest(1));
         StateSource<EffectChain> stacks = DarkroomEffect.Of(doc);
         return new(
@@ -115,6 +118,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
             from run in DarkroomEffect.Definition.Run(Some(doc), stack)
             let stops = shown.Held<PictureTool.Stops>()
+            let formation = LegendChoice.Formation(stack)
             from wanted in shown.Entry.Match(
                 Some: entry => IO.pure(Some<object>(entry)),
                 None: static () => RenderSession.Latest(new Renderer.Current()).Map(static found => found.Map(static session => (object)session.Id)))
@@ -142,22 +146,31 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                     .Catch(static _ => true, static error => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Failed(error))),
                 _ => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Pending()),
             }
-            from response in stops.Filter(static held => held.Levels).Traverse(held => Responded(run, stack, held)).As()
-            from legend in stops.Traverse(held => new LegendChoice(held.Low, held.High).Ramp(stack)
-                .Bind(ramp => IO.lift(AxisRange.Validated(held.Low, held.High)).Map(range => new ColorAxis(new Axis.Linear(range), ramp)))).As()
-            select reading with { Measured = values, Sheets = sheets, Still = still, Response = response.IfNone([]), Legend = legend },
+            from drawn in stops.Traverse(held => Formed(formed, (formation, formation.Shown(run.Display), new LegendChoice(held.Low, held.High)), run)).As()
+            select reading with {
+                Measured = values,
+                Sheets = sheets,
+                Still = still,
+                Response = drawn.Map(static held => held.Response).IfNone([]),
+                Legend = drawn.Map(static held => held.Legend),
+            },
             Source.merge(
                 view.Changed, stacks.Changed, arrived.Source,
                 RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal.Source,
                 Viewports.ProjectionChanged.In(doc).Signal.Source));
     }
 
-    private static IO<Seq<double>> Responded(StackRun run, EffectChain stack, PictureTool.Stops stops)
-        => from formation in IO.lift(() => stack.Effects.Choose(static effect => effect is Effect<ImageFormation> held ? Some(held.State) : None).Head.IfNone(ImageFormation.Default))
-           from view in IO.lift(formation.View.Transform(run.Working, formation.Shown(run.Display)))
-           from extent in IO.lift(s_response)
-           from rendered in PassEncoder.Rendered(view.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), stops.Low, stops.High, extent), new FramePixels(extent))
-           select toSeq(rendered.View.Span.GetRowSpan(0).ToArray()).Map(texel => (double)Vector3.Dot(run.Working.Luminance, texel.AsVector3())).Strict();
+    private static IO<(ColorAxis Legend, Seq<double> Response)> Formed(
+        Atom<Option<((ImageFormation Formation, DisplayDevice Device, LegendChoice Range) Key, ColorAxis Legend, Seq<double> Response)>> formed,
+        (ImageFormation Formation, DisplayDevice Device, LegendChoice Range) key,
+        StackRun run)
+        => formed.ValueIO.Bind(kept => kept.Filter(prior => prior.Key.Equals(key)).Map(static prior => IO.pure((prior.Legend, prior.Response))).IfNone(() =>
+            from ramp in key.Range.Ramp(key.Formation, run)
+            from range in IO.lift(AxisRange.Validated(key.Range.Low, key.Range.High))
+            let legend = new ColorAxis(new Axis.Linear(range), ramp)
+            from response in (key.Range with { Samples = ResponseSamples }).Response(key.Formation, run)
+            from swapped in formed.SwapIO(_ => Some((key, legend, response)))
+            select (legend, response)));
 
     private static HashMap<Key, Transform> Sheeted(RhinoDoc doc, Rectangle3d sheet)
         => toHashMap(toSeq(doc.Views.GetViewList(ViewTypeFilter.All)).Choose(view => Homography(view.ActiveViewport, sheet).Map(xform => ((Key)new Key.Ordinal(view.RuntimeSerialNumber), xform))));

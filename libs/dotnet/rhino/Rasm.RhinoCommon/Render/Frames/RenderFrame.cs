@@ -4,10 +4,12 @@ using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Data.Files;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
@@ -30,6 +32,14 @@ public enum EffectStages : uint {
     All = Early | ToneMapping | Late | Gamma,
 }
 
+public interface IRenderedFrame {
+    IO<Size> Size { get; }
+    IO<FrameChannels> Channels { get; }
+    IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default);
+    IO<PixelFrame> Rendered(StackRun run);
+    IO<Unit> Write(FrameSave save, FilePath path);
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record EffectRun(Rectangle Region, Guid Showing, RenderChannel Output) {
@@ -42,11 +52,20 @@ public sealed record EffectRun(Rectangle Region, Guid Showing, RenderChannel Out
 public closed record FrameSave {
     public sealed record Image(FileExtension Extension, bool Alpha = false, Option<Guid> Renderer = default) : FrameSave;
     public sealed record Frame : FrameSave;
-    public sealed record Encoded(FileExtension Extension, Func<RenderFrame, Stream, IO<Unit>> Encode) : FrameSave;
+    public sealed record Encoded(FileExtension Extension, Func<IRenderedFrame, Stream, IO<Unit>> Encode) : FrameSave {
+        internal IO<Unit> Written(IRenderedFrame frame, FilePath path)
+            => use(() => new FileStream(path, new FileStreamOptions {
+                Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None, Options = FileOptions.Asynchronous,
+            }))
+                .Bind(stream => Encode(frame, stream).Bind(_ => IO.lift(() => stream.Flush(flushToDisk: true))))
+                .Bracket();
+    }
 
     private static FileExtension Rimage { get; } = FileExtension.Create(".rimage");
 
     public Seq<NamePart> Parts { get; init; }
+
+    public StagedFile Staged(IRenderedFrame frame) => new(Parts, Suffix, path => frame.Write(this, path));
 
     internal FileExtension Suffix
         => this switch {
@@ -56,9 +75,16 @@ public closed record FrameSave {
         };
 }
 
+public sealed record FramePrint(IRenderedFrame Frame, RhinoDoc Document, CameraView Camera) {
+    public Option<NodaTime.Duration> Time { get; init; }
+    public Option<Rectangle> Window { get; init; }
+
+    public static FramePrint Of(TakeFrame take) => new(take.Session.Frame, take.Document, take.Camera) { Time = take.Moment.Time, Window = Some(take.Session.DataWindow) };
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class RenderFrame {
+public sealed class RenderFrame : IRenderedFrame {
 
     // --- [WINDOWS]
 
@@ -120,15 +146,18 @@ public sealed class RenderFrame {
     public unsafe IO<Memory2D<byte>> Run(EffectRun run)
         => Use((window, _) => RenderChannel.Block(run, run.Region, run.Output.PixelBytes, None, pixels => Ran(window, run, pixels), window)).OnMainThread;
 
+    public IO<PixelFrame> Rendered(StackRun run) => run.Rendered(this);
+
     // --- [FILES]
 
-    public IterableNE<StagedFile> Staged(params IterableNE<FrameSave> saves) => saves.Map(save => new StagedFile(save.Parts, save.Suffix, path => Written(save, path)));
-
     public IO<Seq<(OutputName Name, FilePath Path)>> Save(RhinoDoc doc, FileOutput output, params IterableNE<FrameSave> saves)
-        => from rows in toSeq(Staged(saves)).MapM(file => Resolved(doc, output, file)).Map(static rows => rows.Flatten())
+        => Published(doc, output, toSeq(saves).Map(save => save.Staged(this)));
+
+    public static IO<Seq<(OutputName Name, FilePath Path)>> Published(RhinoDoc doc, FileOutput output, Seq<StagedFile> files)
+        => from rows in files.MapM(file => Resolved(doc, output, file)).Map(static rows => rows.Flatten())
            from published in (from written in rows.MapM(static row => row.Write(row.Staged))
                               from together in FilePublication.Together(rows.Map(static row => (row.Staged, row.Target)), output.Mode)
-                              select unit).Finally(rows.MapM(static row => IO.lift(() => File.Delete(row.Staged))).Map(static _ => unit))
+                              select unit).Ensuring(rows.MapM(static row => IO.lift(() => File.Delete(row.Staged))).Map(static _ => unit))
            select rows.Map(static row => (row.Name, row.Target));
 
     private static IO<Seq<(OutputName Name, FilePath Target, FilePath Staged, Func<FilePath, IO<Unit>> Write)>> Resolved(RhinoDoc doc, FileOutput output, StagedFile file)
@@ -139,16 +168,12 @@ public sealed class RenderFrame {
                .Map(scratch => (row.Name, Target: row.Path, Staged: row.Path.Folder[scratch, file.Extension], file.Write))).As())
            select rows;
 
-    private unsafe IO<Unit> Written(FrameSave save, FilePath path)
+    public unsafe IO<Unit> Write(FrameSave save, FilePath path)
         => save switch {
             FrameSave.Image { Renderer: var renderer, Alpha: var alpha } => Filed(path, renderer, (window, text, result) =>
                 HostNative.rasm_rhino_render_window_save((void*)WindowPointer(window), text, Conversions.Unset(renderer), alpha, result)),
             FrameSave.Frame => Filed(path, None, (window, text, result) => HostNative.rasm_rhino_render_frame_write((void*)WindowPointer(window), text, result)),
-            FrameSave.Encoded { Encode: var encode } => use(() => new FileStream(path, new FileStreamOptions {
-                Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None, Options = FileOptions.Asynchronous,
-            }))
-                .Bind(stream => encode(this, stream).Bind(_ => IO.lift(() => stream.Flush(flushToDisk: true))))
-                .Bracket(),
+            FrameSave.Encoded encoded => encoded.Written(this, path),
         };
 
     private unsafe IO<Unit> Filed(FilePath path, Option<Guid> renderer, FileWrite write)

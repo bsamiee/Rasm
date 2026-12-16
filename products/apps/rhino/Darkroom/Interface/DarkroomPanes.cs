@@ -31,7 +31,7 @@ internal static class DarkroomPanes {
         new(Row.Run<DarkroomState>("Render", static room => FinSucc(QueueRun.Act(room.Document, new RunAct.Now(room.Now)))) with { Emphasis = Emphasis.Primary }),
         new(Tile(nameof(PictureTool.Light), new PictureTool.Light(UnitPoint.Center)), Tile(nameof(PictureTool.Strip), new PictureTool.Strip(new TestStrip.Looks()))),
         new(
-            Tile(nameof(PictureTool.Compare), new PictureTool.Compare(s_upright, new CompareSide.Plain())),
+            Tile(nameof(PictureTool.Compare), new PictureTool.Compare(new CompareBy.Line(s_upright), new CompareSide.Plain())),
             Tile(nameof(PictureTool.Stops), new PictureTool.Stops()),
             Tile(nameof(PictureTool.Frame), new PictureTool.Frame(FrameRatio.Whole))),
         new(Row.Run<DarkroomState>("Bare", static room => FinSucc(DarkroomPanel.Interface.Show(room.Document).Bind(static shown => shown.Session.Show(static state => state with { Hidden = true })))))) {
@@ -129,7 +129,7 @@ internal static class DarkroomPanes {
                 Note = room.View.Marked.Contains(entry.Id) ? Some(nameof(DarkroomView.Marked)) : None,
                 Picture = Some<ItemPicture>(new ItemPicture.Live((room.Stack, entry), size => RenderPicture.Of(room, entry, size))),
             },
-        })) {
+        }, OutputRows.Marked)) {
         Shown = static room => room.View.Wall && room.Run.Work.Exists(static item => item.Status == WorkStatus.Completed),
         Tier = Tier.Card,
     };

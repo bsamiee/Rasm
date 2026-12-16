@@ -109,39 +109,37 @@ internal closed record OutputTarget {
 
     // --- [FILES]
 
-    public IO<StagedFile> Staged(TakeFrame frame, EffectChain stack, Seq<NamePart> parts = default)
-        => IO.pure(frame.Session.Frame.Staged(Saved(frame, stack) with { Parts = parts }).Head);
+    public IO<StagedFile> Staged(FramePrint print, EffectChain stack, Seq<NamePart> parts = default) => IO.pure((Saved(print, stack) with { Parts = parts }).Staged(print.Frame));
 
-    private FrameSave Saved(TakeFrame frame, EffectChain stack)
+    private FrameSave Saved(FramePrint print, EffectChain stack)
         => this switch {
-        Png { Alpha: var alpha } => Encoded(frame,
-            Rendered(frame, stack, OutputDepth.UInt8).Map(ImageFile (rendered) => new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Png(Wide: false)))),
-        Tiff { Depth: var depth, Alpha: var alpha } => Encoded(frame,
+        Png { Alpha: var alpha } => Encoded(print,
+            Rendered(print, stack, OutputDepth.UInt8).Map(ImageFile (rendered) => new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Png(Wide: false)))),
+        Tiff { Depth: var depth, Alpha: var alpha } => Encoded(print,
             from fitted in Fitted(Tiff.Depths, depth)
-            from rendered in Rendered(frame, stack, depth)
+            from rendered in Rendered(print, stack, depth)
             select (ImageFile)new ImageFile.Tiff(rendered.Frame, depth, alpha)),
-        Exr exr => Encoded(frame,
+        Exr exr => Encoded(print,
             from fitted in Fitted(ImageFile.Exr.Depths, exr.Depth)
-            from rendered in Rendered(frame, stack, exr.Depth)
+            from rendered in Rendered(print, stack, exr.Depth)
             from layers in exr.Reader.Match(
-                Some: reader => new FrameLayers(frame.Document, frame.Camera) {
-                    Naming = reader.Naming, ViewSpace = reader.View, Position = exr.Position, Mattes = exr.Mattes,
-                    Region = frame.Session.DataWindow, Working = rendered.Run.Working,
-                }.Read(frame.Session.Frame).Map(planes => reader.Naming.Beauty(rendered.Frame, exr.Alpha).Cons(planes)),
+                Some: reader => new FrameLayers(print.Document, print.Camera) {
+                    Naming = reader.Naming, ViewSpace = reader.View, Position = exr.Position, Mattes = exr.Mattes, Region = print.Window, Working = rendered.Run.Working,
+                }.Read(print.Frame).Map(planes => reader.Naming.Beauty(rendered.Frame, exr.Alpha).Cons(planes)),
                 None: () => IO.pure(Seq(new ExrLayer<PixelFrame>(None, rendered.Frame, exr.Alpha switch { true => ExrChannels.Rgba, false => ExrChannels.Rgb }))))
             select (ImageFile)new ImageFile.Exr(layers, exr.Depth, exr.Codec, Multipart: exr.Reader.IsSome)),
-        Dng => Encoded(frame,
-            from rendered in Rendered(frame, stack, OutputDepth.Float32)
-            from camera in IO.lift(frame.Camera.Imaging)
+        Dng => Encoded(print,
+            from rendered in Rendered(print, stack, OutputDepth.Float32)
+            from camera in IO.lift(print.Camera.Imaging)
             from plugIn in IO.lift(static () => Session.PlugIn)
             select (ImageFile)new ImageFile.Dng(
                 rendered.Frame, plugIn.Name, None, camera.Focus.Map(static focus => focus.FocalLength), camera.Focus.Map(static focus => (float)focus.FNumber))),
-        Layered { Depth: var depth, Position: var position } => Encoded(frame,
+        Layered { Depth: var depth, Position: var position } => Encoded(print,
             from fitted in Fitted(ImageFile.Document.Depths, depth)
-            from rendered in Rendered(frame, stack, depth)
-            from layers in new FrameLayers(frame.Document, frame.Camera) {
-                Naming = LayerReader.Blender.Naming, Position = position, Mattes = true, Region = frame.Session.DataWindow, Working = rendered.Run.Working,
-            }.Read(frame.Session.Frame)
+            from rendered in Rendered(print, stack, depth)
+            from layers in new FrameLayers(print.Document, print.Camera) {
+                Naming = LayerReader.Blender.Naming, Position = position, Mattes = true, Region = print.Window, Working = rendered.Run.Working,
+            }.Read(print.Frame)
             from folders in toSeq(layers
                     .Choose(static layer => layer.Name.Bind(name => name.Split('.', 2) switch {
                         [var channel, var owner] => Some((Channel: channel, Owner: owner, layer.Pixels)),
@@ -161,18 +159,18 @@ internal closed record OutputTarget {
                     static (pass, extent) => PassEncoder.Rendered(pass, extent))
                 select(ImageFile)document),
             Jpeg { Quality: var quality }
-    => Encoded(frame,
-                from rendered in Rendered(frame, stack, OutputDepth.UInt8)
+    => Encoded(print,
+                from rendered in Rendered(print, stack, OutputDepth.UInt8)
                 from codec in IO.lift(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio420))
                 select (ImageFile)new ImageFile.Raster(rendered.Frame, Alpha: false, codec)),
             Bmp { Alpha: var alpha } => new FrameSave.Image(Extension, alpha),
             Targa { Alpha: var alpha } => new FrameSave.Image(Extension, alpha),
         };
 
-private FrameSave Encoded(TakeFrame frame, IO<ImageFile> image)
+private FrameSave Encoded(FramePrint print, IO<ImageFile> image)
     => new FrameSave.Encoded(Extension, (_, stream) =>
         from file in image
-        from metadata in Metadata(frame.Document)
+        from metadata in Metadata(print.Document)
         from written in file.Write(metadata, stream)
         select written);
 
@@ -187,11 +185,11 @@ internal static IO<FileMetadata> Metadata(RhinoDoc doc)
 
 private static IO<Unit> Fitted(Seq<OutputDepth> offered, OutputDepth depth) => IO.lift(() => Fault.Unless(offered.Exists(item => item == depth), DarkroomReason.ColorDepth, depth));
 
-private static IO<(StackRun Run, PixelFrame Frame)> Rendered(TakeFrame frame, EffectChain stack, OutputDepth depth)
-    => from run in DarkroomEffect.Definition.Run(Some(frame.Document), depth.Levels.Map(_ => stack).IfNone(EffectChain.Empty))
-       let framed = run with { Time = frame.Moment.Time, Camera = frame.Camera, Depth = depth, Rendering = true }
-       from pixels in framed.Rendered(frame.Session.Frame)
-       from cropped in IO.lift(Cropped(pixels, frame.Session.DataWindow))
+private static IO<(StackRun Run, PixelFrame Frame)> Rendered(FramePrint print, EffectChain stack, OutputDepth depth)
+    => from run in DarkroomEffect.Definition.Run(Some(print.Document), depth.Levels.Map(_ => stack).IfNone(EffectChain.Empty))
+       let framed = run with { Time = print.Time, Camera = print.Camera, Depth = depth, Rendering = true }
+       from pixels in print.Frame.Rendered(framed)
+       from cropped in IO.lift(print.Window.Match(Some: window => Cropped(pixels, window), None: () => Fin.Succ(pixels)))
        select (framed, cropped);
 
 private static Fin<PixelFrame> Cropped(PixelFrame pixels, Rectangle window)

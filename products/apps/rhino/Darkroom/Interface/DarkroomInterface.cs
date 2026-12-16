@@ -19,7 +19,7 @@ internal static class DarkroomInterface {
     public static Interface<DarkroomState> Definition { get; } = new(
         Page("Picture", EffectRows.Groups, EffectRows.Stand, LookRows.Save),
         Page("Views", QueueRows.Groups, QueueRows.Settings),
-        Page("Files", OutputRows.Groups, OutputRows.Export)) {
+        Page("Files", OutputRows.Groups, OutputRows.Export, OutputRows.Marked)) {
         Panes = [
             DarkroomPanes.Tiles, DarkroomPanes.Pill, DarkroomPanes.Film, DarkroomPanes.Views, DarkroomPanes.Levels,
             DarkroomPanes.Legend, DarkroomPanes.Reading, DarkroomPanes.Loupe, DarkroomPanes.Wall],
