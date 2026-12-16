@@ -36,6 +36,7 @@
         <RhinoMode>Interface</RhinoMode>
         <RhinoMode Condition="'$(Configuration)' == 'Headless'">Headless</RhinoMode>
         <Optimize Condition="'$(Configuration)' == '$(RhinoMode)'">true</Optimize> <!-- Only the plain mode configurations, so Debug and the checker configurations keep unoptimized code -->
+        <CreateHardLinksForCopyLocalIfPossible>false</CreateHardLinksForCopyLocalIfPossible> <!-- A library built while a host runs would otherwise change under the assembly that host loaded -->
         <DebugSymbols>true</DebugSymbols> <!-- Host output never packs, so every configuration copies each native library's dSYM beside it for LLDB and crash reports -->
     </PropertyGroup>
 
