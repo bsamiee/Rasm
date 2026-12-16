@@ -19,8 +19,7 @@ public sealed class ScalesTests {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     [InlineData(double.NegativeInfinity)]
-    public void DrawingScaleValidatedRejectsNonPositiveAndNonFiniteRatios(double ratio)
-        => Expect.FailedReason(DrawingScale.Validated(ratio), DraftingReason.ScaleRatio);
+    public void DrawingScaleValidatedRejectsNonPositiveAndNonFiniteRatios(double ratio) => Expect.FailedReason(DrawingScale.Validated(ratio), DraftingReason.ScaleRatio);
 
     [Theory]
     [InlineData("")]
@@ -33,8 +32,7 @@ public sealed class ScalesTests {
     [InlineData("1:abc")]
     [InlineData(" 1:50")]
     [InlineData("1:50 ")]
-    public void DrawingScaleParseRejectsMalformedStrings(string text)
-        => Expect.FailedReason(DrawingScale.Parse(text), DraftingReason.ScaleRatio);
+    public void DrawingScaleParseRejectsMalformedStrings(string text) => Expect.FailedReason(DrawingScale.Parse(text), DraftingReason.ScaleRatio);
 
     [Fact]
     public void DrawingScaleReducesRationalTermsAndInvertsPaperAndModelExactly() {
@@ -107,6 +105,5 @@ public sealed class ScalesTests {
     [InlineData(0.02d, -0.01d)]
     [InlineData(0.02d, double.NaN)]
     [InlineData(0.02d, double.PositiveInfinity)]
-    public void NearestReturnsNoneForInvalidRatioOrTolerance(double ratio, double tolerance)
-        => Assert.True(ScaleSeries.Iso5455.Nearest(ratio, tolerance).IsNone);
+    public void NearestReturnsNoneForInvalidRatioOrTolerance(double ratio, double tolerance) => Assert.True(ScaleSeries.Iso5455.Nearest(ratio, tolerance).IsNone);
 }

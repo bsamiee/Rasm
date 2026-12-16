@@ -74,8 +74,7 @@ public sealed class BezierTests {
     [InlineData(1.25d)]
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
-    public void ConicRhoRejectsEndpointsOutsideZeroOneAndNonFinite(double value)
-        => Expect.FailedReason(ConicRho.Validated(value), GeometryReason.Range);
+    public void ConicRhoRejectsEndpointsOutsideZeroOneAndNonFinite(double value) => Expect.FailedReason(ConicRho.Validated(value), GeometryReason.Range);
 
     [Theory]
     [InlineData(double.Epsilon, double.Epsilon)]

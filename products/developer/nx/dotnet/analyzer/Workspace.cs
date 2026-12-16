@@ -231,7 +231,8 @@ internal static partial class Workspace {
     private static Fin<Solution> ReadSolution(string root, string file, Func<string, Fin<Location>> locate, Probing probing, EvaluationContext context, ProjectCollection collection) {
         string path = Path.GetFullPath(Path.Combine(root, file));
         ImmutableDictionary<string, string> properties = Defaults.Add("RestoreLockedMode", "true");
-        ProjectInstance Resolve(string project, Dictionary<string, string> properties, ProjectCollection projects) => probing.FileExists(project)
+        ProjectInstance Resolve(string project, Dictionary<string, string> properties, ProjectCollection projects)
+            => probing.FileExists(project)
             ? Load(project, properties, context, projects)
             : new ProjectInstance(ProjectRootElement.Create(project, projects), properties, toolsVersion: null, projects);
         return from folder in Optional(Path.GetDirectoryName(path)).ToFin(Error.New($"{path} names no folder"))
@@ -331,10 +332,12 @@ internal static partial class Workspace {
                 return (mode, Inner(Load(path, properties, context, collection), properties));
             });
         Seq<ProjectInstance> instances = (Seq(outer) + evaluated + declared.Bind(static mode => mode.Instances)).Distinct();
-        static bool IsTest(ProjectInstance instance) => Flag(instance, "IsTestProject") || Flag(instance, "IsTestingPlatformApplication") || (instance.GetPropertyValue("IsTestProject").Length is 0
+        static bool IsTest(ProjectInstance instance)
+            => Flag(instance, "IsTestProject") || Flag(instance, "IsTestingPlatformApplication") || (instance.GetPropertyValue("IsTestProject").Length is 0
             && toSeq(instance.GetItems("PackageReference")).Exists(static item => item.EvaluatedInclude.Equals("Microsoft.NET.Test.Sdk", StringComparison.OrdinalIgnoreCase) || item.EvaluatedInclude.StartsWith("Microsoft.Testing.", StringComparison.OrdinalIgnoreCase)));
         string Placed(string output) => Relative(root, Path.GetFullPath(Path.Combine(folder, output)));
-        Mode Described(string configuration, Seq<ProjectInstance> held) => new(
+        Mode Described(string configuration, Seq<ProjectInstance> held)
+            => new(
             configuration,
             [.. held.Map(static instance => instance.GetPropertyValue("OutputPath")).Map(Placed).Distinct().Order(StringComparer.Ordinal)],
             [.. held.Filter(static instance => Flag(instance, "IsPublishable")).Map(static instance => instance.GetPropertyValue("PublishDir")).Map(Placed).Distinct().Order(StringComparer.Ordinal)],
@@ -375,7 +378,8 @@ internal static partial class Workspace {
                from item in toSeq(instance.GetItems(type))
                select item.GetMetadataValue("FullPath");
         Seq<string> content = Items(Seq("EmbeddedResource", "Content", "None"));
-        ImmutableArray<string> Stated(string type) => [.. instances.Bind(instance => toSeq(instance.GetItems(type))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)];
+        ImmutableArray<string> Stated(string type)
+            => [.. instances.Bind(instance => toSeq(instance.GetItems(type))).Map(static item => item.EvaluatedInclude).Distinct().Order(StringComparer.Ordinal)];
         Seq<string> locks = instances.Map(LockFile).Distinct().Filter(probing.FileExists);
         Seq<string> hosted = instances.Bind(static instance => Seq(instance.GetPropertyValue("NuGetPackageRoot"), instance.GetPropertyValue("NetCoreRoot"))).Filter(static at => at.Length > 0).Distinct();
         ProjectInstance primary = evaluated.Head.IfNone(outer);
@@ -489,7 +493,8 @@ internal static partial class Workspace {
 
     private static string Extensions(ProjectInstance instance) => Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("MSBuildProjectExtensionsPath")));
 
-    private static string LockFile(ProjectInstance instance) => Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("NuGetLockFilePath") is { Length: > 0 } named ? named : PackagesLockFileFormat.LockFileName));
+    private static string LockFile(ProjectInstance instance)
+        => Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("NuGetLockFilePath") is { Length: > 0 } named ? named : PackagesLockFileFormat.LockFileName));
 
     private static Location Walk(string root, string folder, Func<string, Seq<string>> enumerate, ISettings settings) {
         Seq<string> entries = Ancestors(root, folder).Bind(enumerate);
@@ -504,12 +509,10 @@ internal static partial class Workspace {
     private static Seq<string> Listed(ProjectInstance instance, string property)
         => toSeq(instance.GetPropertyValue(property).Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
-    private static bool Flag(ProjectInstance instance, string property)
-        => bool.TryParse(instance.GetPropertyValue(property), out bool value) && value;
+    private static bool Flag(ProjectInstance instance, string property) => bool.TryParse(instance.GetPropertyValue(property), out bool value) && value;
 
     private static bool Under(string path, string folder)
         => Path.GetFullPath(path).StartsWith(Path.TrimEndingDirectorySeparator(folder) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
-    private static string Relative(string root, string path)
-        => Path.GetRelativePath(root, path).Replace('\\', '/').TrimEnd('/');
+    private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/').TrimEnd('/');
 }

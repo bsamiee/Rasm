@@ -100,8 +100,7 @@ public abstract class Analyzed : IAsyncLifetime {
             ? node
             : throw FailException.ForFailure($"{file} is not one node of the report, whose failures are {string.Join('\n', Report.Failures)}");
 
-    public virtual async ValueTask InitializeAsync()
-        => Report = await Workspace.AnalyzeAsync(_paths, TestContext.Current.CancellationToken).ConfigureAwait(false);
+    public virtual async ValueTask InitializeAsync() => Report = await Workspace.AnalyzeAsync(_paths, TestContext.Current.CancellationToken).ConfigureAwait(false);
 
     public ValueTask DisposeAsync() {
         Workspace.Dispose();

@@ -72,8 +72,7 @@ public sealed class ProjectFactsTests(ProjectFactsWorkspace analyzed) : IClassFi
     }
 
     [Fact]
-    public void LockFileIsTheOneNuGetLockFilePathNames()
-        => Assert.Equal(["locked/Custom/locks/custom.json"], analyzed.Node("locked/Custom/Custom.csproj").Locks);
+    public void LockFileIsTheOneNuGetLockFilePathNames() => Assert.Equal(["locked/Custom/locks/custom.json"], analyzed.Node("locked/Custom/Custom.csproj").Locks);
 
     // --- [STATED]
 
