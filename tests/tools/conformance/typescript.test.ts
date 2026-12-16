@@ -4,7 +4,7 @@ import { Conformance } from '#/workspace';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OPTIONS = { libraries: ['libs/typescript'], names: { 'libs/typescript/web': '@rasm/web-' }, alignedGroups: { effect: ['effect', '@effect/platform-*', '@effect/vitest'], vitest: ['vitest', '@vitest/*'], oxlint: ['oxlint', '@oxlint/*'] } };
+const OPTIONS = { libraries: ['libs/typescript'], names: { 'libs/typescript/web': '@rasm/web-' } };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -20,7 +20,7 @@ describe('typescript', () => {
             files: {
                 'package.json': { name: 'rasm', description: 'Workspace root', type: 'module', scripts: { prepare: 'true' } },
                 'libs/typescript/web/routing/project.json': {},
-                'libs/typescript/web/routing/package.json': { name: '@rasm/routing', description: 'A routing library.', main: './dist/ok.js', os: ['darwin'], scripts: { build: 'tsc' }, dependencies: { effect: '^4.0.0' } },
+                'libs/typescript/web/routing/package.json': { name: '@rasm/routing', description: 'A routing library.', main: './dist/ok.js', scripts: { build: 'tsc' }, dependencies: { effect: '^4.0.0' } },
                 'libs/undescribed/package.json': { name: '@test/undescribed', type: 'module' },
                 'libs/prose/package.json': { name: '@test/prose', description: 'A sentence ending with a period.', type: 'module', imports: { '#/*': './src/*.ts' } },
             },
@@ -28,7 +28,7 @@ describe('typescript', () => {
 
         expect(violations.filter(({ sourceProject }) => sourceProject === 'prose')).toStrictEqual([]);
         expect(violations.filter(({ sourceProject }) => sourceProject === 'undescribed')).toStrictEqual([{ sourceProject: 'undescribed', file: 'libs/undescribed/package.json', message: 'omits package description' }]);
-        expect(violations.filter(({ sourceProject }) => sourceProject === 'bad-web')).toHaveLength(8);
+        expect(violations.filter(({ sourceProject }) => sourceProject === 'bad-web')).toHaveLength(7);
     });
 
     it('validates closed 1:1 exports, file existence, sorting, package.json placement, ambient types, and prebuilt wasm', async () => {
@@ -137,6 +137,7 @@ describe('typescript', () => {
         const violations = await checked({
             projects: { lib: { projectFiles: [] } },
             files: {
+                'nx.json': { plugins: [{ plugin: '@test/upgrade', options: { aligned: { effect: ['effect', '@effect/platform-*', '@effect/vitest'], vitest: ['vitest', '@vitest/*'], oxlint: ['oxlint', '@oxlint/*'] } } }] },
                 'pnpm-workspace.yaml': ['catalog:', '  effect: 4.2.1', '  "@effect/platform-node": 4.2.0', '  vitest: 5.2.0', '  "@vitest/ui": 5.2.0', '  oxlint: 1.97.0', '  "@oxlint/plugins": 1.96.0', 'catalogs:', '  peers:', '    effect: ^4.2.1'].join('\n'),
                 'libs/lib/package.json': { name: '@test/lib', description: 'Catalog consumer', type: 'module', dependencies: { effect: 'catalog:', ghost: 'catalog:' }, peerDependencies: { effect: 'catalog:peers', missingPeer: 'catalog:peers' } },
             },

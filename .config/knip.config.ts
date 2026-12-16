@@ -1,7 +1,5 @@
 import { globSync } from 'node:fs';
-import { findPackageJSON } from 'node:module';
 import { dirname, join, relative } from 'node:path';
-import { pathToFileURL } from 'node:url';
 import { layer } from '@effect/platform-node/NodeServices';
 import { readCachedProjectGraph } from '@nx/devkit';
 import { Mod } from '@rasm/claude-harness/plugin/mod';
@@ -12,26 +10,21 @@ import { Array, Cause, Effect, FileSystem, Function, Option, Predicate, Record, 
 import { Yaml } from 'effect/encoding';
 import type { KnipConfiguration, WorkspaceProjectConfig } from 'knip';
 import { defineConfig } from 'knip/config';
+import ts from 'typescript';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const BUILTIN_IGNORED = new Set(['@types/node', 'knip', 'typescript']);
-const COLLECTION = /^(?<collection>[^:]+):/v;
+const DECLARATIONS = /\bd\.[cm]?ts\b/v;
+const PACKAGE = /^(?!node:)(?<name>(?:@[^\/]+\/)?[^#.\/][^\/]*)/v;
 const PRUNED_DIRS = new Set(['node_modules', '.git', '.cache', '.artifacts', '.nx', '.venv', 'assets', 'dist', 'target', '.build', '.tmp', 'DerivedData', 'TestResults']);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const NxConfig = Schema.fromJsonString(
     Schema.Struct({
-        conformance: Schema.optionalKey(Schema.Struct({ rules: Schema.Array(Schema.Struct({ rule: Schema.String })) })),
+        conformance: Schema.optionalKey(Schema.Unknown),
         plugins: Schema.Array(Schema.Union([Schema.String, Schema.Struct({ plugin: Schema.String, options: Schema.optionalKey(Schema.Struct({ compiler: Schema.optionalKey(Schema.String), oxlintConfig: Schema.optionalKey(Schema.String), stylelintConfig: Schema.optionalKey(Schema.String) })) })])),
-        sync: Schema.optionalKey(Schema.Struct({ globalGenerators: Schema.String.pipe(Schema.Array, Schema.optionalKey) })),
-        targetDefaults: Schema.optionalKey(
-            Schema.Record(
-                Schema.String,
-                Schema.Struct({ executor: Schema.optionalKey(Schema.String) }).pipe((row) => Schema.Union([row, Schema.Array(row)])),
-            ),
-        ),
     }),
 );
 
@@ -54,7 +47,7 @@ export default defineConfig(() =>
     Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const top = dirname(import.meta.dirname);
-        const suffixes = { manifests: Mod.manifest, packages: 'package.json', hostings: 'hosting.config.ts', tsconfigs: 'tsconfig.json', vitestConfigs: 'vitest.config.ts', corpora: 'fixtures/README.md' } as const;
+        const suffixes = { manifests: Mod.manifest, packages: 'package.json', hostings: 'hosting.config.ts', tsconfigs: 'tsconfig.json', vitestConfigs: 'vitest.config.ts', corpora: 'fixtures/README.md', manifestTypes: 'package.d.json.ts' } as const;
         const [nxConfig, { pnpmfile }] = yield* Effect.all(
             [
                 fs.readFileString(join(top, 'nx.json')).pipe(Effect.flatMap(decodeNxConfig)),
@@ -69,11 +62,7 @@ export default defineConfig(() =>
             Record.values(suffixes).map((file) => `**/${file}`),
             { cwd: top, exclude: (path) => PRUNED_DIRS.has(path.slice(path.lastIndexOf('/') + 1)) },
         );
-        const { manifests, packages, hostings, tsconfigs, vitestConfigs, corpora } = Record.map(suffixes, (suffix) => tracked.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
-        const nxPlugins = new Set(nxConfig.plugins.map((entry) => (Predicate.isString(entry) ? entry : entry.plugin)));
-        const collections = Array.dedupe([...Record.values(nxConfig.targetDefaults ?? {}).flatMap((rows) => Array.ensure(rows).flatMap(({ executor }) => Array.fromNullishOr(executor))), ...(nxConfig.sync?.globalGenerators ?? [])].flatMap((id) => Array.fromNullishOr(COLLECTION.exec(id)?.groups?.['collection']))).filter(
-            (name) => !nxPlugins.has(name),
-        );
+        const { manifests, packages, hostings, tsconfigs, vitestConfigs, corpora, manifestTypes } = Record.map(suffixes, (suffix) => tracked.filter((file) => file === suffix || file.endsWith(`/${suffix}`)));
         const typescript = Array.findFirst(nxConfig.plugins, (entry) => (Predicate.isObject(entry) && entry.plugin === '@rasm/nx-typescript' ? Option.fromUndefinedOr(entry.options) : Option.none()));
         const roots = new Set(packages.map(dirname));
         const tsconfigRoots = new Set(tsconfigs.map(dirname));
@@ -102,12 +91,8 @@ export default defineConfig(() =>
         const extensions = yield* Effect.filterMapEffect(roots, (root) => chromeExtension.entries(join(top, root)).pipe(Effect.map((sources) => Result.fromOption(sources, Function.constVoid).pipe(Result.map((found) => [root, { entry: found.map((source) => relative(join(top, root), source)) }] as const)))), {
             concurrency: 'unbounded',
         });
-        const conformance = Record.toEntries(
-            Array.groupBy(
-                (nxConfig.conformance?.rules ?? []).flatMap(({ rule }) => Array.fromNullishOr(findPackageJSON(pathToFileURL(join(top, rule)))).map((manifest) => ({ root: relative(top, dirname(manifest)), entry: relative(dirname(manifest), join(top, rule)) }))),
-                ({ root }) => root,
-            ),
-        ).map(([root, rules]): readonly [string, { readonly entry: string[] }] => [root, { entry: rules.map(({ entry }) => entry) }]);
+        // TypeScript resolves a JSON import to its `.d.json.ts`, and knip to the JSON file
+        const typedManifests = manifestTypes.map((file): readonly [string, { readonly entry: string[] }] => [dirname(file), { entry: [suffixes.manifestTypes] }]);
         const webApps = hostings
             .map(dirname)
             .filter((root) => roots.has(root))
@@ -131,6 +116,24 @@ export default defineConfig(() =>
                 ),
             { concurrency: 'unbounded' },
         );
+        const packagesOf = (files: readonly string[]) =>
+            Effect.forEach(files, (file) => fs.readFileString(join(top, file)), { concurrency: 'unbounded' }).pipe(Effect.map((texts) => new Set(texts.flatMap((text) => ts.preProcessFile(text).importedFiles.flatMap(({ fileName }) => Array.fromNullishOr(PACKAGE.exec(fileName)?.groups?.['name']))))));
+        const declarationIgnores = yield* Effect.filterMapEffect(
+            Record.values(graph.nodes).filter(({ data }) => roots.has(data.root) && tsconfigRoots.has(data.root)),
+            ({ data: { root, targets = {} } }) =>
+                Effect.all({
+                    named: packagesOf(Record.values(targets).flatMap(({ outputs = [] }) => outputs.filter((output) => DECLARATIONS.test(output)).flatMap((output) => globSync(output.replace('{workspaceRoot}/', '').replaceAll('{projectRoot}', root), { cwd: top })))),
+                    imported: packagesOf(globSync(`${root}/**/*.{ts,tsx,mts,cts}`, { cwd: top, exclude: (path) => PRUNED_DIRS.has(path.slice(path.lastIndexOf('/') + 1)) })),
+                    declared: fs.readFileString(join(top, root, 'package.json')).pipe(
+                        Effect.flatMap(decodePackageManifest),
+                        Effect.map((manifest) => new Set(NxWorkspace.Dependencies.names(manifest, ['dependencies', 'devDependencies'])).difference(new Set(NxWorkspace.Dependencies.names(manifest, ['peerDependencies'])))),
+                    ),
+                }).pipe(
+                    Effect.map(({ named, imported, declared }) => [...named.difference(imported).intersection(declared)]),
+                    Effect.map((deps) => (Array.isReadonlyArrayNonEmpty(deps) ? Result.succeed([root, { ignoreDependencies: deps }] as const) : Result.failVoid)),
+                ),
+            { concurrency: 'unbounded' },
+        );
         const optionOf = (key: 'compiler' | 'oxlintConfig' | 'stylelintConfig') =>
             typescript.pipe(
                 Option.flatMap((options) => Option.fromUndefinedOr(options[key])),
@@ -140,7 +143,7 @@ export default defineConfig(() =>
             include: ['files', 'subpaths', 'dependencies', 'unlisted', 'binaries', 'unresolved', 'exports', 'types', 'enumMembers', 'namespaceMembers', 'duplicates', 'catalogReferences', 'cycles'],
             treatConfigHintsAsErrors: true,
             treatTagHintsAsErrors: true,
-            ignoreBinaries: ['ast-grep', 'clang-tidy', 'uv'],
+            ignoreBinaries: ['ast-grep', 'clang-tidy', 'uv', 'xcode-select'],
             ignoreDependencies: ['@effect/language-service', 'adobe', Mod.module],
             cycles: { dynamicImports: true },
             rules: { cycles: 'error' },
@@ -158,12 +161,12 @@ export default defineConfig(() =>
             wrangler: { entry: ['cloudflare.config.ts', '**/*.worker.ts', '**/*.entry.ts'] },
             workspaces: Record.union(
                 {
-                    '.': { entry: vitestConfigs.filter((file) => !roots.has(dirname(file))), project: [], ignoreDependencies: ['@rasm/extendscript', 'oxfmt', ...optionOf('compiler'), ...collections, ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])] },
-                    'products/apps/adobe/atelier/server': { ignoreDependencies: ['@adobe/cc-ext-uxp-types', 'es5-shim'] },
+                    '.': { entry: vitestConfigs.filter((file) => !roots.has(dirname(file))), project: [], ignoreDependencies: ['@rasm/extendscript', 'oxfmt', ...optionOf('compiler'), ...(nxConfig.conformance === undefined ? [] : ['@nx/conformance'])] },
+                    'products/apps/adobe/atelier/server': { ignoreDependencies: ['es5-shim'] },
                     'tests/support/typescript/bench': { entry: ['provider.config.ts', 'browser-provider.ts'] },
                 },
                 Record.map(
-                    Array.groupBy([...entries, ...extensions, ...webApps, ...conformance, ...targetIgnores, ...benchmarkInputs], ([root]) => root),
+                    Array.groupBy([...entries, ...extensions, ...webApps, ...targetIgnores, ...declarationIgnores, ...benchmarkInputs, ...typedManifests], ([root]) => root),
                     (rows) => Array.reduce(rows, {}, (held: WorkspaceProjectConfig, [, derived]) => joined(held, derived)),
                 ),
                 joined,

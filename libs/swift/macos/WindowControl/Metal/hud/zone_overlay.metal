@@ -87,7 +87,7 @@ static inline auto zone_surface(const Zone_sample sampled, const float2 pixel, c
     const uint index = uniforms.zone_offset + instance_id;
     const device overlay_zone_instance& zone = instances[index];
     const float pad = zone_reach(zone, uniforms);
-    return overlay_vertex((zone.bounds.xy - pad) + overlay_quad_uv(vertex_id) * (zone.bounds.zw + 2.0F * pad), index, uniforms.viewport);
+    return overlay_rect_vertex(vertex_id, zone.bounds.xy - pad, zone.bounds.xy + zone.bounds.zw + pad, index, uniforms.viewport);
 }
 
 [[fragment]] auto window_control_zone_overlay_fragment(
@@ -104,7 +104,7 @@ static inline auto zone_surface(const Zone_sample sampled, const float2 pixel, c
         return index + 1U < uniforms.zone_count ? self(self, index + 1U, grown, widest) : grown + float4(float2(-widest), float2(widest));
     };
     const float4 box = uniforms.zone_count > 0U ? united(united, 0U, float4(float2(FLT_MAX), float2(-FLT_MAX)), 0.0F) : float4(0.0F);
-    return overlay_vertex(metal::mix(box.xy, box.zw, overlay_quad_uv(vertex_id)), uniforms.zone_offset, uniforms.viewport);
+    return overlay_rect_vertex(vertex_id, box.xy, box.zw, uniforms.zone_offset, uniforms.viewport);
 }
 
 [[fragment]] auto window_control_zone_field_fragment(
@@ -152,7 +152,7 @@ static inline auto zone_surface(const Zone_sample sampled, const float2 pixel, c
     const device overlay_tiling_guide_instance* const guides [[buffer(1)]]) -> Overlay_vertex_out {
     const device overlay_tiling_guide_instance& guide = guides[instance_id];
     const float pad = guide.line_width * 3.0F + 4.0F;
-    return overlay_vertex((guide.bounds.xy - pad) + overlay_quad_uv(vertex_id) * (guide.bounds.zw + 2.0F * pad), instance_id, uniforms.viewport);
+    return overlay_rect_vertex(vertex_id, guide.bounds.xy - pad, guide.bounds.xy + guide.bounds.zw + pad, instance_id, uniforms.viewport);
 }
 
 [[fragment]] auto window_control_tiling_guide_fragment(const Overlay_vertex_out in [[stage_in]], const device overlay_tiling_guide_instance* const guides [[buffer(1)]]) -> half4 {

@@ -17,8 +17,7 @@ const tool = (data: Record<string, unknown> = {}) => ({ metadata: { js: { packag
 const aggregate = (name: string) => ({ executor: 'nx:noop', dependsOn: [{ target: `${name}--*`, params: 'forward' as const }] });
 const owned = (inputs: unknown[]) => ({ ...run({ cache: true, inputs, outputs: ['{workspaceRoot}/.artifacts/tool/{projectName}'] }), executor: '@rasm/tool:run' });
 
-const checked = Conformance.report(tasksRule, undefined);
-const checkedOnDisk = Conformance.onDisk(tasksRule, undefined);
+const checked = Conformance.onDisk(tasksRule, undefined);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -32,7 +31,7 @@ describe('tasks', () => {
     });
 
     it('rejects gitignored files hashed from a nondefault configuration output', async () => {
-        const violations = await checkedOnDisk({
+        const violations = await checked({
             files: { ...IGNORED, 'libs/lib/dist/stale.js': '' },
             projects: { lib: { targets: { bundle: run({ cache: true, inputs: [{ fileset: '{projectRoot}/**/*', includeIgnored: true }], outputs: ['{projectRoot}/{options.out}'], options: { out: '.artifacts/base' }, configurations: { release: { out: 'dist' } } }) }, projectFiles: ['entry.ts'] } },
         });
@@ -89,7 +88,7 @@ describe('tasks', () => {
     });
 
     it('deduplicates self-output contamination caught by both inspected files and declared selfInputs', async () => {
-        const violations = await checkedOnDisk({
+        const violations = await checked({
             files: { ...IGNORED, 'libs/lib/dist/stale.js': '' },
             projects: {
                 lib: {
@@ -205,7 +204,7 @@ describe('tasks', () => {
                                 { env: 'ZELLIJ_SESSION_NAME' },
                                 { env: 'RUNNER_TEMP' },
                                 { runtime: 'sw_vers -buildVersion' },
-                                { runtime: '/nix/store/xyz-tool/bin/tool --version' },
+                                { runtime: '/nix/store/aw88kfxqdfn0b5nm0phckrs3izp272w4-tool/bin/tool --version' },
                                 { runtime: 'hostname' },
                                 { runtime: 'whoami' },
                                 { runtime: 'id -un' },
@@ -221,8 +220,8 @@ describe('tasks', () => {
             },
         });
 
-        expect(violations).toHaveLength(12);
+        expect(violations).toHaveLength(11);
         expect(violations.filter(({ message }) => message.includes('machine-local environment variable'))).toHaveLength(4);
-        expect(violations.filter(({ message }) => message.includes('machine-specific runtime input'))).toHaveLength(8);
+        expect(violations.filter(({ message }) => message.includes('machine-specific runtime input'))).toHaveLength(7);
     });
 });

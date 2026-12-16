@@ -228,7 +228,7 @@ const rule = createConformanceRule({
                 Config.option(Config.String(variable)).pipe(
                     Config.map((found) =>
                         found.pipe(
-                            Option.filter((held) => matchesMachinePath(held) || outside(held)),
+                            Option.filter((held) => matchesMachinePath(held) || (outside(held) && !Machine.isStorePath(held))),
                             Option.map((held) => ({ sourceProject: project, message: `${id} hashes ${variable}=${held}, which names a folder of this machine or a path outside the workspace, drop it from the inputs` })),
                             Result.fromOption(Function.constVoid),
                         ),

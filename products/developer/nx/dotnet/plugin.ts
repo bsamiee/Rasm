@@ -131,7 +131,7 @@ const plugin = Plugin({
                         const declared = Array.dedupe([file, ...inputs, ...members]).map((at) => NxWorkspace.fileset(at));
                         const rolled = rollback !== undefined && Option.contains(rollback.owner, root) ? [rollback.at] : [];
                         const move = ['dotnet', normalizePath(relative(resolve(workspaceRoot, root), analyzer)), 'upgrade', solution, ...rolled.flatMap((at) => ['--workloads', posix.relative(root, at)])] as const;
-                        const purge = stated.compilers.map(({ server, cache }) => ({ command: Array.make('dotnet', server, '-purgecache', ...(String.isNonEmpty(cache) ? [`-cachepath:${cache}`] : [])), cwd: root }));
+                        const purge = stated.compilers.map(({ server, cache }) => ({ command: Array.make('dotnet', server, '-purgecache', ...(String.isNonEmpty(cache) ? [`-cachepath:${normalizePath(relative(resolve(workspaceRoot, root), resolve(workspaceRoot, root, cache)))}`] : [])), cwd: root }));
                         const clear = { command: Array.make('dotnet', 'nuget', 'locals', 'global-packages', '--clear'), cwd: root };
                         return {
                             projects: {

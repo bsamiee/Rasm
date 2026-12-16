@@ -26,7 +26,9 @@ static inline auto overlay_vertex(const float2 pixel, const uint instance_index,
     return Overlay_vertex_out{float4(ndc.x, -ndc.y, 0.0F, 1.0F), pixel, instance_index, viewport.inv_pixel_scale};
 }
 
-static inline auto overlay_quad_uv(const uint vertex_id) -> float2 { return float2(uint2(vertex_id, vertex_id >> 1U) & 1U); }
+static inline auto overlay_rect_vertex(const uint vertex_id, const float2 low, const float2 high, const uint instance_index, constant overlay_viewport& viewport) -> Overlay_vertex_out {
+    return overlay_vertex(metal::mix(low, high, float2(uint2(vertex_id, vertex_id >> 1U) & 1U)), instance_index, viewport);
+}
 
 static inline auto overlay_compact_glow(const float distance, const float glow_radius) -> half {
     const float t = glow_radius > 1e-3F ? metal::saturate(1.0F - metal::max(distance, 0.0F) / (glow_radius * overlay_glow_sigma_extent)) : 0.0F;

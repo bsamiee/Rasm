@@ -144,13 +144,13 @@ describe('workspace', () => {
             files: {
                 'nx.json': {
                     namedInputs: { xcode: [{ runtime: 'sw_vers -buildVersion' }, { runtime: 'xcodebuild -version' }, { runtime: 'uname -sm' }, { runtime: 'uname -n' }] },
-                    targetDefaults: { build: { inputs: [{ runtime: '/nix/store/abc-tool/bin/tool --version' }, { runtime: 'hostname' }, { runtime: 'whoami' }, { runtime: 'id -un' }, { runtime: '/opt/homebrew/bin/tool' }, { runtime: '/Users/dev/bin/tool' }] } },
+                    targetDefaults: { build: { inputs: [{ runtime: '/nix/store/aw88kfxqdfn0b5nm0phckrs3izp272w4-tool/bin/tool --version' }, { runtime: 'hostname' }, { runtime: 'whoami' }, { runtime: 'id -un' }, { runtime: '/opt/homebrew/bin/tool' }, { runtime: '/Users/dev/bin/tool' }] } },
                 },
             },
             projects: {},
         });
 
-        expect(violations).toHaveLength(8);
+        expect(violations).toHaveLength(7);
         expect(violations.every(({ file }) => file === 'nx.json')).toBe(true);
     });
 

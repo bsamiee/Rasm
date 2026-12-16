@@ -19,7 +19,6 @@ constant uint window_proxy_mode [[function_constant(0)]];
     const uint instance_id [[instance_id]],
     constant overlay_window_proxy_uniforms& uniforms [[buffer(0)]],
     const device overlay_window_proxy_instance* const instances [[buffer(1)]]) -> Overlay_vertex_out {
-    const float2 uv = overlay_quad_uv(vertex_id);
     const overlay_window_proxy_instance inst = instances[instance_id];
     const uint active_mode = is_function_constant_defined(window_proxy_mode) ? window_proxy_mode : uint(uniforms.mode);
     const bool use_union = active_mode == overlay_window_proxy_mode_genie;
@@ -29,8 +28,7 @@ constant uint window_proxy_mode [[function_constant(0)]];
         metal::max(uniforms.shadow_feather, 0.5F) * overlay_glow_sigma_extent + metal::max(metal::abs(uniforms.shadow_offset.x), metal::abs(uniforms.shadow_offset.y)),
         uniforms.shadow_color.a > 0.0F);
     const float pad = metal::max(inst.shadow_pad, shadow_extent) + uniforms.rim_width + 2.0F;
-    const float2 pixel = metal::mix(min_pt - pad, max_pt + pad, uv);
-    return overlay_vertex(pixel, instance_id, uniforms.viewport);
+    return overlay_rect_vertex(vertex_id, min_pt - pad, max_pt + pad, instance_id, uniforms.viewport);
 }
 
 [[fragment]] auto window_control_window_proxy_fragment(const Overlay_vertex_out in [[stage_in]],

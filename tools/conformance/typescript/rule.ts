@@ -1,8 +1,8 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { basename, dirname, join, posix, relative, resolve } from 'node:path';
+import { dirname, join, posix, relative, resolve } from 'node:path';
 import { type ConformanceViolation, createConformanceRule } from '@nx/conformance';
-import { getOutputsForTargetAndConfiguration, joinPathFragments, normalizePath, parseJson, type ProjectGraphProjectNode, serializeJson, type Tree } from '@nx/devkit';
+import { getOutputsForTargetAndConfiguration, joinPathFragments, normalizePath, parseJson, type ProjectGraphProjectNode, readNxJson, type Tree } from '@nx/devkit';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { API, ModuleKind, type ParsedCommandLine, ScriptTarget } from '@typescript/native/async';
 import { serverFS } from '@typescript/native/fs';
@@ -22,7 +22,6 @@ interface ManifestEntry {
 interface Options {
     readonly libraries: readonly string[];
     readonly names: Record.ReadonlyRecord<string, string>;
-    readonly alignedGroups?: Record.ReadonlyRecord<string, readonly string[]>;
 }
 
 interface Catalogs {
@@ -35,7 +34,7 @@ interface Catalogs {
 const TSCONFIG_FILE = /^tsconfig(?:\..+)?\.json$/v;
 const TS_DEFAULT_EXCLUDES = ['node_modules', 'bower_components', 'jspm_packages'] as const;
 const PASSTHROUGH_EXPORTS = new Set(['./package.json', './tsconfig.base.json', './executors.json', './generators.json', './*.css', './**/*.css']);
-const TRAILING_GLOBSTAR = /\/\*\*$/v;
+const TRAILING_GLOBSTAR = /\/\*\*(?:\/\*)?$/v;
 const NODE_CODEGEN = /\b(?:node|tsdown)\b/v;
 const SOURCE_EXPORT = /^\.\/(?<stem>.+)\.(?:[cm]?ts|tsx)$/v;
 const PACKED_SOURCE = /^\.\/(?<path>.+)(?<!\.d)\.(?:(?<module>[cm])ts|tsx?)$/v;
@@ -64,7 +63,6 @@ class PackageManifest extends Schema.Opaque<PackageManifest>()(
         bin: Schema.optionalKey(Schema.Unknown),
         files: Schema.String.pipe(Schema.Array, Schema.optionalKey),
         sideEffects: Schema.Union([Schema.Boolean, Schema.String, Schema.Array(Schema.String)]).pipe(Schema.optionalKey),
-        os: Schema.optionalKey(Schema.Unknown),
         exports: Schema.optionalKey(Schema.Unknown),
         imports: Schema.optionalKey(Schema.Unknown),
         executors: Schema.optionalKey(Schema.String),
@@ -95,6 +93,7 @@ const decodeCompilerOptions = Schema.decodeUnknownOption(CompilerOptionsRecord);
 const decodeTsConfigRaw = Schema.decodeUnknownResult(TsConfigRaw);
 const decodePnpmWorkspace = Schema.decodeUnknownOption(PnpmWorkspaceSchema);
 const decodeFixAction = Schema.decodeUnknownOption(FixAction);
+const decodeAligned = Schema.decodeUnknownOption(Schema.Struct({ options: Schema.Struct({ aligned: Schema.Record(Schema.String, Schema.String.pipe(Schema.Array)) }) }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -152,7 +151,6 @@ const check = {
     tsconfig: (
         treeRoot: string,
         entry: {
-            readonly root: string;
             readonly file: string;
             readonly raw: TsConfigRaw;
             readonly parsed: ParsedCommandLine;
@@ -166,7 +164,7 @@ const check = {
         },
         hasRootBase: boolean,
     ): readonly { readonly message: string; readonly fix?: typeof FixAction.Type }[] => {
-        const { root, file, raw, parsed, isSolution, isConcrete, extendsRootBase, selectedByDefault, effectiveOptions, inheritedOptions, inheritedRaw } = entry;
+        const { file, raw, parsed, isSolution, isConcrete, extendsRootBase, selectedByDefault, effectiveOptions, inheritedOptions, inheritedRaw } = entry;
         const rawOptions = raw.compilerOptions ?? {};
         const { outDir, declarationDir, noEmit } = parsed.options;
         const configDir = dirname(resolve(treeRoot, file));
@@ -186,7 +184,6 @@ const check = {
                 [hasRootBase && isConcrete && !extendsRootBase, 'concrete tsconfig must extend tsconfig.base.json directly or transitively'],
                 ['paths' in rawOptions, 'declares compilerOptions.paths, resolve package subpaths through package.json instead'],
                 [selectedByDefault, 'states an include its base or the TypeScript default already selects, drop it', dropTsconfig(file, ['include'])],
-                [isSolution && root !== '.' && raw.extends !== undefined, 'solution config extends a base it never compiles, drop extends', dropTsconfig(file, ['extends'])],
             ]),
             ...Record.toEntries(rawOptions)
                 .filter(([key, value]) =>
@@ -240,7 +237,6 @@ const check = {
         return [
             ...failing([
                 [!isRoot && manifest.type !== 'module', 'must set "type": "module"'],
-                [manifest.os !== undefined, 'must omit package.json os field, derive platform constraints structurally from inputs instead'],
                 [!isRoot && manifest.scripts !== undefined && Record.keys(manifest.scripts).length > 0, 'must not declare package.json scripts, infer targets through Nx plugins instead'],
                 [!isRoot && tree.exists(joinPathFragments(root, 'project.json')), 'must not carry a sibling project.json alongside package.json'],
                 [libraries.some((folder) => NxWorkspace.ancestors(root).includes(folder)) && manifest.sideEffects === undefined, 'must declare sideEffects in a library package manifest'],
@@ -350,7 +346,6 @@ const rule = createConformanceRule<Options>({
                 onEmpty: () => Effect.succeed([Array.empty<never>(), Array.empty<ConformanceViolation>()] as const),
                 onNonEmpty: Effect.fnUntraced(function* (entries) {
                     const workspaceRel = (abs: string) => Option.liftPredicate(normalizePath(relative(tree.root, abs)), NxWorkspace.isWorkspacePath);
-                    const unincluded = new Map<string, string>();
                     const api = yield* Effect.acquireDisposable(
                         Effect.sync(
                             () =>
@@ -358,13 +353,13 @@ const rule = createConformanceRule<Options>({
                                     cwd: tree.root,
                                     fs: {
                                         directoryExists: (abs) => Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => rel === '' || (tree.exists(rel) && !tree.isFile(rel)) }),
-                                        fileExists: (abs) => unincluded.has(normalizePath(abs)) || Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => rel !== '' && tree.isFile(rel) }),
-                                        readFile: (abs) => unincluded.get(normalizePath(abs)) ?? Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => (rel !== '' && tree.isFile(rel) ? (tree.read(rel, 'utf-8') ?? undefined) : undefined) }),
+                                        fileExists: (abs) => Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => rel !== '' && tree.isFile(rel) }),
+                                        readFile: (abs) => Option.match(workspaceRel(abs), { onNone: () => serverFS.useOS, onSome: (rel) => (rel !== '' && tree.isFile(rel) ? (tree.read(rel, 'utf-8') ?? undefined) : undefined) }),
                                         getAccessibleEntries: (abs) =>
                                             Option.match(workspaceRel(abs), {
                                                 onNone: () => serverFS.useOS,
                                                 onSome: (rel) => {
-                                                    const [directories, files] = Array.partition(tree.children(rel), (entry) => (tree.isFile(posix.join(rel, entry)) ? Result.succeed(entry) : Result.fail(entry)));
+                                                    const [files, directories] = Array.partition(tree.children(rel), (entry) => (tree.isFile(posix.join(rel, entry)) ? Result.succeed(entry) : Result.fail(entry)));
                                                     return { files, directories, symlinks: undefined };
                                                 },
                                             }),
@@ -419,17 +414,9 @@ const rule = createConformanceRule<Options>({
                                 const visited = new Set(chain.map(([abs]) => normalizePath(abs)));
                                 const inherited = new Map(chain.slice(1));
                                 const directParents = Array.ensure(raw.extends ?? []).flatMap((spec) => Option.toArray(resolveParent(fullPath, spec)));
-                                const selectedByDefault = yield* UndefinedOr.match(raw.include, {
-                                    onUndefined: () => Effect.succeed(false),
-                                    onDefined: () => {
-                                        const sibling = normalizePath(join(dirname(fullPath), `.unincluded.${basename(fullPath)}`));
-                                        return Effect.acquireUseRelease(
-                                            Effect.sync(() => unincluded.set(sibling, serializeJson(Record.remove(stated, 'include')))),
-                                            () => Effect.tryPromise({ try: () => api.parseConfigFile(sibling), catch: (cause) => (Error.isError(cause) ? cause.message : Formatter.format(cause)) }),
-                                            () => Effect.sync(() => unincluded.delete(sibling)),
-                                        ).pipe(Effect.map(({ fileNames }) => new Set(fileNames).symmetricDifference(new Set(parsed.fileNames)).size === 0));
-                                    },
-                                });
+                                const patterns = (folder: string, globs: readonly string[]) => new Set(globs.map((glob) => normalizePath(resolve(folder, glob.replaceAll('${configDir}', dirname(fullPath)))).replace(TRAILING_GLOBSTAR, '')));
+                                const inheritedInclude = Array.findFirst(chain.slice(1), ([at, cfg]) => Option.map(Option.fromUndefinedOr(cfg.include), (globs) => patterns(dirname(at), globs))).pipe(Option.getOrElse(() => patterns(dirname(fullPath), chain.some(([, cfg]) => cfg.files !== undefined) ? [] : ['**/*'])));
+                                const selectedByDefault = Option.exists(Option.fromUndefinedOr(raw.include), (globs) => patterns(dirname(fullPath), globs).symmetricDifference(inheritedInclude).size === 0);
                                 const isSolution = raw.files?.length === 0 && (raw.include === undefined || raw.include.length === 0);
                                 const isConcrete = entry !== 'tsconfig.base.json' && !isSolution;
                                 const extendsRootBase = rootBase !== undefined && visited.has(rootBase);
@@ -474,16 +461,20 @@ const rule = createConformanceRule<Options>({
             const alignedGroupViolations: ConformanceViolation[] = Option.match(catalogs, {
                 onNone: Array.empty,
                 onSome: ({ defaultCatalog }) =>
-                    Record.collect(ruleOptions.alignedGroups ?? {}, (group, patterns) => {
-                        const versions = Record.collect(
-                            Array.groupBy(
-                                Record.toEntries(defaultCatalog).filter(([pkg]) => patterns.some((pattern) => posix.matchesGlob(pkg, pattern))),
-                                ([, version]) => version,
-                            ),
-                            (version, entries) => `${version} (${entries.map(([pkg]) => pkg).join(', ')})`,
-                        );
-                        return versions.length > 1 ? [{ file: 'pnpm-workspace.yaml', message: `aligned catalog group "${group}" pins mismatched versions: ${versions.join('; ')}` }] : [];
-                    }).flat(),
+                    (readNxJson(tree)?.plugins ?? [])
+                        .flatMap((row) => Option.toArray(decodeAligned(row)))
+                        .flatMap(({ options: { aligned } }) =>
+                            Record.collect(aligned, (group, patterns) => {
+                                const versions = Record.collect(
+                                    Array.groupBy(
+                                        Record.toEntries(defaultCatalog).filter(([pkg]) => patterns.some((pattern) => posix.matchesGlob(pkg, pattern))),
+                                        ([, version]) => version,
+                                    ),
+                                    (version, entries) => `${version} (${entries.map(([pkg]) => pkg).join(', ')})`,
+                                );
+                                return versions.length > 1 ? [{ file: 'pnpm-workspace.yaml', message: `aligned catalog group "${group}" pins mismatched versions: ${versions.join('; ')}` }] : [];
+                            }).flat(),
+                        ),
             });
             const configsByProject = Array.groupBy(configs, Struct.get('name'));
             const [manifests, manifestFailures] = Array.separate(
