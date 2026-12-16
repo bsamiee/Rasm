@@ -23,7 +23,7 @@ public sealed class RefusalServer : IAsyncLifetime {
         _host = builder.Build();
         _host.MapPut("/conflicts/{code}", static (string code) =>
             Results.Text($"<Error><Code>{code}</Code></Error>", "application/xml", statusCode: StatusCodes.Status409Conflict));
-        _host.MapMethods("/conflicts/{code}", [HttpMethods.Head], static () => Results.StatusCode(StatusCodes.Status403Forbidden));
+        _host.MapMethods("/conflicts/{code}", [HttpMethods.Head], static (string code) => Results.StatusCode(StatusCodes.Status403Forbidden));
         _host.MapPut("/partial/{**key}", (string key, HttpContext context) =>
             context.Request.Headers.IfNoneMatch.Count > 0 && !_created.TryAdd(key, 0)
                 ? Results.StatusCode(StatusCodes.Status412PreconditionFailed)
@@ -33,10 +33,10 @@ public sealed class RefusalServer : IAsyncLifetime {
             Replacements.Enqueue(key);
             return Results.NoContent();
         });
-        _host.MapDelete("/ignored/{**key}", static () => Results.NoContent());
-        _host.MapGet("/ignored/{**key}", static () => Results.NotFound());
-        _host.MapMethods("/ignored/{**key}", [HttpMethods.Head], static () => Results.NotFound());
-        _host.MapMethods("/{bucket}/{**key}", [HttpMethods.Head], static (HttpContext context) => {
+        _host.MapDelete("/ignored/{**key}", static (string key) => Results.NoContent());
+        _host.MapGet("/ignored/{**key}", static (string key) => Results.NotFound());
+        _host.MapMethods("/ignored/{**key}", [HttpMethods.Head], static (string key) => Results.NotFound());
+        _host.MapMethods("/{bucket}/{**key}", [HttpMethods.Head], static (string bucket, string key, HttpContext context) => {
             context.Response.Headers.ETag = "\"1\"";
             context.Response.Headers.LastModified = DateTimeOffset.UnixEpoch.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
             context.Response.ContentLength = 0;
@@ -51,8 +51,7 @@ public sealed class RefusalServer : IAsyncLifetime {
             """, "application/xml"));
     }
 
-    public S3Address Address(string bucket)
-        => new(new Uri(_host.Urls.Single()), bucket, "us-east-1", Some<AWSCredentials>(new BasicAWSCredentials("client", "secret")));
+    public S3Address Address(string bucket) => new(new Uri(_host.Urls.Single()), bucket, "us-east-1", Some<AWSCredentials>(new BasicAWSCredentials("client", "secret")));
 
     public async ValueTask InitializeAsync() => await _host.StartAsync(TestContext.Current.CancellationToken);
 

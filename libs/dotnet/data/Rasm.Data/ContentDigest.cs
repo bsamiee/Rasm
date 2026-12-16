@@ -16,7 +16,7 @@ namespace Rasm.Data;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum<string>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<DigestKind, string, ValidationError>))]
 public sealed partial class DigestKind {
     public static readonly DigestKind Xxh128 = new(
         JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Xxh128)),
@@ -56,7 +56,7 @@ public sealed partial class DigestKind {
 [ComplexValueObject(SkipFactoryMethods = true)]
 [ValidationError<Fault<DataReason>>]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<ContentDigest, string, Fault<DataReason>>))]
 public sealed partial class ContentDigest {
     private const char Separator = ':';
 

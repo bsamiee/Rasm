@@ -27,8 +27,8 @@ public abstract class QueueTests {
             => (amount, await store.Run(Work.Enqueue("jobs", "one", amount, Number, amount, dedupe: new Dedupe("invoice"))).RunAsync(token));
 
         (int Amount, WriteOutcome<WorkId> Job)[] results = await Fixtures.TogetherAsync(() => SubmitAsync(one, 2), () => SubmitAsync(two, 7));
-        (int winningAmount, WriteOutcome<WorkId> winner) = Assert.Single(results, static result => !result.Job.Deduplicated);
-        Assert.Equal(winner.Value, Assert.Single(results, static result => result.Job.Deduplicated).Job.Value);
+        (int winningAmount, WriteOutcome<WorkId> winner) = Assert.Single(results, static result => result.Job is WriteOutcome<WorkId>.Created);
+        Assert.Equal(winner.Value, Assert.Single(results, static result => result.Job is WriteOutcome<WorkId>.Deduplicated).Job.Value);
         await using Store reader = await address.Open(Now).RunAsync(token);
         WorkItem<int, int> item = Assert.Single(await reader.Run(Work.Inspect("jobs", Number, Number)).RunAsync(token));
         Assert.Equal((winner.Value, winningAmount, winningAmount), (item.Id, item.Data, item.MaxAttempts));
@@ -44,7 +44,8 @@ public abstract class QueueTests {
         async Task<(WorkerId Worker, Seq<Lease<int, int>> Claims)> ClaimAsync(Store store, WorkerId worker)
             => (worker, await store.Run(Work.Lease("jobs", worker, Minute, Number, Number)).RunAsync(token));
 
-        (WorkerId Worker, Seq<Lease<int, int>> Claims)[] results = await Fixtures.TogetherAsync(() => ClaimAsync(one, Worker), () => ClaimAsync(two, Worker with { ProcessId = 2 }));
+        (WorkerId Worker, Seq<Lease<int, int>> Claims)[] results = await Fixtures.TogetherAsync(
+            () => ClaimAsync(one, Worker), () => ClaimAsync(two, Worker with { ProcessId = 2 }));
         (WorkerId owner, Seq<Lease<int, int>> claims) = Assert.Single(results, static result => !result.Claims.IsEmpty);
         Assert.Equal(job, Assert.Single(claims).Id);
         WorkItem<int, int> held = Assert.Single(await two.Run(Work.Inspect("jobs", Number, Number)).RunAsync(token));
@@ -105,7 +106,7 @@ public abstract class QueueTests {
         Retention retention = new(FinishedWork: NodaTime.Duration.FromSeconds(1));
         Clock.Advance(TimeSpan.FromSeconds(59));
         _ = await store.Run(Maintenance.Run(MaintenanceMode.Apply, retention)).RunAsync(token);
-        Assert.Equal(new WriteOutcome<WorkId>(first.Value, Deduplicated: true), await store.Run(enqueue).RunAsync(token));
+        Assert.Equal(new WriteOutcome<WorkId>.Deduplicated(first.Value), await store.Run(enqueue).RunAsync(token));
         Clock.Advance(TimeSpan.FromSeconds(1));
         _ = await store.Run(Maintenance.Run(MaintenanceMode.Inspect, retention)).RunAsync(token);
         Assert.Equal(WorkStatus.Completed, Assert.Single(await store.Run(Work.Inspect("pay", Number, Number)).RunAsync(token)).Status);

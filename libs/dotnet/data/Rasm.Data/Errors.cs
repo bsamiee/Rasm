@@ -3,7 +3,7 @@ namespace Rasm.Data;
 // --- [ERRORS] --------------------------------------------------------------------------
 
 [SmartEnum<string>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<DataReason, string, ValidationError>))]
 public sealed partial class DataReason : IFaultReason {
     public static readonly DataReason NotFound = new(nameof(NotFound), "not found");
     public static readonly DataReason Taken = new(nameof(Taken), "already exists");

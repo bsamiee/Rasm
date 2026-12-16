@@ -10,6 +10,20 @@ namespace Rasm.Data;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public closed record Envelope<T, TRaw> {
+    public sealed record Decoded(T Value) : Envelope<T, TRaw>;
+
+    public sealed record Absent : Envelope<T, TRaw>;
+
+    public sealed record Newer(TRaw Raw) : Envelope<T, TRaw>;
+
+    public Option<T> Present
+        => this switch {
+            Decoded { Value: var value } => Some(value),
+            Absent or Newer => None,
+        };
+}
+
 public sealed record Stored<T>(string Key, T Value, Revision Revision, Instant UpdatedAt, long ByteCount, Option<int> SchemaVersion);
 
 public closed record MergeOutcome<T> {
@@ -76,13 +90,21 @@ public static class Document {
 
     // --- [OPERATIONS]
 
-    public static Operation<Option<Stored<Either<EncodedBytes, T>>>> Get<T>(string collection, string key, StoreCodec<T> codec, Option<int> maxSchemaVersion = default)
-        => new(Replay.Idempotent, (target, _, _) => target.GetDocument(collection, key).Then(found => IO.lift(found
-            .Traverse(stored => (stored.SchemaVersion.Exists(version => maxSchemaVersion.Exists(max => version > max))
-                    ? Left<EncodedBytes, T>(stored.Value)
-                    : codec.Decode(stored.Value).Map(Right<EncodedBytes, T>))
-                .Map(value => new Stored<Either<EncodedBytes, T>>(stored.Key, value, stored.Revision, stored.UpdatedAt, stored.ByteCount, stored.SchemaVersion)))
-            .As())));
+    public static Fin<Envelope<T, TRaw>> Decode<T, TRaw>(TRaw raw, Func<TRaw, Fin<T>> decode, Option<int> version, Option<int> maximum, Option<int> minimum = default)
+        => version switch {
+            _ when version.Exists(stored => maximum.Exists(limit => stored > limit)) => new Envelope<T, TRaw>.Newer(raw),
+            _ when version.Exists(stored => minimum.Exists(limit => stored < limit)) => new Envelope<T, TRaw>.Absent(),
+            _ => decode(raw).Map<Envelope<T, TRaw>>(static value => new Envelope<T, TRaw>.Decoded(value)),
+        };
+
+    public static Operation<Envelope<Stored<T>, Stored<EncodedBytes>>> Get<T>(string collection, string key, StoreCodec<T> codec, Option<int> maxSchemaVersion = default)
+        => new(Replay.Idempotent, (target, _, _) => target.GetDocument(collection, key).Then(found => IO.lift(found.Match<Fin<Envelope<Stored<T>, Stored<EncodedBytes>>>>(
+            Some: stored => Decode(
+                stored,
+                raw => codec.Decode(raw.Value).Map(value => new Stored<T>(raw.Key, value, raw.Revision, raw.UpdatedAt, raw.ByteCount, raw.SchemaVersion)),
+                stored.SchemaVersion,
+                maxSchemaVersion),
+            None: static () => new Envelope<Stored<T>, Stored<EncodedBytes>>.Absent()))));
 
     public static Operation<Revision> Put<T>(string collection, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<int> schemaVersion = default)
         => Precondition.Change(when, () => codec.Encode(value), (target, content) => target.PutDocument(collection, key, content, schemaVersion, when));
@@ -247,8 +269,8 @@ public static class KeyValue {
             .Traverse(held => codec.Decode(held.Value).Map(value => (Value: value, held.Revision)))
             .As())));
 
-    public static Operation<Revision> Set<T>(string keyspace, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default, Option<NodaTime.Duration> expiry = default)
-        => Set(keyspace, key, () => codec.Encode(value), when, expiry);
+    public static Operation<Revision> Set<T>(string keyspace, string key, T value, StoreCodec<T> codec, Option<Precondition> when = default,
+        Option<NodaTime.Duration> expiry = default) => Set(keyspace, key, () => codec.Encode(value), when, expiry);
 
     internal static Operation<Revision> Set(string keyspace, string key, Func<Fin<EncodedBytes>> encode, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => Precondition.Change(

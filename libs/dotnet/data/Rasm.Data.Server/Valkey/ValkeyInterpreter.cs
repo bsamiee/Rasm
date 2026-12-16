@@ -127,9 +127,14 @@ internal closed record CommandScope(IDatabaseAsync Target) {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connection, int pageSize, CommandScope commands) : StoreInterpreter(now) {
-    protected override StoreCapabilities Capabilities
-        => StoreCapabilities.WriteTransaction | StoreCapabilities.InteractiveTransaction | StoreCapabilities.Batch | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument
-            | StoreCapabilities.Values | StoreCapabilities.Watch | StoreCapabilities.Publish;
+
+    // --- [LIFECYCLE]
+
+    internal const StoreCapabilities Supported = StoreCapabilities.WriteTransaction | StoreCapabilities.InteractiveTransaction
+        | StoreCapabilities.Batch | StoreCapabilities.Documents | StoreCapabilities.DeleteDocument
+        | StoreCapabilities.Values | StoreCapabilities.Watch | StoreCapabilities.Publish;
+
+    protected override StoreCapabilities Capabilities => Supported;
 
     public override async ValueTask DisposeAsync() {
         await (commands is CommandScope.Direct ? connection.DisposeAsync().ConfigureAwait(false) : ValueTask.CompletedTask.ConfigureAwait(false));
@@ -144,7 +149,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             : scope switch {
                 Scope.Batch => connection.RunBatch(batch => plan(new ValkeyInterpreter(Now, connection, pageSize, batch))),
                 Scope.WriteTransaction => Transacted(open => plan(new ValkeyInterpreter(Now, connection, pageSize, open))),
-                Scope.ReadTransaction => base.RunScope(scope, plan),
+                Scope.ReadTransaction => IO.fail<TResult>(Fault.Of(DataReason.Unsupported, (Scope: scope, Capabilities))),
             };
 
     protected override Fin<IO<IO<TResult>>> RunInteractiveTransaction<TResult>(IsolationLevel isolation, Func<StoreInterpreter, IO<TResult>> work)
@@ -360,7 +365,8 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             CommandScope.Transaction open => Held(open, space, key, DataReason.Contended)
                 .Bind(fields => IO.lift(OpenedDocument(collection, key, fields)))
                 .Map(IO.pure),
-            CommandScope.Direct or CommandScope.Batch => IO.lift(env => space.ReadAsync(commands.Target, key, Keyspace.s_document, commands is CommandScope.Direct ? env.Token : default))
+            CommandScope.Direct or CommandScope.Batch => IO
+                .lift(env => space.ReadAsync(commands.Target, key, Keyspace.s_document, commands is CommandScope.Direct ? env.Token : default))
                 .MapFail(ValkeyConnection.Faulted)
                 .Map(sent => IO.liftAsync(env => sent.WaitAsync(env.Token))
                     .Bind(fields => IO.lift(OpenedDocument(collection, key, fields)))

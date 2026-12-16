@@ -8,10 +8,10 @@ namespace Rasm.Data.Server.TieredCache;
 
 internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered, Option<Func<ValueTask>> release = default, Option<CommandScope.Batch> batch = default)
     : StoreInterpreter(now) {
-    protected override StoreCapabilities Capabilities
-        => tiered.Valkey.IsSome
-            ? StoreCapabilities.Batch | StoreCapabilities.Cache | StoreCapabilities.Watch | StoreCapabilities.Publish
-            : StoreCapabilities.Cache;
+    internal const StoreCapabilities ValkeyCapabilities =
+        StoreCapabilities.Batch | StoreCapabilities.Cache | StoreCapabilities.Watch | StoreCapabilities.Publish;
+
+    protected override StoreCapabilities Capabilities => tiered.Valkey.IsSome ? ValkeyCapabilities : StoreCapabilities.Cache;
 
     public override async ValueTask DisposeAsync() {
         await release.Match(Some: static dispose => dispose(), None: static () => ValueTask.CompletedTask).ConfigureAwait(false);
@@ -23,7 +23,7 @@ internal sealed class TieredCacheInterpreter(IO<Instant> now, CacheTiers tiered,
             ? IO.fail<TResult>(Fault.Of(DataReason.Invalid, (Engine: typeof(TieredCacheInterpreter), Scope: scope)))
             : tiered.Valkey.Filter(_ => scope is Scope.Batch).Match(
                 Some: connection => connection.RunBatch(pending => plan(new TieredCacheInterpreter(Now, tiered, batch: pending))),
-                None: () => base.RunScope(scope, plan));
+                None: () => IO.fail<TResult>(Fault.Of(DataReason.Unsupported, (Scope: scope, Capabilities))));
 
     protected override Fin<IO<IO<TValue>>> GetOrAdd<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec, Option<CacheEntryPolicy> policy) {
         string scoped = CacheTiers.Scoped(region, key);

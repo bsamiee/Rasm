@@ -174,7 +174,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     private IO<WriteOutcome<FileReceipt>> PublishBlob(string key, FilePath path, (FilePath Path, ContentDigest Digest, long ByteCount) staged,
         Option<Precondition> when, BlobHeaders headers)
         => Placed(staged, path, Probed(Seq(path), identity), when, None, headers)
-            .Map(entry => new WriteOutcome<FileReceipt>(new FileReceipt(key, staged.ByteCount, staged.Digest, entry.FileId, entry.Revision), Deduplicated: false));
+            .Map<WriteOutcome<FileReceipt>>(entry => new WriteOutcome<FileReceipt>.Created(new FileReceipt(key, staged.ByteCount, staged.Digest, entry.FileId, entry.Revision)));
 
     protected internal override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when)
         => _address.Resolved<FilePath>(key).Map(path => FilePublication.Answered(key, Removed(path.Folder, Probed(Seq(path), identity), when)).Map(IO.pure));
@@ -336,8 +336,9 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                | @catch(FilePublication.Missing, missing => IO.fail<(ContentDigest Digest, long ByteCount)>(Fault.Of(DataReason.PreconditionFailed, key, inner: missing)))
            from after in FilePublication.Identity(path)
            from stable in IO.lift(Fault.Unless(before.IsSome && before == after, DataReason.PreconditionFailed, key))
-           from valid in IO.lift(Fault.Unless(actual.Digest == staged.Digest && actual.ByteCount == staged.ByteCount, DataReason.Corrupt, key))
-           select new WriteOutcome<FileReceipt>(new FileReceipt(key, actual.ByteCount, actual.Digest, after, existing.Revision), Deduplicated: true);
+           from outcome in IO.lift(Fault.Unless(actual.Digest == staged.Digest && actual.ByteCount == staged.ByteCount, DataReason.Corrupt, key))
+               .Map<WriteOutcome<FileReceipt>>(_ => new WriteOutcome<FileReceipt>.Deduplicated(new FileReceipt(key, actual.ByteCount, actual.Digest, after, existing.Revision)))
+           select outcome;
 
     private IO<bool> Removed(FolderPath folder, IO<Option<(FilePath Path, SidecarEntry Entry)>> current, Option<Precondition> when)
         => IO.lift(() => _address.Confined(folder)).Bind(_ => Locked(

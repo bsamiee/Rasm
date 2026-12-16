@@ -99,7 +99,7 @@ public abstract class BlobTests() : ListingTests(
 
         byte[] expected = SHA256.HashData(data);
         Assert.Equal($"objects/{Convert.ToHexStringLower(expected)}", only.Key);
-        _ = Assert.Single(results, static outcome => outcome.Deduplicated);
+        _ = Assert.Single(results, static outcome => outcome is WriteOutcome<FileReceipt>.Deduplicated);
         Assert.All(results, outcome => {
             Assert.Equal(only.Key, outcome.Value.Key);
             Assert.Equal(Some(only.Revision), outcome.Value.Revision);

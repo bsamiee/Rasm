@@ -14,7 +14,7 @@ file sealed record Finding(string Subject, string Reason, string? Remedy);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class PostgresMaintenance(PostgresSources sources, Seq<TablePlan> tables, MaintenanceMode mode, Retention retention,
+internal sealed class PostgresMaintenance(PostgresSources sources, PostgresSchema schema, MaintenanceMode mode, Retention retention,
     Func<SqlAccess, Func<DataConnection, IO<Seq<MaintenanceStep.Finding>>>, IO<Seq<MaintenanceStep.Finding>>> read) {
     private sealed record MaintenanceCommand(string Subject, long Count, string Statement);
 
@@ -23,11 +23,11 @@ internal sealed class PostgresMaintenance(PostgresSources sources, Seq<TablePlan
     internal static Fin<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>> Run(PostgresSources sources, MaintenanceMode mode, Retention retention,
         Func<SqlAccess, Func<DataConnection, IO<Seq<MaintenanceStep.Finding>>>, IO<Seq<MaintenanceStep.Finding>>> read)
         => PostgresSchema.Read(sources)
-            .Map<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>>(tables => new PostgresMaintenance(sources, tables, mode, retention, read).Execute);
+            .Map<Func<DataConnection, Instant, IO<Seq<MaintenanceStep>>>>(schema => new PostgresMaintenance(sources, schema, mode, retention, read).Execute);
 
     private IO<Seq<MaintenanceStep>> Execute(DataConnection db, Instant at) {
-        Seq<string> relations = tables.Map(static plan => plan.Table.Identifier.ToString())
-            + toSeq(sources.Events.Storage.AllObjects().OfType<Table>()).Map(static table => table.Identifier.ToString());
+        Seq<string> relations = schema.Tables.Map(static plan => plan.Table.Identifier.ToString())
+            + schema.Events.Choose(static item => item is Table table ? Some(table.Identifier.ToString()) : None);
         string kept = "SELECT unnest(to_regclass(root) || ARRAY(SELECT relid FROM pg_partition_tree(to_regclass(root))))"
             + $" FROM unnest({SqlCheck.Listed(relations)}) AS root";
         string silent = retention.SilentSubscribers.Match(
@@ -75,8 +75,7 @@ internal sealed class PostgresMaintenance(PostgresSources sources, Seq<TablePlan
 
     private Seq<(Func<MaintenanceCommand, MaintenanceStep> Step, Seq<string> Queries)> Changes(Instant at, string kept, string silent,
         (bool StatTuple, bool TextSearch) features) {
-        Seq<string> extensions = tables.Bind(static table => table.Extensions).Distinct();
-        Seq<(Seq<SqlCheck> Ahead, Seq<string> Aged)> windows = tables.Map(table => table.Periods(at)).Strict();
+        Seq<(Seq<SqlCheck> Ahead, Seq<string> Aged)> windows = schema.Tables.Map(table => table.Periods(at)).Strict();
         string drop = SqlCheck.Literal($"SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE NOT active AND {silent} AND slot_name = ");
         return [
             (static row => new MaintenanceStep.Created(row.Subject), windows
@@ -91,7 +90,7 @@ internal sealed class PostgresMaintenance(PostgresSources sources, Seq<TablePlan
             ]),
             (static row => new MaintenanceStep.Rebuilt(row.Subject), [
                 "SELECT name, 1::bigint, format('ALTER EXTENSION %I UPDATE', name) FROM pg_available_extensions"
-                + $" WHERE name = ANY({SqlCheck.Listed(extensions)}) AND installed_version <> default_version",
+                + $" WHERE name = ANY({SqlCheck.Listed(schema.Extensions)}) AND installed_version <> default_version",
                 "SELECT indexrelid::regclass::text, 1::bigint, format('REINDEX INDEX CONCURRENTLY %s', indexrelid::regclass)"
                 + " FROM pg_index JOIN pg_class ON oid = indexrelid JOIN pg_am ON pg_am.oid = relam"
                 + $" WHERE indrelid IN ({kept}) AND relkind = 'i'"

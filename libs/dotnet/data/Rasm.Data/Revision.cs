@@ -10,7 +10,7 @@ namespace Rasm.Data;
 [ValidationError<Fault<DataReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<Revision, string, Fault<DataReason>>))]
 public sealed partial class Revision : DomainType<Revision, string> {
     public static Fin<Revision> From(string value) => TryCreate(value, out Revision? item, out Fault<DataReason>? fault) ? item : fault;
 
@@ -76,4 +76,9 @@ public closed record Precondition {
     internal static Fin<Unit> Deleting(Option<Precondition> when) => Fault.Unless(when.ForAll(static stated => stated is not Absent), DataReason.Invalid, when);
 }
 
-public sealed record WriteOutcome<T>(T Value, bool Deduplicated);
+[TypeShape(InferClosedTypePolymorphism = true)]
+public closed record WriteOutcome<T>(T Value) {
+    public sealed record Created(T Value) : WriteOutcome<T>(Value);
+
+    public sealed record Deduplicated(T Value) : WriteOutcome<T>(Value);
+}

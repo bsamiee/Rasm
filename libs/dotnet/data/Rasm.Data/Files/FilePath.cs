@@ -11,7 +11,7 @@ namespace Rasm.Data.Files;
 [ValidationError<Fault<DataReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<NamePart, string, Fault<DataReason>>))]
 public sealed partial class NamePart : DomainType<NamePart, string> {
     internal static readonly SearchValues<char> s_reserved = SearchValues.Create([.. """*/:<"?>\|""", .. Enumerable.Sequence('\u0000', '\u001F', '\u0001')]);
 
@@ -32,7 +32,7 @@ public sealed partial class NamePart : DomainType<NamePart, string> {
 [ValidationError<Fault<DataReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<FileExtension, string, Fault<DataReason>>))]
 public sealed partial class FileExtension : DomainType<FileExtension, string> {
     internal const char Mark = '.';
 
@@ -54,7 +54,7 @@ public sealed partial class FileExtension : DomainType<FileExtension, string> {
 [ValidationError<Fault<DataReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<FilePath, string, Fault<DataReason>>))]
 public sealed partial class FilePath : DomainType<FilePath, string> {
     private static readonly FileStreamOptions s_sequential = new() { Options = FileOptions.Asynchronous | FileOptions.SequentialScan };
 
@@ -93,7 +93,7 @@ public sealed partial class FilePath : DomainType<FilePath, string> {
 [ValidationError<Fault<DataReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<FolderPath, string, Fault<DataReason>>))]
 public sealed partial class FolderPath : DomainType<FolderPath, string> {
     public FilePath this[NamePart name, FileExtension extension] => FilePath.Joined(this, name, extension);
 

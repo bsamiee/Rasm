@@ -1,5 +1,4 @@
 using System.IO.Pipelines;
-using System.Net;
 using NodaTime;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
@@ -9,7 +8,7 @@ namespace Rasm.Data.Remote;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, HttpClient client, StoreCapabilities capabilities, FrozenSet<string> types,
+internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, StoreCapabilities capabilities, FrozenSet<string> types,
     Option<(Atom<Seq<Command>> Commands, Atom<Seq<Reply>> Replies)> scoped = default) : StoreInterpreter(now) {
 
     // --- [LIFECYCLE]
@@ -17,8 +16,8 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
     protected internal override StoreCapabilities Capabilities => capabilities;
 
     public override ValueTask DisposeAsync() {
-        if (address.Client.IsNone && scoped.IsNone)
-            client.Dispose();
+        if (scoped.IsNone)
+            connection.Close();
 
         return base.DisposeAsync();
     }
@@ -26,9 +25,9 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
     // --- [SCOPES]
 
     protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
-        => from _ in IO.lift(Fault.Unless(scoped.IsNone, DataReason.Invalid, (address.Endpoint, Scope: scope)))
+        => from _ in IO.lift(Fault.Unless(scoped.IsNone, DataReason.Invalid, (connection.Endpoint, Scope: scope)))
            from held in IO.lift(static () => (Commands: Atom(Seq<Command>()), Replies: Atom(Seq<Reply>())))
-           from staged in IO.lift(() => plan(new RemoteInterpreter(Now, address, client, capabilities, types, Some(held))))
+           from staged in IO.lift(() => plan(new RemoteInterpreter(Now, connection, capabilities, types, Some(held))))
            from read in staged
            let commands = held.Commands.Value
            from replies in iff(commands.IsEmpty, IO.pure(Seq<Reply>()), Replied(new Frame.Run(Some(scope), commands))).As()
@@ -149,8 +148,8 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
 
     protected internal override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
         => Streamed(StoreCapabilities.Blobs, new StreamRequest.ReadBlob(key, read)).Map(stream => (
-                from response in use(address.Sent(client, new Frame.Open(stream)))
-                from opened in use(address.Opened(response, static frame => frame.Acknowledged<Reply.Blobs>()),
+                from response in use(connection.Sent(new Frame.Open(stream)))
+                from opened in use(connection.Opened(response, static frame => frame.Acknowledged<Reply.Blobs>()),
                     static held => IO.liftVAsync(() => held.Body.CompleteAsync().ToUnit()))
                 from found in IO.lift(Solo(opened.Reply.Value))
                 from result in found.Match(
@@ -240,7 +239,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
         => Parsed<TRemote, TResult>(required, command, value => read(value));
 
     private Fin<IO<IO<TResult>>> Parsed<TRemote, TResult>(StoreCapabilities required, Command command, Func<TRemote, Fin<TResult>> read) where TRemote : Reply
-        => Fault.Unless(Capabilities.HasFlag(required), DataReason.Unsupported, (address.Endpoint, Command: command.GetType()))
+        => Fault.Unless(Capabilities.HasFlag(required), DataReason.Unsupported, (connection.Endpoint, Command: command.GetType()))
             .Map(_ => scoped.Match(
                 Some: held => held.Commands.SwapIO(commands => commands.Add(command))
                     .Map(commands => IO.lift(() => Reply.At<TRemote>(held.Replies.Value, commands.Count - 1).Bind(read))),
@@ -248,24 +247,24 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
                     .Map(replies => IO.lift(Reply.At<TRemote>(replies, 0).Bind(read)))));
 
     private Fin<StreamRequest> Streamed(StoreCapabilities required, StreamRequest stream)
-        => Fault.Unless(scoped.IsNone, DataReason.Unsupported, (address.Endpoint, Stream: stream.GetType(), Scope: typeof(Scope)))
-            .Bind(_ => Fault.Unless(Capabilities.HasFlag(required), DataReason.Unsupported, (address.Endpoint, Stream: stream.GetType())))
+        => Fault.Unless(scoped.IsNone, DataReason.Unsupported, (connection.Endpoint, Stream: stream.GetType(), Scope: typeof(Scope)))
+            .Bind(_ => Fault.Unless(Capabilities.HasFlag(required), DataReason.Unsupported, (connection.Endpoint, Stream: stream.GetType())))
             .Map(_ => stream);
 
     private Fin<IO<IO<Source<ChangeNotice>>>> Notices(StoreCapabilities required, StreamRequest stream)
         => Streamed(required, stream).Map(opened => IO.pure(new Source<PipeReader>(SourceT.liftIO<IO, PipeReader>(
-                    from response in use(address.Sent(client, new Frame.Open(opened)))
-                    from ack in use(address.Opened(response, static frame => frame.Acknowledged<Reply.Void>()),
+                    from response in use(connection.Sent(new Frame.Open(opened)))
+                    from ack in use(connection.Opened(response, static frame => frame.Acknowledged<Reply.Void>()),
                         static held => IO.liftVAsync(() => held.Body.CompleteAsync().ToUnit()))
                     select ack.Body))
-                .Bind(body => Frame.Received<Frame.Noticed>(body, address.Refused))
+                .Bind(body => Frame.Received<Frame.Noticed>(body, connection.Refused))
                 .Map(static frame => frame.Notice))
             .Map(IO.pure));
 
     private Fin<IO<IO<WriteOutcome<FileReceipt>>>> Uploaded(BlobTarget target, BlobHeaders headers, Option<Precondition> when, Func<PipeWriter, IO<bool>> send)
         => Streamed(StoreCapabilities.Blobs, new StreamRequest.WriteBlob(target, headers, when)).Map(stream =>
-            address.Posted(
-                    address.Sent(client, new FramesContent(writer => new Frame.Open(stream).Streamed(writer, send)) { Headers = { ContentType = Frame.Media } }),
+            connection.Posted(
+                    connection.Sent(new FramesContent(writer => new Frame.Open(stream).Streamed(writer, send)) { Headers = { ContentType = Frame.Media } }),
                     static frame => frame.Acknowledged<Reply.File>())
                 .Map(static file => file.Value)
                 .Map(IO.pure));
@@ -275,7 +274,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
                ? IO.lift(meta.Digest.ToFin(Fault.Of(DataReason.Unreadable, key)).Map(Some))
                : IO.pure(Option<ContentDigest>.None)
            from pipe in IO.lift(static () => new Pipe(new PipeOptions(useSynchronizationContext: false)))
-           from pump in Frame.Completed(pipe.Writer, Frame.Received<Frame.Chunk>(body, address.Refused)
+           from pump in Frame.Completed(pipe.Writer, Frame.Received<Frame.Chunk>(body, connection.Refused)
                    .ReduceIO(unit, (_, chunk) => IO.liftVAsync(env => pipe.Writer.WriteAsync(chunk.Bytes, env.Token))
                        .Map(static flushed => flushed.IsCompleted ? Reduced.Done(unit) : Reduced.Unit)))
                .IfFail(unit)
@@ -285,33 +284,17 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
                expected.Fold(pipe.Reader.AsStream(), static (content, digest) => new DigestStream(content, digest.Kind, expected: digest)),
                cancel: pump.Cancel);
 
-    private IO<Seq<Reply>> Replied(Frame.Run run) => address.Posted(address.Sent(client, run), answer => answer.Replies(run.Commands.Count));
+    private IO<Seq<Reply>> Replied(Frame.Run run) => connection.Posted(connection.Sent(run), answer => answer.Replies(run.Commands.Count));
 
-    private Fin<T> One<T>(Option<T> value) => value.ToFin(Fault.Of(DataReason.Unreadable, (address.Endpoint, Value: typeof(T))));
+    private Fin<T> One<T>(Option<T> value) => value.ToFin(Fault.Of(DataReason.Unreadable, (connection.Endpoint, Value: typeof(T))));
 
     private Fin<StageManifest> Manifest(Reply.Manifests manifests) => One(manifests.Value.Count is 1 ? manifests.Value.Head : None);
 
-    private Fin<Option<BlobMeta>> Solo(Seq<BlobMeta> blobs) => Fault.Unless(blobs.Count <= 1, DataReason.Unreadable, (address.Endpoint, Blobs: blobs.Count)).Map(_ => blobs.Head);
+    private Fin<Option<BlobMeta>> Solo(Seq<BlobMeta> blobs)
+        => Fault.Unless(blobs.Count <= 1, DataReason.Unreadable, (connection.Endpoint, Blobs: blobs.Count)).Map(_ => blobs.Head);
 
     private Fin<StoreCodec<T>> Typed<T>() where T : class
-        => address.Catalog.Codec<T>()
+        => connection.Catalog.Codec<T>()
             .Filter(_ => types.Contains(RemoteCatalog.Named<T>()))
-            .ToFin(Fault.Of(DataReason.Unsupported, (address.Endpoint, Type: typeof(T))));
-}
-
-file sealed class FramesContent(Func<PipeWriter, IO<bool>> send) : HttpContent {
-    private static readonly StreamPipeWriterOptions s_writer = new(leaveOpen: true);
-
-    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) => SerializeToStreamAsync(stream, context, CancellationToken.None);
-
-    protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context, CancellationToken cancellationToken)
-        => IO.lift(() => PipeWriter.Create(stream, s_writer))
-            .Bind(writer => Frame.Completed(writer, send(writer)))
-            .RunAsync(cancellationToken)
-            .AsTask();
-
-    protected override bool TryComputeLength(out long length) {
-        length = 0;
-        return false;
-    }
+            .ToFin(Fault.Of(DataReason.Unsupported, (connection.Endpoint, Type: typeof(T))));
 }

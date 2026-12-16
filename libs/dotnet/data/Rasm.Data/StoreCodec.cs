@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using Nerdbank.MessagePack;
@@ -12,6 +11,7 @@ using NodaTime;
 using NodaTime.Serialization.SystemTextJson;
 using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
+using PolyType.SourceGenModel;
 using PolyType.Utilities;
 using Thinktecture.Internal;
 using Thinktecture.Text.Json.Serialization;
@@ -36,7 +36,7 @@ namespace Rasm.Data;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [SmartEnum<string>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<CodecKind, string, ValidationError>))]
 public sealed partial class CodecKind {
     public static readonly CodecKind Json = new("json");
     public static readonly CodecKind MsgPack = new("msgpack");
@@ -133,27 +133,10 @@ public static class StoreCodec {
             Converters = { new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()) },
         }.ConfigureForNodaTime(DateTimeZoneProviders.Tzdb);
 
-    public static MessagePackSerializer MessagePack(ITypeShape root, params ReadOnlySpan<IMessagePackConverterFactory> extra) {
-        MessagePackSerializer serializer = s_serializers.GetValue(root, static shape => new MessagePackSerializer {
-            ConverterTypes = [.. toSeq(Reachable(shape, [])).Map(static item => item.Type).Distinct().Choose(KeyedBy)
-                .Map(static arguments => typeof(KeyedConverter<,,>).MakeGenericType(arguments))],
-        });
-        return extra.IsEmpty ? serializer : serializer with { ConverterFactories = [.. extra] };
-    }
-
-    private static LanguageExt.HashSet<ITypeShape> Reachable(ITypeShape shape, LanguageExt.HashSet<ITypeShape> seen)
-        => seen.Contains(shape) ? seen : Children(shape).Fold(seen.Add(shape), static (visited, child) => Reachable(child, visited));
-
-    private static Seq<ITypeShape> Children(ITypeShape shape)
-        => shape switch {
-            IUnionTypeShape union => union.BaseType.Cons(toSeq(union.UnionCases).Map(static item => item.UnionCaseType)),
-            IObjectTypeShape model => toSeq(model.Properties).Map(static property => property.PropertyType),
-            IDictionaryTypeShape map => [map.KeyType, map.ValueType],
-            IEnumerableTypeShape items => [items.ElementType],
-            IOptionalTypeShape optional => [optional.ElementType],
-            ISurrogateTypeShape surrogate => [surrogate.SurrogateType],
-            _ => [],
-        };
+    public static MessagePackSerializer MessagePack(ITypeShape root, params ReadOnlySpan<IMessagePackConverterFactory> extra)
+        => extra.IsEmpty
+            ? s_serializers.GetValue(root, static shape => new KeySerializer().Register(shape))
+            : new KeySerializer { ConverterFactories = [.. extra] }.Register(root);
 
 #if NET11_0_OR_GREATER
     public static StoreCodec<T> Json<T>(JsonSerializerOptions options) => options.GetTypeInfo<T>();
@@ -189,6 +172,25 @@ public static class StoreCodec {
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+public sealed class KeyMarshaler<TValue, TKey, TError> : IMarshaler<TValue, TKey>
+    where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError> {
+    public TKey? Marshal(TValue? value) => value is null ? default : value.ToValue();
+
+    public TValue? Unmarshal(TKey? value)
+        => value switch {
+            { } key => StoreCodec.FromKey<TValue, TKey, TError>(key),
+            null when !typeof(TValue).IsValueType => default,
+            null => throw new FormatException($"{typeof(TValue).Name} received nil"),
+        };
+}
+
+public sealed class NullableKeyMarshaler<TValue, TKey, TError> : IMarshaler<TValue, TKey?>
+    where TValue : class, IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : struct where TError : class, IValidationError<TError> {
+    public TKey? Marshal(TValue? value) => value?.ToValue();
+
+    public TValue? Unmarshal(TKey? value) => value is { } key ? StoreCodec.FromKey<TValue, TKey, TError>(key) : null;
+}
 
 public sealed class InstantMarshaler : IMarshaler<Instant, Int128> {
     public Int128 Marshal(Instant value) => (value - NodaConstants.UnixEpoch).ToInt128Nanoseconds();
@@ -346,31 +348,51 @@ file sealed class OptionJson<T> : JsonConverter<Option<T>> {
             : throw new JsonException($"Option<{typeof(T).Name}> expects a singleton array");
 }
 
-file sealed class KeyedConverter<TValue, TKey, TError> : MessagePackConverter<TValue>
-    where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError> {
-    private readonly ITypeShape<TKey> _shape;
-    private readonly MessagePackConverter<TKey> _converter;
+file sealed record KeySerializer : MessagePackSerializer {
+    private static readonly MethodInfo s_key = StoreCodec.Family(Key<Revision, string, Fault<DataReason>>);
+    private static readonly MethodInfo s_nullable = StoreCodec.Family(NullableKey<Files.OutputVersion, int, Fault<DataReason>>);
 
-    public KeyedConverter(ConverterContext context) {
-        _shape = context.TypeShapeProvider.GetTypeShape<TKey>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<TKey>();
-        _converter = context.GetConverter(_shape);
+    internal KeySerializer Register(ITypeShape root) {
+        using DisposableSerializationContext context = CreateSerializationContext(root.Provider, StartingContext.CancellationToken);
+        SerializationContext serialization = context.Value;
+        return this with {
+            Converters = [.. toSeq(Reachable(root, []))
+                .GroupBy(static shape => shape.Type)
+                .Where(static group => !group.Any(static shape => shape is ISurrogateTypeShape))
+                .SelectMany(static group => StoreCodec.KeyedBy(group.Key).AsEnumerable().Select(arguments => (Shape: group.First(), Arguments: arguments)))
+                .Select(entry => serialization.GetConverter(StoreCodec.Closed<Func<ITypeShapeProvider, ITypeShape>>(
+                    !entry.Shape.Type.IsValueType && entry.Arguments[1].IsValueType ? s_nullable : s_key,
+                    entry.Arguments)(entry.Shape.Provider)))],
+        };
     }
 
-    public override TValue? Read(ref MessagePackReader reader, SerializationContext context)
-        => reader.TryReadNil()
-            ? typeof(TValue).IsValueType ? throw new FormatException($"{typeof(TValue).Name} received nil") : default
-            : _converter.Read(ref reader, context) is { } key
-                ? StoreCodec.FromKey<TValue, TKey, TError>(key)
-                : throw new FormatException($"{typeof(TValue).Name} received null {typeof(TKey).Name} key");
+    private static LanguageExt.HashSet<ITypeShape> Reachable(ITypeShape shape, LanguageExt.HashSet<ITypeShape> seen)
+        => seen.Contains(shape) ? seen : Children(shape).Fold(seen.Add(shape), static (visited, child) => Reachable(child, visited));
 
-    public override void Write(ref MessagePackWriter writer, in TValue? value, SerializationContext context) {
-        if (value is null) {
-            writer.WriteNil();
-            return;
-        }
+    private static Seq<ITypeShape> Children(ITypeShape shape)
+        => shape switch {
+            IUnionTypeShape union => union.BaseType.Cons(toSeq(union.UnionCases).Map(static item => item.UnionCaseType)),
+            IObjectTypeShape model => toSeq(model.Properties).Map(static property => property.PropertyType),
+            IDictionaryTypeShape map => [map.KeyType, map.ValueType],
+            IEnumerableTypeShape items => [items.ElementType],
+            IOptionalTypeShape optional => [optional.ElementType],
+            ISurrogateTypeShape surrogate => [surrogate.SurrogateType],
+            _ => [],
+        };
 
-        _converter.Write(ref writer, value.ToValue(), context);
-    }
+    private static SourceGenSurrogateTypeShape<TValue, TKey> Key<TValue, TKey, TError>(ITypeShapeProvider provider)
+        where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>
+        => Surrogate(provider, new KeyMarshaler<TValue, TKey, TError>());
 
-    public override JsonObject? GetJsonSchema(JsonSchemaContext context, ITypeShape typeShape) => context.GetJsonSchema(_shape);
+    private static SourceGenSurrogateTypeShape<TValue, TKey?> NullableKey<TValue, TKey, TError>(ITypeShapeProvider provider)
+        where TValue : class, IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : struct where TError : class, IValidationError<TError>
+        => Surrogate(provider, new NullableKeyMarshaler<TValue, TKey, TError>());
+
+    private static SourceGenSurrogateTypeShape<TValue, TKey> Surrogate<TValue, TKey>(ITypeShapeProvider provider, IMarshaler<TValue, TKey> marshaler)
+        => new() {
+            Provider = provider,
+            IsContextual = true,
+            Marshaler = marshaler,
+            SurrogateTypeFactory = () => provider.GetTypeShape<TKey>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<TKey>(),
+        };
 }

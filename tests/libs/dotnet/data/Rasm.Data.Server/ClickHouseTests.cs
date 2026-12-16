@@ -1,5 +1,4 @@
 using System.Data.Common;
-using ClickHouse.Driver;
 using ClickHouse.Driver.ADO;
 using LinqToDB.Mapping;
 using NodaTime;
@@ -27,16 +26,16 @@ public sealed class Analytics(IMessageSink sink) : ContainerFixture<ClickHouseBu
 }
 
 public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics> {
-    public sealed record Sample(int Id, ulong Version, long Value, Instant At);
-    public sealed record Charge(int Id, long Amount);
+    private sealed record Sample(int Id, ulong Version, long Value, Instant At);
+    private sealed record Charge(int Id, long Amount);
 
-    private static readonly ColumnRef<Sample> s_id = ColumnRef.Of((Sample row) => row.Id);
-    private static readonly MergeEngine<Sample> s_replacing = new MergeEngine<Sample>.Replacing(ColumnRef.Of((Sample row) => row.Version));
-    private static readonly IO<Instant> s_now = IO.lift(SystemClock.Instance.GetCurrentInstant);
+    private static readonly ColumnRef<Sample> s_id = ColumnRef.Of(static (Sample row) => row.Id);
+    private static readonly MergeEngine<Sample> s_replacing = new MergeEngine<Sample>.Replacing(ColumnRef.Of(static (Sample row) => row.Version));
     private static readonly Instant s_at = Instant.FromUtc(2026, 1, 1, 12, 0) + NodaTime.Duration.FromTicks(1_234_567);
+    private static readonly IO<Instant> s_now = IO.pure(s_at);
 
-    private static readonly StoreSchema s_samples = StoreSchema.Empty.Entity<Sample>(map => map
-        .HasAttribute(new TableAttribute("samples") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id));
+    private static readonly StoreSchema s_samples = StoreSchema.Empty.Entity<Sample>(static map => map
+        .HasAttribute(new TableAttribute("samples") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
 
     private static ClickHouseAddress Address(string connection, MergeEngine<Sample> engine)
         => new ClickHouseAddress(connection, s_samples).WithTable(new TableStorage<Sample>(engine, [s_id]));
@@ -64,7 +63,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         Assert.Empty(await store.Run(StoreSchema.Reconcile(SchemaMode.PlanOnly)).RunAsync(token));
     }
 
-    public static TheoryData<WriteMode> Replacements => new() { WriteMode.Update, WriteMode.Upsert, WriteMode.Merge };
+    public static TheoryData<WriteMode> Replacements => [WriteMode.Update, WriteMode.Upsert, WriteMode.Merge];
 
     [Theory]
     [MemberData(nameof(Replacements))]
@@ -79,7 +78,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
     [MemberData(nameof(Replacements))]
     public async Task AReplacingSortKeyCannotSubstituteForAMissingPrimaryKey(WriteMode mode) {
         string connection = await server.DatabaseAsync(TestContext.Current.CancellationToken);
-        StoreSchema unkeyed = StoreSchema.Empty.Entity<Sample>(map => map.HasAttribute(new TableAttribute("samples") { IsColumnAttributeRequired = false }));
+        StoreSchema unkeyed = StoreSchema.Empty.Entity<Sample>(static map => map.HasAttribute(new TableAttribute("samples") { IsColumnAttributeRequired = false }));
         ClickHouseAddress address = new ClickHouseAddress(connection, unkeyed).WithTable(new TableStorage<Sample>(s_replacing, [s_id]));
         await using Store store = await address.Open(s_now).RunAsync(TestContext.Current.CancellationToken);
         _ = Expect.FailedReason(store.Check(Tables.Write(mode, Seq(new Sample(1, 2, 9, s_at)))), DataReason.Invalid);
@@ -148,7 +147,8 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
             """);
         await using DbDataReader rows = await result.ExecuteReaderAsync(token);
         Assert.True(await rows.ReadAsync(token));
-        Assert.Equal((2UL, 1UL, 1UL), (rows.GetFieldValue<ulong>(0), rows.GetFieldValue<ulong>(1), rows.GetFieldValue<ulong>(2)));
+        Assert.Equal((2UL, 1UL, 1UL), (await rows.GetFieldValueAsync<ulong>(0, token), await rows.GetFieldValueAsync<ulong>(1, token),
+            await rows.GetFieldValueAsync<ulong>(2, token)));
     }
 
     [Fact]
@@ -178,9 +178,9 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
         await using DbCommand seed = raw.CreateCommand("INSERT INTO samples VALUES (1, 1, 7, now()), (2, 1, 11, now()), (3, 1, 13, now())");
         _ = await seed.ExecuteNonQueryAsync(token);
-        Filter<Sample> firstTwo = Filter.Compare((Sample row) => row.Id, 3, CompareOp.Lt);
-        Assert.Equal(2L, await store.Run(Tables.Update(firstTwo, [FieldUpdate.Set((Sample row) => row.Value, -1L)])).RunAsync(token));
-        Operation<long> remove = Tables.Delete(Filter.Compare((Sample row) => row.Value, 0L, CompareOp.Lt));
+        Filter<Sample> firstTwo = Filter.Compare(static (Sample row) => row.Id, 3, CompareOp.Lt);
+        Assert.Equal(2L, await store.Run(Tables.Update(firstTwo, [FieldUpdate.Set(static (Sample row) => row.Value, -1L)])).RunAsync(token));
+        Operation<long> remove = Tables.Delete(Filter.Compare(static (Sample row) => row.Value, 0L, CompareOp.Lt));
         Assert.Equal(2L, await store.Run(remove).RunAsync(token));
         Assert.Equal(0L, await store.Run(remove).RunAsync(token));
         await using DbCommand remaining = raw.CreateCommand("SELECT Id, Value FROM samples");
@@ -195,7 +195,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         CancellationToken token = TestContext.Current.CancellationToken;
         string connection = await server.DatabaseAsync(token);
         StoreSchema schema = s_samples
-            .Entity<Charge>(map => map.HasAttribute(new TableAttribute("charges") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id));
+            .Entity<Charge>(static map => map.HasAttribute(new TableAttribute("charges") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
         await using Store store = await new ClickHouseAddress(connection, schema).Open(s_now).RunAsync(token);
         await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));
         await using DbCommand samples = raw.CreateCommand("""
@@ -218,20 +218,20 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         Assert.False(await rows.ReadAsync(token));
     }
 
-    public static TheoryData<Operation<Seq<Sample>>> Reads => new() {
-        Tables.Select<Sample>(order: [(s_id, SortOrder.Ascending)]),
-        Tables.Query(static db => LinqToDB.DataExtensions.GetTable<Sample>(db).OrderBy(row => row.Id)),
-    };
+    [Fact]
+    public Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush() => SeesFlushedWritesAsync(Tables.Select<Sample>(order: [(s_id, SortOrder.Ascending)]));
 
-    [Theory]
-    [MemberData(nameof(Reads))]
-    public async Task AReadPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush(Operation<Seq<Sample>> read) {
+    [Fact]
+    public Task AQueryPlannedBeforeTwoWritesToTheSameTableSeesBothAfterFlush()
+        => SeesFlushedWritesAsync(Tables.Query(static db => LinqToDB.DataExtensions.GetTable<Sample>(db).OrderBy(static row => row.Id)));
+
+    private async Task SeesFlushedWritesAsync(Operation<Seq<Sample>> read) {
         CancellationToken token = TestContext.Current.CancellationToken;
         string connection = await server.DatabaseAsync(token);
         await using Store store = await Address(connection, s_replacing).Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Seq<Sample> rows = [new Sample(1, 1, 7, s_at), new Sample(2, 1, 11, s_at)];
-        var writes = Operation.Apply(Tables.Write(WriteMode.Upsert, Seq(rows[0])).Map<Func<long, long>>(static x => y => x + y),
+        K<Operation, long> writes = Operation.Apply(Tables.Write(WriteMode.Upsert, Seq(rows[0])).Map<Func<long, long>>(static x => y => x + y),
             Tables.Write(WriteMode.Merge, Seq(rows[1])));
         Operation<Seq<Sample>> batch = Operation.Apply(read.Map<Func<long, Seq<Sample>>>(static visible => _ => visible), writes).As().In(new Scope.Batch());
         Seq<Sample> visible = await store.Run(batch).RunAsync(token);
@@ -244,14 +244,14 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
     public static TheoryData<Operation<long>> Mutations {
         get {
             Seq<Sample> rows = [new Sample(1, 1, 7, s_at)];
-            Filter<Sample> matches = Filter.Compare((Sample row) => row.Id, 1);
-            return new() {
+            Filter<Sample> matches = Filter.Compare(static (Sample row) => row.Id, 1);
+            return [
                 Tables.Write(WriteMode.Update, rows),
                 Tables.Write(WriteMode.Delete, rows),
-                Tables.Update(matches, [FieldUpdate.Set((Sample row) => row.Value, 0L)]),
+                Tables.Update(matches, [FieldUpdate.Set(static (Sample row) => row.Value, 0L)]),
                 Tables.Delete(matches),
                 ClickHouseAddress.Optimize<Sample>(OptimizeMode.Merge).Map(static _ => 0L),
-            };
+            ];
         }
     }
 
@@ -263,7 +263,7 @@ public sealed class ClickHouseTests(Analytics server) : IClassFixture<Analytics>
         await using Store store = await Address(connection, s_replacing).Open(s_now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Operation<long> insert = Tables.Write(WriteMode.BulkCopy, Seq(new Sample(1, 1, 7, s_at)));
-        var batch = Operation.Apply(insert.Map<Func<long, long>>(static x => y => x + y), change).As().In(new Scope.Batch());
+        Operation<long> batch = Operation.Apply(insert.Map<Func<long, long>>(static x => y => x + y), change).As().In(new Scope.Batch());
         _ = Expect.FailedReason(store.Check(batch), DataReason.Unsupported);
         _ = await Expect.FailReasonAsync(store.Run(batch), DataReason.Unsupported);
         await using ClickHouseDataSource raw = new(new ClickHouseClientSettings(connection));

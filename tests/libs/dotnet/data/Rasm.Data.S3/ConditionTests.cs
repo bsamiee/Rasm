@@ -22,16 +22,16 @@ public sealed class ConditionTests(RustFs server) {
         async Task<(byte[] Body, Fin<WriteOutcome<FileReceipt>> Result)> ReplaceAsync(Store store, byte[] body)
             => (body, await Expect.RunSafeAsync(store.Run(Blob.Write(target, new BlobSource.Bytes(body), when: match))));
 
-        var attempts = await Fixtures.TogetherAsync(
+        (byte[] Body, Fin<WriteOutcome<FileReceipt>> Result)[] attempts = await Fixtures.TogetherAsync(
             () => ReplaceAsync(left, "left"u8.ToArray()),
             () => ReplaceAsync(right, "right"u8.ToArray()));
-        var winner = Assert.Single(attempts, static attempt => attempt.Result.IsSucc);
+        (byte[] bytesWritten, Fin<WriteOutcome<FileReceipt>> result) = Assert.Single(attempts, static attempt => attempt.Result.IsSucc);
         _ = Expect.FailedReason(Assert.Single(attempts, static attempt => attempt.Result.IsFail).Result, DataReason.Conflict);
         using GetObjectResponse saved = await raw.GetObjectAsync(address.Bucket, target.Key, token);
-        using MemoryStream bytes = new();
+        await using MemoryStream bytes = new();
         await saved.ResponseStream.CopyToAsync(bytes, token);
-        Assert.Equal(winner.Body, bytes.ToArray());
-        Assert.Equal(saved.ETag, Assert.Single(winner.Result.ThrowIfFail().Value.Revision.ToSeq()).To());
+        Assert.Equal(bytesWritten, bytes.ToArray());
+        Assert.Equal(saved.ETag, Assert.Single(result.ThrowIfFail().Value.Revision.ToSeq()).To());
     }
 
     [Fact]
@@ -50,7 +50,7 @@ public sealed class ConditionTests(RustFs server) {
 
     [Theory]
     [MemberData(nameof(Policies))]
-    public async Task ConcurrentFirstWritesShareOneProbeOnlyUnderVerifiedConditions(S3Conditions policy, int count) {
+    public async Task OpeningProbesOnceUnderVerifiedConditions(S3Conditions policy, int count) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
         using AmazonS3Client raw = server.CreateClient();
@@ -58,18 +58,19 @@ public sealed class ConditionTests(RustFs server) {
             BucketName = address.Bucket, VersioningConfig = new S3BucketVersioningConfig { Status = VersionStatus.Enabled },
         }, token);
         await using Store store = await (address with { Conditions = policy }).Open(RustFs.Now).RunAsync(token);
+        System.Collections.Generic.List<S3ObjectVersion> probes = (await raw.ListVersionsAsync(address.Bucket, token)).Versions ?? [];
+        Assert.Equal(count, probes.Count(static version => version.IsLatest is true));
+        Assert.All(probes.Where(static version => version.IsLatest is true), static version => Assert.True(version.IsDeleteMarker));
         Operation<WriteOutcome<FileReceipt>> create = Blob.Write(new BlobTarget.Named("item"), new BlobSource.Bytes("value"u8.ToArray()),
             when: Some<Precondition>(new Precondition.Absent()));
-        var attempts = await Fixtures.TogetherAsync(() => Expect.RunSafeAsync(store.Run(create)), () => Expect.RunSafeAsync(store.Run(create)));
+        Fin<WriteOutcome<FileReceipt>>[] attempts = await Fixtures.TogetherAsync(() => Expect.RunSafeAsync(store.Run(create)), () => Expect.RunSafeAsync(store.Run(create)));
         _ = Assert.Single(attempts, static attempt => attempt.IsSucc);
         _ = Expect.FailedReason(Assert.Single(attempts, static attempt => attempt.IsFail), DataReason.Taken);
         _ = await Expect.FailReasonAsync(store.Run(create), DataReason.Taken);
 
         ListVersionsResponse versions = await raw.ListVersionsAsync(address.Bucket, token);
-        var probes = versions.Versions.Where(static version => version.Key != "item").GroupBy(static version => version.Key).ToArray();
-        Assert.Equal(count, probes.Length);
-        Assert.All(probes, static probe => Assert.True(Assert.Single(probe, static version => version.IsLatest == true).IsDeleteMarker));
-        _ = Assert.Single(versions.Versions, static version => version.Key == "item");
+        Assert.Equal(probes.Count, versions.Versions.Count(static version => version.Key is not "item"));
+        _ = Assert.Single(versions.Versions, static version => version.Key is "item");
     }
 }
 
@@ -100,7 +101,7 @@ public sealed class RefusalTests(RefusalServer server) : IClassFixture<RefusalSe
         _ = await store.Run(Blob.Write(target, s_body, when: Some<Precondition>(new Precondition.Absent()))).RunAsync(token);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Write(target, s_body, when: s_match)), DataReason.Unsupported);
         _ = await Expect.FailReasonAsync(store.Run(Blob.Delete(target.Key, s_match)), DataReason.Unsupported);
-        _ = Assert.Single(server.Replacements, key => key == target.Key);
+        _ = Assert.Single(server.Replacements, key => string.Equals(key, target.Key, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -115,10 +116,11 @@ public sealed class RefusalTests(RefusalServer server) : IClassFixture<RefusalSe
 
     [Fact]
     public async Task APartialDeleteFailureReportsEveryRefusalExceptAnAlreadyMissingKey() {
-        await using Store store = await server.Address("bulk").Open(RustFs.Now).RunAsync(TestContext.Current.CancellationToken);
+        await using Store store = await (server.Address("bulk") with { Conditions = S3Conditions.Assumed }).Open(RustFs.Now)
+            .RunAsync(TestContext.Current.CancellationToken);
         Seq<string> keys = ["gone", "locked", "busy"];
         Error failure = await store.Run(keys.Traverse(static key => Blob.Delete(key)).As().In(new Scope.Batch())).RequireFailureAsync();
-        var faults = failure.Failures<Fault<DataReason>>();
+        Seq<Fault<DataReason>> faults = failure.Failures<Fault<DataReason>>();
         Assert.Equal(2, faults.Count);
         Assert.True(DataReason.AccessDenied.IsCauseOf(failure));
         Assert.True(DataReason.Throttled.IsCauseOf(failure));

@@ -54,8 +54,8 @@ public abstract class DocumentTests() : ListingTests(
         _ = Expect.FailedReason(Assert.Single(results, static result => result.Result.IsFail).Result, DataReason.Conflict);
 
         await using Store reader = await address.Open(Now).RunAsync(token);
-        Stored<Either<EncodedBytes, int>> row = Assert.Single((await reader.Run(Document.Get("drafts", "page", Number)).RunAsync(token)).ToSeq());
-        Assert.Equal((revision.ThrowIfFail(), winningValue), (row.Revision, Assert.Single(row.Value.ToOption().ToSeq())));
+        Stored<int> row = Assert.Single((await reader.Run(Document.Get("drafts", "page", Number)).RunAsync(token)).Present.ToSeq());
+        Assert.Equal((revision.ThrowIfFail(), winningValue), (row.Revision, row.Value));
     }
 
     [Fact]
@@ -70,8 +70,8 @@ public abstract class DocumentTests() : ListingTests(
 
         _ = await Expect.FailReasonAsync(store.Run(Document.Put("drafts", "page", 4, Number, matching)), DataReason.Conflict);
         _ = await Expect.FailReasonAsync(store.Run(Document.Delete("drafts", "page", matching)), DataReason.Conflict);
-        Stored<Either<EncodedBytes, int>> current = Assert.Single((await store.Run(Document.Get("drafts", "page", Number)).RunAsync(token)).ToSeq());
-        Assert.Equal((replacement, Some(3)), (current.Revision, current.Value.ToOption()));
+        Stored<int> current = Assert.Single((await store.Run(Document.Get("drafts", "page", Number)).RunAsync(token)).Present.ToSeq());
+        Assert.Equal((replacement, 3), (current.Revision, current.Value));
     }
 
     [Fact]
@@ -82,8 +82,9 @@ public abstract class DocumentTests() : ListingTests(
         EncodedBytes future = new(CodecKind.MsgPack, new byte[] { 0x92, 0xc0, 0xc3 });
         _ = await store.Run(Document.Put("drafts", "page", future, schemaVersion: 2)).RunAsync(token);
 
-        Stored<Either<EncodedBytes, int>> held = Assert.Single((await store.Run(Document.Get("drafts", "page", Number, 1)).RunAsync(token)).ToSeq());
-        EncodedBytes original = Assert.Single(held.Value.Swap().ToOption().ToSeq());
+        Stored<EncodedBytes> held = Assert.IsType<Envelope<Stored<int>, Stored<EncodedBytes>>.Newer>(
+            await store.Run(Document.Get("drafts", "page", Number, 1)).RunAsync(token)).Raw;
+        EncodedBytes original = held.Value;
         Assert.Equal(future.Bytes.ToArray(), original.Bytes.ToArray());
         Assert.Equal(future.Bytes.Length, held.ByteCount);
         _ = await Expect.FailReasonAsync(store.Run(Document.Get("drafts", "page", Number, 2)), DataReason.Unreadable);
@@ -96,8 +97,8 @@ public abstract class DocumentTests() : ListingTests(
         await using Store store = await address.Open(Now).RunAsync(token);
         Revision revision = await store.Run(Document.Put("drafts", "page", 7, Number, schemaVersion: 1)).RunAsync(token);
         _ = await Expect.FailReasonAsync(store.Run(Document.Put("drafts", "page", 9, Number, new Precondition.Absent(), 2)), DataReason.Taken);
-        Stored<Either<EncodedBytes, int>> row = Assert.Single((await store.Run(Document.Get("drafts", "page", Number)).RunAsync(token)).ToSeq());
-        Assert.Equal((revision, Some(1), Some(7)), (row.Revision, row.SchemaVersion, row.Value.ToOption()));
+        Stored<int> row = Assert.Single((await store.Run(Document.Get("drafts", "page", Number)).RunAsync(token)).Present.ToSeq());
+        Assert.Equal((revision, Some(1), 7), (row.Revision, row.SchemaVersion, row.Value));
     }
 
     [Fact]

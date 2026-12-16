@@ -162,9 +162,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
     // --- [CONDITIONS]
 
     internal IO<Revision> Sent()
-        => from allowed in When.Match(
-               Some: stated => Store.Conditions(Key).Bind(supported => IO.lift(stated is Precondition.Absent ? supported.Create : supported.Replace)),
-               None: static () => IO.pure(unit))
+        => from allowed in IO.lift(When.Fold<Fin<Unit>>(unit, (_, stated) => stated is Precondition.Absent ? Store.Conditions.Create : Store.Conditions.Replace))
            from tested in !Single || (Body is UploadBody.Stored && When.Exists(static stated => stated is Precondition.Matching))
                ? When.Traverse(_ => Store.Tested(Key, When)).As().Map(static _ => unit)
                : IO.pure(unit)
@@ -181,8 +179,7 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                 .Exists(static thrown => thrown is AmazonServiceException { StatusCode: HttpStatusCode.PreconditionFailed });
 
     private IO<WriteOutcome<FileReceipt>> Shared(ContentDigest digest)
-        => from supported in Store.Conditions(Key)
-           from allowed in IO.lift(supported.Create)
+        => from allowed in IO.lift(Store.Conditions.Create)
            from present in Present(digest)
            from result in present.Match(Some: static outcome => IO.pure(outcome), None: () => Created(digest))
            select result;
@@ -199,14 +196,15 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         return Store.Head(Key).Bind(found => found.Traverse(Verified).As());
 
         IO<WriteOutcome<FileReceipt>> Verified(ObjectMetadata held)
-            => from same in IO.lift(Fault.Unless(held.Blob.ByteCount == Body.Length, DataReason.Corrupt, Key))
-               from verified in Store.Digested(held, digest.Kind)
-               let receipt = new FileReceipt(Key, Body.Length, digest, Revision: verified.Blob.Revision)
-               from matches in IO.lift(Fault.Unless(verified.Holds(receipt), DataReason.Corrupt, Key))
-               select new WriteOutcome<FileReceipt>(receipt, Deduplicated: true);
+            => (from same in IO.lift(Fault.Unless(held.Blob.ByteCount == Body.Length, DataReason.Corrupt, Key))
+                from verified in Store.Digested(held, digest.Kind)
+                let receipt = new FileReceipt(Key, Body.Length, digest, Revision: verified.Blob.Revision)
+                from matches in IO.lift(Fault.Unless(verified.Holds(receipt), DataReason.Corrupt, Key))
+                select receipt).Map<WriteOutcome<FileReceipt>>(static receipt => new WriteOutcome<FileReceipt>.Deduplicated(receipt));
     }
 
-    private WriteOutcome<FileReceipt> Outcome(ContentDigest digest, Revision revision) => new(new FileReceipt(Key, Body.Length, digest, Revision: revision), Deduplicated: false);
+    private WriteOutcome<FileReceipt> Outcome(ContentDigest digest, Revision revision)
+        => new WriteOutcome<FileReceipt>.Created(new FileReceipt(Key, Body.Length, digest, Revision: revision));
 
     // --- [MULTIPART]
 
@@ -230,7 +228,8 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
 
     private IO<Revision> Lost(string uploadId, Error error) => Store.Abort(Key, uploadId).Uninterrupted.MapFail(refused => error + refused).Bind(_ => IO.fail<Revision>(error));
 
-    private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Candidate(UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts) {
+    private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Candidate(
+        UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts) {
         bool Compatible(MultipartUpload upload)
             => upload.ChecksumAlgorithm == Store.Algorithm
             && (Store.Algorithm is null || upload.ChecksumType is null || upload.ChecksumType == ChecksumType.FULL_OBJECT);
@@ -247,8 +246,8 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
 
     private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Restart(string uploadId) => Store.Abort(Key, uploadId).Bind(_ => Started());
 
-    private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Resume(UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts,
-        string uploadId, ChecksumType? checksumType) {
+    private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held)> Resume(
+        UploadBody.Local local, Seq<(int Number, long Offset, long Length)> parts, string uploadId, ChecksumType? checksumType) {
         return from listed in Bucket.Found(Store.Pages(
                    uploadId,
                    pages => pages.ListParts(new ListPartsRequest { BucketName = Store.Name, Key = Key, UploadId = uploadId }).Parts))
@@ -320,8 +319,8 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
                     | @catch(DataReason.NotFound.IsCauseOf, static _ => IO.pure(Option<(long Length, DateTime Written)>.None))
                 from settled in (after == Some(before), outcome) switch {
                     (true, _) => IO.pure(unit),
-                    (false, { Deduplicated: true }) => IO.fail<Unit>(Fault.Of(DataReason.Corrupt, path)),
-                    (false, { Value: var receipt }) => store
+                    (false, WriteOutcome<FileReceipt>.Deduplicated) => IO.fail<Unit>(Fault.Of(DataReason.Corrupt, path)),
+                    (false, WriteOutcome<FileReceipt>.Created { Value: var receipt }) => store
                         .Delete(receipt.Key, receipt.Revision.Map(Precondition (held) => new Precondition.Matching(held)))
                         .Uninterrupted
                         .MapFail(refused => Fault.Of(DataReason.Corrupt, path) + refused)

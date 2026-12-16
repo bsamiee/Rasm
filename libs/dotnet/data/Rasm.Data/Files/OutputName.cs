@@ -10,7 +10,7 @@ namespace Rasm.Data.Files;
 
 [ValueObject<int>]
 [ValidationError<Fault<DataReason>>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(NullableKeyMarshaler<OutputVersion, int, Fault<DataReason>>))]
 public sealed partial class OutputVersion : DomainType<OutputVersion, int>, IMinMaxValue<OutputVersion> {
     public static OutputVersion MinValue { get; } = new(1);
 
@@ -28,7 +28,7 @@ public sealed partial class OutputVersion : DomainType<OutputVersion, int>, IMin
 
 [ValueObject<int>]
 [ValidationError<Fault<DataReason>>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(NullableKeyMarshaler<SequenceNumber, int, Fault<DataReason>>))]
 public sealed partial class SequenceNumber : DomainType<SequenceNumber, int>, IMinMaxValue<SequenceNumber> {
     public static SequenceNumber MinValue { get; } = new(0);
 
@@ -129,7 +129,8 @@ public sealed partial class OutputConvention {
 
     private Option<(string Scope, OutputVersion Version)> Parsed(string entry, int index) {
         ReadOnlySpan<char> rest = entry.AsSpan(index + 1 + VersionMark.Length);
-        return int.TryParse(rest.IndexOfAny(Separator, FileExtension.Mark) is >= 0 and var stop ? rest[..stop] : rest, NumberStyles.None, CultureInfo.InvariantCulture, out int number)
+        ReadOnlySpan<char> digits = rest.IndexOfAny(Separator, FileExtension.Mark) is >= 0 and var stop ? rest[..stop] : rest;
+        return int.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out int number)
             ? OutputVersion.From(number).ToOption().Map(version => (Scope: entry[..index], Version: version))
             : None;
     }

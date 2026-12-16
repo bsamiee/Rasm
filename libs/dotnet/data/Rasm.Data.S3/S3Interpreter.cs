@@ -2,10 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
-using System.Net.Mime;
 using System.Text;
-using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
 using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
@@ -98,30 +95,39 @@ internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, Content
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, Option<(Atom<Seq<string>> Keys, Atom<FrozenSet<string>> Deleted)> batch = default)
+internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBackend staging, Option<S3Interpreter.DeleteBatch> batch = default)
     : StoreInterpreter(now) {
-    protected override StageBackend Staging { get; } = new S3StageBackend(objects);
+    protected override StageBackend Staging { get; } = staging;
+
+    internal sealed class DeleteBatch {
+        private readonly Atom<HashMap<string, int>> _scheduled = Atom(HashMap<string, int>());
+
+        internal Seq<string> Keys => toSeq(_scheduled.Value.Keys);
+
+        internal Atom<FrozenSet<string>> Deleted { get; } = Atom(FrozenSet<string>.Empty);
+
+        internal IO<IO<bool>> Schedule(string key)
+            => _scheduled.SwapIO(held => held.AddOrUpdate(key, static count => count + 1, 1))
+                .Map(held => held[key] is 1 ? IO.lift(() => Deleted.Value.Contains(key)) : IO.pure(value: false));
+    }
 
     internal Bucket Objects { get; } = objects;
 
     protected override StoreCapabilities Capabilities
-        => StoreCapabilities.Batch | StoreCapabilities.BatchMatching | StoreCapabilities.BatchStreams
-            | StoreCapabilities.Blobs | StoreCapabilities.PresignBlob | StoreCapabilities.Stages;
+        => StoreCapabilities.Batch | StoreCapabilities.BatchMatching | StoreCapabilities.BatchStreams | StoreCapabilities.Blobs | StoreCapabilities.PresignBlob
+            | (Objects.StageConditions.IsSucc ? StoreCapabilities.Stages : StoreCapabilities.None);
 
-    public override ValueTask DisposeAsync() {
-        if (batch.IsNone)
-            Objects.Dispose();
-
-        return base.DisposeAsync();
+    public override async ValueTask DisposeAsync() {
+        await (batch.IsNone ? staging.Close().Ensuring(IO.lift(Objects.Dispose)) : IO.pure(unit)).RunAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
     }
 
     // --- [SCOPES]
 
     protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
-        => from pending in IO.lift(static () => (Keys: Atom(Seq<string>()), Deleted: Atom(FrozenSet<string>.Empty)))
-           from read in IO.lift(() => plan(new S3Interpreter(Now, Objects, Some(pending)))).Flatten()
-           let keys = pending.Keys.Value.Distinct().Strict()
-           from found in Objects.Bounded(keys, key => Objects.Tested(key, None).Map(revision => revision.Map(_ => key)))
+        => from pending in IO.lift(static () => new DeleteBatch())
+           from read in IO.lift(() => plan(new S3Interpreter(Now, Objects, staging, Some(pending)))).Flatten()
+           from found in Objects.Bounded(pending.Keys, key => Objects.Tested(key, None).Map(revision => revision.Map(_ => key)))
            let existing = found.Somes().Strict()
            from removed in Objects.RemoveAll(existing)
            let deleted = existing.ToFrozenSet(StringComparer.Ordinal)
@@ -147,8 +153,7 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, Option<(Ato
     protected override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when)
         => (Key(key), when.Stated)
             .Apply((valid, condition) => batch.Filter(_ => condition.IsNone).Match(
-                Some: pending => pending.Keys.SwapIO(keys => keys.Add(valid))
-                    .Map(_ => IO.lift(() => pending.Deleted.Value.Contains(valid))),
+                Some: pending => pending.Schedule(valid),
                 None: () => Objects.Delete(valid, condition).Map(IO.pure)))
             .As();
 
@@ -171,245 +176,17 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, Option<(Ato
                 select new Uri(signed, new UriCreationOptions { DangerousDisablePathAndQueryCanonicalization = true }))
             .As());
 
-    // --- [STAGING]
-
-    private sealed class S3StageBackend(Bucket owner) : StageBackend {
-        private sealed record StageDecision(Option<StageManifest> Committed);
-
-        private const string PreparedSuffix = ".prepared.json";
-        private const string SealedSuffix = ".sealed.json";
-        private const string DecisionSuffix = ".decision.json";
-
-        private static readonly JsonSerializerOptions s_json = StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver());
-
-        protected override StringComparer EntryComparer => StringComparer.Ordinal;
-
-        protected override Fin<Seq<StageEntry>> Validate(Guid stageId, string prefix, Seq<(string RelativeName, string DestinationKey)> entries) {
-            string folder = Folder(prefix, stageId);
-            return from root in Key(prefix.TrimEnd('/'))
-                   from marker in stageId == Guid.Empty && entries.IsEmpty ? root : Key(folder + DecisionSuffix)
-                   from staged in entries.Traverse(Entry).As()
-                   select staged;
-
-            Fin<StageEntry> Entry((string RelativeName, string DestinationKey) entry)
-                => (Fault.Unless(!string.IsNullOrWhiteSpace(entry.RelativeName)
-                            && !entry.DestinationKey.StartsWith($"{folder}/", StringComparison.Ordinal) && !IsMarker(folder, entry.DestinationKey),
-                        DataReason.Invalid,
-                        entry),
-                    Key($"{folder}/{entry.RelativeName}"),
-                    Key(entry.DestinationKey))
-                    .Apply((_, staged, destination) => new StageEntry(entry.RelativeName, staged, destination))
-                    .As();
-        }
-
-        protected override Fin<Unit> ValidateCondition(Option<Precondition> when)
-            => Fault.Unless(when.ForAll(static held => held is Precondition.Absent), DataReason.Unsupported, (Engine: typeof(S3Address), When: when));
-
-        protected override IO<Option<StageRecord>> Read(Guid stageId, string prefix) {
-            string folder = Folder(prefix, stageId);
-            string decision = folder + DecisionSuffix;
-            string sealedKey = folder + SealedSuffix;
-            string prepared = folder + PreparedSuffix;
-            return Markers(folder).Bind(markers => markers switch {
-                var held when held.Contains(decision) => ReadJson<StageDecision>(decision).Bind(Decided),
-                var held when held.Contains(sealedKey) => ReadJson<StageManifest>(sealedKey).Bind(Active<StageState.Sealed>),
-                var held when held.Contains(prepared) => ReadJson<StageManifest>(prepared).Bind(Active<StageState.Prepared>),
-                _ => IO.pure(Option<StageRecord>.None),
-            });
-
-            IO<Option<StageRecord>> Decided(StageDecision held)
-                => held.Committed.Match(
-                    Some: Active<StageState.Committed>,
-                    None: static () => IO.pure(Some<StageRecord>(new StageRecord.Discarded())));
-
-            IO<Option<StageRecord>> Active<TState>(StageManifest manifest) where TState : StageState
-                => IO.lift(
-                    from valid in Fault.Unless(
-                        manifest.State is TState && manifest.StageId == stageId && string.Equals(Folder(manifest.StagePrefix, stageId), folder, StringComparison.Ordinal)
-                            && !manifest.Entries.IsEmpty,
-                        DataReason.Corrupt,
-                        folder)
-                    from condition in ValidateCondition(manifest.State is StageState.Committed committed ? committed.Condition : None)
-                    from entries in Entries(stageId, prefix, manifest.Entries.Map(static entry => (entry.RelativeName, entry.DestinationKey)))
-                        .MapFail(error => Fault.Of(DataReason.Corrupt, folder, inner: error))
-                    from aligned in Fault.Unless(entries == manifest.Entries, DataReason.Corrupt, folder)
-                    select Some<StageRecord>(new StageRecord.Active(manifest)));
-        }
-
-        protected override IO<StageRecord> Write(StageManifest manifest) {
-            string folder = Folder(manifest.StagePrefix, manifest.StageId);
-            StageRecord active = new StageRecord.Active(manifest);
-            return Written(manifest.StageId, manifest.StagePrefix, manifest.State switch {
-                StageState.Prepared => WriteJson(folder + PreparedSuffix, manifest).Map(_ => active),
-                StageState.Sealed =>
-                    from sealedSet in WriteJson(folder + SealedSuffix, manifest)
-                    from markers in Markers(folder)
-                    from result in markers.Contains(folder + DecisionSuffix) || !markers.Contains(folder + PreparedSuffix)
-                        ? owner.Remove(folder + SealedSuffix, None)
-                            .Bind(_ => Read(manifest.StageId, manifest.StagePrefix))
-                            .Map(static found => found.IfNone(static () => new StageRecord.Discarded()))
-                        : IO.pure(active)
-                    select result,
-                StageState.Committed => WriteJson(folder + DecisionSuffix, new StageDecision(Some(manifest))).Map(_ => active),
-            });
-        }
-
-        protected override IO<StageRecord> MarkDiscarded(Guid stageId, string prefix)
-            => Written(
-                stageId,
-                prefix,
-                WriteJson(Folder(prefix, stageId) + DecisionSuffix, new StageDecision(None)).Map<StageRecord>(static _ => new StageRecord.Discarded()));
-
-        protected override IO<Seq<FileReceipt>> SealEntries(Guid stageId, string prefix, Seq<StageEntry> entries, DigestKind digest)
-            => owner.Bounded(
-                entries,
-                entry => owner.Head(entry.StagedKey)
-                    .Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, entry.StagedKey))))
-                    .Bind(held => owner.Digested(held, digest))
-                    .Map(held => new FileReceipt(entry.DestinationKey, held.Blob.ByteCount, held.Digests[digest], Revision: held.Blob.Revision)));
-
-        protected override IO<Seq<(StageEntry Entry, FileReceipt Receipt)>> VerifyEntries(StageManifest manifest, Seq<FileReceipt> receipts, Option<Precondition> when)
-            => owner.Bounded(manifest.Entries.Zip(receipts), row => Verified(row.First, row.Second, when)).Map(static pending => pending.Somes());
-
-        private IO<Option<(StageEntry Entry, FileReceipt Receipt)>> Verified(StageEntry entry, FileReceipt receipt, Option<Precondition> when)
-            => (owner.Head(entry.DestinationKey), owner.Head(entry.StagedKey))
-                .Apply(static (destination, staged) => (Destination: destination, Staged: staged))
-                .As()
-                .Bind(pair => pair.Destination.Exists(held => held.Holds(receipt))
-                    ? IO.pure(Option<(StageEntry Entry, FileReceipt Receipt)>.None)
-                    : IO.lift((Fault.Unless(pair.Destination.IsNone || when.IsNone, DataReason.Taken, entry.DestinationKey),
-                            Staged(pair.Staged, entry, receipt))
-                        .Apply((_, _) => Some((Entry: entry, Receipt: receipt)))
-                        .As()));
-
-        private static Fin<ObjectMetadata> Staged(Option<ObjectMetadata> found, StageEntry entry, FileReceipt receipt)
-            => found.Filter(held => held.Blob.ByteCount == receipt.ByteCount && Some(held.Blob.Revision) == receipt.Revision)
-                .ToFin(Fault.Of(DataReason.Corrupt, entry.StagedKey));
-
-        protected override IO<Seq<FileReceipt>> PublishEntries(StageManifest manifest, Seq<(StageEntry Entry, FileReceipt Receipt)> pending, Option<Precondition> when) {
-            FrozenSet<string> pendingKeys = pending.Map(static row => row.Entry.DestinationKey).ToFrozenSet(StringComparer.Ordinal);
-            Seq<FileReceipt> receipts = manifest.State switch {
-                StageState.Sealed { Receipts: var held } => held,
-                StageState.Committed { Receipts: var held } => held,
-                StageState.Prepared => [],
-            };
-            return owner.Bounded(manifest.Entries.Zip(receipts), row => pendingKeys.Contains(row.First.DestinationKey)
-                ? CopyEntry(row.First, row.Second, when)
-                : Published(row.First, row.Second));
-
-            IO<FileReceipt> Published(StageEntry entry, FileReceipt receipt)
-                => owner.Head(entry.DestinationKey).Bind(found => found.Filter(held => held.Holds(receipt)).Match(
-                    Some: held => IO.pure(receipt with { Revision = Some(held.Blob.Revision) }),
-                    None: () => CopyEntry(entry, receipt, when)));
-        }
-
-        protected override IO<Unit> Cleanup(Guid stageId, string prefix) {
-            string folder = Folder(prefix, stageId);
-            string decision = folder + DecisionSuffix;
-            return from listed in (owner.Listed(new Page(Prefix: $"{folder}/")), owner.Listed(new Page(Prefix: $"{folder}.")))
-                       .Apply(static (payloads, markers) => (Payloads: payloads, Markers: markers))
-                       .As()
-                   let keys = listed.Markers.Map(static meta => meta.Key).Filter(key => IsMarker(folder, key)).Strict()
-                   let older = keys.Filter(key => !string.Equals(key, decision, StringComparison.Ordinal))
-                   from removed in owner.RemoveAll(listed.Payloads.Map(static meta => meta.Key) + older)
-                   from finished in when(keys.Exists(key => string.Equals(key, decision, StringComparison.Ordinal)), owner.Remove(decision, None).Map(static _ => unit)).As()
-                   select unit;
-        }
-
-        protected override IO<Seq<Guid>> DiscoverStale(string prefix, Option<Instant> cutoff) {
-            string root = $"{prefix.TrimEnd('/')}/";
-            return owner.Pages(root, pages => pages.ListObjectsV2(new ListObjectsV2Request { BucketName = owner.Name, Prefix = root, Delimiter = "/" }).Responses)
-                .Map(responses => responses.Bind(Keys).Choose(Stage).Distinct().Strict())
-                .Bind(Candidates);
-
-            static Seq<string> Keys(ListObjectsV2Response page) => toSeq(page.CommonPrefixes ?? []) + toSeq(page.S3Objects ?? []).Map(static item => item.Key);
-
-            Option<Guid> Stage(string entry) {
-                ReadOnlySpan<char> rest = entry.AsSpan(root.Length);
-                int stop = rest.IndexOfAny('/', '.');
-                return stop > 0 && Guid.TryParseExact(rest[..stop], "N", out Guid id)
-                    && (rest[stop] == '/' || IsMarker(Folder(prefix, id), entry))
-                    ? Some(id)
-                    : None;
-            }
-
-            IO<Seq<Guid>> Candidates(Seq<Guid> ids)
-                => cutoff.Match(
-                    Some: limit => owner.Bounded(ids, stageId => Stale(stageId, limit)).Map(static found => found.Somes()),
-                    None: () => IO.pure(ids));
-
-            IO<Option<Guid>> Stale(Guid stageId, Instant limit) {
-                string folder = Folder(prefix, stageId);
-                return owner.Listed(new Page(Prefix: folder))
-                    .Map(items => items.ForAll(meta => meta.UpdatedAt <= limit
-                            || !(meta.Key.StartsWith($"{folder}/", StringComparison.Ordinal) || IsMarker(folder, meta.Key)))
-                        ? Some(stageId)
-                        : None);
-            }
-        }
-
-        private IO<FrozenSet<string>> Markers(string folder)
-            => owner.Listed(new Page(Prefix: $"{folder}."))
-                .Map(static listed => listed.Map(static meta => meta.Key).ToFrozenSet(StringComparer.Ordinal));
-
-        private static string Folder(string prefix, Guid stageId) => $"{prefix.TrimEnd('/')}/{stageId:N}";
-
-        private static bool IsMarker(string folder, string key)
-            => key.StartsWith(folder, StringComparison.Ordinal) && key.AsSpan(folder.Length) is PreparedSuffix or SealedSuffix or DecisionSuffix;
-
-        private IO<T> ReadJson<T>(string key)
-            => (from found in owner.Read(key, new BlobRead.Full())
-                from opened in IO.lift(found.ToFin(Fault.Of(DataReason.PreconditionFailed, key)))
-                from content in useAsync(IO.pure(opened.Content))
-                from decoded in IO.liftVAsync(env => JsonSerializer.DeserializeAsync<T>(content, s_json, env.Token))
-                    .MapFail(error => error.HasException<JsonException>() ? Fault.Of(DataReason.Unreadable, (Key: key, Type: typeof(T)), inner: error) : error)
-                from value in IO.lift(Optional(decoded).ToFin(Fault.Of(DataReason.Unreadable, (Key: key, Type: typeof(T)))))
-                select value).Bracket();
-
-        private IO<Unit> WriteJson<T>(string key, T value)
-            => IO.lift(() => UploadBody.Of(JsonSerializer.SerializeToUtf8Bytes(value, s_json)))
-                .Bind(body => new S3Upload(
-                        owner,
-                        key,
-                        body,
-                        new BlobHeaders(ContentType: MediaTypeNames.Application.Json),
-                        HashMap<DigestKind, ContentDigest>(),
-                        WriteConditions.Absent)
-                    .Sent())
-                .Map(static _ => unit);
-
-        private IO<StageRecord> Written(Guid stageId, string prefix, IO<StageRecord> write) {
-            return write | @catch(DataReason.Taken.IsCauseOf, Winner);
-
-            IO<StageRecord> Winner(Error error)
-                => Read(stageId, prefix).Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.PreconditionFailed, (Stage: stageId, Prefix: prefix), inner: error))));
-        }
-
-        private IO<FileReceipt> CopyEntry(StageEntry entry, FileReceipt receipt, Option<Precondition> when) {
-            return from found in owner.Head(entry.StagedKey)
-                   from staged in IO.lift(Staged(found, entry, receipt))
-                   from revision in new S3Upload(
-                           owner,
-                           entry.DestinationKey,
-                           new UploadBody.Stored(staged),
-                           staged.Blob.Headers,
-                           staged.Digests.AddOrUpdate(receipt.Digest.Kind, receipt.Digest),
-                           when)
-                       .Sent() | @catch(DataReason.Taken.IsCauseOf, Winner)
-                   select receipt with { Revision = Some(revision) };
-
-            IO<Revision> Winner(Error error)
-                => owner.Head(entry.DestinationKey)
-                    .Bind(dest => IO.lift(dest.Filter(held => held.Holds(receipt)).Map(static held => held.Blob.Revision).ToFin(error)));
-        }
-    }
 }
 
 internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtilityConfig config, AmazonS3Client client) : IDisposable {
     private readonly TransferUtility _transfers = new(client, config);
-    private readonly SemaphoreSlim _probeGate = new(1, 1);
-    private readonly Atom<Option<(Fin<Unit> Create, Fin<Unit> Replace, Fin<Unit> Delete)>> _probed =
-        Atom(Option<(Fin<Unit> Create, Fin<Unit> Replace, Fin<Unit> Delete)>.None);
+    internal (Fin<Unit> Create, Fin<Unit> Replace, Fin<Unit> Delete) Conditions { get; private set; }
+
+    internal Fin<Unit> StageConditions => (Conditions.Create, Conditions.Replace, Conditions.Delete).Apply(static (_, _, _) => unit).As();
+
+    internal TimeSpan LeaseDuration => address.StageLeaseDuration;
+
+    internal Instant UtcNow => CorrectClockSkew.GetCorrectedUtcNowForEndpoint(address.Endpoint.GetLeftPart(UriPartial.Authority), client.Config).ToInstant();
 
     internal string Name => address.Bucket;
 
@@ -424,7 +201,6 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
         };
 
     public void Dispose() {
-        _probeGate.Dispose();
         _transfers.Dispose();
         client.Dispose();
     }
@@ -505,7 +281,7 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
     internal IO<Option<ObjectMetadata>> Head(string key)
         => Head(key, response => ObjectMetadata.From(key, response.ETag, response.LastModified, response.Headers.ContentLength, response.Headers, response.Metadata));
 
-    private IO<Option<T>> Head<T>(string key, Func<GetObjectMetadataResponse, Fin<T>> read)
+    internal IO<Option<T>> Head<T>(string key, Func<GetObjectMetadataResponse, Fin<T>> read)
         => Found(Send(key, (s3, token) => s3.GetObjectMetadataAsync(new GetObjectMetadataRequest { BucketName = Name, Key = key }, token))
             .Bind(response => IO.lift(read(response))));
 
@@ -567,7 +343,7 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
            select held;
 
     internal IO<bool> Delete(string key, Option<Precondition> condition)
-        => from allowed in condition.IsNone ? IO.pure(unit) : Conditions(key).Bind(static supported => IO.lift(supported.Delete))
+        => from allowed in IO.lift(condition.IsNone ? unit : Conditions.Delete)
            from found in Tested(key, condition)
            from deleted in found.Traverse(_ => Remove(key, condition)).As()
            select deleted.IfNone(noneValue: false);
@@ -638,21 +414,14 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
 
     // --- [PROBES]
 
-    internal IO<(Fin<Unit> Create, Fin<Unit> Replace, Fin<Unit> Delete)> Conditions(string key)
-        => address.Conditions switch {
+    internal IO<Unit> Open()
+        => (address.Conditions switch {
             S3Conditions.Assumed => IO.pure<(Fin<Unit> Create, Fin<Unit> Replace, Fin<Unit> Delete)>((unit, unit, unit)),
-            S3Conditions.Verified => _probed.ValueIO.Bind(found => found.Match(Some: static result => IO.pure(result), None: () => Locked(key))),
-        };
+            S3Conditions.Verified => IO.lift(static () => $"probe-{Guid.CreateVersion7():N}").Bind(Probe),
+        })
+            .Bind(conditions => IO.lift(() => Conditions = conditions).Map(static _ => unit));
 
-    private IO<(Fin<Unit> Create, Fin<Unit> Replace, Fin<Unit> Delete)> Locked(string key)
-        => use(IO.liftAsync(env => _probeGate.WaitAsync(env.Token).ToUnit()), _ => IO.lift(() => ignore(_probeGate.Release())).Uninterrupted)
-            .Bind(_ => _probed.Value.Match(Some: static held => IO.pure(held), None: () => Probe(key)))
-            .Bracket();
-
-    private IO<(Fin<Unit> Create, Fin<Unit> Replace, Fin<Unit> Delete)> Probe(string key) {
-        string directory = key[..(key.AsSpan().LastIndexOf('/') + 1)];
-        string name = $"probe-{Guid.CreateVersion7():N}";
-        string probe = S3Interpreter.Key(directory + name).IfFail(name);
+    private IO<(Fin<Unit> Create, Fin<Unit> Replace, Fin<Unit> Delete)> Probe(string probe) {
         S3Upload create = new(this, probe, UploadBody.Of(ReadOnlyMemory<byte>.Empty), new BlobHeaders(), HashMap<DigestKind, ContentDigest>(), WriteConditions.Absent);
         return (
             from stale in IO.lift(Revision.From("\"0\"").Map<Precondition>(static revision => new Precondition.Matching(revision)))
@@ -663,12 +432,10 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             from absent in ready ? Refused(create.Whole(), DataReason.Taken) : IO.pure(value: false)
             from matching in Refused(replace.Whole(), DataReason.Conflict)
             from deletion in Refused(Remove(probe, Some(stale)), DataReason.Conflict)
-            let results = (
+            select (
                 Create: Fault.Unless(absent, DataReason.Unsupported, (Name, address.Endpoint, HttpMethod.Put, Header: nameof(PutObjectRequest.IfNoneMatch))),
                 Replace: Fault.Unless(matching, DataReason.Unsupported, (Name, address.Endpoint, HttpMethod.Put, Header: nameof(PutObjectRequest.IfMatch))),
-                Delete: Fault.Unless(deletion, DataReason.Unsupported, (Name, address.Endpoint, HttpMethod.Delete, Header: nameof(DeleteObjectRequest.IfMatch))))
-            from cached in _probed.SwapIO(_ => Some(results))
-            select results).Bracket();
+                Delete: Fault.Unless(deletion, DataReason.Unsupported, (Name, address.Endpoint, HttpMethod.Delete, Header: nameof(DeleteObjectRequest.IfMatch))))).Bracket();
     }
 
     private static IO<bool> Refused<T>(IO<T> request, DataReason expected)

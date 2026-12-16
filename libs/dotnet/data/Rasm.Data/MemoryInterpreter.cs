@@ -8,7 +8,8 @@ namespace Rasm.Data;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class MemoryInterpreter(IO<Instant> now, MemoryAddress address, FavorWarmPartition fallback, Map<string, FavorWarmPartition> capacities) : StoreInterpreter(now) {
+internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duration> defaultExpiry, FavorWarmPartition fallback, Map<string, FavorWarmPartition> capacities)
+    : StoreInterpreter(now) {
     private readonly AtomHashMap<string, Region> _regions = AtomHashMap<string, Region>();
 
     protected internal override StoreCapabilities Capabilities => StoreCapabilities.Cache | StoreCapabilities.LocalCache;
@@ -22,7 +23,7 @@ internal sealed class MemoryInterpreter(IO<Instant> now, MemoryAddress address, 
                 (Engine: typeof(MemoryInterpreter), Region: region, Policy: policy))
             .Map(_ => IO.lift(() => _regions.FindOrAdd(region, () => new Region<TKey, TValue>(region, capacities.Find(region).IfNone(fallback))))
                 .Bind(held => held is Region<TKey, TValue> typed
-                    ? typed.GetOrAdd(key, factory, address.Lifetime(policy), policy.ToSeq().Bind(static stated => stated.Tags))
+                    ? Now.Bind(at => typed.GetOrAdd(key, factory, at, policy, defaultExpiry))
                     : IO.fail<TValue>(Fault.Of(DataReason.Invalid, (Region: region, Key: typeof(TKey), Value: typeof(TValue)))))
                 .Map(IO.pure));
 
@@ -31,39 +32,42 @@ internal sealed class MemoryInterpreter(IO<Instant> now, MemoryAddress address, 
 
     protected internal override Fin<IO<IO<Unit>>> EvictKey(string region, string key) => Evict(region, key);
 
-    protected internal override Fin<IO<IO<Unit>>> Evict<TKey>(string region, TKey key) => Changed(region, held => held.Evict(key));
+    protected internal override Fin<IO<IO<Unit>>> Evict<TKey>(string region, TKey key) => Changed(region, (held, _) => held.Evict(key));
 
-    protected internal override Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Changed(region, held => held.EvictTag(tag));
+    protected internal override Fin<IO<IO<Unit>>> EvictTag(string region, string tag) => Changed(region, (held, at) => held.EvictTag(tag, at));
 
-    protected internal override Fin<IO<IO<Unit>>> Retain<TKey>(string region, Func<TKey, bool> keep) => Changed(region, held => held.Retain(keep));
+    protected internal override Fin<IO<IO<Unit>>> Retain<TKey>(string region, Func<TKey, bool> keep) => Changed(region, (held, at) => held.Retain(keep, at));
 
-    private Fin<IO<IO<Unit>>> Changed(string region, Func<Region, Fin<Unit>> change) => IO.lift(() => _regions.Find(region).Map(change).IfNone(unit)).Map(IO.pure);
+    private Fin<IO<IO<Unit>>> Changed(string region, Func<Region, Instant, Fin<Unit>> change)
+        => Now.Bind(at => IO.lift(() => _regions.Find(region).Map(held => change(held, at)).IfNone(unit))).Map(IO.pure);
 
     private abstract class Region {
         internal abstract Fin<Unit> Evict<TKey>(TKey key);
 
-        internal abstract Fin<Unit> Retain<TKey>(Func<TKey, bool> keep);
+        internal abstract Fin<Unit> Retain<TKey>(Func<TKey, bool> keep, Instant at);
 
-        internal abstract Fin<Unit> EvictTag(string tag);
+        internal abstract Fin<Unit> EvictTag(string tag, Instant at);
     }
 
     private sealed class Region<TKey, TValue>(string name, ICapacityPartition capacity) : Region where TKey : notnull {
-        private readonly ICache<TKey, Entry> _entries = new ConcurrentLruBuilder<TKey, Entry>().WithCapacity(capacity).WithExpireAfter(new Expiry()).Build();
+        private readonly ICache<TKey, Entry> _entries = new ConcurrentLruBuilder<TKey, Entry>().WithCapacity(capacity).Build();
 
         internal override Fin<Unit> Evict<TOther>(TOther key)
             => key is TKey held ? ignore(_entries.TryRemove(held)) : Fault.Of(DataReason.Invalid, (Region: name, Key: typeof(TOther), Held: typeof(TKey)));
 
-        internal override Fin<Unit> Retain<TOther>(Func<TOther, bool> keep)
-            => keep is Func<TKey, bool> typed ? Dropped(entry => !typed(entry.Key)) : Fault.Of(DataReason.Invalid, (Region: name, Key: typeof(TOther), Held: typeof(TKey)));
+        internal override Fin<Unit> Retain<TOther>(Func<TOther, bool> keep, Instant at)
+            => keep is Func<TKey, bool> typed ? Dropped(at, entry => !typed(entry.Key)) : Fault.Of(DataReason.Invalid, (Region: name, Key: typeof(TOther), Held: typeof(TKey)));
 
-        internal override Fin<Unit> EvictTag(string tag) => Dropped(entry => entry.Value.Tags.Exists(held => string.Equals(held, tag, StringComparison.Ordinal)));
+        internal override Fin<Unit> EvictTag(string tag, Instant at) => Dropped(at, entry => entry.Value.Tags.Exists(held => string.Equals(held, tag, StringComparison.Ordinal)));
 
-        internal IO<TValue> GetOrAdd(TKey key, Func<IO<TValue>> factory, BitFaster.Caching.Duration lifetime, Seq<string> tags)
+        internal IO<TValue> GetOrAdd(TKey key, Func<IO<TValue>> factory, Instant at, Option<CacheEntryPolicy> policy, Option<NodaTime.Duration> defaultExpiry)
             => IO.liftVAsync(env => {
-                Entry entry = _entries.GetOrAdd(
-                    key,
-                    static (_, spec) => new Entry(spec.Lifetime, spec.Tags),
-                    (Lifetime: lifetime, Tags: tags));
+                Entry entry = _entries.TryGet(key, out Entry? current) switch {
+                    true when !current.Expired(at) => current,
+                    true => ignore(_entries.TryRemove(KeyValuePair.Create(key, current))).Return(Added()),
+                    false => Added(),
+                };
+
                 ValueTask<TValue> pending = entry.Value.GetValueAsync(
                     key,
                     static (held, load) => IO.lift(load.Factory)
@@ -76,24 +80,22 @@ internal sealed class MemoryInterpreter(IO<Instant> now, MemoryAddress address, 
                         .AsTask(),
                     (Entries: _entries, Entry: entry, Factory: factory));
                 return pending.IsCompletedSuccessfully ? pending : new ValueTask<TValue>(pending.AsTask().WaitAsync(env.Token));
+
+                Entry Added()
+                    => _entries.GetOrAdd(key, static (_, spec) => new Entry(
+                    spec.At, spec.Policy.Bind(static stated => stated.Expiry) || spec.DefaultExpiry, spec.Policy.ToSeq().Bind(static stated => stated.Tags)),
+                    (At: at, Policy: policy, DefaultExpiry: defaultExpiry));
             });
 
-        private Unit Dropped(Func<KeyValuePair<TKey, Entry>, bool> spent) => toSeq(_entries).Filter(spent).Strict().Iter(entry => ignore(_entries.TryRemove(entry)));
+        private Unit Dropped(Instant at, Func<KeyValuePair<TKey, Entry>, bool> spent)
+            => toSeq(_entries).Filter(entry => entry.Value.Expired(at) || spent(entry)).Strict().Iter(entry => ignore(_entries.TryRemove(entry)));
 
-        private sealed class Entry(BitFaster.Caching.Duration lifetime, Seq<string> tags) {
+        private sealed class Entry(Instant created, Option<NodaTime.Duration> lifetime, Seq<string> tags) {
             internal AsyncAtomicFactory<TKey, TValue> Value { get; } = new();
 
-            internal BitFaster.Caching.Duration Lifetime { get; } = lifetime;
+            internal bool Expired(Instant at) => lifetime.Exists(span => at - created >= span);
 
             internal Seq<string> Tags { get; } = tags;
-        }
-
-        private sealed class Expiry : IExpiryCalculator<TKey, Entry> {
-            public BitFaster.Caching.Duration GetExpireAfterCreate(TKey key, Entry value) => value.Lifetime;
-
-            public BitFaster.Caching.Duration GetExpireAfterRead(TKey key, Entry value, BitFaster.Caching.Duration current) => current;
-
-            public BitFaster.Caching.Duration GetExpireAfterUpdate(TKey key, Entry value, BitFaster.Caching.Duration current) => value.Lifetime;
         }
     }
 }

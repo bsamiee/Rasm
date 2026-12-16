@@ -1,3 +1,4 @@
+using System.Globalization;
 using CsCheck;
 using NodaTime;
 using Rasm.Data.Server.Valkey;
@@ -8,7 +9,7 @@ using Xunit;
 namespace Rasm.Data.Server.Tests;
 
 public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServers> {
-    private static readonly IO<Instant> s_now = IO.lift(SystemClock.Instance.GetCurrentInstant);
+    private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(0));
     private static readonly StoreCodec<int> s_number = new StoreCodec<int>.MsgPack();
 
     [Fact]
@@ -33,8 +34,11 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
         Assert.Equal(0L, await database.Keys.ExistsAsync([
             $"{address.KeyPrefix}doc:{{orders}}:approved", $"{address.KeyPrefix}kv:{{orders}}:pending", $"{address.KeyPrefix}idx:doc:{{orders}}",
         ], cancellationToken: token));
-        using var members = await database.SortedSets.RangeAsync($"{address.KeyPrefix}idx:kv:{{orders}}", SortedSetRange.ByRank(0, -1), cancellationToken: token);
-        Assert.Equal("total", Assert.Single(members.Span.ToArray()).ToString());
+        string[] members = await use(IO.liftVAsync(env => database.SortedSets.RangeAsync(
+                $"{address.KeyPrefix}idx:kv:{{orders}}", SortedSetRange.ByRank(0, -1), cancellationToken: env.Token)))
+            .Map(static lease => lease.Span.ToArray().Select(static key => key.ToString()).ToArray())
+            .Bracket().RunAsync(token);
+        Assert.Equal("total", Assert.Single(members));
         Assert.Equal(11, Assert.Single((await reader.Run(KeyValue.Get("orders", "total", s_number)).RunAsync(token)).ToSeq()).Value);
     }
 
@@ -45,27 +49,30 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
         await using Store store = await address.Open(s_now).RunAsync(token);
         await using ConnectionMultiplexer connection = await ConnectionMultiplexer.ConnectAsync(address.Configuration);
         IDatabase raw = connection.GetDatabase();
-        await Gen.Select(Gen.Int[17, 50], Gen.Int[1, 5], Gen.OneOf("café/", "ر/", "a[*]/")).SampleAsync(async (expired, limit, prefix) => {
+        await Gen.Int[17, 50].Select(Gen.Int[1, 5], Gen.OneOf("café/", "ر/", "a[*]/")).SampleAsync(async (expired, limit, prefix) => {
             string space = $"part:{{{Guid.NewGuid():N}}}";
             RedisKey index = $"{address.KeyPrefix}idx:kv:{{{Uri.EscapeDataString(space)}}}";
             string cursor = prefix + "0";
-            string[] live = [cursor, .. Enumerable.Range(1, 6).Select(i => $"{prefix}b{i}"), "終"];
+            string[] live = [cursor, .. Enumerable.Range(1, 6).Select(i => string.Create(CultureInfo.InvariantCulture, $"{prefix}b{i}")), "終"];
             await Task.WhenAll(live.Select(key => store.Run(KeyValue.Set(space, key, 1, s_number)).RunAsync(token).AsTask()));
-            SortedSetEntry[] ghosts = [.. Enumerable.Range(0, expired).Select(i => new SortedSetEntry($"{prefix}a{i}", 0))];
+            SortedSetEntry[] ghosts = [.. Enumerable.Range(0, expired).Select(i => new SortedSetEntry(string.Create(CultureInfo.InvariantCulture, $"{prefix}a{i}"), 0))];
             _ = await raw.SortedSets.AddAsync(index, ghosts, cancellationToken: token);
             Seq<string> page = await store.Run(KeyValue.Scan(space, new Page(prefix, cursor, limit))).RunAsync(token);
-            Assert.Equal(live.Skip(1).Take(limit), page.AsEnumerable());
-            using var members = await raw.SortedSets.RangeAsync(index, SortedSetRange.ByRank(0, -1), cancellationToken: token);
-            Assert.Equal(live.Order(StringComparer.Ordinal), members.Span.ToArray().Select(static key => key.ToString()));
+            Assert.Equal(live.Skip(1).Take(limit), page.AsEnumerable(), StringComparer.Ordinal);
+            string[] members = await use(IO.liftVAsync(env => raw.SortedSets.RangeAsync(index, SortedSetRange.ByRank(0, -1), cancellationToken: env.Token)))
+                .Map(static lease => lease.Span.ToArray().Select(static key => key.ToString()).ToArray())
+                .Bracket().RunAsync(token);
+            Assert.Equal(live.Order(StringComparer.Ordinal), members, StringComparer.Ordinal);
         }, iter: 12, threads: 1);
     }
 
-    public static TheoryData<string, string[]> Bounds => new() {
-        { "a", ["b", "ba", "bz"] },
-        { "b", ["ba", "bz"] },
-        { "bb", ["bz"] },
-        { "c", [] },
-    };
+    public static TheoryData<string, string[]> Bounds
+        => new() {
+            { "a", ["b", "ba", "bz"] },
+            { "b", ["ba", "bz"] },
+            { "bb", ["bz"] },
+            { "c", [] },
+        };
 
     [Theory]
     [MemberData(nameof(Bounds))]
@@ -78,8 +85,8 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
         await using ConnectionMultiplexer connection = await ConnectionMultiplexer.ConnectAsync(address.Configuration);
         IDatabase raw = connection.GetDatabase();
         Assert.True(await raw.Keys.DeleteAsync($"{address.KeyPrefix}doc:{{files}}:bm", cancellationToken: token));
-        var page = await store.Run(Document.List("files", new Page("b", after, 3))).RunAsync(token);
-        Assert.Equal(expected, page.Select(static row => row.Key));
+        Seq<Stored<Unit>> page = await store.Run(Document.List("files", new Page("b", after, 3))).RunAsync(token);
+        Assert.Equal(expected, page.Select(static row => row.Key), StringComparer.Ordinal);
     }
 
     [Fact(Timeout = 30_000)]
@@ -95,11 +102,11 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
             _ = await neighbor.Run(KeyValue.Set("orders", "unrelated", 2, s_number)).RunAsync(env.Token);
             await Expect.FailReasonAsync(writer.Run(KeyValue.Set("orders", "taken", 3, s_number, new Precondition.Absent()).In(new Scope.Batch())), DataReason.Taken);
             _ = await writer.Run(KeyValue.Set("orders", "accepted", 4, s_number, new Precondition.Absent()).In(new Scope.Batch())).RunAsync(env.Token);
-            var subscribers = await writer.Run(ChangeNotice.Publish("orders", "done").In(new Scope.Batch())).RunAsync(env.Token);
+            Option<long> subscribers = await writer.Run(ChangeNotice.Publish("orders", "done").In(new Scope.Batch())).RunAsync(env.Token);
             Assert.Equal(Some(1L), subscribers);
             return unit;
         });
-        var keys = await watch.ReduceIO(Seq<string>(), (seen, notice) => notice.Kind switch {
+        Seq<string> keys = await watch.ReduceIO(Seq<string>(), (seen, notice) => notice.Kind switch {
             ChangeKind.Invalidated => publish.Map(_ => Reduced.Continue(seen)),
             ChangeKind.Channel => Reduced.DoneIO(seen),
             _ => Reduced.ContinueIO(seen.Add(notice.Key)),
@@ -127,7 +134,8 @@ public sealed class ValkeyTests(ValkeyServers server) : IClassFixture<ValkeyServ
             Assert.Same(entered.Task, started);
             Task<int> waiting = second.Run(read).RunAsync(token).AsTask();
             release.SetResult(unit);
-            Assert.Equal([1, 1], await Task.WhenAll(loading, waiting));
+            int[] results = await Task.WhenAll(loading, waiting);
+            Assert.Equal([1, 1], results);
             _ = await second.Run(Cache.EvictTag("parts", "estimate").In(new Scope.Batch())).RunAsync(token);
         }
 

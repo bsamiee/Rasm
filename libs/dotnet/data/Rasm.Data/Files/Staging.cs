@@ -56,6 +56,9 @@ public abstract class StageBackend {
 
     protected virtual IO<T> Gate<T>(Guid stageId, string prefix, StageGate mode, IO<T> body) => body;
 
+    protected virtual IO<Option<StageManifest>> Recovering(Guid stageId, string prefix, Option<Instant> cutoff, IO<Option<StageManifest>> body)
+        => Gate(stageId, prefix, StageGate.Release, body);
+
     protected abstract IO<Option<StageRecord>> Read(Guid stageId, string prefix);
 
     protected abstract IO<StageRecord> Write(StageManifest manifest);
@@ -131,23 +134,27 @@ public abstract class StageBackend {
                 : IO.fail<Unit>(Rejected(stageId, prefix, decision))),
         };
 
-    internal Fin<IO<IO<Seq<StageManifest>>>> Recover(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, IO<Instant> now)
-        => (Fault.Unless(staleAfter >= NodaTime.Duration.Zero, DataReason.Invalid, (Prefix: prefix, StaleAfter: staleAfter)),
+    internal Fin<IO<IO<Seq<StageManifest>>>> Recover(string prefix, NodaTime.Duration staleAfter, Option<Precondition> when, IO<Instant> now) {
+        return (Fault.Unless(staleAfter >= NodaTime.Duration.Zero, DataReason.Invalid, (Prefix: prefix, StaleAfter: staleAfter)),
                 Validate(Guid.Empty, prefix, []),
                 ValidateCondition(when))
             .Apply((_, _, _) => now
                 .Bind(at => staleAfter switch {
-                    var age when age > at - Instant.MinValue => IO.pure(Seq<Guid>()),
-                    var age when age == NodaTime.Duration.Zero => DiscoverStale(prefix, None),
-                    var age => DiscoverStale(prefix, Some(at - age)),
+                    var age when age > at - Instant.MinValue => IO.pure(Seq<StageManifest>()),
+                    var age when age == NodaTime.Duration.Zero => Recover(None),
+                    var age => Recover(Some(at - age)),
                 })
-                .Bind(found => found.Map<K<IO, Option<StageManifest>>>(stageId => Recovered(prefix, when, stageId)).PartitionFallible().As())
-                .Bind(static outcome => outcome.Fails.IsEmpty ? IO.pure(outcome.Succs.Somes()) : IO.fail<Seq<StageManifest>>(Error.Many(outcome.Fails)))
                 .Map(IO.pure))
             .As();
 
-    private IO<Option<StageManifest>> Recovered(string prefix, Option<Precondition> when, Guid stageId)
-        => Gate(stageId, prefix, StageGate.Release,
+        IO<Seq<StageManifest>> Recover(Option<Instant> cutoff)
+            => DiscoverStale(prefix, cutoff)
+                .Bind(found => found.Map<K<IO, Option<StageManifest>>>(stageId => Recovered(stageId, prefix, cutoff, when)).PartitionFallible().As())
+                .Bind(static outcome => outcome.Fails.IsEmpty ? IO.pure(outcome.Succs.Somes()) : IO.fail<Seq<StageManifest>>(Error.Many(outcome.Fails)));
+    }
+
+    private IO<Option<StageManifest>> Recovered(Guid stageId, string prefix, Option<Instant> cutoff, Option<Precondition> when)
+        => Recovering(stageId, prefix, cutoff,
             from existing in Read(stageId, prefix)
             from decision in existing.Match(
                 Some: record => record is StageRecord.Active { Manifest.State: StageState.Prepared } ? MarkDiscarded(stageId, prefix) : IO.pure(record),

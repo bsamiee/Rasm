@@ -2,16 +2,12 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Text;
-using JasperFx;
 using LinqToDB;
-using LinqToDB.Data;
+using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Mapping;
 using NodaTime;
-using Npgsql;
 using Rasm.Data.Records;
-using Rasm.Traversals;
 using Weasel.Core;
-using Weasel.Core.Migrations;
 using Weasel.Core.Partitioning;
 using Weasel.Postgresql;
 using Weasel.Postgresql.Functions;
@@ -168,6 +164,9 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
     private readonly Set<string> _virtual = toSet(specs.Choose(static spec => spec is SchemaSpec<T>.Computed { Column.MemberName: var member } ? Some(member) : None));
     private readonly Seq<SchemaSpec<T>.Partitioned> _partitions = toSeq(specs.OfType<SchemaSpec<T>.Partitioned>()).Strict();
     private readonly Seq<ColumnDescriptor> _keys = entity.PrimaryKey;
+    private readonly ISqlBuilder _sql = PostgresSources.Provider.CreateSqlBuilder(sources.Mapping, sources.Options);
+    private readonly ILookup<string, int> _dimensions = specs.OfType<SchemaSpec<T>.Vector>()
+        .ToLookup(static spec => spec.Column.MemberName, static spec => spec.Dimensions, StringComparer.Ordinal);
     private readonly ILookup<string, string> _defaults =
         specs.OfType<SchemaSpec<T>.Default>().ToLookup(static spec => spec.Column.MemberName, static spec => spec.Expression, StringComparer.Ordinal);
     private readonly ILookup<string, string> _stored =
@@ -223,6 +222,11 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
         }
 
         Table final = Build([]);
+        Set<string> aliases = toSet(_retirements.Choose(retirement => retirement switch {
+            Retirement<T>.RenamedTable { From: var name } => Some(Sibling(name).ToString()),
+            Retirement<T>.RenamedColumn { From: var name } => Some(Former(name)),
+            Retirement<T>.DroppedColumn or Retirement<T>.RetypedColumn => None,
+        }));
         string written = string.Join(", ", final.Columns.Where(static column => column.ComputedExpression is null).Select(static column => column.QuotedName));
         string storage = final.StorageParameters.Count is 0 ? "" : $" WITH ({string.Join(", ", toSeq(final.StorageParameters.Cast<DictionaryEntry>())
             .Map(static entry => string.Create(CultureInfo.InvariantCulture, $"{entry.Key} = {entry.Value}")))})";
@@ -239,7 +243,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             + [CatalogSpec.Stray(_name, _oid, changes.Map(static check => check.Target.Name))];
         return new TablePlan(
             final,
-            pending => pending.IsEmpty ? final : Build(pending),
+            pending => aliases.Overlaps(pending) ? Build(pending) : final,
             extensions,
             checks,
             excluded,
@@ -527,20 +531,26 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             .Bind(_ => columns.Traverse(Column).As());
 
     private Fin<string> Typed(ColumnDescriptor column)
-        => (specs.Choose(spec => spec is SchemaSpec<T>.Vector { Column.MemberName: var member, Dimensions: var dimensions }
-                    && string.Equals(member, column.MemberName, StringComparison.Ordinal)
-                ? Some(string.Create(CultureInfo.InvariantCulture, $"vector({dimensions})")) : None).Head
+        => (toSeq(_dimensions[column.MemberName]).Head.Map(static dimensions => string.Create(CultureInfo.InvariantCulture, $"vector({dimensions})"))
             || Some(column.GetDbDataType(completeDataType: true))
                 .Filter(static type => type.DataType is not DataType.Undefined || type.DbType is { Length: > 0 })
-                .Map(type => PostgresSources.Provider.CreateSqlBuilder(sources.Mapping, sources.Options).BuildDataType(new StringBuilder(), type).ToString()))
+                .Map(type => _sql.BuildDataType(new StringBuilder(), type).ToString()))
             .ToFin(Fault.Of(DataReason.Invalid, (entity.TableName, column.ColumnName, column.DataType)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class PostgresSchema {
-    private static readonly PostgresqlMigrator s_migrator = new() { BuildIndexesConcurrentlyOnAlter = true };
-    private static readonly DefaultMigrationLogger s_silent = new(TextWriter.Null);
+internal sealed class PostgresSchema(Seq<TablePlan> tables, PostgresAddress address, Seq<string> retired, Seq<ISchemaObject> events) {
+
+    // --- [DECLARATIONS]
+
+    private readonly Function _raiser = Raising(address);
+
+    internal Seq<TablePlan> Tables { get; } = tables;
+
+    internal Seq<string> Extensions { get; } = tables.Bind(static table => table.Extensions).Distinct().Strict();
+
+    internal Seq<ISchemaObject> Events { get; } = events;
 
     // --- [SEARCH]
 
@@ -608,98 +618,73 @@ internal static class PostgresSchema {
 
     // --- [RECONCILIATION]
 
-    internal static Fin<Func<DataConnection, Instant, IO<Seq<SchemaStep>>>> Reconcile(PostgresSources sources, SchemaMode mode)
-        => Read(sources).Map(Func<DataConnection, Instant, IO<Seq<SchemaStep>>> (tables) => (db, at) => {
-            NpgsqlConnection connection = (NpgsqlConnection)db.OpenDbConnection();
-            Seq<ISchemaObject> extensions = tables.Bind(static table => table.Extensions).Distinct().Map(static ISchemaObject (name) => new Extension(name));
-            Seq<ISchemaObject> events = [Raising(sources.Address), .. sources.Events.Storage.AllObjects()];
-            Seq<Table> final = tables.Map(static plan => plan.Table);
-            Seq<ISchemaObject> Objects(Seq<Table> declared) => [.. extensions, .. declared, .. events];
-            Seq<ISchemaObject> objects = Objects(final);
-            string feed = PostgresSources.Channel(sources.Address);
-            Seq<SqlCheck> checks = [
-                .. tables.Bind(table => table.Periods(at).Ahead),
-                .. tables.Bind(static table => table.Checks),
-                .. sources.Schema.RetiredTables.Map(name => {
-                    PostgresqlObjectName target = PostgresqlIdentifierRules.General.SplitQualifiedName(name) is [var schema, var table]
-                        ? new(schema, table, SchemaUtils.IdentifierUsage.General)
-                        : new(sources.Address.DatabaseSchema, name, SchemaUtils.IdentifierUsage.General);
-                    return SqlCheck.Unless(CheckPhase.Retire, target, $"{SqlCheck.Regclass(target.ToString())} IS NULL", [$"DROP TABLE {target}"]);
-                }),
-                SqlCheck.Unless(CheckPhase.Reference, new PostgresqlObjectName(sources.Address.DatabaseSchema, feed, SchemaUtils.IdentifierUsage.General),
-                    $"EXISTS (SELECT 1 FROM pg_publication WHERE pubname = {SqlCheck.Literal(feed)})", [$"CREATE PUBLICATION {PostgresSources.Quote(feed)}"]),
-                .. sources.Address.ApplicationRole.Map(role => Granted(sources.Address, role, objects)).ToSeq(),
-            ];
-            ILookup<CheckPhase, string> phases = checks.ToLookup(static check => check.Phase, static check => check.Query);
-            Seq<string> partitions = toSeq(phases[CheckPhase.Partition]);
-            Seq<string> definitions = toSeq(phases[CheckPhase.Define]);
-            Seq<string> references = toSeq(phases[CheckPhase.Reference]);
+    internal static Fin<PostgresSchema> Read(PostgresSources sources)
+        => sources.Schema.Entities(new TableReader(sources)).Traverse(identity).As()
+            .Map(tables => new PostgresSchema(tables.Strict(), sources.Address, sources.Schema.RetiredTables,
+                toSeq(sources.Events.Storage.AllObjects()).Strict()));
 
-            IO<SchemaMigration> Determine(Seq<ISchemaObject> schema) => IO.liftAsync(env => SchemaMigration.DetermineAsync(connection, s_migrator, env.Token, [.. schema]));
+    internal (ISchemaObject[] Objects, HashMap<Table, TablePlan> Plans) Declared(Set<string> pending = default) {
+        Seq<(Table Table, TablePlan Plan)> declared = Tables.Map(plan => (plan.Live(pending), plan)).Strict();
+        return ([
+            .. Extensions.Map(static name => new Extension(name)),
+            .. declared.Map(static item => item.Table),
+            _raiser,
+            .. Events,
+        ], toHashMap(declared));
+    }
 
-            IO<Seq<SchemaStep>> RunRows(Seq<PlanRow> rows)
-                => from ready in IO.lift(StoreSchema.Gate(mode, rows.Bind(static row => row.ToSteps())))
-                   from executed in rows.Bind(static row => toSeq(row.Sql)).MapM(sql => PostgresInterpreter.Run(db, sql))
-                   select ready;
+    internal ILookup<CheckPhase, string> Checks(Instant at, ISchemaObject[] declared) {
+        string feed = PostgresSources.Channel(address);
+        Seq<SqlCheck> checks = [
+            .. Tables.Bind(table => table.Periods(at).Ahead),
+            .. Tables.Bind(static table => table.Checks),
+            .. retired.Map(name => {
+                PostgresqlObjectName target = PostgresqlIdentifierRules.General.SplitQualifiedName(name) is [var schema, var table]
+                    ? new(schema, table, SchemaUtils.IdentifierUsage.General)
+                    : new(address.DatabaseSchema, name, SchemaUtils.IdentifierUsage.General);
+                return SqlCheck.Unless(CheckPhase.Retire, target, $"{SqlCheck.Regclass(target.ToString())} IS NULL", [$"DROP TABLE {target}"]);
+            }),
+            SqlCheck.Unless(CheckPhase.Reference, new PostgresqlObjectName(address.DatabaseSchema, feed, SchemaUtils.IdentifierUsage.General),
+                $"EXISTS (SELECT 1 FROM pg_publication WHERE pubname = {SqlCheck.Literal(feed)})", [$"CREATE PUBLICATION {PostgresSources.Quote(feed)}"]),
+            .. address.ApplicationRole.Map(role => Granted(address, role, toSeq(declared))).ToSeq(),
+        ];
+        return checks.ToLookup(static check => check.Phase, static check => check.Query);
+    }
 
-            IO<Seq<SchemaStep>> RunPhase(Seq<string> queries) => PostgresInterpreter.QueryUnion<PlanRow>(db, queries).Bind(RunRows);
+    internal static (Seq<PlanRow> Repartitions, Seq<SchemaStep> Steps) Compare(SchemaMigration migration, HashMap<Table, TablePlan> plans, PostgresqlMigrator migrator) {
+        Seq<TablePlan> tables = toSeq(plans.Values);
+        Seq<(Option<PlanRow> Repartition, Seq<SchemaStep> Steps)> changes = toSeq(migration.Deltas).Map(delta => {
+            string name = delta.SchemaObject.Identifier.ToString();
+            Option<TablePlan> plan = delta is TableDelta table ? plans.Find(table.Expected) : None;
+            Option<PlanRow> repartition = delta is TableDelta { PartitionDelta: PartitionDelta.Rebuild, Actual: { } actual } split
+                ? plan.Map(held => held.Repartition(split.Expected, actual, tables, migrator))
+                : None;
+            Seq<SchemaStep> missing = delta is TableDelta { Actual: { } live } changed
+                ? plan.ToSeq().Bind(declared => toSeq(live.Columns)
+                    .Filter(column => changed.Expected.ColumnFor(column.Name) is null && !declared.Excluded.Contains(column.Name))
+                    .Map<SchemaStep>(column => new SchemaStep.Hazard(name, $"column {column.Name} is no longer declared")))
+                : [];
+            string Sql() {
+                using StringWriter writer = new(CultureInfo.InvariantCulture);
+                _ = migrator.WriteUpdate(writer, delta);
+                return writer.ToString();
+            }
 
-            IO<Seq<SchemaStep>> Apply(Seq<PlanRow> before, SchemaMigration dry)
-                => from changed in RunRows(before)
-                   from migration in before.IsEmpty ? IO.pure(dry) : Determine(objects)
-                   from migrated in IO.lift(StoreSchema.Gate(mode, Steps(migration, toHashMap(final.Zip(tables)))))
-                   from applied in when(migration.Difference is not SchemaPatchDifference.None,
-                       IO.liftAsync(env => s_migrator.ApplyAllAsync(connection, migration, AutoCreate.CreateOrUpdate, s_silent, env.Token).ToUnit()))
-                   from created in RunPhase(partitions)
-                   from analyzed in tables.Choose(static table => table.Analyze).MapM(sql => PostgresInterpreter.Run(db, sql))
-                   from indexed in RunPhase(definitions)
-                   from linked in RunPhase(references)
-                   from reloaded in sources.Reloaded()
-                   select changed + migrated + created + indexed + linked;
-
-            return from retired in PostgresInterpreter.QueryUnion<PlanRow>(db, toSeq(phases[CheckPhase.Retire]))
-                   let pending = toSet(retired.Map(static row => row.Subject))
-                   let live = tables.Map(table => table.Live(pending)).Strict()
-                   let plans = toHashMap(live.Zip(tables))
-                   from dry in Determine(pending.IsEmpty ? objects : Objects(live))
-                   let before = retired + toSeq(dry.Deltas.OfType<TableDelta>()).Choose(delta => Repartition(delta, plans))
-                   from tail in PostgresInterpreter.QueryUnion<PlanRow>(db, partitions + definitions + references)
-                   let planned = before.Bind(static row => row.ToSteps()) + Steps(dry, plans) + tail.Bind(static row => row.ToSteps())
-                   from allowed in IO.lift(StoreSchema.Gate(mode, planned))
-                   from result in mode is SchemaMode.PlanOnly || allowed.IsEmpty ? IO.pure(allowed) : Apply(before, dry)
-                   select result;
-        });
-
-    internal static Fin<Seq<TablePlan>> Read(PostgresSources sources) => sources.Schema.Entities(new TableReader(sources)).Traverse(identity).As();
-
-    private static Option<PlanRow> Repartition(TableDelta delta, HashMap<Table, TablePlan> plans)
-        => delta is { PartitionDelta: PartitionDelta.Rebuild, Actual: { } actual }
-            ? plans.Find(delta.Expected).Map(plan => plan.Repartition(delta.Expected, actual, toSeq(plans.Values), s_migrator))
-            : None;
-
-    private static Seq<SchemaStep> Steps(SchemaMigration migration, HashMap<Table, TablePlan> plans) => toSeq(migration.Deltas).Bind(delta => Changes(delta, plans));
-
-    private static Seq<SchemaStep> Changes(ISchemaObjectDelta delta, HashMap<Table, TablePlan> plans) {
-        string name = delta.SchemaObject.Identifier.ToString();
-        Option<TablePlan> plan = delta.SchemaObject is Table declared ? plans.Find(declared) : None;
-        Seq<SchemaStep> missing = delta is TableDelta { Actual: { } live } table && plan.IsSome
-            ? toSeq(live.Columns).Filter(column => table.Expected.ColumnFor(column.Name) is null && !plan.Exists(held => held.Excluded.Contains(column.Name)))
-                .Map<SchemaStep>(column => new SchemaStep.Hazard(name, $"column {column.Name} is no longer declared"))
-            : [];
-        using StringWriter writer = new(CultureInfo.InvariantCulture);
-        bool partitioned = delta is TableDelta { PartitionDelta: PartitionDelta.Rebuild } && plan.IsSome;
-        _ = delta.Difference is SchemaPatchDifference.Invalid or SchemaPatchDifference.None || partitioned ? unit : ignore(s_migrator.WriteUpdate(writer, delta));
-        bool rewritten = delta is TableDelta { Actual: { } existing } changed && changed.Expected.Columns.Any(column => column.ComputedExpression is { Length: > 0 } stored
-            && !(existing.ColumnFor(column.Name)?.ComputedExpression is { } held
-                && string.Equals(TableCheckConstraint.Canonicalize(stored), TableCheckConstraint.Canonicalize(held), StringComparison.Ordinal)));
-        return delta.Difference switch {
-            SchemaPatchDifference.Invalid => Seq<SchemaStep>(new SchemaStep.Hazard(name, (delta as ISchemaObjectDeltaWithReason)?.InvalidReason ?? "invalid schema change")),
-            SchemaPatchDifference.Create => Seq<SchemaStep>(new SchemaStep.Create(name, writer.ToString())),
-            SchemaPatchDifference.Update when partitioned => [],
-            SchemaPatchDifference.Update when rewritten => Seq<SchemaStep>(new SchemaStep.Rebuild(name, [writer.ToString()])),
-            SchemaPatchDifference.Update => Seq<SchemaStep>(new SchemaStep.Alter(name, writer.ToString())),
-            SchemaPatchDifference.None => [],
-        } + missing;
+            Seq<SchemaStep> steps = delta.Difference switch {
+                SchemaPatchDifference.Invalid => [new SchemaStep.Hazard(name, (delta as ISchemaObjectDeltaWithReason)?.InvalidReason ?? "invalid schema change")],
+                SchemaPatchDifference.Create => [new SchemaStep.Create(name, Sql())],
+                SchemaPatchDifference.Update when repartition.IsSome => [],
+                SchemaPatchDifference.Update when delta is TableDelta { Actual: { } existing } update
+                    && update.Expected.Columns.Any(column => column.ComputedExpression is { Length: > 0 } stored
+                        && !(existing.ColumnFor(column.Name)?.ComputedExpression is { } expression
+                            && string.Equals(TableCheckConstraint.Canonicalize(stored), TableCheckConstraint.Canonicalize(expression), StringComparison.Ordinal)))
+                        => [new SchemaStep.Rebuild(name, [Sql()])],
+                SchemaPatchDifference.Update => [new SchemaStep.Alter(name, Sql())],
+                SchemaPatchDifference.None => [],
+            };
+            return (repartition, steps + missing);
+        }).Strict();
+        return (changes.Choose(static change => change.Repartition), changes.Bind(static change => change.Steps));
     }
 
     internal static Seq<(string Name, string Value)> Limits(PostgresLimits limits)

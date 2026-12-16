@@ -28,6 +28,8 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
 
     public Option<int> ConcurrentServiceRequests { get; init; }
 
+    public TimeSpan StageLeaseDuration { get; init; } = TimeSpan.FromMinutes(1);
+
     public static Operation<Seq<(string Key, string UploadId, Instant InitiatedAt)>> PendingUploads(Option<string> prefix = default)
         => Operation.For<S3Interpreter, Seq<(string Key, string UploadId, Instant InitiatedAt)>>(
             Replay.Idempotent,
@@ -41,27 +43,31 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
                 .As());
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => IO.lift(() => (
+        => use(IO.lift(() => (
                 (Endpoint.IsAbsoluteUri && Enum.TryParse(Endpoint.Scheme, ignoreCase: true, out Protocol scheme) ? Some(scheme) : None)
                     .ToFin(Fault.Of(DataReason.Invalid, (Member: nameof(Endpoint), Value: Endpoint))),
                 Fault.Unless(!string.IsNullOrWhiteSpace(Bucket), DataReason.Invalid, (Member: nameof(Bucket), Value: Bucket)),
                 Fault.Unless(!string.IsNullOrWhiteSpace(Region), DataReason.Invalid, (Member: nameof(Region), Value: Region)),
                 Fault.Unless(PartSizeBytes.ForAll(static size => size is >= S3Upload.MinimumPartSize and <= S3Upload.MaximumPartSize), DataReason.Invalid, PartSizeBytes),
-                Fault.Unless(ConcurrentServiceRequests.ForAll(static count => count > 0), DataReason.Invalid, ConcurrentServiceRequests))
-            .Apply(StoreInterpreter (protocol, _, _, _, _) => {
+                Fault.Unless(ConcurrentServiceRequests.ForAll(static count => count > 0), DataReason.Invalid, ConcurrentServiceRequests),
+                Fault.Unless(StageLeaseDuration.TotalSeconds >= 3 && StageLeaseDuration.TotalMilliseconds <= int.MaxValue,
+                    DataReason.Invalid, StageLeaseDuration))
+            .Apply((protocol, _, _, _, _, _) => {
                 TransferUtilityConfig transfers = new();
                 PartSizeBytes.Iter(size => transfers.MinSizeBeforePartUpload = size);
                 ConcurrentServiceRequests.Iter(count => transfers.ConcurrentServiceRequests = count);
-                return new S3Interpreter(now, new Bucket(this, protocol, transfers, new AmazonS3Client(new AmazonS3Config {
+                return new Bucket(this, protocol, transfers, new AmazonS3Client(new AmazonS3Config {
                     ServiceURL = Endpoint.AbsoluteUri,
                     AuthenticationRegion = Region,
                     DefaultAWSCredentials = Credentials.ValueUnsafe(),
                     ForcePathStyle = ForcePathStyle,
                     RequestChecksumCalculation = RequestChecksumCalculation,
                     ResponseChecksumValidation = ResponseChecksumValidation,
-                })));
+                }));
             })
-            .As());
+            .As()))
+            .Bind(bucket => bucket.Open().Map<StoreInterpreter>(_ => new S3Interpreter(now, bucket, new S3StageBackend(bucket))))
+            .BracketFail();
 
     private static Fin<(string Key, string UploadId, Instant InitiatedAt)> Pending(MultipartUpload upload)
         => upload switch {

@@ -14,7 +14,7 @@ public sealed class TransferTests(RustFs server) {
         S3Address address = await server.BucketAsync(token);
         using AmazonS3Client raw = server.CreateClient();
         BlobTarget.Named target = new("frame");
-        var original = await raw.PutObjectAsync(new PutObjectRequest {
+        PutObjectResponse original = await raw.PutObjectAsync(new PutObjectRequest {
             BucketName = address.Bucket, Key = target.Key, ContentBody = "prior", UseChunkEncoding = false,
         }, token);
         await using Store store = await address.Open(RustFs.Now).RunAsync(token);
@@ -32,18 +32,19 @@ public sealed class TransferTests(RustFs server) {
     }
 
     [Fact]
-    public async Task ADeleteBatchLargerThanOneS3RequestReportsTheOriginalPresenceOfEachKeyInInputOrder() {
+    public async Task ADeleteBatchLargerThanOneS3RequestReportsOnlyTheFirstDeleteInInputOrder() {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
         using AmazonS3Client raw = server.CreateClient();
-        string[] existing = [.. Enumerable.Range(0, 1001).Select(i => $"frames/{i}")];
+        string[] existing = [
+            .. Enumerable.Range(0, 1001).Select(static i => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"frames/{i}")),
+        ];
         await Parallel.ForEachAsync(existing.Append("keep"), token, async (key, cancel) =>
             _ = await raw.PutObjectAsync(new PutObjectRequest { BucketName = address.Bucket, Key = key, ContentBody = "x", UseChunkEncoding = false }, cancel));
         await using Store store = await address.Open(RustFs.Now).RunAsync(token);
         Seq<string> requested = ["absent", .. existing, existing[0], "missing", existing[^1]];
-        var results = await store.Run(requested.Traverse(static key => Blob.Delete(key)).As().In(new Scope.Batch())).RunAsync(token);
-        FrozenSet<string> before = existing.ToFrozenSet(StringComparer.Ordinal);
-        Assert.Equal(requested.Select(before.Contains), results.AsEnumerable());
+        Seq<bool> results = await store.Run(requested.Traverse(static key => Blob.Delete(key)).As().In(new Scope.Batch())).RunAsync(token);
+        Assert.Equal(Enumerable.Repeat(element: true, existing.Length).Prepend(element: false).Concat([false, false, false]), results.AsEnumerable());
         ListObjectsV2Response remaining = await raw.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token);
         Assert.Equal("keep", Assert.Single(remaining.S3Objects).Key);
     }
@@ -53,13 +54,13 @@ public sealed class TransferTests(RustFs server) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
         using AmazonS3Client raw = server.CreateClient();
-        const string prefix = "طرح +/";
-        string[] keys = [prefix + "%2F", prefix + "+", prefix + "a", prefix + "ب", "طرح -/tail"];
-        var put = await Task.WhenAll(keys.Select(key => raw.PutObjectAsync(new PutObjectRequest {
+        const string Prefix = "طرح +/";
+        string[] keys = [Prefix + "%2F", Prefix + "+", Prefix + "a", Prefix + "ب", "طرح -/tail"];
+        PutObjectResponse[] put = await Task.WhenAll(keys.Select(key => raw.PutObjectAsync(new PutObjectRequest {
             BucketName = address.Bucket, Key = key, ContentBody = key, UseChunkEncoding = false,
         }, token)));
         await using Store store = await address.Open(RustFs.Now).RunAsync(token);
-        var page = await store.Run(Blob.List(new Page(prefix, keys[1], 3))).RunAsync(token);
+        Seq<BlobMeta> page = await store.Run(Blob.List(new Page(Prefix, keys[1], 3))).RunAsync(token);
         Assert.Equal(keys[2..4].Zip(put[2..4], static (key, item) => (key, item.ETag)),
             page.Select(static item => (item.Key, item.Revision.To())));
     }
@@ -96,15 +97,15 @@ public sealed class TransferTests(RustFs server) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
         using AmazonS3Client raw = server.CreateClient();
-        var uploads = await Task.WhenAll(new[] { "one/frame", "one/frame", "two/frame" }.Select(key =>
+        InitiateMultipartUploadResponse[] uploads = await Task.WhenAll(Seq("one/frame", "one/frame", "two/frame").Select(key =>
             raw.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest { BucketName = address.Bucket, Key = key }, token)));
-        using MemoryStream part = new("keep"u8.ToArray());
-        var saved = await raw.UploadPartAsync(new UploadPartRequest {
+        await using MemoryStream part = new("keep"u8.ToArray());
+        UploadPartResponse saved = await raw.UploadPartAsync(new UploadPartRequest {
             BucketName = address.Bucket, Key = uploads[1].Key, UploadId = uploads[1].UploadId, PartNumber = 1,
             PartSize = part.Length, InputStream = part, UseChunkEncoding = false,
         }, token);
         await using Store store = await address.Open(RustFs.Now).RunAsync(token);
-        var pending = await store.Run(S3Address.PendingUploads("one/")).RunAsync(token);
+        Seq<(string Key, string UploadId, NodaTime.Instant InitiatedAt)> pending = await store.Run(S3Address.PendingUploads("one/")).RunAsync(token);
         Assert.Equal(uploads.Take(2).Select(static upload => upload.UploadId).Order(StringComparer.Ordinal),
             pending.Select(static upload => upload.UploadId).Order(StringComparer.Ordinal));
         _ = await store.Run(S3Address.AbortUpload(uploads[0].Key, uploads[0].UploadId)).RunAsync(token);
@@ -120,18 +121,18 @@ public sealed class TransferTests(RustFs server) {
         CancellationToken token = TestContext.Current.CancellationToken;
         S3Address address = await server.BucketAsync(token);
         await using Store store = await address.Open(RustFs.Now).RunAsync(token);
-        const string key = "drafts/طرح +%2F#1.txt";
-        Uri upload = await store.Run(Blob.Presign(key, PresignMethod.Put, NodaTime.Duration.FromMinutes(5))).RunAsync(token);
+        const string Key = "drafts/طرح +%2F#1.txt";
+        Uri upload = await store.Run(Blob.Presign(Key, PresignMethod.Put, NodaTime.Duration.FromMinutes(5))).RunAsync(token);
         using HttpClient client = new();
         using StringContent body = new("private");
         using HttpResponseMessage put = await client.PutAsync(upload, body, token);
         _ = put.EnsureSuccessStatusCode();
         using HttpResponseMessage denied = await client.GetAsync(upload, token);
         Assert.Equal(System.Net.HttpStatusCode.Forbidden, denied.StatusCode);
-        Uri download = await store.Run(Blob.Presign(key, PresignMethod.Get, NodaTime.Duration.FromMinutes(5))).RunAsync(token);
+        Uri download = await store.Run(Blob.Presign(Key, PresignMethod.Get, NodaTime.Duration.FromMinutes(5))).RunAsync(token);
         Assert.Equal("private", await client.GetStringAsync(download, token));
         using AmazonS3Client raw = server.CreateClient();
-        var contents = await raw.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token);
-        Assert.Equal(key, Assert.Single(contents.S3Objects).Key);
+        ListObjectsV2Response contents = await raw.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token);
+        Assert.Equal(Key, Assert.Single(contents.S3Objects).Key);
     }
 }

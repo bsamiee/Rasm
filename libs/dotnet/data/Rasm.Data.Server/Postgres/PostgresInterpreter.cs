@@ -3,6 +3,7 @@ using System.Data;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Text.Json;
+using JasperFx;
 using JasperFx.Events;
 using JasperFx.Events.Projections;
 using LinqToDB;
@@ -23,7 +24,9 @@ using Pgvector;
 using Rasm.Data.Records;
 using Rasm.Traversals;
 using Weasel.Core;
+using Weasel.Core.Migrations;
 using Weasel.Postgresql;
+using Weasel.Postgresql.Tables;
 
 namespace Rasm.Data.Server.Postgres;
 
@@ -140,7 +143,54 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     // --- [SCHEMA]
 
-    protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => PostgresSchema.Reconcile(Sources, mode).Bind(reconcile => Locked(reconcile));
+    private static readonly PostgresqlMigrator s_migrator = new() { BuildIndexesConcurrentlyOnAlter = true };
+    private static readonly DefaultMigrationLogger s_migrations = new(TextWriter.Null);
+
+    protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
+        => PostgresSchema.Read(Sources).Bind(schema => Locked((db, at) => {
+            NpgsqlConnection connection = (NpgsqlConnection)db.OpenDbConnection();
+            (ISchemaObject[] Objects, HashMap<Table, TablePlan> Plans) declared = schema.Declared();
+            ILookup<CheckPhase, string> checks = schema.Checks(at, declared.Objects);
+
+            IO<SchemaMigration> Determine(ISchemaObject[] objects) => IO.liftAsync(env => SchemaMigration.DetermineAsync(connection, s_migrator, env.Token, objects));
+
+            IO<Seq<PlanRow>> Read(CheckPhase phase) => QueryUnion<PlanRow>(db, toSeq(checks[phase]));
+
+            IO<Seq<SchemaStep>> ApplyPhase(CheckPhase phase)
+                => from rows in Read(phase)
+                   from allowed in IO.lift(StoreSchema.Gate(mode, rows.Bind(static row => row.ToSteps()).Strict()))
+                   from executed in rows.Bind(static row => toSeq(row.Sql)).MapM(sql => Run(db, sql))
+                   select allowed;
+
+            IO<Seq<SchemaStep>> Apply(Seq<PlanRow> before, Seq<SchemaStep> changes, SchemaMigration dry, Seq<SchemaStep> steps)
+                => from settled in before.IsEmpty
+                       ? IO.pure((Migration: dry, Steps: steps))
+                       : (from executed in before.Bind(static row => toSeq(row.Sql)).MapM(sql => Run(db, sql))
+                          from migration in Determine(declared.Objects)
+                          let compared = PostgresSchema.Compare(migration, declared.Plans, s_migrator)
+                          from valid in IO.lift(Fault.Unless(compared.Repartitions.IsEmpty, DataReason.SchemaBlocked, compared.Repartitions))
+                          from allowed in IO.lift(StoreSchema.Gate(mode, compared.Steps))
+                          select (Migration: migration, Steps: allowed))
+                   from applied in when(settled.Migration.Difference is not SchemaPatchDifference.None,
+                       IO.liftAsync(env => s_migrator.ApplyAllAsync(connection, settled.Migration, AutoCreate.CreateOrUpdate, s_migrations, env.Token).ToUnit()))
+                   from created in ApplyPhase(CheckPhase.Partition)
+                   from analyzed in schema.Tables.Choose(static table => table.Analyze).MapM(sql => Run(db, sql))
+                   from indexed in ApplyPhase(CheckPhase.Define)
+                   from linked in ApplyPhase(CheckPhase.Reference)
+                   from reloaded in Sources.Reloaded()
+                   select changes + settled.Steps + created + indexed + linked;
+
+            return from retired in Read(CheckPhase.Retire)
+                   let live = retired.IsEmpty ? declared : schema.Declared(toSet(retired.Map(static row => row.Subject)))
+                   from dry in Determine(live.Objects)
+                   let comparison = PostgresSchema.Compare(dry, live.Plans, s_migrator)
+                   let before = retired + comparison.Repartitions
+                   let changes = before.Bind(static row => row.ToSteps()).Strict()
+                   from tail in QueryUnion<PlanRow>(db, toSeq(checks[CheckPhase.Partition].Concat(checks[CheckPhase.Define]).Concat(checks[CheckPhase.Reference])))
+                   from allowed in IO.lift(StoreSchema.Gate(mode, (changes + comparison.Steps + tail.Bind(static row => row.ToSteps())).Strict()))
+                   from result in mode is SchemaMode.PlanOnly || allowed.IsEmpty ? IO.pure(allowed) : Apply(before, changes, dry, comparison.Steps)
+                   select result;
+        }));
 
     protected override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention)
         => from upkeep in PostgresMaintenance.Run(Sources, mode, retention, (access, read) => Opened(access, None, read))
@@ -390,15 +440,16 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             from feed in IO.lift(env => new PostgresFeed(connection, publication, slot, env.Token))
             select feed).BracketFail();
         Seq<string> requested = channels.Distinct().Strict();
-        Source<ChangeNotice> Routed(Option<ChangeNotice> found)
-            => Source.lift(found.ToSeq().Bind(notice => requested
+        Seq<ChangeNotice> Routed(Option<ChangeNotice> found)
+            => found.ToSeq().Bind(notice => requested
                 .Filter(channel => notice.Channel.Length is 0 || string.Equals(channel, notice.Channel, StringComparison.Ordinal))
-                .Map(channel => notice with { Channel = channel })).AsEnumerable());
+                .Map(channel => notice with { Channel = channel }));
 
-        return IO.pure(IO.pure(new Source<Option<ChangeNotice>>(SourceT
-                .liftIO<IO, Atom<Option<PostgresFeed>>>(PostgresFeed.Held)
-                .Bind(open => SourceT.foreverM(PostgresFeed.Next(open, connect).MapFail(Faulted))))
-            .Bind(Routed)));
+        return IO.pure(IO.pure(new Source<ChangeNotice>(SourceT
+            .liftIO<IO, Atom<Option<PostgresFeed>>>(PostgresFeed.Held)
+            .Bind(open => SourceT.foreverM(PostgresFeed.Next(open, connect).MapFail(Faulted).Map(Routed))
+                .Filter(static notices => !notices.IsEmpty)
+                .Bind(static notices => notices.FoldMap(Source.pure).runSource)))));
     }
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message) {

@@ -27,11 +27,7 @@
 
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
-        <PackageReference Include="Microsoft.Extensions.Caching.Abstractions" />
-        <PackageReference Include="Microsoft.Extensions.DependencyInjection" />
-        <PackageReference Include="Microsoft.Extensions.DependencyInjection.Abstractions" />
-        <PackageReference Include="Microsoft.Extensions.Hosting" />
-        <PackageReference Include="Microsoft.Extensions.Hosting.Abstractions" />
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="NodaTime.Testing" />
         <PackageReference Include="OpenTelemetry" />

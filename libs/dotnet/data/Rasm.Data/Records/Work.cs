@@ -25,7 +25,7 @@ public enum LeaseOutcome {
 
 [ValueObject<Guid>]
 [ValidationError<Fault<DataReason>>]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(NullableKeyMarshaler<WorkId, Guid, Fault<DataReason>>))]
 public sealed partial class WorkId : DomainType<WorkId, Guid> {
     public static Fin<WorkId> From(Guid value) => TryCreate(value, out WorkId? item, out Fault<DataReason>? fault) ? item : fault;
 

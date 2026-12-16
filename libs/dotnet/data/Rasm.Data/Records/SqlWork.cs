@@ -41,15 +41,17 @@ public abstract partial class SqlInterpreter {
         Option<NodaTime.Duration> delay, Option<Dedupe> dedupe)
         => Session(SqlAccess.Write, (db, at) =>
             from id in IO.lift(() => WorkId.From(Guid.CreateVersion7(Instant.Max(at, NodaConstants.UnixEpoch).ToDateTimeOffset())))
-            from held in Queued(
-                db,
-                at,
-                new WorkRow(queue, id, partition, WorkStatus.Ready, priority, at + delay.IfNone(NodaTime.Duration.Zero), at, data.Kind, data.Bytes.ToArray(), maxAttempts) {
-                    DedupeKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
-                    DedupeFor = dedupe.Bind(static stated => stated.For).ToNullable(),
-                    HeldKey = dedupe.Map(static stated => stated.Key).ValueUnsafe(),
-                })
-            select new WriteOutcome<WorkId>(held.Id, Deduplicated: held.Id != id),
+            let dedupeKey = dedupe.Map(static stated => stated.Key).ValueUnsafe()
+            from outcome in Queued(
+                    db,
+                    at,
+                    new WorkRow(queue, id, partition, WorkStatus.Ready, priority, at + delay.IfNone(NodaTime.Duration.Zero), at, data.Kind, data.Bytes.ToArray(), maxAttempts) {
+                        DedupeKey = dedupeKey,
+                        DedupeFor = dedupe.Bind(static stated => stated.For).ToNullable(),
+                        HeldKey = dedupeKey,
+                    })
+                .Map<WriteOutcome<WorkId>>(held => held.Id == id ? new WriteOutcome<WorkId>.Created(id) : new WriteOutcome<WorkId>.Deduplicated(held.Id))
+            select outcome,
             Some(IsolationLevel.ReadCommitted));
 
     protected internal override Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count,

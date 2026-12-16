@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Data;
+using System.Globalization;
 using LinqToDB.Mapping;
 using Npgsql;
 using NpgsqlTypes;
@@ -11,10 +13,10 @@ namespace Rasm.Data.Server.Tests;
 
 [Collection<PostgresFixture>]
 public sealed class ReplicaTests(PostgresCluster cluster) {
-    public sealed record Balance(int Id, long Amount);
+    private sealed record Balance(int Id, long Amount);
 
-    private static readonly StoreSchema s_schema = StoreSchema.Empty.Entity<Balance>(map => map
-        .HasAttribute(new TableAttribute("balances") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id));
+    private static readonly StoreSchema s_schema = StoreSchema.Empty.Entity<Balance>(static map => map
+        .HasAttribute(new TableAttribute("balances") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id));
 
     private static readonly Operation<Seq<bool>> s_onStandby = Tables.Query(static db =>
         LinqToDB.DataExtensions.FromSql<bool>(db, """SELECT pg_is_in_recovery() AS "Value" """));
@@ -22,15 +24,16 @@ public sealed class ReplicaTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task ABorrowedMultiHostSourceRoutesSerializableReadsToPrimaryEvenWithTheStandbyFirst() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.ReplicatedAsync(token);
-        NpgsqlConnectionStringBuilder primary = new(direct);
-        NpgsqlConnectionStringBuilder replica = new(cluster.Standby);
-        primary.Host = $"{replica.Host}:{replica.Port},{primary.Host}:{primary.Port}";
+        (string direct, PostgresAddress address) = await cluster.ReplicatedAsync(token);
+        NpgsqlConnectionStringBuilder primary = new() { ConnectionString = direct };
+        NpgsqlConnectionStringBuilder replica = new() { ConnectionString = cluster.Standby };
+        primary.Host = string.Create(CultureInfo.InvariantCulture, $"{replica.Host}:{replica.Port},{primary.Host}:{primary.Port}");
         await using NpgsqlMultiHostDataSource source = new NpgsqlDataSourceBuilder(primary.ConnectionString).BuildMultiHost();
         await using (Store store = await (address with { Connections = new PostgresConnections(source) }).Open(PostgresCluster.Now).RunAsync(token)) {
             Assert.True(Assert.Single(await store.Run(s_onStandby).RunAsync(token)));
             Assert.False(Assert.Single(await store.Run(s_onStandby.In(new Scope.ReadTransaction(IsolationLevel.Serializable))).RunAsync(token)));
         }
+
         await using NpgsqlConnection borrowed = await source.OpenConnectionAsync(token);
         Assert.Equal(ConnectionState.Open, borrowed.State);
     }
@@ -38,7 +41,7 @@ public sealed class ReplicaTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task ReconciliationAloneFencesReplicaReadsUntilTheNewSchemaHasReplayed() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.ReplicatedAsync(token, s_schema);
+        (string direct, PostgresAddress address) = await cluster.ReplicatedAsync(token, s_schema);
         await using NpgsqlDataSource primary = NpgsqlDataSource.Create(direct);
         await using NpgsqlDataSource standby = NpgsqlDataSource.Create(cluster.Standby);
         await using Store store = await (address with {
@@ -50,13 +53,13 @@ public sealed class ReplicaTests(PostgresCluster cluster) {
         try {
             _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
             _ = await Expect.FailReasonAsync(store.Run(Tables.Select<Balance>()), DataReason.Unavailable);
-        }
-        finally {
+        } finally {
             _ = await resume.ExecuteNonQueryAsync(CancellationToken.None);
         }
+
         _ = await store.Run(Tables.Write(WriteMode.Insert, Seq(new Balance(1, 25)))).RunAsync(token);
         Assert.True(Assert.Single(await store.Run(s_onStandby).RunAsync(token)));
-        var saved = Assert.Single(await store.Run(Tables.Select<Balance>()).RunAsync(token));
+        Balance saved = Assert.Single(await store.Run(Tables.Select<Balance>()).RunAsync(token));
         await using NpgsqlCommand amount = primary.CreateCommand("SELECT \"Amount\" FROM balances");
         Assert.Equal(Assert.IsType<long>(await amount.ExecuteScalarAsync(token)), saved.Amount);
     }
@@ -64,7 +67,7 @@ public sealed class ReplicaTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task AnExplicitWalFenceUsesThePrimaryPositionAndRequiresStandbyReplay() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.ReplicatedAsync(token);
+        (string direct, PostgresAddress address) = await cluster.ReplicatedAsync(token);
         await using NpgsqlDataSource primary = NpgsqlDataSource.Create(direct);
         await using NpgsqlDataSource standby = NpgsqlDataSource.Create(cluster.Standby);
         await using NpgsqlCommand position = primary.CreateCommand("SELECT pg_current_wal_insert_lsn()");
@@ -76,16 +79,16 @@ public sealed class ReplicaTests(PostgresCluster cluster) {
         NpgsqlLogSequenceNumber fence;
         try {
             _ = await write.ExecuteNonQueryAsync(token);
-            var lower = Assert.IsType<NpgsqlLogSequenceNumber>(await position.ExecuteScalarAsync(token));
+            NpgsqlLogSequenceNumber lower = Assert.IsType<NpgsqlLogSequenceNumber>(await position.ExecuteScalarAsync(token));
             fence = await store.Run(PostgresAddress.CurrentLsn()).RunAsync(token);
-            var upper = Assert.IsType<NpgsqlLogSequenceNumber>(await position.ExecuteScalarAsync(token));
-            Assert.InRange(fence, lower, upper);
+            NpgsqlLogSequenceNumber upper = Assert.IsType<NpgsqlLogSequenceNumber>(await position.ExecuteScalarAsync(token));
+            Assert.InRange(fence, lower, upper, Comparer<NpgsqlLogSequenceNumber>.Default);
             _ = Expect.FailedReason(store.Check(PostgresAddress.WaitForLsn(fence, NodaTime.Duration.FromTicks(9_999))), DataReason.Invalid);
             _ = await Expect.FailReasonAsync(store.Run(PostgresAddress.WaitForLsn(fence, NodaTime.Duration.FromMilliseconds(1))), DataReason.Unavailable);
-        }
-        finally {
+        } finally {
             _ = await resume.ExecuteNonQueryAsync(CancellationToken.None);
         }
+
         _ = await store.Run(PostgresAddress.WaitForLsn(fence, NodaTime.Duration.FromSeconds(10))).RunAsync(token);
         await using NpgsqlCommand replayed = standby.CreateCommand("SELECT pg_last_wal_replay_lsn()");
         Assert.True(Assert.IsType<NpgsqlLogSequenceNumber>(await replayed.ExecuteScalarAsync(token)) >= fence);
@@ -94,7 +97,7 @@ public sealed class ReplicaTests(PostgresCluster cluster) {
     [Fact]
     public async Task ATransactionPoolerCannotOwnTheSessionLockForSchemaChanges() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.DatabaseAsync(token, s_schema);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, s_schema);
         PostgresSource pool = Assert.Single(cluster.Routes(direct).Pooled.ToSeq());
         await using Store store = await (address with { Connections = new PostgresConnections(pool) }).Open(PostgresCluster.Now).RunAsync(token);
         _ = await Expect.FailReasonAsync(store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)), DataReason.Unsupported);
@@ -106,7 +109,7 @@ public sealed class ReplicaTests(PostgresCluster cluster) {
     [Fact]
     public async Task AnOpenSnapshotBlocksConcurrentRepackingWithoutChangingTheHeap() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.DatabaseAsync(token, s_schema);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, s_schema);
         await using Store store = await address.Open(PostgresCluster.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);

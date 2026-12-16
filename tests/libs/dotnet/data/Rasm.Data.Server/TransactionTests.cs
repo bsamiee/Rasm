@@ -27,15 +27,15 @@ public sealed class StatementProjection : SingleStreamProjection<Statement, Guid
 
 [Collection<PostgresFixture>]
 public sealed class TransactionTests(PostgresCluster cluster) {
-    public sealed record Account(string Name, long Amount);
+    private sealed record Account(string Name, long Amount);
 
-    private static readonly StoreSchema s_accounts = StoreSchema.Empty.Entity<Account>(map => map
-        .HasAttribute(new TableAttribute("accounts") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Name));
+    private static readonly StoreSchema s_accounts = StoreSchema.Empty.Entity<Account>(static map => map
+        .HasAttribute(new TableAttribute("accounts") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Name));
 
     [Fact(Timeout = 60_000)]
     public async Task ASerializableRetryRecomputesTheBalanceFromTheWinningCommit() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.DatabaseAsync(token, s_accounts);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, s_accounts);
         await using Store writer = await address.Open(PostgresCluster.Now).RunAsync(token);
         await using Store reader = await address.Open(PostgresCluster.Now, new ExecutionPolicy(Retry: Some<Schedule>(Schedule.recurs(1)))).RunAsync(token);
         _ = await writer.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
@@ -44,7 +44,7 @@ public sealed class TransactionTests(PostgresCluster cluster) {
         Operation<long> interest = Operation.Transaction(inner =>
             from attempt in attempts.SwapIO(static value => value + 1)
             from rows in inner.Run(Tables.Select<Account>())
-            from deposit in when(attempt == 1, writer.Run(Tables.Write(WriteMode.Update, Seq(new Account("cash", 9)))).Map(static _ => unit)).As()
+            from deposit in when(attempt is 1, writer.Run(Tables.Write(WriteMode.Update, Seq(new Account("cash", 9)))).Map(static _ => unit)).As()
             let balance = rows.Single()
             from updated in inner.Run(Tables.Write(WriteMode.Update, Seq(balance with { Amount = balance.Amount * 2 })))
             select updated, IsolationLevel.Serializable);
@@ -60,40 +60,43 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [InlineData(ConflictAction.Update)]
     public async Task ConcurrentUpsertsReturnOneInsertAndTheActualPredecessorOfTheOtherWriter(ConflictAction action) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.DatabaseAsync(token, s_accounts);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, s_accounts);
         await using Store store = await address.Open(PostgresCluster.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand observe = db.CreateCommand("""
             CREATE TABLE history (position bigint GENERATED ALWAYS AS IDENTITY, amount bigint);
-            CREATE FUNCTION recorded() RETURNS trigger LANGUAGE plpgsql AS $
-            BEGIN INSERT INTO history(amount) VALUES (NEW."Amount"); RETURN NEW; END $;
+            CREATE FUNCTION recorded() RETURNS trigger LANGUAGE plpgsql AS $$
+            BEGIN INSERT INTO history(amount) VALUES (NEW."Amount"); RETURN NEW; END; $$;
             CREATE TRIGGER capture AFTER INSERT OR UPDATE ON accounts FOR EACH ROW EXECUTE FUNCTION recorded();
             """);
         _ = await observe.ExecuteNonQueryAsync(token);
         async Task<(long Bid, Option<Account> Old, Account New)> WriteAsync(long bid) {
-            var row = Assert.Single(await store.Run(PostgresAddress.UpsertReturning(
-                Seq(new Account("cash", bid)), [ColumnRef.Of((Account account) => account.Name)], action)).RunAsync(token));
-            return (bid, row.Old, row.New);
+            (Option<Account> old, Account current) = Assert.Single(await store.Run(PostgresAddress.UpsertReturning(
+                Seq(new Account("cash", bid)), [ColumnRef.Of(static (Account account) => account.Name)], action)).RunAsync(token));
+            return (bid, old, current);
         }
 
-        var attempts = await Fixtures.TogetherAsync(() => WriteAsync(13), () => WriteAsync(21));
+        (long Bid, Option<Account> Old, Account New)[] attempts = await Fixtures.TogetherAsync(() => WriteAsync(13), () => WriteAsync(21));
         await using NpgsqlCommand history = db.CreateCommand("SELECT array_agg(amount ORDER BY position) FROM history");
         long[] amounts = Assert.IsType<long[]>(await history.ExecuteScalarAsync(token));
         Account first = new("cash", amounts[0]);
-        var winner = Assert.Single(attempts, attempt => attempt.Bid == first.Amount);
-        var other = Assert.Single(attempts, attempt => attempt.Bid != first.Amount);
-        Assert.Equal((Option<Account>.None, first), (winner.Old, winner.New));
-        Assert.Equal(Some(first), other.Old);
-        long[] expected = action is ConflictAction.Select ? [first.Amount] : [first.Amount, other.Bid];
+        (long _, Option<Account> insertedOld, Account inserted) = Assert.Single(attempts, attempt => attempt.Bid == first.Amount);
+        (long otherBid, Option<Account> otherOld, Account other) = Assert.Single(attempts, attempt => attempt.Bid != first.Amount);
+        Assert.Equal((Option<Account>.None, first), (insertedOld, inserted));
+        Assert.Equal(Some(first), otherOld);
+        long[] expected = action switch {
+            ConflictAction.Select => [first.Amount],
+            ConflictAction.Update => [first.Amount, otherBid],
+        };
         Assert.Equal(expected, amounts);
-        Assert.Equal(new Account("cash", expected[^1]), other.New);
+        Assert.Equal(new Account("cash", expected[^1]), other);
     }
 
     [Fact]
     public async Task FilteredCopyCountsJsonRecordsAcrossBufferBoundariesEvenWithEmbeddedLineBreaks() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.DatabaseAsync(token, s_accounts);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token, s_accounts);
         await using Store store = await address.Open(PostgresCluster.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
@@ -101,10 +104,10 @@ public sealed class TransactionTests(PostgresCluster cluster) {
             INSERT INTO accounts ("Name","Amount") VALUES (repeat('آ', 90000) || chr(10) || '"', 3), ('other', -1), ('cash', 7)
             """);
         _ = await seed.ExecuteNonQueryAsync(token);
-        using MemoryStream copy = new();
+        await using MemoryStream copy = new();
         long count = await store.Run(PostgresAddress.CopyJson<Account>(copy, Filter.Compare((Account row) => row.Amount, 0L, CompareOp.Gt))).RunAsync(token);
         copy.Position = 0;
-        var rows = await JsonSerializer.DeserializeAsyncEnumerable<Account>(copy, topLevelValues: true, cancellationToken: token).ToArrayAsync(token);
+        Account?[] rows = await JsonSerializer.DeserializeAsyncEnumerable<Account>(copy, topLevelValues: true, cancellationToken: token).ToArrayAsync(token);
         Assert.Equal(rows.LongLength, count);
         Assert.Equivalent(new Account[] { new(new string('آ', 90000) + "\n\"", 3), new("cash", 7) }, rows, strict: true);
     }
@@ -112,29 +115,30 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact(Timeout = 60_000)]
     public async Task ACommittedEventCannotAdvanceTheLogPastAnEarlierUncommittedSequence() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         PostgresAddress projected = address with {
             StreamIdentity = StreamIdentity.AsGuid,
             EventTypes = [typeof(Posted)],
             Projections = [(new StatementProjection(), ProjectionLifecycle.Async)],
         };
-        await using (Store setup = await projected.Open(PostgresCluster.Now).RunAsync(token)) {
+        await using (Store setup = await projected.Open(PostgresCluster.Now).RunAsync(token))
             _ = await setup.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
-        }
+
         await using Store store = await (projected with { Daemon = DaemonMode.Solo }).Open(PostgresCluster.Now).RunAsync(token);
         Guid first = Guid.NewGuid();
         Guid other = Guid.NewGuid();
         Guid second = Guid.NewGuid();
-        var (slow, fast, during) = await store.Run(Operation.Transaction(inner =>
+        (StreamReceipt held, StreamReceipt intervening, Seq<RecordedEvent<Posted>> during) = await store.Run(Operation.Transaction(inner =>
             from earlier in inner.Run(Events.Append(new StreamKey(first), Seq(new Posted(first, 7)), tags: [("book", "west")]))
             from unrelated in store.Run(Events.Append(new StreamKey(other), Seq(new Posted(other, 100)), tags: [("book", "east")]))
-            from later in store.Run(Events.Append(new StreamKey(second), Seq(new Posted(second, 3)), tags: [("book", "west")]))
             from visible in store.Run(Events.Read<Posted>())
-            select (earlier, later, visible))).RunAsync(token);
-        Assert.True(slow.LastSequence < fast.LastSequence);
+            select (earlier, unrelated, visible))).RunAsync(token);
+        Assert.True(held.LastSequence < intervening.LastSequence);
         Assert.Empty(during);
-        _ = await store.Run(PostgresAddress.WaitForProjections(fast.LastSequence, NodaTime.Duration.FromSeconds(20))).RunAsync(token);
-        var committed = await store.Run(Events.Read<Posted>(tags: [("book", "west")])).RunAsync(token);
+        StreamReceipt last = await store.Run(Events.Append(new StreamKey(second), Seq(new Posted(second, 3)), tags: [("book", "west")])).RunAsync(token);
+        Assert.True(intervening.LastSequence < last.LastSequence);
+        _ = await store.Run(PostgresAddress.WaitForProjections(last.LastSequence, NodaTime.Duration.FromSeconds(20))).RunAsync(token);
+        Seq<RecordedEvent<Posted>> committed = await store.Run(Events.Read<Posted>(tags: [("book", "west")])).RunAsync(token);
         Assert.Equal([first, second], committed.Select(static e => e.Data.Account));
         Assert.All(committed, static entry => Assert.Equal(("book", "west"), Assert.Single(entry.Tags)));
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
@@ -145,7 +149,7 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task AStringStreamPageFiltersByEventTypeTagsAndCursorBeforeTakingItsLimit() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (_, address) = await cluster.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with { StreamIdentity = StreamIdentity.AsString, EventTypes = [typeof(Posted), typeof(MemoAdded)] })
             .Open(PostgresCluster.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
@@ -157,7 +161,7 @@ public sealed class TransactionTests(PostgresCluster cluster) {
         _ = await store.Run(Events.Append(new StreamKey("savings"), Seq(new Posted(id, 3)), tags: tags)).RunAsync(token);
         _ = await store.Run(Events.Append(stream, Seq(new MemoAdded(id, "reconciled")), tags: tags)).RunAsync(token);
         _ = await store.Run(Events.Append(stream, Seq(new Posted(id, 4), new Posted(id, 5)), tags: tags)).RunAsync(token);
-        var hit = Assert.Single(await store.Run(Events.Read<Posted>(stream, tags, start.LastSequence, 1)).RunAsync(token));
+        RecordedEvent<Posted> hit = Assert.Single(await store.Run(Events.Read<Posted>(stream, tags, start.LastSequence, 1)).RunAsync(token));
         Assert.Equal((stream, 4L, 4L), (hit.Stream, hit.Version, hit.Data.Amount));
         Assert.Equivalent(tags.ToArray(), hit.Tags.ToArray(), strict: true);
     }
@@ -166,11 +170,11 @@ public sealed class TransactionTests(PostgresCluster cluster) {
         get {
             Guid id = Guid.NewGuid();
             Seq<Posted> post = [new(id, 7)];
-            return new() {
+            return [
                 Events.Append(new StreamKey("cash"), post),
                 Events.Append(new StreamKey(id), post, tags: [("bad\u001fkind", "west")]),
                 Events.Append<Posted>(new StreamKey(id), []),
-            };
+            ];
         }
     }
 
@@ -178,7 +182,7 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [MemberData(nameof(InvalidAppends), DisableDiscoveryEnumeration = true)]
     public async Task AnInvalidEventBatchIsRefusedBeforeOpeningAWriteSession(Operation<StreamReceipt> append) {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (_, address) = await cluster.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with { StreamIdentity = StreamIdentity.AsGuid, EventTypes = [typeof(Posted)] })
             .Open(PostgresCluster.Now).RunAsync(token);
         _ = Expect.FailedReason(store.Check(append), DataReason.Invalid);
@@ -187,7 +191,7 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task AStreamCanBeReadWithoutADaemonButItsGlobalPositionCannotBePromised() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (_, address) = await cluster.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with { StreamIdentity = StreamIdentity.AsGuid, EventTypes = [typeof(Posted)] })
             .Open(PostgresCluster.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
@@ -202,33 +206,36 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task ADecisionUsesTheLatestBalanceWithoutRewritingHistoricalAggregates() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with {
-            StreamIdentity = StreamIdentity.AsGuid, EventTypes = [typeof(Posted)],
+            StreamIdentity = StreamIdentity.AsGuid,
+            EventTypes = [typeof(Posted)],
             Projections = [(new StatementProjection(), ProjectionLifecycle.Inline)],
         }).Open(PostgresCluster.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
         Guid id = Guid.NewGuid();
         StreamKey stream = new(id);
         _ = await store.Run(Events.Append(stream, Seq(new Posted(id, 7), new Posted(id, -2)))).RunAsync(token);
-        var close = PostgresAddress.Decide<Statement, Posted>(stream, state => state.Map(statement => new Posted(id, -statement.Total))
+        Operation<Option<StreamReceipt>> close = PostgresAddress.Decide<Statement, Posted>(stream, state => state.Map(statement => new Posted(id, -statement.Total))
             .Filter(static posting => posting.Amount != 0).ToSeq());
-        var receipt = Assert.Single((await store.Run(close).RunAsync(token)).ToSeq());
+        StreamReceipt receipt = Assert.Single((await store.Run(close).RunAsync(token)).ToSeq());
         Assert.Equal(3L, receipt.Version);
         Assert.True((await store.Run(close).RunAsync(token)).IsNone);
         Assert.Equal(Some(new Statement(id, 7)), await store.Run(PostgresAddress.Aggregate<Statement>(stream, 1L)).RunAsync(token));
         Assert.Equal(Some(new Statement(id, 0)), await store.Run(PostgresAddress.Aggregate<Statement>(stream)).RunAsync(token));
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand versions = db.CreateCommand("SELECT array_agg(version ORDER BY version) FROM store.mt_events");
-        Assert.Equal([1L, 2L, 3L], Assert.IsType<long[]>(await versions.ExecuteScalarAsync(token)));
+        long[] actual = Assert.IsType<long[]>(await versions.ExecuteScalarAsync(token));
+        Assert.Equal([1L, 2L, 3L], actual);
     }
 
     [Fact]
     public async Task ARefusedTagDecisionPreservesTheDomainFailureAndAppendsNothing() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with {
-            StreamIdentity = StreamIdentity.AsGuid, EventTypes = [typeof(Posted)],
+            StreamIdentity = StreamIdentity.AsGuid,
+            EventTypes = [typeof(Posted)],
             EventTagTypes = [static options => options.RegisterTagType<BookTag, Guid>(static tag => tag.Id, "book")],
             Projections = [(new StatementProjection(), ProjectionLifecycle.Live)],
         }).Open(PostgresCluster.Now).RunAsync(token);
@@ -236,8 +243,8 @@ public sealed class TransactionTests(PostgresCluster cluster) {
         Guid id = Guid.NewGuid();
         _ = await store.Run(Events.Append(new StreamKey(id), Seq(new Posted(id, 7)))).RunAsync(token);
         Error denied = Error.New("No entries for this book");
-        var book = EventTagQuery.For(new BookTag(id)).AndEventsOfType<Posted>();
-        var decision = PostgresAddress.Decide<Statement, Posted>(book, state => state.IsNone ? denied : Seq(new Posted(id, 3)));
+        EventTagQuery book = EventTagQuery.For(new BookTag(id)).AndEventsOfType<Posted>();
+        Operation<Option<StreamReceipt>> decision = PostgresAddress.Decide<Statement, Posted>(book, state => state.IsNone ? denied : Seq(new Posted(id, 3)));
         Assert.True((await store.Run(decision).RequireFailureAsync()).Is(denied));
         await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
         await using NpgsqlCommand count = db.CreateCommand("SELECT count(*) FROM store.mt_events");
@@ -247,9 +254,10 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task AProjectionRebuildRestoresDeletedStateWithoutDuplicatingHistory() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (direct, address) = await cluster.DatabaseAsync(token);
+        (string direct, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with {
-            StreamIdentity = StreamIdentity.AsGuid, EventTypes = [typeof(Posted)],
+            StreamIdentity = StreamIdentity.AsGuid,
+            EventTypes = [typeof(Posted)],
             Projections = [(new StatementProjection(), ProjectionLifecycle.Async)],
         }).Open(PostgresCluster.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplyAllowRebuild)).RunAsync(token);
@@ -271,9 +279,10 @@ public sealed class TransactionTests(PostgresCluster cluster) {
     [Fact]
     public async Task ARejectedDocumentChangeRollsBackItsEventAndLeavesTheExpectedVersionReusable() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (_, address) = await cluster.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         await using Store store = await (address with {
-            StreamIdentity = StreamIdentity.AsGuid, EventTypes = [typeof(Posted)],
+            StreamIdentity = StreamIdentity.AsGuid,
+            EventTypes = [typeof(Posted)],
         }).Open(PostgresCluster.Now).RunAsync(token);
         _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
         Guid id = Guid.NewGuid();
@@ -281,11 +290,10 @@ public sealed class TransactionTests(PostgresCluster cluster) {
         _ = await store.Run(Events.Append(stream, Seq(new Posted(id, 10)))).RunAsync(token);
         Precondition version = new Precondition.AtVersion(1);
         _ = await Expect.FailReasonAsync(store.Run(Operation.Transaction(inner =>
-            from appended in inner.Run(Events.Append(stream, Seq(new Posted(id, -7)), version))
-            from missing in inner.Run(Document.Delete("invoices", "unissued", new Precondition.Exists()))
-            select missing)), DataReason.NotFound);
+            inner.Run(Events.Append(stream, Seq(new Posted(id, -7)), version))
+                .Bind(_ => inner.Run(Document.Delete("invoices", "unissued", new Precondition.Exists()))))), DataReason.NotFound);
         _ = await store.Run(Events.Append(stream, Seq(new Posted(id, -2), new Posted(id, -3)), version)).RunAsync(token);
-        var history = await store.Run(Events.Read<Posted>(stream)).RunAsync(token);
+        Seq<RecordedEvent<Posted>> history = await store.Run(Events.Read<Posted>(stream)).RunAsync(token);
         Assert.Equal([1L, 2L, 3L], history.Select(static entry => entry.Version));
         Assert.Equal([10L, -2L, -3L], history.Select(static entry => entry.Data.Amount));
     }

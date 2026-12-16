@@ -2,8 +2,8 @@ using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Time.Testing;
-using OpenTelemetry;
 using Rasm.Data.Records;
+using Rasm.Data.Server.Postgres;
 using Rasm.Data.Server.TieredCache;
 using Rasm.Testing;
 using Xunit;
@@ -15,7 +15,7 @@ public sealed class HostingTests(PostgresCluster cluster) {
     [Fact]
     public async Task HostedValuesExpireExactlyWhenTheRegisteredClockReachesTheirDeadline() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        var (_, address) = await cluster.DatabaseAsync(token);
+        (string _, PostgresAddress address) = await cluster.DatabaseAsync(token);
         FakeTimeProvider clock = new();
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();
         builder.Services.AddSingleton<TimeProvider>(clock).AddStore(address);

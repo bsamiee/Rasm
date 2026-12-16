@@ -8,7 +8,7 @@ namespace Rasm.Data.Records;
 [AdHocUnion<Guid, string>(SkipCSharpUnion = true, DefaultStringComparison = StringComparison.Ordinal)]
 [ValidationError<Fault<DataReason>>]
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
-[TypeShape(Kind = TypeShapeKind.None)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<StreamKey, string, Fault<DataReason>>))]
 public sealed partial class StreamKey {
     public static Fault<DataReason>? Validate(string? value, IFormatProvider? provider, out StreamKey? item) {
         (Fault<DataReason>? rejection, item) = Fault.Validate(

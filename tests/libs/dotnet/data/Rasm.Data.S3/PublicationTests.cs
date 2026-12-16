@@ -29,12 +29,13 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
             _ = await writer.Run(sealedSet.Commit()).RunAsync(token);
         }
 
-        var published = await raw.GetObjectMetadataAsync(address.Bucket, "second", token);
+        GetObjectMetadataResponse published = await raw.GetObjectMetadataAsync(address.Bucket, "second", token);
         ListVersionsResponse history = await raw.ListVersionsAsync(address.Bucket, token);
         string decision = $"work/{stage:N}.decision.json";
         await Task.WhenAll(new[] { decision, pending }.Select(key => raw.DeleteObjectAsync(new DeleteObjectRequest {
             BucketName = address.Bucket, Key = key,
-            VersionId = Assert.Single(history.Versions, version => version.Key == key && version.IsLatest == true && version.IsDeleteMarker == true).VersionId,
+            VersionId = Assert.Single(history.Versions, version => version is { IsLatest: true, IsDeleteMarker: true }
+                && string.Equals(version.Key, key, StringComparison.Ordinal)).VersionId,
         }, token)));
         _ = await raw.DeleteObjectAsync(address.Bucket, "first", token);
         await using Store recovery = await address.Open(IO.pure(Instant.FromUnixTimeSeconds(0))).RunAsync(token);
@@ -53,7 +54,7 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         Assert.Equal("B", await reader.ReadToEndAsync(token));
         Assert.Equal(published.VersionId, (await raw.GetObjectMetadataAsync(address.Bucket, "second", token)).VersionId);
         Assert.Equal(["first", "second"], (await raw.ListObjectsV2Async(new ListObjectsV2Request { BucketName = address.Bucket }, token))
-            .S3Objects.Select(static item => item.Key));
+            .S3Objects.Select(static item => item.Key), StringComparer.Ordinal);
     }
 
     public static TheoryData<Precondition> UnsupportedConditions
@@ -73,23 +74,28 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task RecoveryDiscardsAnUnsealedStageAtItsStorageTimestampButNeverOneTickEarlier() {
+    public async Task RecoveryKeepsAnActiveStageAndDiscardsItWhenAbandonedAndOldEnough() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        S3Address address = await server.BucketAsync(token);
+        S3Address address = (await server.BucketAsync(token)) with { StageLeaseDuration = TimeSpan.FromSeconds(6) };
         using AmazonS3Client raw = server.CreateClient();
         await using (Store writer = await address.Open(RustFs.Now).RunAsync(token)) {
             StageManifest stage = await writer.Run(StagedSet.Prepare(Guid.NewGuid(), "work", [("a", "page")])).RunAsync(token);
             _ = await raw.PutObjectAsync(new PutObjectRequest {
                 BucketName = address.Bucket, Key = Assert.Single(stage.Entries).StagedKey, ContentBody = "pending", UseChunkEncoding = false,
             }, token);
+            await using Store concurrent = await address.Open(RustFs.Now).RunAsync(token);
+            await Task.Delay(address.StageLeaseDuration, TimeProvider.System, token);
+            Assert.Empty(await concurrent.Run(StagedSet.Recover("work", NodaTime.Duration.Zero)).RunAsync(token));
+            _ = await raw.GetObjectMetadataAsync(address.Bucket, stage.Entries[0].StagedKey, token);
         }
+
         ListObjectsV2Request list = new() { BucketName = address.Bucket };
-        var initial = (await raw.ListObjectsV2Async(list, token)).S3Objects;
+        System.Collections.Generic.List<S3Object> initial = (await raw.ListObjectsV2Async(list, token)).S3Objects;
         Instant latest = Instant.FromDateTimeUtc(Assert.IsType<DateTime>(initial.Max(static item => item.LastModified)).ToUniversalTime());
         NodaTime.Duration age = NodaTime.Duration.FromDays(1);
         await using Store recovery = await address.Open(IO.pure(latest + age)).RunAsync(token);
         _ = await recovery.Run(StagedSet.Recover("work", age + NodaTime.Duration.FromTicks(1))).RunAsync(token);
-        Assert.Equal(initial.Select(static item => item.Key), (await raw.ListObjectsV2Async(list, token)).S3Objects.Select(static item => item.Key));
+        Assert.Equal(initial.Select(static item => item.Key), (await raw.ListObjectsV2Async(list, token)).S3Objects.Select(static item => item.Key), StringComparer.Ordinal);
         Assert.Empty(await recovery.Run(StagedSet.Recover("work", age)).RunAsync(token));
         Assert.Empty((await raw.ListObjectsV2Async(list, token)).S3Objects ?? []);
     }
@@ -118,11 +124,11 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
     [Fact]
     public async Task ResumingAnUploadCannotSpliceAnUnrelatedPartOfTheRightLengthIntoAContentAddressedFile() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        const int part = 5 << 20;
-        S3Address address = (await server.BucketAsync(token)) with { PartSizeBytes = (long)part };
+        const int Part = 5 << 20;
+        S3Address address = (await server.BucketAsync(token)) with { PartSizeBytes = Part };
         using AmazonS3Client raw = server.CreateClient();
         string file = await fixtures.PathAsync("render.bin");
-        byte[] input = new byte[part + 1];
+        byte[] input = new byte[Part + 1];
         input[0] = 1;
         input[^1] = 2;
         await File.WriteAllBytesAsync(file, input, token);
@@ -131,14 +137,14 @@ public sealed class PublicationTests(RustFs server, Fixtures fixtures) {
         InitiateMultipartUploadResponse upload = await raw.InitiateMultipartUploadAsync(new InitiateMultipartUploadRequest {
             BucketName = address.Bucket, Key = key,
         }, token);
-        using MemoryStream unrelated = new(new byte[part]);
+        await using MemoryStream unrelated = new(new byte[Part]);
         _ = await raw.UploadPartAsync(new UploadPartRequest {
             BucketName = address.Bucket, Key = key, UploadId = upload.UploadId, PartNumber = 1,
-            PartSize = part, InputStream = unrelated, UseChunkEncoding = false,
+            PartSize = Part, InputStream = unrelated, UseChunkEncoding = false,
         }, token);
 
         await using Store store = await address.Open(RustFs.Now).RunAsync(token);
-        var outcome = await store.Run(Blob.Write(new BlobTarget.ContentAddressed("frames", DigestKind.Sha256),
+        WriteOutcome<FileReceipt> outcome = await store.Run(Blob.Write(new BlobTarget.ContentAddressed("frames", DigestKind.Sha256),
             new BlobSource.File(FilePath.From(file).ThrowIfFail()))).RunAsync(token);
         using GetObjectResponse saved = await raw.GetObjectAsync(address.Bucket, key, token);
         Assert.Equal(digest, await SHA256.HashDataAsync(saved.ResponseStream, token));
