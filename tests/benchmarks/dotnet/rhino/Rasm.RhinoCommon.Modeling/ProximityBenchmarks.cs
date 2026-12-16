@@ -82,7 +82,7 @@ public class ProximityBenchmarks {
     [BenchmarkCategory("macOS", CpuCounterDiagnoser.ProcessCounters)]
     [SupportedOSPlatform("macos")]
     public Option<ClosestPair> Between()
-        => RhinoBenchHost.Run(new Closest.ToMesh(ProceduralFixtures.Required(_upper)) { Within = Case.Limit }.Run(ModelingFixtures.Tolerances, ProceduralFixtures.Required(_lower)));
+        => RhinoBenchHost.Run(new Closest.ToMesh(ProceduralFixtures.Required(_upper)) { Within = Case.Limit }.Run(ProceduralFixtures.Required(_lower)));
 
     [GlobalCleanup(Target = nameof(Nearest))]
     public void VerifyNearest() {
