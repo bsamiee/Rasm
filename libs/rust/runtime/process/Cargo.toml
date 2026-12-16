@@ -30,7 +30,7 @@ tokio-util                         = { workspace = true, features = ["io"] }
 
 [target."cfg(unix)".dependencies]
 tokio     = { workspace = true, public = true, features = ["io-std", "net"] }
-nix       = { workspace = true, features = ["event", "fs", "ioctl"] }
+nix       = { workspace = true, features = ["event", "fs", "ioctl", "signal"] }
 itertools = { workspace = true }
 rustix    = { workspace = true }
 socket2   = { workspace = true }

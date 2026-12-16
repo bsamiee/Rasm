@@ -15,8 +15,6 @@ use std::error::Report;
 use std::ffi::OsString;
 use std::io;
 #[cfg(unix)]
-use std::io::Read as _;
-#[cfg(unix)]
 use std::os::fd::{AsFd, AsRawFd as _, OwnedFd};
 #[cfg(unix)]
 use std::os::unix::ffi::OsStringExt as _;
@@ -32,6 +30,8 @@ use std::path::Path;
 use std::process::{ExitStatus, Stdio};
 #[cfg(windows)]
 use std::sync::Arc;
+#[cfg(unix)]
+use std::{env, thread};
 
 #[cfg(unix)]
 use futures::FutureExt as _;
@@ -47,6 +47,8 @@ use memchr::memchr_iter;
 use nix::fcntl::{self, OFlag};
 #[cfg(target_vendor = "apple")]
 use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
+#[cfg(unix)]
+use nix::sys::signal::{SIGHUP, SIGINT, SIGTERM, SigSet, SigmaskHow, pthread_sigmask};
 #[cfg(unix)]
 use nix::sys::stat::Mode;
 #[cfg(unix)]
@@ -102,6 +104,33 @@ use windows::core::{Owned, PCWSTR};
 
 pub const TARGET: &str = env!("CARGO_CRATE_NAME");
 
+#[cfg(unix)]
+#[expect(unsafe_code, reason = "Initializer section entry runs before main and _exit ends there, so an executable its owner starts as a process group leader serves that role in place of its program")]
+#[used]
+#[cfg_attr(target_vendor = "apple", unsafe(link_section = "__DATA,__mod_init_func,mod_init_funcs"))]
+#[cfg_attr(not(target_vendor = "apple"), unsafe(link_section = ".init_array"))]
+static LEADER: extern "C" fn() = {
+    extern "C" fn lead() {
+        env::vars_os().find_map(|(name, grace)| (name == TARGET).then_some(grace)).into_iter().for_each(|grace| {
+            let pause = match (grace.to_str().map(str::parse::<u64>), io::copy(&mut io::stdin(), &mut io::sink())) {
+                (Some(Ok(nanos)), Ok(_)) => Duration::from_nanos(nanos),
+                (Some(Err(_)) | None, _) | (_, Err(_)) => Duration::ZERO,
+            };
+            let status = [Signal::TERM, Signal::KILL]
+                .map(|signal| {
+                    thread::sleep(pause);
+                    rustix::process::kill_current_process_group(signal)
+                })
+                .into_iter()
+                .rev()
+                .find_map(Result::err)
+                .map_or(rustix::process::EXIT_SUCCESS, rustix::io::Errno::raw_os_error);
+            unsafe { nix::libc::_exit(status) }
+        });
+    }
+    lead
+};
+
 // --- [ERRORS] --------------------------------------------------------------------------
 
 #[derive(Debug, Error)]
@@ -132,7 +161,7 @@ impl Drop for Group {
 #[derive(Debug)]
 struct OwnedGroup {
     child: Box<dyn ChildWrapper>,
-    watcher: Box<dyn ChildWrapper>,
+    leader: Box<dyn ChildWrapper>,
     _parent: io::PipeWriter,
 }
 
@@ -144,9 +173,9 @@ impl ChildWrapper for OwnedGroup {
 
     fn into_inner(self: Box<Self>) -> Box<dyn ChildWrapper> { self.child }
 
-    fn start_kill(&mut self) -> io::Result<()> { self.watcher.start_kill() }
+    fn start_kill(&mut self) -> io::Result<()> { self.leader.start_kill() }
 
-    fn signal(&self, sig: i32) -> io::Result<()> { self.watcher.signal(sig) }
+    fn signal(&self, sig: i32) -> io::Result<()> { self.leader.signal(sig) }
 }
 
 #[cfg(windows)]
@@ -205,18 +234,28 @@ pub fn detach() -> io::Result<()> {
     }
 }
 
+#[cfg_attr(unix, expect(unsafe_code, reason = "pre_exec blocks the leader's hangup, interrupt, and termination signals between fork and exec"))]
 pub fn grouped(command: Command, grace: Duration) -> io::Result<Group> {
     cfg_select! {
         unix => {{
+            fn named(path: &Path) -> std::path::Display<'_> { path.file_name().map_or_else(|| path.display(), |name| Path::new(name).display()) }
             let (watch, parent) = io::pipe()?;
-            let (ready, started) = io::pipe()?;
-            let script = format!("trap '' HUP INT TERM; printf .; read -r line; /bin/sleep {grace}; kill -s TERM 0; /bin/sleep {grace}; kill -s KILL 0", grace = grace.as_secs_f64());
-            let watcher =
-                CommandWrap::with_new("/bin/sh", |shell| _ = shell.args(["-c", &script]).env_clear().stdin(watch).stdout(started).stderr(Stdio::null())).wrap(ProcessGroup::leader()).spawn()?;
-            (&ready).read_exact(&mut [0])?;
-            let leader = watcher.id().ok_or(io::ErrorKind::NotFound)?;
-            let child = CommandWrap::from(command).wrap(KillOnDrop).wrap(ProcessGroup::attach_to(leader)).spawn()?.into_inner();
-            Ok(Group { inner: Box::new(OwnedGroup { child, watcher, _parent: parent }) })
+            let owner = env::current_exe()?;
+            let shielded = [SIGHUP, SIGINT, SIGTERM].into_iter().collect::<SigSet>();
+            let leader = CommandWrap::with_new(&owner, |keeper| {
+                _ = keeper
+                    .arg0(format!("{}: {} process group", named(&owner), named(Path::new(command.as_std().get_program()))))
+                    .env(TARGET, grace.as_nanos().saturating_cast::<u64>().to_string())
+                    .stdin(watch)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                _ = unsafe { keeper.pre_exec(move || pthread_sigmask(SigmaskHow::SIG_BLOCK, Some(&shielded), None).map_err(io::Error::from)) };
+            })
+            .wrap(ProcessGroup::leader())
+            .spawn()?;
+            let group = leader.id().ok_or(io::ErrorKind::NotFound)?;
+            let child = CommandWrap::from(command).wrap(KillOnDrop).wrap(ProcessGroup::attach_to(group)).spawn()?.into_inner();
+            Ok(Group { inner: Box::new(OwnedGroup { child, leader, _parent: parent }) })
         }}
         windows => {{
             let _: Duration = grace;
