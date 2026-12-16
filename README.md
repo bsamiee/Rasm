@@ -102,7 +102,7 @@ nix run .#setup
 nix develop
 ```
 
-- Forge-managed shells use `flakenv` for directory activation. Run `flakenv allow` if prompted
+- Forge-managed shells use `flakenv` for directory activation
 - Harnesses run `flakenv exec -- <command>`
 - `devEnvs.routes` in `flake.nix` sends Blender lock members to shell `blender` and every other path to `default`
 - `nix run .#<shell>-setup` prepares another shell (`blender`), and `dev-setup <step>` inside a shell reruns one setup step
