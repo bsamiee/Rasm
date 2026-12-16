@@ -13,7 +13,6 @@ class Inventory extends Schema.Opaque<Inventory>()(
         hosts: Schema.Record(Schema.NonEmptyString, Schema.Struct({ records: Schema.Struct(Struct.Record(['A', 'AAAA'], Schema.Array(Schema.NonEmptyString))), cnames: Schema.Array(Schema.NonEmptyString) })),
         selfHostedRunners: Schema.Record(Schema.NonEmptyString, Schema.Struct({ repository: Schema.NonEmptyString, tempDir: Schema.NonEmptyString })),
         serverTags: Schema.NonEmptyArray(Schema.NonEmptyString),
-        tailnetServices: Schema.Record(Schema.NonEmptyString, Schema.Struct({ ports: Schema.NonEmptyArray(Schema.TemplateLiteralParser(['tcp:', Schema.Port.check(Schema.isGreaterThan(0))])), hosts: Schema.NonEmptyArray(Schema.NonEmptyString) })),
         tangPort: Schema.NonEmptyString,
         onePasswordVault: Schema.NonEmptyString,
         secretReferences: Schema.Struct(Struct.Record(['NIX_CACHE_R2_ACCESS_KEY', 'NX_CACHE_S3_ACCESS_KEY', 'CLOUDFLARE_DNS_TOKEN', 'TAILSCALE_WEBHOOK_SECRET'], Schema.Struct({ item: Schema.NonEmptyString }))),
