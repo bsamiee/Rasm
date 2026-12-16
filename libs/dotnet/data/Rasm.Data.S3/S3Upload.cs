@@ -1,4 +1,8 @@
-using System.Text;
+using System.Net.Mime;
+using Amazon.S3;
+using Amazon.S3.Model;
+using Amazon.S3.Util;
+using CommunityToolkit.HighPerformance;
 using Rasm.Data.Files;
 
 namespace Rasm.Data.S3;
@@ -6,37 +10,27 @@ namespace Rasm.Data.S3;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal closed record UploadBody(long Length) {
-    internal sealed record File(FilePath Path, long Length) : UploadBody(Length);
+    internal sealed record Local(long Length, Func<long, IO<Stream>> Open) : UploadBody(Length);
 
-    internal sealed record Bytes(ReadOnlyMemory<byte> Data) : UploadBody(Data.Length);
+    internal sealed record Stored(ObjectMetadata Source) : UploadBody(Source.Blob.ByteCount);
 
-    internal sealed record Stored(BlobMeta Source) : UploadBody(Source.ByteCount);
+    internal static UploadBody Of(ReadOnlyMemory<byte> data) => new Local(data.Length, offset => use(() => data[(int)offset..].AsStream()));
 }
 
-internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body, BlobHeaders Headers, HashMap<DigestKind, ContentDigest> Digests, Option<Precondition> When) {
-
-    // --- [HEADERS]
-
-    private string ContentType => Headers.ContentType.IfNone(() => AmazonS3Util.MimeTypeFromExtension(Path.GetExtension(Key)));
-
-    private TRequest Stamp<TRequest>(TRequest request, Func<TRequest, MetadataCollection> metadata)
-        => Headers.Metadata
-            .AddOrUpdateRange(Digests.Values.Map(static digest => (S3Interpreter.MetadataName(digest.Kind), digest.Hex)))
-            .Iter((name, value) => metadata(request).Add(name, value))
-            .Return(request);
+internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body, BlobHeaders Headers, HashMap<DigestKind, ContentDigest> Digests, WriteCondition When) {
 
     // --- [PARTS]
 
-    private long Limit
-        => Body switch {
-            UploadBody.File or UploadBody.Bytes => Store.PartSize,
+    private bool Single
+        => Body.Length <= Body switch {
+            UploadBody.Local => Store.PartSize,
             UploadBody.Stored => 5L << 30,
         };
 
     private Seq<(int Number, long Offset, long Length)> Parts {
         get {
-            const long maximum = 10_000;
-            long size = long.Max(Store.PartSize, (Body.Length + maximum - 1) / maximum);
+            const long Maximum = 10_000;
+            long size = long.Max(Store.PartSize, (Body.Length + Maximum - 1) / Maximum);
             return toSeq(Enumerable.Sequence(0L, Body.Length - 1, size))
                 .Map((offset, index) => (Number: index + 1, Offset: offset, Length: long.Min(size, Body.Length - offset)))
                 .Strict();
@@ -45,250 +39,252 @@ internal sealed record S3Upload(S3Interpreter Store, string Key, UploadBody Body
 
     // --- [REQUESTS]
 
-    internal IO<Revision> Send(Option<(string UploadId, Seq<PartDetail> Held)> resumed)
-        => ((Body, S3Interpreter.Conditions(When).IfNoneMatch) switch {
-            (UploadBody.Stored, not null) => Store.Head(Key).Bind(found => IO.lift(Fault.Unless(found.IsNone, DataReason.Taken, Key))),
-            (UploadBody.Stored, null) or (UploadBody.File or UploadBody.Bytes, _) => IO.pure(unit),
-        })
-            .Bind(_ => (Body, Body.Length <= Limit) switch {
-                (UploadBody.File { Path: var path }, true) => Put(path, content: null),
-                (UploadBody.Bytes { Data: var data }, true) => Put(path: null, data.AsStream()),
-                (UploadBody.Stored { Source: var source }, true) => Store.Send(
-                        (s3, token) => s3.CopyObjectAsync(Stamp(new CopyObjectRequest {
-                            SourceBucket = Store.Bucket,
-                            SourceKey = source.Key,
-                            DestinationBucket = Store.Bucket,
-                            DestinationKey = Key,
-                            ETagToMatch = source.Revision.To(),
-                            MetadataDirective = S3MetadataDirective.REPLACE,
-                            ContentType = ContentType,
-                            ContentEncoding = Headers.ContentEncoding.ValueUnsafe(),
-                            IfMatch = S3Interpreter.Conditions(When).IfMatch,
-                            IfNoneMatch = S3Interpreter.Conditions(When).IfNoneMatch,
-                            Headers = {
-                                ["cf-copy-destination-if-match"] = S3Interpreter.Conditions(When).IfMatch,
-                                ["cf-copy-destination-if-none-match"] = S3Interpreter.Conditions(When).IfNoneMatch,
-                            },
-                        }, static request => request.Metadata), token),
-                        Key,
-                        When)
-                    .Map(static response => response.ETag),
-                (UploadBody.File or UploadBody.Bytes or UploadBody.Stored, false) =>
-                    from started in resumed.Match(
-                        Some: static held => IO.pure(held),
-                        None: () => Store.Send(
-                                (s3, token) => s3.InitiateMultipartUploadAsync(Stamp(new InitiateMultipartUploadRequest {
-                                    BucketName = Store.Bucket,
-                                    Key = Key,
-                                    ChecksumAlgorithm = Store.Algorithm.ValueUnsafe(),
-                                    ChecksumType = Store.Algorithm.Map(static _ => ChecksumType.FULL_OBJECT).ValueUnsafe(),
-                                    ContentType = ContentType,
-                                    Headers = { ContentEncoding = Headers.ContentEncoding.ValueUnsafe() },
-                                }, static request => request.Metadata), token),
-                                Key,
-                                When)
-                            .Map(static response => (response.UploadId, Held: Seq<PartDetail>())))
-                    let held = toHashSet(started.Held.Choose(static part => Optional(part.PartNumber)))
-                    from sent in Store.Bounded(Parts.Filter(part => !held.Contains(part.Number)), part => Body switch {
-                        UploadBody.File { Path: var path } => Upload(started.UploadId, part, path, content: null),
-                        UploadBody.Bytes { Data: var data } => Upload(started.UploadId, part, path: null, data.Slice((int)part.Offset, (int)part.Length).AsStream()),
-                        UploadBody.Stored { Source: var source } => Store.Send(
-                                (s3, token) => s3.CopyPartAsync(new CopyPartRequest {
-                                    SourceBucket = Store.Bucket,
-                                    SourceKey = source.Key,
-                                    DestinationBucket = Store.Bucket,
-                                    DestinationKey = Key,
-                                    UploadId = started.UploadId,
-                                    PartNumber = part.Number,
-                                    FirstByte = part.Offset,
-                                    LastByte = part.Offset + part.Length - 1,
-                                    ETagToMatch = [source.Revision.To()],
-                                }, token),
-                                Key,
-                                When)
-                            .Map(static response => new PartETag(response, copyChecksums: true)),
-                    })
-                    from completed in Store.Send(
-                            (s3, token) => s3.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest {
-                                BucketName = Store.Bucket,
-                                Key = Key,
-                                UploadId = started.UploadId,
-                                PartETags = [.. started.Held, .. sent],
-                                MpuObjectSize = Body.Length,
-                                ChecksumType = Store.Algorithm.Map(static _ => ChecksumType.FULL_OBJECT).ValueUnsafe(),
-                                IfMatch = S3Interpreter.Conditions(When).IfMatch,
-                                IfNoneMatch = S3Interpreter.Conditions(When).IfNoneMatch,
-                            }, token),
-                            Key,
-                            When)
-                        | @catch(
-                            static error => S3Interpreter.Reasoned(error, DataReason.Taken, DataReason.Conflict, DataReason.PreconditionFailed),
-                            error => Abort(Store, Key, started.UploadId).MapFail(refused => error + refused).Bind(_ => IO.fail<CompleteMultipartUploadResponse>(error)))
-                    select completed.ETag,
-            })
-            .Bind(etag => IO.lift(S3Interpreter.Etag(Key, etag)));
+    private string ContentType => Headers.ContentType.IfNone(() => AmazonS3Util.MimeTypeFromExtension(Path.GetExtension(Key)));
 
-    private IO<string> Put(string? path, Stream? content)
-        => Store.Send(
-                (s3, token) => s3.PutObjectAsync(Stamp(new PutObjectRequest {
+    private TRequest Stamped<TRequest>(TRequest request, Func<TRequest, MetadataCollection> metadata)
+        => Headers.Metadata
+            .AddOrUpdateRange(Digests.Values.Map(static digest => (ObjectMetadata.Name(digest.Kind), digest.ToValue())))
+            .Iter((name, value) => metadata(request).Add(name, value))
+            .Return(request);
+
+    private IO<Revision> Whole()
+        => (Body switch {
+            UploadBody.Local { Open: var open } => open(0)
+                .Bind(content => Store.Send(Key, (s3, token) => s3.PutObjectAsync(Stamped(new PutObjectRequest {
                     BucketName = Store.Bucket,
                     Key = Key,
-                    FilePath = path,
                     InputStream = content,
                     UseChunkEncoding = false,
-                    ChecksumAlgorithm = Store.Algorithm.ValueUnsafe(),
-                    IfMatch = S3Interpreter.Conditions(When).IfMatch,
-                    IfNoneMatch = S3Interpreter.Conditions(When).IfNoneMatch,
+                    ChecksumAlgorithm = Store.Integrity.Algorithm,
+                    IfMatch = When.IfMatch,
+                    IfNoneMatch = When.IfNoneMatch,
                     ContentType = ContentType,
                     Headers = { ContentEncoding = Headers.ContentEncoding.ValueUnsafe() },
-                }, static request => request.Metadata), token),
-                Key,
-                When)
-            .Map(static response => response.ETag);
+                }, static request => request.Metadata), token), When.Refusal))
+                .Map(static response => response.ETag)
+                .Bracket(),
+            UploadBody.Stored { Source: var source } => Store
+                .Send(Key, (s3, token) => s3.CopyObjectAsync(Stamped(new CopyObjectRequest {
+                    SourceBucket = Store.Bucket,
+                    SourceKey = source.Blob.Key,
+                    DestinationBucket = Store.Bucket,
+                    DestinationKey = Key,
+                    ETagToMatch = source.Blob.Revision.To(),
+                    MetadataDirective = S3MetadataDirective.REPLACE,
+                    ContentType = ContentType,
+                    ContentEncoding = Headers.ContentEncoding.ValueUnsafe(),
+                    IfMatch = When.IfMatch,
+                    IfNoneMatch = When.IfNoneMatch,
+                    Headers = {
+                        ["cf-copy-destination-if-match"] = When.IfMatch,
+                        ["cf-copy-destination-if-none-match"] = When.IfNoneMatch,
+                    },
+                }, static request => request.Metadata), token), When.Refusal)
+                .Map(static response => response.ETag)
+                | @catch(
+                    error => S3Interpreter.Reasoned(error, When.Refusal),
+                    error => Store.Head(source.Blob.Key).Bind(again => IO.fail<string>(again.Exists(held => held.Blob.Revision == source.Blob.Revision)
+                        ? error
+                        : Fault.Of(DataReason.Corrupt, source.Blob.Key, inner: error)))),
+        })
+            .Bind(etag => IO.lift(ObjectMetadata.Tag(Key, etag)));
 
-    private IO<PartETag> Upload(string uploadId, (int Number, long Offset, long Length) part, string? path, Stream? content)
-        => Store.Send(
-                (s3, token) => s3.UploadPartAsync(new UploadPartRequest {
+    private IO<(string UploadId, HashMap<int, PartDetail> Held)> Initiated()
+        => Store
+            .Send(Key, (s3, token) => s3.InitiateMultipartUploadAsync(Stamped(new InitiateMultipartUploadRequest {
+                BucketName = Store.Bucket,
+                Key = Key,
+                ChecksumAlgorithm = Store.Integrity.Algorithm,
+                ChecksumType = Store.Integrity.Type,
+                ContentType = ContentType,
+                Headers = { ContentEncoding = Headers.ContentEncoding.ValueUnsafe() },
+            }, static request => request.Metadata), token))
+            .Map(static response => (response.UploadId, Held: HashMap<int, PartDetail>()));
+
+    private IO<PartETag> Part(string uploadId, (int Number, long Offset, long Length) part)
+        => Body switch {
+            UploadBody.Local { Open: var open } => open(part.Offset)
+                .Bind(content => Store.Send(Key, (s3, token) => s3.UploadPartAsync(new UploadPartRequest {
                     BucketName = Store.Bucket,
                     Key = Key,
                     UploadId = uploadId,
                     PartNumber = part.Number,
                     PartSize = part.Length,
                     IsLastPart = part.Offset + part.Length == Body.Length,
-                    FilePath = path,
-                    FilePosition = part.Offset,
                     InputStream = content,
                     UseChunkEncoding = false,
-                    ChecksumAlgorithm = Store.Algorithm.ValueUnsafe(),
-                }, token),
-                Key,
-                When)
-            .Map(static response => new PartETag(response, copyChecksums: true));
+                    ChecksumAlgorithm = Store.Integrity.Algorithm,
+                }, token)))
+                .Map(static response => new PartETag(response, copyChecksums: true))
+                .Bracket(),
+            UploadBody.Stored { Source: var source } => Store
+                .Send(source.Blob.Key, (s3, token) => s3.CopyPartAsync(new CopyPartRequest {
+                    SourceBucket = Store.Bucket,
+                    SourceKey = source.Blob.Key,
+                    DestinationBucket = Store.Bucket,
+                    DestinationKey = Key,
+                    UploadId = uploadId,
+                    PartNumber = part.Number,
+                    FirstByte = part.Offset,
+                    LastByte = part.Offset + part.Length - 1,
+                    ETagToMatch = [source.Blob.Revision.To()],
+                }, token), DataReason.Corrupt)
+                .Map(static response => new PartETag(response, copyChecksums: true)),
+        };
 
-    internal static IO<Seq<MultipartUpload>> Pending(S3Interpreter store, Option<string> prefix)
-        => store.Pages(
-            pages => pages.ListMultipartUploads(new ListMultipartUploadsRequest { BucketName = store.Bucket, Prefix = prefix.ValueUnsafe() }).Uploads,
-            prefix.IfNone(store.Bucket));
+    private IO<Revision> Parted((string UploadId, HashMap<int, PartDetail> Held) upload)
+        => from sent in Store.Bounded(Parts.Filter(part => !upload.Held.ContainsKey(part.Number)), part => Part(upload.UploadId, part))
+           from completed in Store.Send(Key, (s3, token) => s3.CompleteMultipartUploadAsync(new CompleteMultipartUploadRequest {
+               BucketName = Store.Bucket,
+               Key = Key,
+               UploadId = upload.UploadId,
+               PartETags = [.. upload.Held.Values, .. sent],
+               MpuObjectSize = Body.Length,
+               ChecksumType = Store.Integrity.Type,
+               IfMatch = When.IfMatch,
+               IfNoneMatch = When.IfNoneMatch,
+           }, token), When.Refusal)
+           from revision in IO.lift(ObjectMetadata.Tag(Key, completed.ETag))
+           select revision;
 
-    internal static IO<Unit> Abort(S3Interpreter store, string key, string uploadId)
-        => S3Interpreter
-            .Found(store.Send(
-                (s3, token) => s3.AbortMultipartUploadAsync(new AbortMultipartUploadRequest { BucketName = store.Bucket, Key = key, UploadId = uploadId }, token),
-                uploadId))
-            .Map(static _ => unit);
+    // --- [NAMED]
+
+    internal IO<Revision> Sent()
+        => unless(
+                When.IfNoneMatch is null || (Single && Body is UploadBody.Local),
+                Store.Head(Key).Bind(found => IO.lift(Fault.Unless(found.IsNone, When.Refusal, Key))))
+            .As()
+            .Bind(_ => Single
+                ? Whole()
+                : use(Initiated(), upload => Store.Abort(Key, upload.UploadId).IfFail(unit)).Bind(Parted).BracketFail());
+
+    private IO<WriteOutcome<FileReceipt>> Named() => Sent().Map(revision => Outcome(Digests[DigestKind.Xxh128], revision, deduplicated: false));
+
+    // --- [CONTENT_ADDRESSED]
+
+    private IO<WriteOutcome<FileReceipt>> Shared(ContentDigest digest)
+        => Present(digest).Bind(IO<WriteOutcome<FileReceipt>> (Option<WriteOutcome<FileReceipt>> present) => present.Match(
+            Some: static held => IO.pure(held),
+            None: IO<WriteOutcome<FileReceipt>> () => (Single
+                    ? Whole()
+                    : Resumed().Bind(IO<Revision> (upload) => Parted(upload) | @catch(
+                        static error => S3Interpreter.Reasoned(error, DataReason.Taken),
+                        error => Store.Abort(Key, upload.UploadId).MapFail(refused => error + refused).Bind(_ => IO.fail<Revision>(error)))))
+                .Map(revision => Outcome(digest, revision, deduplicated: false))
+                | @catch(
+                    static error => S3Interpreter.Reasoned(error, DataReason.Taken, DataReason.NotFound),
+                    error => Present(digest).Bind(raced => IO.lift(raced.ToFin(Fault.Of(DataReason.PreconditionFailed, Key, inner: error)))))));
+
+    private IO<Option<WriteOutcome<FileReceipt>>> Present(ContentDigest digest)
+        => Store.Head(Key).Bind(found => IO.lift(found
+            .Traverse(held => Fault
+                .Unless(held.Blob.ByteCount == Body.Length && held.Digests.Find(digest.Kind).ForAll(entry => entry == digest), DataReason.Corrupt, Key)
+                .Map(_ => Outcome(digest, held.Blob.Revision, deduplicated: true)))
+            .As()));
+
+    private IO<(string UploadId, HashMap<int, PartDetail> Held)> Resumed()
+        => from pending in Store.Uploads(Key)
+           from found in Optional(pending
+                   .Filter(upload => string.Equals(upload.Key, Key, StringComparison.Ordinal) && upload.ChecksumAlgorithm == Store.Integrity.Algorithm)
+                   .MaxBy(static upload => upload.Initiated))
+               .Traverse(upload => S3Interpreter
+                   .Found(Store.Pages(
+                       upload.UploadId,
+                       pages => pages.ListParts(new ListPartsRequest { BucketName = Store.Bucket, Key = Key, UploadId = upload.UploadId }).Parts))
+                   .Map(listed => listed.Map(parts => (upload.UploadId, Parts: parts))))
+               .As()
+           let expected = toHashSet(Parts.Map(static part => (part.Number, part.Length)))
+           from upload in found.Flatten().Match(
+               Some: held => IO.pure((
+                   held.UploadId,
+                   Held: toHashMap(held.Parts.Choose(part => part is { PartNumber: { } number, Size: { } size } && expected.Contains((number, size))
+                       ? Some((number, part))
+                       : None)))),
+               None: Initiated)
+           select upload;
+
+    private WriteOutcome<FileReceipt> Outcome(ContentDigest digest, Revision revision, bool deduplicated)
+        => new(new FileReceipt(Key, Body.Length, digest, Revision: revision), deduplicated);
 
     // --- [WRITES]
 
     internal static Fin<IO<WriteOutcome<FileReceipt>>> Write(S3Interpreter store, BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => (target switch {
-            BlobTarget.Named { Key: var key } => (S3Interpreter.Key(key), S3Interpreter.Accepts(Mutation.Named, when)).Apply(static (_, _) => unit).As(),
-            BlobTarget.ContentAddressed { Prefix: var prefix }
-                => (S3Interpreter.Key(prefix), S3Interpreter.Accepts(Mutation.ContentAddressed, when)).Apply(static (_, _) => unit).As(),
+            BlobTarget.Named { Key: var key } => (S3Interpreter.Key(key), WriteCondition.From(when))
+                .Apply(Func<UploadBody, BlobHeaders, HashMap<DigestKind, ContentDigest>, IO<WriteOutcome<FileReceipt>>> (valid, condition) => (body, effective, digests)
+                    => new S3Upload(store, valid, body, effective, digests, condition).Named())
+                .As(),
+            BlobTarget.ContentAddressed { Prefix: var prefix, Digest: var kind } => (
+                    S3Interpreter.Key(prefix),
+                    Fault.Unless(when.IsNone, DataReason.Invalid, (Target: target, When: when)))
+                .Apply(Func<UploadBody, BlobHeaders, HashMap<DigestKind, ContentDigest>, IO<WriteOutcome<FileReceipt>>> (root, _) => (body, effective, digests) => IO
+                    .lift(S3Interpreter.Key($"{root.TrimEnd('/')}/{digests[kind].Hex}"))
+                    .Bind(key => new S3Upload(store, key, body, effective, digests, WriteCondition.Absent).Shared(digests[kind])))
+                .As(),
         },
                 source switch {
                     BlobSource.Stored { Key: var key } => S3Interpreter.Key(key).Map(static _ => unit),
                     BlobSource.Bytes or BlobSource.Writer or BlobSource.File => unit,
                 },
-                Fault.Unless(
-                    (headers.ContentType.ToSeq() + headers.ContentEncoding.ToSeq())
-                        .Concat(headers.Metadata.Keys)
-                        .Concat(headers.Metadata.Values)
-                        .ForAll(static text => Ascii.IsValid(text))
-                        && !headers.Metadata.Keys.Exists(static name => name.StartsWith(S3Interpreter.DigestPrefix, StringComparison.OrdinalIgnoreCase)),
-                    DataReason.Invalid,
-                    headers))
-            .Apply(IO<WriteOutcome<FileReceipt>> (_, _, _) => Sourced(store, source, headers, (body, digests, stamped) => IO
-                .lift(digests
-                    .Find(target switch {
-                        BlobTarget.Named => DigestKind.Xxh128,
-                        BlobTarget.ContentAddressed { Digest: var kind } => kind,
-                    })
-                    .ToFin(Fault.Of(DataReason.Unreadable, target)))
-                .Bind(IO<WriteOutcome<FileReceipt>> (digest) => target switch {
-                    BlobTarget.Named { Key: var key } => new S3Upload(store, key, body, stamped, digests, when).Created(digest, None),
-                    BlobTarget.ContentAddressed { Prefix: var prefix } => IO
-                        .lift(S3Interpreter.Key($"{prefix.TrimEnd('/')}/{digest.Hex}"))
-                        .Bind(key => new S3Upload(store, key, body, stamped, digests, new Precondition.Absent()).Shared(digest)),
-                })))
+                ObjectMetadata.Accepts(headers))
+            .Apply((sent, _, _) => Sourced(store, source, headers, sent))
             .As();
 
     private static IO<WriteOutcome<FileReceipt>> Sourced(S3Interpreter store, BlobSource source, BlobHeaders headers,
-        Func<UploadBody, HashMap<DigestKind, ContentDigest>, BlobHeaders, IO<WriteOutcome<FileReceipt>>> sent)
+        Func<UploadBody, BlobHeaders, HashMap<DigestKind, ContentDigest>, IO<WriteOutcome<FileReceipt>>> sent)
         => source switch {
             BlobSource.Bytes { Data: var data } => IO
                 .lift(() => toHashMap(toSeq(DigestKind.Items).Map(kind => (kind, ContentDigest.Compute(kind, data.Span)))))
-                .Bind(digests => sent(new UploadBody.Bytes(data), digests, headers)),
+                .Bind(digests => sent(UploadBody.Of(data), headers, digests)),
             BlobSource.File { Path: var path } => (
-                from stamp in Stamped(path)
-                from content in S3Interpreter.Answered(
-                    use(() => new FileStream(path, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan })),
-                    path)
-                from digests in S3Interpreter.Digests(content, toSeq(DigestKind.Items))
-                from outcome in sent(new UploadBody.File(path, stamp.Length), digests, headers)
-                from again in Stamped(path)
-                from settled in (again == stamp, outcome.Deduplicated) switch {
+                from before in Stat(path)
+                from content in Opened(path, 0)
+                from digests in S3Interpreter.Answered(path, S3Interpreter.Digests(content, toSeq(DigestKind.Items)))
+                from outcome in sent(
+                    new UploadBody.Local(before.Length, offset => Opened(path, offset)),
+                    headers with {
+                        ContentType = headers.ContentType
+                            || Some(AmazonS3Util.MimeTypeFromExtension(Path.GetExtension(path.To()))).Filter(static type => type is not MediaTypeNames.Application.Octet),
+                    },
+                    digests)
+                from after in Stat(path)
+                from settled in (after == before, outcome) switch {
                     (true, _) => IO.pure(unit),
-                    (false, true) => IO.fail<Unit>(Fault.Of(DataReason.Corrupt, path)),
-                    (false, false) => store
-                        .Delete(outcome.Value.Key, outcome.Value.Revision.Map<Precondition>(static held => new Precondition.Matching(held)))
+                    (false, { Deduplicated: true }) => IO.fail<Unit>(Fault.Of(DataReason.Corrupt, path)),
+                    (false, { Value: var receipt }) => store
+                        .Delete(receipt.Key, receipt.Revision.Map(WriteCondition.Matching).IfNone(WriteCondition.Unconditional))
                         .MapFail(refused => Fault.Of(DataReason.Corrupt, path) + refused)
                         .Bind(_ => IO.fail<Unit>(Fault.Of(DataReason.Corrupt, path))),
                 }
                 select outcome).Bracket(),
-            BlobSource.Writer { Encode: var encode } => IO.lift(static () => FilePath.From(Path.Join(Path.GetTempPath(), Path.GetRandomFileName()))).Bracket(
-                Use: path => use(() => new FileStream(path, new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Options = FileOptions.Asynchronous }))
-                    .Bind(content => encode(content))
-                    .Bracket()
-                    .Bind(_ => Sourced(store, new BlobSource.File(path), headers, sent)),
-                Fin: static path => IO.lift(() => File.Delete(path))),
+            BlobSource.Writer { Encode: var encode } => (
+                from path in use(
+                    IO.lift(static () => FilePath.From(Path.Join(Path.GetTempPath(), Path.GetRandomFileName()))),
+                    static path => IO.lift(() => File.Delete(path)))
+                from encoded in S3Interpreter.Answered(path, use(() => new FileStream(path, new FileStreamOptions {
+                    Mode = FileMode.CreateNew, Access = FileAccess.Write, Options = FileOptions.Asynchronous,
+                })).Bind(encode).Bracket())
+                from outcome in Sourced(store, new BlobSource.File(path), headers, sent)
+                select outcome).Bracket(),
             BlobSource.Stored { Key: var key } => store.Head(key)
                 .Bind(found => IO.lift(found.ToFin(Fault.Of(DataReason.NotFound, key))))
-                .Bind(held => store.Digests(key, held.Digests).Bind(digests => sent(
-                    new UploadBody.Stored(held.Meta),
-                    digests,
+                .Bind(store.Digested)
+                .Bind(held => sent(
+                    new UploadBody.Stored(held),
                     new BlobHeaders(
-                        headers.ContentType | held.Meta.Headers.ContentType,
-                        headers.ContentEncoding | held.Meta.Headers.ContentEncoding,
-                        held.Meta.Headers.Metadata.AddOrUpdateRange(headers.Metadata.Pairs.Map(static entry => (entry.Key.ToLowerInvariant(), entry.Value))))))),
+                        headers.ContentType | held.Blob.Headers.ContentType,
+                        headers.ContentEncoding | held.Blob.Headers.ContentEncoding,
+                        held.Blob.Headers.Metadata
+                            .Filter((name, _) => !headers.Metadata.Keys.Exists(stated => string.Equals(stated, name, StringComparison.OrdinalIgnoreCase)))
+                            .AddOrUpdateRange(headers.Metadata.Pairs)),
+                    held.Digests)),
         };
 
-    private static IO<(long Length, DateTime Written)> Stamped(FilePath path)
-        => S3Interpreter.Answered(IO.lift(() => (new FileInfo(path).Length, Written: File.GetLastWriteTimeUtc(path))), path);
+    private static IO<Stream> Opened(FilePath path, long offset)
+        => use(S3Interpreter.Answered(path, IO.lift(Stream () => new FileStream(path, new FileStreamOptions { Options = FileOptions.Asynchronous | FileOptions.SequentialScan }) {
+            Position = offset,
+        })));
 
-    private IO<WriteOutcome<FileReceipt>> Created(ContentDigest digest, Option<(string UploadId, Seq<PartDetail> Held)> resumed)
-        => Send(resumed).Map(revision => Outcome(digest, revision, deduplicated: false));
-
-    private IO<WriteOutcome<FileReceipt>> Shared(ContentDigest digest)
-        => Deduplicated(digest).Bind(IO<WriteOutcome<FileReceipt>> (present) => present.Match(
-            Some: static held => IO.pure(held),
-            None: () => (Body.Length <= Limit ? IO.pure(Seq<MultipartUpload>()) : Pending(Store, Key))
-                .Bind(uploads => toSeq(uploads
-                        .Filter(upload => string.Equals(upload.Key, Key, StringComparison.Ordinal) && Optional(upload.ChecksumAlgorithm) == Store.Algorithm)
-                        .OrderByDescending(static upload => upload.Initiated))
-                    .Head
-                    .Traverse(Resumable)
-                    .As())
-                .Bind(found => Created(digest, found.Flatten()))
-                | @catch(
-                    static error => S3Interpreter.Reasoned(error, DataReason.Taken, DataReason.NotFound),
-                    _ => Deduplicated(digest).Bind(raced => IO.lift(raced.ToFin(Fault.Of(DataReason.PreconditionFailed, Key)))))));
-
-    private IO<Option<(string UploadId, Seq<PartDetail> Held)>> Resumable(MultipartUpload upload)
-        => from listed in S3Interpreter.Found(Store.Pages(
-               pages => pages.ListParts(new ListPartsRequest { BucketName = Store.Bucket, Key = Key, UploadId = upload.UploadId }).Parts,
-               upload.UploadId))
-           let expected = toHashSet(Parts.Map(static part => (part.Number, part.Length)))
-           select listed.Map(parts => (
-               upload.UploadId,
-               Held: parts.Filter(part => part is { PartNumber: { } number, Size: { } size } && expected.Contains((number, size)))));
-
-    private IO<Option<WriteOutcome<FileReceipt>>> Deduplicated(ContentDigest digest)
-        => Store.Head(Key).Bind(found => IO.lift(found
-            .Traverse(held => Fault
-                .Unless(held.Digests.Find(digest.Kind).ForAll(entry => entry == digest), DataReason.Corrupt, Key)
-                .Map(_ => Outcome(digest, held.Meta.Revision, deduplicated: true)))
-            .As()));
-
-    private WriteOutcome<FileReceipt> Outcome(ContentDigest digest, Revision revision, bool deduplicated)
-        => new(new FileReceipt(Key, Body.Length, digest, Revision: revision), deduplicated);
+    private static IO<(long Length, DateTime Written)> Stat(FilePath path)
+        => S3Interpreter.Answered(path, IO.lift(() => (new FileInfo(path).Length, Written: File.GetLastWriteTimeUtc(path))));
 }

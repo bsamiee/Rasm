@@ -1,3 +1,8 @@
+using Amazon.Runtime;
+using Amazon.S3;
+using Amazon.S3.Model;
+using Amazon.S3.Transfer;
+using NodaTime;
 using Rasm.Traversals;
 
 namespace Rasm.Data.S3;
@@ -13,10 +18,16 @@ public enum S3Addressing {
 
 public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Option<AWSCredentials> Credentials = default, Option<long> PartSizeBytes = default,
     S3Addressing Addressing = S3Addressing.PathStyle, RequestChecksumCalculation Checksum = RequestChecksumCalculation.WHEN_REQUIRED) : StoreAddress {
+    internal (ResponseChecksumValidation Validation, ChecksumAlgorithm? Algorithm, ChecksumType? Type) Integrity
+        => Checksum switch {
+            RequestChecksumCalculation.WHEN_REQUIRED => (ResponseChecksumValidation.WHEN_REQUIRED, null, null),
+            RequestChecksumCalculation.WHEN_SUPPORTED => (ResponseChecksumValidation.WHEN_SUPPORTED, ChecksumAlgorithm.CRC64NVME, ChecksumType.FULL_OBJECT),
+        };
+
     public static Op<Seq<(string Key, string UploadId, Instant InitiatedAt)>> PendingUploads(Option<string> prefix = default)
         => new S3Operation<Seq<(string Key, string UploadId, Instant InitiatedAt)>>(
             (Operation: nameof(PendingUploads), Prefix: prefix),
-            store => S3Upload.Pending(store, prefix).Bind(static uploads => IO.lift(uploads.MapM(
+            store => store.Uploads(prefix).Bind(static uploads => IO.lift(uploads.MapM(
                 Fin<(string Key, string UploadId, Instant InitiatedAt)> (MultipartUpload upload) => upload switch {
                     { Key: { } key, UploadId: { } uploadId, Initiated: { } initiated } => (key, uploadId, initiated.ToUniversalTime().ToInstant()),
                     _ => Fault.Of(DataReason.Unreadable, (upload.Key, upload.UploadId)),
@@ -26,15 +37,13 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
         => new S3Operation<Unit>(
             (Operation: nameof(AbortUpload), Key: key, UploadId: uploadId),
             store => (S3Interpreter.Key(key), Fault.Unless(!string.IsNullOrWhiteSpace(uploadId), DataReason.Invalid, (Key: key, UploadId: uploadId)))
-                .Apply((valid, _) => S3Upload.Abort(store, valid, uploadId))
+                .Apply((valid, _) => store.Abort(valid, uploadId))
                 .As());
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => IO.lift(() => (
-                (Endpoint switch {
-                    { IsAbsoluteUri: true } absolute => HashMap((Uri.UriSchemeHttp, Protocol.HTTP), (Uri.UriSchemeHttps, Protocol.HTTPS)).Find(absolute.Scheme),
-                    _ => None,
-                }).ToFin(Fault.Of(DataReason.Invalid, (Member: nameof(Endpoint), Value: Endpoint))),
+                (Endpoint.IsAbsoluteUri ? HashMap((Uri.UriSchemeHttp, Protocol.HTTP), (Uri.UriSchemeHttps, Protocol.HTTPS)).Find(Endpoint.Scheme) : None)
+                    .ToFin(Fault.Of(DataReason.Invalid, (Member: nameof(Endpoint), Value: Endpoint))),
                 Fault.Unless(!string.IsNullOrWhiteSpace(Bucket), DataReason.Invalid, (Member: nameof(Bucket), Value: Bucket)),
                 Fault.Unless(!string.IsNullOrWhiteSpace(Region), DataReason.Invalid, (Member: nameof(Region), Value: Region)),
                 PartSizeBytes
@@ -48,15 +57,9 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
                     ServiceURL = Endpoint.AbsoluteUri,
                     AuthenticationRegion = Region,
                     DefaultAWSCredentials = Credentials.ValueUnsafe(),
-                    ForcePathStyle = Addressing switch {
-                        S3Addressing.PathStyle => true,
-                        S3Addressing.VirtualHosted => false,
-                    },
+                    ForcePathStyle = Addressing is S3Addressing.PathStyle,
                     RequestChecksumCalculation = Checksum,
-                    ResponseChecksumValidation = Checksum switch {
-                        RequestChecksumCalculation.WHEN_SUPPORTED => ResponseChecksumValidation.WHEN_SUPPORTED,
-                        RequestChecksumCalculation.WHEN_REQUIRED => ResponseChecksumValidation.WHEN_REQUIRED,
-                    },
+                    ResponseChecksumValidation = Integrity.Validation,
                 }),
                 new TransferUtilityConfig { MinSizeBeforePartUpload = size.IfNone(static () => new TransferUtilityConfig().MinSizeBeforePartUpload) }))
             .As());
@@ -68,8 +71,5 @@ file sealed record S3Operation<T>(object Subject, Func<S3Interpreter, Fin<IO<T>>
     protected override bool IsIdempotent => true;
 
     protected override Fin<IO<IO<T>>> Plan(StoreInterpreter target, Option<Scope> scope)
-        => target switch {
-            S3Interpreter store => S3Interpreter.Plan(Planner(store)),
-            _ => Fault.Of(DataReason.Unsupported, Subject),
-        };
+        => target is S3Interpreter store ? S3Interpreter.Plan(Planner(store)) : Fault.Of(DataReason.Unsupported, Subject);
 }
