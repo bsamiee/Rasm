@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using System.Reflection;
 using LinqToDB.Mapping;
 using MessagePack;
@@ -115,7 +116,8 @@ public sealed class StoreSchema {
         => (_entries, RetiredTables, _mapping) = (entries, retiredTables, new Lazy<MappingSchema>(() => entries
             .Fold(new FluentMappingBuilder(entries
                     .Bind(static entry => entry.Columns)
-                    .Bind(static column => Optioned(column).ToSeq().Add(column))
+                    .Bind(static column => Optioned(column.PropertyType).ToSeq().Add(column.PropertyType))
+                    .Map(static type => Nullable.GetUnderlyingType(type) ?? type)
                     .Distinct()
                     .Choose(static column => Optioned(column).Map(static inner => (Family: inner.IsValueType ? s_valued : s_referenced, Arguments: new[] { inner }))
                         || StoreCodec.KeyedBy(column).Map(static arguments => (Family: s_keyed, Arguments: arguments)))
@@ -146,25 +148,47 @@ public sealed class StoreSchema {
 
     private static MappingSchema Keyed<TValue, TKey, TError>(MappingSchema mapping)
         where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>
-        => fun(() => mapping.AddScalarType(typeof(TValue), mapping.GetDataType(typeof(TKey))))()
+        => fun(() => mapping.AddScalarType(typeof(TValue)))()
             .Return(() => mapping
                 .SetConvertExpression<TValue, TKey>(item => item.ToValue())
                 .SetConvertExpression<TKey, TValue>(key => StoreCodec.FromKey<TValue, TKey, TError>(key)));
 
     private static MappingSchema Valued<TItem>(MappingSchema mapping) where TItem : struct
-        => fun(() => mapping.AddScalarType(typeof(Option<TItem>), Option<TItem>.None, canBeNull: true, mapping.GetDataType(typeof(TItem)).Type.DataType))()
+        => fun(() => mapping.AddScalarType(typeof(Option<TItem>), Option<TItem>.None, canBeNull: true))()
             .Return(() => mapping
                 .SetConvertExpression<Option<TItem>, TItem?>(option => option.ToNullable())
                 .SetConvertExpression<TItem?, Option<TItem>>(value => Optional(value)));
 
     private static MappingSchema Referenced<TItem>(MappingSchema mapping) where TItem : class
-        => fun(() => mapping.AddScalarType(typeof(Option<TItem>), Option<TItem>.None, canBeNull: true, mapping.GetDataType(typeof(TItem)).Type.DataType))()
+        => fun(() => mapping.AddScalarType(typeof(Option<TItem>), Option<TItem>.None, canBeNull: true))()
             .Return(() => mapping
                 .SetConvertExpression<Option<TItem>, TItem?>(option => option.ValueUnsafe())
                 .SetConvertExpression<TItem?, Option<TItem>>(value => Optional(value)));
 
+    private static Seq<Type> Stages(Type column) {
+        Option<Type> optioned = Optioned(column);
+        Type item = optioned.IfNone(column);
+        return column.Cons((optioned.ToSeq() + StoreCodec.KeyedBy(Nullable.GetUnderlyingType(item) ?? item).Map(static arguments => arguments[1]).ToSeq())
+            .Map(static stage => stage.IsValueType && Nullable.GetUnderlyingType(stage) is null ? typeof(Nullable<>).MakeGenericType(stage) : stage));
+    }
+
+    private sealed record Conversion(LambdaExpression ToProviderExpression, LambdaExpression FromProviderExpression) : IValueConverter {
+        public bool HandlesNulls => true;
+
+        internal static Option<Conversion> Of(MappingSchema mapping, Seq<Type> stages)
+            => from to in Joined(mapping, stages)
+               from back in Joined(mapping, stages.Rev())
+               select new Conversion(to, back);
+
+        private static Option<LambdaExpression> Joined(MappingSchema mapping, Seq<Type> stages)
+            => stages
+                .Zip(stages.Tail)
+                .Choose(step => Optional(mapping.GetConvertExpression(step.First, step.Second)))
+                .Fold(Option<LambdaExpression>.None, static (joined, step) => joined.Map(first => Expression.Lambda(Expression.Invoke(step, first.Body), first.Parameters)) || Some(step));
+    }
+
     private abstract record Entry {
-        internal abstract Seq<Type> Columns { get; }
+        internal abstract Seq<PropertyInfo> Columns { get; }
 
         internal abstract TResult Accept<TResult>(EntityReader<TResult> reader);
 
@@ -172,11 +196,14 @@ public sealed class StoreSchema {
     }
 
     private sealed record Entry<T>(Action<EntityMappingBuilder<T>> Map, Seq<SchemaSpec<T>> Specs, Seq<Retirement<T>> Retirements) : Entry where T : class {
-        internal override Seq<Type> Columns => toSeq(typeof(T).GetProperties(BindingFlags.Instance | BindingFlags.Public)).Map(static property => property.PropertyType);
+        internal override Seq<PropertyInfo> Columns => toSeq(typeof(T).GetProperties(BindingFlags.Instance | BindingFlags.Public));
 
         internal override TResult Accept<TResult>(EntityReader<TResult> reader) => reader.Read(Specs, Retirements);
 
-        internal override FluentMappingBuilder Mapped(FluentMappingBuilder fluent) => fun(Map)(fluent.Entity<T>()).Return(() => fluent);
+        internal override FluentMappingBuilder Mapped(FluentMappingBuilder fluent)
+            => fun(Map)(fluent.Entity<T>()).Return(() => Columns
+                .Choose(column => Conversion.Of(fluent.MappingSchema, Stages(column.PropertyType)).Map(conversion => (Column: column, Conversion: conversion)))
+                .Fold(fluent, static (held, row) => held.HasAttribute(row.Column, new ValueConverterAttribute { ValueConverter = row.Conversion })));
     }
 }
 

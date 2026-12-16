@@ -29,10 +29,14 @@ internal enum SqliteAccess {
 internal sealed record SqliteDatabase(SqliteAddress Address, IDataProvider Provider, DataOptions Options, SqliteSchema Schema, JsonSerializerOptions Json, SqliteConnection Writer,
     Microsoft.VisualStudio.Threading.AsyncSemaphore Gate, string Reader) : IAsyncDisposable {
     public ValueTask DisposeAsync()
-        => new(useAsync(IO.lift(() => new DataConnection(Options.UseConnection(Provider, Writer, disposeConnection: true))))
-            .Bind(static db => IO.liftAsync(env => db.ExecuteAsync("PRAGMA optimize;", env.Token)))
+        => new((
+                from entered in use(IO.liftAsync(env => Gate.EnterAsync(env.Token)))
+                from db in useAsync(IO.lift(() => new DataConnection(Options.UseConnection(Provider, Writer, disposeConnection: true))))
+                from readers in use(() => new SqliteConnection(Reader))
+                from cleared in IO.lift(() => SqliteConnection.ClearPool(readers))
+                from optimized in db.Executed("PRAGMA optimize;")
+                select optimized)
             .Bracket()
-            .Ensuring(use(() => new SqliteConnection(Reader)).Bind(static pool => IO.lift(() => SqliteConnection.ClearPool(pool))).Bracket())
             .Ensuring(IO.lift(Gate.Dispose))
             .RunSafeAsync()
             .AsTask());
@@ -62,7 +66,7 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                address.Path.Match(
                    Some: static path => new SqliteConnectionStringBuilder { DataSource = path.To() },
                    None: static () => new SqliteConnectionStringBuilder { DataSource = $"/{Guid.CreateVersion7():N}", Vfs = "memdb" }),
-               static (held, timeout) => new SqliteConnectionStringBuilder(held.ConnectionString) { DefaultTimeout = (int)double.Ceiling(timeout.TotalSeconds) })
+               static (held, timeout) => new SqliteConnectionStringBuilder(held.ConnectionString) { DefaultTimeout = int.Max(1, (int)double.Ceiling(timeout.TotalSeconds)) })
            from opened in (
                from writer in Opened(new SqliteConnectionStringBuilder(source.ConnectionString) { Pooling = false }.ConnectionString, schema.Vec0)
                from interpreter in useAsync(IO.lift(() => new SqliteInterpreter(now, new SqliteDatabase(
@@ -74,22 +78,21 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                    writer,
                    new Microsoft.VisualStudio.Threading.AsyncSemaphore(1),
                    new SqliteConnectionStringBuilder(source.ConnectionString) { Mode = SqliteOpenMode.ReadOnly }.ConnectionString), None)))
-               from prepared in interpreter.Use(SqliteAccess.Writer, (db, at) => IO
-                   .liftAsync(env => db.ExecuteAsync(
-                       string.Join(' ', (Seq<string>)[
-                           "PRAGMA auto_vacuum = INCREMENTAL;",
-                           .. address.Path.Map(static _ => "PRAGMA journal_mode = WAL;").ToSeq(),
-                           "PRAGMA optimize = 0x10002;",
-                           .. address.BusyTimeout.Map(static timeout => string.Create(CultureInfo.InvariantCulture, $"PRAGMA busy_timeout = {(long)timeout.TotalMilliseconds};")).ToSeq(),
-                       ]),
-                       env.Token))
-                   .Bind(_ => schema.Reconcile(SchemaMode.ApplySafe)(db, at) | @catch(
-                       static error => error.Filter<Fault<DataReason>>().Head is Fault<DataReason> { Reason: var reason } && reason.Exists(static held => held == DataReason.SchemaBlocked),
-                       static _ => IO.pure(Seq<SchemaStep>()))))
+               from prepared in interpreter.Use(SqliteAccess.Writer, interpreter.Prepared)
                select interpreter).BracketFail()
            select (StoreInterpreter)opened;
 
     public override ValueTask DisposeAsync() => ambient.IsSome ? base.DisposeAsync() : Database.DisposeAsync();
+
+    private IO<Unit> Prepared(DataConnection db, Instant at)
+        => (Database.Address.BusyTimeout.Map(static timeout => string.Create(CultureInfo.InvariantCulture, $"PRAGMA busy_timeout = {(long)timeout.TotalMilliseconds};")).ToSeq()
+                + Seq("PRAGMA auto_vacuum = INCREMENTAL;")
+                + Database.Address.Path.Map(static _ => "PRAGMA journal_mode = WAL;").ToSeq())
+            .MapM(db.Executed)
+            .Bind(_ => db.Executed("PRAGMA optimize = 0x10002;") | @catch(IsBusy, static _ => IO.pure(unit)))
+            .Bind(_ => Database.Schema.Reconcile(SchemaMode.ApplySafe)(db, at).Map(static _ => unit) | @catch(
+                static error => error.Filter<Fault<DataReason>>().Head is Fault<DataReason> { Reason: var reason } && reason.Exists(static held => held == DataReason.SchemaBlocked),
+                static _ => IO.pure(unit)));
 
     // --- [SCOPES]
 
@@ -154,27 +157,32 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                 select held).Bracket())
             .Bracket());
 
+    private static bool IsBusy(Error error)
+        => (error.Exception || error.Inner.Bind(static cause => cause.Exception)).Exists(static thrown => thrown is SqliteException { SqliteErrorCode: raw.SQLITE_BUSY });
+
     private static IO<T> Faulted<T>(SqliteAccess access, IO<T> effect)
         => effect.MapFail(error => error.Exception.Exists(static thrown => thrown is SqliteException { SqliteErrorCode: raw.SQLITE_INTERRUPT })
             ? Errors.Cancelled
-            : error.Exception
-                .Bind(static thrown => thrown switch {
-                    SqliteException sqlite => s_reasons.Find(sqlite.SqliteExtendedErrorCode) || s_reasons.Find(sqlite.SqliteErrorCode),
-                    LinqToDB.Common.LinqToDBConvertException => Some(DataReason.Corrupt),
-                    LinqToDBException => Some(DataReason.Invalid),
-                    _ => None,
-                })
-                .Map<Error>(reason => Fault.Of(reason, (Engine: typeof(SqliteInterpreter), Access: access), inner: error))
-                .IfNone(error));
+            : error.Exception.Bind(Reason).Map<Error>(reason => Fault.Of(reason, (Engine: typeof(SqliteInterpreter), Access: access), inner: error)).IfNone(error));
 
-    private static Fin<Func<DataConnection, Instant, IO<T>>> Lifted<T>(Fin<Func<DataConnection, IO<T>>> on) => on.Map(static Func<DataConnection, Instant, IO<T>> (run) => (db, _) => run(db));
+    private static Option<DataReason> Reason(Exception thrown)
+        => thrown switch {
+            SqliteException sqlite => s_reasons.Find(sqlite.SqliteExtendedErrorCode) || s_reasons.Find(sqlite.SqliteErrorCode),
+            LinqToDB.Common.LinqToDBConvertException => DataReason.Corrupt,
+            LinqToDBException => DataReason.Invalid,
+            _ => None,
+        };
+
+    private static Fin<Func<DataConnection, Instant, IO<T>>> Lifted<T>(Fin<Func<DataConnection, IO<T>>> on)
+        => on.Map(static Func<DataConnection, Instant, IO<T>> (run) => (db, _) => run(db));
 
     private static Fin<Func<DataConnection, Instant, IO<long>>> Each<TRow>(Seq<TRow> rows, Func<DataConnection, TRow, CancellationToken, Task<int>> write)
         => Fin.Succ((DataConnection db, Instant _) => rows.MapM(row => IO.liftAsync(env => write(db, row, env.Token))).Map(static counts => counts.Sum(static count => (long)count)));
 
     // --- [DOCUMENTS]
 
-    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key) => Run(SqliteAccess.ReadTransaction, SqliteDocuments.Get(collection, key));
+    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
+        => Run(SqliteAccess.ReadTransaction, SqliteDocuments.Get(collection, key));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Run(SqliteAccess.WriteTransaction, SqliteDocuments.Put(collection, key, content, version, when));
@@ -228,16 +236,14 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     // --- [QUEUES]
 
     protected override Fin<IO<IO<WriteOutcome<WorkId>>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts, Option<NodaTime.Duration> delay,
-        Option<string> dedupeKey)
-        => Run(SqliteAccess.WriteTransaction, SqliteQueue.Enqueue(queue, partition, data, priority, maxAttempts, delay, dedupeKey));
+        Option<string> dedupeKey) => Run(SqliteAccess.WriteTransaction, SqliteQueue.Enqueue(queue, partition, data, priority, maxAttempts, delay, dedupeKey));
 
     protected override Fin<IO<IO<Option<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, Option<string> partition)
         => Run(SqliteAccess.WriteTransaction, SqliteQueue.Lease(queue, worker, lease, partition));
 
     protected override Fin<IO<IO<LeaseOutcome>>> UpdateLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => Run(SqliteAccess.WriteTransaction, SqliteQueue.UpdateLease(queue, id, token, action)).Map(static stage => +(stage | @catch(
-            static error => error.Inner.Bind(static cause => cause.Exception).Exists(static thrown => thrown is SqliteException { SqliteErrorCode: raw.SQLITE_BUSY }),
-            static _ => IO.pure(IO.pure(LeaseOutcome.Busy)))));
+        => Run(SqliteAccess.WriteTransaction, SqliteQueue.UpdateLease(queue, id, token, action))
+            .Map(static stage => stage | @catch(IsBusy, static _ => IO.pure(IO.pure(LeaseOutcome.Busy))));
 
     protected override Fin<IO<IO<bool>>> Release(string queue, WorkId id, ReleaseAction action) => Run(SqliteAccess.WriteTransaction, SqliteQueue.Release(queue, id, action));
 

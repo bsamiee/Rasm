@@ -47,22 +47,32 @@ public sealed record SqliteAddress(Option<FilePath> Path = default, Option<Store
             .As());
 
     public static Op<Seq<string>> IntegrityCheck()
-        => new SqliteMaintenance<Seq<string>>(SqliteAccess.ReadTransaction, static _ => Fin.Succ((DataConnection db, Instant _) =>
-            IO.liftAsync(env => db.QueryToArrayAsync<string>(
-                    """
-                    SELECT integrity_check FROM pragma_integrity_check WHERE integrity_check <> 'ok'
-                    UNION ALL
-                    SELECT "table" || ':' || coalesce(rowid, '') || ' -> ' || parent FROM pragma_foreign_key_check
-                    """,
+        => new SqliteMaintenance<Seq<string>>(SqliteAccess.ReadTransaction, static database => Fin.Succ((DataConnection db, Instant _) => IO
+                .liftAsync(env => db.QueryToArrayAsync<string>(
+                    string.Join(
+                        " UNION ALL ",
+                        """
+                        SELECT integrity_check FROM pragma_integrity_check WHERE integrity_check <> 'ok'
+                        UNION ALL
+                        SELECT "table" || ':' || coalesce(rowid, '') || ' -> ' || parent FROM pragma_foreign_key_check
+                        """.Cons(toSeq(database.Schema.Tables.Values).Choose(static table => table.Unindexed))),
                     env.Token))
-                .Map(static rows => toSeq(rows))));
+                .Map(static rows => toSeq(rows))))
+            .Zip(new SqliteMaintenance<Seq<string>>(SqliteAccess.WriteTransaction, static database => Fin.Succ((DataConnection db, Instant _) => toSeq(database.Schema.Tables.Values)
+                .Choose(static table => table.Lexical)
+                .MapM(lexical => db.Executed($"INSERT INTO {lexical.Name.Quoted()}({lexical.Name.Quoted()}, rank) VALUES('integrity-check', 1)").Map(static _ => Option<string>.None) | @catch(
+                    static error => error.Exception.Exists(static thrown => thrown is SqliteException { SqliteErrorCode: raw.SQLITE_CORRUPT }),
+                    error => IO.pure(Some($"{lexical.Name}: {error.Message}"))))
+                .Map(static rows => rows.Somes()))))
+            .Map(static rows => rows.First + rows.Second)
+            .As();
 
     public static Op<Unit> Optimize()
         => new SqliteMaintenance<Unit>(SqliteAccess.WriteTransaction, static _ => Fin.Succ((DataConnection db, Instant at) =>
-            from analyzed in IO.liftAsync(env => db.ExecuteAsync("PRAGMA optimize;", env.Token))
+            from analyzed in db.Executed("PRAGMA optimize;")
             from expired in SqliteDocuments.Expire(db, at)
-            from vacuumed in IO.liftAsync(env => db.ExecuteAsync("PRAGMA incremental_vacuum;", env.Token))
-            select expired));
+            from vacuumed in db.Executed("PRAGMA incremental_vacuum;")
+            select vacuumed));
 
     public static Op<Unit> Optimize<T>() where T : class
         => new SqliteMaintenance<Unit>(SqliteAccess.WriteTransaction, static database => database.Schema

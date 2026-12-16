@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
@@ -8,17 +9,11 @@ using Rasm.Data.Records;
 
 namespace Rasm.Data.Sqlite;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal interface IKeyed {
-    public string Key { get; }
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record DocumentRow(string Collection, string Key, CodecKind Codec, byte[] Content, int? SchemaVersion, long Revision, Instant UpdatedAt) : IKeyed;
+internal sealed record DocumentRow(string Collection, string Key, CodecKind Codec, ReadOnlyMemory<byte> Content, int? SchemaVersion, long Revision, Instant UpdatedAt);
 
-internal sealed record ValueRow(string Keyspace, string Key, CodecKind Codec, byte[] Value, Instant? ExpiresAt) : IKeyed;
+internal sealed record ValueRow(string Keyspace, string Key, CodecKind Codec, ReadOnlyMemory<byte> Value, Instant? ExpiresAt);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -64,7 +59,7 @@ internal static class SqliteDocuments {
                 new EncodedBytes(row.Codec, row.Content),
                 Rendered(row.Revision),
                 row.UpdatedAt,
-                row.Content.LongLength,
+                row.Content.Length,
                 Optional(row.SchemaVersion)))));
 
     internal static Fin<Func<DataConnection, Instant, IO<Revision>>> Put(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
@@ -73,7 +68,7 @@ internal static class SqliteDocuments {
             from admitted in IO.lift(admits(held))
             let revision = held.Map(static current => current + 1L).IfNone(1L)
             from written in IO.liftAsync(env => db.GetTable<DocumentRow>()
-                .UpsertAsync(new DocumentRow(collection, key, content.Kind, content.Bytes.ToArray(), version.ToNullable(), revision, at), env.Token))
+                .UpsertAsync(new DocumentRow(collection, key, content.Kind, content.Bytes, version.ToNullable(), revision, at), env.Token))
             select Rendered(revision));
 
     internal static Fin<Func<DataConnection, Instant, IO<bool>>> Delete(string collection, string key, Option<Precondition> when)
@@ -85,8 +80,13 @@ internal static class SqliteDocuments {
 
     internal static Fin<Func<DataConnection, Instant, IO<Seq<Stored<Unit>>>>> List(string collection, Option<string> prefix, Option<int> limit)
         => Fin.Succ((DataConnection db, Instant _) => IO
-            .liftAsync(env => Listed(db.GetTable<DocumentRow>().Where(row => row.Collection == collection), prefix, limit)
-                .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, ByteCount = row.Content.Length, row.SchemaVersion })
+            .liftAsync(env => limit
+                .Fold(
+                    prefix
+                        .Fold(db.GetTable<DocumentRow>().Where(row => row.Collection == collection), static (rows, stated) => rows.Where(row => Prefixed(row.Key, stated)))
+                        .OrderBy(static row => row.Key)
+                        .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, ByteCount = Sql.Expr<long>($"length({row.Content})"), row.SchemaVersion }),
+                    static (rows, count) => rows.Take(count))
                 .ToArrayAsync(env.Token))
             .Map(static found => toSeq(found).Map(static row => new Stored<Unit>(row.Key, unit, Rendered(row.Revision), row.UpdatedAt, row.ByteCount, Optional(row.SchemaVersion)))));
 
@@ -102,7 +102,7 @@ internal static class SqliteDocuments {
             from held in Present(db, keyspace, key, at)
             from admitted in IO.lift(admits(held))
             from written in IO.liftAsync(env => db.GetTable<ValueRow>()
-                .UpsertAsync(new ValueRow(keyspace, key, value.Kind, value.Bytes.ToArray(), expiry.Map(span => at + span).ToNullable()), env.Token))
+                .UpsertAsync(new ValueRow(keyspace, key, value.Kind, value.Bytes, expiry.Map(span => at + span).ToNullable()), env.Token))
             select unit);
 
     internal static Fin<Func<DataConnection, Instant, IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
@@ -114,7 +114,11 @@ internal static class SqliteDocuments {
 
     internal static Fin<Func<DataConnection, Instant, IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
         => Fin.Succ((DataConnection db, Instant at) => IO
-            .liftAsync(env => Listed(Live(db, keyspace, at), prefix, limit).Select(static row => row.Key).ToArrayAsync(env.Token))
+            .liftAsync(env => limit
+                .Fold(
+                    prefix.Fold(Live(db, keyspace, at), static (rows, stated) => rows.Where(row => Prefixed(row.Key, stated))).OrderBy(static row => row.Key).Select(static row => row.Key),
+                    static (keys, count) => keys.Take(count))
+                .ToArrayAsync(env.Token))
             .Map(static keys => toSeq(keys)));
 
     internal static IO<Unit> Expire(DataConnection db, Instant at)
@@ -138,10 +142,9 @@ internal static class SqliteDocuments {
     private static IO<Option<Unit>> Present(DataConnection db, string keyspace, string key, Instant at)
         => IO.liftAsync(env => Live(db, keyspace, at).AnyAsync(row => row.Key == key, env.Token)).Map(static present => present ? Some(unit) : None);
 
-    private static IQueryable<TRow> Listed<TRow>(IQueryable<TRow> rows, Option<string> prefix, Option<int> limit) where TRow : class, IKeyed
-        => limit.Fold(
-            prefix
-                .Fold(rows, static (held, stated) => held.Where(row => string.CompareOrdinal(row.Key, stated) >= 0 && string.CompareOrdinal(row.Key, stated + "\U0010FFFF") < 0))
-                .OrderBy(static row => row.Key),
-            static (IQueryable<TRow> held, int count) => held.Take(count));
+    [ExpressionMethod(nameof(Ranged))]
+    private static bool Prefixed(string key, string prefix) => throw new ServerSideOnlyException(nameof(Prefixed));
+
+    private static Expression<Func<string, string, bool>> Ranged()
+        => static (key, prefix) => string.CompareOrdinal(key, prefix) >= 0 && string.CompareOrdinal(key, prefix + "\U0010FFFF") < 0;
 }

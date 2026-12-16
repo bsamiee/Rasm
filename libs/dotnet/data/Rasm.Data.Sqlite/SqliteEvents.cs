@@ -4,13 +4,12 @@ using LinqToDB.Async;
 using LinqToDB.Data;
 using NodaTime;
 using Rasm.Data.Records;
-using Rasm.Traversals;
 
 namespace Rasm.Data.Sqlite;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record EventRow(long Sequence, StreamKey Stream, long Version, string Type, byte[] Data, Instant At);
+internal sealed record EventRow(long Sequence, StreamKey Stream, long Version, string Type, ReadOnlyMemory<byte> Data, Instant At);
 
 internal sealed record EventTagRow(string Kind, string Value, long Sequence);
 
@@ -49,9 +48,13 @@ internal static class SqliteEvents {
                     .Map(static version => Optional(version))
                 from admitted in IO.lift(admits(held))
                 let start = held.IfNone(0L)
-                from sequences in encoded
-                    .Map((data, offset) => new EventRow(Sequence: 0L, stream, start + offset + 1L, Named<TEvent>(), data.Bytes.ToArray(), at))
-                    .MapM(row => IO.liftAsync(env => db.InsertWithInt64IdentityAsync(row, token: env.Token)))
+                from written in IO.liftAsync(env => db.BulkCopyAsync(
+                    new BulkCopyOptions { UseParameters = true },
+                    encoded.Map((data, offset) => new EventRow(Sequence: 0L, stream, start + offset + 1L, Named<TEvent>(), data.Bytes, at)),
+                    env.Token))
+                from sequences in IO
+                    .liftAsync(env => db.GetTable<EventRow>().Where(row => row.Stream == stream && row.Version > start).Select(static row => row.Sequence).ToArrayAsync(env.Token))
+                    .Map(static found => toSeq(found))
                 from tagged in IO.liftAsync(env => db.BulkCopyAsync(sequences.Bind(sequence => kept.Map(tag => new EventTagRow(tag.Kind, tag.Value, sequence))), env.Token))
                 select new StreamReceipt(stream, start + sequences.Count, sequences.Max(0L)))
             .As();
