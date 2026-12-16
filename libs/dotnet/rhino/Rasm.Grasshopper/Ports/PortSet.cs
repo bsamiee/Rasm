@@ -11,6 +11,7 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using static Grasshopper2.Prose;
 using Grasshopper2.Types;
+using Grasshopper2.Types.Assistant;
 using Grasshopper2.Types.Linguistic;
 using Grasshopper2.UI;
 using GrasshopperIO;
@@ -167,7 +168,10 @@ public sealed record PortSet {
 
     private static Option<Wire> Wired<T>(bool input) where T : notnull
         => TypeDefinition.Declared(typeof(T)).Map(static _ => (Wire)new Wire<T>())
-            || Conversions.Present(ObjectProxies.StandardParameterIoId(typeof(T))).Map(static _ => (Wire)new Wire<T>())
+            || Conversions.Present(typeof(T) == typeof(object)
+                    || TypeAssistantServer.FindByType(typeof(T)) is not null
+                    || ObjectProxies.StandardParameterIoId(typeof(T)) != ObjectProxies.StandardParameterIoId(typeof(object)), unit)
+                .Map(static _ => (Wire)new Wire<T>())
             || (input ? HostValues.Read(typeof(T)) : HostValues.Written(typeof(T)));
 
     private static Wire<int> Choices(Seq<string> names) => new() { Presets = names.Map(static (name, index) => new Preset<int>(name, index)).Strict() };
@@ -397,8 +401,9 @@ public sealed record PortSet {
     private static Fin<object?> Fetched(Solving at, Port port, Option<object> fallback, Func<object?, Fin<object?>> shaped)
         => port.Placed(at).Match(
             Some: placed => placed.Bind(shaped),
-            None: () => at.Located(port, Side.Input).Bind(index => (port.Requirement, port.Access, at.Access.GetNull(index)) switch {
-                (Requirement.MayBeMissing, Access.Item, true) => fallback.Match(Some: static held => Fin.Succ<object?>(held), None: () => shaped(null)),
+            None: () => at.Located(port, Side.Input).Bind(index => (port.Requirement, port.Access) switch {
+                (Requirement.MayBeMissing, Access.Item) when !(at.Access.GetIPear(index, out IPear? held) && held is not null)
+                    => fallback.Match(Some: static held => Fin.Succ<object?>(held), None: () => shaped(null)),
                 _ => port.Wire.Read(at, index, port).Map(held => port.Checked(at.Access, held)).Bind(held => port.Viewed(at, held)).Bind(shaped),
             }));
 

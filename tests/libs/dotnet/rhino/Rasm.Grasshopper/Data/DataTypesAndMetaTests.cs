@@ -60,11 +60,12 @@ public sealed class DataTypesAndMetaTests {
 
     [Fact]
     public async Task IntegerKeyConversionRoundsHalfAwayFromZeroAndRejectsOverflow() {
-        await RhinoHost.RunAsync(SequenceType.Definition.Registered(typeof(SequenceType)));
-        (Seq<(bool Converted, int Value)> rounded, bool overflow) = await RhinoHost.RunAsync(IO.lift(static () => (
+        (Option<TypeDefinition> declared, Seq<(bool Converted, int Value)> rounded, bool overflow) = await RhinoHost.RunAsync(IO.lift(static () => (
+            TypeDefinition.Declared(typeof(SequenceNumber)),
             Seq(0.49, 0.5, 1.5, int.MaxValue - 0.49)
                 .Map(static value => (ConversionServer.ConvertTQ(value, out SequenceNumber number), number is null ? -1 : (int)number)).Strict(),
             ConversionServer.ConvertTQ<double, SequenceNumber>(int.MaxValue + 0.5, out _))));
+        Assert.Equal(Some(SequenceType.Definition), declared);
         Assert.Equal(Seq((true, 0), (true, 1), (true, 2), (true, int.MaxValue)), rounded);
         Assert.False(overflow);
     }
@@ -73,7 +74,8 @@ public sealed class DataTypesAndMetaTests {
 
     [Fact]
     public async Task VersionAssistantRestoresAnArchivedKeyAndRejectsZeroAndMissingKeys()
-        => await RhinoHost.RunAsync((VersionType.Definition.Registered(typeof(VersionType)) >> IO.lift(static () => {
+        => await RhinoHost.RunAsync(IO.lift(static () => {
+            Assert.Equal(Some(VersionType.Definition), TypeDefinition.Declared(typeof(OutputVersion)));
             ITypeAssistant<OutputVersion> assistant = Assert.IsType<ITypeAssistant<OutputVersion>>(TypeAssistantServer.Find<OutputVersion>(), exactMatch: false);
             Node archive = Node.Create(nameof(OutputVersion));
             Assert.True(assistant.Write(archive, "Version", OutputVersion.From(37).ThrowIfFail()));
@@ -84,7 +86,7 @@ public sealed class DataTypesAndMetaTests {
             Assert.Equal(37, (int)restored);
             Assert.False(assistant.Read(read, "Invalid", out _));
             Assert.False(assistant.Read(read, "Missing", out _));
-        })).OnMainThread);
+        }).OnMainThread);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

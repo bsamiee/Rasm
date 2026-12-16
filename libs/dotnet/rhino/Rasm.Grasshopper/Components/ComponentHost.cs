@@ -228,25 +228,29 @@ internal sealed class ComponentHost {
             Placement.Wired or Placement.Optional or Placement.Panel or Placement.Pinned or Placement.Viewport => [port],
         }).Strict();
 
-    internal static Unit Added(Component owner, Seq<Port> ports, Func<Port, IParameter, System.Action> add)
+    private static Seq<Port> Held(Seq<Port> ports)
         => ports
             .Filter(static port => port.Placement is not (Placement.Panel or Placement.Pinned))
             .Bind(static port => port.Placement is Placement.Viewport { Widget: var widget }
                 ? Seq(port) + widget.Ports.Map(static held => (held with { Placement = new Placement.Optional(nameof(ViewportWidget.Ports)) }))
                 : Seq(port))
+            .Strict();
+
+    internal static Unit Added(Component owner, Seq<Port> ports, Func<Port, IParameter, System.Action> add)
+        => Held(ports)
             .Iter(port => ignore(port.Wire.Parameter(port).Match(
                 Succ: parameter => fun(add(port, parameter))(),
                 Fail: error => Session.Failed(Fault.Of(RhinoReason.Declined, (owner.Nomen.Name, port.Key), inner: error)))));
 
     internal static Unit Matched(Component owner, PortSet ports)
         => Seq(
-                (Ports: ports.Inputs, Held: toSeq(owner.Parameters.Inputs).Strict(), Add: parameter => owner.Parameters.AddInput(parameter, ActionList.Empty), Remove: parameter => owner.Parameters.RemoveInput(parameter, ActionList.Empty)),
-                (Ports: ports.Outputs, Held: toSeq(owner.Parameters.Outputs).Strict(), Add: (Action<IParameter>)(parameter => owner.Parameters.AddOutput(parameter, ActionList.Empty)), Remove: (Action<IParameter>)(parameter => owner.Parameters.RemoveOutput(parameter, ActionList.Empty))))
+                (Ports: Held(ports.Inputs), Held: toSeq(owner.Parameters.Inputs).Strict(), Add: parameter => owner.Parameters.AddInput(parameter, ActionList.Empty), Remove: parameter => owner.Parameters.RemoveInput(parameter, ActionList.Empty)),
+                (Ports: Held(ports.Outputs), Held: toSeq(owner.Parameters.Outputs).Strict(), Add: (Action<IParameter>)(parameter => owner.Parameters.AddOutput(parameter, ActionList.Empty)), Remove: (Action<IParameter>)(parameter => owner.Parameters.RemoveOutput(parameter, ActionList.Empty))))
             .Iter(static side => Reconciled(side.Ports, side.Held, side.Add, side.Remove));
 
     private static Unit Reconciled(Seq<Port> ports, Seq<IParameter> held, Action<IParameter> add, Action<IParameter> remove) {
         Seq<(Port Port, Option<IParameter> Parameter)> matched = ports
-            .Filter(static port => port.Placement is not (Placement.Panel or Placement.Pinned or Placement.Repeated))
+            .Filter(static port => port.Placement is not Placement.Repeated)
             .Map(port => (Port: port, Parameter: held.Find(parameter => string.Equals(Wire.Keyed(parameter), port.Key.ToString(), StringComparison.Ordinal))
                 || held.Find(parameter => port.Formerly.Exists(former => string.Equals(former.ToString(), Wire.Keyed(parameter), StringComparison.Ordinal)))
                 || held.Find(parameter => string.Equals(parameter.Nomen.Name, port.Nomen.Name, StringComparison.Ordinal))))
@@ -304,7 +308,9 @@ internal sealed class ComponentHost {
     internal Unit Ran(IDataAccess access) {
         using EnvIO environment = EnvIO.New(token: access.Solution.Token);
         Solving at = At(access, []);
-        return _ports.Read(at).Bind(arguments => Invoked(arguments, environment)).Bind(value => _ports.Write(at, value)).Match(Succ: static _ => unit, Fail: error => SolveNotice.Reported(access, error));
+        return _ports.Read(at).Match(
+            Succ: arguments => Invoked(arguments, environment).Bind(value => _ports.Write(at, value)).IfFail(error => SolveNotice.Reported(access, error)),
+            Fail: error => SolveNotice.Reported(access, error, absent: MessageLevel.Warning));
     }
 
     internal Unit Processed(Seq<IDataAccess> iterations)
@@ -315,12 +321,14 @@ internal sealed class ComponentHost {
     private Unit Whole(Seq<Solving> peers)
         => peers.Head.Map(head => At(head.Access, peers)).Map(lead => {
             using EnvIO environment = EnvIO.New(token: lead.Token);
-            return _ports.Read(lead)
-                .Bind(arguments => Invoked(arguments, environment))
-                .Bind(value => Conversions.Cast<System.Collections.IEnumerable>(value, _owner.Nomen.Name).Map(static rows => toSeq(rows.Cast<object?>()).Strict()))
-                .Bind(results => Fault.Unless(results.Count == peers.Count, RhinoReason.Mismatched, (_owner.Nomen.Name, peers.Count)).Map(_ => results))
-                .Bind(results => peers.Zip(results).Traverse(row => _ports.Write(row.First, row.Second)).As())
-                .Match(Succ: static _ => unit, Fail: error => SolveNotice.Reported(lead.Access, error));
+            return _ports.Read(lead).Match(
+                Succ: arguments => Invoked(arguments, environment)
+                    .Bind(value => Conversions.Cast<System.Collections.IEnumerable>(value, _owner.Nomen.Name).Map(static rows => toSeq(rows.Cast<object?>()).Strict()))
+                    .Bind(results => Fault.Unless(results.Count == peers.Count, RhinoReason.Mismatched, (_owner.Nomen.Name, peers.Count)).Map(_ => results))
+                    .Bind(results => peers.Zip(results).Traverse(row => _ports.Write(row.First, row.Second)).As())
+                    .Map(static _ => unit)
+                    .IfFail(error => SolveNotice.Reported(lead.Access, error)),
+                Fail: error => SolveNotice.Reported(lead.Access, error, absent: MessageLevel.Warning));
         }).IfNone(unit);
 
     private Fin<object?> Invoked(object?[] arguments, EnvIO environment)

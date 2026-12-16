@@ -81,7 +81,7 @@ public static class InterfaceBody {
                 .Choose(member => from parameter in Located(ports, owner, member.Key)
                                   from value in member.Read(next)
                                   where !Equals(member.Read(prior), Some(value))
-                                  select (DocumentEdit)new DocumentEdit.Assign(parameter, Grasshopper2.Data.Garden.ITreeFromList(new[] { value }, [], [])))
+                                  select (DocumentEdit)new DocumentEdit.Assign(parameter, Grasshopper2.Data.Garden.ITreeFromList(new[] { value })))
                 .Strict(),
             StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
         };

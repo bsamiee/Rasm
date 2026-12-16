@@ -1,6 +1,7 @@
 using Grasshopper2.Components;
 using Grasshopper2.Doc;
 using Rasm.Grasshopper.Documents;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 
 namespace Rasm.Grasshopper.Components;
@@ -26,15 +27,17 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
 
     public static SolveNotice Warning(string text, Option<string> details = default) => new(MessageLevel.Warning, text) { Details = details };
 
-    public static Seq<SolveNotice> Of(Error error)
+    public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error)
         => toSeq(error.AsIterable())
             .Filter(static leaf => !leaf.Is(Errors.Cancelled))
-            .Map(static leaf => new SolveNotice(MessageLevel.Error, leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) })
+            .Map(leaf => new SolveNotice(leaf.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> { Reason: var reason } && reason.Exists(static held => held == RhinoReason.Missing) ? absent : MessageLevel.Error, leaf.Message) {
+                Details = leaf.Inner.Map(static cause => cause.Message),
+            })
             .Strict();
 
-    internal static Unit Reported(IDataAccess access, Error error) {
+    internal static Unit Reported(IDataAccess access, Error error, MessageLevel absent = MessageLevel.Error) {
         _ = toSeq(error.AsIterable()).Filter(static leaf => leaf.IsExceptional).Iter(static leaf => Session.Failed(leaf));
-        return Of(error).Iter(notice => notice.Sent(access));
+        return Of(error, absent).Iter(notice => notice.Sent(access));
     }
 
     internal Unit Sent(IDataAccess access) {

@@ -68,13 +68,12 @@ public sealed record Wire<T> : Wire where T : notnull {
 
     private Fin<AbstractParameter> Made(Port port)
         => (Source.Map(source => Try.lift(() => source(port)).Run())
-            || TypeDefinition.Declared(typeof(T)).Map(declared => declared.Constructed(port.Nomen, port.Access))
-            || Conversions.Present(ObjectProxies.StandardParameterIoId(typeof(T))).Map(id =>
-                from type in Conversions.Required(GrasshopperIO.IO.ResolveType(id), subject: id)
+            || TypeDefinition.Declared(typeof(T)).Map(declared => declared.Constructed(port.Nomen, port.Access)))
+            .IfNone(() =>
+                from type in Conversions.Required(GrasshopperIO.IO.ResolveType(ObjectProxies.StandardParameterIoId(typeof(T))), subject: typeof(T))
                 from made in Try.lift(() => Activator.CreateInstance(type, port.Nomen, port.Access)).Run()
                 from parameter in Conversions.Cast<AbstractParameter>(made, type)
-                select parameter))
-            .IfNone(() => Fault.Of(RhinoReason.Missing, (port.Key, typeof(T))));
+                select parameter);
 
     private AbstractParameter Configured(AbstractParameter parameter, Port port) {
         parameter.FallbackName = port.Code;
@@ -92,7 +91,7 @@ public sealed record Wire<T> : Wire where T : notnull {
         }).Iter(icon => parameter.CustomValues.Set(Grasshopper2.Components.ModularComponent.__Icon, icon));
         Optional(parameter as IParameter<T>).Iter(typed => {
             Presets.Iter(preset => typed.Presets.Add(preset));
-            port.Fallback.Bind(static held => held is T value ? Some(value) : None).Iter(value => typed.PersistentData = Garden.TreeFromList([value], [], []));
+            port.Fallback.Bind(static held => held is T value ? Some(value) : None).Iter(value => typed.PersistentData = Garden.TreeFromList([value]));
         });
         return parameter;
     }
@@ -136,7 +135,7 @@ public sealed record Wire<T> : Wire where T : notnull {
             Seq<T> items => items
                 .Traverse(item => Encode(at, item))
                 .As()
-                .Map(encoded => fun(() => at.Access.SetTwig(index, Garden.ITwigFromList(encoded, [], [])))()),
+                .Map(encoded => fun(() => at.Access.SetTwig(index, Garden.ITwigFromList(encoded)))()),
             var other => Fault.Of(RhinoReason.Mismatched, (port.Key, other.GetType(), typeof(T))),
         };
 

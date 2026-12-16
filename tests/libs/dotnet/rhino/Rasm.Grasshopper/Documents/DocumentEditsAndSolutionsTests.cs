@@ -45,8 +45,8 @@ public sealed class DocumentEditsAndSolutionsTests {
                 using EnvIO environment = EnvIO.New(token: source.Token);
                 return await DocumentEdit.Apply(document, new VerbNoun("Rename", "Chain"),
                     new DocumentEdit.Wire(new WireEdit.Rename(a, Side.Output, "edited")),
-                    new DocumentEdit.Effect(_ => RhinoHost.CancelBeforeResume(source))).RunSafeAsync(environment);
-            })
+                    new DocumentEdit.Effect(_ => RhinoHost.CancelBeforeResume(source))).RunAsync(environment);
+            }).Try().Run().As()
             from restored in IO.lift(() => {
                 Assert.True(failure.RequireFailure().Single<Error>().Is(Errors.Cancelled));
                 Assert.Equal(("source", "target", before), (a.UserName, b.UserName, document.Undo.CentralUndoSequence.Count()));

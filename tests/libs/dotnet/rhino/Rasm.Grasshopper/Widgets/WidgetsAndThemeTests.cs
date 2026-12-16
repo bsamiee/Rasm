@@ -49,17 +49,22 @@ public sealed class WidgetsAndThemeTests {
 
     [Fact]
     public async Task WidgetReadsClampBothTwigAndItemToTheLastAvailableValue() {
-        Seq<double> values = await RhinoHost.RunAsync((
+        (bool hiddenBefore, bool shownAfter, Seq<double> values) = await RhinoHost.RunAsync((
             from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
             from component in DocumentEdit.Added(document, new ModularHost<WidgetProbe>())
             from link in IO.lift(() => toSeq(component.ModularInputs.OptionalParameters).Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(WidgetState.Value))))
+            let index = component.ModularInputs.IndexOf(link)
+            let hidden = !component.ModularInputs.IsVisible(index)
+            from toggled in DocumentEdit.Apply(document, new VerbNoun("Show", link.Nomen.Name), new DocumentEdit.Sides(component, new SideEdit.Show(link, Shown: true)))
             from fed in IO.lift(() => {
-                component.ModularInputs.Show(component.ModularInputs.IndexOf(link), ActionList.Empty);
                 component.Parameters.Input(0).PersistentDataWeak = Garden.TreeFromArrays<WidgetState>([[new(2), new(3), new(5)], [new(7), new(11), new(13)], [new(17), new(19), new(23)]]);
                 link.PersistentDataWeak = Garden.TreeFromArrays<double>([[31, 37], [41]]);
             })
             from solved in Solutions.Solve(document, SolutionMode.Headless)
-            select toSeq(Assert.IsType<Tree<double>>(component.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None), exactMatch: false).AllItems).Strict()).Bracket());
+            select (hidden, component.ModularInputs.IsVisible(index),
+                toSeq(Assert.IsType<Tree<double>>(component.Parameters.Output(0).State.Data.Tree().TryConvert<double>(CancellationToken.None), exactMatch: false).AllItems).Strict())).Bracket());
+        Assert.True(hiddenBefore);
+        Assert.True(shownAfter);
         Assert.Equal(Seq(31d, 37d, 37d, 41d, 41d, 41d, 41d, 41d, 41d), values);
     }
 

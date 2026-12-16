@@ -30,12 +30,11 @@ internal sealed class Subtraction : IDefined<ObjectDefinition> {
 
     public static IO<(Document Document, ModularHost<Subtraction> Component)> Placed(Seq<double> minuends, Seq<double> subtrahends)
         => from document in use(static () => Document.NewInertDocument(), static held => IO.lift(held.Close))
-           from applied in DocumentEdit.Apply(document, ("Place", nameof(Subtraction)), new DocumentEdit.Place(new ObjectSource.Instance(new ModularHost<Subtraction>()), PointF.Empty))
-           from component in IO.lift(applied.Placed.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(Subtraction))).Bind(static placed => Conversions.Cast<ModularHost<Subtraction>>(placed, nameof(Subtraction))))
-           from fed in IO.lift(() => {
-               component.Parameters.Input(0).PersistentDataWeak = Garden.ITreeFromList(minuends, [], []);
-               component.Parameters.Input(1).PersistentDataWeak = Garden.ITreeFromList(subtrahends, [], []);
-           })
+           let component = new ModularHost<Subtraction>()
+           from applied in DocumentEdit.Apply(document, ("Place", nameof(Subtraction)),
+               new DocumentEdit.Place(new ObjectSource.Instance(component), PointF.Empty),
+               new DocumentEdit.Assign(component.Parameters.Input(0), Garden.TreeFromList(minuends)),
+               new DocumentEdit.Assign(component.Parameters.Input(1), Garden.TreeFromList(subtrahends)))
            select (document, component);
 
     public static Seq<double> Solved(Component component)
@@ -57,7 +56,7 @@ public sealed class ComponentTests {
                 from solved in Solutions.Solve(placed.Document, SolutionMode.Headless)
                 select (Subtraction.Solved(placed.Component), toSeq(placed.Component.IterateOverAllMessages()).Map(static message => message.Level).Strict())).Bracket());
             Assert.Equal(pairs.Map(static pair => pair.Margin), outputs, static (want, got) => Math.Abs(want - got) <= RhinoMath.SqrtEpsilon * Math.Max(1d, Math.Abs(want)));
-            Assert.Empty(messages);
+            Assert.Equal(pairs.IsEmpty ? Seq(MessageLevel.Warning, MessageLevel.Warning) : [], messages);
         });
 
     [Fact]

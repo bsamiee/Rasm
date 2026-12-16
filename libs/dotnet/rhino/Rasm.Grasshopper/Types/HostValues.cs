@@ -39,7 +39,7 @@ internal static class HostValues {
             static (_, angle) => UnitsNet.Angle.FromRadians(Quantities.Exact(angle.Radians)),
             static (_, angle) => Grasshopper2.Types.Numeric.Angle.FromRadians(angle.Radians.ToDouble()))),
         (typeof(Quaternion), new Wire<Transform>().Map<Quaternion>(
-            static (_, transform) => transform.GetQuaternion(out Quaternion rotation) ? rotation : Fault.Of(RhinoReason.Mismatched, transform),
+            static (_, transform) => transform.IsRotation ? Conversions.Turn(transform) : Fault.Of(RhinoReason.Mismatched, transform),
             static (_, rotation) => rotation.GetRotation(out Transform transform) ? transform : Fault.Of(RhinoReason.Mismatched, rotation))),
         (typeof(Unicolour), new Wire<Colour>().Map<Unicolour>(
             static (_, colour) => {

@@ -79,7 +79,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
         (Fin<SolutionReport> canceled, bool hostCanceled, Seq<double> outputs) = await RhinoHost.RunAsync((
             from placed in Subtraction.Placed([5.0, 9.5], [2.0, 0.25])
             from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
-            from stopped in IO.liftVAsync(async () => {
+            from stopped in IO.liftVAsync(async outer => {
                 SolutionServer server = placed.Document.Solution;
                 Atom<Option<Solution>> interrupted = Atom(Option<Solution>.None);
                 void CancelRunning(object? sender, BeforeAfterEventArgs<Solution, SolutionPhase> args) {
@@ -95,7 +95,7 @@ public sealed class DocumentsTests(Fixtures fixtures) {
                 server.SolutionStarted += Watch;
                 try {
                     using EnvIO environment = EnvIO.New(token: source.Token);
-                    Fin<SolutionReport> result = await Solutions.Solve(placed.Document, SolutionMode.Headless).RunSafeAsync(environment);
+                    Fin<SolutionReport> result = await IO.liftVAsync(() => Solutions.Solve(placed.Document, SolutionMode.Headless).RunAsync(environment)).Try().Run().As().RunAsync(outer);
                     return (result, HostCanceled: interrupted.Value.Exists(static solution => solution.Phase is SolutionPhase.Cancelled));
                 } finally {
                     server.SolutionStarted -= Watch;

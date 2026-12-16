@@ -28,11 +28,12 @@ public sealed class LayoutWiresAndDragsTests {
             await RhinoHost.RunAsync((
                 from placed in Relays(new PointF(31, 72), new PointF(190, 121), new PointF(406, 196))
                 let pivots = Pivots(placed.Rows)
+                let placements = placed.Document.Undo.CentralUndoSequence.Count()
                 from moved in Arrange(placed, [new ObjectPlacement.Align(Orientation.Horizontal, 0)])
                 let aligned = Pivots(placed.Rows)
                 let edges = placed.Rows.Map(static row => row.Attributes.AggregateBounds.Left).Strict()
                 let repeated = !ObjectPlacement.Arranged(placed.Document, Objects(placed.Rows), [new ObjectPlacement.Align(Orientation.Horizontal, 0)], SnappingSettings.Current).IsEmpty
-                let records = placed.Document.Undo.CentralUndoSequence.Count()
+                let records = placed.Document.Undo.CentralUndoSequence.Count() - placements
                 from undone in IO.lift(placed.Document.Undo.Undo)
                 select (moved, repeated, pivots, aligned, Pivots(placed.Rows), edges, records)).Bracket().OnMainThread);
         Assert.True(changed);
@@ -141,12 +142,13 @@ public sealed class LayoutWiresAndDragsTests {
     }
 
     [Fact]
-    public async Task OversizedFilletClampsToHalfTheShorterSegmentAndKeepsBothEndpoints() {
+    public async Task OversizedFilletClampsToTheShorterSegmentBesideAnOpenEndAndKeepsBothEndpoints() {
         (float cornerDistance, float startDistance, float endDistance, RectangleF bounds) = await RhinoHost.RunAsync(IO.lift(static () => {
             RoutedWire wire = new(s_roundedRoute, new PointF(0, 0), new PointF(10, 2));
             return (wire.DistanceTo(new PointF(10, 0)), wire.DistanceTo(new PointF(0, 0)), wire.DistanceTo(new PointF(10, 2)), wire.Bounds);
         }));
-        Assert.InRange(cornerDistance, 0.3f, 0.5f);
+        float corner = 2f * (MathF.Sqrt(2f) - 1f);
+        Assert.InRange(cornerDistance, corner - 1e-4f, corner + 0.1f);
         Assert.Equal(0f, startDistance);
         Assert.Equal(0f, endDistance);
         Assert.Equal(new RectangleF(0, 0, 10, 2), bounds);

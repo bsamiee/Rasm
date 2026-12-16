@@ -28,7 +28,7 @@ public sealed record SolutionReport(SolutionId Id, SolutionPhase Phase, TimeSpan
     internal static SolutionReport Of(Solution solution)
         => new(solution.Id, solution.Phase, solution.Age, toSeq(
             from member in solution.Document.Objects.Forwards
-            where member.State?.RelevantId == solution.Id
+            where member.State is { RelevantId: var relevant } && relevant <= solution.Id
             from message in member.IterateOverAllMessages()
             select (Object: member, Message: message)).Strict());
 }
