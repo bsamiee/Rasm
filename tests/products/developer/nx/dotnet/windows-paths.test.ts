@@ -21,7 +21,7 @@ test('states posix roots, inputs, outputs, and edges for nested and parent-relat
             ...report({
                 'src/apps/App/App.csproj': {
                     publishable: true,
-                    versioned: true,
+                    version: '0.1.0',
                     platforms: ['macOS'],
                     inputs: ['build/Shared.props'],
                     bases: ['src/apps/App/bin', 'src/apps/App/obj'],

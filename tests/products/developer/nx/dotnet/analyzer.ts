@@ -15,7 +15,7 @@ const test = it
         const folder = join(workspace.root, '.stub', 'dotnet');
         const report = '.stub/report.json';
         workspace.write({ '.stub/dotnet/version': '10.0.100' });
-        Workspace.prependPath(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\n[ "$1" = build ] && exec /bin/echo ${folder}/MsbuildAnalyzer.dll\nexec /bin/cat ${report}` });
+        Workspace.prependPath(folder, { dotnet: `[ "$1" = --version ] && exec /bin/cat ${folder}/version\n[ "$1" = publish ] && /bin/mkdir -p "$4" && exec /usr/bin/touch "$4/MsbuildAnalyzer.dll"\nexec /bin/cat ${report}` });
         return { folder, report };
     })
     .extend('report', ({ analyzer }) => (stated: Record.ReadonlyRecord<string, Record.ReadonlyRecord<string, unknown> & { readonly evaluated?: Record.ReadonlyRecord<string, unknown> }>) => ({
@@ -33,7 +33,7 @@ const test = it
                 benchmarks: [],
                 packable: false,
                 publishable: false,
-                versioned: false,
+                version: null,
                 evaluated: { configuration: 'Debug', outputs: [], published: [], documents: [], packed: '', testFrameworks: [], ...evaluated },
                 declared: [],
                 references: [],

@@ -106,10 +106,11 @@ describe('inferred projects', () => {
                 executor: '@rasm/nx:upgrade',
                 options: {
                     commands: [
-                        { apply: ['cargo', 'dylint', 'upgrade', '--quiet'], cwd: '.' },
-                        { apply: ['cargo', 'upgrade', '--incompatible', 'allow'], preview: ['cargo', 'upgrade', '--incompatible', 'allow', '--dry-run'], cwd: '.' },
+                        { apply: ['cargo', 'dylint', 'upgrade', '--quiet', '--auto-correct'], cwd: '.' },
+                        { apply: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false'], preview: ['cargo', 'upgrade', '--incompatible', 'allow', '--ignore-rust-version', '--recursive=false', '--dry-run'], cwd: '.' },
                         { apply: ['cargo', 'update'], preview: ['cargo', 'update', '--dry-run'], cwd: '.' },
                     ],
+                    cacheCommands: [{ command: ['cargo', 'clean'], cwd: '.' }],
                 },
             },
             clean: { executor: '@rasm/nx:clean', options: { folders: [{ variable: 'DYLINT_HOME', directory: 'drivers' }] }, configurations: { cache: { cache: true } } },

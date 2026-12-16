@@ -206,7 +206,7 @@ class Workspace {
             NX_DAEMON: 'false',
             NX_TUI: 'false',
             ...NxWorkspace.isolatedDirectories(join(this.root, '.cache', 'nx')),
-            NUGET_PACKAGES: join(Option.match(Workspace.#scope, { onNone: () => workspaceRoot, onSome: ({ origin }) => origin.workspaceRoot }), '.cache', 'nuget', 'packages'),
+            NUGET_PACKAGES: join(Option.match(Workspace.#scope, { onNone: () => workspaceRoot, onSome: ({ origin }) => origin.workspaceRoot }), '.cache', '.build', 'nuget', 'packages'),
             FORCE_COLOR: '0',
             PATH: [join(this.root, 'node_modules/.bin'), ...Option.toArray(Record.get(inherited, 'PATH'))].join(delimiter),
             ...set,

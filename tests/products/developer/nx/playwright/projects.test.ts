@@ -74,8 +74,8 @@ describe('projects test joins', () => {
         const routed = await workspace.write(files).graph(plugin, { outputPath: '{workspaceRoot}/.artifacts/playwright/{projectName}' });
 
         expect(routed.nodes['web']?.data.targets?.['test']?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/playwright/web/test-results']);
-        expect(routed.nodes['web']?.data.targets?.['test']?.inputs).toContain(String.raw`!{workspaceRoot}/apps/\[web\]/routes/\[id\].media.js`);
-        expect(routed.nodes['web']?.data.targets?.['pack']?.inputs).toContain(String.raw`!{workspaceRoot}/apps/\[web\]/routes/\[id\].spec.js`);
+        expect(routed.nodes['web']?.data.targets?.['test']?.inputs).toContain(String.raw`!{projectRoot}/routes/\[id\].media.js`);
+        expect(routed.nodes['web']?.data.targets?.['pack']?.inputs).toContain(String.raw`!{projectRoot}/routes/\[id\].spec.js`);
     });
 
     it('honors custom test, pack, build, and clean target name options', async ({ workspace }) => {
@@ -123,7 +123,7 @@ describe('projects test joins', () => {
         };
 
         expect({ withConfig: planned('with-config'), withDep: planned('with-dep'), solo: planned('solo') }).toStrictEqual({
-            withConfig: { names: ['clean', 'test', 'test--playwright'], test: { executor: 'nx:noop' }, playwright: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/with-config' } } },
+            withConfig: { names: ['clean', 'test', 'test--playwright'], test: { executor: 'nx:noop', options: {} }, playwright: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/with-config' } } },
             withDep: { names: ['clean', 'test'], test: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/with-dep' } }, playwright: undefined },
             solo: { names: ['clean', 'test'], test: { executor: 'nx:run-commands', options: { command: 'npx playwright test --forbid-only', cwd: 'apps/solo' } }, playwright: undefined },
         });

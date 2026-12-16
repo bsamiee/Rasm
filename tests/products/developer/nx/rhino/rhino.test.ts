@@ -29,16 +29,16 @@ const csproj = ({ version, targetExt = '.rhp', extra = '' }: { readonly version?
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Workflow = Schema.Struct({ jobs: Schema.Struct({ packages: Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) }) }) });
+const Workflow = Schema.Struct({ jobs: Schema.Struct({ packages: Schema.Struct({ steps: Schema.Array(Schema.Struct({ run: Schema.optionalKey(Schema.String), with: Schema.optionalKey(Schema.Struct({ runs: Schema.optionalKey(Schema.String) })), env: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)) })) }) }) });
 const PublishOptions = Schema.Struct({ commands: Schema.Array(Schema.Union([Schema.String, Schema.Array(Schema.String)])), credentials: Schema.Array(Schema.String) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('Yak and Rhino target inference', () => {
     it.for([
-        { platforms: '<ItemGroup><SupportedPlatform Remove="@(SupportedPlatform)" /><SupportedPlatform Include="macOS" /></ItemGroup>', expected: 'mac', metadataPlatforms: ['darwin'] },
-        { platforms: '', expected: 'any', metadataPlatforms: undefined },
-    ])('derives Yak --platform ($expected) and metadata.platforms from MSBuild SupportedPlatform', async ({ platforms, expected, metadataPlatforms }, { workspace }) => {
+        { platforms: '<ItemGroup><SupportedPlatform Remove="@(SupportedPlatform)" /><SupportedPlatform Include="macOS" /></ItemGroup>', expected: 'mac' },
+        { platforms: '', expected: 'any' },
+    ])('derives Yak --platform ($expected) from MSBuild SupportedPlatform and leaves metadata.platforms to @rasm/nx-dotnet', async ({ platforms, expected }, { workspace }) => {
         host.platform = 'darwin';
         const graph = await workspace
             .write({ 'apps/Arches/Arches.csproj': csproj({ version: '0.1.0', extra: platforms }), 'libs/Plain/Plain.csproj': '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>\n' })
@@ -63,12 +63,12 @@ describe('Yak and Rhino target inference', () => {
         }).toStrictEqual({
             plainIgnored: false,
             technologies: ['rhino', 'yak'],
-            platforms: metadataPlatforms,
+            platforms: undefined,
             tags: ['release'],
             packPlatform: expected,
             packTech: ['yak'],
             installName: 'Arches',
-            publish: { commands: [['yak', 'push', '{args.file}']], credentials: ['YAK_TOKEN'] },
+            publish: { commands: ['YAK_TOKEN="$YAK_TOKEN" yak push {args.file}'], credentials: ['YAK_TOKEN'] },
             publishTech: ['yak'],
             hasAttach: true,
         });
@@ -101,7 +101,7 @@ describe('Yak and Rhino target inference', () => {
         const {
             jobs: { packages },
         } = await workflow.pipe(Effect.flatMap(Schema.decodeUnknownEffect(Workflow)), Effect.runPromise);
-        const publishing = packages.steps.filter(({ run }) => run !== undefined && /\bnx run-many --targets=nx-release-publish\b/v.test(run));
+        const publishing = packages.steps.filter((step) => /\bnx run-many --targets=nx-release-publish\b/v.test(step.run ?? step.with?.runs ?? ''));
         const graph = await workspace.write({ 'apps/Arches/Arches.csproj': csproj({ version: '0.1.0' }) }).graph(plugin);
         const { credentials } = Schema.decodeUnknownSync(PublishOptions)(graph.nodes['Arches']?.data.targets?.['nx-release-publish']?.options);
 

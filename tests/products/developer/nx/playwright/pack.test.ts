@@ -36,8 +36,8 @@ describe('pack of config projects whose own outputDir sits under outputPath', ()
         expect({
             succeeded: [tested.success, packed.success],
             packDependsOnTest: graph.nodes['e2e']?.data.targets?.['pack']?.dependsOn?.includes('test') ?? false,
-            packExcludesSpec: graph.nodes['e2e']?.data.targets?.['pack']?.inputs?.includes('!{workspaceRoot}/apps/e2e/smoke.spec.js') ?? false,
-            testExcludesMedia: graph.nodes['e2e']?.data.targets?.['test']?.inputs?.includes('!{workspaceRoot}/apps/e2e/store.media.js') ?? false,
+            packExcludesSpec: graph.nodes['e2e']?.data.targets?.['pack']?.inputs?.includes('!{projectRoot}/smoke.spec.js') ?? false,
+            testExcludesMedia: graph.nodes['e2e']?.data.targets?.['test']?.inputs?.includes('!{projectRoot}/store.media.js') ?? false,
             imagedByTest: before
                 .values()
                 .filter((file) => file.endsWith('.png'))

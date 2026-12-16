@@ -22,14 +22,14 @@ const cargoStub = ['root="${0%/*}/.."', String.raw`printf 'cargo %s\n' "$*" >> "
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('upgrade target', () => {
-    test('runs dylint upgrade first, cargo upgrade, and cargo update through @rasm/nx:upgrade', async ({ workspace }) => {
+    test('runs dylint upgrade first, cargo upgrade, cargo update, and cargo clean through @rasm/nx:upgrade', async ({ workspace }) => {
         const graph = await workspace.write(lintedWorkspace).graph(rust);
         Workspace.replacePath(join(workspace.root, '.bin'), { cargo: cargoStub });
 
         const { success } = await workspace.execute(upgrade, { graph, project: 'repo', target: 'upgrade' });
         const calls = readFileSync(join(workspace.root, 'calls.txt'), 'utf-8').trim().split('\n');
 
-        expect([graph.nodes['repo']?.data.targets?.['upgrade']?.executor, success, calls]).toStrictEqual(['@rasm/nx:upgrade', true, ['cargo dylint upgrade --quiet', 'cargo upgrade --incompatible allow', 'cargo update']]);
+        expect([graph.nodes['repo']?.data.targets?.['upgrade']?.executor, success, calls]).toStrictEqual(['@rasm/nx:upgrade', true, ['cargo dylint upgrade --quiet --auto-correct', 'cargo upgrade --incompatible allow --ignore-rust-version --recursive=false', 'cargo update', 'cargo clean']]);
     });
 
     test('omits dylint upgrade when the workspace declares no dylint libraries', async ({ workspace }) => {
@@ -39,7 +39,7 @@ describe('upgrade target', () => {
         const { success } = await workspace.execute(upgrade, { graph, project: 'repo', target: 'upgrade' });
         const calls = readFileSync(join(workspace.root, 'calls.txt'), 'utf-8').trim().split('\n');
 
-        expect([success, calls]).toStrictEqual([true, ['cargo upgrade --incompatible allow', 'cargo update']]);
+        expect([success, calls]).toStrictEqual([true, ['cargo upgrade --incompatible allow --ignore-rust-version --recursive=false', 'cargo update', 'cargo clean']]);
     });
 
     test('runs dry-run previews for cargo upgrade and update without running dylint upgrade', async ({ workspace }) => {
@@ -49,6 +49,6 @@ describe('upgrade target', () => {
         const { success } = await workspace.execute(upgrade, { graph, project: 'repo', target: 'upgrade' }, { dryRun: true });
         const calls = readFileSync(join(workspace.root, 'calls.txt'), 'utf-8').trim().split('\n');
 
-        expect([success, calls]).toStrictEqual([true, ['cargo upgrade --incompatible allow --dry-run', 'cargo update --dry-run']]);
+        expect([success, calls]).toStrictEqual([true, ['cargo upgrade --incompatible allow --ignore-rust-version --recursive=false --dry-run', 'cargo update --dry-run']]);
     });
 });

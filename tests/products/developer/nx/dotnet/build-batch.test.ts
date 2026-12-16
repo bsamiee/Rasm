@@ -127,7 +127,7 @@ describe('batch order', () => {
         const folder = scratch('dotnet-batches-');
         const graph = await workspace.write(declared({ a: ['b'], b: ['c'], c: [], d: [] })).graph({});
         Workspace.replacePath(folder, {
-            dotnet: `[ "$1" = --version ] && exec /bin/echo 10.0.100\ncase "$2" in *.csproj) exec /bin/echo MsbuildAnalyzer.dll ;; esac\n[ "$2" = results ] && exec /usr/bin/printf '{"projects":{},"batchErrors":""}'\necho $(/usr/bin/sed 's#.*/##' "\${2%/*}/projects") >> ${folder}/runs.log`,
+            dotnet: `[ "$1" = --version ] && exec /bin/echo 10.0.100\n[ "$1" = publish ] && /bin/mkdir -p "$4" && exec /usr/bin/touch "$4/MsbuildAnalyzer.dll"\n[ "$2" = results ] && exec /usr/bin/printf '{"projects":{},"batchErrors":""}'\necho $(/usr/bin/sed 's#.*/##' "\${2%/*}/projects") >> ${folder}/runs.log`,
         });
 
         await Array.fromAsync(

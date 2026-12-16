@@ -86,7 +86,7 @@ describe('bench inference', () => {
             parallelism: benchTarget?.parallelism,
             defaultConfiguration: benchTarget?.defaultConfiguration,
             configurations: Record.keys(benchTarget?.configurations ?? {}).toSorted(),
-        }).toStrictEqual({ plainBench: undefined, tags: [], host: undefined, executor: '@rasm/nx-cpp:bench', cache: undefined, parallelism: false, defaultConfiguration: 'release', configurations: ['paired', 'release', 'release-alt', 'smoke', 'update', 'update-force'] });
+        }).toStrictEqual({ plainBench: undefined, tags: ['bench:headless'], host: undefined, executor: '@rasm/nx-cpp:bench', cache: undefined, parallelism: false, defaultConfiguration: 'release', configurations: ['paired', 'release', 'release-alt', 'smoke', 'update', 'update-force'] });
 
         const release = await Workspace.targetOptions(runBench.options, { graph, project: 'kernel_bench', target: 'bench', configuration: 'release' });
 
@@ -130,7 +130,7 @@ describe('bench inference', () => {
             { hostPackages: { rhino_sdk_cpp: 'rhino' } },
         );
 
-        expect([graph.nodes['kernel_bench']?.data.tags, graph.nodes['kernel_bench']?.data.metadata?.['host']]).toStrictEqual([[], 'rhino']);
+        expect([graph.nodes['kernel_bench']?.data.tags, graph.nodes['kernel_bench']?.data.metadata?.['host']]).toStrictEqual([['bench:host'], 'rhino']);
     });
 
     it('falls back to member directory bench folder when options omit outputPath', async ({ workspace }) => {

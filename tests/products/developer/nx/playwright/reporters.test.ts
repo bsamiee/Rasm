@@ -64,7 +64,7 @@ describe('declared outputs of test', () => {
         const graph = await workspace.write({ 'apps/e2e/playwright.config.js': config('media', "[['html', { open: 'never' }], ['json'], ['junit']]") }).graph(plugin, routed);
         const target = graph.nodes['e2e']?.data.targets?.['test'];
 
-        expect(target).toHaveProperty(['options', 'env'], { PLAYWRIGHT_HTML_OUTPUT_DIR: '../../.artifacts/playwright/e2e/html' });
+        expect(target).toHaveProperty(['options', 'env'], { PLAYWRIGHT_OUTPUT_DIR: '../../.artifacts/playwright/e2e', PLAYWRIGHT_HTML_OUTPUT_DIR: '../../.artifacts/playwright/e2e/html' });
         expect(target?.outputs).toStrictEqual(['{workspaceRoot}/.artifacts/playwright/e2e/test-results', '{workspaceRoot}/.artifacts/playwright/e2e/html']);
     });
 });

@@ -82,7 +82,7 @@ describe('benchmark inference and execution', () => {
         const git = workspace.committed();
 
         expect(graph.nodes['bench_fixture']?.data).toMatchObject({
-            tags: [],
+            tags: ['bench:host'],
             metadata: { host: 'metal' },
             targets: {
                 bench: {
@@ -173,6 +173,6 @@ describe('benchmark inference and execution', () => {
     test('keeps ordinary unmanaged Cargo bench targets on the Cargo runner', async ({ workspace }) => {
         const graph = await workspace.write({ 'Cargo.toml': '[package]\nname = "legacy"\nedition = "2024"\npublish = false\n[[bench]]\nname = "kernel"\n', 'src/lib.rs': '', 'benches/kernel.rs': '' }).graph(rust);
 
-        expect(graph.nodes['legacy']?.data).toMatchObject({ tags: [], targets: { bench: { executor: '@rasm/nx-rust:cargo', options: { commands: [{ args: ['bench', '--locked', '--benches'] }] } } } });
+        expect(graph.nodes['legacy']?.data).toMatchObject({ tags: ['bench:headless'], targets: { bench: { executor: '@rasm/nx-rust:cargo', options: { commands: [{ args: ['bench', '--locked', '--benches'] }] } } } });
     });
 });

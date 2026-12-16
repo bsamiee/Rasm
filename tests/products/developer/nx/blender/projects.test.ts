@@ -103,7 +103,7 @@ describe('@rasm/nx-blender project inference', () => {
             metadata: probe?.metadata,
             release: probe?.release,
             targets: Record.keys(probe?.targets ?? {}).toSorted(),
-        }).toStrictEqual({ withoutSupportRelease: undefined, withoutSupportTargets: ['check', 'clean', 'pack'], tags: [], metadata: { technologies: ['blender'], host: 'blender' }, release: undefined, targets: ['bench', 'check', 'clean', 'pack', 'test-host'] });
+        }).toStrictEqual({ withoutSupportRelease: undefined, withoutSupportTargets: ['check', 'clean', 'pack'], tags: ['bench:host'], metadata: { technologies: ['blender'], host: 'blender' }, release: undefined, targets: ['bench', 'check', 'clean', 'pack', 'test-host'] });
         expect(probe?.targets?.['test-host']).toMatchObject({
             executor: '@rasm/nx-blender:test-host',
             cache: false,

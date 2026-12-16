@@ -42,7 +42,7 @@ describe('workspace root', () => {
         expect(after.nodes['repo']?.data.targets).toMatchObject({
             upgrade: {
                 executor: '@rasm/nx:upgrade',
-                inputs: [],
+                inputs: [{ externalDependencies: [] }],
                 metadata: { technologies: ['github-actions'] },
                 options: { commands: [{ apply: ['bash', '-c', expect.stringContaining('jactionlint update --apply'), 'actions', 'apply', file], preview: ['bash', '-c', expect.stringContaining('gh-actions-lock --no-narrow'), 'actions', 'preview', file] }] },
             },

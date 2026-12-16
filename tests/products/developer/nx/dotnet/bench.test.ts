@@ -86,15 +86,15 @@ describe('@rasm/nx-dotnet bench inference', () => {
             rhino: { tags: graph.nodes['Rhino']?.data.tags, host: hostOf('Rhino'), options: rhinoOptions, configs: Record.keys(graph.nodes['Rhino']?.data.targets?.['bench']?.configurations ?? {}).toSorted() },
         }).toMatchObject({
             core: {
-                tags: [],
+                tags: ['bench:headless'],
                 host: undefined,
                 executor: '@rasm/nx-dotnet:bench',
                 options: { project: 'benchmarks/Core/Core.csproj', configuration: 'Release', frameworks: ['net10.0'], outputDir: '.artifacts/dotnet/bench/Core' },
                 configs: ['analysis', 'paired', 'proxy', 'release', 'simd', 'smoke', 'trace', 'update', 'update-force'],
             },
-            metal: { tags: [], host: 'metal', options: { project: 'benchmarks/Metal/Metal.csproj', frameworks: ['net10.0'], outputDir: '.artifacts/dotnet/bench/Metal', benchHost: 'metal' }, configs: ['analysis', 'paired', 'proxy', 'release', 'smoke', 'trace', 'update', 'update-force'] },
+            metal: { tags: ['bench:host'], host: 'metal', options: { project: 'benchmarks/Metal/Metal.csproj', frameworks: ['net10.0'], outputDir: '.artifacts/dotnet/bench/Metal', benchHost: 'metal' }, configs: ['analysis', 'paired', 'proxy', 'release', 'smoke', 'trace', 'update', 'update-force'] },
             rhino: {
-                tags: [],
+                tags: ['bench:host'],
                 host: 'rhino',
                 options: { project: 'benchmarks/Rhino/Rhino.csproj', configuration: 'Headless', suite: 'Rhino', frameworks: ['net10.0'], outputDir: '.artifacts/dotnet/bench/Rhino', benchHost: 'rhino' },
                 configs: ['analysis', 'headless', 'interface', 'paired', 'proxy', 'smoke', 'trace', 'update', 'update-force'],

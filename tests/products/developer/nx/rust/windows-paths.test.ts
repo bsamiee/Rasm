@@ -32,7 +32,8 @@ describe('Windows path separators', () => {
 
         expect(Record.keys(graph.nodes).toSorted()).toStrictEqual(['api_checker_core', 'cli', 'core_kit', 'root']);
         expect(Workspace.unportable(graph)).toStrictEqual([]);
-        expect(graph.nodes['cli']?.data.release?.version?.versionActionsOptions).toStrictEqual({ workspace: 'rust/Cargo.toml', lock: 'rust/Cargo.lock' });
+        expect(graph.nodes['cli']?.data.release?.version?.versionActionsOptions).toStrictEqual({ workspace: 'rust/Cargo.toml' });
+        expect(graph.nodes['cli']?.data.namedInputs?.['default']).toContain('{workspaceRoot}/rust/Cargo.lock');
         expect(['root', 'cli', 'api_checker_core'].flatMap((project) => graph.dependencies[project] ?? [])).toStrictEqual([
             { source: 'root', target: 'core_kit', type: 'implicit' },
             { source: 'cli', target: 'core_kit', type: 'implicit' },

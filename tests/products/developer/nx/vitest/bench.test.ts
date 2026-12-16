@@ -30,7 +30,7 @@ describe('benchmark runs', () => {
     it('runs a real Vitest 5 benchmark file cleanly for a standalone project without unapproved tags', async ({ workspace }) => {
         const graph = await workspace.write({ ...ROOT, 'libs/a/package.json': '{"name":"a","type":"module"}', 'libs/a/vitest.config.ts': 'export default {};\n', 'libs/a/sum.bench.ts': BENCHMARK_FILE }).graph(plugin);
 
-        expect(graph.nodes['a']?.data.tags ?? []).toStrictEqual([]);
+        expect(graph.nodes['a']?.data.tags ?? []).toStrictEqual(['bench:headless', 'npm:public']);
         expect(graph.nodes['a']?.data.targets?.['test']).toBeUndefined();
         expect(graph.nodes['a']?.data.targets?.['bench']?.configurations).toMatchObject({ update: { updateBaseline: true }, 'update-force': { updateBaseline: true, forceBaselineReset: true }, smoke: { smoke: true }, paired: { paired: true } });
         await expect(workspace.execute(bench, { graph, project: 'a', target: 'bench' })).resolves.toMatchObject({ success: true });
@@ -49,8 +49,8 @@ describe('benchmark runs', () => {
             })
             .graph(plugin);
 
-        expect(graph.nodes['headless']?.data.tags ?? []).toStrictEqual([]);
-        expect(graph.nodes['host']?.data.tags ?? []).toStrictEqual([]);
+        expect(graph.nodes['headless']?.data.tags ?? []).toStrictEqual(['bench:headless', 'npm:public']);
+        expect(graph.nodes['host']?.data.tags ?? []).toStrictEqual(['bench:host', 'npm:public']);
         expect(graph.nodes['headless']?.data.targets?.['bench']?.options).not.toHaveProperty('ecosystem');
         expect(graph.nodes['host']?.data.targets?.['bench']?.options).toMatchObject({ ecosystem: 'fixture' });
     });
@@ -122,7 +122,7 @@ describe('benchmark runs', () => {
         const baselineHost = join(workspace.root, 'benchmarks/baselines/adobe', [platform, arch, availableParallelism()].join('-'));
         const task = { graph, project: 'adobe-suite', target: 'bench' };
 
-        expect(graph.nodes['adobe-suite']?.data.tags ?? []).toStrictEqual([]);
+        expect(graph.nodes['adobe-suite']?.data.tags ?? []).toStrictEqual(['bench:host', 'npm:public']);
         expect(graph.nodes['adobe-suite']?.data.targets?.['bench']?.options).toMatchObject({ ecosystem: 'adobe' });
         await expect(workspace.execute(bench, { ...task, configuration: 'smoke' })).resolves.toMatchObject({ success: true });
         await expect(workspace.execute(bench, task, { rounds: 1 })).rejects.toSatisfy(refused(/committed count baseline, run -c update/v));

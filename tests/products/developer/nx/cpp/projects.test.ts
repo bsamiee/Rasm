@@ -207,7 +207,7 @@ describe('graph cache', () => {
         chdir(join(workspace.root, 'libs'));
 
         const graph = await configuredGraph(workspace);
-        const records = readdirSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'cpp', hashArray(['.'])));
+        const records = readdirSync(join(workspaceDataDirectoryForWorkspace(workspace.root), 'cpp', hashArray([workspace.root])));
 
         expect([graph.nodes['fixture_tool']?.data.namedInputs?.['default']?.[0], records.length]).toStrictEqual(['{projectRoot}/main.cpp', 1]);
     });
@@ -224,16 +224,20 @@ describe('graph cache', () => {
         const first = await configuredGraph(workspace.write({ ...tree, 'CMakePresets.json': envPresets }));
         vi.stubEnv('FIXTURE_VARIANT', 'two');
         const second = await configuredGraph(workspace);
-        const recordFolder = join(workspaceDataDirectoryForWorkspace(workspace.root), 'cpp', hashArray(['.']));
+        const recordFolder = join(workspaceDataDirectoryForWorkspace(workspace.root), 'cpp', hashArray([workspace.root]));
         const beforePrune = readdirSync(recordFolder).length;
 
         workspace.write({ 'CMakePresets.json': Formatter.formatJson({ version: 10, configurePresets: [{ name: 'variant', generator: 'Ninja', binaryDir: '${sourceDir}/build/${presetName}-$env{FIXTURE_VARIANT}' }] }) });
+        const orphaned = await workspace.graph(cpp);
+        const whileBuilt = readdirSync(recordFolder).length;
+        rmSync(join(workspace.root, 'build/temporary'), { recursive: true });
         await workspace.graph(cpp);
         const afterPrune = readdirSync(recordFolder).length;
 
         await expect(Workspace.targetOptions(runCmake.options, { graph: first, project: 'fixture_tool', target: 'build', configuration: 'variant' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-one/libs/tool/fixture_tool']);
         await expect(Workspace.targetOptions(runCmake.options, { graph: second, project: 'fixture_tool', target: 'build', configuration: 'variant' }).then(({ outputs }) => outputs)).resolves.toStrictEqual(['build/variant-two/libs/tool/fixture_tool']);
-        expect([beforePrune, afterPrune]).toStrictEqual([3, 2]);
+        expect(Record.values(orphaned.nodes).flatMap(({ data }) => data.targets?.['clean']?.options?.patterns ?? [])).toContain('build/temporary');
+        expect([beforePrune, whileBuilt, afterPrune]).toStrictEqual([3, 3, 2]);
     });
 
     it('serves the graph with no process while nothing cmake read changes, and reads the reply of the next configure once a list file changes', async ({ workspace }) => {
