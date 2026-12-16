@@ -165,6 +165,7 @@ dotnet_diagnostic.MA0245.severity = none # Every remedy the rule names is a supp
 # Comments belong to the prose checker, and code files hold no XML documentation
 dotnet_diagnostic.MA0026.severity = none
 dotnet_diagnostic.MA0154.severity = none
+dotnet_diagnostic.MA0157.severity = none # `MA0156` owns the `Async` suffix of async streams, as `ReadAllAsync` takes it
 dotnet_diagnostic.MA0177.severity = none
 dotnet_diagnostic.MA0196.severity = none
 dotnet_diagnostic.MA0197.severity = none
