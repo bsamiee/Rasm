@@ -1,0 +1,214 @@
+using System.Text;
+using LinqToDB;
+using LinqToDB.Async;
+using LinqToDB.Data;
+using LinqToDB.DataProvider;
+using LinqToDB.DataProvider.ClickHouse;
+using LinqToDB.Mapping;
+using LinqToDB.SqlQuery;
+using NodaTime;
+using Rasm.Data.Records;
+using Rasm.Traversals;
+
+namespace Rasm.Data.Server.ClickHouse;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+[Table("tables", Database = "system")]
+internal sealed record SystemTable(
+    [property: Column("database")] string Database,
+    [property: Column("name")] string Name,
+    [property: Column("engine_full")] string EngineFull) {
+    internal bool Declares(string clauses, params Seq<string> following)
+        => EngineFull == clauses || following.Exists(clause => EngineFull.StartsWith($"{clauses} {clause} ", StringComparison.Ordinal));
+}
+
+[Table("columns", Database = "system")]
+internal sealed record SystemColumn(
+    [property: Column("database")] string Database,
+    [property: Column("table")] string Table,
+    [property: Column("name")] string Name,
+    [property: Column("type")] string Type,
+    [property: Column("default_kind")] string DefaultKind,
+    [property: Column("default_expression")] string DefaultExpression,
+    [property: Column("compression_codec")] string Codec);
+
+internal sealed record DeclaredTable(string Name, Seq<(string Name, string Definition)> Columns, TableLayout Layout, Option<string> RenamedFrom,
+    Seq<(string From, string To)> RenamedColumns, Seq<string> DroppedColumns, Seq<string> RetypedColumns) {
+
+    // --- [STATEMENTS]
+
+    internal string Temporary(string name) => $"CREATE TEMPORARY TABLE {ClickHouseTypes.Quoted(name)} ({Listed})";
+
+    private string Listed => string.Join(", ", Columns.Map(static column => $"{ClickHouseTypes.Quoted(column.Name)} {column.Definition}"));
+
+    // --- [STEPS]
+
+    internal Seq<SchemaStep> Steps(Seq<SystemTable> tables, Seq<SystemColumn> columns, Seq<SystemColumn> declared, string structure, string clauses)
+        => (tables.Find(table => table.Name == Name) || RenamedFrom.Bind(former => tables.Find(table => table.Name == former))).Match(
+            Some: live => Altered(live, columns.Filter(column => column.Table == live.Name), declared, structure, clauses),
+            None: () => [new SchemaStep.Create(Name, $"CREATE TABLE {ClickHouseTypes.Quoted(Name)} ({Listed}) ENGINE = {Layout.Clauses}")]);
+
+    private Seq<SchemaStep> Altered(SystemTable live, Seq<SystemColumn> columns, Seq<SystemColumn> declared, string structure, string clauses) {
+        string table = ClickHouseTypes.Quoted(Name);
+        Func<string, SchemaStep> altered = change => new SchemaStep.Alter(Name, $"ALTER TABLE {table} {change}");
+        Seq<(string From, SystemColumn Column)> present = columns.Map(column => (
+            From: column.Name,
+            Column: column with {
+                Name = RenamedColumns
+                    .Find(pair => pair.From == column.Name && !columns.Exists(held => held.Name == pair.To))
+                    .Map(static pair => pair.To)
+                    .IfNone(column.Name),
+            }));
+        Seq<(SystemColumn Declared, string From, SystemColumn Live)> shared = declared.Choose(wanted => present
+            .Find(held => held.Column.Name == wanted.Name)
+            .Map(held => (wanted, held.From, held.Column)));
+        Seq<SchemaStep> hazards = present
+                .Filter(held => !declared.Exists(wanted => wanted.Name == held.Column.Name) && !DroppedColumns.Exists(name => name == held.From))
+                .Map(SchemaStep (held) => new SchemaStep.Hazard(Name, held.From))
+            + shared
+                .Filter(pair => pair.Declared.Type != pair.Live.Type && !RetypedColumns.Exists(name => name == pair.Declared.Name))
+                .Map(SchemaStep (pair) => new SchemaStep.Hazard(Name, pair.Declared.Name));
+        Seq<SchemaStep> renamed = live.Name == Name ? [] : [new SchemaStep.Alter(Name, $"RENAME TABLE {ClickHouseTypes.Quoted(live.Name)} TO {table}")];
+        return hazards + renamed + ((Same: live.Declares(clauses, "SETTINGS"), Structured: live.Declares(structure, "TTL", "SETTINGS")) switch {
+            (false, false) => Rebuilt(table, shared.Map(static pair => (pair.Declared, pair.From))),
+            (var same, _) => present
+                    .Filter(static held => held.From != held.Column.Name)
+                    .Map(held => altered($"RENAME COLUMN {ClickHouseTypes.Quoted(held.From)} TO {ClickHouseTypes.Quoted(held.Column.Name)}"))
+                + Columns
+                    .Filter(column => !present.Exists(held => held.Column.Name == column.Name))
+                    .Map(column => altered($"ADD COLUMN {ClickHouseTypes.Quoted(column.Name)} {column.Definition}"))
+                + shared.Bind(pair => Changed(table, altered, pair.Declared, pair.Live))
+                + (same ? [] : Seq(altered(Layout.Ttl.Match(Some: static ttl => $"MODIFY TTL {ttl}", None: static () => "REMOVE TTL"))))
+                + present
+                    .Filter(held => DroppedColumns.Exists(name => name == held.From) && !declared.Exists(wanted => wanted.Name == held.Column.Name))
+                    .Map(held => altered($"DROP COLUMN {ClickHouseTypes.Quoted(held.From)}")),
+        });
+    }
+
+    private Seq<SchemaStep> Rebuilt(string table, Seq<(SystemColumn Declared, string From)> shared) {
+        string rebuilt = ClickHouseTypes.Quoted($"{Name}_rebuild");
+        Seq<(string To, string From)> carried = shared
+            .Filter(static pair => pair.Declared.DefaultKind is not ("MATERIALIZED" or "ALIAS"))
+            .Map(static pair => (ClickHouseTypes.Quoted(pair.Declared.Name), ClickHouseTypes.Quoted(pair.From)));
+        return [
+            new SchemaStep.Rebuild(Name, [
+                $"CREATE OR REPLACE TABLE {rebuilt} ({Listed}) ENGINE = {Layout.Clauses}",
+                $"INSERT INTO {rebuilt} ({string.Join(", ", carried.Map(static pair => pair.To))}) SELECT {string.Join(", ", carried.Map(static pair => pair.From))} FROM {table}",
+                $"EXCHANGE TABLES {rebuilt} AND {table}",
+                $"DROP TABLE {rebuilt}",
+            ]),
+        ];
+    }
+
+    private Seq<SchemaStep> Changed(string table, Func<string, SchemaStep> altered, SystemColumn declared, SystemColumn live) {
+        string column = $"MODIFY COLUMN {ClickHouseTypes.Quoted(declared.Name)}";
+        return Seq(
+                (
+                    Differs: declared.Type != live.Type && RetypedColumns.Exists(name => name == declared.Name),
+                    Step: (SchemaStep)new SchemaStep.Rebuild(Name, [$"ALTER TABLE {table} {column} {declared.Type}"])),
+                (
+                    Differs: (declared.DefaultKind, declared.DefaultExpression) != (live.DefaultKind, live.DefaultExpression),
+                    Step: altered(declared.DefaultKind is "" ? $"{column} REMOVE {live.DefaultKind}" : $"{column} {declared.DefaultKind} {declared.DefaultExpression}")),
+                (Differs: declared.Codec != live.Codec, Step: altered(declared.Codec is "" ? $"{column} REMOVE CODEC" : $"{column} {declared.Codec}")))
+            .Filter(static change => change.Differs)
+            .Map(static change => change.Step);
+    }
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+file sealed class TableReader(ClickHouseDatabase database) : EntityReader<(Seq<SchemaStep> Hazards, Option<DeclaredTable> Table)> {
+    public override (Seq<SchemaStep> Hazards, Option<DeclaredTable> Table) Read<T>(Seq<SchemaSpec<T>> specs, Seq<Retirement<T>> retirements) {
+        EntityDescriptor entity = database.Mapping.GetEntityDescriptor(typeof(T));
+        Option<TableLayout> layout = database.Layouts.Find(typeof(T));
+        Seq<(string Spec, Option<(string Member, string Clause)> Default)> stated = specs.Map(static spec => (spec.Name, spec switch {
+            SchemaSpec<T>.Default { Column: var column, Expression: var expression } => Some((column.MemberName, $"DEFAULT {expression}")),
+            SchemaSpec<T>.Computed { Column: var column, Expression: var expression } => Some((column.MemberName, $"ALIAS {expression}")),
+            SchemaSpec<T>.Stored { Column: var column, Expression: var expression } => Some((column.MemberName, $"MATERIALIZED {expression}")),
+            SchemaSpec<T>.Index or SchemaSpec<T>.TemporalUnique or SchemaSpec<T>.Bm25 or SchemaSpec<T>.Vector or SchemaSpec<T>.Check or SchemaSpec<T>.ForeignKey => None,
+        }));
+        Seq<(string Name, Fin<string> Definition)> columns = toSeq(entity.Columns).Map(column => (column.ColumnName, ClickHouseTypes.Named(database.Mapping, column).Map(type => string.Join(' ', Seq(
+            Some(type),
+            stated.Choose(static row => row.Default).Find(held => held.Member == column.MemberName).Map(static held => held.Clause),
+            layout.Bind(held => held.Codecs.Find(column.ColumnName)).Map(static codec => codec switch {
+                ColumnCodec.DoubleDelta => "CODEC(DoubleDelta, ZSTD)",
+                ColumnCodec.Gorilla => "CODEC(Gorilla)",
+                ColumnCodec.Delta => "CODEC(Delta, ZSTD)",
+                ColumnCodec.Zstd => "CODEC(ZSTD)",
+                ColumnCodec.Lz4 => "CODEC(LZ4)",
+            })).Somes()))));
+        Seq<SchemaStep> hazards = ((layout.IsNone ? Seq(typeof(T).Name) : [])
+                + stated.Filter(static row => row.Default.IsNone).Map(static row => row.Spec)
+                + columns.Filter(static column => column.Definition.IsFail).Map(static column => column.Name))
+            .Map(SchemaStep (reason) => new SchemaStep.Hazard(entity.TableName, reason));
+        Func<ColumnRef<T>, Option<string>> named = column => Optional(entity[column.MemberName]).Map(static held => held.ColumnName);
+        return (hazards, layout.Filter(_ => hazards.IsEmpty).Map(held => new DeclaredTable(
+            entity.TableName,
+            columns.Choose(static column => column.Definition.ToOption().Map(definition => (column.Name, definition))),
+            held,
+            retirements.Choose(static retirement => retirement is Retirement<T>.RenamedTable { From: var former } ? Some(former) : None).Head,
+            retirements.Choose(retirement => retirement is Retirement<T>.RenamedColumn { From: var former, To: var column } ? named(column).Map(name => (former, name)) : None),
+            retirements.Choose(static retirement => retirement is Retirement<T>.DroppedColumn { Column: var column } ? Some(column) : None),
+            retirements.Choose(retirement => retirement is Retirement<T>.RetypedColumn { Column: var column } ? named(column) : None))));
+    }
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+internal static class ClickHouseTypes {
+    internal static IDataProvider Provider { get; } = ClickHouseTools.GetDataProvider(ClickHouseProvider.ClickHouseDriver);
+
+    internal static MappingSchema Schema { get; } = Seq(
+            Scalar<DateTime>(DataType.DateTime64, "DateTime64(7, 'UTC')"),
+            Scalar<DateTimeOffset>(DataType.DateTime64, "DateTime64(7, 'UTC')"),
+            Scalar<float[]>(DataType.Vector32, "Array(Float32)"),
+            Stored(DataType.DateTime64, "DateTime64(7, 'UTC')", static (Instant at) => at.ToDateTimeUtc(), static (DateTime read) => Instant.FromDateTimeUtc(DateTime.SpecifyKind(read, DateTimeKind.Utc))),
+            Stored(DataType.Date32, "Date32", static (LocalDate date) => date.ToDateOnly(), static (DateTime read) => LocalDate.FromDateTime(read)),
+            Stored(DataType.Int64, "Int64", static (NodaTime.Duration span) => span.ToInt64Nanoseconds(), static (long read) => NodaTime.Duration.FromNanoseconds(read)),
+            Stored(DataType.Vector32, "Array(Float32)", static (ReadOnlyMemory<float> vector) => vector.ToArray(), static (float[] read) => new ReadOnlyMemory<float>(read)))
+        .Fold(new MappingSchema(), static (schema, register) => register(schema));
+
+    internal static string Quoted(string name) => $"`{name.Replace(@"\", @"\\", StringComparison.Ordinal).Replace("`", @"\`", StringComparison.Ordinal)}`";
+
+    internal static Fin<string> Named(MappingSchema mapping, ColumnDescriptor column)
+        => Try.lift(() => Provider.CreateSqlBuilder(mapping, new DataOptions()).BuildDataType(new StringBuilder(), column.GetDbDataType(completeDataType: true)).ToString())
+            .Run()
+            .Map(type => column is { DbType: null, CanBeNull: true } && column.GetDbDataType(completeDataType: true).DataType is not (DataType.Json or DataType.Vector32)
+                ? $"Nullable({type})"
+                : type);
+
+    private static Func<MappingSchema, MappingSchema> Scalar<TValue>(DataType kind, string name)
+        => schema => fun(() => schema.AddScalarType(typeof(TValue), new SqlDataType(kind, typeof(TValue), name)))().Return(() => schema);
+
+    private static Func<MappingSchema, MappingSchema> Stored<TValue, TBound, TRead>(DataType kind, string name, Func<TValue, TBound> bind, Func<TRead, TValue> read)
+        => schema => Scalar<TValue>(kind, name)(schema).SetConverter(read).SetConverter<TValue, DataParameter>(value => new DataParameter(name: null, bind(value), kind));
+}
+
+internal static class ClickHouseSchema {
+    private const string Statement = "CREATE TABLE t (`c` UInt8) ENGINE = ";
+
+    internal static IO<Seq<SchemaStep>> Planned(ClickHouseDatabase database, DataConnection session)
+        => from run in IO.lift(static () => Guid.CreateVersion7())
+           let entities = database.Schema.ToSeq().Bind(schema => schema.Entities(new TableReader(database))).Strict()
+           from declared in entities.Choose(static entity => entity.Table).MapM(table =>
+               from created in IO.liftAsync(env => session.ExecuteAsync(table.Temporary($"{table.Name}_{run:N}"), env.Token))
+               from structure in Canonical(session, table.Layout.Structure)
+               from clauses in Canonical(session, table.Layout.Clauses)
+               select (Table: table, Temporary: $"{table.Name}_{run:N}", Structure: structure, Clauses: clauses))
+           from tables in IO.liftAsync(env => session.GetTable<SystemTable>().Where(static table => table.Database == Sql.Expr<string>("currentDatabase()")).ToArrayAsync(env.Token))
+           from columns in IO.liftAsync(env => session
+               .GetTable<SystemColumn>()
+               .Where(static column => column.Database == "" || column.Database == Sql.Expr<string>("currentDatabase()"))
+               .ToArrayAsync(env.Token))
+           select entities.Bind(static entity => entity.Hazards)
+               + declared.Bind(row => row.Table.Steps(toSeq(tables), toSeq(columns), toSeq(columns).Filter(column => column.Table == row.Temporary), row.Structure, row.Clauses))
+               + database.Schema
+                   .ToSeq()
+                   .Bind(static schema => schema.RetiredTables)
+                   .Filter(name => tables.Any(table => table.Name == name))
+                   .Map(SchemaStep (name) => new SchemaStep.Alter(name, $"DROP TABLE {ClickHouseTypes.Quoted(name)}"));
+
+    private static IO<string> Canonical(DataConnection session, string clauses)
+        => IO.liftAsync(env => session.SelectAsync(() => Sql.Expr<string>($"formatQuerySingleLine({Statement + clauses})"), env.Token)).Map(static text => text[Statement.Length..]);
+}

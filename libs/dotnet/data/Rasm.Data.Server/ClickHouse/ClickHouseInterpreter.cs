@@ -1,0 +1,144 @@
+using ClickHouse.Driver;
+using ClickHouse.Driver.ADO;
+using ClickHouse.Driver.Copy;
+using ClickHouse.Driver.Tcp;
+using LinqToDB;
+using LinqToDB.Data;
+using LinqToDB.Interceptors;
+using LinqToDB.Mapping;
+using NodaTime;
+using Rasm.Data.Records;
+using Rasm.Traversals;
+
+namespace Rasm.Data.Server.ClickHouse;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+internal sealed record ClickHouseDatabase(ClickHouseDataSource Source, MappingSchema Mapping, Option<StoreSchema> Schema, HashMap<Type, TableLayout> Layouts) {
+    private readonly DataOptions _rows = new DataOptions()
+        .UseMappingSchema(Mapping)
+        .UseInterceptor(new ServerFaults())
+        .UseConnectionFactory(ClickHouseTypes.Provider, _ => Source.CreateConnection());
+
+    internal IO<DataConnection> Rows => IO.lift(() => new DataConnection(_rows));
+
+    internal IO<DataConnection> Session
+        => IO.lift(() => new DataConnection(new DataOptions()
+            .UseMappingSchema(Mapping)
+            .UseInterceptor(new ServerFaults())
+            .UseConnection(ClickHouseTypes.Provider, new ClickHouseConnection(new ClickHouseClientSettings(Source.Settings) { UseSession = true }), disposeConnection: true)));
+}
+
+internal abstract record PendingRows {
+    internal abstract IO<long> Copied(DataConnection connection);
+}
+
+internal sealed record PendingRows<T>(Seq<T> Rows) : PendingRows where T : class {
+    internal override IO<long> Copied(DataConnection connection)
+        => IO.liftAsync(env => connection.BulkCopyAsync(Rows, env.Token)).MapFail(static error => ClickHouseInterpreter.Faulted(typeof(T), error)).Map(static copied => copied.RowsCopied);
+}
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+file sealed class ServerFaults : ExceptionInterceptor {
+    public override void ProcessException(ExceptionEventData eventData, Exception exception) => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), Error.New(exception)).Throw();
+}
+
+internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase database, Option<(DataConnection Rows, Atom<HashMap<Type, PendingRows>> Pending)> batch) : StoreInterpreter(now) {
+
+    // --- [LIFECYCLE]
+
+    internal ClickHouseDatabase Database => database;
+
+    protected override MappingSchema Mapping => database.Mapping;
+
+    public override ValueTask DisposeAsync() => batch.IsSome ? base.DisposeAsync() : database.Source.DisposeAsync();
+
+    internal static IO<IO<TResult>> Ran<TResult>(IO<DataConnection> open, Func<DataConnection, IO<TResult>> run) => useAsync(open).Bind(run).Bracket().Map(static value => IO.pure(value));
+
+    // --- [SCOPES]
+
+    protected override Fin<Unit> Accepts(Scope scope)
+        => scope switch {
+            Scope.Batch => unit,
+            Scope.ReadTransaction or Scope.WriteTransaction => base.Accepts(scope),
+        };
+
+    protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
+        => scope switch {
+            Scope.Batch => (from rows in useAsync(database.Rows)
+                            from pending in IO.lift(static () => Atom(HashMap<Type, PendingRows>()))
+                            from read in IO.lift(() => plan(new ClickHouseInterpreter(Now, database, (rows, pending)))).Flatten()
+                            from copied in toSeq(pending.Value.Values).MapM(held => held.Copied(rows))
+                            from value in read
+                            select value).Bracket(),
+            Scope.ReadTransaction or Scope.WriteTransaction => base.RunScope(scope, plan),
+        };
+
+    // --- [ROWS]
+
+    protected override Fin<IO<DataConnection>> Connection(Option<Scope> scope) => batch.Match(Some: static held => IO.pure(held.Rows), None: () => database.Rows);
+
+    protected override Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
+        => mode switch {
+            WriteMode.Insert or WriteMode.BulkCopy => batch.Match(
+                Some: held => held.Pending
+                    .SwapIO(pending => pending.AddOrUpdate(
+                        typeof(TRow),
+                        waiting => new PendingRows<TRow>(((PendingRows<TRow>)waiting).Rows + rows),
+                        new PendingRows<TRow>(rows)))
+                    .Map(_ => IO.pure((long)rows.Count)),
+                None: () => Ran(database.Rows, new PendingRows<TRow>(rows).Copied)),
+            WriteMode.Update or WriteMode.Upsert or WriteMode.Delete or WriteMode.Merge => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Row: typeof(TRow), Mode: mode)),
+        };
+
+    protected override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
+        => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Row: typeof(TRow), Hook: nameof(UpdateRows)));
+
+    protected override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
+        => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Row: typeof(TRow), Hook: nameof(DeleteRows)));
+
+    protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
+        => Ran(database.Session, session => ClickHouseSchema.Planned(database, session).Bind(steps => (
+            Idle: mode is SchemaMode.PlanOnly || steps.IsEmpty,
+            Blocked: steps.Exists(step => step is SchemaStep.Hazard || (step is SchemaStep.Rebuild && mode is SchemaMode.ApplySafe))) switch {
+                (true, _) => IO.pure(steps),
+                (false, true) => IO.fail<Seq<SchemaStep>>(Fault.Of(DataReason.SchemaBlocked, steps)),
+                (false, false) => steps
+                    .Bind(static step => step switch {
+                        SchemaStep.Create { Sql: var statement } => Seq(statement),
+                        SchemaStep.Alter { Sql: var statement } => Seq(statement),
+                        SchemaStep.Rebuild { Sql: var statements } => statements,
+                        SchemaStep.Hazard => [],
+                    })
+                    .MapM(statement => IO.liftAsync(env => session.ExecuteAsync(statement, env.Token)))
+                    .Map(_ => steps),
+            }));
+
+    // --- [FAULTS]
+
+    internal static Error Faulted(object subject, Error error)
+        => (error.Is(Errors.TimedOut) ? Some<Exception>(new TimeoutException()) : error.Exception)
+            .Bind(static Option<(DataReason Reason, Option<int> Row)> (thrown) => thrown switch {
+                ClickHouseServerException { ErrorCode: var code } => ((ClickHouseErrorCode)code switch {
+                    ClickHouseErrorCode.UnknownTable or ClickHouseErrorCode.TableIsDropped or ClickHouseErrorCode.UnknownDatabase or ClickHouseErrorCode.NoSuchColumnInTable
+                        or ClickHouseErrorCode.UnknownIdentifier => DataReason.SchemaBlocked,
+                    ClickHouseErrorCode.AccessDenied or ClickHouseErrorCode.AuthenticationFailed or ClickHouseErrorCode.UnknownUser or ClickHouseErrorCode.WrongPassword
+                        or ClickHouseErrorCode.RequiredPassword or ClickHouseErrorCode.IpAddressNotAllowed or ClickHouseErrorCode.ReadOnly => DataReason.AccessDenied,
+                    ClickHouseErrorCode.TooManySimultaneousQueries or ClickHouseErrorCode.TooManyParts or ClickHouseErrorCode.ServerOverloaded => DataReason.Throttled,
+                    ClickHouseErrorCode.MemoryLimitExceeded or ClickHouseErrorCode.TimeoutExceeded or ClickHouseErrorCode.TooSlow or ClickHouseErrorCode.SocketTimeout
+                        or ClickHouseErrorCode.NetworkError or ClickHouseErrorCode.NoFreeConnection or ClickHouseErrorCode.AllConnectionTriesFailed or ClickHouseErrorCode.Aborted
+                        or ClickHouseErrorCode.TableIsReadOnly or ClickHouseErrorCode.SessionIsLocked or ClickHouseErrorCode.QueryWasCancelled or ClickHouseErrorCode.KeeperException
+                        => DataReason.Unavailable,
+                    ClickHouseErrorCode.TableAlreadyExists or ClickHouseErrorCode.DatabaseAlreadyExists => DataReason.Taken,
+                    ClickHouseErrorCode.NotImplemented => DataReason.Unsupported,
+                    _ => DataReason.Invalid,
+                }, Option<int>.None),
+                ClickHouseBulkCopySerializationException { RowIndex: var row } => (DataReason.Invalid, Some(row)),
+                HttpRequestException or TimeoutException => (DataReason.Unavailable, Option<int>.None),
+                LinqToDBException => (DataReason.Invalid, Option<int>.None),
+                _ => None,
+            })
+            .Map<Error>(held => Fault.Of(held.Reason, subject, held.Row, error))
+            .IfNone(error);
+}
