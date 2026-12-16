@@ -266,23 +266,11 @@ public static partial class Scene {
                     doc.AnimationProperties = animation;
                 }
 
-                Command.EndCommand += SceneSaved;
-                Require(RhinoApp.RunScript(doc.RuntimeSerialNumber, $"_-SaveAs \"{scene}\" _Enter", echo: true), "Rhino refused the save macro");
+                Require(doc.SaveAs(scene), $"Rhino refused to save {scene}");
+                RhinoApp.Idle += Send;
             } catch (Exception error) when (HostFailure(error)) {
                 Published(error.ToString());
             }
-        }
-
-        void SceneSaved(object? sender, CommandEventArgs args) {
-            if (args.CommandEnglishName is not nameof(RhinoDoc.SaveAs))
-                return;
-            Command.EndCommand -= SceneSaved;
-            if (args.CommandResult is not Result.Success) {
-                Published($"Rhino returned {args.CommandResult} saving {scene}.");
-                return;
-            }
-
-            RhinoApp.Idle += Send;
         }
 
         void Send(object? sender, EventArgs args) {
@@ -364,8 +352,8 @@ public static partial class Scene {
             string icon = shell.GetCustomAttributes<PlugInDescriptionAttribute>().Single(static item => item.DescriptionType is DescriptionType.Icon).Value;
             int[] sizes = [16, 24, 32, 48, 256];
             System.Array.ForEach(sizes, size => {
-                using Bitmap bitmap = DrawingUtilities.LoadBitmapWithScaleDown(icon, size, shell);
-                Require(bitmap.Size == new Size(size, size) && Enumerable.Range(0, size * size).Any(pixel => bitmap.GetPixel(pixel % size, pixel / size).A > 0),
+                using Bitmap? loaded = DrawingUtilities.LoadBitmapWithScaleDown(icon, size, shell);
+                Require(loaded is { } bitmap && bitmap.Size == new Size(size, size) && Enumerable.Range(0, size * size).Any(pixel => bitmap.GetPixel(pixel % size, pixel / size).A > 0),
                     string.Create(CultureInfo.InvariantCulture, $"Invisible Yak icon at {size}px"));
             });
         }
@@ -501,7 +489,8 @@ public static partial class Scene {
         _ = Flush(nint.Zero);
     }
 
-    private static string[] LoadedRhinoLibraries() => [.. Enumerable.Range(0, checked((int)ImageCount()))
+    private static string[] LoadedRhinoLibraries()
+        => [.. Enumerable.Range(0, checked((int)ImageCount()))
         .Select(static index => Marshal.PtrToStringUTF8(ImageName((uint)index)))
         .OfType<string>()
         .Where(static path => string.Equals(Path.GetFileName(path), NativeRhino, StringComparison.Ordinal))];

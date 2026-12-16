@@ -47,7 +47,7 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         string[] images = [.. Directory.EnumerateFiles(root).Where(static path => Path.GetExtension(path) is ".png" or ".exr")];
         Assert.Equal(phases.Length * 2, images.Length);
         ProcessStartInfo probe = Desktop.StartInfo("uv", [
-            "run", "--isolated", "--locked", "--only-group", "media", "python", "-E", Path.Combine(AppContext.BaseDirectory, "rendered_frames.py"), "--artifacts", Desktop.Frames,
+            "run", "--isolated", "--locked", "--only-group", "media", "python", "-E", Path.Combine(AppContext.BaseDirectory, "rendered_frames.py"), "--artifacts", Desktop.FrameArtifacts,
             .. phases.SelectMany((phase, frame) => new[] {
                 "--frame", Image(frame, ".png"), Image(frame, ".exr"),
                 Path.Combine(root, string.Create(CultureInfo.InvariantCulture, $"{mode}.{frame}.rgba")), phase,
@@ -56,7 +56,8 @@ public sealed class InstalledTests(ITestOutputHelper output) {
         output.WriteLine(await Desktop.CheckedAsync(probe, cancellation));
         return images;
 
-        string Image(int frame, string extension) => Assert.Single(images, path =>
+        string Image(int frame, string extension)
+            => Assert.Single(images, path =>
             Path.GetFileName(path).StartsWith(scene + "_", StringComparison.Ordinal) && path.EndsWith(extension, StringComparison.Ordinal)
             && int.TryParse(Path.GetFileNameWithoutExtension(path).Split('.')[^1], NumberStyles.None, CultureInfo.InvariantCulture, out int number) && frame == number);
     }

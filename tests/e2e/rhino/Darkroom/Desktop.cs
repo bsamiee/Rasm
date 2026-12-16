@@ -6,7 +6,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
-using NodaTime;
 using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
@@ -22,16 +21,7 @@ internal sealed class Desktop : IDisposable {
 
     // --- [PROFILE]
 
-    private const string Queue = "renders";
     private static readonly StoreCodec<JsonElement> s_record = (JsonTypeInfo<JsonElement>)JsonSerializerOptions.Default.GetTypeInfo(typeof(JsonElement));
-    private const string Profile = """
-        (version 1)
-        (allow default)
-        (deny file-write* (subpath (param "owner")))
-        (allow file-write* (subpath (param "scratch")))
-        (deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))
-        (deny process-exec (literal "/usr/bin/osascript"))
-        """;
     private static readonly string s_application = Configured("RhinoApplication");
     private static readonly Version s_sdkBuild = Version.Parse(Configured("RhinoSdkBuild"));
     private static readonly string s_hostFamily = string.Create(CultureInfo.InvariantCulture, $"{s_sdkBuild.Major}.0");
@@ -68,7 +58,7 @@ internal sealed class Desktop : IDisposable {
 
     public string Root => _scratch.FullName;
     public static string Workspace => Configured("RepositoryRoot");
-    public static string Frames => Configured("FrameArtifacts");
+    public static string FrameArtifacts => Configured(nameof(FrameArtifacts));
 
     private static async Task<string[]> InstallAsync(string home, string support, Version hostBuild, CancellationToken cancellation) {
         RhinoLease.SeedProfile(Directory.CreateDirectory(support), s_sdkBuild.Major);
@@ -283,12 +273,12 @@ internal sealed class Desktop : IDisposable {
 
     private static string? InspectProgress(string store)
         => new SqliteAddress(FilePath.From(store).ToOption())
-            .Use(IO.lift(static () => SystemClock.Instance.GetCurrentInstant()), static queue => queue.Run(Work.Inspect(Queue, s_record, s_record, new WorkFilter(Status: Some(WorkStatus.Completed)))))
+            .Use(IO.lift(TimeProvider.System.GetCurrentInstant), static queue => queue.Run(Work.Inspect("renders", s_record, s_record, new WorkFilter(Status: Some(WorkStatus.Completed)))))
             .RunSafe()
             .ToOption()
             .Bind(static items => items.Head)
             .Bind(static item => item.Checkpoint)
-            .Match(
+            .Match<string?>(
                 Some: static progress => {
                     JsonElement take = Assert.Single(progress.GetProperty("Batch").GetProperty("Takes").EnumerateArray());
                     Assert.Equal(Scene.FrameCount - 1, take.GetProperty("Last").GetInt32());
@@ -296,14 +286,21 @@ internal sealed class Desktop : IDisposable {
                     Assert.Equal(Scene.FrameCount, frames.GetArrayLength());
                     return frames.GetRawText();
                 },
-                None: static () => (string?)null);
+                None: static () => null);
 
     // --- [PROCESSES]
 
     private static ProcessStartInfo Isolated(string executable, string[] arguments, string home) {
         string scratch = Parent(home);
         ProcessStartInfo start = StartInfo("/usr/bin/sandbox-exec", [
-            "-p", Profile, "-D", $"owner={Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}", "-D", $"scratch={scratch}",
+            "-p", """
+                (version 1)
+                (allow default)
+                (deny file-write* (subpath (param "owner")))
+                (allow file-write* (subpath (param "scratch")))
+                (deny mach-lookup (global-name "com.apple.cfprefsd.agent") (global-name "com.apple.cfprefsd.daemon"))
+                (deny process-exec (literal "/usr/bin/osascript"))
+                """, "-D", $"owner={Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)}", "-D", $"scratch={scratch}",
             executable, .. arguments,
         ], home);
         toSeq(start.Environment.Keys.Where(static name => name switch {
@@ -332,11 +329,9 @@ internal sealed class Desktop : IDisposable {
         return Assert.Single(releases.FirstOrDefault() ?? throw new InvalidDataException($"No {name} Yak archive in {folder} supports Rhino {hostBuild} on macOS.")).Path;
     }
 
-    private static string Configured(string key)
-        => AppContext.GetData(key) as string ?? throw new InvalidOperationException($"Missing test runtime setting {key}");
+    private static string Configured(string key) => AppContext.GetData(key) as string ?? throw new InvalidOperationException($"Missing test runtime setting {key}");
 
-    private static string Parent(string path)
-        => Path.GetDirectoryName(path) ?? throw new InvalidOperationException($"Expected a parent folder for {path}");
+    private static string Parent(string path) => Path.GetDirectoryName(path) ?? throw new InvalidOperationException($"Expected a parent folder for {path}");
 
     internal static ProcessStartInfo StartInfo(string file, IEnumerable<string> args, string directory)
         => new(file, args) {
