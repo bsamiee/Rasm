@@ -27,19 +27,26 @@ public enum SnapshotRestoration {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ValueObject<string>(SkipFactoryMethods = true)]
+[ValueObject<string>]
+[ValidationError<Fault<RhinoReason>>]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class SnapshotText {
-    public static Fin<SnapshotText> Validated(string value)
-        => Fault.Unless(value.Length > 0 && !value.Contains('\0', StringComparison.Ordinal), RhinoReason.Unqualified, value).Map(_ => new SnapshotText(value));
+    public static Fin<SnapshotText> Validated(string value) => TryCreate(value, out SnapshotText? text, out Fault<RhinoReason>? fault) ? text : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
+        => validationError = value.Length > 0 && !value.Contains('\0', StringComparison.Ordinal) ? null : Fault.Of(RhinoReason.Unqualified, value);
 }
 
-[ValueObject<string>(SkipFactoryMethods = true, EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
+[ValidationError<Fault<RhinoReason>>]
+[ValueObject<string>(EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 public sealed partial class SnapshotName {
-    public static Fin<SnapshotName> Validated(string value) => SnapshotText.Validated(value).Map(static text => new SnapshotName(text));
+    public static Fin<SnapshotName> Validated(string value) => TryCreate(value, out SnapshotName? name, out Fault<RhinoReason>? fault) ? name : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
+        => validationError = SnapshotText.Validate(value, provider: null, out _);
 }
 
 public sealed record SnapshotClient(Guid Id, string Name, string Category, bool Enabled, Option<bool> PartialRestore);
@@ -221,7 +228,7 @@ public sealed unsafe class Snapshots : NamedTable {
                          next => IO.lift(() => Applied(doc, name, rasm_rhino_snapshot_change_kind.client_state, new rasm_rhino_snapshot_change_data { client_state = field.State(id, next) })),
                          value))
                      .As()
-                 select changed).Uninterruptible(),
+                 select changed).Uninterrupted,
             SnapshotEdit.ClientData { Id: var id, Data: var data } => IO.lift(() => Pinned(data.Span, bytes => Applied(
                 doc, name, rasm_rhino_snapshot_change_kind.client_data,
                 new rasm_rhino_snapshot_change_data { client_data = new rasm_rhino_snapshot_client_data { client = id, data = (byte*)bytes, length = (nuint)data.Length } }))),

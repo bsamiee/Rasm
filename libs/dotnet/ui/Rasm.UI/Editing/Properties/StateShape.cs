@@ -219,6 +219,13 @@ public closed partial record StateShape {
 
     // --- [CONSTRUCTION]
 
+    public Seq<StateMember> Stored
+        => this switch {
+            Record { Members: var members } => members.Filter(static member => member.Written.IsSome),
+            Value { Members: var members } => members.Filter(static member => member.Written.IsSome),
+            Choice or Cases or Sequence or Maybe => [],
+        };
+
     public Fin<object> Built(Func<StateMember, Option<object>> member)
         => from maker in Maker.ToFin(Fault.Of(UIReason.Missing, Type))
            from arguments in maker.Parameters.Traverse(held => Argued(held, member(held))).As()
@@ -227,7 +234,11 @@ public closed partial record StateShape {
                MethodBase factory => Try.lift(() => factory.Invoke(obj: null, BindingFlags.DoNotWrapExceptions, binder: null, [.. arguments], CultureInfo.InvariantCulture)).Run()
                    .Bind(Read(s_boxing).Opened),
            }
-           select made;
+           from whole in Stored
+               .Filter(held => !maker.Parameters.Exists(parameter => parameter.Key == held.Key))
+               .Choose(held => from value in member(held) from write in held.Written select (Member: held, Value: value, Write: write))
+               .Fold(Fin.Succ(made), static (owner, row) => owner.Bind(at => Argued(row.Member, Some(row.Value)).Bind(value => row.Write(at, value))))
+           select whole;
 
     internal static Seq<MethodInfo> Validating(Type type)
         => toSeq(type.GetMethods(BindingFlags.Public | BindingFlags.Static)

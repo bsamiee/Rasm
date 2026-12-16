@@ -17,11 +17,15 @@ namespace Rasm.RhinoCommon.Viewport.Pages;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ValueObject<string>(SkipFactoryMethods = true, EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
+[ValidationError<Fault<RhinoReason>>]
+[ValueObject<string>(EqualityComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads, ComparisonOperators = OperatorsGeneration.DefaultWithKeyTypeOverloads)]
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 public sealed partial class LayoutName {
-    public static Fin<LayoutName> Validated(string value) => Fault.Unless(!string.IsNullOrWhiteSpace(value), RhinoReason.Invalid, value).Map(_ => new LayoutName(value));
+    public static Fin<LayoutName> Validated(string value) => TryCreate(value, out LayoutName? name, out Fault<RhinoReason>? fault) ? name : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
+        => validationError = string.IsNullOrWhiteSpace(value) ? Fault.Of(RhinoReason.Invalid, value) : null;
 }
 
 public sealed record FrameStyle(LineGroup Lines, ComponentRef<Layer> Layer, ComponentRef<DimensionStyle> Lettering) {
