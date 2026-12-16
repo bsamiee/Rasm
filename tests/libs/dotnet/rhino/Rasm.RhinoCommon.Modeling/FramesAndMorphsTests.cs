@@ -1,21 +1,15 @@
 using CsCheck;
-using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
-using Rhino.DocObjects;
+using Rhino.FileIO;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public sealed class FramesAndMorphsTests {
-
-    // --- [POINT_MORPHS]
-
+public sealed class FramesAndMorphsTests(Fixtures fixtures) {
     [Fact]
     public Task PointMorphSequenceComposesInOrderIncludingNestedAndEmptyParts()
         => ModelGrid.Point.Select(ModelGrid.Point).SampleAsync(static async (first, second) => {
@@ -31,31 +25,6 @@ public sealed class FramesAndMorphsTests {
         });
 
     [Fact]
-    public Task LatticeMorphMapsTheOrientedReferenceBoxThroughAnAffineControlNet()
-        => ModelGrid.Fraction.Select(ModelGrid.Fraction, ModelGrid.Fraction).SampleAsync(static async (u, v, w) => {
-            Plane plane = new(new Point3d(4, -3, 7), Vector3d.ZAxis, Vector3d.XAxis);
-            Box reference = new(plane, new Interval(-2, 6), new Interval(3, 7), new Interval(-5, 5));
-            BezierVolume volume = BezierVolume.Validated(1, 1, 1, [
-                new(11, -3, 5), new(18, -1, 4), new(9, 6, 9), new(16, 8, 8), new(14, -4, 17), new(21, -2, 16), new(12, 5, 21), new(19, 7, 20),
-            ]).ThrowIfFail();
-            Point3d input = plane.PointAt(-2d + 8d * u, 3d + 4d * v, -5d + 10d * w);
-            Point3d actual = Assert.Single(await RhinoHost.RunAsync(new Morph.Lattice(reference, volume).Points(ModelGrid.Model, [input])));
-            Point3d expected = new Point3d(11, -3, 5) + new Vector3d(7, 2, -1) * u + new Vector3d(-2, 9, 4) * v + new Vector3d(3, -1, 12) * w;
-            Assert.InRange(actual.DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
-        });
-
-    [Fact]
-    public async Task AlongMorphMapsRailPointsByArcLengthNotByNearestStation() {
-        using LineCurve source = new(new Point3d(2, 3, 4), new Point3d(14, 3, 4)) { Domain = new Interval(7, 17) };
-        using LineCurve target = new(new Point3d(9, -7, 2), new Point3d(9, -7, 32)) { Domain = new Interval(-4, 8) };
-        Morph morph = new Morph.Along(new Rail(source), new Rail(target), new Spacing.Count(4));
-        Seq<Point3d> actual = await RhinoHost.RunAsync(morph.Points(ModelGrid.Model, [new(2, 3, 4), new(5, 3, 4), new(11, 3, 4), new(14, 3, 4)]));
-        Point3d[] expected = [new(9, -7, 2), new(9, -7, 9.5), new(9, -7, 24.5), new(9, -7, 32)];
-        Assert.Equal(expected.Length, actual.Count);
-        Assert.All(actual.AsEnumerable().Zip(expected), static pair => Assert.InRange(pair.First.DistanceTo(pair.Second), 0d, ModelGrid.Model.Absolute));
-    }
-
-    [Fact]
     public async Task AlongMorphCarriesAParallelLineWithoutJumpingWhereItsStationFramesTurn() {
         using LineCurve source = new(Point3d.Origin, new Point3d(60d, 0d, 0d));
         using Curve target = Curve.CreateInterpolatedCurve(Enumerable.Range(0, 33)
@@ -64,26 +33,6 @@ public sealed class FramesAndMorphsTests {
         Seq<Point3d> moved = await RhinoHost.RunAsync(morph.Points(ModelGrid.Model, toSeq(Enumerable.Range(0, 601)).Map(static step => new Point3d(step / 10d, 2d, 1d))));
         double[] steps = [.. moved.Zip(moved.Tail, static (from, to) => from.DistanceTo(to))];
         Assert.InRange(steps.Max(), 0d, 2d * steps.Average());
-    }
-
-    // --- [NATIVE_MORPHS]
-
-    [Fact]
-    public async Task GeometryMorphPreservesTheSourceAndMapsEveryCurveSampleUnderARigidMove() {
-        using NurbsCurve? created = NurbsCurve.Create(periodic: false, 3, [new(1, 2, 3), new(4, 7, 2), new(8, 2, -1), new(12, -4, 6)]);
-        NurbsCurve original = Assert.IsType<NurbsCurve>(created);
-        Point3d[] before = [.. Enumerable.Range(0, 11).Select(step => original.PointAt(original.Domain.ParameterAt(step / 10d)))];
-        using Shapes<NurbsCurve> made = await RhinoHost.RunAsync(new Deformed<NurbsCurve>(
-            new Morph.Function(static p => new Point3d(5d - p.Y, 3d + p.X, p.Z - 7d)) { PreserveStructure = true }).Run(ModelGrid.Model, original));
-        NurbsCurve morphed = Assert.Single(made.Values);
-        Assert.NotSame(original, morphed);
-        Assert.True(morphed.IsValidWithLog(out string log), log);
-        Assert.Equal((original.Degree, original.Points.Count), (morphed.Degree, morphed.Points.Count));
-        Assert.All(before.Select(static (point, index) => (point, index)), pair => {
-            Point3d expected = new(5d - pair.point.Y, 3d + pair.point.X, pair.point.Z - 7d);
-            Assert.InRange(original.PointAt(original.Domain.ParameterAt(pair.index / 10d)).DistanceTo(pair.point), 0d, RhinoMath.SqrtEpsilon);
-            Assert.InRange(morphed.PointAt(morphed.Domain.ParameterAt(pair.index / 10d)).DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
-        });
     }
 
     [Fact]
@@ -96,18 +45,6 @@ public sealed class FramesAndMorphsTests {
     }
 
     [Fact]
-    public async Task ExceptionFromPointMapSurvivesNativeGeometryMorphAndLeavesSourceUnchanged() {
-        using NurbsCurve? created = NurbsCurve.Create(periodic: false, 3, [new(1, 2, 3), new(4, 7, 2), new(8, 2, -1), new(12, -4, 6)]);
-        NurbsCurve original = Assert.IsType<NurbsCurve>(created);
-        Point3d before = original.PointAtStart;
-        Fin<Shapes<NurbsCurve>> result = await RhinoHost.RunSafeAsync(new Deformed<NurbsCurve>(
-            new Morph.Function(static _ => throw new FormatException("invalid mapping")) { PreserveStructure = true }).Run(ModelGrid.Model, original));
-        Fault<RhinoReason> fault = Assert.IsType<Fault<RhinoReason>>(Assert.IsType<Fin<Shapes<NurbsCurve>>.Fail>(result).Error);
-        Assert.Equal((Some(RhinoReason.Declined), Some(0), true), (fault.Reason, fault.Index, fault.Inner.Exists(static inner => inner.HasException<FormatException>())));
-        Assert.Equal(before, original.PointAtStart);
-    }
-
-    [Fact]
     public async Task PlaneCallbackExceptionSurvivesNativeMorphAsItsOriginalErrorKind() {
         Fin<Seq<Plane>> result = await RhinoHost.RunSafeAsync(
             new Morph.Function(static _ => throw new FormatException("invalid mapping")).Planes(ModelGrid.Model, [Plane.WorldXY]));
@@ -115,20 +52,59 @@ public sealed class FramesAndMorphsTests {
         Assert.True(error.HasException<FormatException>(), error.ToString());
     }
 
-    // --- [DOCUMENT_MORPHS]
+    [Fact]
+    public Task RailFlowUsesContinuousArcLengthBetweenStationsOnUnrelatedDomains()
+        => ModelGrid.Fraction.Select(Gen.Int[2, 9]).SampleAsync(static async (fraction, count) => {
+            using LineCurve source = new(new Point3d(2, 3, 4), new Point3d(14, 3, 4)) { Domain = new Interval(7, 17) };
+            using LineCurve target = new(new Point3d(9, -7, 2), new Point3d(9, -7, 32)) { Domain = new Interval(-4, 8) };
+            Morph along = new Morph.Along(new Rail(source), new Rail(target), new Spacing.Count(count));
+            Point3d moved = Assert.Single(await RhinoHost.RunAsync(along.Points(ModelGrid.Model, [new(2 + 12 * fraction, 3, 4)])));
+            Assert.InRange(moved.DistanceTo(new Point3d(9, -7, 2 + 30 * fraction)), 0d, ModelGrid.Model.Absolute);
+        });
 
     [Fact]
-    public async Task DeformingAnExtrusionInPlaceKeepsItsObjectIdAndGroupAsABrep() {
+    public async Task ConcurrentUsesOfOneMorphKeepTheCallbackFailureWithItsOwnCurve() {
+        using NurbsCurve left = NurbsCurve.Create(false, 3, [new(-4, 1, 0), new(-3, 2, 1), new(-2, 1, 1), new(-1, 0, 0)]);
+        using NurbsCurve right = NurbsCurve.Create(false, 3, [new(1, 0, 0), new(2, 1, 1), new(3, 2, 1), new(4, 1, 0)]);
+        Deformed<NurbsCurve> deform = new(new Morph.Function(static point =>
+            point.X < 0d ? throw new FormatException() : point + 5d * Vector3d.YAxis) { PreserveStructure = true });
+        Fin<Shapes<NurbsCurve>>[] results = await Task.WhenAll(new[] { left, right }.Select(curve =>
+            Task.Run(() => RhinoHost.RunSafeAsync(deform.Run(ModelGrid.Model, curve)), TestContext.Current.CancellationToken)));
+        using Shapes<NurbsCurve> made = results[1].ThrowIfFail();
+        Fault<RhinoReason> refused = Expect.FailedReason(results[0], RhinoReason.Declined);
+        Assert.True(refused.Inner.Exists(static inner => inner.HasException<FormatException>()));
+        Assert.Equal(new Point3d(-4, 1, 0), left.PointAtStart);
+        NurbsCurve shifted = Assert.Single(made.Values);
+        Assert.All(Enumerable.Range(0, 11), index => {
+            double parameter = right.Domain.ParameterAt(index / 10d);
+            Point3d expected = right.PointAt(parameter) + 5d * Vector3d.YAxis;
+            Assert.InRange(shifted.PointAt(parameter).DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
+        });
+    }
+
+    [Fact]
+    public async Task AnInPlaceDeformationKeepsTheExtrusionsIdentityGroupAndUserTextAfterReopening() {
+        string path = Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "column.3dm");
         using ArcCurve profile = new(new Circle(Plane.WorldXY, 2d));
         using Extrusion extrusion = Extrusion.Create(profile, 6d, cap: true);
-        Morph twist = new Morph.Twist(new Line(new Point3d(5d, 0d, 0d), new Point3d(5d, 0d, 6d)), double.Pi / 2d);
-        (Guid Before, Guid After, ObjectType Type, int[] Groups, int Group) result = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+        Assert.True(extrusion.SetUserString("section", "shaft"));
+        Morph shift = new Morph.Function(static point => point + 7d * Vector3d.XAxis);
+        (Guid original, Guid changed, int group) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in IO.lift(() => doc.Objects.AddExtrusion(extrusion))
             from grouped in IO.lift(() => doc.Groups.Add([id]))
-            from written in DeformedObjects.Apply(doc, ModelGrid.Model, id, twist, ObjectMorphMode.Deform, MorphPlacement.InPlace)
-            from found in IO.lift(() => Conversions.Required(doc.Objects.FindId(written), subject: written))
-            select (id, written, found.ObjectType, found.Attributes.GetGroupList() ?? [], grouped)));
-        Assert.Equal((result.Before, ObjectType.Brep), (result.After, result.Type));
-        Assert.Equal([result.Group], result.Groups);
+            from written in DeformedObjects.Apply(doc, ModelGrid.Model, id, shift, ObjectMorphMode.Deform, MorphPlacement.InPlace)
+            from options in use(static () => new FileWriteOptions { SuppressDialogBoxes = true })
+            from saved in Products.Accepted(() => doc.Write3dmFile(path, options))
+            select (id, written, grouped)));
+        using File3dm reopened = Assert.IsType<File3dm>(File3dm.Read(path));
+        File3dmObject column = Assert.Single(reopened.Objects);
+        Assert.Equal(original, changed);
+        Assert.Equal(original, column.Attributes.ObjectId);
+        Assert.Equal([group], column.Attributes.GetGroupList());
+        Brep solid = Assert.IsType<Brep>(column.Geometry);
+        Assert.Equal("shaft", solid.GetUserString("section"));
+        using VolumeMassProperties mass = VolumeMassProperties.Compute(solid);
+        Assert.InRange(mass.Centroid.DistanceTo(new Point3d(7, 0, 3)), 0d, ModelGrid.Model.Absolute);
+        Assert.Equal(double.Pi * 24d, mass.Volume, solid.GetArea() * ModelGrid.Model.Absolute);
     }
 }

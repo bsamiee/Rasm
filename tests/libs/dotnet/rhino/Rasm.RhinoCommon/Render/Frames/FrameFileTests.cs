@@ -7,8 +7,6 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Render.Frames;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class FrameFileTests(Fixtures fixtures) {
     [Fact]
     public async Task SavedDepthKeepsPixelOrderAndWidensToOpaqueGrayscale() {

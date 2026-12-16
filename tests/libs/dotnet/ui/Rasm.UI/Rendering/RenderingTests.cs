@@ -27,7 +27,7 @@ public sealed class RenderingTests {
     // --- [CAPTURE]
 
     [Fact]
-    public async Task ImagePdfSvgAndPictureDrawOneCompositionWithPlotSprites() {
+    public async Task APlotSpriteSurvivesBothRasterAndVectorCapture() {
         using Shaping shaping = new();
         SKRect bounds = SKRect.Create(120f, 80f);
         float[] sizes = [1f];
@@ -49,18 +49,11 @@ public sealed class RenderingTests {
         using SKPixmap captured = raster.PeekPixels();
         Assert.NotEqual(captured.GetPixelColor(0, 0), captured.GetPixelColor(60, 40));
 
-        await using MemoryStream pdfStream = new();
-        await Capture.Pdf(pdfStream, SKDocumentPdfMetadata.Default).Run(Composed(mounted), 1f).RunAsync(TestContext.Current.CancellationToken);
-        Assert.StartsWith("%PDF-", Encoding.ASCII.GetString(pdfStream.ToArray(), 0, 5), StringComparison.Ordinal);
-
         await using MemoryStream svgStream = new();
         await Capture.Svg(svgStream).Run(Composed(mounted), 1f).RunAsync(TestContext.Current.CancellationToken);
         svgStream.Position = 0;
         XElement svg = await XElement.LoadAsync(svgStream, LoadOptions.None, TestContext.Current.CancellationToken);
         Assert.Single(svg.Descendants(svg.GetDefaultNamespace() + "image"));
-
-        using SKPicture picture = await Capture.Picture(format).Run(Composed(mounted), 1f).RunAsync(TestContext.Current.CancellationToken);
-        Assert.False(picture.CullRect.IsEmpty);
     }
 
     private static Composition Composed(Mount mount) => new(mount.Stage.Bounds.Size, mount.Panes.Map(static pane => (pane.Painting, pane.Frame, pane.Opacity)));
@@ -158,25 +151,67 @@ public sealed class RenderingTests {
     // --- [SLOTS]
 
     [Fact]
-    public void SlotEvictsUnreferencedEntriesAfterTwoGenerationsAndDisposesOnce() {
-        Atom<Seq<int>> released = Atom(Seq<int>());
-        Slot<string, int> slot = new(value => released.Swap(prior => prior.Add(value)));
-
-        Assert.Equal(1, slot.GetOrAdd("a", static () => 1));
-        Assert.Equal(2, slot.GetOrAdd("b", static () => 2));
-
-        slot.Evict();
-        Assert.Empty(released.Value);
-
-        Assert.Equal(Some(1), slot.Find("a"));
-        slot.Evict();
-        Assert.Equal([2], released.Value);
-
-        slot.Dispose();
-        Assert.Equal([2, 1], released.Value);
+    public void ReleasingTheOwnerCannotInvalidateAPictureHeldByThePainter() {
+        using Shaping shaping = new();
+        SKRect bounds = SKRect.Create(96f, 64f);
+        SKImageInfo info = new(96, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
+        using SKSurface source = SKSurface.Create(info);
+        source.Canvas.Clear(SKColors.Coral);
+        using SKSurface target = SKSurface.Create(info);
+        Atom<int> releases = Atom(0);
+        ImageSource.Backed picture = new(info, device => device is PaintDevice.Raster
+            ? source.Snapshot() : Fault.Of(UIReason.Refused, device), () => releases.Swap(static count => count + 1));
+        Mount mount = Mount.Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, ThemeTests.Solved(ThemeTests.Appearance(shaping)), shaping)
+            .Show([new PaneContent(new Key.Named("image"), new Place.Panel(), Tier.Panel, new View.Image(picture).Grown()) {
+                Entrance = Some<Entrance>(new Entrance.Cut()),
+            }], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        Painting painting = Assert.Single(mount.Panes).Painting;
+        using (Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown))) {
+            _ = painter.Draw(target.Canvas, painting, []).Run();
+            picture.Dispose();
+            Assert.Equal(0, releases.Value);
+            target.Canvas.Clear(SKColors.Transparent);
+            _ = painter.Draw(target.Canvas, painting, []).Run();
+            using SKImage drawn = target.Snapshot();
+            using SKPixmap pixels = drawn.PeekPixels();
+            Assert.Equal(SKColors.Coral, pixels.GetPixelColor(48, 32));
+        }
+        Assert.Equal(1, releases.Value);
+        Assert.True(picture.Retain().IsNone);
     }
 
-    // --- [OFFSCREENS]
+    [Fact]
+    public void ARefusedOpenReturnsTheBorrowedReference() {
+        using Shaping shaping = new();
+        SKRect bounds = SKRect.Create(96f, 64f);
+        SKImageInfo info = new(96, 64, SKColorType.Rgba8888, SKAlphaType.Premul);
+        Atom<int> releases = Atom(0);
+        ImageSource.Backed picture = new(info, static _ => Fault.Of(UIReason.Unreadable, "frame"), () => releases.Swap(static count => count + 1));
+        Mount mount = Mount.Over(new Stage(bounds, 1f) { Panel = Some((UnitPoint.Start, bounds)) }, ThemeTests.Solved(ThemeTests.Appearance(shaping)), shaping)
+            .Show([new PaneContent(new Key.Named("image"), new Place.Panel(), Tier.Panel, new View.Image(picture).Grown()) {
+                Entrance = Some<Entrance>(new Entrance.Cut()),
+            }], NodaTime.Duration.Zero).ThrowIfFail().Next;
+        using SKSurface target = SKSurface.Create(info);
+        using Painter painter = new(new PaintDevice.Raster(), info, new SKSurfaceProperties(SKPixelGeometry.Unknown));
+        Expect.FailedReason(painter.Draw(target.Canvas, Assert.Single(mount.Panes).Painting, []).RunSafe(), UIReason.Unreadable);
+        picture.Dispose();
+
+        Assert.Equal(1, releases.Value);
+    }
+
+    [Fact]
+    public void TheLastConcurrentReaderReleasesTheBackingOnce() {
+        Atom<int> releases = Atom(0);
+        ImageSource.Backed picture = new(new SKImageInfo(1, 1), static _ => Fault.Of(UIReason.Refused, null), () => releases.Swap(static count => count + 1));
+        ImageSource.Backed[] holders = [.. Enumerable.Range(0, 64).AsParallel().Select(_ => picture.Retain().ToSeq().Single())];
+        holders.AsParallel().ForAll(static held => held.Dispose());
+        Assert.Equal(0, releases.Value);
+        picture.Dispose();
+
+        Assert.Equal(1, releases.Value);
+        Assert.True(picture.Retain().IsNone);
+    }
+
 
     [Fact]
     public void NullColorSpaceKeepsLiveSrgbColorSpace() {

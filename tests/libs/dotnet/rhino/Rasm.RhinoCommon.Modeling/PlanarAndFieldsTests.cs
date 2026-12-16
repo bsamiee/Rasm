@@ -1,7 +1,6 @@
 using CsCheck;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Modeling.Planar;
@@ -9,12 +8,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class PlanarAndFieldsTests {
-
-    // --- [PLANAR_VALIDATION]
-
     [Fact]
     public async Task EmptyPlanarGeometryIsMissing()
         => Assert.Equal(
@@ -62,8 +56,6 @@ public sealed class PlanarAndFieldsTests {
         Assert.Equal(RhinoReason.Invalid, (await RhinoHost.RunSafeAsync(PlanarEnclosure.LeastArea(ModelGrid.Model, input))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
-    // --- [ENCLOSURES]
-
     [Fact]
     public async Task CollinearPointsEncloseOnlyTheirExtremeSegment() {
         Plane plane = new(new Point3d(5, -7, 3), Vector3d.YAxis, Vector3d.ZAxis);
@@ -107,22 +99,6 @@ public sealed class PlanarAndFieldsTests {
         Assert.Equal(0d, plane.DistanceTo(circle.Center), ModelGrid.Model.Absolute);
     }
 
-    [Fact]
-    public async Task EmptyCircleBetweenSquareCornerSitesHasHalfDiagonalRadius() {
-        Plane plane = new(new Point3d(7, -5, 2), Vector3d.YAxis, Vector3d.ZAxis);
-        using PolylineCurve boundary = Square(plane, 5d);
-        PlanarRegion region = PlanarRegion.Validated(boundary, []).ThrowIfFail();
-        Seq<Point3d> obstacles = [plane.PointAt(-5, -5), plane.PointAt(5, -5), plane.PointAt(5, 5), plane.PointAt(-5, 5)];
-        (Circle circle, Seq<Point3d> touching) =
-            await RhinoHost.RunAsync(new FittedCircle.Empty { Within = [region] }.Run(ModelGrid.Model, new PlanarSubject(plane) { Points = obstacles }));
-        Point3d radiusPoint = Assert.Single(touching);
-        Assert.InRange(circle.Center.DistanceTo(plane.Origin), 0d, ModelGrid.Model.Absolute);
-        Assert.Equal(5d * Math.Sqrt(2d), circle.Radius, ModelGrid.Model.Absolute);
-        Assert.InRange(obstacles.Min(point => point.DistanceTo(radiusPoint)), 0d, ModelGrid.Model.Absolute);
-    }
-
-    // --- [HULLS_AND_CELLS]
-
     [Theory]
     [InlineData(-double.Epsilon)]
     [InlineData(1.0000000000000002)]
@@ -135,42 +111,6 @@ public sealed class PlanarAndFieldsTests {
             .Single<Fault<RhinoReason>>()
             .Reason);
 
-    [Theory]
-    [InlineData(0d)]
-    [InlineData(1d)]
-    public async Task BothConcaveRatioEndpointsProduceTheConvexQuadrilateral(double ratio) {
-        Seq<Point3d> points = [new(1, 1, 0), new(8, 1, 0), new(8, 5, 0), new(1, 5, 0)];
-        using Shapes<Curve> boundary = await RhinoHost.RunAsync(new PlanarBoundary.Concave(new ConcaveCriterion.EdgeLengthRatio(ratio))
-            .Run(ModelGrid.Model, new PlanarSubject(Plane.WorldXY) { Points = points }));
-        Polyline hull = Assert.IsType<Polyline>(Assert.IsType<PolylineCurve>(Assert.Single(boundary.Values)).ToPolyline());
-        Assert.True(hull.IsClosed);
-        Assert.Equal(28d, Area(hull), ModelGrid.Model.Absolute);
-        Assert.All(points, point => Assert.Contains(point, hull));
-    }
-
-    [Theory]
-    [InlineData(6d, 4d)]
-    [InlineData(10d, 6d)]
-    public async Task VoronoiCellsAreClippedToTheFrameAndMeetAtTheSitesBisector(double rightSite, double bisector) {
-        using Shapes<Curve> diagram = await RhinoHost.RunAsync(new PlanarBoundary.Cells(new Interval(0d, 10d), new Interval(0d, 6d))
-            .Run(ModelGrid.Model, new PlanarSubject(Plane.WorldXY) { Points = [new(2, 3, 0), new(rightSite, 3, 0)] }));
-        Seq<Polyline> cells = diagram.Values.Map(static cell => Assert.IsType<PolylineCurve>(cell).ToPolyline()).Strict();
-        Assert.Equal(2, cells.Count);
-        Polyline left = cells[0];
-        Polyline right = cells[1];
-        Assert.True(left.IsClosed && right.IsClosed);
-        Assert.Equal(6d * bisector, Area(left), ModelGrid.Model.Absolute);
-        Assert.Equal(6d * (10d - bisector), Area(right), ModelGrid.Model.Absolute);
-        Assert.Equal(0d, left.Min(static p => p.X), ModelGrid.Model.Absolute);
-        Assert.Equal(bisector, left.Max(static p => p.X), ModelGrid.Model.Absolute);
-        Assert.Equal(bisector, right.Min(static p => p.X), ModelGrid.Model.Absolute);
-        Assert.Equal(10d, right.Max(static p => p.X), ModelGrid.Model.Absolute);
-        Assert.All(cells.Bind(static cell => toSeq(cell)), static point => {
-            Assert.InRange(point.Y, 0d, 6d);
-            Assert.Equal(0d, point.Z, ModelGrid.Model.Absolute);
-        });
-    }
-
     [Fact]
     public async Task SiteOutsideTheClippingFrameIsRejectedAtItsIndex() {
         Fault<RhinoReason> fault = (await RhinoHost.RunSafeAsync(new PlanarBoundary.Cells(new Interval(0d, 10d), new Interval(0d, 6d))
@@ -179,8 +119,6 @@ public sealed class PlanarAndFieldsTests {
             .Single<Fault<RhinoReason>>();
         Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
     }
-
-    // --- [FIELD_DISTANCES]
 
     [Fact]
     public void SolidFieldUsesSignedDistancesInTheBoxsOwnPlane()
@@ -211,18 +149,6 @@ public sealed class PlanarAndFieldsTests {
         ScalarField escaped = await RhinoHost.RunAsync(GeometryFields.Distance(capped, static field => IO.pure(field)));
         Assert.Throws<ObjectDisposedException>(() => escaped.Distance(new(9, 0, 1)));
     }
-
-    [Theory]
-    [InlineData(7d, -2d)]
-    [InlineData(9d, 0d)]
-    [InlineData(12d, 3d)]
-    public void SignedSolidFieldDistinguishesInteriorBoundaryAndExterior(double x, double expected) {
-        using Brep? box = new Box(new BoundingBox(1, -4, -6, 9, 5, 8)).ToBrep();
-        ScalarField field = GeometryFields.Signed(ModelGrid.Model, Interior.Solid.Validated(Assert.IsType<Brep>(box)).ThrowIfFail()).ThrowIfFail();
-        Assert.Equal(expected, field.Distance(new(x, 0, 1)), ModelGrid.Model.Absolute);
-    }
-
-    // --- [ISOSURFACES]
 
     [Fact]
     public async Task SphereIsosurfaceIsClosedAndConvergesToTheAnalyticSphere() {
@@ -258,8 +184,6 @@ public sealed class PlanarAndFieldsTests {
             .Run(ModelGrid.Model, field))).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
 
-    // --- [GEOMETRY]
-
     private static PolylineCurve Square(Plane plane, double halfSide)
         => new([
             plane.PointAt(-halfSide, -halfSide),
@@ -269,6 +193,41 @@ public sealed class PlanarAndFieldsTests {
             plane.PointAt(-halfSide, -halfSide),
         ]);
 
-    private static double Area(Polyline polygon)
-        => Math.Abs(Enumerable.Range(1, polygon.Count - 1).Sum(index => polygon[index - 1].X * polygon[index].Y - polygon[index].X * polygon[index - 1].Y)) / 2d;
+    [Fact]
+    public async Task CoincidentSitesReportTheRepeatedInputBeforeClippingCanDropItsCell() {
+        PlanarSubject sites = new(Plane.WorldXY) { Points = [new(2, 3, 0), new(7, 1, 0), new(2, 3, 0)] };
+        PlanarBoundary.Cells cells = new(new Interval(0, 10), new Interval(0, 6));
+        Fault<RhinoReason> repeated = await Expect.FailReasonAsync(cells.Run(ModelGrid.Model, sites), RhinoReason.Repeated);
+        Assert.Equal(Some(2), repeated.Index);
+    }
+
+    [Fact]
+    public Task ClippedVoronoiAreasFollowTheBisectorEvenWhenSitesArriveRightToLeft()
+        => Gen.Int[1, 4].Select(Gen.Int[6, 10], Gen.Bool).SampleAsync(static async (left, right, reversed) => {
+            Point3d west = new(left, 3, 0);
+            Point3d east = new(right, 3, 0);
+            PlanarSubject sites = new(Plane.WorldXY) { Points = reversed ? [east, west] : [west, east] };
+            using Shapes<Curve> diagram = await RhinoHost.RunAsync(new PlanarBoundary.Cells(new Interval(0, 10), new Interval(0, 6)).Run(ModelGrid.Model, sites));
+            Assert.Equal(sites.Points.Count, diagram.Values.Count);
+            double middle = (left + right) / 2d;
+            Assert.All(diagram.Values, (cell, index) => {
+                using AreaMassProperties mass = AreaMassProperties.Compute(cell);
+                Interval span = sites.Points[index] == west ? new Interval(0, middle) : new Interval(middle, 10);
+                Assert.Equal(6d * span.Length, mass.Area, 2d * (6d + span.Length) * ModelGrid.Model.Absolute);
+                Assert.InRange(mass.Centroid.DistanceTo(new Point3d(span.Mid, 3, 0)), 0d, ModelGrid.Model.Absolute);
+            });
+        });
+
+    [Fact]
+    public Task TheSmallestEnclosingTriangleOfATriangularScanKeepsItsThreeExtremePoints()
+        => Gen.Int[3, 20].Select(Gen.Int[2, 16], ModelGrid.Point).SampleAsync(static async (width, height, origin) => {
+            Plane plane = new(origin, Vector3d.YAxis, Vector3d.ZAxis);
+            Point3d east = plane.PointAt(width, 0);
+            Point3d north = plane.PointAt(0, height);
+            PlanarSubject scan = new(plane) { Points = [plane.PointAt(width / 4d, height / 3d), east, origin, north] };
+            Triangle3d triangle = Assert.IsType<PlanarEnclosure.Triangle>(await RhinoHost.RunAsync(PlanarEnclosure.LeastTriangle(ModelGrid.Model, scan))).Bounds;
+            Assert.Equal(width * height / 2d, triangle.Area, 2d * (width + height) * ModelGrid.Model.Absolute);
+            Assert.All(Seq(origin, east, north), point => Assert.Contains(Seq(triangle.A, triangle.B, triangle.C),
+                vertex => vertex.DistanceTo(point) <= ModelGrid.Model.Absolute));
+        });
 }

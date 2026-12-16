@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup Label="Package Metadata">
+        <Description>Object publication, recovery and conditional writes on S3 servers</Description>
+    </PropertyGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Data Storage">
+        <PackageReference Include="AWSSDK.Core" />
+        <PackageReference Include="AWSSDK.S3" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
+        <PackageReference Include="Testcontainers" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data.S3/Rasm.Data.S3.csproj" />
+        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+    </ItemGroup>
+</Project>

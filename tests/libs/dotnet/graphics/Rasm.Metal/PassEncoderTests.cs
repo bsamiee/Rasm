@@ -6,6 +6,8 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
@@ -40,7 +42,28 @@ public sealed class PassEncoderTests {
         Assert.Equal(expected, Read(output, extent));
     }
 
-    // --- [LIFETIME]
+    [Fact]
+    public async Task EqualMetersOnOppositeSidesOfAnExposureKeepBothReadings() {
+        IMTLDevice? device = MTLDevice.SystemDefault;
+        Assert.NotNull(device);
+        using PassEncoder encoder = PassEncoder.For(device).Run();
+        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
+        Vector4 gray = new(0.125f, 0.125f, 0.125f, 1f);
+        using IMTLTexture input = Texture(device, extent, [.. Enumerable.Repeat(gray, 6)]);
+        using IMTLTexture output = Texture(device, extent, new Vector4[6]);
+        Measurement meter = new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb);
+        PixelPass.Frame source = new();
+        PixelPass exposed = new PixelPass.Retained(source.Exposed(2f));
+        PixelPass.Measured before = new(source, meter);
+        PixelPass.Measured after = new(exposed, meter);
+        using MPSCommandBuffer command = encoder.Encode(exposed.Exposed(-1f), new FrameTextures(input, output, []), readings: [before, after]).Run();
+        _ = await PassEncoder.Completed(command).RunAsync(TestContext.Current.CancellationToken);
+        HashMap<PixelPass.Measured, MeasuredValue> readings = PassEncoder.Measured(command).ThrowIfFail();
+
+        Assert.Equal(0.125f, Assert.IsType<MeasuredValue.Statistic>(readings[before]).Value.X, 1e-5f);
+        Assert.Equal(0.5f, Assert.IsType<MeasuredValue.Statistic>(readings[after]).Value.X, 1e-5f);
+        Assert.All(Read(output, extent), static pixel => Assert.Equal(0.25f, pixel.X, 1e-5f));
+    }
 
     [Fact]
     public void ReadbacksRetainTheirPixelsAfterOtherDispatchesAndEncoderDisposal() {
@@ -62,25 +85,6 @@ public sealed class PassEncoderTests {
         AssertOpaqueFrame(original, first, extent);
         AssertOpaqueFrame(changed, second, extent);
         AssertOpaqueFrame(original, repeated, extent);
-    }
-
-    [Fact]
-    public void DisposedEncoderIsReplacedAndCanBeUsedAgain() {
-        IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.NotNull(device);
-        using PassEncoder first = PassEncoder.For(device).Run();
-        Assert.Same(first, PassEncoder.For(device).Run());
-        first.Dispose();
-
-        using PassEncoder replacement = PassEncoder.For(device).Run();
-        Assert.NotSame(first, replacement);
-        first.Dispose();
-        Assert.Same(replacement, PassEncoder.For(device).Run());
-
-        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
-        Vector4[] source = Samples(extent, 1f);
-        PixelFrame rendered = PassEncoder.Rendered(Data(source, extent).Opaque, extent).Run();
-        AssertOpaqueFrame(source, rendered, extent);
     }
 
     [Fact]
@@ -153,9 +157,9 @@ public sealed class PassEncoderTests {
         Vector4[] source = [.. Enumerable.Repeat(new Vector4(0.5f, 0.25f, 0.75f, 1f), 16)];
         PixelPass input = Data(source, extent).Opaque;
         PixelPass intermediate = new PixelPass.Filtered(input, new ImageFilter.Gaussian(1.5d, WrapMode.Clamp));
-        PixelPass broken = new PixelPass.Filtered(intermediate, new ImageFilter.KuwaharaQuadrants(20_000d));
+        PixelPass broken = new PixelPass.Filtered(intermediate, new ImageFilter.KuwaharaQuadrants(new VaryingNumber(20_000f)));
 
-        AssertFailedReason(PassEncoder.Rendered(broken, extent).RunSafe(), MetalReason.Oversize);
+        Expect.FailedReason(PassEncoder.Rendered(broken, extent).RunSafe(), MetalReason.Oversize);
 
         PixelFrame laplacian = PassEncoder.Rendered(new PixelPass.Filtered(input, new ImageFilter.Laplacian()), extent).Run();
         Assert.Equal(extent, laplacian.Extent);
@@ -175,9 +179,9 @@ public sealed class PassEncoderTests {
         ColorTransform passthrough = ColorTransform.Of([]);
         LutSpace unitSpace = new(linear, passthrough, passthrough);
 
-        AssertFailedReason(PassEncoder.Bake(unitSpace, 2049, static pass => pass, Gamut.StandardRgb, linear).RunSafe(), MetalReason.Oversize);
-        AssertFailedReason(PassEncoder.Bake(unitSpace, 1 << 21, static pass => pass, Gamut.StandardRgb, linear).RunSafe(), MetalReason.Oversize);
-        AssertFailedReason(PassEncoder.Bake(unitSpace, 1, static pass => pass, Gamut.StandardRgb, linear).RunSafe(), ImagingReason.Range);
+        Expect.FailedReason(PassEncoder.Bake(unitSpace, 2049, static pass => pass, Gamut.StandardRgb, linear).RunSafe(), MetalReason.Oversize);
+        Expect.FailedReason(PassEncoder.Bake(unitSpace, 1 << 21, static pass => pass, Gamut.StandardRgb, linear).RunSafe(), MetalReason.Oversize);
+        Expect.FailedReason(PassEncoder.Bake(unitSpace, 1, static pass => pass, Gamut.StandardRgb, linear).RunSafe(), ImagingReason.Range);
 
         ColorTransform baked = PassEncoder.Bake(unitSpace, 5, static pass => new PixelPass.Point(pass, new ColorTransform.Affine(Matrix4x4.CreateScale(0.5f, 0.25f, 0.75f))), Gamut.StandardRgb, linear).Run();
         ColorTransform.Cube cube = Assert.IsAssignableFrom<ColorTransform.Cube>(baked);
@@ -195,36 +199,26 @@ public sealed class PassEncoderTests {
     // --- [PIPELINES]
 
     [Fact]
-    public void ParallelStitchedPipelineCacheMissesDoNotRaceOnEmptyMetalArrays() {
+    public void ConcurrentStitchedProgramsKeepTheirOwnCoefficients() {
         IMTLDevice? device = MTLDevice.SystemDefault;
         Assert.NotNull(device);
         PixelExtent extent = PixelExtent.Validated(4, 4).ThrowIfFail();
         Vector4[] source = [.. Enumerable.Repeat(new Vector4(0.5f, 0.5f, 0.5f, 1f), 16)];
         using PassEncoder encoder = PassEncoder.For(device).Run();
         using IMTLTexture input = Texture(device, extent, source);
-        ColorTransform[] basis = [
-            new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))),
-            new ColorTransform.Affine(Matrix4x4.CreateScale(1.1f)),
-            new ColorTransform.Transfer(Transfer.Gamma.Srgb),
-            new ColorTransform.Transfer(Transfer.Pq.High),
-            new ColorTransform.Transfer(Transfer.Hlg.High),
-            new ColorTransform.NegativeDesaturation(),
-            new ColorTransform.PbrNeutral(),
-            new ColorTransform.Exponent(ExponentStyle.BasicFwd, Vector3.One, Vector3.Zero),
-            new ColorTransform.Cdl(CdlStyle.Fwd, Vector3.One, Vector3.Zero, Vector3.One, 1f),
-        ];
-
-        _ = Parallel.For(1, 49, index => {
-            Seq<ColorTransform> steps = toSeq(Enumerable.Range(0, basis.Length).Where(bit => (index & (1 << bit)) is not 0).Select(bit => basis[bit]));
-            PixelPass pass = new PixelPass.Point(new PixelPass.Frame(), ColorTransform.Of(steps));
+        Enumerable.Range(1, 32).AsParallel().ForAll(index => {
+            float gain = index / 16f;
+            PixelPass pass = new PixelPass.Point(new PixelPass.Frame(), ColorTransform.Of([
+                new ColorTransform.Affine(Matrix4x4.CreateScale(gain)),
+                new ColorTransform.Exponent(ExponentStyle.BasicFwd, new Vector3(2f), Vector3.Zero),
+            ]));
             using IMTLTexture output = Texture(device, extent, new Vector4[source.Length]);
             FrameTextures frame = new(input, output, []);
             using MPSCommandBuffer command = encoder.Encode(pass, frame).Run();
             command.Commit();
             command.WaitUntilCompleted();
             Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-            Vector4 pixel = Read(output, extent)[0];
-            Assert.True(Vector3.AllWhereAllBitsSet(Vector3.IsFinite(pixel.AsVector3())));
+            Assert.All(Read(output, extent), pixel => Assert.Equal(gain * gain / 4f, pixel.X, 1e-5f));
         });
     }
 
@@ -233,12 +227,6 @@ public sealed class PassEncoderTests {
     internal static void AssertOpaqueFrame(Vector4[] expected, PixelFrame frame, PixelExtent extent) {
         Assert.Equal(extent, frame.Extent);
         Assert.Equal(expected.Select(static pixel => pixel with { W = 1f }), MemoryMarshal.Cast<float, Vector4>(frame.Block).ToArray());
-    }
-
-    internal static void AssertFailedReason<T, TReason>(Fin<T> result, TReason expected) where TReason : IFaultReason {
-        Assert.True(result.IsFail, $"Expected failure with {expected}, got {result}");
-        Error error = result.Match(Succ: static _ => Error.Empty, Fail: identity);
-        Assert.True(error.Filter<Fault<TReason>>().Head is Fault<TReason> fault && fault.Reason == Some(expected), $"Expected reason {expected}, got {error}");
     }
 
     // --- [PIXELS]

@@ -8,20 +8,16 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Host;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SessionTests {
-
-    // --- [THREADS]
-
     [Fact]
     public Task ConcurrentCallersEachRunOnTheMainThread()
-        => Gen.Int[2, 16].SampleAsync(static async callers =>
-            Assert.All(
-                await Task.WhenAll(Enumerable.Range(0, callers).Select(static _ => Task.Run(static () => RhinoHost.RunAsync(IO.lift(static () => RhinoApp.IsOnMainThread).OnMainThread)))),
-                Assert.True));
-
-    // --- [FAILURES]
+        => Gen.Int[2, 16].SampleAsync(static async callers => {
+            int[] tickets = [.. Enumerable.Range(0, callers)];
+            int[] completed = await Task.WhenAll(tickets.Select(static ticket => Task.Run(() =>
+                RhinoHost.RunAsync(IO.lift(() => RhinoApp.IsOnMainThread && !RhinoApp.InvokeRequired ? ticket : -1).OnMainThread),
+                TestContext.Current.CancellationToken)));
+            Assert.Equal(tickets, completed);
+        });
 
     [Fact]
     public async Task ExceptionOnTheMainThreadReturnsAsTheRunFailure() {
@@ -29,16 +25,14 @@ public sealed class SessionTests {
         Assert.Same(thrown, (await IO.lift(Unit () => throw thrown).OnMainThread.RequireFailureAsync()).Single<Error>().ToException());
     }
 
-    // --- [SESSION]
-
-    private sealed class ProbeSkin : Skin;
+    private sealed class SecondSkin : Skin;
 
     [Fact]
     public async Task SecondBindingIsRefusedWithoutReplacingTheExistingSession() {
         (Fin<Unit> refused, ActivitySource before, ActivitySource after) = await RhinoHost.RunAsync(RhinoHost.Bound(
-            from held in IO.lift(static () => Session.Activities)
-            from second in IO.liftVAsync(static environment => Session.Bind(new ProbeSkin(), typeof(SessionTests).Assembly, NullLogger.Instance).RunSafeAsync(environment))
-            from current in IO.lift(static () => Session.Activities)
+            from held in IO.lift(static () => Session.Activities.ThrowIfFail())
+            from second in IO.liftVAsync(static environment => Session.Bind(new SecondSkin(), typeof(SessionTests).Assembly, NullLogger.Instance).RunSafeAsync(environment))
+            from current in IO.lift(static () => Session.Activities.ThrowIfFail())
             select (second, held, current)));
 
         Expect.FailedReason(refused, RhinoReason.Taken);

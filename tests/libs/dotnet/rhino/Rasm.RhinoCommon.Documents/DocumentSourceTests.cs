@@ -6,75 +6,76 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class DocumentSourceTests(Fixtures fixtures) {
-
-    // --- [SCOPES]
-
-    private static readonly Error s_refused = Error.New("body refused");
-
-    private static IO<Fixture<RhinoDoc>> Headless { get; } =
-        from doc in IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(file3dmTemplatePath: null))).OnMainThread
-        select new Fixture<RhinoDoc>(doc, _ => IO.lift(doc.Dispose).OnMainThread);
-
     [Fact]
-    public async Task ArchiveScopeReadsThePersistedModelAndClosesItsDocument() {
-        (uint serial, Fin<Point3d[]> read) = await ArchivedAsync(static points => IO.pure(points));
-        Assert.Equal([new Point3d(1.5, -2.25, 4)], read.ThrowIfFail());
-        Assert.False(await OpenAsync(serial));
+    public async Task AFailedBorrowLeavesItsOwnerUsableUntilTheOuterScopeEnds() {
+        Error refusal = Error.New("Import declined");
+        (uint serial, Fin<Guid> failure, Guid mark) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from failed in new DocumentSource.Live(doc).Use(held => IO.lift(() => held.Objects.AddPoint(Point3d.Origin))
+                .Bind(_ => IO.fail<Guid>(refusal))).Try().runFin.As()
+            select (doc.RuntimeSerialNumber, failed, Assert.Single(doc.Objects).Id)));
+
+        Assert.Same(refusal, failure.RequireFailure());
+        Assert.NotEqual(Guid.Empty, mark);
+        Assert.Null(await RhinoHost.RunAsync(IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(serial)).OnMainThread));
     }
 
     [Fact]
-    public async Task ArchiveScopeClosesItsDocumentWhenTheBodyFailsAndKeepsTheBodyError() {
-        (uint serial, Fin<Point3d[]> read) = await ArchivedAsync(static _ => IO.fail<Point3d[]>(s_refused));
-        Assert.Equal(s_refused, read.RequireFailure().Single<Error>());
-        Assert.False(await OpenAsync(serial));
-    }
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task ARegisteredDwgImporterSuppliesTheModelAndARefusedConsumerStillReleasesIt() {
+        FilePath path = FilePath.From(Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "fixture.dwg")).ThrowIfFail();
+        BoundingBox bounds = new(Point3d.Origin, new Point3d(2, 3, 5));
+        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from mesh in use(() => Mesh.CreateFromBox(bounds, 1, 1, 1))
+            from added in IO.lift(() => doc.Objects.AddMesh(mesh))
+            from written in Products.Accepted(() => FileDwg.Write(path, doc, new FileDwgWriteOptions()))
+            select unit));
 
-    [Fact]
-    public async Task LiveScopeLeavesTheDocumentItWasGivenOpen() {
-        RhinoDoc doc = await fixtures.TakeAsync(Headless);
-        uint serial = doc.RuntimeSerialNumber;
-        Assert.Equal(serial, await RhinoHost.RunAsync(new DocumentSource.Live(doc).Use(static held => IO.pure(held.RuntimeSerialNumber))));
-        Assert.True(await OpenAsync(serial));
-    }
-
-    [Fact]
-    public async Task LiveScopeLeavesTheDocumentItWasGivenOpenWhenTheBodyFails() {
-        RhinoDoc doc = await fixtures.TakeAsync(Headless);
-        uint serial = doc.RuntimeSerialNumber;
-        Assert.Equal(s_refused, (await new DocumentSource.Live(doc).Use(static _ => IO.fail<uint>(s_refused)).RequireFailureAsync()).Single<Error>());
-        Assert.True(await OpenAsync(serial));
-    }
-
-    [Fact]
-    public async Task HeadlessTemplateOfAnotherFormatFailsAsUnreadable() {
-        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
-        string template = Path.Combine(folder.FullName, "template.txt");
-        await File.WriteAllTextAsync(template, nameof(HeadlessTemplateOfAnotherFormatFailsAsUnreadable), TestContext.Current.CancellationToken);
-        Assert.Equal(RhinoReason.Unreadable, (await IO.lift(FilePath.From(template)).Bind(static path => new DocumentSource.Headless(Some(path)).Use(static doc => IO.pure(doc.RuntimeSerialNumber))).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
-    }
-
-    // --- [ARCHIVES]
-
-    private async Task<(uint Serial, Fin<Point3d[]> Read)> ArchivedAsync(Func<Point3d[], IO<Point3d[]>> body) {
-        string archive = Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "model.3dm");
-        using (File3dm model = new()) {
-            model.Objects.AddPoint(new Point3d(1.5, -2.25, 4));
-            Assert.True(model.Write(archive, new File3dmWriteOptions()));
-        }
-
+        Error refusal = Error.New("Rejected survey");
         Atom<uint> serial = Atom(0u);
-        Fin<Point3d[]> read = await RhinoHost.RunSafeAsync(
-            IO.lift(FilePath.From(archive)).Bind(path => new DocumentSource.Read(path).Use(doc =>
-                IO.lift(() => {
-                    serial.Swap(_ => doc.RuntimeSerialNumber);
-                    return doc.Objects.Select(static held => ((Point)held.Geometry).Location).ToArray();
-                }).Bind(body))));
-        Assert.NotEqual(0u, serial.Value);
-        return (serial.Value, read);
+        Error failure = await new DocumentSource.Read(path).Use(doc => IO.lift(() => {
+            serial.Swap(_ => doc.RuntimeSerialNumber);
+            BoundingBox imported = Assert.Single(doc.Objects).Geometry.GetBoundingBox(accurate: true);
+            Assert.Equal(2d / 5d, imported.Diagonal.X / imported.Diagonal.Z, RhinoMath.SqrtEpsilon);
+            Assert.Equal(3d / 5d, imported.Diagonal.Y / imported.Diagonal.Z, RhinoMath.SqrtEpsilon);
+        }).Bind(_ => IO.fail<Unit>(refusal)).OnMainThread).RequireFailureAsync();
+
+        Assert.Same(refusal, failure);
+        Assert.Null(await RhinoHost.RunAsync(IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(serial.Value)).OnMainThread));
     }
 
-    private static Task<bool> OpenAsync(uint serial) => RhinoHost.RunAsync(IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(serial) is not null).OnMainThread);
+    [Fact]
+    public async Task AFileThatExistsButHasNoImporterIsUnsupported() {
+        FilePath path = FilePath.From(Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "fixture.unknownformat")).ThrowIfFail();
+        await File.WriteAllTextAsync(path, "unrecognized model", TestContext.Current.CancellationToken);
+        await Expect.FailReasonAsync(new DocumentSource.Read(path).Use(static _ => unitIO), RhinoReason.Unsupported);
+    }
+
+#if !WINDOWS
+    [Fact(Timeout = 30000)]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    public async Task AWindowOwnsOnlyTheNewDocumentAndNeverClosesItForANestedBorrower() {
+        FilePath path = FilePath.From(Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "window.3dm")).ThrowIfFail();
+        using File3dm model = new();
+        Guid id = model.Objects.AddPoint(new Point3d(1, 2, 3));
+        Assert.True(model.Write(path, new File3dmWriteOptions()));
+        DocumentSource.Window owner = new(path, WindowClose.Close);
+        (uint serial, uint reused, Fin<Unit> conflict, Guid present) = await RhinoHost.RunAsync(owner.Use(opened =>
+            (from ready in IO.lift(() => Assert.NotEmpty(opened.Views))
+             from reused in new DocumentSource.Window(path).Use(static held => IO.pure(held.RuntimeSerialNumber))
+             from refused in owner.Use(static _ => unitIO).Try().runFin.As()
+             select (opened.RuntimeSerialNumber, reused, refused, opened.Objects.FindId(id).Id)).OnMainThread));
+
+        Assert.Equal(serial, reused);
+        Expect.FailedReason(conflict, RhinoReason.Taken);
+        Assert.Equal(id, present);
+        Assert.Null(await RhinoHost.RunAsync(IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(serial)).OnMainThread));
+    }
+#else
+    [Fact]
+    public async Task ClosingAWindowCannotReplaceTheActiveDocumentOnWindows() {
+        FilePath path = FilePath.From(Path.Combine((await fixtures.TakeAsync(Fixtures.Folder)).FullName, "unopened.3dm")).ThrowIfFail();
+        await Expect.FailReasonAsync(new DocumentSource.Window(path, WindowClose.Close).Use(static _ => unitIO), RhinoReason.Unsupported);
+    }
+#endif
 }

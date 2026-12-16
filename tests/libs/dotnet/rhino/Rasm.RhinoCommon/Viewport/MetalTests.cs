@@ -2,7 +2,6 @@
 using System.Drawing;
 using System.Globalization;
 using System.Runtime.Versioning;
-using Metal;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
@@ -13,13 +12,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Viewport;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class MetalTests(Fixtures fixtures) {
-
-    // --- [CAPTURE]
 
     [Fact]
     public async Task TheNearMeshOccludesTheFarMeshInColorAndDepth() {
@@ -63,7 +58,6 @@ public sealed class MetalTests(Fixtures fixtures) {
         Atom<Option<Rectangle>> samples = Atom(Option<Rectangle>.None);
         EventHandler<DrawEventArgs> draw = (_, raised) => {
             Option<Rectangle> drawn = Conversions.Present(raised.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && raised.Display.FrameSize == pixels, raised).Map(args => {
-                using IMTLCommandQueue queue = Session.Run(MetalFrame.Read(args.Display, doc.ModelAbsoluteTolerance).Map(static frame => frame.Queue)).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Rhino did not expose a Metal command queue"));
                 args.Display.PushDepthTesting(enable: false);
                 args.Display.PushDepthWriting(enable: false);
                 try {
@@ -106,8 +100,6 @@ public sealed class MetalTests(Fixtures fixtures) {
             DisplayPipeline.PostDrawObjects -= draw;
         }
     }
-
-    // --- [INPUTS]
 
     private static Rectangle Samples(RhinoViewport viewport) {
         Point2d nearPixel = viewport.WorldToClient(new Point3d(0.25, 1, 2));

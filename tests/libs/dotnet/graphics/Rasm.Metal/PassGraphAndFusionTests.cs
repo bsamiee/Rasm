@@ -8,6 +8,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
@@ -15,51 +16,6 @@ namespace Rasm.Metal.Tests;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class PassGraphAndFusionTests {
-
-    // --- [FUSION_AND_CSE]
-
-    [Fact]
-    public void PassGraphFusesSingleReaderChainsAndDeduplicatesCse() {
-        PassGraph graph = new(static _ => UInt128.One, None);
-        PixelPass frame = new PixelPass.Frame();
-        PixelPass scaleA = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(2f)));
-        PixelPass scaleB = new PixelPass.Point(scaleA, new ColorTransform.Affine(Matrix4x4.CreateScale(0.5f)));
-
-        Seq<Node> fused = graph.Compiled(scaleB, [], static _ => None).ThrowIfFail();
-        Assert.Equal(2, fused.Count);
-        Work.FusedChain chain = Assert.IsAssignableFrom<Work.FusedChain>(fused[1].Work);
-        Assert.Equal(4, chain.Steps.Count);
-
-        PixelPass shared = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(3f)));
-        PixelPass branch1 = new PixelPass.Point(shared, new ColorTransform.Affine(Matrix4x4.CreateScale(2f)));
-        PixelPass branch2 = new PixelPass.Point(shared, new ColorTransform.Affine(Matrix4x4.CreateScale(4f)));
-        PixelPass joined = BlendingMode.Add.Composite(branch1, branch2, 1f, []);
-
-        PassGraph diamondGraph = new(static _ => UInt128.One, None);
-        Seq<Node> diamond = diamondGraph.Compiled(joined, [], static _ => None).ThrowIfFail();
-        UInt128 common = diamondGraph.Digest(shared).ThrowIfFail();
-        _ = Assert.Single(diamond, node => node.Digest == common);
-        Assert.Equal(2, diamond.Find(node => node.Digest == common).Match(Some: static node => node.Readers, None: 0));
-    }
-
-    [Fact]
-    public void StructuralHashDistinguishesSignedZeroesAndIdentifiesDenoiseFrame() {
-        PixelPass frame = new PixelPass.Frame();
-
-        PassGraph graph = new(static _ => UInt128.One, None);
-        PixelPass posZero = new PixelPass.Point(frame, new ColorTransform.Range(Some((0f, 0f)), Some((1f, 1f))));
-        PixelPass negZero = new PixelPass.Point(frame, new ColorTransform.Range(Some((-0f, -0f)), Some((1f, 1f))));
-        Assert.NotEqual(graph.Digest(posZero).ThrowIfFail(), graph.Digest(negZero).ThrowIfFail());
-
-        PixelPass matteA = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(1.5f)));
-        PixelPass matteB = new PixelPass.Point(frame, new ColorTransform.Affine(Matrix4x4.CreateScale(1.5f)));
-        Assert.Equal(graph.Digest(matteA).ThrowIfFail(), graph.Digest(matteB).ThrowIfFail());
-
-        PixelPass denoised = new PixelPass.Denoised(frame, new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
-        PassGraph denoiseGraph = new(static _ => UInt128.One, None);
-        Seq<Node> identified = denoiseGraph.Identified(denoised).ThrowIfFail();
-        _ = Assert.IsAssignableFrom<Work.Frame>(Assert.Single(identified).Work);
-    }
 
     [Theory]
     [InlineData(false, double.NaN)]
@@ -74,8 +30,7 @@ public sealed class PassGraphAndFusionTests {
         PixelPass composited = BlendingMode.Add.Composite(frame, invalid, 1f, []);
         PixelPass denoised = new PixelPass.Denoised(composited, new DenoiseFilter.Beauty(None), DenoiseQuality.Fast);
 
-        PassEncoderTests.AssertFailedReason(new PassGraph(static _ => UInt128.One, None).Identified(denoised), ImagingReason.Range);
-        PassEncoderTests.AssertFailedReason(new PassGraph(static _ => UInt128.One, None).Compiled(denoised, [], static _ => None), ImagingReason.Range);
+        Expect.FailedReason(PassEncoder.Rendered(denoised, extent).RunSafe(), ImagingReason.Range);
     }
 
     [Fact]

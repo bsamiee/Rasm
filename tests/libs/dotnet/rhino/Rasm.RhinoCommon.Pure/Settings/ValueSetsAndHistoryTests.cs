@@ -4,160 +4,108 @@ using System.Text.Json.Serialization;
 using CsCheck;
 using Microsoft.Extensions.Time.Testing;
 using NodaTime;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Settings;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$kind")]
-[JsonDerivedType(typeof(Alpha), "alpha")]
-[JsonDerivedType(typeof(Beta), "beta")]
-internal abstract record PolyChoice {
-    internal sealed record Alpha(int Count, string Tag) : PolyChoice;
-    internal sealed record Beta(double Ratio) : PolyChoice;
+[JsonDerivedType(typeof(Manual), "manual")]
+[JsonDerivedType(typeof(Automatic), "auto")]
+internal abstract record Exposure {
+    internal sealed record Manual(int Gain, int Bias) : Exposure;
+
+    internal sealed record Automatic(int Bias = 0) : Exposure;
 }
 
-internal sealed record NestedSample(int Level, PolyChoice Choice, Option<string> Label);
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ValueSetsAndHistoryTests {
-
-    // --- [VALUE_SET]
-
     [Fact]
-    public void ValueSetFieldsRecallRoundTripAndRespectDiscriminatorChanges() {
-        NestedSample initial = new(Level: 2, new PolyChoice.Alpha(Count: 5, Tag: "first"), Some("note"));
-        ValueSet captured = ValueSet.Fields("owner", initial);
-
-        NestedSample fallback = new(Level: 99, new PolyChoice.Alpha(Count: 0, Tag: "other"), None);
-        Assert.Equal(initial, captured.Recalled("owner", fallback).ThrowIfFail());
-        Assert.Equal(captured, ValueSet.Read(captured.Text()).ThrowIfFail());
-
-        ValueSet partial = new(HashMap((EntryKey.Named("owner", nameof(NestedSample.Level)), "42")));
-        Assert.Equal(initial with { Level = 42 }, partial.Recalled("owner", initial).ThrowIfFail());
-
-        NestedSample switched = initial with { Choice = new PolyChoice.Beta(0.75d) };
-        Assert.Equal(switched, ValueSet.Fields("owner", switched).Recalled("owner", initial).ThrowIfFail());
+    public void APartialRecallKeepsSiblingFieldsOnlyWhileTheExposureKindStaysTheSame() {
+        Exposure current = new Exposure.Manual(3, 11);
+        ValueSet correction = new(HashMap((EntryKey.Named("camera", nameof(Exposure.Manual.Gain)), "7")));
+        ValueSet automatic = new(HashMap((EntryKey.Named("camera", "$kind"), "\"auto\"")));
+        Assert.Equal(new Exposure.Manual(7, 11), correction.Recalled("camera", current).ThrowIfFail());
+        Assert.Equal(new Exposure.Automatic(), automatic.Recalled("camera", current).ThrowIfFail());
     }
 
     [Fact]
-    public void ValueSetScopedAndOverRespectLocks() {
-        EntryKey a = EntryKey.Named("o", "a");
-        EntryKey b = EntryKey.Named("o", "b");
-        EntryKey c = EntryKey.Named("o", "c");
-        ValueSet current = new(HashMap((a, "1"), (b, "2")));
-        ValueSet incoming = new(HashMap((a, "10"), (b, "20"), (c, "30")));
-
-        ValueSet applied = incoming.Over(current, HashSet(a));
-        Assert.Equal(HashMap((a, "1"), (b, "20"), (c, "30")), applied.Entries);
-
-        ValueSet scoped = incoming.Scoped(Some(IterableNE.create(a, c)));
-        Assert.Equal(HashMap((a, "10"), (c, "30")), scoped.Entries);
-        Assert.Equal(incoming, incoming.Scoped(None));
+    public async Task AnUnreadableFieldStopsTheWholeEditBeforeAnyPreferenceChanges() {
+        Atom<int> gain = Atom(3);
+        Atom<int> iso = Atom(100);
+        BindingGroup group = new([
+            ValueBinding.Of("gain", 0, Preference.Of(gain.ValueIO, value => writeIO(gain, value).Map(unit)).State),
+            ValueBinding.Of("iso", 0, Preference.Of(iso.ValueIO, value => writeIO(iso, value).Map(unit)).State),
+        ]);
+        ValueSet preset = new(HashMap((new EntryKey("gain", []), "7"), (new EntryKey("iso", []), "\"invalid\"")));
+        await Expect.FailReasonAsync(group.Apply(preset, []), RhinoReason.Unreadable);
+        Assert.Equal((3, 100), (gain.Value, iso.Value));
+        await group.Apply(preset, HashSet(new EntryKey("iso", []))).RunAsync(TestContext.Current.CancellationToken);
+        Assert.Equal((7, 100), (gain.Value, iso.Value));
     }
 
-    // --- [VALUE_DIFF_GROUPOID]
-
     [Fact]
-    public void ValueDiffSatisfiesGroupoidInverseCompositionAndJsonRoundTripLaws()
-        => s_valueSet.Select(s_valueSet, s_valueSet).Sample(static (first, second, third) => {
-            ValueDiff ab = first.Diff(second);
-            ValueDiff bc = second.Diff(third);
-            ValueDiff ac = first.Diff(third);
-
-            Assert.Equal(
-                toHashSet(first.Entries.Keys.Concat(second.Entries.Keys).Where(key => first.Entries.Find(key) != second.Entries.Find(key))),
-                toHashSet(ab.Changes.Keys));
-            Assert.Equal(second.Entries.Filter((key, text) => first.Entries.Find(key) != Some(text)), ab.After().Entries);
-            Assert.Equal(ValueDiff.Unchanged, first.Diff(first));
-            Assert.Equal(ValueDiff.Unchanged, ab.Then(ab.Inverse()));
-            Assert.Equal(ValueDiff.Unchanged, ab.Inverse().Then(ab));
-            Assert.Equal(ac, ab.Then(bc));
-            Assert.Equal(second.Diff(first), ab.Inverse());
-
-            Assert.Equal(ab, JsonSerializer.Deserialize<ValueDiff>(JsonSerializer.Serialize(ab)));
+    public void ComposedEditsKeepOnlyNetChangesAndCanBeUndoneAfterSerialization()
+        => s_values.Select(s_values, s_values).Sample(static (start, middle, end) => {
+            ValueDiff composed = start.Diff(middle).Then(middle.Diff(end));
+            ValueDiff undo = Assert.IsType<ValueDiff>(JsonSerializer.Deserialize<ValueDiff>(JsonSerializer.Serialize(composed.Inverse())));
+            EntryKey[] changed = [.. start.Entries.Keys.Concat(end.Entries.Keys).Distinct().Where(key => start.Entries.Find(key) != end.Entries.Find(key))];
+            Assert.Equal(toHashSet(changed), toHashSet(composed.Changes.Keys));
+            Assert.Equal(toHashSet(changed), toHashSet(undo.Changes.Keys));
+            Assert.Equal(end.Entries.Intersect(changed), composed.After().Entries);
+            Assert.Equal(start.Entries.Intersect(changed), undo.After().Entries);
         });
 
-    // --- [VALUE_HISTORY]
-
     [Fact]
-    public void HistoryCoalescesUntilTheWindowBoundaryAndDropsNetZeroChanges() {
+    public void TheUndoWindowSlidesWithTheLastEditButExcludesItsUpperEndpoint() {
         HistoryLimits limits = HistoryLimits.Default;
         Instant start = Instant.FromUnixTimeSeconds(0);
-        Instant boundary = start + limits.Window;
-        ValueSet zero = ValueSet.Fields("level", 0);
-        ValueSet one = ValueSet.Fields("level", 1);
-        ValueSet two = ValueSet.Fields("level", 2);
-
-        ValueHistory first = ValueHistory.Initial.Committed(zero.Diff(one), start, limits);
-        HistoryEntry entry = Assert.Single(first.Done);
-        ValueHistory merged = first.Committed(one.Diff(two), boundary - NodaTime.Duration.Epsilon, limits);
-        Assert.Equal(entry with { Diff = zero.Diff(two), At = boundary - NodaTime.Duration.Epsilon }, Assert.Single(merged.Done));
-        Assert.Equal(ValueHistory.Initial, merged.Committed(two.Diff(zero), boundary, limits));
-
-        ValueHistory split = first.Committed(one.Diff(two), boundary, limits);
-        Assert.Equal(Seq(one.Diff(two), zero.Diff(one)), split.Done.Map(static step => step.Diff));
-        Assert.Equal(Some(zero), split.Toward(entry.Serial));
-
-        ValueHistory undone = split.Undo(split.Done[0].Serial);
-        Assert.Equal(first.Done, undone.Done);
-        Assert.Equal(split, undone.Redo(Assert.Single(undone.Undone).Serial));
-
-        ValueDiff other = ValueSet.Fields("other", 0).Diff(ValueSet.Fields("other", 1));
-        ValueHistory branched = undone.Committed(other, boundary + NodaTime.Duration.FromSeconds(1), limits);
-        Assert.Empty(branched.Undone);
-        Assert.Equal(Seq(other, entry.Diff), branched.Done.Map(static step => step.Diff));
+        Instant last = start + limits.Window - NodaTime.Duration.Epsilon;
+        ValueSet zero = ValueSet.Fields("gain", 0);
+        ValueSet one = ValueSet.Fields("gain", 1);
+        ValueSet two = ValueSet.Fields("gain", 2);
+        ValueHistory merged = ValueHistory.Initial.Committed(zero.Diff(one), start, limits).Committed(one.Diff(two), last, limits);
+        Assert.Equal(ValueHistory.Initial, merged.Committed(two.Diff(zero), start + limits.Window, limits));
+        ValueHistory split = merged.Committed(two.Diff(zero), last + limits.Window, limits);
+        Assert.Equal(Seq(two.Diff(zero), zero.Diff(two)), split.Done.Map(static entry => entry.Diff));
     }
 
     [Fact]
-    public void HistoryKeepsTheMostRecentChangesAtCapacity() {
-        HistoryLimits limits = new(Capacity: 3, Window: NodaTime.Duration.FromSeconds(5));
-        ValueHistory capped = Seq(0, 1, 2, 3, 4, 5).Fold(ValueHistory.Initial, (history, index) =>
-            history.Committed(ValueSet.Fields("level", index).Diff(ValueSet.Fields("level", index + 1)), Instant.FromUnixTimeSeconds(index * 10), limits));
-        Assert.Equal(Seq(50L, 40L, 30L), capped.Done.Map(static entry => entry.At.ToUnixTimeSeconds()));
-    }
-
-    // --- [HISTORY_BINDING]
+    public void EveryRetainedUndoPointRestoresTheValueBeforeThatEditEvenAfterEviction()
+        => Gen.Int[1, 12].Select(Gen.Int[1, 20].Array[1, 40]).Sample(static (capacity, increments) => {
+            HistoryLimits limits = new(capacity, NodaTime.Duration.Zero);
+            int[] levels = [.. Enumerable.Range(0, increments.Length + 1).Select(count => increments.Take(count).Sum())];
+            ValueHistory history = levels.Zip(levels.Skip(1)).Aggregate(ValueHistory.Initial, (held, pair) =>
+                held.Committed(ValueSet.Fields("gain", pair.First).Diff(ValueSet.Fields("gain", pair.Second)), Instant.FromUnixTimeSeconds(0), limits));
+            Assert.Equal(levels.SkipLast(1).TakeLast(capacity).Reverse(), history.Done.Select(entry =>
+                Assert.Single(history.Toward(entry.Serial).ToSeq()).Recalled("gain", -1).ThrowIfFail()));
+        });
 
     [Fact]
-    public async Task HistoryBindingCommitsUndoesRedoesAndRevertsInApplicationScope() {
+    public async Task ANewEditAfterUndoCannotMergeAcrossTheBranchOrResurrectTheDiscardedFuture() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        Atom<int> current = Atom(1);
-        Preference<int> pref = Preference.Of(current.ValueIO, value => writeIO(current, value).Map(unit));
-        BindingGroup group = new([ValueBinding.Of("box", 1, pref.State)]);
-        HistoryScope.ApplicationScope scope = new(Atom(HashMap<Guid, ValueHistory>()));
         FakeTimeProvider clock = new();
-        HistoryBinding history = new(Guid.NewGuid(), "Box", group, scope, HistoryLimits.Default, IO.lift(clock.GetCurrentInstant));
-        ValueSet middle = ValueSet.Fields("box", 5);
-        ValueSet last = ValueSet.Fields("box", 9);
-        ValueDiff change = middle.Diff(last);
-
-        Assert.Equal(ValueSet.Fields("box", 1).Diff(middle), await history.Commit(middle, []).RunAsync(token));
-        Assert.Equal(5, current.Value);
+        Atom<int> current = Atom(1);
+        Preference<int> gain = Preference.Of(current.ValueIO, value => writeIO(current, value).Map(unit));
+        BindingGroup group = new([ValueBinding.Of("gain", 1, gain.State)]);
+        HistoryBinding history = new(Guid.NewGuid(), "Exposure", group, new HistoryScope.ApplicationScope(Atom(HashMap<Guid, ValueHistory>())),
+            HistoryLimits.Default, IO.lift(clock.GetCurrentInstant));
+        await history.Commit(ValueSet.Fields("gain", 5), []).RunAsync(token);
         clock.Advance(history.Limits.Window.ToTimeSpan());
-        Assert.Equal(change, await history.Commit(last, []).RunAsync(token));
-        Assert.Equal(9, current.Value);
-
-        Assert.Equal(change.Inverse(), await history.Undo.RunAsync(token));
+        await history.Commit(ValueSet.Fields("gain", 9), []).RunAsync(token);
+        await history.Undo.RunAsync(token);
         Assert.Equal(5, current.Value);
-        Assert.Equal(change, await history.Redo.RunAsync(token));
-        Assert.Equal(9, current.Value);
-        Assert.Equal(change.Inverse(), await history.Revert(new EntryKey("box", [])).RunAsync(token));
+        await history.Commit(ValueSet.Fields("gain", 13), []).RunAsync(token);
+        Assert.Equal(ValueDiff.Unchanged, await history.Redo.RunAsync(token));
+        Assert.Equal(13, current.Value);
+        await history.Undo.RunAsync(token);
         Assert.Equal(5, current.Value);
-
-        await history.Clear.RunAsync(token);
-        Assert.Equal(ValueHistory.Initial, await history.History.RunAsync(token));
-        Assert.Equal(ValueDiff.Unchanged, await history.Undo.RunAsync(token));
-        Assert.Equal(5, current.Value);
+        await history.Undo.RunAsync(token);
+        Assert.Equal(1, current.Value);
     }
 
-    // --- [GENERATORS]
-
-    private static readonly Gen<ValueSet> s_valueSet =
-        Gen.Int[0, 4].Select(static i => EntryKey.Named("owner", string.Create(CultureInfo.InvariantCulture, $"p{i}"))).Select(Gen.Int[0, 4].Select(static v => v.ToString(CultureInfo.InvariantCulture)))
-            .Array[0, 6]
-            .Select(static pairs => new ValueSet(HashMap<EntryKey, string>().AddOrUpdateRange(pairs)));
+    private static readonly Gen<ValueSet> s_values =
+        Gen.Int[0, 4].Select(Gen.Int[0, 4]).Array[0, 6].Select(static pairs => new ValueSet(HashMap<EntryKey, string>().AddOrUpdateRange(
+            pairs.Select(static pair => (EntryKey.Named("owner", pair.Item1.ToString(CultureInfo.InvariantCulture)), pair.Item2.ToString(CultureInfo.InvariantCulture))))));
 }

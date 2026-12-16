@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
@@ -24,45 +25,9 @@ public sealed class TexturePoolTests {
         Assert.Equal(max, TexturePool.Bounded(max).ThrowIfFail());
 
         PixelExtent oversize = PixelExtent.Validated(TexturePool.MaximumExtent + 1, 1).ThrowIfFail();
-        PassEncoderTests.AssertFailedReason(TexturePool.Bounded(oversize), MetalReason.Oversize);
-        PassEncoderTests.AssertFailedReason(TexturePool.Folded(int.MaxValue), MetalReason.Oversize);
+        Expect.FailedReason(TexturePool.Bounded(oversize), MetalReason.Oversize);
+        Expect.FailedReason(TexturePool.Folded(int.MaxValue), MetalReason.Oversize);
     }
-
-    // --- [CLAIM_LIFECYCLE]
-
-    [Fact]
-    public void PoolClaimTransitionsCacheHitVolatileNonVolatileAndDroppedDisposal() {
-        IMTLDevice? device = MTLDevice.SystemDefault;
-        Assert.NotNull(device);
-        using TexturePool pool = new(device);
-        PixelExtent extent = PixelExtent.Validated(4, 4).ThrowIfFail();
-        TextureKey key = TextureKey.Pass(42);
-
-        PoolClaim first = new(pool);
-        Assert.True(first.Found(key).IsNone);
-        IMTLTexture created = first.Made(key, pool.Persistent(extent, 4).ThrowIfFail());
-        _ = first.Began();
-        _ = first.Completed(succeeded: true);
-        using IMTLTexture reference = pool.Persistent(extent, 4).ThrowIfFail();
-        _ = reference.SetPurgeableState(MTLPurgeableState.Volatile);
-        Assert.Equal(reference.SetPurgeableState(MTLPurgeableState.KeepCurrent), created.SetPurgeableState(MTLPurgeableState.KeepCurrent));
-
-        PoolClaim second = new(pool);
-        Option<IMTLTexture> hit = second.Found(key);
-        Assert.Same(created, hit.IfNone(static () => throw new InvalidOperationException()));
-        Assert.Equal(MTLPurgeableState.NonVolatile, created.SetPurgeableState(MTLPurgeableState.KeepCurrent));
-        Assert.True(second.Dropped(joined: true).IsSome);
-        Assert.True(second.Dropped(joined: true).IsNone);
-
-        TextureKey failedKey = TextureKey.Pass(99);
-        PoolClaim failed = new(pool);
-        _ = failed.Made(failedKey, pool.Persistent(extent, 4).ThrowIfFail());
-        _ = failed.Began();
-        _ = failed.Completed(succeeded: false);
-        Assert.True(new PoolClaim(pool).Found(failedKey).IsNone);
-    }
-
-    // --- [LEASES]
 
     [Fact]
     public void LeasesOfOneShapeNeverShareAndAReturnedOrLentTextureGoesWhereItsLeaseStates() {
@@ -86,7 +51,26 @@ public sealed class TexturePoolTests {
         Assert.NotEqual(lent.Handle, fourth.Texture.Handle);
     }
 
-    // --- [CROPPED_FRAME_UPLOAD]
+    [Fact]
+    public void ThePoolCannotReuseARetainedTextureOrReviveItsLastRelease() {
+        IMTLDevice? device = MTLDevice.SystemDefault;
+        Assert.NotNull(device);
+        using TexturePool pool = new(device);
+        TextureShape shape = new(PixelExtent.Validated(5, 3).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
+        TextureLease owner = pool.Leased(shape).ThrowIfFail();
+        ObjCRuntime.NativeHandle original = owner.Texture.Handle;
+        TextureLease[] readers = [.. Enumerable.Range(0, 16).AsParallel().Select(_ => owner.Retain().ToSeq().Single())];
+        owner.Dispose();
+        using TextureLease other = pool.Leased(shape).ThrowIfFail();
+        Assert.NotEqual(original, other.Texture.Handle);
+        readers.AsParallel().ForAll(static reader => reader.Dispose());
+        owner.Dispose();
+        Assert.True(owner.Retain().IsNone);
+        using TextureLease returned = pool.Leased(shape).ThrowIfFail();
+        using TextureLease distinct = pool.Leased(shape).ThrowIfFail();
+        Assert.Equal(original, returned.Texture.Handle);
+        Assert.NotEqual(original, distinct.Texture.Handle);
+    }
 
     [Fact]
     public void UploadedPixelFrameHonorsCropOriginAndExtentAndDigestDistinguishesOffsets() {

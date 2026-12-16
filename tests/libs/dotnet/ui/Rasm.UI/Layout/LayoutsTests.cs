@@ -21,7 +21,22 @@ namespace Rasm.UI.Tests.Layout;
 
 public sealed class LayoutsTests {
 
-    // --- [FIXTURES]
+    [Fact]
+    public void APaneUsesExactlyTheToneCellsItOverlaps()
+        => Gen.Int[1, 24].Select(Gen.Int[-50, 50]).Sample(static sample => {
+            float side = sample.Item1;
+            float x = sample.Item2;
+            ToneField.Grid field = new(SKRect.Create(x, 7f, 3f * side, 2f * side), 3, 2,
+                new (float, float)[] { (0f, 1f), (0.2f, 0.4f), (0.3f, 0.6f), (0f, 1f), (0.1f, 0.5f), (0.3f, 0.7f) },
+                Some((0.05f, 0.95f)));
+            SKRect inside = SKRect.Create(x + side, 7f + side / 2f, 2f * side, side);
+            SKRect beyond = SKRect.Create(inside.Left, inside.Top, inside.Width + 0.25f, side);
+
+            Assert.Equal(Some((0.1f, 0.7f)), field.Over(inside));
+            Assert.Equal(Some((0.05f, 0.95f)), field.Over(beyond));
+            Assert.True((field with { Outside = None }).Over(SKRect.Create(inside.Right, 7f, side, side)).IsNone);
+        });
+
 
     private static readonly Key s_pane = new Key.Named("pane");
 

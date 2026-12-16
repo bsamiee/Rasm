@@ -7,12 +7,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class PlacementTests {
-
-    // --- [LAWS]
-
     [Theory]
     [InlineData(1d)]
     [InlineData(-1d)]
@@ -50,8 +45,6 @@ public sealed class PlacementTests {
     public void ThroughLawRejectsNonFiniteKeyCoordinates(double at, double value)
         => Assert.Equal(RhinoReason.OutOfRange, Law.Through.Validated([(0d, 1d), (1d, 2d), (at, value)]).RequireFailure().Single<Fault<RhinoReason>>().Reason);
 
-    // --- [STATIONS]
-
     [Theory]
     [InlineData(Math.Tau, 0.5 * Math.PI, 1.5 * Math.PI)]
     [InlineData(-Math.Tau, -0.5 * Math.PI, -1.5 * Math.PI)]
@@ -71,13 +64,6 @@ public sealed class PlacementTests {
         Assert.Equal(new[] { 0d, 1d / 3d, 2d / 3d, 1d }, stations.Map(static station => station.Normalized));
     }
 
-    [Fact]
-    public void SinglePolarStationRetainsTheStartFrame() {
-        Plane start = new(new Point3d(3, 4, 5), Vector3d.YAxis, Vector3d.ZAxis);
-        Station station = Assert.Single(new FrameArray.Polar(start, new Line(Point3d.Origin, new Point3d(0, 0, 1)), 1, Math.Tau).Stations(ModelGrid.Model).ThrowIfFail());
-        Assert.Equal(new Station(0d, 0d, start), station);
-    }
-
     [Theory]
     [InlineData(0, Math.PI)]
     [InlineData(-1, Math.PI)]
@@ -88,31 +74,6 @@ public sealed class PlacementTests {
             RhinoReason.OutOfRange,
             new FrameArray.Polar(Plane.WorldXY, new Line(Point3d.Origin, new Point3d(0, 0, 1)), count, sweep).Stations(ModelGrid.Model)
                 .RequireFailure().Single<Fault<RhinoReason>>().Reason);
-
-    [Fact]
-    public void LinearStationsTranslateWithoutRotatingAndNormalizeTheirIndices() {
-        Plane start = new(new Point3d(7, -4, 5), Vector3d.ZAxis, Vector3d.XAxis);
-        Vector3d step = new(-2, 5, 3);
-        Seq<Station> stations = new FrameArray.Linear(start, step, 5).Stations(ModelGrid.Model).ThrowIfFail();
-        Assert.Equal(5, stations.Count);
-        Assert.All(stations.Select(static (station, index) => (station, index)), pair => {
-            Assert.Equal(pair.index, pair.station.Parameter);
-            Assert.Equal(pair.index * 0.25, pair.station.Normalized);
-            Assert.Equal(start with { Origin = start.Origin + step * pair.index }, pair.station.Frame);
-        });
-    }
-
-    [Fact]
-    public void ParameterSpacingSortsAndDeduplicatesWithArcLengthNormalizedStations() {
-        using LineCurve rail = new(new Point3d(3, -8, 7), new Point3d(23, -8, 7)) { Domain = new Interval(7, 17) };
-        Seq<Station> stations = new FrameArray.Along(new Rail(rail), new Spacing.Parameters([17d, 9d, 7d, 9d, 14d])).Stations(ModelGrid.Model).ThrowIfFail();
-        Assert.Equal(Seq(7d, 9d, 14d, 17d), stations.Map(static station => station.Parameter));
-        Assert.All(
-            stations.AsEnumerable().Zip(Seq(new Point3d(3, -8, 7), new Point3d(7, -8, 7), new Point3d(17, -8, 7), new Point3d(23, -8, 7))),
-            static pair => Assert.InRange(pair.First.Frame.Origin.DistanceTo(pair.Second), 0d, ModelGrid.Model.Absolute));
-        Assert.All(stations.AsEnumerable().Zip(Seq(0d, 0.2, 0.7, 1d)), static pair => Assert.Equal(pair.Second, pair.First.Normalized, RhinoMath.SqrtEpsilon));
-        Assert.All(stations, static station => Assert.InRange((station.Frame.ZAxis - Vector3d.XAxis).Length, 0d, RhinoMath.SqrtEpsilon));
-    }
 
     [Theory]
     [InlineData(6.999)]
@@ -142,17 +103,35 @@ public sealed class PlacementTests {
         });
 
     [Fact]
-    public void PlacementAppliesTwistAndScaleInBasisThenOffsetInTargetFrame() {
-        Plane basis = new(new Point3d(1, 2, 3), Vector3d.YAxis, Vector3d.ZAxis);
-        Plane target = new(new Point3d(10, -4, 6), Vector3d.ZAxis, Vector3d.XAxis);
-        LawPlacement placement = new() {
-            Twist = new Law.Linear(0d, Math.Tau),
-            Scale = new Law.Linear(1d, 5d),
-            OffsetX = new Law.Linear(1d, 9d),
-            OffsetY = new Law.Linear(-1d, -5d),
-        };
-        Transform map = placement.At(basis, target, 0.25);
-        Assert.InRange((map * basis.PointAt(2, 5, 7)).DistanceTo(target.PointAt(-7, 2, 7)), 0d, ModelGrid.Model.Absolute);
-        Assert.InRange((map * basis.Origin).DistanceTo(target.PointAt(3, -2)), 0d, ModelGrid.Model.Absolute);
-    }
+    public Task UnsortedRepeatedStationsAreNormalizedByTravelInsideTheTrimmedRail()
+        => Gen.Int[26, 74].Sample(static percent => {
+            using NurbsCurve rail = NurbsCurve.Create(false, 2, [Point3d.Origin, new Point3d(2, 0, 0), new Point3d(12, 0, 0)]);
+            rail.Domain = new Interval(0, 1);
+            double t = percent / 100d;
+            Spacing.Parameters sampling = new([0.75, t, 0.25, t]) { Within = Some(new Interval(0.25, 0.75)) };
+            Seq<Station> stations = new FrameArray.Along(new Rail(rail), sampling).Stations(ModelGrid.Model).ThrowIfFail();
+            Assert.Equal(Seq(0.25, t, 0.75), stations.Map(static station => station.Parameter));
+            double distance = 4d * t + 8d * t * t;
+            Assert.Equal((distance - 1.5) / 6d, stations[1].Normalized, RhinoMath.SqrtEpsilon);
+            Assert.InRange(stations[1].Frame.Origin.DistanceTo(new Point3d(distance, 0, 0)), 0d, ModelGrid.Model.Absolute);
+        });
+
+    [Fact]
+    public void PlacementTwistsAndScalesInTheBasisBeforeApplyingTheTargetOffset()
+        => ModelGrid.Point.Select(ModelGrid.Fraction).Sample(static (local, t) => {
+            Plane basis = new(new Point3d(1, 2, 3), Vector3d.YAxis, Vector3d.ZAxis);
+            Plane target = new(new Point3d(10, -4, 6), Vector3d.ZAxis, Vector3d.XAxis);
+            LawPlacement placement = new() {
+                Twist = new Law.Linear(0d, double.Tau),
+                Scale = new Law.Linear(1d, 5d),
+                OffsetX = new Law.Linear(1d, 9d),
+                OffsetY = new Law.Linear(-1d, -5d),
+            };
+            (double sin, double cos) = double.SinCos(double.Tau * t);
+            double scale = 1d + 4d * t;
+            Point3d expected = target.PointAt(1d + 8d * t + scale * (local.X * cos - local.Y * sin),
+                -1d - 4d * t + scale * (local.X * sin + local.Y * cos), local.Z);
+            Point3d placed = placement.At(basis, target, t) * basis.PointAt(local.X, local.Y, local.Z);
+            Assert.InRange(placed.DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
+        });
 }

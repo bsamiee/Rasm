@@ -4,35 +4,19 @@ using Xunit;
 
 namespace Rasm.Data.Tests.Files;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-public sealed class FilePathTests {
-
-    // --- [NAME_PART]
-
+public sealed class FilePathTests(Fixtures fixtures) {
     [Theory]
-    [InlineData("  Shot 01  ", "Shot 01")]
-    [InlineData("a/b:c*d", "a_b_c_d")]
-    [InlineData("..keep..", "..keep..")]
-    public void NamePartSanitizesReservedCharactersAndPreservesValidText(string raw, string expected) => Assert.Equal(expected, NamePart.From(raw).ThrowIfFail().To());
-
-    [Theory]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData(".")]
-    [InlineData("...")]
-    public void NamePartRejectsBlankAndAllDotsNames(string raw) => _ = Expect.FailedReason(NamePart.From(raw), DataReason.Invalid);
-
-    // --- [FILE_EXTENSION]
-
-    [Fact]
-    public void FileExtensionAcceptsLeadingDotSingleExtension() => Assert.Equal(".png", FileExtension.From(".png").ThrowIfFail().To());
-
-    [Theory]
-    [InlineData("")]
-    [InlineData(".")]
-    [InlineData("png")]
-    [InlineData(".tar.gz")]
-    [InlineData(".a/b")]
-    public void FileExtensionRejectsMissingDotNestedDotsAndReservedChars(string raw) => _ = Expect.FailedReason(FileExtension.From(raw), DataReason.Invalid);
+    [InlineData("../other")]
+    [InlineData("book/../other")]
+    [InlineData("book//other")]
+    [InlineData("book/other.meta")]
+    [InlineData("book/.tmp/other")]
+    [InlineData("book\\other")]
+    [InlineData("book/ other ")]
+    public async Task ABlobKeyCannotEscapeItsRootOrAliasAnotherFile(string key) {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        FolderAddress address = new(FolderPath.From(folder.FullName).ThrowIfFail());
+        await using Store store = await address.Open(IO.pure(NodaTime.Instant.FromUnixTimeSeconds(0))).RunAsync(TestContext.Current.CancellationToken);
+        _ = Expect.FailedReason(store.Check(Blob.Write(new BlobTarget.Named(key), new BlobSource.Bytes("x"u8.ToArray()))), DataReason.Invalid);
+    }
 }

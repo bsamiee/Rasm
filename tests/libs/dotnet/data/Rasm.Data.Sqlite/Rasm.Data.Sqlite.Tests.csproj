@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup Label="Package Metadata">
+        <Description>SQLite persistence, transactions, queues, events, schema and search contracts</Description>
+    </PropertyGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Data Storage">
+        <PackageReference Include="linq2db" PrivateAssets="analyzers" />
+        <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
+        <Compile Include="../Rasm.Data/Contracts/*.cs" Link="Contracts/%(Filename)%(Extension)" />
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
+        <PackageReference Include="CsCheck" />
+        <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
+        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+    </ItemGroup>
+</Project>

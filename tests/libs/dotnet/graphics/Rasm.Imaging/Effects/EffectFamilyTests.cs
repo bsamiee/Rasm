@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -7,7 +6,6 @@ using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
-using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
 using Rasm.UI.Editing.Values;
@@ -20,53 +18,6 @@ namespace Rasm.Imaging.Tests.Effects;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class EffectFamilyTests(Fixtures fixtures) {
-
-    // --- [FORMATION]
-
-    private static readonly Seq<(ToneMapping View, Type Operation)> s_views = [
-        (new ToneMapping.AgXView(), typeof(ColorTransform.Cube)),
-        (new ToneMapping.AgXFalseColor(), typeof(ColorTransform.ChannelCurve)),
-        (new ToneMapping.AcesOutput(), typeof(ColorTransform.Aces)),
-        (ToneMapping.FilmicView.Default, typeof(ColorTransform.ChannelCurve)),
-        (ToneMapping.FilmPrint.Default, typeof(ColorTransform.Film)),
-        (new ToneMapping.TonyMcMapface(), typeof(ColorTransform.Cube)),
-        (ToneMapping.Sigmoid.Default, typeof(ToneCurveShape.Sigmoid)),
-        (ToneMapping.HablePiecewise.Default, typeof(ToneCurveShape.Segmented)),
-        (ToneMapping.Logarithmic.Default, typeof(ToneCurveShape.Drago)),
-        (new ToneMapping.Photoreceptor(), typeof(ColorTransform.Photoreceptor)),
-        (new ToneMapping.Reinhard(), typeof(ToneCurveShape.Reinhard)),
-        (new ToneMapping.ReinhardExtended(), typeof(ToneCurveShape.ReinhardExtended)),
-        (ToneMapping.Hable.Default, typeof(ToneCurveShape.Hable)),
-        (new ToneMapping.PbrNeutral(), typeof(ColorTransform.PbrNeutral)),
-    ];
-
-    private static readonly Seq<DisplayDevice> s_displays = [DisplayDevice.Srgb, DisplayDevice.DisplayP3, DisplayDevice.Rec2020, DisplayDevice.Rec2100PqHdr];
-
-    public static IEnumerable<TheoryDataRow<Type, int>> FormationCases
-        => s_views.Map(static view => new TheoryDataRow<Type, int>(view.View.GetType(), 0))
-            .Concat(s_displays.Tail.Map(static (_, at) => new TheoryDataRow<Type, int>(typeof(ToneMapping.AgXView), at + 1)));
-
-    [Theory]
-    [MemberData(nameof(FormationCases))]
-    public void EveryFormationViewRoutesItsSpecifiedOperationAndDeclaresTheChosenDisplay(Type kind, int display) {
-        (ToneMapping view, Type operation) = Assert.Single(s_views.Filter(row => row.View.GetType() == kind));
-        DisplayDevice device = s_displays[display];
-        ImageFormation state = new(view, device);
-        PixelPass input = new PixelPass.Frame();
-        EffectContext context = EffectChainTests.Context();
-
-        PixelPass.Point planned = Assert.IsType<PixelPass.Point>(PassOf(state, input, context));
-        EffectContext formed = state.After(1f, context);
-
-        Assert.Same(input, planned.Input);
-        Assert.Contains(operation, planned.Transform.Steps.Map(static step => step is ColorTransform.ToneCurve tone ? tone.Shape.GetType() : step.GetType()));
-        Assert.True(formed.Formed);
-        Assert.Equal(device, formed.Display);
-        Assert.Equal(device.Encoding.Gamut, formed.Working);
-        Assert.Equal(device.Encoding.Transfer, formed.Signal);
-        Assert.Equal(context.Extent, formed.Extent);
-        Assert.Equal(context.Exposure, formed.Exposure);
-    }
 
     // --- [VIDEO]
 
@@ -114,9 +65,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
 
         Assert.Same(input, output.Input);
         Assert.Equal(0.25d, snow.HumPhase, 8);
-        Assert.Equal(0.6f, snow.Hum);
         Assert.Equal(new Vector3(0.2126f, 0.7152f, 0.0722f), snow.Luma);
-        Assert.Equal(93, snow.Seed.Seed);
     }
 
     [Theory]

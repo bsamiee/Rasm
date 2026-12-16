@@ -12,18 +12,24 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Viewport;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class MotionTests(Fixtures fixtures) {
 
-    // --- [POSES]
-
     [Fact]
-    public void PosesTurnedApartByLessThanRoundingInterpolateBetweenThem()
-        => s_pose.Select(Gen.Int[1, 1000], ModelGrid.Fraction).Sample(static (pose, nudge, t) => {
-            Plane turned = pose.Frame;
-            turned.Rotate(nudge * 1e-12, pose.Frame.YAxis);
-            Assert.True(pose.Toward(pose with { Frame = turned })(t).ThrowIfFail().Matches(pose, s_close));
+    public void AnOrbitPastHalfATurnTakesTheShortArcWithoutCuttingThroughItsTarget()
+        => ModelGrid.Point.Select(Gen.Int[181, 350], Gen.Int[1, 99]).Sample(static (target, degrees, percent) => {
+            double angle = RhinoMath.ToRadians(degrees);
+            double share = percent / 100d;
+            double arc = (angle - Math.Tau) * share;
+            Vector3d away = new(Math.Sin(angle), 0, Math.Cos(angle));
+            CameraPose start = new(new Plane(target + 10d * Vector3d.ZAxis, Vector3d.XAxis, Vector3d.YAxis),
+                target, new CameraLens.Perspective(Math.PI / 4d));
+            CameraPose end = start with { Frame = new Plane(target + 10d * away, Vector3d.CrossProduct(Vector3d.YAxis, away), Vector3d.YAxis) };
+
+            CameraPose at = start.Toward(end)(share).ThrowIfFail();
+
+            Point3d expected = target + new Vector3d(10d * Math.Sin(arc), 0d, 10d * Math.Cos(arc));
+            Assert.InRange(at.Frame.Origin.DistanceTo(expected), 0d, s_close.Absolute);
+            Assert.InRange(Vector3d.VectorAngle(at.Frame.ZAxis, at.Frame.Origin - target), 0d, s_close.Angle);
         });
 
     [Fact]
@@ -49,8 +55,6 @@ public sealed class MotionTests(Fixtures fixtures) {
         Assert.InRange(aimed.DistanceTo(target), 0d, s_close.Absolute);
     }
 
-    // --- [DRIVING]
-
     [Theory]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [InlineData(4, new[] { 0, 1, 2, 6 }, new[] { 0d, 0.25, 0.5, 1d })]
@@ -60,8 +64,8 @@ public sealed class MotionTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Atom<Seq<double>> shares = Atom(Seq<double>());
         Vector3d offset = new(10, -4, 3);
-        (CameraPose opening, CameraPose ended) = await RhinoHost.RunAsync((
-            from view in IO.lift(() => doc.Views.Add(nameof(MotionTests), DefinedViewportProjection.Perspective, new Rectangle(0, 0, 300, 200), floating: true))
+        (CameraPose opening, Point3d eye, Point3d targetPoint) = await RhinoHost.RunAsync((
+            from view in use(IO.lift(() => doc.Views.Add(nameof(MotionTests), DefinedViewportProjection.Perspective, new Rectangle(0, 0, 300, 200), floating: true)), static held => held.Close())
             let target = new ViewportTarget.Serial(view.RuntimeSerialNumber)
             from start in new CameraSource.Port(target).Read(doc).Map(static read => read.Pose)
             let move = new CameraMove(new ViewportSet.One(target), Moved(start, offset), NodaTime.Duration.FromSeconds(span), share => {
@@ -72,24 +76,19 @@ public sealed class MotionTests(Fixtures fixtures) {
                 Frames = Some<Func<Func<NodaTime.Duration, bool>, IO<Unit>>>(tick => IO.lift(() => toSeq(ticks).Iter(at => ignore(tick(NodaTime.Duration.FromSeconds(at)))))),
             }
             from handle in move.Drive(doc)
-            from completed in Ended(handle)
-            from shown in new CameraSource.Port(target).Read(doc).Map(static read => read.Pose)
-            select (start, shown)).OnMainThread);
-        Assert.Equal(asked, shares.Value);
-        Assert.True(ended.Matches(Moved(opening, offset / 2d), s_close), $"{ended} against {Moved(opening, offset / 2d)}");
-    }
+            from completed in handle.Completed
+            select (start, view.ActiveViewport.CameraLocation, view.ActiveViewport.CameraTarget)).OnMainThread);
 
-    private static IO<Unit> Ended(MotionHandle handle)
-        => IO.liftAsync(environment => handle.Completed.RunAsync(environment).AsTask().WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System, environment.Token))
-            .MapFail(static error => error.Is(Errors.TimedOut) ? Error.New("the move never ended", error) : error);
+        Assert.Equal(asked, shares.Value);
+        Assert.InRange(eye.DistanceTo(opening.Frame.Origin + offset / 2d), 0d, s_close.Absolute);
+        Assert.InRange(targetPoint.DistanceTo(opening.Target + offset / 2d), 0d, s_close.Absolute);
+    }
 
     private static CameraPose Moved(CameraPose pose, Vector3d offset) {
         Plane frame = pose.Frame;
         frame.Translate(offset);
         return pose with { Frame = frame, Target = pose.Target + offset };
     }
-
-    // --- [LENSES]
 
     [Fact]
     public void TwoPointUpTurningToItsOppositeStaysUnitAndClosesTheHalfTurnEvenly()
@@ -98,8 +97,6 @@ public sealed class MotionTests(Fixtures fixtures) {
             Assert.Equal(1d, shown.Up.Length, s_close.Angle);
             Assert.Equal((1d - t) * Math.PI, Vector3d.VectorAngle(shown.Up, -near.Up), s_close.Angle);
         });
-
-    // --- [GENERATORS]
 
     private static readonly Tolerances s_close = Tolerances.Validated(1e-6, 0.01, 1e-6).ThrowIfFail();
 

@@ -13,8 +13,6 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Widgets;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 [SupportedOSPlatform("macos")]
 public sealed class WidgetTests(Fixtures fixtures) {

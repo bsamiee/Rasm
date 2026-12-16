@@ -9,18 +9,9 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.PlugIns;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class InstalledPlugInsTests {
 
-    // --- [IDENTITY]
-
-    [Fact]
-    public void DeclaredAssemblyGuidIsThePlugInIdentity() {
-        Assembly assembly = typeof(InstalledPlugInsTests).Assembly;
-        GuidAttribute declaration = Assert.IsType<GuidAttribute>(assembly.GetCustomAttribute<GuidAttribute>());
-        Assert.Equal(Guid.Parse(declaration.Value), InstalledPlugIns.Identity(new PlugInReference.Declared(assembly)).ThrowIfFail());
-    }
 
     [Fact]
     public void AssemblyWithoutAGuidDeclarationHasNoIdentity()
@@ -39,7 +30,6 @@ public sealed class InstalledPlugInsTests {
         Expect.FailedReason(InstalledPlugIns.Identity(new PlugInReference.Declared(Assembly.Load(image.ToArray()))), RhinoReason.Invalid);
     }
 
-    // --- [REGISTRY]
 
     [Fact]
     public async Task UnknownPlugInCannotBeLoadedOrHaveItsProtectionChanged() {

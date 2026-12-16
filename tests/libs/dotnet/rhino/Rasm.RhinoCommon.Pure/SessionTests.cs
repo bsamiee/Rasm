@@ -4,8 +4,6 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class SessionTests {
     [Theory]
     [InlineData(true)]

@@ -6,6 +6,7 @@ using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
 using Wacton.Unicolour;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
@@ -50,7 +51,7 @@ public sealed class StatisticsAndMeasurementsTests {
 
         Vector4[] shifted = [.. pixels.Select(static p => p with { X = p.X + 0.1f })];
         MeasuredValue.Comparison comparison = Assert.IsAssignableFrom<MeasuredValue.Comparison>(PassEncoder.Measure(PassEncoderTests.Data(shifted, extent).Opaque, new Measurement.Comparison(data)).Run());
-        Assert.Equal(24.7712d, comparison.Psnr, 0.1d);
+        Assert.Equal(10d * double.Log10(3d / 0.01d), comparison.Psnr, 0.1d);
         Assert.True(comparison.Nrmse.IsSome);
 
         PixelPass white = PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.One, 64)], extent).Opaque;
@@ -58,7 +59,7 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.InRange(cct.Value.Cct, 6400d, 6600d);
 
         PixelPass transparent = PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.Zero, 64)], extent);
-        PassEncoderTests.AssertFailedReason(PassEncoder.Measure(transparent, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
+        Expect.FailedReason(PassEncoder.Measure(transparent, new Measurement.Luminance(FrameStatistic.MeanColor, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
     }
 
     [Theory]
@@ -69,7 +70,7 @@ public sealed class StatisticsAndMeasurementsTests {
         PixelPass data = PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.One, 64)], extent).Opaque;
         Metering meter = Metering.Validated(0f, 1f, 0f, new Vector2(0.5f), new Vector2(right, bottom)).ThrowIfFail();
 
-        PassEncoderTests.AssertFailedReason(PassEncoder.Measure(data, new Measurement.Metering(meter, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
+        Expect.FailedReason(PassEncoder.Measure(data, new Measurement.Metering(meter, Gamut.StandardRgb)).RunSafe(), ImagingReason.NoSamples);
     }
 
     [Fact]

@@ -8,12 +8,10 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ProcessListTests {
-    private static readonly FileMetadata s_metadata = new("Rasm.Imaging.Tests", DateTimeOffset.UnixEpoch, 72, Empty);
+    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
 
-    // --- [CLF_NODES]
 
     [Fact]
     public async Task ClfDecodesAndRoundTripsAllSupportedNodesMetadataAndBypass() {
@@ -113,7 +111,6 @@ public sealed class ProcessListTests {
         _ = Expect.FailedReason(LutFormat.Clf.Decode("<ProcessList"u8.ToArray()), ImagingReason.Malformed);
     }
 
-    // --- [CTF_EXTENSIONS]
 
     [Fact]
     public async Task CtfSupportsInverseLut1DGammaAndGamutCompressionFixedFunction() {

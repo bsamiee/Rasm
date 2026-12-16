@@ -28,7 +28,21 @@ public sealed class PlottingTests {
 
     private static QuantityFormat Format { get; } = new(CultureInfo.InvariantCulture);
 
-    // --- [CONVERSION]
+    [Fact]
+    public void AFrameAndItsPlayheadMoveTogetherBetweenUnevenStops()
+        => Gen.Int[1, 15].Select(Gen.Int[1, 15]).Sample(static sample => {
+            Axis basis = new Axis.Linear(AxisRange.Validated(0f, 12f).ThrowIfFail());
+            Axis start = new Axis.Aligned(basis, [(0f, 0f), (4f, 0.25f), (12f, 1f)]);
+            Axis end = new Axis.Aligned(basis, [(0f, 0f), (4f, 0.75f), (12f, 1f)]);
+            float progress = sample.Item1 / 16f;
+            float segment = sample.Item2 / 16f;
+            Axis moving = Assert.Single(start.Toward(end, progress).ToSeq());
+            float seam = 0.25f + 0.5f * progress;
+
+            Assert.Equal(seam * segment, moving.Fraction(4f * segment), 1e-5f);
+            Assert.Equal(4f + 8f * segment, moving.Value(seam + (1f - seam) * segment), 1e-4f);
+        });
+
 
     [Fact]
     public void FractionAndValueRoundTripOnEveryCase() {

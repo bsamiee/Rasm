@@ -1,0 +1,77 @@
+using System.Data;
+using LinqToDB.Mapping;
+using Npgsql;
+using NpgsqlTypes;
+using Rasm.Data.Records;
+using Rasm.Data.Server.Postgres;
+using Rasm.Testing;
+using Xunit;
+
+namespace Rasm.Data.Server.Tests;
+
+[Collection(typeof(PostgresCollection))]
+public sealed class ReplicaTests(PostgresCluster cluster) {
+    public sealed record Balance(int Id, long Amount);
+
+    private static readonly StoreSchema s_schema = StoreSchema.Empty.Entity<Balance>(map => map
+        .HasAttribute(new TableAttribute("balances") { IsColumnAttributeRequired = false }).HasPrimaryKey(row => row.Id));
+
+    [Fact(Timeout = 60_000)]
+    public async Task ReconciliationAloneFencesReplicaReadsUntilTheNewSchemaHasReplayed() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        var (direct, address) = await cluster.DatabaseAsync(token, s_schema);
+        await using NpgsqlDataSource primary = NpgsqlDataSource.Create(direct);
+        await using NpgsqlCommand position = primary.CreateCommand("SELECT pg_current_wal_insert_lsn()");
+        var created = Assert.IsType<NpgsqlLogSequenceNumber>(await position.ExecuteScalarAsync(token));
+        await using NpgsqlDataSource standby = NpgsqlDataSource.Create(cluster.Standby);
+        await using NpgsqlCommand catchUp = standby.CreateCommand($"WAIT FOR LSN '{created}' WITH (TIMEOUT '10s')");
+        _ = await catchUp.ExecuteNonQueryAsync(token);
+        await using Store store = await (address with {
+            Connections = cluster.Routes(direct),
+            Limits = new PostgresLimits { Statement = NodaTime.Duration.FromMilliseconds(500) },
+        }).Open(PostgresCluster.Now).RunAsync(token);
+        await using NpgsqlCommand pause = standby.CreateCommand("SELECT pg_wal_replay_pause()");
+        await using NpgsqlCommand resume = standby.CreateCommand("SELECT pg_wal_replay_resume()");
+        _ = await pause.ExecuteNonQueryAsync(token);
+        try {
+            _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+            await Expect.FailReasonAsync(store.Run(Tables.Select<Balance>()), DataReason.Unavailable);
+            Assert.Empty(await store.Run(Tables.Select<Balance>().In(new Scope.ReadTransaction(IsolationLevel.Serializable))).RunAsync(token));
+        }
+        finally {
+            _ = await resume.ExecuteNonQueryAsync(CancellationToken.None);
+        }
+        _ = await store.Run(Tables.Write(WriteMode.Insert, [new Balance(1, 25)])).RunAsync(token);
+        var saved = Assert.Single(await store.Run(Tables.Select<Balance>()).RunAsync(token));
+        await using NpgsqlCommand amount = primary.CreateCommand("SELECT \"Amount\" FROM balances");
+        Assert.Equal(saved.Amount, await amount.ExecuteScalarAsync(token));
+    }
+
+    [Fact]
+    public async Task ATransactionPoolerCannotOwnTheSessionLockForSchemaChanges() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        var (direct, address) = await cluster.DatabaseAsync(token, s_schema);
+        PostgresSource pool = Assert.Single(cluster.Routes(direct).Pooled.ToSeq());
+        await using Store store = await (address with { Connections = new PostgresConnections(pool) }).Open(PostgresCluster.Now).RunAsync(token);
+        await Expect.FailReasonAsync(store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)), DataReason.Unsupported);
+        await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
+        await using NpgsqlCommand created = db.CreateCommand("SELECT to_regclass('public.balances') IS NOT NULL");
+        Assert.Equal(false, await created.ExecuteScalarAsync(token));
+    }
+
+    [Fact]
+    public async Task AnOpenSnapshotBlocksConcurrentRepackingWithoutChangingTheHeap() {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        var (direct, address) = await cluster.DatabaseAsync(token, s_schema);
+        await using Store store = await address.Open(PostgresCluster.Now).RunAsync(token);
+        _ = await store.Run(StoreSchema.Reconcile(SchemaMode.ApplySafe)).RunAsync(token);
+        await using NpgsqlDataSource db = NpgsqlDataSource.Create(direct);
+        await using NpgsqlConnection open = await db.OpenConnectionAsync(token);
+        await using NpgsqlTransaction held = await open.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
+        await using NpgsqlCommand snapshot = new("SELECT pg_relation_filenode('balances')", open, held);
+        object? before = await snapshot.ExecuteScalarAsync(token);
+        await Expect.FailReasonAsync(store.Run(PostgresAddress.Repack<Balance>(RepackMode.Concurrent)), DataReason.Unavailable);
+        await using NpgsqlCommand current = db.CreateCommand("SELECT pg_relation_filenode('balances')");
+        Assert.Equal(before, await current.ExecuteScalarAsync(token));
+    }
+}

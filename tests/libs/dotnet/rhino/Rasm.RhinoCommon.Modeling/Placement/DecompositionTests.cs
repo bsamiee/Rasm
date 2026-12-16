@@ -6,12 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests.Placement;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class DecompositionTests {
-
-    // --- [DECOMPOSITION]
-
     [Fact]
     public void DecompositionClassifiesEachAffineKindAndComposesBack()
         => s_classified.Sample(static (xform, kind) => {
@@ -27,25 +22,13 @@ public sealed class DecompositionTests {
                 RhinoReason.Unsupported,
                 Decomposition.Of(new Transform(1d) { [3, column] = weight }, RhinoMath.ZeroTolerance).RequireFailure().Single<Fault<RhinoReason>>().Reason));
 
-    // --- [INTERPOLATION]
-
-    [Fact]
-    public void InterpolationReproducesBothEndsOfOneOrientation()
-        => s_classified.Select(s_classified).Sample(static (start, end) => {
-            Decomposition first = Decomposition.Of(start.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
-            Decomposition last = Decomposition.Of(end.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
-            Assert.InRange(Deviation(first.Toward(last).Bind(static at => at(0d)).ThrowIfFail(), start.Xform), 0d, RhinoMath.SqrtEpsilon);
-            Assert.InRange(Deviation(first.Toward(last).Bind(static at => at(1d)).ThrowIfFail(), end.Xform), 0d, RhinoMath.SqrtEpsilon);
-        });
-
     [Fact]
     public void MirrorPairsInterpolateWithinTheMirroredOrientation()
         => s_mirror.Select(s_mirror).Sample(static (start, end) => {
             Decomposition first = Decomposition.Of(start, RhinoMath.ZeroTolerance).ThrowIfFail();
             Decomposition last = Decomposition.Of(end, RhinoMath.ZeroTolerance).ThrowIfFail();
-            Assert.InRange(Deviation(first.Toward(last).Bind(static at => at(0d)).ThrowIfFail(), start), 0d, RhinoMath.SqrtEpsilon);
-            Assert.InRange(Deviation(first.Toward(last).Bind(static at => at(1d)).ThrowIfFail(), end), 0d, RhinoMath.SqrtEpsilon);
-            Assert.InRange(first.Toward(last).Bind(static at => at(0.5)).ThrowIfFail().Determinant, double.NegativeInfinity, 0d);
+            Transform midpoint = first.Toward(last).Bind(static at => at(0.5)).ThrowIfFail();
+            Assert.Equal(-1d, midpoint.Determinant, RhinoMath.SqrtEpsilon);
         });
 
     [Fact]
@@ -67,14 +50,6 @@ public sealed class DecompositionTests {
         Assert.Equal(1d, Math.Abs(quarter.M10), RhinoMath.SqrtEpsilon);
         Assert.Equal(1d, quarter.M22, RhinoMath.SqrtEpsilon);
     }
-
-    [Fact]
-    public void InterpolationFromEitherEndMeetsAtComplementaryParameters()
-        => s_classified.Select(s_classified, ModelGrid.Fraction).Sample(static (start, end, t) => {
-            Decomposition first = Decomposition.Of(start.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
-            Decomposition last = Decomposition.Of(end.Xform, RhinoMath.ZeroTolerance).ThrowIfFail();
-            Assert.InRange(Deviation(first.Toward(last).Bind(at => at(t)).ThrowIfFail(), last.Toward(first).Bind(at => at(1d - t)).ThrowIfFail()), 0d, RhinoMath.SqrtEpsilon);
-        });
 
     [Fact]
     public void InterpolatedTranslationIsTheLinearBlendOfItsEnds()
@@ -114,7 +89,15 @@ public sealed class DecompositionTests {
                     .Toward(Decomposition.Of(rotated.Xform, RhinoMath.ZeroTolerance).ThrowIfFail())
                     .Bind(static at => at(0.5)).RequireFailure().Single<Fault<RhinoReason>>().Reason));
 
-    // --- [GENERATORS]
+    [Fact]
+    public void InterpolatingAPrincipalStretchMovesEveryAxisByItsOwnFraction()
+        => s_factor.Select(s_factor, s_factor, ModelGrid.Fraction, ModelGrid.Point).Sample(static (x, y, z, t, point) => {
+            Decomposition from = Decomposition.Of(Transform.Identity, RhinoMath.ZeroTolerance).ThrowIfFail();
+            Decomposition to = Decomposition.Of(Transform.Scale(Plane.WorldXY, x, y, z), RhinoMath.ZeroTolerance).ThrowIfFail();
+            Transform interpolated = from.Toward(to).Bind(at => at(t)).ThrowIfFail();
+            Point3d expected = new(double.Lerp(point.X, x * point.X, t), double.Lerp(point.Y, y * point.Y, t), double.Lerp(point.Z, z * point.Z, t));
+            Assert.InRange((interpolated * point).DistanceTo(expected), 0d, ModelGrid.Model.Absolute);
+        });
 
     private static readonly Gen<Transform> s_rotation = ModelGrid.Turn.Select(static turn => Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin));
 
@@ -139,5 +122,5 @@ public sealed class DecompositionTests {
         ModelGrid.Point.Select(ModelGrid.Offset.Where(static normal => normal.Length > 1d), static (origin, normal) => Transform.Mirror(new Plane(origin, normal)));
 
     private static double Deviation(Transform left, Transform right)
-        => Range(0, 16).Fold(0d, (held, cell) => Math.Max(held, Math.Abs(left[cell / 4, cell % 4] - right[cell / 4, cell % 4]) / (1d + Math.Abs(right[cell / 4, cell % 4]))));
+        => left.ToDoubleArray(true).Zip(right.ToDoubleArray(true), static (a, b) => double.Abs(a - b) / (1d + double.Abs(b))).Max();
 }

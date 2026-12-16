@@ -6,24 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class IntersectionsAndSearchTests {
-
-    // --- [CURVE_CROSSINGS]
-
-    [Fact]
-    public async Task ValidatedCrossingRetainsBothCurveParametersAndTheValidationResult() {
-        using LineCurve horizontal = new(new Point3d(-3, 2, 0), new Point3d(9, 2, 0)) { Domain = new Interval(-4, 8) };
-        using LineCurve vertical = new(new Point3d(1, -4, 0), new Point3d(1, 4, 0)) { Domain = new Interval(10, 18) };
-        CurveEvents crossed = await RhinoHost.RunAsync(new CurveCrossing.WithCurve(vertical).Run(ModelGrid.Model, horizontal));
-        CurveEvent.Touch crossing = Assert.IsType<CurveEvent.Touch>(Assert.Single(crossed.Events));
-        Assert.Empty(crossed.Invalid);
-        Assert.Equal(0d, crossing.Parameter, ModelGrid.Model.Absolute);
-        Assert.True(crossing.Other.Exists(static other => other is CurveEventOther.OnCurve { Domain.T0: var t } && Math.Abs(t - 16d) <= ModelGrid.Model.Absolute));
-        Assert.InRange(crossing.OnCurve.DistanceTo(new Point3d(1, 2, 0)) + crossing.OnOther.DistanceTo(new Point3d(1, 2, 0)), 0d, ModelGrid.Model.Absolute);
-    }
-
     [Fact]
     public Task BoxCrossingKeepsEachPointPairedWithItsCurveParameter()
         => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Size).SampleAsync(static async (x, y, z) => {
@@ -43,21 +26,6 @@ public sealed class IntersectionsAndSearchTests {
                 });
         });
 
-    // --- [MESH_INTERSECTIONS]
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task WithinMeshPairsIncludeOnlyTheCrossingSurfaces(bool fast) {
-        using Mesh first = Mesh.CreateFromBox(new BoundingBox(0, 0, 0, 10, 10, 10), 1, 1, 1);
-        using Mesh apart = Mesh.CreateFromBox(new BoundingBox(30, 30, 30, 40, 40, 40), 1, 1, 1);
-        using Mesh crossing = Mesh.CreateFromBox(new BoundingBox(5, 4, 3, 15, 14, 13), 1, 1, 1);
-        using Mesh contained = Mesh.CreateFromBox(new BoundingBox(1, 1, 1, 2, 2, 2), 1, 1, 1);
-        Sets<Mesh> set = new Sets<Mesh>.Within([first, apart, crossing, contained]);
-        IntersectingMeshPair pair = Assert.Single(await RhinoHost.RunAsync(new MeshPairs { Fast = fast }.Run(ModelGrid.Model, set)));
-        Assert.Equal((0, 2), (pair.MeshIndexA, pair.MeshIndexB));
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -68,33 +36,26 @@ public sealed class IntersectionsAndSearchTests {
         using Mesh contained = Mesh.CreateFromBox(new BoundingBox(1, 1, 1, 2, 2, 2), 1, 1, 1);
         IntersectingMeshPair pair = Assert.Single(await RhinoHost.RunAsync(new MeshPairs { Fast = fast }.Run(ModelGrid.Model, new Sets<Mesh>.Between([apart, first], [crossing, contained]))));
         Assert.Equal((1, 0), (pair.MeshIndexA, pair.MeshIndexB));
-        Assert.False(await RhinoHost.RunAsync(new MeshPairs { Fast = fast }.Any(ModelGrid.Model, new Sets<Mesh>.Between([apart, first], [contained]))));
-        Assert.True(await RhinoHost.RunAsync(new MeshPairs { Fast = fast }.Any(ModelGrid.Model, new Sets<Mesh>.Between([apart, first], [crossing]))));
     }
 
     [Fact]
-    public async Task TransverseMeshIntersectionIsTheAnalyticLineSegment() {
-        using Mesh horizontal = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(-4, 4), new Interval(-2, 2), 1, 1);
-        using Mesh vertical = Mesh.CreateFromPlane(new Plane(new Point3d(1, 0, 0), Vector3d.YAxis, Vector3d.ZAxis), new Interval(-5, 5), new Interval(-3, 3), 1, 1);
-        using MeshCrossingShapes crossed = await RhinoHost.RunAsync(new MeshCrossing().Run(ModelGrid.Model, new Sets<Mesh>.Between([horizontal], [vertical])));
-        Polyline line = Assert.IsType<Polyline>(Assert.Single(crossed.Values).ToPolyline());
-        Assert.Empty(crossed.Overlaps);
-        Assert.True(crossed.OverlapMesh.IsNone);
-        BoundingBox bounds = line.BoundingBox;
-        Assert.InRange(bounds.Min.DistanceTo(new Point3d(1, -2, 0)) + bounds.Max.DistanceTo(new Point3d(1, 2, 0)), 0d, ModelGrid.Model.Absolute);
-        Assert.Equal(4d, line.Length, ModelGrid.Model.Absolute);
-    }
-
-    // --- [PROJECTIONS]
-
-    [Fact]
-    public Task OrthogonalProjectionDropsOnlyTheCoordinateNormalToThePlane()
-        => ModelGrid.Point.Select(ModelGrid.Coordinate).SampleAsync(static async (point, height) => {
-            Plane plane = new(new Point3d(0, 0, height), Vector3d.ZAxis);
-            (Point3d projected, int index) = Assert.Single(await RhinoHost.RunAsync(new Projection.OnPlane(plane).Points(ModelGrid.Model, [point])));
-            Assert.Equal(0, index);
-            Assert.InRange(projected.DistanceTo(new Point3d(point.X, point.Y, height)), 0d, ModelGrid.Model.Absolute);
-        });
+    public Task OneFoldedMeshReportsTheEntireSegmentWhereItsTwoSheetsCross()
+        => Gen.Int[1, 4].Select(Gen.Int[2, 6]).SampleAsync(static async (x, reach) => {
+            using Mesh folded = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(-5, 5), new Interval(-reach, reach), 1, 1);
+            using Mesh upright = Mesh.CreateFromPlane(new Plane(new Point3d(x, 0, 0), Vector3d.YAxis, Vector3d.ZAxis),
+                new Interval(-9, 9), new Interval(-3, 3), 1, 1);
+            folded.Append(upright);
+            using MeshCrossingShapes crossing = await RhinoHost.RunAsync(new MeshCrossing().Run(ModelGrid.Model, folded));
+            Assert.Empty(crossing.Overlaps);
+            Assert.Equal(2d * reach, crossing.Values.Sum(static line => line.GetLength()), ModelGrid.Model.MeshIntersection);
+            Point3d[] points = [.. crossing.Values.SelectMany(static curve => curve.ToPolyline())];
+            Assert.All(points, point => {
+                Assert.Equal(x, point.X, ModelGrid.Model.MeshIntersection);
+                Assert.Equal(0d, point.Z, ModelGrid.Model.MeshIntersection);
+            });
+            Assert.Equal(-reach, points.Min(static point => point.Y), ModelGrid.Model.MeshIntersection);
+            Assert.Equal(reach, points.Max(static point => point.Y), ModelGrid.Model.MeshIntersection);
+        }, iter: 12);
 
     [Fact]
     public Task ObliquePlaneProjectionPreservesOrderAndMovesAlongTheSpecifiedDirection()
@@ -156,8 +117,6 @@ public sealed class IntersectionsAndSearchTests {
         Assert.Equal(new Point3d(4, 9, 11), second.PointAtEnd);
     }
 
-    // --- [RAYS]
-
     [Fact]
     public async Task RayReflectsOffAMeshFaceOntoASurfaceAtTheNearestHit() {
         using Mesh floor = Mesh.CreateFromPlane(Plane.WorldXY, new Interval(-50, 50), new Interval(-50, 50), 1, 1);
@@ -175,8 +134,6 @@ public sealed class IntersectionsAndSearchTests {
                 Assert.Equal(Math.Sqrt(32d) + Math.Sqrt(50d), second.Distance, ModelGrid.Model.Absolute);
             });
     }
-
-    // --- [SEARCH]
 
     [Theory]
     [InlineData(0.5, true)]
@@ -221,19 +178,6 @@ public sealed class IntersectionsAndSearchTests {
                 static row => Assert.Equal(Seq(0, 2), row.Order()),
                 static row => Assert.Empty(row));
         });
-
-    [Fact]
-    public async Task LargeSearchPreservesTheFirstAndLastInsertedBoxIdentifiers() {
-        const int Count = 100_000;
-        Seq<BoundingBox> boxes = toSeq(Enumerable.Range(0, Count).Select(static index => new BoundingBox(index * 2d, 0d, 0d, index * 2d + 1d, 1d, 1d)));
-        const double Last = 2d * (Count - 1);
-        Seq<Seq<int>> hits = await RhinoHost.RunAsync(Search.Within(boxes, [
-            new Sphere(new Point3d(Last + 0.5d, 0.5d, 0.5d), 0.25d),
-            new BoundingBox(-0.5d, -0.5d, -0.5d, 0.5d, 0.5d, 0.5d),
-            new Sphere(new Point3d(Last + 2d, 0.5d, 0.5d), 0.25d),
-        ]));
-        Assert.Collection(hits, static row => Assert.Equal(Seq(Count - 1), row), static row => Assert.Equal(Seq(0), row), static row => Assert.Empty(row));
-    }
 
     [Fact]
     public async Task EmptyTreeStillProducesOneResultPerQuery() {

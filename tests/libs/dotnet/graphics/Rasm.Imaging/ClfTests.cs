@@ -9,12 +9,10 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class ClfTests {
-    private static readonly FileMetadata s_metadata = new("Rasm.Imaging.Tests", DateTimeOffset.UnixEpoch, 72, Empty);
+    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
 
-    // --- [READING]
 
     [Theory]
     [InlineData("32f", "32f", 1f, 1f)]
@@ -69,7 +67,6 @@ public sealed class ClfTests {
             </ProcessList>
             """)), ImagingReason.Malformed);
 
-    // --- [WRITING]
 
     [Fact]
     public async Task ClfEncodesMatrixAndRangeWithBoundsAndRoundTripsThroughDecode() {

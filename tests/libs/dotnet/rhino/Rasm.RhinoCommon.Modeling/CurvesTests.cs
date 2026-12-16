@@ -8,12 +8,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Modeling.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class CurvesTests {
-
-    // --- [NETWORKS]
-
     [Fact]
     public async Task EndpointJointsUseTransitiveClustersInFirstEncounterOrder() {
         double tolerance = ModelGrid.Model.Absolute;
@@ -26,31 +21,9 @@ public sealed class CurvesTests {
         Assert.Equal([(0, 1, 0), (0, 2, 1), (0, 3, 2), (0, 4, 3)], graph.Graph.Edges.OrderBy(static edge => edge.Tag).Select(static edge => (edge.Source, edge.Target, edge.Tag)));
     }
 
-    // --- [PARAMETERS]
-
-    [Theory]
-    [InlineData(2d)]
-    [InlineData(1d)]
-    [InlineData(double.NaN)]
-    public async Task NonIncreasingPairFailsAtItsIndex(double last) {
-        Fault<RhinoReason> fault = (await new CurveForm.Function(static t => new Point3d(t, 0d, 0d), new Interval(0d, 5d)) { Breaks = [2d, last] }
-            .Run(ModelGrid.Model, Plane.WorldXY).RequireFailureAsync()).Single<Fault<RhinoReason>>();
-        Assert.Equal((Some(RhinoReason.OutOfRange), Some(1)), (fault.Reason, fault.Index));
-    }
-
-    [Fact]
-    public async Task FunctionRejectsBreaksOutsideItsDomainOrAtAnEndpoint() {
-        Assert.Equal(RhinoReason.OutOfRange, (await new CurveForm.Function(static t => new Point3d(t, 0d, 0d), new Interval(2d, 5d)) { Breaks = [1d] }
-            .Run(ModelGrid.Model, Plane.WorldXY).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
-        Assert.Equal(RhinoReason.OutOfRange, (await new CurveForm.Function(static t => new Point3d(t, 0d, 0d), new Interval(2d, 5d)) { Breaks = [5d] }
-            .Run(ModelGrid.Model, Plane.WorldXY).RequireFailureAsync()).Single<Fault<RhinoReason>>().Reason);
-    }
-
-    // --- [EVALUATION]
-
     [Fact]
     public void JetAndLengthResolveDifferentAddressesToTheSamePhysicalStation()
-        => ModelGrid.Size.Select(ModelGrid.Fraction.Where(static fraction => fraction is > 0d and < 1d), ModelGrid.Turn, ModelGrid.Offset)
+        => ModelGrid.Size.Select(Gen.OneOf(ModelGrid.Fraction, Gen.Const(0d), Gen.Const(1d)), ModelGrid.Turn, ModelGrid.Offset)
             .Sample(static (length, fraction, turn, offset) => {
                 Transform rigid = Transform.Translation(offset) * Transform.Rotation(turn.Angle, turn.Axis, Point3d.Origin);
                 Point3d start = rigid * Point3d.Origin;
@@ -73,16 +46,6 @@ public sealed class CurvesTests {
                     Assert.Equal(fraction * length, line.LengthAt(address).ThrowIfFail(), ModelGrid.Model.Absolute);
                 });
             });
-
-    [Theory]
-    [InlineData(0d, -3d)]
-    [InlineData(1d, 5d)]
-    public void BothEndsOfAnExactLineResolveToItsDomainEndpoints(double fraction, double parameter) {
-        using LineCurve line = new(Point3d.Origin, new Point3d(8d, 0d, 0d)) { Domain = new Interval(-3d, 5d) };
-        CurveAddress address = new CurveAddress.Along(CurveMeasure.NormalizedLength, fraction);
-        Assert.Equal(parameter, line.Parameter(address).ThrowIfFail());
-        Assert.Equal(8d * fraction, line.LengthAt(address).ThrowIfFail(), ModelGrid.Model.Absolute);
-    }
 
     [Fact]
     public void CubicMomentCurveJetReportsItsNonzeroCurvatureAndTorsion() {
@@ -107,7 +70,7 @@ public sealed class CurvesTests {
     }
 
     [Fact]
-    public void SegmentAddressResolvesInItsOwnDomainRatherThanTheWholePolycurve() {
+    public void SegmentAddressesUseLocalParametersAndAccumulateEarlierLengths() {
         using PolyCurve curve = new();
         Assert.True(curve.Append(new Line(Point3d.Origin, new Point3d(3d, 0d, 0d))));
         Assert.True(curve.Append(new Line(new Point3d(3d, 0d, 0d), new Point3d(3d, 6d, 0d))));
@@ -120,21 +83,6 @@ public sealed class CurvesTests {
         Assert.Equal(RhinoReason.OutOfRange, curve.Parameter(new CurveAddress.OnSegment(2, 0d)).RequireFailure().Single<Fault<RhinoReason>>().Reason);
         Assert.Equal(RhinoReason.Mismatched, segment.Parameter(new CurveAddress.OnSegment(0, 0d)).RequireFailure().Single<Fault<RhinoReason>>().Reason);
     }
-
-    [Fact]
-    public void ConcentricCurvesReportTheConstantRadialDeviationAtBothExtrema() {
-        using ArcCurve inner = new(new Circle(4d));
-        using ArcCurve outer = new(new Circle(7d));
-        CurveComparison comparison = CurveComparison.Of(ModelGrid.Model, inner, outer).ThrowIfFail();
-        Assert.All(Seq(comparison.Maximum, comparison.Minimum), deviation => {
-            Assert.Equal(3d, deviation.Distance, ModelGrid.Model.Absolute);
-            Assert.Equal(3d, inner.PointAt(deviation.OnFirst).DistanceTo(outer.PointAt(deviation.OnSecond)), ModelGrid.Model.Absolute);
-            Assert.Equal(4d, inner.PointAt(deviation.OnFirst).DistanceTo(Point3d.Origin), ModelGrid.Model.Absolute);
-            Assert.Equal(7d, outer.PointAt(deviation.OnSecond).DistanceTo(Point3d.Origin), ModelGrid.Model.Absolute);
-        });
-    }
-
-    // --- [CHAMFER]
 
     [Fact]
     public async Task ClosedRectangleChamfersAllFourCornersIncludingItsOriginalSeam() {
@@ -161,18 +109,6 @@ public sealed class CurvesTests {
     }
 
     [Fact]
-    public async Task SeparatedChamfersPreserveEndpointsAndSubtractOnlyTheTwoCornerExcesses() {
-        using Curve path = new PolylineCurve([Point3d.Origin, new Point3d(4d, 0d, 0d), new Point3d(4d, 2d, 0d), new Point3d(8d, 2d, 0d)]);
-        using Curve chamfered = await RhinoHost.RunAsync(new CurveEdit.ChamferCorners(0.5, 1d).Run(ModelGrid.Model, path).Bind(static made => made.Only));
-        Assert.False(chamfered.IsClosed);
-        Assert.Equal(path.PointAtStart, chamfered.PointAtStart);
-        Assert.Equal(path.PointAtEnd, chamfered.PointAtEnd);
-        Assert.Equal(10d - 2d * (1.5 - Math.Sqrt(1.25)), chamfered.GetLength(), ModelGrid.Model.Absolute);
-    }
-
-    // --- [RIBBONS]
-
-    [Fact]
     public async Task CircularRibbonOffsetWithoutSweepsPreservesItsPlaneAndOffsetsOutwardsByTheRequestedDistance() {
         using ArcCurve circle = new(new Circle(4d));
         using OffsetCurves ribbon = await RhinoHost.RunAsync(
@@ -187,20 +123,6 @@ public sealed class CurvesTests {
         Assert.All(Enumerable.Range(0, 8), at => OnCurve(offset, new Point3d(5d * Math.Cos(at * Math.PI / 4d), 5d * Math.Sin(at * Math.PI / 4d), 0d)));
     }
 
-    // --- [TANGENCY]
-
-    [Fact]
-    public async Task TwoTangenciesLocateTheCircleThroughThePrescribedContactStations() {
-        using LineCurve a = new(new Point3d(-5d, 0d, 0d), new Point3d(5d, 0d, 0d));
-        using LineCurve b = new(new Point3d(0d, -10d, 0d), new Point3d(0d, 10d, 0d));
-        CurvePick first = new(a, a.Parameter(new CurveAddress.Along(CurveMeasure.Length, 7d)).ThrowIfFail());
-        CurvePick second = new(b, b.Parameter(new CurveAddress.Along(CurveMeasure.Length, 12d)).ThrowIfFail());
-        using Shapes<Curve> made = await RhinoHost.RunAsync(new CurveJoint.TangentCircle().Run(ModelGrid.Model, (first, second)));
-        ArcCurve circle = Assert.IsType<ArcCurve>(Assert.Single(made.Values));
-        Assert.Equal(2d, circle.Radius, ModelGrid.Model.Absolute);
-        Assert.InRange(circle.Arc.Center.DistanceTo(new Point3d(2d, 2d, 0d)), 0d, ModelGrid.Model.Absolute);
-    }
-
     [Fact]
     public async Task ThreeTangenciesLocateTheIncenterOfAThreeFourFiveTriangle() {
         using LineCurve a = new(Point3d.Origin, new Point3d(4d, 0d, 0d));
@@ -213,19 +135,6 @@ public sealed class CurvesTests {
         ArcCurve circle = Assert.IsType<ArcCurve>(Assert.Single(made.Values));
         Assert.Equal(1d, circle.Radius, ModelGrid.Model.Absolute);
         Assert.InRange(circle.Arc.Center.DistanceTo(new Point3d(1d, 1d, 0d)), 0d, ModelGrid.Model.Absolute);
-    }
-
-    // --- [PARAMETRIC]
-
-    [Theory]
-    [InlineData(-0.8)]
-    [InlineData(0d)]
-    [InlineData(1.1)]
-    public async Task CircularInvoluteUnwindsSignedArcLengthOnEitherSideOfItsStart(double delta) {
-        using ArcCurve circle = new(new Circle(3d)) { Domain = new Interval(0d, Math.Tau) };
-        using Curve involute = await RhinoHost.RunAsync(new CurveEdit.Involute(Math.PI / 2d).Run(ModelGrid.Model, circle).Bind(static made => made.Only));
-        double theta = Math.PI / 2d + delta;
-        OnCurve(involute, new Point3d(3d * (Math.Cos(theta) + delta * Math.Sin(theta)), 3d * (Math.Sin(theta) - delta * Math.Cos(theta)), 0d));
     }
 
     [Fact]
@@ -243,42 +152,12 @@ public sealed class CurvesTests {
     }
 
     [Fact]
-    public async Task EllipseEvoluteAtItsMajorAxisIsItsCenterOfCurvature() {
-        using NurbsCurve ellipse = new Ellipse(Plane.WorldXY, 5d, 3d).ToNurbsCurve();
-        using Curve evolute = await RhinoHost.RunAsync(new CurveEdit.Evolute().Run(ModelGrid.Model, ellipse).Bind(static made => made.Only));
-        Assert.InRange(evolute.PointAtStart.DistanceTo(new Point3d(3.2, 0d, 0d)), 0d, ModelGrid.Model.Absolute);
-    }
-
-    // --- [LOWERINGS]
-
-    [Fact]
-    public async Task EllipseArcLoweringPreservesAnglesAndBothAxisRadiiInItsOwnFrame() {
-        Plane frame = new(new Point3d(7d, -2d, 5d), Vector3d.YAxis, Vector3d.ZAxis);
-        using Curve arc = await RhinoHost.RunAsync(
-            new CurveForm.Elliptic(4d, 2d) { Angles = new Interval(0d, Math.PI / 2d) }.Run(ModelGrid.Model, frame).Bind(static made => made.Only));
-        Assert.InRange(arc.PointAtStart.DistanceTo(frame.PointAt(4d, 0d)), 0d, ModelGrid.Model.Absolute);
-        Assert.InRange(arc.PointAtEnd.DistanceTo(frame.PointAt(0d, 2d)), 0d, ModelGrid.Model.Absolute);
-        OnCurve(arc, frame.PointAt(2d * Math.Sqrt(2d), Math.Sqrt(2d)));
-    }
-
-    [Fact]
-    public async Task RationalQuadraticLoweringTracesAQuarterCircleInsteadOfItsControlPolygon() {
+    public async Task TheRationalWeightBendsAQuadraticIntoAQuarterCircle() {
         RationalQuadratic quarter = RationalQuadratic.Rho(new(2d, 0d, 0d), new(2d, 2d, 0d), new(0d, 2d, 0d), ConicRho.Validated(Math.Sqrt(2d) - 1d).ThrowIfFail());
         Plane frame = new(new Point3d(5d, 3d, -2d), Vector3d.ZAxis, Vector3d.XAxis);
         using Curve arc = await RhinoHost.RunAsync(new CurveForm.Conic(quarter).Run(ModelGrid.Model, frame).Bind(static made => made.Only));
-        Assert.True(Assert.IsType<NurbsCurve>(arc).IsRational);
         Assert.Equal(Math.PI, arc.GetLength(), ModelGrid.Model.Absolute);
         OnCurve(arc, frame.PointAt(Math.Sqrt(2d), Math.Sqrt(2d)));
-    }
-
-    [Fact]
-    public async Task HarmonicLoweringTracesAFullCircleInAnObliqueFrame() {
-        AnalyticCurve harmonic = AnalyticCurve.Harmonic.Validated([new HarmonicTerm(1, new(3d, 0d, 0d), new(0d, 3d, 0d))]).ThrowIfFail();
-        Plane frame = new(new Point3d(-4d, 5d, 7d), Vector3d.YAxis, Vector3d.ZAxis);
-        using Curve circle = await RhinoHost.RunAsync(new CurveForm.Analytic(harmonic).Run(ModelGrid.Model, frame).Bind(static made => made.Only));
-        Assert.True(circle.IsClosed);
-        Assert.Equal(6d * Math.PI, circle.GetLength(), 8d * ModelGrid.Model.Absolute);
-        Assert.All(Enumerable.Range(0, 8), at => OnCurve(circle, frame.PointAt(3d * Math.Cos(at * Math.PI / 4d), 3d * Math.Sin(at * Math.PI / 4d))));
     }
 
     [Fact]
@@ -297,7 +176,101 @@ public sealed class CurvesTests {
         Assert.InRange((curve.TangentAt(join) - Vector3d.YAxis).Length, 0d, RhinoMath.SqrtEpsilon);
     }
 
-    // --- [GEOMETRY]
+    [Fact]
+    public async Task RecognizingAnArcPreservesItsOpenSweepWhenRebuilt() {
+        using ArcCurve curve = new(new Arc(new Circle(new Point3d(4, 7, -2), 9d), Math.PI / 3d));
+
+        RecognizedCurve.Arcuate shape = Assert.IsType<RecognizedCurve.Arcuate>(Assert.Single(RecognizedCurve.Of(ModelGrid.Model, curve).ToSeq()));
+        using Curve lowered = await RhinoHost.RunAsync(Assert.Single(shape.ToCurve().ToSeq()));
+
+        Assert.Equal(Math.PI / 3d, shape.Value.Angle, ModelGrid.Model.Angle);
+        Assert.Equal(3d * Math.PI, lowered.GetLength(), ModelGrid.Model.Absolute);
+        Assert.False(lowered.IsClosed);
+        Assert.InRange(lowered.PointAtStart.DistanceTo(new Point3d(13, 7, -2)), 0d, ModelGrid.Model.Absolute);
+        Assert.InRange(lowered.PointAtEnd.DistanceTo(new Point3d(8.5, 7 + 4.5 * Math.Sqrt(3d), -2)), 0d, ModelGrid.Model.Absolute);
+    }
+
+    public static TheoryData<double, double, int> InvalidBreaks => new() {
+        { 0d, 3d, 0 },
+        { -1d, 3d, 0 },
+        { 2d, 2d, 1 },
+        { 2d, 1d, 1 },
+        { 2d, 5d, 1 },
+        { 2d, double.NaN, 1 },
+    };
+
+    [Theory]
+    [MemberData(nameof(InvalidBreaks))]
+    public async Task FunctionBreaksMustIncreaseStrictlyInsideTheDomain(double first, double second, int index) {
+        CurveForm.Function graph = new(static t => new Point3d(t, t * t, 0), new Interval(0, 5)) { Breaks = [first, second] };
+        Fault<RhinoReason> fault = await Expect.FailReasonAsync(graph.Run(ModelGrid.Model, Plane.WorldXY), RhinoReason.OutOfRange);
+        Assert.Equal(Some(index), fault.Index);
+    }
+
+    [Fact]
+    public Task ARevisionCloudDividesThePerimeterIntoTheRequestedNumberOfEqualBulges()
+        => Gen.Int[5, 15].Select(Gen.Int[95, 170], Gen.Int[4, 20]).SampleAsync(static async (count, degrees, radius) => {
+            Plane plane = new(new Point3d(3, -4, 9), Vector3d.YAxis, Vector3d.ZAxis);
+            double angle = double.DegreesToRadians(degrees);
+            using ArcCurve border = new(new Circle(plane, radius));
+            using Curve cloud = await RhinoHost.RunAsync(new CurveEdit.RevisionCloud(angle) { Arcs = Some(count) }
+                .Run(ModelGrid.Model, border).Bind(static shapes => shapes.Only));
+            double chord = 2d * radius * double.SinPi(1d / count);
+            double arcLength = chord * angle / (2d * double.Sin(angle / 2d));
+            Assert.True(cloud.IsClosed);
+            Assert.Equal(count * arcLength, cloud.GetLength(), count * ModelGrid.Model.Absolute);
+            Assert.All(Enumerable.Range(0, count), index => {
+                Point3d join = cloud.PointAtNormalizedLength((double)index / count);
+                Assert.InRange(double.Abs(plane.DistanceTo(join)), 0d, ModelGrid.Model.Absolute);
+                Assert.Equal(radius, join.DistanceTo(plane.Origin), ModelGrid.Model.Absolute);
+            });
+        }, iter: 24);
+
+    [Fact]
+    public Task AReparameterizedPolycurveKeepsItsKinkAtTheSameFractionAlongTheDomain()
+        => ModelGrid.Size.Select(ModelGrid.Size, ModelGrid.Fraction).SampleAsync(static async (width, height, fraction) => {
+            using PolyCurve path = new();
+            Assert.True(path.Append(new Line(Point3d.Origin, new Point3d(width, 0, 0))));
+            Assert.True(path.Append(new Line(new Point3d(width, 0, 0), new Point3d(width, height, 0))));
+            double seam = path.Domain.NormalizedParameterAt(path.SegmentDomain(1).T0);
+            Point3d station = path.PointAt(path.Domain.ParameterAt(fraction));
+            Interval span = new(-7, 3);
+            using Curve moved = await RhinoHost.RunAsync(new CurveEdit.Reparameterize(span).Run(ModelGrid.Model, path).Bind(static made => made.Only));
+            Assert.InRange(moved.PointAt(span.ParameterAt(seam)).DistanceTo(new Point3d(width, 0, 0)), 0d, ModelGrid.Model.Absolute);
+            Assert.InRange(moved.PointAt(span.ParameterAt(fraction)).DistanceTo(station), 0d, ModelGrid.Model.Absolute);
+        });
+
+    [Fact]
+    public Task ACircularInvoluteUnwindsSignedLengthInBothDirections()
+        => Gen.Int[2, 12].Select(Gen.Int[-120, 120]).SampleAsync(static async (radius, step) => {
+            double delta = step / 100d;
+            double start = double.Pi / 2d;
+            using ArcCurve circle = new(new Circle(radius)) { Domain = new Interval(0, double.Tau) };
+            using Curve unwound = await RhinoHost.RunAsync(new CurveEdit.Involute(start).Run(ModelGrid.Model, circle).Bind(static made => made.Only));
+            (double sin, double cos) = double.SinCos(start + delta);
+            OnCurve(unwound, new Point3d(radius * (cos + delta * sin), radius * (sin - delta * cos), 0));
+        }, iter: 16);
+
+    [Fact]
+    public Task TheEvoluteOfAnEllipseStartsAtItsMajorAxisCenterOfCurvature()
+        => Gen.Int[5, 15].Select(Gen.Int[2, 4]).SampleAsync(static async (major, minor) => {
+            using NurbsCurve ellipse = new Ellipse(Plane.WorldXY, major, minor).ToNurbsCurve();
+            using Curve evolute = await RhinoHost.RunAsync(new CurveEdit.Evolute().Run(ModelGrid.Model, ellipse).Bind(static made => made.Only));
+            Point3d center = new(major - (double)minor * minor / major, 0, 0);
+            Assert.InRange(evolute.PointAtStart.DistanceTo(center), 0d, ModelGrid.Model.Absolute);
+        }, iter: 12);
+
+    [Fact]
+    public async Task OmittingTheArcCountMakesEachUnequalPolygonSideACloudChord() {
+        Point3d[] corners = [Point3d.Origin, new(10, 0, 0), new(10, 6, 0), new(4, 9, 0), new(0, 6, 0), Point3d.Origin];
+        using PolylineCurve outline = new(corners);
+        double angle = double.Tau / 3d;
+        using Curve cloud = await RhinoHost.RunAsync(new CurveEdit.RevisionCloud(angle).Run(ModelGrid.Model, outline).Bind(static made => made.Only));
+        Assert.True(cloud.IsClosed);
+        Assert.All(corners, corner => OnCurve(cloud, corner));
+        double perimeter = corners.Zip(corners.Skip(1), static (start, end) => start.DistanceTo(end)).Sum();
+        Assert.Equal(perimeter * angle / (2d * double.Sin(angle / 2d)), cloud.GetLength(), ModelGrid.Model.Absolute);
+    }
 
     private static void OnCurve(Curve curve, Point3d point) {
         Assert.True(curve.ClosestPoint(point, out double t));

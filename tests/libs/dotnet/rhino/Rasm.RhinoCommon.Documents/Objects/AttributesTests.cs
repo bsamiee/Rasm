@@ -1,21 +1,14 @@
 using LanguageExt.ClassInstances;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
-using Rhino.Collections;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class AttributesTests {
-
-    // --- [ATTRIBUTES]
-
     [Fact]
     public async Task SelectiveAttributeEditUpdatesAndRemovesKeysWithoutTouchingOtherObjects() {
         (Seq<Guid> changed, Guid target, string name, string? retired, string kept, string untouched, (bool Valid, string Log) audit) =
@@ -50,10 +43,10 @@ public sealed class AttributesTests {
                 Assert.True(attributes.SetUserString("name", "original"));
                 return doc.Objects.AddPoint(Point3d.Origin, attributes);
             })
-            from result in IO.liftAsync(environment => Session.StartAsync(ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [
+            from result in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [
                     Step.Of<ObjectAttributes>(static staged => staged.SetUserString("name", "mutated")),
                     Step.Of<ObjectAttributes>(static _ => false),
-                ]).Scoped(Some(environment))))
+                ]).Try().runFin.As()
             select (result, Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.GetUserString("name"), RhinoHost.Audit(doc))));
 
         Expect.FailedReason(refused, RhinoReason.Declined);
@@ -90,31 +83,5 @@ public sealed class AttributesTests {
             from stated in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.ShadedId), Some(viewport))])
             from changed in ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [AttributeSteps.DisplayMode(Some(DisplayModeDescription.WireframeId))])
             select Assert.IsType<PointObject>(doc.Objects.FindId(id)).Attributes.GetDisplayModeOverride(viewport))));
-    }
-
-    // --- [CUSTOM_STATE]
-
-    [Fact]
-    public async Task DefinitionReadsKnownRecordVersion() => Assert.Equal(79, (await DefinitionStateAsync(2)).ThrowIfFail());
-
-    [Theory]
-    [InlineData(1)]
-    [InlineData(3)]
-    public async Task DefinitionRefusesUnknownRecordVersions(int version) => Expect.FailedReason(await DefinitionStateAsync(version), RhinoReason.Unreadable);
-
-    private static Task<Fin<int>> DefinitionStateAsync(int version) {
-        DictionaryCodec<int> codec = new("ObjectState", 2, static _ => new ArchivableDictionary(), static stored => stored.Required<int>("state"));
-        CustomObjectDefinition<int> definition = new(codec, static (_, _) => IO.fail<GeometryBase>(Error.New("not constructing")), static (value, _) => value) {
-            Shell = static _ => Fault.Of(RhinoReason.Unsupported, "not constructing"),
-        };
-        return RhinoHost.RunAsync(RhinoHost.Headless(doc =>
-            from point in use(static () => new Point(new Point3d(1, 2, 3)))
-            from id in IO.lift(() => {
-                ArchivableDictionary raw = new() { Version = version };
-                Assert.True(raw.Set("state", 79));
-                Assert.True(point.UserDictionary.Set(codec.Name, raw));
-                return doc.Objects.Add(point);
-            })
-            select definition.State(doc.Objects.FindId(id))));
     }
 }

@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Numerics;
+using CsCheck;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Controls;
 using Rasm.UI.Editing;
@@ -400,13 +401,69 @@ public sealed class ControlsTests {
     // --- [NUMBERS]
 
     [Fact]
-    public void BarAutoExpandsSoftRangeAndRespectsNonCrossingMultiThumb() {
+    public void AValueTypedBeyondTheUsualRangeDoesNotStretchTheTrack() {
+        using Shaping shaping = new();
+        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+        Scale scale = Scale.Free.Within(-10d, 10d) with { Usual = Some((-4d, 4d)) };
+        Part.Drag<double> bar = Dragged(new Bar<double>(Measured(9d, scale)), context);
+
+        Gen.Int[0, 64].Sample(sample => Assert.Equal(sample / 8d - 4d, Moved(bar, 9d, 0u, sample / 64f), 1e-5d), threads: 1);
+    }
+
+    [Fact]
+    public void AnUnboundedTrackMovesInBothDirectionsAroundItsCurrentValue() {
+        using Shaping shaping = new();
+        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+        Part.Drag<double> bar = Dragged(new Bar<double>(Measured(-13d, Scale.Free)), context);
+
+        double lower = Moved(bar, -13d, 0u, 0.25f);
+        double upper = Moved(bar, -13d, 0u, 0.75f);
+        Assert.True(double.IsFinite(lower) && lower < -13d && -13d < upper && double.IsFinite(upper));
+    }
+
+    [Fact]
+    public void ASecondConfirmationClampsTypedOverflowWithoutPublishingTheFirstAttempt() {
+        using Shaping shaping = new();
+        Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
+        Bound<double> gain = new(new Key.Named("gain"), "Gain", Some(1d), Observe(changes)) {
+            Domain = new Domain<double>.Measured(Scale.Free.Within(-8d, 8d)),
+            Settable = true,
+        };
+        Mount shown = Shown(Mount.Over(new Stage(SKRect.Create(400f, 300f), 1f), ThemeTests.Solved(ThemeTests.Appearance(shaping)), shaping), new Bar<double>(gain), 0);
+        InputEvent.Perform confirm = new(Act.Confirm, new Target.Focused());
+        Mount refused = Send(shown,
+            (new InputEvent.Perform(Act.Next, new Target.Focused()), 1, None),
+            (new InputEvent.Pressed('9'), 2, None),
+            (confirm, 3, None));
+        Assert.DoesNotContain(changes.Value, static edit => edit.Phase == EditPhase.Commit);
+        _ = Send(refused, (confirm, 4, None));
+
+        Edit<double> committed = Assert.Single(changes.Value.Filter(static edit => edit.Phase == EditPhase.Commit));
+        Assert.Equal(8d, committed.Change(1d).ThrowIfFail());
+    }
+
+    [Fact]
+    public void TypedPercentagesAreRelativeToTheRangeInsteadOfThePreviousValue() {
+        using Shaping shaping = new();
+        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+        Atom<Seq<Edit<double>>> changes = Atom(Seq<Edit<double>>());
+        Scale scale = Scale.Free.Within(-10d, 30d);
+        Bound<double> bound = new(new Key.Named("gain"), "Gain", Some(12d), Observe(changes)) {
+            Domain = new Domain<double>.Measured(scale),
+            Settable = true,
+        };
+        View.Opening opening = Assert.Single(Flattened(new Bar<double>(bound), context).OfType<View.Opening>(), static face => face.Trigger is Trigger.Typed);
+        TextField entry = Assert.IsType<TextField>(opening.Opened.Value);
+        _ = entry.Value.Write(EditPhase.Commit, "25%").Run();
+
+        Assert.Equal(0d, Assert.Single(changes.Value).Change(12d).ThrowIfFail(), 1e-5d);
+    }
+
+    [Fact]
+    public void OrderedThumbsCannotPassTheirNeighbours() {
         using Shaping shaping = new();
         Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
         Scale domain = Scale.Free.Within(0d, 100d);
-        Part.Drag<double> expanded = Dragged(new Bar<double>(Measured(25d, domain with { Usual = Some((Low: 0d, High: 10d)), Step = 0.5d })), context);
-        Assert.Equal(12.5d, Moved(expanded, 25d, 0u, 0.5f));
-
         Part.Drag<Seq<double>> dual = Dragged(new Bar<Seq<double>>(Measured(Seq(20d, 60d), domain with { Step = 5d })), context);
         Assert.Equal(Seq(60d, 60d), Moved(dual, Seq(20d, 60d), 0u, 0.83f));
 
@@ -470,7 +527,53 @@ public sealed class ControlsTests {
         Assert.True(Flattened(pinned.Drawn(context), context).Exists(static view => view.Style.Role == Some(StyleRole.Pin)));
     }
 
-    // --- [SUPPORT]
+    [Fact]
+    public void ChoosingAFrameWritesTheTouchedOrderBackToTheCollection() {
+        using Shaping shaping = new();
+        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+        Catalogued start = new([new Tagged("A", "a"), new Tagged("B", "b"), new Tagged("C", "c")]) { Chosen = [new Key.Named("c")] };
+        Atom<Seq<Edit<Catalogued>>> changes = Atom(Seq<Edit<Catalogued>>());
+        Items<Catalogued, Tagged> frames = new(Property.Of(static (Catalogued state) => state.Rows)) {
+            Selected = Some<Field<Catalogued>>(new Field<Catalogued, Seq<Key>>(Property.Of(static (Catalogued state) => state.Chosen))),
+            Arrangement = new Arrangement.Frames(),
+        };
+        Form<Catalogued> form = new(new Snapshot<Catalogued>([start], (_, edit) => Observe(changes)(edit)), new Group<Catalogued>(frames));
+        Elements<Tagged> strip = Assert.Single(Flattened(form, context).OfType<Elements<Tagged>>());
+        Bound<Selection> selection = Assert.Single(strip.Chosen.ToSeq());
+        Selection current = Assert.Single(selection.Value.ToSeq());
+        Seq<Key> keys = start.Rows.Map(strip.Identity);
+        _ = selection.Write(EditPhase.Commit, current.Pressed(keys, new Key.Named("a"), KeyModifiers.Primary, clicked: true)).Run();
+
+        Catalogued edited = Assert.Single(changes.Value).Change(start).ThrowIfFail();
+        Assert.Equal<Key>([new Key.Named("c"), new Key.Named("a")], edited.Chosen);
+        Assert.Equal(start.Rows, edited.Rows);
+    }
+
+    [Fact]
+    public void AnUnnamedReadOnlyTimelineFollowsTheStripWithoutAddingAnotherVerticalScroller() {
+        using Shaping shaping = new();
+        Context context = new(ThemeTests.Solved(ThemeTests.Appearance(shaping)), Phase.Of([]), Tier.Panel, new QuantityFormat(CultureInfo.InvariantCulture), 400f);
+        Lane<ClipItem> lane = new(new Key.Named("track"), string.Empty, [new ClipItem("beat", new Cue.Point(0.5f))]);
+        Seq<Key> strip = [new Key.Named("frames")];
+        Timeline<ClipItem> timeline = new(PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
+            new Bound<Seq<Lane<ClipItem>>>(lane.Key, "Lane", Some(Seq(lane)), static _ => unitIO),
+            static item => new Key.Named(item.Id), Lens<ClipItem, Cue>.New(static item => item.Cue, static cue => item => item with { Cue = cue })) {
+            Follows = Some(strip),
+            Ends = Some(("Start", "End")),
+        };
+        Seq<View> views = Flattened(timeline, context);
+        Assert.DoesNotContain(views, static view => view is View.Scroll scroll && scroll.Axis == PhysicalAxis.Vertical);
+        Assert.Contains(views, view => view is View.Scroll scroll && scroll.Rules.Follows == Some(strip));
+        Assert.Contains("End", Texts(views), StringComparer.Ordinal);
+    }
+
+    [Fact]
+    public void ATranslatedClauseCanMoveANameAcrossAPluralizedCount() {
+        Messages words = new(static (culture, _) => culture.Name == "en" ? Some("{count, plural, one {# sheet} other {# sheets}} for {owner}") : None);
+
+        Assert.Equal("2 sheets for Ada", words.Write(CultureInfo.GetCultureInfo("en-GB"), "caption", ("owner", "Ada"), ("count", 2)));
+    }
+
 
     private sealed record TableRow(string Id, string Name, string Group);
 
@@ -482,13 +585,11 @@ public sealed class ControlsTests {
     public void ItemNameFormatsValueWithTheHostCulture()
         => Assert.Equal("1,5", Item.Named(unit, 1.5d).In(CultureInfo.GetCultureInfo("de-DE")).Name);
 
-    [Fact]
-    public void ItemsIdentityReadsTheKeyMarkedMember()
-        => Assert.Equal(Some<Key>(new Key.Named("b")), new Items<Catalogued, Tagged>(Property.Of<Catalogued, Seq<Tagged>>(static model => model.Rows)).Identity.Map(read => read(new Tagged("a", "b"))));
-
     internal sealed record Tagged(string Name, [property: System.ComponentModel.DataAnnotations.Key] string Code);
 
-    internal sealed record Catalogued(Seq<Tagged> Rows);
+    internal sealed record Catalogued(Seq<Tagged> Rows) {
+        public Seq<Key> Chosen { get; init; }
+    }
 
     internal sealed record Extent(double X, double Y, double Z);
 

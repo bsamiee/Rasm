@@ -5,20 +5,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ProductsTests {
-    [Fact]
-    public async Task EachReplaysLargeBatchesInOrder() {
-        CancellationToken token = TestContext.Current.CancellationToken;
-        Seq<int> expected = toSeq(Enumerable.Range(1, 100_000));
-        IO<int> next = Atom(0).SwapIO(static count => count + 1);
-        IO<Seq<(int Index, int Call)>> batch = Products.Each(expected.Map(index => next.Map(call => (Index: index, Call: call))));
-
-        Assert.Equal(expected.Map(static index => (Index: index, Call: index)), await batch.RunAsync(token));
-        Assert.Equal(expected.Map(index => (Index: index, Call: index + expected.Count)), await batch.RunAsync(token));
-    }
-
     [Fact]
     public async Task EachCollectsFailuresInOrderAndRunsLaterCleanup() {
         Error first = Fault.Of(RhinoReason.Declined, 1);

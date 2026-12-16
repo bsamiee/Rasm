@@ -1,22 +1,44 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
-
     <PropertyGroup Label="Package Metadata">
-        <Description>Tests of Rasm.Data storage values and operations</Description>
+        <Description>Storage contracts across files, object stores, caches and the remote wire</Description>
     </PropertyGroup>
 
-    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+    <PropertyGroup Label="Target Framework">
+        <TargetFramework>$(ToolTargetFramework)</TargetFramework>
+    </PropertyGroup>
 
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Identifiers and Hashing">
+        <PackageReference Include="System.IO.Hashing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Serialization">
+        <PackageReference Include="System.Formats.Cbor" />
+    </ItemGroup>
+
+    <ItemGroup Label="Data Storage">
+        <PackageReference Include="AWSSDK.Core" />
+        <PackageReference Include="AWSSDK.S3" />
+    </ItemGroup>
+
     <ItemGroup Label="Testing">
+        <FrameworkReference Include="Microsoft.AspNetCore.App" />
         <PackageReference Include="CsCheck" />
+        <PackageReference Include="Testcontainers" />
+        <PackageReference Include="Testcontainers.Redis" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data.S3/Rasm.Data.S3.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data.Server/Rasm.Data.Server.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
         <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
     </ItemGroup>

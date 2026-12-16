@@ -3,9 +3,13 @@ using Eto.Drawing;
 using Eto.Forms;
 using Microsoft.Extensions.Time.Testing;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Eto.Panes;
 using Rasm.UI.Hosting;
 using Rasm.UI.Interfaces;
+using Rasm.UI.Mounting;
+using Rasm.UI.Styling;
 using SkiaSharp;
 using Xunit;
 
@@ -15,24 +19,75 @@ namespace Rasm.UI.Eto.Tests.Panes;
 
 public sealed class RasterPaneHostTests {
 
-    // --- [KEYS]
+    internal sealed record Inspector(bool Expanded, double Amount);
 
-    [Theory]
-    [InlineData(Keys.Keypad0)]
-    [InlineData(Keys.Keypad9)]
-    public Task KeypadDigitsNameNoKey(Keys key) => Application.Instance.InvokeAsync(() => Assert.True(RasterPaneHost.Keyed(new KeyEventArgs(key, KeyEventType.KeyDown)).IsNone));
+    [Fact]
+    public Task EscapeGivesAnActiveOperationPriorityOverClosingItsPane()
+        => Application.Instance.InvokeAsync(static () => {
+            FakeTimeProvider time = new();
+            using RasterPaneHost host = new(time);
+            using Form owner = new() { Content = host.Docked, ClientSize = new Size(480, 360), ShowActivated = false, ShowInTaskbar = false };
+            owner.Show();
+            try {
+                Atom<bool> active = Atom(true);
+                StateSource<Inspector> source = StateSource.Held(new Inspector(true, 3d));
+                using Store<Inspector> store = Store.Open(source, host.Appearance.Run().Format).Run();
+                Pane<Inspector> inspector = new("Inspector", new Place.Floating(UnitPoint.Center),
+                    new Group<Inspector>(new Field<Inspector, double>(Property.Of(static (Inspector state) => state.Amount)))) {
+                    Open = Some(new Field<Inspector, bool>(Property.Of(static (Inspector state) => state.Expanded))),
+                };
+                Interface<Inspector> declared = new() {
+                    Panes = [inspector],
+                    Theme = static (_, theme) => theme with { Motion = MotionLevel.None },
+                    Cancel = (_, _, unhide) => active.Value ? Some(active.SwapIO(static _ => false).Map(static _ => unit)) : unhide,
+                };
+                using InterfaceSession<Inspector> session = InterfaceSession.Open(host, store, StateSource.Held(new SessionLayout(new Key.Named("edit"))), declared, time).Run();
+                Key pane = new Key.Named(inspector.Name);
+                Assert.Contains(session.Mounted.Run().Panes, mounted => mounted.Pane == pane);
+                _ = host.Apply([new PaneChange.Focused(Some(pane))]).Run();
+                Control.ICallback callbacks = (Control.ICallback)((ICallbackSource)host.Docked).Callback;
+                callbacks.OnKeyDown(host.Docked, new KeyEventArgs(Keys.Escape, KeyEventType.KeyDown));
 
-    [Theory]
-    [InlineData(Keys.None, KeyModifiers.None)]
-    [InlineData(Keys.Application, KeyModifiers.Primary)]
-    [InlineData(Keys.Alt, KeyModifiers.Option)]
-    [InlineData(Keys.Shift, KeyModifiers.Shift)]
-    [InlineData(Keys.Control, KeyModifiers.Control)]
-    [InlineData(Keys.Application | Keys.Alt | Keys.Shift, KeyModifiers.Primary | KeyModifiers.Option | KeyModifiers.Shift)]
-    public Task ModifiersUseMacCommandAndOptionRatherThanControl(Keys keys, KeyModifiers expected)
-        => Application.Instance.InvokeAsync(() => Assert.Equal(expected, RasterPaneHost.Modifiers(keys)));
+                Assert.False(active.Value);
+                Assert.True(Assert.Single(source.Read.Run()).Expanded);
+                callbacks.OnKeyDown(host.Docked, new KeyEventArgs(Keys.Escape, KeyEventType.KeyDown));
+                Assert.False(Assert.Single(source.Read.Run()).Expanded);
+            } finally {
+                owner.Content = null;
+                owner.Close();
+            }
+        });
 
-    // --- [DRAWING]
+    [Fact]
+    public Task ClosingThePanelLeavesTheIndependentPicturePaneVisible()
+        => Application.Instance.InvokeAsync(static () => {
+            FakeTimeProvider time = new();
+            using RasterPaneHost host = new(time);
+            using Form owner = new() { Content = host.Docked, ClientSize = new Size(560, 420), ShowActivated = false, ShowInTaskbar = false };
+            owner.Show();
+            try {
+                using Store<Inspector> store = Store.Open(StateSource.Held(new Inspector(true, 2d)), host.Appearance.Run().Format).Run();
+                Tool<Inspector> tool = new("Edit", new Group<Inspector>(new Field<Inspector, bool>(Property.Of(static (Inspector state) => state.Expanded))));
+                Pane<Inspector> pane = new("Picture", new Place.Floating(UnitPoint.Start),
+                    new Group<Inspector>(new Field<Inspector, double>(Property.Of(static (Inspector state) => state.Amount)))) { WhileHidden = true };
+                Interface<Inspector> declared = new(tool) {
+                    Panes = [pane],
+                    Theme = static (_, theme) => theme with { Motion = MotionLevel.None },
+                };
+                StateSource<SessionLayout> layout = StateSource.Held(new SessionLayout(tool.Key) { Panel = PanelState.Undocked });
+                using InterfaceSession<Inspector> session = InterfaceSession.Open(host, store, layout, declared, time).Run();
+                Assert.True(session.Mounted.Run().Panes.Count > 1);
+                _ = session.Show(static state => state with { Layout = state.Layout with { Panel = PanelState.Closed } }).Run();
+
+                Assert.Equal<Key>(new Key.Named(pane.Name), Assert.Single(session.Mounted.Run().Panes).Pane);
+                _ = session.Show(static state => state with { Hidden = true }).Run();
+                Assert.Equal<Key>(new Key.Named(pane.Name), Assert.Single(session.Mounted.Run().Panes).Pane);
+            } finally {
+                owner.Content = null;
+                owner.Close();
+            }
+        });
+
 
     [Theory]
     [InlineData(0, 4)]

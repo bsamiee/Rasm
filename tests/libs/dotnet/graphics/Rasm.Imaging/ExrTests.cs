@@ -9,18 +9,17 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
 [Collection<ImageProbeGroup>]
-public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
-    private static readonly FileMetadata s_metadata = new("Rasm.Imaging.Tests", DateTimeOffset.UnixEpoch, 72, Map(("scene", "studio")));
+public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
+    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Map(("scene", "studio")));
 
     private static PixelContent Colors { get; } = new PixelContent.Colors(AlphaConvention.Straight, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
 
-    // --- [WRITING]
 
     [Fact]
     public async Task CroppedExrStoresAssociatedHalfColorAndFullPrecisionDepth() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         Point origin = new(2, 1);
         PixelExtent size = PixelExtent.Validated(3, 2).ThrowIfFail();
         PixelExtent extent = PixelExtent.Validated(7, 5).ThrowIfFail();
@@ -35,7 +34,7 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
         PixelFrame beauty = new(origin, size, extent, Colors, block => colors.CopyTo(block));
         PixelFrame depth = new(origin, size, extent, new PixelContent.Values(), block => distances.CopyTo(block));
         ImageFile file = new ImageFile.Exr([new(None, beauty, ExrChannels.Rgba), new("depth", depth, ExrChannels.Z)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false);
-        string path = Path.Combine(_folder.FullName, "crop.exr");
+        string path = Path.Combine(folder.FullName, "crop.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
@@ -49,7 +48,7 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
         Assert.Equal([6, 4], part.DisplayWindow[1]);
         Assert.Equal("lin_rec709_scene", part.Attributes["colorInteropID"].GetString());
         Assert.Equal("studio", part.Attributes["scene"].GetString());
-        Assert.Equal("Rasm.Imaging.Tests", part.Attributes["Software"].GetString());
+        Assert.Equal("Studio", part.Attributes["Software"].GetString());
         Assert.Equal(["A", "B", "G", "R", "depth.Z"], [.. part.Channels.Keys.Order(StringComparer.Ordinal)]);
         AssertChannel(part.Channels["R"], "float16", [1d, 0d, 6d, 1d, 3d, 1d]);
         AssertChannel(part.Channels["G"], "float16", [0.5d, 0d, -2d, 0.5d, 6d, 1.25d]);
@@ -70,11 +69,12 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
     [InlineData("htj2k256", true)]
     [InlineData("htj2k32", true)]
     public async Task AllTenExrCompressionsRoundTripThroughOpenExr(string key, bool lossless) {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         ExrCompression compression = ExrCompression.Get(key);
         PixelExtent extent = PixelExtent.Validated(8, 4).ThrowIfFail();
         float[] samples = [.. Enumerable.Range(0, extent.Width * extent.Height).SelectMany(static i => new[] { i % 7 * 0.25f, i * 3 % 5 * 0.5f, (i + 2) % 4 * 0.25f, 1f })];
         PixelFrame frame = new(Point.Empty, extent, extent, Colors, block => samples.CopyTo(block));
-        string path = Path.Combine(_folder.FullName, $"{compression.Key}.exr");
+        string path = Path.Combine(folder.FullName, $"{compression.Key}.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
@@ -94,6 +94,7 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
     [InlineData("coords")]
     [InlineData(null)]
     public async Task MultipartExrWritesIndependentWindowsAndReadsNamedOrUnnamedData(string? name) {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         PixelExtent extent = PixelExtent.Validated(4, 3).ThrowIfFail();
         PixelExtent beautySize = PixelExtent.Validated(2, 2).ThrowIfFail();
         PixelExtent depthSize = PixelExtent.Validated(2, 1).ThrowIfFail();
@@ -101,7 +102,7 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
         PixelFrame data = new(new Point(0, 2), depthSize, extent, new PixelContent.Values(), static block => ((float[])[0.25f, 0.5f, 0.75f, 0.5f, 1f, 2f, 3f, 0.25f]).CopyTo(block));
         Option<string> requested = Optional(name);
         Seq<ExrLayer<PixelFrame>> layers = [.. requested.Map(_ => new ExrLayer<PixelFrame>("beauty", beauty, ExrChannels.Rgba)).ToSeq(), new(requested, data, ExrChannels.Rgba)];
-        string path = Path.Combine(_folder.FullName, "multi.exr");
+        string path = Path.Combine(folder.FullName, "multi.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
         await using (FileStream stream = File.Create(path))
@@ -112,6 +113,8 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
 
         ExrReadReport report = await probe.ReadExrAsync(path, cancellation);
         Assert.Equal(layers.Count, report.Parts.Length);
+        Seq<string> names = await ImageFile.Layers(path).RunAsync(cancellation);
+        Assert.Equal<string>(report.Parts.Select(static part => part.Name!).Distinct(StringComparer.Ordinal), names);
         ExrPartReport dataPart = report.Parts[^1];
         Assert.False(string.IsNullOrEmpty(dataPart.Name));
         requested.Iter(expected => Assert.Equal(expected, dataPart.Name));
@@ -132,11 +135,11 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
         Assert.Equal(new Vector4(1f, 2f, 3f, 0.25f), readData.View.Span[0, 1]);
     }
 
-    // --- [READING]
 
     [Fact]
     public async Task NamedExrLayerKeepsItsDataWindowAndEmissivePixels() {
-        string path = Path.Combine(_folder.FullName, "offset.exr");
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        string path = Path.Combine(folder.FullName, "offset.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         ImmutableDictionary<string, object> header = new (string Key, object Value)[] {
             ("dataWindow", (int[][])[[4, -2], [6, -1]]),
@@ -161,28 +164,25 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
         ], frame.Block.ToArray());
     }
 
-    // --- [NAMING_AND_ERRORS]
-
     [Fact]
-    public void ChannelNamingAndMatteBuildExpectedLayerContracts() {
-        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
-        PixelFrame frame = new(Point.Empty, extent, extent, Colors, static block => block.Fill(1f));
-        ChannelNaming naming = new("beauty", "depth", "position", Matrix4x4.Identity, Matrix4x4.CreateScale(1f, -1f, 1f));
-        Assert.Equal(ExrChannels.Rgba, naming.Beauty(frame, alpha: true).Channels);
-        Assert.Equal(ExrChannels.Rgb, naming.Beauty(frame, alpha: false).Channels);
-        Assert.Equal(ExrChannels.Z, naming.Depth(new PixelPass.Frame()).Channels);
-        Assert.Equal(ExrChannels.Xyz, naming.Normals("N", new PixelPass.Frame(), None).Channels);
+    public async Task LayerDiscoverySurvivesATornScanlineAndListsEachChannelGroupOnce() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        string path = Path.Combine(folder.FullName, "torn.exr");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        ExrWriteChannel sample = new("float32", 1, 2, [1d, 2d]);
+        ImmutableDictionary<string, ExrWriteChannel> channels = new[] { "ink.R", "ink.G", "ink.B", "paper.R", "paper.G", "paper.B" }
+            .ToImmutableDictionary(static key => key, _ => sample, StringComparer.Ordinal);
+        await probe.WriteExrAsync(path, ImmutableDictionary<string, object>.Empty, channels, cancellation);
+        await using (FileStream file = File.OpenWrite(path))
+            file.SetLength(file.Length - 2);
 
-        PixelPass matte = ImageFile.Matte(new PixelPass.Frame(), Map(((ushort)3, new Vector3(0.25f, 0.5f, 0.75f)), ((ushort)260, new Vector3(1f, 0f, 0f)))).ThrowIfFail();
-        PixelPass.Positional positional = Assert.IsType<PixelPass.Positional>(matte);
-        PositionalOperation.Matte operation = Assert.IsType<PositionalOperation.Matte>(positional.Operation);
-        PixelFrame table = Assert.IsType<ImageSource.Frame>(Assert.IsType<PixelPass.Image>(operation.Table).Source).Data;
-        Assert.Equal(new Vector4(0.25f, 0.5f, 0.75f, 1f), table.View.Span[0, 3]);
-        Assert.Equal(new Vector4(1f, 0f, 0f, 1f), table.View.Span[1, 4]);
+        Assert.Equal<string>(["ink", "paper"], (await ImageFile.Layers(path).RunAsync(cancellation)).Order(StringComparer.Ordinal));
     }
+
 
     [Fact]
     public async Task ExrRejectsIntegerDepthEmptyLayersMismatchedExtentsAndMissingNamedLayer() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         PixelExtent small = PixelExtent.Validated(2, 2).ThrowIfFail();
         PixelExtent large = PixelExtent.Validated(3, 2).ThrowIfFail();
         PixelFrame frame = new(Point.Empty, small, small, Colors, static block => block.Fill(1f));
@@ -193,17 +193,12 @@ public sealed class ExrTests(ImageProbeFixture probe) : IDisposable {
         _ = await Expect.FailReasonAsync(new ImageFile.Exr([], OutputDepth.Float16, ExrCompression.Zip, Multipart: false).Write(s_metadata, sink), ImagingReason.NoSamples);
         _ = await Expect.FailReasonAsync(new ImageFile.Exr([new("a", frame, ExrChannels.Rgba), new("b", other, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false).Write(s_metadata, sink), ImagingReason.Mismatch);
 
-        string path = Path.Combine(_folder.FullName, "single.exr");
+        string path = Path.Combine(folder.FullName, "single.exr");
         await using (FileStream stream = File.Create(path))
             await new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false).Write(s_metadata, stream).RunAsync(TestContext.Current.CancellationToken);
         _ = await Expect.FailReasonAsync(ImageFile.Read(path, "nonexistent"), ImagingReason.NoSamples);
     }
 
-    // --- [FIXTURES]
-
-    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory();
-
-    public void Dispose() => _folder.Delete(recursive: true);
 
     private static void AssertChannel(ExrChannelReport actual, string dtype, double[] expected) {
         Assert.Equal(dtype, actual.Dtype);

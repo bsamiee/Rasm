@@ -9,6 +9,8 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Metal.Frames;
+using Rasm.UI.Editing.Values;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
@@ -66,7 +68,7 @@ public sealed class ScalerCoreImagePresenterTests {
 
             int excessiveScale = (int)float.Floor(MTLFXTemporalScalerDescriptor.GetSupportedInputContentMaxScale(device)) + 1;
             PixelExtent huge = PixelExtent.Validated(low.Width * excessiveScale, low.Height * excessiveScale).ThrowIfFail();
-            PassEncoderTests.AssertFailedReason(PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, huge, new UpscaleMethod.Temporal(inputs)), huge).RunSafe(), ImagingReason.Range);
+            Expect.FailedReason(PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, huge, new UpscaleMethod.Temporal(inputs)), huge).RunSafe(), ImagingReason.Range);
         });
 
         TemporalDenoiseGuides guides = new(colorPass, PassEncoderTests.Data(zeros, low).Opaque, PassEncoderTests.Data(normal, low).Opaque, PassEncoderTests.Data(depth, low).Opaque, Matrix4x4.Identity, Matrix4x4.Identity);
@@ -75,7 +77,7 @@ public sealed class ScalerCoreImagePresenterTests {
 
         PixelExtent mismatched = PixelExtent.Validated(32, 32).ThrowIfFail();
         TemporalInputs badGuide = inputs with { Depth = PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.One, 32 * 32)], mismatched).Opaque };
-        PassEncoderTests.AssertFailedReason(PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, high, new UpscaleMethod.Temporal(badGuide)), high).RunSafe(), MetalReason.Mismatch);
+        Expect.FailedReason(PassEncoder.Rendered(new PixelPass.Upscaled(colorPass, high, new UpscaleMethod.Temporal(badGuide)), high).RunSafe(), MetalReason.Mismatch);
 
         void CheckTemporal(PixelFrame frame) {
             Assert.Equal(high, frame.Extent);
@@ -91,7 +93,7 @@ public sealed class ScalerCoreImagePresenterTests {
                 },
                 Fail: error => {
                     Assert.False(supported, error.ToString());
-                    PassEncoderTests.AssertFailedReason(result, MetalReason.Missing);
+                    Expect.FailedReason(result, MetalReason.Missing);
                 });
         }
     }
@@ -120,13 +122,13 @@ public sealed class ScalerCoreImagePresenterTests {
         Assert.Contains(first, static pixel => pixel.W > 0.1f);
         Assert.Contains(second, static pixel => pixel.W > 0.1f);
         Assert.NotEqual(first, second);
-        PassEncoderTests.AssertFailedReason(new PassGraph(static _ => UInt128.One, None).Compiled(new PixelPass.Generated(extent, glyphs), [], static _ => None), MetalReason.Mismatch);
+        Expect.FailedReason(new PassGraph(static _ => UInt128.One, None).Compiled(new PixelPass.Generated(extent, glyphs), [], static _ => None), MetalReason.Mismatch);
     }
 
     // --- [VIEWPORT_PRESENTER]
 
     [Fact]
-    public void ViewportPresenterDrawsWithFlipYOpacityPremulBlendAndMrtTargets() {
+    public void FlippingTheImageLeavesTheViewportClipFixed() {
         IMTLDevice? device = MTLDevice.SystemDefault;
         Assert.NotNull(device);
         PixelExtent extent = PixelExtent.Validated(4, 4).ThrowIfFail();
@@ -151,7 +153,7 @@ public sealed class ScalerCoreImagePresenterTests {
             pass.ColorAttachments[1].StoreAction = MTLStoreAction.Store;
             using IMTLRenderCommandEncoder? encoder = buffer.CreateRenderCommandEncoder(pass);
             Assert.NotNull(encoder);
-            _ = presenter.Draw(encoder, target, source, opacity: 0.5f, flipY: true).ThrowIfFail();
+            _ = presenter.Draw(encoder, target, source, opacity: 0.5f, flipY: true, clip: Some(new UnitRect(UnitPoint.Start, UnitPoint.Bottom))).ThrowIfFail();
             encoder.EndEncoding();
             buffer.Commit();
             buffer.WaitUntilCompleted();
@@ -159,10 +161,10 @@ public sealed class ScalerCoreImagePresenterTests {
         }
 
         Vector4[] pixels = PassEncoderTests.Read(color0, extent);
-        Assert.Equal(0.5f, pixels[0].Z, 2e-2f);
-        Assert.Equal(0.5f, pixels[0].Y, 2e-2f);
-        Assert.Equal(0.5f, pixels[12].X, 2e-2f);
-        Assert.Equal(0.5f, pixels[12].Y, 2e-2f);
+        Assert.All(pixels, static (pixel, index) => Assert.Equal(
+            index % 4 >= 2 ? new Vector4(0f, 1f, 0f, 1f)
+                : index < 8 ? new Vector4(0f, 0.5f, 0.5f, 1f) : new Vector4(0.5f, 0.5f, 0f, 1f),
+            pixel));
     }
 
     // --- [FIXTURES]

@@ -7,6 +7,10 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
     </ItemGroup>
@@ -18,7 +22,6 @@
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
-        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
     </ItemGroup>
 </Project>

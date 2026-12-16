@@ -1,0 +1,43 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup Label="Package Metadata">
+        <Description>PostgreSQL, Valkey and ClickHouse concurrency, recovery and storage contracts</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Target Framework">
+        <TargetFramework>$(ToolTargetFramework)</TargetFramework>
+    </PropertyGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Streaming" />
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+    </ItemGroup>
+
+    <ItemGroup Label="Data Storage">
+        <PackageReference Include="ClickHouse.Driver" />
+        <PackageReference Include="JasperFx.Events" />
+        <PackageReference Include="linq2db" PrivateAssets="analyzers" />
+        <PackageReference Include="Marten" />
+        <PackageReference Include="Npgsql" />
+        <PackageReference Include="StackExchange.Redis" />
+    </ItemGroup>
+
+    <ItemGroup Label="Testing">
+        <PackageReference Include="CsCheck" />
+        <PackageReference Include="NodaTime.Testing" />
+        <PackageReference Include="Testcontainers" />
+        <PackageReference Include="Testcontainers.ClickHouse" />
+        <PackageReference Include="Testcontainers.PostgreSql" />
+        <PackageReference Include="Testcontainers.Redis" />
+        <PackageReference Include="Testcontainers.XunitV3" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data.Server/Rasm.Data.Server.csproj" />
+        <ProjectReference Include="../../../../support/dotnet/Rasm.Testing/Rasm.Testing.csproj" />
+    </ItemGroup>
+</Project>

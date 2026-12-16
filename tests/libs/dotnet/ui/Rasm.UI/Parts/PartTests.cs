@@ -1,4 +1,5 @@
 using System.Numerics;
+using CsCheck;
 using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
@@ -260,43 +261,76 @@ public sealed class PartTests {
     // --- [PRESSES]
 
     [Fact]
-    public void SelectionSupportsSingleToggleShiftSpanAndRename() {
-        Seq<Key> ordered = [new Key.Named("a"), new Key.Named("b"), new Key.Named("c"), new Key.Named("d")];
+    public void TogglingASelectionRestoresReselectedKeysAtTheEndOfTouchOrder()
+        => Gen.Int[0, 6].Array[1, 48].Sample(static touches => {
+            Seq<Key> keys = toSeq(Enumerable.Range(0, 7)).Map(Key (index) => new Key.Ordinal((uint)index));
+            ImmutableList<int> model = touches.Aggregate(ImmutableList<int>.Empty,
+                static (chosen, index) => chosen.Contains(index) ? chosen.Remove(index) : chosen.Add(index));
+            Selection actual = touches.Aggregate(Selection.Unselected,
+                (selection, index) => selection.Pressed(keys, keys[index], KeyModifiers.Primary, clicked: true));
 
-        Selection start = Selection.Unselected.Pressed(ordered, ordered[1], KeyModifiers.None, clicked: true);
-        Assert.True(start.Holds(ordered[1]));
-        Assert.Equal(Some(ordered[1]), start.Lead);
+            Assert.Equal<Key>(model.Select(index => keys[index]), Assert.IsType<Selection.Many>(actual).Chosen);
+        });
 
-        Selection toggled = start.Pressed(ordered, ordered[3], KeyModifiers.Primary, clicked: true);
-        Assert.True(toggled.Holds(ordered[1]));
-        Assert.True(toggled.Holds(ordered[3]));
+    [Fact]
+    public void PressingInsideAnExtendedSelectionMovesFocusWithoutLosingTheDragGroup() {
+        Seq<Key> keys = [new Key.Named("four"), new Key.Named("one"), new Key.Named("three"), new Key.Named("two")];
+        Selection.Many held = new([keys[3], keys[1]]);
+        Assert.Equal(Some(keys[1]), held.Lead);
+        Selection span = held.Pressed(keys, keys[1], KeyModifiers.None, clicked: true)
+            .Pressed(keys, keys[3], KeyModifiers.Shift, clicked: true)
+            .Pressed(keys, keys[2], KeyModifiers.None, clicked: false);
 
-        Selection untoggled = toggled.Pressed(ordered, ordered[1], KeyModifiers.Primary, clicked: true);
-        Assert.False(untoggled.Holds(ordered[1]));
-        Assert.True(untoggled.Holds(ordered[3]));
-
-        Selection spanned = start.Pressed(ordered, ordered[3], KeyModifiers.Shift, clicked: true);
-        Assert.True(spanned.Holds(ordered[1]));
-        Assert.True(spanned.Holds(ordered[2]));
-        Assert.True(spanned.Holds(ordered[3]));
-        Assert.False(spanned.Holds(ordered[0]));
-
-        Selection keptOnDrag = spanned.Pressed(ordered, ordered[2], KeyModifiers.None, clicked: false);
-        Assert.True(keptOnDrag.Holds(ordered[1]));
-        Assert.True(keptOnDrag.Holds(ordered[3]));
-        Assert.Equal(Some(ordered[2]), keptOnDrag.Lead);
-
-        Selection renamed = spanned.Renamed(HashMap((ordered[1], Some<Key>(new Key.Named("a1"))), (ordered[2], Option<Key>.None)));
-        Assert.True(renamed.Holds(new Key.Named("a1")));
-        Assert.False(renamed.Holds(ordered[2]));
-        Assert.True(renamed.Holds(ordered[3]));
-
-        Selection one = new Selection.One(None).Pressed(ordered, ordered[0], KeyModifiers.Primary, clicked: true);
-        Assert.Equal(new Selection.One(Some(ordered[0])), one);
-        Assert.Equal(one, one.All(ordered));
+        Assert.Equal<Key>(keys.Skip(1), Assert.IsType<Selection.Many>(span).Chosen);
+        Assert.Equal(Some(keys[2]), span.Lead);
     }
 
-    // --- [ENCLOSURES]
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ATemporaryPressReleasesExactlyOnceOnCancelOrReleaseOutside(bool cancel) {
+        using Shaping shaping = new();
+        Key key = new Key.Named("temporary");
+        Atom<Seq<bool>> events = Atom(Seq<bool>());
+        Part.Press press = new(static _ => unitIO) { Held = Some(Observe(events)) };
+        View face = new View.Layers {
+            Key = key,
+            Behavior = Behavior.None with { Part = press },
+            BoxSizing = new BoxSizing(Fixed(80f), Fixed(32f)),
+            Spoken = Accessible.Derived with { Role = AccessRole.Button },
+        };
+        Mount mount = Mounted(shaping, face);
+        SKRect frame = Framed(mount, key);
+        SKPoint at = new(frame.MidX, frame.MidY);
+        Mount down = Send(mount, (Pointer(EditPhase.Begin, at), 10, None));
+        Assert.Equal<bool>([true], events.Value);
+        _ = Send(down,
+            (Pointer(cancel ? EditPhase.Cancel : EditPhase.Commit, new SKPoint(310f, 240f)), 20, None),
+            (Pointer(EditPhase.Commit, at), 30, None));
+
+        Assert.Equal<bool>([true, false], events.Value);
+    }
+
+    [Fact]
+    public void ADoubleClickActivatesTheHitItemWithoutRepeatingItsOrdinaryPress() {
+        using Shaping shaping = new();
+        Key key = new Key.Named("open");
+        Atom<Seq<int>> clicks = Atom(Seq<int>());
+        Part.Press press = new(_ => Observe(clicks)(1)) { Activated = Some<Func<SKRect, IO<Unit>>>(_ => Observe(clicks)(2)) };
+        Mount mount = Mounted(shaping, new View.Layers {
+            Key = key,
+            Behavior = Behavior.None with { Part = press },
+            BoxSizing = new BoxSizing(Fixed(80f), Fixed(32f)),
+            Spoken = Accessible.Derived with { Role = AccessRole.Button },
+        });
+        SKRect frame = Framed(mount, key);
+        SKPoint at = new(frame.MidX, frame.MidY);
+        _ = Send(mount, (Pointer(EditPhase.Begin, at), 1, None), (Pointer(EditPhase.Commit, at), 2, None),
+            (Pointer(EditPhase.Begin, at, 2), 3, None), (Pointer(EditPhase.Commit, at, 2), 4, None));
+
+        Assert.Equal<int>([1, 2], clicks.Value);
+    }
+
 
     [Fact]
     public void SelectionEnclosedIgnoresStrayKeysAbsentFromOrderedItems() {
@@ -305,15 +339,15 @@ public sealed class PartTests {
         HashSet<Key> covered = [ordered[1], stray];
 
         Selection.Many plain = Assert.IsType<Selection.Many>(Selection.Unselected.Enclosed(ordered, covered, KeyModifiers.None));
-        Assert.Equal(HashSet(ordered[1]), plain.Chosen);
+        Assert.Equal<Key>([ordered[1]], plain.Chosen);
         Assert.False(plain.Holds(stray));
 
         Selection.Many added = Assert.IsType<Selection.Many>(new Selection.Many([ordered[0]]).Enclosed(ordered, covered, KeyModifiers.Shift));
-        Assert.Equal(HashSet(ordered[0], ordered[1]), added.Chosen);
+        Assert.Equal<Key>([ordered[0], ordered[1]], added.Chosen);
         Assert.False(added.Holds(stray));
 
         Selection.Many toggled = Assert.IsType<Selection.Many>(new Selection.Many([ordered[1]]).Enclosed(ordered, covered, KeyModifiers.Primary));
-        Assert.True(toggled.Chosen.IsEmpty);
+        Assert.Empty(toggled.Chosen);
         Assert.False(toggled.Holds(stray));
     }
 

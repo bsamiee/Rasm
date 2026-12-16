@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Metal;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Testing;
 using Xunit;
 
 namespace Rasm.Metal.Tests;
@@ -101,7 +102,7 @@ public sealed class DenoiserTests {
 
         PixelExtent smaller = PixelExtent.Validated(16, 16).ThrowIfFail();
         DenoiseGuides badGuides = new(PassEncoderTests.Data([.. Enumerable.Repeat(Vector4.One, 256)], smaller).Opaque, None, Clean: true);
-        PassEncoderTests.AssertFailedReason(PassEncoder.Rendered(new PixelPass.Denoised(data, new DenoiseFilter.Beauty(Some(badGuides)), DenoiseQuality.Fast), extent).RunSafe(), MetalReason.Mismatch);
+        Expect.FailedReason(PassEncoder.Rendered(new PixelPass.Denoised(data, new DenoiseFilter.Beauty(Some(badGuides)), DenoiseQuality.Fast), extent).RunSafe(), MetalReason.Mismatch);
     }
 
     private static void AssertOidnClose(Vector3[] expected, PixelFrame actual, float tolerance)

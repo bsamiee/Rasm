@@ -1,303 +1,201 @@
+using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
+using System.Runtime.InteropServices;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Emit;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Shells.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
+file sealed class Options(FrozenDictionary<string, string> settings) : AnalyzerConfigOptions {
+    public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value) => settings.TryGetValue(key, out value);
+}
 
-public sealed class PlugInShellsTests {
+file sealed class ProjectOptions(string shells, string registrations) : AnalyzerConfigOptionsProvider {
+    private static readonly Options s_empty = new(FrozenDictionary<string, string>.Empty);
 
-    // --- [FIXTURES]
+    public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(new Dictionary<string, string> {
+        ["build_property.PlugInBody"] = "lib/Body.dll",
+        ["build_property.PlugInShellTypes"] = shells,
+        ["build_property.PlugInRegistrationTypes"] = registrations,
+    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase));
 
-    private const string SharedContracts = """
-        #nullable enable
-        using System;
-        using System.Collections.Generic;
+    public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => s_empty;
 
-        namespace PlugInHost {
-            public interface IDefined<T> {
-                static abstract T Definition { get; }
-            }
+    public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => s_empty;
+}
 
-            public sealed record Spec(string Title);
+public sealed class ShellFixture {
+    private readonly CSharpParseOptions _parse = new(LanguageVersion.Preview);
+    private readonly CSharpCompilation _project = CSharpCompilation.Create(
+        "Body",
+        references: Assert.IsType<string>(AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator)
+            .Where(path => path.StartsWith(RuntimeEnvironment.GetRuntimeDirectory(), StringComparison.Ordinal))
+            .Select(static path => MetadataReference.CreateFromFile(path)),
+        options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
-            public abstract class PlugInBase {
-                public string Name => "Host";
-                protected bool Register(int id) => id > 0;
-                public virtual bool Flag => false;
-                public virtual string? Label(string key) => $"base:{key}";
-                protected virtual int? OptionalNumber() => 7;
-                public virtual bool Compute(int input, ref string text, out int count) {
-                    count = input;
-                    return true;
+    public (Compilation Output, ImmutableArray<Diagnostic> Diagnostics) Generate(
+        string source, string shells = "", string registrations = "", Compilation? body = null) {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        CSharpCompilation input = body is null ? _project : _project.WithAssemblyName("Shell").AddReferences(body.ToMetadataReference());
+        GeneratorDriver driver = CSharpGeneratorDriver.Create(
+            generators: [new PlugInShells().AsSourceGenerator()],
+            parseOptions: _parse,
+            optionsProvider: new ProjectOptions(shells, registrations));
+        _ = driver.RunGeneratorsAndUpdateCompilation(
+            input.AddSyntaxTrees(CSharpSyntaxTree.ParseText(source, _parse, "Definition.cs", cancellationToken: token)),
+            out Compilation output, out ImmutableArray<Diagnostic> diagnostics, token);
+        return (output, diagnostics);
+    }
+}
+
+public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<ShellFixture> {
+    [Fact]
+    public void ASecondHostGetsItsOwnEntryAndOverridesOnlyTheMatchingRenderOverload() {
+        const string Shells = "T:Hosts.Renderer|T:Hosts.Other+Canvas|T:Hosts.Exported=AttachCanvas";
+        (Compilation body, ImmutableArray<Diagnostic> diagnostics) = fixture.Generate("""
+            using System;
+            namespace Hosts {
+                public interface IRender;
+                public abstract class Engine {
+                    public virtual int Render(int width) => width;
+                    public abstract int Render(int width, bool blowup);
+                    public abstract bool Load(int mode, ref string message, out int status);
+                    public virtual string? Label(string key) => key;
+                    protected int Read(int key) => key;
+                    protected string Read(string key) => key;
                 }
-                public virtual string Transform(int input) => input.ToString();
-                public virtual void Capture(List<string> values) => values.Clear();
-            }
-
-            public abstract class ExposedHost {
-                public string HostName => "Exposed";
-            }
-
-            public sealed class PlugInCallbacks(Func<string> name, Func<int, bool> register) {
-                public string? Label(string key) => key;
-                public (bool Ok, string Text, int Count) Compute(int input) => (register(input), name(), input);
-                public void Capture(ICollection<string> values) => values.Add(name());
-            }
-
-            public static class PlugInShell {
-                public static (PlugInCallbacks Inner, Func<int?> OptionalNumber, Func<string, string> Transform, bool Flag)
-                Bind<TDefinition>(PlugInBase host, Func<string> name, Func<int, bool> register)
-                    where TDefinition : IDefined<Spec> =>
-                    (new PlugInCallbacks(name, register), () => 42, inherited => inherited, true);
-            }
-
-            public static class ExposedShell {
-                public static Action Bind<TDefinition>(ExposedHost host)
-                    where TDefinition : IDefined<Spec> =>
-                    () => _ = host.HostName;
-            }
-        }
-        """;
-
-    private const string BodyDefinitions = """
-        #nullable enable
-        using PlugInHost;
-
-        namespace Sample {
-            public sealed partial class AlphaPlugIn : IDefined<Spec> {
-                public static Spec Definition => new("Alpha");
-            }
-
-            public sealed partial class AlphaPlugIn {
-                public int Extra => 1;
-            }
-
-            public sealed class GenericIgnored<T> : IDefined<Spec> {
-                public static Spec Definition => new("Generic");
-            }
-
-            public sealed class Unrelated {
-                public int Value => 0;
-            }
-
-            public static class Outer {
-                public sealed class NestedIgnored : IDefined<Spec> {
-                    public static Spec Definition => new("Nested");
+                public sealed record Readers(Func<int, int> ReadById, Func<string, string> ReadByName);
+                public sealed class Callbacks(Readers readers) {
+                    public int Render(int width, bool blowup) => readers.ReadById(blowup ? width * 2 : width);
+                    public (bool Accepted, string Message, int Status) Load(int mode) => (mode > 0, readers.ReadByName("load"), mode);
+                    public string? Label(string key) => null;
+                }
+                public static class Renderer {
+                    public static Callbacks Bind<T>(Engine host, Readers readers) where T : IRender => new(readers);
+                }
+                public abstract class Canvas {
+                    public abstract int Width { get; }
+                    public abstract int Height { get; }
+                }
+                public static class Other {
+                    public static (int Width, int Height) Bind<T>(Canvas host) where T : IRender => (21, 13);
+                }
+                public static class Exported {
+                    public static Action Bind<T>(Canvas host) where T : IRender => () => _ = host.Width;
                 }
             }
-        }
-        """;
-
-    private static readonly Map<string, string> s_shellOptions = Map(
-        ("build_property.PlugInBody", "lib/Sample.dll"),
-        ("build_property.PlugInShellTypes", "T:PlugInHost.PlugInShell|T:PlugInHost.ExposedShell=CustomExposed"));
-
-    // --- [NO_OP]
-
-    [Fact]
-    public void EmitsNothingWhenPlugInBodyPropertyIsMissingOrEmpty() {
-        GeneratorRun missing = CSharpGeneratorVerifier.Run(
-            new PlugInShells(),
-            [("/Contracts.cs", SharedContracts), ("/Body.cs", BodyDefinitions)],
-            Map(("build_property.PlugInShellTypes", "T:PlugInHost.PlugInShell")),
-            cancellationToken: TestContext.Current.CancellationToken);
-        GeneratorRun empty = CSharpGeneratorVerifier.Run(
-            new PlugInShells(),
-            [("/Contracts.cs", SharedContracts), ("/Body.cs", BodyDefinitions)],
-            Map(("build_property.PlugInBody", ""), ("build_property.PlugInShellTypes", "T:PlugInHost.PlugInShell")),
-            cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Empty(missing.Sources);
-        Assert.Empty(missing.Diagnostics);
-        Assert.Empty(empty.Sources);
-        Assert.Empty(empty.Diagnostics);
+            namespace Sample {
+                public sealed partial class Draft : Hosts.IRender;
+                public sealed partial class Draft : IDisposable { public void Dispose() { } }
+            }
+            """, Shells);
+        Assert.Empty(diagnostics);
+        Assert.Empty(body.GetDiagnostics(TestContext.Current.CancellationToken).Where(static diagnostic => diagnostic.Severity == DiagnosticSeverity.Error));
+        (Compilation shell, ImmutableArray<Diagnostic> errors) = fixture.Generate("""
+            using Hosts;
+            public static class Consumer {
+                public static Engine Engine() => new Draft();
+                public static Canvas Attach() {
+                    Canvas canvas = new DraftCanvas();
+                    ((System.Func<Canvas, System.Action>)AttachCanvas.Attach)(canvas)();
+                    return canvas;
+                }
+            }
+            """, Shells, body: body);
+        Assert.Empty(errors);
+        using MemoryStream image = new();
+        EmitResult emitted = shell.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        INamedTypeSymbol engine = Assert.IsAssignableFrom<INamedTypeSymbol>(shell.GetTypeByMetadataName("Draft"));
+        IMethodSymbol render = Assert.Single(engine.GetMembers("Render").OfType<IMethodSymbol>());
+        Assert.Equal([SpecialType.System_Int32, SpecialType.System_Boolean], render.OverriddenMethod!.Parameters.Select(static parameter => parameter.Type.SpecialType));
     }
 
-    // --- [PIPELINE]
-
     [Fact]
-    public void GeneratesEntryAndCompilableShellWithExposedNestedTupleNullableFallbackRefOutAndInheritedOverrides() {
-        GeneratorRun body = CSharpGeneratorVerifier.Run(
-            new PlugInShells(),
-            [("/Contracts.cs", SharedContracts), ("/Body.cs", BodyDefinitions)],
-            s_shellOptions,
-            assemblyName: "Sample.Body",
-            cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Empty(body.Diagnostics);
-        Assert.Equal(["AlphaPlugIn.g.cs"], [.. body.Sources.Select(static source => source.HintName)]);
-
-        string entrySource = body.SourceText("AlphaPlugIn.g.cs").IfNone(static () => throw new InvalidOperationException("Missing AlphaPlugIn.g.cs"));
-        Assert.Contains("var members = PlugInShell.Bind<AlphaPlugIn>(host, name, register);", entrySource, StringComparison.Ordinal);
-        Assert.Contains("return ((members.Inner.Label, members.Inner.Compute, members.Inner.Capture), members.OptionalNumber, members.Transform, members.Flag);", entrySource, StringComparison.Ordinal);
-        Assert.DoesNotContain("PlugInCallbacks", entrySource, StringComparison.Ordinal);
-        Assert.Contains("=> ExposedShell.Bind<AlphaPlugIn>(host);", entrySource, StringComparison.Ordinal);
-
-        INamedTypeSymbol? generatedEntry = body.Output.GetTypeByMetadataName("PlugInEntry");
-        Assert.NotNull(generatedEntry);
-        Assert.Equal(["AlphaPlugIn", "CustomExposed"], [.. generatedEntry.GetMembers().OfType<IMethodSymbol>().Where(static method => method.MethodKind is MethodKind.Ordinary).Select(static method => method.Name).Order(StringComparer.Ordinal)]);
-
-        GeneratorRun shell = CSharpGeneratorVerifier.Run(
-            new PlugInShells(),
-            [("/ShellAnchor.cs", "internal static class Anchor { }")],
-            s_shellOptions,
-            extraReferences: [body.Output.ToMetadataReference()],
-            assemblyName: "Sample.Shell",
-            cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Empty(shell.Diagnostics);
-        Assert.Equal(["PlugInEntry.g.cs"], [.. shell.Sources.Select(static source => source.HintName)]);
-
-        string shellSource = shell.SourceText("PlugInEntry.g.cs").IfNone(static () => throw new InvalidOperationException("Missing PlugInEntry.g.cs"));
-        Assert.Contains("(this, () => Name, Register);", shellSource, StringComparison.Ordinal);
-        Assert.Contains("public override string? Label(string key) => members.Inner.Label(key) ?? base.Label(key);", shellSource, StringComparison.Ordinal);
-        Assert.Contains("protected override int? OptionalNumber() => members.OptionalNumber() ?? base.OptionalNumber();", shellSource, StringComparison.Ordinal);
-        Assert.Contains("public override bool Compute(int input, ref string text, out int count) { (var returned, text, count) = members.Inner.Compute(input); return returned; }", shellSource, StringComparison.Ordinal);
-        Assert.Contains("public override void Capture(List<string> values) => members.Inner.Capture(values);", shellSource, StringComparison.Ordinal);
-        Assert.Contains("public override string Transform(int input) => members.Transform(base.Transform(input));", shellSource, StringComparison.Ordinal);
-        Assert.Contains("public override bool Flag => members.Flag;", shellSource, StringComparison.Ordinal);
-        Assert.Contains("\"lib/Sample.dll\"", shellSource, StringComparison.Ordinal);
-
-        INamedTypeSymbol? generatedPlugIn = shell.Output.GetTypeByMetadataName("AlphaPlugIn");
-        INamedTypeSymbol? generatedExposed = shell.Output.GetTypeByMetadataName("CustomExposed");
-        Assert.NotNull(generatedPlugIn);
-        Assert.NotNull(generatedExposed);
-        Assert.True(generatedPlugIn.IsSealed);
-        Assert.Equal("PlugInBase", generatedPlugIn.BaseType?.Name);
-        Assert.Equal(["Capture", "Compute", "Flag", "Label", "OptionalNumber", "Transform"], [.. generatedPlugIn.GetMembers()
-            .Where(static member => member.IsOverride && member is IMethodSymbol { MethodKind: MethodKind.Ordinary } or IPropertySymbol)
-            .Select(static member => member.Name).Order(StringComparer.Ordinal)]);
-        Assert.Contains(generatedExposed.GetMembers().OfType<IPropertySymbol>(), static property => property.Name is "Attach" && property.IsStatic);
+    public void EachConcreteEffectReachesTheBindingOnceThroughItsMostSpecificRegistration() {
+        (Compilation body, ImmutableArray<Diagnostic> diagnostics) = fixture.Generate("""
+            using System;
+            using System.Collections.Generic;
+            using System.Linq;
+            namespace Effects {
+                public interface IDefinition;
+                public abstract class Host;
+                public abstract class Effect;
+                public abstract class Stack<T> : Effect where T : Stack<T>, new();
+                public sealed record Row(string Kind, Type Type);
+                public static class Rows {
+                    public static Row Ordinary<T>() where T : Effect => new("ordinary", typeof(T));
+                    public static Row Layered<T>() where T : Stack<T>, new() => new("layered", typeof(T));
+                }
+                public static class Binding {
+                    public static Action<string[]> Bind<T>(Host host, IEnumerable<Row> entries) where T : IDefinition =>
+                        output => entries.Select(row => $"{row.Kind} {row.Type.Name}").ToArray().CopyTo(output, 0);
+                }
+                internal sealed class Owner : Host, IDefinition {
+                    internal sealed class Contrast : Stack<Contrast>;
+                    public static void Main(string[] output) => PlugInEntry.Owner(new Owner())(output);
+                }
+                internal sealed partial class Grain : Effect;
+                internal sealed partial class Grain;
+                internal abstract class Incomplete : Effect;
+                internal sealed class Open<T> : Effect;
+            }
+            """, "T:Effects.Binding", "T:Effects.Rows");
+        Assert.Empty(diagnostics);
+        using MemoryStream image = new();
+        EmitResult emitted = body.WithOptions(body.Options.WithOutputKind(OutputKind.ConsoleApplication)).Emit(image, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
+        string[] rows = new string[2];
+        Assert.IsType<MethodInfo>(Assembly.Load(image.ToArray()).EntryPoint, exactMatch: false).CreateDelegate<Action<string[]>>()(rows);
+        Assert.Equal(["layered Contrast", "ordinary Grain"], rows.Order(StringComparer.Ordinal));
     }
 
-    // --- [REGISTRATIONS]
+    public static TheoryData<string, string, string, string> InvalidBindings => [
+        ("T:Hosts.Absent", "", "", "SHELL001"),
+        ("T:Hosts.ByMember", "", "Definition", "SHELL002"),
+        ("T:Hosts.ByOverride", "", "Definition", "SHELL003"),
+        ("T:Hosts.First|T:Hosts.Second", "", "Definition", "SHELL004"),
+        ("", "T:Hosts.Rows", "Hidden", "SHELL005"),
+    ];
 
-    private const string RegistrationContracts = """
-        #nullable enable
-        using System;
-        using System.Collections.Generic;
-
-        namespace PlugInHost {
-            public abstract class EffectBase { }
-
-            public abstract class StackBase<TSelf> : EffectBase where TSelf : StackBase<TSelf>, new() { }
-
-            public sealed record Row(Type Type);
-
+    [Theory]
+    [MemberData(nameof(InvalidBindings))]
+    public void InvalidBindingsIdentifyTheOffendingDeclarationOrTheProjectOption(string shells, string registrations, string subject, string code) {
+        const string Source = """
+            using System;
+            namespace Hosts;
+            public interface IDefinition;
+            public class Host {
+                public virtual bool Enabled => true;
+                public string Title => "fixed";
+            }
+            public static class ByMember {
+                public static Action Bind<T>(Host host, Func<int> missing) where T : IDefinition => () => _ = missing();
+            }
+            public static class ByOverride {
+                public static (bool Enabled, string Title) Bind<T>(Host host) where T : IDefinition => (false, "new");
+            }
+            public static class First {
+                public static Action Bind<T>(Host host) where T : IDefinition => () => _ = host.Title;
+            }
+            public static class Second {
+                public static Action Bind<T>(Host host) where T : IDefinition => () => _ = host.Title;
+            }
+            public sealed class Definition : IDefinition;
+            public abstract class Effect;
+            file sealed class Hidden : Effect;
             public static class Rows {
-                public static Row Effect<T>() where T : EffectBase => new(typeof(T));
-
-                public static Row Stack<T>() where T : StackBase<T>, new() => new(typeof(T));
+                public static Type EffectType<T>() where T : Effect => typeof(T);
             }
-
-            public static class RowShell {
-                public static Action Bind<TDefinition>(PlugInBase host, IEnumerable<Row> registered) where TDefinition : IDefined<Spec> => () => _ = host.Name;
-            }
-        }
-        """;
-
-    private const string RegisteredBody = """
-        #nullable enable
-        using PlugInHost;
-
-        namespace Sample {
-            public sealed class Marker : IDefined<Spec> {
-                public static Spec Definition => new("Marker");
-            }
-
-            internal sealed class Plain : EffectBase { }
-
-            internal sealed class Stacked : StackBase<Stacked> { }
-
-            public abstract class Unfinished : EffectBase { }
-
-            public sealed class Generic<T> : EffectBase { }
-        }
-        """;
-
-    private static readonly Map<string, string> s_rowOptions = Map(
-        ("build_property.PlugInBody", "lib/Sample.dll"),
-        ("build_property.PlugInShellTypes", "T:PlugInHost.RowShell"),
-        ("build_property.PlugInRegistrationTypes", "T:PlugInHost.Rows"));
-
-    [Fact]
-    public void WritesOneRowPerConcreteClassAtItsMostSpecificOperationAndHandsTheRowsToEachBind() {
-        GeneratorRun body = CSharpGeneratorVerifier.Run(
-            new PlugInShells(),
-            [("/Contracts.cs", SharedContracts), ("/Rows.cs", RegistrationContracts), ("/Body.cs", RegisteredBody)],
-            s_rowOptions,
-            assemblyName: "Sample.Body",
-            cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Empty(body.Diagnostics);
-        Assert.Equal(["Marker.g.cs", "Registered.g.cs"], [.. body.Sources.Select(static source => source.HintName).Order(StringComparer.Ordinal)]);
-        Assert.Contains(
-            "    public static global::System.Collections.Immutable.ImmutableArray<global::PlugInHost.Row> Row => [global::PlugInHost.Rows.Effect<global::Sample.Plain>(), global::PlugInHost.Rows.Stack<global::Sample.Stacked>()];",
-            body.SourceText("Registered.g.cs").IfNone(static () => throw new InvalidOperationException("Missing Registered.g.cs")),
-            StringComparison.Ordinal);
-        Assert.Contains(
-            "    public static Action Marker(PlugInBase host) => RowShell.Bind<Marker>(host, [.. global::Registered.Row]);",
-            body.SourceText("Marker.g.cs").IfNone(static () => throw new InvalidOperationException("Missing Marker.g.cs")),
-            StringComparison.Ordinal);
-
-        GeneratorRun shell = CSharpGeneratorVerifier.Run(
-            new PlugInShells(),
-            [("/ShellAnchor.cs", "internal static class Anchor { }")],
-            s_rowOptions,
-            extraReferences: [body.Output.ToMetadataReference()],
-            assemblyName: "Sample.Shell",
-            cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Empty(shell.Diagnostics);
-        Assert.Equal(["PlugInEntry.g.cs"], [.. shell.Sources.Select(static source => source.HintName)]);
-    }
-
-    [Fact]
-    public void RefusesAClassThatMeetsARowButThatGeneratedCodeCannotName() {
-        GeneratorRun body = CSharpGeneratorVerifier.Run(
-            new PlugInShells(),
-            [("/Contracts.cs", SharedContracts), ("/Rows.cs", RegistrationContracts), ("/Hidden.cs", """
-                using PlugInHost;
-
-                namespace Sample {
-                    file sealed class Hidden : EffectBase { }
-                }
-                """)],
-            Map(("build_property.PlugInRegistrationTypes", "T:PlugInHost.Rows")),
-            cancellationToken: TestContext.Current.CancellationToken);
-
-        Assert.Equal(["SHELL005"], [.. body.Diagnostics.Select(static diagnostic => diagnostic.Id)]);
-        Assert.Contains("ImmutableArray<global::PlugInHost.Row> Row => [];", body.SourceText("Registered.g.cs").IfNone(""), StringComparison.Ordinal);
-    }
-
-    // --- [INCREMENTAL]
-
-    [Fact]
-    public void CachesBothBodyAndShellOutputsOnUnchangedRerun() {
-        GeneratorRun firstBody = CSharpGeneratorVerifier.Run(
-            new PlugInShells(),
-            [("/Contracts.cs", SharedContracts), ("/Body.cs", BodyDefinitions)],
-            s_shellOptions,
-            assemblyName: "Sample.Body",
-            cancellationToken: TestContext.Current.CancellationToken);
-        Compilation bodyInput = firstBody.Output.RemoveSyntaxTrees(firstBody.Result.GeneratedTrees);
-        GeneratorRun secondBody = CSharpGeneratorVerifier.Rerun(firstBody.Driver, bodyInput, TestContext.Current.CancellationToken);
-
-        Assert.NotEmpty(secondBody.OutputReasons);
-        Assert.All(secondBody.OutputReasons, static reason => Assert.Equal(IncrementalStepRunReason.Cached, reason));
-
-        GeneratorRun firstShell = CSharpGeneratorVerifier.Run(
-            new PlugInShells(),
-            [("/ShellAnchor.cs", "internal static class Anchor { }")],
-            s_shellOptions,
-            extraReferences: [firstBody.Output.ToMetadataReference()],
-            assemblyName: "Sample.Shell",
-            cancellationToken: TestContext.Current.CancellationToken);
-        Compilation shellInput = firstShell.Output.RemoveSyntaxTrees(firstShell.Result.GeneratedTrees);
-        GeneratorRun secondShell = CSharpGeneratorVerifier.Rerun(firstShell.Driver, shellInput, TestContext.Current.CancellationToken);
-
-        Assert.NotEmpty(secondShell.OutputReasons);
-        Assert.All(secondShell.OutputReasons, static reason => Assert.Equal(IncrementalStepRunReason.Cached, reason));
+            """;
+        Diagnostic diagnostic = Assert.Single(fixture.Generate(Source, shells, registrations).Diagnostics);
+        Assert.Equal(code, diagnostic.Id);
+        Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
+        Assert.Equal(subject, Source.Substring(diagnostic.Location.SourceSpan.Start, diagnostic.Location.SourceSpan.Length));
+        Assert.Equal(subject.Length == 0, diagnostic.Location == Location.None);
     }
 }

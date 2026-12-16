@@ -9,12 +9,10 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class LutFormatTests : IDisposable {
-    private static readonly FileMetadata s_metadata = new("Rasm.Imaging.Tests", DateTimeOffset.UnixEpoch, 72, Empty);
+public sealed class LutFormatTests(Fixtures fixtures) {
+    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
 
-    // --- [CUBE_AND_SPI]
 
     [Fact]
     public async Task CubeRoundTrips1D3DAndShapedTransformAndRejectsMissingHeaders() {
@@ -56,7 +54,6 @@ public sealed class LutFormatTests : IDisposable {
         Assert.Equal(affine.Matrix.Translation.Z, actual.Translation.Z, 1e-5f);
     }
 
-    // --- [3DL_CSP_CDL]
 
     [Fact]
     public async Task Autodesk3dlCineSpaceAndAscCdlFormatsRoundTrip() {
@@ -76,10 +73,10 @@ public sealed class LutFormatTests : IDisposable {
             Assert.Equal(cdl, Assert.IsType<ColorTransform.Cdl>(format.Decode(await EncodeAsync(format, cdl, "grade")).ThrowIfFail())));
     }
 
-    // --- [IMAGE_AND_DDS_LUTS]
 
     [Fact]
     public async Task HaldKeyShotDdsAndFileReaderDecodeOrRejectAccurately() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         Lut3D cube4 = Lut3D.From(4, SampleCube(4), Vector3.Zero, Vector3.One).ThrowIfFail();
         await Assert.AllAsync([LutFormat.Hald, LutFormat.KeyShotLookup], async format => {
             ColorTransform decoded = format.Decode(await EncodeAsync(format, new ColorTransform.Cube(cube4, LutInterpolation.Tetrahedral), format.Key)).ThrowIfFail();
@@ -95,21 +92,16 @@ public sealed class LutFormatTests : IDisposable {
         Lut3D negative = Lut3D.From(2, Enumerable.Repeat(-1f, 24).ToArray(), Vector3.Zero, Vector3.One).ThrowIfFail();
         _ = Expect.FailedReason(LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(negative, LutInterpolation.Tetrahedral), "dds", s_metadata), ImagingReason.Unsupported);
 
-        string cubePath = Path.Combine(_folder.FullName, "sample.cube");
+        string cubePath = Path.Combine(folder.FullName, "sample.cube");
         await File.WriteAllBytesAsync(cubePath, await EncodeAsync(LutFormat.Cube, new ColorTransform.Cube(cube4, LutInterpolation.Tetrahedral), "file"), TestContext.Current.CancellationToken);
         Assert.IsType<ColorTransform.Cube>(await LutFormat.Read(cubePath).RunAsync(TestContext.Current.CancellationToken));
 
-        string unknownPath = Path.Combine(_folder.FullName, "sample.unknown");
+        string unknownPath = Path.Combine(folder.FullName, "sample.unknown");
         await File.WriteAllTextAsync(unknownPath, "data", TestContext.Current.CancellationToken);
         _ = await Expect.FailReasonAsync(LutFormat.Read(unknownPath), ImagingReason.UnknownFormat);
-        _ = await Expect.FailReasonAsync(LutFormat.Read(Path.Combine(_folder.FullName, "missing.cube")), ImagingReason.Unreadable);
+        _ = await Expect.FailReasonAsync(LutFormat.Read(Path.Combine(folder.FullName, "missing.cube")), ImagingReason.Unreadable);
     }
 
-    // --- [FIXTURES]
-
-    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory();
-
-    public void Dispose() => _folder.Delete(recursive: true);
 
     private static async Task<byte[]> EncodeAsync(LutFormat format, ColorTransform transform, string name) {
         await using MemoryStream stream = new();

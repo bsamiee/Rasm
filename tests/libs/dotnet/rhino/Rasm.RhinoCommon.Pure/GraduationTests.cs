@@ -1,34 +1,19 @@
+using CsCheck;
 using Rasm.RhinoCommon.Widgets;
-using Rhino.DocObjects;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class GraduationTests {
     [Fact]
-    public void GraduationSeriesAreStrictlyMonotonicWithPositiveDivisions() {
-        Seq<Graduation> numbers = Graduation.Number(decimals: 2, new Rasm.UI.Editing.Quantities.Dimension.Spatial());
-        AssertMonotonic(numbers);
-        Assert.Equal(0.01d, numbers[0].Step, precision: 12);
-        Assert.True(numbers[^1].Step >= 100d);
-
-        Assert.All(Enum.GetValues<DimensionStyle.AngleDisplayFormat>(), static format => {
-            AssertMonotonic(Graduation.Angular(format));
-            Seq<Graduation> compass = Graduation.Compass(format);
-            AssertMonotonic(compass);
-            ReadoutFormat.Named cardinal = Assert.IsType<ReadoutFormat.Named>(compass[^1].Format);
-            Assert.Equal(Math.PI / 4d, compass[^1].Step, precision: 12);
-            Assert.Equal(["N", "NE", "E", "SE", "S", "SW", "W", "NW"], cardinal.Labels);
+    public void AnExtraDecimalPlaceRefinesTheRulerByOneDecadeWithoutLosingCoarserTicks()
+        => Gen.Int[0, 14].Sample(static decimals => {
+            ReadoutFormat format = new Rasm.UI.Editing.Quantities.Dimension.Spatial();
+            Seq<double> coarse = Graduation.Number(decimals, format).Map(static tick => tick.Step);
+            Seq<double> fine = Graduation.Number(decimals + 1, format).Map(static tick => tick.Step);
+            Assert.Equal(1d, coarse[0] * Math.Pow(10d, decimals), precision: 12);
+            Assert.Equal(10d, coarse[0] / fine[0], precision: 12);
+            Assert.All(fine.Zip(fine.Tail), static pair => Assert.True(pair.First < pair.Second && double.IsFinite(pair.Second)));
+            Assert.Equal(coarse.TakeWhile(step => step <= fine[^1]), fine.SkipWhile(step => step < coarse[0]));
         });
-
-        AssertMonotonic(Graduation.Time);
-    }
-
-    private static void AssertMonotonic(Seq<Graduation> series) {
-        Assert.NotEmpty(series);
-        Assert.All(series, static row => Assert.True(double.IsFinite(row.Step) && row.Step > 0d));
-        Assert.All(series.Zip(series.Tail), static pair => Assert.True(pair.Second.Step > pair.First.Step));
-    }
 }

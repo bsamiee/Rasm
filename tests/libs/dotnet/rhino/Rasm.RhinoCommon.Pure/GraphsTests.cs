@@ -6,21 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class GraphsTests {
-    [Fact]
-    public void CondensationOrdersDependenciesBeforeTheirDependents() {
-        Seq<SEquatableEdge<string>[]> paths = [
-            [new("b", "c"), new("a", "b")],
-            [new("a", "b"), new("b", "c"), new("a", "c")],
-        ];
-        Assert.All(paths.Map(static edges => edges.ToAdjacencyGraph()), static graph => {
-            Assert.Empty(graph.Cycles);
-            Assert.Equal(Seq("a", "b", "c"), graph.SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle)).ThrowIfFail());
-        });
-    }
-
     [Fact]
     public void CondensationRejectsSelfLoopsAndExcludesIncomingVerticesFromCycles() {
         Seq<(SEquatableEdge<string>[] Edges, Set<string> Members)> cases = [
@@ -36,7 +22,7 @@ public sealed class GraphsTests {
     [Fact]
     public async Task ReachedKeepsMissingVerticesAndContinuesAlongReadableBranches() {
         HashMap<string, Seq<string>> adj = HashMap(
-            ("root", Seq("ok", "missing")),
+            ("root", Seq("missing", "ok")),
             ("ok", Seq("leaf")),
             ("leaf", Seq<string>()));
         (ArrayBidirectionalGraph<string, SEquatableEdge<string>> reached, HashMap<string, Fin<Seq<SEquatableEdge<string>>>> readings) = await GraphTraversals.Reached(

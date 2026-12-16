@@ -6,6 +6,7 @@ using MetalPerformanceShaders;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
 using Xunit;
 
@@ -105,38 +106,42 @@ public sealed class FiltersAndConvolutionTests {
             });
     }
 
-    // --- [OPTICS_EDGES_AND_CONTOURS]
-
     [Fact]
-    public void BloomGhostsLocalToneKuwaharaAllEdgeOperatorsAndOneByOneLinesExecuteCleanly() {
-        PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
-        Vector4[] step = [.. Enumerable.Range(0, 256).Select(static i => i % 16 + i / 16 < 16 ? new Vector4(0.1f, 0.1f, 0.1f, 1f) : new Vector4(2f, 1.5f, 1f, 1f))];
-        PixelPass data = PassEncoderTests.Data(step, extent).Opaque;
+    public void ALocalRadiusCanEraseOneImpulseAndLeaveItsTwinUntouched() {
+        PixelExtent extent = PixelExtent.Validated(24, 9).ThrowIfFail();
+        Vector4[] impulses = [.. Enumerable.Range(0, 216).Select(static i => i is 101 or 114 ? Vector4.One : Vector4.UnitW)];
+        PixelPass map = PassEncoderTests.Data([Vector4.UnitW, Vector4.One], PixelExtent.Validated(2, 1).ThrowIfFail());
+        PixelPass filtered = Kuwahara.Quadrants(PassEncoderTests.Data(impulses, extent), new VaryingNumber(2f, Coverage: Some(map)));
+        PixelFrame image = PassEncoder.Rendered(filtered, extent).Run();
 
-        foreach (ImageFilter filter in new ImageFilter[] {
-            new ImageFilter.Bloom(3),
-            new ImageFilter.Ghosts(1.5f, 2, 0.5f),
-            new ImageFilter.LocalTone(0.2f, 0.2f, 0.1f, 4d, 8d, Gamut.StandardRgb),
-            new ImageFilter.KuwaharaQuadrants(2d),
-            new ImageFilter.KuwaharaSectors(2d, 1d, 4f, 0.5f),
-        }) {
-            PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Filtered(data, filter), extent).Run();
-            Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(rendered.View.Span[8, 8])));
-        }
-
-        foreach (EdgeOperator op in EdgeOperator.Items) {
-            PixelFrame edges = PassEncoder.Rendered(op.Detected(data, new EdgeSource.Luma(Gamut.StandardRgb), 0d), extent).Run();
-            Assert.True(edges.View.Span[8, 8].X + edges.View.Span[8, 7].X > 0f, $"Expected edge response at vertical boundary for {op.Key}");
-        }
-
-        PixelExtent one = PixelExtent.Validated(1, 1).ThrowIfFail();
-        SignalLight black = new(new(0f, 0f, 0f, 1f), ColorTransform.Of([]));
-        SignalLight white = new(Vector4.One, ColorTransform.Of([]));
-        PixelFrame tinyLines = PassEncoder.Rendered(new PixelPass.Filtered(PassEncoderTests.Data([Vector4.One], one).Opaque, new ImageFilter.Lines(0.5f, 1f, black, white, 0f)), one).Run();
-        Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(tinyLines.View.Span[0, 0])));
+        Assert.Equal(Vector4.One, image.View.Span[4, 5]);
+        Assert.Equal(1f / 9f, image.View.Span[4, 18].X, 1e-5f);
     }
 
-    // --- [FIXTURES]
+    [Fact]
+    public void AnEdgeDetectorRejectsConstantLightOnBothSidesOfAStep() {
+        PixelExtent extent = PixelExtent.Validated(32, 16).ThrowIfFail();
+        PixelPass input = PassEncoderTests.Data([.. Enumerable.Range(0, 512).Select(static i => i % 32 < 16 ? Vector4.UnitW : Vector4.One)], extent);
+
+        Assert.All(EdgeOperator.Items, op => {
+            PixelFrame response = PassEncoder.Rendered(op.Detected(input, new EdgeSource.Luma(Gamut.StandardRgb), 0d), extent).Run();
+            Assert.Equal(0f, response.View.Span[8, 5].X, 1e-5f);
+            Assert.Equal(0f, response.View.Span[8, 26].X, 1e-5f);
+            Assert.True(response.View.Span[8, 15].X + response.View.Span[8, 16].X > 0f, op.Key);
+        });
+    }
+
+    [Fact]
+    public void ALineWithNoEdgeLeavesOnlyItsUnderpaint() {
+        PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
+        SignalLight ink = new(Vector4.One, ColorTransform.Of([]));
+        SignalLight paper = new(new Vector4(0.25f, 0.5f, 0.125f, 1f), ColorTransform.Of([]));
+        ImageFilter.Lines lines = new(0.5f, new VaryingNumber(1f), ink, paper, 0f);
+        PixelPass empty = PassEncoderTests.Data([Vector4.UnitW], extent);
+
+        Assert.Equal(paper.Linear, PassEncoder.Rendered(new PixelPass.Filtered(empty, lines), extent).Run().View.Span[0, 0]);
+    }
+
 
     private static void AssertFramesClose(PixelFrame expected, PixelFrame actual, float tolerance) {
         Assert.Equal(expected.Extent, actual.Extent);

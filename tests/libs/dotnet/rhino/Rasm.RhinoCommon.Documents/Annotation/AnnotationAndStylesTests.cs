@@ -12,12 +12,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Annotation;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class AnnotationAndStylesTests {
-
-    // --- [STYLE_TABLES]
-
     [Fact]
     public async Task StaleSectionStyleIsRemovedBeforeItsHatchAndBoundaryLinetype() {
         (Seq<ComponentIdentity> removed, Guid hatchId, Guid lineId, Guid sectionId, bool remains, (bool Valid, string Log) audit) =
@@ -50,13 +45,64 @@ public sealed class AnnotationAndStylesTests {
         Assert.True(audit.Valid, audit.Log);
     }
 
-    [Fact]
-    public async Task ContinuousIsTheCurrentLinetypeOfANewDocument()
-        => Assert.Equal((-1, "Continuous"), await RhinoHost.RunAsync(RhinoHost.Headless(static doc => Linetypes.Table.Current(doc).Map(static row => (row.Index, row.Name)))));
+    public static TheoryData<LinetypeRef, RhinoReason> InvalidCurrents => new() {
+        { new LinetypeRef.ByLayer(), RhinoReason.Declined },
+        { new LinetypeRef.ByParent(), RhinoReason.Declined },
+        { new LinetypeRef.Row(new ComponentRef<Linetype>.ByIndex(Linetype.Continuous.Index)), RhinoReason.Missing },
+    };
 
-    // --- [ANNOTATION]
+    [Theory]
+    [MemberData(nameof(InvalidCurrents), DisableDiscoveryEnumeration = true)]
+    public async Task ARefusedCurrentLinetypeLeavesThePreviousPatternSourceAndScaleIntact(LinetypeRef proposed, RhinoReason reason) {
+        (Fin<Unit> outcome, bool unchanged) = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from line in use(static () => new Linetype { Name = "Broken line" })
+            from segments in Products.Accepted(() => line.SetSegments([3d, -1d]))
+            let index = doc.Linetypes.Add(line)
+            from current in Products.Accepted(() => doc.Linetypes.SetCurrentLinetypeIndex(index, quiet: true))
+            let source = doc.Linetypes.CurrentLinetypeSource
+            let scale = doc.Linetypes.LinetypeScale
+            from result in Linetypes.WriteTable(doc, new LinetypeTableState(proposed, ObjectLinetypeSource.LinetypeFromObject, scale * 2)).Try().runFin.As()
+            select (result, (index, source, scale) == (doc.Linetypes.CurrentLinetypeIndex, doc.Linetypes.CurrentLinetypeSource, doc.Linetypes.LinetypeScale))));
+
+        Expect.FailedReason(outcome, reason);
+        Assert.True(unchanged);
+    }
 
 #if !WINDOWS
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
+    public async Task ClearingTheDimensionLayerReturnsNewAnnotationsToTheCurrentLayer() {
+        (int current, int special, int before, int after) = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(static doc =>
+            from layer in use(static () => new Layer { Name = "Measurements" })
+            let alternate = doc.Layers.Add(layer)
+            let original = doc.Layers.CurrentLayerIndex
+            from text in use(() => TextEntity.Create("Depth", Plane.WorldXY, doc.DimStyles.Current, false, 0d, 0d))
+            from enabled in Annotations.DimensionLayer(doc, Some(doc.Layers.FindIndex(alternate).Id))
+            from one in Annotations.Add(doc, text)
+            from cleared in Annotations.DimensionLayer(doc, None)
+            from two in Annotations.Add(doc, text)
+            select (original, alternate, doc.Objects.FindId(one).Attributes.LayerIndex, doc.Objects.FindId(two).Attributes.LayerIndex))));
+        Assert.NotEqual(current, special);
+        Assert.Equal((special, current), (before, after));
+    }
+
+    [Fact]
+    [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+    [SupportedOSPlatform("macos")]
+    public async Task RepeatedUseOfOneAbsentTypefaceProducesOneReplacementCandidate() {
+        string family = $"Missing{Guid.NewGuid():N}";
+        MissingFontReading missing = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+            from text in use(() => TextEntity.Create("East", Plane.WorldXY, doc.DimStyles.Current, false, 0d, 0d))
+            from applied in IO.lift(() => { text.Font = new Font(family); })
+            from one in Products.Accepted(() => doc.Objects.AddText(text) != Guid.Empty)
+            from two in Products.Accepted(() => doc.Objects.AddText(text) != Guid.Empty)
+            from result in Fonts.Missing(doc)
+            select result)));
+        Assert.Equal(Some(1u), missing.RhinoCount);
+        Assert.Equal(family, Assert.Single(missing.CandidateNames));
+    }
+
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     [SupportedOSPlatform("macos")]
@@ -67,6 +113,7 @@ public sealed class AnnotationAndStylesTests {
             from mesh in use(() => text.Geometry)
             from area in use(() => AreaMassProperties.Compute(mesh))
             select (text.TriangleArea, area.Area))));
+        Assert.True(measured > 0d);
         Assert.Equal(measured, stated, measured * 1e-4);
     }
 #endif

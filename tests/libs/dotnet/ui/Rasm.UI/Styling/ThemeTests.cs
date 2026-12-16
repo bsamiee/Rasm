@@ -35,7 +35,17 @@ public sealed class ThemeTests {
 
     internal static SolvedTheme Solved(HostAppearance host) => Theme.Of(host).Solved(host).ThrowIfFail();
 
-    // --- [SOLVING]
+    [Fact]
+    public void SignedReadoutsUseTheHostSignAndLeaveZeroUnsigned() {
+        CultureInfo culture = new("de-DE") { NumberFormat = { PositiveSign = "↑" } };
+        QuantityFormat format = new(culture);
+        Dimension.Number signed = new(1) { Signed = true };
+
+        Assert.Equal("↑1,5", format.Write(signed, 1.5d));
+        Assert.Equal("0,0", format.Write(signed, 0d));
+        Assert.Equal("-1,5", format.Write(signed, -1.5d));
+    }
+
 
     [Fact]
     public void ThemeSolvedRejectsMissingFamilyAndInvalidSizes() {
@@ -67,7 +77,40 @@ public sealed class ThemeTests {
         Assert.Equal(palette.Dark, theme.Dark);
     }
 
-    // --- [COLORS]
+    [Fact]
+    public void AColoredPanelUsesTheDeclaredGroundEvenInAWhiteHost() {
+        using Shaping shaping = new();
+        HostAppearance host = Appearance(shaping);
+        Theme declared = Theme.Of(host) with { Palette = host.Palette with { Ground = Css.LightBlue } };
+        PaneColors colors = declared.Solved(host).ThrowIfFail().Over(Tier.Panel, None);
+
+        Assert.Equal(1d, colors.Ground.Contrast(Css.LightBlue), 1e-3d);
+        Assert.True(colors.Mark.Contrast(new Unicolour("#181718")) >= 9.5d - 1e-3d);
+    }
+
+    [Fact]
+    public void AGlareSpotCannotSwitchTheWholePaneToLightGlass() {
+        using Shaping shaping = new();
+        HostAppearance host = Appearance(shaping);
+        Theme theme = Theme.Of(host);
+        TierStyle card = theme.Tiers[Tier.Card] with {
+            Surface = Some(Css.Black),
+            LightSurface = Some(Css.White),
+            LightThreshold = 0.75d,
+            LightOpacity = Some(Fraction.Half),
+            Most = Fraction.Clamped(0.625f),
+        };
+        SolvedTheme solved = (theme with { Tiers = theme.Tiers.AddOrUpdate(Tier.Card, card) }).Solved(host).ThrowIfFail();
+        PaneColors mixed = solved.Over(Tier.Card, Some((0f, 1f)));
+        PaneColors bright = solved.Over(Tier.Card, Some((0.75f, 1f)));
+
+        Assert.Equal(1d, mixed.Ground.Contrast(Css.Black), 1e-3d);
+        Assert.InRange((float)mixed.Opacity, (float)card.Least, 0.625f);
+        Assert.Equal(1d, bright.Ground.Contrast(Css.White), 1e-3d);
+        Assert.Equal(Fraction.Half, bright.Opacity);
+        Assert.True(bright.Inked(Ink.Strong).Contrast(Css.White) >= 4.5d);
+    }
+
 
     [Fact]
     public void RoleStyleColorResolvesEveryVariantAndFallbackChain() {

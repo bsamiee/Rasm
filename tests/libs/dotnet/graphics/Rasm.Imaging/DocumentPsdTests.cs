@@ -16,18 +16,17 @@ using Xunit.Sdk;
 
 namespace Rasm.Imaging.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
 
-public sealed class DocumentPsdTests : IDisposable {
-    private static readonly FileMetadata s_metadata = new("Rasm.Imaging.Tests", DateTimeOffset.UnixEpoch, 72d, Empty);
+public sealed class DocumentPsdTests(Fixtures fixtures) {
+    private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72d, Empty);
 
-    // --- [BINARY_LAYOUT]
 
     [Theory]
     [InlineData("uint8", "nrTM", "ryaL", 1)]
     [InlineData("uint16", "61tM", "61rL", 2)]
     [InlineData("float32", "23tM", "23rL", 4)]
     public async Task DocumentWritesSpecCompliantLittleEndianPhotoshopTiff37724AcrossDepths(string depthKey, string expectedTransKey, string expectedLayerKey, int sampleBytes) {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         OutputDepth depth = OutputDepth.Get(depthKey);
         PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
         PixelFrame baseFrame = SolidFrame(extent, new(0.25f, 0.5f, 0.75f, 1f));
@@ -47,7 +46,7 @@ public sealed class DocumentPsdTests : IDisposable {
             depth, layers,
             static (_, size) => IO.pure(SolidFrame(size, new(0.5f, 0.5f, 0.5f, 1f)))).RunAsync(cancellation);
 
-        string path = Path.Combine(_folder.FullName, $"doc-{depthKey}.tif");
+        string path = Path.Combine(folder.FullName, $"doc-{depthKey}.tif");
         await using (FileStream stream = File.Create(path))
             await document.Write(s_metadata, stream).RunAsync(cancellation);
 
@@ -92,7 +91,45 @@ public sealed class DocumentPsdTests : IDisposable {
         Assert.Equal(0.25f, decodedRed, depth == OutputDepth.UInt8 ? 1e-2f : 1e-4f);
     }
 
-    // --- [VALIDATIONS]
+    [Theory]
+    [InlineData("uint8")]
+    [InlineData("uint16")]
+    [InlineData("float32")]
+    public async Task ReopeningPreservesTheEditableMaskSeparatelyFromTheFlattenedPreview(string depthKey) {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
+        PixelFrame mask = new(Point.Empty, extent, extent, new PixelContent.Values(),
+            static block => ((float[])[0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f]).CopyTo(block));
+        DocumentLayer.Raster ink = new("Ink", SolidFrame(extent, new(1f, 0f, 0f, 1f)), BlendingMode.Multiply, 1f, Visible: true) { Mask = Some(mask) };
+        DocumentLayer.Raster hidden = new("Draft", SolidFrame(extent, Vector4.UnitW), BlendingMode.Normal, 1f, Visible: false);
+        DocumentLayer.Folder group = new("試し", None, 1f, Visible: true, Open: false, [ink, hidden]);
+        PixelFrame preview = new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb),
+            static block => ((float[])[1f, 0f, 0f, 1f, 1f, 1f, 1f, 1f]).CopyTo(block));
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        ImageFile.Document document = await ImageFile.Document.From(OutputDepth.Get(depthKey),
+            [new DocumentLayer.Raster("Paper", SolidFrame(extent, Vector4.One), BlendingMode.Normal, 1f, Visible: true), group],
+            (_, _) => IO.pure(preview)).RunAsync(cancellation);
+        string path = Path.Combine(folder.FullName, "layers.tif");
+        await using (FileStream stream = File.Create(path))
+            await document.Write(s_metadata, stream).RunAsync(cancellation);
+
+        ImageFile.Document reopened = await ImageFile.Document.Read(path).RunAsync(cancellation);
+        DocumentLayer.Folder folderLayer = Assert.IsType<DocumentLayer.Folder>(reopened.Layers[1]);
+        DocumentLayer.Raster painted = Assert.IsType<DocumentLayer.Raster>(folderLayer.Children[0]);
+        PixelFrame coverage = Assert.Single(painted.Mask.ToSeq());
+
+        Assert.Equal("試し", folderLayer.Name);
+        Assert.False(folderLayer.Open);
+        Assert.False(folderLayer.Children[1].Visible);
+        Assert.Equal("Ink", painted.Name);
+        Assert.Equal(BlendingMode.Multiply, painted.Mode);
+        Assert.Equal(1f, coverage.View.Span[0, 0].W);
+        Assert.Equal(0f, coverage.View.Span[0, 1].W);
+        Assert.Equal(0f, painted.Frame.View.Span[0, 1].Y);
+        Assert.Equal(1f, reopened.Merged.View.Span[0, 1].Y);
+        Assert.Contains("Ink", await ImageFile.Layers(path).RunAsync(cancellation), StringComparer.Ordinal);
+    }
+
 
     [Fact]
     public async Task DocumentRejectsUnsupportedDepthOversizeCountEmptyLayersAndRenderMismatch() {
@@ -111,11 +148,6 @@ public sealed class DocumentPsdTests : IDisposable {
         _ = await Expect.FailReasonAsync(ImageFile.Document.From(OutputDepth.UInt8, [layer], (_, _) => IO.pure(SolidFrame(wrong, Vector4.One))), ImagingReason.Mismatch);
     }
 
-    // --- [FIXTURES]
-
-    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory();
-
-    public void Dispose() => _folder.Delete(recursive: true);
 
     private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color)
         => new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb), block => MemoryMarshal.Cast<float, Vector4>(block).Fill(color));

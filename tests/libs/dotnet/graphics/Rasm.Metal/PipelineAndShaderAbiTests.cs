@@ -5,15 +5,13 @@ using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
-using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
-using Rasm.Imaging.Warping;
 using TinyEXR;
 using UnitsNet;
+using Rasm.Testing;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.Metal.Tests;
 
@@ -74,40 +72,6 @@ public sealed class PipelineAndShaderAbiTests {
         });
     }
 
-    [Fact]
-    public void GradeToneCompositeWarpAndProceduralPassesExecuteCleanlyOnGpu() {
-        PixelExtent extent = PixelExtent.Validated(16, 16).ThrowIfFail();
-        Vector4[] input = [.. Enumerable.Range(0, 256).Select(static i => new Vector4(0.1f + i % 16 * 0.05f, 0.2f + i / 16 * 0.04f, 0.3f, 1f))];
-        PixelPass data = PassEncoderTests.Data(input, extent).Opaque;
-
-        Seq<ColorTransform> looks = [
-            (GradingPrimary.Neutral(GradingStyle.Linear) with { Exposure = new(0f, 0f, 0f, 0.5f) }).Graded(GradingStyle.Linear, Gamut.StandardRgb).IfNone(static () => throw FailException.ForFailure("Expected non-neutral exposure transform")),
-            new ColorTransform.ToneCurve(new ToneCurveShape.Reinhard(), 0.5f),
-            new ColorTransform.PbrNeutral(),
-            new ColorTransform.NegativeDesaturation(),
-            new ColorTransform.Eetf(Luminance.FromNits(4000d), Luminance.FromNits(1000d), 0f, 0.5f, Transfer.Pq.High),
-            FilmStock.Default.Developed().ThrowIfFail().Formed(new(Gamut.StandardRgb, new Transfer.Linear()), new(Gamut.StandardRgb, new Transfer.Linear())),
-            new ColorTransform.Photoreceptor(0f, None, 0.5f, 0.5f, Gamut.StandardRgb),
-        ];
-
-        looks.Iter(step => {
-            PixelFrame rendered = PassEncoder.Rendered(new PixelPass.Point(data, step), extent).Run();
-            Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(rendered.View.Span[8, 8])));
-        });
-
-        PixelPass composited = BlendingMode.Multiply.Composite(data, data, 1f, []);
-        PixelFrame mulOut = PassEncoder.Rendered(composited, extent).Run();
-        Assert.Equal(input[0].X * input[0].X, mulOut.View.Span[0, 0].X, 1e-4f);
-
-        PixelPass warped = new PixelPass.Warped(data, [new WarpSample(new CoordinateMap.Planar(Matrix3x2.Identity, Sampling.Linear, (WrapMode.Clamp, WrapMode.Clamp)), Vector4.One)]);
-        PixelFrame warpOut = PassEncoder.Rendered(warped, extent).Run();
-        Assert.Equal(input[17].X, warpOut.View.Span[1, 1].X, 1e-3f);
-
-        PixelPass noise = new PixelPass.Generated(extent, new ProceduralField.Noise(NoiseSource.Default, Matrix3x2.Identity, 1.5d, new HashSeed(42, 0, 0)));
-        PixelFrame noiseOut = PassEncoder.Rendered(noise, extent).Run();
-        Assert.True(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(noiseOut.View.Span[4, 4])));
-    }
-
     // --- [VIEW_TRANSFORMS]
 
     [Theory]
@@ -153,7 +117,7 @@ public sealed class PipelineAndShaderAbiTests {
         DistanceField nonCommutative = Enumerable.Range(0, 80).Aggregate(leaf, (current, _) => new DistanceField.Difference(leaf, current, 0.01f));
         PixelPass sdf = new PixelPass.Generated(extent, new ProceduralField.Distance(nonCommutative, Matrix3x2.Identity));
 
-        PassEncoderTests.AssertFailedReason(PassEncoder.Rendered(sdf, extent).RunSafe(), MetalReason.Overflow);
+        Expect.FailedReason(PassEncoder.Rendered(sdf, extent).RunSafe(), MetalReason.Overflow);
     }
 
     [Fact]

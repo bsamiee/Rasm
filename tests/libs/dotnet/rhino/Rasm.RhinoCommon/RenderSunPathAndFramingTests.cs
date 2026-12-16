@@ -1,4 +1,5 @@
 using System.Drawing;
+using CsCheck;
 using NodaTime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,11 +12,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class RenderSunPathAndFramingTests {
-
-    // --- [SUN_PATHS]
 
     [Fact]
     public async Task AnnualPathsCloseWhenAlwaysLitAndClipAtBothSeasonalHorizonCrossings() {
@@ -26,7 +23,7 @@ public sealed class RenderSunPathAndFramingTests {
         Assert.Equal(24, paths.Analemmas.Count);
         Assert.Empty(paths.Analemmas[LocalTime.Midnight]);
         Seq<Point3d> noon = Assert.Single(paths.Analemmas[new LocalTime(12, 0)]);
-        Assert.Equal(367, noon.Count);
+        Assert.Equal(CalendarSystem.Iso.GetDaysInYear(2024) + 1, noon.Count);
         Assert.Equal(noon[0], noon[^1]);
         Assert.All(noon, point => Assert.InRange(point.DistanceTo(dome.Center), dome.Radius - RhinoMath.SqrtEpsilon, dome.Radius + RhinoMath.SqrtEpsilon));
 
@@ -53,40 +50,56 @@ public sealed class RenderSunPathAndFramingTests {
         await Expect.FailReasonAsync(SunPaths.Of(site, 2024, new Sphere(Point3d.Origin, 0d)).OnMainThread, RhinoReason.Invalid);
     }
 
-    // --- [FRAMING]
-
     [Theory]
-    [InlineData(false, true, true, false, false)]
-    [InlineData(true, false, true, false, true)]
-    [InlineData(true, true, false, true, false)]
-    [InlineData(true, true, true, true, true)]
-    public async Task BothMasterAndIndividualGuideVisibilityAreRequired(bool enabled, bool actionOn, bool titleOn, bool expectedAction, bool expectedTitle) {
-        (bool action, bool title) = await RhinoHost.RunAsync(IO.lift(() => {
-            using SafeFrame frame = new() { Enabled = enabled, ActionFrameOn = actionOn, TitleFrameOn = titleOn };
-            Size size = new(800, 400);
-            return (new RenderRegion.Action().Of(size, frame).IsSucc, new RenderRegion.Title().Of(size, frame).IsSucc);
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public Task AHiddenSafeFrameCannotSilentlyRenderTheFullImage(bool enabled, bool action, bool title)
+        => RhinoHost.RunAsync(IO.lift(() => {
+            using SafeFrame frame = new() { Enabled = enabled, ActionFrameOn = action, TitleFrameOn = title };
+            Size extent = new(800, 400);
+            Assert.All(new (RenderRegion Guide, bool Visible)[] { (new RenderRegion.Action(), action), (new RenderRegion.Title(), title) },
+                row => Assert.Equal(enabled && row.Visible, row.Guide.Of(extent, frame).Match(
+                    Succ: static _ => true,
+                    Fail: static error => {
+                        Assert.Equal(Some(RhinoReason.Missing), error.Single<Fault<RhinoReason>>().Reason);
+                        return false;
+                    })));
         }).OnMainThread);
-        Assert.Equal((expectedAction, expectedTitle), (action, title));
-    }
 
-    [Theory]
-    [InlineData(false, 200, 150, 400, 100, 100, 175, 600, 50)]
-    [InlineData(true, 200, 100, 400, 200, 100, 50, 600, 300)]
-    public async Task SafeFrameInsetsAreCenteredAndLinkedScalesUseTheHorizontalFraction(
-        bool linked, int ax, int ay, int aw, int ah, int tx, int ty, int tw, int th) {
-        (Option<Rectangle> action, Option<Rectangle> title) = await RhinoHost.RunAsync(IO.lift(() => {
+    [Fact]
+    public Task LinkedGuidesKeepEqualFractionsAcrossAxesAndUnlinkedGuidesKeepIndependentInsets()
+        => RhinoHost.RunAsync(IO.lift(static () => {
             using SafeFrame frame = new() {
                 Enabled = true, ActionFrameOn = true, TitleFrameOn = true,
                 ActionFrameLinked = false, ActionFrameXScale = 0.5d, ActionFrameYScale = 0.25d,
                 TitleFrameLinked = false, TitleFrameXScale = 0.75d, TitleFrameYScale = 0.125d,
             };
-            Size size = new(800, 400);
-            frame.ActionFrameLinked = linked;
-            frame.TitleFrameLinked = linked;
-            return (new RenderRegion.Action().Of(size, frame).ToOption(), new RenderRegion.Title().Of(size, frame).ToOption());
+            Gen.Int[1, 512].Select(Gen.Int[1, 512], Gen.Bool).Sample((width, height, linked) => {
+                Size size = new(16 * width, 16 * height);
+                frame.ActionFrameLinked = linked;
+                frame.TitleFrameLinked = linked;
+                Rectangle action = new RenderRegion.Action().Of(size, frame).ThrowIfFail();
+                Rectangle title = new RenderRegion.Title().Of(size, frame).ThrowIfFail();
+
+                Assert.All(new[] { action, title }, area => {
+                    Assert.Equal(size.Width, area.Left + area.Right);
+                    Assert.Equal(size.Height, area.Top + area.Bottom);
+                });
+                Assert.Equal(size.Width, action.Width * 2);
+                Assert.Equal(size.Width * 3, title.Width * 4);
+                Assert.Equal(size.Height, action.Height * (linked ? 2 : 4));
+                Assert.Equal(size.Height * (linked ? 3 : 1), title.Height * (linked ? 4 : 8));
+            }, threads: 1);
         }).OnMainThread);
 
-        Assert.Equal(Some(new Rectangle(ax, ay, aw, ah)), action);
-        Assert.Equal(Some(new Rectangle(tx, ty, tw, th)), title);
-    }
+    [Theory]
+    [InlineData(int.MaxValue - 1, 0)]
+    [InlineData(0, int.MaxValue - 1)]
+    public Task ARegionWhoseFarEdgeOverflowsIsOutsideTheImage(int x, int y)
+        => RhinoHost.RunAsync(IO.lift(() => {
+            using SafeFrame frame = new();
+            RenderRegion region = new RenderRegion.Pixels(new Rectangle(x, y, 4, 4));
+            Expect.FailedReason(region.Of(new Size(800, 400), frame), RhinoReason.OutOfRange);
+        }).OnMainThread);
 }

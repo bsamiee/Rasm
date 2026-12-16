@@ -11,6 +11,10 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Testing">
+        <PackageReference Include="CsCheck" />
+    </ItemGroup>
+
     <ItemGroup Label="Rhino Plug-In">
         <ProjectReference Include="$(RepositoryRoot)products/apps/rhino/Arches/Arches.csproj" ReferenceOutputAssembly="false" OutputItemType="RhinoPlugIn" Private="false" ResolvePlugInBody="true" />
         <SupportedPlatform Remove="Windows" />

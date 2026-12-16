@@ -1,0 +1,33 @@
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Viewport;
+using Rhino;
+using Rhino.Display;
+using Rhino.DocObjects;
+using Xunit;
+
+namespace Rasm.RhinoCommon.Tests.Viewport;
+
+[Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
+public sealed class PageTests(Fixtures fixtures) {
+    [Fact]
+    public async Task AnActiveDetailNeverReplacesTheSheetOrAppearsTwiceInAPageSet() {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        await RhinoHost.RunAsync((
+            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d, 210d, setActive: true)), static held => held.Close())
+            from top in IO.lift(() => page.AddDetailView("Top", new Point2d(15, 15), new Point2d(120, 180), DefinedViewportProjection.Top))
+            from side in IO.lift(() => page.AddDetailView("Side", new Point2d(140, 15), new Point2d(260, 180), DefinedViewportProjection.Right))
+            let sheet = page.MainViewport.Id
+            let first = top.Viewport.Id
+            let second = side.Viewport.Id
+            from activated in IO.lift(() => Assert.True(page.SetActiveDetail(side.Id)))
+            from all in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.Page, Details: true))
+            from pages in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.Page, Details: false))
+            from observed in IO.lift(() => {
+                Assert.Equal(sheet, Assert.Single(pages).Viewport.Id);
+                Assert.Equal(sheet, all[0].Viewport.Id);
+                Assert.Equivalent(new[] { first, second }, all.Tail.Map(static row => row.Viewport.Id).ToArray(), strict: true);
+                Assert.Equal(second, page.ActiveViewport.Id);
+            })
+            select unit).OnMainThread);
+    }
+}

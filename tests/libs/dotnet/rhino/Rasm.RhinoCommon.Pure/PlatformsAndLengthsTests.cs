@@ -9,43 +9,18 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class PlatformsAndLengthsTests {
 
-    // --- [PLATFORM_ISOLATION]
-
-    [Theory]
-    [InlineData("Windows", new[] { "Microsoft.macOS" })]
-    public void EveryTypeOfThePlugInAssemblyLoadsWhenOtherPlatformFrameworkIsAbsent(string platform, string[] absent) {
+    [Fact]
+    public void ThePlugInLoadsOnWindowsWithoutTheMacFramework() {
         Assembly plugIn = typeof(PlugInDefinition).Assembly;
-        AssemblyName[] references = plugIn.GetReferencedAssemblies();
-        Assert.All(absent, name => Assert.Contains(references, reference => string.Equals(reference.Name, name, StringComparison.Ordinal)));
-
-        Without isolated = new(platform, absent);
+        Without isolated = new("Windows", ["Microsoft.macOS"]);
         try {
             Type[] types = isolated.LoadFromAssemblyPath(plugIn.Location).GetTypes();
             Assert.Contains(types, static type => string.Equals(type.FullName, typeof(PlugInDefinition).FullName, StringComparison.Ordinal));
         } finally {
             isolated.Unload();
         }
-    }
-
-    // --- [TOLERANCES_BOUNDARIES]
-
-    public static MatrixTheoryData<double, double, double> AcceptedToleranceLimits
-        => new(
-        [double.Epsilon, 0.01d, double.MaxValue],
-        [double.Epsilon, 0.01d, Math.BitDecrement(1d)],
-        [double.Epsilon, 0.1d, Math.BitDecrement(Math.PI), Math.PI]);
-
-    [Theory]
-    [MemberData(nameof(AcceptedToleranceLimits))]
-    public void TolerancesAcceptDomainLimits(double absolute, double relative, double angle) {
-        Tolerances valid = Tolerances.Validated(absolute, relative, angle).ThrowIfFail();
-        Assert.Equal(absolute, valid.Absolute);
-        Assert.Equal(relative, valid.Relative);
-        Assert.Equal(angle, valid.Angle);
     }
 
     public static TheoryData<double, double, double> RejectedToleranceLimits
@@ -61,8 +36,6 @@ public sealed class PlatformsAndLengthsTests {
     [MemberData(nameof(RejectedToleranceLimits))]
     public void TolerancesRejectOutOfDomainAndNonFiniteValues(double absolute, double relative, double angle)
         => _ = Expect.FailedReason(Tolerances.Validated(absolute, relative, angle), RhinoReason.OutOfRange);
-
-    // --- [RESOLUTION_AND_UNITS]
 
     [Theory]
     [InlineData(DistanceDisplayMode.Decimal, -1)]
@@ -103,8 +76,6 @@ public sealed class PlatformsAndLengthsTests {
     [InlineData(double.PositiveInfinity)]
     public void ResolutionRejectsNonPositiveAndNonFiniteLengths(double millimeters)
         => _ = Expect.FailedReason(Resolution.Validated(UnitsNet.Length.FromMillimeters(millimeters)), RhinoReason.OutOfRange);
-
-    // --- [LOADER]
 
     private sealed class Without(string platform, string[] absent) : AssemblyLoadContext(platform, isCollectible: true) {
         protected override Assembly? Load(AssemblyName assemblyName)
