@@ -46,6 +46,7 @@ fn deferred(name: String) -> String { block_on(async { name.clone() }) } //~ red
 
 fn owned(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(name.to_owned())) } //~ redundant_clone_in_closure
 
+//~v qualified_clone
 fn called(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(Clone::clone(&name))) } //~ redundant_clone_in_closure
 
 async fn awaited(name: String, given: Option<String>) -> Option<String> { given.or_else(|| Some(name.clone())) }

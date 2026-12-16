@@ -186,6 +186,7 @@ fn listed(mut recent: Vec<u32>, kept: usize) -> Vec<u32> {
 }
 
 fn nested(mut recent: VecDeque<u32>, kept: usize) -> VecDeque<u32> {
+    //~^ nested_logic nests logic 4 levels
     //~v manual_retain_back
     while recent.len() > kept {
         {

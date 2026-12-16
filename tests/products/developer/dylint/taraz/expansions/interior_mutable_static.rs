@@ -57,6 +57,7 @@ async fn main() {
         Ok(mut bytes) => bytes.push(1),
         Err(poisoned) => poisoned.into_inner().push(1),
     }
+    //~v undestructured_closure_parameter
     TABLE.iter().for_each(|limit| {
         HITS.fetch_add(*limit, Ordering::Relaxed);
     });

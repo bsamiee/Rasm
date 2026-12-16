@@ -500,5 +500,6 @@ async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
         dispatched(text, "ports/read").unwrap_or_default(),
         unrelated(text),
     ));
+    //~v undestructured_closure_parameter
     ports.iter().all(|port| *port == 8080).then_some(()).filter(|()| files.iter().all(|file| !file.is_empty())).ok_or_else(|| Box::from("ports differ"))
 }

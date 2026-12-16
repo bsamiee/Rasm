@@ -297,6 +297,7 @@ fn port(index: usize) -> Option<u16> { PORTS.get(index).copied() }
 
 fn kept() -> u8 { KEPT }
 
+//~v undestructured_closure_parameter
 fn vowels(text: &str) -> usize { text.chars().filter(|letter| "aeiou".contains(*letter)).count() }
 
 fn counted(text: &str) -> usize { vowels(text) }

@@ -61,6 +61,7 @@ impl Progress {
 
     async fn transformed(&self) -> Vec<u32> {
         let events = WatchStream::from_changes(self.0.subscribe()).map(u32::reverse_bits);
+        //~v undestructured_closure_parameter
         let updates = events.filter(|sample| ready(*sample > 1)).collect(); //~ unending_join
         future::join(updates, task::yield_now()).await.0
     }

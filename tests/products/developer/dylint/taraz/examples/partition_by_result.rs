@@ -70,6 +70,7 @@ fn guarded(results: Vec<Parsed>) -> (Vec<Parsed>, Vec<Parsed>) { results.into_it
 
 fn sized(values: Vec<u8>) -> (Vec<u8>, Vec<u8>) { values.into_iter().partition(large) }
 
+//~v undestructured_closure_parameter
 fn compared(values: Vec<u8>) -> (Vec<u8>, Vec<u8>) { values.into_iter().partition(|value| *value > 1) }
 
 fn shared(results: Vec<Rc<Parsed>>) -> (Vec<Rc<Parsed>>, Vec<Rc<Parsed>>) { results.into_iter().partition(|result| result.is_ok()) }

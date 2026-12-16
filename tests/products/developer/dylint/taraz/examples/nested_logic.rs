@@ -24,9 +24,9 @@ fn shallow(rows: &[u32]) -> Option<u32> {
         black_box(row);
         black_box(Some(*row)).and_then(|cell| {
             black_box(cell);
-            black_box(Some(cell)).map(|held| {
-                black_box(held);
-                held
+            black_box(Some(cell)).and_then(|held| {
+                let kept = black_box(Some(held))?;
+                black_box(kept).checked_add(1)
             })
         })
     })

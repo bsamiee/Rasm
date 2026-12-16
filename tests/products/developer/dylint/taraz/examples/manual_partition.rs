@@ -86,19 +86,25 @@ fn tuple_halves(items: &[(i32, i32)]) -> (Vec<(i32, i32)>, Vec<(i32, i32)>) {
 }
 
 fn borrowed(items: &[u8]) -> (Vec<&u8>, Vec<&u8>) {
+    //~v undestructured_closure_parameter
     let selected = items.iter().filter(|value| **value > 0).collect();
+    //~v undestructured_closure_parameter
     let rejected = items.iter().filter(|value| !(**value > 0)).collect(); //~ manual_partition
     (selected, rejected)
 }
 
 fn mixed(items: &[u8]) -> (Vec<&u8>, Vec<u8>) {
+    //~v undestructured_closure_parameter
     let selected = items.iter().filter(|value| **value > 0).collect();
+    //~v undestructured_closure_parameter
     let rejected = items.iter().filter(|value| !(**value > 0)).copied().collect();
     (selected, rejected)
 }
 
 fn discarded(items: &[u8]) -> Vec<u8> {
+    //~v undestructured_closure_parameter
     drop(items.iter().filter(|value| **value > 0).copied().collect::<Vec<_>>());
+    //~v undestructured_closure_parameter
     let rejected = items.iter().filter(|value| !(**value > 0)).copied().collect();
     rejected
 }
@@ -116,7 +122,9 @@ fn allocated_collection(items: &[Catalog]) -> (Vec<&Catalog, System>, Vec<&Catal
 }
 
 fn qualified(items: &[u8]) -> (Vec<u8>, Vec<u8>) {
+    //~v undestructured_closure_parameter
     let selected = Iterator::collect(Iterator::copied(Iterator::filter(<[u8]>::iter(items), |value| **value > 0)));
+    //~v undestructured_closure_parameter
     let rejected = Iterator::collect(Iterator::copied(Iterator::filter(<[u8]>::iter(items), |value| !(**value > 0)))); //~ manual_partition
     (selected, rejected)
 }
@@ -136,28 +144,36 @@ fn trait_effect(items: &[u8]) -> (Vec<u8>, Vec<u8>, usize) {
 fn observed(_: &&u8) { CALLS.fetch_add(1, Ordering::Relaxed); }
 
 fn source_effect(items: &[u8]) -> (Vec<u8>, Vec<u8>, usize) {
+    //~v undestructured_closure_parameter
     let selected = items.iter().inspect(observed).filter(|value| **value > 0).copied().collect();
+    //~v undestructured_closure_parameter
     let rejected = items.iter().inspect(observed).filter(|value| !(**value > 0)).copied().collect();
     (selected, rejected, CALLS.load(Ordering::Relaxed))
 }
 
 fn output_effect(items: &[u8]) -> (Vec<u8>, Vec<u8>, usize) {
+    //~v undestructured_closure_parameter
     let selected = items.iter().filter(|value| **value > 0).inspect(observed).copied().collect();
+    //~v undestructured_closure_parameter
     let rejected = items.iter().filter(|value| !(**value > 0)).inspect(observed).copied().collect();
     (selected, rejected, CALLS.load(Ordering::Relaxed))
 }
 
 fn changed_predicate(items: &[u8]) -> (Vec<u8>, Vec<u8>) {
     let mut limit = 1;
+    //~v undestructured_closure_parameter
     let selected = items.iter().filter(|value| **value > limit).copied().collect();
     limit = 2;
+    //~v undestructured_closure_parameter
     let rejected = items.iter().filter(|value| !(**value > limit)).copied().collect();
     (selected, rejected)
 }
 
 fn changed_source(items: &mut [u8]) -> (Vec<u8>, Vec<u8>) {
+    //~v undestructured_closure_parameter
     let selected = items.iter().filter(|value| **value > 0).copied().collect();
     items.fill(0);
+    //~v undestructured_closure_parameter
     let rejected = items.iter().filter(|value| !(**value > 0)).copied().collect();
     (selected, rejected)
 }

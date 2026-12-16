@@ -3,7 +3,7 @@ use core::iter;
 use clippy_utils::get_async_fn_body;
 use itertools::Itertools as _;
 use rustc_hir::intravisit::FnKind;
-use rustc_hir::{Body, Expr, ExprKind, FnDecl, Node};
+use rustc_hir::{Arm, Body, Expr, ExprKind, FnDecl, MatchSource, Node};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TyCtxt;
 use rustc_span::Span;
@@ -26,7 +26,10 @@ fn level(tcx: TyCtxt<'_>, node: Node<'_>, parent: Node<'_>) -> bool {
         Node::Expr(expr) if expr.span.from_expansion() => false,
         Node::Expr(Expr { kind: ExprKind::Block(..) | ExprKind::Loop(..), .. }) => true,
         Node::Expr(Expr { kind: ExprKind::Closure(closure), .. }) => !matches!(tcx.hir_body(closure.body).value.kind, ExprKind::Block(..)),
-        Node::Expr(_) => matches!(parent, Node::Arm(_)),
+        Node::Expr(_) => match parent {
+            Node::Arm(&Arm { hir_id, .. }) => matches!(tcx.parent_hir_node(hir_id), Node::Expr(Expr { kind: ExprKind::Match(_, _, MatchSource::Normal | MatchSource::Postfix), .. })),
+            _ => false,
+        },
         _ => false,
     }
 }

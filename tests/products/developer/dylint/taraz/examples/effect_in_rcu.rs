@@ -25,8 +25,10 @@ fn main() {
     });
     changed.notify_waiters();
 
+    //~v qualified_clone
     let state = ArcSwap::from_pointee(State { changed: Arc::clone(&changed), count: 0 });
     ArcSwapAny::rcu(&state, |current| {
+        //~v qualified_clone
         let observer = Arc::clone(&current.changed);
         observer.notify_one(); //~ effect_in_rcu
         Arc::new(State { changed: observer, count: current.count + 1 })

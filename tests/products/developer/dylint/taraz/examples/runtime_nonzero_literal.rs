@@ -13,6 +13,7 @@ fn folded() -> NonZero<usize> { const { NonZero::new(64).unwrap() } }
 
 fn zero() -> Option<NonZero<u8>> { NonZero::new(0) }
 
+//~v forwarding_function
 fn counted(count: usize) -> Option<NonZero<usize>> { NonZero::new(count) }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
