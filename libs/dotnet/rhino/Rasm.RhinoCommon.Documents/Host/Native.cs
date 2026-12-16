@@ -98,8 +98,8 @@ public static unsafe class Native {
 
     extension(rasm_rhino_status status) {
         public Fin<T> ToFin<T>(object subject, T value, Option<int> index = default)
-            => status switch {
-                rasm_rhino_status.done => value,
+            => Conversions.Known(status).Bind(known => known switch {
+                rasm_rhino_status.done => Fin.Succ(value),
                 rasm_rhino_status.declined => Fault.Of(RhinoReason.Declined, subject, index),
                 rasm_rhino_status.missing => Fault.Of(RhinoReason.Missing, subject, index),
                 rasm_rhino_status.invalid => Fault.Of(RhinoReason.Invalid, subject, index),
@@ -108,7 +108,7 @@ public static unsafe class Native {
                 rasm_rhino_status.unsupported => Fault.Of(RhinoReason.Unsupported, subject, index),
                 rasm_rhino_status.out_of_memory => Fault.Of(RhinoReason.OutOfMemory, subject, index),
                 rasm_rhino_status.failed => Fault.Of(RhinoReason.Failed, subject, index),
-            };
+            });
     }
 
     extension<T>(Fin<T> outcome) {

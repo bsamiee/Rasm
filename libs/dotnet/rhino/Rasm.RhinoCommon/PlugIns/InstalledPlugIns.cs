@@ -61,12 +61,12 @@ public static class InstalledPlugIns {
         => plugIn switch {
             PlugInReference.Located { Path: var path } => IO.lift(Fin<Guid> () => Optional(PlugIn.GetPlugInInfo(PlugIn.IdFromPath(path.To()))).Filter(static info => info.IsLoaded).Match(
                 Some: static Fin<Guid> (info) => info.Id,
-                None: () => PlugIn.LoadPlugIn(path.To(), out Guid loaded) switch {
+                None: () => Conversions.Known(PlugIn.LoadPlugIn(path.To(), out Guid loaded)).Bind(Fin<Guid> (result) => result switch {
                     LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded
                         => (Conversions.Present(loaded) || Conversions.Present(PlugIn.IdFromPath(path.To()))).ToFin(Fault.Of(RhinoReason.Missing, path)),
                     LoadPlugInResult.NotRhinoPlugIn => Fault.Of(RhinoReason.Mismatched, path),
                     LoadPlugInResult.ErrorUnknown => Fault.Of(RhinoReason.Unreadable, (path, LoadPlugInResult.ErrorUnknown)),
-                })),
+                }))),
             PlugInReference.Filed or PlugInReference.Named or PlugInReference.Declared or PlugInReference.Keyed =>
                 from id in IO.lift(Identity(plugIn))
                 from info in IO.lift(() => Conversions.Required(PlugIn.GetPlugInInfo(id), subject: id))

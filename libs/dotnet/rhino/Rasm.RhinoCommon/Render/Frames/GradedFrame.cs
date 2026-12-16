@@ -60,14 +60,15 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private readonly IMTLTexture _rgba;
     private readonly Rectangle _window;
     private readonly Atom<PixelFrame> _light;
-    private readonly Seq<(GuideRole Role, PixelFrame Frame, IMTLTexture Texture, (float Least, float Most) Range)> _guides;
+    private readonly Seq<(GuideRole Role, PixelFrame Frame, (float Least, float Most) Range)> _guides;
+    private readonly FrozenDictionary<GuideRole, IMTLTexture> _textures;
     private readonly HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Guid> _owners;
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
 
     private GradedFrame(
         StackRun run, CameraView camera, Rectangle window, PassEncoder encoder, PixelFrame light, IMTLTexture rgba,
-        Seq<(GuideRole Role, PixelFrame Frame, IMTLTexture Texture, (float Least, float Most) Range)> guides) {
-        (_run, Camera, _window, Extent, _encoder, _light, _rgba, _guides) = (run, camera, window, light.Size, encoder, Atom(light), rgba, guides);
+        Seq<(GuideRole Role, PixelFrame Frame, (float Least, float Most) Range)> guides, FrozenDictionary<GuideRole, IMTLTexture> textures) {
+        (_run, Camera, _window, Extent, _encoder, _light, _rgba, _guides, _textures) = (run, camera, window, light.Size, encoder, Atom(light), rgba, guides, textures);
         _owners = run.Document.Map(static doc => toHashMap(Seq(RenderWindow.StandardChannels.ObjectIds, RenderWindow.StandardChannels.MaterialIds)
                 .Bind(channel => FrameLayers.Owners(doc, channel).Map(owner => (Key: (channel, owner.Id), owner.Owner)))
                 .DistinctBy(static row => row.Key)
@@ -122,8 +123,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => from device in IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(RhinoReason.Missing, nameof(MTLDevice.SystemDefault))))
            from encoder in PassEncoder.For(device)
            from rgba in IO.lift(() => Uploaded(device, light))
-           from textures in IO.lift(() => guides.Traverse(guide => Uploaded(device, guide.Frame).Map(texture => (guide.Role, guide.Frame, Texture: texture, guide.Range))).As())
-           select new GradedFrame(run, camera, window, encoder, light, rgba, textures);
+           from textures in IO.lift(() => guides.Traverse(guide => Uploaded(device, guide.Frame).Map(texture => (guide.Role, Texture: texture))).As()
+               .Map(static rows => rows.ToFrozenDictionary(static row => row.Role, static row => row.Texture)))
+           select new GradedFrame(run, camera, window, encoder, light, rgba, guides, textures);
 
     private IO<Unit> Reread(RenderFrame frame)
         => frame.Read(s_rgba.Channel).Map(read => FrameLayers.Framed(read, FrameLayers.Light(_run.Working), Extent, Extent)).Bind(light => IO.lift(() => {
@@ -231,7 +233,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private IO<HashMap<Measurement, MeasuredValue>> Encoded(PixelPass pass, IMTLTexture target, Seq<Measurement> asked)
         => (from buffer in use(_encoder.Encode(
-                pass, new FrameTextures(_rgba, target, _guides.ToFrozenDictionary(static guide => guide.Role, static guide => guide.Texture)), measurements: asked))
+                pass, new FrameTextures(_rgba, target, _textures), measurements: asked))
             from environment in IO.env
             from live in IO.lift(environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit)
             from completed in IO.lift(() => StackRun.Completed(buffer, typeof(GradedFrame)))
@@ -314,7 +316,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public void Dispose() {
         _scope.Source.Cancel();
         _scope.Dispose();
-        _guides.Iter(static guide => guide.Texture.Dispose());
+        toSeq(_textures.Values).Iter(static texture => texture.Dispose());
         _rgba.Dispose();
     }
 }

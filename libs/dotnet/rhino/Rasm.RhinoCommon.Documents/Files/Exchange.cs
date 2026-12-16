@@ -38,13 +38,13 @@ public sealed record FileWritten(FilePath Path, Option<DocumentSave> Facts) {
     public IO<ContentHash> Hash => IO.lift(() => Conversions.Required(ContentHash.CreateFromFile(Path), subject: Path));
 }
 
-public sealed record FileTypeRow(Guid PlugIn, string Description, Seq<FileExtension> Extensions) {
+public sealed record FileTypeRow(Option<Guid> PlugIn, string Description, Seq<FileExtension> Extensions) {
     public bool Accepts(FilePath path) => Accepts(Extensions, path);
 
     public static Seq<FileTypeRow> Of(PlugInInfo info)
         => toSeq(info.FileTypeDescriptions)
             .Zip(toSeq(info.FileTypeExtensions), (description, patterns) => new FileTypeRow(
-                info.Id,
+                Conversions.Present(info.Id),
                 description,
                 toSeq(patterns.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                     .Choose(static pattern => FileExtension.From(pattern.TrimStart('*')).ToOption())

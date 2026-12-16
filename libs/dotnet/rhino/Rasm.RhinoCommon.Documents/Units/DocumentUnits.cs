@@ -42,8 +42,9 @@ public sealed partial class DocumentUnits {
     public override string ToString() => string.Create(CultureInfo.InvariantCulture, $"{Length.Symbol} {Tolerances} {Display} {Precision}");
 
     public static Fin<DocumentUnits> Validated(LengthUnit length, Tolerances tolerances, DistanceDisplayMode display, int precision)
-        => Fault.Unless(Enum.IsDefined(display) && precision is >= 0 and <= Resolution.FinestPrecision, RhinoReason.OutOfRange, (display, precision))
-            .Map(_ => new DocumentUnits(length, tolerances, display, precision));
+        => (Conversions.Known(display), Fault.Unless(precision is >= 0 and <= Resolution.FinestPrecision, RhinoReason.OutOfRange, precision))
+            .Apply((known, _) => new DocumentUnits(length, tolerances, known, precision))
+            .As();
 
     public static IO<DocumentUnits> Read(RhinoDoc doc, Option<Space> space = default) => IO.lift(() => space.IfNone(Space.Model).Read(doc));
 

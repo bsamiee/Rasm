@@ -63,21 +63,19 @@ public closed record RenderStart {
     }
 }
 
-public sealed record MaterialOverride(Material Material, Guid Provider) : IDisposable {
+public sealed record MaterialOverride(Action<Material> Shade, Guid Provider) {
     public bool Linear { get; init; }
 
-    public static MaterialOverride Clay(Guid provider, float albedo = 0.8f, float roughness = 0.5f) {
-        MaterialOverride clay = new(new Material(), provider) { Linear = true };
-        clay.Material.ToPhysicallyBased();
-        (clay.Material.PhysicallyBased.BaseColor, clay.Material.PhysicallyBased.Roughness) = (new Color4f(albedo, albedo, albedo, 1f), roughness);
-        return clay;
-    }
-
-    public void Dispose() => Material.Dispose();
+    public static MaterialOverride Clay(Guid provider, float albedo = 0.8f, float roughness = 0.5f)
+        => new(material => {
+            material.ToPhysicallyBased();
+            (material.PhysicallyBased.BaseColor, material.PhysicallyBased.Roughness) = (new Color4f(albedo, albedo, albedo, 1f), roughness);
+        }, provider) { Linear = true };
 
     public IO<T> Within<T>(RhinoDoc doc, IO<T> body)
         => (from gamma in iff(Linear, Lights.PreProcessGamma(doc), IO.pure(1f)).As()
-            from encoded in use(() => new Material(Material))
+            from encoded in use(static () => new Material())
+            from shaded in IO.lift(() => Shade(encoded))
             from colored in IO.lift(() => encoded.IsPhysicallyBased switch {
                 true => ignore(encoded.PhysicallyBased.BaseColor = Color4f.ApplyGamma(encoded.PhysicallyBased.BaseColor, 1f / gamma)),
                 false => ignore(encoded.DiffuseColor = Color4f.ApplyGamma(new Color4f(encoded.DiffuseColor), 1f / gamma).AsSystemColor()),

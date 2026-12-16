@@ -33,7 +33,7 @@ public closed record TextureShape {
     public sealed record Stored(TextureMapping Mapping) : TextureShape;
 
     public static IO<TextureShape> Of(TextureMapping mapping)
-        => IO.lift(() => mapping.MappingType).Bind(kind => kind switch {
+        => IO.lift(() => Conversions.Known(mapping.MappingType)).Bind(kind => kind switch {
             TextureMappingType.PlaneMapping => Products.Accepted<TextureShape>(() => (
                 mapping.TryGetMappingPlane(out Plane plane, out Interval dx, out Interval dy, out Interval dz, out bool capped),
                 new Planar(new MappingFrame(plane, dx, dy, dz, capped)))),

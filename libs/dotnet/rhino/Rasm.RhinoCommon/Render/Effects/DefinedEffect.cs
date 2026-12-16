@@ -83,7 +83,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
             from guides in Guides(pipeline, Standards(state), static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
             from custom in Guides(pipeline, Customs(state), (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
             from frame in Framed(pipeline, rect, source, target, guides, custom, open)
-            from buffer in use(gpu(state, frame))
+            from buffer in use(gpu.Encode(state, frame))
             from completed in IO.lift(() => StackRun.Completed(buffer, typeof(TSelf)))
             from committed in IO.lift(write.Commit)
             select unit).Bracket();

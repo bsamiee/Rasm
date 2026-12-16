@@ -1,5 +1,4 @@
 using System.Runtime.Versioning;
-using Metal;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -29,25 +28,7 @@ public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, ID
 
     // --- [DEFINITION]
 
-    internal static Fin<EffectDefinition<EffectChain>> Declared { get; } = Derived(Defined<TSelf, StackDefinition>());
-
-    static EffectDefinition<EffectChain> IDefined<EffectDefinition<EffectChain>>.Definition => Declared.ThrowIfFail();
-
-    private static Fin<EffectDefinition<EffectChain>> Derived(StackDefinition definition)
-        => definition.Catalog.Initial
-            .MapFail(static error => Fault.Of(RhinoReason.Invalid, typeof(TSelf), inner: error))
-            .Map(initial => new EffectDefinition<EffectChain>(initial) {
-                Gpu = Some<Func<EffectChain, EffectFrame<IMTLTexture>, IO<IMTLCommandBuffer>>>((stack, frame) =>
-                    definition.Run(frame.Document, stack).Bind(run => (run with { Time = frame.Time, Rendering = frame.Rendering }).Encoded(frame))),
-                Saved = definition.Saved,
-                Needs = static stack => stack.Channels,
-                Runs = static stack => stack.Effects.Exists(static effect => effect.Runs),
-                Sections = definition.Sections,
-                Help = definition.Help,
-                Codec = definition.Catalog.Info,
-            });
-
-    private static TDefinition Defined<T, TDefinition>() where T : IDefined<TDefinition> => T.Definition;
+    static EffectDefinition<EffectChain> IDefined<EffectDefinition<EffectChain>>.Definition { get; } = StackEffect.Declared<TSelf>().ThrowIfFail();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -65,4 +46,23 @@ public static class StackEffect {
                     from included in ChannelRequest.Include(doc, next.Channels)
                     select unit)
                 .Map(static _ => unit));
+
+    internal static Fin<EffectDefinition<EffectChain>> Declared<TSelf>() where TSelf : StackEffect<TSelf>, IDefined<StackDefinition>, new()
+        => Derived<TSelf>(Defined<TSelf, StackDefinition>());
+
+    private static Fin<EffectDefinition<EffectChain>> Derived<TSelf>(StackDefinition definition)
+        => definition.Catalog.Initial
+            .MapFail(static error => Fault.Of(RhinoReason.Invalid, typeof(TSelf), inner: error))
+            .Map(initial => new EffectDefinition<EffectChain>(initial) {
+                Gpu = Some(new GpuEffect<EffectChain>((stack, frame) =>
+                    definition.Run(frame.Document, stack).Bind(run => (run with { Time = frame.Time, Rendering = frame.Rendering }).Encoded(frame)))),
+                Saved = definition.Saved,
+                Needs = static stack => stack.Channels,
+                Runs = static stack => stack.Effects.Exists(static effect => effect.Runs),
+                Sections = definition.Sections,
+                Help = definition.Help,
+                Codec = definition.Catalog.Info,
+            });
+
+    private static TDefinition Defined<T, TDefinition>() where T : IDefined<TDefinition> => T.Definition;
 }

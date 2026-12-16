@@ -84,16 +84,16 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
     public override bool LoadMultiple(RhinoDoc? doc, IEnumerable<string> fileNames, RenderContentKind contentKind, LoadMultipleFlags flags)
         => Session.Run(row.Load.Traverse(load => Products.Each(toSeq(fileNames).Map(path => OnFile(path, RhinoReason.Unreadable, file =>
                 Products.Each(load(file, contentKind, Optional(doc)).Map(make => Products.Transfer(make, created =>
-                    Contents.Kept(created).Bind(kept => IO.lift(() => Reported(flags)(kept, path, 0)))))))))).As().Map(static loaded => loaded.IsSome))
+                    Contents.Kept(created).Bind(kept => IO.lift(() => Reported(flags).Map(report => fun(report)(kept, path, 0))))))))))).As().Map(static loaded => loaded.IsSome))
             .IfFail(alternative: false);
 
     // --- [STEPS]
 
-    private Action<RenderContent, string, int> Reported(LoadMultipleFlags flags)
-        => flags switch {
+    private Fin<Action<RenderContent, string, int>> Reported(LoadMultipleFlags flags)
+        => Conversions.Known(flags).Map(Action<RenderContent, string, int> (known) => known switch {
             LoadMultipleFlags.Normal => ReportContentAndFile,
             LoadMultipleFlags.Preload => ReportDeferredContentAndFile,
-        };
+        });
 
     private static IO<T> OnFile<T>(string path, RhinoReason reason, Func<FilePath, IO<T>> run)
         => IO.lift(FilePath.From(path)).Bind(run).MapFail(error => Fault.Of(reason, path, inner: error));

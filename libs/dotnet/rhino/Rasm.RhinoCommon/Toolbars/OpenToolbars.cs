@@ -151,11 +151,11 @@ public static class OpenToolbars {
     public static Preference<System.Drawing.Size> TabSize { get; } = Hosted(static () => Toolbar.TabSize, static size => Toolbar.TabSize = size);
 
     public static Preference<MiddleMouseAction> MiddleMouse { get; } = Preference.Of(
-        IO.lift(static MiddleMouseAction () => GeneralSettings.MiddleMouseMode switch {
+        IO.lift(static () => Conversions.Known(GeneralSettings.MiddleMouseMode).Map(static MiddleMouseAction (mode) => mode switch {
             MiddleMouseMode.PopupMenu => new MiddleMouseAction.Menu(),
             MiddleMouseMode.PopupToolbar => new MiddleMouseAction.Toolbar(GeneralSettings.MiddleMousePopupToolbar),
             MiddleMouseMode.RunMacro => new MiddleMouseAction.Script(GeneralSettings.MiddleMouseMacro),
-        }),
+        })),
         static action => IO.lift(() => action switch {
             MiddleMouseAction.Menu => ignore(GeneralSettings.MiddleMouseMode = MiddleMouseMode.PopupMenu),
             MiddleMouseAction.Toolbar { Name: var name } => ignore((GeneralSettings.MiddleMousePopupToolbar, GeneralSettings.MiddleMouseMode) = (name, MiddleMouseMode.PopupToolbar)),

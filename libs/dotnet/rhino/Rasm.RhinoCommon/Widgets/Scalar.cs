@@ -47,18 +47,18 @@ public closed record Scalar {
 
     // --- [UNIFORMS]
 
-    private static readonly Seq<(KeyModifiers Modifier, NSEventModifierMask Mask)> s_masks = [
-        (KeyModifiers.Primary, NSEventModifierMask.CommandKeyMask),
-        (KeyModifiers.Option, NSEventModifierMask.AlternateKeyMask),
-        (KeyModifiers.Shift, NSEventModifierMask.ShiftKeyMask),
-        (KeyModifiers.Control, NSEventModifierMask.ControlKeyMask),
-    ];
-
     public static Scalar PointSize { get; } = new Uniform(rasm_rhino_operation_kind.point_size, KeyModifiers.None);
 
     public static Scalar Held(KeyModifiers modifiers) => new Uniform(rasm_rhino_operation_kind.modifier, modifiers);
 
-    internal static uint Masked(KeyModifiers modifiers) => s_masks.Filter(row => modifiers.HasFlag(row.Modifier)).Fold(0u, static (mask, row) => mask | (uint)row.Mask);
+    internal static uint Masked(KeyModifiers modifiers)
+        => toSeq(Enum.GetValues<KeyModifiers>()).Filter(modifier => modifiers.HasFlag(modifier)).Fold(0u, static (mask, modifier) => mask | modifier switch {
+            KeyModifiers.None => 0u,
+            KeyModifiers.Primary => (uint)NSEventModifierMask.CommandKeyMask,
+            KeyModifiers.Option => (uint)NSEventModifierMask.AlternateKeyMask,
+            KeyModifiers.Shift => (uint)NSEventModifierMask.ShiftKeyMask,
+            KeyModifiers.Control => (uint)NSEventModifierMask.ControlKeyMask,
+        });
 
     // --- [CONVERSIONS]
 

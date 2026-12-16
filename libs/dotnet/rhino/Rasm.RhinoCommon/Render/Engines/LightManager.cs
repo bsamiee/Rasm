@@ -83,7 +83,7 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
 
     public sealed override void ModifyLight(RhinoDoc doc, Light light)
         => ignore(Session.Run(
-            from spec in IO.lift(() => LightSpec.Of(light).ToFin(Fault.Of(RhinoReason.Mismatched, light.LightStyle)))
+            from spec in IO.lift(() => LightSpec.Of(light).Bind(found => found.ToFin(Fault.Of(RhinoReason.Mismatched, light.LightStyle))))
             from modified in TSelf.Definition.Modify(doc, light.Id, spec)
             from notified in Changed(doc, LightMangerSupportCustomEvent.light_modified)
             select unit));

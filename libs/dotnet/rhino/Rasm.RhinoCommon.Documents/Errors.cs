@@ -43,14 +43,14 @@ public static class RhinoResults {
 
     extension(Result result) {
         public Fin<Unit> ToFin(object subject)
-            => result switch {
-                Result.Success => unit,
+            => Conversions.Known(result).Bind(known => known switch {
+                Result.Success => Fin.Succ(unit),
                 Result.Cancel or Result.CancelModelessDialog => Errors.Cancelled,
                 Result.Nothing => Fault.Of(RhinoReason.Nothing, subject),
                 Result.ExitRhino => Fault.Of(RhinoReason.Exited, subject),
                 Result.UnknownCommand => Fault.Of(RhinoReason.Unknown, subject),
                 Result.Failure => Fault.Of(RhinoReason.Declined, subject),
-            };
+            });
     }
 
     extension(Fin<Unit> outcome) {

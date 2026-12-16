@@ -77,24 +77,21 @@ public sealed record Graduation(double Step, int Divisions, ReadoutFormat Format
 
     private static readonly Seq<(QuantityValue Count, int Divisions)> s_degrees = [(1, 5), (2, 4), (5, 5), (10, 5), (15, 3), (30, 6), (45, 3), (90, 6), (180, 6), (360, 4)];
 
-    private static readonly Seq<(QuantityValue Count, int Divisions)> s_sexagesimal = [
-        (s_second.Degrees, 1), (Angle.FromArcseconds(5).Degrees, 5), (Angle.FromArcseconds(15).Degrees, 3), (Angle.FromArcseconds(30).Degrees, 6),
-        (Angle.FromArcminutes(1).Degrees, 4), (Angle.FromArcminutes(5).Degrees, 5), (Angle.FromArcminutes(15).Degrees, 3), (Angle.FromArcminutes(30).Degrees, 6),
-    ];
-
     private static readonly Seq<string> s_points = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
     private static readonly double s_turn = Angle.FromRevolutions(1).Radians.ToDouble();
 
     private static readonly double s_point = s_turn / s_points.Count;
 
-    private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_angular =
-        Enum.GetValues<AngleDisplayFormat>().ToFrozenDictionary(static display => display, static display => display switch {
-            AngleDisplayFormat.DecimalDegrees => Turned(Decades(s_second.Degrees).TakeWhile(static row => row.Count < 1).Concat(s_degrees), AngleUnit.Degree),
-            AngleDisplayFormat.DegMinSec => Turned(s_sexagesimal + s_degrees, AngleUnit.Degree),
-            AngleDisplayFormat.Radians => Turned(Decades(s_second.Radians), AngleUnit.Radian),
-            AngleDisplayFormat.Grads => Turned(Decades(s_second.Gradians), AngleUnit.Gradian),
-        });
+    private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_angular = Seq<(AngleDisplayFormat Display, Seq<Graduation> Rows)>(
+        (AngleDisplayFormat.DecimalDegrees, Turned(Decades(s_second.Degrees).TakeWhile(static row => row.Count < 1).Concat(s_degrees), AngleUnit.Degree)),
+        (AngleDisplayFormat.DegMinSec, Turned([
+            (s_second.Degrees, 1), (Angle.FromArcseconds(5).Degrees, 5), (Angle.FromArcseconds(15).Degrees, 3), (Angle.FromArcseconds(30).Degrees, 6),
+            (Angle.FromArcminutes(1).Degrees, 4), (Angle.FromArcminutes(5).Degrees, 5), (Angle.FromArcminutes(15).Degrees, 3), (Angle.FromArcminutes(30).Degrees, 6),
+            .. s_degrees,
+        ], AngleUnit.Degree)),
+        (AngleDisplayFormat.Radians, Turned(Decades(s_second.Radians), AngleUnit.Radian)),
+        (AngleDisplayFormat.Grads, Turned(Decades(s_second.Gradians), AngleUnit.Gradian))).ToFrozenDictionary(static row => row.Display, static row => row.Rows);
 
     private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_compass = s_angular.ToFrozenDictionary(
         static row => row.Key,

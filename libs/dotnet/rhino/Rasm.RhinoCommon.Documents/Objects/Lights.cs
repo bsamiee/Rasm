@@ -66,8 +66,8 @@ public closed record LightShape {
             AmbientLight => static _ => { },
         };
 
-    public static Option<LightShape> Of(Light light)
-        => light.LightStyle switch {
+    public static Fin<Option<LightShape>> Of(Light light)
+        => Conversions.Known(light.LightStyle).Map(Option<LightShape> (style) => style switch {
             LightStyle.CameraPoint or LightStyle.WorldPoint => new PointLight(light.Location, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera),
             LightStyle.CameraSpot or LightStyle.WorldSpot => new SpotLight(
                 light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)), light.HotSpot, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera),
@@ -77,7 +77,7 @@ public closed record LightShape {
             LightStyle.WorldRectangular => new RectangularLight(light.Location, light.Length, light.Width, light.Direction),
             LightStyle.Ambient => new AmbientLight(),
             LightStyle.None => None,
-        };
+        });
 }
 
 public readonly union LightColor(Color, UnitsNet.Temperature, ColorFilter) {
@@ -114,9 +114,9 @@ public readonly union LightPower(Power, LuminousFlux, LuminousIntensity) {
 
 public sealed record LightSpec(
     Option<string> Name, bool Enabled, LightShape Shape, LightColor Color, double Intensity, Option<LightPower> Power, double ShadowIntensity, Vector3d AttenuationVector) {
-    public static Option<LightSpec> Of(Light light)
-        => LightShape.Of(light).Map(shape => new LightSpec(
-            Conversions.Present(light.Name), light.IsEnabled, shape, light.Diffuse, light.Intensity, LightPower.Of(light), light.ShadowIntensity, light.AttenuationVector));
+    public static Fin<Option<LightSpec>> Of(Light light)
+        => LightShape.Of(light).Map(found => found.Map(shape => new LightSpec(
+            Conversions.Present(light.Name), light.IsEnabled, shape, light.Diffuse, light.Intensity, LightPower.Of(light), light.ShadowIntensity, light.AttenuationVector)));
 
     public Step<Light> Written(float gamma)
         => Step.Then<Light>(light => IO.lift(() => Write(light, gamma))) with {
@@ -177,8 +177,10 @@ public static class Lights {
     public static IO<Seq<LightState>> Read(RhinoDoc doc)
         => use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
             .Bind(client => IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
-                .Choose(row => LightSpec.Of(row.LightGeometry).Map(spec => new LightState(row.Id, spec, client.GetLightSolo(row.LightGeometry), client.LightDescription(row.LightGeometry))))
-                .Strict()))
+                .Traverse(row => LightSpec.Of(row.LightGeometry)
+                    .Map(found => found.Map(spec => new LightState(row.Id, spec, client.GetLightSolo(row.LightGeometry), client.LightDescription(row.LightGeometry)))))
+                .As()
+                .Map(static rows => rows.Somes().Strict())))
             .Bracket()
             .OnMainThread;
 

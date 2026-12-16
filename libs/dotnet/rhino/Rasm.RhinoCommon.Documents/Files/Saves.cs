@@ -35,9 +35,10 @@ public sealed record DocumentSave(
     // --- [READS]
 
     public static unsafe Option<DocumentSave> Of(DocumentSaveEventArgs args)
-        => Optional(args.Document).Map(_ => Native.Rows<rasm_rhino_document_write, DocumentSave>(
+        => Optional(args.Document).Map(_ => Native.Rows<rasm_rhino_document_write, Fin<DocumentSave>>(
                 args, row => Fact(args.DocumentSerialNumber, row), rows => DocumentNative.rasm_rhino_document_write_read(args.DocumentSerialNumber, *rows))
             .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, args.DocumentSerialNumber)))
+            .Bind(static fact => fact)
             .IfFail(_ => new DocumentSave(
                 args.DocumentSerialNumber, new SaveDestination.Reported(args.FileName), Automatic: false, args.ExportSelected, Batch: false, None, None)));
 
@@ -45,9 +46,9 @@ public sealed record DocumentSave(
 
     internal static unsafe IO<(bool Accepted, DocumentSave Facts)> Written(
         RhinoDoc doc, FilePath target, FileWriteOptions options, (rasm_rhino_write_flags Stated, rasm_rhino_write_flags Values) flags)
-        => IO.lift(() => Native.Sent(target, text => Native.Rows<rasm_rhino_document_write, (bool Accepted, DocumentSave Facts)>(
+        => IO.lift(() => Native.Sent(target, text => Native.Rows<rasm_rhino_document_write, Fin<(bool Accepted, DocumentSave Facts)>>(
                     target,
-                    row => (row.accepted, Fact(doc.RuntimeSerialNumber, row)),
+                    row => Fact(doc.RuntimeSerialNumber, row).Map(facts => (row.accepted, facts)),
                     rows => {
                         rasm_rhino_write_request request = new() {
                             options = (void*)Interop.FileWriteOptionsConstPointer(options),
@@ -59,13 +60,15 @@ public sealed record DocumentSave(
                         return DocumentNative.rasm_rhino_document_file_write(&request, *rows);
                     },
                     options)
-                .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, target)))))
+                .Bind(rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, target)))
+                .Bind(static written => written)))
             .OnMainThread;
 
-    private static DocumentSave Fact(uint document, rasm_rhino_document_write row)
-        => new(
+    private static Fin<DocumentSave> Fact(uint document, rasm_rhino_document_write row)
+        => from destination in Conversions.Known(row.destination)
+           select new DocumentSave(
             document,
-            (row.destination, Native.Text(row.path)) switch {
+            (destination, Native.Text(row.path)) switch {
                 (rasm_rhino_write_destination.clipboard, _) => new SaveDestination.Clipboard(),
                 (var kind, var text) => FilePath.From(text).Match<SaveDestination>(
                     Succ: path => kind switch {

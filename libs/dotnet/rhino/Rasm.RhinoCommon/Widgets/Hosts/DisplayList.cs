@@ -1006,7 +1006,7 @@ internal sealed unsafe class WidgetPeer<TState>(
     // --- [EVENTS]
 
     internal override IO<rasm_rhino_status> On(rasm_rhino_display_event raised)
-        => raised.kind switch {
+        => IO.lift(Conversions.Known(raised.kind)).Bind(kind => kind switch {
             rasm_rhino_display_event_kind.moved => Written(ValuesOf(raised), EditPhase.Preview),
             rasm_rhino_display_event_kind.dropped => Written(ValuesOf(raised), EditPhase.Commit).Bind(status => Replaced(raised.replacement).Map(_ => status)),
             rasm_rhino_display_event_kind.ran => from shown in Shown
@@ -1029,7 +1029,7 @@ internal sealed unsafe class WidgetPeer<TState>(
             rasm_rhino_display_event_kind.detached => source.Responses.Detached.Traverse(send => send(raised.@object.id)).As()
                 .Bind(_ => Detached)
                 .Map(static _ => rasm_rhino_status.done),
-        };
+        });
 
     private static double[] ValuesOf(rasm_rhino_display_event raised) => new ReadOnlySpan<double>(raised.values, checked((int)raised.value_count)).ToArray();
 

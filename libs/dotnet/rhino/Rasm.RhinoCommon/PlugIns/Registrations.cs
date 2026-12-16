@@ -47,17 +47,17 @@ public static class Registrations {
     internal static Seq<Registration> All { get; } = [
         new(typeof(RenderContent), static (plugIn, scanned) => IO.lift(() => RenderContent.RegisterContent(scanned, plugIn.Id)).Map(static _ => unit)),
         new(typeof(PostEffect), static (plugIn, scanned) => Each(scanned, typeof(StackEffect<>), static type => IO.lift(() =>
-                Optional(typeof(StackEffect<>).MakeGenericType(type).GetProperty(nameof(StackEffect<>.Declared), BindingFlags.NonPublic | BindingFlags.Static))
+                Optional(typeof(StackEffect).GetMethod(nameof(StackEffect.Declared), BindingFlags.NonPublic | BindingFlags.Static))
                     .ToFin(Fault.Of(RhinoReason.Missing, type))
-                    .Bind(declared => Conversions.Cast<Fin<EffectDefinition<EffectChain>>>(declared.GetValue(obj: null), type))
+                    .Bind(declared => Conversions.Cast<Fin<EffectDefinition<EffectChain>>>(declared.MakeGenericMethod(type).Invoke(obj: null, parameters: null), type))
                     .Bind(static declared => declared)
                     .Map(static _ => unit)))
             >> IO.lift(() => PostEffect.RegisterPostEffect(scanned, plugIn.Id)).Map(static _ => unit)),
         new(typeof(RenderMeshProvider), static (plugIn, scanned) => IO.lift(() => RenderMeshProvider.RegisterProviders(scanned, plugIn))),
         new(typeof(RealtimeEngine<>), static (_, scanned) => Each(scanned, typeof(RealtimeEngine<>), static type => IO.lift(() =>
-            Optional(typeof(RealtimeEngine<>).MakeGenericType(type).GetMethod(nameof(RealtimeEngine<>.Register), Type.EmptyTypes))
+            Optional(typeof(RealtimeEngine).GetMethod(nameof(RealtimeEngine.Register), Type.EmptyTypes))
                 .ToFin(Fault.Of(RhinoReason.Missing, type))
-                .Bind(register => Conversions.Cast<IO<Unit>>(register.Invoke(obj: null, parameters: null), type)))
+                .Bind(register => Conversions.Cast<IO<Unit>>(register.MakeGenericMethod(type).Invoke(obj: null, parameters: null), type)))
             .Bind(static register => register))),
         new(typeof(LightManagerSupport), static (plugIn, scanned) => IO.lift(() => LightManagerSupport.RegisterProviders(scanned, plugIn.Id))),
         new(typeof(VisualAnalysisMode), static (_, scanned) => Each(scanned, typeof(VisualAnalysisMode), static type => Products.Of(() => VisualAnalysisMode.Register(type)).Map(static _ => unit))),

@@ -136,11 +136,11 @@ public readonly union WriteFormat(
         => (Named(extensions), new Writing.Document(options));
 
     private static Fin<Unit> Answered(WriteFileResult result, FilePath path)
-        => result switch {
-            WriteFileResult.Success => unit,
+        => Conversions.Known(result).Bind(known => known switch {
+            WriteFileResult.Success => Fin.Succ(unit),
             WriteFileResult.Cancel => Errors.Cancelled,
-            WriteFileResult.Failure => Fault.Of(RhinoReason.Declined, (path, result)),
-        };
+            WriteFileResult.Failure => Fault.Of(RhinoReason.Declined, (path, known)),
+        });
 }
 
 public readonly union ReadFormat(

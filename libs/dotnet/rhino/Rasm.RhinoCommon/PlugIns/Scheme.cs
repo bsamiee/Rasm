@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Reflection;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Display.Modes;
@@ -24,7 +23,6 @@ public sealed partial class Scheme {
     private const string Prefix = "Scheme__";
     private const string Stored = "settings-" + Prefix;
 
-    private static readonly SearchValues<char> s_refused = SearchValues.Create([.. """*/:<"?>\| """, .. Enumerable.Sequence('\u0000', '\u001F', '\u0001')]);
     private static readonly FileExtension s_settings = FileExtension.Create(".xml");
 
     public static Scheme Default { get; } = Create("Default");
@@ -39,7 +37,7 @@ public sealed partial class Scheme {
                 _ => Option<Scheme>.None,
             }));
 
-    public string FolderName => Prefix + string.Create(_value.Length, _value, static (target, source) => source.AsSpan().ReplaceAny(target, s_refused, '_'));
+    public string FolderName => NamePart.Create(Prefix + _value).To();
 
     public FolderPath Folder(SettingsLocation location)
         => FolderPath.Create(Path.Join(

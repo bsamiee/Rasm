@@ -184,6 +184,7 @@ public sealed class RenderFrame : IRenderedFrame {
 
     private unsafe IO<Unit> Filed(FilePath path, Option<Guid> renderer, FileWrite write)
         => Use((window, _) => Native.Value<rasm_rhino_render_file_result>(path, result => Native.Sent(path, text => write(window, text, result)), window)
+            .Bind(Conversions.Known)
             .Bind(written => written switch {
                 rasm_rhino_render_file_result.success => Fin.Succ(unit),
                 rasm_rhino_render_file_result.wrong_renderer => Fault.Of(RhinoReason.Mismatched, (path, renderer, written)),

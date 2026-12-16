@@ -39,6 +39,8 @@ public static class Conversions {
 
     public static Color Unset(Option<Color> color) => color.IfNone(Color.Empty);
 
+    public static Transform Unset(Option<Transform> transform) => transform.IfNone(Transform.Unset);
+
     public static Option<T> Present<T>(bool present, T value) => present ? Some(value) : None;
 
     public static Option<Guid> Present(Guid id) => Present(id != Guid.Empty, id);
@@ -98,6 +100,8 @@ public static class Conversions {
 
     public static Fin<T> Cast<T>(object? value, object? subject = null) where T : notnull
         => value is T typed ? typed : Fault.Of(RhinoReason.Mismatched, subject is null ? (value?.GetType(), typeof(T)) : (subject, value?.GetType(), typeof(T)));
+
+    public static Fin<T> Known<T>(T value) where T : struct, Enum => Enum.IsDefined(value) ? value : Fault.Of(RhinoReason.Unsupported, value);
 
     public static Fin<Guid> Identified(ICustomAttributeProvider owner)
         => owner.GetCustomAttributes(typeof(GuidAttribute), inherit: false) switch {

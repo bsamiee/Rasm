@@ -178,7 +178,7 @@ public sealed record StateDialog<TState>(Question<TState> Question, TimeProvider
 public static class FileBrowse {
     public static IO<Seq<FilePath>> Asked(LocalizeStringPair title, FileRules rules, Option<FilePath> current, bool many, Option<RhinoDoc> owner)
         => (from attended in StockDialog.Attended
-            from kinds in IO.lift(() => rules.Kinds.Traverse(static kind => kind.Extensions.Traverse(FileExtension.From).As().Map(extensions => new FileTypeRow(Guid.Empty, kind.Name, extensions))).As())
+            from kinds in IO.lift(() => rules.Kinds.Traverse(static kind => kind.Extensions.Traverse(FileExtension.From).As().Map(extensions => new FileTypeRow(None, kind.Name, extensions))).As())
             from chosen in rules.Choice.Switch(
                 (Title: title, Kinds: kinds, Current: current, Many: many, Parent: StockDialog.Parent(owner)),
                 open: static state => Filtered(state.Kinds, () => new Eto.Forms.OpenFileDialog { Title = state.Title.Local, MultiSelect = state.Many, FileName = Conversions.Unset(state.Current.Map(static path => path.To())) })

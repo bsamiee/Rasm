@@ -57,9 +57,13 @@ public sealed record MetalFrame {
 
     // --- [PASSES]
 
-    public (MTLPixelFormat First, MTLPixelFormat Second) ColorFormats { get; private init; }
-    public MTLPixelFormat DepthFormat { get; private init; }
-    public MTLPixelFormat StencilFormat { get; private init; }
+    private (uint First, uint Second) Colors { get; init; }
+    private uint Depth { get; init; }
+    private uint Stencil { get; init; }
+
+    public (MTLPixelFormat First, MTLPixelFormat Second) ColorFormats => ((MTLPixelFormat)Colors.First, (MTLPixelFormat)Colors.Second);
+    public MTLPixelFormat DepthFormat => (MTLPixelFormat)Depth;
+    public MTLPixelFormat StencilFormat => (MTLPixelFormat)Stencil;
     public nuint SampleCount { get; private init; }
 
     public void Describe(MTLRenderPipelineDescriptor descriptor) {
@@ -88,9 +92,9 @@ public sealed record MetalFrame {
             Print = print,
             Serial = facts.serial,
             StereoEye = facts.stereo_eye,
-            ColorFormats = ((MTLPixelFormat)facts.color_pixel_formats[0], (MTLPixelFormat)facts.color_pixel_formats[1]),
-            DepthFormat = (MTLPixelFormat)facts.depth_pixel_format,
-            StencilFormat = (MTLPixelFormat)facts.stencil_pixel_format,
+            Colors = (facts.color_pixel_formats[0], facts.color_pixel_formats[1]),
+            Depth = facts.depth_pixel_format,
+            Stencil = facts.stencil_pixel_format,
             SampleCount = facts.raster_sample_count,
         };
 }

@@ -1,4 +1,5 @@
 using Rasm.Drafting;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Input;
 using UnitsNet;
@@ -50,7 +51,7 @@ public static class UnitText {
     public static IO<Angle> Angle(string text, Option<StringParserSettings> settings = default)
         => IO.lift(() => Settled(settings)).Bind(parsing => IO.lift(
             from stated in Turned(text, parsing, AngleUnitSystem.Radians)
-            let written = stated.Written is AngleUnitSystem.None ? parsing.DefaultAngleUnitSystem : stated.Written
+            from written in Conversions.Known(stated.Written is AngleUnitSystem.None ? parsing.DefaultAngleUnitSystem : stated.Written)
             let unit = written switch {
                 AngleUnitSystem.Turns => Revolution,
                 AngleUnitSystem.Degrees => Degree,

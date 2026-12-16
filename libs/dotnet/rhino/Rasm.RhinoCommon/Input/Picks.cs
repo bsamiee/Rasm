@@ -139,12 +139,12 @@ public static class Picks {
                 choice => Chosen([.. candidates.Map(static candidate => SnapReference.Of(candidate).Lowered)], at, row.View.RuntimeSerialNumber, offersAll, preferred, choice),
                 candidates)
             .Found
-            .Map(static found => found.Map(static PickChoice (choice) => choice.kind switch {
+            .Bind(static found => found.Traverse(static choice => Conversions.Known(choice.kind).Map(PickChoice (kind) => kind switch {
                 rasm_rhino_choice_kind.one => new PickChoice.One(choice.index, Alone: false),
                 rasm_rhino_choice_kind.only => new PickChoice.One(choice.index, Alone: true),
                 rasm_rhino_choice_kind.all => new PickChoice.All(),
                 rasm_rhino_choice_kind.other_selection => new PickChoice.OtherSelection(),
-            }))));
+            })).As())));
 
     private static unsafe rasm_rhino_status Chosen(
         rasm_rhino_object_component[] rows, System.Drawing.Point at, uint view, bool offersAll, Option<int> preferred, rasm_rhino_choice* choice) {
