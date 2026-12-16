@@ -379,6 +379,7 @@
               ts = {
                 requires = [
                   "base"
+                  "codegen"
                   "pulumi"
                 ];
                 packages = [
@@ -387,13 +388,13 @@
                   pkgs.regctl
                   pkgs.openssh
                   pkgs.zsh
-                ]
-                ++ lib.optionals isLinux [
-                  # @rasm/shell codegen reads completions from carapace, which macOS takes from Forge's system profile beside its self-updating Claude Code
-                  pkgs.local.carapace
-                  pkgs.claude-code
                 ];
               };
+              # Codegen reads completions from carapace and declarations from Claude Code, which macOS takes from Forge's system profile
+              codegen.packages = lib.optionals isLinux [
+                pkgs.local.carapace
+                pkgs.claude-code
+              ];
               deploy = {
                 requires = [
                   "base"
@@ -424,6 +425,7 @@
                   "python"
                   "dotnet"
                   "cpp"
+                  "codegen"
                 ];
                 packages = lib.optional isDarwin pkgs.local.sparkle-tools;
               };
