@@ -111,10 +111,10 @@ _FINDINGS: frozendict[str, tuple[str, _Sev, str, str]] = frozendict({
     "tailscale_hard_nat_no_ipv6": ("tailscale", "medium", "Symmetric NAT without IPv6 blocks direct UDP", "Enable IPv6, forward UDP 41641, or use Peer Relay; see `references/tailscale.md`."),
     "tailscale_derp_relay": ("tailscale", "medium", "Active or probed Tailscale peers remain on DERP", "Verify UDP 41641 and IPv6 or use Peer Relay; see `references/tailscale.md`."),
     "tailscale_funnel_exposed": ("tailscale", "high", "Tailscale Funnel exposes local services publicly", "Confirm exposure or run `tailscale funnel reset`; see `references/tailscale.md`."),
-    "tailscale_ssh_enabled": ("tailscale", "info", "Tailscale SSH server is enabled on this host", "Verify `grants` and top-level `ssh` restrict access; see `references/tailscale.md`."),
+    "tailscale_ssh_enabled": ("tailscale", "info", "Tailscale SSH handles port 22", "Keep the SSH rule until the servers switch to OpenSSH. See `references/tailscale.md`."),
     "tailscale_health_warning": ("tailscale", "medium", "Tailscale daemon reported active health warnings", "Inspect `tailscale status` warnings and NAT path; see `references/tailscale.md`."),
     "tailscale_packet_drops": ("tailscale", "medium", "Tailscale metrics report drops or send errors", "Inspect `tailscale metrics print`, buffers, and MSS; see `references/tailscale.md`."),
-    "tailscale_key_expiring": ("tailscale", "medium", "Tailscale node keys expired or expire in 30 days", "Re-authenticate user nodes or tag infra; see `references/tailscale.md`."),
+    "tailscale_key_expiring": ("tailscale", "medium", "Tailscale node keys expired or expire in 30 days", "Renew expired logins and reconcile device keys through Pulumi. See `references/tailscale.md`."),
     "tailscale_unapproved_routes": ("tailscale", "info", "Advertised Tailscale routes await approval", "Approve routes or add `autoApprovers.routes`; see `references/tailscale.md`."),
     "tailscale_legacy_acls": ("tailscale", "info", "Tailnet policy uses legacy `acls` syntax", "Migrate legacy `acls` to `grants` via `tscli`; see `references/tailscale.md`."),
     "tailscale_permissive_policy": ("tailscale", "info", "Tailnet policy holds wildcard or `danger-all`", "Scope `grants` to `autogroup:member` and `tag:*`; see `references/tailscale.md`."),
@@ -612,7 +612,10 @@ def _classify_latency(lat: Sequence[_Obj], gateway: str | None, /, *, busy: bool
 def _classify_tailscale(ts: _Obj, /, *, probes: Sequence[_Obj] = (), api: _Obj | None = None) -> tuple[_Finding, ...]:
     nc, cfg, pc, met, pol = _map(ts, "netcheck"), _map(ts, "prefs"), _map(ts, "peers", "counts"), _map(ts, "metrics"), _map(api, "policy")
     fn, hw, p_derp = _seq(ts, "exposure", "funnel"), _seq(ts, "warnings"), tuple(str(p["peer"]) for p in probes if p.get("ok") is True and p.get("path") == "derp")
-    exp = tuple(dict.fromkeys((*(str(x) for x in _seq(ts, "peers", "expiring")), *(str(x) for x in _seq(api, "devices", "expiring")))))
+    # The control plane reports whether key expiry is disabled, even when an old date remains.
+    devices = _map(api, "devices")
+    exp = tuple(map(str, _seq(devices or _map(ts, "peers"), "expiring")))
+    ssh = tuple(map(str, _seq(devices, "tailscale_ssh"))) or (("self",) if cfg.get("ssh") is True else ())
     in_drop, out_err = sum(v for v in _map(met, "inbound_dropped").values() if isinstance(v, int)), _int(met, "outbound_dropped", "error") or 0
     pend, adv_r, app_r = _seq(api, "devices", "pending_routes"), _int(met, "advertised_routes") or 0, _int(met, "approved_routes") or 0
     derp_on, perm = ((_int(ts, "peers", "active") or 0) > 0 and (_int(pc, "derp") or 0) > 0) or bool(p_derp), pol.get("has_danger_all") is True or pol.get("has_wildcard_grant") is True
@@ -626,7 +629,7 @@ def _classify_tailscale(ts: _Obj, /, *, probes: Sequence[_Obj] = (), api: _Obj |
             *_finding("tailscale_hard_nat_no_ipv6", ev_nat, when=nc.get("MappingVariesByDestIP") is True and nc.get("IPv6") is not True),
             *_finding("tailscale_derp_relay", ev_derp, when=derp_on),
             *_finding("tailscale_funnel_exposed", f"funnel={', '.join(str(e) for e in fn)}", when=bool(fn)),
-            *_finding("tailscale_ssh_enabled", "ssh=true", when=cfg.get("ssh") is True),
+            *_finding("tailscale_ssh_enabled", f"nodes={', '.join(ssh)}", when=bool(ssh)),
             *_finding("tailscale_health_warning", "; ".join(str(x) for x in hw[:3]), when=bool(hw)),
             *_finding("tailscale_packet_drops", f"in_drop={in_drop}, out_err={out_err}", when=in_drop > 0 or out_err > 0),
             *_finding("tailscale_key_expiring", f"nodes={', '.join(exp[:8])}", when=bool(exp)),
@@ -813,7 +816,17 @@ async def tailscale(*, probe: bool = False, api: bool = False, peers: tuple[str,
         pend = tuple(n for n, d in named if {str(x) for x in _seq(d, "advertisedRoutes")} - {str(x) for x in _seq(d, "enabledRoutes")})
         wild = any(any(str(x) == "*" for x in _seq(g, "src")) and any(str(x) == "*" for x in _seq(g, "dst")) for g in grants)
         d_all, owners = "autogroup:danger-all" in _ok(pol_r), tuple(sorted(str(k) for k in _map(pol, "tagOwners")))
-        dev_d = frozendict(total=len(devs), tagged=sum(bool(d.get("tags")) for d in devs), unauthorized=unauth, expiring=exp, pending_routes=pend, outdated=outd)
+        dev_d = frozendict(
+            total=len(devs),
+            tagged=sum(bool(d.get("tags")) for d in devs),
+            tailscale_ssh=tuple(n for n, d in named if d.get("sshEnabled") is True),
+            incoming_blocked=tuple(n for n, d in named if d.get("blocksIncomingConnections") is True),
+            exit_nodes=tuple(n for n, d in named if {"0.0.0.0/0", "::/0"}.issubset(_seq(d, "enabledRoutes"))),
+            unauthorized=unauth,
+            expiring=exp,
+            pending_routes=pend,
+            outdated=outd,
+        )
         pol_d = frozendict(uses_grants=bool(grants), uses_legacy_acls=bool(pol.get("acls")), has_ssh_rules=bool(pol.get("ssh")), has_wildcard_grant=wild, has_danger_all=d_all, tag_owners=owners)
         return frozendict(devices=dev_d, dns=_raw_json(dns_r), policy=pol_d, error=None)
 

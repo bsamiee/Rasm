@@ -22,7 +22,7 @@ Modes and `network.py` finding layers send your next call to Read one reference,
 - [01]-[WIFI](references/wifi.md): Wi-Fi 6E and 7 RF tuning, telemetry, 6 GHz power, DFS, multi-AP cells, and coexistence
 - [02]-[TUNING](references/tuning.md): Bufferbloat SQM, L4S, WAN handoff, macOS and Linux stacks, MTU, QoS, and DNS
 - [03]-[LAN](references/lan.md): Dual-stack IPv4 and IPv6 addressing, 802.1Q VLANs, device identity, switching, and exposure
-- [04]-[TAILSCALE](references/tailscale.md): Direct UDP paths, Peer Relays, Linux UDP GRO, routing, transfers, and Grants
+- [04]-[TAILSCALE](references/tailscale.md) covers fleet SSH, Windows, Docker contexts, phone access, private HTTPS, exit nodes, peer relays and policy rollout
 - [05]-[EDGE_AND_VPS](references/edge-and-vps.md): Linux VPS `nftables`, PBR, kernel WireGuard, edge proxies, router stacks, remote audits
 - [06]-[VIRTUAL_AND_CONTAINERS](references/virtual-and-containers.md): VM modes, virtual NICs, macOS runtimes, container firewalls, nested MTU
 - [07]-[OBSERVABILITY](references/observability.md): `hyperfine` A/B sweeps, USE triage, DuckDB telemetry SQL, drift jobs, monitoring stack

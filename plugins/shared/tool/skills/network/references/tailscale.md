@@ -117,79 +117,56 @@ MagicDNS and Split DNS (`100.100.100.100` and `fd7a:115c:a1e0::53`):
 - Prevent Linux DNS loops by running `systemd-resolved` in stub mode and keeping `100.100.100.100` out of local resolver upstreams
 - Inspect live DNS routing and `ExitNodeFilteredSet` via `tailscale dns status --all --json` and `tailscale dns query --json <name> [type]`
 
-## [04]-[TRANSFERS_AND_EXPOSURE]
+## [04]-[FLEET_ACCESS]
 
-Bulk and incremental copies over the tailnet follow `tool:storage` (`references/transfer.md`). Tailscale's own transports:
-- Taildrop -> `tailscale file cp <files...> <target>:` (`--targets`, `--name` stdin), `tailscale file get <dir>`, untagged nodes alone
-- Plain `ssh` over kernel TUN avoids `tailscale ssh` userspace `ProxyCommand` pipe copies
-- Taildrive mounts at `http://100.100.100.100:8080` (encrypted in WireGuard, avoiding WAN SMB chatter) via `drive:share`/`drive:access` and `grants`
-- GUI Tailscale on macOS rejects `tailscale drive` CLI commands, add shares in Tailscale menu bar Settings or via `tailscale drive share` on Linux
+Forge generates client settings and host keys for OpenSSH, including Win32-OpenSSH. Use the short name from the host row. A direct alias selects the public address for installation and recovery.
 
-Service exposure (`serve` vs `funnel`) and Tailscale SSH:
-- `tailscale serve --bg <target>` publishes localhost ports, `unix:<socket>`, or `https+insecure://<host>:<port>` inside the tailnet with auto TLS
-- `tailscale serve` takes `--https`, `--http`, `--tcp`, `--tls-terminated-tcp`, `--proxy-protocol`, `--set-path`, `--accept-app-caps`, `--service`
-- `tailscale service list` inspects virtual `--service=svc:<name>` endpoints accessible to the host
-- `tailscale funnel` exposes targets publicly, omit `"funnel"` from `nodeAttrs` to block Funnel tailnet-wide and run `tailscale funnel reset` to clear
-- Tailscale SSH (`tailscale set --ssh`) authenticates via WireGuard identity and verifies host keys automatically without static authorized keys
-- Tailscale SSH requires both a network `grants` rule on `tcp:22` and a matching top-level `ssh` rule
-- `action: "accept"` admits at once, `"check"` reauthenticates every `checkPeriod` (12h default), rules from tags take `accept` alone
-- Only Linux and open-source macOS `tailscaled` serve Tailscale SSH, the Standalone and App Store Mac apps connect as clients
+| [INDEX] | [DESTINATION] | [COMMAND] | [ROUTE] |
+| :-----: | :------------ | :-------- | :------ |
+| [01] | Mac or server | `ssh <name>` | Login user over MagicDNS |
+| [02] | Windows | `ssh -T windows 'Get-Location | ConvertTo-Json -Depth 3'` | PowerShell over the guest's own tailnet address |
+| [03] | Linux builder | `ssh linux-builder` | Mac loopback, with ProxyJump through the Mac from peers |
+| [04] | Container | `docker --context <name> exec -i <container> <command>` | Engine on the named server or the Mac's builder |
+| [05] | Files | `rclone ls <name>:` | SFTP from a Mac or server to a peer, including Windows |
+| [06] | Server recovery | `ssh <name>-direct` | Public OpenSSH as root |
 
-## [05]-[GOVERNANCE_AND_AUDIT]
+- With several Macs, use `<mac>-builder` for a remote guest. The Mac's own `linux-builder` alias wakes its guest. Use `docker context ls` for the engine names.
+- The Windows VM must be running. Quote the remote PowerShell expression on the calling shell, request JSON for structured results and keep the native command's exit code. For a script from Bash, use `ssh -T windows "pwsh -NoProfile -EncodedCommand $(iconv -f UTF-8 -t UTF-16LE <script.ps1 | base64 -w0)"`.
+- Shells share a connection on Unix. SFTP, rsync, Docker, Nix store transfers and forwarding-only sessions use separate connections. For a tunnel tied to a command's lifetime use `ssh -S none -L <port>:127.0.0.1:<port> <name> <command>`.
+- For work that survives logout on a server use `ssh <name> systemd-run --user --collect --unit=<job> <command>`. Read output with `ssh <name> journalctl --user -u <job>`.
+- Nix reads the declared build machines and keys as root. A normal shell uses the host's login account. The remote `nix-ssh` account runs only the Nix daemon command.
 
-Tailnet policy uses default-deny `grants` (replacing `acls`), tag-based infrastructure ownership, and live API preview before writes. This tailnet's policy, settings, and device keys live in Rasm `infra/tailnet.ts` (Pulumi, overwriting console edits) and host wiring in Forge `modules/system/tailscale.nix`, so edits land there, never through `tscli set policy`.
+### [04.1]-[AGENT_TOOLS]
 
-| [INDEX] | [CAPABILITY]                   | [POLICY_SECTION]  | [PURPOSE]                                           |
-| :-----: | :----------------------------- | :---------------- | :-------------------------------------------------- |
-|  [01]   | `ip` (`tcp:443`, `udp:53`)     | `grants`          | Layer 3 and 4 allow rules with optional `via` route |
-|  [02]   | `tailscale.com/cap/relay`      | `grants[].app`    | Grant `src` peers access to `dst` Peer Relays       |
-|  [03]   | `tailscale.com/cap/drive`      | `grants[].app`    | Scope Taildrive `shares` and `ro` or `rw` access    |
-|  [04]   | `tailscale.com/app-connectors` | `nodeAttrs[].app` | Bind connector tags to routed `domains`             |
-|  [05]   | `ssh` (`accept` or `check`)    | Top-level `ssh`   | Grant Tailscale SSH identities and OS users         |
+Select a peer by host name in a Codex thread. Forge writes `~/.codex/environments.toml` for the CLI and the Windows guest. The calling host owns the model login. The peer runs `codex exec-server --listen stdio` over SSH for files and commands. Running a separate Codex conversation on the peer still needs that host's own login.
 
-```json
-{
-  "tagOwners": { "tag:infra": [], "tag:site": [], "tag:connector": [] },
-  "autoApprovers": {
-    "exitNode": ["tag:infra"],
-    "routes": {
-      "0.0.0.0/0": ["tag:connector"],
-      "::/0": ["tag:connector"],
-      "fd7a:115c:a1e0:b1a:0:7:a01:100/120": ["tag:infra"]
-    }
-  },
-  "nodeAttrs": [
-    { "target": ["autogroup:member"], "attr": ["drive:share", "drive:access"] },
-    { "target": ["autogroup:member"], "app": { "tailscale.com/app-connectors": [{ "name": "Apps", "connectors": ["tag:connector"], "domains": ["*.example.com"] }] } }
-  ],
-  "grants": [
-    { "src": ["autogroup:member"], "dst": ["autogroup:self"], "ip": ["*"] },
-    { "src": ["autogroup:member"], "dst": ["tag:infra"], "ip": ["tcp:22", "tcp:443"] },
-    { "src": ["tag:site"], "dst": ["tag:infra"], "app": { "tailscale.com/cap/relay": [] } },
-    { "src": ["autogroup:member"], "dst": ["tag:infra"], "app": { "tailscale.com/cap/drive": [{ "shares": ["media"], "access": "rw" }] } },
-    { "src": ["autogroup:member"], "dst": ["autogroup:internet"], "via": ["tag:connector"], "ip": ["tcp:443"] },
-    { "src": ["autogroup:member"], "dst": ["autogroup:internet"], "via": ["tag:infra"], "ip": ["*"] }
-  ],
-  "ssh": [
-    { "action": "accept", "src": ["autogroup:member"], "dst": ["tag:infra"], "users": ["autogroup:nonroot", "root"] }
-  ]
-}
+For Windows GUI work, sign in to the desktop once. The vendor's `cua-driver-serve` task runs there. SSH uses Session 0, so a [Windows MCP client](https://github.com/trycua/cua/blob/main/libs/cua-driver/rust/Skills/cua-driver/WINDOWS.md) must select the running daemon's named pipe. Use the following command as the MCP transport.
+
+```bash
+ssh -T windows 'cua-driver mcp --socket \\.\pipe\cua-driver'
 ```
 
-Ownership, autogroups, and host hardening:
-- Tag servers, subnet routers, NAS, exit nodes, Peer Relays, and App Connectors via `--advertise-tags=tag:<role>` to decouple services from users
-- `tagOwners` value `[]` means `autogroup:admin`, and relay `src` holds stable NATed nodes needing reach (`tag:site`), never roaming laptops or phones
-- Tagged nodes skip key expiry, user-owned nodes expire after `devicesKeyDurationDays` unless `tscli set device key --disable-expiry`
-- Scope policy with `autogroup:member`, `autogroup:self`, `autogroup:tagged`, `autogroup:internet` (`via`), and `autogroup:nonroot`
-- `autogroup:danger-all` admits external and shared nodes outside the tailnet, keep rules scoped to tailnet groups and tags
-- Linux `--stateful-filtering` drops unsolicited inbound forwarded packets on routers and exit nodes, test Docker or netfilter rules before toggling
-- `--shields-up` blocks incoming tailnet connections on roaming or untrusted hosts while preserving outbound tailnet access
-- Provision headless nodes via OAuth clients (`--client-secret=file:<path>`) or OAuth-minted auth keys (`--auth-key=file:<path>`), both tagged
-- Enroll servers with one role tag through Forge `tailnet-key`, personal devices untagged through Tailscale's native login
-- `tscli set device routes --route <cidr>...` replaces a device's whole enabled route list, so each call names every route kept
-- Container nodes persist `TS_STATE_DIR` with `/dev/net/tun` and `NET_ADMIN`, reserving `TS_USERSPACE=true` for hosts lacking kernel TUN
+Inspect the interactive daemon with `ssh -T windows 'Get-Process cua-driver | Select-Object Id,SessionId | ConvertTo-Json'`. If the signed-in desktop has no daemon, start its task with `ssh -T windows 'Start-ScheduledTask -TaskName cua-driver-serve'`.
 
-Declarative audit, validation, and policy preview:
+### [04.2]-[PHONE_AND_HTTPS]
+
+The iPhone connects as a personal device. A phone SSH app keeps its own key. Put its public half in the owner's `sshClients.iphone` in `modules/system/users.nix` and apply the hosts and guest. The phone accepts no inbound SSH. Use `tailscale file cp <file> <name>:` for Taildrop between personal devices. Tagged servers use SFTP or rsync.
+
+T3 owns its private HTTPS listener on each agent host. Use **Connect to interact** from a linked thread or `ssh <name> t3 pair --tailscale` to pair a client on the tailnet. Inspect the URL with `tailscale serve status`. The Mac Standalone client needs a TCP backend. Leave the T3 port in place when serving another app.
+
+`tailscale serve --bg --https=<free-port> http://127.0.0.1:<port>` publishes a private endpoint. Funnel publishes to the internet. The policy grants permission to use it on personal devices and tagged servers. Only start a Funnel for an explicitly public endpoint. Inspect `tailscale funnel status` and remove just that listener with `tailscale funnel --https=<port> off`.
+
+## [05]-[POLICY_AND_ROLLOUT]
+
+Rasm's `infra/tailnet.ts` owns the policy, global DNS, HTTPS and device keys. Pulumi replaces console edits. Forge's `modules/system/tailscale.nix` supplies the client policies, server routing and relay ports.
+
+- Personal devices enroll through native login and stay untagged. The Forge installer supplies server tags. Pulumi disables key expiry on the owner's devices and declared server tags, excluding shared devices.
+- Both groups reach each other and can use the tagged servers as peer relays. Exit routes are auto-approved for the server tags. Clients select an exit node only when they need one.
+- On Linux the daemon reads `/etc/tailscale/tailscaled.json` and `/etc/tailscale/syspolicy.json`. `tailscale syspolicy list` shows incoming connections, DNS and posture preferences.
+- When migrating to OpenSSH, provision the login keys with `nix run .#identity -- <name>` before switching clients. Keep the top-level `ssh` rule and `sshTests` while any server still handles Tailscale SSH. Removing the rule early cuts off deploys.
+- `network.py tailscale --api` reports `devices.tailscale_ssh`, `incoming_blocked`, `exit_nodes` and `pending_routes`. A device with `sshEnabled=false` may still run OpenSSH. Confirm a fresh login with `ssh -S none <name> id` on each server before retiring the transitional rule and SSH tests. Keep the IP grant for TCP 22.
+
+Read the current state and preview proposed policy changes with the following commands.
 
 ```bash
 uv run --locked --script scripts/network.py tailscale --probe --api
@@ -212,10 +189,10 @@ Finding codes from `network.py tailscale`, `diagnose`, and `audit`:
 |  [02]   | `tailscale_hard_nat_no_ipv6`  | Symmetric NAT with no IPv6 bypass        | Enable IPv6, static UDP `41641`, or Peer Relay   |
 |  [03]   | `tailscale_derp_relay`        | Active or probed peer stuck on DERP      | Run `tailscale ping`, fix UDP path or Peer Relay |
 |  [04]   | `tailscale_funnel_exposed`    | Local service published to internet      | Confirm exposure or run `tailscale funnel reset` |
-|  [05]   | `tailscale_ssh_enabled`       | Host runs Tailscale SSH server           | Audit `grants` `tcp:22` and top-level `ssh`      |
+|  [05]   | `tailscale_ssh_enabled`       | Tailscale SSH handles port 22            | Keep the SSH rule through the OpenSSH switch    |
 |  [06]   | `tailscale_health_warning`    | Daemon reports active health warnings    | Read `tailscale status`, fix UDP buffers or NAT  |
 |  [07]   | `tailscale_packet_drops`      | Inbound drops or outbound send errors    | Check `tailscale metrics print`, buffers, MSS    |
-|  [08]   | `tailscale_key_expiring`      | Node key expired or near expiry          | `tscli set device key --disable-expiry`          |
+|  [08]   | `tailscale_key_expiring`      | Node key expired or near expiry          | Renew the login and reconcile with Pulumi       |
 |  [09]   | `tailscale_unapproved_routes` | Advertised routes pending approval       | Approve route or add `autoApprovers.routes`      |
 |  [10]   | `tailscale_legacy_acls`       | Policy uses deprecated `acls` syntax     | Replace `acls` with `grants` and validate policy |
 |  [11]   | `tailscale_permissive_policy` | Wildcard grant or `autogroup:danger-all` | Scope `grants` to `autogroup:member` and tags    |

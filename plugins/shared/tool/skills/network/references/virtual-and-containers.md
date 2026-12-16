@@ -121,7 +121,11 @@ Parallels Desktop splits VM and virtual network commands across `prlctl` and `pr
 - Bridged binding -> bind `--iface <wired-if>` (or `default`) on wired Ethernet; run Wi-Fi VMs in Shared NAT to avoid 802.11 bridging breaks
 - Shared NAT forwards -> manage rules with `prlsrvctl net set <vnetwork_id> --nat-tcp-add <rule>,<src>,<dst>,<dst_port>` and `--nat-tcp-del <rule>`
 
-macOS container runtimes trade direct `Virtualization.framework` routing against userspace port-forwarding proxies:
+The managed Mac uses the nix-darwin Linux builder for both Nix and Docker. The default Docker socket boots the guest on demand. Testcontainers reaches published ports at `TESTCONTAINERS_HOST_OVERRIDE`. The local Traefik stack binds to guest loopback, with launchd forwarding Mac loopback ports 80 and 443 over SSH.
+
+Use `docker --context <host> ps` or `docker -H ssh://<host> ps` from a peer. A bind mount resolves on the engine host. The Mac shares its Developer directory with its builder at the same absolute path. See [fleet access](tailscale.md#04-fleet_access) for remote shells.
+
+Other macOS container runtimes have different routing and port forwarding models.
 
 | [INDEX] | [RUNTIME]             | [DATAPATH]                       | [ROUTING]                           | [IPV6_AND_DNS]                      |
 | :-----: | :-------------------- | :------------------------------- | :---------------------------------- | :---------------------------------- |
@@ -137,6 +141,8 @@ Container runtime tuning rules on macOS:
 - IPv6 and DNS traps -> userspace proxies drop IPv6 or cache DNS across VPN toggles; test guest `curl -6`, host `curl-impersonate -6`, and `q`
 
 ## [04]-[CONTAINERS_AND_FIREWALLS]
+
+On the managed servers Docker sends DNS to Quad100 first and searches the MagicDNS suffix. Published ports answer on the tailnet. A separate nftables forward chain drops new DNAT connections from the public uplink before Docker accepts them. Bind a private development endpoint explicitly to loopback when only local clients need it. The local web proxy uses loopback so the uplink proxy and Tailscale Serve can keep their own listeners.
 
 Host-side Linux namespace and bridge commands inspect live container networks without entering container shells or needing tools inside distroless images:
 

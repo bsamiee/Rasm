@@ -1,70 +1,74 @@
 ---
 name: google
-description: "Use when working in signed-in Chrome, managing Google accounts or Workspace, or using Google Cloud, Gemini, NotebookLM, and Colab"
+description: "Use when choosing a Google account, working in signed-in Chrome or Workspace, running Colab jobs, or calling Gemini, Drive, NotebookLM and Google Cloud"
 ---
 
 # [TOOL_GOOGLE]
 
-Use the owner's connected Workspace service or Google's Workspace MCP for agent work on mail, calendars and documents.
+Choose the account that owns the content or the one the owner names. Keep that identity through the job, including retries and downloads.
 
 [REFERENCES]:
-- [01]-[CHROME](references/chrome.md): Connection, pages, settings, flags, and extensions of the owner's signed-in Chrome
-- [02]-[COLAB](references/colab.md): Run and release an attended Colab job
+- [01]-[CHROME](references/chrome.md): Connect to signed-in Chrome and work with pages, settings, flags and extensions
+- [02]-[COLAB](references/colab.md): Choose a model in Pi or T3, run code through Colab MCP, transfer files and release a GPU
 
 ## [01]-[ACCOUNTS]
 
-- `gslot open` lists browser destinations. Confirm the signed-in account inside the app after opening a named slot
-- `gslot exec <slot> -- <command>` sets the Cloud configuration, `GOG_ACCOUNT` and `GOOGLE_SLOT` for one process
-- Scoped `gcloud`, `bq`, `gog` and `colab` commands use their own credentials
-- `gwscli` holds its own Workspace sign-in and runs outside `gslot exec`
-- `gog auth list` lists each account and its aliases
-- No `-a` -> `GOG_ACCOUNT`, else the default `gog auth manage` sets, else the only stored token, else exit 2 with `missing --account`
-- `-a <workspace>` -> Workspace account alias, a service account with domain-wide delegation and no OAuth
-- Chat, Keep, Groups, Admin, directory, Drive labels, and Gmail delegates answer under a Workspace alias alone, a personal account refuses them
-- `gcloud auth login --update-adc` signs in `gcloud` and application-default credentials in one consent, held by grant `Google Cloud SDK`
-- `gcloud auth application-default set-quota-project <project>` follows each sign-in, which clears the quota project client libraries bill
-- Organizations Google gave a 16-hour Cloud session default show it on no Admin console page or Policy API setting
-- `gcloud access-context-manager cloud-bindings create --group-key` with `sessionLengthEnabled: false` per app lifts it for a group's members
-- Google connectors of claude.ai reach the account they signed in with alone, a file of another account through them returns `Permission denied`
-- `~/Library/CloudStorage/GoogleDrive-<email>/` holds `My Drive` and `Shared drives` of each account as plain files, native Docs files as stubs
+- `google` lists account names and services. `google <account> <command> …` selects an identity for one process
+- The same name selects `gcloud --configuration`, `gog -a`, `notebooklm -p` and the Colab state folder. Native flags override environment variables
+- Use the `<account>_` prefix on the `notebook` and `colab` MCP servers. Each prefix uses that account's application default credentials (ADC)
+- `google <account> open <site>` requests a browser identity. Read the avatar before editing, since the browser can keep another sign-in
+- The owner chooses the Antigravity instance in T3. Notebook, Gemini app and Antigravity limits stay with each account
+- `google <account> gwscli drive …` uses the Drive grant. Other `gwscli` services and GAM use their own Workspace sign-ins
+- `gog auth alias list` maps names to addresses. A Workspace alias can act through domain-wide delegation
+- A file shared with several accounts can appear in each search. Use the owner field or the shared drive and intended collaborator to choose the writer
+- Use `search:notebooklm` for notebooks, sources, grounded chat and Studio
 
-Errors naming a missing token or `gog auth add` have causes other than an expired token:
-- `GOG_KEYRING_PASSWORD` absent -> row `keyring.password` of `gog auth doctor --check --json --no-input` names it, and the variable fixes it
-- `api call` under a Workspace alias -> scope asked is outside the delegation, `--scope` names a delegated scope the method accepts
-- Expired or revoked personal token -> browser reauth in [06]-[REAUTH]
+### [01.1]-[SIGN_IN]
+
+- `gcloud config configurations describe <account>` gives the email and quota project used by `google <account> login`
+- For a new account create its named gcloud configuration, sign in with `gcloud auth login` and set its project there
+- `gog auth alias set <account> <email>` binds an existing sign-in. NotebookLM profiles need their own sign-in
+- `google <account> login` requests the account's Colab and Notebook scopes. The default Cloud ADC stays separate
+- Drive tools need one more grant: `google <account> login <client.json>` with a desktop OAuth client marked **Use this client for an AI-powered agent**, then a `drive` MCP server running `google mcp drive`
+- Include Drive on later sign-ins to keep its scope. Enable `drive.googleapis.com` and `drivemcp.googleapis.com` in the client project
+- For a shared drive search, use `parentId` for one folder or `ancestors` for a tree. The Drive MCP query uses `title contains` for names
+- Developer Knowledge takes `GOOGLE_DEVELOPER_KNOWLEDGE_API_KEY` in Claude and Codex. Antigravity runs `google mcp docs` on the default ADC, which needs `developerknowledge.googleapis.com` enabled in its quota project
+- Reload the MCP client after adding an account. A missing prefix means no tools loaded for that account. Resolve its grant and API access first
 
 ## [02]-[ROUTING]
 
-| [INDEX] | [JOB]                                                         | [TOOL]                        | [REASON]                               |
-| :-----: | :------------------------------------------------------------ | :---------------------------- | :------------------------------------- |
-|  [01]   | Workspace mail, calendars, files and documents                | Workspace MCP or `gwscli`     | Agent methods and scopes by service    |
-|  [02]   | Chat, Keep, Groups, users, org units                          | `gog -a <workspace>`          | Workspace services under delegation    |
-|  [03]   | Aliases, licenses, domains, devices, reports, tokens          | GAM                           | `gog admin` holds none of them         |
-|  [04]   | Other users' mail settings, calendar ACLs, bulk CSV changes   | GAM                           | Admin-side and bulk across users       |
-|  [05]   | Policy writes                                                 | `gog -a <workspace> api call` | GAM OAuth holds read-only policy scope |
-|  [06]   | Discovery API for a direct data job                           | `gog api call`                | Granted method and quota project       |
-|  [07]   | Cloud projects, IAM, API enablement, buckets, BigQuery        | `gcloud`, `bq`                | Typed commands and short-lived tokens  |
-|  [08]   | Reading a Drive file's bytes                                  | CloudStorage mount            | No API call                            |
-|  [09]   | Visual check of a slide                                       | Slides connector thumbnail    | Connector account's files alone        |
-|  [10]   | YouTube download, transcript                                  | `yt-dlp`, Gemini Notebook     | `gog youtube` holds no media           |
-|  [11]   | Read status, Split Inbox, snippets, reminders, shared threads | `superhuman-mail` MCP         | Superhuman state Gmail lacks           |
-|  [12]   | Chrome pages, settings, flags, extensions                     | `chrome-devtools`             | Owner's profile and `chrome://` pages  |
-|  [13]   | GPU sessions and interactive inference                        | `colab`, `pi-colab`           | Tools run on the Pi host               |
-|  [14]   | Gemini Notebook libraries, sources and quota                  | `gslot notebook <slot>`       | Separate library and profile owners    |
+| [INDEX] | [JOB]                                          | [TOOL]                                              |
+| :-----: | :--------------------------------------------- | :-------------------------------------------------- |
+|  [01]   | Find a file, read its content or change access | Drive MCP, starting with `<account>_search_files`     |
+|  [02]   | Mail, calendars and documents                  | Connected Workspace services or `gwscli`             |
+|  [03]   | Split Inbox, reminders and shared threads      | Superhuman MCP                                      |
+|  [04]   | Chat, Keep, Groups, users and org units        | `gog -a <workspace>`                                 |
+|  [05]   | Aliases, licenses, domains, devices, bulk work | GAM                                                 |
+|  [06]   | Discovery methods and delegated policy writes  | `google <account> gog api call`                       |
+|  [07]   | Cloud projects, IAM, buckets and BigQuery      | `google <account> gcloud` or `google <account> bq`    |
+|  [08]   | Read synchronized file bytes                   | CloudStorage mount. Native Docs files are stubs      |
+|  [09]   | Slide appearance                               | Slides connector thumbnail under the file's account |
+|  [10]   | YouTube media and transcripts                  | `yt-dlp` and Gemini Notebook                         |
+|  [11]   | CUDA jobs and interactive models               | Colab MCP for kernels, `pi-colab` or T3 for models   |
+|  [12]   | Generation on API credit                       | `google <account> gemini-api`                         |
 
 ### [02.1]-[CLOUD_INVENTORY]
 
-Use `gslot inventory [slot] --json` or Cloud inventory in `gslot chat` to find Cloud projects, enabled services, published APIs, deployments, and key metadata. Visibility depends on the selected Cloud profiles. Open the service console for unavailable scopes and Apps Script deployments. Request 30 days of API request counts with `--traffic` when needed. Cloud Monitoring read charges can apply.
+Run these commands under `google <account> gcloud` and carry the project ID through each read.
+
+- `projects list` shows visible projects. `billing projects describe <project>` gives the billing link and its status
+- `services list --project=<project>` lists enabled services. `endpoints services list --project=<project>` lists published services
+- `asset search-all-resources --scope=projects/<project>` needs the Cloud Asset API. Use the service's own list for unsupported types
+- `services api-keys list --project=<project>` reads key metadata. Use Metrics Explorer for traffic, where Monitoring read charges can apply
 
 ### [02.2]-[GEMINI_JOBS]
 
-Each Gemini key bills its own project and grant. Set the monthly default with `gslot use <slot>`, or name the slot for one call:
-- `gslot api <command>` runs `gemini-api` on the default slot
-- `gslot exec <slot> -- gemini-api <command>` runs one call on that slot, and an asynchronous job is read and resumed under the slot that submitted it
-- `http://derby:8080/genai` takes Gemini calls from any tailnet host without a key, spends the grant that expires first and moves on when one is empty. `/anthropic` and `/openai/v1` serve the other request shapes
-- `--no-retries` on a paid submission keeps a lost response from starting a second job. Read the job's state before resubmitting
-- `gslot chat` binds a conversation to the project and payer chosen under This chat
-- Prepay stays positive, as an empty one stops a project whatever credit its billing account holds
+- Run `google <account> gemini-api models list` for live availability. The command sends the account name in `x-bf-api-key` to the gateway
+- Bare `gemini-api` uses the first configured payer. For files, caches, batches and interactions, record the explicit payer with the resource ID
+- Submit, poll, resume and download under that same payer. After a lost reply, look up the job before issuing a second paid request
+- The CLI uses `/genai_passthrough` for the full API. A pinned request stays on its project, including when the provider refuses it
+- Unpinned inference through `/genai`, `/openai/v1` or `/anthropic` can draw another key on a recognized refusal. The gateway cannot read grant balances
+- Read the key project's billing link and AI Studio balance. The account's default Cloud project can differ, and usage estimates omit payment source
 
 ## [03]-[DISCOVERY]
 

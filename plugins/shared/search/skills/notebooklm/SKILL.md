@@ -1,72 +1,37 @@
 ---
 name: notebooklm
-description: "Use when work drives Gemini Notebook (formerly NotebookLM) through the notebooklm CLI, its async Python client, or its MCP server, covering authentication, profiles, sources, grounded chat, research, Studio artifacts, sharing, and failures"
+description: "Use when working with Gemini Notebook or NotebookLM accounts, sources, grounded chat, research, Studio artifacts and sharing through Google's hosted MCP server or the notebooklm CLI"
 ---
 
 # [SEARCH_NOTEBOOKLM]
 
-notebooklm-py drives Gemini Notebook, formerly NotebookLM, over Google's private web RPC or Android gRPC API. One core serves four interfaces, and agents run the CLI with `--json` and full IDs:
+Start on Google's `notebook` MCP server. Use the account that owns the notebook or the collaborator the owner chose. Keep its name with every notebook, source and task ID.
 
-| [INDEX] | [INTERFACE] | [ENTRY]             | [EXTRA]  | [USE]                                                       |
-| :-----: | :---------- | :------------------ | :------- | :---------------------------------------------------------- |
-|  [01]   | CLI         | `notebooklm`        | None     | Agent runs, each command with `--json`                      |
-|  [02]   | Python      | `NotebookLMClient`  | None     | Application code, async, one client per event loop          |
-|  [03]   | MCP         | `notebooklm-mcp`    | `mcp`    | Hosts calling tools, configured by `notebooklm mcp install` |
-|  [04]   | REST        | `notebooklm-server` | `server` | Experimental localhost `/v1` API behind a bearer token      |
+## [01]-[HOSTED_TOOLS]
 
-## [01]-[INSTALLATION]
+- `google` lists account names. Use `<account>_list_notebooks` with `filter` set to `notebook.is_owner = true` for owned notebooks
+- For notebooks shared with the chosen collaborator, set `notebook.is_owner = false`. Follow every `nextPageToken` before creating a replacement
+- Pass `notebooks/<id>` to `<account>_get_notebook`. Rename with `<account>_update_notebook` and `updateMask` set to `displayName`
+- Create under the intended owner with `<account>_create_notebook` and `notebook.displayName`. Save the returned resource name as `parent`
+- `<account>_create_source` takes a URL, YouTube link, text or Markdown. `<account>_upload_source` takes up to 4 MiB of file data
+- Use the [REST upload](https://developers.google.com/notebook/docs) for larger files up to 200 MiB. Keep file bytes out of chat
+- `<account>_get_source` takes the full source name. Wait for `ACTIVE` before asking questions. Inspect `FAILED` before adding another copy
+- `<account>_list_sources` reads a notebook's sources. Use it to reconcile an interrupted write before repeating it
+- The hosted tools require a personal account that has opened Gemini Notebook, the `notebook` OAuth scope and `notebook.googleapis.com` enabled
+- Use `tool:google` for ADC sign-in, account selection and Drive
 
-`uv tool install "notebooklm-py[browser,cookies,headless,mcp]"` installs the CLI with the extras most work needs, and each extra adds one capability:
+## [02]-[CLI_ACCESS]
 
-| [INDEX] | [EXTRA]       | [ADDS]                                                       |
-| :-----: | :------------ | :----------------------------------------------------------- |
-|  [01]   | `browser`     | Playwright sign-in for `login`                               |
-|  [02]   | `cookies`     | `--browser-cookies` reads of an installed browser            |
-|  [03]   | `headless`    | Master-token sign-in with no browser per session             |
-|  [04]   | `android`     | Android gRPC backend                                         |
-|  [05]   | `mcp`         | `notebooklm-mcp` server                                      |
-|  [06]   | `server`      | `notebooklm-server` REST API                                 |
-|  [07]   | `markdown`    | HTML-to-Markdown conversion of fetched pages and source text |
-|  [08]   | `impersonate` | `curl-cffi` transport presenting a browser TLS fingerprint   |
+For chat, Studio, research, sharing and Drive imports, use `google <account> notebooklm` with `--json` and full IDs. This client uses a separate web sign-in. Carry the ID part of each hosted resource name into the CLI.
 
-Extra `all` pulls the package's test and lint tooling, so extras are named one by one.
+- `notebooklm profile list --json` shows local profiles. Match the profile email to the intended account before opening its notebook
+- `notebooklm -p <account> login` signs in that profile. A hosted MCP grant alone gives the CLI no web session
+- `notebooklm -p <account> auth check --test --json` reports token fetch in `.checks.token_fetch`. `status` reports notebook context
+- Serialize web commands on a profile. Concurrent cookie refreshes can invalidate one another
+- `usage --json --categories` reports compute windows and costs. A limit belongs to the user running the action. Wait for its reset
+- Collaborators have separate chat histories. Share only with intended recipients and keep the conversation on the chosen profile
 
-## [02]-[AUTHENTICATION]
-
-Each sign-in route writes the selected profile's credentials:
-
-| [INDEX] | [ROUTE]         | [COMMAND]                                                                | [FITS]                              |
-| :-----: | :-------------- | :----------------------------------------------------------------------- | :---------------------------------- |
-|  [01]   | Browser sign-in | `notebooklm login`, `--browser chrome` where bundled Chromium crashes    | Machine with a display              |
-|  [02]   | Browser cookies | `notebooklm login --browser-cookies chrome::<profile> --account <email>` | Machine already signed in to Google |
-|  [03]   | Master token    | `notebooklm login --master-token --account <email>`                      | Unattended runs, Android backend    |
-|  [04]   | Cookie import   | `notebooklm auth import-cookies <file>`                                  | Storage state or cookie JSON        |
-
-- `auth inspect --browser chrome -v` lists the accounts a browser holds and the browser profile of each, writing nothing
-- `login --browser-cookies <browser> --all-accounts` writes one profile per signed-in account, named from its email
-- Master tokens take one browser sign-in, then mint web cookies with no browser, and stay valid across password changes until revoked
-- CI writes a master token to the profile's `master_token.json`, then runs `notebooklm auth refresh` to mint `storage_state.json`
-- `NOTEBOOKLM_AUTH_JSON` holds a storage state inline for one process, which skips cookie recovery and blocks `login`
-
-`notebooklm auth check --test --json` proves a token fetch, passing on `.status == "ok"` with `.checks.token_fetch == true`. `--passive` keeps it read-only: no refresh command, cookie rotation, or file write. `notebooklm status` reports notebook context, never authentication.
-
-Google rotates the `__Secure-1PSIDTS` cookie, so cookies of an idle profile go stale:
-- `notebooklm auth refresh --verify` rotates them and proves a token fetch, run every 15 to 20 minutes as its help states
-- `auth refresh --browser-cookies <browser>` reads fresh cookies from a browser signed back in
-- `NOTEBOOKLM_REFRESH_CMD` names a command run for fresh cookies at startup, and `NOTEBOOKLM_REFRESH_CMD_MIDSESSION=1` runs it mid-session too
-- `notebooklm doctor --fix` repairs profile folders and legacy file locations with no network call
-
-## [03]-[PROFILES]
-
-Profiles sit under `~/.notebooklm/profiles/<name>/`, or under `NOTEBOOKLM_HOME`, each with its own cookies, master token, and notebook context:
-- `-p <name>` or `NOTEBOOKLM_PROFILE` selects one, and `profile list` prints each with its status
-- Concurrent agents each set `NOTEBOOKLM_PROFILE=agent-<id>` or their own `NOTEBOOKLM_HOME`, as runs sharing one `storage_state.json` race
-- New profiles start empty, and a copied `master_token.json` followed by `auth refresh` gives them cookies
-- `--backend android` or `NOTEBOOKLM_BACKEND=android` selects the gRPC backend, which needs the `android` extra and a master token
-- Play Books sources and quiz `--question-types` work on the web backend alone, Live Voice on the Android backend alone
-- `usage --json` reads five-hour and weekly compute use with reset times, and `--categories` adds each category's availability and cost
-
-## [04]-[IDS_AND_WAITS]
+## [03]-[IDS_AND_WAITS]
 
 Notebook commands take `-n <notebook_id>` or `NOTEBOOKLM_NOTEBOOK`, as `use` writes context that every run of the profile reads. IDs accept unique prefixes, and automation keeps the full IDs JSON returns:
 
@@ -89,7 +54,7 @@ Notebook commands take `-n <notebook_id>` or `NOTEBOOKLM_NOTEBOOK`, as `use` wri
 - Waits and downloads run as one sequential job that downloads after the wait exits 0
 - Downloads name `-a <artifact_id>`, as the default picks the newest artifact of its type
 
-## [05]-[SOURCES]
+## [04]-[SOURCES]
 
 Each input kind has its own add command:
 
@@ -115,7 +80,7 @@ Each input kind has its own add command:
 - `label generate` sorts unlabeled sources into topic labels, and `--scope all` deletes every label and regenerates them under new IDs
 - `source list --label <name> --json` yields the source IDs that `-s` takes on chat and generation
 
-## [06]-[CHAT]
+## [05]-[CHAT]
 
 - `ask` continues the notebook's last conversation, `-c <conversation_id>` another one, and `-s <source_id>` per source narrows grounding
 - `ask --new` deletes the server-side conversation before asking, with no recovery, and `--json` skips its prompt
@@ -128,7 +93,7 @@ Each input kind has its own add command:
 - `suggest-prompts --mode <n>` writes prompts for one Studio surface (audio, video, quiz, flashcards, chat), and its help lists each number
 - `summary --topics` prints the notebook summary with suggested topics
 
-## [07]-[RESEARCH]
+## [06]-[RESEARCH]
 
 - `research discover "<query>"` returns ranked web sources and an overview in one call, recorded as a run `research import` reads
 - `research discover --mode curious` lets the backend pick a topic for an empty query
@@ -144,7 +109,7 @@ Each input kind has its own add command:
 - `research cancel <run_id>` takes the run ID `research status` prints, which for deep runs is the report ID and never the start task ID
 - Cancels return no result, and `research status` shows a cancelled run as failed
 
-## [08]-[STUDIO]
+## [07]-[STUDIO]
 
 `generate <type>` starts each kind, and `download <type>` writes it:
 
@@ -180,7 +145,7 @@ Each input kind has its own add command:
 - `artifact copy <ids> --to <notebook_id>` copies artifacts, and `copy "<title>"` copies a notebook with its sources and artifacts
 - `copy` never retries a lost answer, as the server can have made the copy, so `list` shows it before a rerun
 
-## [09]-[SHARING]
+## [08]-[SHARING]
 
 - `share status --json` reports public state, the share URL, and each user's permission
 - `share add <email> -p viewer` or `editor` emails the user unless `--no-notify`, and `-m` adds a message
@@ -189,7 +154,7 @@ Each input kind has its own add command:
 - `collection` commands group notebooks across the account, and deleting a collection keeps its notebooks
 - `note create --content -` reads note text from stdin, and `note save` replaces a note's content
 
-## [10]-[EFFECTS]
+## [09]-[EFFECTS]
 
 Commands reaching past their notebook or past undo:
 
@@ -205,19 +170,17 @@ Commands reaching past their notebook or past undo:
 
 `--json` runs of `ask --new` and `share remove` skip their prompt, and other destructive commands refuse in JSON mode without `--yes`.
 
-## [11]-[PYTHON_API]
+## [10]-[PYTHON_API]
 
 `NotebookLMClient` keeps the CLI's IDs and readiness gates:
 
 ```python
-import asyncio
-
 from expression import Error, Ok, Result
 from notebooklm import NotebookLMClient
 
 
-async def podcast(url: str) -> Result[tuple[str, str], str]:
-    async with NotebookLMClient.from_storage() as client:
+async def podcast(account: str, url: str) -> Result[tuple[str, str], str]:
+    async with NotebookLMClient.from_storage(profile=account) as client:
         notebook = await client.notebooks.create("Research: topic")
         source = await client.sources.add_url(notebook.id, url)
         await client.sources.wait_until_ready(notebook.id, source.id, timeout=600)
@@ -229,29 +192,15 @@ async def podcast(url: str) -> Result[tuple[str, str], str]:
             case final:
                 return Error(f"{final.status}: {final.error}")
 
-
-print(asyncio.run(podcast("https://example.com")))
 ```
 
 - `from_storage(profile=..., backend=...)` is an async context manager, never awaited, and a client serves one event loop and no threads
 - Namespaces are `notebooks`, `sources`, `chat`, `research`, `artifacts`, `mind_maps`, `notes`, `settings`, `sharing`, `labels`, `collections`, `live`
-- `keepalive=<seconds>` rotates cookies inside a long-lived client, as the MCP server does with 600
+- `keepalive=<seconds>` rotates cookies inside a long-lived web client
 - `client.live.connect(notebook_id)` opens Live Voice on the Android backend, `send_audio` taking 16 kHz PCM and `events()` yielding audio and text
 - `client.raw` calls wire methods no namespace covers, by Google's method IDs and schemas, which change without notice
 
-## [12]-[MCP_SERVER]
-
-- `notebooklm mcp install claude-code`, `claude-desktop`, `cursor`, or `windsurf` writes a `uvx` server block and keeps other servers
-- Tools take a notebook or source name or ID prefix, and `NOTEBOOKLM_MCP_STRICT_IDS=1` requires full IDs
-- `studio_generate` returns a `task_id` that `studio_status` polls, and `chat_start` runs a long answer that `chat_status` reads
-- Destructive and sharing tools return a `needs_confirmation` preview until called with `confirm=true`
-- Errors arrive as `CODE: message (retriable=…)`, and `retriable` decides a retry
-- `--transport http` serves on loopback, and binding another host needs `NOTEBOOKLM_MCP_ALLOW_EXTERNAL_BIND=1` and an auth secret
-- External binds take `NOTEBOOKLM_MCP_TOKEN` as a bearer, or `NOTEBOOKLM_MCP_OAUTH_PASSWORD` with a base URL for claude.ai connectors
-- `--profile` binds one profile, and `--profiles <names>` binds each named profile, which every tool call then picks by name
-- `notebooklm-server` serves the same core as REST under `/v1` behind `NOTEBOOKLM_SERVER_TOKEN`, and its routes can change in a minor release
-
-## [13]-[FAILURES]
+## [11]-[FAILURES]
 
 Diagnosis reads state and changes none:
 

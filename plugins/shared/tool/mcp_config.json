@@ -2,6 +2,7 @@
     "mcpServers": {
         "airtable": { "url": "https://mcp.airtable.com/mcp" },
         "aws-mcp": { "url": "http://127.0.0.1:7492/mcp-proxy-for-aws-cli/https%3A%2F%2Faws-mcp.us-east-1.api.aws%2Fmcp", "timeoutSeconds": 600 },
+        "colab": { "command": "google", "args": ["mcp", "colab"], "timeoutSeconds": 660 },
         "derang": { "command": "derang", "env": { "MallocSpaceEfficient": "1" }, "timeoutSeconds": 600 },
         "parallels": { "url": "http://127.0.0.1:7492/pdfm-mcp", "timeoutSeconds": 600 },
         "rasad": { "url": "http://localhost:7491/" },
