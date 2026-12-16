@@ -35,6 +35,7 @@ public closed record Shape {
 
         public override int GetHashCode() => _hash;
 
+        [MethodShape]
         public static Fin<Outlined> Validated(string pathData)
             => Optional(SKPath.ParseSvgPathData(pathData)).ToFin(Fault.Of(UIReason.Unreadable, pathData))
                 .Bind(path => Fault.Unless(!path.Bounds.IsEmpty, UIReason.Unreadable, pathData).BiMap(Succ: _ => new Outlined(path, path.ToSvgPathData()), Fail: refused => path.Using(_ => refused)));
@@ -59,6 +60,7 @@ public sealed partial class IconSet {
 
     internal SKRect Box => SKRect.Create(Grid, Grid);
 
+    [MethodShape]
     public static Fin<IconSet> Validated(float grid, float stem)
         => Fault.Unless(float.IsFinite(grid) && grid > 0f && float.IsFinite(stem) && stem >= 0f, UIReason.Range, (grid, stem)).Map(_ => new IconSet(grid, stem));
 }
@@ -76,6 +78,7 @@ public readonly partial struct Corners {
 
     internal float[] Radii => [TopLeft, TopRight, BottomRight, BottomLeft];
 
+    [MethodShape]
     public static Fin<Corners> Validated(float topLeft, float topRight, float bottomRight, float bottomLeft) {
         Vector4 radii = new(topLeft, topRight, bottomRight, bottomLeft);
         return Fault.Unless(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(radii)) && Vector4.GreaterThanOrEqualAll(radii, Vector4.Zero), UIReason.Range, radii).Map(_ => new Corners(radii));
@@ -170,6 +173,7 @@ public closed record PathEffect {
         public Seq<float> Rhythm { get; }
         public float Drift { get; init; }
 
+        [MethodShape]
         public static Fin<Dash> Validated(Seq<float> rhythm)
             => Fault.Unless(rhythm.Count >= 2 && int.IsEvenInteger(rhythm.Count) && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f) && rhythm.Exists(static beat => beat > 0f),
                 UIReason.Range, rhythm).Map(_ => new Dash(rhythm));

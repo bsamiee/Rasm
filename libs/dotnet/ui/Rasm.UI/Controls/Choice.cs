@@ -31,7 +31,9 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
             Chosen<T>.Many { Values: var many } => many,
         };
 
-    public override View Drawn(Context context) {
+    public override View Drawn(Context context) => (this with { Face = value => Face(value).In(context.Format.Culture) }).Laid(context);
+
+    private View Laid(Context context) {
         Bound held = Held;
         Seq<(Key Key, T Item)> offered = Offered.IfNone(() => Choices).Map((item, index) => (Key: new Key.Ordinal((uint)index).Under(held.Key), Item: item)).Strict();
         HashMap<T, Key> keyed = toHashMap(offered.Map(static entry => (entry.Item, entry.Key)));
@@ -48,7 +50,7 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
         (Choice<T> Choice, Part.Choose Choose, Seq<(Key Key, T Item)> Offered, HashMap<T, Key> Keyed, Context Context) shown = (this, choose, offered, keyed, context);
         View drawn = Value switch {
             Chosen<T>.Many { Values: var many } when Form.Exists(static form => form == ControlForm.Tokens)
-                => new Tokens<T>(Controls.Form.Focused(many, many.Key, many.Name, static set => Some(toSeq(set)), static (_, listed) => toHashSet(listed))) {
+                => new Tokens<T>(many.Focused(static set => Some(toSeq(set)), static (_, listed) => toHashSet(listed))) {
                     Offered = Some(offered.Map(static entry => entry.Item)),
                     Face = Face,
                 },
@@ -109,11 +111,12 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
             new Flex(PhysicalAxis.Horizontal,
                 choose.Selection.Bind(static bound => bound.Value).Map(chosen => offered.Filter(entry => chosen.Holds(entry.Key)).Map(static entry => entry.Item)).Filter(static chosen => !chosen.IsEmpty).Match(
                     Some: chosen => chosen.Count switch {
-                        1 => chosen.Head.Map(Faced).IfNone(Reading.Dash),
+                        1 => chosen.Head.Map(Faced).IfNone(Bound.Blank),
                         _ => new Text(context.Format.Culture.TextInfo.Listed(chosen.Map(value => Face(value).Name))) { Role = TypeRole.Body, Layout = new() { MaxLines = 1 } },
                     },
-                    None: static () => Reading.Dash) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
+                    None: static () => Bound.Blank) with { BoxSizing = BoxSizing.Content with { Width = Sizing.Fill } },
                 new Layers { Style = new(StyleRole.Chevron) { States = [StyleState.Chosen] } }) {
+                Align = UnitPoint.Leading,
                 Style = new(StyleRole.Button),
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             },
@@ -175,17 +178,15 @@ public sealed record Choice<T>(Chosen<T> Value) : View.Component where T : notnu
             Chosen<T>.One or Chosen<T>.Many => StateShape.Of<T>() switch {
                 StateShape.Choice { Items: var items } => toSeq(items.Map(static item => item.Item).OfType<T>()),
                 StateShape.Cases { Instances: var instances } => toSeq(instances.OfType<T>()),
-                StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe => [],
+                StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
             },
         };
 
     private Bound<Selection> Selected(HashMap<T, Key> keyed, HashMap<Key, T> valued)
         => Value switch {
-            Chosen<T>.One { Value: var one } => Controls.Form.Focused(one, one.Key, one.Name,
-                value => Some<Selection>(new Selection.One(keyed.Find(value))),
+            Chosen<T>.One { Value: var one } => one.Focused(value => Some<Selection>(new Selection.One(keyed.Find(value))),
                 (_, chosen) => chosen.Lead.Bind(valued.Find).ToFin(Fault.Of(UIReason.Missing, chosen))),
-            Chosen<T>.Many { Values: var many } => Controls.Form.Focused(many, many.Key, many.Name,
-                values => Some<Selection>(new Selection.Many(toHashSet(toSeq(values).Choose(keyed.Find)))),
+            Chosen<T>.Many { Values: var many } => many.Focused(values => Some<Selection>(new Selection.Many(toHashSet(toSeq(values).Choose(keyed.Find)))),
                 (_, chosen) => toHashSet(valued.Filter((key, _) => chosen.Holds(key)).Values)),
         };
 }
@@ -206,7 +207,7 @@ public sealed record Toggle(Bound<bool> Value) : View.Component {
 
     public override View Drawn(Context context) {
         Check check = Check.Of(Value.Value);
-        HashSet<StyleState> states = toHashSet(check.State.ToSeq()).Union(Reading.Marks(Value)).Union(Value.Settable ? [] : [StyleState.Disabled]);
+        HashSet<StyleState> states = toHashSet(check.State.ToSeq()).Union(Value.Marks).Union(Value.Settable ? [] : [StyleState.Disabled]);
         (Seq<View> Face, StyleRole Role, AccessRole Spoken) shown = Form.SwitchPartially(
             (Toggle: this, Check: check, States: states),
             @default: static (held, _) => (held.Toggle.Content.Add(new Layers(

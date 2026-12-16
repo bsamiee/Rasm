@@ -45,6 +45,7 @@ public sealed partial class AxisRange : IInterpolated<AxisRange> {
 
     public Option<AxisRange> Shifted(float delta) => Validated(From + delta, To + delta).ToOption();
 
+    [MethodShape]
     public static Fin<AxisRange> Validated(float from, float to)
         => Fault.Unless(float.IsFinite(from) && float.IsFinite(to) && float.IsFinite(to - from) && from.CompareTo(to) is not 0, UIReason.Range, (from, to)).Map(_ => new AxisRange(from, to));
 
@@ -56,6 +57,7 @@ public sealed partial class AxisRange : IInterpolated<AxisRange> {
 public closed record Axis : IInterpolated<Axis> {
     private const float Resolution = 0.01f;
     private const float Tolerance = 1e-4f;
+    private const float Beyond = 1e3f;
     private const double Densest = 1e6d;
     internal const int Pocket = 16;
 
@@ -132,8 +134,8 @@ public closed record Axis : IInterpolated<Axis> {
 
     internal static float Bounded(float fraction)
         => fraction switch {
-            float.PositiveInfinity => 1e3f,
-            float.NegativeInfinity => -1e3f,
+            float.PositiveInfinity => Beyond,
+            float.NegativeInfinity => -Beyond,
             _ => fraction,
         };
 
@@ -282,6 +284,7 @@ public closed record Axis : IInterpolated<Axis> {
 
         public float Base { get; }
 
+        [MethodShape]
         public static Fin<Log> Validated(AxisRange domain, float @base)
             => Fault.Unless(domain.Low > 0f && @base > 1f && float.IsFinite(@base), UIReason.Range, (domain, @base)).Map(_ => new Log(domain, @base));
 
@@ -343,6 +346,7 @@ public closed record Axis : IInterpolated<Axis> {
         public DateTimeZone Zone { get; }
         public IsoDayOfWeek WeekStart { get; init; } = IsoDayOfWeek.Monday;
 
+        [MethodShape]
         public static Fin<Time> Validated(AxisRange domain, Instant origin, DateTimeZone zone)
             => Fault.Unless(domain.Low - Margin >= (Instant.MinValue - origin).TotalSeconds && domain.High + Margin <= (Instant.MaxValue - origin).TotalSeconds, UIReason.Range, (domain, origin))
                 .Map(_ => new Time(domain, origin, zone));
@@ -406,6 +410,7 @@ public closed record Axis : IInterpolated<Axis> {
         public Seq<string> Labels { get; }
         public Fraction Padding { get; }
 
+        [MethodShape]
         public static Fin<Band> Validated(Seq<string> labels, Fraction padding) => AxisRange.Validated(-0.5f, labels.Count - 0.5f).Map(domain => new Band(domain, labels, padding));
 
         public static Func<Reach, Fin<Axis>> Over(Seq<string> labels, Fraction padding) => _ => Validated(labels, padding).Map(static band => (Axis)band);

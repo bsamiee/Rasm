@@ -38,7 +38,7 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
             Domain<Unicolour>.Any or Domain<Unicolour>.Measured or Domain<Unicolour>.Text or Domain<Unicolour>.File => [],
         });
         Option<Unicolour> shown = Value.Value || Value.Default;
-        View face = Value.Value.Map(Patch).IfNone(Reading.Dash) with {
+        View face = Value.Value.Map(Patch).IfNone(Bound.Blank) with {
             Behavior = Behavior.None with {
                 Lift = Value.Value.Map(color => Lift.Of(_ => new Transfer.Color(color))),
                 Drop = Value.Settable ? Some(Drop.Of<Transfer.Color>((dropped, _, _) => Value.Write(EditPhase.Commit, dropped.Value))) : None,
@@ -87,9 +87,12 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
                     static (held, alpha) => Colored(Hue(held), held.Hsb.S, held.Hsb.B, alpha),
                     Spread(new ColorValue.Fixed(Colored(hue, color.Hsb.S, color.Hsb.B, 0d)), new ColorValue.Fixed(Colored(hue, color.Hsb.S, color.Hsb.B, 1d)), PhysicalAxis.Horizontal)))
                 : [])
-            + Seq<View>(new TextField(Controls.Form.Focused(Value, new Key.Named(nameof(Hex)).Under(Value.Key), nameof(Hex), static held => Some(Hex(held)), static (_, typed) => Optional(Css.FromName(typed)).Match(
+            + Seq<View>(new TextField(Value.Focused(static held => Some(Hex(held)), static (_, typed) => Optional(Css.FromName(typed)).Match(
                 Some: static named => named,
-                None: () => Try.lift(() => new Unicolour(typed)).Run().MapFail(error => Fault.Of(UIReason.Unreadable, typed, inner: error))))) {
+                None: () => Try.lift(() => new Unicolour(typed)).Run().MapFail(error => Fault.Of(UIReason.Unreadable, typed, inner: error)))) with {
+                Key = new Key.Named(nameof(Hex)).Under(Value.Key),
+                Name = nameof(Hex),
+            }) {
                 Form = ControlForm.Code,
             })
             + (offered.IsEmpty ? [] : Seq<View>(this with { Form = ControlForm.Swatches, Swatches = offered }))) {
@@ -112,7 +115,9 @@ public sealed record ColorBar(Bound<Unicolour> Value) : View.Component {
         };
 
     private Bar<double> Channel(string name, Scale scale, Func<Unicolour, double> read, Func<Unicolour, double, Unicolour> write, Material ground)
-        => new(Controls.Form.Focused(Value, new Key.Named(name).Under(Value.Key), name, held => Some(read(held)), (held, channel) => write(held, channel)) with {
+        => new(Value.Focused(held => Some(read(held)), (held, channel) => write(held, channel)) with {
+            Key = new Key.Named(name).Under(Value.Key),
+            Name = name,
             Domain = new Domain<double>.Measured(scale),
         }) {
             Filled = false,
@@ -149,7 +154,7 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
         View bar = Value.Value.Map(ramp => new Part.Drag<ColorRamp>(Value, Grips.Ramp) {
             Chosen = Chosen,
             Face = (key, _) => Stopped(key),
-        }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(ramp))).IfNone(Reading.Dash) with {
+        }.Drawn(PlotPlane.Track.Unit(PhysicalAxis.Horizontal), Painted(ramp))).IfNone(Bound.Blank) with {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
         return new Flex(PhysicalAxis.Horizontal, Seq(bar) + (offered.IsEmpty ? [] : Seq<View>(new Choice<ColorRamp>(new Chosen<ColorRamp>.One(Value)) {
@@ -160,7 +165,7 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
             },
         }))) {
             Gap = Gap.Row,
-            Style = new(StyleRole.Field) { States = Reading.Marks(Value) },
+            Style = new(StyleRole.Field) { States = Value.Marks },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = Value.Name, Help = Value.Help },
         };
@@ -169,9 +174,9 @@ public sealed record RampBar(Bound<ColorRamp> Value) : View.Component {
     private Opening Stopped(Key key)
         => new(
             new Layers { Style = new(StyleRole.Stop) { States = Chosen.Bind(static chosen => chosen.Value).Exists(held => held.Holds(key)) ? [StyleState.Chosen] : [] } },
-            new Lazy<View>(() => new ColorBar(Form.Focused(Value, key.Under(Value.Key), Value.Name,
+            new Lazy<View>(() => new ColorBar(Value.Focused(
                 ramp => ramp.Stops.At(key).Bind(static stop => stop.Color.Literal),
-                (ramp, color) => ramp.WithStops(ramp.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = new ColorValue.Fixed(color) } : stop)))) {
+                (ramp, color) => ramp.WithStops(ramp.Stops.Map((stop, index) => Grips.Keyed(index) == key ? stop with { Color = new ColorValue.Fixed(color) } : stop))) with { Key = key.Under(Value.Key) }) {
                 Form = ControlForm.Wheel,
             })) {
             Trigger = new Trigger.Press(),
@@ -197,16 +202,16 @@ public sealed record CurveBar(Bound<ToneCurve> Value) : View.Component {
             + toSeq(PhysicalAxis.Items).Map(static along => (View)new Mark(new Figure.Grid(along)) { Style = new(StyleRole.Grid) })
             + (Plane.X == Plane.Y ? Seq<View>(new Mark(new Figure.Path([new Vector2(Plane.X.Domain.From), new Vector2(Plane.X.Domain.To)])) { Style = new(StyleRole.GridFine) }) : [])
             + References.Map(reference => (View)new Mark(new Figure.Graph(Plane.X.Domain, input => (float)reference(input))) { Style = new(StyleRole.Trace) })
-            + Seq<View>(Graphed(curve)))).IfNone(Reading.Dash) with {
-            Style = new(StyleRole.Well) { States = Reading.Marks(Value) },
+            + Seq<View>(Graphed(curve)))).IfNone(Bound.Blank) with {
+            Style = new(StyleRole.Well) { States = Value.Marks },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Unit },
             Spoken = Accessible.Derived with { Role = AccessRole.Group },
         };
         View drawn = Form == ControlForm.Pad
             ? editor
             : new Opening(Value.Value.Map(curve => (View)new Plotted(Plane, new Pinned(Plane.Center, Graphed(curve))) {
-                Style = new(StyleRole.Field) { States = Reading.Marks(Value) },
-            }).IfNone(Reading.Dash), new Lazy<View>(() => editor)) {
+                Style = new(StyleRole.Field) { States = Value.Marks },
+            }).IfNone(Bound.Blank), new Lazy<View>(() => editor)) {
                 Trigger = new Trigger.Press(),
             };
         return drawn with {

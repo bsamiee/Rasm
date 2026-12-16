@@ -349,6 +349,7 @@ public sealed record StyleSheet(HashMap<StyleRole, ViewStyle> Styles) : Monoid<S
             Lengths = [(StyleLength.Extent, s_control), (StyleLength.Inset, Gap.Cell), (StyleLength.Gap, Gap.Cell)],
             States = s_tones + s_picked + s_edits + s_signaled + s_reached,
         }),
+        (StyleRole.FieldRow, ViewStyle.Unpainted with { States = s_reached }),
         (StyleRole.Cell, new ViewStyle {
             Fills = Seq<Material>(),
             Type = TypeRole.Value,

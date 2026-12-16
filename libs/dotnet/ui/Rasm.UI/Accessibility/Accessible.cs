@@ -27,7 +27,7 @@ public sealed record Accessible : Monoid<Accessible> {
     public required Option<AccessValue> Value { get; init; }
     public required Option<bool> Expanded { get; init; }
     public required Option<PhysicalAxis> Orientation { get; init; }
-    public required Option<bool> Interrupts { get; init; }
+    public required AccessLive Live { get; init; } = AccessLive.Inherited;
     public required Option<ChartDescription> Chart { get; init; }
 
     public Accessible Combine(Accessible rhs)
@@ -39,7 +39,7 @@ public sealed record Accessible : Monoid<Accessible> {
             Value = Value | rhs.Value,
             Expanded = Expanded | rhs.Expanded,
             Orientation = Orientation | rhs.Orientation,
-            Interrupts = Interrupts | rhs.Interrupts,
+            Live = Live | rhs.Live,
             Chart = Chart | rhs.Chart,
         };
 
@@ -123,6 +123,12 @@ public closed record AccessValue {
             Point { Plane: var plane, At: var at } => plane.Spoken(at, format),
         };
 
+    public Option<Ranged> Range
+        => this switch {
+            Ranged ranged => Some(ranged),
+            Text or Point => Option<Ranged>.None,
+        };
+
     public sealed record Text(string Value) : AccessValue;
 
     public sealed record Ranged(double Value, double Min, double Max) : AccessValue {
@@ -132,6 +138,18 @@ public closed record AccessValue {
     }
 
     public sealed record Point(PlotPlane Plane, Vector2 At) : AccessValue;
+}
+
+[SmartEnum]
+public sealed partial class AccessLive {
+    public static readonly AccessLive Inherited = new(announces: false, interrupts: false);
+    public static readonly AccessLive Polite = new(announces: true, interrupts: false);
+    public static readonly AccessLive Assertive = new(announces: true, interrupts: true);
+
+    public bool Announces { get; }
+    public bool Interrupts { get; }
+
+    public static AccessLive operator |(AccessLive left, AccessLive right) => left.Announces ? left : right;
 }
 
 [SmartEnum]

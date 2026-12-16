@@ -64,14 +64,14 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
             Bound<LocalDate> date => Daily(date, system, context),
             Bound<LocalTime> time => Dated(time, LocalTimePattern.Create("T", culture), s_times, context),
             Bound<LocalDateTime> moment => Dated(
-                Controls.Form.Focused(moment, moment.Key, moment.Name, held => Some(held.WithCalendar(system)), static (held, shown) => shown.WithCalendar(held.Calendar)),
+                moment.Focused(held => Some(held.WithCalendar(system)), static (held, shown) => shown.WithCalendar(held.Calendar)),
                 LocalDateTimePattern.Create("G", culture),
                 s_moments,
                 context),
             Bound<DateInterval> interval => new Flex(PhysicalAxis.Horizontal,
-                Daily(Controls.Form.Focused(interval, new Key.Named(nameof(DateInterval.Start)).Under(interval.Key), interval.Name, static held => Some(held.Start), static (held, start) => Spanned(start, held.End)), system, context),
+                Daily(interval.Focused(static held => Some(held.Start), static (held, start) => Spanned(start, held.End)) with { Key = new Key.Named(nameof(DateInterval.Start)).Under(interval.Key) }, system, context),
                 new Layers { Style = new(StyleRole.Chevron) },
-                Daily(Controls.Form.Focused(interval, new Key.Named(nameof(DateInterval.End)).Under(interval.Key), interval.Name, static held => Some(held.End), static (held, end) => Spanned(held.Start, end)), system, context)) {
+                Daily(interval.Focused(static held => Some(held.End), static (held, end) => Spanned(held.Start, end)) with { Key = new Key.Named(nameof(DateInterval.End)).Under(interval.Key) }, system, context)) {
                 Align = UnitPoint.Center,
             },
             _ => new Reading<T>(Value).Drawn(context),
@@ -81,13 +81,13 @@ public sealed record DateField<T>(Bound<T> Value) : View.Component where T : not
 
     private View Daily(Bound<LocalDate> date, CalendarSystem system, Context context)
         => Dated(
-            Controls.Form.Focused(date, date.Key, date.Name, held => Some(held.WithCalendar(system)), static (held, shown) => shown.WithCalendar(held.Calendar)),
+            date.Focused(held => Some(held.WithCalendar(system)), static (held, shown) => shown.WithCalendar(held.Calendar)),
             LocalDatePattern.Create("d", context.Format.Culture),
             s_dates,
             context);
 
     private View Dated<TDate>(Bound<TDate> bound, IPattern<TDate> pattern, Clock<TDate> clock, Context context) where TDate : notnull {
-        View entry = new TextField(Controls.Form.Focused(bound, bound.Key, bound.Name, held => Some(pattern.Format(held)), (_, typed) => pattern.Parse(typed) switch {
+        View entry = new TextField(bound.Focused(held => Some(pattern.Format(held)), (_, typed) => pattern.Parse(typed) switch {
             { Success: true } parsed => parsed.Value,
             var failed => Fault.Of(UIReason.Unreadable, typed, inner: Error.New(failed.Exception)),
         }));

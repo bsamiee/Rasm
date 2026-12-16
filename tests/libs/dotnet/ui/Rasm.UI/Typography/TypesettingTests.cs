@@ -94,6 +94,46 @@ public sealed class TypesettingTests {
     }
 
     [Fact]
+    public void CaretCountsCodePointsPastAnAstralCharacter() {
+        using Shaping shaping = new();
+        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
+        Cascade cascade = Cascade.Root(theme, theme.Over(Tier.Panel, None), Tier.Panel);
+
+        Typeset set = Composed(shaping, cascade, new View.Text(["\U0001F600ab"]), CultureInfo.InvariantCulture).At(float.PositiveInfinity);
+        Seq<float> carets = Seq(0, 2, 3, 4).Map(index => set.Caret(index).Left).Strict();
+
+        Assert.True(carets.Zip(carets.Tail).ForAll(static pair => pair.First < pair.Second));
+        Assert.Equal(set.Size.Width, carets[3], precision: 1);
+    }
+
+    [Fact]
+    public void CaretSitsOnTheWrappedLineHoldingItsIndex() {
+        using Shaping shaping = new();
+        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
+        Cascade cascade = Cascade.Root(theme, theme.Over(Tier.Panel, None), Tier.Panel);
+        string written = "alpha beta gamma delta epsilon zeta";
+
+        Typeset set = Composed(shaping, cascade, new View.Text([written]), CultureInfo.InvariantCulture).At(60f);
+
+        Assert.True(set.Lines.Count > 1);
+        Assert.Equal(set.Lines.Last.Map(static line => line.Y).IfNone(float.NaN), set.Caret(written.Length).Top);
+    }
+
+    [Fact]
+    public void NumberInsideArabicInsideEnglishReadsInVisualOrder() {
+        using Shaping shaping = new();
+        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
+        Cascade cascade = Cascade.Root(theme, theme.Over(Tier.Panel, None), Tier.Panel);
+
+        Typeset set = Composed(shaping, cascade, new View.Text(["abc \u0645\u0631\u062D\u0628\u0627 123 \u0639\u0627\u0644\u0645 def"]), CultureInfo.InvariantCulture)
+            .At(float.PositiveInfinity);
+        Typeset.Line line = Assert.Single(set.Lines);
+        Seq<float> placed = Seq(0, 14, 10, 4, 19).Map(point => line.Runs.Find(held => point >= held.Run.Text.Start && point < held.Run.End).Map(static held => held.X).IfNone(float.NaN)).Strict();
+
+        Assert.True(placed.Zip(placed.Tail).ForAll(static pair => pair.First < pair.Second));
+    }
+
+    [Fact]
     public void PasswordMaskCountsGraphemeClustersAndOutlineAndAlongDrawText() {
         using Shaping shaping = new();
         SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));

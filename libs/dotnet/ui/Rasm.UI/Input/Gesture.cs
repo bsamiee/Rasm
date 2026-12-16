@@ -53,6 +53,10 @@ internal closed record Gesture {
     }
 
     internal sealed record Scroll(SKPoint At, Vector2 Delta) : Gesture {
+        internal bool IsDirectionInvertedFromDevice { get; init; }
+
+        internal Vector2 DeviceDelta => IsDirectionInvertedFromDevice ? -Delta : Delta;
+
         internal PhysicalAxis Along
             => (float.Abs(Delta.X) > float.Abs(Delta.Y)) switch {
                 true => PhysicalAxis.Horizontal,

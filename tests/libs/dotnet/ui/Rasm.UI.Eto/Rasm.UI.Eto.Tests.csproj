@@ -9,13 +9,6 @@
         <TestHost>appkit</TestHost>
     </PropertyGroup>
 
-    <PropertyGroup Label="Testing" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
-        <EnableMSTestRunner>true</EnableMSTestRunner>
-        <MSTestAnalysisMode>All</MSTestAnalysisMode>
-        <GenerateTestingPlatformEntryPoint>false</GenerateTestingPlatformEntryPoint>
-        <GenerateTestingPlatformApplicationHelper>true</GenerateTestingPlatformApplicationHelper>
-    </PropertyGroup>
-
     <Import Project="$(RepositoryRoot)tests/support/dotnet/MacOSHost/MacOSHost.props" />
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
@@ -41,9 +34,16 @@
         <Reference Include="$(PkgRhinoCommon)/lib/net8.0/Eto.dll" Private="false" />
     </ItemGroup>
 
+    <!-- Rasm.UI.Eto compiles against WindowsBase 10 from the Windows desktop pack, which collides with the app framework's WindowsBase 4 facade (MSB3277), and the app registrar resolves the WPF base types of the UI Automation peers it scans, which macOS never loads -->
+    <ItemGroup Label="Platform References" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
+        <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" AdditionalReference="true" />
+        <_WpfPeerBase Include="PresentationCore;PresentationFramework;System.Xaml;UIAutomationProvider;UIAutomationTypes" />
+        <Reference Include="$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/WindowsBase.dll" Private="false" />
+        <Reference Include="@(_WpfPeerBase->'$(PkgMicrosoft_WindowsDesktop_App_Ref)/ref/$(RepoTargetFramework)/%(Identity).dll')" />
+    </ItemGroup>
+
     <ItemGroup Label="Testing" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
-        <PackageReference Include="MSTest.TestAdapter;MSTest.TestFramework" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects" Condition="'$(NETCoreSdkRuntimeIdentifier)' == 'osx-arm64'">

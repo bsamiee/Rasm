@@ -2,6 +2,7 @@ using System.Numerics;
 using Rasm.UI.Rendering;
 using Rasm.UI.Styling;
 using SkiaSharp;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.UI.Media;
@@ -88,6 +89,7 @@ public closed record Filter {
         public FilterFunction Function { get; }
         public float Amount { get; }
 
+        [MethodShape]
         public static Fin<Css> Validated(FilterFunction function, float amount)
             => Fault.Unless(function.Accepts(amount), UIReason.Range, amount).Map(_ => new Css(function, amount));
 
@@ -102,13 +104,20 @@ public closed record Filter {
                 .Using(displacement => SKImageFilter.CreateDisplacementMapEffect(SKColorChannel.R, SKColorChannel.G, Scale, displacement, input)));
     }
 
-    public sealed record Lit(SKPoint3 Direction, ColorValue Light, float SurfaceScale, float Strength) : Filter {
-        public Option<float> Shine { get; init; }
-
+    public sealed record Lit(LightSource Source, Reflection Surface, ColorValue Color, float SurfaceScale) : Filter {
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input)
-            => target.Resolve(Light).Map(light => Shine.Match(
-                Some: shine => SKImageFilter.CreateDistantLitSpecular(Direction, (SKColor)light, SurfaceScale, Strength, shine, input),
-                None: () => SKImageFilter.CreateDistantLitDiffuse(Direction, (SKColor)light, SurfaceScale, Strength, input)));
+            => target.Resolve(Color).Map(resolved => (Source, Surface, (SKColor)resolved) switch {
+                (LightSource.Distant distant, Reflection.Diffuse diffuse, var color) => SKImageFilter.CreateDistantLitDiffuse(distant.Direction, color, SurfaceScale, diffuse.Constant, input),
+                (LightSource.Distant distant, Reflection.Specular specular, var color)
+                    => SKImageFilter.CreateDistantLitSpecular(distant.Direction, color, SurfaceScale, specular.Constant, specular.Shininess, input),
+                (LightSource.Point point, Reflection.Diffuse diffuse, var color) => SKImageFilter.CreatePointLitDiffuse(point.Position, color, SurfaceScale, diffuse.Constant, input),
+                (LightSource.Point point, Reflection.Specular specular, var color)
+                    => SKImageFilter.CreatePointLitSpecular(point.Position, color, SurfaceScale, specular.Constant, specular.Shininess, input),
+                (LightSource.Spot spot, Reflection.Diffuse diffuse, var color)
+                    => SKImageFilter.CreateSpotLitDiffuse(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, color, SurfaceScale, diffuse.Constant, input),
+                (LightSource.Spot spot, Reflection.Specular specular, var color)
+                    => SKImageFilter.CreateSpotLitSpecular(spot.Position, spot.Target, spot.Falloff, (float)spot.Cone.Degrees, color, SurfaceScale, specular.Constant, specular.Shininess, input),
+            });
     }
 
     public sealed record Magnify(float Zoom, float Inset) : Filter {
@@ -124,6 +133,7 @@ public closed record Filter {
         public float Gain { get; }
         public float Bias { get; }
 
+        [MethodShape]
         public static Fin<Convolve> Validated(SKSizeI size, Seq<float> kernel, float gain, float bias)
             => Fault.Unless(size is { Width: > 0, Height: > 0 } && kernel.Count == Math.BigMul(size.Width, size.Height), UIReason.Range, (size, kernel.Count))
                 .Map(_ => new Convolve(size, kernel, gain, bias));
@@ -139,6 +149,7 @@ public closed record Filter {
 
         internal override PaintInputs Inputs => _effect.Inputs;
 
+        [MethodShape]
         public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default, HashMap<string, Material> children = default)
             => RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, sksl, colors, lengths, children).Map(static effect => new Effect(effect));
 
@@ -150,6 +161,23 @@ public closed record Filter {
     public sealed record ColorFilter(SKColorFilter Source) : Filter {
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input) => SKImageFilter.CreateColorFilter(Source, input);
     }
+}
+
+public closed record LightSource {
+    public sealed record Distant(Angle Azimuth, Angle Elevation) : LightSource {
+        internal SKPoint3 Direction
+            => new((float)(double.Cos(Azimuth.Radians) * double.Cos(Elevation.Radians)), (float)(double.Sin(Azimuth.Radians) * double.Cos(Elevation.Radians)), (float)double.Sin(Elevation.Radians));
+    }
+
+    public sealed record Point(SKPoint3 Position) : LightSource;
+
+    public sealed record Spot(SKPoint3 Position, SKPoint3 Target, float Falloff, Angle Cone) : LightSource;
+}
+
+public closed record Reflection {
+    public sealed record Diffuse(float Constant) : Reflection;
+
+    public sealed record Specular(float Constant, float Shininess) : Reflection;
 }
 
 public sealed record Shadow(ColorValue Color, float Blur) {

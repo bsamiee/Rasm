@@ -59,6 +59,17 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
                 _ => None,
             };
 
+    internal SKRect Caret(int index) {
+        int point = Source.CharacterToCodePointIndex(index);
+        return (Lines.Find(line => point < line.End) || Lines.Last).Map(line => SKRect.Create(
+                (line.Runs.Find(held => held.Run.Kind is not FontRunKind.Ellipsis && point >= held.Run.Text.Start && point < held.Run.End)
+                    || line.Runs.Find(held => held.Run.Kind is not FontRunKind.Ellipsis && point == held.Run.End))
+                .Map(held => held.X + held.Run.Caret(point))
+                .IfNone(() => Paragraph.Lean * float.Max(0f, Size.Width - line.Width)),
+                line.Y, 0f, line.Metrics.Height))
+            .IfNone(SKRect.Empty);
+    }
+
     internal HitTestResult HitTest(SKPoint at)
         => (from row in toSeq(Lines.AsEnumerable().Index().TakeUntil(row => at.Y < row.Item.Y + row.Item.Metrics.Height)).Last
             let line = row.Item

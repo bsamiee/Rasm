@@ -141,6 +141,32 @@ public sealed class PartTests {
         Assert.True(Latest(moves, Initial) > 50f);
     }
 
+    [Fact]
+    public void PartDragStepsWithTheDeviceDirectionWhenScrollingIsInverted() {
+        using Shaping shaping = new();
+        const float Initial = 20f;
+        Key track = new Key.Named("track");
+        PlotPlane.Track plane = new(PhysicalAxis.Horizontal, new Axis.Linear(new AxisRange(0f, 100f)));
+        float Stepped(InputEvent.Scroll scroll) {
+            Atom<Seq<Edit<float>>> moves = Atom(Seq<Edit<float>>());
+            Mount mount = Mounted(shaping, new View.Flex(PhysicalAxis.Vertical,
+                new Part.Drag<float>(new Bound<float>(new Key.Named("value"), "Value", Some(Initial), Observe(moves)) { Settable = true },
+                    Grips.Along(plane, Lens.identity<float>())).Drawn(plane, new View.Layers()) with {
+                    Key = track,
+                    BoxSizing = new BoxSizing(Fixed(200f), Fixed(40f)),
+                    Spoken = Accessible.Derived with { Role = AccessRole.Group },
+                }));
+            SKRect frame = Framed(mount, track);
+            _ = Send(mount, (scroll with { At = new SKPoint(frame.Left + 40f, frame.MidY) }, 10, None));
+            return Latest(moves, Initial) - Initial;
+        }
+
+        float wheel = Stepped(new InputEvent.Scroll(EditPhase.Step, SKPoint.Empty, new Vector2(0f, -120f)));
+        float fingers = Stepped(new InputEvent.Scroll(EditPhase.Step, SKPoint.Empty, new Vector2(0f, 120f)) { IsDirectionInvertedFromDevice = true });
+        Assert.NotEqual(0f, wheel);
+        Assert.Equal(wheel, fingers, 3);
+    }
+
     // --- [GESTURES]
 
     [Fact]

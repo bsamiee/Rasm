@@ -151,7 +151,8 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
         => key => keyed.Find(key).Map(row => (View)new Flex(PhysicalAxis.Horizontal, row.Item.Match(
             Left: group => Lead(row).Add(GroupFace.Map(face => face(group.Key, group.Rows)).IfNone(() => new Flex(PhysicalAxis.Horizontal,
                 new Text(group.Key.Identifier) { Layout = new TextLayout { MaxLines = 1 } },
-                new Text(group.Rows.Count.ToString(context.Format.Culture)) { Style = new(StyleRole.Badge) }) {
+                new Text(group.Rows.Count.ToString(context.Format.Culture)) { Style = new(StyleRole.Badge), Layout = new TextLayout { VerticalAlignment = Fraction.Half } }) {
+                Align = UnitPoint.Leading,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             })),
             Right: datum => gutter(numbers.Find(key))
@@ -186,7 +187,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
 
     private Layers Framed((Column<T> Column, ColumnLayout Layout) held, View content, Option<AccessRole> role, Seq<View> grips)
         => new(Seq(new Layers(), new Flex(PhysicalAxis.Horizontal, content) { Align = new UnitPoint(held.Column.Align, Fraction.Half) }.Grown())
-            + grips.Map(static grip => new Flex(PhysicalAxis.Horizontal, grip) { Align = new UnitPoint(Fraction.MaxValue, Fraction.Half) }.Grown())) {
+            + grips.Map(static grip => new Flex(PhysicalAxis.Horizontal, grip) { Align = UnitPoint.Trailing }.Grown())) {
             Key = held.Column.Key,
             Style = new(StyleRole.Cell),
             BoxSizing = new BoxSizing(Widths.Find(held.Column.Key).Map(width => (Sizing)new Sizing.Fixed(new Metric.Points(width)) { Limits = held.Column.Width.Limits }).IfNone(held.Column.Width), Sizing.Fill) {
@@ -217,7 +218,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
     private Layers Head(Context context, (Column<T> Column, ColumnLayout Layout) held)
         => Framed(held, Sorts.Map(static (entry, rank) => (Entry: entry, Rank: rank)).Find(entry => entry.Entry.Column == held.Column.Key).Match(
             Some: entry => new Flex(PhysicalAxis.Horizontal, Seq(held.Column.Header, new Layers { Style = new(StyleRole.Sorter) { States = Direction(held.Column.Key) } })
-                + (Sorts.Count > 1 ? Seq<View>(new Text((entry.Rank + 1).ToString(context.Format.Culture)) { Style = new(StyleRole.Badge) }) : [])),
+                + (Sorts.Count > 1 ? Seq<View>(new Text((entry.Rank + 1).ToString(context.Format.Culture)) { Style = new(StyleRole.Badge), Layout = new TextLayout { VerticalAlignment = Fraction.Half } }) : [])),
             None: () => held.Column.Header), None, Resizing(context, held.Column).ToSeq()) with {
             Spoken = Accessible.Derived with { Role = AccessRole.GridCell, Label = held.Column.Name },
         };

@@ -1,6 +1,7 @@
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
@@ -45,7 +46,9 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) {
+    public override View Drawn(Context context) => (this with { Face = value => Face(value).In(context.Format.Culture) }).Laid(context);
+
+    private View Laid(Context context) {
         View drawn = Arrangement switch {
             Arrangement.List or Arrangement.Form => Listed(Rows(context, static _ => []), context),
             Arrangement.Outline => Listed(Rows(context, Children.IfNone(static () => static _ => [])), context),
@@ -119,7 +122,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
                 + Faced(context, row.Item.Face, held).Cons(
                     (Children.IsSome ? row.Item.Face.Section.Map(static section => (View)new Text(section) { Role = TypeRole.Note }).ToSeq() : [])
                     + Children.Map(children => children(row.Item.Item).Count).Filter(static count => count > 0)
-                        .Map(count => (View)new Text(count.ToString(context.Format.Culture)) { Style = new(StyleRole.Badge) }).ToSeq()
+                        .Map(count => (View)new Text(count.ToString(context.Format.Culture)) { Style = new(StyleRole.Badge), Layout = new TextLayout { VerticalAlignment = Fraction.Half } }).ToSeq()
                     + row.Item.Face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
                     + row.Item.Face.Value.Map(value => Form.Control(value, held)).ToSeq()
                     + Actioned(row.Item.Face, held)
@@ -128,6 +131,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
                         Behavior = Behavior.None with { Part = new Part.Press(_ => remove) { Delete = remove } },
                         Spoken = Accessible.Derived with { Role = AccessRole.Button },
                     }).ToSeq())) {
+                Align = UnitPoint.Leading,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             })
             + (Opened(row.Key) ? Bodied(row.Item.Face, held, row.Key, Layout, Relaid, Pictures) : [])) {
@@ -142,7 +146,9 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
             + face.Picture.Map(picture => LivePicture.Pictured(picture, Pictures)).ToSeq()
             + Seq<View>(new Text(Find.Marked(face.Name, context.Format.Culture)) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 } })
             + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, Layout = new TextLayout { MaxLines = 1 } }).ToSeq()
-            + face.On.Map(on => Form.Control(on, held)).ToSeq());
+            + face.On.Map(on => Form.Control(on, held)).ToSeq()) {
+            Align = UnitPoint.Leading,
+        };
 
     internal static Seq<View> Bodied(Item<T> face, Snapshot<T> held, Key key, Option<SessionLayout> layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
         Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
@@ -176,7 +182,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
     private View Tabbed(HashMap<Key, T> keyed)
         => Chosen.Map(chosen => (View)new Tabs(Current.Map(Identity), key => keyed.Find(key).Map(item => Face(item)).Map(static face => new Item<Key>(face.Name) {
             Icon = face.Icon, Note = face.Note, Picture = face.Picture, Progress = face.Progress,
-        }).IfNone(() => new Item<Key>(key.Identifier)), Form.Focused(chosen, chosen.Key, chosen.Name, held => held.Lead || Current.Head.Map(Identity),
+        }).IfNone(() => new Item<Key>(key.Identifier)), chosen.Focused(held => held.Lead || Current.Head.Map(Identity),
                 static (_, key) => new Selection.One(Some(key)))) {
             Order = Ordering,
             Content = Some<Func<Key, View>>(key => keyed.Find(key).Bind(item => Bodied(Face(item), Held([item]), key, Layout, Relaid, Pictures).Head).IfNone(() => new Layers())),
@@ -197,11 +203,11 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
             face.Picture.Map(picture => LivePicture.Pictured(picture, pictures)).IfNone(() => new Layers { Style = new(StyleRole.Well) }).Grown(),
             new Flex(PhysicalAxis.Vertical,
                 Seq<View>(new Flex(PhysicalAxis.Horizontal,
-                    shortcut.Map(static key => (View)new Text(key.Spelled) { Style = new(StyleRole.Badge) }).ToSeq()
+                    shortcut.Map(static key => (View)new Text(key.Spelled) { Style = new(StyleRole.Badge), Layout = new TextLayout { VerticalAlignment = Fraction.Half } }).ToSeq()
                     + face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
                     + Seq<View>(new Text(face.Name) { Role = TypeRole.Label, Layout = new TextLayout { MaxLines = 1 } })
                     + face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
-                    + face.On.Map(on => Form.Control(on, held)).ToSeq()))
+                    + face.On.Map(on => Form.Control(on, held)).ToSeq()) { Align = UnitPoint.Leading })
                 + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note }).ToSeq()
                 + face.Value.Map(value => Form.Control(value, held)).ToSeq()
                 + body
@@ -262,7 +268,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
         };
 
     private Bound<Seq<Key>> Ordering
-        => Form.Focused(Items, Items.Key, Items.Name, items => Some(items.Map(Identity)),
+        => Items.Focused(items => Some(items.Map(Identity)),
             (items, keys) => keys.Traverse(key => items.Find(item => Identity(item) == key).ToFin(Fault.Of(UIReason.Missing, key))).As()) with {
             Settable = Items.Settable && (Ordered || Removable),
         };
@@ -298,18 +304,7 @@ public sealed record Elements<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Face, Fun
 
     private Seq<Command<Unit>> Acting(Seq<Command<T>> actions, T item) {
         Snapshot<T> targets = Held(Chosen.Bind(static chosen => chosen.Value).Filter(chosen => chosen.Holds(Identity(item))).Map(chosen => Current.Filter(held => chosen.Holds(Identity(held)))).IfNone([item]));
-        return actions
-            .Bind(action => Strip<T>.Offering(action, targets).IfNone([action]).Choose(static row => row switch {
-                Command<T> command => Some(command),
-                Field<T> or Display<T> or Group<T> => None,
-            }))
-            .Map(command => (Command<Unit>)new Operation<Unit>(_ => Strip<T>.Ran(command, targets).Bind(run => run.ToFin(Fault.Of(UIReason.Missing, command.Key)))) {
-                Name = command.Name,
-                Help = command.Help,
-                Icon = command.Icon,
-                Keys = command.Keys,
-                Emphasis = command.Emphasis,
-            });
+        return Strip<T>.Listed(actions, targets);
     }
 }
 
@@ -321,17 +316,19 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
     public Func<Func<SessionLayout, SessionLayout>, IO<Unit>> Relaid { get; init; } = static _ => IO.pure(unit);
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
 
-    public override View Drawn(Context context) {
+    public override View Drawn(Context context) => (this with { Face = value => Face(value).In(context.Format.Culture) }).Laid(context);
+
+    private View Laid(Context context) {
         int columns = int.Max(1, (int)(context.Width / context.Theme.Points(Tile)));
-        return new Part.Choose(Items.Map(Identity), Chosen).Drawn(member => new Grid(new Tracks(toSeq(Enumerable.Repeat(Sizing.Fill, columns))), [Items.Map(item => member(Placed(item, columns), Identity(item)))]) {
+        return new Part.Choose(Items.Map(Identity), Chosen).Drawn(member => new Grid(new Tracks(toSeq(Enumerable.Repeat(Sizing.Fill, columns))), [Items.Map(item => member(Placed(item, columns, context.Format), Identity(item)))]) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         });
     }
 
-    private View Placed(T item, int columns) {
+    private View Placed(T item, int columns, QuantityFormat format) {
         Item<T> face = Face(item);
         Key key = Identity(item);
-        Snapshot<T> held = new([item], (_, _) => IO.fail<Unit>(Fault.Of(UIReason.Derived, key)));
+        Snapshot<T> held = new([item], (_, _) => IO.fail<Unit>(Fault.Of(UIReason.Derived, key))) { Format = format };
         CellSpan wanted = Span(item);
         CellSpan span = new(int.Clamp(wanted.Columns, 1, columns), int.Max(1, wanted.Rows));
         return Elements<T>.Card(face, held, Elements<T>.Bodied(face, held, key, Layout, Relaid, Pictures), None, Pictures) with {

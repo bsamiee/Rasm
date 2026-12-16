@@ -264,9 +264,11 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
         internal SKRect World { get; }
 
+        [MethodShape(Name = "Placed")]
         public static Fin<Mapped> Validated(Axis x, Axis y, Func<Vector2, Vector2> place, Func<Vector2, Vector2> unplace, Func<AxisRange, AxisRange, SKRect> bounds)
             => Bounded(x, y, Each(place), Each(unplace), bounds);
 
+        [MethodShape(Name = "Geographic")]
         public static Fin<Mapped> Validated(Axis longitude, Axis latitude, MathTransform projection, Func<AxisRange, AxisRange, SKRect> bounds)
             => Bounded(longitude, latitude, Transformed(projection), Transformed(projection.Inverse()), bounds);
 

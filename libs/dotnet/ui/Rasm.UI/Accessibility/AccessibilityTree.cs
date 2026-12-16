@@ -14,6 +14,12 @@ namespace Rasm.UI.Accessibility;
 
 public sealed record AccessibilityNode(Key Key, AccessRole Role, Accessible Spoken, Seq<Act> Actions, Phase Phase, SKRect Frame, Seq<AccessibilityNode> Children) {
     internal Seq<Key> Path { get; init; }
+
+    public Option<string> Accelerator => Spoken.Shortcut.Map(static shortcut => shortcut.Spelled);
+
+    public bool Secret(Option<TextSession> entering) => entering.Exists(session => session.Rules.Secret && session.Field == Key);
+
+    public Option<AccessValue> Value(Option<TextSession> entering) => Spoken.Value.Filter(_ => !Secret(entering));
 }
 
 public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFormat Format) {
@@ -22,6 +28,8 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
     public Seq<AccessibilityNode> Flattened => Roots.Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static node => node.Children)));
 
     public Option<AccessibilityNode> Find(Key key) => Flattened.Find(node => node.Key == key);
+
+    public HashMap<Key, AccessibilityNode> Parents => toHashMap(Flattened.Bind(static node => node.Children.Map(child => (child.Key, node))));
 
     // --- [PROJECTION]
 
@@ -53,7 +61,7 @@ public sealed partial class ElementChange {
 }
 
 public closed record AccessibilityNotice {
-    public sealed record Announced(Key Element, string Text, bool Interrupts) : AccessibilityNotice;
+    public sealed record Announced(Key Element, string Text, AccessLive Live) : AccessibilityNotice;
 
     public sealed record Changed(Key Element, ElementChange Change) : AccessibilityNotice;
 
@@ -75,11 +83,9 @@ public closed record AccessibilityNotice {
                 true => Seq<AccessibilityNotice>(new LayoutChanged(pane)),
                 false => [],
             }
-            + shown.Choose(pair =>
-                from interrupts in pair.To.Spoken.Interrupts
-                where pair.From.ForAll(before => before.Spoken.Label != pair.To.Spoken.Label || before.Spoken.Value != pair.To.Spoken.Value)
-                from text in pair.To.Spoken.Spoken(format)
-                select (AccessibilityNotice)new Announced(pair.To.Key, text, interrupts));
+            + shown
+                .Filter(static pair => pair.To.Spoken.Live.Announces && pair.From.ForAll(before => before.Spoken.Label != pair.To.Spoken.Label || before.Spoken.Value != pair.To.Spoken.Value))
+                .Choose(pair => pair.To.Spoken.Spoken(format).Map(text => (AccessibilityNotice)new Announced(pair.To.Key, text, pair.To.Spoken.Live)));
     }
 }
 

@@ -47,6 +47,7 @@ public closed record Material {
 
         internal override PaintInputs Inputs => _effect.Inputs;
 
+        [MethodShape]
         public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default, HashMap<string, Material> children = default)
             => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, sksl, colors, lengths, children).Map(static effect => new Drawn(effect));
 

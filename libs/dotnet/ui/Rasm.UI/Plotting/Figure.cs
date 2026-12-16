@@ -565,6 +565,7 @@ public closed record Figure : IInterpolated<Figure> {
         public int Rows { get; }
         public Samples Values { get; }
 
+        [MethodShape]
         public static Fin<Field> Validated(int columns, int rows, Samples values)
             => Fault.Unless(columns > 0 && rows > 0 && Math.BigMul(columns, rows) == values.Values.Length, UIReason.Range, (columns, rows, values.Values.Length)).Map(_ => new Field(columns, rows, values));
 

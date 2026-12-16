@@ -37,6 +37,12 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
 
     public string Selected => Text[Range.Start..Range.End];
 
+    public Option<int> Caret
+        => (Focus - Anchor) switch {
+            0 => Some(Focus),
+            _ => None,
+        };
+
     public TextSelection Inserted(string text) => Replaced(text, text.Length, None);
 
     public TextSelection Composed(string marked, int caret) => Replaced(marked, int.Clamp(caret, 0, marked.Length), marked.Length is 0 ? None : Some(marked.Length));

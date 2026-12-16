@@ -52,12 +52,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
                         Field<TState> or Command<TState> or Display<TState> => None,
                     })
                     .Add(rows))
-                .Bind(static siblings => Repeated(siblings
-                    .Filter(static row => row switch {
-                        Field<TState> => true,
-                        Command<TState> or Display<TState> or Group<TState> => row.Name.IsSome,
-                    })
-                    .Map(static row => (row.Key, Named(row)))))
+                .Bind(static siblings => Repeated(siblings.Filter(static row => row.Name.IsSome).Map(static row => (row.Key, row.Name))))
             + Placed.Add(Commands)
                 .Bind(Within)
                 .Choose(static row => row switch {
@@ -71,6 +66,13 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
             .Map(_ => this);
 
     // --- [PAGES]
+
+    internal Seq<Row<TState>> Rows
+        => Tools.Map(static Row<TState> (tool) => new Group<TState>([.. Grouped(tool.Groups), .. tool.Actions]) { Name = tool.Name, Icon = tool.Icon, Help = tool.Help, Shown = tool.Shown })
+            + Panes.Map(static Row<TState> (pane) => new Group<TState>([.. pane.Open.ToSeq(), .. Grouped(pane.Groups)]) { Name = pane.Name, Shown = pane.Shown })
+            + Commands;
+
+    internal static Seq<Group<TState>> Grouped(Seq<Group<TState>> groups) => groups.IsEmpty ? Group.Derived<TState>() : groups;
 
     internal Seq<Tool<TState>> Shown(Snapshot<TState> snapshot) => Tools.Filter(tool => snapshot.Targets.Head.Map(tool.Shown).IfNone(noneValue: true));
 
@@ -86,24 +88,18 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
             Group<TState> group => Seq<Row<TState>>(group) + Within(Members(group)),
-            Field<TState> field => Seq<Row<TState>>(field) + Within(field.Read(s_opened).Inner),
+            Field<TState> field => Seq<Row<TState>>(field) + field.Folded.ToSeq().Bind(static group => Within(group.Rows)) + Within(field.Read(s_opened).Inner),
             Command<TState> or Display<TState> => Seq(row),
         });
 
-    private static Seq<Row<TState>> Members(Group<TState> group) => [.. group.Rows, .. group.On.ToSeq(), .. group.Actions];
+    internal static Seq<Row<TState>> Members(Group<TState> group) => [.. group.Rows, .. group.On.ToSeq(), .. group.Actions];
 
-    private static Option<(string Chord, Option<string> Name)> Chorded(Row<TState> row) => row.Keys.Map(keys => (keys.Spelled, Named(row)));
+    private static Option<(string Chord, Option<string> Name)> Chorded(Row<TState> row) => row.Keys.Map(keys => (keys.Spelled, row.Name));
 
     private static Seq<Fin<Unit>> Repeated<TKey>(Seq<(TKey Key, Option<string> Name)> held) where TKey : notnull
         => toSeq(held.GroupBy(static pair => pair.Key))
             .Filter(static same => same.Skip(1).Any())
             .Map(static Fin<Unit> (same) => Fault.Of(UIReason.Repeated, (same.Key, toSeq(same).Choose(static pair => pair.Name).Strict())));
-
-    private static Option<string> Named(Row<TState> row)
-        => row switch {
-            Field<TState> field => field.Name || Some(field.Property.Name),
-            Command<TState> or Display<TState> or Group<TState> => row.Name,
-        };
 
     private sealed record Opened : FieldReader<TState, (StateShape Shape, Seq<Row<TState>> Inner)> {
         public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Field<TState, T> field) => (StateShape.Of<T>(), Seq<Row<TState>>());

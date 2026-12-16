@@ -6,6 +6,20 @@ namespace Rasm.UI.Editing.Quantities;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+public readonly record struct Limit(double At, Option<Error> Refusal = default) {
+    public static Limit Of<TReason>(double at, TReason reason) where TReason : IFaultReason => new(at, Fault.Of(reason, subject: null));
+
+    public static implicit operator Limit(double at) => new(at);
+
+    public static implicit operator double(Limit limit) => limit.At;
+}
+
+public sealed record Landmark(double At, string Name) {
+    public Option<Key> Of { get; init; }
+
+    public string Title => Name is [var first, .. var rest] ? $"{char.ToUpperInvariant(first)}{rest}" : Name;
+}
+
 public sealed record Scale(Dimension Dimension) {
     public static Scale Free { get; } = new(new Dimension.Number());
     public static Scale Count { get; } = new(new Dimension.Number()) { Step = 1d };
@@ -15,52 +29,140 @@ public sealed record Scale(Dimension Dimension) {
 
     public Dimension Dimension { get => field.Stepped(Step); init; } = Dimension;
 
-    public double Low { get; init; } = double.NegativeInfinity;
-    public double High { get; init; } = double.PositiveInfinity;
+    // --- [LIMITS]
+
+    private const double Nearness = 1e-9;
+
+    public Limit Low { get; init; } = double.NegativeInfinity;
+    public Limit High { get; init; } = double.PositiveInfinity;
+    public bool Signed { get; init; }
     public Option<(double Low, double High)> Usual { get; init; }
-    public double Step { get; init; }
-    public double Origin { get; init; }
-    public ScaleCurve Curve { get; init; } = new ScaleCurve.Linear();
-    public Seq<double> Snaps { get; init; }
 
-    internal (double Low, double High) Ends => Usual.IfNone((Low, High));
-
-    private double Span => Curve.Warped(Ends.High) - Curve.Warped(Ends.Low);
-
-    public Scale Within(double low, double high) => this with { Low = low, High = high };
-
-    public Scale Above(double low) => this with { Low = low };
-
-    public double Moved(double value, double share, Gear gear)
-        => Span switch {
-            > 0d and < double.PositiveInfinity and var span => Settled(Curve.Unwarped(Curve.Warped(value) + share * gear.Factor * span), gear),
-            _ => value,
+    private (double Low, double High) Stated
+        => (Curve, Low.At) switch {
+            (ScaleCurve.Periodic { Period: var period }, var start) when double.IsPositiveInfinity(High) => (double.IsFinite(start) ? start : Origin, (double.IsFinite(start) ? start : Origin) + period),
+            (ScaleCurve.Periodic or ScaleCurve.Linear or ScaleCurve.Log or ScaleCurve.SymmetricLog or ScaleCurve.Power, var low) => (Signed ? -High.At : low, High.At),
         };
 
-    public double Nudged(double value, int steps, Gear gear) => Settled(value + steps * Step * gear.Factor, gear);
+    public Scale Within(Limit low, Limit high) => this with { Low = low, High = high };
 
-    public Fraction Share(double value)
-        => Span switch {
-            > 0d and < double.PositiveInfinity and var span => Fraction.Clamped((float)((Curve.Warped(value) - Curve.Warped(Ends.Low)) / span)),
-            _ => Fraction.MinValue,
+    public Scale Above(Limit low) => this with { Low = low };
+
+    public Scale Below(Limit high) => this with { High = high };
+
+    public Option<string> Extent(QuantityFormat format)
+        => (double.IsFinite(Low), double.IsFinite(High)) switch {
+            (true, true) => $"{format.Write(Dimension, Low)} to {format.Write(Dimension, High)}",
+            (true, false) => $"{format.Write(Dimension, Low)} or more",
+            (false, true) => $"{format.Write(Dimension, High)} or less",
+            (false, false) => None,
         };
 
-    private double Settled(double value, Gear gear) => Snapped(Bounded(Quantized(value, Step * gear.Factor)));
+    public (double At, Option<Error> Refusal) Nearest(double value)
+        => Passed(value).Match(
+            Some: limit => (Held(value, limit), limit.Refusal || Some<Error>(Fault.Of(UIReason.Range, value))),
+            None: () => (Bounded(value), Option<Error>.None));
 
-    private double Quantized(double value, double grid)
-        => grid switch {
-            > 0d and < double.PositiveInfinity => Origin + double.Round((value - Origin) / grid, MidpointRounding.ToEven) * grid,
-            _ => value,
+    private Option<Limit> Passed(double value)
+        => (Wraps: Curve is ScaleCurve.Periodic, Size: Sized(value)) switch {
+            (false, var size) when !(size >= Low) && !size.AlmostEqualRelative(Low, Nearness) => Low,
+            (false, var size) when size > High && !size.AlmostEqualRelative(High, Nearness) => High,
+            _ => None,
         };
 
     private double Bounded(double value)
-        => (Curve, Low) switch {
+        => (Curve, Low.At) switch {
             (ScaleCurve.Periodic { Period: > 0d and var period }, > double.NegativeInfinity and var start) => value - period * double.Floor((value - start) / period),
             (ScaleCurve.Periodic { Period: > 0d and var period }, _) => value - period * double.Floor((value - Origin) / period),
-            (ScaleCurve.Periodic or ScaleCurve.Linear or ScaleCurve.Log or ScaleCurve.SymmetricLog or ScaleCurve.Power, _) => double.Min(double.Max(value, Low), High),
+            (ScaleCurve.Periodic or ScaleCurve.Linear or ScaleCurve.Log or ScaleCurve.SymmetricLog or ScaleCurve.Power, _) => Held(value, double.Min(double.Max(Sized(value), Low), High)),
         };
 
-    private double Snapped(double value) => Snaps.Find(snap => double.Abs(value - snap) <= Step).IfNone(value);
+    public Scale Rescaled(double factor)
+        => this with {
+            Low = Low with { At = Low.At * factor },
+            High = High with { At = High.At * factor },
+            Usual = Usual.Map(held => (held.Low * factor, held.High * factor)),
+            Grasped = Grasped.Map(held => (held.Low * factor, held.High * factor)),
+            Whole = Whole.Map(held => held * factor),
+            Landmarks = Landmarks.Map(mark => mark with { At = mark.At * factor }).Strict(),
+            Step = Step * factor,
+            Origin = Origin * factor,
+            Curve = Curve switch {
+                ScaleCurve.SymmetricLog { Threshold: var threshold } => new ScaleCurve.SymmetricLog(threshold * factor),
+                ScaleCurve.Periodic { Period: var period } => new ScaleCurve.Periodic(period * factor),
+                ScaleCurve.Linear or ScaleCurve.Log or ScaleCurve.Power => Curve,
+            },
+        };
+
+    private double Sized(double value) => Signed ? double.Abs(value) : value;
+
+    private double Held(double value, double size) => Signed ? double.CopySign(size, value) : size;
+
+    // --- [REACH]
+
+    private Option<(double Low, double High)> Grasped { get; init; }
+
+    internal bool Endless => Usual.IsNone && !(double.IsFinite(Stated.Low) && double.IsFinite(Stated.High));
+
+    internal (double Low, double High) Ends
+        => (Usual || Grasped.Filter(_ => Endless).Map(held => (Low: Reached(held.Low, -1d), High: Reached(held.High, 1d)))).IfNone(Stated);
+
+    internal Scale Over(Seq<double> values) {
+        Seq<double> held = values.IsEmpty ? [Origin] : values;
+        (double low, double high) = (Enumerable.Min(held), Enumerable.Max(held));
+        return Endless ? this with { Grasped = Some((low, high)) } : this with { Usual = Some((double.Min(low, Ends.Low), double.Max(high, Ends.High))) };
+    }
+
+    private double Reached(double value, double side) {
+        double at = Curve.Warped(value);
+        return double.Clamp(Curve.Unwarped(at + side * (Curve.Warped(value + Grain(value) * 100d) - at)), Stated.Low, Stated.High);
+    }
+
+    private double Grain(double value)
+        => (Step, Endless, double.Abs(value)) switch {
+            (> 0d and < double.PositiveInfinity, _, _) => Step,
+            (_, false, _) => 0d,
+            (_, _, > 0d and < double.PositiveInfinity and var size) => double.Pow(10d, double.Floor(double.Log10(size)) - 1d),
+            _ => Gear.Fine.Factor,
+        };
+
+    // --- [LANDMARKS]
+
+    public Option<double> Whole { get; init; }
+    public Seq<Landmark> Landmarks { get => field.Filter(mark => Passed(mark.At).IsNone); init; }
+
+    public Option<Landmark> LandmarkAt(double value) => Landmarks.Find(mark => Sized(value).AlmostEqualRelative(mark.At, Nearness));
+
+    // --- [MOVES]
+
+    public double Step { get; init; }
+    public double Origin { get; init; }
+    public ScaleCurve Curve { get; init; } = new ScaleCurve.Linear();
+
+    private double Span => Curve.Warped(Ends.High) - Curve.Warped(Ends.Low);
+
+    public double Moved(double value, double share, Gear gear)
+        => Span switch {
+            not 0d and > double.NegativeInfinity and < double.PositiveInfinity and var span => Caught(Settled(Curve.Unwarped(Curve.Warped(value) + share * gear.Factor * span),
+                Grasped.Filter(_ => Endless).Map(held => Grain(held.Low) * Gear.Fine.Factor).IfNone(() => Grain(value)) * gear.Factor)),
+            _ => value,
+        };
+
+    public double Nudged(double value, int steps, Gear gear) => Settled(value + steps * Grain(value) * gear.Factor, Grain(value) * gear.Factor);
+
+    public Fraction Share(double value)
+        => Span switch {
+            not 0d and > double.NegativeInfinity and < double.PositiveInfinity and var span => Fraction.Clamped((float)((Curve.Warped(value) - Curve.Warped(Ends.Low)) / span)),
+            _ => Fraction.MinValue,
+        };
+
+    private double Settled(double value, double grid)
+        => Bounded(grid switch {
+            > 0d and < double.PositiveInfinity => Origin + double.Round((value - Origin) / grid, MidpointRounding.ToEven) * grid,
+            _ => value,
+        });
+
+    private double Caught(double value) => Landmarks.Find(mark => double.Abs(Sized(value) - mark.At) <= Step).Map(mark => Held(value, mark.At)).IfNone(value);
 }
 
 public closed record ScaleCurve {

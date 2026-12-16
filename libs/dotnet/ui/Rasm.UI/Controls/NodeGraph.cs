@@ -138,11 +138,11 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                 Spoken = Accessible.Derived with { Role = AccessRole.Group },
             }.Grown(),
             new Flex(PhysicalAxis.Vertical,
-                Seq(new Flex(PhysicalAxis.Horizontal, navigation.Zooms) { Align = new UnitPoint(Fraction.MaxValue, Fraction.MinValue) }.Stretched(PhysicalAxis.Horizontal), new Layers().Grown())
+                Seq(new Flex(PhysicalAxis.Horizontal, navigation.Zooms) { Align = UnitPoint.TopTrailing }.Stretched(PhysicalAxis.Horizontal), new Layers().Grown())
                 + (Minimap ? Seq(new Flex(PhysicalAxis.Horizontal, navigation.Overview(placed.Choose(held => Figure.Region.Spanning(held.Box.Left, held.Box.Right, held.Box.Top, held.Box.Bottom)
                     .Map(region => (View)new Mark(region) { Style = new(StyleRole.Card) { States = Selected.Holds(held.Node.Key) ? [StyleState.Chosen] : [] } })))) {
                     Style = new(StyleRole.Hud),
-                    Align = new UnitPoint(Fraction.MaxValue, Fraction.MaxValue),
+                    Align = UnitPoint.BottomTrailing,
                     Spoken = Accessible.Derived with { Role = AccessRole.Group },
                 }.Stretched(PhysicalAxis.Horizontal)) : [])).Grown()).Grown();
     }

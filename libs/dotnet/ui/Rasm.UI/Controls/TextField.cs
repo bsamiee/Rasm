@@ -53,7 +53,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 })
                 : [])) {
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Field) { States = Reading.Marks(Value).Union(Value.Settable ? [] : [StyleState.Disabled]), Rules = secret ? s_masked : StyleSheet.Empty },
+            Style = new(StyleRole.Field) { States = Value.Marks.Union(Value.Settable ? [] : [StyleState.Disabled]), Rules = secret ? s_masked : StyleSheet.Empty },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
                 Lift = secret ? None : Some(Lift.Text(_ => Value.Value)),
@@ -75,17 +75,19 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) {
+    public override View Drawn(Context context) => (this with { Face = value => Face(value).In(context.Format.Culture) }).Laid(context);
+
+    private Flex Laid(Context context) {
         Seq<T> items = Value.Value.IfNone([]);
         Seq<Key> keys = items.Map((_, index) => new Key.Ordinal((uint)index).Under(Value.Key)).Strict();
         HashMap<Key, T> valued = toHashMap(keys.Zip(items));
         Seq<T> offered = Offered.IfNone(static () => StateShape.Of<T>() switch {
             StateShape.Choice { Items: var held } => toSeq(held.Map(static item => item.Item).OfType<T>()),
             StateShape.Cases { Instances: var held } => toSeq(held.OfType<T>()),
-            StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe => [],
+            StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
         });
         Part.Choose choose = new(keys, None) {
-            Order = Value.Settable ? Some(Form.Focused(Value, Value.Key, Value.Name, _ => Some(keys), (_, order) => order.Choose(valued.Find))) : None,
+            Order = Value.Settable ? Some(Value.Focused(_ => Some(keys), (_, order) => order.Choose(valued.Find))) : None,
             Ordered = Value.Settable,
             Removable = Value.Settable,
         };
@@ -94,7 +96,7 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
             + (Value.Settable ? Seq(new TextField(Entry(items, offered, context.Format.Culture)).WithState(StyleState.Borderless)) : [])) {
             Wraps = true,
             Gap = Gap.Row,
-            Style = new(StyleRole.Field) { States = Reading.Marks(Value) },
+            Style = new(StyleRole.Field) { States = Value.Marks },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Spoken = Accessible.Derived with { Role = AccessRole.List, Label = Value.Name, Help = Value.Help },
         };
@@ -138,9 +140,9 @@ public sealed record Tokens<T>(Bound<Seq<T>> Value) : View.Component where T : n
 
 public sealed record ShortcutField(Bound<Shortcut> Value) : View.Component {
     public override View Drawn(Context context)
-        => new Flex(PhysicalAxis.Horizontal, Value.Value.Map(static chord => (View)new Text(chord.Spelled) { Role = TypeRole.Code, Style = new(StyleRole.Keycap) }).IfNone(Reading.Dash)) {
+        => new Flex(PhysicalAxis.Horizontal, Value.Value.Map(static chord => (View)new Text(chord.Spelled) { Role = TypeRole.Code, Style = new(StyleRole.Keycap) }).IfNone(Bound.Blank)) {
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Field) { States = Reading.Marks(Value).Union(Value.Settable ? [] : [StyleState.Disabled]) },
+            Style = new(StyleRole.Field) { States = Value.Marks.Union(Value.Settable ? [] : [StyleState.Disabled]) },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
                 Part = Value.Settable
@@ -182,10 +184,9 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
                 None: static () => IO.pure(unit)))))
             || paths.Map<Part>(held => new Part.Browse(rules, Value.Value.Map(held.Read), chosen => IO.lift(held.Written(chosen)).Bind(value => Value.Write(EditPhase.Commit, value))));
         View shown = paths.Match(
-            Some: held => new TextField(Controls.Form.Focused(Value, Value.Key, Value.Name,
-                value => Some(Form == ControlForm.Path ? held.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(held.Read(value)))),
+            Some: held => new TextField(Value.Focused(value => Some(Form == ControlForm.Path ? held.Read(value) : Path.GetFileName(Path.TrimEndingDirectorySeparator(held.Read(value)))),
                 (_, typed) => held.Written(typed))),
-            None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, Layout = new() { MaxLines = 1, Truncation = Fraction.Half } }).IfNone(Reading.Dash));
+            None: () => Value.Value.Map(value => (View)new Text(named(value)) { Role = TypeRole.Body, Layout = new() { MaxLines = 1, Truncation = Fraction.Half } }).IfNone(Bound.Blank));
         return new Flex(PhysicalAxis.Horizontal,
             Seq(shown with { BoxSizing = shown.BoxSizing with { Width = Sizing.Fill } })
             + picker.Filter(_ => Value.Settable).Map(part => (View)new Flex(PhysicalAxis.Horizontal, new Layers { Style = new(StyleRole.Overflow) }) {
@@ -194,7 +195,7 @@ public sealed record FileField<T>(Bound<T> Value) : View.Component where T : not
                 Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = Value.Name },
             }).ToSeq()) {
             Align = UnitPoint.Center,
-            Style = new(StyleRole.Field) { States = Reading.Marks(Value) },
+            Style = new(StyleRole.Field) { States = Value.Marks },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
                 Drop = paths.Filter(_ => Value.Settable).Map(held => new Drop((transfer, _, _) => (transfer switch {
@@ -245,22 +246,13 @@ public sealed record Search(Seq<string> Terms) {
 }
 
 internal sealed record Paths<T>(Func<T, string> Read, Func<string, Fin<T>> Written) where T : notnull {
-    internal static Option<Paths<T>> Derived { get; } = Erased(typeof(T)).Map(static erased => new Paths<T>(
-        value => erased.Read(value),
-        path => erased.Written(path).Bind(static made => made is T typed ? Fin.Succ(typed) : Fault.Of(UIReason.Derived, made))));
+    internal static Option<Paths<T>> Derived { get; } = Seq<object>(
+            new Paths<string>(static held => held, static path => path),
+            new Paths<FileInfo>(static held => held.FullName, static path => Found(() => new FileInfo(path), path)),
+            new Paths<DirectoryInfo>(static held => held.FullName, static path => Found(() => new DirectoryInfo(path), path)))
+        .Choose(static held => held is Paths<T> typed ? Some(typed) : None)
+        .Head || StateShape.Keys<T, string>().Map(static form => new Paths<T>(form.ToKey, form.FromKey));
 
-    private static Option<(Func<object, string> Read, Func<string, Fin<object>> Written)> Erased(Type type)
-        => type switch {
-            var text when text == typeof(string) => Some((Read: (Func<object, string>)(static held => (string)held), Written: (Func<string, Fin<object>>)(static path => path))),
-            var file when file == typeof(FileInfo) => Some((Read: (Func<object, string>)(static held => ((FileInfo)held).FullName), Written: (Func<string, Fin<object>>)(static path => Found(() => new FileInfo(path), path)))),
-            var folder when folder == typeof(DirectoryInfo) => Some((Read: (Func<object, string>)(static held => ((DirectoryInfo)held).FullName), Written: (Func<string, Fin<object>>)(static path => Found(() => new DirectoryInfo(path), path)))),
-            var wrapped when wrapped.IsAssignableTo(typeof(IConvertible<string>))
-                => StateShape.Factored(wrapped, typeof(string)).Map(static validate => (
-                    Read: (Func<object, string>)(static held => ((IConvertible<string>)held).ToValue()),
-                    Written: (Func<string, Fin<object>>)(path => validate(path).ToFin(Fault.Of(UIReason.Unreadable, path))))),
-            _ => None,
-        };
-
-    private static Fin<object> Found(Func<FileSystemInfo> made, string path)
-        => Try.lift(made).Run().Map(static object (held) => held).MapFail(error => Fault.Of(UIReason.Unreadable, path, inner: error));
+    private static Fin<TPath> Found<TPath>(Func<TPath> made, string path) where TPath : FileSystemInfo
+        => Try.lift(made).Run().MapFail(error => Fault.Of(UIReason.Unreadable, path, inner: error));
 }

@@ -51,7 +51,7 @@ internal sealed record Openings {
     internal static Seq<OpenedView> Anchoring(HitMap map, Seq<Key> path) => Triggered(map).Filter(held => held.Anchor == path);
 
     internal Seq<PaneContent> Panes(HitMap map, Stage stage)
-        => Layers(map).Filter(held => map.Staged(held.Anchor).Exists(owner => owner.IntersectsWith(stage.Bounds))).Map(held => new PaneContent(held.Pane, Open.Find(held.Anchor).Flatten().Match(
+        => Layers(map).Filter(held => map.Staged(held.Anchor).Exists(owner => owner.IntersectsWith(stage.Detached(map.Region(held.Anchor)).IfNone(stage.Bounds)))).Map(held => new PaneContent(held.Pane, Open.Find(held.Anchor).Flatten().Match(
                 Some: static _ => (Place)new Place.Pointer(),
                 None: () => new Place.Beside(Some(held.Pane))),
             held.Opening.Tier, held.Opening.Opened.Value) {

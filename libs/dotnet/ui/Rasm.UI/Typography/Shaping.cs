@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using BitFaster.Caching.Lru;
 using HarfBuzzSharp;
 using ICU4N.Text;
+using Rasm.UI.Rendering;
 using Singulink.Collections;
 using SkiaSharp;
 using SkiaSharp.HarfBuzz;
@@ -55,8 +56,9 @@ public sealed class Shaping : IDisposable {
 
     internal Option<SKTypeface> Matching(string family, SKFontStyleWeight weight, SKFontStyleWidth width, SKFontStyleSlant slant)
         => Optional(_embedded
-            .Filter(face => string.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase))
-            .MinBy(face => (face.IsItalic != (slant is not SKFontStyleSlant.Upright), Math.Abs(face.FontWeight - (int)weight), Math.Abs(face.FontWidth - (int)width))));
+                .Filter(face => string.Equals(face.FamilyName, family, StringComparison.OrdinalIgnoreCase))
+                .MinBy(face => (face.IsItalic != (slant is not SKFontStyleSlant.Upright), Math.Abs(face.FontWeight - (int)weight), Math.Abs(face.FontWidth - (int)width))))
+            || new SKFontStyle(weight, width, slant).Using(style => Optional(SKFontManager.Default.MatchFamily(family, style)));
 
     internal Option<SKTypeface> Covering(TextStyle style, string tag, int point)
         => _fallbacks.GetOrAdd((style.FontFamily, style.FontWeight, style.FontWidth, style.FontItalic, tag, point), static (key, held) => new Lazy<Option<SKTypeface>>(() =>

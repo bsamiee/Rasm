@@ -152,6 +152,7 @@ public sealed partial class Easing {
     public double X2 { get; }
     public double Y2 { get; }
 
+    [MethodShape]
     public static Fin<Easing> Validated(double x1, double y1, double x2, double y2)
         => Fault.Unless(x1 is >= 0d and <= 1d && x2 is >= 0d and <= 1d && double.IsFinite(y1) && double.IsFinite(y2), UIReason.Range, (x1, y1, x2, y2)).Map(_ => new Easing(x1, y1, x2, y2));
 

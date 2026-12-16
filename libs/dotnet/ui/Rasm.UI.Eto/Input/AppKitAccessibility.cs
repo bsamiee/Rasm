@@ -28,13 +28,10 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     // --- [SPEECH]
 
-    internal Unit Voiced(AccessibilityNode node, NSObject parent, SKPoint origin, Seq<NSObject> children, bool secret, QuantityFormat format) {
+    internal Unit Voiced(AccessibilityNode node, NSObject parent, SKPoint origin, Seq<NSObject> children, Option<TextSession> entering, QuantityFormat format) {
         (AccessibilityParent, AccessibilityFrameInParentSpace) = (parent, new CGRect(node.Frame.Left - origin.X, node.Frame.Top - origin.Y, node.Frame.Width, node.Frame.Height));
-        Option<AccessValue> value = node.Spoken.Value.Filter(_ => !secret);
-        Option<AccessValue.Ranged> ranged = value.Bind(static held => held switch {
-            AccessValue.Ranged spanned => Some(spanned),
-            AccessValue.Text or AccessValue.Point => None,
-        });
+        Option<AccessValue> value = node.Value(entering);
+        Option<AccessValue.Ranged> ranged = value.Bind(static held => held.Range);
         (NSString role, Option<NSString> subrole) = node.Role.Map<(NSString Role, Option<NSString> Subrole)>(
             text: (NSAccessibilityRoles.StaticTextRole, None), image: (NSAccessibilityRoles.ImageRole, None), heading: (NSAccessibilityRoles.HeadingRole, None),
             link: (NSAccessibilityRoles.LinkRole, None), button: (NSAccessibilityRoles.ButtonRole, None), menuButton: (NSAccessibilityRoles.MenuButtonRole, None),
@@ -90,7 +87,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
             Optional<NSObject>(pane.Window).IfNone(pane),
             NSView.AnnouncementRequestedNotification,
             NSDictionary.FromObjectsAndKeys(
-                [text, NSNumber.FromInt64((long)(announced.Interrupts ? NSAccessibilityPriorityLevel.High : NSAccessibilityPriorityLevel.Medium))],
+                [text, NSNumber.FromInt64((long)(announced.Live.Interrupts ? NSAccessibilityPriorityLevel.High : NSAccessibilityPriorityLevel.Medium))],
                 [NSAccessibilityNotificationUserInfoKeys.AnnouncementKey, NSAccessibilityNotificationUserInfoKeys.PriorityKey]));
     }
 

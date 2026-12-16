@@ -63,6 +63,7 @@ public closed record ImageSource {
         public SKData Data { get; }
         public int FrameCount { get; }
 
+        [MethodShape]
         public static Fin<Encoded> Validated(SKData data) {
             using SKCodec? codec = SKCodec.Create(data);
             return Optional(codec).ToFin(Fault.Of(UIReason.Unreadable, data.Size)).Map(read => new Encoded(data, read));

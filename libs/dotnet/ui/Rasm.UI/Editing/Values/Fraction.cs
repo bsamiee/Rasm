@@ -28,6 +28,7 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
 
     public static Seq<Fraction> Partition(int count) => toSeq(Range(0, int.Max(count, 0))).Map(index => new Fraction(index / float.Max(count - 1, 1)));
 
+    [MethodShape]
     public static Fin<Fraction> Validated(float value) => TryCreate(value, out Fraction fraction, out Fault<UIReason>? fault) ? fraction : fault;
 
     public static Fraction Clamped(float value)
@@ -46,6 +47,7 @@ public readonly partial struct Fraction : IInterpolated<Fraction> {
 public sealed partial class Factor {
     public static Factor Unit { get; } = new(1f);
 
+    [MethodShape]
     public static Fin<Factor> Validated(float value) => TryCreate(value, out Factor? factor, out Fault<UIReason>? fault) ? factor : fault;
 
     public static Factor Clamped(float value)
@@ -64,6 +66,11 @@ public readonly record struct UnitPoint(Fraction X, Fraction Y) {
     public static UnitPoint Center { get; } = new(Fraction.Half, Fraction.Half);
     public static UnitPoint Top { get; } = new(Fraction.Half, Fraction.MinValue);
     public static UnitPoint Bottom { get; } = new(Fraction.Half, Fraction.MaxValue);
+    public static UnitPoint Leading { get; } = new(Fraction.MinValue, Fraction.Half);
+    public static UnitPoint Trailing { get; } = new(Fraction.MaxValue, Fraction.Half);
+    public static UnitPoint TopTrailing { get; } = new(Fraction.MaxValue, Fraction.MinValue);
+    public static UnitPoint BottomLeading { get; } = new(Fraction.MinValue, Fraction.MaxValue);
+    public static UnitPoint BottomTrailing { get; } = new(Fraction.MaxValue, Fraction.MaxValue);
 
     public Vector2 Vector => new((float)X, (float)Y);
 }
@@ -84,12 +91,13 @@ public sealed record ToneCurve {
             _ => Interpolate.CubicSplineMonotone(inputs, outputs),
         }));
 
-    public static ToneCurve Identity { get; } = new([UnitPoint.Start, new UnitPoint(Fraction.MaxValue, Fraction.MaxValue)]);
+    public static ToneCurve Identity { get; } = new([UnitPoint.Start, UnitPoint.BottomTrailing]);
 
     public Seq<UnitPoint> Knots { get; }
 
     public Fraction At(Fraction input) => Fraction.Clamped((float)_fitted.Curve.Interpolate(double.Clamp((float)input, _fitted.Low, _fitted.High)));
 
+    [MethodShape]
     public static Fin<ToneCurve> Validated(Seq<UnitPoint> knots)
         => Fault.Unless(knots.Count >= 2 && knots.Zip(knots.Tail).ForAll(static pair => pair.First.X < pair.Second.X), UIReason.Order, knots)
             .Map(_ => new ToneCurve(knots.Strict(), knots.Map(static knot => (double)(float)knot.X).Strict(), knots.Map(static knot => (double)(float)knot.Y).Strict()));

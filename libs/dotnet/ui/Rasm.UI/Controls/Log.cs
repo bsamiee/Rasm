@@ -72,7 +72,7 @@ public sealed record Log(Seq<LogEntry> Entries) : View.Component {
             + run.Entry.Source.Map(source => (View)new Text(found.Marked(source, culture)) { Role = TypeRole.Note, Layout = new TextLayout { MaxLines = 1 } }).ToSeq()
             + Seq(new Text(found.Marked(run.Entry.Message, culture)) { Layout = new TextLayout { MaxLines = Wrap ? None : Some(1) } }.Stretched(PhysicalAxis.Horizontal))
             + run.Entry.Fields.ToSeq().Map(static field => (View)new Flex(PhysicalAxis.Horizontal, new Text(field.Key) { Role = TypeRole.Note }, new Text(field.Value) { Role = TypeRole.Code }) { Style = new(StyleRole.Chip) })
-            + (run.Count > 1 ? Seq<View>(new Text(run.Count.ToString(culture)) { Style = new(StyleRole.Badge) }) : [])) {
+            + (run.Count > 1 ? Seq<View>(new Text(run.Count.ToString(culture)) { Style = new(StyleRole.Badge), Layout = new TextLayout { VerticalAlignment = Fraction.Half } }) : [])) {
             Style = Look.None with { States = Signal(run.Entry.Level) },
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };

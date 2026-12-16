@@ -17,6 +17,12 @@ public closed record Dimension {
             Spatial or Number or Time => None,
         };
 
+    internal double Raised(double factor)
+        => this switch {
+            Spatial { Power: var power } => double.Pow(factor, power),
+            Number or Angle or Time or Physical => 1d,
+        };
+
     internal Dimension Stepped(double step)
         => step switch {
             > 0d and < double.PositiveInfinity => (Shown.Map(unit => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit).ConversionFromBase.Evaluate(step).ToDouble()) || Some(step))
@@ -55,6 +61,12 @@ public sealed record QuantityFormat(CultureInfo Culture) {
     public Func<Dimension, double, Option<(string Figure, Option<string> Unit)>> Written { get; init; } = static (_, _) => None;
     public Func<Dimension, string, Option<Fin<double>>> Parsed { get; init; } = static (_, _) => None;
 
+    public QuantityFormat Rescaled(double factor)
+        => this with {
+            Written = (dimension, value) => Written(dimension, value / dimension.Raised(factor)),
+            Parsed = (dimension, text) => Parsed(dimension, text).Map(read => read.Map(value => value * dimension.Raised(factor))),
+        };
+
     private DurationPattern Timed => DurationPattern.Create("-H:mm:ss.FFFFFFFFF", Culture);
 
     public string Write(Dimension quantity, double value) {
@@ -71,22 +83,22 @@ public sealed record QuantityFormat(CultureInfo Culture) {
             Dimension.Physical { Places: var places } => Labeled(quantity, value, places),
         });
 
-    public Fin<double> Read(Dimension quantity, double current, string text) {
+    public Fin<double> Read(Dimension quantity, double whole, string text) {
         string held = text.Trim();
+        Option<Fin<double>> hosted = Parsed(quantity, text);
         Option<UnitsNet.UnitInfo> unit = quantity.Shown.Map(static shown => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(shown));
-        return Parsed(quantity, text).IfNone(() => (unit.Bind(info => UnitsNet.Quantity.TryParse(Culture, info.QuantityInfo.QuantityType, held, out UnitsNet.IQuantity? parsed)
-                    ? Some(parsed.Based)
-                    : None)
+        return (hosted.Bind(static parsed => parsed.ToOption())
+                || unit.Bind(info => UnitsNet.Quantity.TryParse(Culture, info.QuantityInfo.QuantityType, held, out UnitsNet.IQuantity? parsed) ? Some(parsed.Based) : None)
                 || quantity switch {
                     Dimension.Time => Timed.Parse(held).TryGetValue(NodaTime.Duration.Zero, out NodaTime.Duration span) ? Some(span.TotalSeconds) : None,
                     Dimension.Number or Dimension.Spatial or Dimension.Angle or Dimension.Physical => None,
                 }
-                || Portion(current, held)
-                || Evaluated(quantity switch {
-                    Dimension.Number { Suffix: { Length: > 0 } suffix } when held.EndsWith(suffix, StringComparison.Ordinal) => held[..^suffix.Length],
-                    Dimension.Number or Dimension.Spatial or Dimension.Angle or Dimension.Time or Dimension.Physical => held,
-                }).Map(number => unit.Map(info => info.ConversionToBase.Evaluate(number).ToDouble()).IfNone(number)))
-            .ToFin(Fault.Of(UIReason.Unreadable, text)));
+                || Portion(whole, held))
+            .ToFin(Fault.Of(UIReason.Unreadable, text))
+            | hosted.IfNone(() => Evaluated(quantity switch {
+                Dimension.Number { Suffix: { Length: > 0 } suffix } when held.EndsWith(suffix, StringComparison.Ordinal) => held[..^suffix.Length],
+                Dimension.Number or Dimension.Spatial or Dimension.Angle or Dimension.Time or Dimension.Physical => held,
+            }).Map(number => unit.Map(info => info.ConversionToBase.Evaluate(number).ToDouble()).IfNone(number)).ToFin(Fault.Of(UIReason.Unreadable, text)));
     }
 
     private (string Figure, Option<string> Unit) Labeled(Dimension quantity, double value, Option<int> places)
@@ -100,9 +112,9 @@ public sealed record QuantityFormat(CultureInfo Culture) {
     private string Figure(double value, Option<int> places)
         => places.Map(held => value.ToString(string.Create(CultureInfo.InvariantCulture, $"F{held}"), Culture)).IfNone(() => value.ToString(Culture));
 
-    private Option<double> Portion(double current, string text)
+    private Option<double> Portion(double whole, string text)
         => text.EndsWith(Culture.NumberFormat.PercentSymbol, StringComparison.Ordinal)
-            ? Evaluated(text[..^Culture.NumberFormat.PercentSymbol.Length]).Map(percent => current * percent / 100d)
+            ? Evaluated(text[..^Culture.NumberFormat.PercentSymbol.Length]).Map(percent => whole * percent / 100d)
             : None;
 
     private Option<double> Evaluated(string text) => Try.lift(() => new NCalc.Expression(text, Culture).Evaluate<double>(CancellationToken.None)).Run().ToOption();

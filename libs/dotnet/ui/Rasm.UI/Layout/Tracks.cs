@@ -26,7 +26,7 @@ internal sealed record Ruler(int Count, float Total, Func<int, (float Start, flo
 
 internal sealed record Lattice(LayoutNode Layout, PhysicalAxis Axis, int Count, Option<float> Line, Seq<Sizing> Tracks, Seq<Lattice.Cell> Cells) {
     internal Option<Key> Shared { get; init; }
-    internal UnitPoint Align { get; init; } = UnitPoint.Start;
+    internal UnitPoint Align { get; init; }
 
     private float Gap => Layouts.Gap(Layout);
 

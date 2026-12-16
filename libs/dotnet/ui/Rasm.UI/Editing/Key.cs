@@ -20,6 +20,8 @@ public closed record Key {
 
     public Key Under(Key outer) => new Path([outer, this]);
 
+    public bool Within(Key outer) => new Path([outer]).Segments is var held && new Path([this]).Segments is var inner && inner.Count >= held.Count && inner.Take(held.Count).Equals(held);
+
     private static string Escaped(string name) => name.Replace(Escape, Escape + Escape, StringComparison.Ordinal).Replace(Joint, Escape + Joint, StringComparison.Ordinal);
 
     public sealed record Named(string Name) : Key;

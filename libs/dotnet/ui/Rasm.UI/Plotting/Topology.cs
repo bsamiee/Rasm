@@ -49,6 +49,7 @@ public sealed record Flow {
     public Key Target { get; }
     public float Weight { get; }
 
+    [MethodShape]
     public static Fin<Flow> Validated(Key key, Key source, Key target, float weight)
         => Fault.Unless(float.IsFinite(weight) && weight >= 0f && source != target, UIReason.Range, (source, target, weight)).Map(_ => new Flow(key, source, target, weight));
 }

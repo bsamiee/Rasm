@@ -1,6 +1,7 @@
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Values;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
@@ -40,7 +41,7 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         => new Flex(PhysicalAxis.Vertical, [
             Title(tool),
             .. Query.Map(query => new TextField(query) { Form = ControlForm.Search, Spoken = Accessible.Derived with { Shortcut = Declared.Search } }).ToSeq(),
-            new Scroll(PhysicalAxis.Vertical, new Form<TState>(State, tool.Groups.IsEmpty ? Group.Derived<TState>() : tool.Groups) {
+            new Scroll(PhysicalAxis.Vertical, new Form<TState>(State, Interface<TState>.Grouped(tool.Groups)) {
                 Layout = Layout.Bind(static layout => layout.Value).IfNone(() => new SessionLayout(tool.Key)),
                 Relaid = change => Layout.Map(layout => layout.Edited(new Edit<SessionLayout>(EditPhase.Commit, held => change(held)))).IfNone(unitIO),
                 Filter = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything),
@@ -116,7 +117,7 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
         => new(PhysicalAxis.Horizontal,
             toast.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ProgressStyle.Ring }).ToSeq()
             + Seq(new Text(toast.Text).Stretched(PhysicalAxis.Horizontal))
-            + toast.Action.Map(static action => (View)new Layers(new Text(action.Name) { Role = TypeRole.Label }) {
+            + toast.Action.Map(static action => (View)new Layers(new Text(action.Name) { Role = TypeRole.Label, Layout = new TextLayout { VerticalAlignment = Fraction.Half } }) {
                 Style = new(StyleRole.Button),
                 Behavior = Behavior.None with { Part = new Part.Press(_ => action.Run) },
                 Spoken = Accessible.Derived with { Role = AccessRole.Button },
@@ -133,6 +134,6 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
                     ? Some(new Expiry(lifetime, Dismissed(key)))
                     : None,
             },
-            Spoken = Accessible.Derived with { Role = AccessRole.Status, Interrupts = Some(value: false) },
+            Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite },
         };
 }

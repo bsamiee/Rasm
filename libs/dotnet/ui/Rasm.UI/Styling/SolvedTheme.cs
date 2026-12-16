@@ -1,6 +1,5 @@
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
-using Rasm.UI.Rendering;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using SuperLinq;
@@ -115,9 +114,8 @@ public sealed record SolvedTheme {
 public sealed record SolvedType(TextFace Face, float Size, Ink Ink, float Tracking, TextCase Case, bool Tabular) {
     internal Fin<float> Stem(Shaping shaping)
         => Face.Family.ToFin(Fault.Of(UIReason.Missing, Face)).Bind(family =>
-            new SKFontStyle(Face.Weight.IfNone(SKFontStyleWeight.Normal), Face.Width.IfNone(SKFontStyleWidth.Normal), Face.Italic.Exists(identity) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright)
-                .Using(style => shaping.Matching(family, (SKFontStyleWeight)style.Weight, (SKFontStyleWidth)style.Width, style.Slant).Bind(Measured)
-                    || Optional(SKFontManager.Default.MatchFamily(family, style)).Bind(typeface => typeface.Using(Measured)))
+            shaping.Matching(family, Face.Weight.IfNone(SKFontStyleWeight.Normal), Face.Width.IfNone(SKFontStyleWidth.Normal), Face.Italic.Exists(identity) ? SKFontStyleSlant.Italic : SKFontStyleSlant.Upright)
+                .Bind(Measured)
                 .Filter(static width => width > 0f)
                 .ToFin(Fault.Of(UIReason.Missing, family)));
 

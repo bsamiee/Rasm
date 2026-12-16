@@ -24,15 +24,17 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
 
     // --- [DRAWING]
 
-    public override View Drawn(Context context) {
+    public override View Drawn(Context context) => (this with { Value = Value with { Format = context.Format } }).Stated(context);
+
+    private View Stated(Context context) {
         Scale scale = Numbers<T>.Scaled(Value.Domain);
         Option<double> number = Numbered(Value.Value);
         Option<ColorValue> tint = from ramp in Thresholds from held in number from color in ramp.At(scale.Share(held)) select color;
         Option<Seq<double>> series = StateShape.Of<T>() is StateShape.Sequence { Element: StateShape.Value }
             ? from numbers in Numbers<T>.Derived from held in Value.Value select numbers.Read(held)
             : None;
-        View text = Value.Text.Map(held => (View)new Text(held) { Role = TypeRole.Value, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Readout) { States = Reading.Marks(Value) } })
-            .IfNone(Reading.Dash);
+        View text = Value.Text.Map(held => (View)new Text(held) { Role = TypeRole.Value, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Readout) { States = Value.Marks } })
+            .IfNone(Bound.Blank);
         View shown = (Form || series.Map(static _ => ControlForm.Spark)).Match(
             Some: form => form.SwitchPartially(
                 (Reading: this, Scale: scale, Number: number, Tint: tint, Text: text, Series: series, Context: context),
@@ -64,7 +66,7 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
                 .Choose(band => Reading.Arc(start, Sweep, band.First.At, band.Second, StyleRole.Series, Some(band.First.Color), [StyleState.Disabled])))
                 .Map(static arc => new Pinned(Reading.Turn.Center, arc))
             + Reading.Arc(start, Sweep, Fraction.MinValue, Fractioned(scale, number), StyleRole.Series, tint, []).ToSeq().Map(static arc => new Pinned(Reading.Turn.Center, arc))
-            + Seq(new Pinned(Vector2.Zero, text with { Style = new(StyleRole.Stat) { States = Reading.Marks(Value) } }))) {
+            + Seq(new Pinned(Vector2.Zero, text with { Style = new(StyleRole.Stat) { States = Value.Marks } }))) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Aspect = Reading.Turn.Aspect },
             Spoken = Accessible.Derived with { Role = AccessRole.ProgressBar },
         };
@@ -75,7 +77,7 @@ public sealed record Reading<T>(Bound<T> Value) : View.Component where T : notnu
         Seq<View> head = [
             new Text(Value.Name) { Role = TypeRole.Label, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Caption) },
             new Flex(PhysicalAxis.Horizontal,
-                Seq(shown.Map(held => (View)new Text(held.Figure) { Role = TypeRole.Figure, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Stat) { States = Reading.Marks(Value) } }).IfNone(Reading.Dash))
+                Seq(shown.Map(held => (View)new Text(held.Figure) { Role = TypeRole.Figure, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Stat) { States = Value.Marks } }).IfNone(Bound.Blank))
                 + shown.Bind(static held => held.Unit).Map(static unit => (View)new Text(unit) { Role = TypeRole.Label, Layout = new() { MaxLines = 1 }, Style = new(StyleRole.Caption) }).ToSeq()
                 + (from prior in Numbered(Prior)
                    from held in number
@@ -207,8 +209,6 @@ public static class Reading {
 
     internal static PlotPlane.Polar Turn { get; } = PlotPlane.Polar.Unit with { Angle = PlotPlane.Cartesian.Unit.X };
 
-    internal static View Dash { get; } = new View.Layers { Style = new(StyleRole.Checkmark) { States = [StyleState.Mixed] } };
-
     public static View Of(Progress progress, ControlForm form)
         => progress switch {
             Progress.Running running => running.Share.Match(
@@ -219,14 +219,9 @@ public static class Reading {
             Progress.Failed { Reason: var reason } => Ended(StyleState.Refused, Some<View>(new View.Text(reason.Message) { Role = TypeRole.Note })),
         };
 
-    internal static HashSet<StyleState> Marks(Bound bound)
-        => toHashSet(Seq((Holds: bound.Changed, State: StyleState.Changed), (Holds: bound.Mixed, State: StyleState.Mixed), (Holds: bound.Refused.IsSome, State: StyleState.Refused))
-            .Filter(static mark => mark.Holds)
-            .Map(static mark => mark.State));
-
     internal static View Marked(View drawn, Bound bound)
         => drawn with {
-            Style = drawn.Style with { States = drawn.Style.States.Union(Marks(bound)) },
+            Style = drawn.Style with { States = drawn.Style.States.Union(bound.Marks) },
             Spoken = drawn.Spoken with { Label = bound.Name, Help = bound.Help },
         };
 

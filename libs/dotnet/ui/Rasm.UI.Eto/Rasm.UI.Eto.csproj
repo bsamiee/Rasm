@@ -24,6 +24,7 @@
         <PackageReference Include="Microsoft.macOS.Ref.net10.0_26.0" />
         <PackageReference Include="Microsoft.Win32.SystemEvents" />
         <PackageReference Include="Microsoft.WindowsDesktop.App.Ref" />
+        <WindowsDesktopReference Include="UIAutomationProvider;UIAutomationTypes" /> <!-- UI Automation provider interfaces and pattern enumerations the WPF peers implement -->
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">

@@ -59,7 +59,7 @@ public sealed record Tabs(Seq<Key> Keys, Func<Key, Item<Key>> Face, Bound<Key> C
         };
 
     private Part.Choose Choosing
-        => new(Keys.Filter(Enabled), Form.Focused(Chosen, Chosen.Key, Chosen.Name, static key => Some<Selection>(new Selection.One(Some(key))), (_, chosen) => chosen.Lead.ToFin(Fault.Of(UIReason.Missing, Chosen.Key)))) {
+        => new(Keys.Filter(Enabled), Chosen.Focused(static key => Some<Selection>(new Selection.One(Some(key))), (_, chosen) => chosen.Lead.ToFin(Fault.Of(UIReason.Missing, Chosen.Key)))) {
             Order = Order.Filter(_ => Keys.ForAll(Enabled)),
             Removable = Order.Exists(static order => order.Settable),
         };
@@ -130,12 +130,12 @@ public sealed record Steps(Seq<Step> Pages, Bound<Key> Current, IO<Unit> Finishe
                 Some: next => Button("Next", Current.Write(EditPhase.Commit, next.Key), Pages.At(at).Map(static page => page.Valid).IfNone(unit).IsFail ? [StyleState.Primary, StyleState.Disabled] : [StyleState.Primary], context),
                 None: () => Button("Done", Finished, Pages.Traverse(static page => page.Valid).As().IsFail ? [StyleState.Primary, StyleState.Disabled] : [StyleState.Primary], context)),
         ]) {
-            Align = new UnitPoint(Fraction.MaxValue, Fraction.Half),
+            Align = UnitPoint.Trailing,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         };
 
     private static Layers Button(string word, IO<Unit> run, HashSet<StyleState> states, Context context)
-        => new(new Text(Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, word))) {
+        => new(new Text(Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, word)) { Layout = new TextLayout { VerticalAlignment = Fraction.Half } }) {
             Style = new(StyleRole.Button) { States = states },
             Behavior = Behavior.None with { Part = new Part.Press(_ => run) },
             Spoken = Accessible.Derived with { Role = AccessRole.Button },

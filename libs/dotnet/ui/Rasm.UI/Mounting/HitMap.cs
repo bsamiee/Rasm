@@ -28,7 +28,13 @@ internal sealed record HitMap(Seq<(PaneFrame Frame, PaneTree Tree)> Panes) {
 
     internal Option<PaneTree> Tree(Seq<Key> path) => path.Head.Bind(_panes.Find).Map(static pane => pane.Tree);
 
+    internal Option<LayoutNode> Node(Seq<Key> path) => Tree(path).Bind(tree => tree.Index.Find(path));
+
+    internal Option<Scroller> ScrollerAt(Seq<Key> path) => Tree(path).Bind(tree => tree.ScrollerAt(path));
+
     internal Option<PaneFrame> Frame(Key pane) => _panes.Find(pane).Map(static held => held.Frame);
+
+    internal Option<Key> Region(Seq<Key> path) => path.Head.Bind(_panes.Find).Bind(static held => held.Frame.Region);
 
     internal bool Inert(Key pane) => !_live.Contains(pane);
 

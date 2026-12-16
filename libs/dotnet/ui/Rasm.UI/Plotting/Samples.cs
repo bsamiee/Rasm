@@ -210,6 +210,7 @@ public sealed partial class Summary : IInterpolated<Summary> {
     public float Upper { get; }
     public float Maximum { get; }
 
+    [MethodShape]
     public static Fin<Summary> Validated(float minimum, float lower, float median, float upper, float maximum)
         => Fault.Unless(float.IsFinite(minimum) && float.IsFinite(maximum) && minimum <= lower && lower <= median && median <= upper && upper <= maximum, UIReason.Order, (minimum, lower, median, upper, maximum))
             .Map(_ => new Summary(minimum, lower, median, upper, maximum));

@@ -478,6 +478,18 @@ public sealed class ControlsTests {
 
     private sealed record ClipItem(string Id, Cue Cue);
 
+    [Fact]
+    public void ItemNameFormatsValueWithTheHostCulture()
+        => Assert.Equal("1,5", Item.Named(unit, 1.5d).In(CultureInfo.GetCultureInfo("de-DE")).Name);
+
+    [Fact]
+    public void ItemsIdentityReadsTheKeyMarkedMember()
+        => Assert.Equal(Some<Key>(new Key.Named("b")), new Items<Catalogued, Tagged>(Property.Of<Catalogued, Seq<Tagged>>(static model => model.Rows)).Identity.Map(read => read(new Tagged("a", "b"))));
+
+    internal sealed record Tagged(string Name, [property: System.ComponentModel.DataAnnotations.Key] string Code);
+
+    internal sealed record Catalogued(Seq<Tagged> Rows);
+
     internal sealed record Extent(double X, double Y, double Z);
 
     internal sealed record Scaled(Extent Scale) {

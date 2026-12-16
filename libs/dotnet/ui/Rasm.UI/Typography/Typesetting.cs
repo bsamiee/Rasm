@@ -148,7 +148,9 @@ internal static class Typesetting {
 
     private const int TextPresentation = 0xFE0E;
     private const int EmojiPresentation = 0xFE0F;
+    private const char FirstEmoji = '\u231A';
     private const int FirstRightToLeft = 0x0590;
+    private const string EmojiScript = "und-Zsye";
 
     internal static Seq<(Slice<int> Text, TextStyle Style, SKTypeface Typeface, TextDirection Direction, float Visual)> Itemized(Shaping shaping, TextBlock block)
         => block.BaseDirection is TextDirection.LTR && block.StyleRuns.All(static run => run.Style.TextDirection is TextDirection.Auto) && !Bidirectional(block.CodePoints.AsSlice().AsSpan())
@@ -166,7 +168,7 @@ internal static class Typesetting {
 
     internal static Seq<(string Text, TextStyle Style)> FaceRuns(Shaping shaping, string text, TextStyle style, CultureInfo culture) {
         Font primary = shaping.HarfBuzzFont(shaping.Mapper.TypefaceFromStyle(style, ignoreFontVariants: false));
-        return !text.AsSpan().ContainsAnyExceptInRange('\0', '\u2319') && text.EnumerateRunes().All(rune => Covered(primary, rune))
+        return !text.AsSpan().ContainsAnyExceptInRange('\0', (char)(FirstEmoji - 1)) && text.EnumerateRunes().All(rune => Covered(primary, rune))
             ? [(text, style)]
             : toSeq(Graphemes(text).GroupAdjacent(segment => Fallback(shaping, text[segment.Start..segment.End], style, primary, culture),
                 (face, segments) => (Text: text[segments[0].Start..segments[^1].End], Style: face.Map(fallback => style with { Fallback = fallback }).IfNone(style)))).Strict();
@@ -177,7 +179,7 @@ internal static class Typesetting {
     private static Option<SKTypeface> Fallback(Shaping shaping, string grapheme, TextStyle style, Font primary, CultureInfo culture) {
         Seq<Rune> runes = toSeq(grapheme.EnumerateRunes()).Strict();
         Seq<int> points = runes.Map(static rune => rune.Value).Strict();
-        return (points.Exists(static point => point is TextPresentation) ? None : Presenting(points)).Map(static point => (Tag: "und-Zsye", Point: point))
+        return (points.Exists(static point => point is TextPresentation) ? None : Presenting(points)).Map(static point => (Tag: EmojiScript, Point: point))
             .Match(Some: static held => Some(held), None: () => runes.ForAll(rune => Covered(primary, rune)) ? None : points.Head.Map(point => (Tag: style.Language.IfNone(culture).Name, Point: point)))
             .Bind(held => shaping.Covering(style, held.Tag, held.Point));
     }

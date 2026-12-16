@@ -387,11 +387,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         Typeset set = new Paragraph(passage).At(text.Typeset.Width);
         return context.Color(text.Style.Text, text).IfSome(color => {
             Typesetting.Paint(canvas, set, inking, text.Origin, pass.Cache.Raster, color, pass.Cache.Blobs);
-            SKRect caret = set.Source.GetCaretInfo(new Topten.RichTextKit.CaretPosition(draft.Focus)).CaretRectangle;
-            return (draft.Anchor == draft.Focus) switch {
-                true => fun(() => canvas.DrawLine(text.Origin.X + caret.Left, text.Origin.Y + caret.Top, text.Origin.X + caret.Left, text.Origin.Y + caret.Bottom, pass.Cache.Solid(color, None)))(),
-                false => unit,
-            };
+            draft.Caret.Map(set.Caret).Iter(caret => canvas.DrawLine(text.Origin.X + caret.Left, text.Origin.Y + caret.Top, text.Origin.X + caret.Left, text.Origin.Y + caret.Bottom, pass.Cache.Solid(color, None)));
         });
     }
 

@@ -45,9 +45,9 @@ public sealed record BackdropShape(Backdrop Backdrop, SKRect Frame, Corners Corn
 }
 
 public closed record PaneChange {
-    public sealed record Opened(Key Pane, PanePlane Plane, Option<Key> Region) : PaneChange;
+    public sealed record Opened(Key Pane, PanePlane Plane) : PaneChange;
 
-    public sealed record Moved(Key Pane, SKRect Frame, SKRect Clip, float Opacity) : PaneChange;
+    public sealed record Moved(Key Pane, Option<Key> Region, SKRect Frame, SKRect Clip, float Opacity) : PaneChange;
 
     public sealed record Backed(Key Pane, Seq<BackdropShape> Shapes) : PaneChange;
 

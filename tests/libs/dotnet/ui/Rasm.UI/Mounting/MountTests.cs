@@ -51,7 +51,7 @@ public sealed class MountTests {
         Key pane = new Key.Named("status");
         View initial = new View.Layers {
             BoxSizing = Fixed(100f, 24f),
-            Spoken = Accessible.Derived with { Role = AccessRole.Text, Label = "Idle", Value = new AccessValue.Text("0%"), Interrupts = false },
+            Spoken = Accessible.Derived with { Role = AccessRole.Text, Label = "Idle", Value = new AccessValue.Text("0%"), Live = AccessLive.Polite },
         };
         (Mount mounted, Output shown) = Over(shaping, 320f, 240f).Show([Floating(pane, initial)], NodaTime.Duration.Zero).ThrowIfFail();
         Assert.Contains(shown.Changes, change => change is PaneChange.Painted { Pane: var painted, Damage.IsEmpty: true } && painted == pane);
@@ -59,7 +59,7 @@ public sealed class MountTests {
         View updated = initial with { Spoken = initial.Spoken with { Label = "Saved", Value = new AccessValue.Text("100%") } };
         (_, Output after) = mounted.Show([Floating(pane, updated)], NodaTime.Duration.FromMilliseconds(100)).ThrowIfFail();
         Assert.Contains(after.Changes, static change => change is PaneChange.Spoken { Notices: var notices }
-            && notices.Exists(static notice => notice is AccessibilityNotice.Announced { Text: var text, Interrupts: false } && text.Contains("Saved", StringComparison.Ordinal)));
+            && notices.Exists(static notice => notice is AccessibilityNotice.Announced { Text: var text, Live.Interrupts: false } && text.Contains("Saved", StringComparison.Ordinal)));
         Assert.Contains(after.Changes, static change => change is PaneChange.Spoken { Notices: var notices }
             && notices.Exists(static notice => notice is AccessibilityNotice.Changed { Change: var changed } && changed == ElementChange.Value));
     }
@@ -83,6 +83,31 @@ public sealed class MountTests {
         (Mount measured, _) = pressed.Measured(new Stage(SKRect.Create(400f, 250f), 1f) { Activity = Activity.Inactive }, theme, NodaTime.Duration.FromMilliseconds(20));
         Assert.True(measured.Captured.IsNone);
         Assert.Equal(SKRect.Create(400f, 250f), measured.Stage.Bounds);
+    }
+
+    // --- [REGIONS]
+
+    [Fact]
+    public void ActivePaneMovesIntoTheDetachedWindowOfItsRegionAndStaysInside() {
+        using Shaping shaping = new();
+        SolvedTheme theme = ThemeTests.Solved(ThemeTests.Appearance(shaping));
+        Key pane = new Key.Named("tools");
+        Key docked = new Key.Ordinal(1u);
+        Key torn = new Key.Ordinal(2u);
+        SKRect window = SKRect.Create(640f, 80f, 320f, 240f);
+        StageRegion main = new(docked, SKRect.Create(400f, 300f));
+        StageRegion apart = new(torn, window) { Window = Some(window) };
+        Stage stage = new(SKRect.Create(400f, 300f), 1f) { Regions = [main, apart] };
+        PaneContent tools = new(pane, new Place.Floating(UnitPoint.Center) { Region = Region.Active }, Tier.Body, new View.Layers { BoxSizing = Fixed(80f, 40f) });
+        (Mount mounted, _) = Mount.Over(stage, theme, shaping).Show([tools], NodaTime.Duration.Zero).ThrowIfFail();
+
+        (Mount activated, Output moved) = mounted.Measured(stage with { Regions = [apart, main] }, theme, NodaTime.Duration.FromSeconds(1));
+        Assert.Contains(moved.Changes, change => change is PaneChange.Moved { Pane: var held, Region: var region } && held == pane && region == Some(torn));
+
+        (Mount settled, _) = activated.Advance(NodaTime.Duration.FromSeconds(10));
+        MountedPane placed = Assert.Single(settled.Panes, held => held.Pane == pane);
+        Assert.Equal(Some(torn), placed.Region);
+        Assert.True(window.Contains(placed.Frame));
     }
 
     // --- [OPENINGS]

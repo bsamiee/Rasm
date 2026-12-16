@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Linq.Expressions;
-using System.Reflection;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Styling;
 
 namespace Rasm.UI.Editing.Properties;
 
@@ -14,6 +14,10 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
     public Option<string> Help { get; init; }
 
     public abstract Seq<TState> Across(TState state, int count);
+
+    public abstract string Said(TState state, QuantityFormat format);
+
+    public abstract Option<Fin<TState>> Changed(TState state, Func<double, double> change);
 
     public abstract TResult Open<TResult>(IShapeReader<TResult> reader);
 }
@@ -36,9 +40,9 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
                 1 => held.Head.Bind(static value => value),
                 _ => None,
             },
-            edit => Write.Map(write => state.Edited(this, edit.In(Read, write))).IfNone(() => IO.fail<Unit>(Fault.Of(UIReason.Derived, Key)))) {
+            edit => state.Edited(this, edit.In(Read, (target, value) => Written(target, value) | Stopped(state.Targets, target, value)))) {
             Help = Help,
-            Settable = Write.IsSome,
+            Settable = Write.IsSome && !state.Locked.Exists(Key.Within),
             Mixed = held.Count > 1,
             Refused = state.Refused.Find(Key),
             Format = state.Format,
@@ -46,6 +50,26 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Default = state.Default.Bind(Read) || state.Targets.Head.Filter(target => Read(target).IsSome).Bind(target => Default.Map(rest => rest(target))),
         };
     }
+
+    public Fin<TState> Written(TState state, T value)
+        => from write in Write.ToFin(Fault.Of(UIReason.Derived, Key))
+           from held in Domain(state).Admitted(value)
+           from next in write(state, held)
+           select next;
+
+    private Fin<TState> Stopped(Seq<TState> targets, TState target, T value)
+        => from taken in targets.Map(other => Domain(other).Admitted(value)).Fold(Domain(target).Admitted(value), static (held, next) => held | next)
+           from next in Written(target, Domain(target).Nearest(value).At)
+           select next;
+
+    public override string Said(TState state, QuantityFormat format)
+        => Read(state).Map(value => string.Join(", ", Seq($"{Name} {Domain(state).Written(format, value)}") + Domain(state).LandmarkAt(value).Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq())).IfNone(Name);
+
+    public override Option<Fin<TState>> Changed(TState state, Func<double, double> change)
+        => from value in Read(state)
+           from number in Domain<T>.Number(value)
+           from made in Domain<T>.Numbered(Some(value), change(number))
+           select made.Bind(held => Written(state, Domain(state).Nearest(held).At));
 
     public Property<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull
         => new(Key, Name, outer => read(outer).Bind(Read)) {
@@ -56,8 +80,18 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Default = Default.Map<Func<TOuter, T>>(own => outer => read(outer).Map(own).ToFin(Fault.Of(UIReason.Missing, Key)).ThrowIfFail()),
         };
 
+    public Property<TState, T> Rescaled(Func<TState, double> factor)
+        => new(Key, Name, state => Read(state).Bind(value => Domain<T>.Multiplied(value, Times(state, factor)).ToOption())) {
+            Help = Help,
+            Write = Write.Map<Func<TState, T, Fin<TState>>>(own => (state, value) => Domain<T>.Multiplied(value, 1d / Times(state, factor)).Bind(held => own(state, held))),
+            Domain = state => Domain(state).Rescaled(Times(state, factor)),
+            Default = Default.Map<Func<TState, T>>(own => state => Domain<T>.Multiplied(own(state), Times(state, factor)).ThrowIfFail()),
+        };
+
+    private double Times(TState state, Func<TState, double> factor) => Domain(state).Times(factor(state)).IfNone(1d);
+
     public override Seq<TState> Across(TState state, int count)
-        => Write.ToSeq().Bind(write => Domain(state).Spread(Read(state), count).Choose(value => write(state, value).ToOption()));
+        => Domain(state).Spread(Read(state), count).Choose(value => Written(state, value).ToOption());
 
     public override TResult Open<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 }
@@ -74,6 +108,13 @@ public abstract record Bound(Key Key, string Name) {
     public abstract Option<string> Text { get; }
 
     public abstract IO<Unit> Reset { get; }
+
+    public HashSet<StyleState> Marks
+        => toHashSet(Seq((Holds: Changed, State: StyleState.Changed), (Holds: Mixed, State: StyleState.Mixed), (Holds: Refused.IsSome, State: StyleState.Refused))
+            .Filter(static mark => mark.Holds)
+            .Map(static mark => mark.State));
+
+    public static View Blank { get; } = new View.Layers { Style = new(StyleRole.Checkmark) { States = [StyleState.Mixed] } };
 
     public abstract IO<Unit> Stepped(int steps, Gear gear);
 
@@ -95,6 +136,22 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
 
     public IO<Unit> Write(EditPhase phase, T value) => Edited(Edit.To(phase, value));
 
+    public Bound<TInner> Focused<TInner>(Func<T, Option<TInner>> read, Func<T, TInner, Fin<T>> write) where TInner : notnull
+        => new(Key, Name, Value.Bind(read), edit => Edited(edit.In(read, write))) {
+            Help = Help,
+            Settable = Settable,
+            Mixed = Mixed,
+            Refused = Refused,
+            Format = Format,
+            Default = Default.Bind(read),
+        };
+
+    public Bound<T> Rescaled(double factor)
+        => Domain.Times(factor).Map(times => Focused(value => Domain<T>.Multiplied(value, times).ToOption(), (_, value) => Domain<T>.Multiplied(value, 1d / times)) with {
+            Domain = Domain.Rescaled(times),
+            Format = Format.Rescaled(factor),
+        }).IfNone(this);
+
     public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
 
     public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Bound<T>? other)
@@ -108,21 +165,37 @@ public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T
 public static class Property {
     private static readonly Seq<Scale> s_presets = [Scale.Free, Scale.Count, Scale.Percent, Scale.Length, Scale.Angle];
 
+    // --- [ENDS]
+
+    extension(Bound<double> value) {
+        public Bound<double> Above(Bound<double> low) => value.Scaled(scale => low.Value.Map(end => scale.Above(end)).IfNone(scale));
+
+        public Bound<double> Below(Bound<double> high) => value.Scaled(scale => high.Value.Map(end => scale.Below(end)).IfNone(scale));
+
+        public Bound<double> Within(double low, double high) => value.Scaled(scale => scale.Within(low, high));
+
+        private Bound<double> Scaled(Func<Scale, Scale> change)
+            => value with { Domain = new Domain<double>.Measured(change(value.Domain is Domain<double>.Measured { Scale: var scale } ? scale : Scale.Free)) };
+    }
+
     // --- [MEMBERS]
 
-    public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member) where TState : notnull where T : notnull {
-        Seq<MemberExpression> chain = Chain(member.Body);
-        Key key = Keyed(chain);
-        return Property<TState, T>.s_kept.GetOrAdd(key, static (held, made) => new Lazy<Property<TState, T>>(() => Made(made.Member, made.Chain, held)), (Member: member, Chain: chain)).Value;
-    }
+    public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member) where TState : notnull where T : notnull
+        => Of<TState, T>(Chain(member.Body).Map(static Key (link) => new Key.Named(link.Member.Name)));
 
     public static Property<TState, T> Of<TState, T>(Expression<Func<TState, T>> member, Func<TState, T, Fin<TState>> write) where TState : notnull where T : notnull
         => Of(member) with { Write = write };
 
-    public static Property<TState, T> Of<TState, T>(params Seq<MemberInfo> chain) where TState : notnull where T : notnull {
-        ParameterExpression state = Expression.Parameter(typeof(TState));
-        return Of(Expression.Lambda<Func<TState, T>>(chain.Fold(state, static Expression (owner, member) => Expression.MakeMemberAccess(owner, member)), state));
-    }
+    public static Property<TState, T> Of<TState, T>(params Seq<Key> path) where TState : notnull where T : notnull => Walked<TState, T>(new Key.Path(path).Segments);
+
+    private static Property<TState, T> Walked<TState, T>(Seq<Key> path) where TState : notnull where T : notnull
+        => Property<TState, T>.s_kept.GetOrAdd(Keyed(path), static (key, held) => new Lazy<Property<TState, T>>(() =>
+            new Link<TState, TState>(static state => Some(state), Some<Func<TState, TState, Fin<TState>>>(static (_, next) => next), StateShape.Of<TState>()) {
+                Rulings = held.IsEmpty ? [] : [new Ruling<TState, TState>(static state => Some(state), key)],
+            }.Walked(key, held) switch {
+                Property<TState, T> typed => typed,
+                var other => Fault.Of(UIReason.Derived, (key, other.GetType())).Throw<Property<TState, T>>(),
+            }), path).Value;
 
     public static Property<TState, T> Of<TState, TInner, T>(Expression<Func<TState, Option<TInner>>> outer, Expression<Func<TInner, T>> member)
         where TState : notnull where TInner : notnull where T : notnull {
@@ -135,15 +208,15 @@ public static class Property {
 
     public static Seq<Property<TState>> Derived<TState>() where TState : notnull => Property<TState>.Leaves;
 
-    internal static Key Keyed(LambdaExpression member) => Keyed(Chain(member.Body));
+    internal static Key Keyed(LambdaExpression member) => Keyed(Chain(member.Body).Map(static Key (link) => new Key.Named(link.Member.Name)));
 
-    internal static Seq<Property<TState>> Leaves<TState>(StateShape shape, Seq<MemberInfo> chain, HashSet<Type> opened) where TState : notnull
+    internal static Seq<Property<TState>> Leaves<TState>(StateShape shape, Seq<Key> path, HashSet<Type> opened) where TState : notnull
         => shape switch {
-            StateShape.Record { Members: var members } when !opened.Contains(shape.Type) => members.Bind(member => member.Info.ToSeq().Bind(info => member.Shape switch {
-                StateShape.Record => Leaves<TState>(member.Shape, chain.Add(info), opened.TryAdd(shape.Type)),
-                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [member.Shape.Read(new Leaf<TState>(chain.Add(info)))],
-            })),
-            StateShape.Record or StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
+            StateShape.Record { Members: var members } when !opened.Contains(shape.Type) => members.Bind(member => member.Shape switch {
+                StateShape.Record => Leaves<TState>(member.Shape, path.Add(member.Key), opened.TryAdd(shape.Type)),
+                StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [member.Shape.Read(new Leaf<TState>(path.Add(member.Key)))],
+            }),
+            StateShape.Record or StateShape.Value or StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => [],
         };
 
     // --- [CHAINS]
@@ -156,61 +229,69 @@ public static class Property {
             _ => Fault.Of(UIReason.Derived, body).Throw<Seq<MemberExpression>>(),
         };
 
-    private static Key Keyed(Seq<MemberExpression> chain)
-        => chain.Map<Key>(static link => new Key.Named(link.Member.Name)) switch {
-            { Count: 1 } names => names[0],
-            var names => new Key.Path(names),
+    private static Key Keyed(Seq<Key> path)
+        => path switch {
+            { Count: 1 } => path[0],
+            _ => new Key.Path(path),
         };
 
-    private static Seq<(Type Type, Func<TState, Option<object>> Read)> Owners<TState>(ParameterExpression state, Seq<MemberExpression> chain) where TState : notnull
-        => Seq<(Type Type, Func<TState, Option<object>> Read)>((typeof(TState), static owner => Some<object>(owner)))
-            + chain.Init
-                .Map(link => (link.Type, Read: Expression.Lambda<Func<TState, object?>>(Expression.Convert(link, typeof(object)), state).Compile()))
-                .Map<(Type Type, Func<TState, Option<object>> Read)>(static held => (held.Type, owner => Optional(held.Read(owner))));
-
-    private sealed record Leaf<TState>(Seq<MemberInfo> Chain) : IShapeReader<Property<TState>> where TState : notnull {
-        public Property<TState> Read<T>() where T : notnull => Of<TState, T>(Chain);
+    private sealed record Leaf<TState>(Seq<Key> Path) : IShapeReader<Property<TState>> where TState : notnull {
+        public Property<TState> Read<T>() where T : notnull => Of<TState, T>(Path);
     }
 
-    // --- [FACTS]
+    // --- [LINKS]
 
-    private static Property<TState, T> Made<TState, T>(Expression<Func<TState, T>> member, Seq<MemberExpression> chain, Key key) where TState : notnull where T : notnull {
-        Func<TState, T> read = member.Compile();
-        Seq<(Type Type, Func<TState, Option<object>> Read)> owners = Owners<TState>(member.Parameters[0], chain);
-        Option<(StateShape Shape, Seq<StateMember> Members)> facts = Facts(typeof(TState), chain);
-        Option<StateMember> last = facts.Bind(static held => held.Members.Last);
-        Option<Func<TState, Option<Domain<T>>>> ruled = Ruled<TState, T>(chain, owners);
-        Domain<T> typical = facts.Map(held => Typical<T>(held.Shape, last.Bind(static member => member.Range))).IfNone(() => new Domain<T>.Any());
-        return new(key, last.Map(static held => held.Name).IfNone(() => chain.Last.Map(static link => StateShape.Worded(link.Member.Name)).IfNone(static () => StateShape.Worded(typeof(TState).Name))), state => Optional(read(state))) {
-            Help = last.Bind(static held => held.Help),
-            Write = facts
-                .Bind(static held => held.Members.Traverse(static fact => fact.Written).As())
-                .Map<Func<TState, T, Fin<TState>>>(writers => (state, value) => writers
-                    .Zip(owners)
-                    .Rev()
-                    .FoldM((object)value, (next, link) => link.Second.Read(state).ToFin(Fault.Of(UIReason.Missing, key)).Bind(owner => link.First(owner, next)))
-                    .As()
-                    .Bind(made => made is TState whole ? Fin.Succ(whole) : Fault.Of(UIReason.Derived, made))),
-            Domain = state => ruled.Bind(rule => rule(state)).IfNone(typical),
-            Default = last.Bind(static held => held.Default).Bind(static rest => rest is T held ? Some(held) : None).Map<Func<TState, T>>(static rest => _ => rest),
-        };
+    private sealed record Link<TState, TOwner>(Func<TState, Option<TOwner>> Read, Option<Func<TState, TOwner, Fin<TState>>> Write, StateShape Shape)
+        where TState : notnull where TOwner : notnull {
+        internal Seq<Ruling<TState>> Rulings { get; init; }
+        internal Option<string> Name { get; init; }
+        internal Option<string> Help { get; init; }
+        internal Option<TOwner> Default { get; init; }
+        internal Option<(double Low, double High)> Range { get; init; }
+
+        internal Property<TState> Walked(Key key, Seq<Key> rest)
+            => rest.Head.Match(
+                Some: next => Shape.Member(next).Bind(static member => member is StateMember<TOwner> owned ? Some(owned) : None)
+                    .Map(member => member.Read(new Step<TState, TOwner>(this, key, rest.Tail)))
+                    .IfNone(() => Fault.Of(UIReason.Derived, (Shape.Type, next)).Throw<Property<TState>>()),
+                None: () => new Property<TState, TOwner>(key, Name.IfNone(() => StateShape.Worded(typeof(TState).Name)), Read) {
+                    Help = Help,
+                    Write = Write,
+                    Domain = Domained(Rulings, Typical<TOwner>(Shape, Range)),
+                    Default = Default.Map<Func<TState, TOwner>>(static rest => _ => rest),
+                });
     }
 
-    private static Option<(StateShape Shape, Seq<StateMember> Members)> Facts(Type root, Seq<MemberExpression> chain)
-        => chain.FoldM((Shape: StateShape.Of(root), Members: Seq<StateMember>()), static (held, link) => (held.Shape switch {
-            StateShape.Record { Members: var members } => members,
-            StateShape.Value { Members: var members } => members,
-            StateShape.Choice or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => [],
-        })
-            .Find(member => member.Key == new Key.Named(link.Member.Name))
-            .Map(member => (member.Shape, Members: held.Members.Add(member)))).As();
+    private sealed record Step<TState, TOwner>(Link<TState, TOwner> From, Key Key, Seq<Key> Rest) : IMemberReader<TOwner, Property<TState>>
+        where TState : notnull where TOwner : notnull {
+        public Property<TState> Read<T>(StateMember<TOwner, T> member) where T : notnull {
+            Func<TState, Option<T>> read = state => From.Read(state).Bind(member.Get);
+            Option<Link<TState, TOwner>> led = Some(From).Filter(from => from.Shape is StateShape.Record { Lead: var lead } && lead.Exists(held => held.Key == member.Key));
+            return new Link<TState, T>(
+                read,
+                from write in From.Write
+                from set in member.Set
+                select new Func<TState, T, Fin<TState>>((state, value) => From.Read(state).ToFin(Fault.Of(UIReason.Missing, Key)).Bind(owner => set(owner, value)).Bind(owner => write(state, owner))),
+                member.Shape) {
+                Rulings = From.Rulings + (Rest.IsEmpty ? Seq<Ruling<TState>>() : [new Ruling<TState, T>(read, Keyed(Rest))]),
+                Name = led.Bind(static from => from.Name) || Some(member.Name),
+                Help = led.Bind(static from => from.Help) || member.Help,
+                Default = From.Default.Bind(member.Get) || member.Default,
+                Range = led.Bind(static from => from.Range) || member.Range,
+            }.Walked(Key, Rest);
+        }
+    }
 
-    private static Option<Func<TState, Option<Domain<T>>>> Ruled<TState, T>(Seq<MemberExpression> chain, Seq<(Type Type, Func<TState, Option<object>> Read)> owners)
-        where TState : notnull where T : notnull
-        => toSeq(Range(0, owners.Count))
-            .Choose(depth => StateShape.Ruled(owners[depth].Type).Find(Keyed(chain.Skip(depth))).Map(rule => (Owner: owners[depth].Read, Rule: rule)))
-            .Head
-            .Map<Func<TState, Option<Domain<T>>>>(static found => state => found.Owner(state).Bind(owner => found.Rule(owner) is Domain<T> domain ? Some(domain) : None));
+    private abstract record Ruling<TState> where TState : notnull {
+        internal abstract Option<Domain<T>> Ruled<T>(TState state) where T : notnull;
+    }
+
+    private sealed record Ruling<TState, TOwner>(Func<TState, Option<TOwner>> Owner, Key Rest) : Ruling<TState> where TState : notnull where TOwner : notnull {
+        internal override Option<Domain<T>> Ruled<T>(TState state) => Owner(state).Bind(owner => owner is IDomains held ? held.Ruled<T>(Rest) : None);
+    }
+
+    private static Func<TState, Domain<T>> Domained<TState, T>(Seq<Ruling<TState>> rulings, Domain<T> typical) where TState : notnull where T : notnull
+        => state => rulings.Choose(ruling => ruling.Ruled<T>(state)).Head.IfNone(typical);
 
     private static Domain<T> Typical<T>(StateShape shape, Option<(double Low, double High)> range) where T : notnull
         => shape switch {
@@ -219,8 +300,8 @@ public static class Property {
                     .Map(scale => range.Map(ends => scale.Within(ends.Low, ends.High)).IfNone(scale))
                     .Map<Domain<T>>(static scale => new Domain<T>.Measured(scale))
                     .IfNone(() => new Domain<T>.Any()),
-            StateShape.Choice { Items: var items } => new Domain<T>.Offered(items.Choose(static item => item.Item is T offered ? Some(offered) : None)),
-            StateShape.Cases { Instances: var instances } => new Domain<T>.Offered(instances.Choose(static item => item is T offered ? Some(offered) : None)),
-            StateShape.Record or StateShape.Sequence or StateShape.Maybe => new Domain<T>.Any(),
+            StateShape.Choice { Items: var items } => new Domain<T>.Offered(toSeq(items.Map(static item => item.Item).OfType<T>())),
+            StateShape.Cases { Instances: var instances } => new Domain<T>.Offered(toSeq(instances.OfType<T>())),
+            StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => new Domain<T>.Any(),
         };
 }

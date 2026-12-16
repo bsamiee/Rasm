@@ -85,6 +85,7 @@ public sealed class StyleRole {
     // --- [DATA]
 
     public static readonly StyleRole ListRow = new();
+    public static readonly StyleRole FieldRow = new();
     public static readonly StyleRole Cell = new();
     public static readonly StyleRole Gutter = new();
     public static readonly StyleRole Line = new();

@@ -24,13 +24,13 @@ internal sealed record PaneTree {
     private readonly LayoutPass _pass;
     private readonly Lazy<Unit> _swept;
     private readonly Lazy<(Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
-    private readonly Lazy<Seq<(ItemPicture.Live Picture, SKSize Size)>> _pictured;
+    private readonly Lazy<Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSize Size, Option<SKRect> Seen)>> _pictured;
 
     internal PaneTree(Key pane, Tier tier, LayoutPass pass, LayoutNode layout, Placements places, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments,
         Option<Slot<OutlineKey, Outline>> outlines = default) {
         (Pane, Tier, _pass, Outlines, Layout, Places, Fragments) = (pane, tier, pass, outlines.IfNone(static () => new Slot<OutlineKey, Outline>(static value => value.Dispose())), layout, places, fragments);
         _swept = new Lazy<Unit>(fun(Outlines.Evict));
-        _pictured = new(() => Index.Values.ToSeq().Choose(static layout => layout.View.Case<LivePicture>().Map(slot => (slot.Picture, layout.Frame.Size))).Strict());
+        _pictured = new(() => Index.Values.ToSeq().Choose(layout => layout.View.Case<LivePicture>().Map(live => (layout.Path, live.Picture, layout.Frame.Size, Visible(layout.Path)))).Strict());
         SolvedTheme theme = layout.Cascade.Theme;
         (RgbConfiguration gamut, RgbConfiguration standard) = (theme.Theme.Palette.Gamut.Rgb, RgbConfiguration.StandardRgb);
         Extended = theme.Host.Headroom > 1f
@@ -74,7 +74,7 @@ internal sealed record PaneTree {
     internal Seq<BackdropShape> Backdrops => _hosting.Value.Backdrops;
     internal HashMap<Key, (SKRect Frame, SKRect Clip)> Placed => _hosting.Value.Placed;
     internal Seq<(SKRect Reach, SKRect Bounds)> Sampling => _hosting.Value.Sampling;
-    internal Seq<(ItemPicture.Live Picture, SKSize Size)> Pictured => _pictured.Value;
+    internal Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSize Size, Option<SKRect> Seen)> Pictured => _pictured.Value;
 
     internal HashMap<Seq<Key>, Scroller> Scrollers => toHashMap(Bearing(NodeTrait.Scrolling).Choose(layout => ScrollerAt(layout.Path).Map(scroller => (layout.Path, scroller))));
 

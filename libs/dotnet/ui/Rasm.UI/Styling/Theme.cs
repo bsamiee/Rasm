@@ -2,6 +2,7 @@ using MathNet.Numerics.RootFinding;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Hosting;
 using Rasm.UI.Media;
+using Rasm.UI.Rendering;
 using Rasm.UI.Typography;
 using SkiaSharp;
 using Wacton.Unicolour;
@@ -185,8 +186,11 @@ public sealed record Rounding(float Share) {
 
 [SmartEnum]
 public sealed partial class CornerCurve {
-    public static readonly CornerCurve Circular = new();
-    public static readonly CornerCurve Continuous = new();
+    public static readonly CornerCurve Circular = new(static shape => Outline.Built(path => path.AddRoundRect(shape, SKPathDirection.Clockwise)));
+    public static readonly CornerCurve Continuous = new(Outline.Continuous);
+
+    [UseDelegateFromConstructor]
+    public partial SKPath Traced(SKRoundRect shape);
 }
 
 public sealed record TypeScale(TextFace Face, float Size, double Ratio = 1.125d) {

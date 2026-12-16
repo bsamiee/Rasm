@@ -49,6 +49,7 @@ public closed record InputEvent {
     public sealed record Scroll(EditPhase Phase, SKPoint At, Vector2 Delta) : InputEvent {
         public bool Coasting { get; init; }
         public bool Precise { get; init; }
+        public bool IsDirectionInvertedFromDevice { get; init; }
     }
 
     public sealed record Magnify(EditPhase Phase, SKPoint At, float Amount) : InputEvent;

@@ -28,10 +28,10 @@ public closed record PaneHost {
 
     internal static Option<(UnitPoint Edge, SKRect Frame)> Edged(SKRect union, SKRect docked)
         => Seq(
-                (Touches: docked.Left >= union.Right, Edge: new UnitPoint(Fraction.MaxValue, Fraction.Half)),
-                (Touches: docked.Right <= union.Left, Edge: new UnitPoint(Fraction.MinValue, Fraction.Half)),
-                (Touches: docked.Top >= union.Bottom, Edge: new UnitPoint(Fraction.Half, Fraction.MaxValue)),
-                (Touches: docked.Bottom <= union.Top, Edge: new UnitPoint(Fraction.Half, Fraction.MinValue)))
+                (Touches: docked.Left >= union.Right, Edge: UnitPoint.Trailing),
+                (Touches: docked.Right <= union.Left, Edge: UnitPoint.Leading),
+                (Touches: docked.Top >= union.Bottom, Edge: UnitPoint.Bottom),
+                (Touches: docked.Bottom <= union.Top, Edge: UnitPoint.Top))
             .Find(static row => row.Touches)
             .Map(row => (row.Edge, SKRect.Create(docked.Left - union.Left, docked.Top - union.Top, docked.Width, docked.Height)));
 }

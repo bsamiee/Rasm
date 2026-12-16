@@ -2,6 +2,7 @@ using Rasm.Testing;
 using Rasm.UI.Editing.Values;
 using Rasm.UI.Media;
 using SkiaSharp;
+using UnitsNet;
 using Wacton.Unicolour.Datasets;
 using Xunit;
 
@@ -121,6 +122,31 @@ public sealed class MediaTests {
         Assert.InRange(Math.Abs(rotated.Red - 180), 0, 2);
         Assert.InRange(Math.Abs(rotated.Green - 70), 0, 2);
         Assert.InRange(Math.Abs(rotated.Blue - 40), 0, 2);
+    }
+
+    // --- [LIGHTING]
+
+    [Fact]
+    public void LitLowersEveryLightSourceAndReflectionAndSpotLightsOnlyInsideItsCone() {
+        static SKColor Lit(LightSource source, Reflection surface, int x, int y) {
+            using SKColorSpace srgb = SKColorSpace.CreateSrgb();
+            PaintTarget target = new(SKRect.Create(16f, 16f), static _ => Some(new SKColorF(1f, 1f, 1f, 1f)), static _ => 0f, static _ => None);
+            using SKImageFilter imageFilter = Filter.Chained([new Filter.Lit(source, surface, new ColorValue.Fixed(Css.White), 1f)], target, SKRect.Create(16f, 16f))
+                .IfNone(static () => throw new InvalidOperationException());
+            using SKSurface drawn = SKSurface.Create(new SKImageInfo(16, 16, SKColorType.Rgba8888, SKAlphaType.Premul, srgb));
+            using SKPaint paint = new() { Color = SKColors.White, ImageFilter = imageFilter };
+            drawn.Canvas.Clear(SKColors.Transparent);
+            drawn.Canvas.DrawRect(SKRect.Create(16f, 16f), paint);
+            using SKPixmap pixmap = drawn.PeekPixels();
+            return pixmap.GetPixelColor(x, y);
+        }
+
+        LightSource.Spot spot = new(new SKPoint3(8f, 8f, 16f), new SKPoint3(8f, 8f, 0f), 1f, Angle.FromDegrees(10d));
+        Seq<LightSource> sources = [new LightSource.Distant(Angle.Zero, Angle.FromDegrees(90d)), new LightSource.Point(new SKPoint3(8f, 8f, 4f)), spot];
+        Seq<Reflection> surfaces = [new Reflection.Diffuse(1f), new Reflection.Specular(1f, 1f)];
+
+        Assert.All(sources.Bind(source => surfaces.Map(surface => Lit(source, surface, 8, 8))), static lit => Assert.InRange(lit.Red, (byte)200, byte.MaxValue));
+        Assert.InRange(Lit(spot, new Reflection.Diffuse(1f), 2, 2).Red, byte.MinValue, (byte)20);
     }
 
     // --- [ORIENTATIONS]

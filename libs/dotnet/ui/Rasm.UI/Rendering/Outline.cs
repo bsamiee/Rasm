@@ -93,10 +93,7 @@ internal abstract class Outline : IDisposable {
 
     private static Fin<SKPath> Lowered(OutlineKey key)
         => key.Shape switch {
-            Shape.Rounded or Shape.Capsule => Built(path => {
-                using SKRoundRect radii = Radii(key.Corners, key.Frame, key.Offset);
-                key.Curve.Map<Action<SKPathBuilder>>(circular: held => held.AddRoundRect(radii, SKPathDirection.Clockwise), continuous: held => Continuous(held, radii))(path);
-            }),
+            Shape.Rounded or Shape.Capsule => Radii(key.Corners, key.Frame, key.Offset).Using(key.Curve.Traced),
             Shape.Outlined outlined => Offset(Built(path => path.AddPath(outlined.Path, ImageFit.Mapping(outlined.Path.Bounds, key.Frame))), key.Offset),
             Shape.Icon icon => Iconed(key, icon, ImageFit.Mapping(icon.Set.Box, ImageFit.Contain.Fitted(SKRect.Inflate(key.Frame, -key.Inset, -key.Inset), icon.Set.Box.Size))),
             Shape.Placed placed => Lowered(key with {
@@ -133,7 +130,7 @@ internal abstract class Outline : IDisposable {
     private static Fin<SKPath> Joined(SKPath first, SKPath second, SKPathOp op)
         => Optional(first.Op(second, op)).ToFin(Fault.Of(UIReason.Refused, (op, first.Bounds, second.Bounds)));
 
-    private static SKPath Built(Action<SKPathBuilder> trace) {
+    internal static SKPath Built(Action<SKPathBuilder> trace) {
         using SKPathBuilder builder = new();
         trace(builder);
         return builder.Detach();
@@ -147,39 +144,46 @@ internal abstract class Outline : IDisposable {
 
     // --- [CONTINUOUS]
 
+    private const float Reach = 1.52866483f;
+
     private static readonly Seq<Vector2> s_directions = [-Vector2.UnitY, Vector2.UnitX, Vector2.UnitY, -Vector2.UnitX];
 
-    private static void Continuous(SKPathBuilder path, SKRoundRect shape) {
-        (SKRect frame, Seq<float> radii) = (shape.Rect, toSeq(shape.Radii).Map(static radius => radius.X));
-        Seq<SKPoint> vertices = [new(frame.Left, frame.Top), new(frame.Right, frame.Top), new(frame.Right, frame.Bottom), new(frame.Left, frame.Bottom)];
-        Seq<(float P, float A, float B, float C, float D, float Arc)> shapes = radii.Map((radius, corner) => radius <= 0f ? default : Smoothed(radius,
+    private static readonly Seq<(Vector2 First, Vector2 Second, Vector2 End)> s_corner = [
+        (new(1.08849323f, 0f), new(0.86840689f, 0f), new(0.66993427f, 0.06549600f)),
+        (new(0.66993427f, 0.06549600f), new(0.63149399f, 0.07491100f), new(0.63149399f, 0.07491100f)),
+        (new(0.37282392f, 0.16905899f), new(0.16905899f, 0.37282392f), new(0.07491100f, 0.63149399f)),
+        (new(0.07491100f, 0.63149399f), new(0.06549600f, 0.66993427f), new(0.06549600f, 0.66993427f)),
+        (new(0f, 0.86840689f), new(0f, 1.08849323f), new(0f, Reach)),
+    ];
+
+    internal static SKPath Continuous(SKRoundRect shape) {
+        (SKRect frame, Seq<float> radii) = (shape.Rect, toSeq(shape.Radii).Map(static radius => radius.X).Strict());
+        Seq<(float Extent, Action<SKPathBuilder> Turn)> corners = radii.Map((radius, corner) => Cornered(frame, corner, radius,
             float.Min(Share(radii, corner, (corner + 1) % 4, Side(frame, corner)), Share(radii, corner, (corner + 3) % 4, Side(frame, (corner + 3) % 4))))).Strict();
-        path.MoveTo(vertices[0] - (SKPoint)(s_directions[0] * shapes[0].P));
-        shapes.AsIterable().Iter((shape, corner) => {
-            (Vector2 along, Vector2 turned) = (s_directions[corner], s_directions[(corner + 1) % 4]);
-            SKPoint origin = vertices[corner] - (SKPoint)(along * shape.P);
-            Some(radii[corner]).Filter(static radius => radius > 0f).Iter(arc => {
-                SKPoint At(float u, float v) => origin + (SKPoint)(along * u + turned * v);
-                path.CubicTo(At(shape.A, 0f), At(shape.A + shape.B, 0f), At(shape.A + shape.B + shape.C, shape.D));
-                path.ArcTo(new SKPoint(arc, arc), 0f, SKPathArcSize.Small, SKPathDirection.Clockwise, At(shape.A + shape.B + shape.C + shape.Arc, shape.D + shape.Arc));
-                path.CubicTo(At(shape.A + shape.B + shape.C + shape.Arc + shape.D, shape.D + shape.Arc + shape.C), At(shape.A + shape.B + shape.C + shape.Arc + shape.D, shape.D + shape.Arc + shape.B + shape.C), At(shape.P, shape.P));
+        return Built(path => {
+            path.MoveTo(At(frame, 0, new Vector2(corners[0].Extent, 0f)));
+            corners.AsIterable().Iter((held, corner) => {
+                held.Turn(path);
+                corners.At(corner + 1).Iter(next => path.LineTo(At(frame, corner + 1, new Vector2(next.Extent, 0f))));
             });
-            shapes.At(corner + 1).Iter(next => path.LineTo(vertices[corner + 1] - (SKPoint)(turned * next.P)));
+            path.Close();
         });
-        path.Close();
     }
 
-    private static (float P, float A, float B, float C, float D, float Arc) Smoothed(float radius, float budget) {
-        float kept = float.Clamp(budget / radius - 1f, 0f, 0.6f);
-        float extent = float.Min((1f + kept) * radius, budget);
-        float sweep = MathF.PI / 2f * (1f - kept);
-        float arc = MathF.Sin(sweep / 2f) * radius * MathF.Sqrt(2f);
-        float bend = MathF.PI / 4f * kept;
-        float c = radius * MathF.Tan((MathF.PI / 2f - sweep) / 4f) * MathF.Cos(bend);
-        float d = c * MathF.Tan(bend);
-        float b = (extent - arc - c - d) / 3f;
-        return (extent, 2f * b, b, c, d, arc);
-    }
+    private static (float Extent, Action<SKPathBuilder> Turn) Cornered(SKRect frame, int corner, float radius, float budget)
+        => (radius, radius * Reach <= budget) switch {
+            ( <= 0f, _) => (0f, static _ => { }),
+            (_, true) => (radius * Reach, path => s_corner.Iter(row => path.CubicTo(At(frame, corner, row.First * radius), At(frame, corner, row.Second * radius), At(frame, corner, row.End * radius)))),
+            (_, false) => (radius, path => path.ArcTo(new SKPoint(radius, radius), 0f, SKPathArcSize.Small, SKPathDirection.Clockwise, At(frame, corner, new Vector2(0f, radius)))),
+        };
+
+    private static SKPoint At(SKRect frame, int corner, Vector2 offset)
+        => corner switch {
+            0 => new SKPoint(frame.Left, frame.Top),
+            1 => new SKPoint(frame.Right, frame.Top),
+            2 => new SKPoint(frame.Right, frame.Bottom),
+            _ => new SKPoint(frame.Left, frame.Bottom),
+        } + (SKPoint)(s_directions[(corner + 1) % 4] * offset.Y - s_directions[corner] * offset.X);
 
     private static float Side(SKRect frame, int corner) => int.IsEvenInteger(corner) ? frame.Width : frame.Height;
 

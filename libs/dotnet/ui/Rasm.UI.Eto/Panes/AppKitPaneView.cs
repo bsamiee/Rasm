@@ -144,13 +144,13 @@ internal sealed class AppKitPaneView : NSView {
     internal Unit Spoke(AccessibilityTree tree, Seq<AccessibilityNotice> notices) {
         HashMap<Key, AppKitAccessibility> kept = toHashMap(tree.Flattened.Map(node => (node.Key, _elements.Find(node.Key).IfNone(() => new AppKitAccessibility(act => Sent(new InputEvent.Perform(act, new Target.Element(node.Key))))))));
         Func<AccessibilityNode, NSObject> element = node => _placed.Controls.Find(node.Key).Map(static NSObject (slot) => slot.Control.View).IfNone(() => kept[node.Key]);
-        HashMap<Key, (NSObject Parent, SKPoint Origin)> parents = toHashMap(tree.Flattened.Bind(node => node.Children.Map(child => (child.Key, (element(node), node.Frame.Location)))));
-        Option<Key> secret = _entering.Bind(static held => held.Client.Session).Filter(static session => session.Rules.Secret).Map(static session => session.Field);
+        HashMap<Key, AccessibilityNode> parents = tree.Parents;
+        Option<TextSession> entering = _entering.Bind(static held => held.Client.Session);
         _elements.Filter((key, _) => !kept.ContainsKey(key)).Iter(static (_, gone) => gone.Dispose());
         (_tree, _elements, _spoken) = (tree, kept, tree.Roots.Map(element));
         tree.Flattened.Iter(node => {
-            (NSObject parent, SKPoint origin) = parents.Find(node.Key).IfNone((this, SKPoint.Empty));
-            kept[node.Key].Voiced(node, parent, origin, node.Children.Map(element), secret == Some(node.Key), tree.Format);
+            (NSObject parent, SKPoint origin) = parents.Find(node.Key).Map(held => (element(held), held.Frame.Location)).IfNone((this, SKPoint.Empty));
+            kept[node.Key].Voiced(node, parent, origin, node.Children.Map(element), entering, tree.Format);
         });
         return notices.Iter(notice => ignore(AppKitAccessibility.Posted(notice, this, key => kept.Find(key).Map(static NSObject (held) => held))));
     }
@@ -309,6 +309,7 @@ internal sealed class AppKitPaneView : NSView {
                 new Vector2(-(float)theEvent.ScrollingDeltaX, -(float)theEvent.ScrollingDeltaY)) {
                 Coasting = theEvent.MomentumPhase is not NSEventPhase.None,
                 Precise = theEvent.HasPreciseScrollingDeltas,
+                IsDirectionInvertedFromDevice = theEvent.IsDirectionInvertedFromDevice,
                 Modifiers = Modifiers(theEvent.ModifierFlags),
             }))),
             theEvent,
