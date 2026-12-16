@@ -8,11 +8,11 @@ namespace Rasm.UI.Mounting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Wake Wake) : Monoid<Dispatch> {
+public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, FrameSchedule Schedule) : Monoid<Dispatch> {
 
     // --- [STATE]
 
-    public static Dispatch Empty { get; } = new([], [], new Wake.Event());
+    public static Dispatch Empty { get; } = new([], [], new FrameSchedule.Event());
 
     public bool Taken { get; init; }
     public Seq<IO<PaneChange>> Lifted { get; init; }
@@ -23,7 +23,7 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Wa
     // --- [TRANSITIONS]
 
     public Dispatch Combine(Dispatch rhs)
-        => new(Changes + rhs.Changes, Effects + rhs.Effects, Wake.Sooner(rhs.Wake)) {
+        => new(Changes + rhs.Changes, Effects + rhs.Effects, Schedule.Sooner(rhs.Schedule)) {
             Taken = Taken || rhs.Taken,
             Lifted = Lifted + rhs.Lifted,
             Damaged = Damaged.Union(rhs.Damaged, static (_, left, right) => left.Combine(right)),
@@ -60,7 +60,7 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Wa
 
     // --- [EMISSION]
 
-    internal Dispatch Emitted(Mount before, Mount after, Wake wake) {
+    internal Dispatch Emitted(Mount before, Mount after, FrameSchedule schedule) {
         StageLayout prior = before.Laid;
         StageLayout laid = after.Laid;
         bool shown = laid.Stage.Activity != Activity.Hidden;
@@ -115,7 +115,7 @@ public sealed record Dispatch(Seq<PaneChange> Changes, Seq<IO<Unit>> Effects, Wa
             }
             + Changes
             + gone.Map(static PaneChange (pane) => new PaneChange.Closed(pane));
-        return new Dispatch(changes, Effects + gone.Choose(prior.Trees.Find).Map(static tree => IO.lift(fun(tree.Outlines.Dispose))), wake) { Taken = Taken, Lifted = Lifted };
+        return new Dispatch(changes, Effects + gone.Choose(prior.Trees.Find).Map(static tree => IO.lift(fun(tree.Outlines.Dispose))), schedule) { Taken = Taken, Lifted = Lifted };
     }
 
     private static Seq<TouchShape> Touching(PaneTree tree)

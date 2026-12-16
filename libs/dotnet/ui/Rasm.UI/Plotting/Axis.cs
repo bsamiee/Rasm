@@ -14,7 +14,8 @@ namespace Rasm.UI.Plotting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ComplexValueObject(SkipFactoryMethods = true, ConstructorAccessModifier = AccessModifier.Internal)]
+[ComplexValueObject(ConstructorAccessModifier = AccessModifier.Internal)]
+[ValidationError<Fault<UIReason>>]
 public sealed partial class AxisRange : IInterpolated<AxisRange> {
     public static AxisRange Unit { get; } = new(0f, 1f);
 
@@ -47,9 +48,12 @@ public sealed partial class AxisRange : IInterpolated<AxisRange> {
     public Option<AxisRange> Shifted(float delta) => Validated(From + delta, To + delta).ToOption();
 
     [MethodShape]
-    public static Fin<AxisRange> Validated(float from, float to)
-        => Fault.Unless(float.IsFinite(from) && float.IsFinite(to) && float.IsFinite(to - from)
-            && from.CompareTo(to) is not 0, UIReason.Range, (from, to)).Map(_ => new AxisRange(from, to));
+    public static Fin<AxisRange> Validated(float from, float to) => TryCreate(from, to, out AxisRange? made, out Fault<UIReason>? fault) ? made : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float from, ref float to)
+        => validationError = float.IsFinite(from) && float.IsFinite(to) && float.IsFinite(to - from)
+            && from.CompareTo(to) is not 0
+            ? null : Fault.Of(UIReason.Range, (from, to));
 
     public Option<AxisRange> Toward(AxisRange to, float progress) => Validated(float.Lerp(From, to.From, progress), float.Lerp(To, to.To, progress)).ToOption();
 

@@ -63,7 +63,6 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private sealed record Held(Mount Mount, SessionState State, Snapshot<TState> Snapshot) {
         internal Seq<(Key Key, Toast Toast, NodaTime.Duration Lifetime)> Toasts { get; init; }
-        internal uint Told { get; init; }
         internal Seq<(Task Asked, PaneContent Pane, IO<Unit> Dismissed)> Questions { get; init; }
         internal Option<(string Query, Seq<Row<TState>> Rows)> Search { get; init; }
         internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden) { Spot = State.Spot };
@@ -71,10 +70,17 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         internal Option<(Shortcut.Pressed Next, Binding Binding, NodaTime.Duration Due)> Pending { get; init; }
         internal HashMap<Seq<Key>, Well> Wells { get; init; }
         internal Seq<Lifetime<ImageSource>> Retiring { get; init; }
-        internal Wake Wake { get; init; } = new Wake.Event();
+        internal FrameSchedule Schedule { get; init; } = new FrameSchedule.Event();
         internal int Starts { get; init; }
         internal bool Slow { get; init; }
         internal Option<NodaTime.Duration> LastFrame { get; init; }
+        private uint Told { get; init; }
+
+        internal Held Notified(Toast toast)
+            => this with {
+                Toasts = Toasts.Add((new Key.Ordinal(Told), toast, toast.Lifetime(Mount.Waits))),
+                Told = Told + 1,
+            };
     }
 
     private sealed record Binding(Shortcut Keys, Func<Held, Fin<(Held Next, Dispatch Dispatch)>> Struck) {
@@ -193,11 +199,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             from answer in IO.liftAsync(env => dialog.Task.WaitAsync(env.Token))
             select answer).Bracket();
 
-    public IO<Unit> Tell(Toast toast)
-        => Stepped(held => Reshown(held with {
-            Toasts = held.Toasts.Add((new Key.Ordinal(held.Told), toast, toast.Lifetime(held.Mount.Waits))),
-            Told = held.Told + 1,
-        }, held.State)).Map(static _ => unit);
+    public IO<Unit> Tell(Toast toast) => Stepped(held => Reshown(held.Notified(toast), held.State)).Map(static _ => unit);
 
     public IO<SKImage> Picture(Option<Key> region, float scale, Option<SKImage> behind = default)
         => from appearance in _host.Appearance
@@ -386,7 +388,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             }, layout);
         });
         return held.State.Hidden ? panes : Received(snapshot,
-            Tools(snapshot, layout, visible, query, Composed) + panes
+            Tools(snapshot, held, visible, query, Composed) + panes
             + (held.Toasts.IsEmpty ? Seq<PaneContent>() : Seq(new PaneContent(Key.Slot.Notices, _declared.NoticesAt, Tier.Card,
                 new Notices(held.Toasts, key => Stepped(next => Reshown(next with { Toasts = next.Toasts.Filter(toast => toast.Key != key) }, next.State)).Map(static _ => unit)))))
             + held.Questions.Last.Map(static question => question.Pane).ToSeq()
@@ -404,14 +406,16 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         => held.Snapshot with {
             Refused = held.Snapshot.Refused.AddOrUpdateRange(_declared.Panes.Choose(pane =>
                 from open in pane.Open
-                from unfit in held.Mount.Laid.Unfit.Find(pane.Key)
-                select (open.Property.Key, unfit))),
+                from unfit in held.Mount.Unfit.Find(pane.Key)
+                select (open.Property.Key, (Error)Fault.Of(unfit, pane.Key)))),
         };
 
-    private Seq<PaneContent> Tools(Snapshot<TState> snapshot, SessionLayout layout, Seq<Pane<TState>> visible, Bound<string> query, Func<Group<TState>, Group<TState>> compose) {
+    private Seq<PaneContent> Tools(Snapshot<TState> snapshot, Held held, Seq<Pane<TState>> visible, Bound<string> query, Func<Group<TState>, Group<TState>> compose) {
+        SessionLayout layout = held.State.Layout;
         ToolPanel<TState> panel = new(_declared with {
             Tools = _declared.Tools.Map(tool => tool.Key == layout.Tool ? tool with { Groups = tool.Groups.Map(compose).Strict() } : tool),
         }, snapshot, Bounded(new Key.Named(nameof(SessionLayout.Tool)), Some(layout.Tool), static (next, tool) => next with { Tool = tool })) {
+            Session = held.View,
             Query = Some(query),
             Layout = Some(Bounded(new Key.Named(nameof(SessionState.Layout)), Some(layout), static (_, next) => next)),
         };
@@ -515,10 +519,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                 from applied in _host.Apply(stepped.Dispatch.Changes)
                 from lifted in stepped.Dispatch.Lifted.MapM(static lift => lift)
                 from carried in _host.Apply(lifted)
-                from framed in _host.Run(stepped.Next.Wake is Wake.Frame)
-                let due = stepped.Next.Wake switch {
-                    Wake.At at => NodaTime.Duration.Max(at.Due - Now, NodaTime.Duration.Zero).ToTimeSpan(),
-                    Wake.Frame or Wake.Event => Timeout.InfiniteTimeSpan,
+                from framed in _host.Run(stepped.Next.Schedule is FrameSchedule.Frame)
+                let due = stepped.Next.Schedule switch {
+                    FrameSchedule.At at => NodaTime.Duration.Max(at.Due - Now, NodaTime.Duration.Zero).ToTimeSpan(),
+                    FrameSchedule.Frame or FrameSchedule.Event => Timeout.InfiniteTimeSpan,
                 }
                 from armed in IO.lift(() => _timer.Change(due, Timeout.InfiniteTimeSpan))
                 from posted in stepped.Prior == stepped.Next.State ? unitIO : _changes.Post(stepped.Next.State)
@@ -527,8 +531,12 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
 
     private Fin<(Held Next, Dispatch Dispatch)> Refreshed(Held prior, (Held Next, Dispatch Dispatch) stepped) {
         Held next = stepped.Next;
-        bool changed = next.State.Hovered != prior.State.Hovered || next.Mount.Stage != prior.Mount.Stage || next.Mount.Laid.Unfit != prior.Mount.Laid.Unfit;
-        return (changed ? Reshown(next, next.State) : Unchanged(next))
+        bool changed = next.Mount.Unfit != prior.Mount.Unfit;
+        Held notified = changed ? _declared.Panes.Choose(pane =>
+            from reason in next.Mount.Unfit.Find(pane.Key)
+            where pane.Open.IsNone && prior.Mount.Unfit.Find(pane.Key).ForAll(previous => previous != reason)
+            select new Toast(Fault.Of(reason, pane.Name).Message)).Fold(next, static (held, toast) => held.Notified(toast)) : next;
+        return (changed || next.Mount.Stage != prior.Mount.Stage || next.State.Hovered != prior.State.Hovered ? Reshown(notified, next.State) : Unchanged(next))
             .Bind(shown => Pictured(prior, shown.Next, stepped.Dispatch.Combine(shown.Dispatch)));
     }
 
@@ -588,10 +596,10 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             entry.Value.Image.Filter(image => !held.Wells.Find(entry.Key).Bind(static well => well.Image).Exists(next => ReferenceEquals(image, next))));
         HashSet<ImageSource> drawn = retired.IsEmpty ? [] : toHashSet(mount.Panes.Bind(static pane => pane.Painting.Roots)
             .Bind(static root => root.Preorder).Choose(static layout => layout.View.Case<View.Image>().Map(static image => image.Source)));
-        Wake wake = dragging && room > 0 && pending.Count > budget && _policy.DragBudget > 0
-            ? new Wake.Frame() : ReferenceEquals(mount, prior.Mount) ? prior.Wake : output.Wake;
+        FrameSchedule schedule = dragging && room > 0 && pending.Count > budget && _policy.DragBudget > 0
+            ? new FrameSchedule.Frame() : ReferenceEquals(mount, prior.Mount) ? prior.Schedule : output.Schedule;
         return (held with {
-            Wake = wake,
+            Schedule = schedule,
             Wells = held.Wells.AddOrUpdateRange(started.Map(job => (job.Path, job.Well with { Running = Some((job.Well.Key, job.Scope)) }))),
             Retiring = retired.Filter(image => drawn.Contains(image.Value)).Strict(),
             Starts = starts + started.Count,

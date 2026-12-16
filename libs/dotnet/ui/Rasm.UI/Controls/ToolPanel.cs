@@ -8,7 +8,6 @@ using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
-using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 
 namespace Rasm.UI.Controls;
@@ -16,6 +15,7 @@ namespace Rasm.UI.Controls;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TState> State, Bound<Key> Open) : View.Component where TState : notnull {
+    internal Option<SessionView> Session { get; init; }
     public Option<Bound<string>> Query { get; init; }
     public Option<Bound<SessionLayout>> Layout { get; init; }
     public Func<ItemPicture.Live, Option<Fin<ImageSource>>> Pictures { get; init; } = static _ => None;
@@ -34,36 +34,39 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
         Side side = Declared.SwitcherSide;
         PhysicalAxis axis = side.Axis;
         Option<View> tabs = tools.Count > 1 ? Some(Switcher(tools, axis.Cross)) : None;
-        Option<View> search = Query.Map(query => (View)new TextField(query) {
+        Option<TextField> field = Query.Map(query => new TextField(query) {
             Form = ControlForm.Search,
             Spoken = Accessible.Derived with { Shortcut = Declared.Search },
             Submitted = Declared.SearchArrangement.Filter(static layout => layout is Arrangement.Gallery).Map<Func<string, IO<Unit>>>(_ => text =>
                 State.Targets.Head.Bind(state => new Result(state, Search.Of(text), State.Format.Culture).First([.. tool.Groups])).IfNone(unitIO)),
         });
-        Option<View> rail = side == Side.Top
-            ? search.Map(field => tabs.Map<View>(pages => new SwitcherRow(pages, field)).IfNone(field)) || tabs
-            : tabs;
-        View body = Body(tool, side == Side.Top ? None : search);
-        View panel = new Flex(axis, side == Side.Near || side == Side.Top ? rail.ToSeq().Add(body) : body.Cons(rail.ToSeq())) {
-            Style = new(StyleRole.Panel),
-            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
-        }.Grown();
-        return rail.Filter(_ => tabs.IsSome).Map(view => (View)new Fitted(panel, view) { Along = PhysicalAxis.Horizontal }).IfNone(panel);
-    }
-
-    private View Body(Tool<TState> tool, Option<View> search) {
         Search filter = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything);
-        return new Flex(PhysicalAxis.Vertical, [
-            Title(tool),
-            .. search.ToSeq(),
-            new Scroll(PhysicalAxis.Vertical, new Form<TState>(State, Interface<TState>.Grouped(tool.Groups)) {
-                Layout = Layout.Bind(static layout => layout.Value).IfNone(() => new SessionLayout(tool.Key)),
-                Relaid = change => Layout.Map(layout => layout.Edited(new Edit<SessionLayout>(EditPhase.Commit, held => change(held)))).IfNone(unitIO),
-                Filter = filter,
-                Results = Declared.SearchArrangement.Filter(_ => !filter.Terms.IsEmpty),
-                Pictures = Pictures,
-            }).Grown(),
-        ]).Grown();
+        Form<TState> form = new(State, Interface<TState>.Grouped(tool.Groups)) {
+            Layout = Layout.Bind(static layout => layout.Value).IfNone(() => new SessionLayout(tool.Key)),
+            Relaid = change => Layout.Map(layout => layout.Edited(new Edit<SessionLayout>(EditPhase.Commit, held => change(held)))).IfNone(unitIO),
+            Filter = filter,
+            Results = Declared.SearchArrangement.Filter(_ => !filter.Terms.IsEmpty),
+            Pictures = Pictures,
+        };
+        return (from arrange in Declared.Panel
+                from session in Session
+                from search in field
+                select arrange(session, tool, tabs, search, form)).IfNone(() => {
+                    Option<View> search = field.Map<View>(static entry => entry);
+                    Option<View> rail = side == Side.Top
+                        ? search.Map(entry => tabs.Map<View>(pages => new SwitcherRow(pages, entry)).IfNone(entry)) || tabs
+                        : tabs;
+                    View body = new Flex(PhysicalAxis.Vertical, [
+                        Title(tool),
+                .. search.Filter(_ => side != Side.Top).ToSeq(),
+                new Scroll(PhysicalAxis.Vertical, form).Grown(),
+            ]).Grown();
+                    View panel = new Flex(axis, side == Side.Near || side == Side.Top ? rail.ToSeq().Add(body) : body.Cons(rail.ToSeq())) {
+                        Style = new(StyleRole.Panel),
+                        Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
+                    }.Grown();
+                    return rail.Filter(_ => tabs.IsSome).Map(view => (View)new Fitted(panel, view) { Along = PhysicalAxis.Horizontal }).IfNone(panel);
+                });
     }
 
     private sealed record Result(TState State, Search Filter, CultureInfo Culture) : FieldReader<TState, Option<IO<Unit>>> {
@@ -164,14 +167,7 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
     // --- [DRAWING]
 
     public override View Drawn(Context context)
-        => new Flex(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Rev().Map(held => new Part.Drag<bool>(
-            new Bound<bool>(held.Key, held.Toast.Text, Some(value: true), edit =>
-                edit.Phase == EditPhase.Commit && edit.Change(true).ToOption().Exists(static shown => !shown) ? Dismissed(held.Key) : unitIO) {
-                Settable = true,
-            },
-            s_swiped).Drawn(PlotPlane.Cartesian.Unit, Faced(held.Key, held.Toast, held.Lifetime)) with {
-            Key = held.Key,
-        })) {
+        => new Flex(PhysicalAxis.Vertical, toSeq(Shown.TakeLast(Limit)).Rev().Map<View>(held => Faced(held.Key, held.Toast, held.Lifetime))) {
             Gap = Gap.Float,
         };
 
@@ -184,11 +180,16 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
                 Behavior = Behavior.None with { Part = new Part.Press(_ => action.Run) },
                 Spoken = Accessible.Derived with { Role = AccessRole.Button },
             }).ToSeq()) {
+            Key = key,
             Style = new(StyleRole.Popover) {
                 Tint = toast.Hue,
                 States = toast.Progress.Exists(static progress => progress is Progress.Failed) ? [StyleState.Refused] : [],
             },
             Behavior = Behavior.None with {
+                Part = new Part.Drag<bool>(new Bound<bool>(key, toast.Text, Some(value: true), edit =>
+                    edit.Phase == EditPhase.Commit && edit.Change(true).ToOption().Exists(static shown => !shown) ? Dismissed(key) : unitIO) {
+                    Settable = true,
+                }, s_swiped),
                 Expires = toast.Progress.ForAll(static progress => progress switch {
                     Progress.Done => true,
                     Progress.Waiting or Progress.Running or Progress.Failed => false,
@@ -196,6 +197,6 @@ public sealed record Notices(Seq<(Key Key, Toast Toast, NodaTime.Duration Lifeti
                     ? Some(new Expiry(lifetime, Dismissed(key)))
                     : None,
             },
-            Spoken = Accessible.Derived with { Role = AccessRole.Status, Live = AccessLive.Polite },
+            Spoken = Accessible.Derived with { Role = AccessRole.Status, Label = toast.Text, Live = AccessLive.Polite },
         };
 }

@@ -281,6 +281,15 @@
           "Thinktecture.Runtime.Extensions.SourceGenerator": "11.0.0-beta02"
         }
       },
+      "Thinktecture.Runtime.Extensions.Json": {
+        "type": "Direct",
+        "requested": "[11.0.0-beta02, )",
+        "resolved": "11.0.0-beta02",
+        "contentHash": "k+gPm3wUhCqZ7nRx24HSsxKgqdZIAp2BiGSauMB1xx5bTE9tWHzB2OZyIVQ3aGX3Pna2OdUiHgkE8vUoxvoh2A==",
+        "dependencies": {
+          "Thinktecture.Runtime.Extensions": "11.0.0-beta02"
+        }
+      },
       "Topten.RichTextKit": {
         "type": "Direct",
         "requested": "[0.7.178, )",

@@ -22,7 +22,8 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
         return finite;
     });
     private readonly Lazy<double[]> _ordered = new(() => [.. MemoryMarshal.ToEnumerable(values).Where(float.IsFinite).Select(static value => (double)value).Order()]);
-    private readonly Lazy<Seq<(float[] Low, float[] High)>> _levels = new(() => toSeq(SuperEnumerable.Generate(Coarsened(values, values), static level => Coarsened(level.Low, level.High)).TakeWhile(static level => level.Low.Length > 1)).Strict());
+    private readonly Lazy<Seq<(float[] Low, float[] High)>> _levels = new(() =>
+        toSeq(SuperEnumerable.Generate(Coarsened(values, values), static level => Coarsened(level.Low, level.High)).TakeWhile(static level => level.Low.Length > 1)).Strict());
     private readonly Lazy<Reach> _reach = new(() => Reach.Measured(values));
 
     public ReadOnlyMemory<float> Values => values;
@@ -89,7 +90,8 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
     }
 
     internal int Shown(PlotPlane plane, AxisRange domain)
-        => int.Clamp(int.CreateSaturating(Math.Abs(Position(domain, plane.Value(PhysicalAxis.Horizontal, 1f)) - Position(domain, plane.Value(PhysicalAxis.Horizontal, 0f)))), 0, Values.Length);
+        => int.Clamp(int.CreateSaturating(Math.Abs(Position(domain, plane.Value(PhysicalAxis.Horizontal, 1f))
+            - Position(domain, plane.Value(PhysicalAxis.Horizontal, 0f)))), 0, Values.Length);
 
     internal Seq<(int Start, int End)> Runs((int Start, int End) window) {
         int end = int.Clamp(window.End, 0, Values.Length);
@@ -121,7 +123,8 @@ public sealed class Samples(ReadOnlyMemory<float> values) : IInterpolated<Sample
         Vector2 Sample(int index) => new(Across(domain, index), Values.Span[index]);
         return (end - start) switch {
             <= 4 => [.. Enumerable.Range(start, end - start).Select(Sample)],
-            <= Block => [.. Seq(start, start + TensorPrimitives.IndexOfMin(Values.Span[start..end]), start + TensorPrimitives.IndexOfMax(Values.Span[start..end]), end - 1).Distinct().Order().Select(Sample)],
+            <= Block => [.. Seq(start, start + TensorPrimitives.IndexOfMin(Values.Span[start..end]), start + TensorPrimitives.IndexOfMax(Values.Span[start..end]), end - 1)
+                .Distinct().Order().Select(Sample)],
             _ => Envelope(),
         };
 
@@ -237,7 +240,8 @@ public sealed record Reach {
         };
 }
 
-[ComplexValueObject(SkipFactoryMethods = true)]
+[ComplexValueObject]
+[ValidationError<Fault<UIReason>>]
 public sealed partial class Summary : IInterpolated<Summary> {
     public float Minimum { get; }
     public float Lower { get; }
@@ -247,16 +251,21 @@ public sealed partial class Summary : IInterpolated<Summary> {
 
     [MethodShape]
     public static Fin<Summary> Validated(float minimum, float lower, float median, float upper, float maximum)
-        => Fault.Unless(float.IsFinite(minimum) && float.IsFinite(maximum) && minimum <= lower && lower <= median && median <= upper && upper <= maximum, UIReason.Order, (minimum, lower, median, upper, maximum))
-            .Map(_ => new Summary(minimum, lower, median, upper, maximum));
+        => TryCreate(minimum, lower, median, upper, maximum, out Summary? made, out Fault<UIReason>? fault) ? made : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float minimum, ref float lower, ref float median, ref float upper, ref float maximum)
+        => validationError = float.IsFinite(minimum) && float.IsFinite(lower) && float.IsFinite(median) && float.IsFinite(upper) && float.IsFinite(maximum)
+            && minimum <= lower && lower <= median && median <= upper && upper <= maximum
+            ? null : Fault.Of(UIReason.Order, (minimum, lower, median, upper, maximum));
 
     public static Fin<Summary> Of(Samples samples)
         => Fault.Unless(samples.Ordered.Length > 0, UIReason.Missing, samples.Values.Length)
             .Map(_ => SortedArrayStatistics.FiveNumberSummary(samples.Ordered))
-            .Map(static five => new Summary((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]));
+            .Bind(static five => Validated((float)five[0], (float)five[1], (float)five[2], (float)five[3], (float)five[4]));
 
     public Option<Summary> Toward(Summary to, float progress)
-        => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress), float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();
+        => Validated(float.Lerp(Minimum, to.Minimum, progress), float.Lerp(Lower, to.Lower, progress), float.Lerp(Median, to.Median, progress),
+            float.Lerp(Upper, to.Upper, progress), float.Lerp(Maximum, to.Maximum, progress)).ToOption();
 
     public float Distance(Summary to) => TensorPrimitives.Distance([Minimum, Lower, Median, Upper, Maximum], [to.Minimum, to.Lower, to.Median, to.Upper, to.Maximum]);
 }

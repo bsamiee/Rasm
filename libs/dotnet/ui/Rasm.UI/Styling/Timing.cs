@@ -141,7 +141,8 @@ public closed record TimingCurve {
            select (1d - remaining, rate * moving);
 }
 
-[ComplexValueObject(SkipFactoryMethods = true)]
+[ComplexValueObject]
+[ValidationError<Fault<UIReason>>]
 public sealed partial class Easing {
     public static Easing Linear { get; } = new(0d, 0d, 1d, 1d);
     public static Easing Ease { get; } = new(0.25d, 0.1d, 0.25d, 1d);
@@ -156,8 +157,11 @@ public sealed partial class Easing {
     public double Y2 { get; }
 
     [MethodShape]
-    public static Fin<Easing> Validated(double x1, double y1, double x2, double y2)
-        => Fault.Unless(x1 is >= 0d and <= 1d && x2 is >= 0d and <= 1d && double.IsFinite(y1) && double.IsFinite(y2), UIReason.Range, (x1, y1, x2, y2)).Map(_ => new Easing(x1, y1, x2, y2));
+    public static Fin<Easing> Validated(double x1, double y1, double x2, double y2) => TryCreate(x1, y1, x2, y2, out Easing? made, out Fault<UIReason>? fault) ? made : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref double x1, ref double y1, ref double x2, ref double y2)
+        => validationError = x1 is >= 0d and <= 1d && x2 is >= 0d and <= 1d && double.IsFinite(y1) && double.IsFinite(y2)
+            ? null : Fault.Of(UIReason.Range, (x1, y1, x2, y2));
 
     [IgnoreMember]
     private (Polynomial Across, Polynomial Up)[] Orders
@@ -167,7 +171,8 @@ public sealed partial class Easing {
         => ((double)(float)time, Orders[0]) switch {
             (var at, var (across, up)) when across.Equals(up) => Some((at, 1d)),
             (var at, _) when at is 0d or 1d => Some((at, Slope(at))),
-            (var at, var (across, up)) => Brent.TryFindRoot(s => across.Evaluate(s) - at, 0d, 1d, Precision.DoublePrecision, maxIterations: 100, out double s) ? Some((up.Evaluate(s), Slope(s))) : None,
+            (var at, var (across, up)) => Brent.TryFindRoot(s => across.Evaluate(s) - at, 0d, 1d, Precision.DoublePrecision, maxIterations: 100, out double s)
+                ? Some((up.Evaluate(s), Slope(s))) : None,
         };
 
     private double Slope(double s)

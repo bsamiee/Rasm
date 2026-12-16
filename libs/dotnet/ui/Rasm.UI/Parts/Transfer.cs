@@ -1,11 +1,16 @@
 using System.Numerics;
 using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
 using Wacton.Unicolour;
 
 namespace Rasm.UI.Parts;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public closed partial record Part {
+    public sealed record Browse(FileRules Rules, Option<string> Current, Func<string, IO<Unit>> Chosen) : Part;
+}
 
 public closed record Transfer {
     public sealed record Keys(Seq<Seq<Key>> Paths) : Transfer;

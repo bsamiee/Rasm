@@ -292,7 +292,11 @@ public static class Property {
             return new Link<TState, T>(
                 read,
                 from write in From.Write
-                from set in member.Set
+                from set in member.Set || (From.Shape is StateShape.Cases { HasPayloads: false, Variants: { IsEmpty: false } variants }
+                    && variants.ForAll(variant => variant.Shape.Member(member.Key).Exists(static field => field.Settable))
+                        ? Some<Func<TOwner, T, Fin<TOwner>>>((owner, value) => StateShape.Of(owner.GetType()).Member(member.Key)
+                            .ToFin(Fault.Of(UIReason.Missing, member.Key)).Bind(field => field.Written(owner, value)))
+                        : None)
                 select new Func<TState, T, Fin<TState>>((state, value) => From.Read(state)
                     .ToFin(Fault.Of(UIReason.Missing, Key)).Bind(owner => set(owner, value)).Bind(owner => write(state, owner))),
                 member.Shape) {

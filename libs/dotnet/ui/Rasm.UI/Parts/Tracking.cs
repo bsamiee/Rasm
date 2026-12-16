@@ -3,10 +3,30 @@ using LanguageExt.ClassInstances;
 using Rasm.UI.Editing;
 using Rasm.UI.Input;
 using Rasm.UI.Plotting;
+using SkiaSharp;
 
 namespace Rasm.UI.Parts;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+public readonly record struct StrokePoint(Vector2 At, NodaTime.Duration Time) {
+    public Option<Stylus> Stylus { get; init; }
+}
+
+public closed partial record Part {
+    public sealed record Trace(Func<Seq<StrokePoint>, EditPhase, IO<Unit>> Drawn) : Part {
+        public bool Closed { get; init; }
+
+        internal Option<Reply> Traced(Gesture.Press press, HitTarget aim)
+            => aim.Frame.Bind(frame => new Tracking<Seq<StrokePoint>>([],
+                [Tracking<Seq<StrokePoint>>.Observe<Seq<StrokePoint>>(identity, (phase, points) => Drawn(points, phase))], CursorShape.Crosshair) {
+                Step = (_, next) => next is Gesture.Press traced
+                    ? Some(traced.Trail.Choose(point => frame.At(new SKPoint(point.At.X, point.At.Y)).Map(at => point with { At = at })))
+                    : None,
+                Released = points => Closed && points is [var first, _, _, ..] ? points.Add(first) : points,
+            }.Began(press));
+    }
+}
 
 internal sealed record Tracking<TState> where TState : notnull {
 

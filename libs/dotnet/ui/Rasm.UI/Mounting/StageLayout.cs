@@ -27,7 +27,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     internal HashMap<Key, PaneFrame> Closing { get; init; }
     internal HashMap<Key, Seq<Key>> Flights { get; init; }
     internal HashMap<Key, AccessibilityTree> Spoken { get; init; }
-    internal HashMap<Key, Error> Unfit { get; init; }
+    internal HashMap<Key, UIReason> Unfit { get; init; }
     internal Openings Openings { get; init; } = Openings.Idle;
     internal Tweens Tweens { get; init; } = Tweens.Idle;
     internal HashSet<Seq<Key>> Animated { get; init; }
@@ -112,7 +112,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         HashMap<Key, OpenedView> views = toHashMap(Openings.Layers(Map).Map(static view => (view.Pane, view)));
         HashSet<LiveState> states = live(this);
         HashMap<Key, PaneContent> byPane = toHashMap(asked.Map(static content => (content.Pane, content)));
-        (Seq<PaneFrame> frames, HashMap<Key, Error> unfit) = PaneLayout.Of(Stage, Theme, Theme.Host.Format.Culture,
+        (Seq<PaneFrame> frames, HashMap<Key, UIReason> unfit) = PaneLayout.Of(Stage, Theme, Theme.Host.Format.Culture,
             asked.Map(content => Asking(views.Find(content.Pane), content, pointers, states)));
         return frames.Choose(frame => byPane.Find(frame.Pane).Map(content => Keyed(frame, content)))
             .Traverse(held => Reconciled(held.Frame, held.Content, states).Map(laid => (held.Frame, held.Content, Laid: laid)))

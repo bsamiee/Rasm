@@ -27,24 +27,26 @@ public sealed record Specimen(
     bool Switch, double Amount, (double Low, double High) Span, UnitPoint At, UnitLine Line, UnitRect Region, Gear Gear,
     Option<double> Optional, HashSet<Gear> Gears, Unicolour Color, ColorRamp Ramp, ToneCurve Curve, string Text,
     FileInfo File, LocalDate Date, Shortcut Chord, Seq<string> Items) {
-    public static Specimen Default { get; } = new(
-        Switch: true,
-        Amount: Fraction.Half,
-        Span: (0.25d, 0.75d),
-        At: UnitPoint.Center,
-        Line: new UnitLine(UnitPoint.Start, UnitPoint.Center),
-        Region: new UnitRect(UnitPoint.Start, UnitPoint.Center),
-        Gear: Gear.Normal,
-        Optional: Some((double)Fraction.Half),
-        Gears: [Gear.Fine, Gear.Coarse],
-        Color: Colourmaps.Viridis.Map(Fraction.Half),
-        Ramp: new ColorRamp.Mapped(Colourmaps.Viridis),
-        Curve: ToneCurve.Identity,
-        Text: nameof(Specimen),
-        File: new FileInfo(typeof(Specimen).Assembly.Location),
-        Date: NodaConstants.UnixEpoch.InUtc().Date,
-        Chord: new Shortcut.Pressed(ConsoleKey.K),
-        Items: toSeq(CultureInfo.InvariantCulture.DateTimeFormat.DayNames));
+    [MethodShape]
+    public static Specimen Default()
+        => new(
+            Switch: true,
+            Amount: Fraction.Half,
+            Span: (0.25d, 0.75d),
+            At: UnitPoint.Center,
+            Line: new UnitLine(UnitPoint.Start, UnitPoint.Center),
+            Region: new UnitRect(UnitPoint.Start, UnitPoint.Center),
+            Gear: Gear.Normal,
+            Optional: Some((double)Fraction.Half),
+            Gears: [Gear.Fine, Gear.Coarse],
+            Color: Colourmaps.Viridis.Map(Fraction.Half),
+            Ramp: new ColorRamp.Mapped(Colourmaps.Viridis),
+            Curve: ToneCurve.Identity,
+            Text: nameof(Specimen),
+            File: new FileInfo(typeof(Specimen).Assembly.Location),
+            Date: NodaConstants.UnixEpoch.InUtc().Date,
+            Chord: new Shortcut.Pressed(ConsoleKey.K),
+            Items: toSeq(CultureInfo.InvariantCulture.DateTimeFormat.DayNames));
 
     public double Reading => Span.High - Span.Low;
 }

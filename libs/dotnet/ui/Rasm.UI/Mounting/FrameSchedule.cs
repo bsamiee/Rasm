@@ -5,21 +5,21 @@ namespace Rasm.UI.Mounting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public closed record Wake {
+public closed record FrameSchedule {
 
     // --- [CASES]
 
-    public sealed record Event : Wake;
+    public sealed record Event : FrameSchedule;
 
-    public sealed record Frame : Wake;
+    public sealed record Frame : FrameSchedule;
 
-    public sealed record At(NodaTime.Duration Due) : Wake;
+    public sealed record At(NodaTime.Duration Due) : FrameSchedule;
 
     // --- [OPERATIONS]
 
-    internal Wake Sooner(Wake other)
+    internal FrameSchedule Sooner(FrameSchedule other)
         => (this, other) switch {
-            (Frame, Wake) or (Wake, Frame) => new Frame(),
+            (Frame, FrameSchedule) or (FrameSchedule, Frame) => new Frame(),
             (At first, At second) => new At(NodaTime.Duration.Min(first.Due, second.Due)),
             (At first, Event) => first,
             (Event, At second) => second,
@@ -61,11 +61,11 @@ internal sealed record Timers {
     internal Option<(Seq<Key> Node, NodaTime.Duration Due)> Repeats { get; private init; }
     internal Option<(Seq<Key> Node, NodaTime.Duration Due)> Held { get; private init; }
 
-    internal Wake Next(Keyboard keys)
+    internal FrameSchedule Next(Keyboard keys)
         => (toSeq(Expiries.Values).Choose(static countdown => countdown.Deadline) + toSeq(Hovers.Values)
             + Seq(Rest, Repeats, Held).Somes().Map(static timer => timer.Due)
             + keys.Pending.Map(static pending => pending.Due).ToSeq()).Min<Seq, NodaTime.Duration>()
-            .Match(Some: static due => (Wake)new Wake.At(due), None: static () => new Wake.Event());
+            .Match(Some: static due => (FrameSchedule)new FrameSchedule.At(due), None: static () => new FrameSchedule.Event());
 
     // --- [TRANSITIONS]
 

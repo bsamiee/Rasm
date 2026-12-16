@@ -250,7 +250,7 @@ internal sealed record Pointers {
             (true, _) => CursorShape.Default,
             (false, true) => CursorShape.NotAllowed,
             (false, false) => map.Owners(path).Choose(owner => map.Tree(owner.Path)
-                .Bind(tree => owner.Part.Began(new Gesture.Press(pointer, None, PointerButton.Primary, 1) { Modifiers = modifiers }, new HitTarget(tree, owner, path))))
+                .Bind(tree => new HitTarget(tree, owner, path).Began(new Gesture.Press(pointer, None, PointerButton.Primary, 1) { Modifiers = modifiers })))
                 .Map(static reply => reply.Track.Map(static track => track.Cursor).IfNone(CursorShape.Default))
                 .Head
                 .IfNone(CursorShape.Default),

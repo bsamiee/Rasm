@@ -89,7 +89,7 @@ internal closed record Latch {
             => phase == EditPhase.Step
                 ? ready.Performed(map, owner, over, gesture)
                 : from tree in map.Tree(owner.Path)
-                  from reply in owner.Part.Began(gesture, new HitTarget(tree, owner, over))
+                  from reply in new HitTarget(tree, owner, over).Began(gesture)
                   select ready.Replied(reply, (held, track) => held with { Pointers = held.Pointers with { Latch = new Part(owner.Path, track.Map(live => (gesture, live))) } });
 
         Option<Mount> Parts() => chain.Choose(link => Offered(link.Owner, link.Hit)).Head;

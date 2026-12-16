@@ -58,6 +58,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     public Seq<View> Corner { get; init; }
     public Option<(string Start, string End)> Ends { get; init; }
     public Option<Seq<Key>> Follows { get; init; }
+    public Seq<Guide> Guides { get; init; } = [new Guide(PhysicalAxis.Horizontal)];
     public Option<Metric> TrackHeight { get; init; }
 
     private Option<Part.Navigate> Scrubbing => Navigation.Map(static navigate => navigate with { Free = [PhysicalAxis.Horizontal] });
@@ -87,7 +88,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
     private View Ruled
         => new Flex(PhysicalAxis.Vertical,
             Scrubbing.Map(navigate => navigate.Overview(Needles) with { Style = new(StyleRole.Lane) }).ToSeq()
-            + Seq(Ruler)
+            + (Guides.IsEmpty && Playhead.ForAll(static head => !head.Settable) && Navigation.IsNone && Preview.IsNone ? [] : Seq(Ruler))
             + Ends.Map(static ends => (View)new Flex(PhysicalAxis.Horizontal, new Text(ends.Start) { Role = TypeRole.Note },
                 new Layers().Stretched(PhysicalAxis.Horizontal), new Text(ends.End) { Role = TypeRole.Note })).ToSeq()
             + Preview.Filter(static preview => preview.Settable).Map(preview => new Plotted(Plane, new Pinned(Plane.Center, new Brush(new Bound<PlotPlane>(
@@ -112,7 +113,7 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
             .Map(view => new Pinned(Plane.Center, view))) {
             Style = new(StyleRole.Lane),
             Behavior = Behavior.None with { Part = Scrubbing.Map(static navigate => (Part)navigate) },
-            Guides = [new Guide(PhysicalAxis.Horizontal)],
+            Guides = Guides,
         }.Stretched(PhysicalAxis.Horizontal);
 
     // --- [LANES]
@@ -125,16 +126,17 @@ public sealed record Timeline<T>(PlotPlane.Track Plane, Bound<Seq<Lane<T>>> Lane
             }),
             Cue.Point => None,
         }) + Needles;
-        Seq<View> views = lane.Locked
-            ? ground + placed.Filter(static held => held.Handle is 0).Map(held => Gripped(lane, held.Item, held.Handle))
-            : Seq(new Part.Drag<Seq<T>>(Items(lane), new Grips<Seq<T>>(
+        Seq<Pinned> views = lane.Locked
+            ? ground.Map(view => new Pinned(Plane.Center, view)) + placed.Filter(static held => held.Handle is 0)
+                .Map(held => new Pinned(held.Grip.At, Gripped(lane, held.Item, held.Handle)) { Align = UnitPoint.Center })
+            : Seq(new Pinned(Plane.Center, new Part.Drag<Seq<T>>(Items(lane), new Grips<Seq<T>>(
                 items => (items == lane.Items ? placed : Placed(items)).Map(static held => held.Grip),
                 (items, targets, _) => (Shifted(items, targets, items == lane.Items ? placed : Placed(items).Strict()), []))) {
                 Chosen = Chosen.Map(chosen => Translated(chosen, placed)),
                 Marquee = Marquee.Box,
                 Face = (key, _) => placed.At(key).Map(held => Gripped(lane, held.Item, held.Handle)).IfNone(static () => new Layers()),
-            }.Drawn(Plane, ground).Grown());
-        return new Plotted(Plane, views.Map(view => new Pinned(Plane.Center, view))) {
+            }.Drawn(Plane, ground).Grown()));
+        return new Plotted(Plane, views) {
             Key = lane.Key,
             Style = new(StyleRole.Lane),
             BoxSizing = new BoxSizing(Sizing.Fill, TrackHeight.Map<Sizing>(static height => new Sizing.Fixed(height)).IfNone(Sizing.Content)),

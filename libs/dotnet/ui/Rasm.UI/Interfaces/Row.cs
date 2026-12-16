@@ -428,6 +428,8 @@ public closed record Arrangement {
         public Option<Metric> Chosen { get; init; }
         public Option<Metric> Hovered { get; init; }
         public Seq<Metric> Neighbours { get; init; }
+        public Option<Metric> Magnified { get; init; }
+        public Option<Metric> Spacing { get; init; }
         public Option<Metric> DenseGap { get; init; }
         public Option<Metric> CaptionMin { get; init; }
         public Option<(Metric BelowWidth, Metric BelowHeight, Frames Compact)> Compact { get; init; }
@@ -515,6 +517,7 @@ public closed record FieldForm<T> where T : notnull {
 
 public sealed record Item<T>(string Name) where T : notnull {
     internal Option<T> Formatted { get; init; }
+    public Option<Func<(View Caption, Option<View> Picture, Option<View> Toggle, Option<View> Value), View>> Presentation { get; init; }
     public Seq<string> Terms { get; init; }
     public bool Pinned { get; init; }
     public bool Omitted { get; init; }

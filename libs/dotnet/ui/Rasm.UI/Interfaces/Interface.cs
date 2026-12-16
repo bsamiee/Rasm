@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Jeffijoe.MessageFormat;
+using Rasm.UI.Controls;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
@@ -28,6 +29,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Seq<Pane<TState>> Panes { get; init; }
     public Seq<Row<TState>> Commands { get; init; }
     public Option<Func<TState, Seq<FileSystemInfo>, Fin<IO<Unit>>>> Dropped { get; init; }
+    public Option<Func<SessionView, Tool<TState>, Option<View>, TextField, Form<TState>, View>> Panel { get; init; }
     public Place ToolsAt { get; init; } = new Place.Panel();
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
     public Arrangement Switcher { get; init; } = new Arrangement.Icons();

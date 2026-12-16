@@ -111,7 +111,7 @@ internal sealed record PaneFrame(Key Pane, SKRect Frame, PanePlane Plane, Side N
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class PaneLayout {
-    internal static (Seq<PaneFrame> Frames, HashMap<Key, Error> Closed) Of(Stage stage, SolvedTheme theme, CultureInfo culture, Seq<PaneAsk> asks) {
+    internal static (Seq<PaneFrame> Frames, HashMap<Key, UIReason> Unfit) Of(Stage stage, SolvedTheme theme, CultureInfo culture, Seq<PaneAsk> asks) {
         float margin = theme.Points(Gap.Float);
         float near = Side.Near.Share(stage, culture);
         SKRect inner = SKRect.Inflate(stage.Bounds, -margin, -margin);
@@ -162,7 +162,7 @@ internal static class PaneLayout {
                 .Map(frame => Seq(new PaneFrame(ask.Pane, frame, PanePlane.Above, Nearest(frame, stage.Bounds, stage, culture)))),
         })).Strict();
         return (laid.Bind(static held => held.Laid.ToSeq().Flatten()), toHashMap(laid.Filter(static held =>
-            held.Laid.IsNone).Map(static held => (held.Pane, (Error)Fault.Of(UIReason.Unfit, held.Pane)))));
+            held.Laid.IsNone).Map(static held => (held.Pane, UIReason.Unfit))));
     }
 
     private static Option<SKRect> Cleared(SKRect room, Seq<SKRect> occupied, SKSize size, UnitPoint at, float margin) {

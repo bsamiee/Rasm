@@ -38,7 +38,8 @@ public closed record Shape {
         [MethodShape]
         public static Fin<Outlined> Validated(string pathData)
             => Optional(SKPath.ParseSvgPathData(pathData)).ToFin(Fault.Of(UIReason.Unreadable, pathData))
-                .Bind(path => Fault.Unless(!path.Bounds.IsEmpty, UIReason.Unreadable, pathData).BiMap(Succ: _ => new Outlined(path, path.ToSvgPathData()), Fail: refused => path.Using(_ => refused)));
+                .Bind(path => Fault.Unless(!path.Bounds.IsEmpty, UIReason.Unreadable, pathData)
+                    .BiMap(Succ: _ => new Outlined(path, path.ToSvgPathData()), Fail: refused => path.Using(_ => refused)));
     }
 
     public sealed record Icon(IconSet Set, Outlined Outline) : Shape;
@@ -48,7 +49,8 @@ public closed record Shape {
     public sealed record Combined(Shape First, SKPathOp Op, Shape Second) : Shape;
 }
 
-[ComplexValueObject(SkipFactoryMethods = true)]
+[ComplexValueObject]
+[ValidationError<Fault<UIReason>>]
 public sealed partial class IconSet {
     public static IconSet Lucide { get; } = new(24f, 2f);
     public static IconSet Tabler { get; } = new(24f, 2f);
@@ -61,30 +63,40 @@ public sealed partial class IconSet {
     internal SKRect Box => SKRect.Create(Grid, Grid);
 
     [MethodShape]
-    public static Fin<IconSet> Validated(float grid, float stem)
-        => Fault.Unless(float.IsFinite(grid) && grid > 0f && float.IsFinite(stem) && stem >= 0f, UIReason.Range, (grid, stem)).Map(_ => new IconSet(grid, stem));
+    public static Fin<IconSet> Validated(float grid, float stem) => TryCreate(grid, stem, out IconSet? made, out Fault<UIReason>? fault) ? made : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float grid, ref float stem)
+        => validationError = float.IsFinite(grid) && grid > 0f && float.IsFinite(stem) && stem >= 0f
+            ? null : Fault.Of(UIReason.Range, (grid, stem));
 }
 
-[ComplexValueObject(SkipFactoryMethods = true, AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(Square))]
+[ComplexValueObject(AllowDefaultStructs = true, DefaultInstancePropertyName = nameof(Square))]
+[ValidationError<Fault<UIReason>>]
 public readonly partial struct Corners {
-    public Vector4 Clockwise { get; }
+    private Corners(Vector4 radii) : this(radii.X, radii.Y, radii.Z, radii.W) { }
 
-    public float TopLeft => Clockwise.X;
-    public float TopRight => Clockwise.Y;
-    public float BottomRight => Clockwise.Z;
-    public float BottomLeft => Clockwise.W;
+    public float TopLeft { get; }
+    public float TopRight { get; }
+    public float BottomRight { get; }
+    public float BottomLeft { get; }
+
+    public Vector4 Clockwise => new(TopLeft, TopRight, BottomRight, BottomLeft);
     public Option<float> Uniform => Clockwise == new Vector4(TopLeft) ? Some(TopLeft) : None;
     public float Largest => float.Max(float.Max(TopLeft, TopRight), float.Max(BottomRight, BottomLeft));
 
     internal float[] Radii => [TopLeft, TopRight, BottomRight, BottomLeft];
 
     [MethodShape]
-    public static Fin<Corners> Validated(float topLeft, float topRight, float bottomRight, float bottomLeft) {
+    public static Fin<Corners> Validated(float topLeft, float topRight, float bottomRight, float bottomLeft)
+        => TryCreate(topLeft, topRight, bottomRight, bottomLeft, out Corners made, out Fault<UIReason>? fault) ? made : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<UIReason>? validationError, ref float topLeft, ref float topRight, ref float bottomRight, ref float bottomLeft) {
         Vector4 radii = new(topLeft, topRight, bottomRight, bottomLeft);
-        return Fault.Unless(Vector4.AllWhereAllBitsSet(Vector4.IsFinite(radii)) && Vector4.GreaterThanOrEqualAll(radii, Vector4.Zero), UIReason.Range, radii).Map(_ => new Corners(radii));
+        validationError = Vector4.AllWhereAllBitsSet(Vector4.IsFinite(radii)) && Vector4.GreaterThanOrEqualAll(radii, Vector4.Zero)
+            ? null : Fault.Of(UIReason.Range, radii);
     }
 
-    internal static Corners Round(float radius) => new(new Vector4(radius));
+    internal static Corners Round(float radius) => new(radius, radius, radius, radius);
 
     internal Corners Within(SKRect outer, SKRect inner)
         => new(Vector4.Max(Vector4.Zero, Clockwise - Vector4.Max(
@@ -115,7 +127,9 @@ public closed record Icon {
         return tried
             .Choose(resources => from light in Read(assembly, resources.Light)
                                  let dark = Read(assembly, resources.Dark)
-                                 select (Icon)new Art(string.Join('/', [assembly.GetName().Name, resources.Light, .. dark.Map(_ => resources.Dark).ToSeq()]), light) { Dark = dark })
+                                 select (Icon)new Art(string.Join('/', [assembly.GetName().Name, resources.Light, .. dark.Map(_ => resources.Dark).ToSeq()]), light) {
+                                     Dark = dark,
+                                 })
             .Head
             .ToFin(Fault.Of(UIReason.Missing, tried.Map(static resources => resources.Light)));
     }
@@ -176,7 +190,8 @@ public closed record PathEffect {
 
         [MethodShape]
         public static Fin<Dash> Validated(Seq<float> rhythm)
-            => Fault.Unless(rhythm.Count >= 2 && int.IsEvenInteger(rhythm.Count) && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f) && rhythm.Exists(static beat => beat > 0f),
+            => Fault.Unless(rhythm.Count >= 2 && int.IsEvenInteger(rhythm.Count) && rhythm.ForAll(static beat => float.IsFinite(beat) && beat >= 0f)
+                && rhythm.Exists(static beat => beat > 0f),
                 UIReason.Range, rhythm).Map(_ => new Dash(rhythm));
     }
 

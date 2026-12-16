@@ -32,7 +32,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
         };
     }
 
-    internal View Button(Row<TState> row)
+    public View Button(Row<TState> row)
         => Badged(row, Described(row, row switch {
             Field<TState, bool> flag => Flagged(flag, flag.Member.In(State)),
             Field<TState> field => Form.Control(field, State),

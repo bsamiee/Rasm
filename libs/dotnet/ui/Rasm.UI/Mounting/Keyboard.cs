@@ -119,3 +119,98 @@ internal sealed record Keyboard {
             || string.Equals(text, numbers.PositiveSign, StringComparison.Ordinal)
             || string.Equals(text, numbers.NegativeSign, StringComparison.Ordinal));
 }
+
+public sealed partial record Mount {
+
+    // --- [TRANSFERS]
+
+    private Mount Pasted(Transfer transfer) {
+        HitMap map = Laid.Map;
+        return Keys.Focused.Bind(focus =>
+            (transfer is Transfer.Text text ? Edited(map, focus, new Gesture.Typed(text.Value, None)) : Option<Mount>.None)
+            || Pointers.Accepted(focus.Inits.Rev().Choose(prefix => map.Node(prefix).Bind(static layout => layout.View.Behavior.Drop)
+                   .Map(drop => (prefix, drop, Option<Key>.None, Placement.Inside))), transfer)
+               .Map(target => target.Answer.Match(
+                    Succ: effect => (this with { Pointers = Pointers with { Refusal = None } }).WithEffects([effect]).Handled,
+                    Fail: error => this with { Pointers = Pointers with { Refusal = Some((target.Path, error)) } })))
+            .IfNone(this);
+    }
+
+    // --- [KEYS]
+
+    private Mount Keyed(Key pane, InputEvent.Pressed pressed, NodaTime.Duration now) {
+        HitMap map = Laid.Map;
+        KeyName key = Shortcut.Canonical(pressed.Key);
+        Mount held = Remodified(pressed.Modifiers);
+        Mount resting = held with { Keys = held.Keys with { Pending = None } };
+        return (held.Keys.Recorded(map, pressed, key).Map(recorded => (held with { Keys = recorded.Next }).WithEffects(recorded.Effects).Handled)
+            || (key is ConsoleKey.Escape
+                ? resting.Pointers.Capture.IsSome ? Some(resting.Cancel().Handled) : Acted()
+                : Followed() || Chorded() || Acted())
+            || Keyboard.Numeric(key, Theme.Host.Format.Culture.NumberFormat).Bind(text => resting.Numbered(text, pressed.Modifiers, now))).IfNone(resting);
+
+        Option<Mount> Acted()
+            => Act.Of(key, pressed.Modifiers).Bind(act => resting.Targeted(pane, new InputEvent.Perform(act, new Target.Focused()) { Modifiers = pressed.Modifiers }));
+
+        Option<Mount> Followed()
+            => from pending in held.Keys.Pending
+               where now < pending.Due && pending.Next.Struck(key, pressed.Modifiers)
+               from performed in resting.Addressed(map, new Gesture.Perform(Act.Press), pending.Node)
+               select performed;
+
+        Option<Mount> Chorded()
+            => resting.Keys.Chorded(map, pane, pressed).Bind(bound => bound.Shortcut switch {
+                Shortcut.Pressed { Then: { IsSome: true } then } =>
+                    then.Map(next => (resting with { Keys = resting.Keys with { Pending = Some((next, bound.Target, now + Waits.Chord)) } }).Handled),
+                Shortcut.Pressed => resting.Addressed(map, new Gesture.Perform(Act.Press), bound.Target),
+                Shortcut.Held when resting.Keys.Held.ContainsKey(key) || pressed.Repeated => Some(resting.Handled),
+                Shortcut.Held => (resting with { Keys = resting.Keys with { Held = resting.Keys.Held.AddOrUpdate(key, bound.Target) } })
+                    .Addressed(map, new Gesture.Perform(Act.Press), bound.Target),
+            });
+    }
+
+    private Mount Unpressed(InputEvent.Released released) {
+        Mount held = Remodified(released.Modifiers);
+        KeyName key = Shortcut.Canonical(released.Key);
+        return (from node in held.Keys.Held.Find(key)
+                let up = held with { Keys = held.Keys with { Held = held.Keys.Held.Remove(key) } }
+                select up.Addressed(up.Laid.Map, new Gesture.Perform(Act.Press), node).IfNone(up)).IfNone(held);
+    }
+
+    private Mount Remodified(KeyModifiers modifiers) => modifiers == Keys.Modifiers ? this : (this with { Keys = Keys with { Modifiers = modifiers } }).Unheld(Laid.Map);
+
+    private Mount Unheld(HitMap map)
+        => Keys.Held.IsEmpty ? this : toSeq(Keys.Held.Values).Fold(this with { Keys = Keys with { Held = [] } },
+            (held, node) => held.Addressed(map, new Gesture.Perform(Act.Press), node).IfNone(held));
+
+    private Option<Mount> Numbered(string text, KeyModifiers modifiers, NodaTime.Duration now) {
+        HitMap map = Laid.Map;
+        return (modifiers is KeyModifiers.None or KeyModifiers.Shift && Keyboard.StartsNumber(text, Theme.Host.Format.Culture.NumberFormat)) switch {
+            false => None,
+            true when Keys.Entering.IsSome => Keys.Entering
+                .Filter(session => session.Selection.Marked.IsNone && Laid.Openings.Layers(map).Exists(view =>
+                    view.Opening.Trigger is Trigger.Typed && view.Pane == session.Pane))
+                .Map(_ => Typed(new Gesture.Typed(text, None) { Modifiers = modifiers })),
+            true => from opening in Openings.Numbered(map, Keys.Focused, Pointers.Hover.Head)
+                    from next in (Laid.Openings.Open.ContainsKey(opening.Anchor) ? this : Toggled(map, opening, None)).Arranged(now).ToOption()
+                    let opened = next.Laid.Map
+                    from tree in next.Laid.Trees.Find(opening.Pane)
+                    from found in tree.Layout.Preorder.Choose(node => opened.EnabledPartAt(node.Path))
+                        .Choose(static owner => owner.Part is Part.Enter entry ? Some((Owner: owner, Entry: entry)) : None).Head
+                    let range = (Start: 0, End: found.Entry.Text.Value.Map(static value => value.Length).IfNone(0))
+                    from typed in next.Refocused(Some(found.Owner.Path))
+                        .Performed(opened, found.Owner, found.Owner.Path, new Gesture.Typed(text, Some(range)))
+                    select typed,
+        };
+    }
+
+    private Option<Mount> Edited(HitMap map, Seq<Key> focus, Gesture gesture)
+        => map.Owner(focus).Filter(static owner => owner.Part is Part.Select or Part.Enter).Bind(owner => Performed(map, owner, focus, gesture));
+
+    private Mount Typed(Gesture gesture) {
+        HitMap map = Laid.Map;
+        return (from focus in Keys.Focused
+                from typed in Edited(map, focus, gesture)
+                select typed with { Laid = typed.Laid with { Openings = typed.Laid.Openings.Typed(map, focus) } }).IfNone(this);
+    }
+}

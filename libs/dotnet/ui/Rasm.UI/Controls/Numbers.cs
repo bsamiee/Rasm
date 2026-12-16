@@ -28,6 +28,9 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     public Seq<View> Behind { get; init; }
     public Option<Factor> Fine { get; init; }
     public Option<int> Primary { get; init; }
+    public Option<double> Neutral { get; init; }
+    public BoxSizing Thumb { get; init; } = BoxSizing.Content;
+    public Option<Func<View, View, View>> Presentation { get; init; }
     public Option<(Factor Pitch, Factor Spacing, Seq<Factor> Steps)> Ladder { get; init; }
 
     private static readonly StyleSheet s_mark = Inked(StyleRole.Handle, new ColorValue.Hue(PaletteHue.Mark));
@@ -43,7 +46,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
     private View Shown(Numbers<T> numbers, Context context) {
         Option<Seq<double>> values = Value.Value.Map(value => numbers.Read(value).Strict());
         Scale domain = Numbers<T>.Scaled(Value.Domain);
-        Scale scale = domain.Over(values.IfNone([]));
+        Scale scale = Neutral.Fold(domain.Over(values.IfNone([])), static (held, origin) => held with { Origin = origin });
         Notation notation = scale.Notation;
         Func<Seq<double>, string> listed = shown => context.Format.Culture.TextInfo.Listed(shown.Map(held => context.Format.Write(notation, held)));
         NodaTime.Duration repeat = context.Theme.Host.Repeat;
@@ -57,7 +60,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             Trigger = new Trigger.Typed(),
             Side = UnitPoint.Center,
         };
-        View face = Form.SwitchPartially(
+        View face = Presentation.Map(draw => draw(Barred(numbers, scale, values, None), entry)).IfNone(() => Form.SwitchPartially(
             (Bar: this, Numbers: numbers, Scale: scale, Values: values, Repeat: repeat, Entry: entry),
             @default: static (held, _) => held.Bar.Arrowed(held.Numbers, held.Scale, held.Values, held.Repeat,
                 held.Bar.Barred(held.Numbers, held.Scale, held.Values, Some(held.Entry))),
@@ -67,9 +70,10 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 held.Entry with { BoxSizing = held.Entry.BoxSizing with { Width = Sizing.Fill } },
                 held.Bar.Arrow(held.Numbers, held.Values, held.Repeat, 1)),
             meter: static held => held.Bar.Arrowed(held.Numbers, held.Scale, held.Values, held.Repeat,
-                held.Bar.Barred(held.Numbers, held.Scale, held.Values, None)));
+                held.Bar.Barred(held.Numbers, held.Scale, held.Values, None))));
         return (face with {
-            Style = new(Filled ? StyleRole.Field : StyleRole.Track) { States = Value.Marks },
+            Style = Presentation.IsSome ? face.Style with { States = face.Style.States.Union(Value.Marks) }
+                : new(Filled ? StyleRole.Field : StyleRole.Track) { States = Value.Marks },
             Behavior = face.Behavior with { Help = Form == ControlForm.Meter ? Some(text) : face.Behavior.Help },
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Slider,
@@ -96,7 +100,8 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
         (double low, double high) = scale.Usual.IfNone(scale.Ends);
         Scale motion = scale with { Landmarks = [] };
         Seq<float> marks = scale.Landmarks.Filter(mark => mark.At >= low && mark.At <= high).Map(mark => (float)scale.Share(mark.At)).Distinct().Strict();
-        Seq<Vector2> stops = (marks + (scale.Endless ? [] : Seq(low, high).Filter(double.IsFinite).Map(at => (float)scale.Share(at))))
+        Seq<float> neutral = Neutral.Filter(at => at >= low && at <= high).Map(at => (float)scale.Share(at)).ToSeq();
+        Seq<Vector2> stops = (marks + neutral + (scale.Endless ? [] : Seq(low, high).Filter(double.IsFinite).Map(at => (float)scale.Share(at))))
             .Map(share => Along.With(s_middle, share)).Distinct().Strict();
         return new Part.Drag<T>(Value, Grips.Fixed(held.Map(index => Lens<T, Vector2>.New(
             value => Along.With(s_middle, (float)scale.Share(numbers.Read(value).At(index).IfNone(scale.Origin))),
@@ -104,6 +109,7 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             Fine = Fine,
             Detents = stops,
             Face = (key, _) => new Layers {
+                BoxSizing = Thumb,
                 Style = new(StyleRole.Handle) { Rules = Primary.Map(index => key == Grips.Keyed(index) ? s_mark : s_soft).IfNone(StyleSheet.Empty) },
             },
         }.Drawn(PlotPlane.Track.Unit(Along), Behind
@@ -111,7 +117,10 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             + marks.Map(share => (View)new Mark(new Figure.Path([Along.With(Vector2.Zero, share), Along.With(Vector2.One, share)])) {
                 Style = new(StyleRole.Grid),
             })
-            + values.Filter(_ => !scale.Endless).Bind(shown => Spanned(scale, held.Choose(index => shown.At(index)))).ToSeq());
+            + values.Filter(_ => !scale.Endless).Bind(shown => Spanned(scale, held.Choose(index => shown.At(index)))).ToSeq()
+            + neutral.Map(share => (View)new Mark(new Figure.Path([Along.With(Vector2.Zero, share), Along.With(Vector2.One, share)])) {
+                Style = new(StyleRole.Needle),
+            }));
     }
 
     private Grid Scrubbed(Numbers<T> numbers, Scale scale, View entry) {

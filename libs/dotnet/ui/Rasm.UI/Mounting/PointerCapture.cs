@@ -132,7 +132,7 @@ internal closed record PointerCapture {
                 => from tree in map.Tree(owner.Path)
                    let aim = new HitTarget(tree, owner, over)
                    let held = owner.Part is Parts.Part.Press button ? button.Held : Option<Func<bool, IO<Unit>>>.None
-                   from reply in Part.Activation(press, aim).Map(run => Part.Began(press, aim, run)) || owner.Part.Began(press, aim)
+                   from reply in Part.Activation(press, aim).Map(run => Part.Began(press, aim, run)) || aim.Began(press)
                    select focused.Replied(reply with { Effects = held.Map(run => run(true)).ToSeq() + reply.Effects }, (next, track) => next with {
                        Pointers = next.Pointers with {
                            Capture = track.Map(live => (PointerCapture)new Part(owner.Path, over, press, live) {

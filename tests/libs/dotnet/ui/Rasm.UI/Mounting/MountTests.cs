@@ -439,12 +439,12 @@ public sealed class MountTests(RasterFixture raster) {
         PaneContent left = Floating(pane, new View.Layers { BoxSizing = Fixed(60f, 30f) }) with { Place = new Place.Floating(UnitPoint.Leading) };
         Mount mounted = Over().Show([left], NodaTime.Duration.Zero).ThrowIfFail().Next;
         (Mount moving, Dispatch start) = mounted.Show([left with { Place = new Place.Floating(UnitPoint.Trailing) }], NodaTime.Duration.FromSeconds(1)).ThrowIfFail();
-        Assert.IsType<Wake.Frame>(start.Wake);
+        Assert.IsType<FrameSchedule.Frame>(start.Schedule);
 
         (Mount settled, Dispatch finish) = moving.Advance(NodaTime.Duration.FromSeconds(30));
 
         Assert.Equal(pane, Assert.Single(settled.Panes).Pane);
-        Assert.IsType<Wake.Event>(finish.Wake);
+        Assert.IsType<FrameSchedule.Event>(finish.Schedule);
     }
 
     [Fact]

@@ -84,7 +84,33 @@ internal sealed record Track(Func<Gesture, Reply> Moved, Func<Gesture, Seq<IO<Un
 }
 
 internal sealed record HitTarget(PaneTree Tree, PartOwner Owner, Seq<Key> Hit) {
-    internal Option<PlotFrame> Frame => Owner.Layout.Plotted(Owner.Bounds.Location);
+    internal Option<PlotFrame> Frame => Owner.Layout.Plotted(Owner.Bounds.Location) || (Owner.Part is Part.Drag ? Some(PlotPlane.Cartesian.Unit.In(Owner.Bounds)) : None);
+
+    internal Option<Reply> Began(Gesture gesture)
+        => (Owner.Part, gesture) switch {
+            (Part.Press press, Gesture.Press) => press.Holding(Owner.Bounds),
+            (Part.Choose choose, Gesture.Press press) => choose.Grasped(press, this),
+            (Part.Trace trace, Gesture.Press press) => trace.Traced(press, this),
+            (Part.Select select, Gesture.Press press) => select.Spanned(press, this),
+            (Part.Enter enter, Gesture.Press) => enter.Opened(this),
+            (Part.Chord or Part.Browse, Gesture.Press) => new Reply([], None),
+            (Part.Drag drag, _) => drag.Grasped(gesture, this),
+            (Part.Navigate navigate, _) => navigate.Grasped(gesture, this),
+            (Part.Press or Part.Choose or Part.Trace or Part.Select or Part.Enter or Part.Chord or Part.Browse, _) => None,
+        };
+
+    internal Option<Reply> Performed(Part part, Gesture gesture)
+        => (part, gesture) switch {
+            (Part.Press press, Gesture.Perform perform) => press.Acted(perform.Act, Owner.Bounds).Map(static effect => new Reply([effect], None)),
+            (Part.Choose choose, Gesture.Perform perform) => choose.Acted(perform, this),
+            (Part.Select select, Gesture.Perform { Act: var act }) when act == Act.SelectAll => select.Whole(this),
+            (Part.Chord chord, Gesture.Perform { Act: var act }) when act == Act.Cancel => new Reply(chord.Dropped, None),
+            (Part.Browse, Gesture.Perform { Act.Activates: true }) => new Reply([], None),
+            (Part.Drag drag, _) => drag.Acted(gesture, this),
+            (Part.Navigate navigate, _) => navigate.Acted(gesture, this),
+            (Part.Enter enter, _) => enter.Edited(gesture, this),
+            (Part.Press or Part.Choose or Part.Select or Part.Chord or Part.Browse or Part.Trace, _) => None,
+        };
 }
 
 internal sealed record HoverState(PaneTree Tree, LayoutNode Layout, Seq<Seq<Key>> Hover, Option<SKPoint> Pointer, Option<Nearest> Nearest) {

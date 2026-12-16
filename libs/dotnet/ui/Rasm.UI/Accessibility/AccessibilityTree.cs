@@ -206,5 +206,8 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                            children) { Path = layout.Path })).IfNone(children);
     }
 
-    private Seq<Act> Offered(PartOwner owner, Seq<Key> path) => s_offered.Filter(act => owner.Part.Performed(new Gesture.Perform(act), new HitTarget(Tree, owner, path)).IsSome);
+    private Seq<Act> Offered(PartOwner owner, Seq<Key> path) {
+        HitTarget target = new(Tree, owner, path);
+        return s_offered.Filter(act => target.Performed(owner.Part, new Gesture.Perform(act)).IsSome);
+    }
 }

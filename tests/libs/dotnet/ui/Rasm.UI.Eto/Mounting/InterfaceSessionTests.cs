@@ -8,6 +8,7 @@ using Rasm.UI.Editing.Values;
 using Rasm.UI.Eto.Panes;
 using Rasm.UI.Hosting;
 using Rasm.UI.Interfaces;
+using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
 using Rasm.UI.Styling;
 using Xunit;
@@ -126,6 +127,29 @@ public sealed class InterfaceSessionTests : IAsyncLifetime {
         });
 
     // --- [VISIBILITY]
+
+    [Fact]
+    public Task AnUnboundPaneAnnouncesTheRefusalOnceAcrossLayouts()
+        => Application.Instance.InvokeAsync(() => {
+            (RasterPaneHost Host, Form Owner, Store<Inspector> Store) page = Assert.Single(_opened.ToSeq());
+            Pane<Inspector> pane = _pane with {
+                Open = None,
+                Width = Sizing.Fill with { Limits = new Limits(Some<Metric>(new Metric.Points(float.MaxValue)), None) },
+            };
+            Interface<Inspector> declared = new(_tool) {
+                Panes = [pane],
+                Theme = static theme => theme with { Motion = MotionLevel.None },
+            };
+            using InterfaceSession<Inspector> session = declared.Open(page.Host, page.Store, StateSource.Held(new SessionLayout(_tool.Key)), _time).Run();
+            Option<string> label = Some($"{pane.Name} {UIReason.Unfit.Message}");
+            Mount first = session.Mounted.Run();
+            Assert.Equal(UIReason.Unfit, first.Unfit[pane.Key]);
+            Assert.Single(first.Spoken.Values.ToSeq().Bind(static tree => tree.Flattened), node => node.Spoken.Label == label);
+
+            session.Show(identity).Run();
+            Mount next = session.Mounted.Run();
+            Assert.Single(next.Spoken.Values.ToSeq().Bind(static tree => tree.Flattened), node => node.Spoken.Label == label);
+        });
 
     [Fact]
     public Task ClosingThePanelKeepsBothPanesAndHidingTheSessionKeepsOnlyTheIndependentPicture()
