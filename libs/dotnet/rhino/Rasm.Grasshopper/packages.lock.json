@@ -526,6 +526,7 @@
           "Microsoft.Win32.SystemEvents": "[10.0.15, 11.0.0)",
           "NodaTime": "[3.3.7, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
           "Rasm.UI": "[0.1.0, )",
           "SkiaSharp": "[4.159.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",

@@ -3,6 +3,7 @@ using QuikGraph.Algorithms;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Traversals;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Clouds;
@@ -41,7 +42,7 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
         => from token in cancelToken
            let locations = cloud.GetPoints()
            from found in IO.lift(() => RTree.PointCloudKNeighbors(cloud, locations, neighbours))
-           from near in IO.lift(() => found.ToArray()).Finally(IO.lift(() => Optional(found as IDisposable).Iter(static search => search.Dispose())))
+           from near in IO.lift(() => found.ToArray()).Ensuring(IO.lift(() => Optional(found as IDisposable).Iter(static search => search.Dispose())))
            from fitted in IO.lift(() => Products.Each(
                toSeq(near.AsParallel().AsOrdered().WithCancellation(token).Select(indices => (Result: Plane.FitPlaneToPoints(indices.Select(index => locations[index]), out Plane plane), Normal: plane.ZAxis)).ToArray()),
                static (fit, at) => Fault.Unless(fit.Result is PlaneFitResult.Success, RhinoReason.Declined, fit.Result, at).Map(_ => fit.Normal)))

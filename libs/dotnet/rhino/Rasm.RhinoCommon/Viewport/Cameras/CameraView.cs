@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -146,6 +147,6 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
             from held in use(() => new ViewportInfo(row.Viewport))
             from projection in use(IO.lift(Projection))
             from applied in IO.lift(CameraPose.Applied(row.Viewport, projection))
-            from value in body.Scoped(scope).Finally(IO.lift(() => CameraPose.Applied(row.Viewport, held)))
+            from value in body.Scoped(scope).Ensuring(IO.lift(() => CameraPose.Applied(row.Viewport, held)))
             select value));
 }

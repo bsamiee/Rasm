@@ -48,7 +48,7 @@ public sealed record NamedViewState(StateName Name, ViewportTarget Source) : Nam
 public sealed record NamedViewRestore(StateName Name, ViewportSet Viewports, RestorePacing Pacing) : NamedRestore(NamedViews.Table, Name) {
     protected override IO<NamedWrite> Restore(RhinoDoc doc)
         => NamedViews.Find(doc, Name).Bind(index => Viewport.Viewports.Restored(doc, Viewports, NamedViews.Held(doc, Viewports), viewport =>
-            IO.lift(() => viewport.Name).Bind(name => NamedViews.Applied(doc, index, viewport, Pacing).Finally(IO.lift(() => { viewport.Name = name; })))));
+            IO.lift(() => viewport.Name).Bind(name => NamedViews.Applied(doc, index, viewport, Pacing).Ensuring(IO.lift(() => { viewport.Name = name; })))));
 }
 
 // --- [TABLES] --------------------------------------------------------------------------

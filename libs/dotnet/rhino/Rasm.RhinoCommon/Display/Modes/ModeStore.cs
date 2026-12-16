@@ -4,6 +4,7 @@ using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -217,7 +218,7 @@ internal sealed record ModeStore(
     private static IO<T> Scoped<T>(Func<FilePath, IO<T>> body)
         => IO.lift(static () => Directory.CreateTempSubdirectory(nameof(DisplayModes))).Bind(folder =>
             IO.lift(() => FilePath.From(Path.Join(folder.FullName, $"{nameof(DisplayModes)}.ini"))).Bind(body)
-                .Finally(IO.lift(() => folder.Delete(recursive: true))));
+                .Ensuring(IO.lift(() => folder.Delete(recursive: true))));
 
     // --- [ROWS]
 

@@ -162,7 +162,7 @@ public sealed class MotionHandle {
     private IO<Unit> Halt(Fin<Unit> outcome)
         => Transition(static state => state with { Phase = new Phase.Stopped() })
             .Bind(moved => unless(moved.Prior.Phase is Phase.Stopped,
-                Released(moved.Prior.Phase).Finally(Finished(moved.Next).Finally(IO.lift(() => ignore(_ended.TrySetResult(outcome)))))).As())
+                Released(moved.Prior.Phase).Ensuring(Finished(moved.Next).Ensuring(IO.lift(() => ignore(_ended.TrySetResult(outcome)))))).As())
             .OnMainThread
             .Uninterruptible();
 

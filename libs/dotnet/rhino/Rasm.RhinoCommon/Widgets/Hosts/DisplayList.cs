@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Hosting;
@@ -1025,7 +1026,7 @@ internal override IO<rasm_rhino_status> On(rasm_rhino_display_event raised)
                 .Map(static _ => rasm_rhino_status.done),
             None: static () => IO.pure(rasm_rhino_status.declined)),
         rasm_rhino_display_event_kind.removed => source.Responses.Removed.Traverse(send => send(raised.@object.id)).As()
-            .Finally(IO.lift(scope.Dispose))
+            .Ensuring(IO.lift(scope.Dispose))
             .Map(static _ => rasm_rhino_status.done),
         rasm_rhino_display_event_kind.detached => source.Responses.Detached.Traverse(send => send(raised.@object.id)).As()
             .Bind(_ => Detached)
@@ -1065,7 +1066,7 @@ private IO<Unit> Replaced(void** replacement)
                                                                        from state in IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))))
                                                                        from made in definition.Map(held => held.Construct(document, state)).IfNone(() => IO.fail<RhinoObject>(Fault.Of(RhinoReason.Missing, grips.Object)))
                                                                        from moved in IO.lift(() => Transferred(document.Objects, made, replacement)).OnMainThread
-                                                                               .Finally(IO.lift(() => OwnedPointer(made) is 0 ? unit : fun(made.Dispose)()))
+                                                                               .Ensuring(IO.lift(() => OwnedPointer(made) is 0 ? unit : fun(made.Dispose)()))
                                                                        select moved,
         _ => unitIO,
     };

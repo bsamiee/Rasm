@@ -59,6 +59,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects" Condition="'$(RhinoInProcess)' == 'true'">
+        <ProjectReference Include="$(RepositoryRoot)libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
         <ProjectReference Include="$(RepositoryRoot)libs/dotnet/rhino/Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="$(MSBuildThisFileDirectory)../Rasm.Testing/Rasm.Testing.csproj" Condition="'$(IsTestApplication)' == 'true'" />
     </ItemGroup>

@@ -53,8 +53,7 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
                 ? None
                 : Volatile.Read(ref _state).Swap().ToOption();
 
-        public Seq<Func<TestResult, IO<Unit>>> Close(TestResult result)
-            => Interlocked.Exchange(ref _state, result).IfLeft([]);
+        public Seq<Func<TestResult, IO<Unit>>> Close(TestResult result) => Interlocked.Exchange(ref _state, result).IfLeft([]);
     }
 
     // --- [LOCAL]

@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -103,7 +104,7 @@ public static class Picks {
     private static IO<T> Activated<T>(ViewportRef row, IO<T> body)
         => row.View switch {
             RhinoPageView page => IO.lift(() => Conversions.Present(page.ActiveDetailId))
-                .Bind(prior => Viewports.Activate(page, Conversions.Present(row.Viewport.ViewportType is ViewportType.DetailViewport, row.Viewport.Id)).Bind(_ => body.Finally(Viewports.Activate(page, prior)))),
+                .Bind(prior => Viewports.Activate(page, Conversions.Present(row.Viewport.ViewportType is ViewportType.DetailViewport, row.Viewport.Id)).Bind(_ => body.Ensuring(Viewports.Activate(page, prior)))),
             _ => body,
         };
 

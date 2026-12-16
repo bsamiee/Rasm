@@ -14,17 +14,14 @@ public static class Expect {
     public static async Task<Fault<TReason>> FailReasonAsync<TReason, T>(IO<T> effect, TReason expected) where TReason : IFaultReason
         => FailedReason(await RunSafeAsync(effect).ConfigureAwait(false), expected);
 
-    private static ValueTask<Fin<T>> RunSafeAsync<T>(IO<T> effect)
-        => IO.liftVAsync(_ => effect.RunAsync(TestContext.Current.CancellationToken)).RunSafeAsync();
+    private static ValueTask<Fin<T>> RunSafeAsync<T>(IO<T> effect) => IO.liftVAsync(_ => effect.RunAsync(TestContext.Current.CancellationToken)).RunSafeAsync();
 
     extension<T>(Fin<T> result) {
-        public Error RequireFailure() => result is Fin<T>.Fail { Error: var failure }
-            ? failure : throw FailException.ForFailure($"expected a failure, the result gave {result}");
+        public Error RequireFailure() => result is Fin<T>.Fail { Error: var failure } ? failure : throw FailException.ForFailure($"expected a failure, the result gave {result}");
     }
 
     extension<T>(IO<T> effect) {
-        public async Task<Error> RequireFailureAsync()
-            => (await RunSafeAsync(effect).ConfigureAwait(false)).RequireFailure();
+        public async Task<Error> RequireFailureAsync() => (await RunSafeAsync(effect).ConfigureAwait(false)).RequireFailure();
     }
 
     extension(Error failure) {

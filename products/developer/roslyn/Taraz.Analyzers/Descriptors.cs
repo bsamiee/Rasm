@@ -135,7 +135,7 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_triedDispose = Rule(
         "TRZ1024", Categories.LanguageExt,
         "Release run through `Try`, acquire through `use`",
-        "`{0}` releases `{1}` through `Try`, acquire through `use` and release at the owning `Bracket`, `Finally(IO.lift(<release>))` for a release holding no handle",
+        "`{0}` releases `{1}` through `Try`, acquire through `use` and release at the owning `Bracket`, `Ensuring(IO.lift(<release>))` for a release holding no handle",
         "`Try.lift(<dispose>).Run()` discards a release failure and runs wherever its call sits, where `use` ties a release to the effect owning its resource.");
 
     internal static readonly DiagnosticDescriptor s_skippedFinalizer = Rule(

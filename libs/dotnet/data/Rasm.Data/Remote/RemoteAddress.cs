@@ -6,6 +6,7 @@ using NodaTime;
 using Rasm.Data.Documents;
 using Rasm.Data.Files;
 using Rasm.Data.Records;
+using Rasm.Traversals;
 
 namespace Rasm.Data.Remote;
 
@@ -297,7 +298,7 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
                        .Map(static flushed => flushed.IsCompleted ? Reduced.Done(unit) : Reduced.Unit))
                    .MapFail(address.Refused))
                .IfFail(unit)
-               .Finally(IO.lift(response.Dispose))
+               .Ensuring(IO.lift(response.Dispose))
                .Fork()
            select read switch {
                BlobRead.Verified => meta.Digest.Fold(pipe.Reader.AsStream(), static (content, digest) => new DigestStream(content, digest.Kind, expected: digest)),

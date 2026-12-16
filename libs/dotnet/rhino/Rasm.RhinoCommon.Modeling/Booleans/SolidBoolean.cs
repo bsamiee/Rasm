@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Booleans;
 
@@ -63,7 +64,7 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
                 Prepare,
                 Products.Transfer(operands.All.Map(operand => Prepared(operand, conditions.Tolerances.Angle)).Strict())
                     .Map(copies => new Operands<Brep>(copies.Take(operands.First.Count).Strict(), copies.Skip(operands.First.Count).Strict()))
-                    .Bind(copies => Combined(conditions.Tolerances, copies).Finally(IO.lift(() => copies.All.Iter(static copy => copy.Dispose())))),
+                    .Bind(copies => Combined(conditions.Tolerances, copies).Ensuring(IO.lift(() => copies.All.Iter(static copy => copy.Dispose())))),
                 Combined(conditions.Tolerances, operands)).As()
             select new Shapes<Brep>(rows.Map(static row => row.Piece).Strict()) { Sources = rows.Map(static row => row.From).Strict() });
 

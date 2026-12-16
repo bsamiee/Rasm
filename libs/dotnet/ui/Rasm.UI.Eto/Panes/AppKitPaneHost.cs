@@ -6,6 +6,7 @@ using Eto;
 using Eto.Forms;
 using Foundation;
 using Metal;
+using Rasm.Traversals;
 using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Eto.Input;
@@ -250,7 +251,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         => IO.lift(() => {
             CATransaction.Begin();
             CATransaction.DisableActions = true;
-        }).Bind(_ => changes.Traverse(Applied).As().Bind(_ => IO.lift(Presented)).Finally(IO.lift(CATransaction.Commit)));
+        }).Bind(_ => changes.Traverse(Applied).As().Bind(_ => IO.lift(Presented)).Ensuring(IO.lift(CATransaction.Commit)));
 
     private IO<Unit> Applied(PaneChange change)
         => change switch {

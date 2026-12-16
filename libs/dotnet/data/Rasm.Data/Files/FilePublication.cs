@@ -82,7 +82,7 @@ public static class FilePublication {
                                 select encoded)
                 .Bracket()
                 .Bind(value => publish(path, value))
-                .Finally(IO.lift(() => File.Delete(path)))));
+                .Ensuring(IO.lift(() => File.Delete(path)))));
 
     internal static IO<Unit> Flushed(FolderPath folder, Durability durability)
         => (durability, OperatingSystem.IsWindows()) switch {

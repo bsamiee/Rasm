@@ -109,7 +109,7 @@ internal sealed class HostedView(Eto.Forms.Panel frame, Func<IO<Mounted>> mount)
             select unit).Scoped(Scope);
 
     public void Dispose()
-        => ignore(Session.Run(when(IO.lift(() => Interlocked.Exchange(ref _closed, 1) is 0), Cleared.Finally(IO.lift(Scope.Dispose))).As()));
+        => ignore(Session.Run(when(IO.lift(() => Interlocked.Exchange(ref _closed, 1) is 0), Cleared.Ensuring(IO.lift(Scope.Dispose))).As()));
 }
 
 public class HostFrame : Eto.Forms.Panel {

@@ -78,7 +78,7 @@ public static class DisplayModes {
            from retired in (from moved in imported.MapM(plan => ModeStore.Current.Apply(plan, package))
                             from recorded in plans.Filter(static plan => plan.Change.Records).MapM(static plan => Record(plan.Id, plan.Owned))
                             from gone in Retired(candidates)
-                            select gone).Finally(IO.lift(DisplayModeDescription.SaveDisplayModes).OnMainThread)
+                            select gone).Ensuring(IO.lift(DisplayModeDescription.SaveDisplayModes).OnMainThread)
            from redrawn in when(!imported.IsEmpty, Redrawn).As()
            from raised in IO.lift(() => (ModeStore.Current.Imported(imported.Map(static plan => plan.Id)), Raise(retired)))
            select imported.Map(static plan => plan.Id).Strict();

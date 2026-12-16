@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Mounting;
@@ -68,7 +69,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
     public IO<Option<TState>> Edit(RhinoDoc doc, TState initial)
         => from present in Present(doc)
            from hidden in Hidden(present, hidden: true)
-           from answer in Asked(doc, StateSource.Held(initial), initial).Finally(Hidden(present, hidden: false))
+           from answer in Asked(doc, StateSource.Held(initial), initial).Ensuring(Hidden(present, hidden: false))
            select answer;
 
     private IO<ShownInterface<TState>> Shown(RhinoDoc doc)

@@ -3,7 +3,7 @@
 
     <PropertyGroup Label="Package Metadata">
         <Version>0.1.0</Version>
-        <Description>Ordered, stack-safe traversals and folds of LanguageExt sequences, and condensations, components, cycles, source-first orders, and reached graphs of QuikGraph graphs</Description>
+        <Description>Ordered, stack-safe traversals and folds of LanguageExt sequences, effects whose cleanup runs on success, failure, and cancellation, and condensations, components, cycles, source-first orders, and reached graphs of QuikGraph graphs</Description>
     </PropertyGroup>
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->

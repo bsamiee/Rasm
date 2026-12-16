@@ -89,9 +89,9 @@ internal static class Program {
             | @catch(Unanswered, error => IO.pure(string.Create(CultureInfo.InvariantCulture, $"Process ID {application.Key} listing failed. {error.Message}")));
 
     private static IO<T> Call<T>(Uri endpoint, string tool, Dictionary<string, object?> arguments, JsonTypeInfo<T> answer)
-        => from result in IO.liftAsync(env => McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = endpoint }), cancellationToken: env.Token)).Bracket(
-            Use: client => IO.liftVAsync(env => client.CallToolAsync(tool, arguments, cancellationToken: env.Token)),
-            Fin: static client => IO.liftVAsync(() => client.DisposeAsync().ToUnit()))
+        => from result in useAsync(IO.liftAsync(env => McpClient.CreateAsync(new HttpClientTransport(new() { Endpoint = endpoint }), cancellationToken: env.Token)))
+               .Bind(client => IO.liftVAsync(env => client.CallToolAsync(tool, arguments, cancellationToken: env.Token)))
+               .Bracket()
            let text = string.Join('\n', result.Content.OfType<TextContentBlock>().Select(static block => block.Text))
            from decoded in result.IsError is true ? IO.fail<T>(text) : Read(text, answer)
            select decoded;

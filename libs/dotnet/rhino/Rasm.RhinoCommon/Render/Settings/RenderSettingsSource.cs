@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Views;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.FileIO;
 using Rhino.Render;
@@ -63,7 +64,7 @@ public closed record RenderSettingsSource {
         };
 
     public static IO<T> Within<T>(RhinoDoc doc, Seq<Step<RenderSettings>> steps, IO<T> body)
-        => (from prior in use(Snapshot(doc), snapshot => Assigned(doc, snapshot).Finally(IO.lift(snapshot.Dispose)))
+        => (from prior in use(Snapshot(doc), snapshot => Assigned(doc, snapshot).Ensuring(IO.lift(snapshot.Dispose)))
             from staged in use(Snapshot(doc))
             from edited in EditStage.InPlace<RenderSettings>().Apply(staged, steps)
             from applied in Assigned(doc, edited)

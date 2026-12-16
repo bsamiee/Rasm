@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.UI;
@@ -86,7 +87,7 @@ internal static class Windows {
                dialog.Redraw.Match(
                    Some: redraw => Commits.Commit(doc, dialog.Title.Local, applied.Post(true), redraw).Map(static _ => unit),
                    None: () => applied.Post(true)),
-               applied.Post(false)).Finally(applied.Complete())
+               applied.Post(false)).Ensuring(applied.Complete())
            select presented;
 
     internal static IO<Unit> Commanded(

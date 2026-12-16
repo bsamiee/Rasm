@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
@@ -163,7 +164,7 @@ public sealed unsafe record RenderJob {
                            from started in Started(doc)
                            from ended in (Followed(watch, turns, started) | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, turns, started))).As()
                            select ended)
-                .Finally(s_running.SwapIO(jobs => jobs.Remove(doc.RuntimeSerialNumber)).Map(static _ => unit))
+                .Ensuring(s_running.SwapIO(jobs => jobs.Remove(doc.RuntimeSerialNumber)).Map(static _ => unit))
             from session in RenderSession.Find(ended).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, ended))))
             from value in (from state in session.State
                            from live in IO.lift(Fin<Unit> () => state switch { { Canceled: true } or { Status: RenderStatus.Canceled } => Errors.Cancelled,
@@ -171,7 +172,7 @@ public sealed unsafe record RenderJob {
                                _ => unit,
                            })
                            from result in finished(window.Match(Some: held => session with { DataWindow = held }, None: () => session))
-                           select result).Finally(when(Closes, session.Close).As())
+                           select result).Ensuring(when(Closes, session.Close).As())
             select value).Bracket();
 
     private static IO<Guid> Followed(Atom<(HashSet<Guid> Ended, HashMap<Guid, Guid> Moved)> watch, AsyncAutoResetEvent turns, Guid session)

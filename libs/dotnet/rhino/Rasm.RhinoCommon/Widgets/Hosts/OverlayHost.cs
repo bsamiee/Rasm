@@ -9,6 +9,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -178,7 +179,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 picked.Head.Map(on => drop.Ran(doc, Some(on), on.SelectionPoint())).IfNone(unitIO)).Ask(doc),
                 PartInput.Passive => unitIO,
             }
-            select ran).Finally(_pressed.SwapIO(static _ => None).Map(static _ => unit));
+            select ran).Ensuring(_pressed.SwapIO(static _ => None).Map(static _ => unit));
 
     // --- [DRAWING]
 

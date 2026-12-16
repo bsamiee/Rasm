@@ -276,7 +276,7 @@ public abstract unsafe class RealtimeEngine<TSelf> : RealtimeDisplayMode where T
                 select true,
             None: static () => IO.pure(false));
 
-    private IO<Unit> Stopped => _runs.Value.Traverse(static owned => owned.Value.Work.Stop).As().Map(static _ => unit).Finally(Closed);
+    private IO<Unit> Stopped => _runs.Value.Traverse(static owned => owned.Value.Work.Stop).As().Map(static _ => unit).Ensuring(Closed);
 
     private IO<Unit> Closed
         => from removed in s_running.SwapIO(held => _runs.Value.Map(owned => held.Remove(owned.Value.Viewport)).IfNone(held))

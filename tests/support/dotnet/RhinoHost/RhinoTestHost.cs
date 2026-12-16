@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.FileIO;
 using Rhino.Runtime;
@@ -67,7 +68,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         select new Fixture<RhinoDoc>(doc, result =>
             IO.lift(static () => RhinoFaults.Current.Pending)
                 .Bind(pending => when(result is TestResult.Failed || pending, Attached(doc)).As())
-                .Finally(RhinoProcess.Closed(doc)).OnMainThread);
+                .Ensuring(RhinoProcess.Closed(doc)).OnMainThread);
 
     public static IO<T> Headless<T>(Func<RhinoDoc, IO<T>> body) => new DocumentSource.Headless().Use(doc => body(doc).OnMainThread);
 

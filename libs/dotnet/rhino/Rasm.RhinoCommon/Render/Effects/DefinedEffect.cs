@@ -13,6 +13,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
 using Rhino.Display;
@@ -68,7 +69,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
                 (OperatingSystem.IsMacOSVersionAtLeast(27) && pipeline.GPUAllowed && TSelf.Definition.Gpu.IsSome
                     ? Gpu(pipeline, rect, _held.Value, open)
                     : Cpu(pipeline, rect, _held.Value, open))
-                .Finally(IO.lift(() => ignore(open.Swap(static _ => false))))))
+                .Ensuring(IO.lift(() => ignore(open.Swap(static _ => false))))))
             .IsSucc;
 
     [SupportedOSPlatform("macos")]

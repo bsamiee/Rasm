@@ -164,7 +164,7 @@ public sealed class SceneFeed : ChangeQueue {
                 from attributes in Products.Acquired(Products.Maybe(() => instance.ObjectAttributes))
                 from ancestry in toSeq(instance.Ancestry).MapM(static record =>
                     Products.Acquired(Products.Maybe(() => record.ReferenceAttributes?.Duplicate())).Map(copied => new SceneAncestor(record.ReferenceId, record.DefinitionId, copied, record.Transform))
-                        .Finally(IO.lift(record.Dispose)))
+                        .Ensuring(IO.lift(record.Dispose)))
                 select (instance.InstanceId, new SceneInstance(
                     instance.MeshId, instance.MaterialId, instance.Transform, Conversions.Present(instance.RootId), Conversions.Present(instance.ParentId)) {
                     Attributes = attributes,
