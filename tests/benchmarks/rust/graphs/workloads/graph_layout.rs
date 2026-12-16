@@ -66,14 +66,6 @@ struct Exported {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn disjoint(drawing: &Drawing<(), ()>) -> bool {
-    let frames = drawing.graph.node_weights().map(|placed| placed.frame).sorted_unstable_by(|left, right| left.x0.total_cmp(&right.x0)).collect::<Vec<_>>();
-    frames
-        .iter()
-        .enumerate()
-        .all(|(index, frame)| frames.iter().skip(index + 1).take_while(|other| other.x0 < frame.x1 - EPSILON).all(|other| other.y0 >= frame.y1 - EPSILON || other.y1 <= frame.y0 + EPSILON))
-}
-
 fn geometry(drawing: &Drawing<(), ()>) -> u64 {
     digest(iter::once(drawing.canvas).chain(drawing.graph.node_weights().map(|placed| placed.frame)).flat_map(|Rect { x0, y0, x1, y1 }| [x0, y0, x1, y1]).map(|value| value.to_bits().to_le_bytes()))
 }
@@ -122,7 +114,13 @@ pub(crate) fn cases() -> impl Iterator<Item = Case> {
             let drawing = drawn.as_ref().or_refuse("layered layout refused the graph")?;
             Refused::equal(drawing.graph.node_count(), ranked.graph.node_count(), "layout keeps every node")?;
             Refused::unless(ranked.graph.edge_references().all(|edge| drawing.graph[edge.source()].frame.y1 < drawing.graph[edge.target()].frame.y0), "every edge points down")?;
-            Refused::unless(disjoint(drawing), "node frames do not overlap")?;
+            let frames = drawing.graph.node_weights().map(|placed| placed.frame).sorted_unstable_by(|left, right| left.x0.total_cmp(&right.x0)).collect::<Vec<_>>();
+            Refused::unless(
+                frames.iter().enumerate().all(|(index, frame)| {
+                    frames.iter().skip(index + 1).take_while(|other| other.x0 < frame.x1 - EPSILON).all(|other| other.y0 >= frame.y1 - EPSILON || other.y1 <= frame.y0 + EPSILON)
+                }),
+                "node frames do not overlap",
+            )?;
             Ok(geometry(drawing))
         },
     )

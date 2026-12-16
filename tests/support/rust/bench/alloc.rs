@@ -13,7 +13,7 @@ pub fn alloc<A>(allocator: &CountingAlloc<A>, cases: impl IntoIterator<Item = Ca
                 held.workload.call();
                 held.workload.discard()
             });
-            case.allocation.admits(tally).ok_or_else(|| Fault::Allocation { id: case.id, allocation: case.allocation, tally }.into()).map(|()| tally)
+            case.allocation.admits(tally).ok_or_else(|| Fault::Allocation { id: case.id, allocation: case.allocation, tally: Box::new(tally) }.into()).map(|()| tally)
         },
         cases,
     )

@@ -1,16 +1,20 @@
 use core::cell::LazyCell;
 
-use criterion::Criterion;
+use criterion::{Bencher, Criterion};
 use itertools::Itertools as _;
 use validated::Validated;
 
-use crate::{BenchError, Case, qos};
+use crate::{BenchError, Case, Held, qos};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 pub fn timing(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {
     qos::raise()?;
     let mut criterion = Criterion::default().configure_from_args();
+    let time = |bencher: &mut Bencher<'_>, prepared: &mut Result<Held, BenchError>| match prepared {
+        Ok(held) => held.workload.time(bencher),
+        Err(_) => bencher.iter(|| ()),
+    };
     Case::distinct(cases)?
         .into_iter()
         .chunk_by(|case| case.id.operation)
@@ -25,11 +29,8 @@ pub fn timing(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {
                 .into_iter()
                 .map(|case| {
                     let mut prepared = LazyCell::new(|| case.prepared());
-                    group.throughput(case.throughput.clone()).bench_function(case.id.parameter(), |bencher| match LazyCell::force_mut(&mut prepared) {
-                        Ok(held) => held.workload.time(bencher),
-                        Err(_) => bencher.iter(|| ()),
-                    });
-                    LazyCell::into_inner(prepared).map_or(Ok(()), |outcome| outcome.and_then(|mut held| held.recheck()))
+                    group.throughput(case.throughput.clone()).bench_function(case.id.parameter(), |bencher| time(bencher, LazyCell::force_mut(&mut prepared)));
+                    LazyCell::into_inner(prepared).ok().transpose().and_then(|mut held| held.as_mut().map_or(Ok(()), Held::recheck))
                 })
                 .collect::<Vec<_>>()
         })

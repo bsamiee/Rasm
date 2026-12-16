@@ -38,7 +38,7 @@ impl Statement {
         };
         let written = match (self, expr.kind) {
             (Self::Mapped, ExprKind::MethodCall(_, receiver, ..)) => receiver,
-            _ => expr,
+            (Self::Loop(_) | Self::Conditional | Self::Inert | Self::Mapped | Self::Exit | Self::Refusal | Self::Assignment(_), _) => expr,
         };
         authored.filter(|&span| !expanded_externally(cx, span) && (expr.span.from_expansion() || !is_from_proc_macro(cx, written))).into_iter().for_each(|span| {
             let (message, help) = match self {

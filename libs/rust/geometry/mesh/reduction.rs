@@ -28,9 +28,9 @@ pub struct Reduction {
 
 #[derive(Debug, Clone)]
 pub struct Reduced {
+    pub mut(self) pinched: Vec<[u32; 2]>,
     pub mut(self) mesh: TriMesh,
     pub mut(self) error: f64,
-    pub mut(self) pinched: Vec<[u32; 2]>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

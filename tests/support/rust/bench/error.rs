@@ -20,8 +20,8 @@ impl From<io::Error> for BenchError {
     fn from(value: io::Error) -> Self { Fault::Io(value).into() }
 }
 
-impl From<NEVec<BenchError>> for BenchError {
-    fn from(refusals: NEVec<BenchError>) -> Self { Fault::Cases { refusals }.into() }
+impl From<NEVec<Self>> for BenchError {
+    fn from(value: NEVec<Self>) -> Self { Fault::Cases { refusals: value }.into() }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -37,7 +37,7 @@ pub(crate) enum Fault {
     #[error("{id} digest {actual:016x} differs from its first call's {expected:016x}")]
     Digest { id: Id, expected: u64, actual: u64 },
     #[error("{id} breaks its {allocation} rule with {} blocks, {} bytes, {} reallocations, and {} retained bytes", tally.alloc_count, tally.alloc_bytes, tally.realloc_count, tally.live_bytes)]
-    Allocation { id: Id, allocation: Allocation, tally: Tally },
+    Allocation { id: Id, allocation: Allocation, tally: Box<Tally> },
     #[cfg(target_os = "linux")]
     #[error("{id} counters ran {running_ns} of {enabled_ns} enabled nanoseconds, so the kernel multiplexed them")]
     Multiplexed { id: Id, running_ns: u128, enabled_ns: u128 },

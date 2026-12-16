@@ -50,8 +50,6 @@ const RATES: u32 = 97;
 const TEMPLATE: &str = "Openings";
 const SEED: u64 = 11;
 const TOLERANCE: f64 = 1.0e-9;
-const EPOCH: civil::Date = civil::date(1899, 12, 30);
-const FIRST_SURVEY: civil::Date = civil::date(2016, 1, 1);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -100,7 +98,7 @@ impl Generated for Opening {
     const HEADERS: [&'static str; 10] = ["width", "count", "mark", "rated", "surveyed", "height", "level", "finish", "glazed", "issued"];
 
     fn generated(generator: &mut ChaCha8Rng, row: u32) -> Self {
-        let mut day = || must(FIRST_SURVEY.at(12, 0, 0, 0).checked_add(SignedDuration::from_hours(24 * generator.random_range(0..3_650_i64))));
+        let mut day = || must(civil::date(2016, 1, 1).at(12, 0, 0, 0).checked_add(SignedDuration::from_hours(24 * generator.random_range(0..3_650_i64))));
         let [surveyed, issued] = [day(), day()];
         Self {
             width: f64::from(generator.random_range(400..3_000_u32)) / 4.0,
@@ -117,7 +115,7 @@ impl Generated for Opening {
     }
 
     fn cells(&self) -> [Data; 10] {
-        let serial = |moment: civil::DateTime| Data::DateTime(ExcelDateTime::new(moment.duration_since(EPOCH.at(0, 0, 0, 0)).as_secs_f64() / 86_400.0, ExcelDateTimeType::DateTime, false));
+        let serial = |moment: civil::DateTime| Data::DateTime(ExcelDateTime::new(moment.duration_since(civil::date(1899, 12, 30).at(0, 0, 0, 0)).as_secs_f64() / 86_400.0, ExcelDateTimeType::DateTime, false));
         [
             Data::Float(self.width),
             Data::Int(self.count),

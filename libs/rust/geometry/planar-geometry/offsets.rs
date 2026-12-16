@@ -25,9 +25,9 @@ pub fn parallel(
 }
 
 pub fn region(region: &Region, distance: NonNaNFinite, tolerance: StrictlyPositiveFinite) -> Result<Region, PlanarError> {
-    let Shape { ccw_plines: bodies, cw_plines: holes, .. } = &region.shape;
-    let scaling = Scaling::of(iter::chain(bodies, holes).map(|ring| &ring.polyline));
-    let shape = &Shape::from_plines(iter::chain(bodies, holes).map(|ring| scaling.outline(&ring.polyline)));
+    let rings = iter::chain(&region.shape.ccw_plines, &region.shape.cw_plines).map(|ring| &ring.polyline);
+    let scaling = Scaling::of(rings.clone());
+    let shape = &Shape::from_plines(rings.map(|outline| scaling.outline(outline)));
     let Shape { ccw_plines: bodies, cw_plines: holes, .. } = shape;
     let (reach, signed) = (scaling.length(tolerance.get()), scaling.length(distance.get()));
     let (positive, negative): (Vec<_>, Vec<_>) = iter::chain(bodies.iter().map(|ring| (PlineOrientation::CounterClockwise, ring)), holes.iter().map(|ring| (PlineOrientation::Clockwise, ring)))

@@ -10,10 +10,6 @@ use serde_with::{Bytes, DeserializeAs as _};
 
 use crate::StatsError;
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const BATCH: usize = 1 << 14;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, derive_more::AsRef)]
@@ -91,7 +87,7 @@ impl FromParallelIterator<Self> for Summary {
 impl FromParallelIterator<f64> for Summary {
     fn from_par_iter<I>(par_iter: I) -> Self
     where I: IntoParallelIterator<Item = f64> {
-        par_iter.into_par_iter().collect::<Vec<_>>().par_chunks(BATCH).map(|batch| batch.iter().copied().collect::<Self>()).collect()
+        par_iter.into_par_iter().collect::<Vec<_>>().par_chunks(1 << 14).map(|batch| batch.iter().copied().collect::<Self>()).collect()
     }
 }
 
