@@ -394,10 +394,26 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
         return Particle_layer{
             .wind = default_noise(),
             .glint = glint_noise,
-            .cells = {.spacing = 0.08F, .density = 0.65F, .size = 0.14F, .variation = 0.4F, .spread = 0.5F, .softness = 0.3F, .randomness = 0.8F, .largest = 1.2F, .disc = disc_iris},
-            .seed = default_seed(frame),
+            .elements = {
+                .density = {.coverage = {}, .value = 0.65F, .least = 0.0F},
+                .size = {.coverage = {}, .value = 0.007F, .least = 0.0F},
+                .gain = {.coverage = {}, .value = 0.7F, .least = 0.0F},
+                .seed = default_seed(frame),
+                .spacing = 0.08F,
+                .evenness = 0.0F,
+                .growth = 1.0F,
+                .rise = 0.5F,
+                .lifetime = 0.0F,
+                .time = 1.0F + (0.5F * static_cast<float>(frame)),
+                .zoom = 0.0F,
+                .parallax = 0.0F,
+                .fade = 0.0F,
+                .levels = 1U,
+                .travel = {}
+            },
+            .disc = disc_iris,
             .velocity = {0.08F, -0.04F},
-            .time = 1.0F + (0.5F * static_cast<float>(frame)),
+            .softness = 0.3F,
             .shutter = 0.05F,
             .depth = 1.8F,
             .focal = 0.8F,
@@ -415,7 +431,8 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             .covering = 1U,
             .colors_count = 8U,
             .coating_count = 8U,
-            .glow_count = 8U
+            .glow_count = 8U,
+            .reserved = 0U
         };
     };
     run_workload(state, context, [&](const Compute_harness& harness) {

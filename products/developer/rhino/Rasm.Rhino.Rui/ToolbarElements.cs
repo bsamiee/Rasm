@@ -10,7 +10,7 @@ namespace Rasm.Rhino.Rui;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record RuiTab(ToolbarDefinition Toolbar, HostPlatforms Scope, int Index, Option<(ToolbarContainer Container, HostPlatforms Scope)> Sidebar);
+internal sealed record RuiTab(ToolbarTab Tab, HostPlatforms Scope, int Index, Option<(ToolbarContainer Container, HostPlatforms Scope)> Sidebar);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -48,7 +48,7 @@ internal static class ToolbarElements {
             new XAttribute("guid", container.Id(document.Id)),
             new XAttribute("dock_bar_guid64", container.DockBarId(document.Id)),
             new XAttribute("hide_single_tab", container.HidesSingleTab),
-            container.Selected.Bind(selected => tabs.Find(held => string.Equals(held.Toolbar.Presentation.Name, selected.Presentation.Name, StringComparison.Ordinal)))
+            container.Selected.Bind(selected => tabs.Find(held => string.Equals(held.Tab.Toolbar.Presentation.Name, selected.Presentation.Name, StringComparison.Ordinal)))
                 .Map(held => new XAttribute("active_tool_bar_group", container.TabId(document.Id, held.Index))).ToSeq(),
             document.Text.Of("text", container.Presentation.Caption),
             new XElement("dock_bar_info",
@@ -64,9 +64,10 @@ internal static class ToolbarElements {
             let tab = container.TabId(document.Id, held.Index)
             select new XElement("tool_bar_group_item",
                 new XAttribute("guid", tab),
-                document.Text.Of("text", held.Toolbar.Presentation.Caption),
+                new XAttribute("as_menu", held.Tab.AsMenu),
+                document.Text.Of("text", held.Tab.Toolbar.Presentation.Caption),
                 held.Sidebar.Map(sidebar => new XElement("sidebar", new XAttribute("guid", s_sidebar), sidebar.Container.Id(document.Id))).ToSeq(),
-                new XElement("tool_bar_id", copied.Find(tab).IfNone(() => document.ToolbarId(held.Toolbar, held.Scope)))));
+                new XElement("tool_bar_id", copied.Find(tab).IfNone(() => document.ToolbarId(held.Tab.Toolbar, held.Scope)))));
 
     // --- [TOOLBARS]
 

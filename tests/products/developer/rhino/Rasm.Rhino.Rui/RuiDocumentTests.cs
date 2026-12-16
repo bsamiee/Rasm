@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
@@ -9,6 +10,7 @@ using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Testing;
+using Rasm.UI.Editing.Properties;
 
 [assembly: AssemblyFixture(typeof(Fixtures))]
 [assembly: Guid("9e6b2d40-7a1c-4c32-8c5a-2b3f4e5d6a7b")]
@@ -39,6 +41,8 @@ public abstract class FixturePlugIn : IDefined<PlugInDefinition> {
 public sealed class DerivedFixturePlugIn : FixturePlugIn {
     public static PlugInDefinition Definition { get; } = new();
 }
+
+public sealed record Placement(DayOfWeek Day, [property: Description("from the middle")] bool Centered);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -175,6 +179,26 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
         Assert.Equal(iconXml.Attribute("guid")?.Value, primaryMacro.Attribute("bitmap_id")?.Value);
         Assert.Equal("svg", iconXml.Element("light")?.Elements().Single().Name.LocalName);
         Assert.All(items[2..], item => Assert.Contains(root.Element("tool_bars")?.Elements("tool_bar") ?? [], bar => string.Equals(bar.Attribute("guid")?.Value, item.Element("link")?.Value, StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void EachClickOfAPropertyButtonExplainsWhatItSetsInWordsRhinoReads() {
+        CommandDefinition command = new("Place", new CommandInput.Document(static _ => unitIO));
+        ToolbarDefinition bar = new(new Presentation("Days"), (PropertyItems.Of(command, Property.Of(static (Placement placement) => placement.Day)) with {
+            Stops = [DayOfWeek.Monday],
+            Alternate = [Property.Of(static (Placement placement) => placement.Centered).To(value: true)],
+            Presented = static day => new Presentation(day.ToString()) { Help = "Monday, at its start" },
+        }).Groups);
+
+        XElement root = Assert.IsType<XElement>(RuiDocument.Of(typeof(FixturePlugIn).Assembly, new RuiFile {
+            Containers = [new ToolbarContainer(new Presentation("Days"), IterableNE.create(new ToolbarTab(bar) { AsMenu = true }))],
+        }, [command]).ThrowIfFail().Root);
+
+        Assert.Equal(
+            [("! _Place _Day=_Monday", "Monday, at its start"), ("! _Place _Day=_Monday _Centered=_Yes", "Monday, at its start, from the middle")],
+            root.Descendants("macro_item").Select(static macro => (macro.Element("script")?.Value, macro.Element("tooltip")?.Element("locale_1033")?.Value)));
+        Assert.All(root.Descendants("macro_item"), static macro => Assert.Equal(macro.Element("tooltip")?.Value, macro.Element("help_text")?.Value));
+        Assert.Equal("true", Assert.Single(root.Descendants("tool_bar_group_item")).Attribute("as_menu")?.Value);
     }
 
     [Fact]

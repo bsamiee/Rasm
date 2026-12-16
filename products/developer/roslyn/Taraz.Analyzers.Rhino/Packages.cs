@@ -131,8 +131,6 @@ internal sealed record RhinoSdk(Host Host) {
     internal ImmutableArray<ISymbol> Commits { get; } = Host.Members(
         "O:Rhino.DocObjects.RhinoObject.CommitChanges", "O:Rhino.DocObjects.Tables.ObjectTable.ModifyAttributes", "O:Rhino.DocObjects.Tables.ObjectTable.Replace");
 
-    internal ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Erasures { get; } = Erasing(Host);
-
     // --- [COMMANDS]
 
     internal ImmutableArray<ISymbol> RunCommand { get; } = Host.Members("M:Rhino.Commands.Command.RunCommand(Rhino.RhinoDoc,Rhino.Commands.RunMode)");
@@ -409,15 +407,6 @@ internal sealed record RhinoSdk(Host Host) {
             from component in host.Members(row.Component)
             from table in host.Members(row.Table)
             select (component, table));
-
-    private static ImmutableDictionary<ISymbol, ImmutableArray<ISymbol>> Erasing(Host host)
-        => Pairs(
-            from table in host.Members("T:Rhino.DocObjects.Tables.StringTable", "T:Rhino.FileIO.File3dmStringTable").OfType<INamedTypeSymbol>()
-            from write in table.GetMembers("SetString").OfType<IMethodSymbol>()
-            where write.Parameters.All(static parameter => parameter.Type.SpecialType is SpecialType.System_String)
-            from delete in table.GetMembers("Delete").OfType<IMethodSymbol>()
-            where delete.Parameters.Length == write.Parameters.Length - 1 && SameSignature(delete.Parameters, write.Parameters.Take(delete.Parameters.Length))
-            select ((ISymbol)write, (ISymbol)delete));
 
     private static ImmutableDictionary<string, ImmutableArray<ISymbol>> Scripted(Host host)
         => new[] {

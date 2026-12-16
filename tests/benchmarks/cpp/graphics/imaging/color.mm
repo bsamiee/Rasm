@@ -179,11 +179,13 @@ auto grading(const Compute_harness& harness, Extent extent) -> std::expected<Gpu
                 .hue_adjust = 1U
             };
             const Hue_range_parameters hue_range{
-                .center = {.x = 0.5F, .y = 0.5F, .z = 0.5F},
-                .width = {.x = 0.25F, .y = 0.4F, .z = 0.4F},
-                .softness = {.x = 0.1F, .y = 0.1F, .z = 0.1F},
-                .style = default_style(),
-                .luminance = rec709_luminance,
+                .within = {
+                    .center = {.x = 0.5F, .y = 0.5F, .z = 0.5F},
+                    .width = {.x = 0.25F, .y = 0.4F, .z = 0.4F},
+                    .softness = {.x = 0.1F, .y = 0.1F, .z = 0.1F},
+                    .style = default_style(),
+                    .luminance = rec709_luminance
+                },
                 .shift = 0.04F,
                 .saturation = 1.15F,
                 .gain = 1.05F,

@@ -22,7 +22,6 @@ extern "C" {
 #include "graphics/imaging/finish/grain.h"
 #include "graphics/imaging/finish/television.h"
 #include "graphics/imaging/finish/video.h"
-#include "graphics/shading/aperture.h"
 #include "graphics/shading/primitives.h"
 }
 
@@ -55,7 +54,6 @@ constexpr std::array palette_rows{
 constexpr std::array<std::int64_t, 2> palette_sizes{16, 64};
 constexpr std::array<std::int64_t, 2> jpeg_generations{1, 4};
 constexpr std::int32_t video_lines = 480;
-constexpr rasm_metal_iris_parameters mark_iris{.blades = 6, .rotation = 0.0F, .roundness = 0.85F, .obstruction = 0.0F, .squeeze = 1.0F, .circumradius = 1.0F};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -230,8 +228,25 @@ constexpr std::array program_rows{
     constexpr float hairs = 3.0F;
     constexpr float hair_length = 48.0F;
     const Spot_parameters spot{
+        .elements = {
+            .density = {.coverage = {}, .value = 0.25F, .least = 0.0F},
+            .size = {.coverage = {}, .value = 0.002F, .least = 0.0F},
+            .gain = {.coverage = {}, .value = 1.0F, .least = 0.0F},
+            .seed = default_seed(0U),
+            .spacing = 0.08F,
+            .evenness = 0.0F,
+            .growth = 1.0F,
+            .rise = 0.0F,
+            .lifetime = 0.0F,
+            .time = 0.0F,
+            .zoom = 0.0F,
+            .parallax = 0.0F,
+            .fade = 0.0F,
+            .levels = 1U,
+            .travel = {}
+        },
         .mark = {.likelihood = 1.0F, .white = 0.35F, .seed = default_seed(0U)},
-        .cells = {.spacing = 0.08F, .density = 0.25F, .size = 0.05F, .variation = 0.4F, .spread = 0.3F, .softness = 0.2F, .randomness = 0.8F, .largest = 1.1F, .disc = mark_iris}
+        .softness = 0.2F
     };
     const Damage_marks marks{
         .specks = spot,
@@ -253,10 +268,8 @@ constexpr std::array program_rows{
         .site_randomness = 0.85F
     };
     run_workload(state, context, [&](const Compute_harness& harness) {
-        return joined(uploaded_value(harness, marks), quadrature_rule_of(harness)).and_then([&](const auto& held) {
-            const auto& [record, rule] = held;
-            return filter_of(harness, extent, {.entry = "damage_marks", .buffers = {{.index = 0, .buffer = record}}, .textures = {{.index = 2, .texture = rule}}});
-        });
+        return uploaded_value(harness, marks).and_then(
+            [&](id<MTLBuffer> record) { return filter_of(harness, extent, {.entry = "damage_marks", .buffers = {{.index = 0, .buffer = record}}}); });
     });
 }
 

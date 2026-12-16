@@ -224,29 +224,6 @@ public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocume
         };
 }
 
-public sealed class EmptyStringDeleteRule() : RuleSource(Descriptors.s_emptyStringDelete) {
-    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
-        RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
-        ImmutableArray<ISymbol> empty = host.Members("F:System.String.Empty");
-        return [
-            new Rule.Call([.. sdk.Erasures.Keys], (found, analysis) => {
-                if (found is IInvocationOperation { Instance: { } table, TargetMethod: var write, SemanticModel: { } model } call
-                    && sdk.Erasures.TryGetValue(Declaration(write), out ImmutableArray<ISymbol> deletes)
-                    && call.Arguments.FirstOrDefault(argument => argument.Parameter?.Ordinal == write.Parameters.Length - 1) is { Value: var value }
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value) is { IsEmpty: false } origins
-                    && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: null or "" } || (origin is IFieldReferenceOperation { Field: var field } && Among(field, empty))))
-                    analysis.ReportDiagnostic(Descriptors.s_emptyStringDelete.With(
-                        call.Syntax.GetLocation(), model, Erased(call, table, value, deletes), analysis.CancellationToken, table.Syntax, value.Syntax));
-            }),
-        ];
-    }
-
-    private static ImmutableArray<Edit> Erased(IInvocationOperation call, IOperation table, IOperation value, ImmutableArray<ISymbol> deletes)
-        => (Consumer(call), deletes.OfType<IMethodSymbol>().FirstOrDefault()) is (IExpressionStatementOperation, { } delete)
-            ? [Edits.Replace(call.Syntax, $"{table}.{delete}({call.Arguments.Where(argument => argument.Value != value).OrderBy(static argument => argument.Syntax.SpanStart):,})")]
-            : [];
-}
-
 public sealed class ForeignTableIndexRule() : RuleSource(Descriptors.s_foreignTableIndex) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         TableRows rows = host.Table(static held => new TableRows(held.Table(static sdk => new RhinoSdk(sdk))));

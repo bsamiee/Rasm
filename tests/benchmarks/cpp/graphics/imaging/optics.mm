@@ -819,7 +819,7 @@ auto warp_maps_of(Warp_kind kind, Extent extent, float phase, id<MTLTexture> _No
                 const auto sampled = std::views::indices(samples) | std::views::transform([&](std::uint32_t at) {
                     return record_bytes(Warp_sample_parameters{.gains = {1.0F, 1.0F, 1.0F, 1.0F}}, warp_maps_of(kind, extent, 1.0F + (0.25F * static_cast<float>(at)), window));
                 }) | std::ranges::to<std::vector>();
-                const auto record = record_bytes(Warped_parameters{.samples = samples}, concat_records(sampled));
+                const auto record = record_bytes(Warped_parameters{.share = {.coverage = {}, .value = 1.0F, .least = 0.0F}, .samples = samples, .reserved = 0U}, concat_records(sampled));
                 return uploaded(harness, std::span{record}.subspan(sizeof(rasm_metal_step_header))).transform([&](id<MTLBuffer> maps) {
                     const Dispatch shape{.entry = "warped", .indirect_resources = kind == Warp_kind::reprojection_polar ? std::vector<id<MTLAllocation>>{window} : std::vector<id<MTLAllocation>>{}};
                     return Gpu_workload{

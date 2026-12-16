@@ -46,4 +46,5 @@ TRZ2311 | Rhino.Grasshopper | Error | UncancelledSolve
 Rule ID | Category | Severity | Notes
 --------|----------|----------|-------
 TRZ2015 | Rhino.RhinoCommon | Error | DiscardedUndoSerial
+TRZ2016 | Rhino.RhinoCommon | Error | EmptyStringDelete
 TRZ2017 | Rhino.RhinoCommon | Error | LoadProtectionBesideOut

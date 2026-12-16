@@ -130,7 +130,7 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
                .Any(supported => supported.PlatformName.StartsWith(platform.PlatformName, StringComparison.OrdinalIgnoreCase))) is [var only] ? only : HostPlatforms.All
            let document = new RuiDocument(file, Translations.Read(plugIn), target, IconResource.PlugIn(plugIn))
            let containers = Containers(declared.Containers)
-           let tabs = containers.Bind(held => held.Tabs.Map(tab => (Id: held.Container.TabId(file, tab.Index), tab.Toolbar, tab.Scope)))
+           let tabs = containers.Bind(held => held.Tabs.Map(tab => (Id: held.Container.TabId(file, tab.Index), tab.Tab.Toolbar, tab.Scope)))
            let copies = toSeq(tabs.GroupBy(tab => document.ToolbarId(tab.Toolbar, tab.Scope)).SelectMany(static held =>
                held.DistinctBy(static tab => tab.Id).Skip(1).Select(tab => (Tab: tab.Id, Copy: Uuid.NewNameBased(held.Key, tab.Id.ToString("D")), tab.Toolbar, tab.Scope))))
            let copied = toHashMap(copies.Map(static held => (held.Tab, held.Copy)))
@@ -181,7 +181,7 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
                           from platform in row.Presentation.Platforms.Within(scope)
                           where toSeq(row.Tabs).Exists(tab => tab.Toolbar.Presentation.Platforms.Within(platform).IsSome)
                           select (Container: row, Scope: platform)
-            select new RuiTab(held.Tab.Toolbar, scope, held.Index, sidebar)).Strict());
+            select new RuiTab(held.Tab, scope, held.Index, sidebar)).Strict());
 
     private static Seq<(ToolbarDefinition Toolbar, HostPlatforms Scope)> Reached(Seq<(ToolbarDefinition Toolbar, HostPlatforms Scope)> toolbars)
         => toolbars.Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static held => held.Toolbar.Groups.Flatten().Choose(item =>

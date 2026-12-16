@@ -36,15 +36,15 @@ internal static class MenuElements {
     private static XElement Element(RuiDocument document, Guid id, Seq<XAttribute> placed, CommandItem<Macro>.Menu menu, HostPlatforms scope, Seq<XElement> rows)
         => new("menu", new XAttribute("guid", id), placed, ToolbarElements.Platforms(scope), document.Text.Of("text", menu.Presentation.Caption), rows);
 
-    private static Fin<Seq<XElement>> Rows(RuiDocument document, Seq<MenuEntry> entries, Option<string> path, HostPlatforms scope)
+    private static Fin<Seq<XElement>> Rows(RuiDocument document, Seq<MenuEntry<Macro>> entries, Option<string> path, HostPlatforms scope)
         => entries.Traverse(entry => Entry(document, entry, path, scope)).As().Map(static found => toSeq(found.Somes()
             .Segment(static row => row.Separator).Where(static rows => rows.Any(static row => !row.Separator))
             .SelectMany(static (rows, index) => rows.SkipWhile(row => row.Separator && index is 0)).Select(static row => row.Element)));
 
-    private static Fin<Option<(bool Separator, XElement Element)>> Entry(RuiDocument document, MenuEntry entry, Option<string> path, HostPlatforms scope)
+    private static Fin<Option<(bool Separator, XElement Element)>> Entry(RuiDocument document, MenuEntry<Macro> entry, Option<string> path, HostPlatforms scope)
         => entry switch {
-            MenuEntry.Separator { Id: var id } => Some((true, new XElement("menu_item", new XAttribute("guid", id), Placed(path), ToolbarElements.Platforms(scope), new XAttribute("item_type", "separator")))),
-            MenuEntry.Item item => item.Run.Presentation.Platforms.Within(scope).Traverse(platform => document.MacroId(Some(item.Run.Action), item.Run.Presentation).Map(macro => (false, new XElement("menu_item",
+            MenuEntry<Macro>.Separator { Id: var id } => Some((true, new XElement("menu_item", new XAttribute("guid", id), Placed(path), ToolbarElements.Platforms(scope), new XAttribute("item_type", "separator")))),
+            MenuEntry<Macro>.Item item => item.Run.Presentation.Platforms.Within(scope).Traverse(platform => document.MacroId(Some(item.Run.Action), item.Run.Presentation).Map(macro => (false, new XElement("menu_item",
                 new XAttribute("guid", item.Id),
                 Placed(path),
                 ToolbarElements.Platforms(platform),
@@ -52,7 +52,7 @@ internal static class MenuElements {
                 (item.Run.Enabled.IsSome || item.Run.Marked.IsSome) ? Seq(new XAttribute("DemandLoadUpdatePlugIn", value: true)) : Seq<XAttribute>(),
                 document.Text.Of("text", item.Run.Presentation.Caption),
                 new XElement("macro_id", macro))))).As(),
-            MenuEntry.Submenu submenu => submenu.Menu.Presentation.Platforms.Within(scope)
+            MenuEntry<Macro>.Submenu submenu => submenu.Menu.Presentation.Platforms.Within(scope)
                 .Traverse(platform => Rows(document, submenu.Children, None, platform).Map(children => (Platform: platform, Children: children))).As()
                 .Map(held => from row in held
                              where !row.Children.IsEmpty
@@ -71,7 +71,7 @@ internal static class MenuElements {
                ToolbarElements.Bitmap(document, presentation.Icon).ToSeq(),
                ToolbarElements.Platforms(presentation.Platforms),
                document.Text.Of("text", presentation.Caption),
-               presentation.Help.Map(help => document.Text.Of("tooltip", help)).ToSeq(),
+               presentation.Help.ToSeq().Bind(help => Seq(document.Text.Of("tooltip", help), document.Text.Of("help_text", help))),
                document.Text.Of("button_text", presentation.Caption),
                document.Text.Of("menu_text", presentation.Caption),
                script.Map(static text => new XElement("script", text)).ToSeq());

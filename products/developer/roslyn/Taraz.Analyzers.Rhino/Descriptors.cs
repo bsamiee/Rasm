@@ -45,13 +45,6 @@ internal static class Descriptors {
         "`{0}` runs on macOS, where it {1}, {2}",
         "Members that break Rhino on macOS run after a platform test that excludes macOS, or in members and assemblies with platform attributes excluding it.");
 
-    internal static readonly DiagnosticDescriptor s_emptyStringDelete = Rule(
-        "TRZ2016", Categories.RhinoCommon,
-        "Empty string written to a string table, call `Delete`",
-        "`{0}.SetString` writes `{1}` in place of `Delete`, call `{0}.Delete(<key>)` or `{0}.Delete(<section>, <entry>)` for an absent value and `SetString` for a present one",
-        "`StringTable` and `File3dmStringTable` keep an entry `SetString` writes as empty or null, so absence goes through `Delete`.",
-        [Fixed]);
-
     internal static readonly DiagnosticDescriptor s_locationBeforeTwoPoint = Rule(
         "TRZ2018", Categories.RhinoCommon,
         "Camera located before a two-point projection, locate it after",
