@@ -85,3 +85,8 @@ static inline auto ranked(const float4 own, const float4 other, const bool first
     };
     output.write(float4(reduce(reduce, INFINITY, uint2(0U))), position);
 }
+
+[[kernel]] void image_first_channel(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> input [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+    output.write(float4(float3(input.read(position).r), 1.0F), position);
+}

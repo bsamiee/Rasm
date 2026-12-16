@@ -48,7 +48,7 @@ inline auto mote_reach(constant Particle_layer& particles) -> float2 {
 inline auto mote_at(constant Particle_layer& particles, const rasm_metal_table_texture lattices, const float2 extent) {
     return [lattices, &particles, read = varied_across(extent), side = metal::min(extent.x, extent.y), unit = mote_reach(particles)](const float3 site) __attribute__((always_inline)) -> Mote {
         const auto [window, travel, slice] = mote_lattice(lattices, uint(site.z));
-        const Scattered element = scatter_element(particles.elements, Scatter_lattice{travel.zw, int2(travel.xy), window.x, 0.0F, 1.0F, int(site.z)}, int2(site.xy), 0.0F, read);
+        const Scattered element = scatter_element(particles.elements, Scatter_lattice{travel.zw, int2(travel.xy), window.x, 0.0F, 0.0F, 1.0F, int(site.z)}, int2(site.xy), 0.0F, read);
         const float depth = slice.y + slice.z * element.draw.y;
         const float scale = metal::fast::powr(particles.depth, -depth);
         const float core = side * scale * element.size;
@@ -91,10 +91,11 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
     const uint field = seeded(particles.elements.seed);
     const auto painted = [pixel, plane, &particles, table, quadrature, glint = branch(field, 4U)](const float4 folded, const Mote mote, const float delay, const float2 point)
                              __attribute__((always_inline)) -> float4 {
-        const auto ramp = [&](const uint first, const uint count) __attribute__((always_inline)) { return ramp_sample(table, first, count, 0.0F, mote.element.draw.x); };
-        const float4 spectrum = ramp(0U, particles.colors_count);
-        const float4 coat = particles.covering != 0U ? ramp(particles.colors_count, particles.coating_count) : float4(0.0F);
-        const float3 tint = metal::mix(float3(1.0F), ramp(particles.colors_count + particles.coating_count, particles.glow_count).rgb, particles.incandescence);
+        const auto ramp = [&](const uint first, const uint count, const float at) __attribute__((always_inline)) { return ramp_sample(table, first, count, 0.0F, at); };
+        const float4 spectrum = ramp(0U, particles.colors_count, mote.element.draw.x);
+        const float4 coat = particles.covering != 0U ? ramp(particles.colors_count, particles.coating_count, mote.element.draw.x) : float4(0.0F);
+        const float heat = metal::mix(mote.element.draw.x, 1.0F - mote.element.age, particles.cooling);
+        const float3 tint = metal::mix(float3(1.0F), ramp(particles.colors_count + particles.coating_count, particles.glow_count, heat).rgb, particles.incandescence);
         const float3 area = mote.optical * mote.optical * plane;
         const float gain = mote.element.gain * mote.element.share;
         const float energy = particles.radiance * spectrum.a * gain * M_PI_F * mote.core * mote.core;
@@ -102,7 +103,8 @@ inline auto mote_covered(constant Particle_layer& particles, const float radius,
         const float3 covered = mote_covered(particles, mote.optical, pixel - float4(point, point), quadrature);
         const float4 spark = float4(1024.0F * mote.element.draw.zw, 0.0F, particles.twinkle_rate * (particles.elements.time + delay));
         const float twinkle = particles.twinkle == 0.0F ? 1.0F : 1.0F - particles.twinkle * noise_sample(particles.glint, spark, glint).value;
-        const float opacity = (covered.x + covered.y + covered.z) / 3.0F * gain * coat.a;
+        const float thin = safe_div(mote.core * mote.core, mote.optical * mote.optical, 1.0F);
+        const float opacity = metal::saturate((covered.x + covered.y + covered.z) / 3.0F * gain * coat.a * thin);
         return metal::mix(folded, float4(coat.rgb, 1.0F), opacity) + float4(covered * light * twinkle, 0.0F);
     };
     return [pixel, painted, centre = extent / 2.0F, winds = uint2(branch(field, 2U), branch(field, 3U)), &particles, side = metal::min(extent.x, extent.y)](
@@ -159,6 +161,10 @@ inline auto mote_near(constant Particle_layer& particles, const Mote mote, const
     const float2 extent = float2(texture_extent(output));
     const float4 pixel = float4(float2(position), float2(position) + 1.0F);
     const auto mote_of = mote_at(particles, lattices, extent);
+    const float scene =
+        metal::is_null_texture(particles.scene) ? INFINITY : particles.scene.read(uint2((float2(position) + 0.5F) / extent * float2(texture_extent(particles.scene)))).r;
+    const float4 behind =
+        particles.haze > 0.0F ? float4(ramp_sample(table, particles.colors_count, particles.coating_count, 0.0F, 0.5F).rgb, 1.0F) * particles.haze : float4(0.0F);
     const auto texel_at = [&, row = position.y / particles.band, width = motes.get_width()](const uint index) { return index < width ? motes.read(uint2(index, row)) : float4(-INFINITY); };
     uint held[held_candidates + 1U];
     const auto gathered = [&](const auto& self, const uint count, const uint index) -> uint {
@@ -170,7 +176,7 @@ inline auto mote_near(constant Particle_layer& particles, const Mote mote, const
     const auto exposed = [&] {
         const auto painted = mote_folded(particles, table, quadrature, pixel, extent);
         const auto layered = [&](const float4 folded, const Mote mote, const uint slot, const float delay) {
-            return slot < held_candidates || mote_near(particles, mote, pixel, extent) ? painted(folded, mote, delay) : folded;
+            return particles.nearest < scene * mote.scale && (slot < held_candidates || mote_near(particles, mote, pixel, extent)) ? painted(folded, mote, delay) : folded;
         };
         const auto stacked = [&](const auto& self, const float4 folded, const uint slot, const float delay) -> float4 {
             const float4 texel = texel_at(held[metal::min(slot, held_candidates)] + metal::subsat(slot, held_candidates));
@@ -178,11 +184,11 @@ inline auto mote_near(constant Particle_layer& particles, const Mote mote, const
         };
         const auto summed = [&](const auto& self, const float4 sum, const uint node) -> float4 {
             const float4 sample = rule.read(uint2(node, 0U));
-            const float4 folded = stacked(stacked, float4(0.0F), 0U, -particles.shutter * (1.0F - sample.x));
+            const float4 folded = stacked(stacked, behind, 0U, -particles.shutter * (1.0F - sample.x));
             const float4 next = sum + folded * (sample.y * metal::mix(1.0F, sample.x, particles.fade) / (1.0F - particles.fade / 2.0F));
             return node + 1U < rule.get_width() ? self(self, next, node + 1U) : next;
         };
         return summed(summed, float4(0.0F), 0U);
     };
-    output.write(gathered(gathered, 0U, 0U) > 0U ? exposed() : float4(0.0F), position);
+    output.write(gathered(gathered, 0U, 0U) > 0U ? exposed() : behind, position);
 }

@@ -11,6 +11,7 @@ typedef struct Particle_layer {
     rasm_metal_noise_source_parameters wind;
     rasm_metal_noise_source_parameters glint;
     rasm_metal_scatter_parameters elements;
+    rasm_metal_table_texture scene;
     rasm_metal_iris_parameters disc;
     packed_float2 velocity;
     float softness;
@@ -27,12 +28,14 @@ typedef struct Particle_layer {
     float fringe;
     float twinkle;
     float twinkle_rate;
+    float nearest;
+    float haze;
+    float cooling;
     uint32_t band;
     uint32_t covering;
     uint32_t colors_count;
     uint32_t coating_count;
     uint32_t glow_count;
-    uint32_t reserved;
 } Particle_layer;
 
 typedef struct Dust_field {
@@ -41,5 +44,5 @@ typedef struct Dust_field {
     uint32_t height;
 } Dust_field;
 
-static_assert(sizeof(Particle_layer) == 432U && alignof(Particle_layer) == 8U);
-static_assert(sizeof(Dust_field) == 440U && alignof(Dust_field) == 8U);
+static_assert(sizeof(Particle_layer) == 456U && alignof(Particle_layer) == 8U);
+static_assert(sizeof(Dust_field) == 464U && alignof(Dust_field) == 8U);

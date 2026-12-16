@@ -125,6 +125,7 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
     public Option<float> Exposure { get; init; }
     public Option<Property<Effect>> Main { get; init; }
     public Option<string> Preset { get; init; }
+    public Coverage Where { get; init; } = Coverage.Whole;
 
     public abstract Type StateType { get; }
 
@@ -159,10 +160,10 @@ public sealed record EffectKind<T>(Guid Id, EffectStage Stage, EffectFamily Fami
 
     public override Seq<(string Name, Effect Effect)> Looks
         => T.Looks.Map(look => (look.Name, Opened(Id, look.State) with {
-        Exposure = (look.Exposure || Exposure).IfNone(0f), Blend = look.Blend, Where = look.Where, Motions = look.Motions,
+        Exposure = (look.Exposure || Exposure).IfNone(0f), Blend = look.Blend, Where = look.Where.Layers.IsEmpty ? Where : look.Where, Motions = look.Motions,
     }));
 
-    public override Effect First => Opened(Id, State);
+    public override Effect First => Opened(Id, State) with { Where = Where };
 
     public override Seq<Effect> Around(Effect effect, int count) => Main.IfNone(static () => Property.Of(static (Effect held) => held.Mix)).Across(effect, count);
 

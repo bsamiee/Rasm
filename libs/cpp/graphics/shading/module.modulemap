@@ -10,6 +10,7 @@ module ShadingLayout {
     header "projections.h"
     header "sampling.h"
     header "scatter.h"
+    header "stars.h"
     header "varying.h"
     export *
 }

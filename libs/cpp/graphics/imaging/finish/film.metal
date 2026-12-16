@@ -40,11 +40,12 @@ inline auto hairs(constant Damage_marks& marks, const uint field, const float2 o
 
 inline auto spots(constant Spot_parameters& spot, const uint index, const float2 offset, const float2 extent) -> float2 {
     const float pixel = 1.0F / metal::min(extent.x, extent.y);
-    const auto stained = [&](const float2 held, const Scattered element, const float2 apart) {
+    const auto reach = [](const float size, const float, const Scatter_lattice) { return size; };
+    const auto stained = [&](const float2 held, const Scattered element, const float2 apart, const Scatter_lattice) {
         const float weight = metal::saturate(scatter_disc(element, apart, spot.softness, pixel) * element.gain * element.share);
         return float2(held.x + weight * (1.0F - held.x), metal::mix(held.y, float(element.draw.x < spot.mark.white), weight));
     };
-    return mark_fields(spot.mark, index).x != 0U ? scatter_fold(spot.elements, offset * pixel, 1.0F, pixel, varied_across(extent), float2(0.0F), stained) : float2(0.0F);
+    return mark_fields(spot.mark, index).x != 0U ? scatter_fold(spot.elements, offset * pixel, reach, pixel, varied_across(extent), float2(0.0F), stained) : float2(0.0F);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

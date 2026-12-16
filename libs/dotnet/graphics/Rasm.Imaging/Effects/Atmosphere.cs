@@ -16,29 +16,137 @@ namespace Rasm.Imaging.Effects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Starfield(
-    float StarExposure = 0f, float Twinkle = 0f, float TwinkleRate = 0f, float NebulaDensity = 0.5f, float NebulaExposure = 0f,
-    int Seed = 0) : IEffect<Starfield> {
+public sealed record Starfield : IEffect<Starfield> {
+    private static readonly CoverageLayer s_clumps = new(new CoverageSource.Clouds(NoiseSource.Default with {
+        Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(6f, 0.65f, 2f), 0.4f, Fractal.Fbm, 0f, 1f)),
+        ScaleX = ShortSideLength.Create(0.4f),
+        ScaleY = ShortSideLength.Create(0.4f),
+    })) {
+        Response = ToneCurve.Validated([
+            new UnitPoint(Fraction.Clamped(0.3f), Fraction.MinValue), new UnitPoint(Fraction.Half, Fraction.Clamped(0.4f)), new UnitPoint(Fraction.Clamped(0.7f), Fraction.MaxValue)]).ThrowIfFail(),
+    };
+    private static readonly Coverage s_band = new(
+        new CoverageSource.Shape(
+            ShapePrimitive.Default with {
+                Kind = ShapeKind.Box,
+                Width = ShortSideLength.Create(2f),
+                Height = ShortSideLength.Create(0.36f),
+                Placement = new FieldPlacement(UnitPoint.Center, Angle.FromDegrees(-24)),
+            },
+            ShortSideLength.Create(0.36f)),
+        s_clumps);
+
     public static Starfield Default { get; } = new();
 
+    public static Starfield MilkyWay { get; } = Default with {
+        Stars = Default.Stars with { Spacing = ShortSideLength.Create(1f / 260f), Density = new Varying<float>(1f) { Follows = s_band, Least = 0.1f } },
+        NebulaDensity = 0.9f,
+        NebulaExposure = -1.5f,
+        Dust = 1.5f,
+        SkyExposure = -7f,
+    };
+
+    public static Starfield Cluster { get; } = Default with {
+        Stars = Default.Stars with { Density = new Varying<float>(1f) { Follows = Coverage.Clusters, Least = 0.05f } },
+        SkyExposure = -7f,
+    };
+
+    public static Starfield Flythrough { get; } = Default with {
+        Stars = Default.Stars with { Spacing = ShortSideLength.Create(1f / 24f), Density = 0.6f, Brightness = -4f, Levels = 24, Rise = 2f, Growth = 0.15f },
+        Flight = 6f,
+        SkyExposure = -8f,
+    };
+
+    [Description("Places, sizes, and light of the stars, each level brighter and rarer than the one before it")]
+    public Scatter Stars { get; init; } = new(ShortSideLength.Create(1f / 200f), ShortSideLength.Create(0.0008f)) {
+        Density = new Varying<float>(0.5f) { Follows = new Coverage(s_clumps), Least = 0.2f },
+        Brightness = -5f,
+        Levels = 8,
+        Rise = 1.6f,
+        Growth = 0.12f,
+    };
+
+    [Description("Stops of light the sky behind the stars keeps, and 0 adds stars to it as it is")]
+    [Range(-16d, 0d)]
+    public float SkyExposure { get; init; } = -5f;
+
+    [Description("Coolest and hottest stars")]
+    public Blackbody Temperature { get; init; } = new(UnitsNet.Temperature.FromKelvins(3200d), UnitsNet.Temperature.FromKelvins(11_000d));
+
+    [Description("Share of stars warmer than the middle of the two temperatures")]
+    [Range(0d, 1d)]
+    public float Warm { get; init; } = 0.25f;
+
+    [Description("Colors stars take in place of their temperature")]
+    public Option<ColorRamp> StarColors { get; init; }
+
+    [Description("Light of the glow around a star as a share of its core")]
+    public float Halo { get; init; } = 0.02f;
+
+    [Description("Light of the spikes of a star as a share of its core")]
+    public float Spikes { get; init; }
+
+    [Description("Spikes of each star")]
+    [Range(2, 16)]
+    public int Points { get; init; } = 4;
+
+    [Description("Stops the light of a star swings by as it twinkles")]
+    public float Twinkle { get; init; }
+
+    [Description("Swings of a twinkling star each second")]
+    public float TwinkleRate { get; init; } = 3f;
+
+    public Angle Heading { get; init; }
+
+    [Description("Short sides the brightest stars drift each second")]
+    public float Speed { get; init; }
+
+    [Description("Doublings of drift across one level, so fainter stars pass slower")]
+    public float Parallax { get; init; } = 0.5f;
+
+    [Description("Levels the view flies past each second, away from the center, each level one distance nearer than the one before it")]
+    public float Flight { get; init; }
+
+    [Description("Time the shutter stays open, drawing moving stars as streaks")]
+    public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(1d / 48d);
+
+    public NoiseSource Nebula { get; init; } = NoiseSource.Default with {
+        Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(6f, 0.56f, 2f), 0.6f, Fractal.Fbm, 0f, 1f)),
+        ScaleX = ShortSideLength.Create(1f / 3f),
+        ScaleY = ShortSideLength.Create(1f / 3f),
+    };
+
+    public ColorRamp NebulaColors { get; init; } = Ramps.Sampled(
+        static position => new Unicolour(ColourSpace.RgbLinear, 0.45d, 0.6d, 1d).Mix(new Unicolour(ColourSpace.RgbLinear, 1d, 0.8d, 0.6d), ColourSpace.RgbLinear, position), 0f, 1f);
+
+    [Description("Share of the sky its clouds of light fill")]
+    [Range(0d, 1d)]
+    public float NebulaDensity { get; init; } = 0.5f;
+
+    [Description("Stops of light the clouds give off, and none leaves them out")]
+    public Option<float> NebulaExposure { get; init; }
+
+    [Description("Depth of the dark lanes, which dim and redden the light behind them")]
+    public float Dust { get; init; }
+
     public FieldPlacement Placement { get; init; } = FieldPlacement.Default;
-    public NoiseBasis Stars { get; init; } = new NoiseBasis.Voronoi(VoronoiNoise.Create(NoiseDimensions.Three, Octaves.Create(2.56f, 0.165441f, 2.6f), VoronoiFeature.F1, 0.4f, 1f, 1f));
-    public ShortSideLength StarScale { get; init; } = ShortSideLength.Create(0.1f);
-    public ShortSideLength StarRadius { get; init; } = ShortSideLength.Create(0.1f);
-    public ColorRamp StarColors { get; init; } = Ramps.Grayscale;
-    public ColorRamp NebulaColors { get; init; } = Ramps.Grayscale;
-    public NoiseSource Nebula { get; init; } =
-        NoiseSource.Default with { Basis = new NoiseBasis.Perlin(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(6f, 0.56f, 2f), 0.1f, Fractal.Fbm, 0f, 1f)) };
     public EffectClock Clock { get; init; } = EffectClock.Default;
 
-    public EffectNeeds Needs => Clock.Needs;
+    public EffectNeeds Needs
+        => (Twinkle, Speed, Flight, Nebula) is (0f, 0f, 0f, { DriftX: 0f, DriftY: 0f, Evolution: 0f }) ? Stars.Timed(Clock) : Stars.Needs + Clock.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => (context.Ramp(StarColors), context.Ramp(NebulaColors))
-            .Apply((stars, clouds) => Some<EffectResult>(new EffectResult.Light(new PixelPass.Generated(context.Extent, new ProceduralField.Starfield(
-                Stars, stars, StarScale, StarRadius, StarExposure, Twinkle, TwinkleRate, Nebula, clouds, NebulaDensity, NebulaExposure, context.Encoding,
-                Clock.At(context).TotalSeconds, Placement.Frame(context.Extent), HashSeed.Of(NoiseSequence.Starfield, Seed))))))
-            .As();
+        => Stars.IsEmpty && NebulaExposure.IsNone ? Option<EffectResult>.None
+            : from colors in StarColors.Match(Some: context.Ramp, None: () => Fin.Succ(Temperature.Glow(context.Working, Warm)))
+              from clouds in context.Ramp(NebulaColors)
+              let time = Clock.At(context)
+              from placed in context.Scattered(input, Stars, NoiseSequence.Starfield, time, reach: 0f)
+              let velocity = Speed * float.Exp2(Parallax * (1 - Stars.Levels)) * new Vector2((float)double.Cos(Heading.Radians), (float)double.Sin(Heading.Radians))
+              let drawn = new PixelPass.Generated(context.Extent, new ProceduralField.Starfield(
+                  placed with { Travel = velocity * (float)time.TotalSeconds, Parallax = Parallax, Zoom = Flight * (float)time.TotalSeconds, Flying = Flight is not 0f },
+                  colors, velocity * (float)Shutter.TotalSeconds, Flight * (float)Shutter.TotalSeconds, Halo, Spikes, Points, Twinkle, TwinkleRate, Nebula, clouds, NebulaDensity, NebulaExposure, Dust,
+                  SkyExposure, context.Encoding, Placement.Frame(context.Extent), Placement.Shares(context.Extent)))
+              select Some<EffectResult>(SkyExposure is 0f ? new EffectResult.Light(drawn) : new EffectResult.Layer(drawn));
 }
 
 public closed record Fog : IEffect<Fog> {
@@ -81,8 +189,7 @@ public closed record Fog : IEffect<Fog> {
                     camera.Lens, guide, colors, context.Encoding, depth.Noise, depth.Variation, depth.Clock.At(context).TotalSeconds, FieldPlacement.Default.Frame(context.Extent),
                     HashSeed.Of(NoiseSequence.Fog, depth.Seed), new Extinction((float)depth.Start.Meters, (float)depth.Attenuation.Meters, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters)))))
                 .As()),
-        }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(Diffusion.Fold(
-            held, (veiled, radius) => veiled.Times(new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(radius.Pixels(context.Extent) / 3d, WrapMode.Clamp)))))));
+        }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(context.Diffused(held, input, Diffusion))));
 }
 
 public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<NoiseTexture> {
@@ -103,10 +210,6 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
 
     public static NoiseTexture VoronoiNoise { get; } = TurbulentNoise with {
         Noise = TurbulentNoise.Noise with { Basis = new NoiseBasis.Voronoi(Procedural.VoronoiNoise.Create(NoiseDimensions.Three, s_voronoiOctaves, VoronoiFeature.F1, 2f, 1f, 0f)) },
-    };
-
-    public static NoiseTexture Sparkle { get; } = VoronoiNoise with {
-        Noise = VoronoiNoise.Noise with { Basis = new NoiseBasis.Voronoi(Procedural.VoronoiNoise.Create(NoiseDimensions.Three, s_voronoiOctaves, VoronoiFeature.F1, 1f, 1f, 1f)) },
     };
 
     public static NoiseTexture VoronoiCells { get; } = Default with {
@@ -222,116 +325,152 @@ public sealed record NoiseTexture(float Warp = 0f, int Seed = 0) : IEffect<Noise
 }
 
 public sealed record ParticleField(
-    float Evolution = 1.6f * (24f * 0.05f * 0.5f) / 3200f, float Depth = 4f, float DepthVariation = 1f, float Focus = 1f, float Fringe = 0f, float Fade = 0f, bool Covering = false,
-    float Incandescence = 0f, float Twinkle = 0f, float TwinkleRate = 0f) : IEffect<ParticleField> {
+    float Evolution = 1.6f * (24f * 0.05f * 0.5f) / 3200f, float Depth = 6f, float DepthVariation = 1f, float Focus = 0.5f, float Fringe = 0f, float Fade = 0f, bool Covering = false,
+    float Incandescence = 0f, float Twinkle = 0.4f, float TwinkleRate = 1.5f) : IEffect<ParticleField> {
     private static readonly ColorRamp s_snow = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.8d));
+    private static readonly Iris s_round = Iris.Create(6, double.Pi / 3d, 1d, 0d, 1d);
 
     public static ParticleField Default { get; } = new();
 
     public static ParticleField Rain { get; } = Default with {
-        Elements = new Scatter(ShortSideLength.Create(PixelExtent.Reference.Across(0.01f)), ShortSideLength.Create(PixelExtent.Reference.Across(0.0005f))) {
-            Density = 0.5f,
-            Brightness = -1f,
-            Levels = 4,
-            Growth = 1f,
-            Rise = 1f,
-        },
-        Softness = 0.5f,
-        Heading = Angle.FromDegrees(-90),
-        Speed = ShortSideLength.Create(PixelExtent.Reference.Across(2.5f)),
+        Elements = new Scatter(ShortSideLength.Create(0.05f), ShortSideLength.Create(0.0012f)) { Density = 0.15f, Levels = 4, Growth = 0.6f },
+        Depth = 8f,
+        Focus = 0.7f,
+        Twinkle = 0f,
+        Softness = 0.8f,
+        Heading = Angle.FromDegrees(-82),
+        Speed = 4f,
         Turbulence = None,
-        Aperture = Iris.Create(6, double.Pi / 3d, 1d, 0d, 1d),
+        Defocus = ShortSideLength.Create(0.0025f),
+        Aperture = s_round,
         Covering = true,
-        Radiance = None,
+        Coating = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.7d)),
+        Radiance = 4.5f,
+        Diffusion = ShortSideLength.Create(0.25f),
+        Haze = 0.12f,
+        Nearest = UnitsNet.Length.FromMeters(1),
     };
 
     public static ParticleField Snow { get; } = Rain with {
-        Elements = new Scatter(ShortSideLength.Create(PixelExtent.Reference.Across(0.03f)), ShortSideLength.Create(PixelExtent.Reference.Across(0.0018f))) {
-            Density = 0.5f,
-            Brightness = -1.3f,
-            Levels = 4,
-            Growth = float.Log2(2.5f),
-            Rise = 1.3f,
-        },
-        Softness = 0.6f,
-        Speed = ShortSideLength.Create(PixelExtent.Reference.Across(0.3f)),
-        Turbulence = ShortSideLength.Create(PixelExtent.Reference.Across(0.02f / 2f)),
+        Elements = new Scatter(ShortSideLength.Create(0.035f), ShortSideLength.Create(0.002f)) { Density = 0.5f, Levels = 5, Growth = 1.1f },
+        Focus = 0.8f,
+        Softness = 0.9f,
+        Heading = Angle.FromDegrees(-72),
+        Speed = 0.25f,
+        Turbulence = ShortSideLength.Create(0.012f),
+        Eddy = ShortSideLength.Create(0.15f),
+        Defocus = ShortSideLength.Create(0.006f),
         Colors = s_snow,
         Coating = s_snow,
+        Radiance = 0f,
+        Diffusion = None,
+        Haze = 0.015f,
     };
 
     public static ParticleField Sparks { get; } = Default with {
-        Elements = Default.Elements with { Density = 0.3f, Size = ShortSideLength.Create(PixelExtent.Reference.Across(0.0005f)), Brightness = -2.3f, Growth = float.Log2(5f), Rise = 2.3f },
-        Softness = 0.3f,
-        Heading = Angle.FromDegrees(90),
-        Speed = ShortSideLength.Create(PixelExtent.Reference.Across(0.4f)),
-        Turbulence = ShortSideLength.Create(PixelExtent.Reference.Across(0.03f / 2f)),
-        Emission = Blackbody.Default with { Cool = UnitsNet.Temperature.FromKelvins(1000d) },
+        Elements = new Scatter(ShortSideLength.Create(0.06f), ShortSideLength.Create(0.0011f)) {
+            Density = 0.3f,
+            Brightness = -1f,
+            Levels = 3,
+            Growth = 0.8f,
+            Rise = 1.5f,
+            Life = NodaTime.Duration.FromSeconds(1.6d),
+            Onset = 0.05f,
+        },
+        Depth = 5f,
+        Fade = 1f,
         Incandescence = 1f,
+        Aperture = Iris.Create(6, double.Pi / 3d, 0.5d, 0d, 1d),
+        Twinkle = 0.3f,
+        TwinkleRate = 6f,
+        Softness = 0.6f,
+        Heading = Angle.FromDegrees(84),
+        Speed = 0.45f,
+        Turbulence = ShortSideLength.Create(0.035f),
+        Eddy = ShortSideLength.Create(0.12f),
+        Defocus = ShortSideLength.Create(0.002f),
+        Shutter = NodaTime.Duration.FromSeconds(1d / 16d),
+        Emission = new(UnitsNet.Temperature.FromKelvins(900d), UnitsNet.Temperature.FromKelvins(2400d)),
+        Cooling = 1f,
+        Radiance = 6f,
     };
 
     public static EffectLook<ParticleField> CellRain { get; } = new(nameof(CellRain), Default with {
+        Elements = new Scatter(ShortSideLength.Create(PixelExtent.Reference.Across(1f / 2f / 10f)), ShortSideLength.Create(PixelExtent.Reference.Across(0.005f))) { Density = 1f, Levels = 4 },
+        Depth = 4f,
+        Focus = 1f,
+        Twinkle = 0f,
         Covering = true,
         Radiance = None,
-        Elements = Default.Elements with { Size = ShortSideLength.Create(PixelExtent.Reference.Across(0.005f)), Brightness = 0f, Growth = 0f, Rise = 0f },
         Softness = 0f,
         Heading = Angle.FromDegrees(-90),
+        Speed = 24f * 0.05f * 0.5f * float.Hypot(0.4f, 0.5f) * PixelExtent.Reference.Across(1f / 2f),
+        Turbulence = ShortSideLength.Create(PixelExtent.Reference.Across(0.12f / 2f / 2f)),
+        Eddy = ShortSideLength.Create(PixelExtent.Reference.Across(1f / 2f / 1.6f)),
         Defocus = None,
         Aperture = Iris.Create(4, double.Pi / 4d, 0d, 0d, 1d),
     }) { Exposure = 2f, Blend = BlendingMode.Add };
 
-    public static ParticleField Starfield { get; } = Rain with {
-        Elements = new Scatter(ShortSideLength.Create(PixelExtent.Reference.Across(0.005f)), ShortSideLength.Create(PixelExtent.Reference.Across(0.000125f))) {
-            Density = 0.12f,
-            Brightness = -4f,
-            Growth = 1f,
-            Rise = 4f,
-        },
-        Softness = 1f,
+    public static ParticleField Starfield { get; } = Default with {
+        Elements = new Scatter(ShortSideLength.Create(0.02f), ShortSideLength.Create(0.0008f)) { Density = 0.2f, Brightness = -2f, Levels = 4, Growth = 0.3f, Rise = 3f },
         Depth = 1f,
-        Speed = 0f,
-        Defocus = None,
-        Emission = new(UnitsNet.Temperature.FromKelvins(3000d), UnitsNet.Temperature.FromKelvins(12_000d)),
         Incandescence = 1f,
-        Covering = false,
-        Radiance = 0f,
+        TwinkleRate = 2f,
+        Softness = 1f,
+        Speed = 0f,
+        Turbulence = None,
+        Defocus = None,
+        Aperture = s_round,
+        Radiance = 2f,
+        Emission = new(UnitsNet.Temperature.FromKelvins(3000d), UnitsNet.Temperature.FromKelvins(12_000d)),
     };
 
     [Description("Places, sizes, and light of the particles, each level farther away than the one before it")]
     public Scatter Elements { get; init; } =
-        new(ShortSideLength.Create(PixelExtent.Reference.Across(1f / 2f / 10f)), ShortSideLength.Create(PixelExtent.Reference.Across(0.0025f))) {
-            Density = 1f,
-            Brightness = -1f,
-            Levels = 4,
-            Growth = 1f,
-            Rise = 1f,
-        };
+        new(ShortSideLength.Create(0.07f), ShortSideLength.Create(0.0016f)) { Density = 0.4f, Brightness = -1f, Levels = 4, Growth = 1f };
 
-    [Description("Width of a particle's soft edge as a share of its radius")] public float Softness { get; init; } = 1f / 1.8f;
-    public Angle Heading { get; init; } = Angle.FromRadians(double.Atan2(0.5d, 0.4d));
-    public float Speed { get; init; } = 24f * 0.05f * 0.5f * float.Hypot(0.4f, 0.5f) * PixelExtent.Reference.Across(1f / 2f);
+    [Description("Width of a particle's soft edge as a share of its radius")] public float Softness { get; init; } = 0.9f;
+    public Angle Heading { get; init; } = Angle.FromDegrees(40);
+    [Description("Short sides the nearest particles travel each second")] public float Speed { get; init; } = 0.015f;
     public NoiseBasis Basis { get; init; } = NoiseBasis.Perlin.Default;
-    public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(1f / 2f / 1.6f));
-    public Iris Aperture { get; init; } = Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d);
+    public ShortSideLength Eddy { get; init; } = ShortSideLength.Create(0.2f);
+    public Iris Aperture { get; init; } = s_round;
     public NodaTime.Duration Shutter { get; init; } = NodaTime.Duration.FromSeconds(0.5d / 24d);
     public ColorRamp Colors { get; init; } = Ramps.White;
     public ColorRamp Coating { get; init; } = Ramps.White;
     public Blackbody Emission { get; init; } = Blackbody.Default;
     public EffectClock Clock { get; init; } = EffectClock.Default;
-    public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.12f / 2f / 2f));
-    public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Across(0.01f));
-    [Description("Stops of light particles give off, and none lets them only cover")] public Option<float> Radiance { get; init; } = 2f;
+    public Option<ShortSideLength> Turbulence { get; init; } = ShortSideLength.Create(0.02f);
+    public Option<ShortSideLength> Defocus { get; init; } = ShortSideLength.Create(0.008f);
+    [Description("Stops of light particles give off, and none lets them only cover")] public Option<float> Radiance { get; init; } = 0.5f;
 
-    public EffectNeeds Needs => Elements.Needs + Clock.Needs;
+    [Description("Share of its temperatures a particle cools through over its life, its light falling as it cools")]
+    [Range(0d, 1d)]
+    public float Cooling { get; init; }
+
+    [Description("Share of the picture covered by particles too far to see singly")]
+    [Range(0d, 1d)]
+    public float Haze { get; init; }
+
+    [Description("Radius over which particles gather the light of the picture around them, and none shows them in their own colors")]
+    public Option<ShortSideLength> Diffusion { get; init; }
+
+    [Description("Distance of the nearest particles, which hides those behind the scene where its depth is known")]
+    public Option<UnitsNet.Length> Nearest { get; init; }
+
+    public EffectNeeds Needs => Elements.Needs + Clock.Needs + (Nearest.IsSome ? new EffectNeeds { Guides = [GuideRole.Depth] } : EffectNeeds.None);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (Elements.IsEmpty, Aperture.Obstruction, Covering || Radiance.IsSome) switch {
             (false, not 1d, true) =>
                 from inks in (context.Ramp(Colors), context.Ramp(Coating)).Apply(static (colors, coating) => (Colors: colors, Coating: coating)).As()
                 from elements in context.Scattered(input, Elements, NoiseSequence.ParticleField, Clock.At(context), reach: 0f)
-                let drawn = new PixelPass.Generated(context.Extent, new ProceduralField.Particles(
-                    elements, Softness, Heading, Speed, Basis, Eddy, Evolution, Depth, DepthVariation, Focus, Aperture, Fringe, Shutter.TotalSeconds, Fade, Covering, inks.Colors, inks.Coating,
-                    Emission.Glow(context.Working), Incandescence, Twinkle, TwinkleRate, Turbulence.Share, Defocus.Share, Radiance, context.Integration, context.Encoding))
+                let drawn = context.Diffused(
+                    new PixelPass.Generated(context.Extent, new ProceduralField.Particles(
+                        elements, Softness, Heading, Speed, Basis, Eddy, Evolution, Depth, DepthVariation, Focus, Aperture, Fringe, Shutter.TotalSeconds, Fade, Covering, inks.Colors, inks.Coating,
+                        Emission.Glow(context.Working, radiance: 4f * Cooling), Incandescence, Twinkle, TwinkleRate, Turbulence.Share, Defocus.Share, Radiance, Cooling, Covering ? Haze : 0f,
+                        Nearest.Bind(near => context.Guide(GuideRole.Depth).Map(depth => (Depth: depth, Nearest: (float)near.Meters))), context.Integration, context.Encoding)),
+                    input, Diffusion)
                 select Some<EffectResult>(Covering ? new EffectResult.Layer(drawn) : new EffectResult.Light(drawn)),
             _ => Option<EffectResult>.None,
         };

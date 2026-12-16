@@ -44,7 +44,7 @@ internal static class Filters {
             ImageFilter.RowMinimum => PixelExtent.Validated(2, source.Height).ThrowIfFail(),
             ImageFilter.Gaussian or ImageFilter.Separable or ImageFilter.Convolution or ImageFilter.Box or ImageFilter.Laplacian or ImageFilter.Dilate
                 or ImageFilter.CumulativeSum or ImageFilter.NormalScores or ImageFilter.Bloom or ImageFilter.Ghosts or ImageFilter.BokehGather or ImageFilter.LocalTone
-                or ImageFilter.KuwaharaQuadrants or ImageFilter.KuwaharaSectors or ImageFilter.EdgeResponse or ImageFilter.Lines or ImageFilter.Outlines => source,
+                or ImageFilter.KuwaharaQuadrants or ImageFilter.KuwaharaSectors or ImageFilter.EdgeResponse or ImageFilter.Lines or ImageFilter.Outlines or ImageFilter.Guided => source,
         };
 
     // --- [ENCODING]
@@ -87,6 +87,7 @@ internal static class Filters {
                ImageFilter.EdgeResponse response => Respond(target, response),
                ImageFilter.Lines lines => Line(target, lines),
                ImageFilter.Outlines outlines => Outline(target, outlines),
+               ImageFilter.Guided guided => Guide(target, guided),
            }
            select encoded;
 
@@ -338,6 +339,27 @@ internal static class Filters {
             select drawn).Bracket();
 
     // --- [OUTLINES]
+
+    private static IO<Unit> Guide(Target target, ImageFilter.Guided guided)
+        => (from guide in target.Scope.Image(guided.Guide)
+            from extent in guide.Colored
+            from fitted in IO.lift(Fault.Unless(extent == target.Extent, MetalReason.Mismatch, (extent, target.Extent)))
+            from shaped in IO.lift(Fault.Unless(
+                int.IsOddInteger(guided.Diameter) && guided.Diameter > 0 && float.IsFinite(guided.Epsilon) && guided.Epsilon >= 0f && guide.FeatureChannels >= 3,
+                ImagingReason.Range, (guided.Diameter, guided.Epsilon, guide.FeatureChannels)))
+            from source in target.Scope.Scratch(target.Extent, 1)
+            from coefficients in target.Scratch
+            from reconstructed in target.Scope.Scratch(target.Extent, 1)
+            from narrowed in target.Scope.Dispatch("image_first_channel", source, [target.Source])
+            from filter in use(() => new MPSImageGuidedFilter(target.Scope.Encoder.Device, (nuint)guided.Diameter) { Epsilon = guided.Epsilon })
+            from encoded in IO.lift(() => {
+                using IMTLCommandBuffer root = target.Scope.Settled().RootCommandBuffer;
+                filter.EncodeRegression(root, source.Texture, guide.Texture, null, coefficients.Texture);
+                filter.EncodeReconstruction(root, guide.Texture, coefficients.Texture, reconstructed.Texture);
+                return unit;
+            })
+            from spread in target.Scope.Dispatch("image_first_channel", target.Destination, [reconstructed])
+            select spread).Bracket();
 
     private static IO<Unit> Outline(Target target, ImageFilter.Outlines outlines)
         => (from depth in target.Scope.Image(outlines.Depth)

@@ -46,6 +46,6 @@ typedef struct Flicker_gain {
 } Flicker_gain;
 
 static_assert(sizeof(Mark_parameters) == 20U && alignof(Mark_parameters) == 4U);
-static_assert(sizeof(Spot_parameters) == 136U && alignof(Spot_parameters) == 8U);
-static_assert(sizeof(Damage_marks) == 512U && alignof(Damage_marks) == 8U);
+static_assert(sizeof(Spot_parameters) == 144U && alignof(Spot_parameters) == 8U);
+static_assert(sizeof(Damage_marks) == 536U && alignof(Damage_marks) == 8U);
 static_assert(sizeof(Flicker_gain) == 32U && alignof(Flicker_gain) == 4U);

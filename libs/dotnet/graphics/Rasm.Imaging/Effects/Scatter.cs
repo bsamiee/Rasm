@@ -21,7 +21,7 @@ public sealed record Scatter(
     public float Evenness { get; init; }
 
     [Description("Levels of elements, each a quarter as many as the level before it")]
-    [Range(1, 16)]
+    [Range(1, 32)]
     public int Levels { get; init; } = 1;
 
     [Description("Doublings of size across one level")]
@@ -32,6 +32,10 @@ public sealed record Scatter(
 
     [Description("Time an element stays before another takes its place, and none keeps it")]
     public Option<NodaTime.Duration> Life { get; init; }
+
+    [Description("Share of its life an element takes to appear, the rest spent fading")]
+    [Range(0d, 1d)]
+    public float Onset { get; init; } = 0.5f;
 
     public int Seed { get; init; }
 

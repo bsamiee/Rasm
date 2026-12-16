@@ -13,10 +13,6 @@ Tags:
   SwiftName: StarfieldLayer
   Fields:
   - {Name: star_colors, SwiftName: starColorCount}
-  - {Name: star_frequency, SwiftName: starFrequency}
-  - {Name: star_falloff, SwiftName: starFalloff}
-  - {Name: star_gain, SwiftName: starGain}
-  - {Name: twinkle_phase, SwiftName: twinklePhase}
   - {Name: nebula_density, SwiftName: nebulaDensity}
   - {Name: nebula_gain, SwiftName: nebulaGain}
 - {Name: Separation_code, SwiftName: HalftoneSeparation, EnumKind: CFClosedEnum}
@@ -66,6 +62,9 @@ Tags:
 - {Name: Pull_illumination_parameters, SwiftName: PullIlluminationParameters}
 - {Name: Pull_coverage_parameters, SwiftName: PullCoverageParameters}
 - {Name: World_position_parameters, SwiftName: WorldPositionParameters}
+- {Name: Sky_key, SwiftName: SkyKey}
+- {Name: Sky_sweep, SwiftName: SkySweep}
+- {Name: Peak_key, SwiftName: PeakKey}
 
 # --- [COMPOSITING_AND_COLOR] ------------------------------------------------------------
 - {Name: Mask_operation_code, SwiftName: MaskOperation, EnumKind: CFClosedEnum}

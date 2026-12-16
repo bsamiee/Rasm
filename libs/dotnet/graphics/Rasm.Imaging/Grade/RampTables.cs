@@ -44,6 +44,11 @@ public sealed class RampTable {
 
     public static Fin<RampTable> Levels(ColorRamp ramp, Gamut gamut, int count = 4096) => Of(ramp, gamut, RampSampling.Endpoint, count);
 
-    public static Fin<RampTable> Glow(UnitsNet.Temperature cool, UnitsNet.Temperature hot, Gamut gamut, RampSampling sampling, int count)
-        => Sampled(sampling, count, position => gamut.Linear(new Wacton.Unicolour.Temperature(double.Lerp((double)cool.Kelvins, (double)hot.Kelvins, position)).Emission(gamut)));
+    public static Fin<RampTable> Glow(UnitsNet.Temperature cool, UnitsNet.Temperature hot, double warm, double radiance, Gamut gamut, RampSampling sampling, int count)
+        => Sampled(sampling, count, position => Emitted(
+            1d / double.Lerp(1d / (double)cool.Kelvins, 1d / (double)hot.Kelvins, double.Pow(position, double.Log(0.5d) / double.Log(double.Clamp(warm, 1d / 256d, 255d / 256d)))),
+            (double)hot.Kelvins, radiance, gamut));
+
+    private static Vector4 Emitted(double kelvins, double hot, double radiance, Gamut gamut)
+        => gamut.Linear(new Wacton.Unicolour.Temperature(kelvins).Emission(gamut)) * new Vector4(new Vector3((float)double.Pow(kelvins / hot, radiance)), 1f);
 }

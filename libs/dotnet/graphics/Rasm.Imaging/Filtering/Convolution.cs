@@ -33,6 +33,7 @@ public closed record ImageFilter {
     public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
     public sealed record Lines(float Threshold, float Width, SignalLight Line, SignalLight Under, float Floor) : ImageFilter;
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
+    public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon) : ImageFilter;
 }
 
 public closed record PointSpread {
@@ -74,7 +75,7 @@ public static class Gaussian {
 public static class Glare {
     public static PixelPass Bright(PixelPass input, float threshold, float knee, Seq<Mask> from) {
         PixelPass light = new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee));
-        return from.IsEmpty ? light : BlendingMode.Normal.Composite(light, light.Opaque, 1f, from, AlphaComposition.DestIn);
+        return from.IsEmpty ? light : BlendingMode.Normal.Composite(light.Opaque, light.Opaque, 1f, from, AlphaComposition.DestIn).WithAlpha(light);
     }
 
     public static PixelPass Spread(PixelPass input, PixelPass light, Seq<Mask> from)

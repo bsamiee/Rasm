@@ -27,7 +27,7 @@ public sealed record EffectCatalog {
 
     public static EffectCatalog Standard { get; } = new(
         EffectKind.Of<Denoise>(new Guid(0x7465f313, 0x020e, 0x49ce, 0xac, 0xd3, 0x58, 0xad, 0xe3, 0x4c, 0x75, 0x0a), EffectStage.SceneLight, EffectFamily.Detail) with { Mixes = false },
-        EffectKind.Of<Starfield>(new Guid(0x5bfb53d0, 0x6c96, 0x4fc2, 0xbf, 0x47, 0xfd, 0x76, 0x62, 0xe4, 0x18, 0x2b), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Exposure = 0f },
+        EffectKind.Of<Starfield>(new Guid(0x5bfb53d0, 0x6c96, 0x4fc2, 0xbf, 0x47, 0xfd, 0x76, 0x62, 0xe4, 0x18, 0x2b), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Exposure = 0f, Where = Coverage.Sky },
         EffectKind.Of<Fog>(new Guid(0xa65107ea, 0xd4f1, 0x4b61, 0xac, 0x09, 0xb7, 0x4d, 0x67, 0xba, 0x89, 0x35), EffectStage.SceneLight, EffectFamily.Atmosphere, Effect.Setting(static (Fog effect) => effect.Amount)) with { Exposure = 0f },
         EffectKind.Of<NoiseTexture>(new Guid(0x77743df8, 0x86ad, 0x48bc, 0xb6, 0x0a, 0xa0, 0x8a, 0x5d, 0xc5, 0x18, 0x18), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Exposure = 0f },
         EffectKind.Of<NoiseTexture>(new Guid(0x36ac0f92, 0xc557, 0x4d37, 0xa7, 0x28, 0xcb, 0x22, 0x49, 0x51, 0x0e, 0xfe), EffectStage.SceneLight, EffectFamily.Atmosphere) with { Exposure = 0f, Preset = nameof(NoiseTexture.Fire), State = NoiseTexture.Fire },

@@ -1,6 +1,7 @@
 using System.Numerics;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -87,7 +88,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => (Varied(input, scatter.Density), Varied(input, scatter.Size.Map(static size => (float)size)), Varied(input, scatter.Brightness.Map(float.Exp2)))
             .Apply((density, size, gain) => new PointScatter(
                 density, size, gain, scatter.Spacing, scatter.Evenness, scatter.Growth, scatter.Rise, scatter.Levels, scatter.Life.Map(static life => life.TotalSeconds).IfNone(0d), time.TotalSeconds,
-                scatter.Density.Needs.Time ? Edge : 0f, HashSeed.Of(sequence, scatter.Seed, period)))
+                scatter.Density.Needs.Time ? Edge : 0f, HashSeed.Of(sequence, scatter.Seed, period)) { Onset = scatter.Onset })
             .As()
             .Bind(placed => Fault.Unless(
                 toSeq(Range(0, scatter.Levels)).ForAll(level => placed.Largest(level) * reach <= Cells * placed.Spacing * double.Exp2(level)), ImagingReason.Range,
@@ -105,6 +106,9 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public SignalLight Encoded(Unicolour color) => new(Working.Linear(color), Signal.Encode);
 
     public Fin<RampTable> Ramp(ColorRamp ramp) => RampTable.Of(ramp, Working, RampSampling.Endpoint);
+
+    public PixelPass Diffused(PixelPass layer, PixelPass input, Option<ShortSideLength> radius)
+        => radius.Fold(layer, (held, reach) => held.Times(new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Extent) / 3d, WrapMode.Clamp))));
 
     public Fin<PixelPass> Table(Seq<Unicolour> colors)
         => PixelPass.Table([.. colors.Map(Working.Linear)]).Map(straight => new PixelPass.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));

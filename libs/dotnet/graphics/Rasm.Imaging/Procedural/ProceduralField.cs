@@ -23,6 +23,8 @@ public sealed record PointScatter(
     public Vector2 Travel { get; init; }
     public float Parallax { get; init; }
     public float Zoom { get; init; }
+    public bool Flying { get; init; }
+    public float Onset { get; init; } = 0.5f;
 
     public double Largest(int level) => Size.Value * double.Exp2(double.Max(Growth * level, Growth * (level + 1d)));
 }
@@ -100,6 +102,13 @@ public closed record ProceduralField {
 
     public sealed record UnitNormals(PixelPass Sums) : ProceduralField;
 
+    public sealed record SkyLikeness(PixelPass Input, Gamut Working) : ProceduralField;
+
+    public sealed record SkySweep(PixelPass Mask, PixelPass Reached, int Axis) : ProceduralField;
+
+    public sealed record Peaks(
+        PixelPass Input, PixelPass Finest, PixelPass Fine, PixelPass Coarse, PixelPass Coarsest, PixelPass Brightest, float Stops, float Within, Gamut Working) : ProceduralField;
+
     // --- [ATMOSPHERE]
 
     public sealed record Fog(
@@ -107,8 +116,8 @@ public closed record ProceduralField {
         : ProceduralField;
 
     public sealed record Starfield(
-        NoiseBasis Stars, RampTable StarColors, float StarScale, float StarRadius, float StarExposure, float Twinkle, float TwinkleRate, NoiseSource Nebula, RampTable NebulaColors,
-        float NebulaDensity, float NebulaExposure, ColorEncoding Encoding, double Time, Matrix3x2 Frame, HashSeed Seed) : ProceduralField;
+        PointScatter Stars, RampTable StarColors, Vector2 Streak, float Flight, float Halo, float Spikes, int Points, float Twinkle, float TwinkleRate, NoiseSource Nebula,
+        RampTable NebulaColors, float NebulaDensity, Option<float> NebulaExposure, float Dust, float SkyExposure, ColorEncoding Encoding, Matrix3x2 Frame, Matrix3x2 Shares) : ProceduralField;
 
     // --- [CELLS]
 
@@ -150,7 +159,8 @@ public closed record ProceduralField {
     public sealed record Particles(
         PointScatter Elements, float Softness, Angle Heading, float Speed, NoiseBasis Wind, float Eddy, float Evolution, float Depth, float DepthVariation, float FocusPlane, Iris Aperture,
         float Fringe, double Shutter, float Fade, bool Covering, RampTable Colors, RampTable Coating, RampTable Glow, float Incandescence, float Twinkle, float TwinkleRate, float Turbulence,
-        float Defocus, Option<float> Radiance, GaussLegendreRule Integration, ColorEncoding Encoding) : ProceduralField {
+        float Defocus, Option<float> Radiance, float Cooling, float Haze, Option<(PixelPass Depth, float Nearest)> Scene, GaussLegendreRule Integration, ColorEncoding Encoding)
+        : ProceduralField {
         public const int Band = 16;
 
         public Vector2 Velocity => new Vector2(float.Cos((float)Heading.Radians), -float.Sin((float)Heading.Radians)) * Speed;

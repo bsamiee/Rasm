@@ -29,7 +29,9 @@ public enum ImageAtmosphere: Sendable {
                     && settings.extinction.isFinite && settings.extinction >= 0 && settings.cutoff >= settings.start && settings.variation.isFinite && settings.variation >= 0, .parameters)
             return ImageGPU.kernel("fog_layer", into: target, reading: [colors.texture, depth], buffers: [.value(settings)])
         case .stars(let colors, let settings):
-            try RenderingError.require(colors.texture.height == 1 && settings.starColorCount > 0 && Int(settings.starColorCount) <= colors.count, .parameters)
+            try RenderingError.require(
+                colors.texture.height == 1 && settings.starColorCount > 0 && Int(settings.starColorCount) <= colors.count && settings.stars.elements.spacing > 0
+                    && settings.stars.elements.levels > 0 && settings.stars.points > 0, .parameters)
             return ImageGPU.kernel("starfield_layer", into: target, reading: [colors.texture], buffers: [.value(settings)])
         }
     }

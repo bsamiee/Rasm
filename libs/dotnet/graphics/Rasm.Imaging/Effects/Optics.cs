@@ -6,6 +6,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.UI.Editing.Values;
 using UnitsNet;
@@ -283,9 +284,23 @@ public sealed record VeilingGlare(
 public sealed record StarGlare : IEffect<StarGlare> {
     public static StarGlare Default { get; } = new();
 
+    public static StarGlare Sparkle { get; } = Default with {
+        Aperture = Iris.Create(4, double.Pi / 4d, 0d, 0d, 1d),
+        From = new Coverage(
+            CoverageSource.Peaks.Default,
+            new CoverageLayer(new CoverageSource.Scattered(new Scatter(ShortSideLength.Create(0.06f), ShortSideLength.Create(0.06f)) {
+                Density = 0.8f, Life = NodaTime.Duration.FromSeconds(1.2d),
+            })) {
+                Response = ToneCurve.Validated([new UnitPoint(Fraction.MinValue, Fraction.Clamped(0.4f)), new UnitPoint(Fraction.MaxValue, Fraction.MaxValue)]).ThrowIfFail(),
+            }),
+        Radius = ShortSideLength.Create(0.003f),
+        Recovery = 8f,
+    };
+
     public Iris Aperture { get; init; } = Iris.Create(6, double.Pi / 3d, 0d, 0d, 1d);
     public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(2d));
     [Description("Where a picture sheds light")] public Coverage From { get; init; } = Coverage.Whole;
+    [Description("Stops of light that clipped highlights regain before they spread")] public float Recovery { get; init; }
 
     public EffectNeeds Needs => From.Needs;
 
@@ -293,7 +308,8 @@ public sealed record StarGlare : IEffect<StarGlare> {
         => Aperture.Obstruction switch {
             1d => Option<EffectResult>.None,
             _ => from masks in From.Masks(input, context)
-                 from light in new PointSpread.Diffraction(Aperture, Radius.Pixels(context.Extent), context.Working).Convolved(Glare.Bright(input, 0f, 0f, masks), context.Extent, WrapMode.Black)
+                 from light in new PointSpread.Diffraction(Aperture, Radius.Pixels(context.Extent), context.Working)
+                     .Convolved(Glare.Bright(input, 0f, 0f, masks).Exposed(Recovery), context.Extent, WrapMode.Black)
                  select Some<EffectResult>(Glare.Spread(input, light, masks)),
         };
 }

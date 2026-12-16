@@ -19,15 +19,19 @@ public sealed record FieldPlacement(UnitPoint Center, Angle Rotation) {
     public static FieldPlacement Default { get; } = new(UnitPoint.Center, Angle.Zero);
 
     public Matrix3x2 Frame(PixelExtent extent) => DistanceField.Frame(extent, extent.Point(Center.Vector), Rotation);
+
+    public Matrix3x2 Shares(PixelExtent extent)
+        => Matrix3x2.CreateRotation((float)Rotation.Radians) * Matrix3x2.CreateScale(new Vector2(extent.ShortSide, -extent.ShortSide)) * Matrix3x2.CreateTranslation(extent.Point(Center.Vector))
+            * Matrix3x2.CreateScale(new Vector2(1f / extent.Width, 1f / extent.Height));
 }
 
 public sealed record Blackbody(UnitsNet.Temperature Cool, UnitsNet.Temperature Hot) {
-    private static readonly Func<(Blackbody Body, Gamut Gamut), RampTable> s_glow = memo(static ((Blackbody Body, Gamut Gamut) key) =>
-        RampTable.Glow(key.Body.Cool, key.Body.Hot, key.Gamut, RampSampling.Endpoint, 257).ThrowIfFail());
+    private static readonly Func<(Blackbody Body, float Warm, float Radiance, Gamut Gamut), RampTable> s_glow = memo(static ((Blackbody Body, float Warm, float Radiance, Gamut Gamut) key) =>
+        RampTable.Glow(key.Body.Cool, key.Body.Hot, key.Warm, key.Radiance, key.Gamut, RampSampling.Endpoint, 257).ThrowIfFail());
 
     public static Blackbody Default { get; } = new(UnitsNet.Temperature.FromKelvins(800d), UnitsNet.Temperature.FromKelvins(2000d));
 
-    public RampTable Glow(Gamut gamut) => s_glow((this, gamut));
+    public RampTable Glow(Gamut gamut, float warm = 0.5f, float radiance = 0f) => s_glow((this, warm, radiance, gamut));
 }
 
 [SmartEnum<string>]

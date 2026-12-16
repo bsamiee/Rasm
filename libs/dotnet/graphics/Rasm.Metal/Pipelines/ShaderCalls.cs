@@ -313,15 +313,23 @@ internal static class ShaderCalls {
                 }),
                 [Table(fog.Colors.Samples.AsSpan(), fog.Encoding.Transfer), fog.Depth]),
             ProceduralField.Starfield starfield =>
-                from nebula in starfield.NebulaDensity <= 0f ? default(rasm_metal_noise_source_parameters) : starfield.Nebula.Parameters(starfield.Time)
+                from nebula in starfield.NebulaExposure.IsNone && starfield.Dust is 0f ? default(rasm_metal_noise_source_parameters) : starfield.Nebula.Parameters(starfield.Stars.Time)
                 select (Work)Kernel(
-                new PixelKernel<Starfield_layer>(new Starfield_layer {
-                    stars = starfield.Stars.Parameters, glint = s_glint, nebula = nebula,
-                    frame = starfield.Frame, seed = starfield.Seed.Parameters, star_colors = (uint)starfield.StarColors.Samples.Length, star_frequency = 1f / starfield.StarScale,
-                    star_falloff = starfield.StarScale / starfield.StarRadius, star_gain = float.Exp2(starfield.StarExposure), twinkle = starfield.Twinkle, twinkle_phase = starfield.TwinkleRate * (float)starfield.Time,
-                    nebula_density = starfield.NebulaDensity, nebula_gain = float.Exp2(starfield.NebulaExposure),
-                }),
-                [Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)]),
+                    Kernel(bind => new Starfield_layer {
+                        stars = new rasm_metal_star_parameters {
+                            elements = Scattering(starfield.Stars, bind), streak = starfield.Streak, flight = starfield.Flight, halo = starfield.Halo, spikes = starfield.Spikes,
+                            points = starfield.Points, twinkle = starfield.Twinkle, rate = starfield.TwinkleRate,
+                        },
+                        nebula = nebula, frame = starfield.Frame, within = starfield.Shares, star_colors = (uint)starfield.StarColors.Samples.Length,
+                        nebula_density = starfield.NebulaDensity, nebula_gain = Gain(starfield.NebulaExposure), dust = starfield.Dust, dimming = 1f - float.Exp2(starfield.SkyExposure),
+                    }) with { Taps = 4L * starfield.Stars.Levels },
+                    [Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)]),
+            ProceduralField.SkyLikeness sky => Kernel(
+                new PixelKernel<Sky_key>(new Sky_key { luminance = sky.Working.Luminance, band = 0.08f, below = -1.6f, above = 2.5f }) { Taps = 64L }, [sky.Input]),
+            ProceduralField.SkySweep sweep => Kernel(new PixelKernel<Sky_sweep>(new Sky_sweep { axis = (uint)sweep.Axis }) { Taps = 3L }, [sweep.Mask, sweep.Reached]),
+            ProceduralField.Peaks peaks => Kernel(
+                new PixelKernel<Peak_key>(new Peak_key { luminance = peaks.Working.Luminance, stops = peaks.Stops, within = peaks.Within }),
+                [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
             ProceduralField.CellMeans means => new Work.Kernel(Parameters.NoArguments.Called(Named(means)), [means.Input]),
             ProceduralField.MosaicCells mosaic =>
                 from means in CellGrid.Fit(generated.Extent, mosaic.Cell, mosaic.Cell).Means(mosaic.Input)
@@ -508,10 +516,12 @@ internal static class ShaderCalls {
 
         Particle_layer Layered(Func<PixelPass, rasm_metal_table_texture> bind)
             => new() {
-                wind = particles.Wind.Parameters, glint = s_glint, elements = Scattering(particles.Elements, bind), disc = particles.Aperture.Parameters, velocity = particles.Velocity,
+                wind = particles.Wind.Parameters, glint = s_glint, elements = Scattering(particles.Elements, bind),
+                scene = particles.Scene.Map(held => bind(held.Depth)).IfNone(default(rasm_metal_table_texture)), disc = particles.Aperture.Parameters, velocity = particles.Velocity,
                 softness = particles.Softness, shutter = (float)particles.Shutter, depth = particles.Depth, focal = (float)particles.Focal, defocus = particles.Defocus,
                 turbulence = particles.Turbulence, eddy = particles.Eddy, evolution = particles.Evolution, radiance = particles.Radiance.Map(static exposure => float.Exp2(exposure)).IfNone(0f),
                 incandescence = particles.Incandescence, fade = particles.Fade, fringe = particles.Fringe, twinkle = particles.Twinkle, twinkle_rate = particles.TwinkleRate,
+                nearest = particles.Scene.Map(static held => held.Nearest).IfNone(0f), haze = particles.Haze, cooling = particles.Cooling,
                 band = ProceduralField.Particles.Band, covering = particles.Covering.Flag,
                 colors_count = (uint)particles.Colors.Samples.Length, coating_count = (uint)particles.Coating.Samples.Length, glow_count = (uint)particles.Glow.Samples.Length,
             };
@@ -547,8 +557,8 @@ internal static class ShaderCalls {
     private static rasm_metal_scatter_parameters Scattering(PointScatter scatter, Func<PixelPass, rasm_metal_table_texture> bind)
         => new() {
             density = Varying(scatter.Density, bind), size = Varying(scatter.Size, bind), gain = Varying(scatter.Gain, bind), seed = scatter.Seed.Parameters, spacing = scatter.Spacing,
-            evenness = scatter.Evenness, growth = scatter.Growth, rise = scatter.Rise, lifetime = (float)scatter.Lifetime, time = (float)scatter.Time, zoom = scatter.Zoom,
-            parallax = scatter.Parallax, fade = scatter.Fade, levels = (uint)scatter.Levels, travel = scatter.Travel,
+            evenness = scatter.Evenness, growth = scatter.Growth, rise = scatter.Rise, lifetime = (float)scatter.Lifetime, onset = scatter.Onset, time = (float)scatter.Time, zoom = scatter.Zoom,
+            parallax = scatter.Parallax, fade = scatter.Fade, levels = (uint)scatter.Levels, flying = scatter.Flying.Flag, travel = scatter.Travel,
         };
 
     // --- [TABLES]
@@ -578,7 +588,8 @@ internal static class ShaderCalls {
             ImageFilter.Outlines outlines => outlines.Strokes.Map(static stroke => stroke.Color).Add(outlines.Paper),
             ImageFilter.Gaussian or ImageFilter.Separable or ImageFilter.Convolution or ImageFilter.Box or ImageFilter.Integral or ImageFilter.Laplacian or ImageFilter.Dilate
                 or ImageFilter.Scale or ImageFilter.Transpose or ImageFilter.CumulativeSum or ImageFilter.RowMinimum or ImageFilter.NormalScores or ImageFilter.Bloom
-                or ImageFilter.Ghosts or ImageFilter.BokehGather or ImageFilter.LocalTone or ImageFilter.KuwaharaQuadrants or ImageFilter.KuwaharaSectors or ImageFilter.EdgeResponse => [],
+                or ImageFilter.Ghosts or ImageFilter.BokehGather or ImageFilter.LocalTone or ImageFilter.KuwaharaQuadrants or ImageFilter.KuwaharaSectors or ImageFilter.EdgeResponse
+                or ImageFilter.Guided => [],
         }).Map(Lit);
 
     private static PixelPass Table(ReadOnlySpan<Vector4> lights, Transfer signal)

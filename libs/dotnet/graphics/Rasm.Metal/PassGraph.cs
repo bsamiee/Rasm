@@ -59,7 +59,27 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
     private readonly Dictionary<PixelPass, UInt128> _digests = [with(ReferenceEqualityComparer.Instance)];
     private readonly OrderedDictionary<UInt128, Node> _lowered = [];
 
-    internal Fin<UInt128> Digest(PixelPass pass) => _digests.TryGetValue(pass, out UInt128 known) ? known : Lowering(pass).Map(digest => _digests[pass] = digest);
+    internal Fin<UInt128> Digest(PixelPass pass)
+        => _digests.TryGetValue(pass, out UInt128 known) ? known : Pending(pass).Bind(order => order.FoldM(UInt128.Zero, (_, next) => Digested(next)).As());
+
+    private Fin<UInt128> Digested(PixelPass pass) => _digests.TryGetValue(pass, out UInt128 known) ? known : Lowering(pass).Map(digest => _digests[pass] = digest);
+
+    private Fin<Seq<PixelPass>> Pending(PixelPass root)
+        => Monad.recur<Fin, Walk, Seq<PixelPass>>(
+            new Walk([(root, false)], ImmutableHashSet.Create<PixelPass>(ReferenceEqualityComparer.Instance), []),
+            walk => Fin.Succ(walk.Stack.IsEmpty ? Next.Done<Walk, Seq<PixelPass>>(walk.Order) : Next.Loop<Walk, Seq<PixelPass>>(Visited(walk)))).As();
+
+    private Walk Visited(Walk walk)
+        => (walk.Stack[0], walk.Stack.Tail) switch {
+            ((var pass, true), var rest) => walk with { Stack = rest, Order = walk.Order.Add(pass) },
+            ((var pass, false), var rest) when walk.Seen.Contains(pass) || _digests.ContainsKey(pass) => walk with { Stack = rest },
+            ((var pass, false), var rest) => walk with {
+                Stack = StructuralHash.Inputs(pass).Filter(input => !walk.Seen.Contains(input) && !_digests.ContainsKey(input)).Map(static input => (Pass: input, Expanded: false)) + (Pass: pass, Expanded: true).Cons(rest),
+                Seen = walk.Seen.Add(pass),
+            },
+        };
+
+    private sealed record Walk(Seq<(PixelPass Pass, bool Expanded)> Stack, ImmutableHashSet<PixelPass> Seen, Seq<PixelPass> Order);
 
     private Fin<UInt128> Lower(PixelPass pass, Work work)
         => HashWork(pass, work).Map(hashed => {
@@ -225,6 +245,23 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt12
 
     internal static readonly Func<Assembly, UInt128> s_library = memoUnsafe<Assembly, UInt128>(static library => new XxHash128().Text(library.GetName().FullName).GetCurrentHashAsUInt128());
 
+    internal static Seq<PixelPass> Inputs(PixelPass self) => Within(self, self, s_shapes(self.GetType()));
+
+    private static Seq<PixelPass> Read(PixelPass self, object? value)
+        => value switch {
+            null => [],
+            PixelPass pass when !ReferenceEquals(pass, self) => [pass],
+            ImageSource or Assembly or string or Delegate or Enum or ReadOnlyMemory<byte> or ReadOnlyMemory2D<float> or IConvertible<string> or IConvertible<int> => [],
+            _ when s_settled.TryGetValue(value, out _) => [],
+            _ => s_shapes(value.GetType()) switch {
+                { Referenceless: true } or { Plain: true } => [],
+                { Unordered: true } or { Enumerated: true } => toSeq(((IEnumerable)value).Cast<object?>()).Bind(item => Read(self, item)),
+                var shape => Within(self, value, shape),
+            },
+        };
+
+    private static Seq<PixelPass> Within(PixelPass self, object value, Shape shape) => shape.Fields.Bind(field => Read(self, field.GetValue(value)));
+
     internal Fin<(XxHash128 Digest, Seq<UInt128> Edges)> Appended((XxHash128 Digest, Seq<UInt128> Edges) held, object? value)
         => value is null
             ? (held.Digest.Integer((byte)0), held.Edges)
@@ -284,6 +321,17 @@ internal sealed record StructuralHash(PixelPass Self, Func<PixelPass, Fin<UInt12
             toSeq(level.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).OrderBy(static field => field.Name, StringComparer.Ordinal))).Strict();
         internal bool Unordered { get; } = type.IsGenericType && (type.GetGenericTypeDefinition() == typeof(HashMap<,>) || type.GetGenericTypeDefinition() == typeof(LanguageExt.HashSet<>));
         internal bool Enumerated { get; } = type.IsAssignableTo(typeof(IEnumerable)) && !(type.IsGenericType && type.GetGenericTypeDefinition() == typeof(ImmutableArray<>));
+        internal bool Referenceless { get; } = Unreferenced(type);
+        internal bool Plain { get; } = Element(type) is { } element && Unreferenced(element);
+
+        private static bool Unreferenced(Type type)
+            => type.IsPrimitive || type.IsEnum || type.IsPointer
+                || (type.IsValueType && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).All(static field => Unreferenced(field.FieldType)));
+
+        private static Type? Element(Type type)
+            => type.IsArray
+                ? type.GetElementType()
+                : type.GetInterfaces().Prepend(type).FirstOrDefault(static face => face.IsGenericType && face.GetGenericTypeDefinition() == typeof(IEnumerable<>))?.GetGenericArguments()[0];
 
         private static Seq<Type> Hierarchy(Type type) => Optional(type.BaseType).Map(Hierarchy).IfNone(Seq<Type>()).Add(type);
     }

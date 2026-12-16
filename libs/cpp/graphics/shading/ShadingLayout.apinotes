@@ -14,6 +14,7 @@ Tags:
 - {Name: rasm_metal_varying_parameters, SwiftName: VaryingParameters}
 - {Name: rasm_metal_scatter_parameters, SwiftName: ScatterParameters}
 - {Name: rasm_metal_scatter_coverage_parameters, SwiftName: ScatterCoverageParameters}
+- {Name: rasm_metal_star_parameters, SwiftName: StarParameters}
 - {Name: rasm_metal_wrap_mode_code, SwiftName: TextureWrapMode, EnumKind: CFClosedEnum}
 - {Name: rasm_metal_sampling_code, SwiftName: TextureSampling, EnumKind: CFClosedEnum}
 - {Name: rasm_metal_projection_code, SwiftName: ProjectionKind, EnumKind: CFClosedEnum}
