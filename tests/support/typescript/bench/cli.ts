@@ -4,7 +4,7 @@ import { BenchmarkError } from '@rasm/benchmark/errors';
 import { BenchGate } from '@rasm/benchmark/gate';
 import type { Policy } from '@rasm/benchmark/policy';
 import { Suite } from '@rasm/benchmark/suite';
-import { Effect, Option, Schema, Struct } from 'effect';
+import { Array, Cause, Effect, Option, Schema, Struct } from 'effect';
 import { Command, Flag } from 'effect/cli';
 import { searchForWorkspaceRoot } from 'vite';
 
@@ -59,7 +59,7 @@ const BenchCli = {
                 const staged = yield* Option.match(baseRef, { onNone: () => Effect.succeedNone, onSome: (ref) => BenchGate.base({ root: workspace, ref, ...(install !== null && { install }) }).pipe(Effect.asSome) });
                 const round = (rootDir: string, selected: Name) =>
                     Effect.flatMap(measure({ workspace: rootDir, suite: selected, mode, paired }), (benchmarks) => Schema.decodeEffect(Suite)({ ecosystem, suite: selected, host: { platform, arch, nodeVersion: versions.node, v8Version: versions.v8, ...host }, benchmarks }));
-                yield* Effect.forEach(
+                yield* Effect.validate(
                     selectedSuites,
                     Effect.fnUntraced(function* (selected) {
                         const gate = yield* BenchGate.open({
@@ -80,7 +80,7 @@ const BenchCli = {
                         });
                     }),
                     { discard: true },
-                );
+                ).pipe(Effect.catch((failures) => Effect.failCause(Cause.fromReasons(Array.map(failures, Cause.makeFailReason)))));
             }),
         ).pipe(Command.withDescription(description), Command.run({ version: '0.1.0' })),
 };

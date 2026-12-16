@@ -1,7 +1,7 @@
 import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { Hyperfine } from '@rasm/benchmark/hyperfine';
-import { Array, Effect, FileSystem, Record, Struct } from 'effect';
+import { Array, Cause, Effect, FileSystem, Record, Struct } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -17,6 +17,7 @@ const WARMUP = 3;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const slug = (name: string): string => name.replaceAll(/[^\w\-.=]+/gv, '-');
+const reported = <E>(failures: Array.NonEmptyReadonlyArray<E>) => Effect.failCause(Cause.fromReasons(Array.map(failures, Cause.makeFailReason)));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -37,8 +38,8 @@ const CommandSession = {
         return {
             scratch,
             measure: Effect.fnUntraced(function* <E>(rows: Array.NonEmptyReadonlyArray<Row<E>>) {
-                yield* Effect.forEach(rows, traced, { discard: true });
-                const measured = yield* Effect.forEach(rows, (row) => hyperfine(row, timed ? { runs: row.runs, warmup: WARMUP } : { runs: 1 }));
+                yield* Effect.validate(rows, traced, { discard: true }).pipe(Effect.catch(reported));
+                const measured = yield* Effect.validate(rows, (row) => hyperfine(row, timed ? { runs: row.runs, warmup: WARMUP } : { runs: 1 })).pipe(Effect.catch(reported));
                 return Array.flatten(measured);
             }),
         };

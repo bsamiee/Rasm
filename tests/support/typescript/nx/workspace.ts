@@ -96,6 +96,7 @@ class Workspace {
         const workspace = new Workspace();
         Record.collect(NxWorkspace.isolatedDirectories(join(workspace.root, '.cache', 'nx')), (name, value) => vi.stubEnv(name, value));
         vi.stubEnv('CACHE_DIR', join(workspace.root, '.cache'));
+        vi.stubEnv('NX_WORKSPACE_ROOT', workspace.root);
         const { origin, entered } = Option.getOrElse(Workspace.#scope, () => ({ origin: { cwd: cwd(), workspaceRoot }, entered: [] }));
         Workspace.#activate(origin, shared ? [workspace, ...entered] : [...entered, workspace]);
         onCleanup(() => workspace[Symbol.dispose]());

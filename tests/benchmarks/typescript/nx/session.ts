@@ -121,7 +121,7 @@ const NxSession = {
         const fs = yield* FileSystem.FileSystem;
         const nxBin = Result.try({ try: () => createRequire(join(workspace, 'package.json')).resolve('nx/bin/nx'), catch: () => FALLBACK_NX }).pipe(Result.getOrElse(() => FALLBACK_NX));
         const stopDaemon = [execPath, nxBin, 'reset', '--onlyDaemon'] as const;
-        const removeDir = (dir: string) => Effect.tryPromise({ try: () => rm(dir, { recursive: true, force: true, maxRetries: 10 }), catch: NxError.from({ _tag: 'Unavailable' }, dir) }).pipe(Effect.ignore);
+        const removeDir = (dir: string) => Effect.tryPromise({ try: () => rm(dir, { recursive: true, force: true, maxRetries: 10 }), catch: NxError.from({ _tag: 'Unavailable' }, dir) }).pipe(Effect.orDie);
         const data = yield* Effect.acquireRelease(fs.makeTempDirectory({ prefix: 'nx-bench-' }), removeDir);
         const socket = yield* Effect.acquireRelease(fs.makeTempDirectory({ prefix: 'nxb-', ...(platform !== 'win32' && { directory: '/tmp' }) }), removeDir);
         const directories = NxWorkspace.isolatedDirectories(data);
