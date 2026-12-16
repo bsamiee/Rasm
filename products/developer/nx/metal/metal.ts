@@ -384,7 +384,7 @@ if (import.meta.main) {
         const configPath = yield* Effect.fromNullishOr(config).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: '--config path' }, 'metal')));
         const cwd = process.cwd();
         const [selection = '', related = ''] = (manifest.length > 0 ? yield* Effect.promise(() => text(process.stdin)) : '').split('\0\0');
-        const [environment, cacheDirectory, nxTaskProject] = yield* Config.all([Metal.configuration, Config.option(Config.String('CACHE_DIR')).pipe(Config.map(Option.getOrUndefined)), Config.option(Config.String('NX_TASK_TARGET_PROJECT'))]).parse(ConfigProvider.fromEnv({ preserveEmptyStrings: true }));
+        const [environment, cacheDirectory] = yield* Config.all([Metal.configuration, Config.option(Config.String('CACHE_DIR')).pipe(Config.map(Option.getOrUndefined))]).parse(ConfigProvider.fromEnv({ preserveEmptyStrings: true }));
         const changes =
             manifest.length > 0
                 ? new Set(splitNullPaths(cwd, selection))
@@ -403,7 +403,7 @@ if (import.meta.main) {
         });
         const slots = Option.fromUndefinedOr(rawSlots).pipe(
             Option.flatMap(decodeSlots),
-            Option.getOrElse(() => (Option.isSome(nxTaskProject) ? 2 : 1)),
+            Option.getOrElse(() => 1),
         );
         const { diagnostics, passed } = yield* Metal.analyze({ cwd, config: configPath, groups, triggers: [...trigger, ...manifest], changes, cacheDirectory, environment, slots });
         process.stderr.write(diagnostics);

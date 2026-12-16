@@ -69,12 +69,12 @@ How `nx affected` reaches tasks:
 Task scheduling:
 - Nx runs without its daemon (`useDaemonProcess: false`) on every machine and loads plugins in-process (`NX_ISOLATE_PLUGINS=false`)
 - In-process plugins share one config evaluation pool of up to 8 workers, and a `fresh` evaluation runs in a worker of its own
-- On macOS, the patched Nx local cache restores plain task outputs via APFS `COPYFILE_FICLONE` rather than byte copies
+- Nx restores cached outputs through Rust `fs::copy`, which clones each file on APFS, and copies every hit again as no daemon records outputs on disk
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - Playwright targets set `parallelism: false` unless they wait on a `webServer` task, as each run sizes its workers from every CPU
 - Nx finishes each batch before dispatching other tasks, restores cache hits per batch wave, and records results before the next wave
-- SwiftPM and Xcode lock the scratch or DerivedData directory for each invocation, including across Nx processes
+- SwiftPM waits on its scratch directory's lock, and `xcodebuild` runs lock DerivedData, cloned packages, and the test run file
 - CMake tasks lock their source tree across concurrent Nx runs from configure through build and test
 - Nx reuses local Xcode test products when their stamp matches the cached one. Otherwise it runs `build-for-testing` first
 - Xcode runs the built `.xctestrun` with `test-without-building`, so test execution never needs to resolve the workspace again

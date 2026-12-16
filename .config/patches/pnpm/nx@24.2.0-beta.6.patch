@@ -312,19 +312,7 @@ index f394d9d8d14fe35b2ee09ea42ec8c2d4ad9697e4..b3a7657e1a0e3447865b2ee480b61e5c
              return files;
          }
          // The upload gets its own retry loop, separate from the local write above,
-@@ -273,7 +273,10 @@ class DbCache {
-         this.cache.recordTerminalOutputs(records);
-     }
-     copyFilesFromCache(_, cachedResult, outputs) {
--        return tryAndRetry(async () => this.cache.copyFilesFromCache(cachedResult, outputs));
-+        return tryAndRetry(async () => {
-+            const cloned = cloneFilesFromCache(workspace_root_1.workspaceRoot, cachedResult?.outputsPath, outputs);
-+            return cloned !== undefined ? cloned : this.cache.copyFilesFromCache(cachedResult, outputs);
-+        });
-     }
-     removeOldCacheRecords() {
-         return this.cache.removeOldCacheRecords();
-@@ -522,7 +525,7 @@ class Cache {
+@@ -522,7 +522,7 @@ class Cache {
              }
          });
          const remoteCache = this.options.remoteCache;
@@ -333,70 +321,10 @@ index f394d9d8d14fe35b2ee09ea42ec8c2d4ad9697e4..b3a7657e1a0e3447865b2ee480b61e5c
              return;
          }
          // Kept out of the tryAndRetry above so a failing cache server no longer
-@@ -691,6 +694,78 @@ function handleRemoteCacheError(e, operation, task) {
+@@ -691,6 +691,18 @@ function handleRemoteCacheError(e, operation, task) {
          ],
      });
  }
-+const NON_PLAIN_OUTPUT = /[*?{}[\]!]/;
-+function isContainedPath(root, candidate) {
-+    const rel = (0, path_1.relative)(root, candidate);
-+    return rel !== '' && !rel.startsWith('..') && !(0, path_1.isAbsolute)(rel);
-+}
-+function cloneTree(src, dest, workspaceRoot, files) {
-+    const stat = (0, node_fs_1.lstatSync)(src);
-+    if (stat.isSymbolicLink()) {
-+        return false;
-+    }
-+    if (stat.isDirectory()) {
-+        (0, node_fs_1.mkdirSync)(dest, { recursive: true });
-+        for (const entry of (0, node_fs_1.readdirSync)(src)) {
-+            if (!cloneTree((0, path_1.join)(src, entry), (0, path_1.join)(dest, entry), workspaceRoot, files)) {
-+                return false;
-+            }
-+        }
-+        return true;
-+    }
-+    if (!stat.isFile()) {
-+        return false;
-+    }
-+    (0, node_fs_1.mkdirSync)((0, path_1.dirname)(dest), { recursive: true });
-+    (0, node_fs_1.copyFileSync)(src, dest, node_fs_1.constants.COPYFILE_FICLONE);
-+    const written = (0, node_fs_1.statSync)(dest, { bigint: true });
-+    files.push({
-+        path: (0, path_1.relative)(workspaceRoot, dest).split(path_1.sep).join('/'),
-+        stamp: `${written.mtimeNs}:${written.size}`,
-+    });
-+    return true;
-+}
-+function cloneFilesFromCache(workspaceRoot, outputsPath, outputs) {
-+    if (process.platform !== 'darwin' || !outputsPath || outputs.length === 0) {
-+        return undefined;
-+    }
-+    if (outputs.some((o) => !o || NON_PLAIN_OUTPUT.test(o))) {
-+        return undefined;
-+    }
-+    const files = [];
-+    try {
-+        for (const output of outputs) {
-+            const src = (0, path_1.resolve)(outputsPath, output);
-+            const dest = (0, path_1.resolve)(workspaceRoot, output);
-+            if (!isContainedPath(outputsPath, src) || !isContainedPath(workspaceRoot, dest)) {
-+                return undefined;
-+            }
-+            if (!(0, node_fs_1.existsSync)(src)) {
-+                continue;
-+            }
-+            (0, node_fs_1.rmSync)(dest, { recursive: true, force: true });
-+            if (!cloneTree(src, dest, workspaceRoot, files)) {
-+                return undefined;
-+            }
-+        }
-+        return files;
-+    }
-+    catch {
-+        return undefined;
-+    }
-+}
 +const NON_RETRYABLE_HTTP_STATUSES = new Set([400, 401, 403]);
 +const NON_RETRYABLE_HTTP_MESSAGE = /(?:status(?:\s+code)?|http)\s*[:=]?\s*(?:400|401|403)\b|\b(?:400\s+bad\s+request|401\s+unauthorized|403\s+forbidden)\b/i;
 +function isNonRetryableError(e) {
@@ -412,7 +340,7 @@ index f394d9d8d14fe35b2ee09ea42ec8c2d4ad9697e4..b3a7657e1a0e3447865b2ee480b61e5c
  function tryAndRetry(fn) {
      let attempts = 0;
      // Generate a random number between 2 and 4 to raise to the power of attempts
-@@ -703,8 +778,8 @@ function tryAndRetry(fn) {
+@@ -703,8 +715,8 @@ function tryAndRetry(fn) {
          }
          catch (e) {
              // Max time is 15 * (4 + 4² + 4³ + 4⁴ + 4⁵) = 20460ms
