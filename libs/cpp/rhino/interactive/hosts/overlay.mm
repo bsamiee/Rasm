@@ -56,7 +56,12 @@ auto Defined_user_interface_object<Base>::draw(CRhinoDisplayPipeline& pipeline, 
     const std::shared_ptr<Overlay> owner = overlay_.lock();
     std::ranges::for_each(values::borrowed(owner.get()), [&](Overlay& shown) {
         shown.last_at = now;
-        std::ranges::for_each(targets(), [&](const Target& target) {
+        const auto drawn = [&](const Target& target) {
+            const std::shared_ptr<scene::List> list = shown.list_of(target.list);
+            const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
+            return list != nullptr && (viewport == nullptr || !waits(shown, *list, *viewport));
+        };
+        std::ranges::for_each(targets() | std::views::filter(drawn), [&](const Target& target) {
             std::ranges::for_each(scene::access_of(shown.display, target.list), [&](const scene::List_access& access) { access.draw(pipeline, selection_of(target), now); });
         });
     });
@@ -93,6 +98,8 @@ template <std::derived_from<CRhinoUserInterfaceObject> Base>
 auto Defined_user_interface_object<Base>::IsMouseOver(const CRhinoMouseEventArgs& mouse) -> bool {
     return values::contain(false, [&] {
         const std::shared_ptr<Overlay> overlay = overlay_.lock();
+        const auto open = values::borrowed(overlay != nullptr && stage_of(overlay->gesture) == Stage::idle ? overlay.get() : nullptr);
+        std::ranges::for_each(open, [&](const Overlay& shown) { approach(shown, mouse, targets(), scene::Clock::now()); });
         return overlay != nullptr && stage_of(overlay->gesture) != Stage::commanded && (Base::IsMouseOver(mouse) || hit(*overlay, mouse, targets()).has_value());
     });
 }
@@ -387,8 +394,8 @@ auto layout(Overlay& overlay) -> void {
 
 // --- [OVERLAYS]
 
-Overlay::Overlay(std::weak_ptr<scene::Scene> state, const Binding& bound, scene::Clock::time_point now) noexcept
-    : display{std::move(state)}, binding{bound}, last_at{now} {}
+Overlay::Overlay(std::weak_ptr<scene::Scene> state, std::weak_ptr<const Overlays> shown, const Binding& bound, scene::Clock::time_point now) noexcept
+    : display{std::move(state)}, siblings{std::move(shown)}, binding{bound}, last_at{now} {}
 
 Overlay::~Overlay() noexcept {
     values::contain([this] {
@@ -519,11 +526,11 @@ auto binding_of(const rasm_rhino_overlay& overlay) -> std::expected<Binding, val
             : values::present(CRhinoViewport::FromViewportId(viewport), values::Rhino_error::missing).transform([](const CRhinoViewport& found) { return found.RuntimeSerialNumber(); }));
 }
 
-auto attach_overlay(scene::Scene& display, std::vector<std::weak_ptr<Overlay>>& overlays, const Binding& binding, const std::shared_ptr<scene::List>& list, scene::Clock::time_point now)
+auto attach_overlay(scene::Scene& display, Overlays& shown, const Binding& binding, const std::shared_ptr<scene::List>& list, scene::Clock::time_point now)
     -> std::expected<rasm_rhino_handle, values::Rhino_error> {
-    std::erase_if(overlays, [](const std::weak_ptr<Overlay>& held) { return held.expired(); });
-    auto matching = overlays
-                    | std::views::take(ON_UuidIsNil(binding.owner) ? 0 : std::ssize(overlays))
+    std::erase_if(shown.overlays, [](const std::weak_ptr<Overlay>& held) { return held.expired(); });
+    auto matching = shown.overlays
+                    | std::views::take(ON_UuidIsNil(binding.owner) ? 0 : std::ssize(shown.overlays))
                     | std::views::transform([&binding](const auto& held) -> std::optional<std::shared_ptr<Overlay>> {
                           auto other = held.lock();
                           return other && other->binding == binding ? std::optional{std::move(other)} : std::nullopt;
@@ -531,8 +538,8 @@ auto attach_overlay(scene::Scene& display, std::vector<std::weak_ptr<Overlay>>& 
                     | std::views::join;
     const auto found = matching.begin();
     const auto create = [&] {
-        auto made = std::make_shared<Overlay>(display.weak_from_this(), binding, now);
-        overlays.push_back(made);
+        auto made = std::make_shared<Overlay>(display.weak_from_this(), shown.weak_from_this(), binding, now);
+        shown.overlays.push_back(made);
         return made;
     };
     const std::shared_ptr<Overlay> current = found == matching.end() ? create() : *found;
@@ -550,7 +557,7 @@ auto attach_overlay(scene::Scene& display, std::vector<std::weak_ptr<Overlay>>& 
 
 auto add_ui_object(scene::Scene& display, Overlays& overlays, rasm_rhino_handle list, const rasm_rhino_overlay& overlay, scene::Clock::time_point now)
     -> std::expected<rasm_rhino_handle, values::Rhino_error> {
-    return values::build_from([&](const std::shared_ptr<scene::List>& found, const Binding& binding) { return attach_overlay(display, overlays.overlays, binding, found, now); },
+    return values::build_from([&](const std::shared_ptr<scene::List>& found, const Binding& binding) { return attach_overlay(display, overlays, binding, found, now); },
         display.lists.find(list),
         binding_of(overlay));
 }

@@ -29,12 +29,12 @@ public sealed partial class MenuMark {
     public Action<RuiUpdateUi, bool> Apply { get; }
 }
 
-public closed record MenuEntry(Guid Id) {
-    public sealed record Separator(Guid Id) : MenuEntry(Id);
+public closed record MenuEntry<TAction>(Guid Id) where TAction : notnull {
+    public sealed record Separator(Guid Id) : MenuEntry<TAction>(Id);
 
-    public sealed record Item(Guid Menu, Guid Id, CommandItem<Macro>.Run Run, MenuMark Mark) : MenuEntry(Id);
+    public sealed record Item(Guid Menu, Guid Id, CommandItem<TAction>.Run Run, MenuMark Mark) : MenuEntry<TAction>(Id);
 
-    public sealed record Submenu(Guid Id, CommandItem<Macro>.Menu Menu, Seq<MenuEntry> Children) : MenuEntry(Id);
+    public sealed record Submenu(Guid Id, CommandItem<TAction>.Menu Menu, Seq<MenuEntry<TAction>> Children) : MenuEntry<TAction>(Id);
 
     internal Seq<Item> Items
         => this switch {
@@ -42,21 +42,27 @@ public closed record MenuEntry(Guid Id) {
             Submenu { Menu.Presentation.Platforms.IsCurrent: true, Children: var children } => children.Bind(static child => child.Items),
             Separator or Item or Submenu => [],
         };
+}
 
-    public static Seq<MenuEntry> Of(Guid file, MenuExtension extension) => Walked(RuiFile.ExtensionsId(file), extension.Groups, static run => run, extension.Text);
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    public static Seq<MenuEntry> Of(Guid file, CommandItem<Macro>.Menu menu) => Walked(RuiFile.MenuId(file, menu), menu.Groups, run => run.Within(menu.Enabled), "menu_item");
+public static class MenuEntry {
+    public static Seq<MenuEntry<Macro>> Of(Guid file, MenuExtension extension) => Walked(RuiFile.ExtensionsId(file), extension.Groups, static run => run, extension.Text);
 
-    private static Seq<MenuEntry> Walked(Guid menu, Seq<Seq<CommandItem<Macro>>> groups, Func<CommandItem<Macro>.Run, CommandItem<Macro>.Run> within, string scope)
+    public static Seq<MenuEntry<Macro>> Of(Guid file, CommandItem<Macro>.Menu menu) => Walked(RuiFile.MenuId(file, menu), menu.Groups, run => run.Within(menu.Enabled), "menu_item");
+
+    internal static Seq<MenuEntry<TAction>> Walked<TAction>(
+        Guid menu, Seq<Seq<CommandItem<TAction>>> groups, Func<CommandItem<TAction>.Run, CommandItem<TAction>.Run> within, string scope) where TAction : notnull
         => groups
             .Map(group => group.Bind(item => item switch {
-                CommandItem<Macro>.Run run => Seq<Func<Guid, MenuEntry>>(id => new Item(menu, id, within(run), MenuMark.Check)),
-                CommandItem<Macro>.Choice choice => choice.Members.Choose(member => member.Presentation.Platforms.Within(choice.Presentation.Platforms).Map<Func<Guid, MenuEntry>>(platforms =>
-                    id => new Item(menu, id, within(member.Within(choice.Enabled)) with { Presentation = member.Presentation with { Platforms = platforms } }, MenuMark.Radio))),
-                CommandItem<Macro>.Menu sub => Seq<Func<Guid, MenuEntry>>(id => new Submenu(id, sub, Walked(id, sub.Groups, run => within(run.Within(sub.Enabled)), "menu_item"))),
-                CommandItem<Macro>.Link => Seq<Func<Guid, MenuEntry>>(),
+                CommandItem<TAction>.Run run => Seq<Func<Guid, MenuEntry<TAction>>>(id => new MenuEntry<TAction>.Item(menu, id, within(run), MenuMark.Check)),
+                CommandItem<TAction>.Choice choice => choice.Members.Choose(member => member.Presentation.Platforms.Within(choice.Presentation.Platforms).Map<Func<Guid, MenuEntry<TAction>>>(platforms =>
+                    id => new MenuEntry<TAction>.Item(menu, id, within(member.Within(choice.Enabled)) with { Presentation = member.Presentation with { Platforms = platforms } }, MenuMark.Radio))),
+                CommandItem<TAction>.Menu sub => Seq<Func<Guid, MenuEntry<TAction>>>(id =>
+                    new MenuEntry<TAction>.Submenu(id, sub, Walked(id, sub.Groups, run => within(run.Within(sub.Enabled)), "menu_item"))),
+                CommandItem<TAction>.Link => Seq<Func<Guid, MenuEntry<TAction>>>(),
             }))
-            .Intersperse(Seq<Func<Guid, MenuEntry>>(static id => new Separator(id)))
+            .Intersperse(Seq<Func<Guid, MenuEntry<TAction>>>(static id => new MenuEntry<TAction>.Separator(id)))
             .Flatten()
             .Map((entry, index) => entry(RuiFile.ItemId(menu, scope, index)));
 }

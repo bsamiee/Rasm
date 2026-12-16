@@ -24,7 +24,8 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
     internal static Fin<ViewCatalog> Current => s_loaded.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(ViewCatalog)));
 
     internal static IO<Unit> Load(ViewCatalog catalog)
-        => from published in s_loaded.SwapIO(_ => Some(catalog))
+        => from identified in IO.lift(catalog.Rows.Traverse(static view => Conversions.Identified(view.Identity)).As())
+           from published in s_loaded.SwapIO(_ => Some(catalog))
            from registered in unless(RhinoApp.IsRunningHeadless, Products.Each(Seq(
                catalog.Listed<HostView.Panel>().MapM(static panel => Registered(panel, plugIn =>
                    (panel.Presentation.Icon || IconResource.PlugIn(plugIn.Assembly)).Traverse(static icon => Icons.DrawingIcon(icon, IconSlot.PanelTab)).As()

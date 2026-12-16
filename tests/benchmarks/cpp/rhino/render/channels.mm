@@ -44,15 +44,24 @@ namespace rasm::bench::render {
     };
     with_document(state, [&](auto&, auto serial) {
         const ON_3dmView view;
-        std::unique_ptr<void, Releases<rasm_rhino_render_window_destroy>> window;
-        const auto created = rasm_rhino_render_window_create(serial, &view, width, height, std::out_ptr(window));
-        const rasm_rhino_channel_source source{.source = window.get(), .channel = channel, .kind = rasm_rhino_channel_source_kind_window, .reserved = 0U};
+        const rasm_rhino_render_view camera{
+            .viewport = &view.m_vp,
+            .blur_distance = view.FocalBlurDistance(),
+            .blur_aperture = view.FocalBlurAperture(),
+            .blur_jitter = view.FocalBlurJitter(),
+            .blur_samples = view.FocalBlurSampleCount(),
+            .blur = rasm_rhino_focal_blur_none
+        };
+        rasm_rhino_uuid session{};
+        const auto created = rasm_rhino_render_window_create(serial, &camera, width, height, &session);
+        const auto destroyed = std::unique_ptr<const rasm_rhino_uuid, decltype([](const rasm_rhino_uuid* held) static { rasm_rhino_render_window_destroy(*held); })>{&session};
+        const rasm_rhino_channel_source source{.source = nullptr, .session = session, .channel = channel, .kind = rasm_rhino_channel_source_kind_window, .reserved = 0U};
         const auto written = block(input);
         const auto received = block(output);
         const auto write = [&] { return rasm_rhino_channel_write(&source, &written) == rasm_rhino_status_done; };
         const auto read = [&] { return rasm_rhino_channel_read(&source, &received) == rasm_rhino_status_done; };
         verify_oracle(state,
-            created == rasm_rhino_status_done && rasm_rhino_render_window_channel_add(window.get(), channel, written.pixel_size) == rasm_rhino_status_done,
+            created == rasm_rhino_status_done && rasm_rhino_render_window_channel_add(session, channel, written.pixel_size) == rasm_rhino_status_done,
             "render window or float channel unavailable");
         const bool moved = transfer == Transfer::write ? measure(state, write) && read() : write() && measure(state, read);
         verify_oracle(state, moved && output == input, "the channel holds other pixel values than the frame written to it");

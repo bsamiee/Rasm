@@ -11,6 +11,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -60,15 +61,20 @@ struct Formatting {
     auto operator==(const Formatting&) const -> bool = default;
 };
 
+struct Word {
+    ON_wString text;
+    std::uint32_t font;
+};
+
 struct Line {
     ON_wString text;
     std::vector<ON_2dPoint> positions;
+    std::reference_wrapper<const ON_Font> font;
     ON_2dVector origin;
 };
 
 struct Run {
     std::vector<Line> lines;
-    std::reference_wrapper<const ON_Font> font;
     ON_2dPoint min;
     ON_2dPoint max;
     double height;
@@ -92,9 +98,9 @@ struct Stroke {
 };
 
 struct Anchor {
-    ON_2dPoint at;
+    ON_2dPoint at{};
     double angle{};
-    ON_BoundingBox box;
+    ON_BoundingBox box{};
 };
 
 struct Major {
@@ -188,6 +194,13 @@ struct Solid {
 struct Scale {
     ON_Interval range;
     rasm_rhino_scale_curve curve{};
+    bool mirrored{};
+
+    auto side_of(double value) const -> ON_Interval {
+        const double low = range.Min();
+        const double high = range.Max();
+        return !mirrored ? range : low <= 0.0 ? ON_Interval{-high, high} : value < 0.0 ? ON_Interval{-high, -low} : ON_Interval{low, high};
+    }
 
     auto warped(double value) const -> double {
         switch (curve.kind) {
@@ -230,7 +243,8 @@ struct Scale {
 
     auto wrapped(double value) const -> double {
         const double period = curve.parameter;
-        return curve.kind == rasm_rhino_scale_curve_kind_periodic && std::isnormal(period) ? value - (period * std::floor((value - range.Min()) / period)) : std::clamp(value, range.Min(), range.Max());
+        const ON_Interval side = side_of(value);
+        return curve.kind == rasm_rhino_scale_curve_kind_periodic && std::isnormal(period) ? value - (period * std::floor((value - range.Min()) / period)) : std::clamp(value, side.Min(), side.Max());
     }
 };
 
@@ -273,6 +287,7 @@ struct Part_frame {
     ON_3dPoint origin{};
     ON_3dVector offset{};
     double rotation{};
+    double point{};
     bool ahead{};
 };
 
@@ -283,10 +298,25 @@ struct Placement {
     std::uint32_t copies{};
     rasm_rhino_style_state state{};
     bool visible{};
+    bool crowded{};
+};
+
+struct Option {
+    Anchor anchor;
+    double cost{};
+};
+
+struct Cover {
+    ON_Line line;
+    double weight;
 };
 
 struct Candidate {
-    Anchor anchor;
+    Anchor anchor{};
+    std::vector<Option> options{};
+    std::optional<ON_2dPoint> origin{};
+    std::optional<std::uint32_t> chosen{};
+    double most{std::numeric_limits<double>::infinity()};
     double depth{};
     std::uint32_t part{};
     std::uint32_t primitive{};
@@ -295,6 +325,10 @@ struct Candidate {
     Claim claim{};
     Verdict verdict{};
 };
+
+constexpr auto text_key_of(const Candidate& held) noexcept -> std::uint64_t {
+    return (std::uint64_t{held.part} << 32U) | (held.claim == Claim::readout ? std::numeric_limits<std::uint32_t>::max() : held.primitive);
+}
 
 struct Projection {
     ON_Xform camera;
@@ -359,6 +393,8 @@ struct Evaluation {
     std::vector<std::array<std::optional<Rail_track>, magic_enum::enum_count<Source>()>> tracks{};
     std::vector<std::optional<Text>> readouts{};
     std::vector<Candidate> candidates{};
+    std::vector<Cover> covers{};
+    ankerl::unordered_dense::map<std::uint64_t, std::uint32_t> chosen{};
     std::vector<ON_3dPoint> points{};
     std::vector<double> components{};
     std::optional<Frame> frame{};
@@ -378,8 +414,13 @@ struct Evaluation {
     bool complete{};
     bool fading{};
 
-    auto forget() -> void {
+    auto remember() -> void {
+        std::ranges::for_each(candidates, [this](const Candidate& held) { std::ranges::for_each(held.chosen, [&](std::uint32_t option) { chosen.insert_or_assign(text_key_of(held), option); }); });
         candidates.clear();
+    }
+
+    auto forget() -> void {
+        remember();
         bounds.reset();
         frame.reset();
     }
@@ -541,6 +582,10 @@ auto span_of(const rasm_rhino_transition& transition) -> double;
 
 auto engaged(const Reader& reader) -> bool;
 
+auto approached(const List_snapshot& list, Evaluation& evaluation, const ON_2dPoint& pointer) -> bool;
+
+auto faces_eye(const Reader& reader) -> bool;
+
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View>;
 
 auto part_frame_of(const Reader& reader, const View& view) -> Part_frame;
@@ -564,6 +609,10 @@ auto place_of(const Reader& reader, const rasm_rhino_place& place) -> ON_3dPoint
 auto frame_at(const Reader& reader, const rasm_rhino_plane& axes, const rasm_rhino_place& origin) -> ON_Plane;
 
 auto motion_value_of(const Reader& reader, const rasm_rhino_motion& motion, std::size_t index, double value) -> double;
+
+auto station_of(const Reader& reader, const rasm_rhino_motion& motion) -> ON_Plane;
+
+auto pull_of(const Reader& reader) -> ON_2dVector;
 
 auto motion_of(const Reader& reader, const rasm_rhino_motion& motion, std::span<const double> values) -> ON_Xform;
 

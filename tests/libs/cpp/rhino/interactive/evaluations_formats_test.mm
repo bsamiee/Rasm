@@ -70,6 +70,7 @@ using rhino::interactive::scene::style_look_of;
 using rhino::interactive::scene::tick_writer_of;
 using rhino::interactive::scene::track;
 using rhino::interactive::scene::Verdict;
+using rhino::interactive::scene::View;
 using rhino::interactive::scene::view_of;
 using rhino::interactive::scene::viewless;
 using rhino::interactive::scene::visible;
@@ -641,7 +642,10 @@ TEST_CASE("A drag retains its authored rows and press-time values across live re
     CHECK_THAT(evaluate(press, program), WithinAbs(8.0, 0.0));
 }
 
-TEST_CASE("Spatial label arbitration agrees with a stable pairwise oracle", "[unit][display]") {
+TEST_CASE("Spatial label arbitration agrees with a stable pairwise oracle that refuses labels beyond the viewport", "[unit][display]") {
+    constexpr int edge = 10'000;
+    const View view{.projection = {}, .device = ON_Xform::IdentityTransformation, .local = ON_Xform::IdentityTransformation, .port = ON_4iRect{-edge, -edge, edge, edge}, .dpi = 1.0};
+    const ON_BoundingBox screen{ON_3dPoint{-edge, -edge, 0.0}, ON_3dPoint{edge, edge, 0.0}};
     const auto candidate = [](double px, double py, double width, std::int32_t priority, Verdict verdict = Verdict::pending) {
         return Candidate{.anchor = {.at = ON_2dPoint{px, py}, .box = ON_BoundingBox{ON_3dPoint{px, py, 0.0}, ON_3dPoint{px + width, py + width, 0.0}}}, .priority = priority, .verdict = verdict};
     };
@@ -662,14 +666,15 @@ TEST_CASE("Spatial label arbitration agrees with a stable pairwise oracle", "[un
     auto expected = original;
     auto ordered = std::views::indices(expected.size()) | std::ranges::to<std::vector>();
     std::ranges::stable_sort(ordered, std::ranges::greater{}, [&expected](std::size_t index) { return expected[index].priority; });
-    std::ranges::for_each(ordered, [&expected](std::size_t index) {
+    std::ranges::for_each(ordered, [&expected, &screen](std::size_t index) {
         Candidate& current = expected[index];
         const bool overlaps = std::ranges::any_of(expected, [&current](const Candidate& other) { return other.verdict == Verdict::accepted && !other.anchor.box.IsDisjoint(current.anchor.box); });
-        current.verdict = current.verdict != Verdict::pending ? current.verdict : overlaps ? Verdict::refused : Verdict::accepted;
+        const bool placeable = screen.Includes(current.anchor.box) && !overlaps;
+        current.verdict = current.verdict != Verdict::pending ? current.verdict : placeable ? Verdict::accepted : Verdict::refused;
     });
     auto actual = original;
     std::vector<std::reference_wrapper<Candidate>> board{actual.begin(), actual.end()};
-    resolve_candidates(board);
+    resolve_candidates(board, {}, view);
     CHECK_THAT(actual | std::views::transform(&Candidate::verdict), RangeEquals(expected | std::views::transform(&Candidate::verdict)));
 }
 

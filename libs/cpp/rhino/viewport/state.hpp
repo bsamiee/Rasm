@@ -157,6 +157,8 @@ struct Settings {
     rasm_rhino_viewport_flags applied{rasm_rhino_viewport_flags_none};
     int samples{};
     int mark{};
+    double frame_rate{};
+    bool downgrade{};
     ON_Xform model_pose{};
     ON_Xform marked_pose{};
 };

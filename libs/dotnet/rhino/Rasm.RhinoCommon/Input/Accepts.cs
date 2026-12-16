@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.UI.Editing.Properties;
 using Rhino;
@@ -66,7 +67,7 @@ public static class AcceptedValue {
                 (getter, doc) =>
                     from length in IO.lift(() => Viewports.Units(doc, Optional(getter.View()).Map(static view => view.ActiveViewport)))
                     from number in IO.lift(getter.Number)
-                    from value in IO.lift(Domain.Numbered(@default, scale.Dimension.Based(number, length)).ToFin(Fault.Of(RhinoReason.Mismatched, number)).Bind(static made => made))
+                    from value in IO.lift(Domain.Numbered(@default, scale.Dimension.Based(number, length)).ToFin(Fault.Of(RhinoReason.Mismatched, number)).Bind(static made => made).Bind(value => domain.Admitted(value, RhinoQuantities.Of(doc))))
                     from answer in then(value)
                     select answer),
             (_, Func<string, IO<T>> text, Option<string> held) => new(

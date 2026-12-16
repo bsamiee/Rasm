@@ -3,7 +3,6 @@
 #include <dispatch/dispatch.h>
 #include <magic_enum/magic_enum.hpp>
 #include <simd/simd.h>
-#include <stdckdint.h>
 
 #include <algorithm>
 #include <array>
@@ -280,11 +279,7 @@ auto lattice(const rasm_rhino_morph_lattice& args) -> std::expected<std::unique_
     const auto counts = std::to_array(args.cv_count);
     const auto transform = std::bit_cast<ON_Xform>(args.world_to_unit);
     return values::require(std::ranges::min(counts) >= 2 && transform.IsAffine(), values::Rhino_error::invalid)
-        .and_then([&] -> std::expected<int, values::Rhino_error> {
-            int value_count{};
-            return ckd_mul(&value_count, counts[0], counts[1]) || ckd_mul(&value_count, value_count, counts[2]) ? std::unexpected{values::Rhino_error::out_of_range}
-                                                                                                                : std::expected<int, values::Rhino_error>{value_count};
-        })
+        .and_then([&] { return values::product_of(counts); })
         .and_then([&](int value_count) { return values::require(std::cmp_equal(value_count, args.count), values::Rhino_error::mismatched); })
         .and_then([&] { return values::elements_of(args.points, args.count); })
         .and_then([&](std::span<const rasm_rhino_point> points) {

@@ -375,7 +375,7 @@ TEST_CASE("Widget object and UI overlay refuse malformed associations, incompati
     CHECK(rasm_rhino_host_focus(raw, document.serial()) == rasm_rhino_status_missing);
     host = list;
     const rasm_rhino_host malformed{
-        .data = {.widget = {.associated = nullptr, .attributes = nullptr, .associated_count = 1U, .document = document.serial(), .follows = false, .reserved = {}}},
+        .data = {.widget = {.associated = nullptr, .attributes = {.data = nullptr, .count = 0U, .version = 0, .opennurbs = 0U}, .associated_count = 1U, .document = document.serial(), .follows = false, .reserved = {}}},
         .kind = rasm_rhino_host_kind_widget,
         .reserved = 0U
     };

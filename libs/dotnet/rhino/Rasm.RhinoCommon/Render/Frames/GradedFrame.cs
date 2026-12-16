@@ -16,6 +16,8 @@ using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Metal;
+using Rasm.Metal.Frames;
+using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
@@ -24,7 +26,6 @@ using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
 using Rasm.UI.Editing.Values;
 using Rhino;
@@ -57,17 +58,17 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private readonly StackRun _run;
     private readonly PassEncoder _encoder;
-    private readonly IMTLTexture _rgba;
+    private readonly TextureLease _rgba;
     private readonly Rectangle _window;
     private readonly Atom<PixelFrame> _light;
     private readonly Seq<(GuideRole Role, PixelFrame Frame, (float Least, float Most) Range)> _guides;
-    private readonly FrozenDictionary<GuideRole, IMTLTexture> _textures;
+    private readonly FrozenDictionary<GuideRole, TextureLease> _textures;
     private readonly HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Guid> _owners;
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
 
     private GradedFrame(
-        StackRun run, CameraView camera, Rectangle window, PassEncoder encoder, PixelFrame light, IMTLTexture rgba,
-        Seq<(GuideRole Role, PixelFrame Frame, (float Least, float Most) Range)> guides, FrozenDictionary<GuideRole, IMTLTexture> textures) {
+        StackRun run, CameraView camera, Rectangle window, PassEncoder encoder, PixelFrame light, TextureLease rgba,
+        Seq<(GuideRole Role, PixelFrame Frame, (float Least, float Most) Range)> guides, FrozenDictionary<GuideRole, TextureLease> textures) {
         (_run, Camera, _window, Extent, _encoder, _light, _rgba, _guides, _textures) = (run, camera, window, light.Size, encoder, Atom(light), rgba, guides, textures);
         _owners = run.Document.Map(static doc => toHashMap(Seq(RenderWindow.StandardChannels.ObjectIds, RenderWindow.StandardChannels.MaterialIds)
                 .Bind(channel => FrameLayers.Owners(doc, channel).Map(owner => (Key: (channel, owner.Id), owner.Owner)))
@@ -122,23 +123,23 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         StackRun run, CameraView camera, Rectangle window, PixelFrame light, Seq<(GuideRole Role, PixelFrame Frame, (float Least, float Most) Range)> guides)
         => from device in IO.lift(static () => Optional(MTLDevice.SystemDefault).ToFin(Fault.Of(RhinoReason.Missing, nameof(MTLDevice.SystemDefault))))
            from encoder in PassEncoder.For(device)
-           from rgba in IO.lift(() => Uploaded(device, light))
-           from textures in IO.lift(() => guides.Traverse(guide => Uploaded(device, guide.Frame).Map(texture => (guide.Role, Texture: texture))).As()
-               .Map(static rows => rows.ToFrozenDictionary(static row => row.Role, static row => row.Texture)))
+           from rgba in IO.lift(() => encoder.Textures.Leased(light))
+           from textures in IO.lift(() => guides.Traverse(guide => encoder.Textures.Leased(guide.Frame).Map(lease => (guide.Role, Lease: lease))).As()
+               .Map(static rows => rows.ToFrozenDictionary(static row => row.Role, static row => row.Lease)))
            select new GradedFrame(run, camera, window, encoder, light, rgba, guides, textures);
 
     private IO<Unit> Reread(RenderFrame frame)
-        => frame.Read(s_rgba.Channel).Map(read => FrameLayers.Framed(read, FrameLayers.Light(_run.Working), Extent, Extent)).Bind(light => IO.lift(() => {
-            _light.Swap(_ => light);
-            return Replaced(_rgba, light);
-        }).Map(static _ => unit));
+        => frame.Read(s_rgba.Channel).Map(read => FrameLayers.Framed(read, FrameLayers.Light(_run.Working), Extent, Extent))
+            .Bind(light => IO.lift(() => _light.Swap(_ => light)))
+            .Bind(light => IO.lift(TexturePool.Written(_rgba.Texture, light)))
+            .Map(static _ => unit);
 
     // --- [PICTURES]
 
-    public IO<(PictureTexture Picture, HashMap<Measurement, MeasuredValue> Measured)> Run(EffectChain stack, PixelExtent size, Seq<Measurement> measurements)
+    public IO<(TextureLease Picture, HashMap<Measurement, MeasuredValue> Measured)> Run(EffectChain stack, PixelExtent size, Seq<Measurement> measurements)
         => Targeted(size, target => Pictured(stack, size).Bind(root => Encoded(root, target, measurements)));
 
-    public IO<PictureTexture> Run(EffectChain stack, PixelExtent size, FrameKey key, Option<FramePicture> under)
+    public IO<TextureLease> Run(EffectChain stack, PixelExtent size, FrameKey key, Option<FramePicture> under)
         => Targeted(size, target =>
             from root in Pictured(stack, size)
             from mask in IO.lift(key switch {
@@ -163,11 +164,11 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 [])
             select encoded).Map(static run => run.Picture);
 
-    public IO<PictureTexture> Shown(RenderChannel channel, PixelExtent size)
+    public IO<TextureLease> Shown(RenderChannel channel, PixelExtent size)
         => Targeted(size, target => Pictured(channel, size).Bind(pass => Encoded(pass, target, []))).Map(static run => run.Picture);
 
     public IO<PixelFrame> Rendered(StackRun run)
-        => (run with { Working = _run.Working, Camera = run.Camera || Some(Camera) }).Graph(Extent, Extent, Held)
+        => (run with { Working = _run.Working, Camera = run.Camera || Some(Camera) }).Graph(Extent, Extent, Held, ForegroundMask.Read(_light.Value))
             .Bind(graph => PassEncoder.Rendered(graph.Root, new FramePixels(Extent) { Frame = _light.Value, Guides = toHashMap(_guides.Map(static guide => (guide.Role, guide.Frame))) }));
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
@@ -200,7 +201,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                .Apply(static (camera, held, window) => Map((nameof(CameraView), camera), (nameof(GuideRole), held), (nameof(RenderSession.DataWindow), window)))
                .As())
            let metadata = new FileMetadata(software, created, density, fields)
-           let file = new Rasm.Imaging.Files.ImageFile.Exr(new ExrLayer<PixelFrame>(Named(s_rgba), light, ExrChannels.Rgba).Cons(planes), OutputDepth.Float32, ExrCompression.Zip, Multipart: false)
+           let file = new Imaging.Files.ImageFile.Exr(new ExrLayer<PixelFrame>(Named(s_rgba), light, ExrChannels.Rgba).Cons(planes), OutputDepth.Float32, ExrCompression.Zip, Multipart: false)
            from written in FilePublication.Write(layers, stream => file.Write(metadata, stream))
            select unit;
 
@@ -222,18 +223,18 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [ENCODING]
 
-    private IO<(PictureTexture Picture, HashMap<Measurement, MeasuredValue> Measured)> Targeted(PixelExtent size, Func<IMTLTexture, IO<HashMap<Measurement, MeasuredValue>>> encode)
+    private IO<(TextureLease Picture, HashMap<Measurement, MeasuredValue> Measured)> Targeted(PixelExtent size, Func<IMTLTexture, IO<HashMap<Measurement, MeasuredValue>>> encode)
         => (from environment in IO.env
             from running in use(() => CancellationTokenSource.CreateLinkedTokenSource(environment.Token, _scope.Token))
             from scope in use(() => EnvIO.New(token: running.Token))
             from texture in Products.Transfer(
-                IO.lift(() => Created(_encoder.Device, size, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget)),
-                target => encode(target).Scoped(Some(scope)).Map(measured => (Picture: (PictureTexture)new PictureTexture.Owned(target), Measured: measured)))
+                IO.lift(() => _encoder.Textures.Leased(new TextureShape(size, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget))),
+                target => encode(target.Texture).Scoped(Some(scope)).Map(measured => (Picture: target, Measured: measured)))
             select texture).Bracket();
 
     private IO<HashMap<Measurement, MeasuredValue>> Encoded(PixelPass pass, IMTLTexture target, Seq<Measurement> asked)
         => (from buffer in use(_encoder.Encode(
-                pass, new FrameTextures(_rgba, target, _textures), measurements: asked))
+                pass, new FrameTextures(_rgba.Texture, target, _textures.ToFrozenDictionary(static row => row.Key, static row => row.Value.Texture)), measurements: asked))
             from environment in IO.env
             from live in IO.lift(environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit)
             from completed in IO.lift(() => StackRun.Completed(buffer, typeof(GradedFrame)))
@@ -244,19 +245,16 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private IO<PixelPass> Pictured(FramePicture picture, PixelExtent size)
         => picture switch {
-            EffectChain stack => (_run with { Stack = stack }).Graph(Extent, size, Held).Map(static graph => graph.Root),
+            EffectChain stack => (_run with { Stack = stack }).Graph(Extent, size, Held, ForegroundMask.Read(_light.Value)).Map(static graph => graph.Root),
             RenderChannel channel => IO.lift(Plane(channel)).Map(source => StackRun.Scaled(source.Pass, Extent, size, source.Sampling)),
         };
 
     private static PixelPass.Generated Halved(UnitLine line, PixelExtent size) {
-        Vector2 scale = new Vector2(size.Width, -size.Height) / size.ShortSide;
-        Vector2 along = (line.To.Vector - line.From.Vector) * scale;
-        float angle = float.Atan2(along.Y, along.X);
-        float reach = (float)(size.Width + size.Height) / size.ShortSide;
-        Vector2 center = ((line.From.Vector + line.To.Vector) / 2f - UnitPoint.Center.Vector) * scale + new Vector2(-float.Sin(angle), float.Cos(angle)) * reach;
+        Vector2 start = DistanceField.Point(size, line.From);
+        Vector2 along = DistanceField.Point(size, line.To) - start;
         Matrix3x2 frame = FieldPlacement.Default.Frame(size);
         return new PixelPass.Generated(size, new ProceduralField.ShapeLayer(
-            new PixelPass.Generated(size, new ProceduralField.Distance(new DistanceField.Placed(new DistanceField.Box(new Vector2(reach), 0f), center, UnitsNet.Angle.FromRadians(angle)), frame)),
+            new PixelPass.Generated(size, new ProceduralField.Distance(DistanceField.HalfPlane(size, start, UnitsNet.Angle.FromRadians(double.Atan2(-along.X, along.Y))), frame)),
             frame, s_matte, Some(s_matte), ColorEncoding.Srgb, 1f / size.ShortSide, 0f, 0f, 0f, Inverted: false, HashSeed.Of(NoiseSequence.Shapes, 0)));
     }
 
@@ -294,29 +292,12 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             int.Clamp((int)(point.Vector.Y * frame.Size.Height), 0, frame.Size.Height - 1),
             int.Clamp((int)(point.Vector.X * frame.Size.Width), 0, frame.Size.Width - 1)];
 
-    // --- [TEXTURES]
-
-    private static Fin<IMTLTexture> Uploaded(IMTLDevice device, PixelFrame frame)
-        => Created(device, frame.Size, MTLTextureUsage.ShaderRead).Map(texture => Replaced(texture, frame));
-
-    private static Fin<IMTLTexture> Created(IMTLDevice device, PixelExtent size, MTLTextureUsage usage) {
-        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA32Float, (nuint)size.Width, (nuint)size.Height, mipmapped: false);
-        descriptor.Usage = usage;
-        return Optional(device.CreateTexture(descriptor)).ToFin(Fault.Of(RhinoReason.Declined, size));
-    }
-
-    private static IMTLTexture Replaced(IMTLTexture texture, PixelFrame frame) {
-        fixed (float* first = frame.Block)
-            texture.ReplaceRegion(new MTLRegion(new MTLOrigin(0, 0, 0), new MTLSize(frame.Size.Width, frame.Size.Height, 1)), 0, (nint)first, (nuint)(frame.Size.Width * 4 * sizeof(float)));
-        return texture;
-    }
-
     // --- [RELEASE]
 
     public void Dispose() {
         _scope.Source.Cancel();
         _scope.Dispose();
-        toSeq(_textures.Values).Iter(static texture => texture.Dispose());
+        toSeq(_textures.Values).Iter(static lease => lease.Dispose());
         _rgba.Dispose();
     }
 }

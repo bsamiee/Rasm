@@ -115,15 +115,15 @@ public sealed class ExportMembers {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static partial class PlugInShell {
-    public static (PlugInBody PlugIn, ImportMembers Formats) Import<TDefinition>(FileImportPlugIn host, HostMembers members, ImportHost import)
+    public static (PlugInBody PlugIn, ImportMembers Formats) Import<TDefinition>(FileImportPlugIn host, HostMembers members, ImportHost import, Seq<Registration> registered)
         where TDefinition : IDefined<FileDefinition<FileReadOptions>> {
         FileDefinition<FileReadOptions> definition = TDefinition.Definition;
-        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, definition.Dialogs, members), new(definition, import));
+        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, definition.Dialogs, members, registered), new(definition, import));
     }
 
-    public static (PlugInBody PlugIn, ExportMembers Formats) Export<TDefinition>(FileExportPlugIn host, HostMembers members)
+    public static (PlugInBody PlugIn, ExportMembers Formats) Export<TDefinition>(FileExportPlugIn host, HostMembers members, Seq<Registration> registered)
         where TDefinition : IDefined<FileDefinition<FileWriteOptions>> {
         FileDefinition<FileWriteOptions> definition = TDefinition.Definition;
-        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, definition.Dialogs, members), new(definition));
+        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, definition.Dialogs, members, registered), new(definition));
     }
 }

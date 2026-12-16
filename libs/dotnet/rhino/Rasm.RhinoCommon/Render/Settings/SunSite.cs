@@ -75,6 +75,7 @@ public sealed record SunSite {
 
     private static DateInterval Supported => new(new LocalDate(Sun.MinYear, 1, 1), new LocalDate(Sun.MaxYear, 12, 31));
 
+    [MethodShape]
     public static Fin<SunSite> Validated(GeoCoordinate place, Angle north, Offset standard, Option<NodaTime.Duration> saving)
         => Clock(standard, saving).Map(clock => new SunSite(place, north, clock.Standard, clock.Saving));
 
@@ -120,7 +121,9 @@ public sealed record SunSite {
             .Map(_ => sun));
 
     public Step<Sun> Dated(LocalDateTime local)
-        => Step.Then<Sun>(sun => IO.lift(() => Universal(InstantOf(local))).Bind(utc => IO.lift(() => sun.SetDateTime(utc, DateTimeKind.Utc))).Map(_ => sun));
+        => Step.Then<Sun>(sun => IO.lift(() => Universal(InstantOf(local)))
+            .Bind(_ => IO.lift(() => sun.SetDateTime(DateTime.SpecifyKind(local.ToDateTimeUnspecified(), DateTimeKind.Local), DateTimeKind.Local)))
+            .Map(_ => sun));
 
     public static Step<Sun> At(LocalDateTime local) => Step.Then<Sun>(sun => IO.lift(() => Read(sun)).Bind(site => site.Dated(local).Run(sun)));
 

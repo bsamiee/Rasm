@@ -20,7 +20,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
     // --- [STATE]
 
     private sealed record Routed {
-        internal HashMap<Key, (PanePlane Plane, Option<Key> Region)> Opened { get; init; }
+        internal HashMap<Key, PanePlane> Opened { get; init; }
         internal HashMap<Key, PaneChange.Moved> Moves { get; init; }
         internal HashMap<Key, PaneChange.Touchable> Touches { get; init; }
         internal HashMap<Key, PaneChange.Painted> Paints { get; init; }
@@ -30,11 +30,11 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
         internal Seq<PaneChange> Docked { get; init; }
         internal Seq<PaneChange> Tagged { get; init; }
 
-        internal bool Framed(Key pane) => Opened.Find(pane).Exists(static opened => opened.Plane == PanePlane.Framed);
+        internal bool Framed(Key pane) => Opened.Find(pane).Exists(static plane => plane == PanePlane.Framed);
 
         internal Seq<PaneChange> Replayed(Key pane)
-            => Seq<Option<PaneChange>>(
-                    Some<PaneChange>(new PaneChange.Opened(pane, PanePlane.Above, Opened.Find(pane).Bind(static opened => opened.Region))),
+            => Seq(
+                    Some<PaneChange>(new PaneChange.Opened(pane, PanePlane.Above)),
                     Moves.Find(pane).Map(static held => (PaneChange)held),
                     Backs.Find(pane).Map(static held => (PaneChange)held),
                     Touches.Find(pane).Map(static held => (PaneChange)held),
@@ -87,7 +87,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     public IO<Unit> Apply(Seq<PaneChange> changes)
         => from routed in _routed.SwapIO(held => changes.Fold(held with { Docked = [], Tagged = [] }, Route))
-           from tagged in routed.Tagged.MapM(change => Rebased(routed, change).Bind(rebased => area.Traverse(held => held.Frames.Apply(rebased)).As()))
+           from tagged in routed.Tagged.MapM(change => Rebased(change).Bind(rebased => area.Traverse(held => held.Frames.Apply(rebased)).As()))
            from passed in docked.Hosted.Apply(routed.Docked)
            select unit;
 
@@ -95,15 +95,15 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     internal bool Holds(RhinoView view, System.Drawing.PointF client) {
         Routed routed = _routed.Value;
-        return area.Bind(held => held.Of(view).Bind(held.Region))
-            .Map(seat => ViewportArea.At(seat.View, seat.Region, new Point2d(client.X, client.Y)))
-            .Exists(at => routed.Touches.Exists((pane, touchable) => !routed.Framed(pane)
-                && routed.Moves.Find(pane).Exists(moved => touchable.Shapes.Exists(shape => shape.Holds(at - moved.Frame.Location)))));
+        return area.Bind(held => held.Of(view).Bind(held.Region).Map(seat => (Area: held, Window: seat.Region.Window, At: ViewportArea.At(seat.View, seat.Region, new Point2d(client.X, client.Y)))))
+            .Exists(seat => routed.Touches.Exists((pane, touchable) => !routed.Framed(pane)
+                && routed.Moves.Find(pane).Exists(moved => moved.Region.Bind(seat.Area.Region).Bind(static other => other.Region.Window) == seat.Window
+                    && touchable.Shapes.Exists(shape => shape.Holds(seat.At - moved.Frame.Location)))));
     }
 
-    private IO<PaneChange> Rebased(Routed routed, PaneChange change)
+    private IO<PaneChange> Rebased(PaneChange change)
         => change switch {
-            PaneChange.Moved moved => Stage.Map(stage => routed.Opened.Find(moved.Pane).Bind(static opened => opened.Region).Bind(stage.Targets.Find)
+            PaneChange.Moved moved => Stage.Map(stage => moved.Region.Bind(stage.Targets.Find)
                 .Map(target => (PaneChange)(moved with { Frame = SKRect.Create(moved.Frame.Left - target.X, moved.Frame.Top - target.Y, moved.Frame.Width, moved.Frame.Height) }))
                 .IfNone(moved)),
             PaneChange.Opened or PaneChange.Backed or PaneChange.Touchable or PaneChange.Painted or PaneChange.Placed or PaneChange.Spoken or PaneChange.Pointing
@@ -112,7 +112,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     private static Routed Route(Routed held, PaneChange change)
         => change switch {
-            PaneChange.Opened { Pane: var pane, Plane: var plane, Region: var region } => Sorted(held with { Opened = held.Opened.AddOrUpdate(pane, (plane, region)) }, pane, change),
+            PaneChange.Opened { Pane: var pane, Plane: var plane } => Sorted(held with { Opened = held.Opened.AddOrUpdate(pane, plane) }, pane, change),
             PaneChange.Moved moved => Sorted(held with { Moves = held.Moves.AddOrUpdate(moved.Pane, moved) }, moved.Pane, change),
             PaneChange.Touchable touchable => Sorted(held with { Touches = held.Touches.AddOrUpdate(touchable.Pane, touchable) }, touchable.Pane, change),
             PaneChange.Painted painted => Sorted(held with { Paints = held.Paints.AddOrUpdate(painted.Pane, painted) }, painted.Pane, change),

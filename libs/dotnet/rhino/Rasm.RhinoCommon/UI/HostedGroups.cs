@@ -43,8 +43,9 @@ file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock
         => from control in use(() => new InterfaceControl(Clock))
            from source in scope.Mode.Over(State(scope))
            let reset = Defaulted.Map(change => new Commit<TState>(nameof(Mounted.Reset), change))
-           from store in use(Store.Open(source))
            from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
+           from appearance in host.Appearance
+           from store in use(Store.Open(source, appearance.Format))
            from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node, new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
            from actions in Actions.MapM(static actions => actions)
            from session in use(InterfaceSession.Open(
@@ -68,7 +69,7 @@ file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock
 
     private static Seq<Field<TState>> Fields(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
-            Field<TState> field => Seq(field),
+            Field<TState> field => field.Cons(Fields(field.Folded.ToSeq().Bind(static group => group.Rows))),
             Group<TState> group => Fields(group.Rows),
             Command<TState> or Display<TState> => [],
         });

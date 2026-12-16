@@ -191,9 +191,8 @@ public sealed class SkinBody {
     public void ShowChooseRecent()
         => ignore(Session.StartAsync(Chosen(_definition.ChooseRecent.IfNone(() =>
             from recent in _definition.Recent
-            from chosen in new ValueDialog<string>(LocalText.Of("Open Recent")) {
+            from chosen in new ValueDialog<string>(LocalText.Of("Open Recent"), new ValueKind<string>.Choice(recent.Map(static path => path.To()))) {
                 Clock = _definition.Clock,
-                Accepted = new Domain<string>.Offered(recent.Map(static path => path.To())),
                 Message = Some(LocalText.Of("Choose a file to open")),
             }.Ask().Bind(static answer => answer.Asked)
             from path in IO.lift(FilePath.From(chosen))
@@ -215,10 +214,11 @@ public sealed class SkinBody {
 
     private IO<InterfaceControl> Shown(Func<SkinLoad, View> view)
         => from control in use(() => new InterfaceControl(_definition.Clock))
+           from appearance in control.Host.Hosted.Appearance
            from store in use(Store.Open(new StateSource<SkinLoad>(
                _load.ValueIO.Map(static load => Seq(load)),
                HostEvent.Of(_load).Signal.Feed,
-               commit => _load.ValueIO.Bind(load => IO.lift(commit.Change(load))).Bind(next => _load.SwapIO(_ => next)).Map(static _ => unit))))
+               commit => _load.ValueIO.Bind(load => IO.lift(commit.Change(load))).Bind(next => _load.SwapIO(_ => next)).Map(static _ => unit)), appearance.Format))
            from session in control.Show(
                store,
                StateSource.Held(new SessionLayout(new Key.Named(nameof(SkinBody)))),

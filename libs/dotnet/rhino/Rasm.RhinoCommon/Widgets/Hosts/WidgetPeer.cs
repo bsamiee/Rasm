@@ -1,0 +1,224 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Versioning;
+using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Viewport;
+using Rasm.Traversals;
+using Rasm.UI.Editing;
+using Rasm.UI.Editing.Properties;
+using Rasm.UI.Hosting;
+using Rasm.UI.Interfaces;
+using Rhino;
+using Rhino.Display;
+using Rhino.DocObjects;
+using Rhino.Runtime;
+using SuperLinq;
+
+namespace Rasm.RhinoCommon.Widgets.Hosts;
+
+// --- [SERVICES] ------------------------------------------------------------------------
+
+[SupportedOSPlatform("macos")]
+internal abstract unsafe class WidgetPeer : IDisposable {
+    internal abstract IO<rasm_rhino_status> On(rasm_rhino_display_event raised);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    protected static rasm_rhino_status Raised(void* context, rasm_rhino_display_event* raised) => Native.Dispatch<WidgetPeer>(context, peer => Session.Run(peer.On(*raised)));
+
+    public abstract void Dispose();
+
+    protected static bool Declined(Error error)
+        => error.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Declined);
+}
+
+[SupportedOSPlatform("macos")]
+internal sealed unsafe class WidgetPeer<TState>(
+    WidgetSource<TState>.State source,
+    RhinoDoc document,
+    IO<(Widget Widget, WidgetState<TState> State)> defined,
+    EnvIO scope) : WidgetPeer where TState : notnull {
+
+    // --- [STATE]
+
+    private readonly Atom<Option<DisplayList>> _shown = Atom(Option<DisplayList>.None);
+    private readonly Atom<rasm_rhino_handle> _handle = Atom(default(rasm_rhino_handle));
+    private readonly Atom<LanguageExt.HashSet<Key>> _pressed = Atom(HashSet<Key>());
+    private readonly Ref<HashMap<DisplayImage, Owned<rasm_rhino_handle>>> _images = Ref(HashMap<DisplayImage, Owned<rasm_rhino_handle>>());
+    private readonly Ref<Option<Owned<Seq<rasm_rhino_handle>>>> _attached = Ref(Option<Owned<Seq<rasm_rhino_handle>>>.None);
+
+    private IO<DisplayList> Shown => IO.lift(() => _shown.Value.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))));
+
+    internal ShownWidget Widget
+        => new(Native.Call<BoundingBox>(typeof(TState), (session, bounds) => HostNative.rasm_rhino_display_list_bounds_read(session, _handle.Value, bounds)), WidgetNeeds.None) {
+            Handle = _handle.Value,
+            Targets = defined.Map(static held => held.Widget.Targets(ScalarScope.Resting(static (_, _) => false, KeyModifiers.None, 1d))),
+            Pressed = (doc, _) => Native.Call<Unit>(typeof(TState), (session, _) => HostNative.rasm_rhino_display_list_drag(session, _handle.Value, doc.RuntimeSerialNumber))
+                | @catch(Declined, static _ => unitIO),
+        };
+
+    // --- [LIFECYCLE]
+
+    internal IO<ShownWidget> Added
+        => from first in Lowering
+           from registered in Native.Register(typeof(TState), this, (session, context, list) => first.Add(session, new rasm_rhino_display_callbacks { @on = &Raised, released = &Native.Released, context = context }, list))
+           from held in _handle.SwapIO(_ => registered)
+           from installed in _shown.SwapIO(_ => Some(first))
+           select Widget;
+
+    internal IO<Unit> Refreshed
+        => (from fresh in Lowering
+            from prior in Shown
+            from defined in Native.Call<Unit>(typeof(TState), (session, _) => fresh.Define(session, _handle.Value, prior, animate: _pressed.Value.IsEmpty))
+            from installed in _shown.SwapIO(_ => Some(fresh))
+            from released in IO.lift(prior.Dispose)
+            select unit).OnMainThread;
+
+    public override void Dispose() => _shown.Swap(static _ => None).Iter(static list => list.Dispose());
+
+    // --- [LOWERING]
+
+    private IO<DisplayList> Lowering
+        => from held in defined
+           from presence in source.Presence
+           from environment in StyleEnvironment.Of(held.State.Theme)
+           from shadows in StyleEnvironment.Rasters(held.Widget.Styles, environment)
+           let images = toSeq(held.Widget.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Image)).Map(static image => image.Of)
+               .Concat(shadows.Map(static shadow => shadow.Image)).Distinct())
+           from handles in images.Traverse(image => _images.Value.Find(image)
+                   .Match(Some: static owned => IO.pure(owned.Value), None: () => Products.Replace(_images, image, image.Added))
+                   .Map(handle => (Image: image, Handle: handle)))
+               .As()
+           from trimmed in toSeq(_images.Value.Keys).Filter(image => !images.Exists(held => held == image)).Traverse(image => Products.Clear(_images, image)).As()
+           let lookup = toHashMap(handles.Map(static row => (row.Image, row.Handle)))
+           let renewed = environment.Renewed(toHashMap(shadows.Map(shadow => (shadow.Key, lookup.Find(shadow.Image).IfNone(default(rasm_rhino_handle))))))
+           let list = new DisplayList()
+           from lowered in IO.lift(list.Lowered(held.Widget, presence, source.Residence, Stated(held.State), renewed, document, image => lookup.Find(image).IfNone(default(rasm_rhino_handle))))
+           select list;
+
+    private rasm_rhino_presence_flags Stated(WidgetState<TState> state) => source.Follows || state.Observed ? rasm_rhino_presence_flags.follows : rasm_rhino_presence_flags.none;
+
+    // --- [HOSTS]
+
+    internal IO<Unit> Attached
+        => source.Residence is Residence.Drawn
+            ? unitIO
+            : Products.Replace(_attached, Ports.Bind(ports => ports.Traverse(port => Native.Acquire(source.Residence, (session, attached) => Hosted(session, port, attached))).As())).Scoped(Some(scope)).Map(static _ => unit);
+
+    private IO<Seq<Guid>> Ports
+        => source.Residence switch {
+            Residence.Overlay { View: ViewScope.One { Target: var target } } => Viewports.With(document, target, static held => IO.pure(Seq(held.Viewport.Id))),
+            Residence.Overlay { View: ViewScope.Active } => IO.lift(() => Optional(document.Views.ActiveView).Map(static view => view.ActiveViewportID).ToSeq()),
+            Residence.Overlay { Viewports: { IsSome: true } views } => IO.lift(() => toSeq(document.Views.GetViewList(ViewTypeFilter.All)).Filter(view => views.Exists(shows => shows(view))).Map(static view => view.ActiveViewportID).Strict()),
+            Residence.Overlay or Residence.DocumentObject or Residence.Unselectable or Residence.Grips or Residence.Drawn => IO.pure(Seq(Guid.Empty)),
+        };
+
+    private rasm_rhino_status Hosted(rasm_rhino_session* session, Guid viewport, rasm_rhino_handle* attached)
+        => Native.Archived(source.Residence is Residence.DocumentObject placing ? placing.Attributes : None, archived => {
+            Seq<Guid> associated = source.Residence is Residence.DocumentObject { Associated: var held } ? held : [];
+            fixed (Guid* pinned = associated.AsSpan()) {
+                rasm_rhino_host host = source.Residence switch {
+                    Residence.Overlay overlay => new() {
+                        kind = rasm_rhino_host_kind.overlay,
+                        data = new() { overlay = new() { viewport = viewport, owner = overlay.Owner.IfNone(Guid.Empty), document = overlay.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u) } },
+                    },
+                    Residence.DocumentObject placed => new() {
+                        kind = rasm_rhino_host_kind.widget,
+                        data = new() {
+                            widget = new() {
+                                associated = pinned,
+                                associated_count = (nuint)associated.Count,
+                                attributes = archived,
+                                document = placed.Document.RuntimeSerialNumber,
+                                follows = placed.MovesWithAssociated,
+                            },
+                        },
+                    },
+                    Residence.Unselectable phantom => new() { kind = rasm_rhino_host_kind.phantom, data = new() { phantom = phantom.Document.RuntimeSerialNumber } },
+                    Residence.Grips grips => new() { kind = rasm_rhino_host_kind.grips, data = new() { grips = new() { document = grips.Document.RuntimeSerialNumber, id = grips.Object } } },
+                    Residence.Drawn => default,
+                };
+                rasm_rhino_status status = HostNative.rasm_rhino_host_add(session, _handle.Value, &host, attached);
+                GC.KeepAlive(source);
+                return status;
+            }
+        }).IfFail(rasm_rhino_status.invalid);
+
+    internal IO<Unit> Watched
+        => source.Residence switch {
+            Residence.DocumentObject => Opened.Within(_ => Detached),
+            Residence.Unselectable => (Opened + DocumentEvents.UnitsChanged.In(document).Signal).Within(_ => Detached),
+            Residence.Overlay { View: ViewScope.Active } => HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Within(_ => Attached),
+            Residence.Overlay { Viewports.IsSome: true } => (HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
+                    + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
+                .Within(_ => Attached),
+            Residence.Overlay or Residence.Grips or Residence.Drawn => unitIO,
+        };
+
+    private HostEvent<Unit> Opened => DocumentEvents.Opened.In(document).Choose(static opened => Conversions.Present(!opened.Merge && !opened.Reference, unit));
+
+    private IO<Unit> Detached => Refreshed >> Attached;
+
+    // --- [EVENTS]
+
+    internal override IO<rasm_rhino_status> On(rasm_rhino_display_event raised)
+        => IO.lift(Conversions.Known(raised.kind)).Bind(kind => kind switch {
+            rasm_rhino_display_event_kind.moved => Written(ValuesOf(raised), raised.held, EditPhase.Preview),
+            rasm_rhino_display_event_kind.dropped => Written(ValuesOf(raised), raised.held, EditPhase.Commit).Bind(status => Replaced(raised.replacement).Map(_ => status)),
+            rasm_rhino_display_event_kind.ran => from shown in Shown
+                                                 from edit in IO.lift(shown.Edit(raised.edit).ToFin(Fault.Of(RhinoReason.OutOfRange, raised.edit)))
+                                                 from ran in edit.Ran(document, Conversions.Present(raised.@object.id).Map(id => new ObjRef(document, id, raised.component)), raised.point)
+                                                 select rasm_rhino_status.done,
+            rasm_rhino_display_event_kind.canceled => Canceled,
+            rasm_rhino_display_event_kind.transforming => source.Responses.Transforming.Traverse(send => send(raised.xform)).As().Map(static _ => rasm_rhino_status.done),
+            rasm_rhino_display_event_kind.transformed => source.Responses.Transformed.Match(
+                Some: transform => source.Source.Write(new Commit<TState>(typeof(TState).Name, state => transform(state, raised.xform))).Map(static _ => rasm_rhino_status.done),
+                None: static () => IO.pure(rasm_rhino_status.done)),
+            rasm_rhino_display_event_kind.grips_deleted => source.Responses.GripsDeleted.Match(
+                Some: remove => source.Source.Write(new Commit<TState>(typeof(TState).Name, state => remove(state, toSeq(new ReadOnlySpan<uint>(raised.parts, checked((int)raised.part_count)).ToArray()))))
+                    .Bind(_ => Replaced(raised.replacement))
+                    .Map(static _ => rasm_rhino_status.done),
+                None: static () => IO.pure(rasm_rhino_status.declined)),
+            rasm_rhino_display_event_kind.removed => source.Responses.Removed.Traverse(send => send(raised.@object.id)).As()
+                .Ensuring(IO.lift(scope.Dispose))
+                .Map(static _ => rasm_rhino_status.done),
+            rasm_rhino_display_event_kind.detached => source.Responses.Detached.Traverse(send => send(raised.@object.id)).As()
+                .Bind(_ => Detached)
+                .Map(static _ => rasm_rhino_status.done),
+        });
+
+    private static double[] ValuesOf(rasm_rhino_display_event raised) => new ReadOnlySpan<double>(raised.values, checked((int)raised.value_count)).ToArray();
+
+    private IO<rasm_rhino_status> Written(double[] values, uint held, EditPhase phase)
+        => from shown in Shown
+           from pressed in _pressed.ValueIO
+           let moved = shown.Bounds.Filter(row => pressed.Contains(row.Bound.Key)
+               || (held >= row.First && held - row.First < (uint)row.Codec.Count)
+               || !values.AsSpan((int)row.First, row.Codec.Count).SequenceEqual(shown.Values.Span.Slice((int)row.First, row.Codec.Count)))
+           from kept in _pressed.SwapIO(_ => phase == EditPhase.Preview ? toHashSet(moved.Map(static row => row.Bound.Key)) : HashSet<Key>())
+           from writes in IO.lift(() => moved.Traverse(row => row.Codec.Written(row.Bound, values.AsSpan((int)row.First, row.Codec.Count), phase)).As())
+           from written in source.Together(writes.Traverse(static write => write).As().Map(static _ => unit))
+           select rasm_rhino_status.done;
+
+    private IO<rasm_rhino_status> Canceled
+        => from shown in Shown
+           from pressed in _pressed.ValueIO
+           from cleared in _pressed.SwapIO(static _ => HashSet<Key>())
+           from writes in IO.lift(() => shown.Bounds.Filter(row => pressed.Contains(row.Bound.Key))
+               .Traverse(row => row.Codec.Written(row.Bound, shown.Values.Span.Slice((int)row.First, row.Codec.Count), EditPhase.Cancel)).As())
+           from written in source.Together(writes.Traverse(static write => write).As().Map(static _ => unit))
+           select rasm_rhino_status.done;
+
+    // --- [SHELLS]
+
+    private IO<Unit> Replaced(void** replacement)
+        => (replacement is null ? None : source.Responses.Replaced).Traverse(construct =>
+            from states in source.Source.Read
+            from state in IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))))
+            from made in construct(state, Fidelity.Final)
+            from moved in IO.lift(() => ObjectTracking.Transferred(document.Objects, made, replacement)).OnMainThread.Ensuring(IO.lift(() => ObjectTracking.Released(made)))
+            select moved).As().Map(static _ => unit);
+}

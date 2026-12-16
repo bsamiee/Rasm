@@ -437,14 +437,8 @@ private:
 // --- [FRAMES]
 
 auto encode(const CRhinoGumballFrame& frame) -> rasm_rhino_gumball_frame {
-    const ON_Plane& plane = frame.m_plane;
     return rasm_rhino_gumball_frame{
-        .plane =
-            {.origin = std::bit_cast<rasm_rhino_point>(plane.origin),
-                .xaxis = std::bit_cast<rasm_rhino_vector>(plane.xaxis),
-                .yaxis = std::bit_cast<rasm_rhino_vector>(plane.yaxis),
-                .zaxis = std::bit_cast<rasm_rhino_vector>(plane.zaxis),
-                .equation = {plane.plane_equation.x, plane.plane_equation.y, plane.plane_equation.z, plane.plane_equation.d}},
+        .plane = values::plane_record(frame.m_plane),
         .scale_grip_distance = std::bit_cast<rasm_rhino_vector>(frame.m_scale_grip_distance),
         .scale_mode = frame.m_scale_mode,
         .reserved = 0U

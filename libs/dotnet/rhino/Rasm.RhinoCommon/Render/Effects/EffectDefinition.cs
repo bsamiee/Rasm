@@ -20,6 +20,7 @@ public sealed record EffectDefinition<TState>(TState Default) where TState : not
     public Option<Func<TState, EffectFrame<Memory2D<float>>, IO<Unit>>> Cpu { get; init; }
     public Option<Preference<TState>> Saved { get; init; }
     public Func<TState, Seq<RenderChannel>> Needs { get; init; } = static _ => [];
+    public Func<TState, Seq<RenderChannel.Custom>> Writes { get; init; } = static _ => [];
     public Func<TState, bool> Runs { get; init; } = static _ => true;
     public Func<TState, bool> CanSynchronize { get; init; } = static _ => true;
     public Seq<Func<RhinoDoc, StateSource<TState>, HostView.Section>> Sections { get; init; }
@@ -33,6 +34,7 @@ public sealed record GpuEffect<TState>(Func<TState, EffectFrame<IMTLTexture>, IO
 public sealed record EffectFrame<TPixels>(Rectangle Region, Size Extent, TPixels Read, TPixels Write) {
     public HashMap<Guid, TPixels> Guides { get; init; }
     public HashMap<Guid, Memory2D<byte>> CustomGuides { get; init; }
+    public HashMap<Guid, Memory2D<byte>> CustomWrites { get; init; }
     public bool Rendering { get; init; }
     public float MaxLuminance { get; init; }
     public Guid Session { get; init; }

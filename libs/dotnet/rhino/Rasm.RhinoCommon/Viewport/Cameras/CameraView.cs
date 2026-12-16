@@ -114,9 +114,9 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
                    from extent in PixelExtent.Validated(metric.Pixels.Width, metric.Pixels.Height)
                    from lens in metric.Pose.Lens switch {
                        CameraLens.Parallel => ViewWindow.Validated(center, size)
-                           .Map(window => (Rasm.Imaging.Pixels.Projection)new Rasm.Imaging.Pixels.Projection.Orthographic(extent, window)),
+                           .Map(window => (Projection)new Projection.Orthographic(extent, window)),
                        CameraLens.Perspective or CameraLens.TwoPoint => ViewWindow.Validated(center / (float)metric.Window.Near, size / (float)metric.Window.Near)
-                           .Map(window => (Rasm.Imaging.Pixels.Projection)new Rasm.Imaging.Pixels.Projection.Rectilinear(extent, window)),
+                           .Map(window => (Projection)new Projection.Rectilinear(extent, window)),
                    }
                    from focal in metric.Pose.Lens.Focal(metric.Window.Aspect)
                    from focus in metric.Blur.Filter(static blur => blur is { Mode: not ViewInfoFocalBlurModes.None, Aperture: > 0d })

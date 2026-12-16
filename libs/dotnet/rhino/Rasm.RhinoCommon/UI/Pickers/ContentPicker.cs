@@ -34,7 +34,7 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, RenderContentKind 
            select new Picked<Guid>(chosen, content.DisplayName);
 
     private static IO<SKImage> Icon(Guid id, SKSizeI size)
-        => new DocumentSource.Active().Use(doc =>
+        => new DocumentSource.Modeless().Use(doc =>
             (from content in Products.Of(() => RenderContent.FromId(doc, id))
              from bitmap in use(IO.lift(() => Conversions.Present(
                  content.DynamicIcon(new System.Drawing.Size(size.Width, size.Height), out System.Drawing.Bitmap drawn, DynamicIconUsage.General), drawn)

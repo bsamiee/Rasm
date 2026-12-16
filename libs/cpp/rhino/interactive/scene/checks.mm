@@ -84,14 +84,23 @@ auto from_unsigned(Integer value) -> std::expected<std::invoke_result_t<decltype
 
 auto check(const rasm_rhino_scale_curve& curve) -> std::expected<void, values::Rhino_error> {
     return values::enumerator_of(curve.kind).and_then([&curve](rasm_rhino_scale_curve_kind kind) {
-        const bool stated = kind == rasm_rhino_scale_curve_kind_linear || kind == rasm_rhino_scale_curve_kind_logarithmic || (std::isnormal(curve.parameter) && curve.parameter > 0.0);
+        const bool stated = kind == rasm_rhino_scale_curve_kind_linear || kind == rasm_rhino_scale_curve_kind_logarithmic
+                            || (std::isnormal(curve.parameter) && (curve.parameter > 0.0 || kind == rasm_rhino_scale_curve_kind_power));
         return values::require(stated, values::Rhino_error::invalid);
     });
 }
 
 auto check(const Rows& rows, const rasm_rhino_component& component) -> std::expected<void, values::Rhino_error> {
-    return values::all(either(rows.scalars.size(), component.rest, 1U), within(rows.formats.size(), component.format), values::flag_set_of(component.flags), check(component.curve));
+    return values::all(either(rows.scalars.size(), component.rest, 1U),
+        within(rows.landmarks.size(), component.landmarks),
+        within(rows.formats.size(), component.format),
+        values::flag_set_of(component.flags),
+        check(component.curve),
+        values::require(std::isfinite(component.whole), values::Rhino_error::invalid),
+        values::require(!scale_of(component).mirrored || (component.range.t0 >= 0.0 && component.range.t1 >= component.range.t0), values::Rhino_error::invalid));
 }
+
+auto check(const Rows&, const rasm_rhino_landmark& landmark) -> std::expected<void, values::Rhino_error> { return values::require(std::isfinite(landmark.at), values::Rhino_error::invalid); }
 
 auto check(const Rows&, const rasm_rhino_piece& piece) -> std::expected<void, values::Rhino_error> {
     return values::all(values::positive(piece.radix), values::require(piece.padding >= 0, values::Rhino_error::invalid));
@@ -137,6 +146,7 @@ auto check(const Rows& rows, const rasm_rhino_style& style) -> std::expected<voi
         point_styles.decode(style.point_style),
         values::flag_set_of(style.flags),
         values::enumerator_of(style.reveal),
+        values::require(std::isfinite(style.approach) && std::isfinite(style.cover), values::Rhino_error::invalid),
         values::each(style.states, [&rows](const rasm_rhino_state_style& surface) { return check(rows, surface); }));
 }
 
@@ -145,8 +155,15 @@ auto check(const Rows& rows, const rasm_rhino_gradient& gradient) -> std::expect
 }
 
 auto check(const Rows& rows, const rasm_rhino_readout_run& run) -> std::expected<void, values::Rhino_error> {
-    return values::enumerator_of(run.kind).and_then(
-        [&rows, &run](rasm_rhino_readout_kind kind) { return kind == rasm_rhino_readout_kind_value ? within(rows.formats.size(), run.format) : std::expected<void, values::Rhino_error>{}; });
+    return either(rows.fonts.size(), run.font, 1U).and_then([&run] { return values::enumerator_of(run.kind); }).and_then([&rows, &run](rasm_rhino_readout_kind kind) {
+        return kind == rasm_rhino_readout_kind_value ? within(rows.formats.size(), run.format) : std::expected<void, values::Rhino_error>{};
+    });
+}
+
+auto check(const Rows&, const rasm_rhino_label_place& place) -> std::expected<void, values::Rhino_error> {
+    return values::all(from_unsigned<&ON::TextHorizontalAlignmentFromUnsigned>(place.horizontal),
+        from_unsigned<&ON::TextVerticalAlignmentFromUnsigned>(place.vertical),
+        values::require(std::isfinite(place.cost), values::Rhino_error::invalid));
 }
 
 auto check(const Rows& rows, const rasm_rhino_rail& rail) -> std::expected<void, values::Rhino_error> {
@@ -166,7 +183,7 @@ auto check(const Rows& rows, const rasm_rhino_motion& motion) -> std::expected<v
         values::plane_of(motion.plane),
         values::flag_set_of(motion.flags),
         values::enumerator_of(motion.kind).and_then([&rows, &motion](rasm_rhino_motion_kind kind) {
-            return kind == rasm_rhino_motion_kind_along
+            return rides(motion)
                        ? values::require(motion.components.count >= 1U, values::Rhino_error::invalid).and_then([&rows, &motion] { return within(rows.rails.size(), motion.rail); })
                        : values::require(std::cmp_less_equal(std::popcount(motion.axes), motion.components.count) || (kind == rasm_rhino_motion_kind_scale && motion.components.count == 1U),
                              values::Rhino_error::invalid);
@@ -191,9 +208,7 @@ auto check(const Rows& rows, const rasm_rhino_drag& drag) -> std::expected<void,
         either(scalars, drag.base, coordinates),
         either(scalars, drag.distance, 1U),
         within(rows.motions.size(), drag.motions),
-        within(scalars, drag.limits, pair),
         within(rows.joins.size(), drag.joins),
-        within(scalars, drag.snaps),
         within(scalars, drag.snap_points, coordinates),
         within(rows.snap_curves.size(), drag.snap_curves),
         within(scalars, drag.construction_points, coordinates),
@@ -256,8 +271,9 @@ auto check(const rasm_rhino_shape& shape) -> std::expected<void, values::Rhino_e
 auto check(const Rows& rows, const rasm_rhino_label& label) -> std::expected<void, values::Rhino_error> {
     return values::all(within(rows.readout_runs.size(), label.readout),
         either(rows.scalars.size(), label.along, coordinates),
-        from_unsigned<&ON::TextHorizontalAlignmentFromUnsigned>(label.horizontal),
-        from_unsigned<&ON::TextVerticalAlignmentFromUnsigned>(label.vertical));
+        within(rows.label_places.size(), label.places),
+        values::require(label.places.count != 0U && !std::isnan(label.most), values::Rhino_error::invalid),
+        values::flag_set_of(label.flags));
 }
 
 auto check(const Rows& rows, const Primitive& primitive) -> std::expected<void, values::Rhino_error> {
@@ -283,7 +299,8 @@ auto check(const Rows& rows, const rasm_rhino_part& part) -> std::expected<void,
         within(rows.motions.size(), part.motions),
         within(rows.readout_runs.size(), part.readout),
         either(rows.components.size(), part.step, 1U),
-        values::require(part.secondary.count <= 1U, values::Rhino_error::invalid),
+        either(rows.components.size(), part.scroll, 1U),
+        values::require(part.secondary.count <= 1U && part.click.count <= 1U, values::Rhino_error::invalid),
         within(rows.parts.size(), part.group),
         check_style(rows, part.style),
         check_style(rows, part.readout_style),
@@ -379,6 +396,7 @@ auto copy_primitives(const rasm_rhino_display_list& list, Rows& rows) -> std::ex
 
 constexpr std::array columns{
     column<rasm_rhino_display_pool_components, &Rows::components>,
+    column<rasm_rhino_display_pool_landmarks, &Rows::landmarks>,
     column<rasm_rhino_display_pool_values, &Rows::values>,
     column<rasm_rhino_display_pool_operations, &Rows::operations>,
     column<rasm_rhino_display_pool_scalars, &Rows::scalars>,
@@ -389,6 +407,7 @@ constexpr std::array columns{
     column<rasm_rhino_display_pool_gradients, &Rows::gradients>,
     column<rasm_rhino_display_pool_styles, &Rows::styles>,
     column<rasm_rhino_display_pool_readout_runs, &Rows::readout_runs>,
+    column<rasm_rhino_display_pool_label_places, &Rows::label_places>,
     column<rasm_rhino_display_pool_rails, &Rows::rails>,
     column<rasm_rhino_display_pool_motions, &Rows::motions>,
     column<rasm_rhino_display_pool_joins, &Rows::joins>,
@@ -454,6 +473,8 @@ auto ranges_of(const Rows& rows, std::span<const rasm_rhino_font> fonts) -> std:
     std::vector<rasm_rhino_range> ranges{rasm_rhino_range{}, rows.singular, rows.plural};
     const auto append = [&ranges](const auto& pool, auto... fields) { (ranges.append_range(pool | std::views::transform(fields)), ...); };
     append(rows.texts, std::identity{});
+    append(rows.landmarks, &rasm_rhino_landmark::name);
+    append(rows.components, &rasm_rhino_component::low_refusal, &rasm_rhino_component::high_refusal);
     append(rows.pieces, &rasm_rhino_piece::separator);
     append(rows.formats, &rasm_rhino_format::suffix, &rasm_rhino_format::unset);
     append(fonts, &rasm_rhino_font::family);

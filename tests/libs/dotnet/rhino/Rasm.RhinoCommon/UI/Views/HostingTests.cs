@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using Eto.Forms;
 using Microsoft.Extensions.Logging.Abstractions;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
@@ -139,6 +140,21 @@ public sealed class HostingTests {
                 Assert.Equal(7, value.Value);
             })
             select unit)));
+
+    [Fact]
+    public async Task ViewTypeWithoutAGuidIsRefusedWhenOpenedNotWhenDeclared() {
+        HostView.Panel view = new() { Identity = typeof(ProbeState), Presentation = new Presentation("Unidentified") };
+        Fin<Mounted> opened = await RhinoHost.RunSafeAsync(RhinoHost.Headless(doc => HostedView.Opened(view, new RowScope(view.Identity, Some(doc), new CommitMode.Immediate()))));
+        Assert.Equal(RhinoReason.Missing, opened.RequireFailure().Single<Fault<RhinoReason>>().Reason);
+    }
+
+    [Fact]
+    public Task CommandMadeBeforeTheSessionBindsAnswersItsEnglishName()
+        => RhinoHost.RunAsync(RhinoHost.Headless(static _ => IO.lift(() => {
+            DocumentCommand command = new(new CommandDefinition("RasmUnboundProbe", new CommandInput.Document(static _ => unitIO)));
+            Assert.Equal("RasmUnboundProbe", command.LocalName);
+            Assert.NotEqual(Guid.Empty, command.Id);
+        })));
 
     private static IO<T> WithCatalog<T>(IO<T> body)
         => (from id in IO.lift(static () => PlugIn.IdFromName("Grasshopper2"))

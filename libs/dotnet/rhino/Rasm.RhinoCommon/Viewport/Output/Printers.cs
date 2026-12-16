@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
@@ -19,17 +18,14 @@ public sealed record PrinterMargins(UnitsNet.Length Left, UnitsNet.Length Top, U
 public sealed record PrinterForm(string Name, UnitsNet.Length Width, UnitsNet.Length Height, HashMap<SheetOrientation, PrinterMargins> Margins);
 
 public sealed record PageTile(ViewCaptureSettings Page, Rectangle Area) {
-    public Option<DisplayPipelineAttributes> Attributes { get; init; }
+    public Option<Guid> Mode { get; init; }
 
     public IO<T> Read<T>(Func<PixelView, T> read) => IO.lift(() => Native.Available ? Drawn(read) : Fault.Of(RhinoReason.Unavailable, nameof(PageTile))).OnMainThread;
 
     private unsafe Fin<T> Drawn<T>(Func<PixelView, T> read)
-        => Native.Rows<rasm_rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows => HostNative.rasm_rhino_print_tile_draw(
-                (void*)Interop.NativeNonConstPointer(Page), (void*)Attributes.Map(ConstPointer).IfNone(0), Area, *rows), this)
+        => Native.Sent(Mode, mode => Native.Rows<rasm_rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows => HostNative.rasm_rhino_print_tile_draw(
+                (void*)Interop.NativeNonConstPointer(Page), mode, Area, *rows), this))
             .Bind(static rows => rows.Head.ToFin(Fault.Of(RhinoReason.Missing, nameof(PageTile))).Bind(static only => only));
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    private static extern nint ConstPointer(DisplayPipelineAttributes attributes);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

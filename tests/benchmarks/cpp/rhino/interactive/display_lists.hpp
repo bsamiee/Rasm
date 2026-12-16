@@ -170,13 +170,15 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
                              .readout = {},
                              .tooltip = {},
                              .step = {},
+                             .scroll = {},
                              .secondary = {},
+                             .click = {},
                              .group = index,
                              .style = 0U,
                              .readout_style = 0U,
+                             .rank = 0U,
                              .frame_kind = rasm_rhino_frame_kind_model,
-                             .flags = rasm_rhino_part_flags_none,
-                             .reserved = 0U
+                             .flags = rasm_rhino_part_flags_none
                          };
                      },
                      std::views::indices(count),

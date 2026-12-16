@@ -82,9 +82,10 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
             from writable in IO.lift(() => Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
             from guides in Guides(pipeline, Standards(state), static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
             from custom in Guides(pipeline, Customs(state), (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
-            from frame in Framed(pipeline, rect, source, target, guides, custom, open)
+            from frame in Framed(pipeline, rect, source, target, guides, custom, Fills(rect, state), open)
             from buffer in use(gpu.Encode(state, frame))
             from completed in IO.lift(() => StackRun.Completed(buffer, typeof(TSelf)))
+            from filled in Filled(pipeline, rect, state, frame.CustomWrites)
             from committed in IO.lift(write.Commit)
             select unit).Bracket();
 
@@ -98,9 +99,10 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
             let output = new Memory2D<float>(samples.Span.ToArray())
             from guides in Guides(pipeline, Standards(state), (opened, _) => use(Products.Of(opened.CPU)).Bind(held => IO.lift(RenderChannel.Samples(held, rect))))
             from custom in Guides(pipeline, Customs(state), (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
-            from frame in Framed(pipeline, rect, samples, output, guides, custom, open)
+            from frame in Framed(pipeline, rect, samples, output, guides, custom, Fills(rect, state), open)
             from ran in cpu(state, frame)
             from written in IO.lift(() => RenderChannel.Written(target, rect, output))
+            from filled in Filled(pipeline, rect, state, frame.CustomWrites)
             from committed in IO.lift(write.Commit)
             select unit).Bracket();
 
@@ -116,6 +118,17 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
             RenderChannel.Standard => None,
         }).Distinct();
 
+    private static HashMap<Guid, Memory2D<byte>> Fills(Rectangle rect, TState state)
+        => toHashMap(TSelf.Definition.Writes(state).Distinct().Map(channel =>
+            (channel.Id, new Memory2D<byte>(new byte[(long)rect.Height * rect.Width * channel.PixelSize], rect.Height, rect.Width * channel.PixelSize))));
+
+    private static IO<Unit> Filled(PostEffectPipeline pipeline, Rectangle rect, TState state, HashMap<Guid, Memory2D<byte>> fills)
+        => TSelf.Definition.Writes(state).Distinct().MapM(channel => fills.Find(channel.Id).Traverse(pixels =>
+                (from written in use(Products.Of(() => pipeline.GetChannelForWrite(channel.Id)))
+                 from sent in IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(written, channel), rect, pixels))
+                 select unit).Bracket()).As())
+            .Map(static _ => unit);
+
     private static IO<HashMap<Guid, T>> Guides<TChannel, T>(PostEffectPipeline pipeline, Seq<TChannel> channels, Func<PostEffectChannel, TChannel, IO<T>> read)
         where TChannel : RenderChannel
         => channels.MapM(channel =>
@@ -125,12 +138,14 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
             .Map(static rows => toHashMap(rows.Somes()));
 
     private static IO<EffectFrame<TPixels>> Framed<TPixels>(
-        PostEffectPipeline pipeline, Rectangle rect, TPixels read, TPixels write, HashMap<Guid, TPixels> guides, HashMap<Guid, Memory2D<byte>> custom, Atom<bool> open)
+        PostEffectPipeline pipeline, Rectangle rect, TPixels read, TPixels write, HashMap<Guid, TPixels> guides, HashMap<Guid, Memory2D<byte>> custom,
+        HashMap<Guid, Memory2D<byte>> fills, Atom<bool> open)
         => from session in RenderSession.Find(pipeline.RenderingId)
            let document = session.Bind(static found => found.Document)
            select new EffectFrame<TPixels>(rect, pipeline.Dimensions(), read, write) {
                Guides = guides,
                CustomGuides = custom,
+               CustomWrites = fills,
                Rendering = pipeline.IsRendering,
                MaxLuminance = pipeline.GetMaxLuminance(),
                Session = pipeline.RenderingId,

@@ -1,5 +1,3 @@
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
@@ -26,12 +24,13 @@ public sealed record LightManagerDefinition(Func<RhinoDoc, IO<Seq<EngineLight>>>
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-file static class LightProviders {
-    [UnsafeAccessor(UnsafeAccessorKind.StaticField, Name = "g_all_providers")]
-    internal static extern ref Dictionary<int, LightManagerSupport> All(LightManagerSupport? owner);
-}
-
 public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSelf : DefinedLightManager<TSelf>, IDefined<LightManagerDefinition> {
+
+    // --- [REGISTRATION]
+
+    internal static readonly Atom<Option<TSelf>> s_registered = Atom(Option<TSelf>.None);
+
+    protected DefinedLightManager() => ignore(s_registered.Swap(_ => Some((TSelf)this)));
 
     // --- [IDENTITY]
 
@@ -139,7 +138,5 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
 
 public static class DefinedLightManager {
     public static IO<TSelf> Registered<TSelf>() where TSelf : DefinedLightManager<TSelf>, IDefined<LightManagerDefinition>
-        => IO.lift(static () => Conversions.Required(
-            LightProviders.All(owner: null).OrderByDescending(static row => row.Key).Select(static row => row.Value).OfType<TSelf>().FirstOrDefault(),
-            subject: typeof(TSelf))).OnMainThread;
+        => IO.lift(static () => Conversions.Required(DefinedLightManager<TSelf>.s_registered.Value, subject: typeof(TSelf)));
 }

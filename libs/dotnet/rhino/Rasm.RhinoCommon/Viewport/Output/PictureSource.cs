@@ -86,7 +86,7 @@ public closed record VideoSource {
         => (from size in IO.lift(() => row.View.DisplayPipeline.FrameSize)
             from writer in Opened(() => (VideoWriter.Create(staged.To(), size.Width, size.Height, settings, out string message), message))
             from refused in IO.lift(static () => Atom(Seq<Error>()))
-            from ran in new Rasm.RhinoCommon.Display.Conduits.Conduit(new ConduitChannel.Pixels((viewport, frame) => Added(writer, refused, viewport.Id == row.Viewport.Id, frame)))
+            from ran in new Display.Conduits.Conduit(new ConduitChannel.Pixels((viewport, frame) => Added(writer, refused, viewport.Id == row.Viewport.Id, frame)))
                 .Enable(new Redraw.View(row.View))
                 .Bind(_ => during(new Recording(IO.lift(() => writer.FrameCount).Map(frames => (frames, settings.FramesPerSecond switch {
                     > 0 and var rate => NodaTime.Duration.FromSeconds((double)frames / rate),

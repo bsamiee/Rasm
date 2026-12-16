@@ -93,7 +93,7 @@ public sealed class WidgetsAndThemeTests {
         WidgetPose pose = new(toHashMap(Seq((new KnobAt(0, new WidgetAddress(1, 2), 3, 4), 0.5d))), "probe");
         (Fin<Type> own, Fin<Type> other, Option<WidgetPose> crossed) = await RhinoHost.RunAsync(IO.lift(() => {
             Type foreign = Assert.IsType<Type>(new AssemblyLoadContext(nameof(WidgetPose)).LoadFromAssemblyPath(typeof(WidgetPose).Assembly.Location).GetType(typeof(WidgetPose).FullName!), exactMatch: false);
-            object moved = Assert.IsType<object>(Activator.CreateInstance(foreign, ((GrasshopperIO.IReader)Node.Create(nameof(WidgetPose), pose)).FindReader(nameof(WidgetPose))), exactMatch: false);
+            object moved = Assert.IsType<object>(Activator.CreateInstance(foreign, ((GrasshopperIO.IReader)GrasshopperIO.DataBase.Node.Create(nameof(WidgetPose), pose)).FindReader(nameof(WidgetPose))), exactMatch: false);
             return (PluginShell.Shared(typeof(WidgetPose)), PluginShell.Shared(foreign), WidgetPose.Held(Assert.IsType<IObjectState>(moved, exactMatch: false)));
         }).OnMainThread);
         Assert.Equal(typeof(WidgetPose), own.ThrowIfFail());

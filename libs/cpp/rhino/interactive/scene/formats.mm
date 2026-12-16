@@ -388,8 +388,9 @@ auto readout_digest_of(const Reader& reader, rasm_rhino_range readout) -> std::u
     });
 }
 
-auto readout_text_of(const Reader& reader, rasm_rhino_range readout, std::optional<const CRhinoDoc&> document) -> ON_wString {
+auto readout_words_of(const Reader& reader, rasm_rhino_range readout, std::uint32_t font, std::optional<const CRhinoDoc&> document) -> std::vector<Word> {
     const Rows& rows = reader.rows();
+    const auto stated = [&reader](const rasm_rhino_readout_run& run) { return !(evaluate(reader, run.unless) > 0.0); };
     const auto written = [&](const rasm_rhino_readout_run& run) {
         switch (run.kind) {
         case rasm_rhino_readout_kind_text:
@@ -401,10 +402,9 @@ auto readout_text_of(const Reader& reader, rasm_rhino_range readout, std::option
         }
         __builtin_verbose_trap("scene", "readout kind outside rasm_rhino_readout_kind");
     };
-    return std::ranges::fold_left(slice(rows.readout_runs, readout) | std::views::transform(written), ON_wString{}, [](ON_wString text, const ON_wString& part) {
-        text += part;
-        return text;
-    });
+    return slice(rows.readout_runs, readout) | std::views::filter(stated) | std::views::transform([&](const rasm_rhino_readout_run& run) {
+        return Word{.text = written(run), .font = run.font.count == 0U ? font : run.font.first};
+    }) | std::ranges::to<std::vector>();
 }
 
 }

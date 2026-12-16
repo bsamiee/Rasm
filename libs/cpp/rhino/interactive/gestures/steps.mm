@@ -52,7 +52,11 @@ auto visible_tick(const scene::Reader& owner, const rasm_rhino_ruler& ruler, con
 
 auto logarithmic(const rasm_rhino_component& component) noexcept -> bool { return component.curve.kind == rasm_rhino_scale_curve_kind_logarithmic; }
 
-auto adaptive_increment(const scene::Reader& reader, std::uint32_t component) -> std::optional<double> {
+}
+
+// --- [INCREMENTS]
+
+auto tick_of(const scene::Reader& reader, std::uint32_t component) -> std::optional<double> {
     const scene::Rows& rows = reader.rows();
     const rasm_rhino_component& row = rows.components[component];
     auto ticks = rulers_of(rows, reader.part(), component) | std::views::transform([&](const Located_ruler& location) {
@@ -62,13 +66,9 @@ auto adaptive_increment(const scene::Reader& reader, std::uint32_t component) ->
     return shown == ticks.end() || (logarithmic(row) && row.range.t0 <= 0.0) ? std::nullopt : std::optional{logarithmic(row) ? 1.0 + (*shown / row.range.t0) : *shown};
 }
 
-}
-
-// --- [INCREMENTS]
-
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double {
     const rasm_rhino_component& row = reader.rows().components[component];
-    return magic_enum::enum_flags_test(row.flags, rasm_rhino_component_flags_adaptive) ? adaptive_increment(reader, component).value_or(row.increment) : row.increment;
+    return magic_enum::enum_flags_test(row.flags, rasm_rhino_component_flags_adaptive) ? tick_of(reader, component).value_or(row.increment) : row.increment;
 }
 
 auto steps_of(const rasm_rhino_component& component, double increment, double value) -> std::optional<double> {

@@ -12,11 +12,11 @@ namespace Rasm.RhinoCommon.Viewport.Cameras;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum]
+[SmartEnum<string>]
 public sealed partial class AnimationQuality {
-    public static readonly AnimationQuality Draft = new("preview", renderFull: false, renderPreview: false);
-    public static readonly AnimationQuality RenderedPreview = new("full", renderFull: false, renderPreview: true);
-    public static readonly AnimationQuality Rendered = new("full", renderFull: true, renderPreview: false);
+    public static readonly AnimationQuality Draft = new(nameof(Draft), "preview", renderFull: false, renderPreview: false);
+    public static readonly AnimationQuality RenderedPreview = new(nameof(RenderedPreview), "full", renderFull: false, renderPreview: true);
+    public static readonly AnimationQuality Rendered = new(nameof(Rendered), "full", renderFull: true, renderPreview: false);
 
     internal string CaptureMethod { get; }
 

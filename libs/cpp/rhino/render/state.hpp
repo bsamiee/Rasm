@@ -6,6 +6,7 @@
 
 #include "data/handles/pool.hpp"
 #include "rhino/events/events.h"
+#include "rhino/render/windows.h"
 #include "rhino/values/decoding.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/interop.hpp"
@@ -20,6 +21,12 @@ inline constexpr auto content_kinds = values::Correspondence{
     values::Row{.encoded = rasm_rhino_content_kind_material, .decoded = CRhRdkContent::Kinds::Material},
     values::Row{.encoded = rasm_rhino_content_kind_environment, .decoded = CRhRdkContent::Kinds::Environment},
     values::Row{.encoded = rasm_rhino_content_kind_texture, .decoded = CRhRdkContent::Kinds::Texture}
+};
+
+inline constexpr auto focal_blurs = values::Correspondence{
+    values::Row{.encoded = rasm_rhino_focal_blur_none, .decoded = ON_FocalBlurModes::None},
+    values::Row{.encoded = rasm_rhino_focal_blur_automatic, .decoded = ON_FocalBlurModes::Automatic},
+    values::Row{.encoded = rasm_rhino_focal_blur_manual, .decoded = ON_FocalBlurModes::Manual}
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------

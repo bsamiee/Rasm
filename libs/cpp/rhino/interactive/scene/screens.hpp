@@ -42,13 +42,13 @@ inline constexpr values::Correspondence point_styles{
 
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
 
-auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board) -> void;
+auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board, std::span<const Cover> covers, const View& view) -> void;
 
 auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw_labels(const List_snapshot& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline, viewport::State& drawings, const Selection& selection, Clock::time_point now) -> void;
 
-auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run;
+auto measure(std::span<const Word> words, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run;
 
 inline auto dpi_of(const CRhinoDisplayPipeline& pipeline) -> double { return static_cast<double>(pipeline.DpiScale()); }
 

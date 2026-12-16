@@ -24,17 +24,17 @@ namespace Rasm.RhinoCommon.Render.Frames;
 [Flags]
 public enum OverlayFeatures {
     None = 0,
-    Points = (int)rasm_rhino_overlay_features.points,
-    Lights = (int)rasm_rhino_overlay_features.lights,
-    MeshWires = (int)rasm_rhino_overlay_features.mesh_wires,
-    Isocurves = (int)rasm_rhino_overlay_features.isocurves,
-    Edges = (int)rasm_rhino_overlay_features.edges,
-    Text = (int)rasm_rhino_overlay_features.text,
-    Curves = (int)rasm_rhino_overlay_features.curves,
-    Annotations = (int)rasm_rhino_overlay_features.annotations,
-    SubDWires = (int)rasm_rhino_overlay_features.subd_wires,
-    SectionFill = (int)rasm_rhino_overlay_features.section_fill,
-    SectionBoundary = (int)rasm_rhino_overlay_features.section_boundary,
+    Points = (int)rasm_rhino_overlay_features_flags.points,
+    Lights = (int)rasm_rhino_overlay_features_flags.lights,
+    MeshWires = (int)rasm_rhino_overlay_features_flags.mesh_wires,
+    Isocurves = (int)rasm_rhino_overlay_features_flags.isocurves,
+    Edges = (int)rasm_rhino_overlay_features_flags.edges,
+    Text = (int)rasm_rhino_overlay_features_flags.text,
+    Curves = (int)rasm_rhino_overlay_features_flags.curves,
+    Annotations = (int)rasm_rhino_overlay_features_flags.annotations,
+    SubDWires = (int)rasm_rhino_overlay_features_flags.subd_wires,
+    SectionFill = (int)rasm_rhino_overlay_features_flags.section_fill,
+    SectionBoundary = (int)rasm_rhino_overlay_features_flags.section_boundary,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -140,11 +140,17 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     internal static Seq<(ushort Id, Guid Owner, Func<(string Name, Color Color)> Shown)> Owners(RhinoDoc doc, RenderWindow.StandardChannels channel)
         => channel switch {
-            RenderWindow.StandardChannels.MaterialIds => toSeq(doc.RenderMaterials).Map(material => ((ushort)(material.RenderHash & IdMask), material.Id, fun(() => Simulated(material)))),
+            RenderWindow.StandardChannels.MaterialIds => toSeq(doc.RenderMaterials).Map(material => (Channeled(material), material.Id, fun(() => Simulated(material)))),
             RenderWindow.StandardChannels.ObjectIds => toSeq(doc.Objects.GetObjectList(ObjectType.AnyObject)).Map(found =>
-                ((ushort)(RhinoMath.CRC32(0u, found.Id.ToByteArray()) & IdMask), found.Id, fun(() => (found.Attributes.Name, found.Attributes.DrawColor(doc))))),
+                (Channeled(found.Id), found.Id, fun(() => (found.Attributes.Name, found.Attributes.DrawColor(doc))))),
             _ => [],
         };
+
+    internal static ushort Channeled(RhinoDoc doc, Guid owner) => Optional(doc.RenderMaterials.Find(owner)).Map(Channeled).IfNone(() => Channeled(owner));
+
+    private static ushort Channeled(RenderMaterial material) => (ushort)(material.RenderHash & IdMask);
+
+    private static ushort Channeled(Guid found) => (ushort)(RhinoMath.CRC32(0u, found.ToByteArray()) & IdMask);
 
     private static (string Name, Color Color) Simulated(RenderMaterial material) {
         using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
@@ -199,10 +205,10 @@ public static class FrameOverlay {
 
     private static unsafe rasm_rhino_status Drawn(RhinoDoc doc, ViewInfo view, Guid displayMode, OverlayFeatures features, OverlayFormat format, rasm_rhino_pixels* pixels) {
         rasm_rhino_render_overlay overlay = new() {
-            view = (void*)RenderFrame.ViewPointer(view),
+            view = RenderFrame.Viewed(view),
             mode = displayMode,
             document = doc.RuntimeSerialNumber,
-            features = (rasm_rhino_overlay_features)features,
+            features = (rasm_rhino_overlay_features_flags)features,
             format = format.Native,
             combines = format is OverlayFormat.Over,
         };

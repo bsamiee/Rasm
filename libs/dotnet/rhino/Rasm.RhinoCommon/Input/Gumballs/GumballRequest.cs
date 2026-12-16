@@ -17,18 +17,18 @@ namespace Rasm.RhinoCommon.Input.Gumballs;
 
 [Flags]
 public enum GumballMenu {
-    None = (int)rasm_rhino_gumball_menu.none,
-    Relocate = (int)rasm_rhino_gumball_menu.relocate,
-    Snappy = (int)rasm_rhino_gumball_menu.snappy_on,
-    Smooth = (int)rasm_rhino_gumball_menu.snappy_off,
-    Reset = (int)rasm_rhino_gumball_menu.reset,
-    AlignObject = (int)rasm_rhino_gumball_menu.align_object,
-    AlignConstructionPlane = (int)rasm_rhino_gumball_menu.align_cplane,
-    AlignWorld = (int)rasm_rhino_gumball_menu.align_world,
-    DragStrength = (int)rasm_rhino_gumball_menu.drag_strength,
-    DragStrengthPopup = (int)rasm_rhino_gumball_menu.drag_strength_popup,
-    AutoReset = (int)rasm_rhino_gumball_menu.auto_reset,
-    AlignView = (int)rasm_rhino_gumball_menu.align_view,
+    None = (int)rasm_rhino_gumball_menu_flags.none,
+    Relocate = (int)rasm_rhino_gumball_menu_flags.relocate,
+    Snappy = (int)rasm_rhino_gumball_menu_flags.snappy_on,
+    Smooth = (int)rasm_rhino_gumball_menu_flags.snappy_off,
+    Reset = (int)rasm_rhino_gumball_menu_flags.reset,
+    AlignObject = (int)rasm_rhino_gumball_menu_flags.align_object,
+    AlignConstructionPlane = (int)rasm_rhino_gumball_menu_flags.align_cplane,
+    AlignWorld = (int)rasm_rhino_gumball_menu_flags.align_world,
+    DragStrength = (int)rasm_rhino_gumball_menu_flags.drag_strength,
+    DragStrengthPopup = (int)rasm_rhino_gumball_menu_flags.drag_strength_popup,
+    AutoReset = (int)rasm_rhino_gumball_menu_flags.auto_reset,
+    AlignView = (int)rasm_rhino_gumball_menu_flags.align_view,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -184,7 +184,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                 move_step = Snap.Step.Map(step => Quantities.As(step, units.Length)).IfNone(0d),
                 turn_step = Snap.Turn.Map(static turn => turn.Radians.ToDouble()).IfNone(0d),
                 document = doc.RuntimeSerialNumber,
-                menu = (rasm_rhino_gumball_menu)Menu,
+                menu = (rasm_rhino_gumball_menu_flags)Menu,
                 kind = Whole ? rasm_rhino_gumball_drag_kind.whole : rasm_rhino_gumball_drag_kind.stepped,
             };
             return HostNative.rasm_rhino_gumball_drag_run(&gumball, (rasm_rhino_gumball_drag*)Marshal.UnsafeAddrOfPinnedArrayElement(drag, 0), rows);

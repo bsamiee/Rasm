@@ -2,6 +2,7 @@
 
 #include <stdint.h>
 
+#include "rhino/render/windows.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/records.h"
 
@@ -54,12 +55,12 @@ typedef struct rasm_rhino_realtime_mode {
 
 typedef struct rasm_rhino_realtime_event {
     void* _Nullable pipeline;
-    void* _Nullable window;
     const void* _Nullable view;
     const void* _Nullable viewport;
-    const void* _Nullable attributes;
     const void* _Nullable mesh;
     const void* _Nullable material;
+    rasm_rhino_uuid session;
+    rasm_rhino_uuid mode;
     uint32_t document;
     uint32_t instance;
     int32_t width;
@@ -91,6 +92,24 @@ typedef struct rasm_rhino_realtime_state {
     bool post_effects;
     uint8_t reserved[2];
 } rasm_rhino_realtime_state;
+
+typedef struct rasm_rhino_realtime_camera {
+    void* view;
+    void* _Nullable viewport;
+    double blur_distance;
+    double blur_aperture;
+    double blur_jitter;
+    uint32_t blur_samples;
+    rasm_rhino_focal_blur blur;
+} rasm_rhino_realtime_camera;
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_realtime_camera_read(const void* view, const void* _Nullable viewport, rasm_rhino_realtime_camera* camera);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_realtime_mesh_read(const void* mesh, void* copy);
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_realtime_material_read(const void* material, rasm_rhino_rows archive);
 
 #pragma clang assume_nonnull end
 

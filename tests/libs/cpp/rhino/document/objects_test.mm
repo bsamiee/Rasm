@@ -32,7 +32,7 @@ TEST_CASE("Missing document and object refusals clear value outputs without chan
           == rasm_rhino_status_missing);
     CHECK_FALSE(received);
     ON_Point geometry{ON_3dPoint::Origin};
-    ON_Write3dmBufferArchive archive{0U, 0U, ON_BinaryArchive::CurrentArchiveVersion(), ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(ON_BinaryArchive::CurrentArchiveVersion(), ON::Version())};
+    ON_Write3dmBufferArchive archive{0U, 0U, ON_BinaryArchive::CurrentArchiveVersion(), ON_BinaryArchive::ArchiveOpenNURBSVersionToWrite(static_cast<unsigned int>(ON_BinaryArchive::CurrentArchiveVersion()), ON::Version())};
     REQUIRE(archive.WriteObject(geometry));
     const rasm_rhino_archive staged{
         .data = static_cast<const std::uint8_t*>(archive.Buffer()), .count = archive.SizeOfArchive(), .version = archive.Archive3dmVersion(), .opennurbs = archive.ArchiveOpenNURBSVersion()

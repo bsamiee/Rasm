@@ -65,6 +65,28 @@ public sealed record DirectionMark(Vector3d Along) {
     public bool PointShown { get; init; } = true;
 }
 
+public sealed record LabelPlace(Vector2d Offset) {
+    private static readonly Seq<double> s_rings = [11d, 20d, 32d, 48d, 68d, 92d, 122d, 156d, 196d];
+
+    public double Cost { get; init; }
+    public TextHorizontalAlignment Horizontal { get; init; } = TextHorizontalAlignment.Center;
+    public TextVerticalAlignment Vertical { get; init; } = TextVerticalAlignment.Middle;
+
+    public static Seq<LabelPlace> On { get; } = [new(Vector2d.Zero)];
+
+    public static Seq<LabelPlace> Beside { get; } = s_rings.Bind(static ring => Around(ring, 0.16d * ring)).Strict();
+
+    public static Seq<LabelPlace> Near { get; } = (On + Around(6d, 1d)).Strict();
+
+    private static Seq<LabelPlace> Around(double away, double cost)
+        => [
+            new(new Vector2d(away, 0d)) { Cost = cost, Horizontal = TextHorizontalAlignment.Left },
+            new(new Vector2d(-away, 0d)) { Cost = cost + 1d, Horizontal = TextHorizontalAlignment.Right },
+            new(new Vector2d(0d, away)) { Cost = cost + 2d, Vertical = TextVerticalAlignment.Bottom },
+            new(new Vector2d(0d, -away)) { Cost = cost + 3d, Vertical = TextVerticalAlignment.Top },
+        ];
+}
+
 public closed record Primitive {
     public sealed record Geometry(GeometryBase Value) : Primitive {
         public Option<Gradient> Fill { get; init; }
@@ -100,10 +122,12 @@ public closed record Primitive {
         public bool Snaps { get; init; }
         public bool AlignedLabels { get; init; }
         public bool Labeled { get; init; } = true;
-        public double Spacing { get; init; } = 100d;
-        public double Major { get; init; } = 12d;
-        public double Medium { get; init; } = 9d;
-        public double Minor { get; init; } = 7d;
+        public bool Ends { get; init; } = true;
+        public double Spacing { get; init; } = 44d;
+        public double TickSpacing { get; init; } = 7d;
+        public double Major { get; init; } = 8d;
+        public double Medium { get; init; } = 6d;
+        public double Minor { get; init; } = 4d;
         public RulerFacing Facing { get; init; } = s_view;
         public RulerSide Side { get; init; } = RulerSide.Left;
     }
@@ -113,11 +137,11 @@ public closed record Primitive {
     }
 
     public sealed record Label(Readout Readout, ScalarPoint At) : Primitive {
-        public Vector2d Offset { get; init; }
-        public TextHorizontalAlignment Horizontal { get; init; } = TextHorizontalAlignment.Center;
-        public TextVerticalAlignment Vertical { get; init; } = TextVerticalAlignment.Middle;
+        public Seq<LabelPlace> Places { get; init; } = LabelPlace.On;
         public Option<Vector3d> Along { get; init; }
         public int Priority { get; init; }
+        public double Most { get; init; } = double.PositiveInfinity;
+        public bool Leads { get; init; }
     }
 
     public sealed record Image(DisplayImage Of, ScalarPoint At, Scalar Width, Scalar Height) : Primitive;
@@ -141,9 +165,9 @@ public closed record Primitive {
             });
     }
 
-    // --- [PLACES]
+    // --- [POSITIONS]
 
-    internal Seq<ScalarPoint> Places
+    internal Seq<ScalarPoint> Positions
         => this switch {
             Path { Through: var through } => through,
             Sector { Plane: var plane, Outer: var outer, From: var from, To: var to, Origin: var origin }

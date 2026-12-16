@@ -201,6 +201,6 @@ auto settle(Step& step) -> std::invoke_result_t<Step&>::value_type {
 auto gizmo(scene::Scene& state, std::shared_ptr<scene::List> list, const CRhinoDoc& document, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto drag(scene::Scene& state, const std::shared_ptr<scene::List>& list, std::uint32_t part, const CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now)
-    -> CRhinoCommand::result;
+    -> std::optional<CRhinoCommand::result>;
 
 }

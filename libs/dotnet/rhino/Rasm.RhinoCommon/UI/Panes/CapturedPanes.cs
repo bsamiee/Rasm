@@ -17,7 +17,7 @@ namespace Rasm.RhinoCommon.UI.Panes;
 
 internal static class CapturedPanes {
     internal static IO<Unit> Drawn(RhinoDoc doc, Func<RhinoView, bool> viewports, IO<Mount> mounted, ViewportArea area)
-        => new Rasm.RhinoCommon.Display.Conduits.Conduit(new ConduitChannel.Drawn(FrameStage.Foreground, args => ignore(Session.Run(Painted(doc, viewports, mounted, area, args))))) {
+        => new Display.Conduits.Conduit(new ConduitChannel.Drawn(FrameStage.Foreground, args => ignore(Session.Run(Painted(doc, viewports, mounted, area, args))))) {
             Binding = new ConduitBinding.Bound(doc, [new ViewportSet.Every(ViewTypeFilter.All, Details: false)]),
         }.Enable(new Redraw.Silent());
 
@@ -28,7 +28,8 @@ internal static class CapturedPanes {
                 from printed in Printed(doc, args.Display)
                 from drawn in seat.ToSeq()
                     .Bind(held => mount.Panes
-                        .Filter(pane => pane.Captured && (pane.Plane == PanePlane.Above || (pane.Plane == PanePlane.Framed && printed)))
+                        .Filter(pane => pane.Captured
+                            && ((pane.Plane == PanePlane.Above && mount.Stage.Detached(pane.Region) == held.Region.Window) || (pane.Plane == PanePlane.Framed && printed)))
                         .Map(pane => (held.Region, Pane: pane)))
                     .MapM(placed => Placed(args.Display, placed.Region, placed.Pane))
                 select unit,

@@ -46,6 +46,7 @@ typedef enum rasm_rhino_operation_kind : uint32_t {
     rasm_rhino_operation_kind_initial,
     rasm_rhino_operation_kind_requested,
     rasm_rhino_operation_kind_placed,
+    rasm_rhino_operation_kind_point_at,
     rasm_rhino_operation_kind_state,
     rasm_rhino_operation_kind_modifier,
     rasm_rhino_operation_kind_point_size,
@@ -67,7 +68,8 @@ typedef enum rasm_rhino_operation_kind : uint32_t {
 typedef enum __attribute__((flag_enum)) rasm_rhino_component_flags : uint32_t {
     rasm_rhino_component_flags_none = 0U,
     rasm_rhino_component_flags_adaptive = 1U << 0U,
-    rasm_rhino_component_flags_locked = 1U << 1U
+    rasm_rhino_component_flags_locked = 1U << 1U,
+    rasm_rhino_component_flags_mirrored = 1U << 2U
 } rasm_rhino_component_flags;
 
 typedef enum rasm_rhino_scale_curve_kind : uint32_t {
@@ -90,7 +92,13 @@ typedef enum rasm_rhino_format_kind : uint32_t {
 
 // --- [MOTIONS]
 
-typedef enum rasm_rhino_motion_kind : uint32_t { rasm_rhino_motion_kind_translate, rasm_rhino_motion_kind_rotate, rasm_rhino_motion_kind_scale, rasm_rhino_motion_kind_along } rasm_rhino_motion_kind;
+typedef enum rasm_rhino_motion_kind : uint32_t {
+    rasm_rhino_motion_kind_translate,
+    rasm_rhino_motion_kind_rotate,
+    rasm_rhino_motion_kind_scale,
+    rasm_rhino_motion_kind_along,
+    rasm_rhino_motion_kind_outward
+} rasm_rhino_motion_kind;
 
 typedef enum __attribute__((flag_enum)) rasm_rhino_rail_flags : uint32_t { rasm_rhino_rail_flags_none = 0U, rasm_rhino_rail_flags_by_length = 1U << 0U } rasm_rhino_rail_flags;
 
@@ -184,7 +192,7 @@ typedef enum rasm_rhino_easing : uint32_t {
     rasm_rhino_easing_decay
 } rasm_rhino_easing;
 
-typedef enum rasm_rhino_reveal : uint32_t { rasm_rhino_reveal_always, rasm_rhino_reveal_engaged } rasm_rhino_reveal;
+typedef enum rasm_rhino_reveal : uint32_t { rasm_rhino_reveal_always, rasm_rhino_reveal_engaged, rasm_rhino_reveal_held, rasm_rhino_reveal_near } rasm_rhino_reveal;
 
 // --- [PRIMITIVES]
 
@@ -196,7 +204,8 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_ruler_flags : uint32_t {
     rasm_rhino_ruler_flags_faces_normal = 1U << 3U,
     rasm_rhino_ruler_flags_faces_plane = 1U << 4U,
     rasm_rhino_ruler_flags_aligned_labels = 1U << 5U,
-    rasm_rhino_ruler_flags_snaps = 1U << 6U
+    rasm_rhino_ruler_flags_snaps = 1U << 6U,
+    rasm_rhino_ruler_flags_open = 1U << 7U
 } rasm_rhino_ruler_flags;
 
 typedef enum rasm_rhino_primitive_kind : uint32_t {
@@ -210,6 +219,8 @@ typedef enum rasm_rhino_primitive_kind : uint32_t {
     rasm_rhino_primitive_kind_image,
     rasm_rhino_primitive_kind_object
 } rasm_rhino_primitive_kind;
+
+typedef enum __attribute__((flag_enum)) rasm_rhino_label_flags : uint32_t { rasm_rhino_label_flags_none = 0U, rasm_rhino_label_flags_leads = 1U << 0U } rasm_rhino_label_flags;
 
 typedef enum rasm_rhino_readout_kind : uint32_t { rasm_rhino_readout_kind_text, rasm_rhino_readout_kind_value, rasm_rhino_readout_kind_displacement } rasm_rhino_readout_kind;
 
@@ -240,11 +251,13 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_presence_flags : uint32_t {
     rasm_rhino_presence_flags_disabled = 1U << 1U,
     rasm_rhino_presence_flags_follows = 1U << 2U,
     rasm_rhino_presence_flags_dark = 1U << 3U,
-    rasm_rhino_presence_flags_output = 1U << 4U
+    rasm_rhino_presence_flags_output = 1U << 4U,
+    rasm_rhino_presence_flags_waits = 1U << 5U
 } rasm_rhino_presence_flags;
 
 typedef enum rasm_rhino_display_pool : uint32_t {
     rasm_rhino_display_pool_components,
+    rasm_rhino_display_pool_landmarks,
     rasm_rhino_display_pool_values,
     rasm_rhino_display_pool_operations,
     rasm_rhino_display_pool_scalars,
@@ -256,6 +269,7 @@ typedef enum rasm_rhino_display_pool : uint32_t {
     rasm_rhino_display_pool_styles,
     rasm_rhino_display_pool_fonts,
     rasm_rhino_display_pool_readout_runs,
+    rasm_rhino_display_pool_label_places,
     rasm_rhino_display_pool_rails,
     rasm_rhino_display_pool_motions,
     rasm_rhino_display_pool_joins,
@@ -313,13 +327,22 @@ typedef struct rasm_rhino_scale_curve {
     uint32_t reserved;
 } rasm_rhino_scale_curve;
 
+typedef struct rasm_rhino_landmark {
+    double at;
+    rasm_rhino_range name;
+} rasm_rhino_landmark;
+
 typedef struct rasm_rhino_component {
     rasm_rhino_scale_curve curve;
     rasm_rhino_interval range;
     rasm_rhino_interval soft;
     double increment;
     double origin;
+    double whole;
     rasm_rhino_range rest;
+    rasm_rhino_range landmarks;
+    rasm_rhino_range low_refusal;
+    rasm_rhino_range high_refusal;
     uint32_t format;
     rasm_rhino_component_flags flags;
 } rasm_rhino_component;
@@ -409,9 +432,7 @@ typedef struct rasm_rhino_drag {
     rasm_rhino_range base;
     rasm_rhino_range distance;
     rasm_rhino_range motions;
-    rasm_rhino_range limits;
     rasm_rhino_range joins;
-    rasm_rhino_range snaps;
     rasm_rhino_range snap_points;
     rasm_rhino_range snap_curves;
     rasm_rhino_range construction_points;
@@ -494,6 +515,8 @@ typedef struct rasm_rhino_style {
     rasm_rhino_shadow shadow;
     rasm_rhino_vector2d inset;
     rasm_rhino_interval fade;
+    double approach;
+    double cover;
     double gap;
     double pickbox_radius;
     double occluded_opacity;
@@ -551,7 +574,9 @@ typedef struct rasm_rhino_ruler {
 
 typedef struct rasm_rhino_readout_run {
     rasm_rhino_scalar value;
+    rasm_rhino_scalar unless;
     rasm_rhino_range text;
+    rasm_rhino_range font;
     uint32_t format;
     rasm_rhino_readout_kind kind;
 } rasm_rhino_readout_run;
@@ -598,15 +623,22 @@ typedef struct rasm_rhino_shape {
     rasm_rhino_shape_flags flags;
 } rasm_rhino_shape;
 
+typedef struct rasm_rhino_label_place {
+    rasm_rhino_vector2d offset;
+    double cost;
+    rasm_rhino_text_horizontal_alignment horizontal;
+    rasm_rhino_text_vertical_alignment vertical;
+    uint8_t reserved[6];
+} rasm_rhino_label_place;
+
 typedef struct rasm_rhino_label {
     rasm_rhino_place at;
     rasm_rhino_range readout;
     rasm_rhino_range along;
-    rasm_rhino_vector2d offset;
+    rasm_rhino_range places;
+    double most;
     int32_t priority;
-    rasm_rhino_text_horizontal_alignment horizontal;
-    rasm_rhino_text_vertical_alignment vertical;
-    uint8_t reserved[2];
+    rasm_rhino_label_flags flags;
 } rasm_rhino_label;
 
 typedef struct rasm_rhino_image {
@@ -651,13 +683,15 @@ typedef struct rasm_rhino_part {
     rasm_rhino_range readout;
     rasm_rhino_range tooltip;
     rasm_rhino_range step;
+    rasm_rhino_range scroll;
     rasm_rhino_range secondary;
+    rasm_rhino_range click;
     uint32_t group;
     uint32_t style;
     uint32_t readout_style;
+    uint32_t rank;
     rasm_rhino_frame_kind frame_kind;
     rasm_rhino_part_flags flags;
-    uint32_t reserved;
 } rasm_rhino_part;
 
 typedef struct rasm_rhino_span {
@@ -686,7 +720,7 @@ typedef struct rasm_rhino_display_event {
     rasm_rhino_component_index component;
     uint32_t edit;
     rasm_rhino_display_event_kind kind;
-    uint32_t reserved;
+    uint32_t held;
     const uint32_t* _Nullable parts;
     size_t part_count;
 } rasm_rhino_display_event;

@@ -237,9 +237,13 @@ auto abandon(const Overlay& overlay, Gesture& gesture, scene::Clock::time_point 
 
 auto vacate(Overlay& overlay, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
+auto waits(const Overlay& overlay, const scene::List& list, const CRhinoViewport& viewport) -> bool;
+
 auto locate_in(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets) -> std::optional<Part>;
 
-auto hover_in(const Overlay& overlay, Focusable& self, std::optional<Part>& hovered, std::span<const Target> targets, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
+auto approach(const Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::span<const Target> targets, scene::Clock::time_point now) -> void;
+
+auto hover_in(Overlay& overlay, Focusable& self, std::optional<Part>& hovered, std::span<const Target> targets, std::optional<Part> hit, scene::Clock::time_point now) -> std::optional<Hover>;
 
 auto take_focus(Overlay& overlay, Focusable& self, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now) -> void;
 

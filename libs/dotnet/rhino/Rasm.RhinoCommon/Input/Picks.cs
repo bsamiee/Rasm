@@ -77,7 +77,7 @@ public static class Picks {
         => Viewports.With(doc, request.Viewport, row => use(static () => new PickContext()).Bind(context => Activated(row, Framed(row, request, context, body))).Bracket());
 
     private static IO<T> Framed<T>(ViewportRef row, PickRequest request, PickContext context, Func<PickContext, IO<T>> body)
-        => from frame in IO.lift<(PickStyle Style, Transform Transform, double X, double Y)>(() => request.Region switch {
+        => from frame in IO.lift(() => request.Region switch {
             PickRegion.At { Client: var client } => (Style: PickStyle.PointPick, Transform: row.Viewport.GetPickTransform(client), client.X, client.Y),
             PickRegion.Area { Client: var client, Crossing: var crossing } => (
                 Style: crossing ? PickStyle.CrossingPick : PickStyle.WindowPick,

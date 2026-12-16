@@ -319,6 +319,27 @@ constexpr std::array fields{
             },
         .restore = [](CRhinoViewport& viewport,
                        const Settings& held) static { return std::expected<void, values::Rhino_error>{}.transform([&] { viewport.SetMarkedObjectXform(held.mark, held.marked_pose); }); }
+    },
+    Field{
+        .flag = rasm_rhino_viewport_flags_frame_rate,
+        .apply =
+            [](CRhinoViewport& viewport, const rasm_rhino_viewport_settings& settings, Settings& held) static {
+                return values::build_from(
+                    [&](CRhinoDisplayPipeline& pipeline, double rate) {
+                        held.frame_rate = pipeline.m_dDesiredFrameRate;
+                        held.downgrade = pipeline.DynamicDisplayDowngradeEnabled();
+                        pipeline.EnableDynamicDisplayDowngrade(settings.downgrade);
+                        return values::require(pipeline.SetDesiredFrameRate(rate), values::Rhino_error::declined);
+                    },
+                    pipeline_of(viewport),
+                    values::positive(settings.frame_rate));
+            },
+        .restore = [](CRhinoViewport& viewport, const Settings& held) static {
+            return pipeline_of(viewport).and_then([&held](CRhinoDisplayPipeline& pipeline) {
+                pipeline.EnableDynamicDisplayDowngrade(held.downgrade);
+                return values::require(pipeline.SetDesiredFrameRate(held.frame_rate), values::Rhino_error::declined);
+            });
+        }
     }
 };
 

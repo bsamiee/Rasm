@@ -44,8 +44,7 @@ auto ruler_label(const scene::Reader& reader, const rasm_rhino_ruler& ruler, dou
 }
 
 auto gather(
-    std::vector<Candidate>& candidates, const scene::Reader& reader, std::uint32_t component, std::span<const std::uint32_t> members, const ON_Interval& limit, const ON_2dPoint& at, double radius)
-    -> void {
+    std::vector<Candidate>& candidates, const scene::Reader& reader, std::uint32_t component, const ON_Interval& limit, const ON_2dPoint& at, double radius) -> void {
     const scene::Rows& rows = reader.rows();
     const ON_Xform& gauge = gauge_of(reader);
     const auto within = std::views::filter([&limit](const Candidate& candidate) { return limit.Includes(candidate.value); });
@@ -55,14 +54,13 @@ auto gather(
             return ON_Line{ON_2dPoint{placed * line.from}, ON_2dPoint{placed * line.to}}.MinimumDistanceTo(at) <= radius;
         });
     };
-    const auto moves = [component, members](const rasm_rhino_operation& operation) {
-        return (operation.kind == rasm_rhino_operation_kind_component || operation.kind == rasm_rhino_operation_kind_requested)
-               && (operation.component == component || std::ranges::contains(members, operation.component));
+    const rasm_rhino_component& row = rows.components[component];
+    const auto on_side = [&rows](double side) {
+        return [&rows, side](std::uint32_t index) { return Candidate{.value = side * rows.landmarks[index].at, .landmark = index}; };
     };
-    const auto rests = [&](const rasm_rhino_scalar& snap) { return std::ranges::none_of(scene::slice(rows.operations, snap.program), moves); };
-    candidates.assign_range(scene::drag_slice(rows, reader.part(), rows.scalars, &rasm_rhino_drag::snaps) | std::views::filter(rests) | std::views::transform([&reader](const rasm_rhino_scalar& snap) {
-        return Candidate{.value = evaluate(reader, snap)};
-    }) | within);
+    const rasm_rhino_range opposite = scene::scale_of(row).mirrored ? row.landmarks : rasm_rhino_range{};
+    candidates.assign_range(scene::indices_of(row.landmarks) | std::views::transform(on_side(1.0)) | within);
+    candidates.append_range(scene::indices_of(opposite) | std::views::transform(on_side(-1.0)) | within);
     candidates.append_range(rest_of(reader.list(), component) | std::views::transform([](double rest) { return Candidate{.value = rest}; }) | within);
     candidates.append_range(rulers_of(rows, reader.part(), component) | std::views::filter(reached) | std::views::transform([&reader](const Located_ruler& ruler) {
         return reader.cache(ruler.primitive).marks.values | std::views::transform([ruler](double value) { return Candidate{.value = value, .ruler = ruler}; });
@@ -79,18 +77,20 @@ auto digest_of(std::ranges::input_range auto&& values) -> std::uint64_t {
 
 auto name_of(const scene::Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString {
     const scene::Rows& rows = reader.rows();
-    const auto labelled = magnet.ruler.and_then(
-        [&](std::uint32_t primitive) { return ruler_label(reader.at(rows.owners[primitive]), *scene::as<rasm_rhino_ruler>(rows.primitives[primitive]), magnet.value, document); });
+    const auto labelled =
+        magnet.landmark.transform([&rows](std::uint32_t landmark) { return scene::text_of(rows, rows.landmarks[landmark].name); }).or_else([&] {
+            return magnet.ruler.and_then(
+                [&](std::uint32_t primitive) { return ruler_label(reader.at(rows.owners[primitive]), *scene::as<rasm_rhino_ruler>(rows.primitives[primitive]), magnet.value, document); });
+        });
     return labelled ? *labelled : scene::format(rows, rows.formats[rows.components[magnet.component].format], magnet.value, document);
 }
 
-auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag, std::uint32_t component, std::span<const std::uint32_t> members, std::span<double> trial, const ON_Interval& limit)
-    -> std::optional<Magnet> {
+auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag, std::uint32_t component, std::span<double> trial, const ON_Interval& limit) -> std::optional<Magnet> {
     const ON_Xform& gauge = gauge_of(reader);
     const double pickbox_radius = style_of(reader, reader.row().style).pickbox_radius;
-    gather(drag.candidates, reader, component, members, limit, ON_2dPoint{gauge * drag.sampled}, pickbox_radius);
+    gather(drag.candidates, reader, component, limit, ON_2dPoint{gauge * drag.sampled}, pickbox_radius);
     const auto nearest = [&] -> std::optional<Magnet> {
-        const std::span<const rasm_rhino_motion> motions = scene::slice(base.rows().motions, base.row().motions);
+        const std::span<const rasm_rhino_motion> motions = carriers_of(base.rows(), base.part());
         const auto moves = [component](const rasm_rhino_motion& motion) { return scene::contains(motion.components, component); };
         const auto first = static_cast<std::size_t>(std::ranges::distance(motions.begin(), std::ranges::find_if(motions, moves)));
         const auto last = static_cast<std::size_t>(std::ranges::distance(std::ranges::find_if(motions | std::views::reverse, moves), motions.rend()));
@@ -119,7 +119,7 @@ auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag,
         return *found > pickbox_radius
                    ? std::nullopt
                    : std::optional{
-                         Magnet{.rows = reader.list().rows, .ruler = pull.ruler.transform([](const Located_ruler& ruler) { return ruler.primitive; }), .component = component, .value = pull.value}
+                         Magnet{.rows = reader.list().rows, .landmark = pull.landmark, .ruler = pull.ruler.transform([](const Located_ruler& ruler) { return ruler.primitive; }), .component = component, .value = pull.value}
                      };
     };
     return drag.candidates.empty() ? std::nullopt : nearest();

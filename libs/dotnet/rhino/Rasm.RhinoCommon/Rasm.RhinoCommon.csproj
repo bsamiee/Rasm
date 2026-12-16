@@ -17,11 +17,25 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Compiler">
+        <PackageReference Include="Krafs.Publicizer" PrivateAssets="all" />
         <PackageReference Include="PolySharp" PrivateAssets="all" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK">
         <PackageReference Include="RhinoCommon" />
+    </ItemGroup>
+
+    <ItemGroup Label="Rhino SDK Internals">
+        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManager" />
+        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerExtension" />
+        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNode" />
+        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeCommand" />
+        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeQuickAccessProperty" />
+        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeDropTarget" />
+        <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerImageUsage" />
+        <Publicize Include="RhinoCommon:Rhino.Render.Variant" />
+        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveReader..ctor" />
+        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveWriter.NonConstPointer" />
     </ItemGroup>
 
     <ItemGroup Label="Platform References">
@@ -36,6 +50,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="PolyType" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
         <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
     </ItemGroup>
@@ -133,10 +148,6 @@
 
     <ItemGroup Label="Rhino Icons">
         <RhinoIcon Include="icons/*.svg" />
-    </ItemGroup>
-
-    <ItemGroup Label="Test Access">
-        <InternalsVisibleTo Include="Rasm.RhinoCommon.Pure.Tests" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->

@@ -83,9 +83,10 @@ public sealed class PlugInBody {
     private readonly PlugInDefinition _definition;
     private readonly HostMembers _members;
     private readonly ViewCatalog _catalog;
+    private readonly Seq<Registration> _registered;
 
-    internal PlugInBody(PlugIn host, Assembly assembly, PlugInDefinition definition, Seq<HostView> kindViews, HostMembers members) {
-        (_host, _assembly, _definition, _members, _catalog) = (host, assembly, definition, members, new ViewCatalog(definition, definition.Views + kindViews));
+    internal PlugInBody(PlugIn host, Assembly assembly, PlugInDefinition definition, Seq<HostView> kindViews, HostMembers members, Seq<Registration> registered) {
+        (_host, _assembly, _definition, _members, _catalog, _registered) = (host, assembly, definition, members, new ViewCatalog(definition, definition.Views + kindViews), registered);
         _ = Session.Run(Telemetry.Bind(host, assembly, definition.Instrumentation) >> Licensing.Held(members, definition.License).Scoped(), $"{nameof(PlugIn)}.{nameof(Session.Bind)}")
             .ThrowIfFail();
     }
@@ -156,7 +157,7 @@ public sealed class PlugInBody {
            from body in IO.lift(() => Conversions.Required(Path.GetDirectoryName(_assembly.Location)))
            from folders in IO.lift(_definition.AssemblyFolders.Traverse(folder => FolderPath.From(Path.GetFullPath(folder, body))).As())
            from searched in IO.lift(() => folders.Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
-           from registered in Registrations.Register(_host, _assembly)
+           from registered in Registrations.Register(_host, _assembly, _registered)
            from endpoints in ComputeEndpoint.Registered(_definition.Endpoints)
            from views in ViewCatalog.Load(_catalog)
            from toolbars in _definition.Toolbars.Traverse(static file => file.Register).As()
@@ -181,6 +182,6 @@ public sealed class PlugInBody {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static partial class PlugInShell {
-    public static PlugInBody PlugIn<TDefinition>(PlugIn host, HostMembers members) where TDefinition : IDefined<PlugInDefinition>
-        => new(host, typeof(TDefinition).Assembly, TDefinition.Definition, [], members);
+    public static PlugInBody PlugIn<TDefinition>(PlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<PlugInDefinition>
+        => new(host, typeof(TDefinition).Assembly, TDefinition.Definition, [], members, registered);
 }

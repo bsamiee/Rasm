@@ -71,7 +71,7 @@ public closed record Notice {
     private static IO<Seq<uint>> Toasted(Toast toast)
         => from rows in Viewports.Resolve(toast.Document, toast.Views)
            let local = LocalText.Of(toast.Text).Local
-           from shown in IO.lift(() => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Traverse(view => toast.TextHeight.Match<Fin<uint>>(
+           from shown in IO.lift(() => toSeq(rows.Map(static row => row.View).DistinctBy(static view => view.RuntimeSerialNumber)).Traverse(view => toast.TextHeight.Match(
                    Some: height => toast.At.Match<Fin<uint>>(Some: at => view.ShowToast(local, height, at), None: () => view.ShowToast(local, height)),
                    None: () => toast.At.Match<Fin<uint>>(
                        Some: _ => Fault.Of(RhinoReason.Unsupported, (nameof(toast.At), nameof(toast.TextHeight))),

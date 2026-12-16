@@ -129,10 +129,12 @@ auto frame_of(CRhinoDisplayPipeline& pipeline, double tolerance) -> rasm_rhino_f
         .raster_sample_count = static_cast<std::uint32_t>(attachments.samples),
         .serial = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber(),
         .stereo_eye = static_cast<std::uint32_t>(pipeline.ActiveStereoProjection()),
+        .frames_per_second = pipeline.GetFramesPerSecond(),
         .flags = (thickness ? rasm_rhino_frame_flags_thick_display_active : rasm_rhino_frame_flags_none)
                  | (pipeline.IsDisplayPrecisionErrorGreaterThan(tolerance) ? rasm_rhino_frame_flags_display_precision_error_greater : rasm_rhino_frame_flags_none)
                  | (pipeline.RequiresCompleteDraw() ? rasm_rhino_frame_flags_requires_complete_draw : rasm_rhino_frame_flags_none)
-                 | frame
+                 | frame,
+        .reserved = 0U
     };
 }
 

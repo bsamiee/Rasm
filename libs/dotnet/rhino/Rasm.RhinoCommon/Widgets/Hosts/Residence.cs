@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.Display;
@@ -20,7 +21,7 @@ public enum WidgetNeeds {
     Keys = 1 << 6,
     DepthOrder = 1 << 7,
     OneViewport = 1 << 8,
-    Capture = 1 << 9,
+    Output = 1 << 9,
     Cursor = 1 << 10,
     Transition = 1 << 11,
     KernedText = 1 << 12,
@@ -44,6 +45,7 @@ public sealed record ObjectResponses<TState> where TState : notnull {
     public Option<Func<TState, Seq<uint>, Fin<TState>>> GripsDeleted { get; init; }
     public Option<Func<Guid, IO<Unit>>> Removed { get; init; }
     public Option<Func<Guid, IO<Unit>>> Detached { get; init; }
+    public Option<Func<TState, Fidelity, IO<RhinoObject>>> Replaced { get; init; }
 }
 
 public closed record Residence {
@@ -88,18 +90,19 @@ public closed record Residence {
 
     // --- [NEEDS]
 
-    internal WidgetNeeds Needs(Widget widget, WidgetPresence presence, bool deletesGrips)
+    internal WidgetNeeds Needs(Widget widget, bool deletesGrips)
         => Seq(
                 (this is DocumentObject, WidgetNeeds.DocumentObject),
                 (this is Unselectable, WidgetNeeds.UnselectableObject),
                 (this is Grips, WidgetNeeds.GripStatus),
                 (this is Grips && deletesGrips, WidgetNeeds.GripDeletion),
-                (this is Grips && widget.Parts.Exists(static part => part.Input is PartInput.Hold { Drag: var drag } && (drag.Guide.Constraint.IsSome || !drag.Limits.IsEmpty)), WidgetNeeds.GripConstraint),
-                (widget.Parts.Exists(static part => part.Step.IsSome), WidgetNeeds.Wheel),
+                (this is Grips && widget.Parts.Exists(static part => part.Input is PartInput.Hold { Drag: var drag }
+                    && (drag.Guide.Constraint.IsSome || drag.Motions.Exists(static motion => Handles.Ranged(motion.By).IsSome))), WidgetNeeds.GripConstraint),
+                (widget.Parts.Exists(static part => part.Step.IsSome || part.Scroll.IsSome), WidgetNeeds.Wheel),
                 (widget.Parts.Exists(static part => part.Input is not PartInput.Passive), WidgetNeeds.Keys),
                 (widget.Styles.Exists(static style => style.OccludedOpacity.Exists(static opacity => opacity > 0d) || style.GhostedOpacity.Exists(static opacity => opacity > 0d)), WidgetNeeds.DepthOrder),
                 (this is Overlay { View: ViewScope.One }, WidgetNeeds.OneViewport),
-                (presence.Captured, WidgetNeeds.Capture),
+                (widget.Output, WidgetNeeds.Output),
                 (widget.Parts.Exists(static part => part.Input is PartInput.Carry), WidgetNeeds.Cursor),
                 (widget.Styles.Exists(static style => style.Transition.IsSome || style.States.Values.Exists(static state => state.Transition.IsSome)), WidgetNeeds.Transition),
                 (widget.Styles.Exists(static style => style.Tracking.IsSome || style.Uppercase.Exists(static held => held)), WidgetNeeds.KernedText))

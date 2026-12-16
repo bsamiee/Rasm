@@ -203,7 +203,7 @@ auto lettered(const Ruler_context& context, const rasm_rhino_graduation& graduat
     std::optional<std::function<ON_wString(const Major&)>> prepared;
     const auto written = [&](const Major& major) {
         const auto& write = prepared ? *prepared : prepared.emplace(tick_writer_of(rows, graduation, context.view.get().document));
-        return measure(write(major), rows, context.lettering, context.size, context.dpi);
+        return measure(std::array{Word{.text = write(major), .font = context.lettering.get().font}}, rows, context.lettering, context.size, context.dpi);
     };
     std::ranges::for_each(majors, [&](Major& major) {
         const auto found = std::ranges::lower_bound(held, major.value, {}, &Major::value);
@@ -349,7 +349,8 @@ auto ticks_of(const Ruler_context& context, const Ranking& ranking) -> std::vect
         }) | std::ranges::to<std::vector>();
     };
     std::vector<Tick> ticks = ranking.ticks.transform(graded).value_or(std::vector<Tick>{});
-    ticks.append_range(std::array{fixed(context.drawn.Min()), fixed(context.drawn.Max())} | std::views::filter(shown));
+    const std::array ends{fixed(context.drawn.Min()), fixed(context.drawn.Max())};
+    ticks.append_range(ends | std::views::take(magic_enum::enum_flags_test(ruler.flags, rasm_rhino_ruler_flags_open) ? 0 : std::ssize(ends)) | std::views::filter(shown));
     return first_turn_of(context.track, std::move(ticks))
            | std::views::chunk_by([](const Tick& left, const Tick& right) static { return equal(left.value, right.value); })
            | std::views::transform([](const auto& same) { return *std::ranges::max_element(same, {}, &Tick::fixed); })
@@ -485,34 +486,32 @@ auto marks_of(const Reader& reader, std::uint32_t primitive, const View& view, c
     return built.marks.key == key ? built.marks : remarked();
 }
 
-auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view, const std::optional<Grip>& grip) -> std::optional<Margin> {
+auto margin_of(const Reader& reader, std::uint32_t primitive, const View& view) -> std::optional<Margin> {
     const Primitive_cache& built = reader.cache(primitive);
     const ON_Xform& model = reader.placement().frame.sized;
     const auto beside = [&](const rasm_rhino_ruler& ruler) {
         const View placed = view_in(view, view.device * model, model);
         const ON_Curve& curve = *built.strokes.front().curve;
         double parameter = ON_UNSET_VALUE;
-        const bool found = grip ? curve.GetClosestPoint(reader.placement().frame.inverse * grip->point, &parameter) : curve.GetNormalizedArcLengthPoint(0.5, &parameter);
-        return across_of(curve, ruler, placed, found ? parameter : ON_UNSET_VALUE)
-            .and_then([&](const Ruler_frame& across) { return grip && flat_of(view, grip->point).DistanceTo(across.screen) > grip->radius ? std::nullopt : std::optional{across}; })
-            .transform([&](const Ruler_frame& across) {
-                const ON_2dPoint at{across.screen};
-                const ON_2dVector outward = outward_of(across, label_direction_of(ruler, placed, across));
-                const ON_2dVector along{outward.y, -outward.x};
-                const Margin labeled{
-                    .at = at, .outward = outward, .extent = ON_Interval::EmptyInterval, .reach = std::ranges::fold_left(built.marks.labels | std::views::transform(&Mark::reach), 0.0, std::ranges::max)
-                };
-                auto segments = built.marks.lines | std::views::transform([&placed](const ON_Line& tick) {
-                    const ON_2dPoint base = flat_of(placed, tick.from);
-                    const ON_2dPoint tip = flat_of(placed, tick.to);
-                    return base.IsValid() && tip.IsValid() ? std::optional{ON_Line{base, tip}} : std::nullopt;
-                }) | std::views::join;
-                return std::ranges::fold_left(segments, labeled, [&](Margin held, const ON_Line& tick) {
-                    held.extent.Union((tick.from - at) * along);
-                    held.reach = std::max(held.reach, ON_2dVector{tick.Direction()} * outward);
-                    return held;
-                });
+        const bool found = curve.GetNormalizedArcLengthPoint(0.5, &parameter);
+        return across_of(curve, ruler, placed, found ? parameter : ON_UNSET_VALUE).transform([&](const Ruler_frame& across) {
+            const ON_2dPoint at{across.screen};
+            const ON_2dVector outward = outward_of(across, label_direction_of(ruler, placed, across));
+            const ON_2dVector along{outward.y, -outward.x};
+            const Margin labeled{
+                .at = at, .outward = outward, .extent = ON_Interval::EmptyInterval, .reach = std::ranges::fold_left(built.marks.labels | std::views::transform(&Mark::reach), 0.0, std::ranges::max)
+            };
+            auto segments = built.marks.lines | std::views::transform([&placed](const ON_Line& tick) {
+                const ON_2dPoint base = flat_of(placed, tick.from);
+                const ON_2dPoint tip = flat_of(placed, tick.to);
+                return base.IsValid() && tip.IsValid() ? std::optional{ON_Line{base, tip}} : std::nullopt;
+            }) | std::views::join;
+            return std::ranges::fold_left(segments, labeled, [&](Margin held, const ON_Line& tick) {
+                held.extent.Union((tick.from - at) * along);
+                held.reach = std::max(held.reach, ON_2dVector{tick.Direction()} * outward);
+                return held;
             });
+        });
     };
     return (!built.strokes.empty() && !built.marks.lines.empty() ? as<rasm_rhino_ruler>(reader.rows().primitives[primitive]) : std::nullopt).and_then(beside);
 }

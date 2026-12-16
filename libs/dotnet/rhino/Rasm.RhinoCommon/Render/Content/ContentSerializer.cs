@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Rasm.Data.Files;
@@ -19,7 +18,14 @@ public sealed record ContentSerializer(FileExtension FileExtension, RenderConten
     public Option<Func<FilePath, RenderContent, Option<CreatePreviewEventArgs>, IO<Unit>>> Write { get; init; }
     public Option<Func<FilePath, RenderContentKind, Option<RhinoDoc>, Seq<Func<RenderContent?>>>> Load { get; init; }
 
-    public IO<Unit> Register => IO.lift(() => new DefinedContentSerializer(this)).Bind(static serializer => serializer.Registered);
+    public unsafe IO<Unit> Register
+        => (from plugIn in IO.lift(static () => Session.PlugIn)
+            from taken in iff(
+                IO.lift(static () => Native.Available),
+                IO.lift(() => Native.Value<bool>(FileExtension, registered => Native.Sent(FileExtension.To()[1..], suffix => HostNative.rasm_rhino_content_serializer_read(suffix, registered)))).OnMainThread,
+                IO.pure(value: false)).As()
+            from free in IO.lift(() => Fault.Unless(!taken, RhinoReason.Repeated, FileExtension))
+            select plugIn).Bind(plugIn => Products.Accepted(() => new DefinedContentSerializer(this).RegisterSerializer(plugIn.Id)));
 
     internal RenderContentSerializer Serializer => new DefinedContentSerializer(this);
 }
@@ -51,16 +57,6 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
 internal sealed class DefinedContentSerializer(ContentSerializer row)
     : RenderContentSerializer(row.FileExtension.To()[1..], row.ContentKind, row.Read.IsSome, row.Write.IsSome) {
 
-    // --- [REGISTRATION]
-
-    public IO<Unit> Registered
-        => IO.lift(static () => Session.PlugIn).Bind(plugIn => Products.Accepted(() => RegisterSerializer(plugIn.Id)))
-            .Catch(error => IO.lift(() => Destroy(this)) >> IO.fail<Unit>(error))
-            .As();
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern void Destroy(RenderContentSerializer serializer);
-
     // --- [DESCRIPTIONS]
 
     public override string EnglishDescription => row.EnglishDescription;
@@ -71,7 +67,7 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
 
     public override RenderContent? Read(string pathToFile)
         => Session.Run(row.Read.Traverse(read => OnFile(pathToFile, RhinoReason.Unreadable, file => Products.Transfer(() => read(file), static created =>
-                IO.lift(() => Fault.Unless(Contents.RuntimeSerialNumber(created) > 0, RhinoReason.Invalid, created.Id)).Bind(_ => Contents.Kept(created))))).As())
+                IO.lift(() => Fault.Unless(Contents.Custom(created), RhinoReason.Invalid, created.Id)).Bind(_ => Contents.Kept(created))))).As())
             .IfFail(Option<RenderContent>.None)
             .ValueUnsafe();
 

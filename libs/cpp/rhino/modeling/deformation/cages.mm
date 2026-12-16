@@ -1,7 +1,6 @@
 #include "rhino/modeling/deformation/cages.h"
 
 #include <magic_enum/magic_enum.hpp>
-#include <stdckdint.h>
 
 #include <algorithm>
 #include <array>
@@ -54,11 +53,7 @@ struct Lattice {
 
 auto counts_of(const ON_NurbsCage& cage) -> std::array<int, 3> { return {cage.CVCount(0), cage.CVCount(1), cage.CVCount(2)}; }
 
-auto capacity_of(std::array<int, 3> counts) -> std::expected<int, values::Rhino_error> {
-    int capacity{coordinates_per_point};
-    return ckd_mul(&capacity, capacity, counts[0]) || ckd_mul(&capacity, capacity, counts[1]) || ckd_mul(&capacity, capacity, counts[2]) ? std::unexpected{values::Rhino_error::out_of_range}
-                                                                                                                                         : std::expected<int, values::Rhino_error>{capacity};
-}
+auto capacity_of(std::array<int, 3> counts) -> std::expected<int, values::Rhino_error> { return values::product_of(counts, int{coordinates_per_point}); }
 
 auto knot_offsets(const rasm_rhino_cage& dimensions) -> std::array<std::size_t, axes.size() + 1U> {
     const auto knots = [&dimensions](std::size_t axis) { return static_cast<std::size_t>(ON_KnotCount(std::span{dimensions.order}[axis], std::span{dimensions.cv_count}[axis])); };

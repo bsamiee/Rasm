@@ -106,6 +106,12 @@ public static class PluginShell {
     // --- [REGISTRATION]
 
     internal static Seq<Fin<Type>> Registered(Seq<Hosted> hosted) {
+        Seq<Fin<Type>> data = hosted
+            .Choose(static row => row switch {
+                Hosted.Data held => Some(Refused(held.Marker, held.Registered.RunSafe().Bind(static made => Stored(made.Host, Some(made.Id))))),
+                Hosted.Plugin or Hosted.Object => Option<Fin<Type>>.None,
+            })
+            .Strict();
         Seq<(Type Marker, Fin<(ObjectDefinition Definition, Type Host)> Hosted)> objects = hosted
             .Choose(static row => row switch {
                 Hosted.Object held => Some((held.Marker, Hosted: held.Host().Bind(static made => Stored(made.Host, Some(made.Definition.Id)).Map(host => (made.Definition, host))))),
@@ -113,10 +119,7 @@ public static class PluginShell {
             })
             .Strict();
         return (Seq(Shared(typeof(WidgetPose)), Shared(typeof(GestureAction)))
-                + hosted.Choose(static row => row switch {
-                    Hosted.Data held => Some(Refused(held.Marker, held.Registered.RunSafe().Bind(static made => Stored(made.Host, Some(made.Id))))),
-                    Hosted.Plugin or Hosted.Object => Option<Fin<Type>>.None,
-                })
+                + data
                 + objects.Map(static row => Refused(row.Marker, row.Hosted.Map(static made => made.Host)))
                 + objects.Choose(static row => row.Hosted.ToOption().Map(made => Refused(row.Marker, Formed(made.Definition, made.Host)))))
             .Strict();

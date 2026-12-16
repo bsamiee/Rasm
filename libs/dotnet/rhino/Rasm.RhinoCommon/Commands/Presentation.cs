@@ -44,6 +44,8 @@ public sealed record Presentation(string Name) {
 
     public Option<IconResource> Drawn => Icon.Filter(_ => Shown != ButtonDisplay.Text);
 
+    internal IO<Option<System.Drawing.Bitmap>> Raster(System.Drawing.Size pixels) => Drawn.Traverse(icon => Icons.Raster(icon, pixels)).As();
+
     public bool Labeled => Shown.Exists(static display => display != ButtonDisplay.Icon);
 
     public string Text => LocalText.Of(Caption).Local;

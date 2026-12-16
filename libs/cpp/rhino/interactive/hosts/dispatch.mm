@@ -27,7 +27,7 @@ State::State(const ON_UUID& product, std::shared_ptr<viewport::State> viewport, 
     : widgets{std::make_shared<hosts::Widgets>(product)},
       grips{std::make_shared<hosts::Grips>(product)},
       scene{std::make_shared<scene::Scene>(std::move(viewport), first_pool, first_pool + 1U)},
-      overlays{std::make_unique<hosts::Overlays>()},
+      overlays{std::make_shared<hosts::Overlays>()},
       filters{std::make_unique<picks::Pick_filters>(first_pool + 2U)} {}
 
 State::~State() = default;

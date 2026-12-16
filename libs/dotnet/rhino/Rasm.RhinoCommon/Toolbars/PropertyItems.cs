@@ -11,12 +11,14 @@ namespace Rasm.RhinoCommon.Toolbars;
 [SmartEnum]
 public sealed partial class ItemArrangement {
     public static readonly ItemArrangement Buttons = new(static (_, rows) => Clusters(rows).Map(static cluster => cluster.Runs.Map<CommandItem<Macro>>(static run => run)));
-    public static readonly ItemArrangement Flyout = new(static (whole, rows) => [[new CommandItem<Macro>.Choice(whole, rows.Map(static row => row.Run))]]);
+    public static readonly ItemArrangement Flyout = new(static (whole, rows) => [[new CommandItem<Macro>.Choice(whole.Presentation, rows.Map(static row => row.Run))]]);
     public static readonly ItemArrangement FlyoutPerGroup = new(static (whole, rows) =>
-        [Clusters(rows).Map<CommandItem<Macro>>(cluster => new CommandItem<Macro>.Choice(cluster.Group.IfNone(whole), cluster.Runs))]);
+        [Clusters(rows).Map<CommandItem<Macro>>(cluster => new CommandItem<Macro>.Choice(cluster.Group.IfNone(whole.Presentation), cluster.Runs))]);
+    public static readonly ItemArrangement FlyoutUnderCommand = new(static (whole, rows) =>
+        [[new CommandItem<Macro>.Menu(whole.Presentation, Clusters(rows).Map(static cluster => cluster.Runs.Map<CommandItem<Macro>>(static run => run))) { Primary = Some(whole) }]]);
 
     [UseDelegateFromConstructor]
-    internal partial Seq<Seq<CommandItem<Macro>>> Arranged(Presentation whole, Seq<(Option<Presentation> Group, CommandItem<Macro>.Run Run)> rows);
+    internal partial Seq<Seq<CommandItem<Macro>>> Arranged(CommandItem<Macro>.Run whole, Seq<(Option<Presentation> Group, CommandItem<Macro>.Run Run)> rows);
 
     private static Seq<(Option<Presentation> Group, Seq<CommandItem<Macro>.Run> Runs)> Clusters(Seq<(Option<Presentation> Group, CommandItem<Macro>.Run Run)> rows)
         => toSeq(rows.GroupBy(static row => row.Group).Select(static cluster => (cluster.Key, toSeq(cluster.Select(static row => row.Run)).Strict())));
@@ -31,22 +33,22 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
     public Func<T, Presentation> Presented { get; init; } = value => new((StateShape.Of<T>(), value) switch {
         (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
         (_, bool) => Property.Name,
-        (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
+        (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
     });
     public Func<T, Option<Presentation>> Grouped { get; init; } = static _ => None;
+    public Presentation Whole { get; init; } = new($"{Command.EnglishName}.{Property.Key.Identifier}") { Caption = Property.Name, Help = Property.Help };
+    public Func<Presentation, Seq<string>, string> AlternateHelp { get; init; } = static (shown, effects) => string.Join(", ", shown.Help.IfNone(shown.Caption).Cons(effects));
     public Func<Macro, Macro> Shaped { get; init; } = static macro => macro;
 
     public Seq<Seq<CommandItem<Macro>>> Groups
-        => Arrangement.Arranged(
-            new Presentation($"{Command.EnglishName}.{Property.Key.Identifier}") { Caption = Property.Name, Help = Property.Help },
-            Values.Map(value => (Grouped(value), Run(Presented(value), Fixed.Add(Property.To(value))))));
+        => Arrangement.Arranged(Run(Whole, Fixed), Values.Map(value => (Grouped(value), Run(Presented(value), Fixed.Add(Property.To(value))))));
 
     private Seq<T> Values
         => (Stops, StateShape.Of<T>()) switch {
             ( { IsEmpty: false }, _) => Stops,
             (_, StateShape.Choice { Items: var items }) => items.Choose(static item => item.Item is T value ? Some(value) : None),
             (_, StateShape.Cases { Instances: var instances }) => instances.Choose(static item => item is T value ? Some(value) : None),
-            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe) => Seq<object>(value: true).Choose(static flag => flag is T on ? Some(on) : None),
+            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe) => Seq<object>(value: true).Choose(static flag => flag is T on ? Some(on) : None),
         };
 
     private Option<Seq<Assignment<TState>>> Alternates
@@ -57,12 +59,10 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
         };
 
     private CommandItem<Macro>.Run Run(Presentation presented, Seq<Assignment<TState>> assigned)
-        => new(presented with {
-            Help = Alternates.Bind(alternates => alternates.Traverse(static assignment => assignment.Step.Text).As().ToOption())
-                .Map(steps => string.Join(Environment.NewLine, Seq(presented.Help.IfNone(presented.Caption)) + steps))
-                || presented.Help,
-        }, Scripted(assigned)) {
-            Alternate = Alternates.Map(alternates => new CommandItem<Macro>.Run(presented, Scripted(assigned + alternates))),
+        => new(presented, Scripted(assigned)) {
+            Alternate = Alternates.Map(alternates => new CommandItem<Macro>.Run(
+                presented with { Help = AlternateHelp(presented, alternates.Map(static assignment => assignment.Effect)) },
+                Scripted(assigned + alternates))),
             Marked = Marks.Map(marks => new ItemRule(_ => marks.Read.Map(state => assigned.ForAll(assignment => assignment.Holds(state)))) { Menus = true }),
         };
 

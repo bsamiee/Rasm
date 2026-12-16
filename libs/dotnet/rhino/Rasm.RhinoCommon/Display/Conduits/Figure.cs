@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Display.Analysis;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -258,22 +257,19 @@ public closed record Figure {
     private static unsafe Fin<Unit> Previewed(
         DisplayPipeline pipeline, Option<GeometryBase> geometry, Option<MeshingParameters> meshing, rasm_rhino_object owner, Color color,
         (rasm_rhino_preview_kind Kind, rasm_rhino_preview_data Data) row)
-        => Native.Value<Unit>(row.Kind, _ => {
+        => Native.Value<Unit>(row.Kind, _ => Native.Sent(meshing.Map(Native.Meshing), fields => {
             rasm_rhino_preview preview = new() {
                 geometry = (void*)geometry.Map(Interop.NativeGeometryConstPointer).IfNone(nint.Zero),
-                mesh_parameters = (void*)meshing.Map(MeshingPointer).IfNone(nint.Zero),
+                mesh_parameters = fields,
                 @object = owner,
                 color = Native.Argb(color),
                 kind = row.Kind,
                 data = row.Data,
             };
             return HostNative.rasm_rhino_preview_draw((void*)Interop.NativeNonConstPointer(pipeline), &preview);
-        }, [pipeline, .. geometry.ToSeq(), .. meshing.ToSeq()]);
+        }), [pipeline, .. geometry.ToSeq(), .. meshing.ToSeq()]);
 
     private static bool Linear(ColorGradient gradient) => gradient.GradientType is GradientType.Linear or GradientType.LinearDisabled;
 
     private static Fin<Unit> Drew(Action draw) => Try.lift(fun(draw)).Run();
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    private static extern nint MeshingPointer(MeshingParameters parameters);
 }

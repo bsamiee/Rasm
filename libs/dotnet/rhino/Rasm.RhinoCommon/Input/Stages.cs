@@ -51,7 +51,7 @@ public sealed record Stages<TState, T>(TState Start, Func<TState, Prompt<StageSt
                 ([], []) => asked.Options,
                 (var properties, var commands) => Some(new PromptOptions<StageStep<TState, T>> {
                     Rows = asked.Options.ToSeq().Bind(static held => held.Rows)
-                        + PromptOptions.Of<TState, StageStep<TState, T>>(properties, current, commit => Changed(current, commit), commands).Rows,
+                        + PromptOptions.Of(properties, current, commit => Changed(current, commit), commands).Rows,
                 }),
             },
             Accepts = asked.Accepts with {

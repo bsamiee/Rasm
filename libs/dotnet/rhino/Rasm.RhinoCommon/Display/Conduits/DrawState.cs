@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -28,7 +27,7 @@ public closed record DrawState {
     public sealed record BackBuffer : DrawState;
     public sealed record ColorLocked : DrawState;
     public sealed record Attributes(Seq<Step<DisplayPipelineAttributes>> Steps) : DrawState;
-    public sealed record Nested(DrawFrameStages Stages, Option<DisplayPipelineAttributes> Display = default) : DrawState {
+    public sealed record Nested(DrawFrameStages Stages, Option<Guid> Mode = default) : DrawState {
         public int Level { get; init; } = 1;
         public bool Active { get; init; }
     }
@@ -89,17 +88,17 @@ public closed record DrawState {
             BackBuffer => new FrameState { Flags = rasm_rhino_frame_push_flags.saves_back_buffer },
             ColorLocked => new FrameState { Flags = rasm_rhino_frame_push_flags.disables_color_write },
             Attributes { Steps: var steps } => new FrameState { Steps = steps, Flags = rasm_rhino_frame_push_flags.saves_attributes },
-            Nested nested => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) => pipeline => Framed(pipeline, nested, new() {
+            Nested nested => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) => pipeline => Native.Sent(nested.Mode, mode => Framed(pipeline, nested, new() {
                 kind = rasm_rhino_frame_scope_kind.nested,
                 data = new() {
                     nested = new() {
-                        attributes = (void*)nested.Display.Map(AttributesPointer).IfNone(nint.Zero),
+                        mode = mode,
                         channels = (uint)nested.Stages,
                         level = nested.Level,
                         active = nested.Active,
                     },
                 },
-            }, body)),
+            }, body))),
             Captured { Destination: var destination } => Right(Func<DisplayPipeline, Fin<Unit>> (Func<DisplayPipeline, Fin<Unit>> body) => pipeline => Framed(pipeline, destination, new() {
                 kind = rasm_rhino_frame_scope_kind.captured,
                 data = new() { captured = (void*)Interop.NativeNonConstPointer(destination) },
@@ -162,7 +161,4 @@ public closed record DrawState {
                     inner => body(inner).Bind(drawn => Try.lift(fun(inner.Flush)).Run().Map(_ => drawn)),
                     () => Native.Value<Unit>(subject, _ => HostNative.rasm_rhino_frame_pop((void*)Interop.NativeNonConstPointer(pipeline), (rasm_rhino_prior_frame*)prior), pipeline)))
             : Fault.Of(RhinoReason.Unavailable, subject);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    internal static extern nint AttributesPointer(DisplayPipelineAttributes attributes);
 }

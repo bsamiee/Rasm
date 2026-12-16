@@ -5,6 +5,7 @@
 #import <AppKit/NSText.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <expected>
@@ -55,8 +56,8 @@ auto document_of(const Entry& entry) -> std::optional<CRhinoDoc&> { return value
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-Entry::Entry(std::weak_ptr<Overlay> overlay, Part part, std::uint32_t written) noexcept
-    : target_{part}, component_{written}, overlay_{std::move(overlay)} {}
+Entry::Entry(std::weak_ptr<Overlay> overlay, Part part, gestures::Hold held, std::uint32_t written) noexcept
+    : target_{part}, held_{std::move(held)}, component_{written}, overlay_{std::move(overlay)} {}
 
 Entry::~Entry() = default;
 
@@ -91,54 +92,66 @@ auto Entry::refused_plate(CRhinoDisplayPipeline& pipeline, scene::Clock::time_po
             const scene::Look look = scene::look_with(reader, held.row.get().readout_style, rasm_rhino_style_state_faulted, now);
             const double dpi = scene::dpi_of(pipeline);
             const ON_4fRect box = ComputedRect(&pipeline, false);
-            const scene::Run run = scene::measure(refusal_, *held.rows, look.row, look.font_size, dpi);
+            const scene::Run run = scene::measure(std::array{scene::Word{.text = refusal_, .font = look.row.get().font}}, *held.rows, look.row, look.font_size, dpi);
             const ON_2dPoint at{static_cast<double>(box.left), static_cast<double>(box.bottom) + (look.row.get().gap * dpi) + run.max.y};
             scene::label(pipeline, run, scene::anchor_of(run, at, 0.0, look.row, dpi), look, false, *display->viewport);
     });
 }
 
-auto Entry::accept(Overlay& overlay, scene::Clock::time_point now) -> std::expected<void, ON_wString> {
-    const auto held = overlay.part_of(target_);
-    const auto parsed = [&](const Held_row<rasm_rhino_part>& row) -> std::expected<double, ON_wString> {
-        const scene::Rows& rows = *row.rows;
-        const rasm_rhino_component& stated = rows.components[component_];
-        const rasm_rhino_format& format = rows.formats[stated.format];
-        const std::optional<const CRhinoDoc&> document = document_of(*this);
-        const auto range = std::bit_cast<ON_Interval>(stated.range);
-        const auto inside = [&](double value) -> std::expected<double, ON_wString> {
-            return range.Includes(value) ? std::expected<double, ON_wString>{value}
-                                         : std::unexpected{ON_wString{L"Outside "} + scene::format(rows, format, range.Min(), document) + L" to " + scene::format(rows, format, range.Max(), document)};
+auto Entry::read() const -> std::expected<Reading, ON_wString> {
+    const scene::List& list = *held_->list;
+    const scene::Rows& rows = *list.rows;
+    const rasm_rhino_component& stated = rows.components[component_];
+    const rasm_rhino_format& format = rows.formats[stated.format];
+    const std::optional<const CRhinoDoc&> document = document_of(*this);
+    const ON_wString suffix = scene::text_of(rows, format.suffix);
+    const ON_wString typed = Text();
+    const bool share = values::view_of(typed).ends_with(L'%') && !values::view_of(suffix).ends_with(L'%');
+    const double whole = std::fabs(stated.whole) > 0.0 ? stated.whole : list.values[component_].initial;
+    const auto limited = [&](double value) {
+        const scene::Scale scale = scene::scale_of(stated);
+        const ON_Interval side = scale.side_of(value);
+        const double at = std::clamp(value, side.Min(), side.Max());
+        const bool low = scale.mirrored ? std::fabs(value) < std::fabs(at) : value < at;
+        const ON_wString reason = scene::text_of(rows, low ? stated.low_refusal : stated.high_refusal);
+        const auto shown = [&] { return scene::format(rows, format, at, document); };
+        const auto outside = [&] {
+            return reason.IsEmpty() ? ON_wString{L"Outside "} + scene::format(rows, format, side.Min(), document) + L" to " + scene::format(rows, format, side.Max(), document) : reason;
         };
-        const ON_wString suffix = scene::text_of(rows, format.suffix);
-        const ON_wString typed = Text();
-        const bool share = values::view_of(typed).ends_with(L'%') && !values::view_of(suffix).ends_with(L'%');
-        const ON_wString written = share ? typed.Left(typed.Length() - 1) : typed;
-        const double current = row.list->values[component_].current;
-        return scene::parse(rows, format, written, document)
-            .transform([&](double value) { return share ? current * value / 100.0 : value; })
-            .transform_error([](scene::Parse_error error) { return ON_wString{refusals.decode(error).value_or(refused)}; })
-            .and_then(inside);
+        return Reading{.value = value, .refusal = side.Includes(value) ? ON_wString::EmptyString : outside() + L"\nShown at " + shown() + L", Enter takes it"};
     };
-    const auto committed = [&](double value) -> std::expected<void, ON_wString> {
+    return scene::parse(rows, format, share ? typed.Left(typed.Length() - 1) : typed, document)
+        .transform([&](double value) { return limited(share ? whole * value / 100.0 : value); })
+        .transform_error([](scene::Parse_error error) { return ON_wString{refusals.decode(error).value_or(refused)}; });
+}
+
+auto Entry::refuse(ON_wString reason, scene::Clock::time_point now) -> void {
+    const bool changed = !std::exchange(refusal_, std::move(reason)).EqualOrdinal(refusal_, false);
+    changed ? restyle(now) : void();
+}
+
+auto Entry::accept(Overlay& overlay, scene::Clock::time_point now) -> bool {
+    const auto keep = [&](const Reading&) {
         return mouse_at(overlay, DocumentRuntimeSerialNumber())
-            .transform([&](const CRhinoMouseEventArgs& mouse) { return commit(overlay, mouse, target_.list, target_.part, component_, value, now); })
+            .transform([&](const CRhinoMouseEventArgs& mouse) { return run(overlay, mouse, Committing{.held = std::move(held_)}, now); })
             .value_or(std::expected<void, values::Rhino_error>{std::unexpect, values::Rhino_error::missing})
             .transform_error([](values::Rhino_error) { return ON_wString{refused}; });
     };
-    return (held ? parsed(*held) : std::expected<double, ON_wString>{std::unexpect, refused}).and_then(committed);
+    const auto offered = [&](Reading reading) -> std::expected<Reading, ON_wString> {
+        const bool takes = reading.refusal.IsEmpty() || std::exchange(asked_, true);
+        return takes ? std::expected<Reading, ON_wString>{std::move(reading)} : std::unexpected{std::move(reading.refusal)};
+    };
+    const auto kept = held_ ? read().and_then(offered).and_then(keep) : std::expected<void, ON_wString>{std::unexpect, refused};
+    refuse(kept ? ON_wString::EmptyString : kept.error(), now);
+    return kept.has_value();
 }
 
-auto Entry::step(Overlay& overlay, double steps, scene::Clock::time_point now) -> void {
-    std::ranges::for_each(overlay.part_of(target_), [&](const Held_row<rasm_rhino_part>& held) {
-        const scene::Rows& rows = *held.rows;
-        const rasm_rhino_format& format = rows.formats[rows.components[component_].format];
-        const std::optional<const CRhinoDoc&> document = document_of(*this);
-        const double base = scene::parse(rows, format, Text(), document).value_or(held.list->values[component_].current);
-        SetText(scene::format(rows, format, gestures::step_value(*held.list, component_, base, steps), document).Array());
-        SelectAll();
-        refusal_ = ON_wString::EmptyString;
-        restyle(now);
-    });
+auto Entry::step(double steps) -> void {
+    const scene::List& list = *held_->list;
+    const scene::Rows& rows = *list.rows;
+    const double base = read().transform([](const Reading& reading) static { return reading.value; }).value_or(list.values[component_].current);
+    SetText(scene::format(rows, rows.formats[rows.components[component_].format], gestures::step_value(list, component_, base, steps), document_of(*this)).Array());
+    SelectAll();
 }
 
 auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
@@ -151,14 +164,11 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
         const bool stepped = pressed == NSUpArrowFunctionKey || pressed == NSDownArrowFunctionKey;
         const bool walked = pressed == NSTabCharacter || pressed == NSBackTabCharacter;
         const auto finish = [&](Overlay& owner) {
-            const auto accepted = accept(owner, now);
-            refusal_ = accepted ? ON_wString::EmptyString : accepted.error();
-            restyle(now);
-            accepted ? end_entry(owner) : void();
+            accept(owner, now) ? end_entry(owner) : void();
             return true;
         };
-        const auto stepping = [&](Overlay& owner) {
-            step(owner, (pressed == NSUpArrowFunctionKey ? 1.0 : -1.0) * gestures::gear_of(gestures::modifiers()), now);
+        const auto stepping = [&] {
+            step((pressed == NSUpArrowFunctionKey ? 1.0 : -1.0) * gestures::gear_of(gestures::modifiers()));
             return true;
         };
         const auto walking = [&](Overlay& owner) {
@@ -168,7 +178,7 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
             const bool accepted = finish(owner) && refusal_.IsEmpty();
             return accepted && next && document ? enter_value(owner, *document, *next, std::nullopt, now) : true;
         };
-        return shown == nullptr ? CRhinoUserInterfaceTextBox::OnKeyDown(key, flags) : entered ? finish(*shown) : stepped ? stepping(*shown) : walked ? walking(*shown) : CRhinoUserInterfaceTextBox::OnKeyDown(key, flags);
+        return shown == nullptr ? CRhinoUserInterfaceTextBox::OnKeyDown(key, flags) : entered ? finish(*shown) : stepped && held_ ? stepping() : walked ? walking(*shown) : CRhinoUserInterfaceTextBox::OnKeyDown(key, flags);
     });
 }
 
@@ -176,8 +186,13 @@ auto Entry::OnTextChanged() -> void {
     const auto now = scene::Clock::now();
     values::contain([&] {
         CRhinoUserInterfaceTextBox::OnTextChanged();
-        const bool cleared = !std::exchange(refusal_, ON_wString::EmptyString).IsEmpty();
-        cleared ? restyle(now) : void();
+        const auto show = [&](gestures::Holding& held) {
+            const auto reading = read().value_or(Reading{.value = held.list->values[component_].initial});
+            asked_ = false;
+            refuse(reading.refusal, now);
+            return gestures::apply_move(held, component_, reading.value, now).transform([&held] { scene::redraw(*held.list); });
+        };
+        std::ranges::for_each(values::borrowed(held_.get()), show);
     });
 }
 
@@ -197,18 +212,11 @@ auto Entry::OnKeyboardFocusChanged(bool focused) -> void {
         const values::Protected_region region;
         const std::shared_ptr<Overlay> shown = overlay_.lock();
         const bool leaving = !focused && shown != nullptr && shown->entry.get() == this;
-        const auto changed = [&](Overlay& owner) {
-            return owner.part_of(target_)
-                .transform([&](const Held_row<rasm_rhino_part>& held) {
-                    const scene::Rows& rows = *held.rows;
-                    return !scene::format(rows, rows.formats[rows.components[component_].format], held.list->values[component_].current, document_of(*this)).EqualOrdinal(Text(), false);
-                })
-                .value_or(false);
-        };
+        const auto changed = [this](const gestures::Holding& held) { return !scene::equal(held.list->values[component_].current, held.list->values[component_].initial); };
         const auto leave = [&](Overlay& owner) {
-            const auto kept = changed(owner) ? accept(owner, now) : std::expected<void, ON_wString>{};
+            const bool kept = values::borrowed(held_.get()).transform(changed).value_or(false);
+            std::ranges::for_each(values::borrowed(kept ? &owner : nullptr), [&](Overlay& writing) { return accept(writing, now); });
             end_entry(owner);
-            refusal_ = kept ? ON_wString::EmptyString : kept.error();
         };
         leaving ? leave(*shown) : void();
     });
@@ -217,26 +225,37 @@ auto Entry::OnKeyboardFocusChanged(bool focused) -> void {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now) -> bool {
-    const auto open = [&](const Held_row<rasm_rhino_part>& held) {
-        const std::uint32_t written = held.row.get().step.first;
-        const scene::Rows& rows = *held.rows;
-        const ON_wString text = typed ? ON_wString{*typed, 1} : scene::format(rows, rows.formats[rows.components[written].format], held.list->values[written].current, document);
-        const auto made = std::make_shared<Entry>(overlay.weak_from_this(), part, written);
-        made->SetText(text.Array());
-        made->restyle(now);
+    const auto editable = [](const Held_row<rasm_rhino_part>& row) {
+        const rasm_rhino_range step = row.row.get().step;
+        return step.count != 0U && !row.list->pending && !scene::is_locked(*row.rows, step.first);
+    };
+    const auto pressed = [&](const Held_row<rasm_rhino_part>& row) {
+        const std::uint32_t serial = document.RuntimeSerialNumber();
+        return row.row.get().input.kind == rasm_rhino_input_kind_hold
+                   ? gestures::press(row.list, part.part, scene::viewless(*row.list, now).placements[part.part].frame.origin, serial, now)
+                   : gestures::press(row.list, std::array{row.row.get().step.first}, serial);
+    };
+    const auto open = [&](const Held_row<rasm_rhino_part>& row) {
+        const std::uint32_t written = row.row.get().step.first;
+        const ON_wString text =
+            typed ? ON_wString{*typed, 1} : scene::format(*row.rows, row.rows->formats[row.rows->components[written].format], row.list->values[written].current, document);
         end_entry(overlay);
-        const bool adopted = adopt(overlay.binding, made);
-        const auto focus = [&] {
-            overlay.entry = made;
-            made->TakeKeyboardFocus(&document);
-            typed ? made->SetSelection(text.Length(), 0) : made->SelectAll();
-        };
-        adopted ? focus() : void();
-        return adopted;
+        return pressed(row).transform([&](gestures::Hold held) {
+            const auto made = std::make_shared<Entry>(overlay.weak_from_this(), part, std::move(held), written);
+            const bool adopted = adopt(overlay.binding, made);
+            const auto focus = [&] {
+                overlay.entry = made;
+                made->SetText(text.Array());
+                made->restyle(now);
+                made->TakeKeyboardFocus(&document);
+                typed ? made->SetSelection(text.Length(), 0) : made->SelectAll();
+            };
+            adopted ? focus() : void();
+            return adopted;
+        }).value_or(false);
     };
     const auto held = overlay.part_of(part);
-    const auto editable = [&] { return held->row.get().step.count != 0U && !held->list->pending && !scene::is_locked(*held->rows, held->row.get().step.first); };
-    return held && editable() && open(*held);
+    return held && editable(*held) && open(*held);
 }
 
 auto end_entry(Overlay& overlay) -> void {

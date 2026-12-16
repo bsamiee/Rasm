@@ -164,7 +164,7 @@ TEST_CASE("Display ranges fit exactly through the last element and cannot wrap i
     auto list = scene.list();
     const std::array drags{[&] {
         rasm_rhino_drag drag{};
-        drag.snaps = {.first = first, .count = count};
+        drag.distance = {.first = first, .count = count};
         return drag;
     }()};
     bind(list, rasm_rhino_display_pool_drags, drags);
@@ -357,7 +357,7 @@ TEST_CASE("Shape sweep grid permits no lines or multiple lines but not one", "[u
 TEST_CASE("Ruler faces-plane orientation alone requires a valid plane", "[unit][rhino][lists]") {
     const auto [flags, plane, want] = GENERATE(table<rasm_rhino_ruler_flags, rasm_rhino_plane, std::expected<void, Rhino_error>>(
         {{rasm_rhino_ruler_flags_faces_normal, {}, {}}, {rasm_rhino_ruler_flags_faces_plane, xy, {}}, {rasm_rhino_ruler_flags_faces_plane, {}, std::unexpected{Rhino_error::invalid}}}));
-    CAPTURE(magic_enum::enum_name(flags), plane.xaxis.x);
+    CAPTURE(std::to_underlying(flags), plane.xaxis.x);
     const Scene scene{};
     auto list = scene.list();
     const std::array primitives{[&] {
@@ -583,7 +583,7 @@ TEST_CASE("A readout format index is required by value runs but not literal text
     CAPTURE(std::to_underlying(kind), format);
     const Scene scene{};
     auto list = scene.list();
-    const std::array runs{rasm_rhino_readout_run{.value = {}, .text = {.first = 0U, .count = 3U}, .format = format, .kind = kind}};
+    const std::array runs{rasm_rhino_readout_run{.value = {}, .unless = {}, .text = {.first = 0U, .count = 3U}, .font = {}, .format = format, .kind = kind}};
     bind(list, rasm_rhino_display_pool_readout_runs, runs);
     CHECK(decision(validate(list)) == want);
 }

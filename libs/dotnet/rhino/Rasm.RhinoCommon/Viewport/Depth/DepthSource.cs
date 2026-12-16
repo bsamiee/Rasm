@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -84,15 +83,18 @@ public closed record DepthSource {
 
     private static unsafe Fin<nint> Created(Computed computed)
         => Native.Value<nint>(typeof(Computed), scene => {
-            fixed (rasm_rhino_depth_object* objects = computed.Objects.Map(static entry => new rasm_rhino_depth_object {
-                geometry = (void*)Interop.NativeGeometryConstPointer(entry.Geometry),
-                mesh_parameters = (void*)entry.Mesh.Map(MeshPointer).IfNone(nint.Zero),
-                id = entry.Id,
-            }).AsSpan())
-            fixed (Plane* planes = computed.InwardClippingPlanes.AsSpan())
-                return HostNative.rasm_rhino_depth_scene_create(
-                    (void*)Interop.NativeNonConstPointer(computed.Projection), (uint)computed.Size.Width, (uint)computed.Size.Height,
-                    objects, (nuint)computed.Objects.Count, planes, (nuint)computed.InwardClippingPlanes.Count, (rasm_rhino_depth_scene**)scene);
+            fixed (rasm_rhino_mesh_parameters* meshing = computed.Objects.Map(static entry => entry.Mesh.Map(Native.Meshing).IfNone(default(rasm_rhino_mesh_parameters))).ToArray()) {
+                nint fields = (nint)meshing;
+                fixed (rasm_rhino_depth_object* objects = computed.Objects.Select((entry, index) => new rasm_rhino_depth_object {
+                    geometry = (void*)Interop.NativeGeometryConstPointer(entry.Geometry),
+                    mesh_parameters = entry.Mesh.IsSome ? (rasm_rhino_mesh_parameters*)fields + index : null,
+                    id = entry.Id,
+                }).ToArray())
+                fixed (Plane* planes = computed.InwardClippingPlanes.AsSpan())
+                    return HostNative.rasm_rhino_depth_scene_create(
+                        (void*)Interop.NativeNonConstPointer(computed.Projection), (uint)computed.Size.Width, (uint)computed.Size.Height,
+                        objects, (nuint)computed.Objects.Count, planes, (nuint)computed.InwardClippingPlanes.Count, (rasm_rhino_depth_scene**)scene);
+            }
         }, computed);
 
     private static IO<DepthContent> Rendered(nint scene, Computed computed)
@@ -132,7 +134,4 @@ public closed record DepthSource {
             { Hits: 0 } => None,
                     var (hits, near, far) => Some((hits, stored.Map(static extremes => extremes.Near).IfNone(near), stored.Map(static extremes => extremes.Far).IfNone(far))),
                 };
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    private static extern nint MeshPointer(MeshingParameters parameters);
 }

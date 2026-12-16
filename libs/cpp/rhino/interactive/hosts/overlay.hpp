@@ -6,6 +6,7 @@
 #include <expected>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <utility>
 #include <vector>
@@ -148,7 +149,7 @@ extern template class Defined_user_interface_object<CRhinoUserInterfaceObject>;
 
 class Entry final : public CRhinoUserInterfaceTextBox, public values::Protected_region::Retire_node {
 public:
-    Entry(std::weak_ptr<Overlay> overlay, Part part, std::uint32_t written) noexcept;
+    Entry(std::weak_ptr<Overlay> overlay, Part part, gestures::Hold held, std::uint32_t written) noexcept;
     Entry(Entry&&) = delete("an entry is a UI object Rhino holds at its address");
     auto operator=(Entry&&) -> Entry& = delete("an entry is a UI object Rhino holds at its address");
     ~Entry() override;
@@ -168,23 +169,34 @@ public:
     auto target() const noexcept -> Part { return target_; }
 
 private:
+    struct Reading {
+        double value;
+        ON_wString refusal{};
+    };
+
     auto refused_plate(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void;
 
-    auto accept(Overlay& overlay, scene::Clock::time_point now) -> std::expected<void, ON_wString>;
+    auto read() const -> std::expected<Reading, ON_wString>;
 
-    auto step(Overlay& overlay, double steps, scene::Clock::time_point now) -> void;
+    auto refuse(ON_wString reason, scene::Clock::time_point now) -> void;
+
+    auto accept(Overlay& overlay, scene::Clock::time_point now) -> bool;
+
+    auto step(double steps) -> void;
 
     Part target_;
+    gestures::Hold held_;
     std::uint32_t component_;
     std::weak_ptr<Overlay> overlay_;
     ON_wString refusal_;
+    bool asked_{};
 };
 
 // --- [OVERLAYS]
 
 class Overlay : public std::enable_shared_from_this<Overlay> {
 public:
-    Overlay(std::weak_ptr<scene::Scene> state, const Binding& bound, scene::Clock::time_point now) noexcept;
+    Overlay(std::weak_ptr<scene::Scene> state, std::weak_ptr<const Overlays> shown, const Binding& bound, scene::Clock::time_point now) noexcept;
     Overlay(Overlay&&) = delete("UI objects reach their overlay through a weak pointer");
     auto operator=(Overlay&&) -> Overlay& = delete("UI objects reach their overlay through a weak pointer");
     ~Overlay() noexcept;
@@ -205,6 +217,7 @@ public:
     }
 
     std::weak_ptr<scene::Scene> display;
+    std::weak_ptr<const Overlays> siblings;
     Binding binding;
     std::vector<std::shared_ptr<scene::List>> lists;
     std::vector<Target> targets;
@@ -237,7 +250,11 @@ private:
     gestures::Gestures gestures_;
 };
 
-struct Overlays {
+struct Overlays : std::enable_shared_from_this<Overlays> {
+    auto typing() const -> bool {
+        return std::ranges::any_of(overlays | std::views::transform(&std::weak_ptr<Overlay>::lock), [](const std::shared_ptr<Overlay>& held) { return held != nullptr && held->entry != nullptr; });
+    }
+
     std::vector<std::weak_ptr<Overlay>> overlays;
 };
 

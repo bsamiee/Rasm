@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Reflection;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -19,22 +20,21 @@ public sealed record PromptState(string Text, string Default, Seq<LocalizeString
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class CommandBody(CommandDefinition definition, PlugIn host) {
-    private readonly PlugIn _host = host;
-
-    public CommandBody(CommandDefinition definition) : this(definition, Session.PlugIn.ThrowIfFail()) { }
-
+internal sealed class CommandBody(CommandDefinition definition) {
     public CommandDefinition Definition { get; } = definition;
 
-    public Guid Id { get; } = Uuid.NewNameBased(host.Id, definition.EnglishName);
-
-    public string LocalName => Localization.LocalizeCommandName(Definition.EnglishName, _host);
+    public string LocalName => Session.PlugIn.Map(plugIn => Localization.LocalizeCommandName(Definition.EnglishName, plugIn)).IfFail(Definition.EnglishName);
 
     public string HelpUrl
-        => Conversions.Unset(Definition.Help.Map(static string (topic) => topic) || Optional(PlugIn.GetPlugInInfo(_host.Id)).Bind(static info => Conversions.Present(info.WebSite)));
+        => Conversions.Unset(Definition.Help.Map(static string (topic) => topic)
+            || Session.PlugIn.ToOption().Bind(static plugIn => Optional(PlugIn.GetPlugInInfo(plugIn.Id))).Bind(static info => Conversions.Present(info.WebSite)));
+
+    public Guid Id(Assembly assembly, Guid inherited)
+        => (Session.PlugIn.Map(static plugIn => plugIn.Id) | Conversions.Identified(assembly)).Map(owner => Uuid.NewNameBased(owner, Definition.EnglishName)).IfFail(inherited);
 
     public Unit Help()
-        => ignore(Session.Run(Definition.Help.Map(static topic => topic.Show).IfNone(() => Products.Accepted(() => _host.DisplayHelp(windowHandle: 0))), Definition.EnglishName));
+        => ignore(Session.Run(Definition.Help.Map(static topic => topic.Show)
+            .IfNone(static () => IO.lift(Session.PlugIn).Bind(static host => Products.Accepted(() => host.DisplayHelp(windowHandle: 0)))), Definition.EnglishName));
 
     public bool Replay(ReplayHistoryData data, Func<ReplayHistoryData, bool> inherited)
         => Session.Run(Definition.History.Map(history => history.Replay(data).Map(static _ => true)).IfNone(() => IO.lift(() => inherited(data))), Definition.EnglishName)
@@ -87,7 +87,7 @@ public static class ActiveCommands {
 public abstract class DocumentHost(CommandDefinition definition) : Command {
     private readonly CommandBody _body = new(definition);
 
-    public sealed override Guid Id => _body.Id;
+    public sealed override Guid Id => _body.Id(GetType().Assembly, base.Id);
 
     public sealed override string EnglishName => _body.Definition.EnglishName;
 
@@ -106,7 +106,7 @@ public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
     private readonly CommandBody _body = new(definition);
     private readonly Atom<(uint Of, SelectionAnswer Answer)> _last = Atom<(uint Of, SelectionAnswer Answer)>((0u, new SelectionAnswer.Skipped()));
 
-    public sealed override Guid Id => _body.Id;
+    public sealed override Guid Id => _body.Id(GetType().Assembly, base.Id);
 
     public sealed override string EnglishName => _body.Definition.EnglishName;
 
@@ -139,7 +139,7 @@ public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
 public abstract class TransformationHost(CommandDefinition definition) : TransformCommand {
     private readonly CommandBody _body = new(definition);
 
-    public sealed override Guid Id => _body.Id;
+    public sealed override Guid Id => _body.Id(GetType().Assembly, base.Id);
 
     public sealed override string EnglishName => _body.Definition.EnglishName;
 

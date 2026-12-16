@@ -2,12 +2,16 @@ using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
+using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record ReadoutRun {
+    public Scalar When { get; init; } = 1d;
+    public Option<Font.FontWeight> Weight { get; init; }
+
     public sealed record Text(string Content) : ReadoutRun;
 
     public sealed record Value(Scalar Of, ReadoutFormat Format) : ReadoutRun;
@@ -16,11 +20,21 @@ public closed record ReadoutRun {
 }
 
 public sealed record Readout(params Seq<ReadoutRun> Runs) {
+    private static readonly ReadoutFormat s_length = Scale.Length.Dimension;
+
     public static Readout Of(ReadoutText text) => new(text.Runs);
+
+    public static Readout Length(Scalar value) => new(new ReadoutRun.Value(value, s_length));
 
     public static implicit operator Readout(string text) => new(new ReadoutRun.Text(text));
 
     public static implicit operator Readout(Bound value) => Of($"{value}");
+
+    public static Readout operator +(Readout left, Readout right) => new(left.Runs + right.Runs);
+
+    public Readout Shown(Scalar when) => new(Runs.Map(run => run with { When = run.When * when }).Strict());
+
+    public Readout Weighted(Font.FontWeight weight) => new(Runs.Map(run => run with { Weight = weight }).Strict());
 }
 
 [InterpolatedStringHandler]
@@ -40,13 +54,17 @@ public ref struct ReadoutText {
             .Map(codec => codec.Formats(value).Map((format, index) => (ReadoutRun)new ReadoutRun.Value(value.Number(index), format)).Intersperse(s_comma))
             .IfFail(_ => value.Text.Map<ReadoutRun>(static text => new ReadoutRun.Text(text)).ToSeq());
 
+    public void AppendFormatted(string text) => AppendLiteral(text);
+
+    public void AppendFormatted(Readout value) => Runs += value.Runs;
+
     public void AppendFormatted(Scalar value) => Runs = Runs.Add(new ReadoutRun.Value(value, FormatOf(value).IfNone(s_plain)));
 
     private static Option<ReadoutFormat> FormatOf(Scalar scalar)
         => scalar switch {
             Scalar.Read { Of: var bound, Component: var component } => BoundComponents.For(bound).ToOption().Bind(codec => codec.Formats(bound).At(component)),
             Scalar.Applied { Left: var left, Right: var right } => FormatOf(left) || FormatOf(right),
-            Scalar.Constant or Scalar.Placed or Scalar.State or Scalar.Uniform => None,
+            Scalar.Constant or Scalar.Placed or Scalar.PointAt or Scalar.State or Scalar.Uniform => None,
         };
 }
 

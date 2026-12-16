@@ -18,6 +18,7 @@ namespace Rasm.RhinoCommon.Settings;
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [ValidationError<Fault<RhinoReason>>]
 public sealed partial class PresetName {
+    [MethodShape]
     public static Fin<PresetName> Validated(string value) => TryCreate(value, out PresetName? name, out Fault<RhinoReason>? fault) ? name : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)

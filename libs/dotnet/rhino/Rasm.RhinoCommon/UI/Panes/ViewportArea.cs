@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
 using ObjCRuntime;
@@ -20,7 +21,7 @@ namespace Rasm.RhinoCommon.UI.Panes;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class ViewportArea : IDisposable {
+internal sealed partial class ViewportArea : IDisposable {
 
     // --- [STATE]
 
@@ -28,6 +29,11 @@ internal sealed class ViewportArea : IDisposable {
         internal HashMap<Key, (Unicolour Darkest, Unicolour Lightest)> Beneath { get; init; }
         internal Seq<StageRegion> Regions { get; init; }
         internal bool Moving { get; init; }
+        internal Option<EnvIO> Owned { get; init; }
+    }
+
+    private enum GET_ANCESTOR_FLAGS : uint {
+        GA_ROOT = 2,
     }
 
     private static readonly (Unicolour Darkest, Unicolour Lightest) s_unread = (RhinoAppearance.Tone(System.Drawing.Color.Black), RhinoAppearance.Tone(System.Drawing.Color.White));
@@ -55,7 +61,7 @@ internal sealed class ViewportArea : IDisposable {
            from watched in IO.lift(() => area.Watches.Run(area._watched))
            select area;
 
-    public void Dispose() => Seq<IDisposable>(_watched, Frames).Iter(static held => held.Dispose());
+    public void Dispose() => (_held.Value.Owned.Map(static held => (IDisposable)held).ToSeq() + Seq<IDisposable>(_watched, Frames)).Iter(static held => held.Dispose());
 
     // --- [STAGE]
 
@@ -93,7 +99,7 @@ internal sealed class ViewportArea : IDisposable {
     // --- [COVERS]
 
     private IO<Unit> Covered
-        => from views in IO.lift(() => toSeq(_doc.Views.GetViewList(ViewTypeFilter.All)).Filter(view => !view.Floating && _viewports(view))
+        => from views in IO.lift(() => toSeq(_doc.Views.GetViewList(ViewTypeFilter.All)).Filter(_viewports)
                .Map(view => (Key: (Key)new Key.Ordinal(view.RuntimeSerialNumber), Seat: (View: view, Content: Content(view))))
                .Strict())
            let held = toHashMap(views)
@@ -102,16 +108,36 @@ internal sealed class ViewportArea : IDisposable {
            from kept in _held.SwapIO(prior => prior with { Views = held, Beneath = beneath, Moving = moving })
            from covered in _host switch {
                PaneHost.AppKit appKit when OperatingSystem.IsMacOS() => Covering(appKit.Host, held),
-               PaneHost.Raster raster => raster.Host.Cover(RhinoEtoApp.MainWindowForDocument(_doc), held.Map(static seat => Logical(seat.View.ScreenRectangle))),
+               PaneHost.Raster raster => Owning(raster.Host, held),
                PaneHost.AppKit => unitIO,
            }
            select unit;
 
+    private IO<Unit> Owning(RasterPaneHost host, HashMap<Key, (RhinoView View, Option<nint> Content)> views)
+        => from main in IO.lift(() => RhinoEtoApp.MainWindowForDocument(_doc))
+           let regions = views.Map(seat => (Owner: OperatingSystem.IsWindows() && seat.View.Floating ? Root(main, seat.View) : main, Frame: Logical(seat.View.ScreenRectangle)))
+           from watched in when(OperatingSystem.IsWindows(), Windowed(toSeq(regions.Values).Map(static region => region.Owner).Add(main))).As()
+           from covered in host.Cover(main, regions)
+           select unit;
+
+    private IO<Unit> Windowed(Seq<Eto.Forms.Window> owners)
+        => from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
+           from prior in _held.ValueIO
+           from kept in _held.SwapIO(held => held with { Owned = Some(scope) })
+           from released in IO.lift(() => prior.Owned.Iter(static held => held.Dispose()))
+           from watched in IO.lift(() => Monoid.combine(toSeq(owners.DistinctBy(static owner => owner.NativeHandle)).Map(static owner =>
+                   HostEvent.Of<EventArgs>(handler => owner.LocationChanged += handler, handler => owner.LocationChanged -= handler).Signal
+                   + HostEvent.Of<EventArgs>(handler => owner.SizeChanged += handler, handler => owner.SizeChanged -= handler).Signal))
+               .Within(_ => Covered, Delivery.Posted)
+               .Run(scope))
+           select unit;
+
     private IO<Unit> Watches
         => from viewed in (Viewed(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
-                   + Viewed(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
+                   + Viewed(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler)
+                   + Viewed(static handler => RhinoView.Modified += handler, static handler => RhinoView.Modified -= handler))
                .Within(_ => Covered, Delivery.Posted)
-           from moved in when(OperatingSystem.IsWindows(), Windowed).As()
+           from activated in Viewed(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Within(_ => Restaged, Delivery.Posted)
            from shaded in HostEvent.Of<DisplayModeChangedEventArgs>(static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
                .Choose(args => Optional(args.Viewport).Bind(viewport => Optional(viewport.ParentView)).Bind(view => Of(view).Map(key => (Key: key, View: view))))
                .Within(seat => IO.lift(() => Shades(seat.View)).Bind(shades => _held.SwapIO(prior => prior with { Beneath = prior.Beneath.AddOrUpdate(seat.Key, shades) })).Bind(_ => Restaged))
@@ -119,14 +145,6 @@ internal sealed class ViewportArea : IDisposable {
                .Choose(args => Optional(args.Viewport.ParentView).Bind(Of))
                .Choose(_ => Some(_held.Value.Views.Exists(static (_, seat) => seat.View.InDynamicViewChange)).Filter(moving => moving != _held.Value.Moving))
                .Within(moving => _held.SwapIO(prior => prior with { Moving = moving }).Bind(_ => Restaged))
-           select unit;
-
-    private IO<Unit> Windowed
-        => from window in IO.lift(() => RhinoEtoApp.MainWindowForDocument(_doc))
-           from placed in (HostEvent.Of<EventArgs>(handler => window.LocationChanged += handler, handler => window.LocationChanged -= handler).Signal
-                   + HostEvent.Of<EventArgs>(handler => window.SizeChanged += handler, handler => window.SizeChanged -= handler).Signal
-                   + Viewed(static handler => RhinoView.Modified += handler, static handler => RhinoView.Modified -= handler).Signal)
-               .Within(_ => Covered, Delivery.Posted)
            select unit;
 
     private IO<Unit> Restaged => _host.Hosted.Stage.Bind(Staged).Bind(stage => _sent(new HostSignal.Staged(stage))).Map(static _ => unit);
@@ -145,7 +163,20 @@ internal sealed class ViewportArea : IDisposable {
 
     [SupportedOSPlatform("macos")]
     private static IO<Unit> Covering(AppKitPaneHost host, HashMap<Key, (RhinoView View, Option<nint> Content)> views)
-        => host.Cover(toHashMap(views.AsIterable().Choose(static seat => seat.Value.Content.Bind(Viewed).Map(content => (seat.Key, content)))));
+        => host.Cover(
+            toSeq(views.Values).Filter(static seat => !seat.View.Floating).Choose(static seat => seat.Content.Bind(Viewed)).Choose(static view => Optional(view.Window)).Head,
+            toHashMap(views.AsIterable().Choose(static seat => seat.Value.Content.Bind(Viewed).Map(content => (seat.Key, content)))));
+
+    [SupportedOSPlatform("windows")]
+    private static Eto.Forms.Window Root(Eto.Forms.Window main, RhinoView view)
+        => GetAncestor(view.Handle, GET_ANCESTOR_FLAGS.GA_ROOT) switch {
+            var root when root == main.NativeHandle => main,
+            var root => Optional(Rhino.UI.Runtime.PlatformServiceProvider.Service).Bind(service => Optional(service.GetEtoWindow(root))).IfNone(main),
+        };
+
+    [LibraryImport("user32")]
+    [SupportedOSPlatform("windows")]
+    private static partial nint GetAncestor(nint hwnd, GET_ANCESTOR_FLAGS gaFlags);
 
     [SupportedOSPlatform("macos")]
     private static Option<NSView> Viewed(nint content) => Optional(Runtime.GetNSObject<NSView>(content, owns: false));

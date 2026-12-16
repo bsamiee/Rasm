@@ -2,6 +2,7 @@ using System.Reflection;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
@@ -80,10 +81,16 @@ public sealed record SchemeDefinition {
            select unit;
 
     private IO<Unit> First(Option<RuiFile> toolbars, IO<Unit> recorded)
-        => from layout in Layout.Traverse(static layout => IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).Bind(doc => doc.Traverse(layout.Restore).As())).As()
-           from modes in Modes.Traverse(DisplayModes.Declared).As()
+        => from modes in Modes.Traverse(DisplayModes.Declared).As()
            from themes in when(!Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
            from started in FirstStart.MapM(identity).Scoped()
-           from placed in toolbars.Match(Some: file => file.Place(Containers, recorded), None: () => recorded)
+           let placed = toolbars.Match(Some: file => file.Place(Containers, recorded), None: () => recorded)
+           from laid in Layout.Match(Some: layout => Laid(layout, placed), None: () => placed)
            select unit;
+
+    private static IO<Unit> Laid(WindowLayout layout, IO<Unit> placed)
+        => IO.lift(static () => Atom(0))
+            .Bind(arrivals => DocumentEvents.Each(doc => IO.lift(() => arrivals.Swap(static count => count + 1))
+                .Bind(count => when(count is 1, MainLoop.Post(layout.Restore(doc).Bind(_ => placed))).As())))
+            .Scoped();
 }

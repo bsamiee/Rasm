@@ -42,7 +42,7 @@ public sealed partial class HelpTopic {
 }
 
 public closed record HostView {
-    public required Type Identity { get; init => field = Conversions.Identified(value).Map(_ => value).ThrowIfFail(); }
+    public required Type Identity { get; init; }
     public required Presentation Presentation { get; init; }
     public Option<HelpTopic> Help { get; init; }
     public Option<RowRule> Enabled { get; init; }

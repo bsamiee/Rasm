@@ -35,7 +35,8 @@ typedef enum __attribute__((flag_enum)) rasm_rhino_viewport_flags : uint32_t {
     rasm_rhino_viewport_flags_level_of_detail = 1U << 1U,
     rasm_rhino_viewport_flags_samples = 1U << 2U,
     rasm_rhino_viewport_flags_model_pose = 1U << 3U,
-    rasm_rhino_viewport_flags_marked_pose = 1U << 4U
+    rasm_rhino_viewport_flags_marked_pose = 1U << 4U,
+    rasm_rhino_viewport_flags_frame_rate = 1U << 5U
 } rasm_rhino_viewport_flags;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -71,8 +72,11 @@ typedef struct rasm_rhino_viewport_settings {
     rasm_rhino_xform marked_pose;
     int32_t mark;
     uint32_t level_of_detail;
+    double frame_rate;
     int32_t samples;
     rasm_rhino_viewport_flags flags;
+    bool downgrade;
+    uint8_t reserved[7];
 } rasm_rhino_viewport_settings;
 
 typedef struct rasm_rhino_mode_row {

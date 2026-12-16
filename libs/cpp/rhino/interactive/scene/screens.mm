@@ -79,49 +79,65 @@ auto draw_plates(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Lo
 
 }
 
-auto measure(ON_wString text, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run {
-    const auto& [face, tabular] = rows.fonts[row.font];
-    const ON_Font& font = face;
+auto measure(std::span<const Word> words, const Rows& rows, const rasm_rhino_style& row, double size, double dpi) -> Run {
     const double height = size * dpi;
     const double tracking = row.tracking * dpi;
     const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
-    const double leading = scale * font.FontMetrics().LineSpace();
-    const double ascent = scale * font.FontMetrics().Ascent();
-    const double descent = scale * font.FontMetrics().Descent();
-    const ON_wString cased = magic_enum::enum_flags_test(row.flags, rasm_rhino_style_flags_uppercase) ? text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : std::move(text);
-    const std::wstring_view terminated{cased.Array(), cased.IsEmpty() ? 0U : cased.UnsignedLength() + 1U};
+    const ON_FontMetrics metrics = rows.fonts[row.font].face.get().FontMetrics();
+    const double leading = scale * metrics.LineSpace();
+    const double ascent = scale * metrics.Ascent();
+    const double descent = scale * metrics.Descent();
+    const bool uppercase = magic_enum::enum_flags_test(row.flags, rasm_rhino_style_flags_uppercase);
     const auto joined = [](wchar_t left, wchar_t right) static { return !ends_line(left) || ON_FontGlyph::IsCarriageReturnAndLineFeed(static_cast<ON__UINT32>(left), static_cast<ON__UINT32>(right)); };
-    const auto add = [&](Run run, const auto& chunk) {
-        const std::wstring_view written{chunk.begin(), std::ranges::find_if(chunk, ends_line)};
-        ON_wString held = written.size() == cased.UnsignedLength() ? cased : ON_wString{written.data(), static_cast<int>(written.size())};
-        ON_TextBox box;
-        ON_SimpleArray<const ON_FontGlyph*> found;
-        const int lines = ON_FontGlyph::GetGlyphList(held.Array(), &font, ON_UnicodeCodePoint::ON_InvalidCodePoint, found, true, 1.0, box);
-        const bool laid = lines > 0 && box.IsSet();
-        const bool paired = lines == 1 && laid && found.UnsignedCount() == held.UnsignedLength();
-        const bool spread = std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, is_numeral, [](const ON_FontGlyph* glyph) static -> const ON_FontGlyph& { return *glyph; }));
-        const std::span<const ON_FontGlyph* const> cells = std::span{found}.first(paired && spread ? found.UnsignedCount() : 0U);
-        std::vector<ON_2dPoint> positions(cells.size());
-        std::transform_inclusive_scan(
-            cells.begin(),
-            cells.end(),
-            positions.begin(),
-            [](ON_2dPoint before, ON_2dPoint next) static { return ON_2dPoint{before.y + next.x, before.y + next.y}; },
-            [&](const ON_FontGlyph* glyph) {
-                const int advance = glyph->GlyphBox().m_advance.i;
-                const int width = is_numeral(*glyph) ? tabular.value_or(advance) : advance;
-                return ON_2dPoint{0.5 * scale * (width - advance), scale * width + tracking};
-            },
-            ON_2dPoint::Origin);
-        const double baseline = static_cast<double>(run.lines.size()) * leading;
-        const double end = positions.empty() ? 0.0 : positions.back().y;
-        std::ranges::fill(positions | std::views::transform(&ON_2dPoint::y), 0.0);
-        run.min = ON_2dPoint{laid ? std::min(scale * box.m_bbmin.i, run.min.x) : run.min.x, std::min(descent - baseline, run.min.y)};
-        run.max = ON_2dPoint{std::max(!cells.empty() ? end - tracking : laid ? scale * box.m_bbmax.i : 0.0, run.max.x), std::max(ascent - baseline, run.max.y)};
-        run.lines.push_back(Line{.text = std::move(held), .positions = std::move(positions), .origin = ON_2dVector{0.0, -baseline}});
-        return run;
+
+    struct Setting {
+        Run run;
+        double along;
+        double baseline;
     };
-    return std::ranges::fold_left(terminated | std::views::chunk_by(joined), Run{.lines = {}, .font = font, .min = ON_2dPoint::Origin, .max = ON_2dPoint::Origin, .height = height}, add);
+
+    const auto set = [&](Setting begun, const Word& word) {
+        const ON_wString cased = uppercase ? word.text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : word.text;
+        const std::wstring_view terminated{cased.Array(), cased.IsEmpty() ? 0U : cased.UnsignedLength() + 1U};
+        const auto add = [&, &font = rows.fonts[word.font]](Setting held, const auto& chunk) {
+            const auto& [face, tabular] = font;
+            const auto end = std::ranges::find_if(chunk, ends_line);
+            const std::wstring_view written{chunk.begin(), end};
+            ON_wString shown = written.size() == cased.UnsignedLength() ? cased : ON_wString{written.data(), static_cast<int>(written.size())};
+            ON_TextBox box;
+            ON_SimpleArray<const ON_FontGlyph*> found;
+            const int lines = ON_FontGlyph::GetGlyphList(shown.Array(), &face.get(), ON_UnicodeCodePoint::ON_InvalidCodePoint, found, true, 1.0, box);
+            const bool laid = lines > 0 && box.IsSet();
+            const bool paired = lines == 1 && laid && found.UnsignedCount() == shown.UnsignedLength();
+            const bool spread = std::fabs(tracking) > 0.0 || (tabular && std::ranges::any_of(found, is_numeral, [](const ON_FontGlyph* glyph) static -> const ON_FontGlyph& { return *glyph; }));
+            const std::span<const ON_FontGlyph* const> cells = std::span{found}.first(paired && spread ? found.UnsignedCount() : 0U);
+            std::vector<ON_2dPoint> positions(cells.size());
+            std::transform_inclusive_scan(
+                cells.begin(),
+                cells.end(),
+                positions.begin(),
+                [](ON_2dPoint before, ON_2dPoint next) static { return ON_2dPoint{before.y + next.x, before.y + next.y}; },
+                [&](const ON_FontGlyph* glyph) {
+                    const int advance = glyph->GlyphBox().m_advance.i;
+                    const int width = is_numeral(*glyph) ? tabular.value_or(advance) : advance;
+                    return ON_2dPoint{0.5 * scale * (width - advance), scale * width + tracking};
+                },
+                ON_2dPoint::Origin);
+            const double advance = !positions.empty() ? positions.back().y : laid ? scale * box.m_advance.i : 0.0;
+            const double reach = !positions.empty() ? advance - tracking : laid ? scale * box.m_bbmax.i : 0.0;
+            std::ranges::fill(positions | std::views::transform(&ON_2dPoint::y), 0.0);
+            Run& run = held.run;
+            run.min = ON_2dPoint{laid ? std::min(held.along + (scale * box.m_bbmin.i), run.min.x) : run.min.x, std::min(descent - held.baseline, run.min.y)};
+            run.max = ON_2dPoint{std::max(held.along + reach, run.max.x), std::max(ascent - held.baseline, run.max.y)};
+            run.lines.push_back(Line{.text = std::move(shown), .positions = std::move(positions), .font = face, .origin = ON_2dVector{held.along, -held.baseline}});
+            const bool broken = end != std::ranges::end(chunk) && *end != L'\0';
+            return Setting{.run = std::move(held.run), .along = broken ? 0.0 : held.along + advance, .baseline = held.baseline + (broken ? leading : 0.0)};
+        };
+        return std::ranges::fold_left(terminated | std::views::chunk_by(joined), std::move(begun), add);
+    };
+    return std::ranges::fold_left(
+        words, Setting{.run = {.lines = {}, .min = ON_2dPoint::Origin, .max = ON_2dPoint::Origin, .height = height}, .along = 0.0, .baseline = 0.0}, set)
+        .run;
 }
 
 auto rectangle_of(const ON_BoundingBox& box) -> ON_4fRect { return {ON_2fPoint{box.m_min}, ON_2fPoint{box.m_max}}; }
@@ -142,17 +158,17 @@ auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
 
 auto write(const CRhinoDisplayPipeline& pipeline, const Run& run, ON_2dPoint at, double angle, const Look& look) -> void {
     const auto written = [&, xform = text_xform_of(at, angle)](const ON_Color& ink, CRhinoDisplayEngine& engine) {
-        const auto draw_text = [&](const wchar_t* characters, const ON_2dPoint& position, bool kerned) {
+        const auto draw_text = [&](const Line& line, const wchar_t* characters, const ON_2dPoint& position, bool kerned) {
             engine.DrawString(
-                characters, ink, xform * position, angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, static_cast<float>(run.height), &run.font.get(), kerned);
+                characters, ink, xform * position, angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, static_cast<float>(run.height), &line.font.get(), kerned);
         };
         const auto spread = [&](const Line& line) {
             std::ranges::for_each(std::views::zip(values::view_of(line.text), line.positions), [&](const auto& glyph) {
                 const auto [character, position] = glyph;
-                draw_text(std::array<wchar_t, 2>{character, L'\0'}.data(), position + line.origin, false);
+                draw_text(line, std::array<wchar_t, 2>{character, L'\0'}.data(), position + line.origin, false);
             });
         };
-        std::ranges::for_each(run.lines, [&](const Line& line) { line.positions.empty() ? draw_text(line.text.Array(), ON_2dPoint{line.origin}, true) : spread(line); });
+        std::ranges::for_each(run.lines, [&](const Line& line) { line.positions.empty() ? draw_text(line, line.text.Array(), ON_2dPoint{line.origin}, true) : spread(line); });
     };
     std::ranges::for_each(painted(look.ink, look.opacity), [&](const ON_Color& ink) { std::ranges::for_each(values::borrowed(pipeline.Engine()), std::bind_front(written, std::cref(ink))); });
 }

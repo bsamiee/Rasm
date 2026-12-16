@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using NodaTime;
+using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -24,45 +25,6 @@ file sealed class EngineAssembly(Type info) : Assembly {
     public override Type[] GetExportedTypes() => [info];
 }
 
-file static unsafe class Borrowed {
-
-    // --- [WRAPPERS]
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    internal static extern ViewInfo View(nint ptr, bool dontDelete);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    internal static extern ViewportInfo Viewport(nint ptrOnViewport, bool controlPointer);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    internal static extern DisplayPipelineAttributes Attributes(nint pAttrs, bool dontdelete);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    internal static extern DisplayPipeline Pipeline(nint pPipeline);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    internal static extern RenderWindow Window(nint renderWindowIntPtr);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern Mesh LentMesh(nint nativePointer, object? parent);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern Material LentMaterial(nint pMaterial);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "DoNotDestructOnDispose")]
-    private static extern void Kept(CommonObject value);
-
-    // --- [COPIES]
-
-    internal static DynamicMesh Copied(rasm_rhino_realtime_event raised) {
-        Mesh mesh = LentMesh((nint)raised.mesh, parent: null);
-        Material material = LentMaterial((nint)raised.material);
-        Kept(mesh);
-        Kept(material);
-        return new DynamicMesh(mesh.DuplicateMesh(), new Material(material));
-    }
-}
-
 internal sealed unsafe class RealtimeHost(Func<rasm_rhino_realtime_event, Fin<rasm_rhino_status>> raised) {
     private readonly Func<rasm_rhino_realtime_event, Fin<rasm_rhino_status>> _raised = raised;
 
@@ -71,13 +33,7 @@ internal sealed unsafe class RealtimeHost(Func<rasm_rhino_realtime_event, Fin<ra
             rasm_rhino_realtime_mode mode = new() {
                 id = id,
                 name = name,
-                hud = (definition.Hud ? rasm_rhino_realtime_hud_flags.shown : rasm_rhino_realtime_hud_flags.none)
-                    | (definition.HudControls ? rasm_rhino_realtime_hud_flags.controls : rasm_rhino_realtime_hud_flags.none)
-                    | rasm_rhino_realtime_hud_flags.passes
-                    | rasm_rhino_realtime_hud_flags.maximum_passes
-                    | rasm_rhino_realtime_hud_flags.maximum_passes_edit
-                    | rasm_rhino_realtime_hud_flags.status_text
-                    | rasm_rhino_realtime_hud_flags.post_effects,
+                hud = definition.Hud.Fold(rasm_rhino_realtime_hud_flags.none, static (flags, part) => flags | part.Flag),
                 fast_draw = definition.FastDraw,
                 capture_progress = definition.CaptureProgress,
             };
@@ -225,31 +181,33 @@ public abstract class RealtimeEngine<TSelf> : RealtimeDisplayMode where TSelf : 
 
     // --- [HUD]
 
-    public sealed override bool HudShow() => TSelf.Definition.Hud;
+    public sealed override bool HudShow() => Shows(HudPart.Shown);
 
-    public sealed override bool HudShowControls() => TSelf.Definition.HudControls;
+    public sealed override bool HudShowControls() => Shows(HudPart.Controls);
 
     public sealed override string HudProductName() => LocalText.Of(TSelf.Definition.Product).Local;
 
     public sealed override string HudCustomStatusText() => Conversions.Unset(Running.Bind(static session => session.Status));
 
-    public sealed override bool HudShowCustomStatusText() => Running.Exists(static session => session.Status.IsSome);
+    public sealed override bool HudShowCustomStatusText() => Shows(HudPart.StatusText);
 
     public sealed override int HudLastRenderedPass() => Running.Map(static session => session.Pass).IfNone(base.HudLastRenderedPass);
 
-    public sealed override bool HudShowPasses() => Running.IsSome;
+    public sealed override bool HudShowPasses() => Shows(HudPart.Passes);
 
     public sealed override int HudMaximumPasses() => Running.Bind(static session => session.Limit).IfNone(base.HudMaximumPasses);
 
-    public sealed override bool HudShowMaxPasses() => Running.Exists(static session => session.Limit.IsSome);
+    public sealed override bool HudShowMaxPasses() => Shows(HudPart.MaximumPasses);
 
-    public sealed override bool HudAllowEditMaxPasses() => HudShowMaxPasses();
+    public sealed override bool HudAllowEditMaxPasses() => Shows(HudPart.MaximumPassesEdit);
 
     public sealed override bool HudRendererPaused() => Running.Exists(static session => session.PausedAt.IsSome);
 
     public sealed override bool HudRendererLocked() => Running.Exists(static session => session.Locked);
 
     public sealed override DateTime HudStartTime() => Running.Map(static session => session.Started.ToDateTimeUtc()).IfNone(base.HudStartTime);
+
+    private bool Shows(HudPart part) => TSelf.Definition.Hud.Contains(part) && part.Visible(Running);
 
     internal IO<Unit> Clicked(HudControl control, HudGesture gesture)
         => control.Act.Filter(_ => gesture == HudGesture.Left).Traverse(act => Changed((session, now) => session.With(act, now), None)).As()
@@ -335,12 +293,13 @@ public static unsafe class RealtimeEngine {
                rasm_rhino_realtime_event_kind.stop => Hosting<TSelf>(raised.instance, static engine => engine.Stopped)
                    .Bind(_ => RealtimeEngine<TSelf>.s_native.Exchange(state => (state.Mode, state.Instances.Remove(raised.instance)))).Map(static _ => unit),
                rasm_rhino_realtime_event_kind.dynamic_meshes => Batched<TSelf>(raised.instance, static _ => Some(Seq<DynamicMesh>())),
-               rasm_rhino_realtime_event_kind.dynamic_mesh => IO.lift(() => Borrowed.Copied(raised))
+               rasm_rhino_realtime_event_kind.dynamic_mesh => IO.lift(() => Copied(raised, new Mesh()))
                    .Bind(mesh => Batched<TSelf>(raised.instance, batch => Some(batch.IfNone(Seq<DynamicMesh>()).Add(mesh)))),
-               rasm_rhino_realtime_event_kind.settings => Hosting<TSelf>(raised.instance, engine => engine.Hooked(static work => work.Settings, Borrowed.Attributes((nint)raised.attributes, dontdelete: true))),
-               rasm_rhino_realtime_event_kind.frame_buffer => Hosting<TSelf>(raised.instance, engine => engine.Hooked(static work => work.Framebuffer, Borrowed.Pipeline((nint)raised.pipeline))),
-               rasm_rhino_realtime_event_kind.before_objects => Hosting<TSelf>(raised.instance, engine => engine.Hooked(static work => work.BeforeObjects, Borrowed.Pipeline((nint)raised.pipeline))),
-               rasm_rhino_realtime_event_kind.after_objects => Hosting<TSelf>(raised.instance, engine => engine.Hooked(static work => work.AfterObjects, Borrowed.Pipeline((nint)raised.pipeline))),
+               rasm_rhino_realtime_event_kind.settings => Hosting<TSelf>(raised.instance, engine =>
+                   IO.lift(Attributes(raised.mode).ToFin(Fault.Of(RhinoReason.Missing, raised.mode))).Bind(attributes => engine.Hooked(static work => work.Settings, attributes))),
+               rasm_rhino_realtime_event_kind.frame_buffer => Hosting<TSelf>(raised.instance, engine => engine.Hooked(static work => work.Framebuffer, PipelineDefinition.Wrapped((nint)raised.pipeline))),
+               rasm_rhino_realtime_event_kind.before_objects => Hosting<TSelf>(raised.instance, engine => engine.Hooked(static work => work.BeforeObjects, PipelineDefinition.Wrapped((nint)raised.pipeline))),
+               rasm_rhino_realtime_event_kind.after_objects => Hosting<TSelf>(raised.instance, engine => engine.Hooked(static work => work.AfterObjects, PipelineDefinition.Wrapped((nint)raised.pipeline))),
                rasm_rhino_realtime_event_kind.status_bar => Hosting<TSelf>(raised.instance, engine => (
                    from control in toSeq(HudControl.Items).Find(control => control.Component == raised.component)
                    from gesture in toSeq(HudGesture.Items).Find(gesture => gesture.Click == raised.click)
@@ -355,19 +314,41 @@ public static unsafe class RealtimeEngine {
     private static IO<Unit> Opened<TSelf>(rasm_rhino_realtime_event raised) where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new()
         => from doc in IO.lift(Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(raised.document), subject: raised.document))
            from mode in IO.lift(Conversions.Required(RealtimeEngine<TSelf>.s_native.Value.Mode, subject: typeof(TSelf)))
+           from window in IO.lift(Conversions.Required(RenderWindow.FromSessionId(raised.session), subject: raised.session))
+           from camera in IO.lift(Camera(raised, new ViewInfo(), new ViewportInfo()))
            let engine = new TSelf()
            from added in RealtimeEngine<TSelf>.s_native.Exchange(state => (state.Mode, state.Instances.AddOrUpdate(raised.instance, (engine, None))))
            from started in engine.Started(
-               new RealtimeTarget(new Size(raised.width, raised.height), ForCapture: false, Borrowed.Window((nint)raised.window)),
+               new RealtimeTarget(new Size(raised.width, raised.height), ForCapture: false, window),
                doc,
-               Borrowed.View((nint)raised.view, dontDelete: true),
-               Borrowed.Viewport((nint)raised.viewport, controlPointer: false),
-               (nint)raised.attributes switch {
-                   0 => Option<DisplayPipelineAttributes>.None,
-                   var pointer => Some(Borrowed.Attributes(pointer, dontdelete: true)),
-               },
+               camera.View,
+               camera.Viewport,
+               Attributes(raised.mode),
                Some((mode, raised.instance)))
            select unit;
+
+    private static Option<DisplayPipelineAttributes> Attributes(Guid mode) => Optional(DisplayModeDescription.GetDisplayMode(mode)).Map(static description => description.DisplayAttributes);
+
+    private static Fin<(ViewInfo View, ViewportInfo Viewport)> Camera(rasm_rhino_realtime_event raised, ViewInfo view, ViewportInfo viewport)
+        => Native.Value<rasm_rhino_realtime_camera>(raised.instance, camera => {
+                camera->view = (void*)Interop.NativeNonConstPointer(view.Viewport);
+                camera->viewport = (void*)Interop.NativeNonConstPointer(viewport);
+                return HostNative.rasm_rhino_realtime_camera_read(raised.view, raised.viewport, camera);
+            }, view, viewport)
+            .Map(camera => Focused(view, viewport, camera));
+
+    private static (ViewInfo View, ViewportInfo Viewport) Focused(ViewInfo view, ViewportInfo viewport, rasm_rhino_realtime_camera camera) {
+        (view.FocalBlurMode, view.FocalBlurDistance, view.FocalBlurAperture, view.FocalBlurJitter, view.FocalBlurSampleCount)
+            = ((ViewInfoFocalBlurModes)camera.blur, camera.blur_distance, camera.blur_aperture, camera.blur_jitter, camera.blur_samples);
+        return (view, viewport);
+    }
+
+    private static Fin<DynamicMesh> Copied(rasm_rhino_realtime_event raised, Mesh mesh)
+        => from copied in Native.Value<byte>(raised.instance, _ => HostNative.rasm_rhino_realtime_mesh_read(raised.mesh, (void*)Interop.NativeGeometryNonConstPointer(mesh)), mesh)
+           from archived in Native.Rows<rasm_rhino_archive, Fin<Material>>(
+               raised.instance, static archive => Native.Unarchived<Material>(archive), archive => HostNative.rasm_rhino_realtime_material_read(raised.material, *archive))
+           from material in archived.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(Material))).Bind(static held => held)
+           select new DynamicMesh(mesh, material);
 
     private static IO<Unit> Hosting<TSelf>(uint instance, Func<RealtimeEngine<TSelf>, IO<Unit>> act) where TSelf : RealtimeEngine<TSelf>, IDefined<RealtimeDefinition>, new()
         => IO.lift(() => RealtimeEngine<TSelf>.s_native.Value.Instances.Find(instance).Map(static held => held.Engine).ToFin(Fault.Of(RhinoReason.Missing, instance))).Bind(act);

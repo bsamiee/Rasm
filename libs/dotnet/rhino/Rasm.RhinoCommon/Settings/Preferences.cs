@@ -159,7 +159,7 @@ public static class Preference {
         };
 
     private static Preference<Option<T>> Settled<T>(SettingsNode node, Key key, bool hidden, Option<T> fallback, Option<Func<T, bool>> rule) where T : notnull {
-        SettingAccess<T> access = SettingAccess.Of<T>(text => Decoded(key, fallback, text));
+        SettingAccess<T> access = SettingAccess.Of(text => Decoded(key, fallback, text));
         ConditionalWeakTable<PersistentSettings, PersistentSettings> registered = [];
         IO<PersistentSettings> opened =
             from settings in node.Created

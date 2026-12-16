@@ -156,9 +156,20 @@ private:
             std::ranges::for_each(strokes, [&](std::uint32_t primitive) { values::contain([&] { scene::draw(list_.get(), state_.get(), reader, primitive, look, view, pipeline); }); });
         };
         const auto copies = std::views::indices(reader.placement().copies);
+        const auto pupil = [&] {
+            Look center = look;
+            center.fill = look.stroke;
+            center.extent = 0.4 * look.extent;
+            center.halo_width = 0.0;
+            return facts.points.empty() || !faces_eye(reader) ? std::nullopt : std::optional{center};
+        }();
         std::ranges::for_each(copies, [&](std::uint32_t copy) {
             const ON_Xform transform = placed * copy_of(reader.placement(), copy);
-            std::ranges::for_each(facts.points, [&](std::uint32_t primitive) { gather(look, transform * place_of(reader, *as<rasm_rhino_place>(reader.rows().primitives[primitive]))); });
+            std::ranges::for_each(facts.points, [&](std::uint32_t primitive) {
+                const ON_3dPoint point = transform * place_of(reader, *as<rasm_rhino_place>(reader.rows().primitives[primitive]));
+                gather(look, point);
+                std::ranges::for_each(pupil, [&](const Look& center) { gather(center, point); });
+            });
         });
         std::ranges::for_each(copies | std::views::filter([&facts](std::uint32_t copy) { return !facts.strokes_on(copy).empty(); }),
             [&](std::uint32_t copy) { draw_strokes(facts.strokes_on(copy), placed * copy_of(reader.placement(), copy)); });

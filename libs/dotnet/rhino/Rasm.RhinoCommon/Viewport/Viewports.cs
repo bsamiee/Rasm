@@ -65,7 +65,7 @@ public sealed partial class ViewportLook {
     [UseDelegateFromConstructor]
     internal partial IO<Unit> Write(RhinoViewport viewport, bool value);
 
-    public Preference<bool> Of(RhinoDoc doc, ViewportTarget target) => Viewports.Member<bool>(doc, target, Read, Write);
+    public Preference<bool> Of(RhinoDoc doc, ViewportTarget target) => Viewports.Member(doc, target, Read, Write);
 }
 
 public closed record ViewEvent {
@@ -96,12 +96,15 @@ public sealed record ViewportDrawing {
 
     public Option<(int Mark, Transform Pose)> MarkedPose { get; init; }
 
+    public Option<(double Rate, bool Downgrades)> FrameRate { get; init; }
+
     private rasm_rhino_viewport_flags Flags
         => Objects.Map(static _ => rasm_rhino_viewport_flags.objects).IfNone(rasm_rhino_viewport_flags.none)
             | LevelOfDetail.Map(static _ => rasm_rhino_viewport_flags.level_of_detail).IfNone(rasm_rhino_viewport_flags.none)
             | Samples.Map(static _ => rasm_rhino_viewport_flags.samples).IfNone(rasm_rhino_viewport_flags.none)
             | ModelPose.Map(static _ => rasm_rhino_viewport_flags.model_pose).IfNone(rasm_rhino_viewport_flags.none)
-            | MarkedPose.Map(static _ => rasm_rhino_viewport_flags.marked_pose).IfNone(rasm_rhino_viewport_flags.none);
+            | MarkedPose.Map(static _ => rasm_rhino_viewport_flags.marked_pose).IfNone(rasm_rhino_viewport_flags.none)
+            | FrameRate.Map(static _ => rasm_rhino_viewport_flags.frame_rate).IfNone(rasm_rhino_viewport_flags.none);
 
     public IO<T> During<T>(RhinoDoc doc, ViewportTarget target, IO<T> body)
         => Viewports.With(doc, target, row =>
@@ -122,8 +125,10 @@ public sealed record ViewportDrawing {
                     marked_pose = Conversions.Unset(MarkedPose.Map(static marked => marked.Pose)),
                     mark = Conversions.Unset(MarkedPose.Map(static marked => marked.Mark)),
                     level_of_detail = Conversions.Unset(LevelOfDetail),
+                    frame_rate = Conversions.Unset(FrameRate.Map(static paced => paced.Rate)),
                     samples = Conversions.Unset(Samples),
                     flags = Flags,
+                    downgrade = FrameRate.Exists(static paced => paced.Downgrades),
                 };
                 return HostNative.rasm_rhino_viewport_settings_add(session, &settings, handle);
             }

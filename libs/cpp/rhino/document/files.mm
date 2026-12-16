@@ -135,6 +135,14 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rasm_rhino_uuid> path, 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+extern "C" rasm_rhino_status rasm_rhino_documents_read(rasm_rhino_documents* documents) noexcept {
+    return values::boundary(values::borrowed(documents), [] static {
+        return values::require_main_thread().transform([] static {
+            return rasm_rhino_documents{.modeless = CRhinoDoc::ModelessUserInterfaceDocSerialNumber(), .target = CRhinoDoc::TargetDocSerialNumber()};
+        });
+    });
+}
+
 extern "C" rasm_rhino_status rasm_rhino_document_write_read(uint32_t document, rasm_rhino_rows write) noexcept {
     return values::boundary(
         [document, write](const auto&) {

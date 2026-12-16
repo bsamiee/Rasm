@@ -1,4 +1,5 @@
 using System.Drawing;
+using Rasm.Data;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -39,8 +40,16 @@ public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
                     select drawn,
                 PreviewQuality.Rendered { Look: var look } =>
                     from looked in EditStage.InPlace<PreviewAppearance>().Apply(appearance, look)
-                    from signature in use(() => new PreviewJobSignature(
-                        Size.Width, Size.Height, look.Fold(content.RenderHash, static (sig, step) => unchecked((uint)HashCode.Combine(sig, step.Subject))), content.Id))
+                    from signature in use(() => new PreviewJobSignature(Size.Width, Size.Height, (uint)ContentKeys.Of("preview-signature", stream => stream
+                        .Integer(content.RenderHash)
+                        .Number(looked.Scale)
+                        .Number(looked.SceneScale)
+                        .Number(looked.RotationX())
+                        .Number(looked.RotationY())
+                        .Integer((int)looked.RotationType())
+                        .Rows(Optional(looked.Geometry()).Map(static geometry => geometry.ElementKind()).ToSeq(), static (held, kind) => held.Text(kind))
+                        .Rows(Optional(looked.Background()).ToSeq(), static (held, background) => held.Text(background.ElementKind()).Id(background.EnvironmentInstanceId()))
+                        .Rows(Optional(looked.Lighting()).Map(static lighting => lighting.ElementKind()).ToSeq(), static (held, kind) => held.Text(kind))), content.Id))
                     from drawn in IO.lift(() => Rendered(workflow, content, signature, looked))
                     select drawn,
             }

@@ -51,7 +51,8 @@ auto same_scalars(const Rows& rows, rasm_rhino_range from, rasm_rhino_range to) 
 auto keeps(const List& live, const Rows& next) -> bool {
     const auto compatible = [&shown = *live.rows, &next](std::uint32_t held) {
         const auto dragged = [held](const Rows& rows) { return drag_slice(rows, held, rows.motions, &rasm_rhino_drag::motions); };
-        return held < next.parts.size() && shown.parts[held].input.kind == next.parts[held].input.kind && identical(shown.parts[held].step, next.parts[held].step)
+        return held < next.parts.size() && shown.parts[held].input.kind == next.parts[held].input.kind
+               && identical(shown.parts[held].step, next.parts[held].step) && identical(shown.parts[held].scroll, next.parts[held].scroll)
                && shown.facts[held].writes == next.facts[held].writes && std::ranges::equal(dragged(shown), dragged(next), alike);
     };
     const auto compatible_component = [&shown = live.rows->components, &next](std::uint32_t held) {
@@ -93,7 +94,7 @@ auto successor_of(const List& live, const std::shared_ptr<const Rows>& rows) -> 
         .revision = live.revision + 1U,
         .defined = live.defined + 1U,
         .settled = settled,
-        .interaction = {.hovered = remaining(live.interaction.hovered), .pressed = live.interaction.pressed, .focused = remaining(live.interaction.focused), .modifiers = live.interaction.modifiers}
+        .interaction = {.hovered = remaining(live.interaction.hovered), .pressed = live.interaction.pressed, .focused = remaining(live.interaction.focused), .pointer = live.interaction.pointer, .station = live.interaction.station, .modifiers = live.interaction.modifiers}
     };
 }
 
@@ -134,7 +135,7 @@ auto transition_of(const rasm_rhino_transition& transition) -> std::expected<ras
 auto same(const Rows& rows, const rasm_rhino_motion& left, const rasm_rhino_motion& right) -> bool {
     const auto origin = [](const rasm_rhino_motion& motion) { return std::array{motion.origin.x, motion.origin.y, motion.origin.z}; };
     return alike(left, right) && left.flags == right.flags && identical(left.plane, right.plane) && std::ranges::equal(origin(left), origin(right), std::bind_front(same_scalar, std::cref(rows)))
-           && same_scalars(rows, left.spans, right.spans) && (left.kind != rasm_rhino_motion_kind_along || same(rows, rows.rails[left.rail], rows.rails[right.rail]));
+           && same_scalars(rows, left.spans, right.spans) && (!rides(left) || same(rows, rows.rails[left.rail], rows.rails[right.rail]));
 }
 
 auto same(const Rows& rows, const rasm_rhino_rail& from, const rasm_rhino_rail& to) -> bool {

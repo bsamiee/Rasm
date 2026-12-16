@@ -1,3 +1,4 @@
+using System.ComponentModel.DataAnnotations;
 using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
@@ -89,10 +90,12 @@ public sealed record RenderTake(RenderJob Job, FileOutput Output, Func<TakeFrame
 
 public sealed record FrameTiming(NodaTime.Duration Setup, NodaTime.Duration Render, NodaTime.Duration Save);
 
-public sealed record TakeProgress(Option<SequenceNumber> Last, Seq<FrameTiming> Frames, Option<OutputVersion> Version) {
+public sealed record TakeProgress(Option<SequenceNumber> Last, Seq<Option<FrameTiming>> Frames, Option<OutputVersion> Version) {
     public Option<StageManifest> Pending { get; init; }
 
-    internal bool Holds(RenderMoment moment) => Last.Exists(last => moment.Position <= last);
+    public Option<string> Skipped { get; init; }
+
+    internal bool Holds(RenderMoment moment) => Skipped.IsSome || Last.Exists(last => moment.Position <= last);
 }
 
 public sealed record BatchProgress(Seq<TakeProgress> Takes) {
@@ -104,13 +107,35 @@ public closed record BatchEvent {
 
     public sealed record Saved(int Take, RenderMoment Moment, FrameTiming Timing, Seq<FilePath> Files) : BatchEvent;
 
+    public sealed record Skipped(int Take, RenderMoment Moment, Error Reason) : BatchEvent;
+
     public sealed record Progressed(BatchProgress Progress) : BatchEvent;
 }
 
+public closed record TakeFailure {
+    public sealed record Stop : TakeFailure;
+
+    public sealed record Skip : TakeFailure;
+
+    [Range(0, int.MaxValue)] public int Retries { get; init; }
+
+    internal IO<T> Within<T>(IO<T> take, Func<Error, IO<T>> skipped)
+        => this switch {
+            Stop => Retried(take),
+            Skip => Retried(take) | @catch(Recoverable, skipped),
+        };
+
+    private IO<T> Retried<T>(IO<T> take) => take.RetryWhile(Schedule.recurs(Retries), Recoverable);
+
+    private static bool Recoverable(Error error) => !error.Is(Errors.Cancelled) && !DataReason.Fenced.IsCauseOf(error);
+}
+
 public sealed record RenderBatch(Seq<RenderTake> Takes) {
-    private const string StagePrefix = $".{nameof(RenderBatch)}";
+    private const string StagePrefix = nameof(RenderBatch);
 
     public required TimeProvider Clock { get; init; }
+
+    public TakeFailure Failure { get; init; } = new TakeFailure.Stop();
 
     public long Frames => Takes.Sum(static take => (long)take.Shots.Count);
 
@@ -125,16 +150,11 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
 
     private IO<BatchProgress> Taken(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, BatchProgress progress, int index, RenderTake take)
         => from folder in IO.lift(take.Output.Folder.Of(Conversions.Present(doc.Path).Bind(static path => FilePath.From(path).ToOption())))
-           from settled in progress.Takes[index].Pending.Match(
-               Some: manifest => Staged(folder, store => manifest.State switch {
-                   StageState.Sealed => store.Run(manifest.Commit()).Map(_ => Resumed(take, progress.Takes[index])),
-                   StageState.Committed => IO.pure(Resumed(take, progress.Takes[index])),
-                   StageState.Prepared => store.Run(manifest.Discard()).Map(_ => progress.Takes[index] with { Pending = None }),
-               }),
-               None: () => IO.pure(progress.Takes[index]))
-           from done in take.Shots
-               .Filter(moment => !settled.Holds(moment))
-               .FoldM(Placed(progress, index, settled), (held, moment) => Rendered(doc, report, held, index, take, folder, moment))
+           from recovered in Staged(folder, static store => store.Run(StagedSet.Recover(StagePrefix)))
+           from done in take.Shots.FoldM(Placed(progress, index, Resumed(take, progress.Takes[index])), (held, moment) => held.Takes[index].Holds(moment) switch {
+               true => IO.pure(held),
+               false => Failure.Within(Rendered(doc, report, held, index, take, folder, moment), reason => Skipped(report, held, index, moment, reason)),
+           })
            select done;
 
     private IO<BatchProgress> Rendered(RhinoDoc doc, Func<BatchEvent, IO<Unit>> report, BatchProgress progress, int index, RenderTake take, FolderPath folder, RenderMoment moment)
@@ -150,7 +170,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
            let held = progress.Takes[index]
            let next = Placed(progress, index, held with {
                Last = Some(moment.Position),
-               Frames = held.Frames.Add(timing),
+               Frames = held.Frames.Add(Some(timing)),
                Version = shot.Saved.Named.Head.Bind(static row => row.Name.Version switch {
                    OutputVersioning.Pinned { Version: var version } => Some(version),
                    OutputVersioning.Unversioned or OutputVersioning.Next => Option<OutputVersion>.None,
@@ -183,13 +203,16 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
     // --- [PROGRESS]
 
     private static TakeProgress Resumed(RenderTake take, TakeProgress held)
-        => take.Shots.Find(moment => !held.Holds(moment)).Match(
-            Some: moment => held with {
-                Last = Some(moment.Position),
-                Frames = held.Frames.Add(new FrameTiming(NodaTime.Duration.Zero, NodaTime.Duration.Zero, NodaTime.Duration.Zero)),
-                Pending = None,
-            },
-            None: () => held with { Pending = None });
+        => held.Pending
+            .Bind(_ => take.Shots.Find(moment => !held.Holds(moment)))
+            .Map(moment => held with { Last = Some(moment.Position), Frames = held.Frames.Add(None) })
+            .IfNone(held) with { Pending = None };
+
+    private static IO<BatchProgress> Skipped(Func<BatchEvent, IO<Unit>> report, BatchProgress progress, int index, RenderMoment moment, Error reason)
+        => from told in report(new BatchEvent.Skipped(index, moment, reason))
+           let next = Placed(progress, index, progress.Takes[index] with { Skipped = Some(reason.Message) })
+           from progressed in report(new BatchEvent.Progressed(next))
+           select next;
 
     private static BatchProgress Placed(BatchProgress progress, int index, TakeProgress next)
         => progress with { Takes = [.. progress.Takes.Take(index), next, .. progress.Takes.Skip(index + 1)] };

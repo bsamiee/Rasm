@@ -22,26 +22,28 @@ namespace Rasm.RhinoCommon.UI.StockDialogs;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record ValueDialog<T>(LocalizeStringPair Title) : StockDialog<T>(Title) where T : notnull {
-    private static readonly Seq<(Func<Type, bool> When, Func<ValueDialog<T>, Option<RhinoDoc>, IO<T>> Then)> s_typed = [
-        (static type => type == typeof(FilePath) || type == typeof(Seq<FilePath>), static (dialog, owner) => dialog.Browsed(new FileRules(FileChoice.Open), owner)),
-        (static type => type == typeof(Interval) || type == typeof((double, double)) || type == typeof((UnitsNet.Length, UnitsNet.Length)), static (dialog, owner) => dialog.Ranged(owner)),
-        (static type => type == typeof(string), static (dialog, _) => dialog.Edited(new TextRules())),
-        (static type => type == typeof(Unicolour) || type == typeof(Color4f), static (dialog, owner) => dialog.Colored(owner)),
-    ];
+public closed record ValueKind<T> where T : notnull {
+    public sealed record File(FileRules Rules, bool Many, Func<T, Option<FilePath>> Current, Func<Seq<FilePath>, Fin<T>> Made) : ValueKind<T>;
 
-    private static readonly Option<Func<ValueDialog<T>, Option<RhinoDoc>, IO<T>>> s_shaped = StateShape.Of<T>() switch {
-        StateShape.Choice { Items: var items } => Some<Func<ValueDialog<T>, Option<RhinoDoc>, IO<T>>>((dialog, _) => dialog.Listed(items.Map(static item => (T)item.Item))),
-        StateShape.Sequence { Element: StateShape.Choice { Items: var items } element } when typeof(T) is { IsConstructedGenericType: true } set && set.GetGenericTypeDefinition() == typeof(HashSet<>)
-            => Some<Func<ValueDialog<T>, Option<RhinoDoc>, IO<T>>>((dialog, _) => element.Read(new Checked(dialog, items))),
-        StateShape.Record { Members: var members } when members.ForAll(static member => member.Shape.Type == typeof(string))
-            => Some<Func<ValueDialog<T>, Option<RhinoDoc>, IO<T>>>(static (dialog, _) => dialog.Properties()),
-        StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Maybe
-            => s_typed.Find(static row => row.When(typeof(T))).Map(static row => row.Then),
-    };
+    public sealed record Range(Func<T, DocumentUnits, (double Min, double Max)> Read, Func<(double Min, double Max), DocumentUnits, T> Made) : ValueKind<T>;
 
+    public sealed record Color(Func<T, Color4f> Read, Func<Color4f, T> Made) : ValueKind<T>;
+
+    public sealed record Text(TextRules Rules, Func<T, string> Read, Func<string, Fin<T>> Made) : ValueKind<T>;
+
+    public sealed record Choice(Seq<T> Items) : ValueKind<T>;
+
+    public sealed record List(Seq<string> Names, Func<T, Seq<bool>> Held, Func<Seq<bool>, T> Made) : ValueKind<T>;
+
+    public sealed record Number(Scale Scale) : ValueKind<T>;
+
+    public sealed record Fields(Seq<Property<T, string>> Properties) : ValueKind<T>;
+
+    public sealed record State : ValueKind<T>;
+}
+
+public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind) : StockDialog<T>(Title) where T : notnull {
     public required TimeProvider Clock { get; init; }
-    public Domain<T> Accepted { get; init; } = new Domain<T>.Any();
     public Option<ControlForm> Form { get; init; }
     public Option<LocalizeStringPair> Message { get; init; }
     public Option<T> Initial { get; init; }
@@ -54,27 +56,21 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title) : StockDialog<T>(T
     // --- [SHAPES]
 
     internal override IO<T> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => Accepted switch {
-            Domain<T>.File { Rules: var rules } => Browsed(rules, owner),
-            Domain<T>.Offered { Items: var items } => Listed(items),
-            Domain<T>.Measured { Scale: var scale } => Numbered(scale),
-            Domain<T>.Text { Rules: var rules } => Edited(rules),
-            Domain<T>.Any => s_shaped.Map(route => route(this, owner)).IfNone(() => IO.lift(() => Initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
-                .Bind(initial => new StateDialog<T>(new Question<T>(Title.English, initial, Group.Derived<T>()), Clock) { Preview = Preview }.Shown(owner, box))),
+        => Kind switch {
+            ValueKind<T>.File file => Browsed(file, owner),
+            ValueKind<T>.Range range => Ranged(range, owner),
+            ValueKind<T>.Color color => Colored(color, owner),
+            ValueKind<T>.Text text => Edited(text),
+            ValueKind<T>.Choice { Items: var items } => Listed(items),
+            ValueKind<T>.List list => Checked(list),
+            ValueKind<T>.Number { Scale: var scale } => Numbered(scale),
+            ValueKind<T>.Fields { Properties: var fields } => Properties(fields),
+            ValueKind<T>.State => IO.lift(() => Initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
+                .Bind(initial => new StateDialog<T>(new Question<T>(Title.English, initial, Group.Derived<T>()), Clock) { Preview = Preview }.Shown(owner, box)),
         };
 
-    private IO<T> Browsed(FileRules rules, Option<RhinoDoc> owner)
-        => FileBrowse.Asked(Title, rules, Initial.Bind(static value => (object)value switch {
-            FilePath path => Some(path),
-            Seq<FilePath> paths => paths.Head,
-            string text => FilePath.From(text).ToOption(),
-            _ => None,
-        }), typeof(T) == typeof(Seq<FilePath>), owner)
-            .Bind(paths => IO.lift(Fin<T> () => typeof(T) switch {
-                var type when type == typeof(Seq<FilePath>) => (T)(object)paths,
-                var type when type == typeof(string) => paths.Head.Map(static path => (T)(object)path.To()).ToFin(Errors.Cancelled),
-                _ => paths.Head.Map(static path => (T)(object)path).ToFin(Errors.Cancelled),
-            }));
+    private IO<T> Browsed(ValueKind<T>.File file, Option<RhinoDoc> owner)
+        => FileBrowse.Asked(Title, file.Rules, Initial.Bind(file.Current), file.Many, owner).Bind(paths => IO.lift(file.Made(paths)));
 
     private IO<T> Listed(Seq<T> items)
         => IO.lift(() => items.Map(static item => Item.Named(unit, item).Name).Strict()).Bind(names => StockDialog.Answered(() => Optional(Form.Exists(static form => form == ControlForm.Menu)
@@ -84,73 +80,49 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title) : StockDialog<T>(T
                     None: () => Dialogs.ShowListBox(Title.Local, Said, names.ToArray())))
             .Bind(picked => names.Zip(items).Find(pair => Equals(pair.First, picked)).Map(static pair => pair.Second))));
 
+    private IO<T> Checked(ValueKind<T>.List list)
+        => from held in IO.lift(() => Initial.Map(list.Held).IfNone(() => list.Names.Map(static _ => false)))
+           from picks in Form.Exists(static form => form == ControlForm.Check)
+               ? StockDialog.Answered(() => Optional(Dialogs.ShowCheckListBox(Title.Local, Said, list.Names.ToArray(), [.. held]))).Map(static states => toSeq(states))
+               : StockDialog.Answered(() => Optional(Dialogs.ShowMultiListBox(Title.Local, Said, [.. list.Names], [.. list.Names.Zip(held).Filter(static pair => pair.Second).Map(static pair => pair.First)])))
+                   .Map(picked => list.Names.Map(name => picked.Contains(name)))
+           select list.Made(picks);
+
     private IO<T> Numbered(Scale scale)
         => from number in IO.lift(() => new StrongBox<double>(Initial.Bind(static value => Domain.Number(value)).IfNone(() => double.Clamp(0d, scale.Low, scale.High))))
            from accepted in StockDialog.Answered(() => Conversions.Present(Dialogs.ShowNumberBox(Title.Local, Said, ref number.Value, scale.Low, scale.High), number.Value))
            from value in IO.lift(() => Domain.Numbered(Initial, accepted).IfNone(() => Fault.Of(RhinoReason.Mismatched, typeof(T))))
            select value;
 
-    private IO<T> Ranged(Option<RhinoDoc> owner)
+    private IO<T> Ranged(ValueKind<T>.Range range, Option<RhinoDoc> owner)
         => from doc in IO.lift(() => owner.ToFin(Fault.Of(RhinoReason.Missing, typeof(RhinoDoc))))
-           from units in IO.lift(() => Space.Model.Read(doc))
-           let start = Initial.Map(value => (object)value switch {
-               Interval interval => (Min: interval.T0, Max: interval.T1),
-               ValueTuple<UnitsNet.Length, UnitsNet.Length> lengths => (Min: Quantities.As(lengths.Item1, units.Length), Max: Quantities.As(lengths.Item2, units.Length)),
-               ValueTuple<double, double> numbers => (Min: numbers.Item1, Max: numbers.Item2),
-               _ => (Min: 0d, Max: 1d),
-           }).IfNone((Min: 0d, Max: 1d))
+           from units in DocumentUnits.Read(doc)
+           let start = Initial.Map(value => range.Read(value, units)).IfNone((Min: 0d, Max: 1d))
            from chosen in use(() => new RangeDialog(start.Min, start.Max, units.Precision, units.Precision, Ends.Min, Ends.Max) { Title = Title.Local })
                .Bind(dialog => StockDialog.Answered(() => Conversions.Present(dialog.ShowSemiModal(doc, StockDialog.Parent(owner)), (dialog.Min, dialog.Max))))
                .Bracket()
-           select (T)(typeof(T) switch {
-               var type when type == typeof(Interval) => (object)new Interval(chosen.Min, chosen.Max),
-               var type when type == typeof((UnitsNet.Length, UnitsNet.Length)) => (Quantities.From(chosen.Min, units.Length), Quantities.From(chosen.Max, units.Length)),
-               _ => (chosen.Min, chosen.Max),
-           });
+           select range.Made(chosen, units);
 
-    private IO<T> Properties()
+    private IO<T> Properties(Seq<Property<T, string>> fields)
         => from initial in IO.lift(() => Initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
-           let fields = Property.Derived<T>().Choose(static property => Optional(property as Property<T, string>))
            from values in StockDialog.Answered(() => Optional(Dialogs.ShowPropertyListBox(
                Title.Local, Said, fields.Map(static field => field.Name).ToArray(), [.. fields.Map(field => Conversions.Unset(field.Read(initial)))])))
-           from written in fields.Zip(toSeq(values)).FoldM(initial, static IO<T> (T state, (Property<T, string> First, string Second) pair) => IO.lift(() =>
-               pair.First.Write.ToFin(Fault.Of(RhinoReason.Missing, pair.First.Key)).Bind(write => write(state, pair.Second))))
+           from written in fields.Zip(toSeq(values)).FoldM(initial, static IO<T> (T state, (Property<T, string> First, string Second) pair) => IO.lift(() => pair.First.Written(state, pair.Second)))
            select written;
 
-    private IO<T> Edited(TextRules rules)
+    private IO<T> Edited(ValueKind<T>.Text text)
         => StockDialog.Answered(() => Conversions.Present(
-                Dialogs.ShowEditBox(Title.Local, Said, Conversions.Unset(Initial.Map(static value => (string)(object)value)), rules.Lines > 1, out string text), text))
-            .Map(static text => (T)(object)text);
+                Dialogs.ShowEditBox(Title.Local, Said, Conversions.Unset(Initial.Map(text.Read)), text.Rules.Lines > 1, out string typed), typed))
+            .Bind(typed => IO.lift(text.Made(typed)));
 
-    private IO<T> Colored(Option<RhinoDoc> owner)
-        => from color in IO.lift(() => new StrongBox<Color4f>(Initial.Map(static value => (object)value switch {
-            Unicolour held => new Color4f((float)held.Rgb.R, (float)held.Rgb.G, (float)held.Rgb.B, (float)held.Alpha.A),
-            Color4f held => held,
-            _ => Color4f.White,
-        }).IfNone(Color4f.White)))
+    private IO<T> Colored(ValueKind<T>.Color color, Option<RhinoDoc> owner)
+        => from held in IO.lift(() => new StrongBox<Color4f>(Initial.Map(color.Read).IfNone(Color4f.White)))
            from chosen in StockDialog.Answered(() => Conversions.Present(
                Dialogs.ShowColorDialog(
-                   StockDialog.Parent(owner), ref color.Value, allowAlpha: true, Palette.ValueUnsafe(),
-                   Preview.Map(static preview => (Dialogs.OnColorChangedEvent)(shown => ignore(Session.StartAsync(preview(Raised(shown)))))).ValueUnsafe()),
-               color.Value))
-           select Raised(chosen);
-
-    private static T Raised(Color4f color) => (T)(typeof(T) == typeof(Unicolour) ? new Unicolour(ColourSpace.Rgb, color.R, color.G, color.B, color.A) : (object)color);
-
-    // --- [READERS]
-
-    private sealed record Checked(ValueDialog<T> Dialog, Seq<(string Name, object Item)> Items) : IShapeReader<IO<T>> {
-        public IO<T> Read<TItem>() where TItem : notnull
-            => from held in IO.lift(() => Dialog.Initial.Map(static value => (HashSet<TItem>)(object)value).IfNone(HashSet<TItem>()))
-               let names = Items.Map(static item => item.Name).Strict()
-               from chosen in Dialog.Form.Exists(static form => form == ControlForm.Check)
-                   ? StockDialog.Answered(() => Optional(Dialogs.ShowCheckListBox(Dialog.Title.Local, Dialog.Said, names.ToArray(), [.. Items.Map(item => held.Contains((TItem)item.Item))])))
-                       .Map(states => Items.Zip(toSeq(states)).Filter(static pair => pair.Second).Map(static pair => pair.First))
-                   : StockDialog.Answered(() => Optional(Dialogs.ShowMultiListBox(
-                           Dialog.Title.Local, Dialog.Said, [.. names], [.. Items.Filter(item => held.Contains((TItem)item.Item)).Map(static item => item.Name)])))
-                       .Map(picked => Items.Filter(item => picked.Contains(item.Name)))
-               select (T)(object)toHashSet(chosen.Map(static item => (TItem)item.Item));
-    }
+                   StockDialog.Parent(owner), ref held.Value, allowAlpha: true, Palette.ValueUnsafe(),
+                   Preview.Map(preview => (Dialogs.OnColorChangedEvent)(shown => ignore(Session.StartAsync(preview(color.Made(shown)))))).ValueUnsafe()),
+               held.Value))
+           select color.Made(chosen);
 }
 
 public sealed record StateDialog<TState>(Question<TState> Question, TimeProvider Clock) : StockDialog<TState>(LocalText.Of(Question.Title)) where TState : notnull {
@@ -174,6 +146,60 @@ public sealed record StateDialog<TState>(Question<TState> Question, TimeProvider
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class ValueKind {
+    public static ValueKind<FilePath> File(FileRules rules) => new ValueKind<FilePath>.File(rules, Many: false, static path => Some(path), static paths => paths.Head.ToFin(Errors.Cancelled));
+
+    public static ValueKind<Seq<FilePath>> Files(FileRules rules) => new ValueKind<Seq<FilePath>>.File(rules, Many: true, static paths => paths.Head, static paths => paths);
+
+    public static ValueKind<string> Path(FileRules rules)
+        => new ValueKind<string>.File(rules, Many: false, static text => FilePath.From(text).ToOption(), static paths => paths.Head.Map(static path => path.To()).ToFin(Errors.Cancelled));
+
+    public static ValueKind<Interval> Interval { get; } = new ValueKind<Interval>.Range(static (held, _) => (held.T0, held.T1), static (chosen, _) => new Interval(chosen.Min, chosen.Max));
+
+    public static ValueKind<(double Min, double Max)> Span { get; } = new ValueKind<(double Min, double Max)>.Range(static (held, _) => held, static (chosen, _) => chosen);
+
+    public static ValueKind<(UnitsNet.Length Min, UnitsNet.Length Max)> Lengths { get; } = new ValueKind<(UnitsNet.Length Min, UnitsNet.Length Max)>.Range(
+        static (held, units) => (Quantities.As(held.Min, units.Length), Quantities.As(held.Max, units.Length)),
+        static (chosen, units) => (Quantities.From(chosen.Min, units.Length), Quantities.From(chosen.Max, units.Length)));
+
+    public static ValueKind<Unicolour> Unicolour { get; } = new ValueKind<Unicolour>.Color(
+        static held => new Color4f((float)held.Rgb.R, (float)held.Rgb.G, (float)held.Rgb.B, (float)held.Alpha.A),
+        static color => new Unicolour(ColourSpace.Rgb, color.R, color.G, color.B, color.A));
+
+    public static ValueKind<Color4f> Color { get; } = new ValueKind<Color4f>.Color(static held => held, static color => color);
+
+    public static ValueKind<string> Text(TextRules rules) => new ValueKind<string>.Text(rules, static held => held, static typed => typed);
+
+    public static ValueKind<HashSet<TItem>> Many<TItem>(Seq<(string Name, TItem Item)> items) where TItem : notnull
+        => new ValueKind<HashSet<TItem>>.List(
+            items.Map(static item => item.Name),
+            held => items.Map(item => held.Contains(item.Item)),
+            picks => toHashSet(items.Zip(picks).Filter(static pair => pair.Second).Map(static pair => pair.First.Item)));
+
+    public static ValueKind<T> Of<T>(Domain<T> domain) where T : notnull
+        => domain switch {
+            Domain<T>.Offered { Items: var items } => new ValueKind<T>.Choice(items),
+            Domain<T>.Measured { Scale: var scale } => new ValueKind<T>.Number(scale),
+            Domain<T>.File { Rules: var rules } => Seq<object>(File(rules), Files(rules), Path(rules)).Choose(static held => held is ValueKind<T> typed ? Some(typed) : None).Head.IfNone(Shaped<T>),
+            Domain<T>.Text { Rules: var rules } => Text(rules) is ValueKind<T> typed ? typed : Shaped<T>(),
+            Domain<T>.Any => Shaped<T>(),
+        };
+
+    private static ValueKind<T> Shaped<T>() where T : notnull
+        => StateShape.Of<T>() switch {
+            StateShape.Choice { Items: var items } => new ValueKind<T>.Choice(toSeq(items.Map(static item => item.Item).OfType<T>())),
+            StateShape.Sequence { Element: StateShape.Choice { Items: var items } element, Set: true } => element.Read(new Listing<T>(items)),
+            StateShape.Record { Members: var members } when members.ForAll(static member => member.Shape.Type == typeof(string))
+                => new ValueKind<T>.Fields(Property.Derived<T>().Choose(static property => Optional(property as Property<T, string>))),
+            StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => new ValueKind<T>.State(),
+        };
+
+    private sealed record Listing<T>(Seq<(string Name, string Identifier, object Item)> Items) : IShapeReader<ValueKind<T>> where T : notnull {
+        public ValueKind<T> Read<TItem>() where TItem : notnull
+            => Many(Items.Choose(static item => item.Item is TItem held ? Some((item.Name, Item: held)) : None)) is ValueKind<T> typed ? typed : new ValueKind<T>.State();
+    }
+}
 
 public static class FileBrowse {
     public static IO<Seq<FilePath>> Asked(LocalizeStringPair title, FileRules rules, Option<FilePath> current, bool many, Option<RhinoDoc> owner)

@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Runtime.CompilerServices;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Display.Modes;
@@ -27,17 +28,29 @@ public closed record RestorePacing {
 
     public sealed record ConstantTime(int Frames, NodaTime.Duration Delay) : RestorePacing;
 
-    internal Fin<Unit> Restore(NamedViewTable table, int index, RhinoViewport viewport)
+    internal Fin<Unit> Restore(NamedViewTable table, int index, ViewInfo stored, RhinoViewport viewport)
         => (this switch {
-            Immediate { MatchAspect: false } => table.Restore(index, viewport),
-            Immediate when !OperatingSystem.IsMacOS() => table.RestoreWithAspectRatio(index, viewport),
-            Immediate => Fault.Of(RhinoReason.Unsupported, index),
+            Immediate => table.Restore(index, viewport),
             ConstantSpeed { UnitsPerFrame: var units, Delay: var delay } => Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1))
                 .Map(milliseconds => table.RestoreAnimatedConstantSpeed(index, viewport, units, milliseconds)),
             ConstantTime { Frames: var frames, Delay: var delay } => Conversions.Whole(delay, NodaTime.Duration.FromMilliseconds(1))
                 .Map(milliseconds => table.RestoreAnimatedConstantTime(index, viewport, frames, milliseconds)),
         })
-            .Bind(restored => Fault.Unless(restored, RhinoReason.Declined, index));
+            .Bind(restored => Fault.Unless(restored, RhinoReason.Declined, index))
+            .Bind(_ => this switch {
+                Immediate { MatchAspect: true } => Fitted(viewport, stored.Viewport.FrustumAspect),
+                Immediate or ConstantSpeed or ConstantTime => unit,
+            });
+
+    private static Fin<Unit> Fitted(RhinoViewport viewport, double aspect)
+        => from view in Optional(viewport.ParentView).Filter(view => view.MainViewport.Id == viewport.Id).ToFin(Fault.Of(RhinoReason.Unsupported, viewport.Id))
+           let port = viewport.Size
+           from measured in Fault.Unless(port is { Width: > 0, Height: > 0 } && aspect is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (port, aspect))
+           let fitted = port.Width > port.Height * aspect
+               ? new Size((int)double.Round(port.Height * aspect, MidpointRounding.ToEven), port.Height)
+               : new Size(port.Width, (int)double.Round(port.Width / aspect, MidpointRounding.ToEven))
+           from sized in Try.lift(fun(() => { view.Size -= port - fitted; })).Run()
+           select sized;
 }
 
 public sealed record NamedViewState(StateName Name, ViewportTarget Source) : NamedState(NamedViews.Table, Name) {
@@ -133,10 +146,9 @@ public sealed class NamedViews : NamedTable {
     // --- [VIEWPORTS]
 
     internal static IO<Unit> Applied(RhinoDoc doc, int index, RhinoViewport viewport, RestorePacing pacing)
-        => from restored in IO.lift(() => pacing.Restore(doc.NamedViews, index, viewport))
-           from stored in use(Products.Of(() => doc.NamedViews[index])).Map(static view => view.DisplayModeId).Bracket()
-           from moded in when(ViewSettings.DefinedViewSetDisplayMode, Moded(viewport, stored)).As()
-           select moded;
+        => use(Products.Of(() => doc.NamedViews[index]))
+            .Bind(stored => IO.lift(() => pacing.Restore(doc.NamedViews, index, stored, viewport)).Bind(_ => when(ViewSettings.DefinedViewSetDisplayMode, Moded(viewport, stored.DisplayModeId)).As()))
+            .Bracket();
 
     internal static IO<NamedWrite> Held(RhinoDoc doc, ViewportSet set)
         => Viewports.Held(doc, set, static viewport => new RhinoViewport(viewport),

@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
@@ -47,6 +48,10 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => (_source, _document, _defined, _current) = (source, document, defined, Atom(first));
 
     private Widget Shown => _current.Value.Widget;
+
+    private QuantityFormat Format => RhinoQuantities.Of(_document).Rescaled(LengthUnit.Scale(in LengthUnit.Meters, _document.ModelUnits));
+
+    private CultureInfo Culture => Format.Culture;
 
     private ScalarScope Scope
         => ScalarScope.Resting((part, state) => (state == WidgetStyleState.Hover && _hovered.Value.Exists(held => ReferenceEquals(held.Identity, part.Identity)))
@@ -135,7 +140,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         return grip;
     }
 
-    private IO<Unit> Moved(WidgetPart part, Point3d to, EditPhase phase) => part.Moved(Scope, to, phase);
+    private IO<Unit> Moved(WidgetPart part, Point3d to, EditPhase phase) => _source.Together(part.Moved(Scope, to, phase));
 
     // --- [INPUT]
 
@@ -161,15 +166,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             from ran in part.Input switch {
                 PartInput.Press { Run: var edit } => edit.Ran(doc, None, part.Anchor(Scope)),
                 PartInput.Choose { Of: var bound, Value: var value } => IO.lift(BoundComponents.For(bound).Bind(codec => codec.Written(bound, [value], EditPhase.Commit))).Bind(static write => write),
-                PartInput.Hold { Drag: var drag } => Prompt.Of(prompt, new PointRequest {
-                    Guide = drag.Guide,
-                    Base = Some(drag.Base.Map(place => place.Value(Scope)).IfNone(part.Anchor(Scope))),
-                    Distance = drag.Distance,
-                    On = PickMoment.Release,
-                    SnapPoints = drag.SnapPoints,
-                    ConstructionPoints = drag.ConstructionPoints,
-                    Handlers = [PointHandler.MouseMove(move => Moved(part, move.Point, EditPhase.Preview))],
-                }, pick => Moved(part, pick.Point, EditPhase.Commit)).Ask(doc),
+                PartInput.Hold => part.Held(Scope, PickMoment.Release, _source.Together).Map(request => Prompt.Of(prompt, request, pick => Moved(part, pick.Point, EditPhase.Commit)).Ask(doc)).IfNone(unitIO),
                 PartInput.Enclose { Members: var members } => Prompt.Of(prompt, new WindowRequest(WindowShape.Rectangle), IO<Unit> (WindowPick pick) =>
                     pick.At.Match(
                         Left: static IO<Unit> (System.Drawing.Point _) => unitIO,
@@ -186,15 +183,20 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     // --- [DRAWING]
 
     private BoundingBox Bounds
-        => Shown.Parts.Fold(BoundingBox.Empty, (box, part) => BoundingBox.Union(box, part.Placed(Scope).Map(moved => new BoundingBox(part.Primitives.Bind(primitive => primitive.Places).Map(place => moved * place.Value(Scope)))).IfFail(BoundingBox.Empty)));
+        => Shown.Parts.Fold(BoundingBox.Empty, (box, part) => BoundingBox.Union(box, part.Placed(Scope).Map(moved => new BoundingBox(part.Primitives.Bind(primitive => primitive.Positions).Map(place => moved * place.Value(Scope)))).IfFail(BoundingBox.Empty)));
 
     private Unit Paint(DisplayPipeline pipeline)
-        => Shown.Parts.Filter(part => part.Shown.ForAll(shown => shown.Value(Scope) > 0d)).Iter(part => part.Placed(Scope).Iter(moved => {
+        => Shown.Parts.Filter(part => part.Shown.ForAll(shown => shown.Value(Scope) > 0d) && Revealed(part)).Iter(part => part.Placed(Scope).Iter(moved => {
             WidgetStyle style = Stated(part, WidgetStyleSheet.Base.Combine(Shown.StyleSheet)[part.Role, part.Series].Combine(part.Style));
             Color stroke = Colored(style.Stroke).IfNone(Color.Black);
             int width = (int)double.Max(1d, style.Width.Map(held => held.Value(Scope)).IfNone(1d) * style.WidthFactor.IfNone(1d));
             part.Primitives.Iter(primitive => Drawn(pipeline, moved, primitive, style, stroke, width));
         }));
+
+    private bool Revealed(WidgetPart part)
+        => WidgetStyleSheet.Base.Combine(Shown.StyleSheet)[part.Role, part.Series].Combine(part.Style).Reveal.Filter(static reveal => reveal != WidgetReveal.Always)
+            .ForAll(reveal => (reveal == WidgetReveal.Held ? _pressed.Value : _hovered.Value | _pressed.Value)
+                .Exists(held => ReferenceEquals(held.Group.IfNone(held).Identity, part.Group.IfNone(part).Identity)));
 
     private WidgetStyle Stated(WidgetPart part, WidgetStyle style)
         => toSeq(WidgetStyleState.Items).Filter(state => Scope.In(part, state)).Fold(style with { States = [] }, (held, state) => held.Combine(style.States.Find(state).IfNone(WidgetStyle.Empty)));
@@ -203,7 +205,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         => paint.Bind(held => held switch {
             WidgetPaint.Fixed { Color: var binding } => _current.Value.Palette(RhinoTheme.ViewportBackground).Bind(ground => RhinoTheme.Resolved(binding, _current.Value.Palette, ground, 0d)).ToOption().Map(RhinoTheme.ToColor),
             WidgetPaint.Hsv hsv => Some(RhinoTheme.ToColor(new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(hsv.Hue.Value(Scope)), hsv.Saturation.Value(Scope), hsv.Value.Value(Scope), hsv.Alpha.Value(Scope)))),
-            WidgetPaint.Ramp { Stops: var stops } => stops.Head.Bind(stop => stop.Color.Match(Left: binding => Colored(Some<WidgetPaint>(binding)), Right: hsv => Colored(Some<WidgetPaint>(hsv)))),
+            WidgetPaint.Ramp { At: var at, Stops: var stops } => (stops.Find(stop => stop.Position.Value(Scope) >= at.Value(Scope)) || stops.Last).Bind(stop => stop.Color.Match(Left: binding => Colored(Some<WidgetPaint>(binding)), Right: hsv => Colored(Some<WidgetPaint>(hsv)))),
             WidgetPaint.Shifted => None,
         });
 
@@ -213,7 +215,18 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             Primitive.Geometry { Value: Rhino.Geometry.Point point } => Dotted(pipeline, moved * point.Location, style, stroke),
             Primitive.Geometry { Value: Brep brep } => Pushed(pipeline, moved, () => pipeline.DrawBrepWires(brep, stroke)),
             Primitive.Geometry { Value: Mesh mesh } => Pushed(pipeline, moved, () => pipeline.DrawMeshWires(mesh, stroke)),
-            Primitive.Geometry { Value: var geometry } => Pushed(pipeline, moved, () => pipeline.DrawBox(geometry.GetBoundingBox(accurate: false), stroke, width)),
+            Primitive.Geometry { Value: SubD subd } => Pushed(pipeline, moved, () => pipeline.DrawSubDWires(subd, stroke, width)),
+            Primitive.Geometry { Value: Extrusion extrusion } => Pushed(pipeline, moved, () => pipeline.DrawExtrusionWires(extrusion, stroke, width)),
+            Primitive.Geometry { Value: Surface surface } => Pushed(pipeline, moved, () => pipeline.DrawSurface(surface, stroke, width)),
+            Primitive.Geometry { Value: PointCloud cloud } => Pushed(pipeline, moved, () => pipeline.DrawPointCloud(cloud, (float)style.Extent.Map(extent => extent.Value(Scope)).IfNone(width), stroke)),
+            Primitive.Geometry { Value: Hatch hatch } => Pushed(pipeline, moved, () => pipeline.DrawHatch(hatch, Colored(style.Fill).IfNone(stroke), stroke)),
+            Primitive.Geometry { Value: TextDot dot } => Pushed(pipeline, moved, () => pipeline.DrawDot(dot, Colored(style.Fill).IfNone(stroke), Colored(style.Ink).IfNone(Color.White), stroke)),
+            Primitive.Geometry { Value: AnnotationBase annotation } => Pushed(pipeline, moved, () => pipeline.DrawAnnotation(annotation, stroke)),
+            Primitive.Geometry { Value: Light light } => Pushed(pipeline, moved, () => pipeline.DrawLight(light, stroke)),
+            Primitive.Geometry { Value: InstanceReferenceGeometry placed } => Optional(_document.InstanceDefinitions.FindId(placed.ParentIdefId))
+                .Map(definition => toSeq(definition.GetObjects()).Iter(found => Pushed(pipeline, moved * placed.Xform, () => pipeline.DrawObject(found))))
+                .IfNone(unit),
+            Primitive.Geometry => unit,
             Primitive.Grip grip => Pinned(pipeline, moved * grip.At.Value(Scope), grip, style, stroke),
             Primitive.Path { Through: [var at] } => Dotted(pipeline, moved * at.Value(Scope), style, stroke),
             Primitive.Path path => Pushed(pipeline, moved, () => Pathed(pipeline, path, path.Through.Map(place => place.Value(Scope)).Strict(), stroke, width)),
@@ -223,7 +236,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 along.From.Value(Scope) + (along.To.Value(Scope) - along.From.Value(Scope)) * value, 0d)), stroke, width)),
             Primitive.Ruler ruler => Ruled(pipeline, moved, ruler, style, stroke, width),
             Primitive.Shape { Form: var form, Unit: var unit, Sweep: var sweep } => Pushed(pipeline, moved * unit, () => Shaped(pipeline, form, sweep, stroke, width)),
-            Primitive.Label label => Lettered(pipeline, Written(label.Readout), moved * label.At.Value(Scope), label.Offset, label.Horizontal, label.Vertical, style, stroke),
+            Primitive.Label { Places: [var place, ..] } label => Lettered(pipeline, Written(label.Readout), moved * label.At.Value(Scope), place.Offset, place.Horizontal, place.Vertical, style, stroke),
+            Primitive.Label => unit,
             Primitive.Image image => Imaged(pipeline, moved * image.At.Value(Scope), image),
             Primitive.Object { Id: var id } => Optional(_document.Objects.FindId(id)).Map(found => Pushed(pipeline, moved, () => pipeline.DrawObject(found))).IfNone(unit),
             Primitive.Built or CameraPicture => unit,
@@ -313,23 +327,29 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private Unit Ticked(DisplayPipeline pipeline, Transform moved, Primitive.Ruler ruler, WidgetStyle style, Color stroke, (double From, double To) span, Seq<Point3d> rail)
         => (pipeline.Viewport.GetWorldToScreenScale(rail[rail.Count / 2], out double pixels), pixels, double.Abs(span.To - span.From)) switch {
-            (true, > 0d, > 0d and var values) => Graduated(ruler, rail.Zip(rail.Tail, static (first, second) => first.DistanceTo(second)).Sum(static step => step) / values * pixels)
-                .Map(graduation => Marked(pipeline, moved, ruler, graduation, span, 1d / pixels, style, stroke))
-                .IfNone(unit),
+            (true, > 0d, > 0d and var values) => (rail.Zip(rail.Tail, static (first, second) => first.DistanceTo(second)).Sum(static step => step) / values * pixels) switch {
+                var perValue => Graduated(ruler, perValue, ruler.TickSpacing)
+                    .Map(ticks => Marked(pipeline, moved, ruler, ticks, Graduated(ruler, perValue, ruler.Spacing), span, 1d / pixels, style, stroke))
+                    .IfNone(unit),
+            },
             _ => unit,
         };
 
-    private static Option<Graduation> Graduated(Primitive.Ruler ruler, double pixelsPerValue)
-        => ruler.Graduations.Find(held => held.Step * pixelsPerValue >= ruler.Spacing) || ruler.Graduations.Last;
+    private static Option<Graduation> Graduated(Primitive.Ruler ruler, double pixelsPerValue, double spacing) => ruler.Graduations.Find(held => held.Step * pixelsPerValue >= spacing);
 
-    private Unit Marked(DisplayPipeline pipeline, Transform moved, Primitive.Ruler ruler, Graduation graduation, (double From, double To) span, double perPixel, WidgetStyle style, Color stroke)
-        => (graduation.Marks.IsEmpty
-                ? Stepped(graduation.Step / double.Max(1, graduation.Divisions), span).Map(value => (Value: value, Major: double.Abs(Math.IEEERemainder(value, graduation.Step)) <= graduation.Step * 1e-9))
-                : graduation.Marks.Map(mark => (Value: mark.Value(Scope), Major: true)))
+    private bool Carries(Graduation graduation, double value)
+        => graduation.Marks.IsEmpty
+            ? double.Abs(Math.IEEERemainder(value, graduation.Step)) <= graduation.Step * 1e-9
+            : graduation.Marks.Exists(mark => double.Abs(mark.Value(Scope) - value) <= double.Max(double.Abs(value), 1d) * 1e-9);
+
+    private Unit Marked(
+        DisplayPipeline pipeline, Transform moved, Primitive.Ruler ruler, Graduation graduation, Option<Graduation> labels, (double From, double To) span, double perPixel, WidgetStyle style, Color stroke)
+        => (graduation.Marks.IsEmpty ? Stepped(graduation.Step, span) : graduation.Marks.Map(mark => mark.Value(Scope)))
+            .Map(value => (Value: value, Major: labels.Exists(label => Carries(label, value))))
             .Iter(mark => ignore(ruler.Rail.At(Scope, mark.Value).Map(frame => (At: moved * frame.Origin, Across: Across(pipeline, moved, frame))).Map(tick =>
                 Sided(ruler.Side).Iter(side => fun(() => pipeline.DrawLine(tick.At, tick.At + tick.Across * side * (mark.Major ? ruler.Major : ruler.Minor) * perPixel, stroke))())
                     .Return(mark.Major && ruler.Labeled
-                        ? Lettered(pipeline, Written(new Readout(new ReadoutRun.Value(mark.Value, graduation.Format))), tick.At + tick.Across * Sided(ruler.Side).Head.IfNone(1d) * (ruler.Major + style.Gap.IfNone(4d)) * perPixel,
+                        ? Lettered(pipeline, Written(new Readout(new ReadoutRun.Value(mark.Value, labels.Map(static label => label.Format).IfNone(graduation.Format)))), tick.At + tick.Across * Sided(ruler.Side).Head.IfNone(1d) * (ruler.Major + style.Gap.IfNone(4d)) * perPixel,
                             Vector2d.Zero, TextHorizontalAlignment.Center, TextVerticalAlignment.Middle, style, stroke)
                         : unit)).IfFail(unit)));
 
@@ -351,7 +371,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
 
     private Unit Lettered(DisplayPipeline pipeline, string text, Point3d at, Vector2d offset, TextHorizontalAlignment horizontal, TextVerticalAlignment vertical, WidgetStyle style, Color stroke)
         => fun(() => pipeline.Draw2dText(
-            style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(CultureInfo.CurrentCulture) : text,
+            style.Uppercase.IfNone(noneValue: false) ? text.ToUpper(Culture) : text,
             Colored(style.Ink).IfNone(stroke),
             pipeline.Viewport.WorldToClient(at) + offset,
             horizontal,
@@ -365,20 +385,20 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             applyKerning: style.Tracking.IsNone))();
 
     private string Written(Readout readout)
-        => string.Concat(readout.Runs.Choose(run => run switch {
+        => string.Concat(readout.Runs.Filter(run => run.When.Value(Scope) > 0d).Choose(run => run switch {
             ReadoutRun.Text { Content: var content } => Some(content),
-            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Measured { Dimension: var dimension } } => Some(new QuantityFormat(CultureInfo.CurrentCulture).Write(dimension, value.Value(Scope))),
+            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Measured { Dimension: var dimension } } => Some(Format.Write(dimension, value.Value(Scope))),
             ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Named { Labels: var labels } } => labels.At((int)double.Round(value.Value(Scope), MidpointRounding.ToEven)),
             ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Split { Pieces: var pieces } } => Some(Pieced(value.Value(Scope), pieces)),
             ReadoutRun.Displacement => None,
         }));
 
-    private static string Pieced(double value, Seq<SplitPiece> pieces)
-        => Joined(pieces.Fold((Text: "", Remainder: double.Floor(value)), static (held, piece) => (
-            Text: string.Concat(piece.Separator, ((long)(held.Remainder % piece.Radix)).ToString(CultureInfo.CurrentCulture).PadLeft(piece.Padding, '0'), held.Text),
+    private string Pieced(double value, Seq<SplitPiece> pieces)
+        => Joined(pieces.Fold((Text: "", Remainder: double.Floor(value)), (held, piece) => (
+            Text: string.Concat(piece.Separator, ((long)(held.Remainder % piece.Radix)).ToString(Culture).PadLeft(piece.Padding, '0'), held.Text),
             Remainder: double.Floor(held.Remainder / piece.Radix))));
 
-    private static string Joined((string Text, double Remainder) held) => string.Concat(((long)held.Remainder).ToString(CultureInfo.CurrentCulture), held.Text);
+    private string Joined((string Text, double Remainder) held) => string.Concat(((long)held.Remainder).ToString(Culture), held.Text);
 
     // --- [IMAGES]
 
@@ -408,7 +428,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         int stride = pixels.Size.Width * pixels.Format.Bytes;
         uint[] words = [.. MemoryMarshal.Cast<byte, uint>(pixels.Data.Span).ToArray().Select(word => pixels.Format == DisplayPixelFormat.Rgba8 ? (word & 0xFF00FF00u) | ((word & 0xFFu) << 16) | ((word >> 16) & 0xFFu) : word)];
         byte[] bytes = MemoryMarshal.AsBytes(words.AsSpan()).ToArray();
-        using System.Drawing.Bitmap bitmap = new(pixels.Size.Width, pixels.Size.Height, PixelFormat.Format32bppArgb);
+        using Bitmap bitmap = new(pixels.Size.Width, pixels.Size.Height, PixelFormat.Format32bppArgb);
         BitmapData rows = bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, pixels.Size), ImageLockMode.WriteOnly, PixelFormat.Format32bppArgb);
         toSeq(Range(0, pixels.Size.Height)).Iter(row => Marshal.Copy(bytes, (pixels.BottomUp ? pixels.Size.Height - 1 - row : row) * stride, rows.Scan0 + (nint)row * rows.Stride, stride));
         bitmap.UnlockBits(rows);

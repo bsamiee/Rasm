@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
@@ -29,11 +28,11 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
     private readonly RhinoDoc _document;
     private readonly IO<(Widget Widget, WidgetState<TState> State)> _defined;
     private readonly ShownWidget _shown;
-    private readonly Option<CustomObjectDefinition<TState>> _objects;
+    private readonly WidgetSource<TState>.State _source;
     private readonly Seq<(CustomGripObject Grip, WidgetPart Part)> _grips;
 
-    private GripHost(RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, ShownWidget shown, Option<CustomObjectDefinition<TState>> objects, Widget widget) {
-        (_document, _defined, _shown, _objects) = (document, defined, shown, objects);
+    private GripHost(WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, ShownWidget shown, Widget widget) {
+        (_source, _document, _defined, _shown) = (source, document, defined, shown);
         _grips = widget.Parts.Filter(static part => part.Input is PartInput.Hold).Map(part => (Grip: new CustomGripObject(), Part: part)).Strict();
         _grips.Iter(row => {
             row.Grip.OriginalLocation = row.Part.Anchor(Scope);
@@ -46,11 +45,11 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
     // --- [HOSTING]
 
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open(
-        WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, WidgetNeeds needs, Option<CustomObjectDefinition<TState>> objects)
+        WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, WidgetNeeds needs)
         => from painted in OverlayHost<TState>.Open(source with { Residence = new Residence.Drawn(document) }, document, defined, needs)
            from owner in IO.lift(() => source.Residence is Residence.Grips { Object: var id } ? Conversions.Required(document.Objects.FindId(id), subject: id) : Fault.Of(RhinoReason.Mismatched, source.Residence))
            let enabled = s_enabled.Value
-           let made = fun(() => Session.Run(defined.Map(held => new GripHost<TState>(document, defined, painted.Shown, objects, held.Widget))).ThrowIfFail())
+           let made = fun(() => Session.Run(defined.Map(held => new GripHost<TState>(source, document, defined, painted.Shown, held.Widget))).ThrowIfFail())
            from registered in IO.lift(() => s_owners[owner.Id] = made)
            from grips in Products.Accepted(() => owner.EnableCustomGrips(made()))
            from released in Products.Released(IO.lift(() => ignore(s_owners.TryRemove(owner.Id, out _))).Bind(_ => IO.lift(() => Optional(document.Objects.FindId(owner.Id)).Iter(static held => held.GripsOn = false))))
@@ -71,12 +70,12 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
 
     protected override GeometryBase NewGeometry()
         => Session.Run(
-                from written in _grips.Filter(static row => row.Grip.Moved).Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Preview)).As()
+                from written in _source.Together(_grips.Filter(static row => row.Grip.Moved).Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Preview)).As().Map(static _ => unit))
                 from held in _defined
-                from built in _objects.Match(
-                    Some: definition => definition.Construct(_document, held.State.Value, Some(Dragging() ? Fidelity.Draft : Fidelity.Final)).Map(static made => made.Geometry.Duplicate()),
+                from built in _source.Responses.Replaced.Match(
+                    Some: made => made(held.State.Value, Dragging() ? Fidelity.Draft : Fidelity.Final).Map(static replacement => replacement.Geometry.Duplicate()),
                     None: () => Products.Of(() => _document.Objects.FindId(OwnerObject.Id)?.Geometry.Duplicate()))
-                from settled in Dragging() ? unitIO : _grips.Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Cancel)).As().Map(static _ => unit)
+                from settled in Dragging() ? unitIO : _source.Together(_grips.Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Cancel)).As().Map(static _ => unit))
                 select built)
             .IfFail(_ => OwnerObject.Geometry.Duplicate());
 

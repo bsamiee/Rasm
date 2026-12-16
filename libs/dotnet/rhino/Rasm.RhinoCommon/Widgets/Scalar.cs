@@ -25,6 +25,8 @@ public closed record Scalar {
 
     public sealed record Placed(WidgetPart Of, int Axis) : Scalar;
 
+    public sealed record PointAt(WidgetPart Of) : Scalar;
+
     public sealed record State(WidgetPart Of) : Scalar;
 
     public sealed record Applied : Scalar {
@@ -107,7 +109,7 @@ public closed record Scalar {
             rasm_rhino_operation_kind.sine => left * double.Sin(right),
             rasm_rhino_operation_kind.arctangent => double.Atan2(left, right),
             rasm_rhino_operation_kind.constant or rasm_rhino_operation_kind.component or rasm_rhino_operation_kind.initial or rasm_rhino_operation_kind.requested
-                or rasm_rhino_operation_kind.placed or rasm_rhino_operation_kind.state or rasm_rhino_operation_kind.modifier or rasm_rhino_operation_kind.point_size => None,
+                or rasm_rhino_operation_kind.placed or rasm_rhino_operation_kind.point_at or rasm_rhino_operation_kind.state or rasm_rhino_operation_kind.modifier or rasm_rhino_operation_kind.point_size => None,
         };
 
     public static Scalar operator +(Scalar left, Scalar right) => Folded(rasm_rhino_operation_kind.add, left, right);
@@ -153,6 +155,7 @@ public closed record Scalar {
             Constant { Amount: var value } => value,
             Read { Of: var bound, Component: var component } => scope.Component(bound, component),
             Placed { Of: var part, Axis: var axis } => scope.Placed(part, axis),
+            PointAt { Of: var part } => scope.PointAt(part),
             State { Of: var part } => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Fold(0d, static (held, state) => double.Max(held, (double)state.Lowered)),
             Applied { Operation: var operation, Left: var left, Right: var right } => Evaluated(operation, left.Value(scope), right.Value(scope)).IfNone(double.NaN),
             Uniform { Kind: rasm_rhino_operation_kind.point_size } => scope.PointSize,
@@ -195,6 +198,10 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
 }
 
 public sealed record ScalarScope(Func<Bound, int, double> Component, Func<WidgetPart, int, double> Placed, Func<WidgetPart, WidgetStyleState, bool> In, KeyModifiers Held, double PointSize) {
+    public Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;
+
+    internal static ScalarScope Still { get; } = Resting(static (_, _) => false, KeyModifiers.None, 1d);
+
     internal static ScalarScope Resting(Func<WidgetPart, WidgetStyleState, bool> states, KeyModifiers held, double pointSize)
         => new(
             static (bound, index) => BoundComponents.For(bound).ToOption().Bind(codec => codec.Values(bound).At(index)).IfNone(double.NaN),
@@ -206,12 +213,18 @@ public sealed record ScalarScope(Func<Bound, int, double> Component, Func<Widget
 
 // --- [CODECS] --------------------------------------------------------------------------
 
+internal sealed record ComponentRow(Scale Scale, ReadoutFormat Format, Option<double> Resting, bool Settable) {
+    internal Interval Range => new(Scale.Signed ? double.Max(0d, Scale.Low) : Scale.Low.At, Scale.High);
+
+    internal Interval Soft => Scale.Usual.Map(static usual => new Interval(usual.Low, usual.High)).IfNone(Range);
+}
+
 public abstract record BoundComponents {
     private static readonly Opened s_opened = new();
 
     internal abstract int Count { get; }
 
-    internal abstract Fin<Seq<(Interval Range, Interval Soft, double Increment, double Origin, Option<double> Resting, ReadoutFormat Format, rasm_rhino_component_flags Flags)>> Rows(Bound bound);
+    internal abstract Fin<Seq<ComponentRow>> Rows(Bound bound);
 
     internal abstract Seq<double> Values(Bound bound);
 
@@ -236,15 +249,16 @@ internal sealed record BoundComponents<T>(
     int Width,
     Func<Domain<T>, T, Seq<double>> Split,
     Func<Domain<T>, Option<T>, Seq<double>, Fin<T>> Join,
-    Func<Bound<T>, Seq<(Interval Range, ReadoutFormat Format, Option<Scale> Scale)>> Shapes) : BoundComponents where T : notnull {
+    Func<Bound<T>, Seq<(Scale Scale, ReadoutFormat Format)>> Shapes) : BoundComponents where T : notnull {
 
     // --- [TABLE]
 
-    private static readonly ReadoutFormat s_length = new Rasm.UI.Editing.Quantities.Dimension.Spatial();
-    private static readonly ReadoutFormat s_share = Scale.Percent.Dimension;
-    private static readonly Interval s_open = new(double.MinValue, double.MaxValue);
-    private static readonly Interval s_unit = new(0d, 1d);
-    private static readonly Interval s_beyond = new(-1d, 2d);
+    private static readonly (Scale Scale, ReadoutFormat Format) s_length = Stated(Scale.Length);
+    private static readonly (Scale Scale, ReadoutFormat Format) s_unit = Stated(Scale.Percent with { Step = 0d });
+    private static readonly (Scale Scale, ReadoutFormat Format) s_turn = Stated((Scale.Angle with { Step = 0d }).Within(0d, double.Tau));
+    private static readonly (Scale Scale, ReadoutFormat Format) s_beyond = Stated(Scale.Percent.Within(-1d, 2d) with { Usual = Some((0d, 1d)) });
+
+    private static (Scale Scale, ReadoutFormat Format) Stated(Scale scale) => (scale, scale.Dimension);
 
     internal static Option<BoundComponents<T>> Typed { get; } = Chosen();
 
@@ -261,12 +275,11 @@ internal sealed record BoundComponents<T>(
             var color when color == typeof(Unicolour) => Some(new BoundComponents<T>(4,
                 static (_, value) => value is Unicolour held ? Seq(double.DegreesToRadians(held.Hsb.H), held.Hsb.S, held.Hsb.B, held.Alpha.A) : [],
                 static (_, _, values) => (T)(object)new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(values[0]), values[1], values[2], values[3]),
-                static _ => Seq<(Interval, ReadoutFormat, Option<Scale>)>(
-                    (new Interval(0d, double.Tau), Scale.Angle.Dimension, None), (s_unit, s_share, None), (s_unit, s_share, None), (s_unit, s_share, None)))),
+                static _ => [s_turn, s_unit, s_unit, s_unit])),
             var share when share == typeof(System.Numerics.Vector2) => Some(new BoundComponents<T>(2,
                 static (_, value) => value is System.Numerics.Vector2 held ? Seq((double)held.X, held.Y) : [],
                 static (_, _, values) => (T)(object)new System.Numerics.Vector2((float)values[0], (float)values[1]),
-                static _ => Seq<(Interval, ReadoutFormat, Option<Scale>)>((s_beyond, s_share, Some(Shared)), (s_beyond, s_share, Some(Shared))))),
+                static _ => [s_beyond, s_beyond])),
             var at when at == typeof(UnitPoint) => Fractions(2, static value => value is UnitPoint held ? Points(held) : [], static values => (T)(object)Point(values, 0)),
             var line when line == typeof(UnitLine) => Fractions(4, static value => value is UnitLine held ? Points(held.From) + Points(held.To) : [],
                 static values => (T)(object)new UnitLine(Point(values, 0), Point(values, 2))),
@@ -283,20 +296,18 @@ internal sealed record BoundComponents<T>(
                         => Domain.Numbered(current, values[0]).IfNone(static () => Fault.Of(RhinoReason.Unsupported, typeof(T))),
                 },
                 static bound => Seq(bound.Domain switch {
-                    Domain<T>.Measured { Scale: var scale } => (new Interval(scale.Low, scale.High), (ReadoutFormat)scale.Dimension, Some(scale)),
-                    Domain<T>.Offered { Items: var items } => (new Interval(0d, double.Max(0d, items.Count - 1d)), Labels(bound, items), Some(Scale.Count)),
-                    Domain<T>.Any or Domain<T>.Text or Domain<T>.File => (s_open, Scale.Free.Dimension, Option<Scale>.None),
+                    Domain<T>.Measured { Scale: var scale } => Stated(scale),
+                    Domain<T>.Offered { Items: var items } => Counted(bound, items),
+                    Domain<T>.Any or Domain<T>.Text or Domain<T>.File => Stated(Scale.Free),
                 }))),
             _ => Indexed,
         };
-
-    private static Scale Shared { get; } = Scale.Percent with { Low = s_beyond.T0, High = s_beyond.T1, Usual = Some((s_unit.T0, s_unit.T1)) };
 
     private static Option<BoundComponents<T>> Indexed
         => Some(new BoundComponents<T>(1,
             static (domain, value) => Index(Offered(domain), value),
             static (domain, _, values) => Picked(Offered(domain), values),
-            static bound => [(new Interval(0d, double.Max(0d, Offered(bound.Domain).Count - 1d)), Labels(bound, Offered(bound.Domain)), Some(Scale.Count))]));
+            static bound => [Counted(bound, Offered(bound.Domain))]));
 
     private static Seq<T> Offered(Domain<T> domain)
         => (domain, typeof(T)) switch {
@@ -312,15 +323,16 @@ internal sealed record BoundComponents<T>(
     private static Fin<T> Picked(Seq<T> items, Seq<double> values)
         => items.At((int)double.Round(values[0], MidpointRounding.ToEven)).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
 
-    private static ReadoutFormat.Named Labels(Bound<T> bound, Seq<T> items) => new(items.Map(item => (bound with { Value = Some(item), Mixed = false }).Text).Somes());
+    private static (Scale Scale, ReadoutFormat Format) Counted(Bound<T> bound, Seq<T> items)
+        => (Scale.Count.Within(0d, double.Max(0d, items.Count - 1d)), new ReadoutFormat.Named(items.Map(item => (bound with { Value = Some(item), Mixed = false }).Text).Somes()));
 
     private static Option<BoundComponents<T>> Spaced(int width, Func<T, Seq<double>> split, Func<Seq<double>, object> join)
-        => Some(new BoundComponents<T>(width, (_, value) => split(value), (_, _, values) => (T)join(values), _ => toSeq(Enumerable.Repeat((s_open, s_length, Option<Scale>.None), width))));
+        => Some(new BoundComponents<T>(width, (_, value) => split(value), (_, _, values) => (T)join(values), _ => toSeq(Enumerable.Repeat(s_length, width))));
 
     private static Option<BoundComponents<T>> Fractions(int width, Func<T, Seq<double>> split, Func<Seq<double>, T> join)
         => Some(new BoundComponents<T>(width, (_, value) => split(value),
             (_, _, values) => Fault.Unless(values.ForAll(static value => value is >= 0d and <= 1d), RhinoReason.OutOfRange, values).Map(_ => join(values)),
-            _ => toSeq(Enumerable.Repeat((s_unit, s_share, Option<Scale>.None), width))));
+            _ => toSeq(Enumerable.Repeat(s_unit, width))));
 
     private static Seq<double> Points(UnitPoint at) => Seq((double)(float)at.X, (float)at.Y);
 
@@ -333,25 +345,10 @@ internal sealed record BoundComponents<T>(
     internal Fin<T> Joined(Domain<T> domain, Option<T> current, Seq<double> values)
         => values.Count == Width ? Join(domain, current, values) : Fault.Of(RhinoReason.Mismatched, (typeof(T), values.Count, Width));
 
-    internal override Fin<Seq<(Interval Range, Interval Soft, double Increment, double Origin, Option<double> Resting, ReadoutFormat Format, rasm_rhino_component_flags Flags)>> Rows(Bound bound)
+    internal override Fin<Seq<ComponentRow>> Rows(Bound bound)
         => bound is Bound<T> typed
-            ? Shapes(typed).Map((shape, index) => shape.Scale.Traverse(Curved).As().Map(flags => (
-                    shape.Range,
-                    Soft: shape.Scale.Bind(static scale => scale.Usual).Map(static usual => new Interval(usual.Low, usual.High)).IfNone(shape.Range),
-                    Increment: shape.Scale.Map(static scale => scale.Step).IfNone(0d),
-                    Origin: shape.Scale.Map(static scale => scale.Origin).IfNone(0d),
-                    Resting: typed.Default.Bind(rest => Split(typed.Domain, rest).At(index)),
-                    shape.Format,
-                    Flags: flags.IfNone(rasm_rhino_component_flags.none) | (typed.Settable ? rasm_rhino_component_flags.none : rasm_rhino_component_flags.locked))))
-                .Traverse(static row => row).As()
+            ? Fin.Succ(Shapes(typed).Map((shape, index) => new ComponentRow(shape.Scale, shape.Format, typed.Default.Bind(rest => Split(typed.Domain, rest).At(index)), typed.Settable)).Strict())
             : Fault.Of(RhinoReason.Mismatched, (bound.GetType(), typeof(Bound<T>)));
-
-    private static Fin<rasm_rhino_component_flags> Curved(Scale scale)
-        => scale.Curve switch {
-            ScaleCurve.Linear or ScaleCurve.Periodic => rasm_rhino_component_flags.none,
-            ScaleCurve.Log => rasm_rhino_component_flags.logarithmic,
-            ScaleCurve.SymmetricLog or ScaleCurve.Power => Fault.Of(RhinoReason.Unsupported, scale.Curve),
-        };
 
     internal override Seq<double> Values(Bound bound)
         => (bound is Bound<T> { Mixed: false, Value: { IsSome: true } held } typed ? held.Map(value => Split(typed.Domain, value)).IfNone([]) : Seq<double>()) switch {
@@ -385,7 +382,7 @@ public static class Scalars {
                 .IfFail(0d);
 
         internal Bound<TPart> Part<TPart>(Key key, Func<T, TPart> read, Func<T, TPart, Fin<T>> write) where TPart : notnull
-            => new(key.Under(value.Key), value.Name, value.Value.Map(read), edit => value.Edited(edit.In<T>(held => Some(read(held)), write))) {
+            => new(key.Under(value.Key), value.Name, value.Value.Map(read), edit => value.Edited(edit.In(held => Some(read(held)), write))) {
                 Settable = value.Settable, Mixed = value.Mixed, Refused = value.Refused, Format = value.Format, Help = value.Help,
             };
     }

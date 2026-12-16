@@ -105,7 +105,7 @@ auto circled(const Frame& frame, const ON_3dPoint& handle) -> Constraint {
 auto constraint_of(const rasm_rhino_motion& motion, const Motion_start& start, const ON_3dPoint& handle) -> std::expected<Constraint, values::Rhino_error> {
     return values::visit_enumerator(motion.kind,
         values::Overloaded{
-            [&](magic_enum::enum_constant<rasm_rhino_motion_kind_translate>) { return spanned(start.frame, handle); },
+            [&](values::One_of<magic_enum::enum_constant<rasm_rhino_motion_kind_translate>, magic_enum::enum_constant<rasm_rhino_motion_kind_outward>> auto) { return spanned(start.frame, handle); },
             [&](magic_enum::enum_constant<rasm_rhino_motion_kind_rotate>) { return start.frame.count == 1U ? circled(start.frame, handle) : Constraint{}; },
             [&](magic_enum::enum_constant<rasm_rhino_motion_kind_scale>) {
                 const ON_3dPoint& origin = start.frame.plane.origin;

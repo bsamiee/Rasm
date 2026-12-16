@@ -76,7 +76,7 @@ public sealed record MenuDialog(Seq<Seq<CommandItem<IO<Unit>>>> Groups, System.D
 
     private static IO<Seq<Eto.Forms.MenuItem>> Items(Seq<Seq<CommandItem<IO<Unit>>>> groups)
         => groups.MapM(static group => group.MapM(Item))
-            .Map(static built => built.Map(static (group, index) => index is 0 ? group : new Eto.Forms.SeparatorMenuItem().Cons<Eto.Forms.MenuItem>(group)).Flatten().Strict());
+            .Map(static built => built.Map(static (group, index) => index is 0 ? group : new Eto.Forms.SeparatorMenuItem().Cons(group)).Flatten().Strict());
 
     private static IO<Eto.Forms.MenuItem> Item(CommandItem<IO<Unit>> item)
         => item switch {

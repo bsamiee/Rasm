@@ -58,6 +58,7 @@ struct Located_ruler {
 
 struct Candidate {
     double value;
+    std::optional<std::uint32_t> landmark{};
     std::optional<Located_ruler> ruler{};
 };
 
@@ -73,11 +74,14 @@ struct Sample {
 
 struct Magnet {
     std::shared_ptr<const scene::Rows> rows;
+    std::optional<std::uint32_t> landmark;
     std::optional<std::uint32_t> ruler;
     std::uint32_t component;
     double value;
 
-    auto operator==(const Magnet& other) const -> bool { return rows == other.rows && ruler == other.ruler && component == other.component && scene::identical(value, other.value); }
+    auto operator==(const Magnet& other) const -> bool {
+        return rows == other.rows && landmark == other.landmark && ruler == other.ruler && component == other.component && scene::identical(value, other.value);
+    }
 };
 
 struct Capture {
@@ -212,6 +216,15 @@ auto placement_of(const scene::Reader& reader, std::span<const rasm_rhino_motion
 
 auto outer_of(const scene::Reader& reader) -> std::vector<rasm_rhino_motion>;
 
+inline auto carriers_of(const scene::Rows& rows [[clang::lifetimebound]], std::uint32_t part) -> std::span<const rasm_rhino_motion> {
+    const std::span<const rasm_rhino_motion> own = scene::slice(rows.motions, rows.parts[part].motions);
+    const std::span<const rasm_rhino_motion> dragged = scene::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions);
+    const auto carries = [dragged](const rasm_rhino_motion& motion) {
+        return std::ranges::contains(dragged, motion.components.first, [](const rasm_rhino_motion& held) { return held.components.first; });
+    };
+    return dragged.empty() || std::ranges::any_of(own, carries) ? own : dragged;
+}
+
 inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part, std::uint32_t component) {
     return scene::drag_slice(rows, part, rows.motions, &rasm_rhino_drag::motions) | std::views::filter([component](const rasm_rhino_motion& motion) {
         return motion.kind == rasm_rhino_motion_kind_along && scene::contains(motion.components, component);
@@ -225,6 +238,8 @@ inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::opt
 
 inline auto gauge_of(const scene::Reader& reader) -> const ON_Xform& { return reader.evaluation().screen; }
 
+auto tick_of(const scene::Reader& reader, std::uint32_t component) -> std::optional<double>;
+
 auto increment_of(const scene::Reader& reader, std::uint32_t component) -> double;
 
 auto steps_of(const rasm_rhino_component& component, double increment, double value) -> std::optional<double>;
@@ -235,8 +250,7 @@ auto crosses_step(const scene::Rows& rows, std::uint32_t component, double from,
 
 auto name_of(const scene::Reader& reader, const Magnet& magnet, std::optional<const CRhinoDoc&> document) -> ON_wString;
 
-auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag, std::uint32_t component, std::span<const std::uint32_t> members, std::span<double> trial, const ON_Interval& limit)
-    -> std::optional<Magnet>;
+auto attract(const scene::Reader& reader, const scene::Reader& base, Drag& drag, std::uint32_t component, std::span<double> trial, const ON_Interval& limit) -> std::optional<Magnet>;
 
 auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample, std::span<const double> currents, std::span<double> requested, const std::flat_map<std::uint32_t, double>& increments)
     -> void;

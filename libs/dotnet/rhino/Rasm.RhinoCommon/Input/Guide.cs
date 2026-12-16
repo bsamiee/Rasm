@@ -172,6 +172,30 @@ public closed record GuideConstraint {
 
     public sealed record OnVirtualPlane(Plane Plane) : GuideConstraint;
 
+    internal Option<Plane> Frame(Point3d at)
+        => (this switch {
+            OnGeometry { Geometry: Brep brep, Face: var face } => Framed(face.Map(index => (GeometryBase)brep.Faces[index]).IfNone(brep), at),
+            OnGeometry { Geometry: var geometry } => Framed(geometry, at),
+            OnPlane { Plane: var plane } => Some(plane),
+            OnVirtualPlane { Plane: var plane } => Some(plane),
+            OnSegment or OnLine or OnArc or OnCircle or OnSphere or OnCylinder or OnConstructionPlane or OnTargetPlane => None,
+        }).Map(frame => frame with { Origin = at });
+
+    private static Option<Plane> Framed(GeometryBase geometry, Point3d at)
+        => geometry switch {
+            Curve curve => curve.ClosestPoint(at, out double t) && curve.FrameAt(t, out Plane frame) ? Some(frame) : None,
+            BrepFace face => face.ClosestPoint(at, out double u, out double v) && face.FrameAt(u, v, out Plane frame)
+                ? Some(face.OrientationIsReversed ? new Plane(frame.Origin, frame.YAxis, frame.XAxis) : frame)
+                : None,
+            Surface surface => surface.ClosestPoint(at, out double u, out double v) && surface.FrameAt(u, v, out Plane frame) ? Some(frame) : None,
+            Brep brep => brep.ClosestPoint(at, out Point3d _, out ComponentIndex component, out double _, out double _, 0d, out Vector3d _)
+                    && component.ComponentIndexType is ComponentIndexType.BrepFace
+                ? Framed(brep.Faces[component.Index], at)
+                : None,
+            Mesh mesh => Optional(mesh.ClosestMeshPoint(at, 0d)).Map(found => new Plane(found.Point, mesh.NormalAt(found))),
+            _ => None,
+        };
+
     internal IO<Unit> Applied(GetPoint getter)
         => this switch {
             OnSegment { From: var from, To: var to } => Products.Accepted(() => getter.Constrain(from, to)),

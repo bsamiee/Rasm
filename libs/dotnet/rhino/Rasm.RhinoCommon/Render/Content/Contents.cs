@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
-using System.Runtime.CompilerServices;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -98,10 +97,10 @@ public static class Contents {
     }
 
     private static readonly Seq<ContentTable> s_tables = [
-        ContentTable.Of<RenderMaterial>(RenderContentKind.Material, PurgeFilter.Materials, static doc => doc.RenderMaterials, static (doc, content) => doc.RenderMaterials.Add(content)),
-        ContentTable.Of<RenderEnvironment>(
+        ContentTable.Of(RenderContentKind.Material, PurgeFilter.Materials, static doc => doc.RenderMaterials, static (doc, content) => doc.RenderMaterials.Add(content)),
+        ContentTable.Of(
             RenderContentKind.Environment, PurgeFilter.Environments, static doc => doc.RenderEnvironments, static (doc, content) => doc.RenderEnvironments.Add(content)),
-        ContentTable.Of<RenderTexture>(RenderContentKind.Texture, PurgeFilter.Textures, static doc => doc.RenderTextures, static (doc, content) => doc.RenderTextures.Add(content)),
+        ContentTable.Of(RenderContentKind.Texture, PurgeFilter.Textures, static doc => doc.RenderTextures, static (doc, content) => doc.RenderTextures.Add(content)),
     ];
 
     private static readonly RenderContentKind s_kinds = s_tables.Fold(RenderContentKind.None, static (kinds, table) => kinds | table.Kind);
@@ -118,13 +117,9 @@ public static class Contents {
     private static IO<T> Changing<T>(RhinoDoc doc, IO<T> body)
         => (Products.Acquired(IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(doc.RenderMaterials.EndChange)) >> body).Bracket();
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
-    private static extern void AutoDelete(RenderContent content, bool autoDelete);
+    internal static IO<RenderContent> Kept(RenderContent content) => IO.lift(() => GC.SuppressFinalize(content)).Map(_ => content);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Field)]
-    internal static extern ref int RuntimeSerialNumber(RenderContent content);
-
-    internal static IO<RenderContent> Kept(RenderContent content) => IO.lift(() => AutoDelete(content, autoDelete: false)).Map(_ => content);
+    internal static bool Custom(RenderContent content) => content.GetType().Assembly != typeof(RenderContent).Assembly && content.CppPointer != nint.Zero;
 
     // --- [SOURCES]
 
@@ -149,8 +144,8 @@ public static class Contents {
         => source switch {
             ContentSource.Existing or ContentSource.Named or ContentSource.Indexed => Resolve(doc, s_kinds, source).Bind(found => Made(source, name, found.MakeCopy, IO.pure)),
             ContentSource.Type { TypeId: var id } => Made(source, name, () => RenderContentType.NewContentFromTypeId(id, doc), IO.pure),
-            ContentSource.Library { File: var file } => Made(source, name, () => RenderContent.LoadFromFile(file.To()), Kept),
-            ContentSource.Xml { Text: var text } => Made(source, name, () => RenderContent.FromXml(text, doc), Kept),
+            ContentSource.Library { File: var file } => Made(source, name, () => RenderContent.LoadFromFile(file.To()), IO.pure),
+            ContentSource.Xml { Text: var text } => Made(source, name, () => RenderContent.FromXml(text, doc), IO.pure),
             ContentSource.Copy { Content: var content } => Made(source, name, content.MakeCopy, IO.pure),
             ContentSource.Instance { Content: var content } => Made(source, name, content.MakeGroupInstance, IO.pure),
             ContentSource.Basic { Material: var material } => Made(source, name, () => RenderMaterial.CreateBasicMaterial(material, doc), IO.pure),
@@ -225,12 +220,21 @@ public static class Contents {
     // --- [EDITS]
 
     public static IO<RenderContent> Edit(RenderContent content, RenderContent.ChangeContexts context, params Seq<Step<RenderContent>> steps)
-        => (from owner in IO.lift(() => Optional(content.DocumentOwner))
-            from undo in owner.Traverse(static doc => use(() => new ContentUndoHelper(doc))).As()
-            from recorded in IO.lift(() => undo.Iter(held => held.ModifyContent(content)))
-            let edit = Products.Acquired(IO.lift(() => content.BeginChange(context)), _ => IO.lift(content.EndChange)) >> EditStage.InPlace<RenderContent>().Apply(content, steps)
-            from edited in owner.Match(Some: doc => Changing(doc, edit), None: () => edit)
+        => IO.lift(() => Optional(content.DocumentOwner)).Bind(owner => owner.Match(
+            Some: doc => iff(
+                doc.UndoRecordingEnabled,
+                Commits.Commit(doc, content.Name, Recorded(doc, content, Changed(content, context, steps))).Map(static committed => committed.Value),
+                Changing(doc, Changed(content, context, steps))).As(),
+            None: () => Changed(content, context, steps)));
+
+    private static IO<RenderContent> Recorded(RhinoDoc doc, RenderContent content, IO<RenderContent> edit)
+        => (from undo in use(() => new ContentUndoHelper(doc))
+            from recorded in IO.lift(() => undo.ModifyContent(content))
+            from edited in Changing(doc, edit)
             select edited).Bracket();
+
+    private static IO<RenderContent> Changed(RenderContent content, RenderContent.ChangeContexts context, Seq<Step<RenderContent>> steps)
+        => (Products.Acquired(IO.lift(() => content.BeginChange(context)), _ => IO.lift(content.EndChange)) >> EditStage.InPlace<RenderContent>().Apply(content, steps)).Bracket();
 
     public static IO<RenderContent> Replace(RenderContent content, ContentReplacement by)
         => by switch {

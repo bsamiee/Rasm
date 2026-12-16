@@ -6,7 +6,9 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
 using Rhino;
+using Rhino.Display;
 using Rhino.DocObjects;
+using Wacton.Unicolour;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Tests.Widgets;
@@ -49,6 +51,32 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from discarded in IO.liftVAsync(async environment => (await shown.Bounds.RunSafeAsync(environment)).RequireFailure().Single<Fault<RhinoReason>>())
             from missing in IO.lift(() => Assert.Equal(RhinoReason.Missing, discarded.Reason))
             select unit));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OutputDecidesWhetherAWidgetShowsInViewCapturesAndPrints(bool output) {
+        RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        Unicolour marker = new(ColourSpace.Rgb, 1d, 0d, 1d);
+        Seq<bool> drawn = await RhinoHost.RunAsync(RhinoHost.Native(
+            from view in IO.lift(() => Optional(doc.Views.ActiveView).ToFin(Fault.Of(RhinoReason.Missing, nameof(doc.Views.ActiveView))))
+            from framed in IO.lift(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-10d, -10d, -10d, 10d, 10d, 10d)))
+            from shown in new WidgetDefinition<Unit>(_ => new Widget(new WidgetPart(new Primitive.Path(new Point3d(-10d, 0d, 0d), new Point3d(10d, 0d, 0d))) {
+                    Role = WidgetRole.Line,
+                    Style = new WidgetStyle { Stroke = Some<WidgetPaint>(marker), Width = Some<Scalar>(12d), Halo = None },
+                }) { Output = output })
+                .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new Residence.Overlay { Document = Some(doc) }))
+            from redrawn in IO.lift(view.Redraw)
+            from captures in IO.lift(() => Seq(
+                new ViewCapture { Width = view.ActiveViewport.Size.Width, Height = view.ActiveViewport.Size.Height }.CaptureToBitmap(view),
+                ViewCapture.CaptureToBitmap(new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))))
+            select captures.Map(bitmap => {
+                using System.Drawing.Bitmap held = Assert.IsType<System.Drawing.Bitmap>(bitmap);
+                int middle = held.Height / 2;
+                return toSeq(Enumerable.Range(0, held.Width)).Exists(x => toSeq(Enumerable.Range(middle - 8, 17)).Exists(y => held.GetPixel(x, y) is { R: > 200, G: < 60, B: > 200 }));
+            }).Strict()));
+        Assert.Equal(Seq(output, output), drawn);
     }
 }
 #endif

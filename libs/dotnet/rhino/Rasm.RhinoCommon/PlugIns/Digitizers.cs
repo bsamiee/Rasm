@@ -48,10 +48,10 @@ public sealed class DigitizerBody {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public static partial class PlugInShell {
-    public static (PlugInBody PlugIn, DigitizerBody Digitizer) Digitizer<TDefinition>(DigitizerPlugIn host, HostMembers members) where TDefinition : IDefined<DigitizerDefinition> {
+    public static (PlugInBody PlugIn, DigitizerBody Digitizer) Digitizer<TDefinition>(DigitizerPlugIn host, HostMembers members, Seq<Registration> registered) where TDefinition : IDefined<DigitizerDefinition> {
         DigitizerDefinition definition = TDefinition.Definition;
         return (
-            new(host, typeof(TDefinition).Assembly, definition.PlugIn, [], members),
+            new(host, typeof(TDefinition).Assembly, definition.PlugIn, [], members, registered),
             new(definition, new DigitizerOutput(sample => sample.At.Match(
                 Left: point => IO.lift(() => host.SendPoint(point, sample.Button, sample.Shift, sample.Control)),
                 Right: ray => IO.lift(() => host.SendRay(ray, sample.Button, sample.Shift, sample.Control))))));

@@ -1,11 +1,11 @@
 using System.Collections.Generic;
 using System.Globalization;
-using System.Reflection;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;
@@ -54,12 +54,11 @@ public closed record ScriptValue {
     public static ScriptValue Of<T>(T value) where T : notnull
         => ((value, StateShape.Of<T>()) switch {
             (bool flag, StateShape.Value) => Some(flag ? On : Off),
-            (_, StateShape.Choice) => toSeq(typeof(T).GetFields(BindingFlags.Public | BindingFlags.Static)).Find(field => Equals(field.GetValue(null), value))
-                .Map(static ScriptValue (field) => new Named(field.Name)),
+            (_, StateShape.Choice { Items: var items }) => items.Find(item => Equals(item.Item, value)).Map(static ScriptValue (item) => new Named(item.Identifier)),
             (_, StateShape.Cases) => Some<ScriptValue>(new Case(value.GetType())),
             (_, StateShape.Value { Dimension: var dimension }) when dimension.Exists(static held => held is Rasm.UI.Editing.Quantities.Dimension.Number)
                 => Domain.Number(value).Map(static ScriptValue (number) => new Number(number)),
-            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Maybe) => Option<ScriptValue>.None,
+            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe) => Option<ScriptValue>.None,
         }).IfNone(() => new Quoted(string.Create(CultureInfo.InvariantCulture, $"{value}")));
 
     public sealed record Named(string Value) : ScriptValue;
@@ -115,7 +114,7 @@ public sealed record Macro(string Command, Seq<MacroStep> Steps) {
             Products.Script(doc, text, display: display)).As());
 }
 
-public sealed record Assignment<TState>(Property<TState> Property, MacroStep.Assign Step, Func<TState, Fin<TState>> Apply) where TState : notnull {
+public sealed record Assignment<TState>(Property<TState> Property, MacroStep.Assign Step, string Effect, Func<TState, Fin<TState>> Apply) where TState : notnull {
     public bool Holds(TState state) => Apply(state).ToOption().Exists(next => EqualityComparer<TState>.Default.Equals(next, state));
 }
 
@@ -124,7 +123,11 @@ public sealed record Assignment<TState>(Property<TState> Property, MacroStep.Ass
 public static class Assignment {
     extension<TState, T>(Property<TState, T> property) where TState : notnull where T : notnull {
         public Assignment<TState> To(T value)
-            => new(property, MacroStep.Of(property, value), state => property.Write.ToFin(Fault.Of(RhinoReason.Missing, property.Key)).Bind(write => write(state, value)));
+            => new(
+                property,
+                MacroStep.Of(property, value),
+                value is true ? property.Help.IfNone(property.Name) : $"{property.Name}: {Item.Named(unit, value).Name}",
+                state => property.Written(state, value));
     }
 }
 

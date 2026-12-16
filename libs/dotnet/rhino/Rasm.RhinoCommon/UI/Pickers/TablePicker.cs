@@ -28,7 +28,7 @@ public sealed record Picked<T>(T Value, string Name) where T : notnull {
     internal static View Drawn(Bound<Picked<T>> value, Func<RhinoDoc, IO<Picked<T>>> pick)
         => new FileField<Picked<T>>(value) {
             Named = Some<Func<Picked<T>, string>>(static picked => picked.Name),
-            Pick = Some<Func<SKRect, IO<Option<Picked<T>>>>>(_ => new DocumentSource.Active().Use(pick).Map(static picked => Some(picked))
+            Pick = Some<Func<SKRect, IO<Option<Picked<T>>>>>(_ => new DocumentSource.Modeless().Use(pick).Map(static picked => Some(picked))
                 | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<Picked<T>>.None))),
         };
 }
@@ -57,9 +57,8 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value, TimePr
                     .Filter(static row => !row.IsDeleted && !row.IsSystemComponent)
                     .Map(static row => new Picked<Guid>(row.Id, row.Name))
                     .OrderBy(static row => row.Name, Comparer<string>.Create(LocalText.Order))))
-                from answer in new ValueDialog<Picked<Guid>>(LocalText.Of(Value.Name)) {
+                from answer in new ValueDialog<Picked<Guid>>(LocalText.Of(Value.Name), new ValueKind<Picked<Guid>>.Choice(rows)) {
                     Clock = Clock,
-                    Accepted = new Domain<Picked<Guid>>.Offered(rows),
                     Initial = Start(doc).Bind(id => rows.Find(row => row.Value == id)),
                 }.Ask(Some(doc))
                 from chosen in answer.Asked
@@ -79,7 +78,7 @@ public sealed record NamedColorPicker(Bound<Unicolour> Value, TimeProvider Clock
         => new FileField<Unicolour>(Value) {
             Named = Some<Func<Unicolour, string>>(static colour => colour.Hex),
             Pick = Some<Func<SKRect, IO<Option<Unicolour>>>>(_ =>
-                new DocumentSource.Active().Use(doc => new ValueDialog<Unicolour>(LocalText.Of(Value.Name)) {
+                new DocumentSource.Modeless().Use(doc => new ValueDialog<Unicolour>(LocalText.Of(Value.Name), ValueKind.Unicolour) {
                     Clock = Clock,
                     Initial = Value.Value,
                     Palette = Some(NamedColorList.Default),
@@ -102,7 +101,7 @@ public sealed record ColorPairPicker(Bound<ColorPair> Value, TimeProvider Clock)
                 "{0} / {1}", Item.Named(unit, pair.Display.Source).Name, Item.Named(unit, pair.Print.Source).Name).Local),
             Pick = Some<Func<SKRect, IO<Option<ColorPair>>>>(_ =>
                 IO.lift(() => Value.Value.ToFin(Fault.Of(RhinoReason.Missing, Value.Key)))
-                    .Bind(initial => new DocumentSource.Active().Use(doc => new StateDialog<ColorPair>(new Question<ColorPair>(Value.Name, initial, Rasm.UI.Interfaces.Group.Derived<ColorPair>()), Clock).Ask(Some(doc))))
+                    .Bind(initial => new DocumentSource.Modeless().Use(doc => new StateDialog<ColorPair>(new Question<ColorPair>(Value.Name, initial, Rasm.UI.Interfaces.Group.Derived<ColorPair>()), Clock).Ask(Some(doc))))
                     .Bind(static answer => answer.Asked)
                     .Map(static pair => Some(pair))
                 | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<ColorPair>.None))),

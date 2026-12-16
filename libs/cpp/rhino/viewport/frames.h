@@ -56,7 +56,9 @@ typedef struct rasm_rhino_frame {
     uint32_t raster_sample_count;
     uint32_t serial;
     uint32_t stereo_eye;
+    uint32_t frames_per_second;
     rasm_rhino_frame_flags flags;
+    uint32_t reserved;
 } rasm_rhino_frame;
 
 typedef struct rasm_rhino_frame_image {

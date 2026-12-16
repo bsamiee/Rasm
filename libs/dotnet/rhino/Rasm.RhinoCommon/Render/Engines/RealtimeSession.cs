@@ -16,8 +16,7 @@ public sealed record RealtimeDefinition(string Product, TimeProvider Clock) {
     public bool FastDraw { get; init; }
     public DisplayTechnology Technology { get; init; } = DisplayTechnology.None;
     public FeedPolicy Feed { get; init; } = FeedPolicy.Viewport;
-    public bool Hud { get; init; } = true;
-    public bool HudControls { get; init; } = true;
+    public HashSet<HudPart> Hud { get; init; } = toHashSet(HudPart.Items);
     public bool CaptureProgress { get; init; } = true;
     public bool DynamicMeshes { get; init; }
 }
@@ -80,6 +79,20 @@ public sealed record RealtimeWork(IO<Unit> Stop) {
 }
 
 public sealed record DynamicMesh(Mesh Mesh, Material Material);
+
+[SmartEnum]
+public sealed partial class HudPart {
+    public static readonly HudPart Shown = new(rasm_rhino_realtime_hud_flags.shown, static _ => true);
+    public static readonly HudPart Controls = new(rasm_rhino_realtime_hud_flags.controls, static _ => true);
+    public static readonly HudPart Passes = new(rasm_rhino_realtime_hud_flags.passes, static running => running.IsSome);
+    public static readonly HudPart MaximumPasses = new(rasm_rhino_realtime_hud_flags.maximum_passes, static running => running.Exists(static session => session.Limit.IsSome));
+    public static readonly HudPart MaximumPassesEdit = new(rasm_rhino_realtime_hud_flags.maximum_passes_edit, static running => running.Exists(static session => session.Limit.IsSome));
+    public static readonly HudPart StatusText = new(rasm_rhino_realtime_hud_flags.status_text, static running => running.Exists(static session => session.Status.IsSome));
+    public static readonly HudPart PostEffects = new(rasm_rhino_realtime_hud_flags.post_effects, static _ => true);
+
+    internal rasm_rhino_realtime_hud_flags Flag { get; }
+    internal Func<Option<RealtimeSession>, bool> Visible { get; }
+}
 
 [SmartEnum]
 public sealed partial class HudGesture {

@@ -119,6 +119,7 @@ struct Refresh_rows {
 
 struct Rows {
     std::vector<rasm_rhino_component> components;
+    std::vector<rasm_rhino_landmark> landmarks;
     std::vector<double> values;
     std::vector<rasm_rhino_operation> operations;
     std::vector<rasm_rhino_scalar> scalars;
@@ -129,6 +130,7 @@ struct Rows {
     std::vector<rasm_rhino_gradient> gradients;
     std::vector<rasm_rhino_style> styles;
     std::vector<rasm_rhino_readout_run> readout_runs;
+    std::vector<rasm_rhino_label_place> label_places;
     std::vector<rasm_rhino_rail> rails;
     std::vector<rasm_rhino_motion> motions;
     std::vector<rasm_rhino_join> joins;
@@ -144,6 +146,7 @@ struct Rows {
     std::vector<std::uint32_t> owners;
     std::vector<Program> programs{};
     std::vector<std::uint32_t> rulers{};
+    std::vector<std::uint32_t> ranked{};
     std::vector<Part_facts> facts;
     Refresh_rows defined{};
     Refresh_rows valued{};
@@ -186,6 +189,8 @@ struct Interaction {
     std::optional<std::uint32_t> hovered{};
     std::optional<Press> pressed{};
     std::optional<std::uint32_t> focused{};
+    std::optional<ON_2dPoint> pointer{};
+    std::optional<ON_3dPoint> station{};
     std::uint32_t modifiers{};
 
     auto held() const noexcept -> std::optional<std::uint32_t> {
@@ -310,7 +315,7 @@ struct State {
     std::shared_ptr<hosts::Widgets> widgets;
     std::shared_ptr<hosts::Grips> grips;
     std::shared_ptr<scene::Scene> scene;
-    std::unique_ptr<hosts::Overlays> overlays;
+    std::shared_ptr<hosts::Overlays> overlays;
     std::unique_ptr<picks::Pick_filters> filters;
 };
 
@@ -355,7 +360,9 @@ constexpr auto equal(double left, double right) noexcept [[clang::nonallocating]
 }
 
 inline auto scale_of(const rasm_rhino_component& component) -> Scale {
-    return {.range = std::bit_cast<ON_Interval>(component.range), .curve = component.curve};
+    return {.range = std::bit_cast<ON_Interval>(component.range),
+        .curve = component.curve,
+        .mirrored = magic_enum::enum_flags_test(component.flags, rasm_rhino_component_flags_mirrored)};
 }
 
 // --- [ROWS]
@@ -414,7 +421,9 @@ inline auto frame_of(const rasm_rhino_plane& plane) -> ON_Plane {
     return ON_Plane{std::bit_cast<ON_3dPoint>(plane.origin), std::bit_cast<ON_3dVector>(plane.xaxis), std::bit_cast<ON_3dVector>(plane.yaxis)};
 }
 
-constexpr auto moves_plane(const rasm_rhino_motion& motion) noexcept -> bool { return motion.kind != rasm_rhino_motion_kind_along && motion.components.count >= plane_components; }
+constexpr auto rides(const rasm_rhino_motion& motion) noexcept -> bool { return motion.kind == rasm_rhino_motion_kind_along || motion.kind == rasm_rhino_motion_kind_outward; }
+
+constexpr auto moves_plane(const rasm_rhino_motion& motion) noexcept -> bool { return !rides(motion) && motion.components.count >= plane_components; }
 
 auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
     const auto at = [&component](std::size_t first) { return ON_3dVector{component(first), component(first + 1U), component(first + 2U)}; };
@@ -452,10 +461,10 @@ struct Scalar_walk {
     auto operator()(const rasm_rhino_rail& rail) const -> void { (*this)(rail.from, rail.to, rail.places); }
 
     auto operator()(const rasm_rhino_motion& motion) const -> void {
-        (*this)(motion.origin, motion.spans, slice(rows.get().rails, motion.kind == rasm_rhino_motion_kind_along ? rasm_rhino_range{.first = motion.rail, .count = 1U} : rasm_rhino_range{}));
+        (*this)(motion.origin, motion.spans, slice(rows.get().rails, rides(motion) ? rasm_rhino_range{.first = motion.rail, .count = 1U} : rasm_rhino_range{}));
     }
 
-    auto operator()(const rasm_rhino_readout_run& run) const -> void { (*this)(run.value); }
+    auto operator()(const rasm_rhino_readout_run& run) const -> void { (*this)(run.value, run.unless); }
 
     auto operator()(const rasm_rhino_graduation& graduation) const -> void { (*this)(graduation.marks); }
 

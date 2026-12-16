@@ -16,6 +16,7 @@
     <ItemGroup Label="Plug-In Shells">
         <CompilerVisibleProperty Include="PlugInBody" />
         <CompilerVisibleProperty Include="PlugInShellTypes" />
+        <CompilerVisibleProperty Include="PlugInRegistrationTypes" />
     </ItemGroup>
 
     <ItemGroup Label="Analyzer Options">

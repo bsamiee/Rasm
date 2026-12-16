@@ -1,6 +1,5 @@
 using System.Globalization;
 using LanguageExt.ClassInstances;
-using NodaTime.Text;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -65,10 +64,7 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
     public IO<Unit> Title(RhinoDoc doc, RhinoPageView page, DraftingConvention convention, HashMap<TitleField, string> entries)
         => from block in IO.lift(TitleBlock.Validated(toSeq(Sources.Filter(static source => source.Key.IsSome).Keys), convention.Revisions, entries))
            from written in toSeq(Sources.Filter((field, _) => entries.ContainsKey(field)).AsIterable()).MapM(entry =>
-               Stored(doc, page, entry.Value, block.Values.Find(entry.Key).Map(static value => value.Switch(
-                   text: static text => text.Value,
-                   revision: static revision => revision.Index.ToString(),
-                   date: static date => LocalDatePattern.Iso.Format(date.Day)))))
+               Stored(doc, page, entry.Value, block.Values.Find(entry.Key).Map(static value => value.Text)))
            select unit;
 
     public IO<Seq<(TextFields.InstanceAttributeField Attribute, Option<TitleField> Field)>> Fields(InstanceDefinition block)

@@ -48,6 +48,7 @@ public sealed record ToolbarDefinition(Presentation Presentation, Seq<Seq<Comman
 }
 
 public sealed record ToolbarTab(ToolbarDefinition Toolbar) {
+    public bool AsMenu { get; init; }
     public Option<ToolbarContainer> Sidebar { get; init; }
 }
 
@@ -103,7 +104,7 @@ public sealed record RuiFile {
             .As()
             .Scoped();
 
-    private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(AtomHashMap<Guid, MenuEntry.Item> live)
+    private static RuiUpdateUi.UpdateMenuItemEventHandler Updated(AtomHashMap<Guid, MenuEntry<Macro>.Item> live)
         => (_, ui) => ignore(Session.Run(live.Find(ui.MenuItemId).Traverse(item =>
             from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
             from enabled in item.Run.Enabled.Map(rule => rule.Holds(doc)).IfNone(IO.pure(value: true))

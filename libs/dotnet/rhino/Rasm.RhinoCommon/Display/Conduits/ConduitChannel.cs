@@ -1,6 +1,4 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
-using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
@@ -55,9 +53,11 @@ public closed record ConduitChannel {
             Culling { Culled: var culled } => IO.pure(Seq<ChannelHost>(new ChannelHost.Managed(new CullingConduit(scope.Selection is SelectionScope.Unselected
                 ? args => scope.Accepts(args.RhinoObject) && culled(args)
                 : culled)))),
-            FrameStart { Draw: var draw } => IO.pure(Seq<ChannelHost>(new ChannelHost.Raised(
-                HostEvent.Of<InitFrameBufferEventArgs>(static handler => DisplayPipeline.InitFrameBuffer += handler, static handler => DisplayPipeline.InitFrameBuffer -= handler)
-                    .Choose(args => Conversions.Present(shows(PipelineDefinition.Wrapped(FramePipeline(args)).Viewport), args))
+            FrameStart { Draw: var draw } => IO.lift(() => new FrameScope(shows)).Map(frame => Seq<ChannelHost>(new ChannelHost.Raised(
+                HostEvent.Of<CalculateBoundingBoxEventArgs>(static handler => DisplayPipeline.CalculateBoundingBox += handler, static handler => DisplayPipeline.CalculateBoundingBox -= handler)
+                    .Subscribe(args => frame.Open(args.Viewport))
+                >> HostEvent.Of<InitFrameBufferEventArgs>(static handler => DisplayPipeline.InitFrameBuffer += handler, static handler => DisplayPipeline.InitFrameBuffer -= handler)
+                    .Choose(args => Conversions.Present(frame.Shown, args))
                     .Subscribe(draw)))),
             BeforeObject { Draws: var draws } => IO.pure(Seq<ChannelHost>(new ChannelHost.Managed(new BeforeObjectConduit(scope.Selection is SelectionScope.Unselected
                 ? args => !scope.Accepts(args.RhinoObject) || draws(args)
@@ -79,15 +79,14 @@ public closed record ConduitChannel {
             >> HostEvent.Of<DrawObjectEventArgs>(static handler => DisplayPipeline.PostDrawObject += handler, static handler => DisplayPipeline.PostDrawObject -= handler)
                 .Choose(args => Conversions.Present(held.Frame.Shows(args.Viewport) && (args.RhinoObject is not { } drawn || scope.Holds(drawn, held.Ids)), args))
                 .Subscribe(draw));
-
-    [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pDisplayPipeline")]
-    private static extern ref nint FramePipeline(InitFrameBufferEventArgs args);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class FrameScope(Func<RhinoViewport, bool> shows) {
     private (Guid Viewport, bool Shown) _drawing;
+
+    public bool Shown => _drawing.Shown;
 
     public void Open(RhinoViewport viewport) => _drawing = (viewport.Id, shows(viewport));
 

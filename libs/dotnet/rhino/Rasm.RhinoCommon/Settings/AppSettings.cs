@@ -18,6 +18,7 @@ namespace Rasm.RhinoCommon.Settings;
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 [ValidationError<Fault<RhinoReason>>]
 public sealed partial class CommandName {
+    [MethodShape]
     public static Fin<CommandName> Validated(string value) => TryCreate(value, out CommandName? name, out Fault<RhinoReason>? fault) ? name : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
@@ -31,6 +32,7 @@ public sealed partial class CommandName {
 public sealed partial class PackageSource {
     public const char Separator = ';';
 
+    [MethodShape]
     public static Fin<PackageSource> Validated(string value) => TryCreate(value, out PackageSource? source, out Fault<RhinoReason>? fault) ? source : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)

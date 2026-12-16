@@ -14,8 +14,10 @@
 #include <cstdint>
 #include <expected>
 #include <flat_map>
+#include <flat_set>
 #include <functional>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -98,14 +100,7 @@ auto evaluation_at(scene::List& list, const CRhinoViewport& viewport, scene::Clo
 
 // --- [LIMITS]
 
-auto limit_of(const scene::Reader& reader, const Drag& drag, std::uint32_t component) -> ON_Interval {
-    const scene::Rows& rows = reader.rows();
-    const std::span<const rasm_rhino_scalar> limits = scene::drag_slice(rows, drag.part, rows.scalars, &rasm_rhino_drag::limits);
-    const auto found = std::ranges::find(drag.order, component);
-    const auto pair = 2U * static_cast<std::size_t>(std::ranges::distance(drag.order.begin(), found));
-    return found != drag.order.end() && pair < limits.size() ? ON_Interval{evaluate(reader, limits[pair]), evaluate(reader, limits[pair + 1U])}
-                                                             : std::bit_cast<ON_Interval>(rows.components[component].range);
-}
+auto limit_of(const scene::Rows& rows, std::uint32_t component, double value) -> ON_Interval { return scene::scale_of(rows.components[component]).side_of(value); }
 
 // --- [RESOLUTION]
 
@@ -116,16 +111,17 @@ auto members_of(const scene::Reader& reader, const Holding& held) -> std::vector
            | std::ranges::to<std::vector>();
 }
 
-auto join(const scene::Reader& reader, const Drag& drag, std::span<const std::uint32_t> members, std::uint32_t primary, const Resolution& resolution, Outcome outcome) -> Outcome {
+auto join(const scene::Rows& rows, const Drag& drag, std::span<const std::uint32_t> members, std::uint32_t primary, const Resolution& resolution, Outcome outcome) -> Outcome {
     const auto shared = [&] {
-        const auto travel_of = [&drag](const ON_Interval& range, std::uint32_t component) { return ON_Interval{range.Min() - drag.initials[component], range.Max() - drag.initials[component]}; };
-        const std::optional<ON_Interval> window =
-            std::ranges::fold_left(members, std::optional{travel_of(limit_of(reader, drag, primary), primary)}, [&](std::optional<ON_Interval> open, std::uint32_t component) {
-                return open.and_then([&](ON_Interval range) {
-                    return range.Intersection(travel_of(std::bit_cast<ON_Interval>(reader.rows().components[component].range), component)) ? std::optional{range} : std::nullopt;
-                });
-            });
         const double asked = resolution.resolved[primary] - drag.initials[primary];
+        const auto travel_of = [&](std::uint32_t component) {
+            const double initial = drag.initials[component];
+            const ON_Interval limit = limit_of(rows, component, initial + asked);
+            return ON_Interval{limit.Min() - initial, limit.Max() - initial};
+        };
+        const std::optional<ON_Interval> window = std::ranges::fold_left(members, std::optional{travel_of(primary)}, [&](std::optional<ON_Interval> open, std::uint32_t component) {
+            return open.and_then([&](ON_Interval range) { return range.Intersection(travel_of(component)) ? std::optional{range} : std::nullopt; });
+        });
         const double delta = window ? std::clamp(asked, window->Min(), window->Max()) : 0.0;
         const bool clamped = !window || !window->Includes(asked);
         resolution.resolved[primary] = clamped ? drag.initials[primary] + delta : resolution.resolved[primary];
@@ -205,23 +201,29 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
     const std::vector<std::uint32_t> members = members_of(reader, held);
     const auto in_frame = [&](std::uint32_t component) { return std::ranges::any_of(drag.frames, [component](rasm_rhino_range frame) { return scene::contains(frame, component); }); };
     const bool exact = pointer.typed || pointer.snap || from_start;
+    const bool ruled = (pointer.modifiers & NSEventModifierFlagShift) != 0U;
+    const bool caught = !exact && !ruled && (pointer.modifiers & NSEventModifierFlagOption) == 0U;
+    const auto increment = [&](std::uint32_t component) {
+        const double stated = held.increments.find(component)->second;
+        return ruled ? tick_of(reader, component).value_or(stated) : stated;
+    };
     const Resolving freed = std::ranges::fold_left(asked.components | std::views::filter(std::not_fn(in_frame)),
         Resolving{
             .outcome = {.capture = pointer.snap.transform([](const Snap_mark& mark) { return Capture{.at = mark.point, .name = ON_wString{RhinoApp().OsnapName(mark.mode)}}; })}, .values = resolved
         },
         [&](Resolving prior, std::uint32_t component) {
             const std::span<double> values = prior.values;
-            const ON_Interval limit = limit_of(reader, drag, component);
+            const ON_Interval limit = limit_of(rows, component, requested[component]);
             const double inside = std::clamp(requested[component], limit.Min(), limit.Max());
             values[component] = inside;
-            const auto pulled = exact ? std::nullopt : attract(reader, base, drag, component, members, values, limit);
+            const auto pulled = caught ? attract(reader, base, drag, component, values, limit) : std::nullopt;
             values[component] = exact    ? inside
                                 : pulled ? pulled->value
-                                         : std::clamp(round_to(rows.components[component], held.increments.find(component)->second, inside, 0.0), limit.Min(), limit.Max());
+                                         : std::clamp(round_to(rows.components[component], increment(component), inside, 0.0), limit.Min(), limit.Max());
             const auto captured = [&](const Magnet& magnet) {
                 const auto kept = drag.capture.and_then([&magnet](const Capture& last) { return last.magnet == magnet ? std::optional{last.name} : std::nullopt; });
                 const auto name = [&] { return name_of(reader, magnet, values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(held.document))); };
-                return Capture{.at = placement_of(base, scene::slice(base.rows().motions, base.row().motions), values) * (drag.inverse * drag.start), .name = kept ? *kept : name(), .magnet = magnet};
+                return Capture{.at = placement_of(base, carriers_of(base.rows(), base.part()), values) * (drag.inverse * drag.start), .name = kept ? *kept : name(), .magnet = magnet};
             };
             return Resolving{
                 .outcome =
@@ -230,7 +232,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
             };
         });
     const Resolving framed = std::ranges::fold_left(asked.frames, freed, [&](Resolving prior, rasm_rhino_range frame) {
-        const bool allowed = std::ranges::all_of(scene::indices_of(frame), [&](std::uint32_t component) { return limit_of(reader, drag, component).Includes(requested[component]); });
+        const bool allowed = std::ranges::all_of(scene::indices_of(frame), [&](std::uint32_t component) { return limit_of(rows, component, requested[component]).Includes(requested[component]); });
         std::ranges::copy(scene::slice(allowed ? requested : resolution.currents, frame), scene::slice(prior.values, frame).begin());
         return Resolving{.outcome = {.capture = std::move(prior.outcome.capture), .clamped = prior.outcome.clamped || !allowed}, .values = prior.values};
     });
@@ -240,23 +242,23 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
         resolved[component] = pressed.value_or(resolved[component]);
         requested[component] = pressed.value_or(requested[component]);
     });
-    apply_resolution(held, drag.primary, resolution, join(reader, drag, members, drag.primary, resolution, framed.outcome), pointer.at);
+    apply_resolution(held, drag.primary, resolution, join(rows, drag, members, drag.primary, resolution, framed.outcome), pointer.at);
 }
 
 auto assign_joined(Holding& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void {
     const scene::Reader reader{*held.list, scene::viewless(*held.list, now), held.drag->part};
-    const ON_Interval limit = limit_of(reader, *held.drag, component);
+    const ON_Interval limit = limit_of(reader.rows(), component, value);
     const Resolution resolution = resolution_of(held);
     resolution.requested[component] = value;
     resolution.resolved[component] = std::clamp(value, limit.Min(), limit.Max());
-    apply_resolution(held, component, resolution, join(reader, *held.drag, members_of(reader, held), component, resolution, Outcome{.clamped = !limit.Includes(value)}), now);
+    apply_resolution(held, component, resolution, join(reader.rows(), *held.drag, members_of(reader, held), component, resolution, Outcome{.clamped = !limit.Includes(value)}), now);
 }
 
 auto assign_alone(Holding& held, std::uint32_t component, double value, scene::Clock::time_point now) -> void {
     scene::List& list = *held.list;
-    const auto range = std::bit_cast<ON_Interval>(list.rows->components[component].range);
-    const double inside = std::clamp(value, range.Min(), range.Max());
-    feel({.stepped = !range.Includes(value) || crosses_step(*list.rows, component, list.values[component].current, inside)});
+    const ON_Interval limit = limit_of(*list.rows, component, value);
+    const double inside = std::clamp(value, limit.Min(), limit.Max());
+    feel({.stepped = !limit.Includes(value) || crosses_step(*list.rows, component, list.values[component].current, inside)});
     scene::track(list, component, inside, value);
     held.lowering.mark(now);
 }
@@ -265,17 +267,18 @@ auto assign_alone(Holding& held, std::uint32_t component, double value, scene::C
 
 auto writes_of(const scene::Rows& rows, std::uint32_t part) -> std::expected<std::vector<std::uint32_t>, values::Rhino_error> {
     const rasm_rhino_part& row = rows.parts[part];
-    std::vector<std::uint32_t> writes;
-    std::ranges::set_union(rows.facts[part].writes, scene::indices_of(row.step), std::back_inserter(writes));
+    auto writes = std::views::concat(rows.facts[part].writes, scene::indices_of(row.step), scene::indices_of(row.scroll)) | std::ranges::to<std::flat_set<std::uint32_t>>();
     const bool enabled = !magic_enum::enum_flags_test(row.flags, rasm_rhino_part_flags_disabled) && !magic_enum::enum_flags_test(rows.presence, rasm_rhino_presence_flags_disabled);
     return values::require(enabled && !std::ranges::all_of(writes, std::bind_front(scene::is_locked, std::cref(rows))), values::Rhino_error::declined).transform([&writes] {
-        return std::move(writes);
+        return std::move(writes).extract();
     });
 }
 
 auto frame_of(const scene::Reader& reader, const rasm_rhino_motion& motion) -> Frame {
     const auto held = [&] { return scene::plane_at([&](std::size_t index) { return reader.list().values[motion.components.first + index].current; }); };
-    const ON_Plane plane = scene::moves_plane(motion) ? held() : frame_at(reader, motion.plane, motion.origin);
+    const ON_Plane plane = scene::moves_plane(motion)                            ? held()
+                           : motion.kind == rasm_rhino_motion_kind_outward ? station_of(reader, motion)
+                                                                           : frame_at(reader, motion.plane, motion.origin);
     Frame frame{.plane = plane, .directions = {plane.xaxis, plane.yaxis, plane.zaxis}, .slots = {}, .count = static_cast<std::size_t>(std::popcount(motion.axes))};
     std::ranges::copy(std::views::indices(frame.slots.size()) | std::views::filter([axes = motion.axes](std::size_t axis) { return (axes & (1U << axis)) != 0U; }), frame.slots.begin());
     return frame;
@@ -315,7 +318,7 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
             std::vector<rasm_rhino_join> joins = scene::drag_slice(rows, part, rows.joins, &rasm_rhino_drag::joins) | std::views::filter([&](const rasm_rhino_join& join) {
                 return !scene::is_locked(rows, join.component) && !std::ranges::contains(order, join.component);
             }) | std::ranges::to<std::vector>();
-            const ON_Xform placed = placement_of(reader, scene::slice(rows.motions, reader.row().motions), initials);
+            const ON_Xform placed = placement_of(reader, carriers_of(rows, part), initials);
             std::vector<double> workspace(3U * initials.size());
             Drag drag{
                 .settings = std::move(settings),
@@ -335,6 +338,7 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
                 .primary = primary
             };
             Lowering lowering{list, increments.keys(), part};
+            lowering.mark(pointer.at);
             interact(target, pointer.at, [&](scene::Interaction& next) {
                 next.pressed = scene::Press{.part = part, .faulted = false};
                 next.modifiers = pointer.modifiers;
@@ -352,7 +356,7 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
 // --- [SHOWING]
 
 auto measured(std::optional<Caption>& held, const Caption_key& caption) -> const scene::Run& {
-    return scene::current(held, caption, [](const Caption_key& key) { return scene::measure(key.text, *key.rows, *key.style, key.measures[0], key.measures[1]); }).run;
+    return scene::current(held, caption, [](const Caption_key& key) { return scene::measure(std::array{scene::Word{.text = key.text, .font = key.style->font}}, *key.rows, *key.style, key.measures[0], key.measures[1]); }).run;
 }
 
 // --- [VALUES]
@@ -391,7 +395,7 @@ auto apply_move(Holding& held, const CRhinoViewport& viewport, const Pointer& po
         const scene::Reader base{held.drag->base.snapshot, held.drag->base.evaluation, held.drag->part};
         const auto currents = std::span{held.drag->workspace}.first(held.drag->initials.size());
         currents_of(held, currents);
-        return ON_Xform{placement_of(base, scene::slice(base.rows().motions, base.row().motions), currents) * held.drag->inverse};
+        return ON_Xform{placement_of(base, carriers_of(base.rows(), base.part()), currents) * held.drag->inverse};
     });
 }
 
@@ -414,7 +418,8 @@ auto apply_move(Holding& held, std::uint32_t component, double value, scene::Clo
 
 namespace {
 
-auto encode(const Event& event, std::span<const double> values) -> rasm_rhino_display_event {
+auto encode(const scene::List& list, const Event& event, std::span<const double> values) -> rasm_rhino_display_event {
+    const auto pressed = list.interaction.held().transform([&list](std::uint32_t part) { return list.rows->parts[part].step; }).value_or(rasm_rhino_range{});
     return {
         .values = values.data(),
         .text = {.units = event.text.data(), .count = event.text.size()},
@@ -426,7 +431,7 @@ auto encode(const Event& event, std::span<const double> values) -> rasm_rhino_di
         .component = event.component,
         .edit = event.edit,
         .kind = event.kind,
-        .reserved = 0U,
+        .held = pressed.count == 0U ? std::numeric_limits<std::uint32_t>::max() : pressed.first,
         .parts = nullptr,
         .part_count = 0U
     };
@@ -450,9 +455,9 @@ auto abandon(scene::List& list, std::uint32_t document) -> void {
 
 }
 
-auto raise(const scene::List& list, const Event& event) -> std::expected<void, values::Rhino_error> { return list.registration.ask(encode(event, values_for(list, event.kind))); }
+auto raise(const scene::List& list, const Event& event) -> std::expected<void, values::Rhino_error> { return list.registration.ask(encode(list, event, values_for(list, event.kind))); }
 
-auto notify(const scene::List& list, const Event& event) -> void { list.registration.notify(encode(event, values_for(list, event.kind))); }
+auto notify(const scene::List& list, const Event& event) -> void { list.registration.notify(encode(list, event, values_for(list, event.kind))); }
 
 auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result {
     return outcome ? CRhinoCommand::success : outcome.error() == values::Rhino_error::declined ? CRhinoCommand::cancel : CRhinoCommand::failure;

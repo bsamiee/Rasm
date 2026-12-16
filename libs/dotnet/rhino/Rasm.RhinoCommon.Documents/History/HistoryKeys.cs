@@ -160,6 +160,16 @@ public static unsafe class HistoryKey {
     public static HistoryKey<PickCapture> ObjRef { get; }
         = new(1, static (id, doc, record, target) => Referenced(doc, target, reference => Products.Accepted(() => record.SetObjRef(id, reference))), static (id, data) => Captured(data, id));
 
+    public static HistoryKey<(PickCapture Target, T Held)> Object<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
+        => new(
+            1,
+            static (id, doc, record, value) => Referenced(doc, value.Target, reference => Products.Accepted(() => record.SetObjRef(id, reference))),
+            (id, data) => (from reference in use(Products.Of(() => data.GetRhinoObjRef(id)))
+                           from target in PickCapture.Of(reference)
+                           from found in IO.lift(() => Conversions.Required(reference.Object(), subject: target.ObjectId))
+                           from held in IO.lift(() => read(found))
+                           select (target, held)).Bracket());
+
     public static HistoryKey<(PickCapture Target, Point3d Point)> Point3dOnObject { get; } = new(
         1,
         static (id, doc, record, value) => Referenced(doc, value.Target, reference => Products.Accepted(() => record.SetPoint3dOnObject(id, reference, value.Point))),

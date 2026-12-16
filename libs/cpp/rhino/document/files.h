@@ -74,7 +74,14 @@ typedef struct rasm_rhino_linked_layer {
     rasm_rhino_layer_look current;
 } rasm_rhino_linked_layer;
 
+typedef struct rasm_rhino_documents {
+    uint32_t modeless;
+    uint32_t target;
+} rasm_rhino_documents;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+[[gnu::nothrow]] rasm_rhino_status rasm_rhino_documents_read(rasm_rhino_documents* documents);
 
 [[gnu::nothrow]] rasm_rhino_status rasm_rhino_document_write_read(uint32_t document, rasm_rhino_rows write);
 

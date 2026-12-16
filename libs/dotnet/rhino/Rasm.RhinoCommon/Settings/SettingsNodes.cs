@@ -101,7 +101,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
     // --- [READS]
 
     public IO<Option<T>> Default<T>(Key key) where T : notnull
-        => Existing.Map(found => found.Bind(settings => SettingAccess.Of<T>(text => Preference.Decoded<T>(key, None, text)).Default(settings, key.Identifier)));
+        => Existing.Map(found => found.Bind(settings => SettingAccess.Of(text => Preference.Decoded<T>(key, None, text)).Default(settings, key.Identifier)));
 
     public IO<Seq<(string Key, Option<Type> Type)>> Keys
         => Existing.Map(static found => found.ToSeq()
@@ -128,8 +128,9 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     private static readonly Atom<uint> s_skinWrites = Atom(0u);
 
-    private static readonly HostEvent<PersistentSettingsSavedEventArgs> s_rhinoSaves =
-        HostEvent.Of<PersistentSettingsSavedEventArgs>(static handler => add_SettingsSaved(owner: null, handler), static handler => remove_SettingsSaved(owner: null, handler));
+    private static readonly HostEvent<SettingsSave> s_rhinoSaves =
+        HostEvent.Of<PersistentSettingsSavedEventArgs>(static handler => add_SettingsSaved(owner: null, handler), static handler => remove_SettingsSaved(owner: null, handler))
+            .Choose(static args => Some(new SettingsSave(RhinoApp.CurrentRhinoId, args.SavedByThisRhino)));
 
     public HostEvent<Unit> Saved
         => Root switch {
@@ -137,16 +138,18 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
             SettingsRoot.ApplicationNode or SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode => Saves.Signal,
         };
 
-    public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino => Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
+    public HostEvent<SettingsSave> SavedByAnotherRhino => Saves.Choose(static save => Conversions.Present(!save.ByThisRhino, save));
 
-    private HostEvent<PersistentSettingsSavedEventArgs> Saves
+    private HostEvent<SettingsSave> Saves
         => (Root, OwnedByRhino) switch {
             (_, true) => s_rhinoSaves,
-            (SettingsRoot.SkinNode, false) => HostEvent.Empty<PersistentSettingsSavedEventArgs>(),
+            (SettingsRoot.SkinNode, false) => HostEvent.Empty<SettingsSave>(),
             (SettingsRoot.ApplicationNode or SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode, false) => new(
                 $"{Root}.{nameof(PlugIn.SettingsSaved)}",
                 deliver => IO.lift(() => Root.Owner).Bind(found => found.Match(
-                    Some: plugIn => HostEvent.Of<PersistentSettingsSavedEventArgs>(handler => plugIn.SettingsSaved += handler, handler => plugIn.SettingsSaved -= handler).Subscribe(deliver),
+                    Some: plugIn => HostEvent.Of<PersistentSettingsSavedEventArgs>(handler => plugIn.SettingsSaved += handler, handler => plugIn.SettingsSaved -= handler)
+                        .Choose(args => Some(new SettingsSave(plugIn.Id, args.SavedByThisRhino)))
+                        .Subscribe(deliver),
                     None: static () => unitIO))),
         };
 
@@ -156,6 +159,8 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     private static extern void remove_SettingsSaved([UnsafeAccessorType("Rhino.RhinoApp, RhinoCommon")] object? owner, EventHandler<PersistentSettingsSavedEventArgs> value);
 }
+
+public sealed record SettingsSave(Guid PlugIn, bool ByThisRhino);
 
 public sealed record SettingsAddress(PersistentSettings Settings, Option<PlugIn> Owner = default) : StoreAddress {
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) => IO.lift(StoreInterpreter () => new SettingsInterpreter(now, this));
@@ -177,16 +182,18 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
 
     // --- [VALUES]
 
-    protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key)
-        => IO.lift(() => Found(keyspace).Bind(node => node.TryGetString(key, out string text) ? Some(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text))) : None))
+    protected override Fin<IO<IO<Option<(EncodedBytes Value, Revision Revision)>>>> GetValue(string keyspace, string key)
+        => IO.lift(() => Found(keyspace)
+                .Bind(node => node.TryGetString(key, out string text) ? Some(Encoding.UTF8.GetBytes(text)) : None)
+                .Map(static bytes => (Value: new EncodedBytes(CodecKind.Json, bytes), Revision: Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, bytes)))))
             .OnMainThread
             .Map(static found => IO.pure(found));
 
-    protected override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+    protected override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => (when, expiry, value.Kind == CodecKind.Json) switch {
             ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, false)
                 => Fault.Of(DataReason.Unsupported, (address, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind)),
-            (_, _, true) => Written(keyspace, key, Encoding.UTF8.GetString(value.Bytes.Span)),
+            (_, _, true) => Written(keyspace, key, Encoding.UTF8.GetString(value.Bytes.Span)).OnMainThread.Map(_ => IO.pure(Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, value.Bytes.Span)))),
         };
 
     protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
@@ -197,23 +204,18 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
                 .OnMainThread
                 .Map(static removed => IO.pure(removed.IsSome)));
 
-    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
-        => IO.lift(() => Found(keyspace).Map(node => limit.Fold(
-                toSeq(node.Keys.Where(key => prefix.ForAll(start => key.StartsWith(start, StringComparison.Ordinal))).Order(StringComparer.Ordinal)),
-                static (rows, count) => rows.Take(count)))
-            .IfNone(Seq<string>()))
+    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Page page)
+        => IO.lift(() => Found(keyspace).Map(node => page.Over(node.Keys, identity)).IfNone(Seq<string>()))
             .OnMainThread
             .Map(static keys => IO.pure(keys));
 
-    private Fin<IO<IO<Unit>>> Written(string keyspace, string key, string text)
-        => (from node in IO.lift(() => Made(keyspace))
-            from writable in IO.lift(() => Fault.Unless(!(node.TryGetSettingIsReadOnly(key, out bool locked) && locked), DataReason.AccessDenied, (address, Keyspace: keyspace, Key: key)))
-            from written in IO.lift(() => node.SetString(key, text))
-            from landed in IO.lift(() => Fault.Unless(
-                node.TryGetString(key, out string held) && string.Equals(held, text, StringComparison.Ordinal), DataReason.Invalid, (address, Keyspace: keyspace, Key: key)))
-            select unit)
-            .OnMainThread
-            .Map(static written => IO.pure(written));
+    private IO<Unit> Written(string keyspace, string key, string text)
+        => from node in IO.lift(() => Made(keyspace))
+           from writable in IO.lift(() => Fault.Unless(!(node.TryGetSettingIsReadOnly(key, out bool locked) && locked), DataReason.AccessDenied, (address, Keyspace: keyspace, Key: key)))
+           from written in IO.lift(() => node.SetString(key, text))
+           from landed in IO.lift(() => Fault.Unless(
+               node.TryGetString(key, out string held) && string.Equals(held, text, StringComparison.Ordinal), DataReason.Invalid, (address, Keyspace: keyspace, Key: key)))
+           select landed;
 
     // --- [NOTICES]
 
@@ -238,22 +240,22 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
 
 internal static class SettingAccess {
     private static readonly FrozenDictionary<Type, object> s_types = new KeyValuePair<Type, object>[] {
-        Typed<bool>(
+        Typed(
             static (settings, key, out value) => settings.TryGetBool(key, out value),
             Some<SettingRead<bool>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetBool(key, value),
             Some<Action<PersistentSettings, string, bool>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<byte>(
+        Typed(
             static (settings, key, out value) => settings.TryGetByte(key, out value),
             Some<SettingRead<byte>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetByte(key, value),
             Some<Action<PersistentSettings, string, byte>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<char>(
+        Typed(
             static (settings, key, out value) => settings.TryGetChar(key, out value),
             Some<SettingRead<char>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetChar(key, value),
             Some<Action<PersistentSettings, string, char>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<int>(
+        Typed(
             static (settings, key, out value) => settings.TryGetInteger(key, out value),
             Some<SettingRead<int>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetInteger(key, value),
@@ -263,57 +265,57 @@ internal static class SettingAccess {
             None,
             static (settings, key, value) => settings.SetUnsignedInteger(key, value),
             None),
-        Typed<double>(
+        Typed(
             static (settings, key, out value) => settings.TryGetDouble(key, out value),
             Some<SettingRead<double>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetDouble(key, value),
             Some<Action<PersistentSettings, string, double>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<string>(
+        Typed(
             static (settings, key, out value) => settings.TryGetString(key, out value),
             Some<SettingRead<string>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetString(key, value),
             Some<Action<PersistentSettings, string, string>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<string[]>(
+        Typed(
             static (settings, key, out value) => settings.TryGetStringList(key, out value),
             Some<SettingRead<string[]>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetStringList(key, value),
             Some<Action<PersistentSettings, string, string[]>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<KeyValuePair<string, string>[]>(
+        Typed(
             static (settings, key, out value) => settings.TryGetStringDictionary(key, out value),
             None,
             static (settings, key, value) => settings.SetStringDictionary(key, value),
             Some<Action<PersistentSettings, string, KeyValuePair<string, string>[]>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<Guid>(
+        Typed(
             static (settings, key, out value) => settings.TryGetGuid(key, out value),
             None,
             static (settings, key, value) => settings.SetGuid(key, value),
             Some<Action<PersistentSettings, string, Guid>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<DateTime>(
+        Typed(
             static (settings, key, out value) => settings.TryGetDate(key, out value),
             Some<SettingRead<DateTime>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetDate(key, value),
             Some<Action<PersistentSettings, string, DateTime>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<Color>(
+        Typed(
             static (settings, key, out value) => settings.TryGetColor(key, out value),
             Some<SettingRead<Color>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetColor(key, value),
             Some<Action<PersistentSettings, string, Color>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<System.Drawing.Point>(
+        Typed(
             static (settings, key, out value) => settings.TryGetPoint(key, out value),
             None,
             static (settings, key, value) => settings.SetPoint(key, value),
             Some<Action<PersistentSettings, string, System.Drawing.Point>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<Point3d>(
+        Typed(
             static (settings, key, out value) => settings.TryGetPoint3d(key, out value),
             Some<SettingRead<Point3d>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetPoint3d(key, value),
             Some<Action<PersistentSettings, string, Point3d>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<Size>(
+        Typed(
             static (settings, key, out value) => settings.TryGetSize(key, out value),
             Some<SettingRead<Size>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetSize(key, value),
             Some<Action<PersistentSettings, string, Size>>(static (settings, key, value) => settings.SetDefault(key, value))),
-        Typed<Rectangle>(
+        Typed(
             static (settings, key, out value) => settings.TryGetRectangle(key, out value),
             Some<SettingRead<Rectangle>>(static (settings, key, out value) => settings.TryGetDefault(key, out value)),
             static (settings, key, value) => settings.SetRectangle(key, value),

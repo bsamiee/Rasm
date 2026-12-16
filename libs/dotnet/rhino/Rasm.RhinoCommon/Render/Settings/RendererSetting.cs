@@ -26,7 +26,7 @@ public record RendererSetting<T>(IO<SettingsNode> Owner, [CallerMemberName] stri
 
 public sealed record RendererDocumentSetting<T>(IO<SettingsNode> Owner, [CallerMemberName] string Name = "") : RendererSetting<T>(Owner, Name) where T : notnull {
     public IO<Option<T>> Effective(RenderSettingsSource source)
-        => RenderSettingsSource.Read(source, scope => IO.lift(() => scope.Settings.AttachedDictionary.Find<T>(Name)))
+        => RenderSettingsSource.Read(source, scope => IO.lift(() => scope.Settings.UserDictionary.Find<T>(Name)))
             .Bind(stored => stored.Map(static held => IO.pure(Some(held))).IfNone(() => Applied));
 
     public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preference.Of(new PreferenceSource.Archived(RenderSettingsSource.Dictionary(source)), Key, fallback);

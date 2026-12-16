@@ -27,11 +27,15 @@ public enum MouseEventKind { Move, EndMove, Down, EndDown, Up, EndUp, DoubleClic
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane) {
-    internal static ViewFrame Of(RhinoViewport viewport) => new(new ViewportTarget.Id(viewport.Id), viewport.ConstructionPlane());
+    public Vector3d Direction { get; init; }
+
+    internal static ViewFrame Of(RhinoViewport viewport) => new(new ViewportTarget.Id(viewport.Id), viewport.ConstructionPlane()) { Direction = viewport.CameraDirection };
 }
 
 public sealed record PointMove(Point3d At, Option<PointSnap> Snap, ViewFrame View, HeldKey Keys, Option<double> Typed) {
     private const HeldKey Pressed = HeldKey.Shift | HeldKey.LeftButton | HeldKey.RightButton | HeldKey.MiddleButton;
+
+    public Option<Plane> Frame { get; init; }
 
     internal static IO<PointMove> Of(GetPointMouseEventArgs args, Option<PointSnap> snap)
         => from held in HeldKeys.Read
@@ -52,9 +56,12 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
     public Option<Point3d> Base { get; init; }
     public Option<ObjRef> On { get; init; }
     public Option<PointSnap> Snap { get; init; }
+    public Option<Plane> Frame { get; init; }
     public bool GotDefault { get; init; }
 
     public Option<UnitsNet.Length> FromBase => Base.Map(start => Quantities.From(Point.DistanceTo(start), Unit));
+
+    public Option<Vector3d> Direction => Base.Map(start => Point - start);
 
     internal static IO<PointPick> Of(GetBaseClass getter, RhinoDoc doc)
         => getter switch {
@@ -93,7 +100,7 @@ public sealed record PointRequest : Request<PointPick> {
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<PointPick, IO<T>> answered)
         => Asked(doc, asked, static () => new GetPoint(), static (getter, release) => IO.lift(() => getter.Get(release)),
-            getter => new Route<T>(GetResult.Point, PointPick.Of(getter, doc).Bind(answered)));
+            getter => new Route<T>(GetResult.Point, PointPick.Of(getter, doc).Map(pick => pick with { Frame = Guide.Constraint.Bind(held => held.Frame(pick.Point)) }).Bind(answered)));
 
     internal IO<T> Asked<TGetter, T>(RhinoDoc doc, Asked<T> asked, Func<TGetter> create, Func<TGetter, bool, IO<GetResult>> get, Func<TGetter, Route<T>> answered)
         where TGetter : GetPoint
@@ -102,7 +109,7 @@ public sealed record PointRequest : Request<PointPick> {
                 from guided in Guide.Applied(getter, Base)
                 from set in IO.lift(() => Settings.Iter(setting => setting(getter)))
                 from attached in (Handlers + previewed.ToSeq().Flatten()).MapM(handler => handler.Attach(getter, wake))
-                from result in get(getter, On is PickMoment.Release)
+                from result in get(getter, On is PickMoment.Release || Handlers.Exists(static handler => handler.Releases))
                 select result,
                 getter => [answered(getter)]))
             .Bracket();
@@ -114,16 +121,17 @@ public sealed record PointRequest : Request<PointPick> {
             getter => getter.AddSnapPoints([.. SnapPoints]),
             getter => getter.AddConstructionPoints([.. ConstructionPoints]),
             getter => Default.Iter(getter.SetDefaultPoint),
-            getter => getter.FullFrameRedrawDuringGet |= RedrawsWholeFrame,
+            getter => getter.FullFrameRedrawDuringGet |= RedrawsWholeFrame || Handlers.Exists(static handler => handler.Redraws),
             getter => DrawColor.Iter(color => getter.DynamicDrawColor = color),
         ];
 
-    private static IO<Seq<PointHandler>> Previewed(RhinoDoc doc, Func<PointMove, Widget> preview)
+    private IO<Seq<PointHandler>> Previewed(RhinoDoc doc, Func<PointMove, Widget> preview)
         => from source in IO.lift(static () => StateSource.Held(Option<PointMove>.None))
            from shown in new WidgetDefinition<Option<PointMove>>(state => state.Value.Map(preview).IfNone(Widget.Empty))
                .Show(new WidgetSource<Option<PointMove>>.State(source, new Residence.Drawn(doc)))
            select Seq(
                PointHandler.MouseMove((args, snap) => PointMove.Of(args, snap)
+                   .Map(move => move with { Frame = Guide.Constraint.Bind(held => held.Frame(move.At)) })
                    .Bind(move => source.Write(new Commit<Option<PointMove>>(nameof(Preview), _ => Some(move))))),
                PointHandler.DynamicDraw(args => shown.Draw(args.Display)));
 }
@@ -156,10 +164,14 @@ public sealed record TransformRequest(Func<RhinoViewport, PointPick, Transform> 
             .Bracket();
 }
 
-public sealed class PointHandler {
+public sealed record PointHandler {
     private PointHandler(Func<GetPoint, PromptWake, IO<Unit>> attach) => Attach = attach;
 
     internal Func<GetPoint, PromptWake, IO<Unit>> Attach { get; }
+
+    internal bool Releases { get; private init; }
+
+    internal bool Redraws { get; private init; }
 
     public static PointHandler MouseMove(Func<GetPointMouseEventArgs, Option<PointSnap>, IO<Unit>> handle)
         => Moving((getter, args) => PointSnap.Read(getter, args.Point).Bind(snap => handle(args, snap)));
@@ -168,7 +180,7 @@ public sealed class PointHandler {
 
     public static PointHandler MouseDown(Func<GetPointMouseEventArgs, Option<PointSnap>, IO<Unit>> handle)
         => On(static getter => HostEvent.Of<GetPointMouseEventArgs>(handler => getter.MouseDown += handler, handler => getter.MouseDown -= handler),
-            (getter, args) => PointSnap.Read(getter, args.Point).Bind(snap => handle(args, snap)));
+            (getter, args) => PointSnap.Read(getter, args.Point).Bind(snap => handle(args, snap))) with { Releases = true };
 
     public static PointHandler DynamicDraw(Func<GetPointDrawEventArgs, Option<PointSnap>, IO<Unit>> handle)
         => Drawing((getter, args) => PointSnap.Read(getter, args.CurrentPoint).Bind(snap => handle(args, snap)));
@@ -177,7 +189,7 @@ public sealed class PointHandler {
 
     public static PointHandler PostDraw(Func<DrawEventArgs, IO<Unit>> handle)
         => On(static getter => HostEvent.Of<DrawEventArgs>(handler => getter.PostDrawObjects += handler, handler => getter.PostDrawObjects -= handler),
-            (_, args) => handle(args));
+            (_, args) => handle(args)) with { Redraws = true };
 
     private static PointHandler Moving(Func<GetPoint, GetPointMouseEventArgs, IO<Unit>> handle)
         => On(static getter => HostEvent.Of<GetPointMouseEventArgs>(handler => getter.MouseMove += handler, handler => getter.MouseMove -= handler),

@@ -24,6 +24,7 @@
 #include "rhino/values/errors.hpp"
 #include "rhino/values/interop.hpp"
 #include "rhino/values/outcomes.hpp"
+#include "rhino/render/state.hpp"
 #include "rhino/values/records.h"
 
 namespace rhino::render {
@@ -56,12 +57,6 @@ constexpr std::array effect_stages{
     values::Row{.encoded = rasm_rhino_render_stage_flags_tone_mapping, .decoded = IRhRdkPostEffectPipeline::CreationFlags_DisableToneMappingPostEffects},
     values::Row{.encoded = rasm_rhino_render_stage_flags_late, .decoded = IRhRdkPostEffectPipeline::CreationFlags_DisableLatePostEffects},
     values::Row{.encoded = rasm_rhino_render_stage_flags_gamma, .decoded = IRhRdkPostEffectPipeline::CreationFlags_DisableGamma}
-};
-
-constexpr auto focal_blurs = values::Correspondence{
-    values::Row{.encoded = rasm_rhino_focal_blur_none, .decoded = ON_FocalBlurModes::None},
-    values::Row{.encoded = rasm_rhino_focal_blur_automatic, .decoded = ON_FocalBlurModes::Automatic},
-    values::Row{.encoded = rasm_rhino_focal_blur_manual, .decoded = ON_FocalBlurModes::Manual}
 };
 
 constexpr int region_minimum{16};
@@ -112,6 +107,12 @@ static_assert(mirrors(std::array{
 }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [WINDOWS]
+
+auto window_of(rasm_rhino_uuid session) -> std::expected<std::reference_wrapper<IRhRdkRenderWindow>, values::Rhino_error> {
+    return values::present(RhRdkFindRenderWindow(std::bit_cast<ON_UUID>(session)), values::Rhino_error::missing);
+}
 
 // --- [VIEWS]
 
@@ -224,9 +225,7 @@ auto transfer_channel(const rasm_rhino_channel_source& from, const rasm_rhino_pi
         return values::visit_enumerator(from.kind,
             values::Overloaded{
                 [&](magic_enum::enum_constant<rasm_rhino_channel_source_kind_window>) {
-                    return values::present(static_cast<IRhRdkRenderWindow*>(from.source), values::Rhino_error::invalid).and_then([&](IRhRdkRenderWindow& held) {
-                        return transfer_pixels(held, block, bytes, std::bit_cast<ON_UUID>(from.channel));
-                    });
+                    return window_of(from.session).and_then([&](IRhRdkRenderWindow& held) { return transfer_pixels(held, block, bytes, std::bit_cast<ON_UUID>(from.channel)); });
                 },
                 [&](magic_enum::enum_constant<rasm_rhino_channel_source_kind_channel>) { return lent(std::type_identity<IRhRdkRenderWindow::IChannel>{}); },
                 [&](magic_enum::enum_constant<rasm_rhino_channel_source_kind_effect>) { return lent(std::type_identity<IRhRdkPostEffectPipeline::IChannel>{}); }
@@ -348,15 +347,23 @@ auto session_of(const ON_UUID& id) -> std::expected<std::reference_wrapper<IRhRd
 
 // --- [WINDOWS]
 
-extern "C" rasm_rhino_status rasm_rhino_render_window_create(uint32_t document, const rasm_rhino_render_view* view, int32_t width, int32_t height, void* _Nullable* _Nonnull window) noexcept {
+extern "C" rasm_rhino_status rasm_rhino_render_window_create(uint32_t document, const rasm_rhino_render_view* view, int32_t width, int32_t height, rasm_rhino_uuid* session) noexcept {
     return values::boundary(
-        values::borrowed(window),
+        values::borrowed(session),
         [=](const rasm_rhino_render_view& given) {
             return values::require(width > 0 && height > 0, values::Rhino_error::out_of_range).and_then([&] {
                 return values::build_from(
                     [&](const CRhinoDoc& doc, const ON_3dmView& camera) {
-                        auto held = std::unique_ptr<IRhRdkRenderWindow>{IRhRdkRenderWindow::New(doc, camera)};
-                        return values::require(held != nullptr && held->SetSize(ON_2iSize{width, height}), values::Rhino_error::declined).transform([&] { return std::move(held); });
+                        return values::present(RhRdkNewRenderSession(doc, ON_nil_uuid), values::Rhino_error::declined).and_then([&](IRhRdkRenderSession& opened) {
+                            IRhRdkRenderWindow& window = opened.RenderWindow();
+                            window.SetView(camera);
+                            return values::require(window.SetSize(ON_2iSize{width, height}), values::Rhino_error::declined)
+                                .transform([&opened] { return std::bit_cast<rasm_rhino_uuid>(opened.RenderSessionId()); })
+                                .or_else([&opened](values::Rhino_error reason) -> std::expected<rasm_rhino_uuid, values::Rhino_error> {
+                                    opened.Dispose();
+                                    return std::unexpected{reason};
+                                });
+                        });
                     },
                     values::document_of(document),
                     view_of(given));
@@ -365,41 +372,40 @@ extern "C" rasm_rhino_status rasm_rhino_render_window_create(uint32_t document, 
         values::borrowed(view));
 }
 
-extern "C" void rasm_rhino_render_window_destroy(void* _Nullable window) noexcept {
-    values::contain([window] { const auto held = std::unique_ptr<IRhRdkRenderWindow>{static_cast<IRhRdkRenderWindow*>(window)}; });
+extern "C" void rasm_rhino_render_window_destroy(rasm_rhino_uuid session) noexcept {
+    values::contain([session] { std::ranges::for_each(values::borrowed(RhRdkFindRenderSession(std::bit_cast<ON_UUID>(session))), [](IRhRdkRenderSession& held) static { held.Dispose(); }); });
 }
 
-extern "C" rasm_rhino_status rasm_rhino_render_window_channel_add(void* window, rasm_rhino_uuid channel, uint32_t pixel_size) noexcept {
-    return values::boundary(
-        [id = std::bit_cast<ON_UUID>(channel), pixel_size](IRhRdkRenderWindow& target) {
-            return values::require(pixel_size != 0U && !ON_UuidIsNil(id), values::Rhino_error::invalid).and_then([&] {
-                const auto placed =
-                    target.IsChannelAvailable(id)
-                        ? use_channel(target, id, [&](const IRhRdkRenderWindow::IChannelEx& held) { return values::require(held.PixelSize() == pixel_size, values::Rhino_error::mismatched); })
-                        : values::require(target.AddChannel(id, pixel_size), values::Rhino_error::declined);
-                return placed.and_then([&] { return values::require(target.PreAllocateChannel(id), values::Rhino_error::declined); });
-            });
-        },
-        values::borrowed(static_cast<IRhRdkRenderWindow*>(window)));
+extern "C" rasm_rhino_status rasm_rhino_render_window_channel_add(rasm_rhino_uuid session, rasm_rhino_uuid channel, uint32_t pixel_size) noexcept {
+    return values::boundary([=] {
+        const auto id = std::bit_cast<ON_UUID>(channel);
+        return values::require(pixel_size != 0U && !ON_UuidIsNil(id), values::Rhino_error::invalid).and_then([&] { return window_of(session); }).and_then([&](IRhRdkRenderWindow& target) {
+            const auto placed = target.IsChannelAvailable(id)
+                                    ? use_channel(target, id, [&](const IRhRdkRenderWindow::IChannelEx& held) { return values::require(held.PixelSize() == pixel_size, values::Rhino_error::mismatched); })
+                                    : values::require(target.AddChannel(id, pixel_size), values::Rhino_error::declined);
+            return placed.and_then([&] { return values::require(target.PreAllocateChannel(id), values::Rhino_error::declined); });
+        });
+    });
 }
 
-extern "C" rasm_rhino_status rasm_rhino_render_window_channel_show(void* window, rasm_rhino_uuid channel) noexcept {
-    return values::boundary([id = std::bit_cast<ON_UUID>(channel)](IRhRdkRenderWindow& target) { return values::require(target.ShowChannel(id), values::Rhino_error::declined); },
-        values::borrowed(static_cast<IRhRdkRenderWindow*>(window)));
+extern "C" rasm_rhino_status rasm_rhino_render_window_channel_show(rasm_rhino_uuid session, rasm_rhino_uuid channel) noexcept {
+    return values::boundary([=] {
+        return window_of(session).and_then([id = std::bit_cast<ON_UUID>(channel)](IRhRdkRenderWindow& target) { return values::require(target.ShowChannel(id), values::Rhino_error::declined); });
+    });
 }
 
-extern "C" rasm_rhino_status rasm_rhino_render_window_save(const void* window, rasm_rhino_text filename, rasm_rhino_uuid renderer, bool saves_alpha, rasm_rhino_render_file_result* result) noexcept {
-    return values::boundary(
-        values::borrowed(result),
-        [&](const IRhRdkRenderWindow& target) { return write_file<&IRhRdkRenderWindow::SaveRenderImageAs>(target, filename, std::bit_cast<ON_UUID>(renderer), saves_alpha); },
-        values::borrowed(static_cast<const IRhRdkRenderWindow*>(window)));
+extern "C" rasm_rhino_status rasm_rhino_render_window_save(rasm_rhino_uuid session, rasm_rhino_text filename, rasm_rhino_uuid renderer, bool saves_alpha, rasm_rhino_render_file_result* result) noexcept {
+    return values::boundary(values::borrowed(result), [&] {
+        return window_of(session).and_then([&](const IRhRdkRenderWindow& target) {
+            return write_file<&IRhRdkRenderWindow::SaveRenderImageAs>(target, filename, std::bit_cast<ON_UUID>(renderer), saves_alpha);
+        });
+    });
 }
 
-extern "C" rasm_rhino_status rasm_rhino_render_frame_write(const void* window, rasm_rhino_text filename, rasm_rhino_render_file_result* result) noexcept {
-    return values::boundary(
-        values::borrowed(result),
-        [&](const IRhRdkRenderWindow& target) { return write_file<&IRhRdkRenderWindow::WriteFrameBufferFile>(target, filename); },
-        values::borrowed(static_cast<const IRhRdkRenderWindow*>(window)));
+extern "C" rasm_rhino_status rasm_rhino_render_frame_write(rasm_rhino_uuid session, rasm_rhino_text filename, rasm_rhino_render_file_result* result) noexcept {
+    return values::boundary(values::borrowed(result), [&] {
+        return window_of(session).and_then([&](const IRhRdkRenderWindow& target) { return write_file<&IRhRdkRenderWindow::WriteFrameBufferFile>(target, filename); });
+    });
 }
 
 // --- [CHANNELS]
@@ -414,8 +420,13 @@ extern "C" rasm_rhino_status rasm_rhino_channel_write(const rasm_rhino_channel_s
 
 // --- [EFFECTS]
 
-extern "C" rasm_rhino_status rasm_rhino_render_effects_run(void* window, const rasm_rhino_effect_run* run, const rasm_rhino_pixels* pixels) noexcept {
-    return values::boundary(run_effects, values::borrowed(static_cast<IRhRdkRenderWindow*>(window)), values::borrowed(run), values::borrowed(pixels));
+extern "C" rasm_rhino_status rasm_rhino_render_effects_run(rasm_rhino_uuid session, const rasm_rhino_effect_run* run, const rasm_rhino_pixels* pixels) noexcept {
+    return values::boundary(
+        [session](const rasm_rhino_effect_run& spec, const rasm_rhino_pixels& output) {
+            return window_of(session).and_then([&](IRhRdkRenderWindow& window) { return run_effects(window, spec, output); });
+        },
+        values::borrowed(run),
+        values::borrowed(pixels));
 }
 
 extern "C" rasm_rhino_status rasm_rhino_post_effect_report(void* pipeline, int32_t rows, bool* proceed) noexcept {

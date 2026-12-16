@@ -176,7 +176,7 @@ public static class EffectList {
 
     private static IO<T> Collected<T>(RenderSettings settings, Func<PostEffectCollection, IO<T>> body) => use(Products.Of(() => settings.PostEffects)).Bind(body).Bracket();
 
-    private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id) => Products.Acquired(Products.Maybe(() => effects.PostEffectDataFromId(id)));
-
+    private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id)
+        => Products.Acquired(Products.Many(() => effects, required: false)).Map(held => held.Find(data => data.Id == id));
     private static IO<PostEffectData> Data(PostEffectCollection effects, Guid id) => Found(effects, id).Bind(found => IO.lift(Conversions.Required(found, subject: id)));
 }

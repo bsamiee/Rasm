@@ -38,7 +38,8 @@ internal sealed class HostedView(Eto.Forms.Panel frame, Func<IO<Mounted>> mount)
            select mounted;
 
     internal static IO<Mounted> Opened(HostView view, RowScope scope)
-        => from stacked in Stacked(view.Children, scope)
+        => from identified in IO.lift(Conversions.Identified(view.Identity))
+           from stacked in Stacked(view.Children, scope)
            let ruled = from shows in RowRule.Applies(view.Visible, scope)
                        from enables in RowRule.Applies(view.Enabled, scope)
                        from set in IO.lift(() => (stacked.Content.Visible, stacked.Content.Enabled) = (shows, enables)).OnMainThread

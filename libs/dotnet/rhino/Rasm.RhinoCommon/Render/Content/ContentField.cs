@@ -1,7 +1,5 @@
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;
@@ -45,18 +43,6 @@ public closed record ParameterOwner {
 
     public sealed record Effect(PostEffectData Value) : ParameterOwner;
 
-    // --- [VARIANTS]
-
-    private const string VariantName = "Rhino.Render.Variant, RhinoCommon";
-    private static readonly Type s_variant = Type.GetType(VariantName, throwOnError: true) ?? throw new UnreachableException($"{VariantName} resolves or throws");
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    [return: UnsafeAccessorType(VariantName)]
-    private static extern object NewVariant(object? value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern object? AsObject([UnsafeAccessorType(VariantName)] object variant);
-
     // --- [PARAMETERS]
 
     public IO<Option<T>> Read<T>(string name) where T : notnull
@@ -67,20 +53,63 @@ public closed record ParameterOwner {
             Meshes { Value: var owner, Provider: var provider } => owner.GetCustomRenderMeshParameter(provider, name),
             Effect { Value: var data } => data.GetParameter(name),
         })
-            from lent in Products.Acquired(IO.pure(held.Filter(s_variant.IsInstanceOfType).Bind(static found => Optional(found as IDisposable))))
-            from value in IO.lift(lent.Match(Some: static variant => Optional(AsObject(variant)), None: () => held).Traverse(found => Conversions.Cast<T>(found, name)).As())
+            from lent in Products.Acquired(IO.pure(held.Bind(static found => Optional(found as IDisposable))))
+            from value in IO.lift(held.Bind(found => Optional(new NamedValue(name, found).Value)).Traverse(found => Conversions.Cast<T>(found, name)).As())
             select value).Bracket();
 
     public IO<Unit> Write(string name, object value)
         => this switch {
             Content { Value: var content, Requirement: var requirement } => requirement.Match(
-                Some: extra => use(Products.Of(() => NewVariant(value) as IDisposable))
-                    .Bind(variant => Products.Accepted(() => content.SetExtraRequirementParameter(name, extra, variant, RenderContent.ExtraRequirementsSetContexts.Program)))
-                    .Bracket(),
+                Some: extra => IO.lift(() => Variant(value).Bind(held => Native.Value<byte>((content.Id, name, extra), _ => Written(content, name, extra, held), content)))
+                    .Map(static _ => unit)
+                    .OnMainThread,
                 None: () => Products.Accepted(() => content.SetParameter(name, value))),
             Meshes { Value: var owner, Provider: var provider } => IO.lift(() => owner.SetCustomRenderMeshParameter(provider, name, value)),
             Effect { Value: var data } => Products.Accepted(() => data.SetParameter(name, value)),
         };
+
+    // --- [VARIANTS]
+
+    private static Fin<(rasm_rhino_variant Value, string Text, byte[] Bytes)> Variant(object? value)
+        => value switch {
+            null => Held(rasm_rhino_variant_kind.@null, []),
+            bool flag => Held(rasm_rhino_variant_kind.@bool, [flag ? 1d : 0d]),
+            int number => Held(rasm_rhino_variant_kind.integer, [number]),
+            float number => Held(rasm_rhino_variant_kind.@float, [number]),
+            double number => Held(rasm_rhino_variant_kind.@double, [number]),
+            Color color => Variant(new Color4f(color)),
+            Color4f color => Held(rasm_rhino_variant_kind.color, [color.R, color.G, color.B, color.A]),
+            Vector2d vector => Held(rasm_rhino_variant_kind.vector2, [vector.X, vector.Y]),
+            Point2d point => Held(rasm_rhino_variant_kind.vector2, [point.X, point.Y]),
+            Vector3d vector => Held(rasm_rhino_variant_kind.vector3, [vector.X, vector.Y, vector.Z]),
+            Point3d point => Held(rasm_rhino_variant_kind.vector3, [point.X, point.Y, point.Z]),
+            Point4d point => Held(rasm_rhino_variant_kind.point4, [point.X, point.Y, point.Z, point.W]),
+            Transform xform => Held(rasm_rhino_variant_kind.matrix, [.. Enumerable.Range(0, 16).Select(entry => xform[entry / 4, entry % 4])]),
+            Guid id => Held(rasm_rhino_variant_kind.uuid, []).Map(held => held with { Value = held.Value with { id = id } }),
+            DateTime time => Held(rasm_rhino_variant_kind.time, []).Map(held => held with { Value = held.Value with { time = new DateTimeOffset(time).ToUnixTimeSeconds() } }),
+            string text => Held(rasm_rhino_variant_kind.@string, []).Map(held => held with { Text = text }),
+            byte[] bytes => Held(rasm_rhino_variant_kind.buffer, []).Map(held => held with { Bytes = bytes }),
+            _ => Fault.Of(RhinoReason.Unsupported, value.GetType()),
+        };
+
+    private static Fin<(rasm_rhino_variant Value, string Text, byte[] Bytes)> Held(rasm_rhino_variant_kind kind, ReadOnlySpan<double> values) {
+        rasm_rhino_variant held = new() { kind = kind };
+        values.CopyTo(held.values);
+        return (held, "", []);
+    }
+
+    private static unsafe rasm_rhino_status Written(RenderContent content, string name, string extra, (rasm_rhino_variant Value, string Text, byte[] Bytes) held) {
+        fixed (char* parameter = name, requirement = extra, text = held.Text)
+        fixed (byte* bytes = held.Bytes) {
+            rasm_rhino_variant variant = held.Value with { text = new() { units = (ushort*)text, count = (nuint)held.Text.Length }, bytes = bytes, count = (nuint)held.Bytes.Length };
+            return HostNative.rasm_rhino_content_requirement_write(
+                (void*)content.CppPointer,
+                new() { units = (ushort*)parameter, count = (nuint)name.Length },
+                new() { units = (ushort*)requirement, count = (nuint)extra.Length },
+                &variant,
+                rasm_rhino_requirement_context.program);
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -103,7 +132,7 @@ public static class ContentField {
             static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
         Row<double>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
             static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<Color>(static (fields, key, value, prompt, section) => fields.Add(key, new Color4f(value), prompt, section),
+        Row(static (fields, key, value, prompt, section) => fields.Add(key, new Color4f(value), prompt, section),
             static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, new Color4f(value), prompt, linear, section),
             Some<Func<Field, Color>>(static field => field is Color4fField color ? color.SystemColorValue : field.GetValue<Color>())),
         Row<Color4f>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),

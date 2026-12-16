@@ -4,6 +4,7 @@
 #include <expected>
 #include <functional>
 #include <optional>
+#include <vector>
 
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
@@ -31,6 +32,6 @@ auto tick_writer_of(const Rows& rows [[clang::lifetimebound]], const rasm_rhino_
 
 auto readout_digest_of(const Reader& reader, rasm_rhino_range readout) -> std::uint64_t;
 
-auto readout_text_of(const Reader& reader, rasm_rhino_range readout, std::optional<const CRhinoDoc&> document) -> ON_wString;
+auto readout_words_of(const Reader& reader, rasm_rhino_range readout, std::uint32_t font, std::optional<const CRhinoDoc&> document) -> std::vector<Word>;
 
 }

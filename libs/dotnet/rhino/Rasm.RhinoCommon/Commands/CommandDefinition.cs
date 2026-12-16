@@ -5,8 +5,11 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.RhinoCommon.Widgets;
+using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Commands;
@@ -65,21 +68,29 @@ public closed record CommandInput {
     public static CommandInput Editing<TState>(RhinoInterface<TState> view) where TState : notnull
         => new Document(run => iff(
             run.Mode is RunMode.Scripted,
-            from shown in view.Panel.Floated(run.Document, None)
-            let source = view.State(run.Document)
-            from targets in source.Read
-            from first in IO.lift(targets.Head.ToFin(Fault.Of(RhinoReason.Missing, view.Identity)))
-            from edited in Monad.recur<IO, TState, Unit>(first, state => (Prompt.Of(
-                    view.Panel.Presentation.Text,
-                    new ValueRequest<Unit>(new Domain<Unit>.Any()),
-                    static _ => IO.pure(Option<TState>.None)) with {
-                Options = PromptOptions.Of(Property.Derived<TState>(), state, commit => source.Write(commit).Bind(_ => source.Read).Map(read => Some(read.Head.IfNone(state)))),
-                Accepts = new() { Nothing = new NothingEntry<Option<TState>>(None, IO.pure(Option<TState>.None)) },
-            }).Ask(run.Document).Map(static next => next.Map(Next.Loop<TState, Unit>).IfNone(static () => Next.Done<TState, Unit>(unit)))).As()
-            select unit,
+            view.Panel.Floated(run.Document, None).Bind(_ => Edited(run.Document, view.Panel.Presentation.Text, Property.Derived<TState>(), view.State(run.Document))),
             view.Show(run.Document).Map(static _ => unit)).As()) {
             Properties = CommandProperties.Of(Option<TState>.None, Property.Derived<TState>()),
         };
+
+    public static CommandInput Editing<TState>(
+        string prompt, Seq<Handle<TState>> handles, Func<CommandRun, IO<StateSource<TState>>> source, Func<CommandRun, StateSource<TState>, Seq<Command<TState>>>? commands = null) where TState : notnull
+        => new Document(run => source(run).Bind(held => Edited(
+            run.Document, prompt, new Func<TState, Seq<Property<TState>>>(state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict()), held, commands?.Invoke(run, held) ?? []))) {
+            Properties = CommandProperties.Of(Option<TState>.None, handles.Map(static handle => handle.Value)),
+        };
+
+    private static IO<Unit> Edited<TState>(RhinoDoc doc, string prompt, StageProperties<TState> properties, StateSource<TState> source, Seq<Command<TState>> commands = default) where TState : notnull {
+        IO<TState> read = source.Read.Bind(static targets => IO.lift(targets.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))));
+        return read.Bind(first => new Stages<TState, Unit>(first, _ =>
+            Prompt.Of(prompt, new ValueRequest<Unit>(new Domain<Unit>.Any()), static _ => IO.pure<StageStep<TState, Unit>>(new StageStep<TState, Unit>.Done(unit))) with {
+                Accepts = new() { Nothing = new NothingEntry<StageStep<TState, Unit>>(None, IO.pure<StageStep<TState, Unit>>(new StageStep<TState, Unit>.Done(unit))) },
+            }) {
+            Properties = properties,
+            Commands = commands,
+            Changed = (_, commit) => source.Write(commit).Bind(_ => read).Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false }),
+        }.Ask(doc));
+    }
 
     public sealed record Document(Func<CommandRun, IO<Unit>> Body) : CommandInput;
 
@@ -124,11 +135,11 @@ file sealed record Facet<TState>(string Word, Func<Option<TState>, ScriptValue, 
                    word,
                    (start, value) => start.Map(typed.Domain).IfNone(() => StateShape.Of<T>() switch {
                        StateShape.Value { Dimension.IsSome: true } => new Domain<T>.Measured(Scale.Free),
-                       StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Maybe => new Domain<T>.Any(),
+                       StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Dictionary or StateShape.Maybe => new Domain<T>.Any(),
                    }) switch {
                        Domain<T>.Offered { Items: var items } => Fault.Unless(items.Exists(item => ScriptValue.Of(item) == value), RhinoReason.Invalid, (word, value)),
                        Domain<T>.Measured { Scale: var scale } => value switch {
-                           ScriptValue.Number { Value: var number } => Fault.Unless(number >= scale.Low && number <= scale.High, RhinoReason.Invalid, (word, value)),
+                           ScriptValue.Number { Value: var number } => scale.Nearest(number).Refusal.Match<Fin<Unit>>(Some: static refusal => refusal, None: static () => unit),
                            ScriptValue.Named or ScriptValue.Quoted or ScriptValue.Case => Fault.Of(RhinoReason.Invalid, (word, value)),
                        },
                        Domain<T>.Any or Domain<T>.Text or Domain<T>.File => unit,

@@ -274,7 +274,8 @@ constexpr std::array motion_kinds{
         .solve = solve_along,
         .shift = [](const Solving&, CRhinoGumballFrame&) { return false; },
         .place = [](const Frame&, const CRhinoGumballFrame&, const CRhinoGumballFrame&, double) -> std::optional<ON_Plane> { return std::nullopt; }
-    }
+    },
+    Motion_kind{.kind = rasm_rhino_motion_kind_outward, .modes = {}, .solve = solve_translation, .shift = shift_translation, .place = place_translation}
 };
 
 static_assert(scene::indexed(motion_kinds, &Motion_kind::kind));

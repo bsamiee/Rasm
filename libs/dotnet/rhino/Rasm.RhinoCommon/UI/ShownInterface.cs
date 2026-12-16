@@ -56,7 +56,8 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            })
            from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(value: false)))))
            from host in use(() => new ViewportPaneHost(control.Host, doc, area))
-           from store in use(Store.Open(state))
+           from appearance in host.Appearance
+           from store in use(Store.Open(state, appearance.Format))
            from layout in declared.Layout
            from session in use(InterfaceSession.Open(host, store, layout, declared.Interface, declared.Clock))
            from seated in opened.SwapIO(_ => Some(host))
@@ -84,7 +85,7 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
                 .Filter(static held => held.Region.Frame.Width > 0f)
                 .ToFin(Fault.Of(RhinoReason.Missing, settings)))
             from behind in use(IO.lift(() => Imaged(captured)))
-            from picture in Session.Picture(captured.Width / seat.Region.Frame.Width, Some(behind))
+            from picture in Session.Picture(Some(seat.Region.Key), captured.Width / seat.Region.Frame.Width, Some(behind))
             select picture).Bracket();
 
     private static Fin<SKImage> Imaged(System.Drawing.Bitmap bitmap) {

@@ -68,7 +68,9 @@ public readonly record struct CircularArc(Complex Center, Complex Start, double 
 public closed record ArcTurn {
     public abstract Complex Center { get; init; }
 
-    public sealed record To(Complex Center, Complex End) : ArcTurn;
+    public sealed record To(Complex Center, Complex End) : ArcTurn {
+        public int Sense { get; init; }
+    }
 
     public sealed record Tangent(Complex Center) : ArcTurn;
 
@@ -164,7 +166,10 @@ public sealed partial class ArcChain {
         => turns.Zip(turns.Tail.Map(static turn => Some(turn.Center)).Add(None))
             .Map(static (pair, index) => (Turn: pair.First, Next: pair.Second, Index: index))
             .FoldM((Arcs: Seq<CircularArc>(), At: start, Heading: Option<Complex>.None), (state, row) => (row.Turn switch {
-                    ArcTurn.To to => new CircularArc(to.Center, state.At, ((to.End - to.Center) / (state.At - to.Center)).Phase),
+                    ArcTurn.To to => new CircularArc(to.Center, state.At, ((to.End - to.Center) / (state.At - to.Center)).Phase switch {
+                        var sweep when sweep * to.Sense < 0d => sweep + to.Sense * double.Tau,
+                        var sweep => sweep,
+                    }),
                     ArcTurn.Tangent tangent => Struck(state.At, state.Heading, tangent.Center, row.Next, 1, row.Index, tolerance),
                     ArcTurn.Reversed reversed => Struck(state.At, state.Heading, reversed.Center, row.Next, -1, row.Index, tolerance),
                 })

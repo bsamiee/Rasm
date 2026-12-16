@@ -41,6 +41,7 @@ public sealed class SceneFeed : ChangeQueue {
     private readonly FeedPolicy _policy;
     private readonly Option<IO<Unit>> _wake;
     private readonly Ref<Option<Batches>> _batches = Ref(Some(new Batches(SceneBatch.Unchanged, [], SceneBatch.Unchanged, [])));
+    private readonly Ref<HashMap<RenderSettings.EnvironmentUsage, Option<(Guid Id, uint Hash)>>> _surroundings = Ref(HashMap<RenderSettings.EnvironmentUsage, Option<(Guid Id, uint Hash)>>());
 
     private SceneFeed(Guid plugIn, FeedSource.Document source, FeedPolicy policy, Option<IO<Unit>> wake)
         : base(plugIn, source.Value.RuntimeSerialNumber, source.View, source.Attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
@@ -68,8 +69,9 @@ public sealed class SceneFeed : ChangeQueue {
 
     private IO<Unit> Drain
         => from flushed in IO.lift(Flush)
-           from published in atomicIO(() => _batches.Swap(static held => held.Map(static current =>
-               new Batches(SceneBatch.Unchanged, [], current.Pending.Combine(current.Collecting), current.Published + current.Held))))
+           from surrounded in Surrounded
+           from published in atomicIO(() => _batches.Swap(held => held.Map(current =>
+               new Batches(SceneBatch.Unchanged, [], current.Pending.Combine(current.Collecting.Combine(surrounded)), current.Published + current.Held))))
            from woken in Signal
            select unit;
 
@@ -101,8 +103,12 @@ public sealed class SceneFeed : ChangeQueue {
 
     private static readonly Seq<RenderSettings.EnvironmentUsage> s_usages = toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>());
 
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern DisplayPipelineAttributes Copied(DisplayPipelineAttributes other);
+    private IO<SceneBatch> Surrounded
+        => from settings in IO.lift(() => Optional(GetQueueRenderSettings()))
+           let seen = toHashMap(settings.ToSeq().Bind(held => s_usages.Map(usage => (usage, Conversions.Present(held.RenderEnvironmentId(usage, RenderSettings.EnvironmentPurpose.ForRendering))
+               .Map(id => (Id: id, Hash: Optional(EnvironmentFromOriginalInstanceId(id)).Map(static environment => environment.RenderHash).IfNone(0u)))))))
+           from prior in _surroundings.Exchange(_ => seen)
+           select new SceneBatch { Environments = seen.Filter((usage, now) => prior.Find(usage) != Some(now)).Map(static now => now.Map(static held => held.Id)) };
 
     protected override void ApplyViewChange(ViewInfo viewInfo) => Collect(use(() => new ViewportInfo(viewInfo.Viewport)).Map(static view => new SceneBatch { View = Some(view) }));
 
@@ -116,12 +122,7 @@ public sealed class SceneFeed : ChangeQueue {
         => Collect(toSeq(dynamicLightChanges).MapM(static lent => Products.Copied(lent))
             .Map(static copies => new SceneBatch { DynamicLights = new(copies.Map(static copy => (copy.Id, copy)), tryAdd: false) }));
 
-    protected override void ApplyRenderSettingsChanges(RenderSettings rs)
-        => Collect(use(() => new RenderSettings(rs)).Map(static settings => new SceneBatch {
-            Settings = Some(settings),
-            Environments = new(s_usages
-                .Map(usage => (usage, Conversions.Present(settings.RenderEnvironmentId(usage, RenderSettings.EnvironmentPurpose.ForRendering)))), tryAdd: false),
-        }));
+    protected override void ApplyRenderSettingsChanges(RenderSettings rs) => Collect(use(() => new RenderSettings(rs)).Map(static settings => new SceneBatch { Settings = Some(settings) }));
 
     protected override void ApplySkylightChanges(Rhino.Render.ChangeQueue.Skylight skylight)
         => Collect(IO.lift(() => new SceneBatch { Skylight = Some(new SceneSkylight(skylight.Enabled, skylight.UsesCustomEnvironment, skylight.ShadowIntensity)) }));
@@ -179,7 +180,7 @@ public sealed class SceneFeed : ChangeQueue {
     protected override void ApplyDynamicClippingPlaneChanges(List<ClippingPlane> changed) => Collect(Clipped([], changed));
 
     protected override void ApplyDisplayPipelineAttributesChanges(DisplayPipelineAttributes displayPipelineAttributes)
-        => Collect(Products.Acquired(IO.lift(() => Copied(displayPipelineAttributes))).Map(static copy => new SceneBatch { Display = Some(copy) }));
+        => Collect(IO.lift(() => Conversions.Required(DisplayPipelineAttributes, subject: ViewId)).Map(static held => new SceneBatch { Display = Some(held) }));
 
     // --- [COPIES]
 

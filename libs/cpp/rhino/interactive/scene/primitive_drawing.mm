@@ -284,6 +284,17 @@ auto draw(List& list, Scene& state, const Reader& reader, std::uint32_t primitiv
             const bool backed = std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill != nullptr; });
             std::ranges::for_each(accepted_labels(reader, primitive), [&](const Candidate& candidate) {
                 const Run& run = *built.text->run;
+                const ON_BoundingBox& box = candidate.anchor.box;
+                const auto led = candidate.origin.and_then([&](const ON_2dPoint& origin) {
+                    return box.MinimumDistanceTo(ON_3dPoint{origin}) > look.row.get().gap * look.dpi ? painted(look.ink, 0.55 * look.opacity).transform([&](const ON_Color& color) { return std::pair{origin, color}; })
+                                                                                                    : std::nullopt;
+                });
+                std::ranges::for_each(led, [&](const auto& lead) {
+                    const auto& [origin, color] = lead;
+                    const ON_2fPoint from{origin};
+                    const ON_2fPoint to{ON_2dPoint{box.ClosestPoint(ON_3dPoint{origin})}};
+                    pipeline.Draw2dLine(from.x, from.y, to.x, to.y, color, static_cast<float>(look.dpi), RhinoDashStyle::Solid, false);
+                });
                 backed ? write(pipeline, run, candidate.anchor.at, candidate.anchor.angle, look) : label(pipeline, run, candidate.anchor, look, list.interaction.focused == reader.part(), *state.viewport);
             });
         },

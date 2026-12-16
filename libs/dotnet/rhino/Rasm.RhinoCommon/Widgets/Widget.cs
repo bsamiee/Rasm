@@ -8,10 +8,12 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rasm.UI.Styling;
 using Rhino;
 using Rhino.Display;
+using Rhino.DocObjects;
 using Rhino.Input;
 using Rhino.Input.Custom;
 using Rhino.Runtime;
@@ -23,6 +25,7 @@ namespace Rasm.RhinoCommon.Widgets;
 public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
     public Option<Bound<Plane>> Frame { get; init; }
     public WidgetStyleSheet StyleSheet { get; init; } = WidgetStyleSheet.Empty;
+    public bool Output { get; init; }
 
     public static Widget Empty { get; } = new();
 
@@ -34,10 +37,12 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
         => (ReferenceEquals(this, Empty), ReferenceEquals(other, Empty)) switch {
             (true, _) => other,
             (_, true) => this,
-            _ => new(Parts + other.Parts) { Frame = Frame | other.Frame, StyleSheet = StyleSheet.Combine(other.StyleSheet) },
+            _ => new(Parts + other.Parts) { Frame = Frame | other.Frame, StyleSheet = StyleSheet.Combine(other.StyleSheet), Output = Output || other.Output },
         };
 
     public Widget Styled(WidgetStyleSheet sheet) => this with { StyleSheet = StyleSheet.Combine(sheet) };
+
+    public Widget Styled(WidgetStyle style) => this with { Parts = Parts.Map(part => part with { Style = style.Combine(part.Style) }).Strict() };
 
     public Widget Under(params Seq<Motion> motions) => this with { Parts = Parts.Map(part => part with { Motions = motions + part.Motions }).Strict() };
 
@@ -51,21 +56,24 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
 public sealed record WidgetPresence(bool Visible, bool Enabled, double Scale, WidgetStyleSheet StyleSheet) {
     public static readonly WidgetPresence Shown = new(Visible: true, Enabled: true, Scale: 1d, WidgetStyleSheet.Empty);
 
-    public bool Captured { get; init; }
+    public bool Waits { get; init; }
 }
 
 public closed record WidgetSource<TState> where TState : notnull {
     public sealed record State(StateSource<TState> Source, Residence Residence) : WidgetSource<TState> {
         public IO<WidgetPresence> Presence { get; init; } = IO.pure(WidgetPresence.Shown);
-        public IO<HashSet<Key>> Locked { get; init; } = IO.pure(HashSet<Key>());
         public ObjectResponses<TState> Responses { get; init; } = new();
         public bool Follows { get; init; }
         public Atom<Option<Key>> Hovered { get; init; } = Atom(Option<Key>.None);
+        internal Option<Key> Held { get; init; }
         public Option<Func<Option<TState>, IO<Unit>>> Drafted { get; init; }
         public Atom<Option<SolvedTheme>> Theme { get; init; } = Atom(Option<SolvedTheme>.None);
+        internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;
     }
 
-    public sealed record Following(CustomObjectDefinition<TState> Objects) : WidgetSource<TState>;
+    public sealed record Following(Func<RhinoObject, bool> Owns, Func<RhinoDoc, Guid, State> In) : WidgetSource<TState>;
+
+    public sealed record Each(Func<RhinoDoc, State> In) : WidgetSource<TState>;
 }
 
 public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
@@ -73,6 +81,8 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
     public IO<HashMap<Key, Point3d>> Targets { get; init; } = IO.pure(HashMap<Key, Point3d>());
     internal Func<DisplayPipeline, IO<Unit>> Painted { get; init; } = static _ => unitIO;
     internal Func<RhinoDoc, Line, IO<Unit>> Pressed { get; init; } = static (_, _) => unitIO;
+    internal IO<Widget> Defined { get; init; } = IO.pure(Widget.Empty);
+    internal Func<IO<Unit>, IO<Unit>> Together { get; init; } = static edits => edits;
 
     // --- [DRAWING]
 
@@ -107,17 +117,21 @@ public sealed record ShownWidget(IO<BoundingBox> Bounds, WidgetNeeds Unserved) {
 public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> Of) where TState : notnull {
     public Seq<Command<TState>> Commands { get; init; }
 
+    public WidgetDefinition(Seq<Handle<TState>> handles) : this(state => handles.Fold(Widget.Empty, (widget, handle) => widget + handle.In(state))) { }
+
     // --- [SHOWING]
 
     public IO<ShownWidget> Show(WidgetSource<TState> source)
         => source switch {
-            WidgetSource<TState>.State state => Shown(state, None),
+            WidgetSource<TState>.State state => Shown(state),
             WidgetSource<TState>.Following following => Hosts.Following.Show(this, following),
+            WidgetSource<TState>.Each each => Hosts.Following.Show(this, each),
         };
 
-    internal IO<ShownWidget> Shown(WidgetSource<TState>.State source, Option<CustomObjectDefinition<TState>> objects)
-        => from document in IO.lift(source.Residence.Active)
-           from store in Products.Acquired(Store.Open(source.Source))
+    internal IO<ShownWidget> Shown(WidgetSource<TState>.State stated)
+        => from document in IO.lift(stated.Residence.Active)
+           from store in Products.Acquired(Store.Open(stated.Source, RhinoQuantities.Of(document)))
+           let source = stated with { Together = store.Together }
            from made in atomIO(HashMap<object, Seq<GeometryBase>>())
            from running in atomIO(HashMap<object, ForkIO<Unit>>())
            from retired in atomIO(Seq<GeometryBase>())
@@ -127,13 +141,12 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            let refreshed = IO.lift(() => refresh.Value).Bind(static held => held)
            let defined = Defined(source, document, store, (made, running, retired), refreshed).Bind(held => pictures.SwapIO(_ => held.Widget.Pictures).Map(_ => held))
            from first in defined
-           from presence in source.Presence
-           let needs = source.Residence.Needs(first.Widget, presence, source.Responses.GripsDeleted.IsSome)
+           let needs = source.Residence.Needs(first.Widget, source.Responses.GripsDeleted.IsSome)
            from hosted in Native.Available && (needs is not WidgetNeeds.None || source.Residence is Residence.Drawn)
-               ? DisplayList.Open(source, document, defined, objects)
+               ? DisplayList.Open(source, document, defined)
                : source.Residence switch {
                    Residence.DocumentObject or Residence.Unselectable => IO.fail<(ShownWidget Shown, IO<Unit> Refreshed)>(Fault.Of(RhinoReason.Unavailable, needs)),
-                   Residence.Grips => GripHost<TState>.Open(source, document, defined, needs, objects),
+                   Residence.Grips => GripHost<TState>.Open(source, document, defined, needs),
                    Residence.Overlay or Residence.Drawn => OverlayHost<TState>.Open(source, document, defined, needs),
                }
            from wired in refresh.SwapIO(_ => hosted.Refreshed)
@@ -148,7 +161,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                .Within(_ => hosted.Refreshed)
            from drafted in source.Drafted.Traverse(draft => Drafts(draft, store)).As()
            from pressed in Answered(source.Source, store)
-           select hosted.Shown;
+           select hosted.Shown with { Defined = defined.Map(static held => held.Widget), Together = store.Together };
 
     private IO<(Widget Widget, WidgetState<TState> State)> Defined(
         WidgetSource<TState>.State source,
@@ -159,18 +172,20 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         => from snapshot in store.Now
            from units in DocumentUnits.Read(document)
            from theme in source.Theme.ValueIO
-           from locked in source.Locked
            from hovered in source.Hovered.ValueIO
-           let state = new WidgetState<TState>(snapshot, source.Source.Write, locked, document, units, theme)
+           let state = new WidgetState<TState>(snapshot, source.Source.Write, document, units, theme)
            let widget = snapshot.Targets.IsEmpty ? Widget.Empty : Of(state)
            from resolved in Built(widget, units.Tolerances, builds, refreshed)
-           select (Hovered(resolved, hovered), state);
+           select (Lit(Lit(resolved, hovered, WidgetStyleState.Hover), source.Held, WidgetStyleState.Pressed), state);
 
-    private static Widget Hovered(Widget widget, Option<Key> hovered)
-        => hovered.Match(
-            Some: key => widget with {
-                Parts = widget.Parts.Map(part => part.Keyed == Some(key)
-                    ? part with { Style = part.Style.Combine(WidgetStyleSheet.Base.Combine(widget.StyleSheet)[part.Role, part.Series].States.Find(WidgetStyleState.Hover).IfNone(WidgetStyle.Empty)) }
+    private static Widget Lit(Widget widget, Option<Key> key, WidgetStyleState state)
+        => key.Match(
+            Some: held => widget with {
+                Parts = widget.Parts.Map(part => part.Group.IfNone(part).Keyed == Some(held)
+                    ? part with {
+                        Style = part.Style.Combine(WidgetStyleSheet.Base.Combine(widget.StyleSheet)[part.Role, part.Series].Combine(part.Style).States.Find(state).IfNone(WidgetStyle.Empty))
+                            with { Reveal = WidgetReveal.Always },
+                    }
                     : part).Strict(),
             },
             None: () => widget);
@@ -255,22 +270,68 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
 public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, TState Initial) : Request<TState> where TState : notnull {
     public StateSource<TState> Source { get; init; } = StateSource.Held(Initial);
+    public Option<Property<TState>> Holding { get; init; }
+
+    private IO<TState> Now => Source.Read.Bind(static states => IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState)))));
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered)
-        => Definition.Show(new WidgetSource<TState>.State(Source, new Residence.Overlay { Document = Some(doc) })).Bind(shown => Asking(doc, asked, answered, shown)).Bracket();
+        => Definition.Show(new WidgetSource<TState>.State(Source, new Residence.Overlay { Document = Some(doc) }) { Held = Holding.Map(static value => value.Key) })
+            .Bind(shown => Holding.Match(Some: value => Held(doc, asked, answered, value, shown), None: () => Asking(doc, asked, answered, shown)))
+            .Bracket();
+
+    // --- [HOLDING]
+
+    private IO<T> Held<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered, Property<TState> value, ShownWidget shown)
+        => from widget in shown.Defined
+           from held in IO.lift((from part in widget.Parts.Find(part => part.Keyed == Some(value.Key) && part.Input is PartInput.Hold)
+                                 from bound in part.Input.Held
+                                 from request in part.Held(ScalarScope.Still, PickMoment.Press, shown.Together)
+                                 select (Part: part, Bound: bound, Request: request)).ToFin(Fault.Of(RhinoReason.Missing, value.Key)))
+           from begun in shown.Together(held.Part.Moved(ScalarScope.Still, held.Part.Anchor(ScalarScope.Still), EditPhase.Begin))
+           from answer in held.Request.Ask(
+               doc,
+               asked with { Accepts = asked.Accepts with { Values = asked.Accepts.Values + held.Bound.Read(new Typing<T>(held.Bound, Now.Bind(answered))) } },
+               pick => shown.Together(held.Part.Moved(ScalarScope.Still, pick.Point, EditPhase.Commit)).Bind(_ => Now).Bind(answered))
+           select answer;
+
+    private sealed record Typing<T>(Bound Value, IO<T> Answered) : IShapeReader<Seq<AcceptedValue<T>>> {
+        public Seq<AcceptedValue<T>> Read<TValue>() where TValue : notnull
+            => Value is Bound<TValue> { Domain: Domain<TValue>.Measured { Scale: var scale } domain } typed
+                ? [
+                    AcceptedValue.Of(domain, value => Kept(typed, value), typed.Value),
+                    AcceptedValue.Of<T, string>(new Domain<string>.Text(new TextRules()), text => IO.lift(
+                        typed.Format.Read(scale.Dimension, (scale.Whole || typed.Value.Bind(static held => Domain.Number(held))).IfNone(0d), text)
+                            .Bind(number => Domain.Numbered(typed.Value, number).IfNone(() => Fault.Of(RhinoReason.Mismatched, text)))
+                            .Bind(value => domain.Admitted(value, typed.Format))).Bind(value => Kept(typed, value))),
+                ]
+                : [];
+
+        private IO<T> Kept<TValue>(Bound<TValue> typed, TValue value) where TValue : notnull => typed.Write(EditPhase.Commit, value).Bind(_ => Answered);
+    }
+
+    // --- [ASKING]
 
     internal IO<TState> Asked(RhinoDoc doc) => Prompt.Of("Press Enter when done", this).Ask(doc);
 
     private IO<T> Asking<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered, ShownWidget shown)
-        => asked.Run<GetPoint>(
+        => asked.Run(
             doc,
             static () => new GetPoint(),
             static (getter, _) => IO.lift(() => getter.AcceptNothing(enable: true)).Map(_ => getter.Get(onMouseUp: false)),
             getter => [
-                new Route<T>(GetResult.Nothing, Source.Read.Bind(states => IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))))).Bind(answered)),
+                new Route<T>(GetResult.Nothing, Now.Bind(answered)),
                 new Route<T>(GetResult.Point, Optional(getter.View()).ToFin(Fault.Of(RhinoReason.Missing, nameof(GetPoint.View)))
                     .Bind(view => view.ActiveViewport.GetFrustumLine(getter.Point2d().X, getter.Point2d().Y, out Line line) ? Fin.Succ(line) : Fault.Of(RhinoReason.Declined, getter.Point2d()))
                     .Match(Succ: line => shown.Pressed(doc, line), Fail: IO.fail<Unit>)
                     .Bind(_ => Asking(doc, asked, answered, shown))),
             ]);
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class WidgetSource {
+    public static WidgetSource<TState>.Following Following<TState>(CustomObjectDefinition<TState> objects) where TState : notnull
+        => new(owner => objects.State(owner).IsSucc, (doc, id) => new WidgetSource<TState>.State(objects.Selected(doc, Some(id)), new Residence.Grips(doc, id)) {
+            Responses = new() { Replaced = Some<Func<TState, Fidelity, IO<RhinoObject>>>((state, fidelity) => objects.Construct(doc, state, Some(fidelity))) },
+        });
 }

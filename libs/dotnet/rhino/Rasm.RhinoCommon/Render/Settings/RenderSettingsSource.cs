@@ -79,6 +79,6 @@ public closed record RenderSettingsSource {
     // --- [DICTIONARY]
 
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
-        => new(Read(source, static scope => IO.lift(() => scope.Settings.AttachedDictionary.Clone())),
+        => new(Read(source, static scope => IO.lift(() => scope.Settings.UserDictionary.Clone())),
             edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary)))));
 }

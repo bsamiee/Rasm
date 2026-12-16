@@ -18,7 +18,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
 
     // --- [STATE]
 
-    private sealed record Held(Tag Item, Option<Key> Source) {
+    private sealed record Held(Tag Item) {
         internal Option<Point3d> Target { get; init; }
         internal SKRect Frame { get; init; }
         internal Seq<TouchShape> Touches { get; init; }
@@ -34,14 +34,14 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
 
     internal IO<Unit> Apply(PaneChange change)
         => change switch {
-            PaneChange.Opened { Pane: var pane, Region: var source } =>
+            PaneChange.Opened { Pane: var pane } =>
                 from item in IO.lift(() => new Tag(this, pane))
                 from added in IO.lift(() => Fault.Unless(doc.ViewUserInterface.Add(item, _group), RhinoReason.Declined, pane))
-                from kept in _held.SwapIO(held => held.AddOrUpdate(pane, new Held(item, source)))
+                from kept in _held.SwapIO(held => held.AddOrUpdate(pane, new Held(item)))
                 select unit,
-            PaneChange.Moved { Pane: var pane, Frame: var frame } =>
+            PaneChange.Moved { Pane: var pane, Region: var source, Frame: var frame } =>
                 from projected in targets
-                from kept in Kept(pane, held => held with { Frame = frame, Target = held.Source.Bind(projected.Find) })
+                from kept in Kept(pane, held => held with { Frame = frame, Target = source.Bind(projected.Find) })
                 from redrawn in Redrawn
                 select unit,
             PaneChange.Painted { Pane: var pane, Painting: var painting } => Kept(pane, held => held with { Painting = painting, Scale = 0f }).Bind(_ => Redrawn),

@@ -10,6 +10,7 @@
 #include <deque>
 #include <expected>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -101,7 +102,8 @@ private:
 
     static auto axes_of(const scene::Reader& reader, const rasm_rhino_motion& motion) -> std::optional<ON_Plane> {
         auto plane = scene::moves_plane(motion) ? scene::plane_at([&](std::size_t at) { return reader.value(motion.components.first + static_cast<std::uint32_t>(at)); })
-                                                : scene::frame_at(reader, motion.plane, motion.origin);
+                     : motion.kind == rasm_rhino_motion_kind_outward ? scene::station_of(reader, motion)
+                                                                     : scene::frame_at(reader, motion.plane, motion.origin);
         const auto align = [&] {
             std::array<ON_3dPoint, 1> points{};
             std::array<ON_3dVector, 1> tangents{};
@@ -303,7 +305,7 @@ public:
                                               .component = {},
                                               .edit = 0U,
                                               .kind = rasm_rhino_display_event_kind_grips_deleted,
-                                              .reserved = 0U,
+                                              .held = std::numeric_limits<std::uint32_t>::max(),
                                               .parts = parts.data(),
                                               .part_count = parts.size()
                                           });

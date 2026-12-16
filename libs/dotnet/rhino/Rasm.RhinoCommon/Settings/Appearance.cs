@@ -39,47 +39,18 @@ public static class Appearance {
 
     // --- [HOST_SETTINGS]
 
-    private const string TabPanelSettings = "Rhino.UI.Internal.TabPanels.TabPanelSettings, Rhino.UI";
     private const string IToolbarSettings = "Rhino.UI.Internal.TabPanels.IToolbarSettings, Rhino.UI";
     private const string ToolbarButtonSettings = "Rhino.UI.Internal.TabPanels.ToolbarButtonSettings, Rhino.UI";
     private const string ToolbarIntSetting = "Rhino.UI.Internal.TabPanels.ToolbarIntSetting, Rhino.UI";
     private const string TabPanelDockSites = "Rhino.UI.Internal.TabPanels.TabPanelDockSites, Rhino.UI";
-    private const string RuntimeSettings = "Rhino.UI.Runtime.Settings, Rhino.UI";
 
     private static object ToolbarButtons => Buttons(Instance(owner: null));
 
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_TabIconSize")]
-    private static extern int TabPanelIconSize([UnsafeAccessorType(TabPanelSettings)] object? owner);
-
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "set_TabIconSize")]
-    private static extern void TabPanelIconSize([UnsafeAccessorType(TabPanelSettings)] object? owner, int value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_ToolBarImageSize")]
-    private static extern int TabPanelToolBarImageSize([UnsafeAccessorType(TabPanelSettings)] object? owner);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "set_ToolBarImageSize")]
-    private static extern void TabPanelToolBarImageSize([UnsafeAccessorType(TabPanelSettings)] object? owner, int value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern void add_TabIconSizeChanged([UnsafeAccessorType(TabPanelSettings)] object? owner, EventHandler value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern void remove_TabIconSizeChanged([UnsafeAccessorType(TabPanelSettings)] object? owner, EventHandler value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern void add_ToolBarImageSizeChanged([UnsafeAccessorType(TabPanelSettings)] object? owner, EventHandler value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern void remove_ToolBarImageSizeChanged([UnsafeAccessorType(TabPanelSettings)] object? owner, EventHandler value);
+    private static extern void TabPanelIconSize([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.TabPanelSettings, Rhino.UI")] object? owner, int value);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_ItemPadding")]
     private static extern Size ItemPadding([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.Controls.BaseTabControlItem, Rhino.UI")] object? owner);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "CurrentIconSize")]
-    private static extern int OSnapPanelIconSize([UnsafeAccessorType("Rhino.UI.DialogPanels.OSnapPanel, Rhino.UI")] object? owner);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "CurrentIconSize")]
-    private static extern int SelectionFilterUiIconSize([UnsafeAccessorType("Rhino.UI.DialogPanels.SelectionFilterUi, Rhino.UI")] object? owner);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_Instance")]
     [return: UnsafeAccessorType(IToolbarSettings)]
@@ -88,9 +59,6 @@ public static class Appearance {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_Buttons")]
     [return: UnsafeAccessorType(ToolbarButtonSettings)]
     private static extern object Buttons([UnsafeAccessorType(IToolbarSettings)] object settings);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ButtonSize")]
-    private static extern void ButtonSize([UnsafeAccessorType(ToolbarButtonSettings)] object buttons, int value);
 
     [UnsafeAccessor(UnsafeAccessorKind.Method)]
     private static extern int Get([UnsafeAccessorType(ToolbarIntSetting)] object setting);
@@ -106,20 +74,8 @@ public static class Appearance {
     [return: UnsafeAccessorType(ToolbarIntSetting)]
     private static extern object PrivatePanelButtonSize([UnsafeAccessorType(ToolbarButtonSettings)] object buttons);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern void add_SettingChanged([UnsafeAccessorType(ToolbarButtonSettings)] object buttons, EventHandler<string> value);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern void remove_SettingChanged([UnsafeAccessorType(ToolbarButtonSettings)] object buttons, EventHandler<string> value);
-
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     private static extern void RefreshIcons([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.OldCodeExtensions, Rhino.UI")] object? owner);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern double get_TextChangingEventsDelay([UnsafeAccessorType(RuntimeSettings)] object? owner);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern double get_StepEventsDelay([UnsafeAccessorType(RuntimeSettings)] object? owner);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     [return: UnsafeAccessorType(TabPanelDockSites)]
@@ -140,14 +96,10 @@ public static class Appearance {
     private static readonly SettingsNode s_appearance = SettingsNode.Options.Child("Appearance");
     private static readonly SettingsNode s_graphics = SettingsNode.Options.Child("OpenGL");
     private static readonly SettingsNode s_themes = SettingsNode.Options.Child("Themes");
+    private static readonly SettingsNode s_tabPanels = SettingsNode.Options.Child("TabPanels");
     private static readonly SettingsNode s_runtime = SettingsNode.Application.Child("UI").Child("Settings");
 
     private static Preference<Option<T>> Stored<T>(SettingsNode section, [CallerMemberName] string key = "") where T : notnull => Preference.Stored<T>(section, new Key.Named(key));
-
-    // --- [SIGNALS]
-
-    private static readonly HostEvent<Unit> s_buttonsChanged =
-        HostEvent.Of<string>(static handler => add_SettingChanged(ToolbarButtons, handler), static handler => remove_SettingChanged(ToolbarButtons, handler)).Signal;
 
     // --- [MODES]
 
@@ -165,7 +117,7 @@ public static class Appearance {
     public static Preference<CommandPromptLocation> PromptLocation { get; } =
         Preference.Of(
             new NamedCallback("Rhino.UI.Internal.DockBars.CommandLine.GetPresentationStyle").Call(
-                Thinktecture.Empty.Action<NamedParametersEventArgs>,
+                Thinktecture.Empty.Action,
                 static args => args.TryGetInt("mode", out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held) ? Some(held) : None),
             static location => CommandMode($"_Location=_{location.Name}"),
             Some(SettingsNode.Application.Saved));
@@ -265,54 +217,40 @@ public static class Appearance {
 
     // --- [EDIT_DELAYS]
 
-    public static Preference<NodaTime.Duration> TextChangingDelay { get; } =
-        Delay(Products.Scoped(static () => get_TextChangingEventsDelay(owner: null)), "TextChangingEventsDelay");
+    public static Preference<Option<NodaTime.Duration>> TextChangingDelay { get; } = Delay(Stored<double>(s_runtime, "TextChangingEventsDelay"));
 
-    public static Preference<NodaTime.Duration> StepDelay { get; } =
-        Delay(Products.Scoped(static () => get_StepEventsDelay(owner: null)), "StepEventsDelay");
+    public static Preference<Option<NodaTime.Duration>> StepDelay { get; } = Delay(Stored<double>(s_runtime, "StepEventsDelay"));
 
-    private static Preference<NodaTime.Duration> Delay(IO<double> seconds, string key)
-        => Preference.Of(
-            seconds.Map(NodaTime.Duration.FromSeconds),
-            delay => Preference.Stored<double>(s_runtime, new Key.Named(key)).Write(Some(delay.TotalSeconds)),
-            Some(s_runtime.Saved));
+    private static Preference<Option<NodaTime.Duration>> Delay(Preference<Option<double>> seconds)
+        => seconds.Map(static stored => stored.Map(NodaTime.Duration.FromSeconds), static delay => delay.Map(static held => held.TotalSeconds));
 
     // --- [ICONS]
 
     public static Preference<int> TabIconSize { get; } =
         Preference.Of(
-            Products.Scoped(static () => TabPanelIconSize(owner: null)),
+            Products.Scoped(static () => Rhino.UI.Toolbar.TabSize.Height),
             static size => Products.Scoped(() => TabPanelIconSize(owner: null, size)),
-            Some(HostEvent.Of<EventHandler, EventArgs>(
-                    static handler => add_TabIconSizeChanged(owner: null, handler), static handler => remove_TabIconSizeChanged(owner: null, handler), static react => (_, args) => react(args))
-                .Signal));
+            Some(s_tabPanels.Saved));
 
     public static Preference<int> ToolBarImageSize { get; } =
         Preference.Of(
-            Products.Scoped(static () => TabPanelToolBarImageSize(owner: null)),
-            static size => Products.Scoped(() => TabPanelToolBarImageSize(owner: null, size))
-                >> Products.Scoped(() => ButtonSize(ToolbarButtons, size))
-                >> Products.Scoped(static () => RefreshIcons(owner: null)),
-            Some(HostEvent.Of<EventHandler, EventArgs>(
-                    static handler => add_ToolBarImageSizeChanged(owner: null, handler), static handler => remove_ToolBarImageSizeChanged(owner: null, handler), static react => (_, args) => react(args))
-                .Signal));
+            Products.Scoped(static () => Rhino.UI.Toolbar.BitmapSize.Height),
+            static size => Products.Scoped(() => Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size)).Bind(static _ => Products.Scoped(static () => RefreshIcons(owner: null))),
+            Some(s_tabPanels.Saved));
 
-    public static Preference<int> ButtonPadding { get; } = Toolbar(static () => PrivateButtonPadding(ToolbarButtons));
+    public static Preference<int> ButtonPadding { get; } = Button(static () => PrivateButtonPadding(ToolbarButtons));
 
-    public static Preference<int> PanelButtonSize { get; } = Toolbar(static () => PrivatePanelButtonSize(ToolbarButtons));
+    public static Preference<int> PanelButtonSize { get; } = Button(static () => PrivatePanelButtonSize(ToolbarButtons));
 
-    public static Preference<int> OSnapIconSize { get; } = Strip(nameof(OSnapIconSize), Products.Scoped(static () => OSnapPanelIconSize(owner: null)));
+    public static Preference<Option<int>> OSnapIconSize { get; } = Stored<int>(SettingsNode.Application);
 
-    public static Preference<int> SelectionFilterIconSize { get; } = Strip(nameof(SelectionFilterIconSize), Products.Scoped(static () => SelectionFilterUiIconSize(owner: null)));
+    public static Preference<Option<int>> SelectionFilterIconSize { get; } = Stored<int>(SettingsNode.Application);
 
-    private static Preference<int> Toolbar(Func<object> setting)
+    private static Preference<int> Button(Func<object> setting)
         => Preference.Of(
             Products.Scoped(() => Get(setting())),
             size => Products.Scoped(() => Set(setting(), size)),
-            Some(s_buttonsChanged));
-
-    private static Preference<int> Strip(string key, IO<int> current)
-        => Preference.Of(current, size => Preference.Stored<int>(SettingsNode.Application, new Key.Named(key)).Write(Some(size)), Some(SettingsNode.Application.Saved));
+            Some(s_tabPanels.Saved));
 
     // --- [DENSITY]
 
@@ -321,7 +259,7 @@ public static class Appearance {
            from inset in Products.Scoped(static () => ItemPadding(owner: null).Height)
            let tab = stripHeight - 2 * inset
            from restore in Preference.Swap(
-               ButtonPadding.Swap((row - glyph) / 2), ToolBarImageSize.Swap(glyph), TabIconSize.Swap(tab), PanelButtonSize.Swap(tab), OSnapIconSize.Swap(tab), SelectionFilterIconSize.Swap(tab))
+               ButtonPadding.Swap((row - glyph) / 2), ToolBarImageSize.Swap(glyph), TabIconSize.Swap(tab), PanelButtonSize.Swap(tab), OSnapIconSize.Swap(Some(tab)), SelectionFilterIconSize.Swap(Some(tab)))
            select restore;
 
     public static IO<int> HistoryBand(RhinoDoc doc, Option<int> promptRow, int stack)

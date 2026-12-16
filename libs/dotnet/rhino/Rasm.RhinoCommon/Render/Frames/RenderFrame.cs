@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Data.Files;
@@ -16,6 +15,7 @@ using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.Render.PostEffects;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Render.Frames;
 
@@ -23,11 +23,11 @@ namespace Rasm.RhinoCommon.Render.Frames;
 
 [Flags]
 public enum EffectStages {
-    None = (int)rasm_rhino_render_stage.none,
-    Early = (int)rasm_rhino_render_stage.early,
-    ToneMapping = (int)rasm_rhino_render_stage.tone_mapping,
-    Late = (int)rasm_rhino_render_stage.late,
-    Gamma = (int)rasm_rhino_render_stage.gamma,
+    None = (int)rasm_rhino_render_stage_flags.none,
+    Early = (int)rasm_rhino_render_stage_flags.early,
+    ToneMapping = (int)rasm_rhino_render_stage_flags.tone_mapping,
+    Late = (int)rasm_rhino_render_stage_flags.late,
+    Gamma = (int)rasm_rhino_render_stage_flags.gamma,
     All = Early | ToneMapping | Late | Gamma,
 }
 
@@ -97,11 +97,12 @@ public sealed class RenderFrame : IRenderedFrame {
     public static unsafe IO<RenderFrame> Create(RhinoDoc doc, CameraView camera)
         => Products.Acquired(
                 (from view in use(IO.lift(camera.Info))
-                 from address in IO.lift(() => Native.Value<nint>(doc, window => Created(doc, view, camera.Pixels, window), view))
-                 select Atom(Some((Window: WrapWindow(address), Document: doc, Camera: camera)))).Bracket().OnMainThread,
+                 from session in IO.lift(() => Native.Value<Guid>(doc, session => Created(doc, view, camera.Pixels, session), view))
+                 from window in IO.lift(Conversions.Required(RenderWindow.FromSessionId(session), subject: session))
+                 select Atom(Some((Window: window, Document: doc, Camera: camera)))).Bracket().OnMainThread,
                 static cell => (from held in IO.lift(() => cell.Value)
                                 from cleared in IO.lift(() => cell.Swap(static _ => None))
-                                from destroyed in held.Traverse(owned => IO.lift(() => HostNative.rasm_rhino_render_window_destroy((void*)WindowPointer(owned.Window)))).As()
+                                from destroyed in held.Traverse(owned => IO.lift(() => HostNative.rasm_rhino_render_window_destroy(owned.Window.SessionId))).As()
                                 select unit).OnMainThread)
             .Map(static cell => new RenderFrame(cell));
 
@@ -130,7 +131,7 @@ public sealed class RenderFrame : IRenderedFrame {
             select unit).OnMainThread;
 
     public unsafe IO<Unit> Show(RenderChannel channel)
-        => Use((window, _) => Native.Value<byte>(channel, _ => HostNative.rasm_rhino_render_window_channel_show((void*)WindowPointer(window), channel.Id), window).Map(static _ => unit))
+        => Use((window, _) => Native.Value<byte>(channel, _ => HostNative.rasm_rhino_render_window_channel_show(window.SessionId, channel.Id), window).Map(static _ => unit))
             .OnMainThread;
 
     public IO<(float Least, float Most)> Range(RenderWindow.StandardChannels channel) => Use((window, _) => Opened(window, channel, static opened => Fin.Succ(Ends(opened))));
@@ -177,8 +178,8 @@ public sealed class RenderFrame : IRenderedFrame {
     public unsafe IO<Unit> Write(FrameSave save, FilePath path)
         => save switch {
             FrameSave.Image { Renderer: var renderer, Alpha: var alpha } => Filed(path, renderer, (window, text, result) =>
-                HostNative.rasm_rhino_render_window_save((void*)WindowPointer(window), text, Conversions.Unset(renderer), alpha, result)),
-            FrameSave.Frame => Filed(path, None, (window, text, result) => HostNative.rasm_rhino_render_frame_write((void*)WindowPointer(window), text, result)),
+                HostNative.rasm_rhino_render_window_save(window.SessionId, text, Conversions.Unset(renderer), alpha, result)),
+            FrameSave.Frame => Filed(path, None, (window, text, result) => HostNative.rasm_rhino_render_frame_write(window.SessionId, text, result)),
             FrameSave.Encoded encoded => encoded.Written(this, path),
         };
 
@@ -206,7 +207,7 @@ public sealed class RenderFrame : IRenderedFrame {
 
     private static Fin<T> Operated<T>(
         Option<RenderWindow> found, Option<(RhinoDoc Document, CameraView Camera)> owner, Func<RenderWindow, Option<(RhinoDoc Document, CameraView Camera)>, Fin<T>> operate)
-        => found.Filter(static window => WindowPointer(window) != nint.Zero).Match(
+        => found.Filter(static window => window.SessionId == Guid.Empty || RenderWindow.FromSessionId(window.SessionId) is not null).Match(
             Some: window => Kept(operate(window, owner), window),
             None: static () => Fault.Of(RhinoReason.Unavailable, typeof(RenderFrame)));
 
@@ -219,7 +220,7 @@ public sealed class RenderFrame : IRenderedFrame {
         => channel switch {
             RenderChannel.Standard { Channel: var standard } => Fault.Unless(window.AddChannel(standard), RhinoReason.Declined, channel, index),
             RenderChannel.Custom custom => Native.Value<byte>(custom, _ =>
-                HostNative.rasm_rhino_render_window_channel_add((void*)WindowPointer(window), custom.Id, (uint)custom.PixelSize), window).Map(static _ => unit),
+                HostNative.rasm_rhino_render_window_channel_add(window.SessionId, custom.Id, (uint)custom.PixelSize), window).Map(static _ => unit),
         };
 
     private static bool IsWire(RenderChannel channel)
@@ -249,29 +250,32 @@ public sealed class RenderFrame : IRenderedFrame {
     }
 
     private static unsafe rasm_rhino_channel_source Source(RenderWindow window, RenderChannel.Custom channel)
-        => new() { source = (void*)WindowPointer(window), channel = channel.Id, kind = rasm_rhino_channel_source_kind.window };
+        => new() { session = window.SessionId, channel = channel.Id, kind = rasm_rhino_channel_source_kind.window };
 
-    private static unsafe rasm_rhino_status Created(RhinoDoc doc, ViewInfo view, Size pixels, nint* window)
-        => HostNative.rasm_rhino_render_window_create(doc.RuntimeSerialNumber, (void*)ViewPointer(view), pixels.Width, pixels.Height, (void**)window);
+    private static unsafe rasm_rhino_status Created(RhinoDoc doc, ViewInfo view, Size pixels, Guid* session) {
+        rasm_rhino_render_view held = Viewed(view);
+        return HostNative.rasm_rhino_render_window_create(doc.RuntimeSerialNumber, &held, pixels.Width, pixels.Height, session);
+    }
+
+    internal static unsafe rasm_rhino_render_view Viewed(ViewInfo view)
+        => new() {
+            viewport = (void*)Interop.NativeNonConstPointer(view.Viewport),
+            blur = (rasm_rhino_focal_blur)view.FocalBlurMode,
+            blur_distance = view.FocalBlurDistance,
+            blur_aperture = view.FocalBlurAperture,
+            blur_jitter = view.FocalBlurJitter,
+            blur_samples = view.FocalBlurSampleCount,
+        };
 
     private static unsafe rasm_rhino_status Ran(RenderWindow window, EffectRun run, rasm_rhino_pixels* pixels) {
         rasm_rhino_effect_run spec = new() {
             showing_channel = run.Showing,
             output_channel = run.Output.Id,
-            stages = (rasm_rhino_render_stage)run.Stages,
+            stages = (rasm_rhino_render_stage_flags)run.Stages,
             context = (rasm_rhino_effect_context)run.Context,
-            histograms = (rasm_rhino_effect_histogram)run.Histograms,
+            histograms = (rasm_rhino_effect_histogram_flags)run.Histograms,
             rendering = run.Rendering,
         };
-        return HostNative.rasm_rhino_render_effects_run((void*)WindowPointer(window), &spec, pixels);
+        return HostNative.rasm_rhino_render_effects_run(window.SessionId, &spec, pixels);
     }
-
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern RenderWindow WrapWindow(nint window);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    private static extern nint WindowPointer(RenderWindow window);
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "ConstPointer")]
-    internal static extern nint ViewPointer(ViewInfo view);
 }

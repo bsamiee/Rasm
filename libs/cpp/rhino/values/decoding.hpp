@@ -3,6 +3,7 @@
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 #include <magic_enum/magic_enum_switch.hpp>
+#include <stdckdint.h>
 
 #include <algorithm>
 #include <array>
@@ -99,6 +100,13 @@ auto elements_of(Element* _Nullable first [[clang::lifetimebound]], std::size_t 
     constexpr auto maximum = static_cast<std::size_t>(std::numeric_limits<std::ptrdiff_t>::max()) / sizeof(Element);
     return require(count == 0 || first != nullptr, Rhino_error::invalid).and_then([count] { return require(count <= maximum, Rhino_error::out_of_range); }).transform([first, count] {
         return std::views::counted(first, static_cast<std::ptrdiff_t>(count));
+    });
+}
+
+template <std::ranges::input_range Factors, std::integral Count = std::ranges::range_value_t<Factors>>
+auto product_of(Factors&& factors, Count seed = 1) -> std::expected<Count, Rhino_error> {
+    return std::ranges::fold_left(std::forward<Factors>(factors), std::expected<Count, Rhino_error>{seed}, [](std::expected<Count, Rhino_error> held, Count factor) {
+        return held.and_then([factor](Count value) { return filled(Count{}, Rhino_error::out_of_range, [value, factor](Count& product) { return !ckd_mul(&product, value, factor); }); });
     });
 }
 

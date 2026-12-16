@@ -56,7 +56,7 @@ public sealed class ComponentTests {
                 from solved in Solutions.Solve(placed.Document, SolutionMode.Headless)
                 select (Subtraction.Solved(placed.Component), toSeq(placed.Component.IterateOverAllMessages()).Map(static message => message.Level).Strict())).Bracket());
             Assert.Equal(pairs.Map(static pair => pair.Margin), outputs, static (want, got) => Math.Abs(want - got) <= RhinoMath.SqrtEpsilon * Math.Max(1d, Math.Abs(want)));
-            Assert.Equal(pairs.IsEmpty ? Seq(MessageLevel.Warning, MessageLevel.Warning) : [], messages);
+            Assert.Empty(messages);
         });
 
     [Fact]

@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record Graduation(double Step, int Divisions, ReadoutFormat Format) {
+public sealed record Graduation(double Step, ReadoutFormat Format) {
 
     // --- [MARKS]
 
@@ -19,34 +19,30 @@ public sealed record Graduation(double Step, int Divisions, ReadoutFormat Format
 
     // --- [SERIES]
 
-    private static readonly Seq<(int Mantissa, int Divisions)> s_mantissas = [(1, 10), (2, 4), (5, 5)];
+    private static readonly Seq<int> s_mantissas = [1, 2, 5];
 
     private static readonly int s_greatest = (int)Math.Floor(Math.Log10(double.MaxValue));
 
-    private static IEnumerable<(QuantityValue Count, int Divisions)> Decades(QuantityValue least)
-        => SuperEnumerable.Sequence((int)Math.Floor(Math.Log10(least.ToDouble())), s_greatest)
-            .SelectMany(static power => s_mantissas.AsEnumerable().Select(row => (Count: QuantityValue.FromPowerOfTen(row.Mantissa, power), row.Divisions)))
-            .SkipWhile(row => row.Count < least)
-            .Select(row => Divided(row, least));
+    private static readonly int s_decades = (int)Math.Floor(-Math.Log10(double.BitIncrement(1d) - 1d));
 
-    private static (QuantityValue Count, int Divisions) Divided((QuantityValue Count, int Divisions) row, QuantityValue least)
-        => (row.Count, Enumerable.Range(1, row.Divisions).Last(count => row.Divisions % count is 0 && row.Count / count >= least));
+    private static IEnumerable<QuantityValue> Decades(QuantityValue least)
+        => SuperEnumerable.Sequence((int)Math.Floor(Math.Log10(least.ToDouble())), int.Min((int)Math.Floor(Math.Log10(least.ToDouble())) + s_decades, s_greatest))
+            .SelectMany(static power => s_mantissas.AsEnumerable().Select(mantissa => QuantityValue.FromPowerOfTen(mantissa, power)))
+            .SkipWhile(count => count < least);
 
-    private static Seq<Graduation> Series(IEnumerable<(QuantityValue Count, int Divisions)> rows, Func<QuantityValue, double> value, ReadoutFormat format)
-        => toSeq(rows.Select(row => new Graduation(value(row.Count), row.Divisions, format)).TakeWhile(static row => double.IsFinite(row.Step)));
-
-    private static Seq<Graduation> Spanned(Seq<Graduation> series, double span) => toSeq(series.AsEnumerable().TakeUntil(row => row.Step >= span).ToArray());
+    private static Seq<Graduation> Series(IEnumerable<QuantityValue> rows, Func<QuantityValue, double> value, ReadoutFormat format)
+        => toSeq(rows.Select(count => new Graduation(value(count), format)).TakeWhile(static row => double.IsFinite(row.Step)));
 
     // --- [NUMBERS]
 
     private static readonly ConcurrentDictionary<(int Decimals, ReadoutFormat Format), Seq<Graduation>> s_numbers = [];
 
-    public static Seq<Graduation> Number(int decimals, double span, ReadoutFormat format)
-        => Spanned(s_numbers.GetOrAdd((int.Clamp(decimals, -s_greatest, s_greatest), format), static key =>
-            Series(Decades(QuantityValue.FromPowerOfTen(1, -key.Decimals)), static count => count.ToDouble(), key.Format)), span);
+    public static Seq<Graduation> Number(int decimals, ReadoutFormat format)
+        => s_numbers.GetOrAdd((int.Clamp(decimals, -s_greatest, s_greatest), format), static key =>
+            Series(Decades(QuantityValue.FromPowerOfTen(1, -key.Decimals)), static count => count.ToDouble(), key.Format));
 
-    public static Seq<Graduation> Stations(DocumentUnits units, double span, double interval)
-        => Number(units.Resolution.Precision(DistanceDisplayMode.Decimal, units.Length), span, new ReadoutFormat.Split(new SplitPiece(interval, "+")));
+    public static Seq<Graduation> Stations(DocumentUnits units, double interval)
+        => Number(units.Resolution.Precision(DistanceDisplayMode.Decimal, units.Length), new ReadoutFormat.Split(new SplitPiece(interval, "+")));
 
     // --- [LENGTHS]
 
@@ -54,28 +50,28 @@ public sealed record Graduation(double Step, int Divisions, ReadoutFormat Format
 
     private static readonly QuantityValue s_foot = UnitsNet.Length.FromFeet(1).Inches;
 
-    private static readonly Seq<(QuantityValue Count, int Divisions)> s_inches = [(1, 2), (3, 3), (6, 2), (s_foot, 12)];
+    private static readonly Seq<QuantityValue> s_inches = [1, 3, 6, s_foot];
 
     private static readonly ConcurrentDictionary<DocumentUnits, Seq<Graduation>> s_fractional = [];
 
-    public static Seq<Graduation> Linear(DocumentUnits units, double span)
+    public static Seq<Graduation> Linear(DocumentUnits units)
         => units.Display switch {
-            DistanceDisplayMode.Decimal => Number(units.Precision, span, s_lengths),
-            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => Spanned(s_fractional.GetOrAdd(units, static units => Series(
+            DistanceDisplayMode.Decimal => Number(units.Precision, s_lengths),
+            DistanceDisplayMode.Fractional or DistanceDisplayMode.FeetInches => s_fractional.GetOrAdd(units, static units => Series(
                 Enumerable.Range(1, units.Precision).Reverse()
-                    .Select(halving => (Count: Resolution.Of(DistanceDisplayMode.Fractional, halving, units.Length).Length.Inches, Divisions: 2))
+                    .Select(halving => Resolution.Of(DistanceDisplayMode.Fractional, halving, units.Length).Length.Inches)
                     .Concat(s_inches)
-                    .Select(row => Divided(row, units.Resolution.Length.Inches))
-                    .Concat(Decades(1).Skip(1).Select(static row => (Count: row.Count * s_foot, row.Divisions))),
+                    .SkipWhile(count => count < units.Resolution.Length.Inches)
+                    .Concat(Decades(1).Skip(1).Select(static count => count * s_foot)),
                 count => Quantities.As(UnitsNet.Length.FromInches(count), units.Length),
-                s_lengths)), span),
+                s_lengths)),
         };
 
     // --- [ANGLES]
 
     private static readonly Angle s_second = Angle.FromArcseconds(1);
 
-    private static readonly Seq<(QuantityValue Count, int Divisions)> s_degrees = [(1, 5), (2, 4), (5, 5), (10, 5), (15, 3), (30, 6), (45, 3), (90, 6), (180, 6), (360, 4)];
+    private static readonly Seq<QuantityValue> s_degrees = [1, 2, 5, 10, 15, 30, 45, 90, 180, 360];
 
     private static readonly Seq<string> s_points = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 
@@ -84,10 +80,10 @@ public sealed record Graduation(double Step, int Divisions, ReadoutFormat Format
     private static readonly double s_point = s_turn / s_points.Count;
 
     private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_angular = Seq<(AngleDisplayFormat Display, Seq<Graduation> Rows)>(
-        (AngleDisplayFormat.DecimalDegrees, Turned(Decades(s_second.Degrees).TakeWhile(static row => row.Count < 1).Concat(s_degrees), AngleUnit.Degree)),
+        (AngleDisplayFormat.DecimalDegrees, Turned(Decades(s_second.Degrees).TakeWhile(static count => count < 1).Concat(s_degrees), AngleUnit.Degree)),
         (AngleDisplayFormat.DegMinSec, Turned([
-            (s_second.Degrees, 1), (Angle.FromArcseconds(5).Degrees, 5), (Angle.FromArcseconds(15).Degrees, 3), (Angle.FromArcseconds(30).Degrees, 6),
-            (Angle.FromArcminutes(1).Degrees, 4), (Angle.FromArcminutes(5).Degrees, 5), (Angle.FromArcminutes(15).Degrees, 3), (Angle.FromArcminutes(30).Degrees, 6),
+            s_second.Degrees, Angle.FromArcseconds(5).Degrees, Angle.FromArcseconds(15).Degrees, Angle.FromArcseconds(30).Degrees,
+            Angle.FromArcminutes(1).Degrees, Angle.FromArcminutes(5).Degrees, Angle.FromArcminutes(15).Degrees, Angle.FromArcminutes(30).Degrees,
             .. s_degrees,
         ], AngleUnit.Degree)),
         (AngleDisplayFormat.Radians, Turned(Decades(s_second.Radians), AngleUnit.Radian)),
@@ -95,9 +91,9 @@ public sealed record Graduation(double Step, int Divisions, ReadoutFormat Format
 
     private static readonly FrozenDictionary<AngleDisplayFormat, Seq<Graduation>> s_compass = s_angular.ToFrozenDictionary(
         static row => row.Key,
-        static row => toSeq(row.Value.AsEnumerable().TakeWhile(static graduation => graduation.Step < s_point).Append(new Graduation(s_point, 3, new ReadoutFormat.Named(s_points)))));
+        static row => toSeq(row.Value.AsEnumerable().TakeWhile(static graduation => graduation.Step < s_point).Append(new Graduation(s_point, new ReadoutFormat.Named(s_points)))));
 
-    private static Seq<Graduation> Turned(IEnumerable<(QuantityValue Count, int Divisions)> rows, AngleUnit measured)
+    private static Seq<Graduation> Turned(IEnumerable<QuantityValue> rows, AngleUnit measured)
         => toSeq(Series(rows, count => Angle.From(count, measured).Radians.ToDouble(), new Rasm.UI.Editing.Quantities.Dimension.Angle(measured)).AsEnumerable().TakeUntil(static row => row.Step >= s_turn));
 
     public static Seq<Graduation> Angular(AngleDisplayFormat display) => s_angular[display];
@@ -106,11 +102,11 @@ public sealed record Graduation(double Step, int Divisions, ReadoutFormat Format
 
     // --- [TIME]
 
-    private static readonly Seq<(NodaTime.Duration Step, int Divisions)> s_clock = [
-        (NodaTime.Duration.FromSeconds(1), 4), (NodaTime.Duration.FromSeconds(5), 5), (NodaTime.Duration.FromSeconds(10), 5), (NodaTime.Duration.FromSeconds(15), 3), (NodaTime.Duration.FromSeconds(30), 6),
-        (NodaTime.Duration.FromMinutes(1), 6), (NodaTime.Duration.FromMinutes(5), 5), (NodaTime.Duration.FromMinutes(10), 5), (NodaTime.Duration.FromMinutes(15), 3), (NodaTime.Duration.FromMinutes(30), 6),
-        (NodaTime.Duration.FromHours(1), 4),
+    private static readonly Seq<NodaTime.Duration> s_clock = [
+        NodaTime.Duration.FromSeconds(1), NodaTime.Duration.FromSeconds(5), NodaTime.Duration.FromSeconds(10), NodaTime.Duration.FromSeconds(15), NodaTime.Duration.FromSeconds(30),
+        NodaTime.Duration.FromMinutes(1), NodaTime.Duration.FromMinutes(5), NodaTime.Duration.FromMinutes(10), NodaTime.Duration.FromMinutes(15), NodaTime.Duration.FromMinutes(30),
+        NodaTime.Duration.FromHours(1),
     ];
 
-    public static Seq<Graduation> Time { get; } = s_clock.Map(static row => new Graduation(row.Step.TotalSeconds, row.Divisions, new ReadoutFormat.Split(ReadoutFormat.Clock))).Strict();
+    public static Seq<Graduation> Time { get; } = s_clock.Map(static step => new Graduation(step.TotalSeconds, new ReadoutFormat.Split(ReadoutFormat.Clock))).Strict();
 }

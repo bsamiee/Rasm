@@ -22,6 +22,7 @@ namespace Rasm.RhinoCommon.Viewport.Pages;
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinalIgnoreCase, string>]
 public sealed partial class LayoutName {
+    [MethodShape]
     public static Fin<LayoutName> Validated(string value) => TryCreate(value, out LayoutName? name, out Fault<RhinoReason>? fault) ? name : fault;
 
     static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref string value)
@@ -73,7 +74,12 @@ public static class Layouts {
                 from named in IO.lift(() => ignore(copy.PageName = name))
                 select copy),
             LayoutSource.Imported { File: var file, Page: var page, Name: var name } => Found(doc, name,
-                Products.Accepted(() => doc.Views.ImportPageView(file.To(), page, name)).Bind(_ => IO.lift(() => Conversions.Required(Find(doc, name), subject: name)))),
+                from before in IO.lift(() => toHashSet(doc.Views.GetPageViews().Select(static held => held.RuntimeSerialNumber)))
+                from imported in Products.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
+                    | @catch(error => IO.lift(() => toSeq(doc.Views.GetPageViews()).Filter(held => !before.Contains(held.RuntimeSerialNumber)).Iter(static stray => stray.Close()))
+                        >> IO.fail<Unit>(error))
+                from found in IO.lift(() => Conversions.Required(Find(doc, name), subject: name))
+                select found),
         };
 
     public static IO<Option<Sheet>> SheetOf(RhinoDoc doc, RhinoPageView page, Seq<SheetSize> sizes)
@@ -116,18 +122,17 @@ public static class Layouts {
     private static IO<Unit> Frame(RhinoDoc doc, RhinoPageView page, Sheet sheet, FrameStyle style)
         => from layer in style.Layer.Find(doc.Layers)
            from lettering in style.Lettering.Find(doc.DimStyles)
-           let marks = sheet.Frame.Map(mark => mark.Switch(
-               (Doc: doc, Style: style, Lettering: lettering),
-               stroke: static (state, stroke) => Stroked(
-                   PlotWeight.Of(state.Style.Lines.Width(stroke.Weight)).ToHost(), stroke.Points.Map(point => Placed(state.Doc, point)).Strict()),
-               label: static (state, label) => Lettered(state.Lettering, label.Text, Placed(state.Doc, label.Center), Quantities.As(label.Height, state.Doc.PageUnits))))
+           let marks = sheet.Frame.Map(mark => mark switch {
+               FrameMark.Stroke stroke => Stroked(PlotWeight.Of(style.Lines.Width(stroke.Weight)).ToHost(), stroke.Points.Map(point => Placed(doc, point)).Strict()),
+               FrameMark.Label label => Lettered(lettering, label.Text, Placed(doc, label.Center), Quantities.As(label.Height, doc.PageUnits)),
+           })
            let name = $"{style.Key} {ContentKeys.Of(style.Key, stream => marks.Fold(stream.Integer(layer.Index), static (held, mark) => mark.Fields(held))).Id:N}"
            from definition in Defined(doc, name, style.Key, layer.Index, marks)
            from present in new ObjectTarget.Lookup(objects => objects.FindByUserString(style.Key, "*", caseSensitive: true, searchGeometry: false, searchAttributes: true,
                    new ObjectEnumeratorSettings { SpaceFilter = ActiveSpace.PageSpace, ViewportFilter = page.MainViewport, HiddenObjects = true, LockedObjects = true }))
                .In(doc).Map(found => found.Map(mark => (Key: mark.Attributes.GetUserString(style.Key), mark.Id)).Strict())
            let stale = present.Filter(mark => !string.Equals(mark.Key, name, StringComparison.Ordinal))
-           from cleared in when(!stale.IsEmpty, new ObjectTarget.Ids(stale.Map(static mark => mark.Id)).Each(doc, found => doc.Objects.Delete(found, quiet: true, ignoreModes: true)).Map(static _ => unit)).As()
+           from cleared in when(!stale.IsEmpty, ObjectEdits.Remove(doc, new ObjectTarget.Ids(stale.Map(static mark => mark.Id)), Prune.Delete, Some(ObjectModes.Ignored)).Map(static _ => unit)).As()
            from placed in unless(present.Exists(mark => string.Equals(mark.Key, name, StringComparison.Ordinal)),
                GeometryPair.WithAttributes(doc.CreateDefaultAttributes, None, attributes =>
                    EditStage.InPlace<ObjectAttributes>().Apply(attributes, [
