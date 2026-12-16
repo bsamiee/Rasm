@@ -12,17 +12,18 @@ argument-hint: "[task]"
 
 Every job runs at `xhigh` effort on the standard service tier, and its row picks the model:
 
-| [INDEX] | [JOB]  | [WHAT_IT_DOES]                                                               | [MODEL]         |
-| :-----: | :----- | :--------------------------------------------------------------------------- | :-------------- |
-|  [01]   | Review | Codex's own review of uncommitted changes, a branch, or a commit             | `gpt-6.1-sol`   |
-|  [02]   | Read   | Precise second reading of a finished feature, few findings and few wrong     | `gpt-6.1-sol`   |
-|  [03]   | Task   | Bounded terminal or code task its brief states                               | `gpt-6.2-sol`   |
-|  [04]   | Hunt   | Exhaustive defect search where a miss costs more than triage of false alarms | `gpt-6.3-astra` |
-|  [05]   | Trace  | One defect crossing services or processes this session failed to explain     | `gpt-6.3-astra` |
-|  [06]   | Scene  | 3D or interactive scene: WebGL, a game prototype, Blender scripting          | `gpt-6.3-astra` |
-|  [07]   | Proof  | Formal mathematics, a proof assistant, an algorithm with a stated bound      | `gpt-6.3-astra` |
+| [INDEX] | [JOB]   | [WHAT_IT_DOES]                                                               | [MODEL]         |
+| :-----: | :------ | :--------------------------------------------------------------------------- | :-------------- |
+|  [01]   | Review  | Codex's own review of uncommitted changes, a branch, or a commit             | `gpt-6.1-sol`   |
+|  [02]   | Read    | Precise second reading of a finished feature, few findings and few wrong     | `gpt-6.1-sol`   |
+|  [03]   | Task    | Bounded terminal or code task its brief states                               | `gpt-6.2-sol`   |
+|  [04]   | Hunt    | Exhaustive defect search where a miss costs more than triage of false alarms | `gpt-6.3-astra` |
+|  [05]   | Trace   | One defect crossing services or processes this session failed to explain     | `gpt-6.3-astra` |
+|  [06]   | Scene   | 3D or interactive scene: WebGL, a game prototype, Blender scripting          | `gpt-6.3-astra` |
+|  [07]   | Proof   | Formal mathematics, a proof assistant, an algorithm with a stated bound      | `gpt-6.3-astra` |
+|  [08]   | Rebuild | Adversarial rebuild of one folder or package another agent built             | `gpt-6.3-astra` |
 
-Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Task, Scene, and Proof write, every other job reads, and findings go to a fresh write run.
+Mode is this session's call per run: `read` changes no file, `write` edits files in place in this checkout. Task, Scene, Proof, and Rebuild write, every other job reads, and findings go to a fresh write run.
 
 Features to merge, large refactors, unattended runs of hours, security review, and prose for readers stay here or go to `delegate:antigravity`: Astra stops early, reports tersely, and refuses some vulnerability work.
 
