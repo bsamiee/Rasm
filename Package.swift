@@ -16,7 +16,7 @@ let suiteSwiftSettings = languageSwiftSettings + [.unsafeFlags(["-warn-soft-depr
 let resourceSwiftSettings = languageSwiftSettings + [.treatWarning("UntypedThrows", as: .error)]
 let swiftSettings = resourceSwiftSettings + [.unsafeFlags(["-warn-soft-deprecated"])]
 let linkerSettings: [LinkerSetting] = [.unsafeFlags(["-Xlinker", "-fatal_warnings"])]
-let silencedWarnings = ["c++98-compat-pedantic", "missing-include-dirs", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch"]
+let silencedWarnings = ["c++98-compat-pedantic", "missing-include-dirs", "padded", "pre-c11-compat", "pre-c23-compat", "selector-type-mismatch", "switch-default"]
 let cSettings: [CSetting] = [.treatAllWarnings(as: .error), .enableWarning("everything")] + silencedWarnings.map { warning in .disableWarning(warning) }
 let cxxSettings: [CXXSetting] = [.treatAllWarnings(as: .error), .enableWarning("everything")] + silencedWarnings.map { warning in .disableWarning(warning) }
 let suiteDependencies = ["TestSupport", "CustomDump", "IssueReportingTestSupport"]
@@ -110,7 +110,7 @@ let exported: [(target: Target, suite: [String]?)] = [
     ), (library("Concurrency", "libs/swift/system/Concurrency", ["DequeModule"]), ["Clocks"]),
     (library("Files", "libs/swift/system/Files", ["Concurrency", "Encoding", "AsyncAlgorithms", "CasePaths", "CasePathsCore"]), ["Encoding", "Clocks"]),
     (library("Processes", "libs/swift/system/Processes", ["CDarwin", "Concurrency", "Encoding", "Files", "CasePaths", "Subprocess"], linker: [.linkedLibrary("bsm")]), ["Encoding", "Subprocess"]),
-    (library("Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Processes", "AsyncAlgorithms", "CasePaths", "OrderedCollections"]), ["CDarwin", "Encoding", "Processes"]),
+    (library("Host", "libs/swift/system/Host", ["CDarwin", "Concurrency", "Encoding", "Files", "Processes", "AsyncAlgorithms", "CasePaths", "OrderedCollections"]), ["CDarwin", "Encoding", "Processes"]),
     (
         library(
             "JSONRPC", "libs/swift/network/JSONRPC",

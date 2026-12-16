@@ -1,5 +1,6 @@
 public import Darwin
 internal import Encoding
+internal import Files
 internal import Processes
 internal import System
 
@@ -102,10 +103,9 @@ extension SystemLoad {
             switch buffer.baseAddress {
             case nil: throw HostError(.absent(.loadAverage))
             case let base?:
-                let sampled: Int32 = unsafe getloadavg(base, Int32(buffer.count))
+                let sampled: Int32 = try HostError.catching(as: { code in .system(.loadAverage, code) }) { () throws(Errno) in try fileCall { unsafe getloadavg(base, Int32(buffer.count)) } }
                 return switch Int(sampled) {
                 case buffer.count: unsafe SIMD3(buffer[0], buffer[1], buffer[2])
-                case ..<0: throw HostError(.system(.loadAverage, Errno(rawValue: errno)))
                 default: throw HostError(.size(.loadAverage, expected: buffer.count, read: Int(sampled)))
                 }
             }

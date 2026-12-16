@@ -1,4 +1,5 @@
 internal import Applications
+internal import CasePathsCore
 internal import Encoding
 internal import Foundation
 internal import Hosting
@@ -83,11 +84,14 @@ nonisolated enum CodexProtocol {
 
         var signIn: SignInCause? { account == nil && requiresOpenaiAuth ? .ended : nil }
 
+        func holds(_ identity: AccountIdentity) -> Bool {
+            account?.type == .known(.chatgpt) && userId == identity.accountID && workspaceRouting?.chatgptAccountId == identity.organizationID
+        }
+
         func enrich(_ identity: AccountIdentity) -> AccountIdentity {
-            switch (account, userId, workspaceRouting?.chatgptAccountId) {
-            case (let account?, let user?, let workspace?) where account.type == .known(.chatgpt) && user == identity.accountID && workspace == identity.organizationID:
-                identity.enrich(email: account.email, plan: account.planType == "unknown" ? nil : account.planType, workspaceName: account.workspaceName)
-            default: identity
+            switch account {
+            case let account? where holds(identity): identity.enrich(email: account.email, plan: account.planType == "unknown" ? nil : account.planType, workspaceName: account.workspaceName)
+            case .some, nil: identity
             }
         }
     }
@@ -277,17 +281,10 @@ nonisolated enum CodexProtocol {
 }
 
 nonisolated struct CodexLogin: ProviderLogin {
-    let data: Data
-    let identity: AccountIdentity
-    let renewed: Date?
-}
-
-nonisolated enum CodexAuthFile {
-    private static let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
-
     private struct Document: Decodable, Sendable {
         struct Tokens: Decodable, Sendable {
             let idToken: String?
+            let accessToken: String?
             let accountId: String?
         }
 
@@ -316,37 +313,48 @@ nonisolated enum CodexAuthFile {
         let auth: Auth?
     }
 
+    private struct Expiry: Decodable, Sendable { let exp: TimeInterval? }
+
+    private static let decoder = JSONDecoder(dateDecodingStrategy: .iso8601, keyDecodingStrategy: .convertFromSnakeCase)
+    private static let renewal: (window: TimeInterval, interval: TimeInterval) = (5 * 60, 8 * 24 * 60 * 60)
+
+    let data: Data
+    let identity: AccountIdentity
+    let renewed: Date?
+    let renewsAt: Date?
+
     static func file(in home: URL) -> URL { home.appending(path: "auth.json") }
 
-    static func read(in home: URL) throws(AccountError) -> StoredLogin<CodexLogin> {
+    static func stored(in home: URL) throws(AccountError) -> StoredLogin<Self> {
         switch try file(in: home).contents() {
-        case nil: .ended(.missing, of: nil)
-        case let data?: try login(in: data, try AccountError.catching { try decoder.decode(Document.self, from: data) })
-        }
-    }
-
-    private static func login(in data: Data, _ document: Document) throws(AccountError) -> StoredLogin<CodexLogin> {
-        switch (document.authMode, document.tokens, document.tokens?.idToken) {
-        case (let mode?, _, _) where mode != CodexProtocol.authMode: return .unidentified(AccountError(.unmanagedActiveLogin))
-        case (_, nil, _): return .unidentified(AccountError(.unmanagedActiveLogin))
-        case (_, _, nil): throw AccountError(.identityUnconfirmed)
-        case (_, let tokens?, let token?):
-            let claims = try decodeClaims(token)
-            let auth = claims.auth
-            switch (auth?.chatgptUserId ?? auth?.userId, tokens.accountId) {
-            case (let person?, let workspace?):
-                let identity = try AccountIdentity(accountID: person, organizationID: workspace, email: claims.email ?? claims.profile?.email, plan: auth?.chatgptPlanType)
-                return .held(CodexLogin(data: data, identity: identity, renewed: document.lastRefresh?.value))
-            default: throw AccountError(.identityUnconfirmed)
+        case nil: return .ended(.missing, of: nil)
+        case let data?:
+            let document = try AccountError.catching { try decoder.decode(Document.self, from: data) }
+            switch (document.authMode, document.tokens, document.tokens?.idToken) {
+            case (let mode?, _, _) where mode != CodexProtocol.authMode: return .unidentified(AccountError(.unmanagedActiveLogin))
+            case (_, nil, _): return .unidentified(AccountError(.unmanagedActiveLogin))
+            case (_, _, nil): throw AccountError(.identityUnconfirmed)
+            case (_, let tokens?, let token?):
+                let claims: Claims = try decodeClaims(token)
+                let auth = claims.auth
+                switch (auth?.chatgptUserId ?? auth?.userId, tokens.accountId) {
+                case (let person?, let workspace?):
+                    let identity = try AccountIdentity(accountID: person, organizationID: workspace, email: claims.email ?? claims.profile?.email, plan: auth?.chatgptPlanType)
+                    let expiry = tokens.accessToken.flatMap { token in Result { () throws(AccountError) -> Expiry in try decodeClaims(token) }[case: \.success]?.exp }
+                    let renewed = document.lastRefresh?.value
+                    let renewsAt = expiry.map { seconds in Date(timeIntervalSince1970: seconds - renewal.window) } ?? renewed?.addingTimeInterval(renewal.interval)
+                    return .held(Self(data: data, identity: identity, renewed: renewed, renewsAt: renewsAt))
+                default: throw AccountError(.identityUnconfirmed)
+                }
             }
         }
     }
 
-    private static func decodeClaims(_ token: String) throws(AccountError) -> Claims {
+    private static func decodeClaims<Value: Decodable>(_ token: String) throws(AccountError) -> Value {
         let segments = token.split(separator: ".")
         let encoded = segments.count == 3 ? String(segments[1]).replacing("-", with: "+").replacing("_", with: "/") : ""
         return switch Data(base64Encoded: encoded.padding(toLength: (encoded.count + 3) / 4 * 4, withPad: "=", startingAt: 0)) {
-        case let payload? where !payload.isEmpty: try AccountError.catching { try decoder.decode(Claims.self, from: payload) }
+        case let payload? where !payload.isEmpty: try AccountError.catching { try decoder.decode(Value.self, from: payload) }
         default: throw AccountError(.idTokenMalformed)
         }
     }

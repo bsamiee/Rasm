@@ -341,6 +341,14 @@ extension ProcessInstance {
         }
     }
 
+    public func controllingTerminal() throws(Errno) -> String? {
+        let device: dev_t = try read { () throws(Errno) -> dev_t in try unsafe Self.entry(of: pid).kp_eproc.e_tdev }
+        return switch device {
+        case -1: nil
+        default: unsafe devname(device, S_IFCHR).map { name in unsafe String(cString: name) }
+        }
+    }
+
     public func architecture() throws(Errno) -> String? {
         let architecture = try read { () throws(Errno) -> proc_archinfo in try information(of: pid, PROC_PIDARCHINFO) }
         return unsafe macho_arch_name_for_cpu_type(architecture.p_cputype, architecture.p_cpusubtype).map { (name: UnsafePointer<CChar>) -> String in unsafe String(cString: name) }

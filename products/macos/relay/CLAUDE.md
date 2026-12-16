@@ -87,13 +87,20 @@ Claude stores are Claude Code config directories, each with an account file and 
 Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_HOME`:
 - `codex` resolves from the login shell's `PATH`, then from the Codex desktop app's bundled `codex-cli`
 - Active account uses the active `CODEX_HOME`, every other account a private home under `Accounts/<id>/Codex`
-- Switch requires `config/read` to report `cli_auth_credentials_store` unset or `file` and `forced_chatgpt_workspace_id` unset
+- Switch requires `config/read` to report `cli_auth_credentials_store` unset or `file`, where `auth.json` holds the login whatever the desktop app's `secret_auth_storage` flag, and `forced_chatgpt_workspace_id` unset
 - Switches hold Codex's exclusive locks, `auth.lock` then `auth.json.lock`, as a sign-in or sign-out commits under the second alone
 - Switches save the active `auth.json` into the outgoing home, then write the incoming file byte for byte
 - Codex refreshes tokens by compare-and-swap on `auth.json`, so a running session keeps its account and never overwrites a switch
+- Codex refreshes outside its file locks, once its access token expires within 5 minutes, or its last refresh is 8 days old where the token states no expiry
+- Codex rereads `auth.json` before a refresh and skips one for another account, so only a refresh begun before the write spends the saved refresh token
+- Codex clients are the user's `codex` processes whose `CODEX_HOME`, or `HOME`'s `.codex`, resolves to the active home, `codex app-server` children of Skydive and IDE extensions included
+- SkydiveHelper and the ChatGPT for Chrome extension host open no Codex store, as each reaches Codex over a socket
+- Switches saving a login due for refresh refuse while a Codex client runs, naming each pid and terminal, and never signal a client
 - Running sessions keep their account until they restart: CLI sessions on their next start, IDE extensions on a window reload
 - Shared `codex app-server` daemons stop and start around a write only while `daemon version` answers, since `start` starts an absent one
-- Codex refreshes outside its file locks, so a refresh running across a switch would spend the outgoing login's saved refresh token
+- Daemons start again with the `featureOverrides` of their `app-server-daemon/settings.json`, since a fresh `start` replaces saved overrides with its own
+- Terminal `codex` sessions use the shared daemon by default, so a switch refuses while the daemon runs beside a `codex` process with a terminal, naming them
+- After a write, `account/read` on the active home must name the incoming account, else the switch fails on its card
 - `codex login` and a sign-out revoke the login their home holds at OpenAI, ending every saved copy, so accounts are added and renewed through Relay
 - Usage reads refused with an internal error ask `account/read` to refresh, and no account beside `requiresOpenaiAuth` marks the login as ended
 - Servers restart when their home's `auth.json` changes, as a running server keeps the login it started with
@@ -178,4 +185,6 @@ Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<
 - `log.size`, `log.age`, and `log.backups` values take `-int`, and `log.filter` values take `-array`
 - `log.level` and `log.filter` apply while Relay runs
 - `OTEL_LOGS_EXPORTER`, `OTEL_METRICS_EXPORTER`, and `OTEL_TRACES_EXPORTER` in the environment or defaults each start one signal's OTLP export
+- Defaults also set `OTEL_SDK_DISABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT` and its per-signal endpoints, and `OTEL_METRIC_EXPORT_INTERVAL`
+- swift-otel's backend builders read every other `OTEL_*` key from the process environment alone, so launch warns for each one set in defaults alone
 - Quitting cancels and awaits account tasks and shuts down Codex with a 5-second timeout, saves accounts, and gracefully shuts down telemetry services

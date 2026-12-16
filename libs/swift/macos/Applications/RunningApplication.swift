@@ -1,20 +1,20 @@
-package import AppKit
+public import AppKit
 internal import AsyncAlgorithms
 internal import Concurrency
 internal import Encoding
 package import Foundation
-package import Processes
+public import Processes
 internal import System
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-@dynamicMemberLookup package struct RunningApplication: Hashable, Sendable {
-    package let application: NSRunningApplication
-    package let process: ProcessInstance
+@dynamicMemberLookup public struct RunningApplication: Hashable, Sendable {
+    public let application: NSRunningApplication
+    public let process: ProcessInstance
 
     package var bundleURL: URL? { application.bundleURL.flatMap { bundle in FilePath(bundle) == application.executableURL.flatMap(FilePath.init) ? nil : Installation.resolvedDirectory(bundle) } }
 
-    package subscript<Value>(dynamicMember keyPath: KeyPath<NSRunningApplication, Value>) -> Value { application[keyPath: keyPath] }
+    public subscript<Value>(dynamicMember keyPath: KeyPath<NSRunningApplication, Value>) -> Value { application[keyPath: keyPath] }
 }
 
 extension NSRunningApplication {
@@ -84,7 +84,7 @@ extension RunningApplication {
         _ = try await Task.withTimeout(limit, expired: ApplicationError(.refused)) { () async throws(ApplicationError) in await wait(for: \.isTerminated, equals: true) }
     }
 
-    package static func relaunching<Value>(bundleIdentifier: String, within limit: Duration, _ work: () async -> Value) async throws(ApplicationError) -> (value: Value, reopened: [Self]) {
+    public static func relaunching<Value>(bundleIdentifier: String, within limit: Duration, _ work: () async -> Value) async throws(ApplicationError) -> (value: Value, reopened: [Self]) {
         let running = try all { application in application.bundleIdentifier == bundleIdentifier }.map { instance throws(ApplicationError) in
             switch instance.bundleURL {
             case let bundle?: (instance: instance, installation: try Installation(at: bundle), activates: instance.isActive, hides: instance.isHidden)

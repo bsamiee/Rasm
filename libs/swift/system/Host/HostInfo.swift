@@ -1,5 +1,7 @@
 internal import CasePathsCore
 internal import Darwin
+internal import Encoding
+internal import Files
 public import Foundation
 internal import IOKit
 internal import IOKit.pwr_mgt
@@ -62,21 +64,18 @@ extension HostInfo {
     public static func platformUUID() throws(HostError) -> UUID {
         var host: uuid_t = (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
         var wait = timespec()
-        let status: Int32 = withUnsafeMutableBytes(of: &host) { buffer in unsafe gethostuuid(buffer.baseAddress?.assumingMemoryBound(to: UInt8.self), &wait) }
-        return switch status {
-        case 0: UUID(uuid: host)
-        default: throw HostError(.system(.hostUUID, Errno(rawValue: errno)))
+        _ = try HostError.catching(as: { code in .system(.hostUUID, code) }) { () throws(Errno) in
+            try fileCall { withUnsafeMutableBytes(of: &host) { buffer in unsafe gethostuuid(buffer.baseAddress?.assumingMemoryBound(to: UInt8.self), &wait) } }
         }
+        return UUID(uuid: host)
     }
 
     public static func product() throws(HostError) -> String { try Sysctl.string([CTL_HW, HW_PRODUCT]) }
 
     public static func machine() throws(HostError) -> String {
         var system = utsname()
-        return switch unsafe uname(&system) {
-        case 0: withUnsafeBytes(of: system.machine) { bytes in unsafe String(decoding: bytes.prefix { unit in unit != 0 }, as: UTF8.self) }
-        default: throw HostError(.system(.uname, Errno(rawValue: errno)))
-        }
+        _ = try HostError.catching(as: { code in .system(.uname, code) }) { () throws(Errno) in try fileCall { unsafe uname(&system) } }
+        return withUnsafeBytes(of: system.machine) { bytes in unsafe String(decoding: bytes.prefix { unit in unit != 0 }, as: UTF8.self) }
     }
 
     public static func productVersion() throws(HostError) -> String { try Sysctl.string("kern.osproductversion") }

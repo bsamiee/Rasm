@@ -82,6 +82,9 @@ enum Telemetry {
         InstrumentationSystem.bootstrap(SignpostTracer(signposter: OSSignposter(subsystem: identity.identifier, category: .pointsOfInterest), tracer: traces?.factory ?? NoOpTracer()))
         let logger = Logging.Logger(label: String(reflecting: Self.self))
         failures.forEach { logger.warning("OpenTelemetry signal start failed", error: $0) }
+        preferred.keys.filter { key in process.environment[key] == nil && !decodedPreferences.contains(key) }.sorted().forEach { key in
+            logger.warning("OpenTelemetry setting in defaults takes effect from the environment alone", metadata: ["key": "\(key, privacy: .public)"])
+        }
         identity.unrecognized.log(to: logger)
         let preferenceFile = URL.libraryDirectory.appending(components: "Preferences", "\(identity.identifier).plist")
         let reloader = reloadSettings(
@@ -164,15 +167,22 @@ enum Telemetry {
 
     // --- [CONFIGURATION]
 
-    static func makeOTelConfiguration(
-        from stated: [String: String], serviceName: String, serviceVersion: String?, preferences: [String: String] = [:], process: ProcessInfo = .processInfo
-    ) -> OTel.Configuration {
-        let disabled = stated["OTEL_SDK_DISABLED"]?.lowercased() == "true"
-        let signals: [(enabled: WritableKeyPath<OTel.Configuration, Bool>, exporter: String, endpoint: WritableKeyPath<OTel.Configuration, String>, endpointKey: String)] = [
+    private static var signals: [(enabled: WritableKeyPath<OTel.Configuration, Bool>, exporter: String, endpoint: WritableKeyPath<OTel.Configuration, String>, endpointKey: String)] {
+        [
             (\.logs.enabled, "OTEL_LOGS_EXPORTER", \.logs.otlpExporter.endpoint, "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT"),
             (\.metrics.enabled, "OTEL_METRICS_EXPORTER", \.metrics.otlpExporter.endpoint, "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT"),
             (\.traces.enabled, "OTEL_TRACES_EXPORTER", \.traces.otlpExporter.endpoint, "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
         ]
+    }
+
+    private static var decodedPreferences: Set<String> {
+        Set(signals.flatMap { signal in [signal.exporter, signal.endpointKey] } + ["OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_SDK_DISABLED", "OTEL_METRIC_EXPORT_INTERVAL"])
+    }
+
+    static func makeOTelConfiguration(
+        from stated: [String: String], serviceName: String, serviceVersion: String?, preferences: [String: String] = [:], process: ProcessInfo = .processInfo
+    ) -> OTel.Configuration {
+        let disabled = stated["OTEL_SDK_DISABLED"]?.lowercased() == "true"
         var configuration = signals.reduce(into: OTel.Configuration.default) { gated, signal in
             let named = stated[signal.exporter]?.split(separator: ",").map { name in name.trimmingCharacters(in: .whitespaces) } ?? []
             gated[keyPath: signal.enabled] = !disabled && !named.isEmpty && !named.contains("none")

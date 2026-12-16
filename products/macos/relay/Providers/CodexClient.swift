@@ -17,6 +17,15 @@ internal import System
 
 private nonisolated struct CodexPackage: Decodable { let entrypoint: String }
 
+private nonisolated struct DaemonSettings: Decodable { let featureOverrides: [String: Bool]? }
+
+nonisolated struct CodexProcess: ErrorFactFormattable, Sendable {
+    let pid: pid_t
+    let terminal: String?
+
+    func formattedFact() -> String? { terminal.map { terminal in "codex \(pid) on \(terminal)" } ?? "codex \(pid)" }
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
 actor CodexClient: ProviderClient {
@@ -54,22 +63,36 @@ actor CodexClient: ProviderClient {
     // --- [STORES]
 
     func read(_ store: LoginStore) throws(AccountError) -> StoredLogin<CodexLogin> {
-        switch (store, try CodexAuthFile.read(in: home(of: store))) {
+        switch (store, try CodexLogin.stored(in: home(of: store))) {
         case (.saved, .unidentified): .ended(.missing, of: nil)
         case (_, let stored): stored
         }
     }
 
-    func write(_ login: CodexLogin, to store: LoginStore) throws(AccountError) { try login.data.writeAtomically(to: CodexAuthFile.file(in: home(of: store)), permissions: .ownerReadWrite) }
+    func write(_ login: CodexLogin, to store: LoginStore) throws(AccountError) {
+        switch (store, login.renewsAt) {
+        case (.saved, let renewal?) where renewal <= .now:
+            let holders = try read(.active).login?.data == login.data ? clients() : []
+            switch holders.isEmpty {
+            case true: break
+            case false: throw AccountError(.loginRenewing(holders))
+            }
+        case (.saved, _), (.active, _): break
+        }
+        try login.data.writeAtomically(to: CodexLogin.file(in: home(of: store)), permissions: .ownerReadWrite)
+    }
 
     func locking<Value: Sendable>(_ stores: [LoginStore], _ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
-        await withTaskCancellationShield { _ = await stores.filter { store in store != .active }.concurrentMap { store in await self.stopServer(self.home(of: store)) } }
         switch (stores.contains(.active), loginStorage) {
-        case (false, _): return try await work()
         case (true, .unchecked): try await checkSwitch()
-        case (true, .file): break
+        case (true, .file), (false, _): break
         }
-        let locks = [activeHome.appending(path: "auth.lock"), CodexAuthFile.file(in: activeHome).resolvingSymlinksInPath().appendingPathExtension("lock")]
+        await withTaskCancellationShield { _ = await stores.concurrentMap { store in await self.stopServer(self.home(of: store)) } }
+        switch stores.contains(.active) {
+        case false: return try await work()
+        case true: break
+        }
+        let locks = [activeHome.appending(path: "auth.lock"), CodexLogin.file(in: activeHome).resolvingSymlinksInPath().appendingPathExtension("lock")]
         return try await locks.reversed().reduce(work) { held, lock in
             { @Sendable () async throws(AccountError) -> Value in
                 try await AccountError.catching {
@@ -85,7 +108,7 @@ actor CodexClient: ProviderClient {
 
     func releaseStore(id: UUID) async throws(AccountError) { await stopServer(locations.codexHome(id)) }
 
-    func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [FileEvent.contentChanges(of: CodexAuthFile.file(in: activeHome))] }
+    func activeLoginChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [FileEvent.contentChanges(of: CodexLogin.file(in: activeHome))] }
 
     // --- [SWITCHES]
 
@@ -104,22 +127,65 @@ actor CodexClient: ProviderClient {
 
     func pausingServices<Value: Sendable>(_ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         let executable = try await resolveExecutable()
-        switch await Result(catching: { () async throws(AccountError) in try await daemon("version", executable: executable, within: .seconds(15)) }) {
-        case .success:
+        let running = await Result { () async throws(AccountError) in try await daemon("version", executable: executable, within: .seconds(15)) }
+        let overrides: [String]? =
+            switch running {
+            case .success: try daemonOverrides()
+            case .failure: nil
+            }
+        let sessions = overrides == nil ? [] : try clients().filter { client in client.terminal != nil }
+        switch sessions.isEmpty {
+        case true: break
+        case false: throw AccountError(.sessionsOnDaemon(sessions))
+        }
+        let value: Value
+        switch overrides {
+        case nil: value = try await work()
+        case let overrides?:
             try await daemon("stop", executable: executable, within: Self.daemonLimit)
             let outcome = await Result { () async throws(AccountError) in try await work() }
-            let started = await withTaskCancellationShield { await Result { () async throws(AccountError) in try await self.daemon("start", executable: executable, within: Self.daemonLimit) } }
-            return switch outcome {
-            case .success(let value): try started.map { _ in value }.get()
-            case .failure(let error): throw error.releasing(started)
+            let started = await withTaskCancellationShield {
+                await Result { () async throws(AccountError) in try await self.daemon("start", overrides: overrides, executable: executable, within: Self.daemonLimit) }
             }
-        case .failure: return try await work()
+            value =
+                switch outcome {
+                case .success(let value): try started.map { _ in value }.get()
+                case .failure(let error): throw error.releasing(started)
+                }
+        }
+        let expected = try read(.active).login?.identity
+        let held = try await connection(for: activeHome).request(.accountRead, params: CodexProtocol.AccountReadParams(refreshToken: false), returning: CodexProtocol.AccountRead.self)
+        return switch expected.map(held.holds) {
+        case false?: throw AccountError(.otherAccountActive(Self.provider, held: held.account?.email))
+        case true?, nil: value
         }
     }
 
-    private func daemon(_ command: String, executable: FilePath, within limit: Duration) async throws(AccountError) {
+    private nonisolated func daemonOverrides() throws(AccountError) -> [String] {
+        let settings = try activeHome.appending(components: "app-server-daemon", "settings.json", directoryHint: .notDirectory).contents().map { data throws(AccountError) in
+            try AccountError.catching { try JSONDecoder().decode(DaemonSettings.self, from: data) }
+        }
+        return (settings?.featureOverrides ?? [:]).sorted { first, second in first.key < second.key }.flatMap { feature in ["-c", "features.\(feature.key)=\(feature.value)"] }
+    }
+
+    private nonisolated func clients() throws(AccountError) -> [CodexProcess] {
+        let home = activeHome.resolvingSymlinksInPath().filePath
+        return try AccountError.catching(as: { (code: Errno) in AccountError.Reason.process(ProcessError(.system(code))) }) { () throws(Errno) -> [CodexProcess] in
+            try ProcessInstance.currentUser().map { instance throws(Errno) -> CodexProcess? in
+                do throws(Errno) {
+                    let variables = try instance.executable().lastComponent?.string == "codex" ? instance.invocation().environment ?? [:] : [:]
+                    let stated =
+                        variables["CODEX_HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) }
+                        ?? variables["HOME"].map { value in URL(filePath: value, directoryHint: .isDirectory).appending(path: ".codex", directoryHint: .isDirectory) }
+                    return try stated?.resolvingSymlinksInPath().filePath == home ? CodexProcess(pid: instance.pid, terminal: instance.controllingTerminal()) : nil
+                } catch where [.noSuchProcess, .noSuchFileOrDirectory].contains(error) { return nil }
+            }.compactMap(\.self)
+        }
+    }
+
+    private func daemon(_ command: String, overrides: [String] = [], executable: FilePath, within limit: Duration) async throws(AccountError) {
         do throws(ProcessError) {
-            _ = try await invocation(["app-server", "daemon", command], executable: executable, home: activeHome).run(
+            _ = try await invocation(Arguments(overrides + ["app-server", "daemon", command]), executable: executable, home: activeHome).run(
                 input: .none, output: .discarded, error: .string(limit: Configuration.outputByteLimit), within: limit
             ) { _ in }
         } catch { throw AccountError(.openAI, child: error) }
@@ -218,7 +284,7 @@ actor CodexClient: ProviderClient {
     }
 
     private func connection(for home: URL) async throws(AccountError) -> Connection<CodexProtocol.Method, AccountError> {
-        let login = try CodexAuthFile.read(in: home).login?.data
+        let login = try CodexLogin.file(in: home).contents()
         switch servers[home] {
         case let server? where server.login == login && !server.connection.isClosed: return server.connection
         default: await stopServer(home)

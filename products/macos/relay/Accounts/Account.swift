@@ -207,6 +207,9 @@ struct AuthenticationPresentation: Sendable {
         case keyringStorage
         case forcedWorkspace(JSONValue)
         case desktopRunning(Provider)
+        case sessionsOnDaemon([CodexProcess])
+        case loginRenewing([CodexProcess])
+        case otherAccountActive(Provider, held: String?)
         case application(ApplicationError)
         indirect case cleanup(operation: AccountError, release: AccountError)
 
@@ -221,6 +224,8 @@ struct AuthenticationPresentation: Sendable {
             case .keyringStorage: "Set cli_auth_credentials_store = \"file\" to switch accounts"
             case .forcedWorkspace: "Unset forced_chatgpt_workspace_id to switch accounts"
             case .desktopRunning(let provider): "Quit the \(provider.tool) app and try again"
+            case .sessionsOnDaemon: "Switch again once these Codex sessions in a terminal end"
+            case .loginRenewing: "Switch again once these Codex sessions renew the login or end"
             case .cleanup(let operation, _): operation.recoverySuggestion
             default: nil
             }
