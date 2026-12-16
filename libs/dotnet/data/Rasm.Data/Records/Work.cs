@@ -59,6 +59,13 @@ public sealed record WorkItem<TData, TCheckpoint>(WorkId Id, string Partition, W
     Option<Instant> HeartbeatAt, int Attempts, int MaxAttempts);
 
 [MessagePackObject(true)]
+public sealed record WorkFilter(Option<WorkId> Id = default, Option<WorkStatus> Status = default, Option<NodaTime.Duration> StaleAfter = default, Option<WorkId> After = default,
+    Option<int> Limit = default);
+
+[MessagePackObject(true)]
+public sealed record Dedupe(string Key, Option<NodaTime.Duration> For = default);
+
+[MessagePackObject(true)]
 public sealed record Lease<TData, TCheckpoint>(string Queue, WorkId Id, string Partition, DeliveryToken Token, TData Data, Option<TCheckpoint> Resume, int Attempt,
     Instant ExpiresAt) {
     internal Option<StoreCodec<TCheckpoint>> Codec { get; init; }
@@ -122,30 +129,34 @@ public closed record ReleaseAction {
 
 public static class Work {
     public static Op<WriteOutcome<WorkId>> Enqueue<TData>(string queue, string partition, TData data, StoreCodec<TData> codec, int maxAttempts, int priority = 0,
-        Option<NodaTime.Duration> delay = default, Option<string> dedupeKey = default)
+        Option<NodaTime.Duration> delay = default, Option<Dedupe> dedupe = default)
         => (Fault.Unless(maxAttempts >= 1, DataReason.Invalid, (Queue: queue, MaxAttempts: maxAttempts)), codec.Encode(data))
             .Apply(static (_, encoded) => encoded)
             .As()
-            .Hooked(dedupeKey.IsSome, (target, encoded) => target.Enqueue(queue, partition, encoded, priority, maxAttempts, delay, dedupeKey));
+            .Hooked(dedupe.IsSome, (target, encoded) => target.Enqueue(queue, partition, encoded, priority, maxAttempts, delay, dedupe));
 
-    public static Op<Option<Lease<TData, TCheckpoint>>> Lease<TData, TCheckpoint>(string queue, WorkerId worker, NodaTime.Duration lease, StoreCodec<TData> dataCodec,
-        StoreCodec<TCheckpoint> checkpointCodec, Option<string> partition = default)
-        => new Planned<Option<Lease<TData, TCheckpoint>>>(Idempotent: false, (target, _) => target.Lease(queue, worker, lease, partition).Then(found => IO.lift(found
-            .Traverse(held => (dataCodec.Decode(held.Data), held.Resume.Traverse(checkpointCodec.Decode).As())
-                .Apply((data, resume) => new Lease<TData, TCheckpoint>(held.Queue, held.Id, held.Partition, held.Token, data, resume, held.Attempt, held.ExpiresAt) {
-                    Codec = Some(checkpointCodec),
-                })
-                .As())
-            .As())));
+    public static Op<Seq<Lease<TData, TCheckpoint>>> Lease<TData, TCheckpoint>(string queue, WorkerId worker, NodaTime.Duration lease, StoreCodec<TData> dataCodec,
+        StoreCodec<TCheckpoint> checkpointCodec, int count = 1, Option<string> partition = default)
+        => Fault
+            .Unless(count >= 1, DataReason.Invalid, (Queue: queue, Count: count))
+            .Hooked(idempotent: false, (target, _) => target.Lease(queue, worker, lease, count, partition).Then(found => IO.lift(found
+                .Traverse(held => (dataCodec.Decode(held.Data), held.Resume.Traverse(checkpointCodec.Decode).As())
+                    .Apply((data, resume) => new Lease<TData, TCheckpoint>(held.Queue, held.Id, held.Partition, held.Token, data, resume, held.Attempt, held.ExpiresAt) {
+                        Codec = Some(checkpointCodec),
+                    })
+                    .As())
+                .As())));
 
     public static Op<bool> Release(string queue, WorkId id, ReleaseAction action) => new Planned<bool>(Idempotent: false, (target, _) => target.Release(queue, id, action));
 
     public static Op<Seq<WorkItem<TData, TCheckpoint>>> Inspect<TData, TCheckpoint>(string queue, StoreCodec<TData> dataCodec, StoreCodec<TCheckpoint> checkpointCodec,
-        Option<WorkId> id = default, Option<WorkStatus> status = default, Option<NodaTime.Duration> staleAfter = default)
-        => new Planned<Seq<WorkItem<TData, TCheckpoint>>>(Idempotent: true, (target, _) => target.Inspect(queue, id, status, staleAfter).Then(items => IO.lift(items
-            .Traverse(item => (dataCodec.Decode(item.Data), item.Checkpoint.Traverse(checkpointCodec.Decode).As())
-                .Apply((data, checkpoint) => new WorkItem<TData, TCheckpoint>(item.Id, item.Partition, item.Status, data, checkpoint, item.Owner, item.HeartbeatAt,
-                    item.Attempts, item.MaxAttempts))
-                .As())
-            .As())));
+        Option<WorkFilter> where = default)
+        => Fault
+            .Unless(where.Bind(static held => held.Limit).ForAll(static limit => limit >= 1), DataReason.Invalid, (Queue: queue, Where: where))
+            .Hooked(idempotent: true, (target, _) => target.Inspect(queue, where.IfNone(static () => new WorkFilter())).Then(items => IO.lift(items
+                .Traverse(item => (dataCodec.Decode(item.Data), item.Checkpoint.Traverse(checkpointCodec.Decode).As())
+                    .Apply((data, checkpoint) => new WorkItem<TData, TCheckpoint>(item.Id, item.Partition, item.Status, data, checkpoint, item.Owner, item.HeartbeatAt,
+                        item.Attempts, item.MaxAttempts))
+                    .As())
+                .As())));
 }

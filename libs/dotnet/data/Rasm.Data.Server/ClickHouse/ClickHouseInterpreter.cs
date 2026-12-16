@@ -41,7 +41,8 @@ internal sealed record PendingRows<T>(Seq<T> Rows) : PendingRows where T : class
 // --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class ServerFaults : ExceptionInterceptor {
-    public override void ProcessException(ExceptionEventData eventData, Exception exception) => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), Error.New(exception)).Throw();
+    public override void ProcessException(ExceptionEventData eventData, Exception exception)
+        => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), Error.New(exception)).Throw();
 }
 
 internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase database, Option<(DataConnection Rows, Atom<HashMap<Type, PendingRows>> Pending)> batch) : StoreInterpreter(now) {
@@ -52,9 +53,13 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
 
     protected override MappingSchema Mapping => database.Mapping;
 
-    public override ValueTask DisposeAsync() => batch.IsSome ? base.DisposeAsync() : database.Source.DisposeAsync();
+    public override async ValueTask DisposeAsync() {
+        await batch.Match(Some: static _ => ValueTask.CompletedTask, None: database.Source.DisposeAsync).ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 
-    internal static IO<IO<TResult>> Ran<TResult>(IO<DataConnection> open, Func<DataConnection, IO<TResult>> run) => useAsync(open).Bind(run).Bracket().Map(static value => IO.pure(value));
+    internal static IO<IO<TResult>> Ran<TResult>(IO<DataConnection> open, Func<DataConnection, IO<TResult>> run)
+        => useAsync(open).Bind(run).Bracket().Map(static value => IO.pure(value));
 
     // --- [SCOPES]
 
@@ -89,31 +94,29 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                         new PendingRows<TRow>(rows)))
                     .Map(_ => IO.pure((long)rows.Count)),
                 None: () => Ran(database.Rows, new PendingRows<TRow>(rows).Copied)),
-            WriteMode.Update or WriteMode.Upsert or WriteMode.Delete or WriteMode.Merge => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Row: typeof(TRow), Mode: mode)),
+            WriteMode.Update or WriteMode.Upsert or WriteMode.Delete or WriteMode.Merge => Fault.Of(DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Mode: mode)),
         };
 
     protected override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
-        => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Row: typeof(TRow), Hook: nameof(UpdateRows)));
+        => Fault.Of(DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Hook: nameof(UpdateRows)));
 
     protected override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
-        => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Row: typeof(TRow), Hook: nameof(DeleteRows)));
+        => Fault.Of(DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Hook: nameof(DeleteRows)));
 
     protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
-        => Ran(database.Session, session => ClickHouseSchema.Planned(database, session).Bind(steps => (
-            Idle: mode is SchemaMode.PlanOnly || steps.IsEmpty,
-            Blocked: steps.Exists(step => step is SchemaStep.Hazard || (step is SchemaStep.Rebuild && mode is SchemaMode.ApplySafe))) switch {
-                (true, _) => IO.pure(steps),
-                (false, true) => IO.fail<Seq<SchemaStep>>(Fault.Of(DataReason.SchemaBlocked, steps)),
-                (false, false) => steps
-                    .Bind(static step => step switch {
-                        SchemaStep.Create { Sql: var statement } => Seq(statement),
-                        SchemaStep.Alter { Sql: var statement } => Seq(statement),
-                        SchemaStep.Rebuild { Sql: var statements } => statements,
-                        SchemaStep.Hazard => [],
-                    })
-                    .MapM(statement => IO.liftAsync(env => session.ExecuteAsync(statement, env.Token)))
-                    .Map(_ => steps),
-            }));
+        => Ran(database.Session, session =>
+            from steps in ClickHouseSchema.Planned(database, session)
+            from allowed in guard<Error>(
+                mode is SchemaMode.PlanOnly || !steps.Exists(step => step is SchemaStep.Hazard || (step is SchemaStep.Rebuild && mode is SchemaMode.ApplySafe)),
+                () => Fault.Of(DataReason.SchemaBlocked, steps))
+            let statements = steps.Filter(_ => mode is not SchemaMode.PlanOnly).Bind(static step => step switch {
+                SchemaStep.Create { Sql: var statement } => Seq(statement),
+                SchemaStep.Alter { Sql: var statement } => Seq(statement),
+                SchemaStep.Rebuild { Sql: var rebuilt } => rebuilt,
+                SchemaStep.Hazard => [],
+            })
+            from ran in statements.MapM(statement => IO.liftAsync(env => session.ExecuteAsync(statement, env.Token)))
+            select steps);
 
     // --- [FAULTS]
 

@@ -25,6 +25,11 @@ public enum DeleteAction {
     SetNull,
 }
 
+public enum Workload {
+    Hot,
+    AppendOnly,
+}
+
 public enum VectorMetric {
     Cosine,
     L2,
@@ -46,7 +51,9 @@ public enum VectorQuantization {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record SchemaSpec<T>(string Name) where T : class {
-    public sealed record Index(string Name, IndexKind Kind, Seq<ColumnRef<T>> Columns, Option<Filter<T>> Where = default) : SchemaSpec<T>(Name);
+    public sealed record Index(string Name, IndexKind Kind, Seq<ColumnRef<T>> Columns, Option<Filter<T>> Where = default, Seq<ColumnRef<T>> Descending = default) : SchemaSpec<T>(Name);
+
+    public sealed record Traffic(Workload Workload) : SchemaSpec<T>(nameof(Traffic));
 
     public sealed record TemporalUnique(string Name, Seq<ColumnRef<T>> Keys, ColumnRef<T> Period) : SchemaSpec<T>(Name);
 

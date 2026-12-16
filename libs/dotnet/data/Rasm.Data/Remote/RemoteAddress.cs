@@ -173,18 +173,17 @@ internal sealed class RemoteInterpreter(IO<Instant> now, RemoteAddress address, 
     // --- [QUEUES]
 
     protected internal override Fin<IO<IO<WriteOutcome<WorkId>>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
-        Option<NodaTime.Duration> delay, Option<string> dedupeKey) => Remote(RemoteHooks.Enqueue, (queue, partition, data, priority, maxAttempts, delay, dedupeKey));
+        Option<NodaTime.Duration> delay, Option<Dedupe> dedupe) => Remote(RemoteHooks.Enqueue, (queue, partition, data, priority, maxAttempts, delay, dedupe));
 
-    protected internal override Fin<IO<IO<Option<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, Option<string> partition)
-        => Remote(RemoteHooks.Lease, (queue, worker, lease, partition));
+    protected internal override Fin<IO<IO<Seq<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, int count, Option<string> partition)
+        => Remote(RemoteHooks.Lease, (queue, worker, lease, count, partition));
 
     protected internal override Fin<IO<IO<LeaseOutcome>>> UpdateLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
         => Remote(RemoteHooks.UpdateLease, (queue, id, token, action));
 
     protected internal override Fin<IO<IO<bool>>> Release(string queue, WorkId id, ReleaseAction action) => Remote(RemoteHooks.Release, (queue, id, action));
 
-    protected internal override Fin<IO<IO<Seq<WorkItem<EncodedBytes, EncodedBytes>>>>> Inspect(string queue, Option<WorkId> id, Option<WorkStatus> status,
-        Option<NodaTime.Duration> staleAfter) => Remote(RemoteHooks.Inspect, (queue, id, status, staleAfter));
+    protected internal override Fin<IO<IO<Seq<WorkItem<EncodedBytes, EncodedBytes>>>>> Inspect(string queue, WorkFilter where) => Remote(RemoteHooks.Inspect, (queue, where));
 
     // --- [BLOBS]
 

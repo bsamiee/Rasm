@@ -38,14 +38,17 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
 
     // --- [LIFECYCLE]
 
-    public override ValueTask DisposeAsync() => connection.DisposeAsync();
+    public override async ValueTask DisposeAsync() {
+        await connection.DisposeAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 
-    private Fin<Unit> Serving<TMode>() where TMode : ValkeyMode => Fault.Unless(address.Mode is TMode, DataReason.Unsupported, (Engine: GetType(), address.Mode));
+    private Fin<Unit> Serving<TMode>() where TMode : ValkeyMode => Fault.Unless(address.Mode is TMode, DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), address.Mode));
 
     private static IO<TResult> Sent<TResult>(Func<Task<TResult>> command) => IO.liftAsync(command).MapFail(Faulted);
 
-    private static IO<IO<TResult>> Staged<TStaged, TResult>(IO<TStaged> stage, Func<TStaged, IO<TResult>> read)
-        => stage.MapFail(Faulted).Map(staged => read(staged).MapFail(Faulted));
+    private static IO<IO<TResult>> Staged<TStaged, TResult>(IO<Task<TStaged>> stage, Func<TStaged, IO<TResult>> read)
+        => stage.MapFail(Faulted).Map(staged => IO.liftAsync(env => staged.WaitAsync(env.Token)).Bind(read).MapFail(Faulted));
 
     // --- [SCOPES]
 
@@ -95,14 +98,13 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
                     from sent in write(open.Target, guard.Stored, When.Always)
                     from noticed in Noticed(open.Target, space, key, kind)
                     select sent,
-                    static sent => IO.liftAsync(() => sent).Map(static held => held.Answer)),
+                    static held => IO.pure(held.Answer)),
                 (CommandScope.Direct, { Native: When.Always, Conditions.IsEmpty: false })
                     => Transacted(own => own.Written(family, space, key, kind, when, write)).Map(static answer => IO.pure(answer)),
                 (CommandScope.Direct or CommandScope.Batch, _) => Staged(
                     write(commands.Target, guard.Stored, guard.Native),
-                    sent => from held in IO.liftAsync(() => sent)
-                            from met in guard.Conditions.Filter(_ => !held.Wrote).Traverse(row => IO.fail<Unit>(Fault.Of(row.Unmet, (Space: space, Key: key)))).As()
-                            from noticed in held.Wrote ? Noticed(database, space, key, kind) : IO.pure(unit)
+                    held => from met in guard.Conditions.Filter(_ => !held.Wrote).Traverse(row => IO.fail<Unit>(Fault.Of(row.Unmet, (Space: space, Key: key)))).As()
+                            from noticed in iff(held.Wrote, Noticed(database, space, key, kind), IO.pure(unit))
                             select held.Answer),
             })
             .As();
@@ -118,7 +120,7 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
                     When.Always,
                     (Condition.KeyExists(stored), DataReason.NotFound),
                     (Condition.HashEqual(stored, RevisionField, revision.To()), DataReason.Conflict)),
-                (Precondition.Matching or Precondition.AtVersion, _, _, _) => Fault.Of(DataReason.Unsupported, (Engine: GetType(), Family: family, When: stated)),
+                (Precondition.Matching or Precondition.AtVersion, _, _, _) => Fault.Of(DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Family: family, When: stated)),
             })
             .IfNone(new WriteGuard(stored, When.Always));
 
@@ -133,7 +135,7 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
     protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key)
         => Serving<ValkeyMode.DurableKeyValue>().Map(_ => Staged(
             IO.lift(() => commands.Target.StringGetAsync(Key(KeyFamily.Value, keyspace, key))),
-            static reading => IO.liftAsync(() => reading).Bind(static held => IO.lift(Unsealed(held)))));
+            static held => IO.lift(Unsealed(held))));
 
     protected override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => Written(KeyFamily.Value, keyspace, key, ChangeKind.Upserted, when, (through, stored, native) => IO.lift(() => through
@@ -143,7 +145,7 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
     protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Deleted(KeyFamily.Value, keyspace, key, when);
 
     protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
-        => Serving<ValkeyMode.DurableKeyValue>().Map(_ => Staged(Scanned(KeyFamily.Value, keyspace, prefix, limit), static keys => IO.pure(keys)));
+        => Serving<ValkeyMode.DurableKeyValue>().Map(_ => Scanned(KeyFamily.Value, keyspace, prefix, limit).MapFail(Faulted).Map(static keys => IO.pure(keys)));
 
     // --- [DOCUMENTS]
 
@@ -155,12 +157,12 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
     protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
         => Serving<ValkeyMode.DurableKeyValue>().Map(_ => Staged(
             IO.lift(() => commands.Target.HashGetAsync(Key(KeyFamily.Document, collection, key), s_document)),
-            reading => IO.liftAsync(() => reading).Bind(fields => IO.lift(Opened<EncodedBytes>(
+            fields => IO.lift(Opened<EncodedBytes>(
                 key,
                 fields,
-                fields is [.., var codec, var content] && CodecKind.TryGet((string?)codec ?? "", out CodecKind? kind)
+                fields is [.., var codec, var content] && (string?)codec is { } name && CodecKind.TryGet(name, out CodecKind? kind)
                     ? new EncodedBytes(kind, content)
-                    : Fault.Of(DataReason.Corrupt, (Collection: collection, Key: key)))))));
+                    : Fault.Of(DataReason.Corrupt, (Collection: collection, Key: key))))));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
         => Written(KeyFamily.Document, collection, key, ChangeKind.Upserted, when, (through, stored, native) =>
@@ -182,18 +184,19 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => Deleted(KeyFamily.Document, collection, key, when);
 
     protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
-        => Serving<ValkeyMode.DurableKeyValue>().Map(_ => Staged(
-            from keys in Scanned(KeyFamily.Document, collection, prefix, limit)
-            from found in keys
-                .Traverse(key => IO.liftAsync(() => database.HashGetAsync(Key(KeyFamily.Document, collection, key), s_stamp)).Bind(fields => IO.lift(Opened(key, fields, Fin.Succ(unit)))))
-                .As()
-            select found.Somes(),
-            static listed => IO.pure(listed)));
+        => Serving<ValkeyMode.DurableKeyValue>().Map(_ => (
+                from keys in Scanned(KeyFamily.Document, collection, prefix, limit)
+                from found in keys
+                    .Traverse(key => IO.liftAsync(() => database.HashGetAsync(Key(KeyFamily.Document, collection, key), s_stamp)).Bind(fields => IO.lift(Opened(key, fields, Fin.Succ(unit)))))
+                    .As()
+                select found.Somes())
+            .MapFail(Faulted)
+            .Map(static listed => IO.pure(listed)));
 
     private static Fin<Option<Stored<TValue>>> Opened<TValue>(string key, RedisValue[] fields, Fin<TValue> value)
         => fields switch {
             [{ IsNull: true }, ..] => Option<Stored<TValue>>.None,
-            [var revision, var at, var bytes, var version, ..] when at.TryParse(out long ticks) && bytes.TryParse(out long count) => (Revision.From((string?)revision ?? ""), value)
+            [var revision, var at, var bytes, var version, ..] when (string?)revision is { } text && at.TryParse(out long ticks) && bytes.TryParse(out long count) => (Revision.From(text), value)
                 .Apply((stamp, held) => Some(new Stored<TValue>(
                     key,
                     held,
@@ -211,7 +214,7 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
         => address.Mode switch {
             ValkeyMode.Cache { DefaultPolicy: var fallback } => (policy.ToSeq() + fallback.ToSeq())
                 .Traverse(stated => Fault
-                    .Unless(stated is { FailSafeMax.IsNone: true, SoftTimeout.IsNone: true }, DataReason.Unsupported, (Engine: GetType(), Region: region, Policy: stated))
+                    .Unless(stated is { FailSafeMax.IsNone: true, SoftTimeout.IsNone: true }, DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), Region: region, Policy: stated))
                     .Map(_ => stated))
                 .As()
                 .Map(stated => Cached(
@@ -222,40 +225,39 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
                         stated.Choose(static held => held.Duration).Head.Map(static span => span.ToTimeSpan()),
                         stated.Bind(static held => held.Tags))
                     .Map(static value => IO.pure(value))),
-            ValkeyMode.DurableKeyValue => Fault.Of(DataReason.Unsupported, (Engine: GetType(), address.Mode)),
+            ValkeyMode.DurableKeyValue => Fault.Of(DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), address.Mode)),
         };
 
     protected override Fin<IO<IO<Unit>>> EvictKey(string region, string key)
         => Serving<ValkeyMode.Cache>().Map(_ => Staged(
             IO.lift(() => commands.Target.KeyDeleteAsync(Key(KeyFamily.Entry, region, key))),
-            static deleting => IO.liftAsync(() => deleting).Map(static _ => unit)));
+            static _ => IO.pure(unit)));
 
     protected override Fin<IO<IO<Unit>>> EvictTag(string region, string tag)
         => Serving<ValkeyMode.Cache>().Map(_ => Staged(
             IO.liftVAsync(env => database.HashScanNoValuesAsync(Key(KeyFamily.Tag, region, tag)).ToArrayAsync(env.Token))
-                .Map(members => toSeq(members)
-                    .Map(member => Task.WhenAll(
-                        commands.Target.KeyDeleteAsync(Key(KeyFamily.Entry, region, member.ToString())),
-                        commands.Target.HashDeleteAsync(Key(KeyFamily.Tag, region, tag), member)))
-                    .Strict()),
-            static deleting => IO.liftAsync(() => Task.WhenAll(deleting)).Map(static _ => unit)));
+                .Map(members => Task.WhenAll(members.SelectMany(member => Seq(
+                    commands.Target.KeyDeleteAsync(Key(KeyFamily.Entry, region, member.ToString())),
+                    commands.Target.HashDeleteAsync(Key(KeyFamily.Tag, region, tag), member))))),
+            static _ => IO.pure(unit)));
 
     private IO<TValue> Cached<TValue>(string region, string key, Func<IO<TValue>> factory, StoreCodec<TValue> codec, Option<TimeSpan> duration, Seq<string> tags)
-        => from held in Sent(() => database.StringGetAsync(Key(KeyFamily.Entry, region, key)))
-           from value in Decoded(codec, held).Match(
-               Some: static found => IO.pure(found),
-               None: () => from made in factory()
-                           from encoded in IO.lift(codec.Encode(made))
-                           from tagged in tags
-                               .Traverse(tag => Sent(() => database.HashFieldSetAndSetExpiryAsync(Key(KeyFamily.Tag, region, tag), key, RedisValue.EmptyString, duration.ToNullable())))
-                               .As()
-                           from present in Sent(() => database.StringSetAndGetAsync(
-                               Key(KeyFamily.Entry, region, key),
-                               Sealed(encoded),
-                               duration.ToNullable(),
-                               when: held.IsNull ? When.NotExists : When.Always))
-                           select Decoded(codec, present).IfNone(made))
-           select value;
+        => Sent(() => database.StringGetAsync(Key(KeyFamily.Entry, region, key))).Bind(held => Decoded(codec, held).Match(
+            Some: static found => IO.pure(found),
+            None: () =>
+                from made in factory()
+                from encoded in IO.lift(codec.Encode(made))
+                from tagged in Sent(() => Task.WhenAll(tags.Map(tag => database.HashFieldSetAndSetExpiryAsync(
+                    Key(KeyFamily.Tag, region, tag),
+                    key,
+                    RedisValue.EmptyString,
+                    duration.ToNullable()))))
+                from present in Sent(() => database.StringSetAndGetAsync(
+                    Key(KeyFamily.Entry, region, key),
+                    Sealed(encoded),
+                    duration.ToNullable(),
+                    when: held.IsNull ? When.NotExists : When.Always))
+                select Decoded(codec, present).IfNone(made)));
 
     private static Option<TValue> Decoded<TValue>(StoreCodec<TValue> codec, RedisValue held) => Unsealed(held).ToOption().Flatten().Bind(found => codec.Decode(found).ToOption());
 
@@ -263,7 +265,20 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
         => IO.pure(IO.pure(MonadIO
-            .liftIO<Source, IAsyncEnumerable<ChangeNotice>>(Notices(channel))
+            .liftIO<Source, IAsyncEnumerable<ChangeNotice>>(
+                from inbox in IO.lift(static () => Channel.CreateUnbounded<ChangeNotice>(new UnboundedChannelOptions { SingleReader = true }))
+                let missed = new Action(() => inbox.Writer.TryWrite(new ChangeNotice(channel, "", ChangeKind.Invalidated, None, Now.Run())))
+                let restored = new EventHandler<ConnectionFailedEventArgs>((_, _) => missed())
+                from reconnecting in use(
+                    IO.lift(() => connection.Multiplexer.ConnectionRestored += restored),
+                    _ => IO.lift(() => connection.Multiplexer.ConnectionRestored -= restored))
+                from messages in use(
+                    IO.liftAsync(() => connection.Multiplexer.GetSubscriber().SubscribeAsync(RedisChannel.Literal(address.KeyPrefix + channel))),
+                    static queue => IO.liftAsync(() => queue.UnsubscribeAsync().ToUnit()))
+                from receiving in IO.lift(() => messages.OnMessage(message => inbox.Writer.TryWrite(NoticePayload.Decoded(channel, message.Message.ToString(), Now.Run()))))
+                from subscribed in IO.lift(missed)
+                from token in IO.token
+                select inbox.Reader.ReadAllAsync(token))
             .As()
             .Bind(static notices => Source.lift(notices))
             .Filter(notice => NoticePayload.Passes(notice, prefix))));
@@ -271,22 +286,7 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
         => Staged(
             IO.lift(() => commands.Target.PublishAsync(RedisChannel.Literal(channel), message)),
-            static publishing => IO.liftAsync(() => publishing).Map(static count => Some(count)));
-
-    private IO<IAsyncEnumerable<ChangeNotice>> Notices(string channel)
-        => from inbox in IO.lift(static () => Channel.CreateUnbounded<ChangeNotice>(new UnboundedChannelOptions { SingleReader = true }))
-           let missed = new Action(() => inbox.Writer.TryWrite(new ChangeNotice(channel, "", ChangeKind.Invalidated, None, Now.Run())))
-           let restored = new EventHandler<ConnectionFailedEventArgs>((_, _) => missed())
-           from reconnecting in use(
-               IO.lift(() => connection.Multiplexer.ConnectionRestored += restored),
-               _ => IO.lift(() => connection.Multiplexer.ConnectionRestored -= restored))
-           from messages in use(
-               IO.liftAsync(() => connection.Multiplexer.GetSubscriber().SubscribeAsync(RedisChannel.Literal(address.KeyPrefix + channel))),
-               static queue => IO.liftAsync(() => queue.UnsubscribeAsync().ToUnit()))
-           from receiving in IO.lift(() => messages.OnMessage(message => inbox.Writer.TryWrite(NoticePayload.Decoded(channel, message.Message.ToString(), Now.Run()))))
-           from subscribed in IO.lift(missed)
-           from token in IO.token
-           select inbox.Reader.ReadAllAsync(token);
+            static count => IO.pure(Some(count)));
 
     // --- [KEYS]
 
@@ -305,19 +305,21 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
             Uri.EscapeDataString(space),
             key);
 
-    private IO<Seq<string>> Scanned(KeyFamily family, string space, Option<string> prefix, Option<int> limit)
-        => toSeq(connection.Multiplexer.GetServers())
+    private IO<Seq<string>> Scanned(KeyFamily family, string space, Option<string> prefix, Option<int> limit) {
+        string root = address.KeyPrefix + Key(family, space, "");
+        return toSeq(connection.Multiplexer.GetServers())
             .Filter(static server => !server.IsReplica)
             .Traverse(server => IO.liftVAsync(env => server
-                .KeysAsync(pattern: $"{Glob.Replace(address.KeyPrefix + Key(family, space, prefix.IfNone("")), @"\$0")}*")
+                .KeysAsync(pattern: $"{Glob.Replace(prefix.Fold(root, string.Concat), @"\$0")}*")
                 .ToArrayAsync(env.Token)))
             .As()
             .Map(found => toSeq(found
                 .Bind(static keys => toSeq(keys))
-                .Map(held => held.ToString()[(address.KeyPrefix + Key(family, space, "")).Length..])
+                .Map(held => held.ToString()[root.Length..])
                 .Distinct()
                 .Order(StringComparer.Ordinal)
                 .Take(limit.IfNone(int.MaxValue))));
+    }
 
     // --- [CONTENT]
 
@@ -326,12 +328,12 @@ internal sealed partial class ValkeyInterpreter(IO<Instant> now, ValkeyAddress a
     private static RedisValue Sealed(EncodedBytes content) => (byte[])[.. Encoding.UTF8.GetBytes(content.Kind.Key), Mark, .. content.Bytes.Span];
 
     private static Fin<Option<EncodedBytes>> Unsealed(RedisValue held)
-        => Some((ReadOnlyMemory<byte>)held)
-            .Filter(_ => !held.IsNull)
-            .Traverse(Fin<EncodedBytes> (bytes) => bytes.Span.IndexOf(Mark) is >= 0 and var mark && CodecKind.TryGet(Encoding.UTF8.GetString(bytes.Span[..mark]), out CodecKind? kind)
-                ? new EncodedBytes(kind, bytes[(mark + 1)..])
-                : Fault.Of(DataReason.Corrupt, (Stored: typeof(EncodedBytes), bytes.Length)))
-            .As();
+        => (ReadOnlyMemory<byte>)held switch {
+            _ when held.IsNull => Option<EncodedBytes>.None,
+            var bytes when bytes.Span.IndexOf(Mark) is >= 0 and var mark && CodecKind.TryGet(Encoding.UTF8.GetString(bytes.Span[..mark]), out CodecKind? kind)
+                => Some(new EncodedBytes(kind, bytes[(mark + 1)..])),
+            var bytes => Fault.Of(DataReason.Corrupt, (Stored: typeof(EncodedBytes), bytes.Length)),
+        };
 
     // --- [FAULTS]
 

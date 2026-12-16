@@ -109,6 +109,13 @@ public sealed record ColumnRef<T> where T : class {
 
     public string MemberName => Member.Name;
 
+    internal Expression<Func<T, object?>> Selector {
+        get {
+            ParameterExpression row = Expression.Parameter(typeof(T), "row");
+            return Expression.Lambda<Func<T, object?>>(Expression.Convert(Access(row), typeof(object)), row);
+        }
+    }
+
     internal MemberExpression Access(ParameterExpression row) => Expression.MakeMemberAccess(row, Member);
 
     internal static ColumnRef<T> Named(string memberName)

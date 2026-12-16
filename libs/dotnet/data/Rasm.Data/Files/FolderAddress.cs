@@ -148,7 +148,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
                     (key, held) => from path in IO.lift(Resolved<FilePath>(key))
                                    from revision in Placed(held, path, Probed(Seq(path), identity), placed.When, None, kept)
                                        .Map(static entry => Some(entry.Revision))
-                                   | @catch(error => target is BlobTarget.ContentAddressed && Reasoned(error, DataReason.Taken), static _ => IO.pure(Option<Revision>.None))
+                                   | @catch(error => target is BlobTarget.ContentAddressed && DataReason.Taken.IsCauseOf(error), static _ => IO.pure(Option<Revision>.None))
                                    from fileId in FilePublication.Identity(path)
                                    select new WriteOutcome<FileReceipt>(new FileReceipt(key, held.ByteCount, held.Digest, fileId, revision), revision.IsNone)))))
                 .Staged())
@@ -178,7 +178,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
                     from gate in IO.lift(() => new FileStream(stage.Lock, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
                     from held in IO.lift(() => stages.AddOrUpdate(stageId, gate))
                     from manifest in Stated(stage, new StageManifest(stageId, prefix, staged, new StageState.Prepared()), FileWriteMode.CreateNew)
-                        .IfFail(error => Unlocked(stageId, stage).Bind(_ => IO.fail<StageManifest>(Reasoned(error, DataReason.Taken)
+                        .IfFail(error => Unlocked(stageId, stage).Bind(_ => IO.fail<StageManifest>(DataReason.Taken.IsCauseOf(error)
                             ? Fault.Of(DataReason.PreconditionFailed, (Stage: stageId, Prefix: prefix), inner: error)
                             : error)))
                     select manifest)
@@ -226,7 +226,7 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
                                 .Filter(static held => held.State is StageState.Sealed)
                                 .Map(_ => Committed(stageId, stage, when).Map(Some))
                                 .IfNone(IO<Option<StageManifest>> () => Cleaned(stage).Map(static Option<StageManifest> (Unit _) => None))))
-                        | @catch(static error => Reasoned(error, DataReason.Unavailable), static _ => IO.pure(Option<StageManifest>.None)))
+                        | @catch(DataReason.Unavailable.IsCauseOf, static _ => IO.pure(Option<StageManifest>.None)))
                         .Map(static recovered => Fin.Succ(recovered))
                         .IfFail(static error => Fin.Fail<Option<StageManifest>>(error))))
                     .Bind(static attempts => IO.lift(attempts.Traverse(static attempt => attempt).As()))
@@ -264,8 +264,6 @@ file sealed class FolderInterpreter(IO<Instant> now, FolderAddress address, Atom
     private static string Extension(CodecKind kind) => $"{FileExtension.Mark}{kind.Key}";
 
     private static Fin<FilePath> Beside(FilePath path, string suffix) => FilePath.From(path.To() + suffix);
-
-    private static bool Reasoned(Error error, DataReason reason) => error.Filter<Fault<DataReason>>().Head is Fault<DataReason> fault && fault.Reason == Some(reason);
 
     private static Fin<Unit> Versionless(Option<Precondition> when)
         => Fault.Unless(when.ForAll(static held => held is not Precondition.AtVersion), DataReason.Unsupported, (Engine: typeof(FolderAddress), When: when));

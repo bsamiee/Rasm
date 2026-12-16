@@ -87,24 +87,24 @@ public sealed partial record SearchQuery(string Input, Seq<string> Scopes, Seq<S
             .Add(Prim.result(CompareOp.Eq)));
     private static readonly Parser<SearchTerm> s_term = Prim.choice(
         Spanned(s_quoted, static (text, span) => new SearchTerm.Phrase(text, span)),
-        Prim.attempt(Spanned(
+        Spanned(
             from name in Prim.asString(Prim.many1(satisfy(static letter => !char.IsWhiteSpace(letter) && letter is not ('"' or ':'))))
             from colon in ch(':')
             from relation in s_relation
             from value in Prim.either(from text in s_quoted select (Op: relation, Value: text), from text in s_run select Affixed(relation, text))
             select (Name: name, value.Op, value.Value),
-            static (field, span) => new SearchTerm.Field(field.Name, field.Value, span, field.Op))),
+            static (field, span) => new SearchTerm.Field(field.Name, field.Value, span, field.Op)),
         Spanned(s_run, static (text, span) => new SearchTerm.Word(text, span)));
     private static readonly Parser<Seq<SearchTerm>> s_terms =
         from lead in spaces
         from terms in Prim.many(
             from term in Prim.either(
-                Prim.attempt(Spanned(
+                Spanned(
                     from dash in ch('-')
                     from single in Prim.notFollowedBy(ch('-'))
                     from inner in s_term
                     select inner,
-                    static (inner, span) => new SearchTerm.Negated(inner, span))),
+                    static (inner, span) => new SearchTerm.Negated(inner, span)),
                 s_term)
             from gap in spaces
             select term)
@@ -152,10 +152,11 @@ public sealed partial record SearchQuery(string Input, Seq<string> Scopes, Seq<S
            select (Text: this with { Terms = parts.Rights }, Where: parts.Lefts);
 
     private static Parser<SearchTerm> Spanned<TValue>(Parser<TValue> parser, Func<TValue, System.Range, SearchTerm> term)
-        => from start in Prim.getIndex
-           from value in parser
-           from end in Prim.getIndex
-           select term(value, start..end);
+        => Prim.attempt(
+            from start in Prim.getIndex
+            from value in parser
+            from end in Prim.getIndex
+            select term(value, start..end));
 
     private static (CompareOp Op, string Value) Affixed(CompareOp relation, string text)
         => (relation, text) switch {
@@ -207,6 +208,36 @@ public closed record SearchMode {
                 .As(),
         };
 
+    internal Option<SearchQuery> Words
+        => this switch {
+            Lexical { Query: var query } => Some(query),
+            Hybrid { Query: var query } => Some(query),
+            Vector => None,
+        };
+
+    internal Option<ReadOnlyMemory<float>> Nearest
+        => this switch {
+            Vector { Query: var embedding } => Some(embedding),
+            Hybrid { Embedding: var embedding } => Some(embedding),
+            Lexical => None,
+        };
+
+    internal Seq<(TId Row, double Score)> Ranked<TId>(Seq<(TId Row, double Score)> lexical, Seq<(TId Row, double Score)> nearest, int limit) where TId : notnull
+        => toSeq((this switch {
+            Lexical => lexical,
+            Vector => nearest,
+            Hybrid { VectorWeight: var weight, Fusion: var fusion } => toSeq((Shared(fusion, lexical, 1d - weight) + Shared(fusion, nearest, weight))
+                    .AggregateBy(static hit => hit.Row, 0d, static (sum, hit) => sum + hit.Score))
+                .Map(static total => (Row: total.Key, Score: total.Value)),
+        }).OrderByDescending(static hit => hit.Score).Take(limit)).Strict();
+
+    private static Seq<(TId Row, double Score)> Shared<TId>(HybridFusion fusion, Seq<(TId Row, double Score)> hits, double share)
+        => (fusion, hits.Min(static hit => hit.Score), hits.Max(static hit => hit.Score)) switch {
+            (HybridFusion.ReciprocalRank, _, _) => hits.Map((hit, offset) => (hit.Row, share / (60 + offset + 1))),
+            (HybridFusion.WeightedLinear, var least, var most) when most > least => hits.Map(hit => (hit.Row, share * (hit.Score - least) / (most - least))),
+            (HybridFusion.WeightedLinear, _, _) => hits.Map(hit => (hit.Row, share)),
+        };
+
     private static Fin<Unit> Embedded(ReadOnlyMemory<float> embedding)
         => Fault.Unless(
             !embedding.IsEmpty && !embedding.Span.ContainsAnyExceptInRange(float.MinValue, float.MaxValue),
@@ -225,6 +256,13 @@ public static class SearchIndex {
             .Apply((_, lowered) => (lowered.Mode, Where: lowered.Where.Fold(filter, static (held, term) => Some(held.Map(prior => prior & term).IfNone(term)))))
             .As()
             .Hooked(idempotent: true, (target, query) => target.QueryIndex(query.Mode, query.Where, limit));
+
+    public static double Similarity(VectorMetric metric, double distance)
+        => metric switch {
+            VectorMetric.Cosine => 1d - distance,
+            VectorMetric.L2 => 1d / (1d + distance),
+            VectorMetric.InnerProduct => -distance,
+        };
 
     public static Op<Unit> Rebuild<T>() where T : class => new Planned<Unit>(Idempotent: true, static (target, _) => target.RebuildIndex<T>());
 }

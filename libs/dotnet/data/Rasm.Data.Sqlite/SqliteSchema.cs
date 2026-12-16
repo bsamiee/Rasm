@@ -3,7 +3,6 @@ using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.Mapping;
-using NodaTime;
 using Rasm.Data.Records;
 using Rasm.Traversals;
 
@@ -82,7 +81,7 @@ internal sealed record SqliteColumn(string Name, string Definition, bool Require
 
 internal sealed record SqliteLexical(string Name, Seq<(ColumnDescriptor Column, double Weight)> Columns);
 
-internal sealed record SqliteVector(string Name, ColumnDescriptor Column, int Dimensions, string Metric, Func<double, double> Similarity, VectorIndexKind Kind);
+internal sealed record SqliteVector(string Name, ColumnDescriptor Column, int Dimensions, VectorMetric Metric, string Distance, VectorIndexKind Kind);
 
 internal sealed record SqliteTable(EntityDescriptor Descriptor, string Name, string RowId, Seq<SqliteColumn> Columns, Seq<string> Constraints, Seq<SqliteObject> Parts, Option<SqliteLexical> Lexical,
     Option<SqliteVector> Vector, Option<string> Former, HashSet<string> Dropped) {
@@ -282,8 +281,8 @@ internal sealed record SqliteSchema(MappingSchema Mapping, FrozenDictionary<Type
 
     // --- [APPLICATION]
 
-    internal Func<DataConnection, Instant, IO<Seq<SchemaStep>>> Reconcile(SchemaMode mode)
-        => (db, _) => Planned(db).Bind(plan => (mode, plan.Steps.IsEmpty) switch {
+    internal IO<Seq<SchemaStep>> Reconcile(DataConnection db, SchemaMode mode)
+        => Planned(db).Bind(plan => (mode, plan.Steps.IsEmpty) switch {
             (SchemaMode.PlanOnly, _) or (SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild, true) => IO.pure(plan.Steps.Map(static row => row.Step)),
             (SchemaMode.ApplySafe or SchemaMode.ApplyAllowRebuild, false) => Applied(db, mode),
         });
@@ -336,9 +335,7 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
     private static readonly Seq<string> s_reserved = ["rowid", "_rowid_", "oid"];
     private static readonly HashMap<string, string> s_configs = HashMap(("simple", "unicode61 remove_diacritics 2"), ("english", "porter unicode61 remove_diacritics 2"));
     private static readonly Seq<string> s_tokenizers = ["unicode61", "ascii", "porter", "trigram"];
-    private static readonly HashMap<VectorMetric, (string Name, Func<double, double> Similarity)> s_metrics = HashMap(
-        (VectorMetric.Cosine, (Name: "cosine", Similarity: new Func<double, double>(static distance => 1d - distance))),
-        (VectorMetric.L2, (Name: "l2", Similarity: new Func<double, double>(static distance => 1d / (1d + distance)))));
+    private static readonly HashMap<VectorMetric, string> s_distances = HashMap((VectorMetric.Cosine, "cosine"), (VectorMetric.L2, "l2"));
     private static readonly HashMap<CompareOp, string> s_relations = HashMap((CompareOp.Eq, "="), (CompareOp.Lt, "<"), (CompareOp.Le, "<="), (CompareOp.Gt, ">"), (CompareOp.Ge, ">="));
 
     // --- [TABLES]
@@ -428,21 +425,22 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
 
     private Fin<Lowered<T>> Parts<T>(SchemaSpec<T> spec, EntityDescriptor table, string rowId) where T : class
         => spec switch {
-            SchemaSpec<T>.Index { Name: var index, Kind: var kind, Columns: var members, Where: var where } => (
+            SchemaSpec<T>.Index { Name: var index, Kind: var kind, Columns: var members, Where: var where, Descending: var descending } => (
                     kind switch {
                         IndexKind.BTree => Fin.Succ("CREATE INDEX"),
                         IndexKind.Unique => "CREATE UNIQUE INDEX",
                         IndexKind.Gin => Fault.Of(DataReason.Unsupported, (table.ObjectType, spec)),
                     },
-                    members.Traverse(member => Named(table, member.MemberName)).As(),
+                    members.Traverse(member => Named(table, member.MemberName).Map(column => descending.Exists(held => held == member) ? $"{column.ColumnName.Quoted()} DESC" : column.ColumnName.Quoted())).As(),
                     where.Traverse(filter => Condition(filter, table)).As())
                 .Apply((create, columns, condition) => new Lowered<T>([new SqliteObject(
                     SqliteObjectKind.Index,
                     table.Name.Name,
                     index,
                     $"{create} {index.Quoted()} ON {table.Name.Name.Quoted()}"
-                    + $"({string.Join(", ", columns.Map(static column => column.ColumnName.Quoted()))}){string.Concat(condition.Map(static text => $" WHERE {text}").ToSeq())}")]))
+                    + $"({string.Join(", ", columns)}){string.Concat(condition.Map(static text => $" WHERE {text}").ToSeq())}")]))
                 .As(),
+            SchemaSpec<T>.Traffic => new Lowered<T>([]),
             SchemaSpec<T>.TemporalUnique => Fault.Of(DataReason.Unsupported, (table.ObjectType, spec)),
             SchemaSpec<T>.Bm25 { Name: var index, Columns: var weighted, Config: var config } => (
                     weighted
@@ -458,20 +456,20 @@ file sealed class TableReader(MappingSchema mapping, Option<string> vec0) : Enti
                     Named(table, member.MemberName).Bind(column => SqliteStorage.Declared(column)
                         .Bind(type => Fault.Unless(type == StrictType.Blob && dimensions > 0, DataReason.Invalid, (table.ObjectType, column.MemberName, type, dimensions)))
                         .Map(_ => column)),
-                    s_metrics.Find(metric).ToFin(Fault.Of(DataReason.Unsupported, (table.ObjectType, metric))),
+                    s_distances.Find(metric).ToFin(Fault.Of(DataReason.Unsupported, (table.ObjectType, metric))),
                     Indexed(kind, quantization, dimensions))
-                .Apply((column, measure, indexed) => vec0.IsSome
+                .Apply((column, distance, indexed) => vec0.IsSome
                     ? new Lowered<T>(
                         new SqliteObject(SqliteObjectKind.Vector, table.Name.Name, index, string.Create(
                                 CultureInfo.InvariantCulture,
-                                $"CREATE VIRTUAL TABLE {index.Quoted()} USING vec0(embedding float[{dimensions}] distance_metric={measure.Name}{string.Concat(indexed.Map(static by => $" INDEXED BY {by}").ToSeq())})"))
+                                $"CREATE VIRTUAL TABLE {index.Quoted()} USING vec0(embedding float[{dimensions}] distance_metric={distance}{string.Concat(indexed.Map(static by => $" INDEXED BY {by}").ToSeq())})"))
                             .Cons(Triggers(
                                 table.Name.Name,
                                 index,
                                 column.ColumnName.Quoted(),
                                 $"INSERT INTO {index.Quoted()}(rowid, embedding) SELECT new.{rowId.Quoted()}, new.{column.ColumnName.Quoted()} WHERE new.{column.ColumnName.Quoted()} IS NOT NULL",
                                 $"DELETE FROM {index.Quoted()} WHERE rowid = old.{rowId.Quoted()}")),
-                        Vector: new SqliteVector(index, column, dimensions, measure.Name, measure.Similarity, kind))
+                        Vector: new SqliteVector(index, column, dimensions, metric, distance, kind))
                     : new Lowered<T>([]))
                 .As(),
             SchemaSpec<T>.Check { Name: var check, Condition: var condition } => Condition(condition, table)

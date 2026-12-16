@@ -1,4 +1,5 @@
 using System.Data;
+using System.Globalization;
 using LanguageExt.Traits.Domain;
 using MessagePack;
 
@@ -16,6 +17,10 @@ public sealed partial class Revision : DomainType<Revision, string> {
     public string To() => _value;
 
     public static Revision Of(ContentDigest digest) => new(digest.Hex);
+
+    internal static Revision Of(long version) => new(version.ToString(CultureInfo.InvariantCulture));
+
+    internal Option<long> Version => parseLong(_value);
 
     static partial void ValidateFactoryArguments(ref Fault<DataReason>? validationError, ref string value)
         => validationError = string.IsNullOrWhiteSpace(value) ? Fault.Of(DataReason.Invalid, (Type: typeof(Revision), Value: value)) : null;
@@ -65,6 +70,13 @@ public abstract record Op<T> : K<Op, T> {
                 Plan(target, Some(scope)))
             .Apply((_, _, _) => target.RunScope(scope, scoped => Plan(scoped, Some(scope))).Staged())
             .As());
+}
+
+public sealed record EngineOp<TEngine, T>(bool Idempotent, Func<TEngine, Option<Scope>, Fin<IO<IO<T>>>> Planner) : Op<T> where TEngine : StoreInterpreter {
+    protected internal override bool IsIdempotent => Idempotent;
+
+    protected internal override Fin<IO<IO<T>>> Plan(StoreInterpreter target, Option<Scope> scope)
+        => target is TEngine engine ? Planner(engine, scope) : Fault.Of(DataReason.Unsupported, (Engine: target.GetType(), Expected: typeof(TEngine), Result: typeof(T)));
 }
 
 internal sealed record Planned<T>(bool Idempotent, Func<StoreInterpreter, Option<Scope>, Fin<IO<IO<T>>>> Planner) : Op<T> {

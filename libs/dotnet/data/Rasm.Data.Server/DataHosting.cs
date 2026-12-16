@@ -3,8 +3,8 @@ using ClickHouse.Driver.Diagnostic;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using NodaTime;
 using Npgsql;
 using OpenTelemetry.Instrumentation.StackExchangeRedis;
 using OpenTelemetry.Metrics;
@@ -21,10 +21,9 @@ namespace Rasm.Data.Server;
 internal sealed class StoreHost(IO<Store> open, Func<Store> service) : IHostedLifecycleService {
     private readonly Atom<Option<Store>> _opened = Atom(Option<Store>.None);
 
-    internal Store Opened => _opened.Value.IfNone(static () => throw new InvalidOperationException($"{nameof(Store)} opens when its host starts"));
+    internal Fin<Store> Opened => _opened.Value.ToFin(Fault.Of(DataReason.Unavailable, typeof(StoreHost)));
 
-    public Task StartingAsync(CancellationToken cancellationToken)
-        => open.Bind(store => _opened.SwapIO(_ => Some(store))).Map(_ => service()).RunAsync(cancellationToken).AsTask();
+    public Task StartingAsync(CancellationToken cancellationToken) => open.Bind(store => _opened.SwapIO(_ => Some(store))).Map(_ => service()).RunAsync(cancellationToken).AsTask();
 
     public Task StartAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -49,10 +48,10 @@ public static class DataHosting {
             return services
                 .AddKeyedSingleton<StoreHost>(registration, (provider, _) => new StoreHost(
                     Hosted(address, provider).Open(
-                        IO.lift(Optional(provider.GetService<TimeProvider>()).IfNone(TimeProvider.System).GetCurrentInstant),
+                        IO.lift(provider.GetRequiredService<TimeProvider>().GetCurrentInstant),
                         policy.Fold(new ExecutionPolicy(Trace: s_source), static (traced, stated) => stated with { Trace = stated.Trace || traced.Trace })),
                     () => provider.GetRequiredKeyedService<Store>(key.ValueUnsafe())))
-                .AddKeyedSingleton<Store>(key.ValueUnsafe(), (provider, _) => provider.GetRequiredKeyedService<StoreHost>(registration).Opened)
+                .AddKeyedSingleton<Store>(key.ValueUnsafe(), (provider, _) => provider.GetRequiredKeyedService<StoreHost>(registration).Opened.ThrowIfFail())
                 .AddSingleton<IHostedService>(provider => provider.GetRequiredKeyedService<StoreHost>(registration))
                 .ConfigureOpenTelemetryTracerProvider(builder => Sources(address).Tracing(builder.AddSource(s_source.Name)))
                 .ConfigureOpenTelemetryMeterProvider(builder => Sources(address).Metrics(builder));
@@ -60,7 +59,7 @@ public static class DataHosting {
 
         public IServiceCollection AddDataHybridCache(TieredCacheAddress address)
             => services
-                .AddKeyedSingleton<TieredCache>(address.Name, (provider, _) => TieredCache.Of(address with { Telemetry = Telemetry(provider) }))
+                .AddKeyedSingleton<TieredCache>(address.Name, (provider, _) => new TieredCache(address with { Telemetry = Telemetry(provider) }))
                 .AddKeyedSingleton<HybridCache>(address.Name, static (provider, name) => new FusionHybridCache(provider.GetRequiredKeyedService<TieredCache>(name).Cache))
                 .AddSingleton<HybridCache>(provider => provider.GetRequiredKeyedService<HybridCache>(address.Name))
                 .AddDataStore(address, address.Name);

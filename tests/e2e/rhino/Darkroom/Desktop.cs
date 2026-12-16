@@ -283,7 +283,7 @@ internal sealed class Desktop : IDisposable {
 
     private static string? InspectProgress(string store)
         => new SqliteAddress(FilePath.From(store).ToOption())
-            .Use(IO.lift(static () => SystemClock.Instance.GetCurrentInstant()), static queue => queue.Run(Work.Inspect(Queue, s_record, s_record, status: Some(WorkStatus.Completed))))
+            .Use(IO.lift(static () => SystemClock.Instance.GetCurrentInstant()), static queue => queue.Run(Work.Inspect(Queue, s_record, s_record, new WorkFilter(Status: Some(WorkStatus.Completed)))))
             .RunSafe()
             .ToOption()
             .Bind(static items => items.Head)

@@ -23,7 +23,7 @@ namespace Rasm.Data.Remote;
 [UnionTag<Noticed>(6)]
 [UnionTag<Closed>(7)]
 internal closed record RemoteFrame {
-    internal const int Protocol = 2;
+    internal const int Protocol = 3;
 
     internal static MessagePackSerializerOptions Options { get; } = StoreCodec.MessagePackOptions().WithFraming();
 
@@ -176,7 +176,7 @@ public sealed class RemoteCatalog {
         => new(
             toSeq(target.GetType().GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic))
                 .Filter(static method => method.DeclaringType != typeof(StoreInterpreter) && method.GetBaseDefinition().DeclaringType == typeof(StoreInterpreter))
-                .Bind(static method => method.Name is nameof(StoreInterpreter.Connection)
+                .Bind(static method => method.Name is nameof(StoreInterpreter.Connection) or nameof(StoreInterpreter.Connected)
                     ? Seq(nameof(StoreInterpreter.SelectRows), nameof(StoreInterpreter.WriteRows), nameof(StoreInterpreter.UpdateRows), nameof(StoreInterpreter.DeleteRows))
                     : Seq(method.Name))
                 .Distinct(),
@@ -238,14 +238,13 @@ internal static class RemoteHooks {
         new(nameof(StoreInterpreter.AppendEvents));
     internal static RemoteHook<(Option<StreamKey> Stream, Seq<(string Kind, string Value)> Tags, long FromSequence, Option<int> Limit), Seq<RecordedEvent<EncodedBytes>>> ReadEvents { get; } =
         new(nameof(StoreInterpreter.ReadEvents));
-    internal static RemoteHook<(string Queue, string Partition, EncodedBytes Data, int Priority, int MaxAttempts, Option<NodaTime.Duration> Delay, Option<string> DedupeKey),
+    internal static RemoteHook<(string Queue, string Partition, EncodedBytes Data, int Priority, int MaxAttempts, Option<NodaTime.Duration> Delay, Option<Dedupe> Dedupe),
         WriteOutcome<WorkId>> Enqueue { get; } = new(nameof(StoreInterpreter.Enqueue));
-    internal static RemoteHook<(string Queue, WorkerId Worker, NodaTime.Duration Lease, Option<string> Partition), Option<Lease<EncodedBytes, EncodedBytes>>> Lease { get; } =
+    internal static RemoteHook<(string Queue, WorkerId Worker, NodaTime.Duration Lease, int Count, Option<string> Partition), Seq<Lease<EncodedBytes, EncodedBytes>>> Lease { get; } =
         new(nameof(StoreInterpreter.Lease));
     internal static RemoteHook<(string Queue, WorkId Id, DeliveryToken Token, LeaseAction Action), LeaseOutcome> UpdateLease { get; } = new(nameof(StoreInterpreter.UpdateLease));
     internal static RemoteHook<(string Queue, WorkId Id, ReleaseAction Action), bool> Release { get; } = new(nameof(StoreInterpreter.Release));
-    internal static RemoteHook<(string Queue, Option<WorkId> Id, Option<WorkStatus> Status, Option<NodaTime.Duration> StaleAfter), Seq<WorkItem<EncodedBytes, EncodedBytes>>> Inspect { get; } =
-        new(nameof(StoreInterpreter.Inspect));
+    internal static RemoteHook<(string Queue, WorkFilter Where), Seq<WorkItem<EncodedBytes, EncodedBytes>>> Inspect { get; } = new(nameof(StoreInterpreter.Inspect));
     internal static RemoteHook<string, Option<BlobMeta>> HeadBlob { get; } = new(nameof(StoreInterpreter.HeadBlob));
     internal static RemoteHook<(string Key, BlobRead Read), Option<BlobMeta>> ReadBlob { get; } = new(nameof(StoreInterpreter.ReadBlob));
     internal static RemoteHook<(BlobTarget Target, Option<ReadOnlyMemory<byte>> Data, Option<string> Stored, BlobHeaders Headers, Option<Precondition> When), WriteOutcome<FileReceipt>>
@@ -276,11 +275,11 @@ internal static class RemoteHooks {
         ScanValues.Served(static (target, arguments, _) => target.ScanValues(arguments.Keyspace, arguments.Prefix, arguments.Limit)),
         Reconcile.Served(static (target, mode, _) => target.Reconcile(mode)),
         Enqueue.Served(static (target, arguments, _) => target.Enqueue(
-            arguments.Queue, arguments.Partition, arguments.Data, arguments.Priority, arguments.MaxAttempts, arguments.Delay, arguments.DedupeKey)),
-        Lease.Served(static (target, arguments, _) => target.Lease(arguments.Queue, arguments.Worker, arguments.Lease, arguments.Partition)),
+            arguments.Queue, arguments.Partition, arguments.Data, arguments.Priority, arguments.MaxAttempts, arguments.Delay, arguments.Dedupe)),
+        Lease.Served(static (target, arguments, _) => target.Lease(arguments.Queue, arguments.Worker, arguments.Lease, arguments.Count, arguments.Partition)),
         UpdateLease.Served(static (target, arguments, _) => target.UpdateLease(arguments.Queue, arguments.Id, arguments.Token, arguments.Action)),
         Release.Served(static (target, arguments, _) => target.Release(arguments.Queue, arguments.Id, arguments.Action)),
-        Inspect.Served(static (target, arguments, _) => target.Inspect(arguments.Queue, arguments.Id, arguments.Status, arguments.StaleAfter)),
+        Inspect.Served(static (target, arguments, _) => target.Inspect(arguments.Queue, arguments.Where)),
         HeadBlob.Served(static (target, key, _) => target.HeadBlob(key)),
         WriteBlob.Served(static (target, arguments, _) => (arguments.Data.Map<BlobSource>(static data => new BlobSource.Bytes(data))
                 || arguments.Stored.Map<BlobSource>(static key => new BlobSource.Stored(key)))

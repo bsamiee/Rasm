@@ -11,6 +11,7 @@ using LinqToDB.Internal.DataProvider.PostgreSQL;
 using LinqToDB.Internal.SqlProvider;
 using LinqToDB.Internal.SqlQuery;
 using LinqToDB.Mapping;
+using Npgsql;
 using Rasm.Data.Documents;
 using Rasm.Data.Records;
 using Rasm.Traversals;
@@ -35,11 +36,16 @@ internal sealed record Clause(DbObjectName Identifier, string Query) : ISchemaOb
 
     internal static string Literals(Seq<string> values) => string.Join(", ", values.Map(static value => $"'{SchemaUtils.EscapeLiteral(value)}'"));
 
-    public void ConfigureQueryCommand(DbCommandBuilder builder) => builder.Append($"{Query};");
+    public void ConfigureQueryCommand(Weasel.Core.DbCommandBuilder builder) => builder.Append($"{Query};");
 
     public async Task<ISchemaObjectDelta> CreateDeltaAsync(DbDataReader reader, CancellationToken ct = default)
         => await reader.ReadAsync(ct).ConfigureAwait(false)
-            ? new SchemaObjectDelta(this with { Sql = toSeq(reader.GetFieldValue<string[]>(0)), Rewrites = reader.GetBoolean(1) }, SchemaPatchDifference.Update)
+            ? new SchemaObjectDelta(
+                this with {
+                    Sql = toSeq(await reader.GetFieldValueAsync<string[]>(0, ct).ConfigureAwait(false)),
+                    Rewrites = await reader.GetFieldValueAsync<bool>(1, ct).ConfigureAwait(false),
+                },
+                SchemaPatchDifference.Update)
             : new SchemaObjectDelta(this, SchemaPatchDifference.None);
 
     public void WriteCreateStatement(Migrator migrator, TextWriter writer)
@@ -71,8 +77,7 @@ file sealed class ConditionBuilder(IDataProvider provider, MappingSchema mapping
     : PostgreSQLSqlBuilder(provider, mapping, options, optimizer, flags) {
     protected override bool BuildFieldTableAlias(SqlField field) => false;
 
-    protected override void BuildSelectQuery(SqlSelectStatement selectStatement)
-        => BuildSearchCondition(selectStatement.SelectQuery.Where.SearchCondition, wrapCondition: false);
+    protected override void BuildSelectQuery(SqlSelectStatement selectStatement) => BuildSearchCondition(selectStatement.SelectQuery.Where.SearchCondition, wrapCondition: false);
 }
 
 file sealed class TableReader(PostgresSources sources) : EntityReader<Fin<Declared>> {
@@ -90,7 +95,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
         => (toSeq(entity.Columns).Filter(column => !_virtual.Contains(column.MemberName)).Traverse(column => Typed(column).Map(type => (Column: column, Type: type))).As(),
                 specs.Traverse(Lowered).As(),
                 toSeq(retirements.OrderBy(static retirement => retirement is not Retirement<T>.RenamedTable)).Traverse(Retired).As())
-            .Apply((columns, parts, retired) => Assembled(columns, typeof(T) == typeof(WorkRow) ? parts.Add(PostgresSchema.Queue) : parts, retired))
+            .Apply(Assembled)
             .As();
 
     private Declared Assembled(Seq<(ColumnDescriptor Column, string Type)> columns, Seq<Part> parts, Seq<Clause> retired) {
@@ -111,30 +116,39 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
 
     private Fin<Part> Lowered(SchemaSpec<T> spec)
         => spec switch {
-            SchemaSpec<T>.Index { Name: var name, Kind: var kind, Columns: var columns, Where: var where } => (Indexable(columns), where.Traverse(Condition).As())
-                .Apply((held, predicate) => new Part {
-                    Shape = Indexed(held, new IndexDefinition(name) {
+            SchemaSpec<T>.Index { Name: var name, Kind: var kind, Columns: var columns, Where: var where, Descending: var descending } => (
+                    Indexable(columns),
+                    Indexable(descending),
+                    where.Traverse(Condition).As())
+                .Apply((held, reversed, predicate) => new Part {
+                    Shape = Indexed(Names(held, reversed), new IndexDefinition(name) {
                         IsUnique = kind is IndexKind.Unique,
                         Method = kind is IndexKind.Gin ? IndexMethod.gin : IndexMethod.btree,
                         Predicate = predicate.ValueUnsafe(),
                     }),
                 })
                 .As(),
+            SchemaSpec<T>.Traffic { Workload: var workload } => new Part {
+                Shape = workload switch {
+                    Workload.Hot => static table => ignore(table.WithFillFactor(70).WithAutovacuum(vacuumThreshold: 1000, vacuumScaleFactor: 0d)),
+                    Workload.AppendOnly => static table => ignore(table.WithAutovacuum(insertThreshold: 100_000, insertScaleFactor: 0d)),
+                },
+            },
             SchemaSpec<T>.Bm25 { Name: var name, Columns: var columns, Config: var config } => Indexable(columns.Map(static column => column.Column)).Map(held => new Part {
-                Shape = table => held.Iter(column => Indexed([column], new IndexDefinition(PostgresSearch.IndexName(name, column)) {
+                Shape = table => held.Iter(column => Indexed([column.ColumnName], new IndexDefinition(PostgresSchema.IndexName(name, column)) {
                     CustomMethod = "bm25",
                     StorageParameters = { ["text_config"] = SchemaUtils.EscapeLiteral(config) },
                 })(table)),
                 Extensions = ["pg_textsearch"],
             }),
-            SchemaSpec<T>.Vector { Name: var name, Column: var column, Kind: var kind } vector => (Indexable([column]), PostgresSearch.Operators(vector))
+            SchemaSpec<T>.Vector { Name: var name, Column: var column, Kind: var kind } vector => (Indexable([column]), PostgresSchema.OperatorClass(vector))
                 .Apply((held, operators) => new Part {
-                    Shape = Indexed(held, new IndexDefinition(name) {
+                    Shape = Indexed(Names(held), new IndexDefinition(name) {
                         CustomMethod = kind switch {
                             VectorIndexKind.Hnsw => "hnsw",
                             VectorIndexKind.IvfFlat => "ivfflat",
                         },
-                        Mask = $"{PostgresSearch.Masked(vector, "?")} {operators}",
+                        Mask = $"{PostgresSchema.Masked(vector, "?")} {operators}",
                     }),
                     Extensions = ["vector"],
                 })
@@ -152,7 +166,7 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
                     DeleteAction.SetNull => "SET NULL",
                 }}"
                 let key = Validated(name, $"FOREIGN KEY ({PostgresSources.Listed(held)}) REFERENCES {reference}")
-                select indexed ? key : key with { Shape = Indexed(held, new IndexDefinition($"ix_{name}")) },
+                select indexed ? key : key with { Shape = Indexed(Names(held), new IndexDefinition($"ix_{name}")) },
             SchemaSpec<T>.TemporalUnique { Name: var name, Keys: var keys, Period: var period } => Indexable(keys.Add(period))
                 .Map(held => $"UNIQUE ({PostgresSources.Listed(held)} WITHOUT OVERLAPS)")
                 .Map(rule => Constrained(name, rule, $"ADD CONSTRAINT {PostgresSources.Quote(name)} {rule}") with { Extensions = ["btree_gist"] }),
@@ -248,8 +262,10 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             HAVING count(*) > 0
             """);
 
-    private static Action<Table> Indexed(Seq<ColumnDescriptor> columns, IndexDefinition index)
-        => table => table.Indexes.Add(index.AgainstColumns([.. columns.Map(static column => column.ColumnName)]));
+    private static Action<Table> Indexed(Seq<string> columns, IndexDefinition index) => table => table.Indexes.Add(index.AgainstColumns([.. columns]));
+
+    private static Seq<string> Names(Seq<ColumnDescriptor> columns, Seq<ColumnDescriptor> descending = default)
+        => columns.Map(column => descending.Exists(reversed => ReferenceEquals(reversed, column)) ? $"{Quoted(column)} DESC" : column.ColumnName);
 
     // --- [COLUMNS]
 
@@ -260,10 +276,10 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
             .Bind(_ => PostgresSources.Columns(entity, columns));
 
     private Fin<string> Typed(ColumnDescriptor column)
-        => (specs.Choose(spec => spec is SchemaSpec<T>.Vector { Column.MemberName: var member, Dimensions: var dimensions } && member == column.MemberName
+        => (specs.Choose(spec => spec is SchemaSpec<T>.Vector { Column.MemberName: var member, Dimensions: var dimensions } && string.Equals(member, column.MemberName, StringComparison.Ordinal)
                 ? Some(string.Create(CultureInfo.InvariantCulture, $"vector({dimensions})"))
                 : None).Head
-            || Some(column.GetDbDataType(true))
+            || Some(column.GetDbDataType(completeDataType: true))
                 .Filter(static type => type.DataType is not DataType.Undefined || type.DbType is { Length: > 0 })
                 .Map(type => PostgresSources.Provider.CreateSqlBuilder(sources.Mapping, new DataOptions()).BuildDataType(new StringBuilder(), type).ToString()))
             .ToFin(Fault.Of(DataReason.Invalid, (entity.TableName, column.ColumnName, column.DataType)));
@@ -278,35 +294,51 @@ file sealed class SpecReader<T>(PostgresSources sources, EntityDescriptor entity
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class PostgresSchema {
-    internal static readonly string Deduplicated = $"dedupe_key IS NOT NULL AND status <= {WorkStatus.Leased:D}";
-
-    internal static readonly Part Queue = new() {
-        Shape = static table => {
-            table.Indexes.Add(new IndexDefinition("ux_work_dedupe") { IsUnique = true, Predicate = Deduplicated }.AgainstColumns("queue", "partition", "dedupe_key"));
-            table.Indexes.Add(new IndexDefinition("ix_work_live") { Predicate = $"status <= {WorkStatus.Leased:D}" }.AgainstColumns("queue", "priority DESC", "visible_at", "id"));
-            _ = table.WithFillFactor(70).WithAutovacuum(vacuumThreshold: 1000, vacuumScaleFactor: 0d);
-        },
-    };
-
     private static readonly PostgresqlMigrator s_migrator = new() { BuildIndexesConcurrentlyOnAlter = true };
     private static readonly DefaultMigrationLogger s_silent = new(TextWriter.Null);
 
+    // --- [SEARCH]
+
+    internal static string IndexName(string spec, ColumnDescriptor column) => $"{spec}_{column.ColumnName}";
+
+    internal static (string Class, string Exact) Operators(VectorMetric metric)
+        => metric switch {
+            VectorMetric.Cosine => ("cosine", "<=>"),
+            VectorMetric.L2 => ("l2", "<->"),
+            VectorMetric.InnerProduct => ("ip", "<#>"),
+        };
+
+    internal static string Masked<TRow>(SchemaSpec<TRow>.Vector spec, string operand) where TRow : class
+        => spec.Quantization switch {
+            VectorQuantization.Float32 or VectorQuantization.Int8 => operand,
+            VectorQuantization.HalfVec => string.Create(CultureInfo.InvariantCulture, $"({operand}::halfvec({spec.Dimensions}))"),
+            VectorQuantization.Bit => string.Create(CultureInfo.InvariantCulture, $"(binary_quantize({operand})::bit({spec.Dimensions}))"),
+        };
+
+    internal static Fin<string> OperatorClass<TRow>(SchemaSpec<TRow>.Vector spec) where TRow : class
+        => spec.Quantization switch {
+            VectorQuantization.Float32 => $"vector_{Operators(spec.Metric).Class}_ops",
+            VectorQuantization.HalfVec => $"halfvec_{Operators(spec.Metric).Class}_ops",
+            VectorQuantization.Bit => "bit_hamming_ops",
+            VectorQuantization.Int8 => Fault.Of(DataReason.Unsupported, (Index: spec.Name, spec.Quantization)),
+        };
+
     // --- [RECONCILIATION]
 
-    internal static Fin<Func<PostgresLease, IO<Seq<SchemaStep>>>> Reconcile(PostgresSources sources, SchemaMode mode)
-        => sources.Schema.Entities(new TableReader(sources)).Traverse(identity).As().Map(Func<PostgresLease, IO<Seq<SchemaStep>>> (tables) => held =>
-            from retired in Settled(held, mode, [], tables.Bind(static table => table.Retired) + sources.Schema.RetiredTables
+    internal static Fin<Func<NpgsqlConnection, IO<Seq<SchemaStep>>>> Reconcile(PostgresSources sources, SchemaMode mode)
+        => sources.Schema.Entities(new TableReader(sources)).Traverse(identity).As().Map(Func<NpgsqlConnection, IO<Seq<SchemaStep>>> (tables) => connection =>
+            from retired in Settled(connection, mode, [], tables.Bind(static table => table.Retired) + sources.Schema.RetiredTables
                 .Map(name => new PostgresqlObjectName(sources.Address.DatabaseSchema, name, SchemaUtils.IdentifierUsage.General))
                 .Map(static name => Clause.Unless(name, $"to_regclass('{SchemaUtils.EscapeLiteral(name.ToString())}') IS NULL", [$"DROP TABLE {name}"])))
             let current = mode is SchemaMode.PlanOnly
-                ? tables.Filter(table => !retired.Exists(step => step.ObjectName == table.Table.Identifier.ToString()))
+                ? tables.Filter(table => !retired.Exists(step => string.Equals(step.ObjectName, table.Table.Identifier.ToString(), StringComparison.Ordinal)))
                 : tables
-            from built in Settled(held, mode, current, Objects(sources, current))
+            from built in Settled(connection, mode, current, Objects(sources, current))
             from reloaded in sources.Reloaded()
             select retired + built);
 
-    private static IO<Seq<SchemaStep>> Settled<TObject>(PostgresLease held, SchemaMode mode, Seq<Declared> tables, Seq<TObject> objects) where TObject : ISchemaObject
-        => from migration in IO.liftAsync(env => SchemaMigration.DetermineAsync(held.Connection, s_migrator, env.Token, [.. objects]))
+    private static IO<Seq<SchemaStep>> Settled<TObject>(NpgsqlConnection connection, SchemaMode mode, Seq<Declared> tables, Seq<TObject> objects) where TObject : ISchemaObject
+        => from migration in IO.liftAsync(env => SchemaMigration.DetermineAsync(connection, s_migrator, env.Token, [.. objects]))
            let changes = toSeq(migration.Deltas).Map(delta => (Delta: delta, Steps: Steps(delta, tables))).Filter(static change => !change.Steps.IsEmpty).Strict()
            let steps = changes.Bind(static change => change.Steps)
            from allowed in guard<Error>(
@@ -314,7 +346,7 @@ internal static class PostgresSchema {
                () => Fault.Of(DataReason.SchemaBlocked, steps))
            from applied in when(mode is not SchemaMode.PlanOnly, changes
                .MapM(change => IO.liftAsync(env => s_migrator
-                   .ApplyAllAsync(held.Connection, new SchemaMigration(change.Delta), AutoCreate.CreateOrUpdate, s_silent, env.Token)
+                   .ApplyAllAsync(connection, new SchemaMigration(change.Delta), AutoCreate.CreateOrUpdate, s_silent, env.Token)
                    .ToUnit()))
                .Map(static _ => unit))
            select steps;
@@ -330,19 +362,20 @@ internal static class PostgresSchema {
             + (delta is TableDelta { Actual: { } live } table
                 ? toSeq(table.Expected.Columns).Filter(column => live.ColumnFor(column.Name) is { } held && !column.Equals(held)).Map(static column => $"type of {column.Name}")
                 : []);
-        return (delta.Difference switch {
+        return delta.Difference switch {
             SchemaPatchDifference.Create => Seq<SchemaStep>(new SchemaStep.Create(name, writer.ToString())),
             SchemaPatchDifference.Update when Rewrites(delta) => Seq<SchemaStep>(new SchemaStep.Rebuild(name, [writer.ToString()])),
             SchemaPatchDifference.Update => Seq<SchemaStep>(new SchemaStep.Alter(name, writer.ToString())),
             SchemaPatchDifference.Invalid or SchemaPatchDifference.None => [],
-        }) + reasons.Map(SchemaStep (reason) => new SchemaStep.Hazard(name, reason));
+        } + reasons.Map(SchemaStep (reason) => new SchemaStep.Hazard(name, reason));
     }
 
     private static bool Rewrites(ISchemaObjectDelta delta)
         => delta switch {
             { SchemaObject: Clause clause } => clause.Rewrites,
             TableDelta { Actual: { } live } table => table.Expected.Columns.Any(column => column.ComputedExpression is { Length: > 0 } stored
-                && TableCheckConstraint.Canonicalize(stored) != TableCheckConstraint.Canonicalize(live.ColumnFor(column.Name)?.ComputedExpression ?? "")),
+                && !(live.ColumnFor(column.Name)?.ComputedExpression is { } held
+                    && string.Equals(TableCheckConstraint.Canonicalize(stored), TableCheckConstraint.Canonicalize(held), StringComparison.Ordinal))),
             _ => false,
         };
 
@@ -387,7 +420,11 @@ internal static class PostgresSchema {
     internal static Seq<ISchemaObject> Notices(PostgresSources sources, EntityDescriptor entity) {
         PostgresqlObjectName name = new(sources.Address.DatabaseSchema, $"{entity.TableName}_notify", SchemaUtils.IdentifierUsage.Function);
         Seq<string> keys = PostgresSources.Keys(entity).Map(static column => $"held.{PostgresSources.Quote(column.ColumnName)}::text");
-        Option<string> scope = keys.Head.Filter(_ => entity.ObjectType.Assembly == typeof(PostgresSchema).Assembly);
+        Option<string> scope = keys.Head.Filter(_ => entity.ObjectType.Assembly == typeof(SqlInterpreter).Assembly);
+        string raised = toSeq(entity.Columns)
+            .Find(column => scope.IsSome && column.MemberType == typeof(WorkStatus))
+            .Map(static status => $"OLD.{PostgresSources.Quote(status.ColumnName)} <> NEW.{PostgresSources.Quote(status.ColumnName)}")
+            .IfNone("true");
         return [
             new Function(name, $$"""
                 CREATE OR REPLACE FUNCTION {{name}}() RETURNS trigger LANGUAGE plpgsql AS $function$
@@ -396,7 +433,7 @@ internal static class PostgresSchema {
                     payload text := to_json({{scope.IfNone($"'{SchemaUtils.EscapeLiteral(entity.TableName)}'::text")}})::text || E'\n' || json_build_object(
                         'k', {{keys.Last.IfNone("''")}}, 'o', CASE WHEN TG_OP = 'DELETE' THEN '{{nameof(ChangeKind.Deleted)}}' ELSE '{{nameof(ChangeKind.Upserted)}}' END)::text;
                 BEGIN
-                    IF TG_OP <> 'UPDATE' OR {{(entity.ObjectType == typeof(WorkRow) ? "OLD.status <> NEW.status" : "true")}} THEN
+                    IF TG_OP <> 'UPDATE' OR {{raised}} THEN
                         PERFORM pg_notify('{{SchemaUtils.EscapeLiteral(PostgresSources.Channel(entity))}}', CASE WHEN octet_length(payload) < 8000 THEN payload ELSE '' END);
                     END IF;
                     RETURN NULL;

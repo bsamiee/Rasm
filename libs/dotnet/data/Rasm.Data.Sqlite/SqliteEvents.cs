@@ -36,17 +36,14 @@ internal static class SqliteEvents {
         Seq<(string Kind, string Value)> tags) where TEvent : class
         => (
                 Fault.Unless(!events.IsEmpty, DataReason.Invalid, (Stream: stream, Events: typeof(TEvent))),
+                Fault.Unless(!when.Exists(static rule => rule is Precondition.Matching), DataReason.Unsupported, (Engine: typeof(SqliteInterpreter), When: when)),
                 tags.Distinct().Traverse(tag => Fault.Unless(!tag.Kind.Contains('\u001F', StringComparison.Ordinal), DataReason.Invalid, (Stream: stream, Tag: tag)).Map(_ => tag)).As(),
-                SqliteDocuments.Admits(stream, when, static Fin<Option<long>> (rule) => rule switch {
-                    Precondition.AtVersion { Version: var version } => Some(version).Filter(static stated => stated is not 0L),
-                    Precondition.Absent or Precondition.Exists or Precondition.Matching => Fault.Of(DataReason.Unsupported, (Engine: typeof(SqliteInterpreter), When: rule)),
-                }),
                 Codec<TEvent>(options).Bind(codec => events.Traverse(codec.Encode).As()))
-            .Apply(Func<DataConnection, Instant, IO<StreamReceipt>> (_, kept, admits, encoded) => (db, at) =>
+            .Apply(Func<DataConnection, Instant, IO<StreamReceipt>> (_, _, kept, encoded) => (db, at) =>
                 from held in IO
                     .liftAsync(env => db.GetTable<EventRow>().Where(row => row.Stream == stream).MaxAsync(static row => (long?)row.Version, env.Token))
                     .Map(static version => Optional(version))
-                from admitted in IO.lift(admits(held))
+                from admitted in IO.lift(Admitted(stream, when, held))
                 let start = held.IfNone(0L)
                 from written in IO.liftAsync(env => db.BulkCopyAsync(
                     new BulkCopyOptions { UseParameters = true },
@@ -59,9 +56,9 @@ internal static class SqliteEvents {
                 select new StreamReceipt(stream, start + sequences.Count, sequences.Max(0L)))
             .As();
 
-    internal static Fin<Func<DataConnection, Instant, IO<Seq<RecordedEvent<TEvent>>>>> Read<TEvent>(JsonSerializerOptions options, Option<StreamKey> stream, Seq<(string Kind, string Value)> tags,
+    internal static Fin<Func<DataConnection, IO<Seq<RecordedEvent<TEvent>>>>> Read<TEvent>(JsonSerializerOptions options, Option<StreamKey> stream, Seq<(string Kind, string Value)> tags,
         long fromSequence, Option<int> limit) where TEvent : class
-        => Codec<TEvent>(options).Map(Func<DataConnection, Instant, IO<Seq<RecordedEvent<TEvent>>>> (codec) => (db, _) => IO
+        => Codec<TEvent>(options).Map(Func<DataConnection, IO<Seq<RecordedEvent<TEvent>>>> (codec) => db => IO
             .liftAsync(env => limit
                 .Fold(
                     tags
@@ -79,6 +76,17 @@ internal static class SqliteEvents {
                     .Decode(new EncodedBytes(CodecKind.Json, held.Row.Data))
                     .Map(data => new RecordedEvent<TEvent>(held.Row.Stream, held.Row.Version, held.Row.Sequence, held.Row.At, data, toSeq(held.Tags).Map(static tag => (tag.Kind, tag.Value)))))
                 .As())));
+
+    private static Fin<Unit> Admitted(StreamKey stream, Option<Precondition> when, Option<long> held)
+        => when
+            .Traverse(rule => rule switch {
+                Precondition.Absent => Fault.Unless(held.IsNone, DataReason.Taken, (Stream: stream, When: rule)),
+                Precondition.Exists => Fault.Unless(held.IsSome, DataReason.NotFound, (Stream: stream, When: rule)),
+                Precondition.AtVersion { Version: var version } => Fault.Unless(held.IfNone(0L) == version, DataReason.Conflict, (Stream: stream, When: rule, Held: held)),
+                Precondition.Matching => Fault.Of(DataReason.Unsupported, (Stream: stream, When: rule)),
+            })
+            .As()
+            .Map(static _ => unit);
 
     private static string Named<TEvent>() => typeof(TEvent).ToString();
 

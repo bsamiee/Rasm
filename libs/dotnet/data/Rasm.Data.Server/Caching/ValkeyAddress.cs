@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Logging;
 using NodaTime;
 using OpenTelemetry.Instrumentation.StackExchangeRedis;
 using Rasm.Data.Documents;
@@ -52,5 +53,5 @@ internal sealed class ValkeyConnection(ConnectionMultiplexer multiplexer, Option
         => IO.liftAsync(() => ConnectionMultiplexer.ConnectAsync(options.Apply(held => held.LoggerFactory = telemetry.Map(static stated => stated.Loggers).ValueUnsafe())))
             .Map(connection => new ValkeyConnection(connection, telemetry.Map(stated => stated.Tracing.AddConnection(connection))));
 
-    public ValueTask DisposeAsync() => traced.Iter(static held => held.Dispose()).Return(() => multiplexer.DisposeAsync());
+    public ValueTask DisposeAsync() => traced.Iter(static held => held.Dispose()).Return(multiplexer.DisposeAsync);
 }

@@ -66,6 +66,8 @@ public static class Tables {
 
     public static Op<Seq<TResult>> Query<TResult>(Func<IDataContext, IQueryable<TResult>> build)
         => new Planned<Seq<TResult>>(Idempotent: true, (target, scope) => target.Connected(
+            SqlAccess.Read,
+            None,
             scope,
             db => StoreInterpreter.Statement(typeof(TResult), token => build(db).ToArrayAsync(token)).Map(static rows => toSeq(rows))));
 

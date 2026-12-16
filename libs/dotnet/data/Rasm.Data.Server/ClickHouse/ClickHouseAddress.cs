@@ -2,6 +2,7 @@ using System.Globalization;
 using ClickHouse.Driver.ADO;
 using LinqToDB.Data;
 using LinqToDB.Mapping;
+using Microsoft.Extensions.Logging;
 using NodaTime;
 using Rasm.Data.Records;
 

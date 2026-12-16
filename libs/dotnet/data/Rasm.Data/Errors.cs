@@ -22,4 +22,6 @@ public sealed partial class DataReason : IFaultReason {
     public static readonly DataReason Invalid = new(nameof(Invalid), "invalid input");
 
     public string Message { get; }
+
+    public bool IsCauseOf(Error error) => error.Filter<Fault<DataReason>>().Head is Fault<DataReason> fault && fault.Reason.Exists(held => held == this);
 }
