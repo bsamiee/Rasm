@@ -129,7 +129,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                     from opened in shown.Entry.Match(
                         Some: entry => KeptFrames.Find(doc, entry),
                         None: () => RenderSession.Latest(new Renderer.Current()).Bind(found => found.Traverse(session =>
-                            new CameraSource.Rendered().Read(doc).Bind(camera => GradedFrame.Open(run, session.Frame, camera))).As()))
+                            new CameraSource.Rendered().Read(doc).Bind(camera => GradedFrame.Open(run, session, camera))).As()))
                     from following in opened.Traverse(graded => graded.Measured.ReduceIO(unit, (_, values) =>
                         measured.SwapIO(_ => values).Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))).Fork()).As()
                     from released in kept.Traverse(static prior => prior.Following.Cancel.Bind(_ => IO.lift(fun(prior.Frame.Dispose)))).As()
@@ -140,7 +140,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from values in measured.ValueIO
             from sheets in IO.lift(() => frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()))
             from still in (shown.Loupe, frame) switch {
-                (true, { IsSome: true } graded) => graded.Traverse(picture => picture.Run(stack, picture.Extent).Bind(texture => RenderPicture.Read(texture, new SKSizeI(picture.Extent.Width, picture.Extent.Height))))
+                (true, { IsSome: true } graded) => graded.Traverse(picture => picture.Run(stack, picture.Extent).Bind(texture => RenderPicture.Read(texture.Texture, new SKSizeI(picture.Extent.Width, picture.Extent.Height))))
                     .As()
                     .Map(static image => image.Match(Some: static picture => (Content<Rasm.UI.Media.ImageSource>)new Content<Rasm.UI.Media.ImageSource>.Ready(new Rasm.UI.Media.ImageSource.Still(picture)), None: static () => new Content<Rasm.UI.Media.ImageSource>.Pending()))
                     .Catch(static _ => true, static error => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Failed(error))),

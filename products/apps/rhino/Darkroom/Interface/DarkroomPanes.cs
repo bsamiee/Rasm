@@ -1,6 +1,7 @@
 using Darkroom.Queue;
 using Rasm.Data.Records;
 using Rasm.Imaging.Effects;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.UI;
 using Rasm.UI.Controls;
 using Rasm.UI.Editing;
@@ -31,7 +32,7 @@ internal static class DarkroomPanes {
         new(Row.Run<DarkroomState>("Render", static room => FinSucc(QueueRun.Act(room.Document, new RunAct.Now(room.Now)))) with { Emphasis = Emphasis.Primary }),
         new(Tile(nameof(PictureTool.Light), new PictureTool.Light(UnitPoint.Center)), Tile(nameof(PictureTool.Strip), new PictureTool.Strip(new TestStrip.Looks()))),
         new(
-            Tile(nameof(PictureTool.Compare), new PictureTool.Compare(new CompareBy.Line(s_upright), new CompareSide.Plain())),
+            Tile(nameof(PictureTool.Compare), new PictureTool.Compare(new FrameKey.Line(s_upright), new CompareSide.Plain())),
             Tile(nameof(PictureTool.Stops), new PictureTool.Stops()),
             Tile(nameof(PictureTool.Frame), new PictureTool.Frame(FrameRatio.Whole))),
         new(Row.Run<DarkroomState>("Bare", static room => FinSucc(DarkroomPanel.Interface.Show(room.Document).Bind(static shown => shown.Session.Show(static state => state with { Hidden = true })))))) {

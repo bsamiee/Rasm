@@ -65,7 +65,7 @@ internal closed record OutputTarget {
         public static Seq<DomainRule<Jpeg>> Domains { get; } = [DomainRule.Of(static (Jpeg target) => target.Quality, static _ => RasterCodec.Jpeg.Qualities)];
     }
     internal sealed record Bmp(bool Alpha = false) : OutputTarget;
-    internal sealed record Targa(bool Alpha = false) : OutputTarget;
+    internal sealed record Targa(bool Alpha = false, bool RunLength = false) : OutputTarget;
 
     public static Seq<OutputTarget> Offered { get; } =
         [new Png(), new Tiff(OutputDepth.UInt8), new Exr(OutputDepth.Float16), new Dng(), new Layered(OutputDepth.UInt8), new Jpeg(), new Bmp(), new Targa()];
@@ -163,8 +163,12 @@ internal closed record OutputTarget {
                 from rendered in Rendered(print, stack, OutputDepth.UInt8)
                 from codec in IO.lift(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio420))
                 select (ImageFile)new ImageFile.Raster(rendered.Frame, Alpha: false, codec)),
-            Bmp { Alpha: var alpha } => new FrameSave.Image(Extension, alpha),
-            Targa { Alpha: var alpha } => new FrameSave.Image(Extension, alpha),
+            Bmp { Alpha: var alpha }
+    => Encoded(print,
+                Rendered(print, stack, OutputDepth.UInt8).Map(ImageFile (rendered) => new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Bmp()))),
+            Targa { Alpha: var alpha, RunLength: var runLength }
+    => Encoded(print,
+                Rendered(print, stack, OutputDepth.UInt8).Map(ImageFile (rendered) => new ImageFile.Raster(rendered.Frame, alpha, new RasterCodec.Targa(runLength)))),
         };
 
 private FrameSave Encoded(FramePrint print, IO<ImageFile> image)

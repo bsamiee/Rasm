@@ -121,7 +121,7 @@ internal sealed record QueuePlan(RenderBatch Batch, RenderPlan Checked, Seq<(Gui
 
     private static IO<Unit> Kept(TakeFrame frame, EffectChain stack, QueuedRender entry, QueueSettings settings)
         => (from run in DarkroomEffect.Definition.Run(Some(frame.Document), stack)
-            from graded in use(GradedFrame.Open(run, frame.Session.Frame, frame.Camera))
+            from graded in use(GradedFrame.Open(run, frame.Session, frame.Camera))
             from kept in KeptFrames.Keep(entry.Id, graded, settings.KeptSide)
             select kept).Bracket();
 }

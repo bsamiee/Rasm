@@ -28,7 +28,6 @@ internal closed record PictureKind {
     internal sealed record Graded : PictureKind;
     internal sealed record Plain : PictureKind;
     internal sealed record Stops(float Low, float High) : PictureKind;
-    internal sealed record Channel(RenderChannel Source) : PictureKind;
     internal sealed record Keyed(FrameKey Key, CompareSide Against) : PictureKind;
 }
 
@@ -39,7 +38,7 @@ internal closed record PictureTool {
 
     internal sealed record Strip(TestStrip Bands) : PictureTool;
 
-    internal sealed record Compare(CompareBy By, CompareSide Against) : PictureTool;
+    internal sealed record Compare(FrameKey By, CompareSide Against) : PictureTool;
 
     internal sealed record Stops(float Low = -16f, float High = 8f) : PictureTool {
         public bool Levels { get; init; } = true;
@@ -48,11 +47,6 @@ internal closed record PictureTool {
     internal sealed record Frame(FrameRatio Ratio) : PictureTool {
         public bool SafeFrames { get; init; } = true;
     }
-}
-
-internal closed record CompareBy {
-    internal sealed record Line(UnitLine Across) : CompareBy;
-    internal sealed record Keyed(FrameKey Key) : CompareBy;
 }
 
 internal closed record CompareSide {
@@ -140,8 +134,8 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
             true => new PictureKind.Plain(),
             false => View.Tool.Bind(static Option<PictureKind> (tool) => tool switch {
                 PictureTool.Stops { Low: var low, High: var high } => Some<PictureKind>(new PictureKind.Stops(low, high)),
-                PictureTool.Compare { By: CompareBy.Keyed { Key: var key }, Against: var against } => Some<PictureKind>(new PictureKind.Keyed(key, against)),
-                PictureTool.Compare or PictureTool.Light or PictureTool.Strip or PictureTool.Frame => None,
+                PictureTool.Compare { By: var key, Against: var against } => Some<PictureKind>(new PictureKind.Keyed(key, against)),
+                PictureTool.Light or PictureTool.Strip or PictureTool.Frame => None,
             }).IfNone(static () => new PictureKind.Graded()),
         };
 

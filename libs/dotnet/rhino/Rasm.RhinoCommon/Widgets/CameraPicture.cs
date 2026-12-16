@@ -17,7 +17,15 @@ namespace Rasm.RhinoCommon.Widgets;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record CameraPicture(CameraView Camera, object Identity, Func<Size, IO<IMTLTexture>> Render) : Primitive {
+public closed record PictureTexture(IMTLTexture Texture) {
+    public sealed record Borrowed(IMTLTexture Texture) : PictureTexture(Texture);
+
+    public sealed record Owned(IMTLTexture Texture) : PictureTexture(Texture), IDisposable {
+        public void Dispose() => Texture.Dispose();
+    }
+}
+
+public sealed record CameraPicture(CameraView Camera, object Identity, Func<Size, IO<PictureTexture>> Render) : Primitive {
     public Option<UnitLine> Side { get; init; }
 
     // --- [SHOWING]
@@ -31,10 +39,10 @@ public sealed record CameraPicture(CameraView Camera, object Identity, Func<Size
     private static IO<Unit> Drawn(Atom<Seq<CameraPicture>> pictures, RhinoDoc document)
         => from scope in IO.env
            from tolerances in Tolerances.Read(document)
-           from textures in atomIO(HashMap<object, (Size Size, IMTLTexture Texture)>())
+           from textures in atomIO(HashMap<object, (Size Size, PictureTexture Texture)>())
            from running in atomIO(HashMap<object, (Size Size, ForkIO<Unit> Run)>())
            from presenters in atomIO(HashMap<nint, ViewportPresenter>())
-           from released in Products.Released(IO.lift(() => toSeq(presenters.Value.Values).Iter(static presenter => presenter.Dispose())) >> IO.lift(() => toSeq(textures.Value.Values).Iter(static shown => shown.Texture.Dispose())))
+           from released in Products.Released(IO.lift(() => toSeq(presenters.Value.Values).Iter(static presenter => presenter.Dispose())) >> IO.lift(() => Released(toSeq(textures.Value.Values).Map(static shown => shown.Texture))))
            let held = (Pictures: pictures, Textures: textures, Running: running, Presenters: presenters, Document: document, Tolerances: tolerances, Scope: scope)
            from enabled in new Conduit(
                    new ConduitChannel.Drawn(FrameStage.Overlay, args => Painted(args, held, overlay: true)),
@@ -49,7 +57,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, Func<Size
     [SupportedOSPlatform("macos")]
     private static void Painted(
         DrawEventArgs args,
-        (Atom<Seq<CameraPicture>> Pictures, Atom<HashMap<object, (Size Size, IMTLTexture Texture)>> Textures, Atom<HashMap<object, (Size Size, ForkIO<Unit> Run)>> Running,
+        (Atom<Seq<CameraPicture>> Pictures, Atom<HashMap<object, (Size Size, PictureTexture Texture)>> Textures, Atom<HashMap<object, (Size Size, ForkIO<Unit> Run)>> Running,
             Atom<HashMap<nint, ViewportPresenter>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held,
         bool overlay)
         => ignore(args.Viewport.ParentView?.Document?.RuntimeSerialNumber == held.Document.RuntimeSerialNumber
@@ -75,14 +83,14 @@ public sealed record CameraPicture(CameraView Camera, object Identity, Func<Size
     private IO<Unit> Placed(
         DrawEventArgs args,
         MetalFrame frame,
-        (Atom<Seq<CameraPicture>> Pictures, Atom<HashMap<object, (Size Size, IMTLTexture Texture)>> Textures, Atom<HashMap<object, (Size Size, ForkIO<Unit> Run)>> Running,
+        (Atom<Seq<CameraPicture>> Pictures, Atom<HashMap<object, (Size Size, PictureTexture Texture)>> Textures, Atom<HashMap<object, (Size Size, ForkIO<Unit> Run)>> Running,
             Atom<HashMap<nint, ViewportPresenter>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held)
         => Region(args).Match(
             Some: region => from started in Started(Size.Round(region.Size), args.Viewport.ParentView, held)
                             from presented in (from encoder in frame.Encoder
                                                from device in frame.Device
                                                from shown in held.Textures.Value.Find(Identity) || toSeq(held.Textures.Value).Filter(row => !held.Pictures.Value.Exists(picture => picture.Identity.Equals(row.Key))).Map(static row => row.Value).Last
-                                               select IO.lift(() => Presented(encoder, Presenter(held.Presenters, device), frame, shown.Texture, region))).IfNone(unitIO)
+                                               select IO.lift(() => Presented(encoder, Presenter(held.Presenters, device), frame, shown.Texture.Texture, region))).IfNone(unitIO)
                             select presented,
             None: static () => unitIO);
 
@@ -101,7 +109,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, Func<Size
     private IO<Unit> Started(
         Size size,
         RhinoView? view,
-        (Atom<Seq<CameraPicture>> Pictures, Atom<HashMap<object, (Size Size, IMTLTexture Texture)>> Textures, Atom<HashMap<object, (Size Size, ForkIO<Unit> Run)>> Running,
+        (Atom<Seq<CameraPicture>> Pictures, Atom<HashMap<object, (Size Size, PictureTexture Texture)>> Textures, Atom<HashMap<object, (Size Size, ForkIO<Unit> Run)>> Running,
             Atom<HashMap<nint, ViewportPresenter>> Presenters, RhinoDoc Document, Tolerances Tolerances, EnvIO Scope) held)
         => held.Running.Value.Find(Identity).Exists(run => run.Size == size) || held.Textures.Value.Find(Identity).Exists(shown => shown.Size == size)
             ? unitIO
@@ -112,12 +120,18 @@ public sealed record CameraPicture(CameraView Camera, object Identity, Func<Size
               select unit;
 
     [SupportedOSPlatform("macos")]
-    private IO<Unit> Arrived(IMTLTexture texture, Size size, Atom<HashMap<object, (Size Size, IMTLTexture Texture)>> textures, Atom<Seq<CameraPicture>> pictures)
+    private IO<Unit> Arrived(PictureTexture texture, Size size, Atom<HashMap<object, (Size Size, PictureTexture Texture)>> textures, Atom<Seq<CameraPicture>> pictures)
         => from made in textures.ValueIO
            let dropped = toSeq(made).Filter(row => row.Key.Equals(Identity) || !pictures.Value.Exists(picture => picture.Identity.Equals(row.Key))).Map(static row => row.Value.Texture)
            from swapped in textures.SwapIO(held => toHashMap(toSeq(held).Filter(row => !row.Key.Equals(Identity) && pictures.Value.Exists(picture => picture.Identity.Equals(row.Key)))).AddOrUpdate(Identity, (size, texture)))
-           from disposed in IO.lift(() => dropped.Iter(static held => held.Dispose()))
+           from disposed in IO.lift(() => Released(dropped))
            select unit;
+
+    private static Unit Released(Seq<PictureTexture> textures)
+        => textures.Choose(static texture => texture switch {
+            PictureTexture.Owned owned => Some(owned),
+            PictureTexture.Borrowed => Option<PictureTexture.Owned>.None,
+        }).Iter(static owned => owned.Dispose());
 
     [SupportedOSPlatform("macos")]
     private Unit Presented(IMTLRenderCommandEncoder encoder, ViewportPresenter presenter, MetalFrame frame, IMTLTexture texture, RectangleF region) {

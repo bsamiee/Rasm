@@ -58,45 +58,29 @@ internal static class DarkroomModel {
                 .IfNone(Widget.Empty);
 
     private static Widget Pictured(WidgetState<DarkroomState> room, GradedFrame frame)
-        => new WidgetPart(new CameraPicture(frame.Camera, (room.Value.Stack, room.Value.Shown), RenderPicture.Shown(room.Value, frame, room.Value.Shown)))
+        => new WidgetPart(new CameraPicture(frame.Camera, (frame, room.Value.Stack, room.Value.Shown), RenderPicture.Shown(room.Value, frame, room.Value.Shown)))
             + room.Value.View.Held<PictureTool.Compare>()
                 .Map(compare => compare.By switch {
-                    CompareBy.Line { Across: var line } => Sided(room, frame, compare.Against, line),
-                    CompareBy.Keyed { Key: FrameKey.Distance } => Ranged(room, frame.Camera),
-                    CompareBy.Keyed { Key: FrameKey.Light } => Widget.Empty,
+                    FrameKey.Line => frame.Camera.Sheet.Line(Keyed<FrameKey.Line>(room).Of(static held => held.Across)),
+                    FrameKey.Distance => Ranged(room, frame.Camera),
+                    FrameKey.Light => Widget.Empty,
                 })
                 .IfNone(Widget.Empty)
             + room.Value.View.Region.Map(_ => frame.Camera.Sheet.Area(room.Of(static state => state.View.Region, static area => area))).IfNone(Widget.Empty)
             + room.Value.Effect.Map(effect => effect.Read(new EffectHandles(room, frame.Camera.Sheet))).IfNone(Widget.Empty);
 
-    private static Widget Sided(WidgetState<DarkroomState> room, GradedFrame frame, CompareSide against, UnitLine line)
-        => (against switch {
-            CompareSide.Plain => Some<PictureKind>(new PictureKind.Plain()),
-            CompareSide.Channel { Source: var channel } => Some<PictureKind>(new PictureKind.Channel(channel)),
-            CompareSide.Model => None,
-        })
-            .Map(kind => (Widget)new WidgetPart(new CameraPicture(frame.Camera, (room.Value.Stack, kind), RenderPicture.Shown(room.Value, frame, kind)) {
-                Side = new UnitLine(line.To, line.From),
-            }))
-            .IfNone(Widget.Empty)
-            + frame.Camera.Sheet.Line(room.Under<CompareBy.Line>(
-                    static state => state.View.Held<PictureTool.Compare>().Bind(static held => Optional(held.By as CompareBy.Line)),
-                    static (state, across) => Compared(state, across))
-                .Of(static held => held.Across));
-
     private static Widget Ranged(WidgetState<DarkroomState> room, CameraView camera)
         => (Widget)Handles.Along(
-            room.Under<FrameKey.Distance>(
-                    static state => state.View.Held<PictureTool.Compare>().Bind(static Option<FrameKey.Distance> (held) => held.By switch {
-                        CompareBy.Keyed { Key: FrameKey.Distance distance } => Some(distance),
-                        CompareBy.Keyed or CompareBy.Line => None,
-                    }),
-                    static (state, distance) => Compared(state, new CompareBy.Keyed(distance)))
+            Keyed<FrameKey.Distance>(room)
                 .Of(Property.Of(static (FrameKey.Distance distance) => distance.Within.Meters, static (distance, meters) => distance with { Within = UnitsNet.Length.FromMeters(meters) })),
             Left(Metered(camera)));
 
-    private static Fin<DarkroomState> Compared(DarkroomState state, CompareBy by)
-        => state.View.Held<PictureTool.Compare>().ToFin(Fault.Of(DarkroomReason.Missing, nameof(PictureTool.Compare))).Map(held => state.Tooled(Some<PictureTool>(held with { By = by })));
+    private static WidgetState<TKey> Keyed<TKey>(WidgetState<DarkroomState> room) where TKey : FrameKey
+        => room.Under<TKey>(
+            static state => state.View.Held<PictureTool.Compare>().Bind(static held => Optional(held.By as TKey)),
+            static (state, key) => state.View.Held<PictureTool.Compare>()
+                .ToFin(Fault.Of(DarkroomReason.Missing, nameof(PictureTool.Compare)))
+                .Map(held => state.Tooled(Some<PictureTool>(held with { By = key }))));
 
     private static Widget Banded(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip bands) {
         Seq<(string Name, EffectChain Stack)> listed = (bands switch {
@@ -111,7 +95,7 @@ internal static class DarkroomModel {
             .Strict();
         return listed.Map((band, index) => (band.Name, band.Stack, Edge: Fraction.Clamped((index + 1f) / listed.Count)))
             .Rev()
-            .Fold(Widget.Empty, (widget, band) => widget + new WidgetPart(new CameraPicture(frame.Camera, (band.Stack, band.Name), RenderPicture.Shown(room.Value with { Stack = band.Stack }, frame, new PictureKind.Graded())) {
+            .Fold(Widget.Empty, (widget, band) => widget + new WidgetPart(new CameraPicture(frame.Camera, (frame, band.Stack, band.Name), RenderPicture.Shown(room.Value with { Stack = band.Stack }, frame, new PictureKind.Graded())) {
                 Side = new UnitLine(new UnitPoint(band.Edge, Fraction.MaxValue), new UnitPoint(band.Edge, Fraction.MinValue)),
             }) {
                 Input = new PartInput.Press(room.Press(state => state.Tooled(None) with { Stack = band.Stack })),

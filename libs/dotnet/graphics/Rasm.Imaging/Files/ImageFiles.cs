@@ -11,9 +11,11 @@ using Rasm.Imaging.Quantization;
 using Rasm.UI.Editing.Quantities;
 using SixLabors.ImageSharp.Advanced;
 using SixLabors.ImageSharp.Formats;
+using SixLabors.ImageSharp.Formats.Bmp;
 using SixLabors.ImageSharp.Formats.Jpeg;
 using SixLabors.ImageSharp.Formats.Png;
 using SixLabors.ImageSharp.Formats.Png.Chunks;
+using SixLabors.ImageSharp.Formats.Tga;
 using SixLabors.ImageSharp.Metadata;
 using SixLabors.ImageSharp.Metadata.Profiles.Exif;
 using SixLabors.ImageSharp.Metadata.Profiles.Icc;
@@ -48,27 +50,20 @@ public sealed record FileMetadata(Option<string> Software, Option<DateTimeOffset
 
 [SmartEnum<string>]
 public sealed partial class JpegColor {
-    public static readonly JpegColor Luminance = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Luminance)), JpegColorType.Luminance, static (encoding, created) => encoding.Gray(created).ToFin(Untagged(encoding)).Map(Some));
-    public static readonly JpegColor Ratio444 = new("ycbcr-444", JpegColorType.YCbCrRatio444, Profiled);
-    public static readonly JpegColor Ratio422 = new("ycbcr-422", JpegColorType.YCbCrRatio422, Profiled);
-    public static readonly JpegColor Ratio420 = new("ycbcr-420", JpegColorType.YCbCrRatio420, Profiled);
-    public static readonly JpegColor Ratio411 = new("ycbcr-411", JpegColorType.YCbCrRatio411, Profiled);
-    public static readonly JpegColor Ratio410 = new("ycbcr-410", JpegColorType.YCbCrRatio410, Profiled);
-    public static readonly JpegColor Rgb = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Rgb)), JpegColorType.Rgb, Profiled);
-    public static readonly JpegColor Cmyk = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Cmyk)), JpegColorType.Cmyk, Implied);
-    public static readonly JpegColor Ycck = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Ycck)), JpegColorType.Ycck, Implied);
+    public static readonly JpegColor Luminance = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Luminance)), JpegColorType.Luminance, static (encoding, created) => encoding.Gray(created).ToFin(RasterCodec.Untagged(encoding)).Map(Some));
+    public static readonly JpegColor Ratio444 = new("ycbcr-444", JpegColorType.YCbCrRatio444, RasterCodec.Profiled);
+    public static readonly JpegColor Ratio422 = new("ycbcr-422", JpegColorType.YCbCrRatio422, RasterCodec.Profiled);
+    public static readonly JpegColor Ratio420 = new("ycbcr-420", JpegColorType.YCbCrRatio420, RasterCodec.Profiled);
+    public static readonly JpegColor Ratio411 = new("ycbcr-411", JpegColorType.YCbCrRatio411, RasterCodec.Profiled);
+    public static readonly JpegColor Ratio410 = new("ycbcr-410", JpegColorType.YCbCrRatio410, RasterCodec.Profiled);
+    public static readonly JpegColor Rgb = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Rgb)), JpegColorType.Rgb, RasterCodec.Profiled);
+    public static readonly JpegColor Cmyk = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Cmyk)), JpegColorType.Cmyk, RasterCodec.Implied);
+    public static readonly JpegColor Ycck = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Ycck)), JpegColorType.Ycck, RasterCodec.Implied);
 
     internal JpegColorType Type { get; }
 
     [UseDelegateFromConstructor]
     internal partial Fin<Option<IccProfile>> Tag(ColorEncoding encoding, Option<DateTimeOffset> created);
-
-    private static Fin<Option<IccProfile>> Profiled(ColorEncoding encoding, Option<DateTimeOffset> created) => encoding.Icc(created).ToFin(Untagged(encoding)).Map(Some);
-
-    private static Fin<Option<IccProfile>> Implied(ColorEncoding encoding, Option<DateTimeOffset> created)
-        => encoding == ColorEncoding.Srgb ? Option<IccProfile>.None : Untagged(encoding);
-
-    private static Fault<ImagingReason> Untagged(ColorEncoding encoding) => Fault.Of(ImagingReason.Unsupported, encoding);
 }
 
 public closed record RasterCodec {
@@ -85,6 +80,17 @@ public closed record RasterCodec {
         public static Fin<Jpeg> Validated(int quality, JpegColor color)
             => Fault.Unless(quality >= Qualities.Low && quality <= Qualities.High, ImagingReason.Range, quality).Map(_ => new Jpeg(quality, color));
     }
+
+    public sealed record Bmp : RasterCodec;
+
+    public sealed record Targa(bool RunLength) : RasterCodec;
+
+    internal static Fin<Option<IccProfile>> Profiled(ColorEncoding encoding, Option<DateTimeOffset> created) => encoding.Icc(created).ToFin(Untagged(encoding)).Map(Some);
+
+    internal static Func<ColorEncoding, Option<DateTimeOffset>, Fin<Option<IccProfile>>> Implied { get; } =
+        static (encoding, _) => encoding == ColorEncoding.Srgb ? Option<IccProfile>.None : Untagged(encoding);
+
+    internal static Fault<ImagingReason> Untagged(ColorEncoding encoding) => Fault.Of(ImagingReason.Unsupported, encoding);
 }
 
 public closed record ImageFile {
@@ -102,19 +108,15 @@ public closed record ImageFile {
                     (true, false) => Portable<Rgb48>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.Rgb, metadata, stream),
                     (true, true) => Portable<Rgba64>(OutputDepth.UInt16, PngBitDepth.Bit16, PngColorType.RgbWithAlpha, metadata, stream),
                 },
-                RasterCodec.Jpeg jpeg => (from profile in IO.lift(Frame.Content.Encoding.Traverse(encoding => jpeg.Color.Tag(encoding, metadata.Created)).As())
-                                          from image in use(() => new SixLabors.ImageSharp.Image<Rgb24>(Frame.Extent.Width, Frame.Extent.Height))
-                                          from described in IO.lift(() => {
-                                              Described(image.Metadata, metadata, profile.Flatten());
-                                              metadata.Description.Iter(text => image.Metadata.ExifProfile?.SetValue(ExifTag.ImageDescription, text));
-                                              _ = Parallel.For(0, image.Height, y => {
-                                                  using SpanOwner<float> samples = SpanOwner<float>.Allocate(3 * image.Width);
-                                                  Frame.Samples(y, samples.Span);
-                                                  OutputDepth.UInt8.Encode(samples.Span, MemoryMarshal.AsBytes(image.DangerousGetPixelRowMemory(y).Span));
-                                              });
-                                          })
-                                          from saved in IO.liftAsync(environment => image.SaveAsync(stream, new JpegEncoder { Quality = jpeg.Quality, ColorType = jpeg.Color.Type }, environment.Token).ToUnit())
-                                          select saved).Bracket(),
+                RasterCodec.Jpeg jpeg => Packed<Rgb24>(jpeg.Color.Tag, new JpegEncoder { Quality = jpeg.Quality, ColorType = jpeg.Color.Type }, metadata, stream),
+                RasterCodec.Bmp => Alpha switch {
+                    true => Packed<Rgba32>(RasterCodec.Profiled, new BmpEncoder { BitsPerPixel = BmpBitsPerPixel.Bit32, SupportTransparency = true }, metadata, stream),
+                    false => Packed<Rgb24>(RasterCodec.Profiled, new BmpEncoder { BitsPerPixel = BmpBitsPerPixel.Bit24 }, metadata, stream),
+                },
+                RasterCodec.Targa { RunLength: var runLength } => (Alpha, runLength ? TgaCompression.RunLength : TgaCompression.None) switch {
+                    (true, var compression) => Packed<Rgba32>(RasterCodec.Implied, new TgaEncoder { BitsPerPixel = TgaBitsPerPixel.Bit32, Compression = compression }, metadata, stream),
+                    (false, var compression) => Packed<Rgb24>(RasterCodec.Implied, new TgaEncoder { BitsPerPixel = TgaBitsPerPixel.Bit24, Compression = compression }, metadata, stream),
+                },
             }
             | @catch(static error => error.HasException<SixLabors.ImageSharp.ImageFormatException>(), error => IO.fail<Unit>(Fault.Of(ImagingReason.Refused, (Codec, Frame.Extent), inner: error)));
 
@@ -133,6 +135,22 @@ public closed record ImageFile {
                 from encoded in IO.liftAsync(environment => image.SaveAsync(header, new PngEncoder { BitDepth = bits, ColorType = color }, environment.Token).ToUnit())
                 from written in PngBands.Written(header.GetBuffer().AsMemory(0, (int)header.Length), Frame, depth, Alpha ? 4 : 3, stream)
                 select written).Bracket();
+
+        private IO<Unit> Packed<TPixel>(Func<ColorEncoding, Option<DateTimeOffset>, Fin<Option<IccProfile>>> tag, IImageEncoder encoder, FileMetadata metadata, Stream stream)
+            where TPixel : unmanaged, IPixel<TPixel>
+            => (from profile in IO.lift(Frame.Content.Encoding.Traverse(encoding => tag(encoding, metadata.Created)).As())
+                from image in use(() => new SixLabors.ImageSharp.Image<TPixel>(Frame.Extent.Width, Frame.Extent.Height))
+                from described in IO.lift(() => {
+                    Described(image.Metadata, metadata, profile.Flatten());
+                    metadata.Description.Iter(text => image.Metadata.ExifProfile?.SetValue(ExifTag.ImageDescription, text));
+                    _ = Parallel.For(0, image.Height, y => {
+                        using SpanOwner<float> samples = SpanOwner<float>.Allocate(Unsafe.SizeOf<TPixel>() / OutputDepth.UInt8.SampleBytes * image.Width);
+                        Frame.Samples(y, samples.Span);
+                        OutputDepth.UInt8.Encode(samples.Span, MemoryMarshal.AsBytes(image.DangerousGetPixelRowMemory(y).Span));
+                    });
+                })
+                from saved in IO.liftAsync(environment => image.SaveAsync(stream, encoder, environment.Token).ToUnit())
+                select saved).Bracket();
 
         private void Described(ImageMetadata image, FileMetadata metadata, Option<IccProfile> profile) {
             ExifProfile exif = new();

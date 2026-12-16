@@ -10,6 +10,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.RhinoCommon.Widgets;
 using Rhino.Display;
 using SkiaSharp;
 
@@ -22,12 +23,11 @@ internal static class RenderPicture {
 
     // --- [VIEWPORT]
 
-    public static Func<Size, IO<IMTLTexture>> Shown(DarkroomState room, GradedFrame frame, PictureKind kind)
+    public static Func<Size, IO<PictureTexture>> Shown(DarkroomState room, GradedFrame frame, PictureKind kind)
         => size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => kind switch {
             PictureKind.Graded => frame.Run(room.Stack, extent),
             PictureKind.Plain => frame.Run(EffectChain.Empty, extent),
             PictureKind.Stops => IO.lift(FalseColored(room.Stack)).Bind(stack => frame.Run(stack, extent)),
-            PictureKind.Channel { Source: var channel } => frame.Shown(channel, extent),
             PictureKind.Keyed { Key: var key, Against: var against } => frame.Run(room.Stack, extent, key, against switch {
                 CompareSide.Plain => Some<FramePicture>(EffectChain.Empty),
                 CompareSide.Channel { Source: var source } => Some<FramePicture>(source),
@@ -42,7 +42,7 @@ internal static class RenderPicture {
            from chain in IO.lift(stack)
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from texture in frame.Run(chain, extent)
-           from image in Read(texture, size)
+           from image in Read(texture.Texture, size)
            select image;
 
     public static IO<SKImage> Of(DarkroomState room, QueuedRender entry, SKSizeI size)
@@ -51,7 +51,7 @@ internal static class RenderPicture {
                 Some: kept => from frame in use(() => kept)
                               from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
                               from texture in frame.Run(room.Stack, extent)
-                              from read in Read(texture, size)
+                              from read in Read(texture.Texture, size)
                               select read,
                 None: () => Viewports.With(room.Document, entry.View.Target, row =>
                     from bitmap in use(IO.lift(() => Optional(new ViewCapture {

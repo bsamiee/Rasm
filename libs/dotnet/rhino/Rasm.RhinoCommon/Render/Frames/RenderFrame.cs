@@ -103,8 +103,6 @@ public sealed class RenderFrame : IRenderedFrame {
                 static cell => IO.lift(() => Destroyed(cell)).OnMainThread)
             .Map(static cell => new RenderFrame(cell));
 
-    internal IO<Option<Guid>> SessionId => Use(static (window, _) => Fin.Succ(Conversions.Present(window.SessionId)));
-
     // --- [STATE]
 
     public IO<Size> Size => Use(static (window, _) => Fin.Succ(window.Size()));
