@@ -365,8 +365,6 @@ M:Rhino.Geometry.Box.ToBrep
 M:Rhino.Geometry.Box.ToExtrusion
 M:Rhino.Geometry.Brep.CapPlanarHoles(System.Double)
 M:Rhino.Geometry.Brep.ChangeSeam(Rhino.Geometry.BrepFace,System.Int32,System.Double,System.Double)
-M:Rhino.Geometry.Brep.ComputeDeviation(Rhino.Geometry.Brep,Rhino.Geometry.Brep,System.Double)
-M:Rhino.Geometry.Brep.ComputeDeviation(Rhino.Geometry.Brep,Rhino.Geometry.Brep,System.Double,Rhino.Geometry.BrepDeviationOptions)
 M:Rhino.Geometry.Brep.CopyTrimCurves(Rhino.Geometry.BrepFace,Rhino.Geometry.Surface,System.Double)
 M:Rhino.Geometry.Brep.CreateBaseballSphere(Rhino.Geometry.Point3d,System.Double,System.Double)
 M:Rhino.Geometry.Brep.CreateBlendShape(Rhino.Geometry.BrepFace,Rhino.Geometry.BrepEdge,System.Double,System.Boolean,Rhino.Geometry.BlendContinuity,Rhino.Geometry.BrepFace,Rhino.Geometry.BrepEdge,System.Double,System.Boolean,Rhino.Geometry.BlendContinuity)
@@ -594,7 +592,6 @@ M:Rhino.Geometry.Mesh.CreateExtrusion(Rhino.Geometry.Curve,Rhino.Geometry.Vector
 M:Rhino.Geometry.Mesh.CreateFromBox(Rhino.Geometry.BoundingBox,System.Int32,System.Int32,System.Int32)
 M:Rhino.Geometry.Mesh.CreateFromBox(System.Collections.Generic.IEnumerable{Rhino.Geometry.Point3d},System.Int32,System.Int32,System.Int32)
 M:Rhino.Geometry.Mesh.CreateFromClosedPolyline(Rhino.Geometry.Polyline)
-M:Rhino.Geometry.Mesh.CreateFromClosedPolylinesAndPoints(Rhino.Geometry.Point2d[],System.Int32[][],System.Boolean,System.Boolean,System.Double,Rhino.TesselationFailure@)
 M:Rhino.Geometry.Mesh.CreateFromCurveExtrusion(Rhino.Geometry.Curve,Rhino.Geometry.Vector3d,Rhino.Geometry.MeshingParameters,Rhino.Geometry.BoundingBox)
 M:Rhino.Geometry.Mesh.CreateFromCurvePipe(Rhino.Geometry.Curve,System.Double,System.Int32,System.Int32,Rhino.Geometry.MeshPipeCapStyle,System.Boolean,System.Collections.Generic.IEnumerable{Rhino.Geometry.Interval})
 M:Rhino.Geometry.Mesh.CreateFromCylinder(Rhino.Geometry.Cylinder,System.Int32,System.Int32)

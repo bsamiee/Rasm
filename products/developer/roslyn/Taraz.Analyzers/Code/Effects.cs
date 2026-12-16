@@ -379,9 +379,11 @@ public sealed class EarlyRunRule() : RuleSource(Descriptors.s_earlyRun) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         LanguageExtTypes package = host.Table(static held => new LanguageExtTypes(held));
         INamedTypeSymbol? cancellation = host.Type(typeof(CancellationToken));
+        ISymbol? none = cancellation?.GetMembers(nameof(CancellationToken.None)).SingleOrDefault();
         bool Environed(IArgumentOperation argument)
             => argument is { ArgumentKind: not ArgumentKind.DefaultValue, Parameter.Type: var type, Value: var value }
-            && (Same(type, package.EnvIO) || Same(type, cancellation)) && !Null(value) && Stripped(value) is not IDefaultValueOperation;
+            && (Same(type, package.EnvIO) || Same(type, cancellation)) && !Null(value) && Stripped(value) is not IDefaultValueOperation
+            && !Same(Target(Stripped(value)), none);
         IInvocationOperation? Consuming(IInvocationOperation run)
             => Ancestor<IOperation>(run, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) is IAnonymousFunctionOperation function
             && Consumer(function) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation member }

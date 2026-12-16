@@ -60,7 +60,7 @@ public sealed class DuplicateBodyRule() : RuleSource(Descriptors.s_duplicateBody
 
     private static bool Candidate(IMethodSymbol method)
         => method is {
-            MethodKind: MethodKind.Ordinary, DeclaredAccessibility: Accessibility.Private or Accessibility.Internal,
+            MethodKind: MethodKind.Ordinary, DeclaredAccessibility: not Accessibility.Public,
             IsAsync: false, IsVirtual: false, IsOverride: false, IsPartialDefinition: false, PartialDefinitionPart: null, Arity: 0,
             ReturnsByRef: false, ReturnsByRefReadonly: false, ExplicitInterfaceImplementations.IsEmpty: true, IsImplicitlyDeclared: false,
         } && !Contracted(method);

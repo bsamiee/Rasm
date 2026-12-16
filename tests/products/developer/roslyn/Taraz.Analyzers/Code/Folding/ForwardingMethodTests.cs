@@ -38,7 +38,7 @@ public sealed class ForwardingMethodTests : CSharpAnalyzerVerifier<SingleReaderR
         internal static class Consumer {
             internal static int Direct(int seed) => Forward.Shift(seed) + Forward.Shift(seed + 1);
             internal static int Generic(int seed) => Forward.Identity(seed) + Forward.Identity<int>(seed);
-            internal static int Mixed(object value) => Forward.Mixed(value) + Forward.Mixed("narrow");
+            internal static int Mixed(object value) => Forward.Mixed(value) + Forward.Mixed("narrow") + Source.Choose(value);
             internal static int Named(int seed) => Forward.Rename(argument: seed) + Forward.Rename(seed);
             internal static int Defaults() => Forward.WithDefault() + Forward.WithDefault(0);
             internal static (Func<int, int>, int) Bind() => (Forward.AsGroup, Forward.AsGroup(1));

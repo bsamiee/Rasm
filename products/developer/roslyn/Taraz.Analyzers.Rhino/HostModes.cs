@@ -43,6 +43,21 @@ public sealed class MacGuardRule() : RuleSource(Descriptors.s_macGuard) {
                 var test => Among(Target(test), outcome ? sdk.OtherTests : sdk.MacTests),
             };
 
+        bool Failed(IOperation read) {
+            static bool Throws(IOperation? arm) => arm is IBlockOperation { Operations: [var only] } ? Throws(only) : arm is not null && Stripped(arm) is IThrowOperation;
+            IOperation? test = Consumer(read) is IArgumentOperation argument ? argument.Parent : Consumer(read);
+            return test switch {
+                ICoalesceOperation { Value: var opened, WhenNull: var fallback } => Stripped(opened) == read && Throws(fallback),
+                IIsPatternOperation { Parent: IConditionalOperation choice, Pattern: var pattern } when choice.Condition == test
+                    => (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern) is IConstantPatternOperation { Value: var constant }
+                        && Null(constant) && Throws(pattern is INegatedPatternOperation ? choice.WhenFalse : choice.WhenTrue),
+                { Parent: IConditionalOperation choice } when choice.Condition == test
+                    && Documents.Compared(test, sdk.ReferenceComparison) is (var left, var right) && (Null(left) || Null(right))
+                    => Throws(test is IBinaryOperation { OperatorKind: BinaryOperatorKind.NotEquals } ? choice.WhenFalse : choice.WhenTrue),
+                _ => false,
+            };
+        }
+
         return [
             new Rule.Call([.. broken.Keys], (found, analysis) => {
                 if (Target(found) is { } member && broken.TryGetValue(Declaration(member), out (string Fact, string Remedy) row)
@@ -50,10 +65,11 @@ public sealed class MacGuardRule() : RuleSource(Descriptors.s_macGuard) {
                     && (found switch {
                         IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation write } when write.Target == found => write,
                         IPropertyReferenceOperation => null,
-                        _ when Among(member, sdk.DocumentOpens) => Consumer(found) is ICoalesceOperation { Value: var opened, WhenNull: var fallback }
-                            && Stripped(opened) == found && Stripped(fallback) is IThrowOperation ? found : null,
                         _ => found,
                     }) is { } site && host.Flow(site, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && (!Among(member, sdk.DocumentOpens) || (site is IInvocationOperation && HostFlow.Copies(flow, site).Any(read =>
+                        Extent(read) == Extent(site) && Failed(read) && flow.Origins(read) is [var opened] && opened.Syntax == site.Syntax
+                            && !flow.Guarded(read, ExcludesMac))))
                     && (site is not ISimpleAssignmentOperation assignment || (flow.Origins(assignment.Value) is { IsEmpty: false } values
                         && values.All(static origin => origin.ConstantValue is { HasValue: true, Value: false })))
                     && !flow.Guarded(site, ExcludesMac))
@@ -216,7 +232,7 @@ public sealed class LoadedPlugInIdRule() : RuleSource(Descriptors.s_loadedPlugIn
                     foreach (Diagnostic finding in
                         from output in load.Arguments
                         where output.Parameter?.RefKind is RefKind.Out
-                        from read in flow.Reads(output)
+                        from read in HostFlow.Copies(flow, output)
                         where Variable(read) is not null && Returned(read) && flow.Origins(read) is [var origin] && origin.Syntax == output.Syntax
                             && flow.Guarded(read, (condition, outcome) => Compared(flow, condition, load, Success, outcome ? BinaryOperatorKind.Equals : BinaryOperatorKind.NotEquals))
                             && !flow.Guarded(read, (condition, outcome) => Compared(flow, condition, output, Empty, outcome ? BinaryOperatorKind.NotEquals : BinaryOperatorKind.Equals))

@@ -36,16 +36,19 @@ public sealed class ScriptRunnerRule() : RuleSource(Descriptors.s_scriptRunner, 
                   from span in tree.Distinct()
                   from watcher in Sdk.Deletions
                   select Diagnostic.Create(Descriptors.s_scriptInEventWatcher, Location.Create(tree.Key, span), Label(watcher));
-            ILookup<ISymbol, string> commands = (
+            ILookup<ISymbol, INamedTypeSymbol> commands = (
                 from command in Graph.Implementations(Sdk.RunCommand)
                 let style = Bases(command.Type).Select(held => Marked(held, Sdk.CommandStyle)).FirstOrDefault(static held => held is not null)
                 where style?.ConstructorArguments is not [{ Value: int flags }] || Sdk.ScriptRunner?.ConstantValue is not int runner || (flags & runner) is 0
-                select command).ToLookup(static ISymbol (command) => command.Method, static command => command.Type.Name, SymbolEqualityComparer.Default);
+                select command).ToLookup(static ISymbol (command) => command.Method, static command => command.Type, SymbolEqualityComparer.Default);
+            IEnumerable<ISymbol> scripted = Graph.Reached(commands.Select(static command => command.Key), _scripts.Contains, held => _posted.Contains(held) || _background.Contains(held))
+                .Where(row => !watched[row.Site.SyntaxTree].Contains(row.Site.Span))
+                .Select(static row => row.Root).Distinct(SymbolEqualityComparer.Default);
             IEnumerable<Diagnostic> unstyled
-                = from row in Graph.Reached(commands.Select(static command => command.Key), _scripts.Contains, held => _posted.Contains(held) || _background.Contains(held))
-                  where !watched[row.Site.SyntaxTree].Contains(row.Site.Span)
-                  from command in commands[row.Root]
-                  select Diagnostic.Create(Descriptors.s_scriptRunner, Location.Create(row.Site.SyntaxTree, row.Site.Span), command);
+                = from body in scripted
+                  from command in commands[body]
+                  from location in command.Locations.Where(static site => site.IsInSource).Take(1)
+                  select Diagnostic.Create(Descriptors.s_scriptRunner, location, command.Name);
 
             foreach (Diagnostic finding in watchers.Concat(unstyled)) end.ReportDiagnostic(finding);
         }
@@ -153,6 +156,10 @@ public sealed class UnrecordedEditRule() : RuleSource(Descriptors.s_unrecordedEd
                 => held switch {
                     IInvocationOperation call when Among(call.TargetMethod, Sdk.UndoRecords) => Matches(call.Instance),
                     IObjectCreationOperation creation when Among(creation.Constructor, _records)
+                        && (Ancestor<IUsingOperation>(creation, region => region.Resources.Syntax.Span.Contains(creation.Syntax.Span)) is not { } scope
+                            || scope.Body.Syntax.Span.Contains(found.Syntax.Span))
+                        && (Ancestor<IUsingDeclarationOperation>(creation, static _ => true)?.Parent is not { } block
+                            || block.Syntax.Span.Contains(found.Syntax.Span))
                         => Matches(creation.Arguments.FirstOrDefault(static argument => (argument.Parameter?.Ordinal) is 0)?.Value),
                     _ => false,
                 };
@@ -168,14 +175,8 @@ public sealed class UnrecordedEditRule() : RuleSource(Descriptors.s_unrecordedEd
             bool recorded = (!entry && !prior.IsEmpty && prior.All(Opens))
                 || ((boundaries.Overlaps(_active) || boundaries.Overlaps(_serials)) && !prior.Any(Closes) && flow.Guarded(found, (condition, truth) =>
                     (truth && condition is IPropertyReferenceOperation reference && Among(reference.Property, _active) && Matches(reference.Instance))
-                    || (condition is IBinaryOperation { OperatorMethod: null, LeftOperand: var left, RightOperand: var right, OperatorKind: var comparison }
-                        && ((comparison, truth, right.ConstantValue.Value) switch {
-                            (BinaryOperatorKind.NotEquals, true, 0u) or (BinaryOperatorKind.Equals, false, 0u)
-                                or (BinaryOperatorKind.GreaterThan, true, 0u) or (BinaryOperatorKind.LessThanOrEqual, false, 0u)
-                                or (BinaryOperatorKind.GreaterThanOrEqual, true, 1u) or (BinaryOperatorKind.LessThan, false, 1u) => true,
-                            _ => false,
-                        })
-                        && flow.Origins(left) is [IPropertyReferenceOperation { Property: var serial, Instance: var owner }] && Among(serial, _serials) && Matches(owner))));
+                    || (HostFlow.UndoState(condition, truth) is (var value, true)
+                        && flow.Origins(value) is [IPropertyReferenceOperation { Property: var serial, Instance: var owner }] && Among(serial, _serials) && Matches(owner))));
             if (recorded) _scoped.TryAdd(position, 0);
         }
 
@@ -185,17 +186,12 @@ public sealed class UnrecordedEditRule() : RuleSource(Descriptors.s_unrecordedEd
                 .ToLookup(static root => root.Body, static root => root.Shown, SymbolEqualityComparer.Default);
 
             bool Recorded(ISymbol body) => Overridden(body).Any(held => Among(held, Sdk.RecordedInputs));
-            ImmutableArray<(ISymbol Root, ImmutableArray<ISymbol> Bodies, SyntaxReference Site)> reached = [.. Graph.Reached(roots.Select(static root => root.Key), member => !_scoped.IsEmpty || Among(member, Sdk.ObjectEdits), Recorded)];
-            ImmutableHashSet<(SyntaxTree, TextSpan)> inherited = [
-                .. Graph.Reached(
-                    reached.Where(row => _scoped.ContainsKey((row.Site.SyntaxTree, row.Site.Span))).SelectMany(static row => row.Bodies),
-                    member => Among(member, Sdk.ObjectEdits), Recorded).Select(static row => (row.Site.SyntaxTree, row.Site.Span)),
-            ];
+            bool Scoped(SyntaxReference site) => _scoped.ContainsKey((site.SyntaxTree, site.Span));
 
             foreach (IGrouping<((SyntaxTree SyntaxTree, TextSpan Span) position, string Root), SyntaxReference>? group in
-                from row in reached
+                from row in Graph.Reached(roots.Select(static root => root.Key), member => Among(member, Sdk.ObjectEdits), Recorded, Scoped)
                 let position = (row.Site.SyntaxTree, row.Site.Span)
-                where _writes.ContainsKey(position) && !_scoped.ContainsKey(position) && !inherited.Contains(position)
+                where _writes.ContainsKey(position)
                 from root in roots[row.Root]
                 group row.Site by (position, Root: root)) {
                 SyntaxNode syntax = group.First().GetSyntax(end.CancellationToken);

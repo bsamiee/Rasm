@@ -1,4 +1,6 @@
+using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Testing;
 using Taraz.Analyzers.Code;
 using Taraz.Analyzers.Tests.Verifiers;
 using Xunit;
@@ -20,8 +22,27 @@ public sealed class SuppressorTests : CSharpAnalyzerVerifier<DesignSuppressions>
                 public sealed class {|#1:Palette|};
             }
             """,
-            Diagnostic("CA1034").WithLocation(0).WithArguments("Circle").WithIsSuppressed(true),
-            Diagnostic("CA1034").WithLocation(1).WithArguments("Palette"));
+            new DiagnosticResult("CA1034", DiagnosticSeverity.Warning).WithLocation(0).WithIsSuppressed(true),
+            new DiagnosticResult("CA1034", DiagnosticSeverity.Warning).WithLocation(1));
+
+    [Fact]
+    public Task OnlyABaseWhoseConstructorsArePrivateLimitsItsCasesToTheOnesItNests()
+        => VerifyAnalyzerAsync(
+            """
+            public abstract record Closed {
+                private Closed(string text) => Text = text;
+
+                public string Text { get; }
+
+                public sealed record {|#0:Missing|}<T>(T Key) : Closed("missing");
+            }
+
+            public abstract record Open {
+                public sealed record {|#1:Missing|}<T>(T Key) : Open;
+            }
+            """,
+            new DiagnosticResult("CA1034", DiagnosticSeverity.Warning).WithLocation(0).WithIsSuppressed(true),
+            new DiagnosticResult("CA1034", DiagnosticSeverity.Warning).WithLocation(1));
 
     [Fact]
     public Task SuppressesTheStaticFactoryOfAValidationErrorAndKeepsAnotherStaticMember()
@@ -52,8 +73,8 @@ public sealed class SuppressorTests : CSharpAnalyzerVerifier<DesignSuppressions>
                 int ICounter.{|#1:Read|}() => 2;
             }
             """,
-            Diagnostic("CA1033").WithLocation(0).WithIsSuppressed(true),
-            Diagnostic("CA1033").WithLocation(1));
+            Diagnostic("CA1033").WithLocation(0).WithArguments("Counter", "ICounter.Initial").WithIsSuppressed(true),
+            Diagnostic("CA1033").WithLocation(1).WithArguments("Counter", "ICounter.Read"));
 }
 
 public sealed class DesignSuppressions : AnalyzerReference {

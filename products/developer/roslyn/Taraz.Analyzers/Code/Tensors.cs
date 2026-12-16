@@ -52,6 +52,9 @@ public sealed class TensorPredicateRule() : RuleSource(Descriptors.s_tensorPredi
                     && Among(call.TargetMethod, all) is var every
                     && (every ? predicates[contract].All : predicates[contract].Any) is { } native && !Quoted(call, host)
                     && Stripped(receiver) switch {
+                        IConversionOperation { OperatorMethod: null, Type: IArrayTypeSymbol, Operand: ICollectionExpressionOperation collection } => collection,
+                        var source => source,
+                    } switch {
                         IInvocationOperation fresh when Among(fresh.TargetMethod, factories) => "",
                         IInvocationOperation span when !predicate.Narrows && Among(span.TargetMethod, copy)
                             && (!every || span.Instance is ILocalReferenceOperation or IParameterReferenceOperation)

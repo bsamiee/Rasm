@@ -23,7 +23,7 @@ public sealed class CachedInstanceRule() : RuleSource(Descriptors.s_cachedInstan
         ];
         ImmutableArray<ISymbol> lifts = [
             .. effects.Lifts,
-            .. host.Members("O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync", "O:LanguageExt.IO.pureAsync", "O:LanguageExt.IO.pureVAsync"),
+            .. host.Members("O:LanguageExt.IO.liftAsync", "O:LanguageExt.IO.liftVAsync"),
         ];
 
         void Find(IOperation found, OperationAnalysisContext analysis) {
@@ -178,7 +178,8 @@ public sealed class BackgroundControlRule() : RuleSource(Descriptors.s_backgroun
 public sealed class PlatformTwinRule() : RuleSource(Descriptors.s_platformTwin) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
-        ImmutableArray<ISymbol> style = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)");
+        ImmutableArray<ISymbol> style = host.Members("M:Grasshopper2.Eto.Drawing.TextRendering.WithResolutionIndependentText(Eto.Drawing.Font)", "P:Eto.Widget.Style");
+        IFieldSymbol? resolution = host.Members("F:Grasshopper2.Eto.Drawing.TextRendering.ResolutionIndependentStyle").OfType<IFieldSymbol>().SingleOrDefault();
         ImmutableArray<ISymbol> systemFonts = host.Members("T:Eto.Drawing.SystemFonts");
         ImmutableArray<ISymbol> cachedFonts = [.. systemFonts, .. host.Members("T:Eto.Drawing.Fonts")];
         ImmutableArray<ISymbol> osFonts = host.Members("T:Grasshopper2.Eto.Drawing.OsFonts");
@@ -201,7 +202,13 @@ public sealed class PlatformTwinRule() : RuleSource(Descriptors.s_platformTwin) 
 
         return [
             new Rule.Call(style, (found, analysis) => {
-                if (found is IInvocationOperation call && Receiver(call) is { } receiver
+                if ((found switch {
+                    IInvocationOperation call => Receiver(call),
+                    IPropertyReferenceOperation { Instance: var instance, Parent: ISimpleAssignmentOperation set } when set.Target == found
+                        && resolution is { ConstantValue: string name } && set.Value.ConstantValue is { HasValue: true, Value: string requested }
+                        && string.Equals(name, requested, StringComparison.Ordinal) => instance,
+                    _ => null,
+                }) is { } receiver
                     && host.Flow(receiver, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(receiver)
                         .Select(Target).FirstOrDefault(member => Among(member?.ContainingType, cachedFonts) && Among(member, sdk.SharedInstances)) is { } cached)
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_platformTwin, receiver.Syntax.GetLocation(), receiver.Syntax,

@@ -80,6 +80,8 @@ internal sealed class RhinoSdk(Host host) {
 
     internal ImmutableArray<ISymbol> ActiveDocument { get; } = host.Members("P:Rhino.RhinoDoc.ActiveDoc");
 
+    internal ISymbol? ReferenceComparison { get; } = host.Members("M:System.Object.ReferenceEquals(System.Object,System.Object)").FirstOrDefault();
+
     internal ImmutableArray<ISymbol> MainWindow { get; } = host.Members("P:Rhino.UI.RhinoEtoApp.MainWindow");
 
     internal ImmutableArray<ISymbol> DocumentWindow { get; } = host.Members("O:Rhino.UI.RhinoEtoApp.MainWindowForDocument");
@@ -287,6 +289,7 @@ internal sealed class RhinoSdk(Host host) {
            })?.AllInterfaces.Any(static face => face.SpecialType is SpecialType.System_IDisposable) is true
            select member,
         .. host.Members(
+            "M:Rhino.Render.PostEffects.PostEffectChannel.CPU",
             "M:Grasshopper2.Eto.Drawing.StandardFonts.Sans(Grasshopper2.Eto.Drawing.FontSize,Eto.Drawing.FontStyle)",
             "M:Grasshopper2.Eto.Drawing.StandardFonts.Mono(Grasshopper2.Eto.Drawing.FontSize,Eto.Drawing.FontStyle)",
             "P:Grasshopper2.Extensions.BrushExtensionMethods.ChequerTexture"),

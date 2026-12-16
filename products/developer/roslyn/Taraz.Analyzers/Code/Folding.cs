@@ -78,7 +78,9 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
             ConcurrentDictionary<SyntaxTree, SemanticModel> models = new();
             IMethodSymbol? entry = end.Compilation.GetEntryPoint(token);
             SemanticModel Model(SyntaxTree tree) => models.GetOrAdd(tree, held => end.Compilation.GetSemanticModel(held));
-            bool Pinned(ISymbol member) => seen[member].OfType<Sighting.Pin>().Any();
+            bool Pinned(ISymbol member)
+                => member.DeclaringSyntaxReferences.Any(site => Folds.Linked(site.SyntaxTree))
+                || seen[member].Any(use => use is not Sighting.Read read || Folds.Linked(read.Site.SyntaxTree));
             ImmutableArray<Sighting.Read> Reads(ISymbol member) => [.. seen[member].OfType<Sighting.Read>()];
             ImmutableArray<Sighting.Read> Lone(ISymbol member) => seen[member].Take(2).ToImmutableArray() is [Sighting.Read read] ? [read] : [];
             IEnumerable<IOperation> Rebind(Sighting.Read read)
@@ -128,11 +130,10 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
             IEnumerable<Diagnostic> folded = (
                 from member in seen.Select(static bucket => bucket.Key)
                 where member.DeclaredAccessibility is not Accessibility.Private && Folds.Eligible(member, entry) && !relays.Any(relay => Same(relay.Method, member))
-                    && member.DeclaringSyntaxReferences is [{ SyntaxTree: var tree }] && !Folds.Linked(tree)
+                    && !Pinned(member)
                 from read in Lone(member)
                 where !relays.Any(relay => Same(relay.Method, read.Reader)) && !Cyclic(member, Reader)
                 from site in Rebind(read)
-                where !Folds.Linked(site.Syntax.SyntaxTree)
                 select Folds.Folded(Descriptors.s_foldedMember, member, site, token, Label(member), $"{read.Reader.ContainingType?.Name}.{Title(read.Reader)}")).OfType<Diagnostic>();
             foreach (Diagnostic found in relays.Select(static relay => Diagnostic.Create(Descriptors.s_forwardingMethod, relay.Method.Locations[0], Label(relay.Method), Label(relay.Target)))
                 .Concat(forwards.Select(static forward => Diagnostic.Create(Descriptors.s_forwardingProperty, forward.Property.Locations[0], forward.Property.Name, forward.Returned.Syntax)))
@@ -505,7 +506,8 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
         // --- [FOLDS]
 
         internal Diagnostic? Folded(DiagnosticDescriptor rule, ISymbol member, IOperation read, CancellationToken token, params ImmutableArray<object?> arguments)
-            => read.SemanticModel is { } model && member.DeclaringSyntaxReferences is [var declared] && declared.GetSyntax(token) is var declaration && Body(declaration) is { } body
+            => read.SemanticModel is { } model && member.DeclaringSyntaxReferences is [var declared]
+            && !Linked(declared.SyntaxTree) && !Linked(read.Syntax.SyntaxTree) && declared.GetSyntax(token) is var declaration && Body(declaration) is { } body
             && (body.SyntaxTree == model.SyntaxTree ? model : model.Compilation.GetSemanticModel(body.SyntaxTree)) is var source
             && Valued(body, source, token) is { } value && !Constant(member, value) && !Forwards(member, value, token)
             && Edited(member, declaration, body, value, read, source, token) is { IsEmpty: false } edits

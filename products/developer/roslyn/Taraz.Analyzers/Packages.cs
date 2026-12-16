@@ -351,6 +351,13 @@ internal sealed class Mappers(Host host) {
             from name in new[] { attribute.Option(option).Value }.OfType<string>()
             select (Name: name, Mapping: mapping, Attribute: attribute)).ToLookup(static row => row.Name, static row => (row.Mapping, row.Attribute), StringComparer.Ordinal);
 
+    internal bool Maps(IMethodSymbol projection, ISymbol first)
+        => (Marked(projection, _named)?.ConstructorArguments is [{ Value: string named }] ? named : projection.Name) is var name
+        && _usesByName.GetOrAdd(projection.ContainingType, Uses)[name].All(use => Marked(use.Mapping, Include) is null
+            && !use.Mapping.GetAttributes().Any(attribute => Same(attribute.AttributeClass, IgnoreSource)
+                && attribute.ConstructorArguments is [{ Value: string ignored }, ..]
+                && string.Equals(first.Name, ignored, StringComparison.Ordinal)));
+
     private static bool WholeSource(IMethodSymbol implementation, IMethodSymbol mapping, AttributeData use)
         => implementation.Parameters is [{ Type: var accepts }]
         && mapping is { Parameters: [{ Type: var source }], ReturnType: INamedTypeSymbol target }

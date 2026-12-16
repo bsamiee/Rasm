@@ -51,8 +51,30 @@ public sealed class UnsetSentinelRule() : RuleSource(Descriptors.s_unsetSentinel
             .. Members(host.Compilation.GetSpecialType(SpecialType.System_Double), nameof(double.IsNaN), nameof(double.IsInfinity), "IsFinite")
                 .Where(static method => method.Parameters is [{ Type.SpecialType: SpecialType.System_Double }]),
         ];
-        ISymbol? Unset(Flow flow, IOperation value)
-            => flow.Origins(value).Select(Target).OfType<ISymbol>().FirstOrDefault(member => sentinels.Contains(Declaration(member)));
+        ImmutableArray<ISymbol> validity = host.Members("M:Rhino.RhinoMath.IsValidDouble(System.Double)", "M:Rhino.RhinoMath.IsValidSingle(System.Single)");
+        ISymbol? Unset(Flow flow, IOperation value) {
+            ImmutableArray<IOperation> sources = flow.Origins(value);
+            bool Subject(IOperation read)
+                => (SameValue(Stripped(read), Stripped(value)) && flow.Definitions(Stripped(read)).SequenceEqual(flow.Definitions(Stripped(value))))
+                    || (sources is [var source] && flow.Origins(read) is [var tested] && source.Syntax == tested.Syntax);
+            bool Sentinel(IOperation other)
+                => flow.Origins(other) is [var origin] && Among(Target(origin), sdk.Unsets) && Same(origin.Type, Stripped(value).Type);
+            bool Valid(IOperation condition, bool outcome)
+                => Stripped(condition) switch {
+                    IInvocationOperation { Arguments: [var input] } call when outcome && Among(call.TargetMethod, validity)
+                        => Subject(input.Value) && Same(input.Parameter?.Type, Stripped(value).Type),
+                    IBinaryOperation { OperatorMethod: null, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
+                        when kind is BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals && outcome == (kind is BinaryOperatorKind.NotEquals)
+                        => (Subject(left) && Sentinel(right)) || (Subject(right) && Sentinel(left)),
+                    IIsPatternOperation { Value: var read, Pattern: var pattern } when Subject(read)
+                        => outcome == (pattern is INegatedPatternOperation)
+                            && (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern)
+                                is IConstantPatternOperation { Value: var literal } && Sentinel(literal),
+                    _ => false,
+                };
+            return sources.Select(Target).OfType<ISymbol>().FirstOrDefault(member => sentinels.Contains(Declaration(member))) is { } unset
+                && !flow.Guarded(value, Valid) ? unset : null;
+        }
 
         return sentinels.IsEmpty ? [] : [
             new Rule.Operation([OperationKind.Binary, OperationKind.Unary], (operation, analysis) => {
@@ -68,7 +90,7 @@ public sealed class UnsetSentinelRule() : RuleSource(Descriptors.s_unsetSentinel
                 };
                 foreach (Diagnostic finding in from value in operands
                     let flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)
-                    from unset in flow.Origins(value).Select(Target).OfType<ISymbol>().Where(member => Among(member, sdk.Unsets)).Take(1)
+                    from unset in Unset(flow, value) is { } member ? new[] { member } : []
                     select Diagnostic.Create(Descriptors.s_unsetSentinel, value.Syntax.GetLocation(), operation.Syntax, Label(unset), "an ordinary number"))
                     analysis.ReportDiagnostic(finding);
             }),
@@ -90,6 +112,7 @@ public sealed class UntestedResultRule() : RuleSource(Descriptors.s_untestedResu
             (sdk.MissingIndexes, Failure.Missing),
             (sdk.Collapses, Failure.Negative),
         ];
+        INamedTypeSymbol? notNull = host.Type("T:System.Diagnostics.CodeAnalysis.NotNullAttribute");
         return from family in families
                where !family.Members.IsEmpty
                select new Rule.Call(family.Members, (found, analysis) => {
@@ -97,7 +120,7 @@ public sealed class UntestedResultRule() : RuleSource(Descriptors.s_untestedResu
                        && (family.Failure is not Failure.Null || call.TargetMethod.ReturnNullableAnnotation is NullableAnnotation.None
                            || call.SemanticModel?.GetNullableContext(call.Syntax.SpanStart).WarningsEnabled() is not true))
                        foreach (Diagnostic finding in
-                           from use in Uses(call, family.Failure, () => host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                           from use in Uses(call, family.Failure, notNull, () => host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken))
                            select Diagnostic.Create(Descriptors.s_untestedResult, use.Syntax.GetLocation(), Label(call.TargetMethod), use.Syntax, family.Failure switch {
                                Failure.Null => "null",
                                Failure.Empty => "an empty array",
@@ -110,24 +133,29 @@ public sealed class UntestedResultRule() : RuleSource(Descriptors.s_untestedResu
 
     private enum Failure { Null, Empty, Missing, Negative }
 
-    private static IEnumerable<IOperation> Uses(IInvocationOperation call, Failure failure, Func<Flow> open)
+    private static IEnumerable<IOperation> Uses(IInvocationOperation call, Failure failure, INamedTypeSymbol? notNull, Func<Flow> open)
         => Read(call, failure) is { } direct ? [direct]
             : Consumer(call) is IVariableInitializerOperation or ISimpleAssignmentOperation
-                ? Uses(call, failure, open())
+                ? Uses(call, failure, notNull, open())
                 : [];
 
-    private static IEnumerable<IOperation> Uses(IInvocationOperation call, Failure failure, Flow flow)
-        => from value in Reached<IOperation>([call], held => Consumer(held) switch {
-            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declaration } => flow.Reads(declaration),
-            ISimpleAssignmentOperation { Target: ILocalReferenceOperation } assignment => flow.Reads(assignment),
-            _ => [],
-        })
-        where Variable(value) is not null
-        from use in Read(value, failure) is { } read ? new[] { read } : []
-        let definitions = flow.Definitions(value)
-        where !flow.Guarded(value, (condition, outcome) => Tested(condition, outcome, failure,
-            subject => SameValue(Stripped(subject), value) && flow.Definitions(Stripped(subject)).SequenceEqual(definitions)))
-        select use;
+    private static IEnumerable<IOperation> Uses(IInvocationOperation call, Failure failure, INamedTypeSymbol? notNull, Flow flow) {
+        bool Protected(IOperation value) {
+            bool SameResult(IOperation subject)
+                => (SameValue(Stripped(subject), value) && flow.Definitions(Stripped(subject)).SequenceEqual(flow.Definitions(value)))
+                || (flow.Origins(subject) is [var source] && source.Syntax == call.Syntax && flow.Origins(value) is [var result] && result.Syntax == call.Syntax);
+            return flow.Guarded(value, (condition, outcome) => Tested(condition, outcome, failure, SameResult))
+                || (failure is Failure.Null && notNull is not null
+                    && flow.Before(value, held => held is IInvocationOperation guard
+                        && guard.Arguments.Any(argument => argument.Parameter is { RefKind: RefKind.None } parameter
+                            && Marked(parameter, notNull) is not null && SameResult(argument.Value))) is ({ IsEmpty: false }, false));
+        }
+
+        return from value in HostFlow.Copies(flow, call)
+               where Variable(value) is not null
+               from use in Read(value, failure) is { } read && !Protected(value) ? new[] { read } : []
+               select use;
+    }
 
     private static IOperation? Read(IOperation value, Failure failure)
         => (Consumer(value), failure) switch {
@@ -239,6 +267,24 @@ public sealed class IgnoredArgumentRule() : RuleSource(Descriptors.s_ignoredArgu
                     .SelectMany(write => flow.Origins(write.Value)),
             ];
 
+        IEnumerable<IInvocationOperation> Scheduled(Flow flow, IInvocationOperation launch)
+            => from argument in launch.Arguments
+               where argument.Parameter?.Type.TypeKind is TypeKind.Delegate
+               from task in flow.Origins(argument.Value).OfType<IAnonymousFunctionOperation>()
+               from call in task.Body.Descendants(static child => child is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).OfType<IInvocationOperation>()
+               where producers.Contains(Declaration(call.TargetMethod))
+               select call;
+
+        bool Competes(Flow flow, IInvocationOperation site, IObjectCreationOperation storage, ISymbol request) {
+            bool Writes(IOperation held)
+                => held is IInvocationOperation launch && Among(launch.TargetMethod, sdk.Backgrounds)
+                    && Scheduled(flow, launch).Any(call => call.Arguments.Any(argument =>
+                        flow.Origins(argument.Value) is [var source] && source.Syntax == storage.Syntax));
+            bool Joined(IOperation held) => held is IAwaitOperation wait && flow.Origins(wait.Operation) is [var task] && Writes(task);
+            return Values(flow, site, storage, request).Any(static value => value.ConstantValue is { HasValue: true, Value: true })
+                && flow.Before(site, held => held.Syntax == storage.Syntax || Writes(held) || Joined(held)).Nearest.Any(Writes);
+        }
+
         INamedTypeSymbol? cancellation = host.Type(typeof(CancellationToken));
         bool Observed(IOperation value)
             => value switch {
@@ -249,6 +295,21 @@ public sealed class IgnoredArgumentRule() : RuleSource(Descriptors.s_ignoredArgu
             };
 
         return [
+            new Rule.Call([.. producers, .. sdk.Backgrounds], (found, analysis) => {
+                if (found is IInvocationOperation site && host.Flow(site, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow)
+                    foreach (Diagnostic finding in
+                        from call in producers.Contains(Declaration(site.TargetMethod)) ? [site] : Scheduled(flow, site)
+                        from argument in call.Arguments
+                        from row in sdk.Requested
+                        from request in row.Requests
+                        where request.ContainingType is { } owner && Derives(argument.Parameter?.Type, owner)
+                            && flow.Origins(argument.Value) is [IObjectCreationOperation storage]
+                            && !site.Syntax.Span.Contains(storage.Syntax.Span) && Competes(flow, site, storage, request)
+                        group argument by call into shared
+                        select Diagnostic.Create(Descriptors.s_ignoredArgument, shared.Key.Syntax.GetLocation(), Label(shared.Key.TargetMethod),
+                            shared.First().Value.Syntax, "each concurrent operation has its own report storage"))
+                        analysis.ReportDiagnostic(finding);
+            }),
             new Rule.Call(inline, static (found, analysis) => {
                 if (found is IInvocationOperation call && Argument(call, call.TargetMethod.Parameters.Length - 1) is {
                     ConstantValue: not { HasValue: true, Value: false },
@@ -403,11 +464,7 @@ public sealed class StaleComponentIndexRule() : RuleSource(Descriptors.s_staleCo
                     && host.Flow(before, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     && Documents.Identity(flow, original) is { IsEmpty: false } owner)
                     foreach (Diagnostic finding in
-                        from value in Reached<IOperation>([before], value => Consumer(value) switch {
-                            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declaration } => flow.Reads(declaration),
-                            ISimpleAssignmentOperation { Target: ILocalReferenceOperation } assignment => flow.Reads(assignment),
-                            _ => [],
-                        })
+                        from value in HostFlow.Copies(flow, before)
                         let consumer = Consumer(value)
                         from use in consumer is IArgumentOperation { Parent: IPropertyReferenceOperation {
                             Property.IsIndexer: true, Instance: IPropertyReferenceOperation { Instance: { } current } list,

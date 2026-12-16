@@ -15,7 +15,7 @@ public sealed class ValueFactoryOverloadRule() : RuleSource(Descriptors.s_valueF
 
     private static IEnumerable<Diagnostic> Overloads(INamedTypeSymbol owner)
         => from named in owner.GetMembers().OfType<IMethodSymbol>()
-               .Where(static method => !method.TypeParameters.IsEmpty && !method.IsImplicitlyDeclared && !method.IsOverride && method.ExplicitInterfaceImplementations.IsEmpty)
+               .Where(static method => !method.IsImplicitlyDeclared && !method.IsOverride && method.ExplicitInterfaceImplementations.IsEmpty)
                .GroupBy(static method => method.Name, StringComparer.Ordinal)
            where named.Skip(1).Any()
            let set = named.Where(static method => !Contracted(method)).ToImmutableArray()
@@ -23,7 +23,7 @@ public sealed class ValueFactoryOverloadRule() : RuleSource(Descriptors.s_valueF
            from value in set
            from pair in (
                from held in value.Parameters
-               from type in held is { RefKind: RefKind.None or RefKind.In, Type: ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } generic } ? [generic] : Enumerable.Empty<ITypeParameterSymbol>()
+               from type in held is { RefKind: RefKind.None or RefKind.In, Type: ITypeParameterSymbol generic } ? [generic] : Enumerable.Empty<ITypeParameterSymbol>()
                where value.Parameters.Any(other => !SymbolEqualityComparer.Default.Equals(other, held) && Delegates(other, type))
                from factory in set
                where value.IsStatic == factory.IsStatic && value.Arity == factory.Arity && value.Parameters.Length == factory.Parameters.Length
@@ -32,22 +32,37 @@ public sealed class ValueFactoryOverloadRule() : RuleSource(Descriptors.s_valueF
                        Type: INamedTypeSymbol {
                            DelegateInvokeMethod: {
                                Parameters.IsEmpty: true, ReturnsByRef: false, ReturnsByRefReadonly: false,
-                               ReturnType: ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Method } made,
+                               ReturnType: ITypeParameterSymbol made,
                            },
                        },
                    }
-                   && made.Ordinal == type.Ordinal
+                   && SameSlot(type, made) && held.RefKind == factory.Parameters[held.Ordinal].RefKind
+                   && held.ScopedKind == factory.Parameters[held.Ordinal].ScopedKind && held.IsOptional == factory.Parameters[held.Ordinal].IsOptional
+                   && held.Type.NullableAnnotation == made.NullableAnnotation
                    && factory.Parameters.Any(other => other.Ordinal != held.Ordinal && Delegates(other, made))
                    && value.RefKind == factory.RefKind
-                   && factory.Construct([.. value.TypeParameters]) is var substituted
-                   && SymbolEqualityComparer.IncludeNullability.Equals(value.ReturnType, substituted.ReturnType)
-                   && value.Parameters.Zip(substituted.Parameters, (left, right) => left.Ordinal == held.Ordinal
+                   && Equivalent(value.ReturnType, factory.ReturnType)
+                   && value.Parameters.Zip(factory.Parameters, (left, right) => left.Ordinal == held.Ordinal
                        || (left.RefKind == right.RefKind && left.ScopedKind == right.ScopedKind && left.IsParams == right.IsParams
                            && left.IsOptional == right.IsOptional && left.HasExplicitDefaultValue == right.HasExplicitDefaultValue
                            && (!left.HasExplicitDefaultValue || Equals(left.ExplicitDefaultValue, right.ExplicitDefaultValue))
-                           && SymbolEqualityComparer.IncludeNullability.Equals(left.Type, right.Type))).All(static same => same)
+                           && Equivalent(left.Type, right.Type))).All(static same => same)
                select (Held: held, Made: factory.Parameters[held.Ordinal], Factory: factory)).Take(1)
            select Diagnostic.Create(Descriptors.s_valueFactoryOverload, value.Locations[0], [pair.Factory.Locations[0]], Label(value), pair.Held.Name, pair.Made.Name);
+
+    private static bool SameSlot(ITypeParameterSymbol left, ITypeParameterSymbol right)
+        => SymbolEqualityComparer.Default.Equals(left, right)
+        || (left.TypeParameterKind is TypeParameterKind.Method && right.TypeParameterKind is TypeParameterKind.Method && left.Ordinal == right.Ordinal);
+
+    private static bool Equivalent(ITypeSymbol left, ITypeSymbol right)
+        => left.NullableAnnotation == right.NullableAnnotation && (left, right) switch {
+            (ITypeParameterSymbol first, ITypeParameterSymbol second) => SameSlot(first, second),
+            (IArrayTypeSymbol first, IArrayTypeSymbol second) => first.Rank == second.Rank && Equivalent(first.ElementType, second.ElementType),
+            (INamedTypeSymbol first, INamedTypeSymbol second) when Same(first, second)
+                => (first.ContainingType is null || (second.ContainingType is { } owner && Equivalent(first.ContainingType, owner)))
+                && first.TypeArguments.Zip(second.TypeArguments, Equivalent).All(static same => same),
+            _ => SymbolEqualityComparer.IncludeNullability.Equals(left, right),
+        };
 
     private static bool Delegates(IParameterSymbol parameter, ITypeParameterSymbol held)
         => parameter.Type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke }
@@ -124,7 +139,6 @@ public sealed class FuncEquivalentDelegateRule() : RuleSource(Descriptors.s_func
             && !(invoke is { ReturnsVoid: true, Parameters: [var sender, var payload] } && Same(sender.Type, _root) && _arguments is not null && Derives(payload.Type, _arguments))
             && _system.GetTypeMembers(invoke.ReturnsVoid ? nameof(Action) : nameof(Func<>), invoke.Parameters.Length + (invoke.ReturnsVoid ? 0 : 1)) is [var generic]
             && invoke.Parameters.Select(static parameter => parameter.Type).ToImmutableArray() is var inputs
-            && inputs.ToImmutableHashSet<ITypeSymbol>(SymbolEqualityComparer.Default).Count == inputs.Length
             && (invoke.ReturnsVoid ? inputs : inputs.Add(invoke.ReturnType)).Zip(generic.TypeParameters, Supported).All(static supported => supported);
 
         private static bool Supported(ITypeSymbol type, ITypeParameterSymbol slot)

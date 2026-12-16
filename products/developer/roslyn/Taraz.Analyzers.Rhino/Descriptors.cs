@@ -140,8 +140,8 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_ignoredArgument = Rule(
         "TRZ2036", RhinoCommon,
         "Supply inputs the selected SDK operation uses",
-        "`{0}` ignores `{1}` unless {2}",
-        "The inline mesh reduction overload ignores its threading flag. The options overload observes cancellation and progress in unthreaded mode. Explicit rail parameters require the legacy sweeper. Mesh reports require their request flags when the operation runs.");
+        "`{0}` cannot use `{1}` reliably unless {2}",
+        "The inline mesh reduction overload ignores its threading flag. The options overload observes cancellation and progress in unthreaded mode. Explicit rail parameters require the legacy sweeper. Request mesh reports before the call and give concurrent operations separate output storage.");
 
     internal static readonly DiagnosticDescriptor s_literalTolerance = Rule(
         "TRZ2037", RhinoCommon,
@@ -230,7 +230,7 @@ internal static class Descriptors {
         "TRZ2201", Eto,
         "Keep shared drawing resources alive",
         "`{0}` can release the shared instance from `{1}`, leave disposal to its owner",
-        "Eto caches fonts, brushes, pens, cursors and icons. The two-argument Grasshopper Sans and Mono factories also share fonts. Dispose resources you own. Remove a release automatically only when every reaching resource is shared and the edit preserves acquisition.",
+        "Eto caches fonts, brushes, pens, cursors and icons. The two-argument Grasshopper Sans and Mono factories also share fonts. The render pipeline owns the CPU channel of a post effect. Remove a release automatically only when every reaching resource is shared and the edit preserves acquisition.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_backgroundControl = Rule(

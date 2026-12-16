@@ -78,7 +78,7 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
     [Theory]
     [MemberData(nameof(SharedResources))]
     public Task DroppingUsingPreservesAcquisitionAndTheSurroundingOwnedLifetime(string factory)
-        => VerifyCodeFixAsync($"""
+        => VerifyCodeFixAsync($$"""
         using Eto.Drawing;
         using Eto.Forms;
         using Grasshopper2.Eto.Drawing;
@@ -92,7 +92,7 @@ public sealed class CachedInstanceTests : CSharpCodeFixVerifier<CachedInstanceRu
             }
         }
         """,
-        $"""
+        $$"""
         using Eto.Drawing;
         using Eto.Forms;
         using Grasshopper2.Eto.Drawing;

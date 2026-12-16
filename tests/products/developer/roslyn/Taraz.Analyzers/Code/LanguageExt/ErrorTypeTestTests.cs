@@ -25,6 +25,26 @@ public sealed class ErrorTypeTestTests : CSharpAnalyzerVerifier<ErrorTypeTestRul
         """);
 
     [Fact]
+    public Task IgnoresARuntimeTypeReadOnlyAsText() => VerifyAnalyzerAsync(
+        """
+        using LanguageExt.Common;
+
+        internal static class Tagged {
+            internal static string Tag(Error error) => error.GetType().ToString();
+        }
+        """);
+
+    [Fact]
+    public Task IgnoresATypedHeadWhenThePatternPinsCountToOne() => VerifyAnalyzerAsync(
+        """
+        using LanguageExt.Common;
+
+        internal static class Sole {
+            internal static Expected? Single(Error error) => error is { Count: 1, Head: Expected expected } ? expected : null;
+        }
+        """);
+
+    [Fact]
     public Task IgnoresTypeTestsOnLeavesTheErrorIteratesAndReportsThemOnAnotherSequence() => VerifyAnalyzerAsync(
         """
         using System.Linq;

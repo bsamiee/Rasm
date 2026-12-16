@@ -65,7 +65,7 @@ public sealed class MemberPathMappingTests : CSharpAnalyzerVerifier<MemberPathMa
 
             [Mapper(AutoUserMappings = false, RequiredMappingStrategy = RequiredMappingStrategy.Target)]
             internal static partial class IgnoredBranch {
-                [MapperIgnoreSource(nameof(Entry.Required))]
+                [MapperIgnoreSource(nameof(Entry.Required), Justification = "Only the explicit conversion may read this branch.")]
                 [MapPropertyFromSource(nameof(Row.Text), Use = nameof(Extract))]
                 internal static partial Row Project(Entry source);
 

@@ -160,14 +160,14 @@ public sealed class FallbackCatchAllTests : CSharpAnalyzerVerifier<CatchAllArmRu
         """
         using System.Runtime.CompilerServices;
 
-        internal enum Phase { Start, Ready, Complete, Finished = Complete }
+        internal enum ProgressStage { Start, Ready, Complete, Finished = Complete }
 
         internal static class Progress {
-            internal static int Code(Phase phase) => phase switch { Phase.Start => 0, Phase.Ready => 1, {|TRZ3004:_ => 2|} };
-            internal static string Caption(Phase phase) =>
-                Describe(phase == Phase.Start ? 0 : phase == Phase.Ready ? 1 : 2);
+            internal static int Code(ProgressStage phase) => phase switch { ProgressStage.Start => 0, ProgressStage.Ready => 1, {|#0:_ => 2|} };
+            internal static string Caption(ProgressStage phase) =>
+                Describe(phase == ProgressStage.Start ? 0 : phase == ProgressStage.Ready ? 1 : 2);
 
             private static string Describe(int code, [CallerArgumentExpression(nameof(code))] string text = "") => text;
         }
-        """);
+        """, Diagnostic("TRZ3004").WithLocation(0).WithArguments("ProgressStage", "`ProgressStage.Complete`"));
 }

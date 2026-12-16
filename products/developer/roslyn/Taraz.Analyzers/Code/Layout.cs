@@ -45,11 +45,21 @@ public sealed class ArrowPlacementRule() : RuleSource(Descriptors.s_arrowPlaceme
             (false, { } step, { Length: > 0 }) => [(arrow, breaking + indent + step), (first, " ")],
             _ => [],
         };
+        IEnumerable<(SyntaxToken Token, string Whitespace)> Continuations(string step)
+            => from token in clause.Expression.DescendantTokens().Skip(1)
+               let start = token.GetPreviousToken().Span.End
+               let previous = text.Lines.GetLineFromPosition(start)
+               let current = text.Lines.GetLineFromPosition(token.SpanStart)
+               where current.LineNumber > previous.LineNumber
+               let whitespace = text.ToString(TextSpan.FromBounds(start, token.SpanStart))
+               where string.IsNullOrWhiteSpace(whitespace)
+               select (token, whitespace.Insert(current.Start - start, step));
         if (!placed && end.IsKind(SyntaxKind.SemicolonToken) && analysis.SemanticModel.GetDeclaredSymbol(declaration, analysis.CancellationToken) is { } declared)
             analysis.ReportDiagnostic(Descriptors.s_arrowPlacement.With(
                 arrow.GetLocation(), analysis.SemanticModel,
                 [
-                    .. gaps.Where(gap => !string.Equals(text.ToString(TextSpan.FromBounds(gap.Token.GetPreviousToken().Span.End, gap.Token.SpanStart)), gap.Whitespace, StringComparison.Ordinal))
+                    .. gaps.Concat(!gaps.IsEmpty && joined is false && body == head.LineNumber && unit is not null ? Continuations(unit) : [])
+                        .Where(gap => !string.Equals(text.ToString(TextSpan.FromBounds(gap.Token.GetPreviousToken().Span.End, gap.Token.SpanStart)), gap.Whitespace, StringComparison.Ordinal))
                         .Select(static gap => Edits.Space(gap.Token, gap.Whitespace)),
                 ],
                 analysis.CancellationToken, Label(Member(declared))));

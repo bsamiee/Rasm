@@ -29,7 +29,7 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
               where CatchesAll(arm.Pattern, arm.Guard) || (arm is { Guard: null, Pattern: INegatedPatternOperation { Pattern: var excluded } } && Constants(excluded).Any())
               where unnamed.IsEmpty
                   ? !(Stripped(arm.Value) is IThrowOperation && Decoded(switched.Value, host, analysis))
-                  : (Sourced(subject) || Single(unnamed)) && !Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol)
+                  : (Sourced(subject) || unnamed.Length is 1) && !Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol)
               select unnamed.IsEmpty
                   ? Descriptors.s_coveredCatchAll.With(arm.Syntax.GetLocation(), model, [Edits.Remove(arm.Syntax, analysis.CancellationToken)], analysis.CancellationToken, subject.Name)
                   : Diagnostic.Create(Descriptors.s_fallbackCatchAll, arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))
@@ -50,9 +50,8 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
         => type is INamedTypeSymbol { TypeKind: TypeKind.Enum } subject && Marked(subject, flags) is null ? subject : null;
 
     private static ImmutableArray<IFieldSymbol> Unnamed(INamedTypeSymbol subject, ImmutableHashSet<object?> named)
-        => [.. subject.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue && !named.Contains(member.ConstantValue))];
-
-    private static bool Single(ImmutableArray<IFieldSymbol> unnamed) => unnamed is [var first, ..] && unnamed.All(member => Equals(member.ConstantValue, first.ConstantValue));
+        => [.. subject.GetMembers().OfType<IFieldSymbol>().Where(member => member.HasConstantValue && !named.Contains(member.ConstantValue))
+            .GroupBy(static member => member.ConstantValue).Select(static aliases => aliases.First())];
 
     private static string Listed(INamedTypeSymbol subject, ImmutableArray<IFieldSymbol> unnamed) => string.Join(", ", unnamed.Select(member => $"`{subject.Name}.{member.Name}`"));
 
@@ -72,7 +71,7 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
         && Chain(top, link => Successor(link) is IConditionalOperation next && Retests(next.Condition, opened) ? next : null).ToImmutableArray() is var links
         && Successor(links[^1]) is { } fallback
         && Unnamed(subject, [.. links.SelectMany(static link => Opened(link.Condition) is (_, var named) ? named : [])]) is { IsEmpty: false } unnamed
-        && (Single(unnamed) || (links.Length >= 2 && Sourced(subject)))
+        && (unnamed.Length is 1 || (links.Length >= 2 && Sourced(subject)))
         && !Projects(fallback, opened)
             ? (subject, fallback, unnamed)
             : null;

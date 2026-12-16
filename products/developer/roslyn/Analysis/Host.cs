@@ -89,7 +89,7 @@ internal sealed class Host(Compilation compilation, AnalyzerOptions options, Imm
         return [
             .. Resolved($"T:{id[2..dot]}").OfType<INamedTypeSymbol>()
                 .SelectMany(static owner => owner.GetTypeMembers().Where(static nested => nested.IsExtension).Prepend(owner))
-                .SelectMany(owner => owner.GetMembers(name)).OfType<IMethodSymbol>(),
+                .SelectMany(owner => owner.GetMembers(name)).Where(static member => member is IMethodSymbol or IPropertySymbol),
         ];
     }
 

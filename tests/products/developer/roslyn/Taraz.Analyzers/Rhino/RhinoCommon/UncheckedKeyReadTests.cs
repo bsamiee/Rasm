@@ -36,7 +36,7 @@ public sealed class UncheckedKeyReadTests : CSharpAnalyzerVerifier<UncheckedKeyR
 
         internal static class Preferences {
             internal static PersistentSettings? Panel(PersistentSettings settings, string name)
-                => settings.ContainsKey(name) ? {|TRZ2032:settings.GetChild(name)|} : null;
+                => settings.TryGetString(name, out _) ? {|TRZ2032:settings.GetChild(name)|} : null;
 
             internal static string? Title(PersistentSettings settings, string name)
                 => settings.TryGetChild(name, out _) ? {|TRZ2032:settings.GetString(name)|} : null;

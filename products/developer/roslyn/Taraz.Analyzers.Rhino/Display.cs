@@ -9,6 +9,36 @@ namespace Taraz.Analyzers.Rhino;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class HostFlow {
+    internal static (IOperation Value, bool Active)? UndoState(IOperation condition, bool outcome)
+        => Stripped(condition) switch {
+            IBinaryOperation { OperatorMethod: null, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right }
+                => (left.ConstantValue.Value, kind, right.ConstantValue.Value) switch {
+                    (_, BinaryOperatorKind.Equals or BinaryOperatorKind.LessThanOrEqual, 0u or 0)
+                        or (_, BinaryOperatorKind.LessThan, 1u or 1) => (left, !outcome),
+                    (_, BinaryOperatorKind.NotEquals or BinaryOperatorKind.GreaterThan, 0u or 0)
+                        or (_, BinaryOperatorKind.GreaterThanOrEqual, 1u or 1) => (left, outcome),
+                    (0u or 0, BinaryOperatorKind.Equals or BinaryOperatorKind.GreaterThanOrEqual, _)
+                        or (1u or 1, BinaryOperatorKind.GreaterThan, _) => (right, !outcome),
+                    (0u or 0, BinaryOperatorKind.NotEquals or BinaryOperatorKind.LessThan, _)
+                        or (1u or 1, BinaryOperatorKind.LessThanOrEqual, _) => (right, outcome),
+                    _ => null,
+                },
+            IIsPatternOperation { Value: var tested, Pattern: var pattern }
+                when (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern)
+                    is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: 0u or 0 } }
+                => (tested, outcome == (pattern is INegatedPatternOperation)),
+            _ => null,
+        };
+
+    internal static IEnumerable<IOperation> Copies(Flow flow, IOperation source)
+        => Reached([source], value => Consumer(value) switch {
+            IVariableInitializerOperation { Parent: IVariableDeclaratorOperation declaration } => flow.Reads(declaration),
+            ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation } assignment when assignment.Value == value || Stripped(assignment.Value) == value
+                => flow.Reads(assignment),
+            _ when value is IArgumentOperation { Parameter.RefKind: RefKind.Out } => flow.Reads(value),
+            _ => [],
+        });
+
     internal static bool SameOrigin(Flow flow, IOperation? first, IOperation? second, Func<IPropertySymbol, bool> stable) {
         static IOperation? ReceiverOf(IOperation held)
             => held is IConditionalAccessInstanceOperation ? Ancestor<IConditionalAccessOperation>(held, static _ => true)?.Operation : null;
@@ -72,25 +102,37 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
         static bool SameReceiver(Flow flow, IOperation? left, IOperation? right)
             => HostFlow.SameOrigin(flow, left, right, static property => !Sourced(property));
 
-        static bool Restores(Flow flow, ISimpleAssignmentOperation open, IPropertyReferenceOperation property, ISimpleAssignmentOperation write)
-            => write.Target is IPropertyReferenceOperation target && Same(property.Property, target.Property)
-            && SameReceiver(flow, property.Instance, target.Instance) && flow.Origins(write.Value) is { IsEmpty: false } origins
-            && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: true }
-                || (origin is IPropertyReferenceOperation saved && Same(property.Property, saved.Property) && SameReceiver(flow, property.Instance, saved.Instance)
-                    && flow.Before(open, held => held.Syntax == saved.Syntax) is ({ IsEmpty: false }, false)));
+        static bool Restores(Flow flow, ISimpleAssignmentOperation open, IPropertyReferenceOperation property, ISimpleAssignmentOperation write) {
+            bool Matches(IOperation value) => value is IPropertyReferenceOperation read && Same(property.Property, read.Property)
+                && SameReceiver(flow, property.Instance, read.Instance);
+            return Matches(write.Target) && flow.Origins(write.Value) is { IsEmpty: false } origins
+                && origins.All(origin => origin.ConstantValue is { HasValue: true, Value: true }
+                    ? flow.Guarded(open, (condition, enabled) => enabled && Matches(condition))
+                    : Matches(origin) && flow.Before(open, held => held.Syntax == origin.Syntax) is ({ IsEmpty: false }, false));
+        }
 
         bool Leaks(Flow flow, IOperation open, ISymbol close) {
+            bool undo = open is IInvocationOperation record && Among(record.TargetMethod, sdk.UndoRecords);
+            bool Serial(IOperation value) => flow.Origins(value) is [var source] && source.Syntax == open.Syntax;
+            bool Rejected(IOperation condition, bool outcome)
+                => HostFlow.UndoState(condition, outcome) is (var value, false) && Serial(value);
+            bool Nested(IOperation held)
+                => open is IInvocationOperation start && held is IInvocationOperation next
+                    && sdk.Closes.TryGetValue(Declaration(next.TargetMethod), out ISymbol? release) && Same(close, release)
+                    && SameReceiver(flow, start.Instance, next.Instance);
             bool Closed(IOperation held)
                 => (open, held) switch {
                     (ISimpleAssignmentOperation { Target: IPropertyReferenceOperation property } assignment, ISimpleAssignmentOperation write)
                         => Restores(flow, assignment, property, write),
                     (IInvocationOperation start, IInvocationOperation end) when Same(end.TargetMethod, close)
                         => SameReceiver(flow, start.Instance, end.Instance)
-                        && (!Among(start.TargetMethod, sdk.UndoRecords) || (Argument(end, 0) is { } serial && flow.Origins(serial) is [var source] && source.Syntax == open.Syntax)),
+                        && (!undo || (Argument(end, 0) is { } serial && Serial(serial))),
                     _ => false,
                 };
 
-            return Among(close.ContainingType, sdk.Streams) ? flow.Exits(open, Closed) : flow.Escapes(open, Closed);
+            return undo ? flow.Escapes(open, Closed, rejected: Rejected)
+                : Among(close.ContainingType, sdk.Streams) ? flow.Exits(open, Closed, Nested)
+                : flow.Escapes(open, Closed, open is IInvocationOperation ? Nested : null);
         }
 
         bool Deferred(IOperation found, ISymbol close)

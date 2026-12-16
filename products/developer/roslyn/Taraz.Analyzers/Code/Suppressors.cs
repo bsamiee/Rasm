@@ -20,7 +20,9 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.s_n
         && declared switch {
             INamedTypeSymbol nested when rule.Equals(Descriptors.s_nestedUnionCase)
                 => ((Derives(nested, owner) || nested.AllInterfaces.Any(face => Same(face, owner))) && (owner.IsClosed || generated.RegularUnion(owner)
-                    || owner.GetMembers().Any(static member => member.IsAbstract && member.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal)))
+                    || owner.GetMembers().Any(static member => member.IsAbstract && member.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal)
+                    || (owner.IsAbstract && owner.InstanceConstructors.All(constructor => constructor.DeclaredAccessibility is Accessibility.Private
+                        || (constructor is { IsImplicitlyDeclared: true, Parameters: [{ Type: INamedTypeSymbol copied }] } && Same(copied, owner))))))
                 || (generated.AdHoc is { } adHoc && generated.Closed(owner)?.AttributeClass is { } mark && Derives(mark, adHoc) && Among(nested, generated.Cases(owner))),
             { IsStatic: true } member when rule.Equals(Descriptors.s_staticContract) => member switch {
                 IMethodSymbol method => method.ExplicitInterfaceImplementations.Any(static contract => contract.IsAbstract),

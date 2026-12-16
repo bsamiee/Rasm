@@ -80,7 +80,7 @@ public sealed class MeshesShadedRule() : RuleSource(Descriptors.s_meshesShaded) 
         ImmutableArray<ISymbol> single = host.Members("M:Rhino.Display.DisplayPipeline.DrawMeshShaded(Rhino.Geometry.Mesh,Rhino.Display.GrasshopperDisplayMaterial)");
         ISymbol? batch = host.Members(
             "M:Rhino.Display.DisplayPipeline.DrawMeshesShaded(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh},Rhino.Display.GrasshopperDisplayMaterial)").FirstOrDefault();
-        ImmutableArray<ISymbol> repeats = host.Members("M:System.Linq.Enumerable.Repeat\x60\x601(\x60\x600,System.Int32)");
+        ImmutableArray<ISymbol> repeats = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Repeat)}");
 
         return batch is null || single.IsEmpty ? [] : [
             new Rule.Operation([OperationKind.Loop], (found, analysis) => {
@@ -123,19 +123,21 @@ public sealed class VectorAngleRule() : RuleSource(Descriptors.s_vectorAngle) {
             .OfType<IMethodSymbol>().FirstOrDefault();
 
         return angle is null || unitize.IsEmpty || acos.IsEmpty || clamp.IsEmpty || dot.IsEmpty || unset.IsEmpty ? [] : [
-            new Rule.Operation([OperationKind.Return], (found, analysis) => {
-                if (found is not IReturnOperation { Parent: IBlockOperation body, ReturnedValue: { } returned, SemanticModel: { } model } result) return;
-                IOperation? formula = body.Operations switch {
-                    [_, _, var end] when end == result => returned,
+            new Rule.Operation([OperationKind.Conditional], (found, analysis) => {
+                if (found is not IConditionalOperation { SemanticModel: { } model } formula
+                    || Ancestor<IBlockOperation>(formula, static _ => true) is not { } body) return;
+                bool returned = body.Operations switch {
+                    [_, _, IReturnOperation { ReturnedValue: var value }] => value == formula,
                     [_, _, IVariableDeclarationGroupOperation { Declarations: [{ Declarators: [{ Symbol: { RefKind: RefKind.None } local, Initializer: null }], Initializer: null }] },
-                        IExpressionStatementOperation { Operation: ISimpleAssignmentOperation { IsRef: false, Target: var stored, Value: var value } }, var end]
-                        when end == result && Same(Variable(Stripped(stored)), local) && Same(Variable(Stripped(returned)), local) => value,
-                    _ => null,
+                        IExpressionStatementOperation { Operation: ISimpleAssignmentOperation { IsRef: false, Target: var stored, Value: var value } },
+                        IReturnOperation { ReturnedValue: { } result }]
+                        => value == formula && Same(Variable(Stripped(stored)), local) && Same(Variable(Stripped(result)), local),
+                    _ => false,
                 };
-                if (formula is null
+                if (!returned
                     || Copied(body.Operations[0], angle.ContainingType) is not { } first || Copied(body.Operations[1], angle.ContainingType) is not { } second
                     || second.Value.DescendantsAndSelf().Any(held => Same(Variable(held), first.Local))
-                    || Stripped(formula) is not IConditionalOperation { Condition: IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd, OperatorMethod: null,
+                    || formula is not { Condition: IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd, OperatorMethod: null,
                         LeftOperand: IInvocationOperation { Instance: { } left } initFirst, RightOperand: IInvocationOperation { Instance: { } right } initSecond },
                         WhenTrue: IInvocationOperation arc, WhenFalse: { } failure }
                     || !Among(initFirst.TargetMethod, unitize) || !Same(Variable(Stripped(left)), first.Local)

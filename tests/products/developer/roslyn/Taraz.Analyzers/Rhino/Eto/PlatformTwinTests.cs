@@ -18,8 +18,8 @@ public sealed class PlatformTwinTests : CSharpAnalyzerVerifier<PlatformTwinRule>
                 Font shared = SystemFonts.Label();
                 Font alias = shared;
                 using Font owned = OsFonts.Label();
-                owned.WithResolutionIndependentText();
-                {|TRZ2203:alias|}.WithResolutionIndependentText();
+                owned.Style = "rhino-resolution-independent-text";
+                {|TRZ2203:alias|}.Style = "rhino-resolution-independent-text";
                 return canvas.MeasureString(shared, text);
             }
         }

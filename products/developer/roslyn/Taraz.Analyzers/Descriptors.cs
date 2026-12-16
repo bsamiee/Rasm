@@ -289,7 +289,7 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_funcEquivalentDelegate = Rule(
         "TRZ3017", Categories.CSharp,
         "Delegate restates a `Func` or `Action`, use the generic delegate",
-        "Delegate `{0}` restates a `Func` or `Action` signature, use the matching `Func` or `Action`, a delegate repeating a parameter type stays",
+        "Delegate `{0}` restates a `Func` or `Action` signature, use the matching `Func` or `Action`",
         "Use the runtime delegate when it can express the entire signature. Attributes, event contracts, constraints, optional parameters and unsupported type arguments require a declaration.");
 
     internal static readonly DiagnosticDescriptor s_mutableState = Rule(

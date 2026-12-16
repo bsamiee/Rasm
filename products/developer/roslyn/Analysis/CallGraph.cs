@@ -40,11 +40,12 @@ internal sealed class CallGraph(Host host) {
 
     // --- [QUERIES]
 
-    internal IEnumerable<(ISymbol Root, ImmutableArray<ISymbol> Bodies, SyntaxReference Site)> Reached(IEnumerable<ISymbol> roots, Func<ISymbol, bool> target, Func<ISymbol, bool> stops)
+    internal IEnumerable<(ISymbol Root, ImmutableArray<ISymbol> Bodies, SyntaxReference Site)> Reached(
+        IEnumerable<ISymbol> roots, Func<ISymbol, bool> target, Func<ISymbol, bool> stops, Func<SyntaxReference, bool>? skip = null)
         => from root in roots.Distinct(SymbolEqualityComparer.Default)
            from site in (
-               from body in Semantics.Reached([Node(root)], held => Leaving(held, stops).SelectMany(static edge => edge.Bodies), SymbolEqualityComparer.Default)
-               from edge in Leaving(body, stops)
+               from body in Semantics.Reached([Node(root)], held => Leaving(held, stops, skip).SelectMany(static edge => edge.Bodies), SymbolEqualityComparer.Default)
+               from edge in Leaving(body, stops, skip)
                where target(edge.Member)
                select edge).ToLookup(static edge => edge.Site)
            select (root, site.SelectMany(static edge => edge.Bodies).Distinct(SymbolEqualityComparer.Default).ToImmutableArray(), site.Key);
@@ -107,11 +108,12 @@ internal sealed class CallGraph(Host host) {
 
     private static ImmutableArray<ISymbol> Bodies(IMethodSymbol method) => Sourced(method) && FixedDispatch(method) ? [Node(method)] : [];
 
-    private IEnumerable<Edge> Leaving(ISymbol body, Func<ISymbol, bool> stops)
+    private IEnumerable<Edge> Leaving(ISymbol body, Func<ISymbol, bool> stops, Func<SyntaxReference, bool>? skip)
         => stops(body)
             ? []
             : Edges[body].Concat(body is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var made } ? Edges[Node(made)] : [])
-                .Where(edge => edge.Taker is not IEventSymbol && !stops(edge.Member) && (edge.Taker is null || !stops(edge.Taker)));
+                .Where(edge => edge.Taker is not IEventSymbol && !stops(edge.Member) && (edge.Taker is null || !stops(edge.Taker))
+                    && skip?.Invoke(edge.Site) is not true);
 
     // --- [EDGES]
 

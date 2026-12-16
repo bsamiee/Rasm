@@ -6,6 +6,7 @@ using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz.Analyzers.Rhino;
 
@@ -222,13 +223,15 @@ public sealed class MutatedInputRule() : RuleSource(Descriptors.s_mutatedInput) 
             "O:Grasshopper2.Components.IDataAccess.GetItem", "O:Grasshopper2.Components.IDataAccess.GetIPears", "O:Grasshopper2.Components.IDataAccess.GetPears",
             "O:Grasshopper2.Components.IDataAccess.GetItemWithTypeAssistant", "O:Grasshopper2.Components.IDataAccess.GetItemWithCurveAssistant",
             "O:Grasshopper2.Components.IDataAccess.GetItemWithSurfaceAssistant")).Select(Declaration).ToImmutableHashSet(SymbolEqualityComparer.Default);
-        ImmutableArray<ISymbol> views = host.Members(
-            "P:Grasshopper2.Data.IPear.Item", "P:Grasshopper2.Data.Pear`1.Item", "P:Grasshopper2.Data.ITwig.Item(System.Int32)", "P:Grasshopper2.Data.Twig`1.Item(System.Int32)",
+        ImmutableArray<ISymbol> views = host.Members([
+            "O:Grasshopper2.Data.IPear.Item", "O:Grasshopper2.Data.Pear`1.Item", "P:Grasshopper2.Data.ITwig.Item(System.Int32)", "P:Grasshopper2.Data.Twig`1.Item(System.Int32)",
             "P:Grasshopper2.Data.Twig`1.Items", "P:Grasshopper2.Data.Twig`1.NonNullItems", "P:Grasshopper2.Data.Twig`1.Pears", "P:Grasshopper2.Data.Twig`1.NonNullPears",
-            "P:Grasshopper2.Data.ITree.Twigs", "P:Grasshopper2.Data.ITree.Items", "P:Grasshopper2.Data.ITree.Pears", "P:Grasshopper2.Data.ITree.AllTwigs",
-            "P:Grasshopper2.Data.ITree.AllItems", "P:Grasshopper2.Data.ITree.NonNullItems", "P:Grasshopper2.Data.ITree.AllPears", "P:Grasshopper2.Data.ITree.NonNullPears",
+            .. from tree in ImmutableArray.Create("ITree", "Tree`1")
+               from view in ImmutableArray.Create("Twigs", "Items", "Pears", "AllTwigs", "AllItems", "NonNullItems", "AllPears", "NonNullPears")
+               select $"P:Grasshopper2.Data.{tree}.{view}",
             "O:Grasshopper2.Data.ITwig.ItemAt", "O:Grasshopper2.Data.ITwig.ToPearArray", "O:Grasshopper2.Data.Twig`1.ItemAt",
-            "O:Grasshopper2.Data.Twig`1.ToItemArray", "O:Grasshopper2.Data.Twig`1.ToPearArray");
+            "O:Grasshopper2.Data.Twig`1.ToItemArray", "O:Grasshopper2.Data.Twig`1.ToPearArray",
+        ]);
         IOperation? Forward(IOperation held)
             => held switch {
                 IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var items } } => items,
@@ -508,17 +511,33 @@ public sealed class SolveRule() : RuleSource(Descriptors.s_solveWrite, Descripto
             : [];
 
     private sealed record Solves(Host Host, CallGraph Graph, GrasshopperSdk Grasshopper, RhinoSdk Rhino) : Ledger {
+        private readonly ImmutableArray<ISymbol> _polls = Host.Members(
+            $"M:{typeof(CancellationToken).FullName}.{nameof(CancellationToken.ThrowIfCancellationRequested)}",
+            $"P:{typeof(CancellationToken).FullName}.{nameof(CancellationToken.IsCancellationRequested)}");
         private readonly INamedTypeSymbol? _token = Host.Type(typeof(CancellationToken));
+        private readonly ConcurrentBag<(ISymbol From, ISymbol? Into, SyntaxReference Site)> _uses = [];
         private readonly ConcurrentBag<(ISymbol Body, SyntaxReference Loop)> _loops = [];
 
         internal override ImmutableArray<OperationKind> Kinds { get; } = [.. CallGraph.s_kinds, OperationKind.Loop];
 
         internal override void See(IOperation found, OperationAnalysisContext analysis) {
-            if (found is not ILoopOperation loop)
-                Graph.See(found, analysis);
-            else if (!Grasshopper.Tokens.IsEmpty && !Bounded(loop)
-                && !Observes(loop, analysis))
-                _loops.Add((CallGraph.Caller(loop, analysis), loop.Syntax.GetReference()));
+            Graph.See(found, analysis);
+            if (Grasshopper.Tokens.IsEmpty) return;
+            if (found is ILoopOperation loop && !Bounded(loop)) _loops.Add((CallGraph.Caller(loop, analysis), loop.Syntax.GetReference()));
+            IEnumerable<(IOperation Value, ISymbol? Into)> reads = found switch {
+                IInvocationOperation { Instance: { } receiver } poll when Among(poll.TargetMethod, _polls) => [(receiver, null)],
+                IPropertyReferenceOperation { Instance: { } receiver } poll when Among(poll.Property, _polls)
+                    && Consumer(poll) is not ISimpleAssignmentOperation { Target: IDiscardOperation } => [(receiver, null)],
+                IInvocationOperation call when !Same(call.TargetMethod.ContainingType, _token)
+                    => from argument in call.Arguments
+                       where !argument.IsImplicit && Same(argument.Parameter?.Type, _token)
+                       select (argument.Value, Sourced(call.TargetMethod) ? Declaration(argument.Parameter!) : null),
+                _ => [],
+            };
+            foreach ((IOperation value, ISymbol? into) in reads)
+                foreach (IOperation origin in Host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value))
+                    if ((Variable(origin) ?? Target(origin)) is { } source && (source is IParameterSymbol || Among(source, Grasshopper.Tokens)))
+                        _uses.Add((Declaration(source), into, found.Syntax.GetReference()));
         }
 
         internal override void Close(CompilationAnalysisContext end) {
@@ -526,13 +545,23 @@ public sealed class SolveRule() : RuleSource(Descriptors.s_solveWrite, Descripto
             ILookup<ISymbol, SyntaxReference> loops = _loops.ToLookup(static row => row.Body, static row => row.Loop, SymbolEqualityComparer.Default);
             Func<ISymbol, bool> everywhere = static _ => false;
             bool Modifies(ISymbol member) => Among(member, Rhino.ObjectEdits) || Among(member, Rhino.Scripts);
-            bool ReadsToken(ISymbol member) => Among(member, Grasshopper.Tokens);
+            ILookup<ISymbol, ISymbol> supplied = _uses.Where(static use => use.Into is not null)
+                .ToLookup(static use => use.Into!, static use => use.From, SymbolEqualityComparer.Default);
+            ImmutableHashSet<ISymbol> checkedTokens = Reached(_uses.Where(static use => use.Into is null).Select(static use => use.From),
+                parameter => supplied[parameter], SymbolEqualityComparer.Default).ToImmutableHashSet(SymbolEqualityComparer.Default);
+            ImmutableHashSet<(SyntaxTree, TextSpan)> observations = [
+                .. from use in _uses
+                   where Among(use.From, Grasshopper.Tokens) && (use.Into is null || checkedTokens.Contains(use.Into))
+                   select (use.Site.SyntaxTree, use.Site.Span),
+            ];
+            bool Observed(SyntaxReference site) => observations.Contains((site.SyntaxTree, site.Span));
             ILookup<ISymbol, SyntaxReference> uncancelled = (
                 from body in loops
                 let edges = Graph.Reached([body.Key], static _ => true, everywhere).ToLookup(static row => row.Site.SyntaxTree)
                 from loop in body
-                let calls = edges[loop.SyntaxTree].Where(row => loop.Span.Contains(row.Site.Span)).SelectMany(static row => row.Bodies)
-                where !Graph.Reached(calls, ReadsToken, everywhere).Any()
+                let inside = edges[loop.SyntaxTree].Where(row => loop.Span.Contains(row.Site.Span))
+                where !inside.Any(row => Observed(row.Site))
+                    && !Graph.Reached(inside.SelectMany(static row => row.Bodies), static _ => true, everywhere).Any(row => Observed(row.Site))
                 select (Body: body.Key, Loop: loop)).ToLookup(static row => row.Body, static row => row.Loop, SymbolEqualityComparer.Default);
 
             foreach (Diagnostic finding in
@@ -546,19 +575,6 @@ public sealed class SolveRule() : RuleSource(Descriptors.s_solveWrite, Descripto
                     from loop in uncancelled[body]
                     select Diagnostic.Create(Descriptors.s_uncancelledSolve, Location.Create(loop.SyntaxTree, loop.Span), Label(solve))))
                 end.ReportDiagnostic(finding);
-        }
-
-        private bool Observes(ILoopOperation loop, OperationAnalysisContext analysis) {
-            bool Consulted(IOperation operation)
-                => Same(operation.Type, _token) && Consumer(operation) is IInvocationOperation or IPropertyReferenceOperation or IArgumentOperation
-                    && Ancestor<IOperation>(operation, static outer => outer is IAnonymousFunctionOperation or ILocalFunctionOperation)
-                        == Ancestor<IOperation>(loop, static outer => outer is IAnonymousFunctionOperation or ILocalFunctionOperation);
-
-            ImmutableArray<IOperation> tokens = [.. loop.Descendants().Where(Consulted)];
-            if (tokens.IsEmpty) return false;
-
-            Flow flow = Host.Flow(loop, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-            return tokens.Any(operation => flow.Origins(operation).Any(origin => Among(Target(origin), Grasshopper.Tokens)));
         }
 
         private static bool Bounded(ILoopOperation loop)

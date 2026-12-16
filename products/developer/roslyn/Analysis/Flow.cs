@@ -44,13 +44,21 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
     internal (ImmutableArray<IOperation> Nearest, bool FromEntry) Before(IOperation use, Func<IOperation, bool> matches)
         => new Reaching(Holding(use)._graph, held => matches(held) ? [matches] : [], token).Arriving(use, matches);
 
+    internal bool Reaches(IOperation start, IOperation use, Func<IOperation, bool> stops) {
+        Flow scope = Holding(start);
+        ImmutableArray<Place> sites = [.. scope._graph.Located(use)];
+        return scope.Forward(start, along: null, stops, (_, edge) => edge.Condition is not { } condition || !scope.Contradicted(start, condition, edge.Outcome))
+            .Any(run => sites.Any(site => site.Block == run.Step.Block && site.Index >= run.Index && site.Index <= run.Index + run.Length));
+    }
+
     internal bool Guarded(IOperation use, Func<IOperation, bool, bool> proves)
         => !Reached(
                 [(Site: use, Open: Holding(use).Open(use, proves))],
                 row => row.Open ? Holding(row.Site)._graph.Runs.Select(site => (Site: site, Open: Holding(site).Open(site, proves))) : [])
             .Any(row => row.Open && Holding(row.Site)._graph.Runs.IsEmpty);
 
-    internal bool Escapes(IOperation open, Func<IOperation, bool> closes) => Left(open, closes).Any();
+    internal bool Escapes(IOperation open, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
+        => Left(open, closes, nests, rejected).Any();
 
     internal bool Sets(ISimpleAssignmentOperation assignment, IOperation made)
         => assignment.Target is IPropertyReferenceOperation { Instance: var instance }
@@ -58,7 +66,8 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
             ? Ancestor<IObjectCreationOperation>(assignment, static _ => true)?.Syntax == made.Syntax
             : instance is not null && Origins(instance).Any(origin => origin.Syntax == made.Syntax));
 
-    internal bool Exits(IOperation open, Func<IOperation, bool> closes) => Left(open, closes).Any(static step => step.Within != s_unwound);
+    internal bool Exits(IOperation open, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null)
+        => Left(open, closes, nests).Any(static step => step.Within != s_unwound);
 
     internal Flow Holding(IOperation operation)
         => _graph.Laid.Places.Contains(operation) ? this
@@ -168,27 +177,35 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
 
     // --- [PATHS]
 
-    private IEnumerable<Step> Left(IOperation open, Func<IOperation, bool> closes) {
+    private IEnumerable<Step> Left(IOperation open, Func<IOperation, bool> closes, Func<IOperation, bool>? nests, Func<IOperation, bool, bool>? rejected = null) {
         bool Failed(IOperation condition, bool outcome)
-            => open.Type?.SpecialType is SpecialType.System_Boolean
-            && Proved(condition, outcome, (tested, success) => !success && tested == open);
+            => rejected is not null ? Proved(condition, outcome, rejected)
+                : open.Type?.SpecialType is SpecialType.System_Boolean && Proved(condition, outcome, (tested, success) => !success && tested == open);
 
         return Holding(open).Forward(open, along: null, closes, (_, edge) => edge.Condition is not { } condition
-                || !(Contradicted(open, condition, edge.Outcome) || Failed(condition, edge.Outcome)))
+                || !(Contradicted(open, condition, edge.Outcome) || Failed(condition, edge.Outcome)), nests)
             .Select(static held => held.Step).Where(static step => step.Leaves);
     }
 
-    private IEnumerable<Stretch> Forward(IOperation site, Pass? along, Func<IOperation, bool> stops, Func<Step, Edge, bool>? passes = null) {
-        Stretch Stretched(Step step, int index) {
+    private IEnumerable<Stretch> Forward(IOperation site, Pass? along, Func<IOperation, bool> stops, Func<Step, Edge, bool>? passes = null, Func<IOperation, bool>? nests = null) {
+        int limit = nests is null ? 0 : _graph.Laid.Events.Sum(static block => block.Length);
+
+        Stretch Stretched(Step step, int index, int depth = 0) {
             token.ThrowIfCancellationRequested();
-            ImmutableArray<IOperation> run = [.. step.Events.Skip(index).TakeWhile(held => !stops(held))];
+            ImmutableArray<IOperation> run = [.. step.Events.Skip(index).TakeWhile(held => !stops(held) && nests?.Invoke(held) is not true)];
             IOperation? stop = step.Events.ElementAtOrDefault(index + run.Length);
-            return new(step, index, run.Length, run.Any(held => Raises(held) && stop?.Syntax.Span.Contains(held.Syntax.Span) is not true));
+            bool nested = stop is not null && nests?.Invoke(stop) is true;
+            return new(step, index, run.Length, depth, nested,
+                (nested && Raises(stop!)) || run.Any(held => Raises(held) && stop?.Syntax.Span.Contains(held.Syntax.Span) is not true));
         }
 
         return Reached(
             _graph.Located(site).SelectMany(place => (along is { } pass && place.Steps.Any(pass.Holds) ? place.Steps.Where(pass.Holds) : place.Steps).Select(step => Stretched(step, place.Next))),
-            held => held.Step.Leading.Where(edge => edge.Raised ? held.Raising : held.Finished && passes?.Invoke(held.Step, edge) is not false).Select(edge => Stretched(edge.To, 0)));
+            held => held.Step.Leading.Where(edge => edge.Raised ? held.Raising : held.Finished && passes?.Invoke(held.Step, edge) is not false)
+                .Select(edge => Stretched(edge.To, 0, held.Depth))
+                .Concat(!held.Finished && (held.Nested || held.Depth > 0)
+                    ? [Stretched(held.Step, held.Index + held.Length + 1, held.Nested ? Math.Min(limit, held.Depth + 1) : held.Depth - 1)]
+                    : []));
     }
 
     private bool Open(IOperation use, Func<IOperation, bool, bool> proves) {
@@ -520,7 +537,7 @@ internal sealed class Flow(Flow.Graph graph, CancellationToken token) {
         internal IEnumerable<Step> Steps => Graph.Walked[Block].Where(static step => step.Within != s_unwound);
     }
 
-    private sealed record Stretch(Step Step, int Index, int Length, bool Raising) {
+    private sealed record Stretch(Step Step, int Index, int Length, int Depth, bool Nested, bool Raising) {
         internal IEnumerable<IOperation> Events => Step.Events.Skip(Index).Take(Length);
 
         internal bool Finished => Index + Length == Step.Events.Length;

@@ -219,7 +219,7 @@ internal static class Semantics {
     internal static IOperation Root(IOperation operation) => Chain(operation, static held => held.Parent).Last();
 
     internal static IOperation Extent(IOperation operation)
-        => Chain(operation, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).Last();
+        => Chain(operation, static held => held.Parent).TakeWhile(static held => held is not (IAnonymousFunctionOperation or ILocalFunctionOperation)).LastOrDefault() ?? operation;
 
     internal static ITypeSymbol? Returning(IOperation site, CancellationToken token)
         => Ancestor<IOperation>(site, static held => held is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {

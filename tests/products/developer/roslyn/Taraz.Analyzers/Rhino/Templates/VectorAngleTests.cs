@@ -40,7 +40,7 @@ public sealed class VectorAngleTests : CSharpCodeFixVerifier<VectorAngleRule> {
 
     [Fact]
     public Task AShadowingTypeCannotCaptureTheReplacementCall()
-        => VerifyUnfixedAsync("""
+        => VerifyCodeFixAsync("""
         using System;
         using Rhino;
 
@@ -55,6 +55,20 @@ public sealed class VectorAngleTests : CSharpCodeFixVerifier<VectorAngleRule> {
                 return {|TRZ2040:first.Unitize() && second.Unitize()
                     ? Math.Acos(Math.Clamp(first * second, -1d, 1d))
                     : RhinoMath.UnsetValue|};
+            }
+        }
+        """,
+        """
+        using System;
+        using Rhino;
+
+        internal static class Angles {
+            private static class Vector3d {
+                internal static double VectorAngle(Rhino.Geometry.Vector3d a, Rhino.Geometry.Vector3d b) => a * b;
+            }
+
+            internal static double Between(Rhino.Geometry.Vector3d a, Rhino.Geometry.Vector3d b) {
+                return Rhino.Geometry.Vector3d.VectorAngle(a, b);
             }
         }
         """);

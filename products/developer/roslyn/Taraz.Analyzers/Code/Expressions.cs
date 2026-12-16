@@ -1,4 +1,6 @@
 using System.Collections.Immutable;
+using System.Globalization;
+using System.Numerics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -276,12 +278,23 @@ public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProdu
                 _ when Among(type, runtime.Wide) => 127,
                 _ => 0,
             };
-        bool Small(IOperation operand) => operand.ConstantValue.HasValue || operand is ISizeOfOperation || (operand is IInvocationOperation call && Among(call.TargetMethod, sizes));
+        bool Scale(IOperation operand)
+            => operand is ISizeOfOperation || (operand is IInvocationOperation call && Among(call.TargetMethod, sizes));
+        bool Product(IOperation input, IOperation factor, int held)
+            => !Scale(input) && !Scale(factor) && factor.ConstantValue switch {
+                { HasValue: false } => Bits(input.Type) + Bits(factor.Type) > held,
+                { Value: IConvertible signed and (sbyte or short or int or long) }
+                    when signed.ToInt64(CultureInfo.InvariantCulture) is < 0 and var negative
+                    => input.Type?.SpecialType is SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_UInt32 or SpecialType.System_Char
+                        ? ((BigInteger.One << Bits(input.Type)) - 1) * -new BigInteger(negative) > BigInteger.One << held
+                        : (BigInteger.One << Bits(input.Type)) * -new BigInteger(negative) >= BigInteger.One << held,
+                _ => false,
+            };
         bool Overflows(IBinaryOperation formed)
             => (Stripped(formed.LeftOperand), Stripped(formed.RightOperand), Bits(formed.Type)) is var (left, right, held)
             && (formed.OperatorKind, Bits(left.Type)) switch {
-                (BinaryOperatorKind.Multiply, var bits) => !Small(left) && !Small(right) && bits + Bits(right.Type) > held,
-                (BinaryOperatorKind.LeftShift, var bits) => right.ConstantValue is { HasValue: true, Value: int amount } ? bits < held && bits + (amount & (held <= 32 ? 31 : 63)) > held : bits > 0,
+                (BinaryOperatorKind.Multiply, _) => left.ConstantValue.HasValue ? Product(right, left, held) : Product(left, right, held),
+                (BinaryOperatorKind.LeftShift, var bits) => right.ConstantValue is { HasValue: true, Value: int amount } ? bits + (amount & (held <= 32 ? 31 : 63)) > held : bits > 0,
                 _ => false,
             };
         return [new Rule.Operation([OperationKind.Conversion], (found, analysis) => {

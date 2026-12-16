@@ -90,7 +90,7 @@ public sealed class MemberPathMappingRule() : RuleSource(Descriptors.s_memberPat
                         is [.. var steps, IReturnOperation { ReturnedValue: { } returned }]
                     && SymbolEqualityComparer.IncludeNullability.Equals(Stripped(returned).Type, method.ReturnType)
                     && Projection(returned, steps, source) is { IsDefaultOrEmpty: false } path
-                    && path.All(member => Marked(member, mappers.Ignore) is null))
+                    && path.All(member => Marked(member, mappers.Ignore) is null) && mappers.Maps(method, path[0]))
                     block.ReportDiagnostic(Diagnostic.Create(Descriptors.s_memberPathMapping, returned.Syntax.GetLocation(), string.Join(separator: ".", path.Select(static member => member.Name))));
             }),
         ];

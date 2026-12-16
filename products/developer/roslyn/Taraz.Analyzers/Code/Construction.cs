@@ -522,8 +522,7 @@ public sealed class AdvancedBufferViewRule() : RuleSource(Descriptors.s_advanced
             && origins.All(origin => origin.Syntax == acquired.Syntax) && Fulfilled(acquired.TargetMethod).Any(member => Among(member, acquisitions))
             && Root(use) is var scope
             && flow.Before(use, held => held is IInvocationOperation call && (call.Syntax == acquired.Syntax || Commits(call, receiver, scope, flow)))
-                is ( { IsEmpty: false } nearest, false)
-            && nearest.All(held => held.Syntax != acquired.Syntax);
+                .Nearest.Any(held => held.Syntax != acquired.Syntax && flow.Reaches(held, use, step => step.Syntax == acquired.Syntax));
         void Check(IOperation? view, IOperation use, OperationAnalysisContext analysis) {
             if (view is not null && Advanced(view, use, host.Flow(use, analysis.GetControlFlowGraph(), analysis.CancellationToken)))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_advancedBufferView, view.Syntax.GetLocation(), view.Syntax));
@@ -618,7 +617,7 @@ public sealed class KdTreeCosineRule() : RuleSource(Descriptors.s_kdTreeCosine) 
                 IMethodReferenceOperation reference => Among(reference.Method, distances),
                 IAnonymousFunctionOperation { Symbol.Parameters: [_, _] parameters, Body: var body }
                     => Sole(body) is IInvocationOperation { Arguments: [_, _] arguments } call && Among(call.TargetMethod, distances)
-                    && arguments.All(argument => argument.Parameter is { Ordinal: var ordinal } && Same(Variable(Stripped(argument.Value)), parameters.ElementAtOrDefault(ordinal))),
+                    && parameters.All(parameter => arguments.Any(argument => Same(Variable(Stripped(argument.Value)), parameter))),
                 _ => false,
             });
         return metrics is null || cosine is null ? [] : [new Rule.Call(
@@ -691,7 +690,6 @@ public sealed class StaleInitializerRule() : RuleSource(Descriptors.s_staleIniti
             ILookup<ISymbol, ISymbol> held = _reads.Where(static read => read.Whole && read.Member is IPropertySymbol { SetMethod: not null })
                 .ToLookup(static ISymbol (read) => read.Input, static read => read.Member, SymbolEqualityComparer.Default);
             foreach ((ISymbol Member, ISymbol State, SyntaxReference Site) stale in _reads
-                .Where(static read => read.Member is IFieldSymbol or IPropertySymbol { SetMethod: null })
                 .SelectMany(read => States(read.Input, held).Where(state => Stale(state, read.Member)).Select(state => (read.Member, State: state, read.Site)))
                 .GroupBy(static row => row.Member, SymbolEqualityComparer.Default)
                 .Select(static member => member.OrderBy(static row => row.State.Name, StringComparer.Ordinal).First()))

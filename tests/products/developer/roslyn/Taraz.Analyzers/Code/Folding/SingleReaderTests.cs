@@ -543,7 +543,7 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
     public Task FixAllRespectsDocumentProjectAndSolutionBoundaries() => VerifyAsync(new() {
         NumberOfFixAllInDocumentIterations = 3,
         NumberOfFixAllInProjectIterations = 2,
-        NumberOfFixAllInSolutionIterations = 1,
+        NumberOfFixAllIterations = 1,
         TestState = {
             Sources = {
                 ("/First.cs", """

@@ -416,7 +416,7 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
 
                 internal static void Lost(ReadOnlySpan<int> source, Span<int> output) {
                     {|TRZ3119:for|} (int i = 0; i < source.Length; i++)
-                        Encoder.Measure(value: source[i], index: i, destination: output);
+                        Encoder.StoreCopy(value: source[i], index: i, destination: output);
                 }
             }
             """),
@@ -425,7 +425,10 @@ public sealed class StatementTests : CSharpAnalyzerVerifier<StatementRule> {
 
             internal static class Encoder {
                 internal static void Store(Span<int> destination, int index, int value) => destination[index] = value;
-                internal static void Measure(Span<int> destination, int index, int value) => Console.WriteLine(destination[index] - value);
+                internal static void StoreCopy(Span<int> destination, int index, int value) {
+                    Span<int> copy = destination.ToArray();
+                    copy[index] = value;
+                }
             }
             """),
         }, },

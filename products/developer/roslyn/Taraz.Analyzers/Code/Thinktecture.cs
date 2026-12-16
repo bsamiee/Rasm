@@ -264,12 +264,15 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
             new Rule.Body(block => {
                 if (generated.ValidationHook(block.OwningSymbol) is { Parameters: [var error, .. var inputs] } && infinities.Floating is { } floating) {
                     ImmutableArray<IOperation> operations = [.. block.OperationBlocks.SelectMany(static body => body.DescendantsAndSelf())];
+                    ImmutableArray<ISymbol> switches = [.. operations.Where(static held => held.Type?.SpecialType is SpecialType.System_Boolean)
+                        .GroupBy(Variable, SymbolEqualityComparer.Default)
+                        .Where(static group => group.Key is not null && group.Skip(1).Any() && !group.Any(Written))
+                        .Select(static group => group.Key!)];
                     foreach (IParameterSymbol bounded in inputs.Where(input => input.Type.AllInterfaces.Any(face => Same(face, floating))
                         && !operations.Any(held => Refers(held, input) && Written(held))
                         && operations.Any(held => Bounded(held, input))
                         && new[] { double.NegativeInfinity, double.PositiveInfinity }.Any(infinity => block.OperationBlocks
-                            .SelectMany(body => new Probe(error, input, infinity, infinities).Paths(body, (Accepted: true, Returned: false)))
-                            .Any(static path => path.Accepted is true))))
+                            .Any(body => new Probe(error, input, infinity, infinities).Accepts(body, switches, block.CancellationToken)))))
                         block.ReportDiagnostic(Diagnostic.Create(Descriptors.s_oneSidedBound, bounded.Locations.FirstOrDefault(), bounded.Name, bounded.Type.ToDisplayString(s_shown)));
                 }
             }),
@@ -318,7 +321,17 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
     }
 
     private sealed record Probe(IParameterSymbol Error, IParameterSymbol Input, double Infinity, Infinities Infinities) {
-        internal IEnumerable<(bool? Accepted, bool Returned)> Paths(IOperation? operation, (bool? Accepted, bool Returned) path)
+        private ImmutableDictionary<ISymbol, bool> Known { get; init; } = ImmutableDictionary.Create<ISymbol, bool>(SymbolEqualityComparer.Default);
+
+        internal bool Accepts(IOperation body, ImmutableArray<ISymbol> switches, CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            return Paths(body, (Accepted: true, Returned: false)).Any(static path => path.Accepted is true)
+                && (switches is not [var flag, .. var rest]
+                    || (this with { Known = Known.Add(flag, value: true) }).Accepts(body, rest, token)
+                    || (this with { Known = Known.Add(flag, value: false) }).Accepts(body, rest, token));
+        }
+
+        private IEnumerable<(bool? Accepted, bool Returned)> Paths(IOperation? operation, (bool? Accepted, bool Returned) path)
             => (operation, path.Returned) switch {
                 (null or IAnonymousFunctionOperation or ILocalFunctionOperation, _) or (_, true) => [path],
                 (IMethodBodyBaseOperation { BlockBody: { } body }, _) => Paths(body, path),
@@ -336,6 +349,7 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
         private bool? Condition(IOperation operation)
             => Stripped(operation) switch {
                 { ConstantValue.Value: bool known } => known,
+                var read when Variable(read) is { } variable && Known.TryGetValue(variable, out bool set) => set,
                 IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null, Operand: var test } => !Condition(test),
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.And, OperatorMethod: null } both
                     => Condition(both.LeftOperand) & Condition(both.RightOperand),
@@ -517,7 +531,7 @@ public sealed class SpanKeyLookupRule() : RuleSource(Descriptors.s_spanKeyLookup
                     && method.Parameters.Skip(1).Zip(candidate.Parameters.Skip(1), static (before, after) =>
                         before.RefKind == after.RefKind && SymbolEqualityComparer.Default.Equals(before.Type, after.Type)).All(static same => same))
                     analysis.ReportDiagnostic(Descriptors.s_spanKeyLookup.With(copy.Syntax.GetLocation(), model, [
-                        Edits.Replace(syntax, $"{syntax.Expression}{syntax.ArgumentList}") with { Rebound = [candidate] },
+                        Edits.Replace(syntax, $"{syntax.Expression}{syntax.ArgumentList}") with { Rebound = [candidate, .. candidate.Parameters] },
                         Edits.Replace(copy.Syntax, $"{span}"),
                     ], analysis.CancellationToken, Label(method)));
             }),

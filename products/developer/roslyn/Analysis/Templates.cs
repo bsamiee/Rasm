@@ -73,6 +73,9 @@ internal sealed class Template(DiagnosticDescriptor rule, IMethodSymbol owner, I
 
     // --- [FINDINGS]
 
+    internal bool Covers(IOperation subject, DiagnosticDescriptor descriptor)
+        => rule.Equals(descriptor) && Expression && Matches(Root, subject, Bindings.s_empty).Any(Sound);
+
     internal Diagnostic? Find(IOperation subject, Host host, CancellationToken token)
         => subject.SemanticModel is { } model && (Expression ? Whole(subject, token) : Run(subject, token)) is { } found
             && !Quoted(subject, host) && !subject.Descendants().Any(static held => held is IInvalidOperation || held.Type is IErrorTypeSymbol)
@@ -325,11 +328,23 @@ public abstract class TemplateSource(params DiagnosticDescriptor[] rules) : Rule
             .ToLookup(static template => template.Root is not (IBinaryOperation or IUnaryOperation) && Target(template.Root) is not null);
         ILookup<(OperationKind, BinaryOperatorKind, SpecialType, int), Template> shapes = templates[false].ToLookup(static template => Key(template.Root));
         bool folds = templates[false].All(static template => Folds(template.Root) && Combination.Of(template.Root) is null or { Terms.Length: 1 });
+        void Report(IEnumerable<Template> candidates, IOperation operation, OperationAnalysisContext analysis) {
+            if (operation is not { ConstantValue.HasValue: false, IsImplicit: false } || operation.Type is IErrorTypeSymbol) return;
+            foreach (Template template in candidates) {
+                analysis.CancellationToken.ThrowIfCancellationRequested();
+                if (template.Find(operation, host, analysis.CancellationToken) is not { } finding) continue;
+                if (Consumer(operation) is IUnaryOperation { IsImplicit: false, ConstantValue.HasValue: false } parent
+                    && shapes[Key(parent)].Any(outer => outer.Covers(parent, finding.Descriptor))) return;
+                analysis.ReportDiagnostic(finding);
+                return;
+            }
+        }
+
         return [
             .. templates[true].GroupBy(static template => Declaration(Target(template.Root)!), SymbolEqualityComparer.Default)
-                .Select(rows => new Rule.Call([rows.Key], (operation, analysis) => Report(rows, host, operation, analysis))),
+                .Select(rows => new Rule.Call([rows.Key], (operation, analysis) => Report(rows, operation, analysis))),
             new Rule.Operation([.. templates[false].SelectMany(static template => Kinds(template.Root)).Distinct()], (operation, analysis) => {
-                if ((!folds || Folds(operation)) && !Nested(operation)) Report(shapes[Key(operation)], host, operation, analysis);
+                if ((!folds || Folds(operation)) && !Nested(operation)) Report(shapes[Key(operation)], operation, analysis);
             }),
         ];
     }
@@ -353,14 +368,4 @@ public abstract class TemplateSource(params DiagnosticDescriptor[] rules) : Rule
             ? (OperationKind.Binary, family, operation.Type?.SpecialType ?? SpecialType.None, 0)
             : (operation.Kind, BinaryOperatorKind.None, SpecialType.None, operation.ChildOperations.Count);
 
-    private static void Report(IEnumerable<Template> templates, Host host, IOperation operation, OperationAnalysisContext analysis) {
-        if (operation is not { ConstantValue.HasValue: false, IsImplicit: false } || operation.Type is IErrorTypeSymbol) return;
-
-        foreach (Template template in templates) {
-            analysis.CancellationToken.ThrowIfCancellationRequested();
-            if (template.Find(operation, host, analysis.CancellationToken) is not { } finding) continue;
-            analysis.ReportDiagnostic(finding);
-            return;
-        }
-    }
 }

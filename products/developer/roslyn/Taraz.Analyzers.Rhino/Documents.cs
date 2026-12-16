@@ -94,7 +94,8 @@ public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocume
             IPropertyReferenceOperation { Instance: var source, Property: var serial } access when source == held && Among(serial, sdk.Serials) => access,
             _ => null,
         }).Last().Parent switch {
-            IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals } => true,
+            IArgumentOperation { Parent: IInvocationOperation call } => Documents.Compared(call, sdk.ReferenceComparison) is not null,
+            IBinaryOperation comparison => Documents.Compared(comparison, sdk.ReferenceComparison) is not null,
             IIsPatternOperation { Pattern: var pattern } => Chain(pattern, static held => held is INegatedPatternOperation negated ? negated.Pattern : null).Last()
                 is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: null } },
             IAssignmentOperation assignment when assignment.Target == read => true,
@@ -105,7 +106,6 @@ public sealed class ActiveDocumentRule() : RuleSource(Descriptors.s_activeDocume
 public sealed class ForeignTableIndexRule() : RuleSource(Descriptors.s_foreignTableIndex) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
-        ISymbol? referenceEquals = host.Members("M:System.Object.ReferenceEquals(System.Object,System.Object)").FirstOrDefault();
         ImmutableArray<ISymbol> tables = sdk.TableProperties;
         ImmutableArray<ISymbol> indexes = [
             .. sdk.Indexes, .. sdk.AttributeIndexes,
@@ -143,7 +143,7 @@ public sealed class ForeignTableIndexRule() : RuleSource(Descriptors.s_foreignTa
                 => Documents.Identity(flow, operand) is var identity && identity is [.., IPropertySymbol serial] && Among(serial, sdk.Serials)
                     ? identity.RemoveAt(identity.Length - 1) : identity;
             return (Stripped(condition) is IBinaryOperation { OperatorKind: BinaryOperatorKind.NotEquals } ? !holds : holds)
-                && Documents.Compared(condition, referenceEquals) is (var left, var right)
+                && Documents.Compared(condition, sdk.ReferenceComparison) is (var left, var right)
                 && (Document(left), Document(right)) is var (one, other)
                 && ((Documents.SameIdentity(one, source) && Documents.SameIdentity(other, target))
                     || (Documents.SameIdentity(other, source) && Documents.SameIdentity(one, target)));
@@ -247,7 +247,7 @@ public sealed class UncommittedChangeRule() : RuleSource(Descriptors.s_uncommitt
                         && Owns(document) && Argument(call, 0) is { } key && Object(key)
                         && Argument(call, 1) is { } replacement && Typed(state) is INamedTypeSymbol type && Derives(method.Parameters[1].Type, type) && !value.IsEmpty
                         && Documents.SameIdentity(Documents.Identity(flow, replacement), value));
-            if (!identity.IsEmpty && flow.Exits(found, Persists))
+            if (!identity.IsEmpty && flow.Escapes(found, Persists))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_uncommittedChange, found.Syntax.GetLocation(), Label(member), changed.Syntax));
         }
 
@@ -275,29 +275,51 @@ public sealed class UnremovedHandlerRule() : RuleSource(Descriptors.s_unremovedH
 
                 ConcurrentBag<(IEventSymbol Event, Location Site, ImmutableArray<ISymbol> Delegates)> added = [];
                 ConcurrentBag<(IEventSymbol Event, ISymbol Delegate)> removed = [];
+                ConcurrentBag<(IFieldSymbol Field, ISymbol Delegate)> retained = [];
+
+                static ISymbol? Handler(IOperation origin)
+                    => origin switch {
+                        IMethodReferenceOperation { Method.IsStatic: false, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } method
+                            => method.Method,
+                        IFieldReferenceOperation { Field.IsStatic: false, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } field
+                            => field.Field,
+                        IAnonymousFunctionOperation { Symbol.IsStatic: false } lambda
+                            when lambda.Body.Descendants().Any(static held => held is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance })
+                            => lambda.Symbol,
+                        _ => null,
+                    };
+
                 scope.RegisterOperationAction(analysis => {
                     if (analysis.Operation is not IEventAssignmentOperation { EventReference: IEventReferenceOperation { Event: { IsStatic: true } subscribed } } assignment
                         || !Same(analysis.ContainingSymbol.ContainingType, owner) || !Among(subscribed.ContainingAssembly, assemblies)) return;
 
-                    ImmutableArray<ISymbol?> callbacks = [.. host.Flow(assignment, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(assignment.HandlerValue)
-                        .Select(static origin => origin switch {
-                            IMethodReferenceOperation { Method.IsStatic: false, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } method
-                                => (ISymbol)method.Method,
-                            IFieldReferenceOperation { Field.IsStatic: false, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } field
-                                => field.Field,
-                            IAnonymousFunctionOperation { Symbol.IsStatic: false } lambda
-                                when lambda.Body.Descendants().Any(static held => held is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance })
-                                => lambda.Symbol,
-                            _ => null,
-                        })];
+                    Flow flow = host.Flow(assignment, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+                    ImmutableArray<ISymbol?> Stored(IFieldSymbol field, IOperation site)
+                        => flow.Before(site, held => held is ISimpleAssignmentOperation write && Same(Handler(write.Target), field)) switch {
+                            ({ IsEmpty: false } writes, false) => [.. writes.OfType<ISimpleAssignmentOperation>()
+                                .SelectMany(write => flow.Origins(write.Value)).Select(Handler).Distinct(SymbolEqualityComparer.Default)],
+                            _ => [field],
+                        };
+                    ImmutableArray<IOperation> origins = flow.Origins(assignment.HandlerValue);
+                    ImmutableArray<ISymbol?> callbacks = [
+                        .. origins.SelectMany(origin => Handler(origin) is IFieldSymbol field ? Stored(field, origin) : ImmutableArray.Create(Handler(origin))),
+                    ];
                     if (callbacks.IsEmpty || callbacks.Any(static callback => callback is null)) return;
 
-                    if (assignment.Adds) added.Add((subscribed, assignment.Syntax.GetLocation(), [.. callbacks.OfType<ISymbol>()]));
+                    if (assignment.Adds) {
+                        foreach (IFieldSymbol field in origins.Select(Handler).OfType<IFieldSymbol>())
+                            if (Stored(field, Root(assignment)) is [{ } last] && !Same(last, field)) retained.Add((field, last));
+                        added.Add((subscribed, assignment.Syntax.GetLocation(), [.. callbacks.OfType<ISymbol>()]));
+                    }
                     else if (callbacks is [{ } callback])
                         removed.Add((subscribed, callback));
                 }, OperationKind.EventAssignment);
                 scope.RegisterSymbolEndAction(end => {
-                    ILookup<ISymbol, ISymbol> detached = removed.ToLookup(static ISymbol (row) => row.Event, static row => row.Delegate, SymbolEqualityComparer.Default);
+                    ILookup<ISymbol, ISymbol> saved = retained.ToLookup(static ISymbol (row) => row.Field, static row => row.Delegate, SymbolEqualityComparer.Default);
+                    ILookup<ISymbol, ISymbol> detached = (
+                        from row in removed
+                        from callback in saved[row.Delegate].Prepend(row.Delegate)
+                        select (row.Event, callback)).ToLookup(static ISymbol (row) => row.Event, static row => row.callback, SymbolEqualityComparer.Default);
                     foreach ((IEventSymbol subscribed, Location site, ImmutableArray<ISymbol> callbacks) in added)
                         if (callbacks.Any(callback => !detached[subscribed].Contains(callback, SymbolEqualityComparer.Default)))
                             end.ReportDiagnostic(Diagnostic.Create(Descriptors.s_unremovedHandler, site, Label(subscribed), owner.Name));
@@ -315,7 +337,6 @@ public sealed class HeadlessEventRule() : RuleSource(Descriptors.s_headlessEvent
                where direct.IsStatic && sdk.Watchers.OfType<IEventSymbol>().Any(watcher => string.Equals(watcher.Name, direct.Name, StringComparison.Ordinal) && Same(watcher.Type, direct.Type))
                select direct,
         ];
-        ISymbol? referenceEquals = host.Members("M:System.Object.ReferenceEquals(System.Object,System.Object)").FirstOrDefault();
         ImmutableArray<ISymbol> eventDocuments = host.Members(
             "P:Rhino.DocumentEventArgs.Document", "P:Rhino.DocumentEventArgs.DocumentSerialNumber",
             "P:Rhino.DocObjects.RhinoReplaceObjectEventArgs.Document", "P:Rhino.DocObjects.RhinoReplaceObjectEventArgs.DocumentSerialNumber");
@@ -362,7 +383,7 @@ public sealed class HeadlessEventRule() : RuleSource(Descriptors.s_headlessEvent
                     where Work(equality ? choice.WhenTrue : choice.WhenFalse)
                         || (!equality && choice.WhenFalse is null && choice.WhenTrue is IReturnOperation or IBlockOperation { Operations: [IReturnOperation] } && choice.Parent is IBlockOperation parent
                             && parent.Operations.Skip(parent.Operations.IndexOf(choice) + 1).Any(Work))
-                    let operands = Documents.Compared(check is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null } negated ? negated.Operand : check, referenceEquals)
+                        let operands = Documents.Compared(check is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null } negated ? negated.Operand : check, sdk.ReferenceComparison)
                     where operands is not null let pair = operands.GetValueOrDefault()
                     let one = Sources(pair.Left)
                     let other = Sources(pair.Right)
