@@ -34,8 +34,7 @@ public sealed class TransferAndEncodingTests(ImageProbeFixture probe) {
 
     [Theory]
     [MemberData(nameof(InvalidTransferTokens), DisableDiscoveryEnumeration = true)]
-    public void TransferReaderDistinguishesUnknownMalformedAndUnusableValues(string token, ImagingReason reason)
-        => Expect.FailedReason(Transfer.Read(token), reason);
+    public void TransferReaderDistinguishesUnknownMalformedAndUnusableValues(string token, ImagingReason reason) => Expect.FailedReason(Transfer.Read(token), reason);
 
     [Fact]
     public void CicpCarriesPqAnd2020PrimariesWithoutARgbMatrix() {

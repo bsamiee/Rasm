@@ -27,12 +27,12 @@ public sealed partial class SortDirection {
     public bool Descending => this == Left || this == Up;
     public bool Transposed => this == Down || this == Up;
 
-    public PixelPass Sorted(PixelPass input, SortMetric metric, GradingStyle style, Gamut working, float low, float high)
-        => new SortOrder.Spans(metric, this, style, working, low, high).Pass(input);
+    public PixelPass Sorted(PixelPass input, SortMetric metric, GradingStyle style, Gamut working, float low, float high, float jitter = 0f, int seed = 0)
+        => new SortOrder.Spans(metric, this, style, working, low, high, jitter, seed).Pass(input);
 }
 
 public closed record SortOrder {
-    public sealed record Spans(SortMetric Metric, SortDirection Direction, GradingStyle Style, Gamut Working, float Low, float High) : SortOrder {
+    public sealed record Spans(SortMetric Metric, SortDirection Direction, GradingStyle Style, Gamut Working, float Low, float High, float Jitter = 0f, int Seed = 0) : SortOrder {
         private static readonly ImageFilter.Transpose s_transpose = new();
 
         public PixelPass Pass(PixelPass input)

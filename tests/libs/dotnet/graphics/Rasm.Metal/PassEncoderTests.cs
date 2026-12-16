@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
@@ -8,7 +9,6 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Metal.Pipelines;
-using Rasm.Telemetry;
 using Rasm.Testing;
 using Xunit;
 
@@ -33,33 +33,38 @@ public sealed class PassEncoderTests(TestHost host) {
 
     [Fact]
     public async Task WritingBgra8SwizzlesAndClampsExposedChannelsWithoutScalingAlpha() {
+        CancellationToken token = TestContext.Current.CancellationToken;
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
         Vector4[] source = [new(0.125f, 0.25f, 0f, 0.5f), new(0.75f, -0.5f, 0.375f, 1f)];
         using IMTLTexture input = Texture(host.Device, extent, source);
-        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.BGRA8Unorm, 2, 1, false);
+        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.BGRA8Unorm, 2, 1, mipmapped: false);
         descriptor.StorageMode = MTLStorageMode.Shared;
         descriptor.Usage = MTLTextureUsage.ShaderWrite;
-        using IMTLTexture output = Assert.IsAssignableFrom<IMTLTexture>(host.Device.CreateTexture(descriptor));
-        using MPSCommandBuffer command = PassEncoder.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
+        using IMTLTexture? output = host.Device.CreateTexture(descriptor);
+        Assert.NotNull(output);
+        PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
+        using MPSCommandBuffer command = await encoder.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
 
-        _ = await PassEncoder.Completed(command).RunAsync(TestContext.Current.CancellationToken);
+        _ = await PassEncoder.Completed(command).RunAsync(token);
 
         byte[] bytes = new byte[8];
         unsafe {
             fixed (byte* data = bytes)
                 output.GetBytes((nint)data, 8, MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0);
         }
+
         Assert.Equal<byte>([0, 128, 64, 128, 191, 0, 255, 255], bytes);
     }
 
     [Fact]
-    public unsafe void WritingHalfFloatPreservesHighlightsAndNegativeChannels() {
+    public void WritingHalfFloatPreservesHighlightsAndNegativeChannels() {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
         using IMTLTexture input = Texture(host.Device, extent, [new(0.75f, -0.125f, 0.03125f, 0.5f)]);
-        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA16Float, 1, 1, false);
+        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA16Float, 1, 1, mipmapped: false);
         descriptor.StorageMode = MTLStorageMode.Shared;
         descriptor.Usage = MTLTextureUsage.ShaderWrite;
-        using IMTLTexture output = Assert.IsAssignableFrom<IMTLTexture>(host.Device.CreateTexture(descriptor));
+        using IMTLTexture? output = host.Device.CreateTexture(descriptor);
+        Assert.NotNull(output);
         using MPSCommandBuffer command = PassEncoder.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
 
         command.Commit();
@@ -77,25 +82,27 @@ public sealed class PassEncoderTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
         using IMTLTexture input = Texture(host.Device, extent, [new(0.5f, 0.25f, 0.125f, 1f)]);
         using IMTLTexture output = Texture(host.Device, extent, [Vector4.Zero]);
-        using IMTLSharedEvent gate = Assert.IsAssignableFrom<IMTLSharedEvent>(host.Device.CreateSharedEvent());
-        using MPSCommandBuffer command = PassEncoder.For(host.Device).Run().Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
-        command.EncodeWait(gate, 1);
+        using IMTLSharedEvent? gate = host.Device.CreateSharedEvent();
+        Assert.NotNull(gate);
+        PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(test);
+        using MPSCommandBuffer command = await encoder.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(test);
+        using IMTLCommandBuffer root = command.RootCommandBuffer;
+        root.EncodeWait(gate, 1);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(test);
-        using EnvIO environment = EnvIO.New(token: stop.Token);
-        TaskCompletionSource scheduled = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        command.AddScheduledHandler(_ => scheduled.TrySetResult());
-
         try {
-            Task<Fin<Unit>> pending = PassEncoder.Completed(command).RunSafeAsync(environment).AsTask();
-            await scheduled.Task.WaitAsync(test);
-            await stop.CancelAsync();
-            Assert.True((await pending.WaitAsync(test)).RequireFailure().IsCancellation);
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => {
+                ValueTask<Unit> pending = PassEncoder.Completed(command).RunAsync(stop.Token);
+                Assert.True(root.Status is MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled);
+                await stop.CancelAsync();
+                await pending;
+            });
+            Assert.True(root.Status is MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled);
             Assert.Equal(Vector4.Zero, Assert.Single(Read(output, extent)));
         } finally {
             gate.SignaledValue = 1;
+            command.WaitUntilCompleted();
         }
 
-        command.WaitUntilCompleted();
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
         Assert.Equal(new Vector4(1f, 0.5f, 0.25f, 1f), Assert.Single(Read(output, extent)));
     }
@@ -110,9 +117,10 @@ public sealed class PassEncoderTests(TestHost host) {
         using IMTLTexture input = Texture(host.Device, extent, [original]);
         using IMTLTexture guide = Texture(host.Device, extent, [firstGuide]);
         using IMTLTexture output = Texture(host.Device, extent, [Vector4.Zero]);
+        UInt128 guideDigest = TexturePool.Digest(PixelFrame.Row([firstGuide], colors).ThrowIfFail());
         FrameTextures textures = new(input, output, new Dictionary<GuideRole, IMTLTexture> { [GuideRole.Albedo] = guide }.ToFrozenDictionary()) {
             Content = Some(TexturePool.Digest(PixelFrame.Row([original], colors).ThrowIfFail())),
-            GuideContents = new Dictionary<GuideRole, UInt128> { [GuideRole.Albedo] = TexturePool.Digest(PixelFrame.Row([firstGuide], colors).ThrowIfFail()) }.ToFrozenDictionary(),
+            GuideContents = new Dictionary<GuideRole, UInt128> { [GuideRole.Albedo] = guideDigest }.ToFrozenDictionary(),
         };
         PixelPass blend = BlendingMode.Normal.Composite(new PixelPass.Frame(), new PixelPass.Guide(GuideRole.Albedo), 0.5f, []);
         PixelPass pass = new PixelPass.Retained(blend).Exposed(2f);
@@ -135,6 +143,7 @@ public sealed class PassEncoderTests(TestHost host) {
 
     [Fact]
     public async Task IdenticalMetersBeforeAndAfterExposureReadTheirOwnPasses() {
+        CancellationToken token = TestContext.Current.CancellationToken;
         PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static sample => sample.X is 0
             ? new Vector4(0.0625f, 0.0625f, 0.0625f, 1f)
@@ -146,9 +155,10 @@ public sealed class PassEncoderTests(TestHost host) {
         PixelPass exposed = frame.Exposed(2f);
         PixelPass.Measured before = new(frame, meter);
         PixelPass.Measured after = new(exposed, meter);
-        using MPSCommandBuffer command = PassEncoder.For(host.Device).Run().Encode(exposed.Exposed(-1f), new FrameTextures(input, output, []), readings: [before, after]).Run();
+        PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
+        using MPSCommandBuffer command = await encoder.Encode(exposed.Exposed(-1f), new FrameTextures(input, output, []), readings: [before, after]).RunAsync(token);
 
-        _ = await PassEncoder.Completed(command).RunAsync(TestContext.Current.CancellationToken);
+        _ = await PassEncoder.Completed(command).RunAsync(token);
         HashMap<PixelPass.Measured, MeasuredValue> readings = PassEncoder.Measured(command).ThrowIfFail();
 
         Assert.Equal(0.1875f, Assert.IsType<MeasuredValue.Statistic>(readings[before]).Value.X, 1e-5f);
@@ -167,10 +177,10 @@ public sealed class PassEncoderTests(TestHost host) {
         Assert.Equal(original, MemoryMarshal.Cast<float, Vector4>(first.Block).ToArray());
     }
 
-    public static TheoryData<ImageFilter> AbandonedFilters { get; } = new() {
+    public static TheoryData<ImageFilter> AbandonedFilters { get; } = [
         new ImageFilter.Gaussian(8d, WrapMode.Clamp),
         new ImageFilter.CumulativeSum(Axis: 1, Exclusive: false),
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(AbandonedFilters), DisableDiscoveryEnumeration = true)]
@@ -274,8 +284,9 @@ public sealed class PassEncoderTests(TestHost host) {
     internal static PixelPass Data(Vector4[] pixels, PixelExtent extent)
         => PixelPass.Of(new PixelFrame(default, extent, extent, new PixelContent.Colors(AlphaConvention.Associated), PixelSamples.Fill(pixels)));
 
-    internal static unsafe IMTLTexture Texture(IMTLDevice device, PixelExtent extent, ReadOnlySpan<Vector4> pixels) {
-        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA32Float, (nuint)extent.Width, (nuint)extent.Height, mipmapped: false);
+    internal static IMTLTexture Texture(IMTLDevice device, PixelExtent extent, ReadOnlySpan<Vector4> pixels) {
+        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(
+            MTLPixelFormat.RGBA32Float, (nuint)extent.Width, (nuint)extent.Height, mipmapped: false);
         descriptor.StorageMode = MTLStorageMode.Shared;
         descriptor.Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite;
         IMTLTexture? texture = device.CreateTexture(descriptor);
@@ -285,7 +296,7 @@ public sealed class PassEncoderTests(TestHost host) {
         return texture;
     }
 
-    internal static unsafe Vector4[] Read(IMTLTexture texture, PixelExtent extent) {
+    internal static Vector4[] Read(IMTLTexture texture, PixelExtent extent) {
         Vector4[] pixels = new Vector4[extent.Width * extent.Height];
         fixed (Vector4* start = pixels)
             texture.GetBytes((nint)start, (nuint)(extent.Width * sizeof(Vector4)), MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0);
@@ -294,32 +305,35 @@ public sealed class PassEncoderTests(TestHost host) {
 }
 
 [CollectionDefinition(DisableParallelization = true)]
-public sealed class ExclusiveEncoderCollection;
+public sealed class ExclusiveEncoder;
 
-[Collection<ExclusiveEncoderCollection>]
+[Collection<ExclusiveEncoder>]
 public sealed class EncoderQueueTests(TestHost host) {
     [Fact(Timeout = 15000)]
     public async Task RetiringTheEncoderKeepsAnUnfinishedCommandsResourcesAlive() {
+        CancellationToken token = TestContext.Current.CancellationToken;
         PixelExtent extent = PixelExtent.Validated(7, 3).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(sample.X, sample.Y * 0.5f, 0.75f, 1f));
         Vector4[] expected = PixelSamples.Create(extent.Width, extent.Height, static sample => new Vector4(sample.X * 2f, sample.Y, 1.5f, 1f));
-        using PassEncoder encoder = PassEncoder.For(host.Device).Run();
+        using PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
         using IMTLTexture input = PassEncoderTests.Texture(host.Device, extent, source);
         using IMTLTexture output = PassEncoderTests.Texture(host.Device, extent, new Vector4[source.Length]);
-        using IMTLSharedEvent gate = Assert.IsAssignableFrom<IMTLSharedEvent>(host.Device.CreateSharedEvent());
-        using MPSCommandBuffer command = encoder.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).Run();
-        command.EncodeWait(gate, 1);
-        TaskCompletionSource scheduled = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        command.AddScheduledHandler(_ => scheduled.TrySetResult());
+        using IMTLSharedEvent? gate = host.Device.CreateSharedEvent();
+        Assert.NotNull(gate);
+        using MPSCommandBuffer command = await encoder.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
+        using IMTLCommandBuffer root = command.RootCommandBuffer;
+        root.EncodeWait(gate, 1);
+        Task<Fin<Unit>> completed = CommandStream.CompletionAsync(command);
         command.Commit();
 
         try {
-            await scheduled.Task.WaitAsync(TestContext.Current.CancellationToken);
-            Assert.NotEqual(MTLCommandBufferStatus.Completed, command.Status);
+            Assert.True(root.Status is MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled);
             encoder.Dispose();
+            Assert.False(completed.IsCompleted);
+            Assert.All(PassEncoderTests.Read(output, extent), static pixel => Assert.Equal(Vector4.Zero, pixel));
         } finally {
             gate.SignaledValue = 1;
-            command.WaitUntilCompleted();
+            (await completed).ThrowIfFail();
         }
 
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
@@ -328,13 +342,14 @@ public sealed class EncoderQueueTests(TestHost host) {
 
     [Fact(Timeout = 15000)]
     public async Task ContentHintsForTheFrameAndGuideAllowEncodingWhileTheQueueIsBlocked() {
+        CancellationToken token = TestContext.Current.CancellationToken;
         PixelContent.Colors colors = new(AlphaConvention.Associated);
         Vector4 frame = new(0.25f, 0.5f, 0f, 1f);
         Vector4 albedo = new(0.75f, 0.25f, 0.5f, 1f);
         PixelFrame pixels = PixelFrame.Row([frame], colors).ThrowIfFail();
         PixelFrame guidePixels = PixelFrame.Row([albedo], colors).ThrowIfFail();
         PixelExtent extent = pixels.Extent;
-        PassEncoder encoder = PassEncoder.For(host.Device).Run();
+        PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
         using IMTLTexture input = PassEncoderTests.Texture(host.Device, extent, [frame]);
         using IMTLTexture guide = PassEncoderTests.Texture(host.Device, extent, [albedo]);
         using IMTLTexture output = PassEncoderTests.Texture(host.Device, extent, [Vector4.Zero]);
@@ -344,21 +359,23 @@ public sealed class EncoderQueueTests(TestHost host) {
         };
         PixelPass blend = BlendingMode.Normal.Composite(new PixelPass.Frame(), new PixelPass.Guide(GuideRole.Albedo), 0.5f, []);
         PixelPass pass = new PixelPass.Retained(blend);
-        using IMTLSharedEvent gate = Assert.IsAssignableFrom<IMTLSharedEvent>(host.Device.CreateSharedEvent());
-        using IMTLCommandBuffer blocker = Assert.IsAssignableFrom<IMTLCommandBuffer>(encoder.Queue.CommandBuffer());
+        using IMTLSharedEvent? gate = host.Device.CreateSharedEvent();
+        using IMTLCommandBuffer? blocker = encoder.Queue.CommandBuffer();
+        Assert.NotNull(gate);
+        Assert.NotNull(blocker);
         blocker.EncodeWait(gate, 1);
         blocker.Commit();
         TaskCompletionSource returned = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        Task<MTLCommandBufferStatus> submission = Task.Run(() => {
-            using MPSCommandBuffer command = encoder.Encode(pass, textures).Run();
+        Task<MTLCommandBufferStatus> submission = Task.Run(async () => {
+            using MPSCommandBuffer command = await encoder.Encode(pass, textures).RunAsync(token);
             _ = returned.TrySetResult();
             command.Commit();
             command.WaitUntilCompleted();
             return command.Status;
-        });
+        }, token);
         try {
-            _ = await Task.WhenAny(returned.Task, submission).WaitAsync(TestContext.Current.CancellationToken);
+            _ = await Task.WhenAny(returned.Task, submission).WaitAsync(token);
             Assert.True(returned.Task.IsCompletedSuccessfully);
         } finally {
             gate.SignaledValue = 1;

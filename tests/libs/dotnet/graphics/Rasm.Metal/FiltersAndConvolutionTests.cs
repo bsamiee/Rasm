@@ -12,23 +12,23 @@ using Xunit;
 namespace Rasm.Metal.Tests;
 
 public sealed class FiltersAndConvolutionTests {
-    public static TheoryData<Sampling, float, float> ScaleSamples => new() {
+    public static TheoryData<Sampling, float, float> ScaleSamples { get; } = new() {
         { Sampling.Nearest, 0f, 1f },
         { Sampling.Linear, 0.25f, 0.75f },
     };
 
-    public static TheoryData<Sampling> WideScaleKernels => new() {
+    public static TheoryData<Sampling> WideScaleKernels { get; } = [
         Sampling.Cubic, Sampling.Lanczos,
-    };
+    ];
 
-    public static TheoryData<EdgeOperator> StepOperators => new() {
+    public static TheoryData<EdgeOperator> StepOperators { get; } = [
         EdgeOperator.Sobel, EdgeOperator.Scharr, EdgeOperator.Prewitt, EdgeOperator.RobertsCross, EdgeOperator.Kirsch, EdgeOperator.Robinson,
-    };
+    ];
 
-    public static TheoryData<ImageFilter> IncompleteKernels => new() {
+    public static TheoryData<ImageFilter> IncompleteKernels { get; } = [
         new ImageFilter.Convolution(2, 3, [1f, 0f, 1f, 0f, 1f], WrapMode.Clamp),
         new ImageFilter.Dilate(2, 3, [0f, 0f, 0f, 0f, 0f]),
-    };
+    ];
 
     [Fact]
     public void SeparableConvolutionAppliesRowAndColumnWeightsToTheirOwnAxes() {
@@ -141,7 +141,7 @@ public sealed class FiltersAndConvolutionTests {
     [Fact]
     public void ALocalRadiusCanEraseOneImpulseAndLeaveItsTwinUntouched() {
         PixelExtent extent = PixelExtent.Validated(24, 9).ThrowIfFail();
-        Vector4[] impulses = PixelSamples.Create(extent.Width, extent.Height, static p => p.Y == 4 && p.X is 5 or 18 ? Vector4.One : Vector4.UnitW);
+        Vector4[] impulses = PixelSamples.Create(extent.Width, extent.Height, static p => p.Y is 4 && p.X is 5 or 18 ? Vector4.One : Vector4.UnitW);
         PixelPass map = PassEncoderTests.Data([Vector4.UnitW, Vector4.One], PixelExtent.Validated(2, 1).ThrowIfFail());
         PixelPass filtered = Kuwahara.Quadrants(PassEncoderTests.Data(impulses, extent), new VaryingNumber(2f, Coverage: Some(map)));
 
@@ -220,7 +220,7 @@ public sealed class FiltersAndConvolutionTests {
         Vector4 pulse = new(0.25f, 0.125f, 0.375f, 0.5f);
         Vector4 clearColor = new(0f, 0f, 0f, 0.5f);
         PixelPass matte = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => p.Y == 7 && p.X is 8 or 23 ? pulse : clearColor);
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => p.Y is 7 && p.X is 8 or 23 ? pulse : clearColor);
         PixelPass input = PassEncoderTests.Data(pixels, extent);
         PixelPass pass = Kuwahara.Sectors(input, new VaryingNumber(4f, Coverage: Some(matte)), 1d, 1f, 1f).ThrowIfFail();
 

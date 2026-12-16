@@ -37,13 +37,19 @@ public sealed record ContourWidth(VaryingNumber Pixels, Option<(double Meters, C
         };
 }
 
-public sealed record ContourLine(Seq<(ContourMarks Marks, PixelPass Guide)> Sources, float Alignment, ContourWidth Width, SignalLight Color);
+public sealed record ContourLine(Seq<(ContourMarks Marks, PixelPass Guide)> Sources, float Alignment, ContourWidth Width, SignalLight Color) {
+    public float Wobble { get; init; }
+    public float Breaks { get; init; }
+    public float Spacing { get; init; }
+    public int Seed { get; init; }
+}
 
 [SmartEnum<string>]
 public sealed partial class EdgeOperator {
 
     // --- [OPERATORS]
 
+    public static readonly EdgeOperator Canny = new("canny", [], strongest: false, 1f);
     public static readonly EdgeOperator Sobel = new("sobel", KnownEdgeDetectorKernels.Sobel);
     public static readonly EdgeOperator Scharr = new("scharr", KnownEdgeDetectorKernels.Scharr);
     public static readonly EdgeOperator Prewitt = new("prewitt", KnownEdgeDetectorKernels.Prewitt);
@@ -54,7 +60,8 @@ public sealed partial class EdgeOperator {
     public static readonly EdgeOperator Laplacian3 = new("laplacian-3", KnownEdgeDetectorKernels.Laplacian3x3);
     public static readonly EdgeOperator Laplacian5 = new("laplacian-5", KnownEdgeDetectorKernels.Laplacian5x5);
     public static readonly EdgeOperator LaplacianOfGaussian = new("laplacian-of-gaussian", KnownEdgeDetectorKernels.LaplacianOfGaussian);
-    public static readonly EdgeOperator Emboss = new("emboss", Sobel.Kernels.Tail.Map(static slope => slope with { Weights = slope.Weights.SetItem(slope.Weights.Length / 2, 1f) }).Strict(), strongest: true);
+    public static readonly EdgeOperator Emboss = new("emboss",
+        Sobel.Kernels.Tail.Map(static slope => slope with { Weights = slope.Weights.SetItem(slope.Weights.Length / 2, 1f) }).Strict(), strongest: true);
 
     // --- [KERNELS]
 
@@ -83,10 +90,16 @@ public sealed partial class EdgeOperator {
         new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2f), Vector3.Zero),
     ]);
 
-    public PixelPass Detected(PixelPass input, EdgeSource source, double sigma) {
+    public PixelPass Detected(PixelPass input, EdgeSource source, double sigma, ImageFilter.Canny? canny = null) {
         PixelPass plane = new PixelPass.Positional(new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(source)).Opaque;
-        PixelPass field = sigma > 0d ? new PixelPass.Filtered(plane, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : plane;
-        PixelPass response = new PixelPass.Filtered(field, new ImageFilter.EdgeResponse(this));
-        return source is EdgeSource.Hue ? new PixelPass.Point(response, s_hueMagnitude) : response;
+        return this == Canny
+            ? new PixelPass.Filtered(plane, canny ?? new ImageFilter.Canny(Sigma: Some((float)sigma)))
+            : Convolved(plane);
+
+        PixelPass Convolved(PixelPass pixels) {
+            PixelPass field = sigma > 0d ? new PixelPass.Filtered(pixels, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)) : pixels;
+            PixelPass response = new PixelPass.Filtered(field, new ImageFilter.EdgeResponse(this));
+            return source is EdgeSource.Hue ? new PixelPass.Point(response, s_hueMagnitude) : response;
+        }
     }
 }

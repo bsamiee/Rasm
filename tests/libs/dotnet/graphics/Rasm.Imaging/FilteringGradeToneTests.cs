@@ -29,8 +29,7 @@ public sealed class FilteringGradeToneTests {
         });
 
     [Fact]
-    public void ACompletelyRoundedPupilHasNoBladeCorners()
-        => Gen.Int[3, 64].Sample(static sides => Assert.Equal(1d, Iris.Create(sides, 0d, 1d, 0d, 1d).Circumradius, 1e-10d));
+    public void ACompletelyRoundedPupilHasNoBladeCorners() => Gen.Int[3, 64].Sample(static sides => Assert.Equal(1d, Iris.Create(sides, 0d, 1d, 0d, 1d).Circumradius, 1e-10d));
 
     [Theory]
     [InlineData(2, 0d)]
@@ -66,8 +65,7 @@ public sealed class FilteringGradeToneTests {
     [InlineData(double.NaN)]
     [InlineData(double.PositiveInfinity)]
     [InlineData(double.MaxValue)]
-    public void AnUnrepresentableBlurCannotAllocateAKernel(double sigma)
-        => Expect.FailedReason(Gaussian.Kernel(sigma), ImagingReason.Range);
+    public void AnUnrepresentableBlurCannotAllocateAKernel(double sigma) => Expect.FailedReason(Gaussian.Kernel(sigma), ImagingReason.Range);
 
     [Fact]
     public void ASharpVideoEchoDelaysItsShareOfLightByTheRequestedFractionOfAPixel()
@@ -82,8 +80,7 @@ public sealed class FilteringGradeToneTests {
         });
 
     [Fact]
-    public void HalationRequiresAtLeastOneScatteringLayer()
-        => Expect.FailedReason(VideoSignal.Halation(new PixelPass.Frame(), []), ImagingReason.NoSamples);
+    public void HalationRequiresAtLeastOneScatteringLayer() => Expect.FailedReason(VideoSignal.Halation(new PixelPass.Frame(), []), ImagingReason.NoSamples);
 
     [Fact]
     public void APeriodicHueEditMeetsTheRedSeamWithTheSameSlopeFromBothSides() {
@@ -132,20 +129,16 @@ public sealed class FilteringGradeToneTests {
     }
 
     [Fact]
-    public void EndpointSamplingRequiresSpaceForBothStops()
-        => Expect.FailedReason(RampSampling.Endpoint.Positions(1), ImagingReason.Range);
-
-    public static TheoryData<Easing, Vector4> EasedColors => new() {
-        { Easing.Linear, new Vector4(0.3f, 0.5f, 0.65f, 1f) },
-        { Easing.Smoothstep, new Vector4(0.2625f, 0.4625f, 0.70625f, 1f) },
-    };
+    public void EndpointSamplingRequiresSpaceForBothStops() => Expect.FailedReason(RampSampling.Endpoint.Positions(1), ImagingReason.Range);
 
     [Theory]
-    [MemberData(nameof(EasedColors))]
-    public void ARampEasesWithinTheIntervalBetweenItsStops(Easing easing, Vector4 expected) {
-        Vector4 light = RampTable.Levels(Ramp() with { Easing = easing }, Gamut.StandardRgb, 9).ThrowIfFail().Samples[3];
+    [InlineData(false, 0.3f, 0.5f, 0.65f)]
+    [InlineData(true, 0.2625f, 0.4625f, 0.70625f)]
+    public void ARampEasesWithinTheIntervalBetweenItsStops(bool smoothstep, float red, float green, float blue) {
+        ColorRamp.Smooth ramp = Ramp() with { Easing = smoothstep ? Easing.Smoothstep : Easing.Linear };
+        Vector4 light = RampTable.Levels(ramp, Gamut.StandardRgb, 9).ThrowIfFail().Samples[3];
 
-        Expect.Close(expected, light, 1e-5d, static (a, b) => Vector4.Distance(a, b));
+        Expect.Close(new Vector4(red, green, blue, 1f), light, 1e-5d, static (a, b) => Vector4.Distance(a, b));
     }
 
     [Theory]
@@ -153,7 +146,8 @@ public sealed class FilteringGradeToneTests {
     [InlineData(2, 0.2d)]
     [InlineData(6, 0.6d)]
     [InlineData(8, 0.6d)]
-    public void RampSamplesClampOutsideTheFirstAndLastStop(int sample, double expected) => Assert.Equal(expected, RampTable.Levels(Ramp(), Gamut.StandardRgb, 9).ThrowIfFail().Samples[sample].X, 6);
+    public void RampSamplesClampOutsideTheFirstAndLastStop(int sample, double expected)
+        => Assert.Equal(expected, RampTable.Levels(Ramp(), Gamut.StandardRgb, 9).ThrowIfFail().Samples[sample].X, 6);
 
     [Fact]
     public void EmptyRampHasNoColorAndCannotBuildATable() {
@@ -177,8 +171,7 @@ public sealed class FilteringGradeToneTests {
         => Expect.FailedReason(ViewTransform.Aces(DisplayDevice.Srgb with { Peak = Luminance.FromNits(nits) }), ImagingReason.Range);
 
     [Fact]
-    public void AFilmStockWithNoLogLatitudeCannotBeDeveloped()
-        => Expect.FailedReason((FilmStock.Default with { LogRange = new(1f, 1f) }).Developed(), ImagingReason.Degenerate);
+    public void AFilmStockWithNoLogLatitudeCannotBeDeveloped() => Expect.FailedReason((FilmStock.Default with { LogRange = new(1f, 1f) }).Developed(), ImagingReason.Degenerate);
 
     [Fact]
     public void SplittingALightIntoExposuresPreservesItsTotalShareAndRank()
@@ -194,11 +187,11 @@ public sealed class FilteringGradeToneTests {
             ], Gamut.StandardRgb);
 
             Assert.Collection(merged,
-                first => {
+                static first => {
                     Assert.Equal(0.75f, first.Share, 1e-6f);
                     Assert.True(first.Color.X > first.Color.Z);
                 },
-                second => Assert.Equal(0.25f, second.Share, 1e-6f));
+                static second => Assert.Equal(0.25f, second.Share, 1e-6f));
         });
 
     [Fact]
@@ -206,8 +199,8 @@ public sealed class FilteringGradeToneTests {
         Seq<(Vector4 Color, float Low, float High)> bands = ViewTransform.Bands([Vector4.UnitX, Vector4.UnitX, Vector4.UnitY, Vector4.UnitX], -3f, 3f);
 
         Assert.Collection(bands,
-            first => Assert.Equal((Vector4.UnitX, -3f, -1f), first),
-            middle => Assert.Equal((Vector4.UnitY, 1f, 1f), middle),
-            last => Assert.Equal((Vector4.UnitX, 3f, 3f), last));
+            static first => Assert.Equal((Vector4.UnitX, -3f, -1f), first),
+            static middle => Assert.Equal((Vector4.UnitY, 1f, 1f), middle),
+            static last => Assert.Equal((Vector4.UnitX, 3f, 3f), last));
     }
 }

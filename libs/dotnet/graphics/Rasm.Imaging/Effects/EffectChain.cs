@@ -105,7 +105,8 @@ public sealed record EffectChain {
 
 public sealed record EffectStep(Effect Effect, PixelPass Input, EffectResult Result, PixelPass Mixed, EffectContext Context) {
     public Option<ColorTransform> Color
-        => Effect.Plain && Result is EffectResult.Picture { Pass: PixelPass.Point point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty ? Some(point.Transform) : None;
+        => Effect.Plain && Result is EffectResult.Picture { Pass: PixelPass.Point point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty
+            ? Some(point.Transform) : None;
 }
 
 public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, PixelPass Root, EffectContext Context) {
@@ -189,6 +190,12 @@ public sealed record EffectLut(int Size = 33, [property: Range(-24f, 16f)] float
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTransform> Luts) {
+    internal static FileRules Picture { get; } = new(FileChoice.Open) {
+        Kinds = [("Image", toSeq(SixLabors.ImageSharp.Configuration.Default.ImageFormatsManager.ImageFormats
+            .SelectMany(static format => format.FileExtensions).Append("exr").Distinct(StringComparer.OrdinalIgnoreCase)
+            .Select(static extension => $".{extension}")).Strict())],
+    };
+
     public Func<string, IO<string>> Resolve { get; init; } = static path => IO.pure(path);
 
     public static EffectFiles Create(int capacity = 16, Option<Func<string, IO<PixelFrame>>> image = default)
@@ -198,7 +205,7 @@ public sealed record EffectFiles(FileCache<PixelFrame> Images, FileCache<ColorTr
         Seq<(string Stored, string Resolved)> entries = paths.Choose(path => resolved.Find(path).Map(target => (Stored: path, Resolved: target))).Strict();
         return from files in toSeq(entries.AsEnumerable().DistinctBy(static entry => entry.Resolved, StringComparer.Ordinal))
                    .MapM(entry => (cache.Read(entry.Resolved)
-                       | @catch(static error => error.IsType<Fault<ImagingReason>>(), error => IO.fail<T>(Fault.Of(ImagingReason.Unreadable, (entry.Stored, entry.Resolved), inner: error))))
+                       | @catch(static error => error.IsType<Fault<ImagingReason>>(), error => IO.fail<T>(Fault.Of(ImagingReason.Unreadable, entry, inner: error))))
                        .Map(value => (Path: entry.Resolved, Value: value)))
                from retained in cache.Retain(files.Map(static file => file.Path))
                let loaded = toHashMap(files)

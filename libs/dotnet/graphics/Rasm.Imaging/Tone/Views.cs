@@ -93,7 +93,10 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     public static ViewTransform FalseColor(LutSpace space, Seq<ColorTransform> looks, ColorTransform table, Lut1D key) {
         ViewTransform view = AgX(space, looks, table, DisplayDevice.Rec1886.Encoding);
         return view with {
-            Steps = [.. view.Steps, DisplayDevice.Rec1886.Encoding.Transfer.Decode, AgXGreyscale, new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2.5f), Vector3.Zero), new ColorTransform.ChannelCurve(key)],
+            Steps = [
+                .. view.Steps, DisplayDevice.Rec1886.Encoding.Transfer.Decode, AgXGreyscale,
+                new ColorTransform.Exponent(ExponentStyle.BasicRev, new Vector3(2.5f), Vector3.Zero), new ColorTransform.ChannelCurve(key),
+            ],
         };
     }
 
@@ -114,6 +117,8 @@ public sealed record ViewTransform(ColorEncoding Scene, Seq<ColorTransform> Step
     // --- [CURVES]
 
     public static ViewTransform PbrNeutral { get; } = Of(new(Gamut.StandardRgb, new Transfer.Linear()), new ColorTransform.PbrNeutral());
+
+    public static ViewTransform AcesFitted { get; } = Of(new(Gamut.StandardRgb, new Transfer.Linear()), new ColorTransform.AcesFitted());
 
     public static Fin<ViewTransform> Aces(DisplayDevice device)
         => AcesRendering.Of(device).Map(rendering => new ViewTransform(
@@ -140,10 +145,29 @@ public sealed record FilmStock(
     public static FilmStock Default { get; } = new(
         4.3f, Vector3.One, new(1.05f, 1.12f, 1.045f), Vector3.DegreesToRadians(new(0.5f, 2f, 0.1f)), Vector3.One, new(-10f, 22f), new(0.44f, 0.28f), new(0.591f, 0.779f),
         6f, 5f, Vector3.One, 6f, 27.5f, None, Vector3.One, new(0.3f, 0.5f, 0.2f), 1.02f, new(0.5f, 0.45f));
-    public static FilmStock Nostalgia { get; } =
-        Default with { PreExposure = 5.563035f, Multiplier = new(1.1f, 1f, 1.2f), LogRange = new(-10f, 23f), NegativeExposure = 5.8f, Backlight = new(0.99f, 1.1f, 1.035989f), PrintDensity = 40f, BlackPoint = -5f, MidtoneSaturation = 1.1f };
-    public static FilmStock Silver { get; } =
-        Default with { PreExposure = 3.9f, PreFilter = new(0.95f, 0.975f, 1f), Multiplier = new(1f, 1f, 1.06f), NegativeExposure = 4.7f, NegativeDensity = 7f, Backlight = new(0.9992f, 0.99f, 1f), PrintExposure = 4.7f, PrintDensity = 30f, BlackPoint = 0.5f, PostFilter = new(1f, 1f, 0.96f), MidtoneSaturation = 1f };
+    public static FilmStock Nostalgia { get; } = Default with {
+        PreExposure = 5.563035f,
+        Multiplier = new(1.1f, 1f, 1.2f),
+        LogRange = new(-10f, 23f),
+        NegativeExposure = 5.8f,
+        Backlight = new(0.99f, 1.1f, 1.035989f),
+        PrintDensity = 40f,
+        BlackPoint = -5f,
+        MidtoneSaturation = 1.1f,
+    };
+    public static FilmStock Silver { get; } = Default with {
+        PreExposure = 3.9f,
+        PreFilter = new(0.95f, 0.975f, 1f),
+        Multiplier = new(1f, 1f, 1.06f),
+        NegativeExposure = 4.7f,
+        NegativeDensity = 7f,
+        Backlight = new(0.9992f, 0.99f, 1f),
+        PrintExposure = 4.7f,
+        PrintDensity = 30f,
+        BlackPoint = 0.5f,
+        PostFilter = new(1f, 1f, 0.96f),
+        MidtoneSaturation = 1f,
+    };
 
     public Fin<ViewTransform> Developed()
         => from _ in Fault.Unless(

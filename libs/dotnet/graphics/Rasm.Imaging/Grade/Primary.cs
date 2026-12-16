@@ -26,7 +26,7 @@ public sealed record GradingPrimary(
     public static GradingPrimary Neutral(GradingStyle style)
         => new(
             GradingRgbm.Zero, GradingRgbm.Unit, GradingRgbm.Unit, GradingRgbm.Zero, GradingRgbm.Zero, GradingRgbm.Zero, GradingRgbm.Unit, 1f, 0f,
-            style.Map(log: -0.2f, linear: Metering.MiddleGray, video: Metering.MiddleGray), 0f, 1f, float.NegativeInfinity, float.PositiveInfinity);
+            style.Map(log: -0.2f, linear: 0f, video: Metering.MiddleGray), 0f, 1f, float.NegativeInfinity, float.PositiveInfinity);
 
     public Option<ColorTransform> Graded(GradingStyle style, Gamut working) {
         float white = float.Max(PivotWhite, PivotBlack + LowerBound);
@@ -59,7 +59,12 @@ public sealed record GradingPrimary(
     private static Vector3 Nonzero(Vector3 value) => Vector3.ConditionalSelect(Vector3.IsZero(value), Vector3.One, value);
 }
 
-public sealed record GradingWheels(GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights, float ShadowsEnd, float HighlightsStart, float HighlightsWidth) {
+public sealed record GradingWheels(
+    GradingRgbm Global, GradingRgbm Shadows, GradingRgbm Midtones, GradingRgbm Highlights, float ShadowsEnd, float HighlightsStart, float HighlightsWidth,
+    float ShadowSaturation = 1f, float MidtoneSaturation = 1f, float HighlightSaturation = 1f) {
     public Option<ColorTransform> Graded(Gamut working)
-        => Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product() == Vector3.One) ? None : Some<ColorTransform>(new ColorTransform.Wheels(this, working));
+        => ShadowSaturation is 1f && MidtoneSaturation is 1f && HighlightSaturation is 1f
+            && Seq(Global, Shadows, Midtones, Highlights).ForAll(static wheel => wheel.Product() == Vector3.One)
+            ? None
+            : Some<ColorTransform>(new ColorTransform.Wheels(this, working));
 }

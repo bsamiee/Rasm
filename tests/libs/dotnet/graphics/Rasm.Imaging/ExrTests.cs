@@ -11,13 +11,11 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
-
 [Collection<ImageProbeGroup>]
 public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
     private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Map(("scene", "studio")));
 
     private static readonly PixelContent.Colors s_linear = new(AlphaConvention.Straight, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear()));
-
 
     [Fact]
     public async Task CroppedExrStoresAssociatedHalfColorAndFullPrecisionDepth() {
@@ -172,15 +170,14 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         string path = await fixtures.PathAsync("torn.exr");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         ExrWriteChannel sample = new("float32", 1, 2, [1d, 2d]);
-        ImmutableDictionary<string, ExrWriteChannel> channels = new[] { "ink.R", "ink.G", "ink.B", "paper.R", "paper.G", "paper.B" }
+        ImmutableDictionary<string, ExrWriteChannel> channels = Seq("ink.R", "ink.G", "ink.B", "paper.R", "paper.G", "paper.B")
             .ToImmutableDictionary(static key => key, _ => sample, StringComparer.Ordinal);
-        await probe.WriteExrAsync(path, ImmutableDictionary<string, object>.Empty, channels, cancellation);
+        await probe.WriteExrAsync(path, [], channels, cancellation);
         await using (FileStream file = File.OpenWrite(path))
             file.SetLength(file.Length - 2);
 
-        Assert.Equal<string>(["ink", "paper"], (await ImageFile.Layers(path).RunAsync(cancellation)).Order(StringComparer.Ordinal));
+        Assert.Equal<string>(["ink", "paper"], (await ImageFile.Layers(path).RunAsync(cancellation)).Order(StringComparer.Ordinal), StringComparer.Ordinal);
     }
-
 
     [Fact]
     public async Task IntegerExrIsRefusedBeforeAnyBytesLeaveTheWriter() {
@@ -224,7 +221,7 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
     public async Task NamedReadRefusesAMissingLayerEvenWhenDefaultChannelsArePresent() {
         string path = await fixtures.PathAsync("single.exr");
         ExrWriteChannel sample = new("float32", 1, 2, [1d, 2d]);
-        await probe.WriteExrAsync(path, ImmutableDictionary<string, object>.Empty,
+        await probe.WriteExrAsync(path, [],
             ImmutableDictionary<string, ExrWriteChannel>.Empty.Add("R", sample), TestContext.Current.CancellationToken);
 
         _ = await Expect.FailReasonAsync(ImageFile.Read(path, "missing"), ImagingReason.NoSamples);

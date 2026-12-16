@@ -234,8 +234,9 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
                 PositionalOperation.Unpremultiply when positional.Input is PixelPass.Positional { Operation: PositionalOperation.Premultiply } paired => Digest(paired.Input),
                 PositionalOperation.EdgeSource { Source: EdgeSource.Color } => Digest(positional.Input),
                 PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation or PositionalOperation.Pull or PositionalOperation.Matte
-                    or PositionalOperation.WorldPosition or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.Sharpen or PositionalOperation.BrightPass
-                    or PositionalOperation.Raster or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Channels or PositionalOperation.Opaque
+                    or PositionalOperation.WorldPosition or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.BrightPass
+                    or PositionalOperation.DamageMarks or PositionalOperation.FlickerGain or PositionalOperation.VideoNoise or PositionalOperation.Raster
+                        or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Channels or PositionalOperation.Opaque
                     or PositionalOperation.Unpremultiply or PositionalOperation.Premultiply or PositionalOperation.EdgeSource or PositionalOperation.BokehDepth or PositionalOperation.Reciprocal =>
                     ShaderCalls.Positional(positional.Operation, positional.Input).Bind(step => Lower(positional, new Work.FusedChain(positional.Input, [step]))),
             },

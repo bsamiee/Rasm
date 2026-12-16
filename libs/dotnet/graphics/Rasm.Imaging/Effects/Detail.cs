@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using Rasm.Imaging.Color;
@@ -27,7 +28,8 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
             (true, _) => Option<EffectResult>.None,
             (false, var found) => Some<EffectResult>(new PixelPass.Denoised(
                 input,
-                new DenoiseFilter.Beauty(found.Find(GuideRole.Albedo).Map(albedo => Prefilter.Cleaned(new DenoiseGuides(albedo, found.Find(GuideRole.Normal), Clean: false), Quality))),
+                new DenoiseFilter.Beauty(found.Find(GuideRole.Albedo)
+                    .Map(albedo => Prefilter.Cleaned(new DenoiseGuides(albedo, found.Find(GuideRole.Normal), Clean: false), Quality))),
                 Quality)),
         };
 }
@@ -58,29 +60,41 @@ public sealed record Clarity(float Highlights = 1f, float Shadows = 1f, float De
 
     public ShortSideLength Cell { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(64d));
     public ShortSideLength Surround { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(160d));
+    [Range(0d, 1d)]
+    public float BaseMix { get; init; } = 0.6f;
 
-    public static Clarity Default { get; } = new();
+    public static Clarity Default { get; } = new(1.04f, 0.97f, 1.18f);
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => this switch {
             { Highlights: 1f, Shadows: 1f, Detail: 1f } => Option<EffectResult>.None,
             _ => Some<EffectResult>(new PixelPass.Filtered(
-                input, new ImageFilter.LocalTone(Highlights, Shadows, Detail, Cell.Pixels(context.Extent), Surround.Pixels(context.Extent), context.Working))),
+                input, new ImageFilter.LocalTone(Highlights, Shadows, Detail, Cell.Pixels(context.Extent), Surround.Pixels(context.Extent), context.Working, BaseMix))),
         };
 }
 
-public sealed record Sharpen(float Sharpness = 0f) : IEffect<Sharpen>, IDomains<Sharpen> {
+public sealed record Sharpen(float Sharpness = 0.5f) : IEffect<Sharpen>, IDomains<Sharpen> {
     public static Seq<DomainRule<Sharpen>> Domains { get; } = [
         DomainRule.Of(static (Sharpen state) => state.Sharpness, static _ => Scale.Free.Within(0d, 8d) with { Usual = Some((0d, 2d)) }),
     ];
 
     public static Sharpen Default { get; } = new();
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Sharpness switch {
-            0f => Option<EffectResult>.None,
-            _ => Some<EffectResult>(LocalContrast.Sharpened(input, Sharpness, context.Exposure, context.Working)),
-        };
+    public ShortSideLength Radius { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(1d));
+
+    [Description("Exposure-adjusted luminance contrast above which sharpening starts to ease")]
+    public float Onset { get; init; } = 0.2f;
+
+    [Description("Exposure-adjusted luminance contrast at which sharpening stops")]
+    public float Ceiling { get; init; } = 0.85f;
+
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+        float exposure = float.Exp2((float)-context.Exposure);
+        return Sharpness is 0f || (float)Radius is 0f
+            ? Option<EffectResult>.None
+            : Some<EffectResult>(new PixelPass.Filtered(input, new ImageFilter.AdaptiveSharpen(
+                Sharpness, (float)Radius.Pixels(context.Extent), Onset * exposure, Ceiling * exposure, context.Working)));
+    }
 }
 
 public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
@@ -90,40 +104,79 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
 
     public sealed record Classic : Painterly;
 
-    public sealed record Anisotropic(float Sharpness = 1f, float Eccentricity = 1f) : Painterly {
+    public sealed record Anisotropic(float Sharpness = 8f, float Eccentricity = 1f) : Painterly {
         public ShortSideLength Uniformity { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
     }
 
     public Varying<ShortSideLength> Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
 
+    [Description("Share of the original edge kept between strokes")]
+    [Range(0d, 1d)]
+    public float StrokeHold { get; init; }
+
+    [Description("Edge strength over which stroke hold rises")]
+    public LevelRange EdgeBand { get; init; } = new(0.015f, 0.15f);
+
+    [Description("Canvas relief in stops of reflected light")]
+    [Range(0d, 1d)]
+    public float CanvasRelief { get; init; }
+
+    public ShortSideLength CanvasPitch { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
+
     public static Painterly Default { get; } = new Anisotropic();
 
+    public EffectNeeds Needs => (float)Size.Value is 0f ? EffectNeeds.None : Size.Needs;
+
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => context.Varied(input, Size).Bind(radius => (this switch {
-            Classic => Kuwahara.Quadrants(input, radius),
-            Anisotropic brush => Kuwahara.Sectors(input, radius, brush.Uniformity.Pixels(context.Extent) / 3d, brush.Sharpness, brush.Eccentricity),
-        }).Map(pass => ReferenceEquals(pass, input) ? Option<EffectResult>.None : Some<EffectResult>(pass)));
+        => from radius in context.Varied(input, Size)
+           from finish in this is { StrokeHold: 0f, CanvasRelief: 0f }
+               ? Option<KuwaharaFinish>.None
+               : KuwaharaFinish.Validated(StrokeHold, EdgeBand, CanvasRelief, (float)CanvasPitch.Pixels(context.Extent)).Map(Some)
+           from pass in this switch {
+               Classic => Kuwahara.Quadrants(input, radius, finish),
+               Anisotropic brush => Kuwahara.Sectors(input, radius, brush.Uniformity.Pixels(context.Extent) / 3d, brush.Sharpness, brush.Eccentricity, finish),
+           }
+           select ReferenceEquals(pass, input) ? Option<EffectResult>.None : Some<EffectResult>(pass);
 }
 
 public sealed record EdgeDetect : IEffect<EdgeDetect> {
-    public EdgeOperator Operator { get; init; } = EdgeOperator.Kirsch;
+    public EdgeOperator Operator { get; init; } = EdgeOperator.Canny;
     public EdgeChannel Source { get; init; } = EdgeChannel.Luma;
     public EdgeRendering Rendering { get; init; } = new EdgeRendering.Lines { Fill = new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d) };
     public Option<ShortSideLength> Softening { get; init; }
+    [Range(0d, 1d)]
+    public float LowThreshold { get; init; } = new ImageFilter.Canny().Low;
+    [Range(0d, 1d)]
+    public float HighThreshold { get; init; } = new ImageFilter.Canny().High;
+    public Option<int> HysteresisPasses { get; init; }
+    public bool Perceptual { get; init; }
 
     public static EdgeDetect Default { get; } = new();
 
+    public EffectNeeds Needs
+        => Rendering is EdgeRendering.Lines lines
+            ? lines.Width.Filter(static width => (float)width.Value > 0f).Map(static width => width.Needs).IfNone(EffectNeeds.None)
+            : EffectNeeds.None;
+
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Rendering switch {
-            EdgeRendering.Magnitude => Some<EffectResult>(input.Recolored(Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)))),
+            EdgeRendering.Magnitude => Some<EffectResult>(input.Recolored(Detected(input, context))),
             EdgeRendering.Lines lines when lines.Fill.IsNone && lines.Width.ForAll(static width => (float)width.Value is 0f) => Option<EffectResult>.None,
             EdgeRendering.Lines lines =>
                 from width in lines.Width.Traverse(value => context.Varied(input, value)).As()
                 let ink = context.Encoded(lines.Line)
+                let strength = Operator == EdgeOperator.Canny && lines.WidthByStrength > 0f
+                    ? Some(EdgeOperator.Sobel.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)))
+                    : None
                 select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(
-                    Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent)),
-                    new ImageFilter.Lines(lines.Threshold, width.IfNone(static () => new VaryingNumber(0f)), ink, lines.Fill.Map(context.Encoded).IfNone(ink), lines.Fill.IsSome ? 1f : 0f)))),
+                    Detected(input, context),
+                    new ImageFilter.Lines(lines.Threshold, width.IfNone(static () => new VaryingNumber(0f)), ink, lines.Fill.Map(context.Encoded).IfNone(ink),
+                        lines.Fill.IsSome ? 1f : 0f, lines.WidthByStrength, strength)))),
         };
+
+    private PixelPass Detected(PixelPass input, EffectContext context)
+        => Operator.Detected(input, Source.Plane(context.Working), Softening.Pixels(context.Extent),
+            new ImageFilter.Canny(LowThreshold, HighThreshold, Softening.Map(size => (float)size.Pixels(context.Extent)), HysteresisPasses, Perceptual));
 }
 
 public closed record EdgeRendering {
@@ -136,6 +189,8 @@ public closed record EdgeRendering {
 
         public Unicolour Line { get; init; } = new(ColourSpace.Rgb, 1d, 1d, 1d);
         public Option<Unicolour> Fill { get; init; }
+        [Range(0d, 1d)]
+        public float WidthByStrength { get; init; }
         public Option<Varying<ShortSideLength>> Width { get; init; } = Some<Varying<ShortSideLength>>(ShortSideLength.Create(PixelExtent.Reference.Share(1d)));
     }
 }
@@ -177,9 +232,11 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
         }).Map(line => (source, line)));
 
     public EffectNeeds Needs
-        => Sources.Map(static item => item.Source.Role).Strict() switch {
+        => Sources.Strict() switch {
             [] when Paper.IsNone => EffectNeeds.None,
-            var roles => new() { Guides = GuideRole.Depth.Cons(roles).Distinct() },
+            var sources => sources.Fold(
+                new EffectNeeds { Guides = GuideRole.Depth.Cons(sources.Map(static item => item.Source.Role)).Distinct() },
+                (needs, item) => needs + Drawn(item.Line).Stroke.Width.Needs),
         };
 
     public Option<LineClass> Line(OutlineSource source) => source.Map(silhouette: Silhouette, crease: Crease, @object: Object, material: Material);
@@ -211,7 +268,10 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
                 .Traverse(line =>
                     from pixels in context.Varied(input, line.Style.Stroke.Width)
                     from width in ContourWidth.Of(pixels, line.Style.Stroke.World.Map(static world => world.Meters.ToDouble()), context.Camera, taper)
-                    select new ContourLine(line.Sources, line.Style.Alignment, width, context.Encoded(line.Style.Stroke.Color)))
+                    select new ContourLine(line.Sources, line.Style.Alignment, width, context.Encoded(line.Style.Stroke.Color)) {
+                        Wobble = (float)line.Style.Stroke.Wobble.Pixels(context.Extent), Breaks = line.Style.Stroke.Breaks,
+                        Spacing = (float)line.Style.Stroke.Spacing.Pixels(context.Extent), Seed = line.Style.Stroke.Seed,
+                    })
                 .As()
             select Some<EffectResult>(new EffectResult.Layer(new PixelPass.Filtered(
                 input, new ImageFilter.Outlines(depth, lines, Paper.Map(context.Encoded).IfNone(() => new SignalLight(Vector4.Zero, context.Signal.Encode))))));
@@ -222,6 +282,18 @@ public sealed record ContourStroke {
     public Varying<ShortSideLength> Width { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(3d));
     public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 0d, 0d, 0d);
     public Option<UnitsNet.Length> World { get; init; }
+
+    [Description("Maximum drift of the centerline")]
+    public ShortSideLength Wobble { get; init; } = ShortSideLength.Create(0f);
+
+    [Description("Threshold for leaving gaps in the stroke")]
+    [Range(0d, 1d)]
+    public float Breaks { get; init; }
+
+    [Description("Length over which the centerline drifts or breaks")]
+    public ShortSideLength Spacing { get; init; } = ShortSideLength.Create(0.018f);
+
+    public int Seed { get; init; }
 
     public static ContourStroke Default { get; } = new();
 }

@@ -22,7 +22,7 @@ public sealed class PictureTests {
     [Fact]
     public void ACompleteOrderedDitherTileConservesMeanLightAtEveryRepresentableCoverage() {
         PixelExtent extent = PixelExtent.Validated(8, 8 * 65).ThrowIfFail();
-        Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(new Vector3((p.Y / 8) / 64f), 1f));
+        Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4(new Vector3(p.Y / 8 / 64f), 1f));
         QuantizationScheme.Uniform screen = new(Quantizer.Validated(2).ThrowIfFail(), Dither.Bayer8, 1f);
         PixelFrame frame = PassEncoder.Rendered(new PixelPass.Quantized(PassEncoderTests.Data(source, extent), screen), extent).Run();
 
@@ -95,7 +95,7 @@ public sealed class PictureTests {
     [Fact]
     public void ALocallyReversedWarpMovesOneImpulseInEachDirectionWithoutGhosts() {
         PixelExtent extent = PixelExtent.Validated(32, 3).ThrowIfFail();
-        PixelPass input = PassEncoderTests.Data(PixelSamples.Create(32, 3, static p => p.X == 16 ? Vector4.One : Vector4.UnitW), extent);
+        PixelPass input = PassEncoderTests.Data(PixelSamples.Create(32, 3, static p => p.X is 16 ? Vector4.One : Vector4.UnitW), extent);
         PixelPass share = PassEncoderTests.Data(PixelSamples.Create(32, 3, static p => new Vector4(new Vector3(p.Y / 2f), 1f)), extent);
         CoordinateMap.Planar shift = new(Matrix3x2.CreateTranslation(8f, 0f), Sampling.Nearest, (WrapMode.Clamp, WrapMode.Clamp));
         PixelPass.Warped moved = new(input, [new WarpSample(shift, Vector4.One)]) { Share = new VaryingNumber(0.5f, -1f, Some(share)) };
@@ -118,8 +118,8 @@ public sealed class PictureTests {
             return MemoryMarshal.Cast<float, Vector4>(result.Block).ToArray();
         }
 
-        Vector4[] direct = Exposed(false);
-        Vector4[] inverse = Exposed(true);
+        Vector4[] direct = Exposed(inverted: false);
+        Vector4[] inverse = Exposed(inverted: true);
 
         Assert.Equal(new Vector4(1.5f, 0.5f, 3f, 1f), inverse[0]);
         Assert.Equal(new Vector4(1.5f, 0.5f, 3f, 1f), direct[28]);
@@ -146,9 +146,9 @@ public sealed class PictureTests {
         PixelPass quarter = PassEncoderTests.Data([new Vector4(0.25f, 0.25f, 0.25f, 1f)], extent);
         MaskKey.Lightness key = new(Gamut.StandardRgb);
         PixelPass result = BlendingMode.Normal.Composite(quarter, PassEncoderTests.Data([Vector4.One], extent), 1f, [
-            new Mask(MaskOperation.Multiply, key, Some(half), false),
-            new Mask(MaskOperation.Subtract, key, Some(quarter), false),
-            new Mask(MaskOperation.Multiply, key, Some(half), false),
+            new Mask(MaskOperation.Multiply, key, Some(half), Inverted: false),
+            new Mask(MaskOperation.Subtract, key, Some(quarter), Inverted: false),
+            new Mask(MaskOperation.Multiply, key, Some(half), Inverted: false),
         ]);
 
         Assert.Equal(0.25f + 0.75f / 8f, PassEncoder.Rendered(result, extent).Run().View.Span[0, 0].X, 1e-5f);
@@ -163,8 +163,8 @@ public sealed class PictureTests {
         Vector4 bright = new(0.75f, 0.75f, 0.75f, 1f);
         MaskKey.Lightness key = new(Gamut.StandardRgb);
         PixelPass result = BlendingMode.Normal.Composite(black, white, 1f, [
-            new Mask(MaskOperation.Add, key, Some(PassEncoderTests.Data([dark, bright], extent)), false),
-            new Mask(MaskOperation.Add, key, Some(PassEncoderTests.Data([dark, bright], extent)), true),
+            new Mask(MaskOperation.Add, key, Some(PassEncoderTests.Data([dark, bright], extent)), Inverted: false),
+            new Mask(MaskOperation.Add, key, Some(PassEncoderTests.Data([dark, bright], extent)), Inverted: true),
         ]);
 
         Expect.Close([bright, bright], MemoryMarshal.Cast<float, Vector4>(PassEncoder.Rendered(result, extent).Run().Block), 1e-5f);
@@ -223,7 +223,7 @@ public sealed class PictureTests {
     public void ScaledDifferenceIgnoresAnOutlierWhenSettingItsGain() {
         PixelExtent extent = PixelExtent.Validated(8, 1).ThrowIfFail();
         PixelPass black = PassEncoderTests.Data(PixelSamples.Create(extent.Width, extent.Height, static _ => Vector4.UnitW), extent);
-        PixelPass source = PassEncoderTests.Data(PixelSamples.Create(8, 1, static p => p.X == 7 ? Vector4.One : new Vector4(0.0625f, 0f, 0f, 1f)), extent);
+        PixelPass source = PassEncoderTests.Data(PixelSamples.Create(8, 1, static p => p.X is 7 ? Vector4.One : new Vector4(0.0625f, 0f, 0f, 1f)), extent);
         PositionalOperation.Difference view = new(black, new DifferenceGain.Scaled(0.25f, 1f, 8f, Quantile: 0.5f));
         PixelFrame result = PassEncoder.Rendered(new PixelPass.Positional(source, view), extent).Run();
 

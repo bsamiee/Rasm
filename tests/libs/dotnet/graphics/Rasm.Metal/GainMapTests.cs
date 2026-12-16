@@ -1,7 +1,5 @@
 using System.Numerics;
-using CoreGraphics;
 using CoreImage;
-using Foundation;
 using ImageIO;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
@@ -37,8 +35,8 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         using CGImage? baseImage = source.CreateImage((int)source.GetPrimaryImageIndex(), new CGImageOptions());
         Assert.NotNull(baseImage);
         using CIImage standard = new(baseImage);
-        using NSNumber enabled = NSNumber.FromBoolean(true);
-        using NSMutableDictionary expand = new() { [CIImageInitializationOptionsKeys.ExpandToHdrKey] = enabled };
+        using NSNumber enabled = NSNumber.FromBoolean(value: true);
+        using NSMutableDictionary expand = new() { [ImageDecoding.ExpandToHdr.Value.ThrowIfFail()] = enabled };
         using CIImage? expanded = CIImage.FromUrl(address, expand);
         Assert.NotNull(expanded);
 
@@ -80,7 +78,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
         Assert.NotNull(reopened);
         using NSDictionary? properties = reopened.CopyProperties(new CGImageOptions(), (int)reopened.GetPrimaryImageIndex());
         Assert.NotNull(properties);
-        NSDictionary tiff = Assert.IsAssignableFrom<NSDictionary>(properties[ImageIO.CGImageProperties.TIFFDictionary]);
+        NSDictionary tiff = Assert.IsType<NSDictionary>(properties[ImageIO.CGImageProperties.TIFFDictionary], exactMatch: false);
         Assert.Equal("Credit: North: Studio", tiff[ImageIO.CGImageProperties.TIFFImageDescription]?.ToString());
         Assert.Equal("2026:04:03 10:09:08", tiff[ImageIO.CGImageProperties.TIFFDateTime]?.ToString());
         Assert.Null(tiff[ImageIO.CGImageProperties.TIFFSoftware]);
@@ -106,7 +104,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
     [InlineData(0)]
     [InlineData(101)]
     public async Task OutOfRangeQualityIsRefusedBeforeAnyBytesAreWritten(int quality) {
-        using MemoryStream stream = new();
+        await using MemoryStream stream = new();
         GainMapImage image = new(s_scene, GainMapContainer.Jpeg, quality);
 
         await Expect.FailReasonAsync(image.Write(s_untagged, stream), ImagingReason.Range);
@@ -121,7 +119,7 @@ public sealed class GainMapTests(Fixtures fixtures, GainMapReader reader) : ICla
 }
 
 public sealed class GainMapReader : IDisposable {
-    private readonly CIContext _context = CIContext.Create() ?? throw new InvalidOperationException(nameof(CIContext));
+    private readonly CIContext _context = CIContext.Create();
     private readonly CGColorSpace _linear = CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)
         ?? throw new InvalidOperationException(nameof(CGColorSpaceNames.ExtendedLinearSrgb));
 
@@ -132,9 +130,10 @@ public sealed class GainMapReader : IDisposable {
             ?? throw new InvalidOperationException(nameof(CIContext.CreateCGImage));
     }
 
-    internal unsafe Vector4 Sample(CIImage image, int x, int y) {
+    internal Vector4 Sample(CIImage image, int x, int y) {
         Vector4 pixel = default;
-        _context.RenderToBitmap(image, (nint)(&pixel), sizeof(Vector4), new CGRect(x, y, 1, 1), CIFormat.Rgbaf.GetConstant(), _linear);
+        int format = CIFormat.Rgbaf.GetConstant() ?? throw new InvalidOperationException(nameof(CIFormat.Rgbaf));
+        _context.RenderToBitmap(image, (nint)(&pixel), sizeof(Vector4), new CGRect(x, y, 1, 1), format, _linear);
         return pixel;
     }
 

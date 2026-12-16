@@ -76,7 +76,7 @@ public sealed class TexturePoolTests(TestHost host) {
         Gen.Int[-2, 4].Select(Gen.Int[-1, 3]).Sample((x, y) => {
             PixelFrame frame = new(new Point(x, y), crop, canvas, colors, PixelSamples.Fill(source));
             Vector4[] expected = PixelSamples.Create(canvas.Width, canvas.Height, sample =>
-                (sample.X - x, sample.Y - y) is (>= 0 and < 3, >= 0 and < 2)
+                (sample.X - x, sample.Y - y) is ( >= 0 and < 3, >= 0 and < 2)
                     ? new Vector4((sample.X - x + 1) * 0.25f, (sample.Y - y + 1) * 0.25f, 0.125f, 0.25f)
                     : Vector4.Zero);
 

@@ -13,11 +13,9 @@ using Xunit;
 
 namespace Rasm.Imaging.Tests;
 
-
 [Collection<ImageProbeGroup>]
 public sealed class DocumentPsdTests(Fixtures fixtures) {
     private static readonly FileMetadata s_metadata = new("Studio", DateTimeOffset.UnixEpoch, 72d, Empty);
-
 
     public static TheoryData<OutputDepth, string, string, ushort, byte[]> LayerEncodings { get; } = new() {
         { OutputDepth.UInt8, "nrTM", "ryaL", 2, [64, 191, 128, 255] },
@@ -118,9 +116,9 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
     [Fact]
     public async Task LayerDiscoveryReadsNamesEvenWhenTheMergedStripIsCorrupt() {
         PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        const string layerName = "試し";
+        const string LayerName = "試し";
         PixelFrame frame = SolidFrame(extent, Vector4.One);
-        DocumentLayer.Raster layer = new(layerName, frame, BlendingMode.Normal, 1f, Visible: true);
+        DocumentLayer.Raster layer = new(LayerName, frame, BlendingMode.Normal, 1f, Visible: true);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
         ImageFile.Document document = await ImageFile.Document.From(OutputDepth.UInt8, [layer], (_, _) => IO.pure(frame)).RunAsync(cancellation);
         string path = await fixtures.PathAsync("corrupt-preview.tif");
@@ -132,12 +130,13 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
             Assert.NotNull(tiff);
             stripOffset = Assert.Single(tiff.GetField(TiffTag.STRIPOFFSETS)[0].TolongArray());
         }
+
         await using (FileStream stream = File.OpenWrite(path)) {
             stream.Position = stripOffset;
             stream.Write([0, 0]);
         }
 
-        Assert.Equal(layerName, Assert.Single(await ImageFile.Layers(path).RunAsync(cancellation)));
+        Assert.Equal(LayerName, Assert.Single(await ImageFile.Layers(path).RunAsync(cancellation)));
     }
 
     public static TheoryData<OutputDepth, int, ImagingReason> UnrenderableDocuments { get; } = new() {
@@ -168,10 +167,12 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
     }
 
     private static PixelFrame SolidFrame(PixelExtent extent, Vector4 color)
-        => new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb), PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, _ => color)));
+        => new(Point.Empty, extent, extent, new PixelContent.Colors(AlphaConvention.Straight, ColorEncoding.Srgb),
+            PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, _ => color)));
 
     private static byte[] ReadTag37724(string path) {
-        using Tiff tiff = TiffTests.OpenTagged(path, new TiffFieldInfo((TiffTag)37724, TiffFieldInfo.Variable2, TiffFieldInfo.Variable2, TiffType.UNDEFINED, FieldBit.Custom, okToChange: true, passCount: true, "ImageSourceData"));
+        using Tiff tiff = Tiff.Open(path, "r");
+        Assert.NotNull(tiff);
         FieldValue[] field = tiff.GetField((TiffTag)37724);
         Assert.NotNull(field);
         return field[1].GetBytes();
@@ -201,8 +202,9 @@ public sealed class DocumentPsdTests(Fixtures fixtures) {
         ];
         Assert.Equal(extraEnd, reader.BaseStream.Position);
         Assert.All(blocks, static block => Assert.Equal("MIB8", block.Signature));
+        byte[] name = blocks.Last(static block => block.Key is "inul").Data;
         return (
-            blocks.Where(static block => block.Key is "inul").Select(static block => Encoding.Unicode.GetString(block.Data, 4, (int)BinaryPrimitives.ReadUInt32LittleEndian(block.Data) * 2)).Last(),
+            Encoding.Unicode.GetString(name, 4, (int)BinaryPrimitives.ReadUInt32LittleEndian(name) * 2),
             [.. channels.Select(static channel => channel.Id)],
             [.. channels.Select(static channel => channel.Length)],
             blocks.Where(static block => block.Key is "tcsl").Select(static block => BinaryPrimitives.ReadUInt32LittleEndian(block.Data)).LastOrDefault());

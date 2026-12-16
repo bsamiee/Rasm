@@ -14,7 +14,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
     [Fact]
     public void SearchingForBrightnessOffersEvenExposureStopsWithoutChangingTheMaskOrMix() {
         EffectKind<SceneExposure> control = Assert.Single(EffectCatalog.Standard.Kinds
-            .OfType<EffectKind<SceneExposure>>(), static kind => kind.Synonyms.Exists(static word => word == "brightness"));
+            .OfType<EffectKind<SceneExposure>>(), static kind => kind.Synonyms.Exists(static word => word is "brightness"));
         Effect held = EffectSamples.Entry(new SceneExposure(7f)) with { Mix = 0.375f, Where = Coverage.Shadows, Blend = BlendingMode.Screen };
         Seq<Effect> strip = control.Around(held, 5);
 
@@ -105,16 +105,14 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Assert.Equal((reference, path), Assert.IsType<(string, string)>((await Expect.FailReasonAsync(refused, ImagingReason.Unreadable)).Subject));
     }
 
-    public static TheoryData<Transfer> DisplayTransfers => new() {
-        Transfer.Pq.Of(DynamicRange.Standard).ThrowIfFail(),
-        Transfer.Hlg.Of(DynamicRange.Standard).ThrowIfFail(),
-        Transfer.Pq.Of(DynamicRange.High).ThrowIfFail(),
-        Transfer.Hlg.Of(DynamicRange.High).ThrowIfFail(),
-    };
-
     [Theory]
-    [MemberData(nameof(DisplayTransfers))]
-    public void TheSameDisplayRangeCanBeChosenOnBothSidesOfALatticeBake(Transfer encoding) {
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public void TheSameDisplayRangeCanBeChosenOnBothSidesOfALatticeBake(bool pq, bool highRange) {
+        DynamicRange range = highRange ? DynamicRange.High : DynamicRange.Standard;
+        Transfer encoding = pq ? Transfer.Pq.Of(range).ThrowIfFail() : Transfer.Hlg.Of(range).ThrowIfFail();
         Domain<Transfer> reading = Property.Of(static (LutInput.Encoded state) => state.Transfer).Domain(LutInput.Encoded.Default);
         Domain<Transfer> writing = Property.Of(static (EffectLut state) => state.Transfer).Domain(new EffectLut());
 

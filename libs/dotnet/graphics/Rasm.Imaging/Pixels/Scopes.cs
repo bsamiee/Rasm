@@ -21,23 +21,54 @@ public closed record Scope {
 
     public int Planes { get; }
 
-    public sealed record Histogram : Scope {
-        private Histogram(int binsPerStop, int topStop, Gamut working) : base(planes: 4) => (BinsPerStop, TopStop, Working) = (binsPerStop, topStop, working);
+    public closed record Histogram : Scope {
+        private Histogram(int bins, Gamut working) : base(planes: 4) => (Bins, Working) = (bins, working);
 
-        public int BinsPerStop { get; }
-        public int TopStop { get; }
+        public int Bins { get; }
         public Gamut Working { get; }
 
-        public int Bins => BinsPerStop * (TopStop + 1) + 1;
+        public sealed record Highlights : Histogram {
+            internal Highlights(int binsPerStop, int topStop, Gamut working) : base(binsPerStop * (topStop + 1) + 1, working) => (BinsPerStop, TopStop) = (binsPerStop, topStop);
+
+            public int BinsPerStop { get; }
+            public int TopStop { get; }
+
+            public override Seq<float> Ticks => toSeq(Range(1, 4)).Map(static quarter => quarter / 4f) + toSeq(Range(1, TopStop)).Map(static stop => float.Exp2(stop));
+
+            public override float LowerBound(int bin) => bin < BinsPerStop ? (float)bin / BinsPerStop : float.Exp2((float)(bin - BinsPerStop) / BinsPerStop);
+        }
+
+        public sealed record Exposure : Histogram {
+            internal Exposure(int bins, LevelRange stops, Gamut working) : base(bins, working) => Stops = stops;
+
+            public LevelRange Stops { get; }
+
+            public override Seq<float> Ticks {
+                get {
+                    int first = (int)float.Ceiling(Stops.Low);
+                    return toSeq(Enumerable.Range(first, (int)float.Floor(Stops.High) - first + 1)).Map(static stop => RelativeLight(stop));
+                }
+            }
+
+            public override float LowerBound(int bin) => RelativeLight(double.Lerp(Stops.Low, Stops.High, (double)bin / Bins));
+        }
 
         [MethodShape]
         public static Fin<Histogram> Validated(int binsPerStop, int topStop, Gamut working)
             => Fault.Unless(binsPerStop >= 1 && topStop >= 0 && binsPerStop * ((long)topStop + 1) + 1 <= System.Array.MaxLength, ImagingReason.Range, (binsPerStop, topStop))
-                .Map(_ => new Histogram(binsPerStop, topStop, working));
+                .Map<Histogram>(_ => new Highlights(binsPerStop, topStop, working));
 
-        public Seq<float> Ticks => toSeq(Range(1, 4)).Map(static quarter => quarter / 4f) + toSeq(Range(1, TopStop)).Map(static stop => float.Exp2(stop));
+        public static Fin<Histogram> Validated(int bins, float low, float high, Gamut working)
+            => PixelExtent.Validated(bins, 1).Bind(extent => Fault.Unless(
+                    low < high && float.IsNormal(RelativeLight(low)) && float.IsFinite(RelativeLight(high)) && float.IsFinite(bins / (high - low)),
+                    ImagingReason.Range, (low, high))
+                .Map<Histogram>(_ => new Exposure(extent.Width, new LevelRange(low, high), working)));
 
-        public float LowerBound(int bin) => bin < BinsPerStop ? (float)bin / BinsPerStop : float.Exp2((float)(bin - BinsPerStop) / BinsPerStop);
+        public abstract Seq<float> Ticks { get; }
+
+        public abstract float LowerBound(int bin);
+
+        private static float RelativeLight(double stops) => (float)(Metering.MiddleGray * double.Exp2(stops));
 
         public static Option<double> Cumulative(ReadOnlySpan<float> plane, int bin) {
             using SpanOwner<double> bins = SpanOwner<double>.Allocate(plane.Length);

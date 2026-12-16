@@ -19,6 +19,7 @@ public closed record ImageFilter {
     public sealed record Box(int Width, int Height) : ImageFilter;
     public sealed record Integral(bool Squares) : ImageFilter;
     public sealed record Laplacian : ImageFilter;
+    public sealed record AdaptiveSharpen(float Amount, float Radius, float Onset, float Ceiling, Gamut Working) : ImageFilter;
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Crop(Rectangle Region) : ImageFilter;
     public sealed record Scale(PixelExtent Extent, Sampling Sampling) : ImageFilter;
@@ -26,14 +27,21 @@ public closed record ImageFilter {
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
     public sealed record RowMinimum : ImageFilter;
     public sealed record NormalScores : ImageFilter;
-    public sealed record Bloom(int Levels) : ImageFilter;
-    public sealed record Ghosts(float Sigma, int Iterations, float Modulation) : ImageFilter;
-    public sealed record BokehGather(Iris Iris, double Fringe, PixelPass Radius, double Smoothing, double Cap, Option<Vector4> ChannelScale = default) : ImageFilter;
-    public sealed record LocalTone(float Highlights, float Shadows, float Detail, double Cell, double Surround, Gamut Working) : ImageFilter;
-    public sealed record KuwaharaQuadrants(VaryingNumber Radius) : ImageFilter;
-    public sealed record KuwaharaSectors(VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity) : ImageFilter;
+    public sealed record Bloom(int Levels, float Core = 1f, float Falloff = 0f) : ImageFilter {
+        public Vector3 Tint { get; init; } = Vector3.One;
+    }
+    public sealed record Ghosts(PixelPass Wide, int Count, float First, float Last, float Modulation, float Shift) : ImageFilter;
+    public sealed record BokehGather(
+        Iris Iris, double Fringe, PixelPass Radius, double Smoothing, double Cap, Option<Vector4> ChannelScale = default,
+        float CatEye = 0f, float Swirl = 0f, float Highlights = 0f, Option<PixelPass> Depth = default) : ImageFilter;
+    public sealed record LocalTone(float Highlights, float Shadows, float Detail, double Cell, double Surround, Gamut Working, float BaseMix = 0.6f) : ImageFilter;
+    public sealed record KuwaharaQuadrants(VaryingNumber Radius, Option<KuwaharaFinish> Finish = default) : ImageFilter;
+    public sealed record KuwaharaSectors(VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, Option<KuwaharaFinish> Finish = default) : ImageFilter;
     public sealed record EdgeResponse(EdgeOperator Operator) : ImageFilter;
-    public sealed record Lines(float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor) : ImageFilter;
+    public sealed record Canny(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter;
+    public sealed record Lines(
+        float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor, float WidthByStrength = 0f,
+        Option<PixelPass> Strength = default) : ImageFilter;
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
     public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon) : ImageFilter;
 }
@@ -52,7 +60,7 @@ public closed record PointSpread {
     // --- [CASES]
 
     public sealed record Veiling(double DegreesPerPixel) : PointSpread;
-    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working) : PointSpread;
+    public sealed record Diffraction(Iris Pupil, double Airy, Gamut Working, float SpectralSpread = 1f) : PointSpread;
     public sealed record Bokeh(Iris Iris, double Fringe, Vector4 Radii) : PointSpread;
 }
 
@@ -91,31 +99,39 @@ public static class Glare {
                 BlendingMode.Normal.Composite(input, input.Opaque, 1f, from, AlphaComposition.DestOut).Opaque, light, 1f, [], AlphaComposition.Plus).WithAlpha(input);
 
     public static PixelPass Dirt(PixelPass light, PixelPass texture, float gain)
-        => BlendingMode.Multiply.Composite(light.Opaque, new PixelPass.Point(texture.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);
-}
-
-public static class LocalContrast {
-    public static PixelPass Sharpened(PixelPass input, float amount, double exposure, Gamut working) {
-        Vector4 poles = new(1f, -1f, 0f, 0f);
-        PixelPass levels = new PixelPass.Point(input, new ColorTransform.Affine(
-            Matrix4x4.Create(working.Luminance.X * poles, working.Luminance.Y * poles, working.Luminance.Z * poles, Vector4.UnitW))).Opaque;
-        return new PixelPass.Positional(input, new PositionalOperation.Sharpen(
-            new PixelPass.Filtered(input, new ImageFilter.Laplacian()),
-            BlendingMode.Subtract.Composite(
-                new PixelPass.Filtered(levels, new ImageFilter.Dilate(3, 3, [float.MaxValue, 0f, float.MaxValue, 0f, 0f, 0f, float.MaxValue, 0f, float.MaxValue])), levels, 1f, []),
-            amount, float.Exp2((float)exposure)));
-    }
+        => BlendingMode.Multiply.Composite(
+            light.Opaque, new PixelPass.Point(texture.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(gain) with { Translation = Vector3.One })), 1f, []);
 }
 
 public static class Kuwahara {
-    public static PixelPass Quadrants(PixelPass input, VaryingNumber radius)
-        => Gaussian.Reach(radius) < 1d ? input : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaQuadrants(radius)));
+    public static PixelPass Quadrants(PixelPass input, VaryingNumber radius, Option<KuwaharaFinish> finish = default)
+        => Gaussian.Reach(radius) < 1d && finish.ForAll(static paper => paper.Relief is 0f)
+            ? input
+            : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaQuadrants(radius, finish)));
 
-    public static Fin<PixelPass> Sectors(PixelPass input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity) {
+    public static Fin<PixelPass> Sectors(PixelPass input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity, Option<KuwaharaFinish> finish = default) {
         double stretch = 1d + eccentricity;
         return (Gaussian.Taps(Gaussian.Reach(radius) * double.Max(stretch, 1d / stretch)),
                 Fault.Unless(uniformity is >= 0d and < double.PositiveInfinity && float.IsFinite(sharpness) && stretch is > 0d and < double.PositiveInfinity,
                     ImagingReason.Range, (uniformity, sharpness, eccentricity)))
-            .Apply((span, _) => span is 1 ? input : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaSectors(radius, uniformity, sharpness, eccentricity)))).As();
+            .Apply((span, _) => span is 1 && finish.ForAll(static paper => paper.Relief is 0f)
+                ? input
+                : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaSectors(radius, uniformity, sharpness, eccentricity, finish)))).As();
     }
+}
+
+public sealed record KuwaharaFinish {
+    private KuwaharaFinish(float hold, LevelRange band, float relief, float pitch) => (Hold, Band, Relief, Pitch) = (hold, band, relief, pitch);
+
+    public float Hold { get; }
+    public LevelRange Band { get; }
+    public float Relief { get; }
+    public float Pitch { get; }
+
+    public static Fin<KuwaharaFinish> Validated(float hold, LevelRange band, float relief, float pitch)
+        => Fault.Unless(
+                hold is >= 0f and <= 1f && band.Low >= 0f && band.High >= band.Low && float.IsFinite(band.High)
+                    && relief is >= 0f and < float.PositiveInfinity && pitch is >= 0f and < float.PositiveInfinity && (relief is 0f || pitch > 0f),
+                ImagingReason.Range, (hold, band, relief, pitch))
+            .Map(_ => new KuwaharaFinish(hold, band, relief, pitch));
 }

@@ -19,7 +19,8 @@ namespace Rasm.Imaging.Pixels;
 public sealed partial class GuideRole {
     public static readonly GuideRole Depth = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Depth)), static (plane, extent, meters) =>
         meters.Fold(plane, (distances, scale) => new PixelPass.Generated(extent, new ProceduralField.DepthMeters(distances, scale))));
-    public static readonly GuideRole Normal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Normal)), static (plane, extent, _) => new PixelPass.Generated(extent, new ProceduralField.UnitNormals(plane)));
+    public static readonly GuideRole Normal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Normal)),
+        static (plane, extent, _) => new PixelPass.Generated(extent, new ProceduralField.UnitNormals(plane)));
     public static readonly GuideRole Albedo = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Albedo)), Unchanged);
     public static readonly GuideRole ObjectId = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(ObjectId)), Unchanged);
     public static readonly GuideRole MaterialId = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(MaterialId)), Unchanged);
@@ -92,7 +93,7 @@ public closed record ImageSource {
 }
 
 public closed record PullField {
-    public sealed record Illumination(Projection.Rectilinear Lens) : PullField;
+    public sealed record Illumination(Projection.Rectilinear Lens, float Reach) : PullField;
     public sealed record Coverage(DistanceField Field, float Band) : PullField;
 }
 
@@ -117,15 +118,24 @@ public closed record PositionalOperation {
     public sealed record Isolation(
         PixelPass Mask, Gamut Working, SignalLight Outline, float Saturation, float Dim,
         float LineWidth, float OutlineOpacity, Option<IsolationHatch> Hatch = default) : PositionalOperation;
-    public sealed record Pull(SignalLight Color, PullField Field) : PositionalOperation;
+    public sealed record Pull(SignalLight Color, PullField Field, float Highlights) : PositionalOperation;
     public sealed record Matte(PixelPass Table) : PositionalOperation;
     public sealed record WorldPosition(Camera Camera, Matrix4x4 Axes) : PositionalOperation;
-    public sealed record PhotonNoise(float Shot, float Read, Vector4 Mix, Gamut Working, HashSeed Seed) : PositionalOperation;
-    public sealed record Grain(PixelPass Draws, Vector4 Mix, float Bias, Gamut Working, GrainBands Bands) : PositionalOperation;
-    public sealed record Sharpen(PixelPass Laplacian, PixelPass Rise, float Amount, float Scale) : PositionalOperation;
+    public sealed record PhotonNoise(float Shot, float Read, Vector4 Mix, Gamut Working, HashSeed Seed, float Size, float Row, PointScatter Hot) : PositionalOperation;
+    public sealed record Grain(
+        Option<PixelPass> Draws, Vector3 Sizes, HashSeed Seed, Vector4 Mix, float Bias, Gamut Working,
+        (float Shadows, float Midtones, float Highlights) Weights, Vector2 Slopes, float Onset) : PositionalOperation;
     public sealed record BrightPass(float Threshold, float Knee) : PositionalOperation;
-    public sealed record Raster(int Lines, bool Interlaced, long Count, Vector2 Beam, PhosphorMask Mask, double Pitch, float Strength, double Depth) : PositionalOperation;
-    public sealed record Snow(int Lines, double Length, float Amount, VaryingNumber Density, float Hum, double HumPhase, Vector3 Luma, HashSeed Seed) : PositionalOperation;
+    public sealed record DamageMarks(
+        SpotMarks Specks, SpotMarks Dirt, SpotMarks Blotches, FilmMark Scratches, float ScratchCount,
+        float ScratchWidth, float ScratchDrift, float Wander, float Run, float Opacity,
+        FilmMark Hairs, float HairCount, float HairWidth, float HairLength, float HairCurl, float HairDrift, Octaves CurlOctaves, float Gate) : PositionalOperation;
+    public sealed record FlickerGain(float Depth, float Position, Octaves Flutter, HashSeed Seed) : PositionalOperation;
+    public sealed record VideoNoise(float Length, int Lines, float Luma, float Chroma, float Link, HashSeed Seed) : PositionalOperation;
+    public sealed record Raster(int Lines, bool Interlaced, long Count, Vector2 Beam, PhosphorMask Mask, double Pitch, float Strength,
+        double Depth, float Fade, float Sweep, Vector3 Misalignment) : PositionalOperation;
+    public sealed record Snow(int Lines, double Length, float Amount, VaryingNumber Density, float Hum,
+        double HumPhase, Vector3 Luma, HashSeed Seed, float Start = 0f) : PositionalOperation;
     public sealed record CrossColor(PixelPass Lowpass, TelevisionSystem Standard, int Lines, long Count, float Amount) : PositionalOperation;
     public sealed record Channels(PixelPass Source, ChannelSource Red, ChannelSource Green, ChannelSource Blue, ChannelSource Alpha) : PositionalOperation;
     public sealed record Opaque : PositionalOperation;
@@ -164,15 +174,19 @@ public closed class PixelPass {
             Point point => point.Transform is ColorTransform.Affine ? Carried(point.Input) : s_colors,
             Positional pass => pass.Operation switch {
                 PositionalOperation.Difference or PositionalOperation.Contours or PositionalOperation.Isolation
-                    or PositionalOperation.Pull or PositionalOperation.Matte or PositionalOperation.PhotonNoise or PositionalOperation.Grain or PositionalOperation.Sharpen or PositionalOperation.BrightPass
-                    or PositionalOperation.Raster or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Premultiply or PositionalOperation.EdgeSource => s_colors,
+                    or PositionalOperation.Pull or PositionalOperation.Matte or PositionalOperation.PhotonNoise
+                        or PositionalOperation.Grain or PositionalOperation.BrightPass
+                    or PositionalOperation.DamageMarks or PositionalOperation.FlickerGain or PositionalOperation.VideoNoise or PositionalOperation.Raster
+                        or PositionalOperation.Snow or PositionalOperation.CrossColor or PositionalOperation.Premultiply or PositionalOperation.EdgeSource => s_colors,
                 PositionalOperation.WorldPosition or PositionalOperation.BokehDepth or PositionalOperation.Reciprocal => s_values,
                 PositionalOperation.Channels or PositionalOperation.Opaque => Carried(pass.Input),
                 PositionalOperation.Unpremultiply => pass.Input.Content is PixelContent.Values values ? values : s_straight,
             },
             Filtered pass => Carried(pass.Input),
             Warped pass => Carried(pass.Input),
-            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface ? s_values : s_colors,
+            Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap
+                or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface
+                or Effects.Shading.Positions or Effects.Finishing.EncodeGain ? s_values : s_colors,
             Sorted pass => Carried(pass.Input),
             Denoised pass => Carried(pass.Input),
             Upscaled pass => Carried(pass.Input),

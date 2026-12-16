@@ -40,7 +40,7 @@ public abstract partial class OutputDepth {
     public static readonly OutputDepth Float16 = new Floating<Half>();
     public static readonly OutputDepth Float32 = new Floating<float>();
 
-    internal int Bits { get; }
+    public int Bits { get; }
     public Option<Quantizer> Levels { get; }
     internal Predictor Predictor { get; }
 
@@ -91,7 +91,8 @@ public abstract partial class OutputDepth {
 
         internal override Memory<byte> Predicted(Memory<byte> row, int channels, Memory<byte> scratch) {
             (int size, int count) = (Unsafe.SizeOf<T>(), row.Length / Unsafe.SizeOf<T>());
-            _ = Range(0, size).Iter(at => row.Span.AsSpan2D(count, size).GetColumn(at).CopyTo(scratch.Span.Slice((BitConverter.IsLittleEndian ? size - 1 - at : at) * count, count)));
+            _ = Range(0, size).Iter(at => row.Span.AsSpan2D(count, size).GetColumn(at)
+                .CopyTo(scratch.Span.Slice((BitConverter.IsLittleEndian ? size - 1 - at : at) * count, count)));
             return Differences<byte>(scratch, channels, row);
         }
     }

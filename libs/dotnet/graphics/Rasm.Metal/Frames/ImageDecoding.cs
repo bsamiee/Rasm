@@ -27,15 +27,17 @@ public static class ImageDecoding {
 
     private static readonly HeldResource<CIContext> s_context = new(static () => Optional(CIContext.Create()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CIContext))));
 
-    private static readonly HeldResource<NSString> s_expandToHdr = new(static () => {
+    internal static HeldResource<NSString> ExpandToHdr { get; } = new(static () => CoreImageKey("kCIImageExpandToHDR"));
+
+    internal static Fin<NSString> CoreImageKey(string symbol) {
         nint library = Dlfcn.dlopen(Constants.CoreImageLibrary, 0);
         try {
-            return (library is not 0 ? Optional(Dlfcn.GetStringConstant(library, "kCIImageExpandToHDR")) : None)
-                .ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CIImage)));
+            return (library is not 0 ? Optional(Dlfcn.GetStringConstant(library, symbol)) : None)
+                .ToFin(Fault.Of(ImagingReason.Unsupported, symbol));
         } finally {
             ignore(library is not 0 ? Dlfcn.dlclose(library) : 0);
         }
-    });
+    }
 
     public static IO<PixelFrame> Read(string path, Option<string> layer = default)
         => Expanded(path).Bind(expanded => expanded.Match(
@@ -76,15 +78,19 @@ public static class ImageDecoding {
 
     private static IO<PixelFrame> Formed(NSUrl address, string path)
         => from enabled in use(static () => NSNumber.FromBoolean(value: true))
-           from key in IO.lift(s_expandToHdr.Value)
+           from key in IO.lift(ExpandToHdr.Value)
            from settings in use(() => new NSMutableDictionary { [key] = enabled })
-           from image in use(IO.lift(() => Optional(CIImage.FromUrl(address, new CIImageInitializationOptions(settings) { ApplyOrientationProperty = true })).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
+           from image in use(IO.lift(() => Optional(CIImage.FromUrl(address, new CIImageInitializationOptions(settings) { ApplyOrientationProperty = true }))
+               .ToFin(Fault.Of(ImagingReason.Unreadable, path))))
            from context in IO.lift(s_context.Value)
            from light in IO.lift(s_light.Value)
            from extent in IO.lift(PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))
-           from drawn in use(IO.lift(() => Optional(context.CreateCGImage(image, image.Extent, CIFormat.Rgbaf, light, deferred: false)).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
+           from format in IO.lift(Optional(CIFormat.Rgbaf.GetConstant()).ToFin(Fault.Of(ImagingReason.Unsupported, CIFormat.Rgbaf)))
            select new PixelFrame(default, extent, extent, new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())),
-               block => Drawn(drawn, light, extent, block));
+               block => {
+                   fixed (float* data = block)
+                       context.RenderToBitmap(image, (nint)data, extent.Width * sizeof(Vector4), image.Extent, format, light);
+               });
 
     private static IO<PixelFrame> Decoded(CGImageSource source, string path)
         => from image in use(IO.lift(() => Optional(source.CreateThumbnail((int)source.GetPrimaryImageIndex(), new CGImageThumbnailOptions {

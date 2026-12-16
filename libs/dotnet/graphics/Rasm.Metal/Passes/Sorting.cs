@@ -52,8 +52,10 @@ internal sealed record AverageRanks(PixelExtent Extent) : GraphPass {
         MPSGraphTensor position = graph.As(graph.CoordinateAlongAxis(1, [4, count], name: null), MPSDataType.Int32);
         MPSGraphTensor before = graph.Cut(graph.Pad(sorted, MPSGraphPaddingMode.Constant, [0, 1], [0, 0], double.NegativeInfinity, name: null), 1, 0, count);
         MPSGraphTensor after = graph.Cut(graph.Pad(sorted, MPSGraphPaddingMode.Constant, [0, 0], [0, 1], double.PositiveInfinity, name: null), 1, 1, count);
-        MPSGraphTensor first = graph.CumulativeMaximum(graph.If(graph.NotEqualTo(sorted, before, name: null), position, graph.Int(0)), 1, exclusive: false, reverse: false, name: null);
-        MPSGraphTensor last = graph.CumulativeMinimum(graph.If(graph.NotEqualTo(sorted, after, name: null), position, graph.Int(count - 1)), 1, exclusive: false, reverse: true, name: null);
+        MPSGraphTensor first = graph.CumulativeMaximum(graph.If(graph.NotEqualTo(sorted, before, name: null), position, graph.Int(0)),
+            1, exclusive: false, reverse: false, name: null);
+        MPSGraphTensor last = graph.CumulativeMinimum(graph.If(graph.NotEqualTo(sorted, after, name: null), position, graph.Int(count - 1)),
+            1, exclusive: false, reverse: true, name: null);
         MPSGraphTensor rank = graph.Add(graph.Add(first, last), graph.Int(1));
         MPSGraphTensor tail = graph.If(
             graph.LessThan(rank, graph.Int(count), name: null),
@@ -87,7 +89,8 @@ internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Lowe
             (0, 0) => graph.Pick(graph.Sort(graph.If(valid, level, graph.Scalar(double.PositiveInfinity)), 0, descending: false, name: null), ascending),
             (_, 0) => Lowest(graph, level, valid, ascending),
             (0, _) => Highest(graph, level, valid, total, ascending),
-            _ => graph.If(graph.GreaterThanOrEqualTo(ranks, graph.Scalar(0.5d), name: null), Highest(graph, level, valid, total, ascending), Lowest(graph, level, valid, ascending)),
+            _ => graph.If(graph.GreaterThanOrEqualTo(ranks, graph.Scalar(0.5d), name: null),
+                Highest(graph, level, valid, total, ascending), Lowest(graph, level, valid, ascending)),
         };
         MPSGraphTensor held = graph.If(graph.GreaterThan(total, graph.Int(0), name: null), picked, graph.Scalar(0d));
         MPSGraphTensor values = graph.Shape(held, [Strip.Width, 1]);
@@ -147,7 +150,9 @@ internal static class Sorting {
                 from keys in scope.Scratch(extent)
                 from _ in scope.Dispatch(
                     Parameters.Of(new Spans_parameters {
-                        axis = spans.Metric.Axis, style = spans.Style.Parameters, luminance = spans.Working.Luminance, low = spans.Low, high = spans.High, @descending = spans.Direction.Descending.Flag,
+                        axis = spans.Metric.Axis, style = spans.Style.Parameters, luminance = spans.Working.Luminance,
+                        low = spans.Low, high = spans.High, @descending = spans.Direction.Descending.Flag,
+                        jitter = spans.Jitter, seed = new metal_seed_parameters { seed = spans.Seed },
                     }).Called(ShaderCalls.Named(spans)),
                     keys, [input])
                 from sorted in scope.Execute(new SpanSort(extent), [input, keys], [destination])
@@ -191,7 +196,8 @@ internal static class Sorting {
 
         internal MPSGraphTensor Reordered(MPSGraphTensor image, PixelExtent extent, MPSGraphTensor order)
             => graph.Shape(
-                graph.GatherAlongAxis(1, graph.Shape(image, [extent.Height, extent.Width, 4]), graph.Expand(graph.Shape(order, [extent.Height, extent.Width, 1]), [extent.Height, extent.Width, 4]), name: null),
+                graph.GatherAlongAxis(1, graph.Shape(image, [extent.Height, extent.Width, 4]),
+                    graph.Expand(graph.Shape(order, [extent.Height, extent.Width, 1]), [extent.Height, extent.Width, 4]), name: null),
                 [1, extent.Height, extent.Width, 4]);
 
         internal MPSGraphTensor Covered(MPSGraphTensor valid) => graph.Sum(graph.As(valid, MPSDataType.Int32), 0);

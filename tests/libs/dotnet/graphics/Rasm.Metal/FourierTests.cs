@@ -9,7 +9,7 @@ using Xunit;
 namespace Rasm.Metal.Tests;
 
 public sealed class FourierTests {
-    public static TheoryData<WrapMode, int, int, int> AsymmetricBorders => new() {
+    public static TheoryData<WrapMode, int, int, int> AsymmetricBorders { get; } = new() {
         { WrapMode.Black, 7, 11, 156 },
         { WrapMode.Black, 8, 11, 184 },
         { WrapMode.Clamp, 5, 35, 115 },
@@ -20,10 +20,10 @@ public sealed class FourierTests {
         { WrapMode.Mirror, 8, 51, 207 },
     };
 
-    public static TheoryData<PointSpread> OpticalSpreads => new() {
+    public static TheoryData<PointSpread> OpticalSpreads { get; } = [
         new PointSpread.Veiling(0.05d),
         new PointSpread.Diffraction(Iris.Create(6, 0d, 0.2d, 0d, 1d), 2d, Gamut.StandardRgb),
-    };
+    ];
 
     [Theory]
     [MemberData(nameof(AsymmetricBorders), DisableDiscoveryEnumeration = true)]
@@ -81,7 +81,7 @@ public sealed class FourierTests {
 
         float[] levels = [.. Enumerable.Range(0, extent.Height)
             .SelectMany(y => actual.View.Span.GetRowSpan(y).ToArray()).Select(static pixel => pixel.X)];
-        Assert.Equal(zeroCount, levels.Count(static level => level == 0f));
+        Assert.Equal(zeroCount, levels.Count(static level => level is 0f));
         Assert.Equal(1f, levels.Max(), 1e-5f);
     }
 }

@@ -83,7 +83,7 @@ constexpr constant uint bolt_threads = 256U;
     metal::texture2d<float, metal::access::read> colors [[texture(1)]],
     const device uchar* const buffer [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const Shape_copies parameters = *reinterpret_cast<const device Shape_copies*>(buffer);
+    const device Shape_copies& parameters = *reinterpret_cast<const device Shape_copies*>(buffer);
     const float2 extent = float2(texture_extent(output));
     const float pixel = 1.0F / metal::min(extent.x, extent.y);
     const float2 half_frame = 0.5F * extent * pixel;
@@ -92,41 +92,27 @@ constexpr constant uint bolt_threads = 256U;
     const bool inverted = style.inverted != 0U;
     const float rim = metal::abs(style.outline_offset) + style.outline_width + style.roughness + 0.5F * style.band;
     const auto reach = [rim](const float size, const float, const Scatter_lattice) { return size + rim; };
-    const auto sampled = [&](const Scattered item, const float2 offset, const float size) {
-        const float scale = size / parameters.radius;
-        const float angle = parameters.turn * (2.0F * item.draw.x - 1.0F);
-        const float2 local = rotation(angle) * (offset * float2(1.0F, -1.0F));
-        const Field_sample field = field_sample(step_after<Shape_copies>(buffer), parameters.program, local / scale);
-        return shape_coverages(style, {field.distance * scale, field.width * scale}, local, branch(seeded(style.seed), item.key));
-    };
     const float4 fill = colors.get_width() > 1U ? colors.read(uint2(1U, 0U)) : float4(0.0F);
     const float4 outline = colors.read(uint2(0U));
-    const auto within_copy = [&](const Scattered item, const float2 offset, const float size) {
+    const device uchar* const instructions = step_after<Shape_copies>(buffer);
+    const auto stamp = [&](const float4 held, const Scattered item, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) -> float4 {
+        const float size = item.size * (1.0F - parameters.size_spread * item.draw.y);
         const float limit = size + rim;
-        return size > 0.0F && metal::length_squared(offset) <= limit * limit && metal::all(metal::abs(item.site) + limit <= half_frame);
-    };
-    const auto inverted_copies = [&] {
-        const auto stamp = [&](const float2 held, const Scattered item, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) -> float2 {
-            const float size = item.size * (1.0F - parameters.size_spread * item.draw.y);
-            const auto drawn = [&] {
-                const float2 coverage = sampled(item, offset, size);
-                return metal::max(held, float2(1.0F - coverage.x, coverage.y) * metal::saturate(item.gain * item.share));
-            };
-            return within_copy(item, offset, size) ? drawn() : held;
-        };
-        const float2 drawn = scatter_fold(parameters.elements, at, reach, pixel, varied_across(extent), float2(0.0F), stamp);
-        return shape_paint(float2(1.0F - drawn.x, drawn.y), fill, outline);
-    };
-    const auto layered_copies = [&] {
-        const auto stamp = [&](const float4 held, const Scattered item, const float2 offset, const Scatter_lattice) __attribute__((always_inline)) -> float4 {
-            const float size = item.size * (1.0F - parameters.size_spread * item.draw.y);
-            const auto drawn = [&] {
-                const float4 painted = shape_paint(sampled(item, offset, size), fill, outline) * metal::saturate(item.gain * item.share);
+        const auto drawn = [&] {
+            const float scale = size / parameters.radius;
+            const float angle = parameters.turn * (2.0F * item.draw.x - 1.0F);
+            const float2 local = rotation(angle) * (offset * float2(1.0F, -1.0F));
+            const Field_sample field = field_sample(instructions, parameters.program, local / scale);
+            const float2 coverage = shape_coverages(style, {field.distance * scale, field.width * scale}, local, branch(seeded(style.seed), item.key));
+            const float weight = metal::saturate(item.gain * item.share);
+            const auto over = [&] {
+                const float4 painted = shape_paint(coverage, fill, outline) * weight;
                 return painted + held * (1.0F - painted.a);
             };
-            return within_copy(item, offset, size) ? drawn() : held;
+            return inverted ? metal::max(held, float4(1.0F - coverage.x, coverage.y, 0.0F, 0.0F) * weight) : over();
         };
-        return scatter_fold(parameters.elements, at, reach, pixel, varied_across(extent), float4(0.0F), stamp);
+        return size > 0.0F && metal::length_squared(offset) <= limit * limit && metal::all(metal::abs(item.site) + limit <= half_frame) ? drawn() : held;
     };
-    output.write(inverted ? inverted_copies() : layered_copies(), position);
+    const float4 drawn = scatter_fold(parameters.elements, at, reach, pixel, varied_across(extent), float4(0.0F), stamp);
+    output.write(inverted ? shape_paint(float2(1.0F - drawn.x, drawn.y), fill, outline) : drawn, position);
 }

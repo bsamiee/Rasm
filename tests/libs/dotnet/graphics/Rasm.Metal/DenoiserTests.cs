@@ -9,11 +9,11 @@ using Xunit;
 namespace Rasm.Metal.Tests;
 
 public sealed class DenoiserTests(TestHost host) {
-    public static TheoryData<DenoiseFilter, DenoiseQuality> FilterModes => new() {
+    public static TheoryData<DenoiseFilter, DenoiseQuality> FilterModes { get; } = new() {
         { new DenoiseFilter.Beauty(None), DenoiseQuality.Fast },
         { new DenoiseFilter.Beauty(None), DenoiseQuality.Balanced },
-        { new DenoiseFilter.Lightmap(false), DenoiseQuality.Fast },
-        { new DenoiseFilter.Lightmap(true), DenoiseQuality.Fast },
+        { new DenoiseFilter.Lightmap(Directional: false), DenoiseQuality.Fast },
+        { new DenoiseFilter.Lightmap(Directional: true), DenoiseQuality.Fast },
         { new DenoiseFilter.Albedo(), DenoiseQuality.Fast },
         { new DenoiseFilter.Normal(), DenoiseQuality.Fast },
     };
@@ -32,16 +32,16 @@ public sealed class DenoiserTests(TestHost host) {
             sample.X < extent.Width / 2 ? new(0f, 0f, 1f, 1f) : new(0.6f, 0f, 0.8f, 1f));
         DenoiseGuides guides = new(PassEncoderTests.Data(albedo, extent), Some(PassEncoderTests.Data(normals, extent)), Clean: true);
         DenoiseFilter.Beauty beauty = new(Some(guides));
-        DenoiseQuality quality = DenoiseQuality.High;
+        const DenoiseQuality Quality = DenoiseQuality.High;
         using IMTLCommandQueue? queue = host.Device.CreateCommandQueue();
         Assert.NotNull(queue);
 
-        Vector3[] expected = StockOidn.Render(queue, extent, color, albedo, normals, beauty, quality);
-        PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(PassEncoderTests.Data(color, extent), beauty, quality), extent)
+        Vector3[] expected = StockOidn.Render(queue, extent, color, albedo, normals, beauty, Quality);
+        PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(PassEncoderTests.Data(color, extent), beauty, Quality), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(extent, actual.Extent);
-        Expect.Close(expected, MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(Vector.AsVector3).ToArray(), 0.01f, ImageError);
+        Expect.Close(expected, [.. MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(Vector.AsVector3)], 0.01f, ImageError);
     }
 
     [Theory]
@@ -62,7 +62,7 @@ public sealed class DenoiserTests(TestHost host) {
         PixelFrame actual = await PassEncoder.Rendered(new PixelPass.Denoised(PassEncoderTests.Data(samples, extent).Opaque, filter, quality), extent)
             .RunAsync(TestContext.Current.CancellationToken);
 
-        Expect.Close(expected, MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(Vector.AsVector3).ToArray(), 0.02f, ImageError);
+        Expect.Close(expected, [.. MemoryMarshal.Cast<float, Vector4>(actual.Block).ToArray().Select(Vector.AsVector3)], 0.02f, ImageError);
     }
 
     [Fact]

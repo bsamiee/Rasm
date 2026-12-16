@@ -1,6 +1,9 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
 using System.Numerics;
 using System.Text.Json.Serialization;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
@@ -18,8 +21,8 @@ public sealed partial class MapReading {
     public static readonly MapReading Offsets = new("offsets");
 
     public CoordinateMap Coordinates(
-        PixelPass input, PixelExtent extent, Option<PixelFrame> map, Option<ShortSideLength> tile, ShortSideLength softness, Vector2 amount, float rotation, Gamut working, float exposure,
-        Sampling sampling, WrapMode wrap) {
+        PixelPass input, PixelExtent extent, Option<PixelFrame> map, Option<ShortSideLength> tile, ShortSideLength softness, Vector2 amount, float rotation,
+        Gamut working, float exposure, Sampling sampling, WrapMode wrap) {
         PixelPass plane = map.Match(Some: image => {
             PixelPass pixels = this == Offsets ? PixelPass.Of(image) : PixelPass.Of(image, new ColorEncoding(working, new Transfer.Linear()));
             return tile.Filter(static length => (float)length > 0f).Match<PixelPass>(
@@ -32,7 +35,8 @@ public sealed partial class MapReading {
         return Switch(
             (Plane: plane, Gain: gain, Sigma: sigma, Working: working, Exposure: exposure, Sampling: sampling, Wrap: (wrap, wrap)),
             gradient: static state => (CoordinateMap)new CoordinateMap.Gradient(
-                Relief(state.Plane, state.Working, state.Exposure, state.Sigma), state.Gain * (float)(-double.Sqrt(double.Tau) * state.Sigma / 8d), None, state.Sampling, state.Wrap),
+                Relief(state.Plane, state.Working, state.Exposure, state.Sigma), state.Gain * (float)(-double.Sqrt(double.Tau) * state.Sigma / 8d),
+                None, state.Sampling, state.Wrap),
             luma: static state => new CoordinateMap.Offsets(
                 Relief(state.Plane, state.Working, state.Exposure, state.Sigma), Offset(state.Gain, 1f), state.Sampling, state.Wrap),
             offsets: static state => new CoordinateMap.Offsets(state.Plane, Offset(state.Gain, -1f), state.Sampling, state.Wrap));
@@ -58,26 +62,20 @@ public sealed partial class MapReading {
 [JsonDerivedType(typeof(TinyLens), nameof(TinyLens))]
 public closed record GlassSurface {
 
-    // --- [REFRACTION]
+    public sealed record Raindrops(
+        Scatter Elements,
+        [property: Description("Fall in short sides per second")] float Fall = 0.015f,
+        [property: Range(0f, 1f)] float Variation = 0.3f,
+        [property: Range(0f, 1f)] float Softness = 0.15f,
+        float Lens = 2f,
+        [property: Range(0f, 1f)] float Trails = 0.3f,
+        [property: Description("Trail length in drop radii")][property: Range(1f, float.MaxValue)] float Length = 2.5f) : GlassSurface {
+        public Angle Direction { get; init; } = Angle.FromDegrees(-90);
 
-    public bool Falls => this is Raindrops { Fall: not 0f };
-
-    public PixelPass Pass(
-        PixelPass input, PixelExtent extent, ShortSideLength scale, float strength, ShortSideLength smoothness, Option<ShortSideLength> blur, float time, HashSeed seed, Sampling sampling, WrapMode wrap) {
-        PixelPass.Generated surface = new(extent, new ProceduralField.Surface(this, scale, Falls ? time : 0f, seed));
-        PixelPass slope = smoothness.Pixels(extent) switch {
-            0d => surface,
-            var sigma => new PixelPass.Filtered(surface, new ImageFilter.Gaussian(sigma, WrapMode.Clamp)),
-        };
-        CoordinateMap.Gradient map = new(slope, Matrix3x2.CreateScale((float)(-strength * scale.Pixels(extent) * extent.ShortSide / 8d)), Some<PixelPass>(surface), sampling, (wrap, wrap));
-        PixelPass light = blur.Filter(static length => (float)length > 0f)
-            .Fold(input, (source, length) => new PixelPass.Filtered(source, new ImageFilter.Gaussian(length.Pixels(extent), WrapMode.Clamp)));
-        return BlendingMode.Normal.Composite(input, light.Through(map), 1f, []);
+        public static Raindrops Default { get; } = new(new Scatter(ShortSideLength.Create(0.027f), ShortSideLength.Create(0.0045f)) {
+            Density = 0.7f, Levels = 3, Growth = 1f, Evenness = 0.3f, Life = Some(NodaTime.Duration.FromSeconds(6)),
+        });
     }
-
-    // --- [CASES]
-
-    public sealed record Raindrops(float Density, float Size, float Variation, float Softness, float Lens, float Trails, Angle Direction, float Fall) : GlassSurface;
 
     public sealed record Blocks : GlassSurface;
 

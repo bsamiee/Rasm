@@ -1,4 +1,3 @@
-using Foundation;
 using Metal;
 using Xunit;
 
@@ -7,7 +6,7 @@ using Xunit;
 namespace Rasm.Metal.Tests;
 
 public sealed class TestHost : IDisposable {
-    public IMTLDevice Device { get; } = Assert.IsAssignableFrom<IMTLDevice>(MTLDevice.SystemDefault);
+    public IMTLDevice Device { get; } = Assert.IsType<IMTLDevice>(MTLDevice.SystemDefault, exactMatch: false);
 
     public void Dispose() {
         using NSAutoreleasePool pool = new();

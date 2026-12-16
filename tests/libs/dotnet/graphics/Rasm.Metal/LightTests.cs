@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
@@ -8,7 +7,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Testing;
-using UnitsNet;
 using Wacton.Unicolour;
 using Xunit;
 
@@ -31,8 +29,13 @@ public sealed class LightTests {
         float[] light = [.. sky.Select(static pixel => pixel.X + pixel.Y + pixel.Z)];
         float peak = light.Max();
 
-        Assert.InRange(light.Count(value => value > peak * 0.5f), 1, light.Length / 20);
-        Assert.True(light.Count(value => value > 0f && value < peak * 0.5f) > light.Count(value => value >= peak * 0.5f));
+        float half = peak * 0.5f;
+        (int faint, int boundary, int bright) = light.Aggregate((Faint: 0, Half: 0, Bright: 0), (held, value) => (
+            held.Faint + (value > 0f && value < half ? 1 : 0),
+            held.Half + (value == half ? 1 : 0),
+            held.Bright + (value > half ? 1 : 0)));
+        Assert.InRange(bright, 1, light.Length / 20);
+        Assert.True(faint > boundary + bright);
         Expect.Close(sky, Sky(1), 1e-6f);
     }
 
@@ -76,7 +79,7 @@ public sealed class LightTests {
         Vector4[] sparse = Sky(0.25f);
 
         Assert.Contains(sparse, static pixel => pixel.Y > 0f);
-        Assert.Contains(sparse.Zip(full), static pair => pair.First.Y == 0f && pair.Second.Y > 0f);
+        Assert.Contains(sparse.Zip(full), static pair => pair.First.Y is 0f && pair.Second.Y > 0f);
         Assert.All(sparse, (pixel, i) => Assert.InRange(pixel.Y, 0f, full[i].Y + 1e-6f));
         Assert.Contains(sparse.Zip(full), static pair => pair.First.Y > 0f && pair.First.Y == pair.Second.Y);
     }
@@ -152,7 +155,7 @@ public sealed class LightTests {
     public void BloomCanSpillOutOfItsSourceButCannotCrossItsDestinationMask() {
         PixelExtent extent = PixelExtent.Validated(64, 32).ThrowIfFail();
         PixelPass lamp = PassEncoderTests.Data(PixelSamples.Create(64, 32, static p =>
-            p.X == 31 && p.Y == 16 ? new Vector4(8f, 4f, 2f, 1f) : Vector4.UnitW), extent);
+            p is { X: 31, Y: 16 } ? new Vector4(8f, 4f, 2f, 1f) : Vector4.UnitW), extent);
         PixelPass matte = PassEncoderTests.Data(PixelSamples.Create(64, 32, static p => p.X < 32 ? Vector4.One : Vector4.UnitW), extent);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(matte) };
         Coverage left = new CoverageSource.Subject();
@@ -160,7 +163,7 @@ public sealed class LightTests {
         Vector4[] BehindMask(Effect effect) {
             EffectGraph graph = EffectChain.Validated([effect]).ThrowIfFail().Graph(lamp, context, EffectFiles.Create()).Run();
             PixelFrame picture = PassEncoder.Rendered(graph.Root, extent).Run();
-            return MemoryMarshal.Cast<float, Vector4>(picture.Block).ToArray().Where(static (_, i) => i % 64 >= 32).ToArray();
+            return [.. MemoryMarshal.Cast<float, Vector4>(picture.Block).ToArray().Where(static (_, i) => i % 64 >= 32)];
         }
 
         Assert.Contains(BehindMask(spill), static pixel => pixel.X > 0f);
@@ -171,7 +174,7 @@ public sealed class LightTests {
     public void FocusKeepsTheSignedBlurOnOppositeSidesOfTheFocalPlaneAndScalesItLocally() {
         PixelExtent extent = PixelExtent.Validated(200, 100).ThrowIfFail();
         Projection.Rectilinear lens = new(extent, ViewWindow.Centered(1f, extent).ThrowIfFail());
-        LensFocus focus = LensFocus.Validated(Length.FromMillimeters(50), Length.FromMillimeters(550), 2d).ThrowIfFail();
+        LensFocus focus = LensFocus.Validated(UnitsNet.Length.FromMillimeters(50), UnitsNet.Length.FromMillimeters(550), 2d).ThrowIfFail();
         PixelPass coverage = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         PixelPass distances = PassEncoderTests.Data(PixelSamples.Create(extent.Width, extent.Height, static p =>
             new Vector4(p.X switch { < 60 => 1.1f, < 140 => 0.55f, < 170 => 0.275f, < 190 => 1.1f, _ => 0.05f })), extent);
@@ -227,22 +230,21 @@ public sealed class LightTests {
         });
     }
 
-    public static TheoryData<Glitch> Damage => new() {
-        Glitch.Default with { BlockShift = Some(ShortSideLength.Create(0.25f)) },
-        Glitch.Default with { LumaCorruption = 1f },
-    };
-
     [Theory]
-    [MemberData(nameof(Damage))]
-    public void BlockDisplacementAndSignalDamageEachRespectTheUndisturbedHalfOfAMatte(Glitch damage) {
+    [InlineData(0.25f, 0f)]
+    [InlineData(null, 1f)]
+    public void BlockDisplacementAndSignalDamageEachRespectTheUndisturbedHalfOfAMatte(float? blockShift, float lumaCorruption) {
         PixelExtent extent = PixelExtent.Validated(64, 32).ThrowIfFail();
         Vector4[] input = PixelSamples.Create(extent.Width, extent.Height, static p => new Vector4((p.X + 1) / 65f, 0.375f, 0.25f, 1f));
         PixelPass subject = PixelPass.Table([Vector4.UnitW, Vector4.UnitW, Vector4.One, Vector4.One]).ThrowIfFail();
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(subject) };
-        Glitch broken = damage with {
-            BlockDensity = new Varying<float>(1f) { Follows = Some<Coverage>(new CoverageSource.Subject()) },
-            BlockWidth = ShortSideLength.Create(0.125f),
-            BlockHeight = ShortSideLength.Create(0.125f),
+        Glitch broken = Glitch.Default with {
+            BlockShift = blockShift is float shift ? Some(ShortSideLength.Create(shift)) : None,
+            LumaCorruption = lumaCorruption,
+            Blocks = new Scatter(ShortSideLength.Create(0.125f), ShortSideLength.Create(0.0625f)) {
+                Density = new Varying<float>(1f) { Follows = Some<Coverage>(new CoverageSource.Subject()) },
+                Evenness = 1f,
+            },
         };
         Effect<Glitch> effect = EffectSamples.Entry(broken);
         EffectGraph graph = EffectChain.Validated([effect]).ThrowIfFail().Graph(PassEncoderTests.Data(input, extent), context, EffectFiles.Create()).Run();
@@ -267,8 +269,8 @@ public sealed class LightTests {
             Guides = HashMap((GuideRole.Depth, depth)),
         };
         Fog.Depth fog = new() {
-            Start = Length.FromMeters(2),
-            Attenuation = Length.FromMeters(3),
+            Start = UnitsNet.Length.FromMeters(2),
+            Visibility = UnitsNet.Length.FromMeters(3d * double.Log(20d)),
             Density = new Varying<float>(float.Log(2f)) { Follows = Some<Coverage>(new CoverageSource.Subject()) },
             Colors = Ramps.Solid(new Unicolour(ColourSpace.RgbLinear, 0.25d)),
         };
@@ -276,8 +278,9 @@ public sealed class LightTests {
             EffectSamples.Entry(new SceneExposure(1f)),
             EffectSamples.Entry<Fog>(fog),
         ]).ThrowIfFail();
-        EffectGraph graph = await chain.Graph(source, context, EffectFiles.Create()).RunAsync(TestContext.Current.CancellationToken);
-        PixelFrame frame = PassEncoder.Rendered(graph.Root, extent).Run();
+        CancellationToken token = TestContext.Current.CancellationToken;
+        EffectGraph graph = await chain.Graph(source, context, EffectFiles.Create()).RunAsync(token);
+        PixelFrame frame = await PassEncoder.Rendered(graph.Root, extent).RunAsync(token);
 
         float[] light = [1f, 1f, 0.625f, 0.4375f, 0.625f, 1f];
         Expect.Close(light.Select(static value => new Vector4(new Vector3(value), 1f)).ToArray(), MemoryMarshal.Cast<float, Vector4>(frame.Block), 0.002f);

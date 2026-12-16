@@ -98,7 +98,8 @@ internal static class Fourier {
     internal static IO<Unit> Veiled(CommandScope scope, Work.Veiled veiled, MPSImage destination)
         => Blocked(
             scope, veiled.Extent, destination,
-            block => Parameters.Of(new Spread_veiling_parameters { degrees_per_pixel = (float)veiled.Function.DegreesPerPixel, block = block }).Called(ShaderCalls.Named(veiled.Field, veiled.Function)), [])
+            block => Parameters.Of(new Spread_veiling_parameters { degrees_per_pixel = (float)veiled.Function.DegreesPerPixel, block = block })
+                .Called(ShaderCalls.Named(veiled.Field, veiled.Function)), [])
             .Bracket();
 
     internal static IO<Unit> Speckled(CommandScope scope, Work.Speckled speckled, MPSImage destination)
@@ -118,19 +119,22 @@ internal static class Fourier {
         => IO.lift(StandardObserver.Matching(diffracted.Function.Working)).Bind(rows => {
             (PointSpread.Diffraction diffraction, PixelExtent extent) = (diffracted.Function, diffracted.Extent);
             Vector3 total = rows.Fold(Vector3.Zero, static (sum, row) => sum + row.Matching);
-            double scale = 550d * 1.22d * diffraction.Pupil.Circumradius / diffraction.Airy;
-            double reach = scale / rows.Map(static row => (double)row.Wavelength).Min(double.PositiveInfinity) * (int.Max(extent.Width, extent.Height) - 1) / 2d;
+            double scale = 1.22d * diffraction.Pupil.Circumradius / diffraction.Airy;
+            ImmutableArray<Vector4> lines = diffraction.SpectralSpread is 0f
+                ? [new Vector4(Vector3.One, (float)scale)]
+                : [.. rows.Map(row => new Vector4(row.Matching / total, (float)(scale / double.Lerp(1d, row.Wavelength / 550d, diffraction.SpectralSpread))))];
+            double reach = lines.Max(static line => line.W) * (int.Max(extent.Width, extent.Height) - 1) / 2d;
             int side = (2 * Length((int.Max(extent.Width, extent.Height) + 1) / 2)) switch {
                 var framed when framed <= TexturePool.MaximumExtent => framed,
                 _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
             };
-            TextureBinding.Texels matching = new([.. rows.Map(row => new Vector4(row.Matching / total, (float)scale / row.Wavelength))], rows.Count);
+            TextureBinding.Texels matching = new(lines, lines.Length);
             Parameters Lines(Spread_block block) => Parameters.Of(bind => new Diffraction_lines { block = block, matching = bind(matching) });
             return (
                 from grid in IO.lift(PixelExtent.Validated(side, side))
                 from half in IO.lift(PixelExtent.Validated(side / 2 + 1, side))
-                from strip in IO.lift(PixelExtent.Validated(rows.Count, Layout(extent).Extent.Height))
-                from row in IO.lift(PixelExtent.Validated(rows.Count, 1))
+                from strip in IO.lift(PixelExtent.Validated(lines.Length, Layout(extent).Extent.Height))
+                from row in IO.lift(PixelExtent.Validated(lines.Length, 1))
                 from pupil in scope.Scratch(grid, 1)
                 from energy in scope.Scratch(half, 1)
                 from swept in scope.Scratch(strip, 1)
@@ -147,7 +151,7 @@ internal static class Fourier {
                     },
                     swept, [energy])
                 from summed in scope.Encode(MPSImageEdgeMode.Zero, static d => new MPSImageReduceColumnSum(d), swept, sums)
-                from spread in Blocked(scope, extent, destination, block => Lines(block).Called(ShaderCalls.Named(diffraction)) with { WorkUnits = rows.Count }, [energy, sums])
+                from spread in Blocked(scope, extent, destination, block => Lines(block).Called(ShaderCalls.Named(diffraction)) with { WorkUnits = lines.Length }, [energy, sums])
                 select spread).Bracket();
         });
 
@@ -157,7 +161,10 @@ internal static class Fourier {
         return from blocks in Slices(destination)
                from held in IO.lift(Fault.Unless(blocks.Count == layout.Channels / 4, MetalReason.Mismatch, (blocks.Count, layout.Channels / 4)))
                from drawn in blocks.Map(static (block, index) => (Block: block, Index: index)).MapM(placed => scope.Dispatch(
-                   dispatch(new Spread_block { width = spread.Width, height = spread.Height, left = placed.Index % across * layout.Extent.Width, top = placed.Index / across * layout.Extent.Height }),
+                   dispatch(new Spread_block {
+                       width = spread.Width, height = spread.Height,
+                       left = placed.Index % across * layout.Extent.Width, top = placed.Index / across * layout.Extent.Height,
+                   }),
                    placed.Block, inputs))
                select unit;
     }

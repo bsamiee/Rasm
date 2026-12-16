@@ -30,7 +30,8 @@ public closed record MotionCurve {
     }
 
     public sealed record Bursts(
-        [property: Description("Events per second, the value 0 between them")][property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Rate, NodaTime.Duration Length, int Seed = 0)
+        [property: Description("Events per second, the value 0 between them")]
+        [property: Range(0d, double.MaxValue, MinimumIsExclusive = true)] double Rate, NodaTime.Duration Length, int Seed = 0)
         : MotionCurve {
         public static Bursts Default { get; } = new(2d, NodaTime.Duration.FromMilliseconds(120));
     }
@@ -63,7 +64,7 @@ public closed record MotionCurve {
         => double.Lerp(2d * Draw(at, seed) - 1d, 2d * Draw(at + 1d, seed) - 1d, Polynomial.Evaluate(at - double.Floor(at), [0d, 0d, 0d, 10d, -15d, 6d]));
 
     private static bool Bursting(double at, double length, int seed)
-        => at - double.Floor(at) - Draw(at, seed) * double.Max(1d - length, 0d) is >= 0d and var elapsed && elapsed < length;
+        => at - double.Floor(at) - (double.Floor(at) is 0d ? 0d : Draw(at, seed) * double.Max(1d - length, 0d)) is >= 0d and var elapsed && elapsed < length;
 
     private static double Draw(double at, int seed) => XxHash32.HashToUInt32(MemoryMarshal.AsBytes([(long)double.Floor(at)]), seed) / (double)uint.MaxValue;
 }
@@ -73,12 +74,13 @@ public sealed record Motion(Key Setting, MotionCurve Curve) {
 
     public static Seq<(Key Setting, string Name)> Settings<T>(T state) where T : notnull => StateShape.Of(state.GetType()).Read(new Offered<T>(state));
 
-    internal Fin<T> Moved<T>(T state, EffectContext context) where T : notnull => StateShape.Of(state.GetType()).Read(new Mover<T>(state, this, Clock.At(context)));
+    internal Fin<T> Moved<T>(T state, EffectContext context) where T : notnull => StateShape.Of(state.GetType()).Read(new Mover<T>(state, this, Clock.At(context).Held));
 
     private sealed record Offered<T>(T State) : IShapeReader<Seq<(Key Setting, string Name)>> where T : notnull {
         public Seq<(Key Setting, string Name)> Read<TCase>() where TCase : notnull
             => State is TCase held
-                ? Property.Derived<TCase>().Filter(property => property.Changed(held, static value => value).Exists(static changed => changed.IsSucc)).Map(static property => (property.Key, property.Name))
+                ? Property.Derived<TCase>().Filter(property => property.Changed(held, static value => value).Exists(static changed => changed.IsSucc))
+                    .Map(static property => (property.Key, property.Name))
                 : [];
     }
 

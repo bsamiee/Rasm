@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Metal;
@@ -76,7 +77,8 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
 
         Assert.Equal(0f, pixels[0].X, 1e-4f);
         Assert.All(pixels, static pixel => Expect.Close([new Vector4(new Vector3(pixel.X), 1f)], [pixel], 2e-3f));
-        Assert.All(pixels.Zip(pixels.Skip(1)), static pair => Assert.True(pair.Second.X > pair.First.X, $"Exposure ramp fell from {pair.First.X} to {pair.Second.X}."));
+        Assert.All(pixels.Zip(pixels.Skip(1)), static pair => Assert.True(
+            pair.Second.X > pair.First.X, string.Create(CultureInfo.InvariantCulture, $"Exposure ramp fell from {pair.First.X} to {pair.Second.X}.")));
     }
 
     [Fact]
@@ -103,16 +105,18 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
             _ = value >= 1d && terminal.TrySetResult();
         });
 
-        using MPSCommandBuffer command = PassEncoder.For(host.Device).Run().Encode(pass, new FrameTextures(input, output, []), Some(progress)).Run();
-        command.Commit();
-        await terminal.Task.WaitAsync(TestContext.Current.CancellationToken);
-        command.WaitUntilCompleted();
+        CancellationToken token = TestContext.Current.CancellationToken;
+        PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
+        using MPSCommandBuffer command = await encoder.Encode(pass, new FrameTextures(input, output, []), Some(progress)).RunAsync(token);
+        await PassEncoder.Completed(command).RunAsync(token);
+        await terminal.Task.WaitAsync(token);
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        double[] readings = reported.ToArray();
+        double[] readings = [.. reported];
 
         Assert.InRange(readings[0], double.Epsilon, double.BitDecrement(1d));
         Assert.Equal(1d, readings[^1]);
-        Assert.All(readings.Zip(readings.Skip(1)), static pair => Assert.True(pair.Second > pair.First, $"Progress moved from {pair.First} to {pair.Second}."));
+        Assert.All(readings.Zip(readings.Skip(1)), static pair => Assert.True(
+            pair.Second > pair.First, string.Create(CultureInfo.InvariantCulture, $"Progress moved from {pair.First} to {pair.Second}.")));
     }
 
     [Fact(Timeout = 15000)]
@@ -121,26 +125,26 @@ public sealed class PipelineAndShaderAbiTests(TestHost host) {
         PixelExtent extent = PixelExtent.Validated(7, 3).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.25f, 0.5f, 0.75f, 1f));
         using IMTLTexture input = PassEncoderTests.Texture(host.Device, extent, source);
-        PassEncoder encoder = PassEncoder.For(host.Device).Run();
+        PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(cancellation);
         TaskCompletionSource bothEncoded = new(TaskCreationOptions.RunContinuationsAsynchronously);
         int commands = 0;
 
         Vector4[][] results = await Fixtures.TogetherAsync(
-            () => Dispatch(new Vector3(2f, 0.5f, 1f)),
-            () => Dispatch(new Vector3(1f, 1.5f, 0.5f)));
+            () => DispatchAsync(new Vector3(2f, 0.5f, 1f)),
+            () => DispatchAsync(new Vector3(1f, 1.5f, 0.5f)));
 
         Expect.Close(PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.25f, 0.0625f, 0.5625f, 1f)), results[0], 1e-5f);
         Expect.Close(PixelSamples.Create(extent.Width, extent.Height, static _ => new Vector4(0.0625f, 0.5625f, 0.140625f, 1f)), results[1], 1e-5f);
 
-        async Task<Vector4[]> Dispatch(Vector3 coefficients) {
+        async Task<Vector4[]> DispatchAsync(Vector3 coefficients) {
             using IMTLTexture output = PassEncoderTests.Texture(host.Device, extent, new Vector4[source.Length]);
             ColorTransform transform = ColorTransform.Of([
                 new ColorTransform.Affine(Matrix4x4.CreateScale(coefficients)),
                 new ColorTransform.Exponent(ExponentStyle.BasicFwd, new(2f), Vector3.Zero),
             ]);
             PixelPass pass = new PixelPass.Point(new PixelPass.Frame(), transform);
-            using MPSCommandBuffer command = encoder.Encode(pass, new FrameTextures(input, output, [])).Run();
-            _ = Interlocked.Increment(ref commands) == 2 && bothEncoded.TrySetResult();
+            using MPSCommandBuffer command = await encoder.Encode(pass, new FrameTextures(input, output, [])).RunAsync(cancellation);
+            _ = Interlocked.Increment(ref commands) is 2 && bothEncoded.TrySetResult();
             await bothEncoded.Task.WaitAsync(cancellation);
             _ = await PassEncoder.Completed(command).RunAsync(cancellation);
             return PassEncoderTests.Read(output, extent);

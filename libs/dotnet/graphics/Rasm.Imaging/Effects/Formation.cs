@@ -36,6 +36,7 @@ public closed record ToneMapping {
             AgXView { Look: var look } => AgXBase.Of(display).View(look),
             AgXFalseColor { Look: var look } => AgXBase.FalseColor(look),
             AcesOutput => ViewTransform.Aces(display),
+            AcesFitted => ViewTransform.AcesFitted,
             FilmicView { Look: var look } => look.View(),
             FilmPrint { Stock: var stock } => stock.Developed(),
             TonyMcMapface => ViewTransform.TonyMcMapface(),
@@ -54,7 +55,8 @@ public closed record ToneMapping {
         => new(this switch {
             AgXView { Look: var look } => look,
             AgXFalseColor { Look: var look } => look,
-            AcesOutput or FilmicView or FilmPrint or TonyMcMapface or Sigmoid or HablePiecewise or Logarithmic or Photoreceptor or Reinhard or ReinhardExtended or Hable or PbrNeutral
+            AcesOutput or AcesFitted or FilmicView or FilmPrint or TonyMcMapface or Sigmoid or HablePiecewise
+                or Logarithmic or Photoreceptor or Reinhard or ReinhardExtended or Hable or PbrNeutral
                 => Option<AgXLook>.None,
         });
 
@@ -66,6 +68,8 @@ public closed record ToneMapping {
     public sealed record AgXFalseColor(Option<AgXLook> Look = default) : ToneMapping;
 
     public sealed record AcesOutput : ToneMapping;
+
+    public sealed record AcesFitted : ToneMapping;
 
     public sealed record FilmicView(FilmicLook Look) : ToneMapping {
         public static FilmicView Default { get; } = new(FilmicLook.MediumContrast);
@@ -144,7 +148,9 @@ public sealed record ImageFormation(ToneMapping View, Option<DisplayDevice> Devi
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         DisplayDevice device = Shown(context.Display);
-        return View.Transform(context.Working, device).Map(view => EffectResult.Graded(input, view.Formed(context.Encoding, device.Encoding)));
+        return context.Formed
+            ? EffectResult.Graded(input, context.Encoding.To(device.Encoding))
+            : View.Transform(context.Working, device).Map(view => EffectResult.Graded(input, view.Formed(context.Encoding, device.Encoding)));
     }
 
     public EffectContext After(float mix, EffectContext context) => context.Shown(Shown(context.Display));
@@ -155,8 +161,15 @@ public sealed record OutputDither(Dither Method, [property: Range(0f, 2f)] float
         DomainRule.Of(static (OutputDither state) => state.Amount, static _ => Scale.Free.Within(0d, 2d) with { Usual = Some((0d, 2d)) }),
     ];
 
-    public static OutputDither Default { get; } = new(Dither.WhiteNoise);
+    public static OutputDither Default { get; } = new(Dither.BlueNoise);
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    private bool Refreshed => Amount is not 0f && Method.Pattern.Match(Left: static map => map is not ThresholdMap.Rounding, Right: static _ => false);
+
+    public EffectNeeds Needs => Refreshed ? Clock.Reseeding : EffectNeeds.None;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new PixelPass.Quantized(input, new QuantizationScheme.Uniform(levels, Method, Amount)));
+        => context.Depth.Bind(static depth => depth.Levels).Map(EffectResult (levels) => new PixelPass.Quantized(input, new QuantizationScheme.Uniform(
+            levels, Method, Amount, Refreshed ? Clock.At(context).Period : 0u)));
 }

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Numerics;
 using MathNet.Numerics.Integration;
 using Rasm.Imaging.Color;
@@ -55,6 +56,7 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
     public Option<OutputDepth> Depth { get; init; }
     public double Exposure { get; init; }
     public Option<Camera> Camera { get; init; }
+    public Option<Camera> PreviousCamera { get; init; }
     public Option<SceneLights> Lights { get; init; }
     public HashMap<Guid, ushort> Owners { get; init; }
     public Option<PixelPass> Subject { get; init; }
@@ -101,7 +103,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
            from density in Varied(input, scatter.Density)
            from gain in Varied(input, scatter.Brightness.Map(float.Exp2))
            let placed = new PointScatter(
-               density, size, gain, scatter.Spacing, scatter.Evenness, scatter.Growth, scatter.Rise, scatter.Levels, scatter.Life.Map(static life => life.TotalSeconds).IfNone(0d), time.TotalSeconds,
+               density, size, gain, scatter.Spacing, scatter.Evenness, scatter.Growth, scatter.Rise, scatter.Levels,
+                   scatter.Life.Map(static life => life.TotalSeconds).IfNone(0d), time.TotalSeconds,
                scatter.Density.Needs.Time ? 0.1f : 0f, HashSeed.Of(sequence, scatter.Seed, period)) { Onset = scatter.Onset }
            from fit in Fault.Unless(
                placed.Largest(0) * reach <= 2d * placed.Spacing && placed.Largest(placed.Levels - 1) * reach <= double.ScaleB(placed.Spacing, placed.Levels),
@@ -109,6 +112,33 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
            from light in Fault.Unless(float.IsFinite(placed.Rise) && float.IsFinite(gain.Value * float.Exp2(float.Max(0f, placed.Rise) * placed.Levels)),
                ImagingReason.Range, (scatter.Brightness.Value, scatter.Rise, scatter.Levels))
            select placed;
+
+    // --- [LAYERS]
+
+    internal PixelPass Field(ProceduralField field) => new PixelPass.Generated(Extent, field);
+
+    internal EffectResult Layer(ProceduralField field, Func<PixelPass, PixelPass>? finish = null) {
+        PixelPass generated = Field(field);
+        PixelPass pass = finish?.Invoke(generated) ?? generated;
+        return field switch {
+            ProceduralField.Rays or ProceduralField.Flare or Finishing.Leak
+                or ProceduralField.Starfield { SkyExposure: 0f }
+                or ProceduralField.Particles { Covering: false }
+                or ProceduralField.NoiseLayer { Leaks.IsSome: true }
+                or ProceduralField.NoiseLayer { Glow.IsSome: true, Flame.IsNone: true } => new EffectResult.Light(pass),
+            ProceduralField.RampGradient or ProceduralField.CornerColors or ProceduralField.ColorFieldLayer or ProceduralField.Stripes or ProceduralField.Grid
+                or ProceduralField.Starfield or ProceduralField.Particles or ProceduralField.NoiseLayer
+                or Drafting.SurfaceMarks or Drafting.Bands => new EffectResult.Layer(pass),
+            Matching or Enhancement or Reprojection or Shading
+                or Finishing.Debanding or Finishing.Antialiasing or Finishing.EncodeGain or Finishing.DecodeGain or Finishing.Engraving
+                or ProceduralField.Normals or ProceduralField.Tiled or ProceduralField.Spectral or ProceduralField.Distance or ProceduralField.Focus
+                or ProceduralField.ScatterCoverage or ProceduralField.Spread or ProceduralField.Surface or ProceduralField.Glyphs or ProceduralField.Noise
+                or ProceduralField.STMap or ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.SkyLikeness or ProceduralField.SkySweep
+                or ProceduralField.Peaks or ProceduralField.Fog or ProceduralField.CellMeans or ProceduralField.MosaicCells or ProceduralField.MosaicSites
+                or ProceduralField.Halftone or ProceduralField.GlyphTiles or ProceduralField.ReferenceScene or ProceduralField.ShapeLayer or ProceduralField.ShapeCopies
+                or ProceduralField.Bolt or ProceduralField.GlitchOffsets or ProceduralField.GlitchCorruption or ProceduralField.VideoSync => pass,
+        };
+    }
 
     // --- [DISPLAYS]
 
@@ -135,7 +165,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
                  let spread = threshold is 0f && knee is 0f
                      ? Glare.Spread(input, light, masks)
                      : BlendingMode.Normal.Composite(
-                         BlendingMode.Normal.Composite(input, new PixelPass.Point(bright.Opaque, new ColorTransform.Affine(Matrix4x4.CreateScale(-1f))), 1f, [], AlphaComposition.Plus),
+                         BlendingMode.Normal.Composite(input, new PixelPass.Point(bright.Opaque,
+                             new ColorTransform.Affine(Matrix4x4.CreateScale(-1f))), 1f, [], AlphaComposition.Plus),
                          light, 1f, [], AlphaComposition.Plus).WithAlpha(input)
                  select BlendingMode.Normal.Mixed(input, spread, strength, []).Map(static EffectResult (mixed) => mixed),
         };
@@ -155,14 +186,23 @@ public sealed record EffectClock(NodaTime.Duration Clock, float Pace) {
 
     public NodaTime.Duration Wrap { get; init; } = NodaTime.Duration.FromSeconds(1 << 14);
 
+    [Description("Time held at each sample. Omit to run continuously with one seed")]
+    public Option<Hold> Hold { get; init; }
+
     public EffectNeeds Needs => new() { Time = Pace is not 0f };
 
-    public NodaTime.Duration At(EffectContext context)
-        => NodaTime.Duration.FromNanoseconds(
+    internal EffectNeeds Reseeding => Hold.IsSome ? Needs : EffectNeeds.None;
+
+    public (NodaTime.Duration Time, NodaTime.Duration Held, uint Period) At(EffectContext context) {
+        NodaTime.Duration time = NodaTime.Duration.FromNanoseconds(
             (Clock + context.Time.Map(time => time * Pace).IfNone(NodaTime.Duration.Zero)).ToInt128Nanoseconds() % Wrap.ToInt128Nanoseconds());
+        (NodaTime.Duration held, uint period) = Hold.Map(hold => hold.At(time)).IfNone((time, 0u));
+        return (time, held, period);
+    }
 }
 
-[ValueObject<NodaTime.Duration>(SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None, MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
+[ValueObject<NodaTime.Duration>(SkipIParsable = true, AdditionOperators = OperatorsGeneration.None, SubtractionOperators = OperatorsGeneration.None,
+    MultiplyOperators = OperatorsGeneration.None, DivisionOperators = OperatorsGeneration.None)]
 [ValidationError<Fault<ImagingReason>>]
 public sealed partial class Hold {
     private static readonly NodaTime.Duration s_shortest = NodaTime.Duration.FromMilliseconds(1);
@@ -170,13 +210,11 @@ public sealed partial class Hold {
 
     public static Hold MinValue { get; } = new(s_shortest);
 
-    public uint Period(NodaTime.Duration clock) => uint.CreateTruncating(Periods(clock));
-
-    public NodaTime.Duration Held(NodaTime.Duration clock) => NodaTime.Duration.FromNanoseconds(_value.ToInt128Nanoseconds() * Periods(clock));
-
-    private Int128 Periods(NodaTime.Duration clock) {
-        (Int128 period, Int128 remainder) = Int128.DivRem(clock.ToInt128Nanoseconds(), _value.ToInt128Nanoseconds());
-        return remainder < 0 ? period - 1 : period;
+    public (NodaTime.Duration Held, uint Period) At(NodaTime.Duration time) {
+        Int128 interval = _value.ToInt128Nanoseconds();
+        (Int128 quotient, Int128 remainder) = Int128.DivRem(time.ToInt128Nanoseconds(), interval);
+        Int128 period = remainder < 0 ? quotient - 1 : quotient;
+        return (NodaTime.Duration.FromNanoseconds(interval * period), uint.CreateTruncating(period));
     }
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref NodaTime.Duration value)

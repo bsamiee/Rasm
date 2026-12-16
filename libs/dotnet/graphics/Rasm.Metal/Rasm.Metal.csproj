@@ -88,6 +88,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
+        <None Include="$(MetalIncludeRoot)graphics/effects/**/*.h" Pack="true" PackagePath="include/graphics/effects/%(RecursiveDir)" />
         <None Include="$(MetalIncludeRoot)graphics/shading/**/*.h" Pack="true" PackagePath="include/graphics/shading/%(RecursiveDir)" />
         <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
         <None Include="$(MetalConfigFile)" Pack="true" PackagePath="buildTransitive/metal.cfg" />

@@ -2,7 +2,6 @@ using System.Drawing;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using CsCheck;
-using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Testing;
@@ -12,8 +11,6 @@ using Xunit;
 namespace Rasm.Imaging.Tests;
 
 public sealed class PixelsWarpingProceduralTests {
-
-    // --- [PIXELS_AND_LAYOUTS]
 
     [Fact]
     public void PixelTableRejectsDefaultAndEmptyStorage() {
@@ -32,8 +29,7 @@ public sealed class PixelsWarpingProceduralTests {
     [Theory]
     [InlineData(0, 10)]
     [InlineData(100_000, 100_000)]
-    public void AnEmptyOrUnaddressableFrameIsRefusedBeforeAllocation(int width, int height)
-        => Expect.FailedReason(PixelExtent.Validated(width, height), ImagingReason.Range);
+    public void AnEmptyOrUnaddressableFrameIsRefusedBeforeAllocation(int width, int height) => Expect.FailedReason(PixelExtent.Validated(width, height), ImagingReason.Range);
 
     [Fact]
     public void FittingAnImageKeepsTheLastPartialPixelInEitherOrientation()
@@ -79,21 +75,23 @@ public sealed class PixelsWarpingProceduralTests {
             Assert.Equal(9d, distance.Pixels(rotated), 1e-6d);
         });
 
-    public static TheoryData<PixelLayout, byte[], Vector4, Vector4> Rows => new() {
-        { PixelLayout.Bgra32, [64, 128, 255, 192], new(1f, 128f / 255f, 64f / 255f, 192f / 255f), Vector4.Zero },
-        { PixelLayout.Rgba32, [255, 128, 64, 192], new(1f, 128f / 255f, 64f / 255f, 192f / 255f), Vector4.Zero },
-        { PixelLayout.Argb32, [192, 255, 128, 64], new(1f, 128f / 255f, 64f / 255f, 192f / 255f), Vector4.Zero },
-        { PixelLayout.Bgr24, [64, 128, 255], new(1f, 128f / 255f, 64f / 255f, 1f), Vector4.UnitW },
-        { PixelLayout.Rgb24, [255, 128, 64], new(1f, 128f / 255f, 64f / 255f, 1f), Vector4.UnitW },
-        { PixelLayout.Rgb48, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384]).ToArray(), new(1f, 32768f / 65535f, 16384f / 65535f, 1f), Vector4.UnitW },
-        { PixelLayout.Rgba64, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384, 65535]).ToArray(), new(1f, 32768f / 65535f, 16384f / 65535f, 1f), Vector4.Zero },
-        { PixelLayout.HalfVector4, MemoryMarshal.AsBytes<Half>([(Half)2f, (Half)0.25f, (Half)0.75f, (Half)1f]).ToArray(), new(2f, 0.25f, 0.75f, 1f), Vector4.Zero },
-        { PixelLayout.RgbaVector, MemoryMarshal.AsBytes<float>([-0.5f, 0.25f, 2f, 0.5f]).ToArray(), new(-0.5f, 0.25f, 2f, 0.5f), Vector4.Zero },
-    };
+    public static TheoryData<string, byte[], float[], float> Rows
+        => [
+            (PixelLayout.Bgra32.Key, [64, 128, 255, 192], [1f, 128f / 255f, 64f / 255f, 192f / 255f], 0f),
+            (PixelLayout.Rgba32.Key, [255, 128, 64, 192], [1f, 128f / 255f, 64f / 255f, 192f / 255f], 0f),
+            (PixelLayout.Argb32.Key, [192, 255, 128, 64], [1f, 128f / 255f, 64f / 255f, 192f / 255f], 0f),
+            (PixelLayout.Bgr24.Key, [64, 128, 255], [1f, 128f / 255f, 64f / 255f, 1f], 1f),
+            (PixelLayout.Rgb24.Key, [255, 128, 64], [1f, 128f / 255f, 64f / 255f, 1f], 1f),
+            (PixelLayout.Rgb48.Key, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384]).ToArray(), [1f, 32768f / 65535f, 16384f / 65535f, 1f], 1f),
+            (PixelLayout.Rgba64.Key, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384, 65535]).ToArray(), [1f, 32768f / 65535f, 16384f / 65535f, 1f], 0f),
+            (PixelLayout.HalfVector4.Key, MemoryMarshal.AsBytes<Half>([(Half)2f, (Half)0.25f, (Half)0.75f, (Half)1f]).ToArray(), [2f, 0.25f, 0.75f, 1f], 0f),
+            (PixelLayout.RgbaVector.Key, MemoryMarshal.AsBytes<float>([-0.5f, 0.25f, 2f, 0.5f]).ToArray(), [-0.5f, 0.25f, 2f, 0.5f], 0f),
+        ];
 
     [Theory]
     [MemberData(nameof(Rows))]
-    public void ABottomUpRasterSkipsPaddingWithoutChangingChannelOrderOrClampingLight(PixelLayout layout, byte[] pixel, Vector4 first, Vector4 last) {
+    public void ABottomUpRasterSkipsPaddingWithoutChangingChannelOrderOrClampingLight(string layoutKey, byte[] pixel, float[] first, float lastAlpha) {
+        Assert.True(PixelLayout.TryGet(layoutKey, out PixelLayout? layout));
         byte[] buffer = [.. new byte[pixel.Length], .. Enumerable.Repeat(byte.MaxValue, 7), .. pixel];
         int stride = buffer.Length - pixel.Length;
         PixelExtent size = PixelExtent.Validated(1, 2).ThrowIfFail();
@@ -101,13 +99,11 @@ public sealed class PixelsWarpingProceduralTests {
         try {
             PixelFrame frame = PixelFrame.From(handle.AddrOfPinnedObject() + stride, -stride, Point.Empty, size, size, layout, new PixelContent.Values());
 
-            Expect.Close([first, last], MemoryMarshal.Cast<float, Vector4>(frame.Block), 1e-5f);
+            Expect.Close([new Vector4(first), new Vector4(0f, 0f, 0f, lastAlpha)], MemoryMarshal.Cast<float, Vector4>(frame.Block), 1e-5f);
         } finally {
             handle.Free();
         }
     }
-
-    // --- [CAMERAS_AND_PROJECTIONS]
 
     [Fact]
     public void NonFiniteShaderCoefficientsAreRefusedEvenWhenTheDoubleIsFinite() {
@@ -197,7 +193,7 @@ public sealed class PixelsWarpingProceduralTests {
     [InlineData(0.25d, 1)]
     [InlineData(16.01d, 17)]
     public void GlyphsPreserveEachGraphemeAndDeriveTheirAtlas(double cell, int side) {
-        ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("A👩‍🔬e\u0301", GlyphFont.Menlo.Key, cell).ThrowIfFail();
+        ProceduralField.Glyphs glyphs = ProceduralField.Glyphs.Validated("A👩‍🔬e\u0301", cell).ThrowIfFail();
         Assert.Equal(["A", "👩‍🔬", "e\u0301"], glyphs.Elements);
         Assert.Equal((side * 2, side * 2), (glyphs.Extent.Width, glyphs.Extent.Height));
     }
@@ -214,5 +210,5 @@ public sealed class PixelsWarpingProceduralTests {
     [InlineData("ABC", 12_000d)]
     [InlineData("AB", 2_147_483_648d)]
     public void GlyphsRejectInvalidGraphemesCellsAndAtlasSizes(string characters, double cell)
-        => _ = Expect.FailedReason(ProceduralField.Glyphs.Validated(characters, GlyphFont.Menlo.Key, cell), ImagingReason.Range);
+        => _ = Expect.FailedReason(ProceduralField.Glyphs.Validated(characters, cell), ImagingReason.Range);
 }

@@ -39,8 +39,11 @@ public sealed class Lut1D {
         .. Enumerable.Range(0, BitConverter.HalfToUInt16Bits(Half.PositiveInfinity)).Select(static step => BitConverter.HalfToUInt16Bits(Half.MinValue) - step),
         .. Enumerable.Range(0, BitConverter.HalfToUInt16Bits(Half.PositiveInfinity)),
     ];
-    private static readonly float[] s_halves = [.. Enumerable.Range(0, ushort.MaxValue + 1).Select(static code => (float)BitConverter.UInt16BitsToHalf((ushort)code)).Select(static half =>
-        float.IsNaN(half) ? 0f : float.Clamp(half, (float)Half.MinValue, (float)Half.MaxValue))];
+    private static readonly float[] s_halves = [
+        .. Enumerable.Range(0, ushort.MaxValue + 1)
+            .Select(static code => (float)BitConverter.UInt16BitsToHalf((ushort)code))
+            .Select(static half => float.IsNaN(half) ? 0f : float.Clamp(half, (float)Half.MinValue, (float)Half.MaxValue)),
+    ];
 
     internal Fin<Lut1D> Reversed()
         => Seq(0, 1, 2).Traverse(Solved).As().Map(solved => new Lut1D(
@@ -87,11 +90,14 @@ public sealed record CurveInversion {
     }
 }
 
-public sealed record LogCurve(float Base, Vector3 LogSideSlope, Vector3 LogSideOffset, Vector3 LinSideSlope, Vector3 LinSideOffset, Option<(Vector3 LinSideBreak, Vector3 LinearSlope)> Camera = default) {
+public sealed record LogCurve(
+    float Base, Vector3 LogSideSlope, Vector3 LogSideOffset, Vector3 LinSideSlope, Vector3 LinSideOffset,
+    Option<(Vector3 LinSideBreak, Vector3 LinearSlope)> Camera = default) {
     public static LogCurve Allocation(float minimum, float maximum, float offset)
         => new(2f, new(1f / (maximum - minimum)), new(-minimum / (maximum - minimum)), Vector3.One, new(offset));
 
-    public static LogCurve Of(float logBase, Vector3 logSideSlope, Vector3 logSideOffset, Vector3 linSideSlope, Vector3 linSideOffset, Vector3 linSideBreak, Option<Vector3> linearSlope = default)
+    public static LogCurve Of(
+        float logBase, Vector3 logSideSlope, Vector3 logSideOffset, Vector3 linSideSlope, Vector3 linSideOffset, Vector3 linSideBreak, Option<Vector3> linearSlope = default)
         => new(logBase, logSideSlope, logSideOffset, linSideSlope, linSideOffset,
             Some((linSideBreak, linearSlope.IfNone(() => logSideSlope * linSideSlope / ((linSideSlope * linSideBreak + linSideOffset) * float.Log(logBase))))));
 }
@@ -170,9 +176,11 @@ public closed record ColorTransform {
     public Seq<FrameStatistic> Statistics
         => this switch {
             ToneCurve curve => curve.Shape.Statistics,
-            Photoreceptor receptor => receptor.Contrast.IsSome ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor],
+            Photoreceptor receptor => receptor.Contrast.IsSome
+                ? [FrameStatistic.MeanColor] : [FrameStatistic.LogMean, FrameStatistic.LogMaximum, FrameStatistic.LogMinimum, FrameStatistic.MeanColor],
             Sequence sequence => sequence.Steps.Bind(static step => step.Statistics).Distinct(),
-            Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or Aces or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
+            Cube or ChannelCurve or Affine or Range or Log or Exponent or Cdl or Transfer or GamutCompression or GamutCheck or Primary or Tone
+                or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or Aces or AcesFitted or Eetf or NegativeDesaturation or PbrNeutral or Film => [],
         };
 
     protected virtual bool PrintMembers(StringBuilder builder) => false;
@@ -192,7 +200,8 @@ public closed record ColorTransform {
                 && range.Maximum.ForAll(static bound => float.IsFinite(bound.In) && float.IsFinite(bound.Out))
                 && range.Minimum.ForAll(bottom => range.Maximum.ForAll(top => bottom.In != top.In && bottom.Out != top.Out)),
                 ImagingReason.NoInverse, (range.Minimum, range.Maximum))
-                .Map(_ => (ColorTransform)new Range(range.Minimum.Map(static bound => (bound.Out, bound.In)), range.Maximum.Map(static bound => (bound.Out, bound.In)), range.Clamps)),
+                .Map(_ => (ColorTransform)new Range(
+                    range.Minimum.Map(static bound => (bound.Out, bound.In)), range.Maximum.Map(static bound => (bound.Out, bound.In)), range.Clamps)),
             Log { Curve: var curve } when curve.Base is not (> 0f and < float.PositiveInfinity and not 1f)
                 || !Nonzero(curve.LogSideSlope) || !Nonzero(curve.LinSideSlope)
                 || !Vector3.AllWhereAllBitsSet(Vector3.IsFinite(curve.LogSideOffset) & Vector3.IsFinite(curve.LinSideOffset))
@@ -209,7 +218,8 @@ public closed record ColorTransform {
             GamutCompression compression => compression with { Inverted = !compression.Inverted },
             Aces aces => aces with { Inverted = !aces.Inverted },
             Sequence sequence => sequence.Steps.Rev().Traverse(static step => step.Inverse()).As().Map(Of),
-            Cube or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or ToneCurve or Eetf or NegativeDesaturation or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
+            Cube or GamutCheck or Primary or Tone or RgbCurve or HueCurve or HueRange or HueWeight or Wheels or Ramp or ToneCurve or AcesFitted or Eetf or NegativeDesaturation
+                or PbrNeutral or Photoreceptor or Film => Fault.Of(ImagingReason.NoInverse, this),
         };
 
     private static readonly Sequence s_identity = new([]);
@@ -247,6 +257,8 @@ public closed record ColorTransform {
 
     public sealed record GamutCompression(Color.GamutCompression Compression, bool Inverted = false) : ColorTransform;
 
+    public sealed record GamutCheck : ColorTransform;
+
     public sealed record Primary(PrimaryCorrection Correction, Gamut Working) : ColorTransform;
 
     public sealed record Tone(GradingStyle Style, Seq<ToneZone> Zones) : ColorTransform;
@@ -266,6 +278,8 @@ public closed record ColorTransform {
     public sealed record ToneCurve(ToneCurveShape Shape, float PreserveHue) : ColorTransform;
 
     public sealed record Aces(AcesRendering Rendering, bool Inverted = false) : ColorTransform;
+
+    public sealed record AcesFitted : ColorTransform;
 
     public sealed record Eetf(Luminance Source, Luminance Peak, float Black, float KneeOffset, Color.Transfer.Pq Signal) : ColorTransform;
 
@@ -287,7 +301,13 @@ public closed record ColorTransform {
 public sealed record SignalLight(Vector4 Linear, ColorTransform Encoding);
 
 public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, ColorTransform Back) {
-    public static LutSpace Filmic { get; } = Of(Gamut.StandardRgb, LogCurve.Allocation(float.Log2(Metering.MiddleGray) - 10f, float.Log2(Metering.MiddleGray) + 15f, 0f));
+    private static readonly LogCurve s_allocation = LogCurve.Allocation(float.Log2(Metering.MiddleGray) - 10f, float.Log2(Metering.MiddleGray) + 15f, 0f);
+
+    public static LutSpace Filmic { get; } = Of(Gamut.StandardRgb, s_allocation);
+
+    public static LutSpace AgXLog { get; } = Of(Gamut.StandardRgb, LogCurve.Of(
+        s_allocation.Base, s_allocation.LogSideSlope, s_allocation.LogSideOffset, s_allocation.LinSideSlope, s_allocation.LinSideOffset,
+        Vector3.Exp(-float.Log(2f) * s_allocation.LogSideOffset / s_allocation.LogSideSlope)));
 
     private static readonly ColorTransform s_formed = ColorTransform.Of([
         new ColorTransform.Affine(Gamut.EGamut.MatrixTo(Gamut.Rec2020) * Gamut.Rec2020
@@ -338,6 +358,7 @@ public static class Luts {
 
     internal static Fin<Unit> Checked(ReadOnlySpan<float> samples, Vector3 domainMinimum, Vector3 domainMaximum)
         => (Fault.Unless(TensorPrimitives.IsFiniteAll(samples), ImagingReason.Range, samples.Length),
-         Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.LessThan(domainMinimum, domainMaximum) & Vector3.IsFinite(domainMaximum - domainMinimum)), ImagingReason.Degenerate, (domainMinimum, domainMaximum)))
+         Fault.Unless(Vector3.AllWhereAllBitsSet(Vector3.LessThan(domainMinimum, domainMaximum) & Vector3.IsFinite(domainMaximum - domainMinimum)),
+             ImagingReason.Degenerate, (domainMinimum, domainMaximum)))
             .Apply(static (_, _) => unit).As();
 }

@@ -174,8 +174,8 @@ public sealed class LutFormatTests(Fixtures fixtures) {
 
         Lut3D lattice = Assert.IsType<ColorTransform.Cube>(decoded).Lattice;
         Assert.Equal(4, lattice.Size);
-        (int Red, int Green, int Blue) vertex = (1, 0, 1);
-        int row = vertex.Red + lattice.Size * (vertex.Green + lattice.Size * vertex.Blue);
+        (int red, int green, int blue) = (1, 0, 1);
+        int row = red + lattice.Size * (green + lattice.Size * blue);
         Expect.Close([17f / 255f, 85f / 255f, 1f], lattice.Data.Slice(3 * row, 3), 1e-6f);
     }
 
@@ -199,8 +199,7 @@ public sealed class LutFormatTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void DdsRefusesAPartialFinalTexel()
-        => Expect.FailedReason(LutFormat.DirectDrawSurface.Decode(VolumeDds().AsMemory()[..^1]), ImagingReason.Unsupported);
+    public void DdsRefusesAPartialFinalTexel() => Expect.FailedReason(LutFormat.DirectDrawSurface.Decode(VolumeDds().AsMemory()[..^1]), ImagingReason.Unsupported);
 
     [Theory]
     [InlineData(-0.125f)]
@@ -210,7 +209,8 @@ public sealed class LutFormatTests(Fixtures fixtures) {
         samples[^1] = outside;
         Lut3D lattice = Lut3D.From(2, samples, Vector3.Zero, Vector3.One).ThrowIfFail();
 
-        _ = Expect.FailedReason(LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), s_metadata), ImagingReason.Unsupported);
+        _ = Expect.FailedReason(LutFormat.DirectDrawSurface.Encode(new ColorTransform.Cube(lattice, LutInterpolation.Tetrahedral), nameof(LutFormat.DirectDrawSurface), s_metadata),
+            ImagingReason.Unsupported);
     }
 
     [Fact]

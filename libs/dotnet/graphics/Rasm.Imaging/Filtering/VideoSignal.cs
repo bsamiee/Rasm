@@ -3,7 +3,7 @@ using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Filtering;
@@ -31,9 +31,13 @@ public sealed partial class TelevisionSystem {
     public double Cycles { get; }
     public bool Alternates { get; }
 
-    public double Subcarrier => Cycles * 720d * _lineRate / 13.5e6d;
+    internal const double ActiveLineSeconds = 720d / 13.5e6d;
+
+    public double Subcarrier => Cycles * ActiveLineSeconds * _lineRate;
 
     public long Frame(double seconds) => (long)double.Floor(seconds * _lineRate / Lines);
+
+    public float Sweep(double seconds) => (float)(seconds * _lineRate / Lines - Frame(seconds));
 
     public Fin<PixelPass> CrossColor(PixelPass signal, int width, int lines, long count, float amount)
         => Fault.Unless(width > 0 && lines > 0 && float.IsFinite(amount), ImagingReason.Range, (width, lines, amount))
@@ -79,11 +83,12 @@ public static class VideoSignal {
                lobe.Weight is 1f ? kernels[lobe.Sigma.X] : [.. kernels[lobe.Sigma.X].Select(tap => tap * lobe.Weight)], kernels[lobe.Sigma.Y], WrapMode.Clamp)))
            select input.Recolored(blurred.AsEnumerable().Aggregate(static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], AlphaComposition.Plus)));
 
-    public static Fin<PixelPass> LineNoise(PixelPass signal, PixelExtent extent, int lines, double length, float lumaLevel, float chromaLevel, HashSeed seed)
-        => from _ in Fault.Unless(lines > 0 && float.IsFinite(lumaLevel) && float.IsFinite(chromaLevel), ImagingReason.Range, (lines, lumaLevel, chromaLevel))
-           from taps in Gaussian.Kernel(length, 2d)
-           select (lumaLevel, chromaLevel) is (0f, 0f) ? signal : BlendingMode.Add.Composite(signal,
-               new PixelPass.Point(new PixelPass.Filtered(new PixelPass.Generated(extent, new ProceduralField.Normals(seed, Some(lines))), new ImageFilter.Separable(taps, [1d], WrapMode.Periodic)).Opaque,
-                   new ColorTransform.Affine(Matrix4x4.CreateScale(lumaLevel, chromaLevel, chromaLevel))),
-               1f, []).WithAlpha(signal);
+    public static Fin<double> Bandwidth(Option<ShortSideLength> length, Option<Frequency> cutoff, PixelExtent extent)
+        => length.Match(
+            Some: held => held.Pixels(extent),
+            None: () => cutoff.Match<Fin<double>>(
+                Some: frequency => (double)frequency.Hertz is > 0d and < double.PositiveInfinity and var hertz
+                    ? double.Sqrt(double.Log(2d)) * extent.Width / (double.Tau * hertz * TelevisionSystem.ActiveLineSeconds)
+                    : Fault.Of(ImagingReason.Range, frequency),
+                None: static () => 0d));
 }

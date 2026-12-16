@@ -11,6 +11,7 @@ using Rasm.Imaging.Tone;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Media;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;
@@ -43,11 +44,12 @@ public sealed record WhiteBalance(Wacton.Unicolour.Temperature White) : IEffect<
     public static Seq<DomainRule<WhiteBalance>> Domains { get; } = [
         DomainRule.Of(
             static (WhiteBalance state) => state.White.Cct,
-            static _ => new Scale(new Dimension.Physical(UnitsNet.Units.TemperatureUnit.Kelvin)) { Curve = new ScaleCurve.Log(), Usual = Some((2500d, 10500d)) }.Within(1d, 40000d)),
+            static _ => new Scale(new Notation.Physical(UnitsNet.Units.TemperatureUnit.Kelvin)) { Curve = new ScaleCurve.Log(), Usual = Some((2500d, 10500d)) }.Within(1d, 40000d)),
         DomainRule.Of(static (WhiteBalance state) => state.White.Duv, static _ => Scale.Free.Within(-0.05d, 0.05d) with { Step = 0.0001d }),
     ];
 
-    public static Seq<EffectLook<WhiteBalance>> Looks { get; } = StandardObserver.Illuminants.Map(static illuminant => new EffectLook<WhiteBalance>(illuminant.Name, Of(illuminant)));
+    public static Seq<EffectLook<WhiteBalance>> Looks { get; } =
+        StandardObserver.Illuminants.Map(static illuminant => new EffectLook<WhiteBalance>(illuminant.Name, Of(illuminant)));
 
     public static WhiteBalance Of(Illuminant illuminant) => new(illuminant.GetWhitePoint(Observer.Degree2).Temperature);
 
@@ -57,16 +59,23 @@ public sealed record WhiteBalance(Wacton.Unicolour.Temperature White) : IEffect<
         => this == Default ? None : EffectResult.Graded(input, new ColorTransform.Affine(context.Working.Adapting(White.WhitePoint)));
 }
 
-public sealed record ChannelMixer(Vector3 Red, Vector3 Green, Vector3 Blue) : IEffect<ChannelMixer>, IDomains<ChannelMixer> {
+public sealed record ChannelMixer(Vector3 Red, Vector3 Green, Vector3 Blue, Vector3 Offset = default, bool PreserveLuminance = false)
+    : IEffect<ChannelMixer>, IDomains<ChannelMixer> {
     public static ChannelMixer Default { get; } = new(Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ);
 
     public static Seq<DomainRule<ChannelMixer>> Domains { get; } =
-        Seq<Expression<Func<ChannelMixer, Vector3>>>(static state => state.Red, static state => state.Green, static state => state.Blue)
-            .Bind(static row => DomainRule.Each(row, static _ => Scale.Free.Within(-2d, 2d), static channel => channel.X, static channel => channel.Y, static channel => channel.Z));
+        Seq<Expression<Func<ChannelMixer, Vector3>>>(static state => state.Red, static state => state.Green, static state => state.Blue, static state => state.Offset)
+            .Bind(static row => DomainRule.Each(
+                row, static _ => Scale.Free.Within(-2d, 2d), static channel => channel.X, static channel => channel.Y, static channel => channel.Z));
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => this == Default ? None
-            : EffectResult.Graded(input, new ColorTransform.Affine(Gamut.Columns(rgb => new Vector3(Vector3.Dot(Red, rgb), Vector3.Dot(Green, rgb), Vector3.Dot(Blue, rgb)))));
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+        Vector3 weights = context.Working.Luminance;
+        Vector3 correction = PreserveLuminance ? weights - (Red * weights.X + Green * weights.Y + Blue * weights.Z) : Vector3.Zero;
+        Vector3 offset = PreserveLuminance ? Offset - new Vector3(Vector3.Dot(weights, Offset)) : Offset;
+        return this == Default ? None : EffectResult.Graded(input, new ColorTransform.Affine(
+            Gamut.Columns(rgb => new Vector3(Vector3.Dot(Red, rgb), Vector3.Dot(Green, rgb), Vector3.Dot(Blue, rgb)) + new Vector3(Vector3.Dot(correction, rgb)))
+            * Matrix4x4.CreateTranslation(offset)));
+    }
 }
 
 public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, IDomains<ColorWheels> {
@@ -76,16 +85,22 @@ public sealed record ColorWheels(GradingWheels Wheels) : IEffect<ColorWheels>, I
         .. Seq<Expression<Func<ColorWheels, GradingRgbm>>>(
                 static state => state.Wheels.Global, static state => state.Wheels.Shadows, static state => state.Wheels.Midtones, static state => state.Wheels.Highlights)
             .Bind(static wheel => DomainRule.Each(
-                wheel, static _ => Scale.Free.Within(0d, 4d) with { Usual = Some((0.5d, 1.5d)) }, static channel => channel.Red, static channel => channel.Green, static channel => channel.Blue, static channel => channel.Master)),
-        .. Seq<Expression<Func<ColorWheels, float>>>(static state => state.Wheels.ShadowsEnd, static state => state.Wheels.HighlightsStart, static state => state.Wheels.HighlightsWidth)
+                wheel, static _ => Scale.Free.Within(0d, 4d) with { Usual = Some((0.5d, 1.5d)) },
+                static channel => channel.Red, static channel => channel.Green, static channel => channel.Blue, static channel => channel.Master)),
+        .. Seq<Expression<Func<ColorWheels, float>>>(
+                static state => state.Wheels.ShadowsEnd, static state => state.Wheels.HighlightsStart, static state => state.Wheels.HighlightsWidth)
             .Map(static zone => DomainRule.Of(zone, static _ => Scale.Percent)),
+        .. DomainRule.Each(static (ColorWheels state) => state.Wheels, static _ => Scale.Free.Within(0d, 4d) with { Usual = Some((0d, 2d)) },
+            static wheels => wheels.ShadowSaturation, static wheels => wheels.MidtoneSaturation, static wheels => wheels.HighlightSaturation),
     ];
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) => EffectResult.Graded(input, Wheels.Graded(context.Working));
 }
 
-public sealed record ColorDecisionList(ColorTransform.Cdl Correction) : IEffect<ColorDecisionList>, IDomains<ColorDecisionList> {
-    public static ColorDecisionList Default { get; } = new(new ColorTransform.Cdl(CdlStyle.FwdNoClamp, Vector3.One, Vector3.Zero, Vector3.One, 1f));
+public sealed record ColorDecisionList(ColorTransform.Cdl Correction, LutInput Input) : IEffect<ColorDecisionList>, IDomains<ColorDecisionList> {
+    public static ColorDecisionList Default { get; } = new(
+        new ColorTransform.Cdl(CdlStyle.FwdNoClamp,
+        Vector3.One, Vector3.Zero, Vector3.One, 1f), new LutInput.Log(GradingLog.AgXAllocation));
 
     public static Seq<DomainRule<ColorDecisionList>> Domains { get; } = [
         .. Seq<(Expression<Func<ColorDecisionList, Vector3>> Member, Scale Limit)>(
@@ -97,7 +112,8 @@ public sealed record ColorDecisionList(ColorTransform.Cdl Correction) : IEffect<
     ];
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => this == Default ? Option<EffectResult>.None : AgXBase.Log.Map(space => EffectResult.Graded(input, space.Around(context.Encoding, Correction)));
+        => Correction == Default.Correction ? Option<EffectResult>.None
+            : Input.Space.Map(space => EffectResult.Graded(input, space.Around(context.Encoding, Correction)));
 }
 
 public sealed record ContrastGrade(
@@ -138,9 +154,11 @@ public sealed record ToneZones(GradingTone Zones) : IEffect<ToneZones>, IDomains
 
     public static Seq<DomainRule<ToneZones>> Domains { get; } = [
         .. Seq<Expression<Func<ToneZones, GradingRgbmsw>>>(
-                static state => state.Zones.Blacks, static state => state.Zones.Shadows, static state => state.Zones.Midtones, static state => state.Zones.Highlights, static state => state.Zones.Whites)
+                static state => state.Zones.Blacks, static state => state.Zones.Shadows, static state => state.Zones.Midtones,
+                static state => state.Zones.Highlights, static state => state.Zones.Whites)
             .Bind(static zone =>
-                DomainRule.Each(zone, static _ => Scale.Free.Within(0.01d, 1.99d), static channel => channel.Red, static channel => channel.Green, static channel => channel.Blue, static channel => channel.Master)
+                DomainRule.Each(zone, static _ => Scale.Free.Within(0.01d, 1.99d),
+                    static channel => channel.Red, static channel => channel.Green, static channel => channel.Blue, static channel => channel.Master)
                 + DomainRule.Each(zone, static _ => Scale.Free.Within(-10d, 10d), static channel => channel.Start, static channel => channel.Width)),
         DomainRule.Of(static (ToneZones state) => state.Zones.SContrast, static _ => Scale.Free.Within(0.01d, 1.99d) with { Usual = Some((0.5d, 1.5d)) }),
     ];
@@ -190,18 +208,27 @@ public sealed record HueIsolation(HueRange Range) : IEffect<HueIsolation> {
 public sealed record GradientMapping(ColorRamp Ramp) : IEffect<GradientMapping> {
     public static GradientMapping Default { get; } = new(Ramps.Grayscale);
 
+    public static EffectLook<GradientMapping> Thermal { get; } =
+        new(nameof(Thermal), new GradientMapping(new ColorRamp.Smooth(Seq(
+            new Unicolour(ColourSpace.Rgb, 0.05d, 0.08d, 0.35d), new Unicolour(ColourSpace.Rgb, 0.1d, 0.55d, 0.78d),
+            new Unicolour(ColourSpace.Rgb, 0.95d, 0.62d, 0.12d), new Unicolour(ColourSpace.Rgb, 1d, 0.96d, 0.85d))
+            .Zip(Fraction.Partition(4), static (color, at) => new Stop(new ColorValue.Fixed(color), at)))));
+
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => context.Ramp(Ramp).Map(table => EffectResult.Graded(input, new ColorTransform.Ramp(table, context.Working, context.Signal.Encode)));
+        => context.Ramp(Ramp).Map(table => EffectResult.Graded(input, ColorTransform.Of([
+            context.Signal.Decode, new ColorTransform.Ramp(table, context.Working, ColorTransform.Of([])), context.Signal.Encode])));
 }
 
-public sealed record ReferenceGamutCompression(Option<Gamut> Target, GamutCompression Compression) : IEffect<ReferenceGamutCompression>, IDomains<ReferenceGamutCompression> {
+public sealed record ReferenceGamutCompression(Option<Gamut> Target, GamutCompression Compression, bool ShowOutOfGamut = false)
+    : IEffect<ReferenceGamutCompression>, IDomains<ReferenceGamutCompression> {
     public static ReferenceGamutCompression Default { get; } = new(None, GamutCompression.Reference);
 
     public static Seq<DomainRule<ReferenceGamutCompression>> Domains { get; } =
         [DomainRule.Of(static (ReferenceGamutCompression state) => state.Target, static _ => Gamut.Known)];
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => EffectResult.Graded(input, Compression.Within(context.Working, Target.IfNone(context.Working)));
+        => EffectResult.Graded(input, LutSpace.Of(new ColorEncoding(Target.IfNone(context.Working), new Transfer.Linear())).Around(
+            context.Encoding, ShowOutOfGamut ? new ColorTransform.GamutCheck() : new ColorTransform.GamutCompression(Compression)));
 }
 
 public sealed record ColorLut(Option<string> Lut, LutInput Input) : IEffect<ColorLut>, IDomains<ColorLut> {
@@ -241,6 +268,7 @@ public closed record LutInput {
 
 [SmartEnum<string>]
 public sealed partial class GradingLog {
+    public static readonly GradingLog AgXAllocation = new("agx-allocation", LutSpace.AgXLog);
     public static readonly GradingLog AgXLog = new("agx-log", AgXBase.Log);
     public static readonly GradingLog FilmicLog = new("filmic-log", LutSpace.Filmic);
 

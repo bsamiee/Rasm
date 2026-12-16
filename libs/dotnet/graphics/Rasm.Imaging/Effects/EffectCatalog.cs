@@ -59,7 +59,7 @@ public sealed record EffectCatalog {
             Synonyms = ["rain", "snow", "sparks", "dust", "flakes"],
         },
         EffectKind.Of<Lightning>(new Guid(0x60ad6377, 0x8592, 0x43dd, 0xac, 0xd2, 0xcc, 0x3e, 0xf0, 0x3f, 0x7b, 0x5f), EffectStage.SceneLight, EffectFamily.Atmosphere) with {
-            Exposure = 3f,
+            Exposure = 0f,
             Synonyms = ["bolt", "storm", "arc", "electric"],
         },
         EffectKind.Of<LightRays>(new Guid(0xff29c5af, 0x33af, 0x4817, 0x90, 0xa1, 0x91, 0x0f, 0xdb, 0xb2, 0x19, 0x09), EffectStage.SceneLight, EffectFamily.Optics) with {
@@ -200,7 +200,8 @@ public sealed record EffectCatalog {
         EffectKind.Of<GradientMapping>(new Guid(0xb278e80b, 0x5018, 0x4dbc, 0x99, 0x10, 0xe4, 0x77, 0xe8, 0x52, 0xff, 0x02), EffectStage.SceneLight, EffectFamily.Grading) with {
             Synonyms = ["duotone", "false color", "split tone"],
         },
-        EffectKind.Of<ReferenceGamutCompression>(new Guid(0x2f6b8d41, 0x93c7, 0x4e0a, 0xb5, 0xd2, 0x7a, 0x1c, 0x64, 0xe9, 0xf3, 0x08), EffectStage.SceneLight, EffectFamily.Grading) with {
+        EffectKind.Of<ReferenceGamutCompression>(
+            new Guid(0x2f6b8d41, 0x93c7, 0x4e0a, 0xb5, 0xd2, 0x7a, 0x1c, 0x64, 0xe9, 0xf3, 0x08), EffectStage.SceneLight, EffectFamily.Grading) with {
             Synonyms = ["gamut", "aces", "out of gamut"],
         },
         EffectKind.Of<ColorLut>(new Guid(0x91b7f223, 0xa7ab, 0x4cec, 0xaa, 0x60, 0x99, 0x75, 0x5b, 0xdd, 0x23, 0xd6), EffectStage.SceneLight, EffectFamily.Grading) with {
@@ -223,11 +224,44 @@ public sealed record EffectCatalog {
         },
         EffectKind.Of<Clarity>(new Guid(0x49dd6485, 0x0396, 0x4b83, 0x87, 0x44, 0x51, 0x6a, 0xec, 0xbf, 0xfe, 0x53), EffectStage.SceneLight, EffectFamily.Detail,
             Effect.Setting(static (Clarity state) => state.Detail)) with {
-            Synonyms = ["local contrast", "structure", "dehaze"],
+            Synonyms = ["local contrast", "structure"],
         },
         EffectKind.Of<FilmFlicker>(new Guid(0x72443a3b, 0xa5f1, 0x4018, 0x83, 0x68, 0x7a, 0xd5, 0x5d, 0x5f, 0x61, 0x27), EffectStage.SceneLight, EffectFamily.Film,
             Effect.Setting(static (FilmFlicker state) => state.Depth)) with {
             Synonyms = ["projector", "strobe", "flutter"],
+        },
+        EffectKind.Of<GuidedFilter>(new Guid(0x78583ecf, 0x148b, 0x49aa, 0xae, 0x25, 0xf6, 0x66, 0xa8, 0xf2, 0xee, 0x49), EffectStage.SceneLight, EffectFamily.Detail) with {
+            Synonyms = ["edge preserving", "smooth"],
+        },
+        EffectKind.Of<DetailPyramid>(new Guid(0x6891e2ee, 0x6141, 0x46bf, 0x93, 0xaf, 0xa9, 0x7c, 0xe4, 0xae, 0xfb, 0x5e), EffectStage.SceneLight, EffectFamily.Detail) with {
+            Synonyms = ["frequency", "detail bands"],
+        },
+        EffectKind.Of<Dehaze>(new Guid(0xebcda9dc, 0x18e1, 0x4391, 0xa2, 0x74, 0x46, 0x9a, 0x12, 0x54, 0x3b, 0x8e), EffectStage.SceneLight, EffectFamily.Atmosphere,
+            Effect.Setting(static (Dehaze state) => state.Strength)) with {
+            Synonyms = ["haze", "mist", "atmosphere"],
+        },
+        EffectKind.Of<DepthRelight>(new Guid(0xe1e862f2, 0x10ae, 0x4f1f, 0x86, 0xa3, 0xed, 0xf8, 0x54, 0xb2, 0x78, 0x01), EffectStage.SceneLight, EffectFamily.Grading,
+            Effect.Setting(static (DepthRelight state) => state.Light.Intensity)) with {
+            Synonyms = ["relight", "fill light", "rim light", "depth", "normal"],
+        },
+        EffectKind.Of<CameraMotionBlur>(new Guid(0xd323925f, 0x9e10, 0x4496, 0xb1, 0x85, 0x02, 0x66, 0x38, 0x37, 0xdb, 0x49), EffectStage.SceneLight, EffectFamily.Optics,
+            Effect.Setting(static (CameraMotionBlur state) => state.Shutter)) with {
+            Synonyms = ["shutter", "motion blur", "walkthrough", "camera movement"],
+        },
+        EffectKind.Of<AmbientOcclusion>(new Guid(0x6de846df, 0x4a38, 0x4cf5, 0x8b, 0x8d, 0xf3, 0x88, 0x4f, 0x17, 0x6d, 0x88), EffectStage.SceneLight, EffectFamily.Patterns,
+            Effect.Setting(static (AmbientOcclusion state) => state.Strength)) with {
+            Synonyms = ["ambient", "ao", "contact", "clay"],
+        },
+        EffectKind.Of<SunShadow>(new Guid(0x6d887074, 0x44a2, 0x4631, 0x99, 0xb1, 0xd3, 0x76, 0xdd, 0x72, 0x72, 0x8e), EffectStage.SceneLight, EffectFamily.Patterns,
+            Effect.Setting(static (SunShadow state) => state.Strength)) with {
+            Synonyms = ["sunlight", "shade", "daylight"],
+        },
+        EffectKind.Of<GainMap>(new Guid(0x33fe646e, 0xa6f8, 0x4eae, 0xab, 0x74, 0xa4, 0x84, 0x4f, 0xd7, 0x05, 0x1a), EffectStage.SceneLight, EffectFamily.Formation) with {
+            Synonyms = ["HDR", "headroom", "ISO 21496"],
+        },
+        EffectKind.Of<LightLeak>(new Guid(0x1e0ef07a, 0xe1e0, 0x4f21, 0xb4, 0x50, 0x3e, 0x46, 0x2d, 0x9f, 0x65, 0x9e), EffectStage.SceneLight, EffectFamily.Film,
+            Effect.Setting(static (LightLeak state) => state.Strength)) with {
+            Synonyms = ["light leak", "film burn", "flare"],
         },
         EffectKind.Of<ImageFormation>(new Guid(0x72433230, 0x65e7, 0x4c28, 0xb1, 0xa9, 0x0a, 0xfa, 0x4e, 0x6f, 0x32, 0xe2), EffectStage.Formation, EffectFamily.Formation) with {
             Mixes = false,
@@ -288,7 +322,7 @@ public sealed record EffectCatalog {
             Synonyms = ["jpeg", "compression", "artifacts", "lowres"],
         },
         EffectKind.Of<Glitch>(new Guid(0x50657d74, 0x77ee, 0x4dc0, 0x99, 0xc9, 0x01, 0xb9, 0x4b, 0x4f, 0xf0, 0xd0), EffectStage.Display, EffectFamily.Video,
-            Effect.Setting(static (Glitch state) => state.BlockDensity.Value)) with {
+            Effect.Setting(static (Glitch state) => state.Blocks.Density.Value)) with {
             Synonyms = ["datamosh", "rgb split", "tear", "corrupt"],
         },
         EffectKind.Of<AnalogVideo>(new Guid(0xc33c6983, 0x8c08, 0x4ace, 0xb7, 0x68, 0xdd, 0x79, 0x88, 0xd9, 0x65, 0x00), EffectStage.Display, EffectFamily.Video,
@@ -308,6 +342,11 @@ public sealed record EffectCatalog {
             Exposure = 0f,
             Synonyms = ["4-color", "mesh gradient", "corners"],
         },
+        EffectKind.Of<ColorField>(new Guid(0x5f038b25, 0x23a2, 0x4811, 0xa2, 0x99, 0x2b, 0x16, 0xaa, 0xb1, 0x9f, 0xdc), EffectStage.Display, EffectFamily.Patterns,
+            Effect.Setting(static (ColorField state) => state.Falloff)) with {
+            Exposure = 0f,
+            Synonyms = ["wash", "color points", "gradient"],
+        },
         EffectKind.Of<Stripes>(new Guid(0x45ae93a8, 0x0400, 0x486a, 0xaf, 0x24, 0xb7, 0x0e, 0x9f, 0x05, 0x59, 0x8d), EffectStage.Display, EffectFamily.Patterns,
             Effect.Setting(static (Stripes state) => state.Wavelength)) with {
             Exposure = 0f,
@@ -326,6 +365,34 @@ public sealed record EffectCatalog {
         EffectKind.Of<Letterbox>(new Guid(0x1f4355d5, 0x07b5, 0x417c, 0x8f, 0xf7, 0x43, 0x73, 0xe3, 0xef, 0xc6, 0x68), EffectStage.Display, EffectFamily.Patterns) with {
             Exposure = 0f,
             Synonyms = ["cinema", "bars", "crop", "aspect", "matte"],
+        },
+        EffectKind.Of<Deband>(new Guid(0x73de6b15, 0x5b06, 0x4bf7, 0xa8, 0x7a, 0x93, 0xd6, 0x47, 0x42, 0x43, 0xec), EffectStage.Display, EffectFamily.Detail,
+            Effect.Setting(static (Deband state) => state.Threshold)) with {
+            Scale = EffectScale.Fine,
+            Synonyms = ["banding", "gradient", "sky", "quantization"],
+        },
+        EffectKind.Of<EdgeAntialias>(new Guid(0x404902df, 0x30dc, 0x4e61, 0x88, 0xd7, 0x9a, 0x50, 0xf9, 0x70, 0x3e, 0xcd), EffectStage.Display, EffectFamily.Detail,
+            Effect.Setting(static (EdgeAntialias state) => state.Threshold)) with {
+            Scale = EffectScale.Fine,
+            Synonyms = ["jaggies", "aliasing", "smoothing"],
+        },
+        EffectKind.Of<LineEngraving>(new Guid(0x0661fd7b, 0xdcb4, 0x4694, 0x8d, 0x12, 0x64, 0x3f, 0xd4, 0xed, 0x85, 0x8f), EffectStage.Display, EffectFamily.Print,
+            Effect.Setting(static (LineEngraving state) => state.Spacing)) with {
+            Scale = EffectScale.Fine,
+            Synonyms = ["etch", "banknote", "crosshatch"],
+        },
+        EffectKind.Of<SurfacePrint>(new Guid(0xf3aaefa0, 0x4b5b, 0x4022, 0x88, 0x98, 0x34, 0xdc, 0xf1, 0x6a, 0x12, 0x44), EffectStage.Display, EffectFamily.Print,
+            Effect.Setting(static (SurfacePrint state) => state.Spacing)) with {
+            Scale = EffectScale.Fine,
+            Synonyms = ["hatching", "crosshatch", "stipple", "dots", "pencil"],
+        },
+        EffectKind.Of<Isolines>(new Guid(0x5bdb4448, 0xb04b, 0x4ac4, 0xbb, 0x6c, 0x68, 0x60, 0xd2, 0xcd, 0x9c, 0x80), EffectStage.Display, EffectFamily.Print,
+            Effect.Setting(static (Isolines state) => state.Interval)) with {
+            Synonyms = ["topography", "elevation bands", "contour lines", "level lines"],
+        },
+        EffectKind.Of<ColorMatch>(new Guid(0xd07f65bd, 0x5919, 0x4b23, 0xa2, 0xe5, 0xfc, 0x22, 0x38, 0x99, 0x3f, 0xf8), EffectStage.Display, EffectFamily.Grading,
+            Effect.Setting(static (ColorMatch state) => state.Strength)) with {
+            Synonyms = ["reference photo", "match palette", "color transfer", "colour match"],
         },
         EffectKind.Of<OutputDither>(new Guid(0xf2d92349, 0xc684, 0x4276, 0x86, 0xdd, 0x58, 0x7c, 0x71, 0x63, 0x4a, 0xff), EffectStage.Display, EffectFamily.Formation,
             Effect.Setting(static (OutputDither state) => state.Amount)) with {
@@ -351,7 +418,8 @@ public sealed record EffectCatalog {
         => s_infos.GetOrAdd(this, static catalog => (JsonTypeInfo<EffectChain>)new JsonSerializerOptions(JsonSerializerDefaults.Strict) {
             TypeInfoResolver = new DefaultJsonTypeInfoResolver {
                 Modifiers = {
-                    static info => toSeq(info.Properties).Filter(static property => property.Set is null && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property)),
+                    static info => toSeq(info.Properties).Filter(static property => property.Set is null
+                        && property.AssociatedParameter is null).Strict().Iter(property => info.Properties.Remove(property)),
                     Cased,
                     Departed,
                 },
@@ -361,7 +429,8 @@ public sealed record EffectCatalog {
             AllowOutOfOrderMetadataProperties = true,
             UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
             Converters = {
-                new ChainConverter(catalog), new VaryingConverterFactory(), new JsonStringEnumConverter(), new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
+                new ChainConverter(catalog), new VaryingConverterFactory(), new JsonStringEnumConverter(),
+                    new ThinktectureJsonConverterFactory(), new OptionConverterFactory(), new SeqConverterFactory(),
                 new AbbreviatedQuantityConverter(new QuantityValueDecimalNotationConverter()), new HashMapConverterFactory(), new UnicolourConverter(),
             },
         }.ConfigureForNodaTime(NodaTime.DateTimeZoneProviders.Tzdb).GetTypeInfo(typeof(EffectChain)));

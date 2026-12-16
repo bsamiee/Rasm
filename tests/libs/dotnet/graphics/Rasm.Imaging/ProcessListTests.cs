@@ -97,7 +97,8 @@ public sealed class ProcessListTests {
 
     [Fact]
     public async Task AnInverseLutExportsAsAnInverseNodeWithoutResamplingTheForwardTable() {
-        Lut1D table = Lut1D.From(new float[] { 0f, 0f, 0f, 0.125f, 0.25f, 0.5f, 1f, 1f, 1f }, Vector3.Zero, Vector3.One).ThrowIfFail();
+        float[] samples = [0f, 0f, 0f, 0.125f, 0.25f, 0.5f, 1f, 1f, 1f];
+        Lut1D table = Lut1D.From(samples, Vector3.Zero, Vector3.One).ThrowIfFail();
         ColorTransform inverse = new ColorTransform.ChannelCurve(table).Inverse().ThrowIfFail();
         FileMetadata metadata = new("Studio", DateTimeOffset.UnixEpoch, 72, Empty);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
@@ -109,7 +110,7 @@ public sealed class ProcessListTests {
         XDocument xml = await XDocument.LoadAsync(stream, LoadOptions.None, cancellation);
         XElement inverseNode = Assert.Single(xml.Descendants("InverseLUT1D"));
         XElement array = Assert.Single(inverseNode.Elements("Array"));
-        Assert.Equal([0f, 0f, 0f, 0.125f, 0.25f, 0.5f, 1f, 1f, 1f],
+        Assert.Equal(samples,
             array.Value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
                 .Select(static value => float.Parse(value, CultureInfo.InvariantCulture)));
     }

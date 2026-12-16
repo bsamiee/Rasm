@@ -52,12 +52,14 @@ public static class ShaderTypes {
     extension(BlendingMode item) {
         internal Blending_mode_code Code
             => item.Map(
-            normal: Blending_mode_code.normal, multiply: Blending_mode_code.multiply, screen: Blending_mode_code.screen, overlay: Blending_mode_code.overlay, darken: Blending_mode_code.darken,
+            normal: Blending_mode_code.normal, multiply: Blending_mode_code.multiply, screen: Blending_mode_code.screen, overlay: Blending_mode_code.overlay,
+            darken: Blending_mode_code.darken,
             lighten: Blending_mode_code.lighten, colorDodge: Blending_mode_code.color_dodge, colorBurn: Blending_mode_code.color_burn, hardLight: Blending_mode_code.hard_light,
             softLight: Blending_mode_code.soft_light, difference: Blending_mode_code.difference, exclusion: Blending_mode_code.exclusion, hue: Blending_mode_code.hue,
             saturation: Blending_mode_code.saturation, color: Blending_mode_code.color, luminosity: Blending_mode_code.luminosity, add: Blending_mode_code.add,
             subtract: Blending_mode_code.subtract, divide: Blending_mode_code.divide, linearLight: Blending_mode_code.linear_light, dissolve: Blending_mode_code.dissolve,
-            linearBurn: Blending_mode_code.linear_burn, darkerColor: Blending_mode_code.darker_color, lighterColor: Blending_mode_code.lighter_color, vividLight: Blending_mode_code.vivid_light,
+            linearBurn: Blending_mode_code.linear_burn, darkerColor: Blending_mode_code.darker_color, lighterColor: Blending_mode_code.lighter_color,
+            vividLight: Blending_mode_code.vivid_light,
             pinLight: Blending_mode_code.pin_light, hardMix: Blending_mode_code.hard_mix);
     }
 
@@ -86,7 +88,8 @@ public static class ShaderTypes {
     extension(VoronoiFeature item) {
         internal metal_voronoi_feature_code Code
             => item.Map(
-            f1: metal_voronoi_feature_code.f1, f2: metal_voronoi_feature_code.f2, distanceToEdge: metal_voronoi_feature_code.distance_to_edge, nSphereRadius: metal_voronoi_feature_code.n_sphere_radius);
+            f1: metal_voronoi_feature_code.f1, f2: metal_voronoi_feature_code.f2,
+            distanceToEdge: metal_voronoi_feature_code.distance_to_edge, nSphereRadius: metal_voronoi_feature_code.n_sphere_radius);
     }
 
     extension(WaveType item) {
@@ -112,7 +115,10 @@ public static class ShaderTypes {
     }
 
     extension(GridPattern item) {
-        internal Grid_pattern_code Code => item.Map(lines: Grid_pattern_code.lines, checker: Grid_pattern_code.checker, brick: Grid_pattern_code.brick);
+        internal Grid_pattern_code Code
+            => item.Map(
+                lines: Grid_pattern_code.lines, checker: Grid_pattern_code.checker, brick: Grid_pattern_code.brick, dots: Grid_pattern_code.dots,
+                hexagon: Grid_pattern_code.hexagon, triangle: Grid_pattern_code.triangle);
     }
 
     extension(SpotFunction item) {
@@ -324,7 +330,8 @@ public static class ShaderTypes {
         internal Vector3 Scale {
             get {
                 Vector3 headroom = Vector3.One - compression.Threshold;
-                return headroom / Vector3.Exp(Vector3.Log(Vector3.One - Vector3.Exp(Vector3.Log(headroom / (compression.Limit - compression.Threshold)) * compression.Power)) / compression.Power);
+                return headroom / Vector3.Exp(
+                    Vector3.Log(Vector3.One - Vector3.Exp(Vector3.Log(headroom / (compression.Limit - compression.Threshold)) * compression.Power)) / compression.Power);
             }
         }
     }
@@ -332,14 +339,16 @@ public static class ShaderTypes {
     extension(GradingStyle style) {
         internal Grading_style_parameters Parameters
             => new() {
-                saturation_scale = style.SaturationScale, style = style.Code, encoding = style.Encoding.Map(static encoding => encoding.Parameters).IfNone(new Log_curve_parameters()),
+                saturation_scale = style.SaturationScale, style = style.Code,
+                encoding = style.Encoding.Map(static encoding => encoding.Parameters).IfNone(new Log_curve_parameters()),
             };
     }
 
     extension(Projection lens) {
         public metal_projection_parameters Parameters
             => (lens, new metal_projection_parameters {
-                kind = lens.Code, upright = lens.Upright.Flag, width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height, across = lens.Wrap.Across.Code, down = lens.Wrap.Down.Code,
+                kind = lens.Code, upright = lens.Upright.Flag, width = (uint)lens.Extent.Width, height = (uint)lens.Extent.Height,
+                across = lens.Wrap.Across.Code, down = lens.Wrap.Down.Code,
                 alpha = 1f,
             }) switch {
                 (Projection.Rectilinear rectilinear, var header) => Windowed(header, rectilinear.Window, rectilinear.Distortion),
@@ -454,25 +463,21 @@ internal static partial class ParameterMaps {
     internal static partial Bolt_path Map(ProceduralField.Bolt source);
 
     [MapProperty(nameof(ProceduralField.GlitchOffsets.TearPeriod), nameof(Glitch_offsets.tear_period))]
-    internal static partial Glitch_offsets Map(ProceduralField.GlitchOffsets source, metal_varying_parameters density);
+    internal static partial Glitch_offsets Map(ProceduralField.GlitchOffsets source, metal_scatter_parameters blocks);
 
-    [MapValue(nameof(Glitch_corruption.pad), 0u)]
-    internal static partial Glitch_corruption Map(ProceduralField.GlitchCorruption source, metal_varying_parameters density);
+    internal static partial Glitch_corruption Map(ProceduralField.GlitchCorruption source, metal_scatter_parameters blocks);
 
     [MapProperty(nameof(ProceduralField.VideoSync.WrinkleBand), nameof(Video_sync.wrinkle_band))]
     [MapProperty(nameof(ProceduralField.VideoSync.SwitchBand), nameof(Video_sync.switch_band))]
+    [MapProperty(nameof(ProceduralField.VideoSync.HeadPeak), nameof(Video_sync.head_peak))]
     internal static partial Video_sync Map(ProceduralField.VideoSync source);
 
     internal static partial Reference_scene Map(ReferenceLighting source);
 
     [MapProperty(nameof(PositionalOperation.Snow.HumPhase), nameof(Snow_parameters.hum_phase))]
-    [MapValue(nameof(Snow_parameters.pad), 0u)]
     internal static partial Snow_parameters Map(PositionalOperation.Snow source, metal_varying_parameters density);
 
     internal static partial Pose_shake_parameters Map(PoseShake source);
-
-    [MapperIgnoreTarget(nameof(Surface_raindrops_parameters.surface), Justification = "Supplied by ProceduralField.Surface in ShaderCalls")]
-    internal static partial Surface_raindrops_parameters Map(GlassSurface.Raindrops source);
 
     [MapProperty(nameof(Displacement.Twirl.ArmOffset), nameof(Twirl_parameters.arm_offset))]
     internal static partial Twirl_parameters Map(Displacement.Twirl source);
@@ -483,9 +488,7 @@ internal static partial class ParameterMaps {
 
     internal static partial Phosphor_mask_parameters Map(PhosphorMask source);
 
-    internal static partial Kuwahara_sectors_parameters Map(ImageFilter.KuwaharaSectors source, metal_varying_parameters radius);
-
-    [MapValue(nameof(Lines_parameters.pad), 0u)]
+    [MapProperty(nameof(ImageFilter.Lines.WidthByStrength), nameof(Lines_parameters.width_by_strength))]
     internal static partial Lines_parameters Map(ImageFilter.Lines source, metal_varying_parameters width);
 
     [UserMapping]

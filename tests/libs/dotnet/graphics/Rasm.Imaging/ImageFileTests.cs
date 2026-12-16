@@ -70,7 +70,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
             await new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)).Write(s_metadata, stream).RunAsync(cancellation);
 
         ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
-        double gray = double.Round(ushort.MaxValue * (1.055d * double.Pow(0.5d, 1d / 2.4d) - 0.055d));
+        double gray = double.Round(ushort.MaxValue * (1.055d * double.Pow(0.5d, 1d / 2.4d) - 0.055d), MidpointRounding.ToEven);
         Assert.Equal(["R", "G", "B"], reopened.ChannelNames);
         Expect.Close([0f, 0f, 0f, (float)gray, (float)gray, (float)gray], [.. reopened.Pixels.Select(static sample => (float)sample)], 1f);
     }
@@ -88,7 +88,8 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
             await new ImageFile.Raster(frame, Alpha: true, new RasterCodec.Png(Wide: true)).Write(s_metadata, stream).RunAsync(cancellation);
 
         ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: true, cancellation);
-        Expect.Close([.. MemoryMarshal.Cast<Vector4, float>(samples.AsSpan()).ToArray().Select(static sample => sample * ushort.MaxValue)], [.. reopened.Pixels.Select(static sample => (float)sample)], 1f);
+        Expect.Close([.. MemoryMarshal.Cast<Vector4, float>(samples.AsSpan()).ToArray().Select(static sample => sample * ushort.MaxValue)],
+            [.. reopened.Pixels.Select(static sample => (float)sample)], 1f);
     }
 
     [Fact]
@@ -96,14 +97,14 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         PixelFrame frame = PixelFrame.Row([Vector4.One], s_srgb).ThrowIfFail();
         string path = await fixtures.PathAsync("metadata.png");
         CancellationToken cancellation = TestContext.Current.CancellationToken;
-        const string field = "Caption";
-        const string value = "North: winter";
+        const string Field = "Caption";
+        const string Value = "North: winter";
 
         await using (FileStream stream = File.Create(path))
             await new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: false))
-                .Write(s_metadata with { Fields = Map((field, value)) }, stream).RunAsync(cancellation);
+                .Write(s_metadata with { Fields = Map((Field, Value)) }, stream).RunAsync(cancellation);
 
-        Assert.Equal(value, (await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation)).Attributes[field].GetString());
+        Assert.Equal(Value, (await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation)).Attributes[Field].GetString());
     }
 
     public static TheoryData<RasterCodec, string> PackedRasters { get; } = new() {
@@ -119,7 +120,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
         Vector4 top = new(197f / 255f, 65f / 255f, 11f / 255f, 1f);
         Vector4 bottom = new(13f / 255f, 71f / 255f, 223f / 255f, 1f);
         PixelFrame frame = new(Point.Empty, extent, extent, s_srgb,
-            PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, at => at.Y == 0 ? top : bottom)));
+            PixelSamples.Fill(PixelSamples.Create(extent.Width, extent.Height, at => at.Y is 0 ? top : bottom)));
         string path = await fixtures.PathAsync(fileName);
         CancellationToken cancellation = TestContext.Current.CancellationToken;
 
@@ -128,8 +129,8 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
 
         ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: false, cancellation);
         Assert.Equal((131, 2), (reopened.Width, reopened.Height));
-        Assert.Equal(Enumerable.Repeat(new[] { 197d, 65d, 11d }, extent.Width)
-            .Concat(Enumerable.Repeat(new[] { 13d, 71d, 223d }, extent.Width)).SelectMany(static row => row), reopened.Pixels);
+        Assert.Equal(Enumerable.Repeat<double[]>([197d, 65d, 11d], extent.Width)
+            .Concat(Enumerable.Repeat<double[]>([13d, 71d, 223d], extent.Width)).SelectMany(static row => row), reopened.Pixels);
     }
 
     public static TheoryData<JpegColor, int, int> ChromaSampling { get; } = new() {
@@ -181,8 +182,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
     [Theory]
     [InlineData(0)]
     [InlineData(101)]
-    public void JpegRefusesQualityOutsideTheEncoderRange(int quality)
-        => Expect.FailedReason(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio444), ImagingReason.Range);
+    public void JpegRefusesQualityOutsideTheEncoderRange(int quality) => Expect.FailedReason(RasterCodec.Jpeg.Validated(quality, JpegColor.Ratio444), ImagingReason.Range);
 
     public static TheoryData<RasterCodec> UntaggedColorCodecs { get; } = new() {
         { new RasterCodec.Targa(RunLength: true) },

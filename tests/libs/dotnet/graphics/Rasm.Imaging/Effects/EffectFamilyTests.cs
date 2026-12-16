@@ -14,8 +14,6 @@ namespace Rasm.Imaging.Tests.Effects;
 
 public sealed class EffectFamilyTests(Fixtures fixtures) {
 
-    // --- [VIDEO]
-
     [Theory]
     [InlineData(0)]
     [InlineData(-1)]
@@ -36,7 +34,13 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     [InlineData(0.4f, 0f)]
     [InlineData(0f, 0.8f)]
     public void AnalogVideoWithEitherSnowFactorAbsentAndNoOtherNoiseIsAnIdentity(float snow, float density)
-        => Assert.True((AnalogVideo.Default with { Snow = AnalogSnow.Default with { Amount = snow, Density = density } })
+        => Assert.True((AnalogVideo.Default with {
+            Sync = AnalogSync.Default,
+            Luma = AnalogLuma.Default,
+            Chroma = AnalogChroma.Default,
+            Noise = AnalogNoise.Default,
+            Snow = AnalogSnow.Default with { Amount = snow, Density = density },
+        })
             .Pass(new PixelPass.Frame(), EffectChainTests.Context()).ThrowIfFail().IsNone);
 
     [Theory]
@@ -58,8 +62,6 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     public void InvalidCodecQualityIsRejected(int quality)
         => _ = Expect.FailedReason((CodecDamage.Default with { Quality = quality }).Pass(new PixelPass.Frame(), EffectChainTests.Context()), ImagingReason.Range);
 
-    // --- [OPTICS]
-
     [Fact]
     public void DisabledFlareDoesNotDemandSceneLightsButActiveSunFlareDoes() {
         LensFlare dark = LensFlare.Default with { Source = new FlareSource.Sun(), Hotspot = None, Starburst = None, Bar = None, Ring = None, Ghosts = None };
@@ -75,14 +77,13 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     public void ScreenFlareUsesImageCoordinatesAndNeverDemandsOcclusionGeometry() {
         FlareSource source = new FlareSource.Point(new Vector2(0.25f, 0.75f)) { Occlusion = true };
 
-        (LightAnchor anchor, Option<PixelPass> depth) = source.Located(EffectChainTests.Context()).ThrowIfFail().IfNone(static () => throw new InvalidOperationException("Screen anchor missing"));
+        (LightAnchor anchor, Option<PixelPass> depth) = source.Located(EffectChainTests.Context()).ThrowIfFail()
+            .IfNone(static () => throw new InvalidOperationException("Screen anchor missing"));
 
         Assert.Empty(source.Needs.Guides);
         Assert.Equal(new Vector2(80f, 135f), Assert.IsType<LightAnchor.Screen>(anchor).Position);
         Assert.True(depth.IsNone);
     }
-
-    // --- [DETAIL]
 
     [Fact]
     public void OnlyActiveRaysRequestTheirSourceAndDestinationMattes() {
@@ -108,8 +109,6 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
 
         Assert.True(lines.Pass(input, EffectChainTests.Context()).ThrowIfFail().IsNone);
     }
-
-    // --- [PRINT]
 
     [Theory]
     [InlineData(0)]
@@ -146,8 +145,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         PixelPass input = new PixelPass.Frame();
         EffectContext context = EffectChainTests.Context();
 
-        Assert.True(CornerPin.Default.Pass(input, context).ThrowIfFail().IsNone);
-
+        Assert.True(new CornerPin().Pass(input, context).ThrowIfFail().IsNone);
     }
 
     [Theory]
@@ -173,8 +171,6 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
     }
 
     private static UnitPoint Corner(float x, float y) => new(Fraction.Clamped(x), Fraction.Clamped(y));
-
-    // --- [PATTERNS]
 
     [Fact]
     public void AScatterWithRoomForItsFirstLevelStillRefusesAnOversizedLastLevel() {

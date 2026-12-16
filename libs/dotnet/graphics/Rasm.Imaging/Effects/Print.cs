@@ -1,10 +1,14 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
+using System.Numerics;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Editing.Values;
+using UnitsNet;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 
@@ -20,35 +24,57 @@ public closed record Mosaic : IEffect<Mosaic>, IDomains<Mosaic> {
     public sealed record Square : Mosaic;
 
     public sealed record Cellular(
-        [property: Description("Exponent of the Minkowski distance to each site, 2 measuring straight-line distance")][property: Range(0f, float.MaxValue, MinimumIsExclusive = true)]
+        [property: Description("Exponent of the Minkowski distance to each site, 2 measuring straight-line distance")][property: Range(0f,
+            float.MaxValue, MinimumIsExclusive = true)]
         float Exponent = 2f,
         [property: Description("0 places sites on a square lattice, 1 scatters each across its cell")][property: Range(0f, 1f)] float Randomness = 1f,
         int Seed = 0) : Mosaic {
-        public EffectClock Clock { get; init; } = EffectClock.Default with { Pace = 0f };
-        public Hold Hold { get; init; } = Hold.MinValue;
+        public EffectClock Clock { get; init; } = EffectClock.Default with { Pace = 0f, Hold = Hold.MinValue };
     }
 
     [Description("Side of each square cell, or spacing of cellular sites")]
-    public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(9.6d));
+    public ShortSideLength Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(24d));
+
+    [Description("Width of the joint between adjacent tiles")]
+    public Option<ShortSideLength> Grout { get; init; }
+
+    public Unicolour GroutColor { get; init; } = Css.Black;
+
+    [Description("Width of the beveled rim of a tile")]
+    public Option<ShortSideLength> Bevel { get; init; }
+
+    [Description("Direction of the light along the tile surface")]
+    public Angle Lighting { get; init; } = Angle.FromDegrees(-45d);
+
+    [Description("Change in exposure across the beveled rim in stops")]
+    public float Relief { get; init; } = 0.65f;
 
     public static Mosaic Default { get; } = new Square();
 
     public EffectNeeds Needs
         => this switch {
             Square => EffectNeeds.None,
-            Cellular { Clock: var clock } => clock.Needs,
+            Cellular { Clock: var clock } => clock.Reseeding,
         };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => this switch {
-            _ when (float)Size is 0f => Fault.Of(ImagingReason.Range, Size),
-            Square => Some<EffectResult>(new PixelPass.Generated(context.Extent, new ProceduralField.MosaicCells(input, Size.Pixels(context.Extent)))),
-            Cellular cellular => VoronoiNoise.TryCreate(
-                NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, cellular.Exponent, cellular.Randomness, 0f, out VoronoiNoise? sites, out Fault<ImagingReason>? fault)
-                ? Some<EffectResult>(new PixelPass.Generated(context.Extent, new ProceduralField.MosaicSites(
-                    input, (float)Size.Pixels(context.Extent), new NoiseBasis.Voronoi(sites), HashSeed.Of(NoiseSequence.Mosaic, cellular.Seed, cellular.Hold.Period(cellular.Clock.At(context))))))
-                : fault,
-        };
+        => from size in Fault.Unless(Size > 0f && float.IsFinite((float)Lighting.Radians) && float.IsFinite(Relief), ImagingReason.Range, (Size, Lighting, Relief))
+           let pitch = Size.Pixels(context.Extent)
+           let heading = float.SinCos((float)Lighting.Radians)
+           let light = new Vector2(heading.Cos, heading.Sin) * Relief
+           let grout = (float)Grout.Pixels(context.Extent)
+           let bevel = (float)Bevel.Pixels(context.Extent)
+           from field in this switch {
+               Square => Fin.Succ<ProceduralField>(new ProceduralField.MosaicCells(input, pitch, grout, bevel, light, GroutColor, context.Encoding)),
+               Cellular cellular => VoronoiNoise.TryCreate(
+                   NoiseDimensions.Two, NoiseBasis.Perlin.Plain.Noise.Octaves, VoronoiFeature.F1, cellular.Exponent,
+                   cellular.Randomness, 0f, out VoronoiNoise? sites, out Fault<ImagingReason>? fault)
+                   ? new ProceduralField.MosaicSites(
+                       input, (float)pitch, new NoiseBasis.Voronoi(sites), HashSeed.Of(NoiseSequence.Mosaic, cellular.Seed, cellular.Clock.At(context).Period),
+                       grout, bevel, light, GroutColor, context.Encoding)
+                   : fault,
+           }
+           select Some(context.Layer(field));
 }
 
 public sealed record Posterize(
@@ -73,29 +99,56 @@ public sealed record Posterize(
 public sealed record PaletteReduction(
     [property: Description("Colors the palette derives from the picture, held to the quantizer's bounds, and none for its most")] Option<int> Colors,
     Dither Method,
-    [property: Description("0 maps each light to its nearest palette color, 1 dithers at the method's full strength")] float DitherStrength = 1f) : IEffect<PaletteReduction>, IDomains<PaletteReduction> {
+    [property: Description("0 maps each light to its nearest palette color, 1 dithers at the method's full strength")]
+        float DitherStrength = 1f) : IEffect<PaletteReduction>, IDomains<PaletteReduction> {
     public static Seq<DomainRule<PaletteReduction>> Domains { get; } = [
         DomainRule.Of(static (PaletteReduction state) => state.DitherStrength, static _ => Scale.Free with { Usual = Some((0d, 1d)) }),
     ];
 
-    public static PaletteReduction Default { get; } = new(None, Dither.FloydSteinberg);
+    public static PaletteReduction Default { get; } = new(Some(16), Dither.FloydSteinberg);
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public EffectNeeds Needs => Clock.Reseeding;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Some<EffectResult>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(new PaletteSource.Reduced(Colors), Method, DitherStrength)));
+        => Fault.Unless(DitherStrength is >= 0f and < float.PositiveInfinity, ImagingReason.Range, DitherStrength)
+            .Map(_ => Some<EffectResult>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(
+                new PaletteSource.Reduced(Colors), Method, DitherStrength, Clock.At(context).Period))));
 }
 
 public sealed record PaletteMapping(
     Seq<Unicolour> Palette,
     Dither Method,
-    [property: Description("0 maps each light to its nearest palette color, 1 dithers at the method's full strength")] float DitherStrength = 1f) : IEffect<PaletteMapping>, IDomains<PaletteMapping> {
+    [property: Description("0 maps each light to its nearest palette color, 1 dithers at the method's full strength")]
+        float DitherStrength = 1f) : IEffect<PaletteMapping>, IDomains<PaletteMapping> {
     public static Seq<DomainRule<PaletteMapping>> Domains { get; } = [
         DomainRule.Of(static (PaletteMapping state) => state.DitherStrength, static _ => Scale.Free with { Usual = Some((0d, 1d)) }),
     ];
 
-    public static PaletteMapping Default { get; } = new([Css.Black, Css.Red, Css.Lime, Css.Blue, Css.Yellow, Css.Magenta, Css.Cyan, Css.White], Dither.FloydSteinberg);
+    public static PaletteMapping Default => Lithograph;
+
+    public static PaletteMapping Lithograph { get; } = new([
+        new(ColourSpace.Rgb, 0.13d, 0.14d, 0.17d), new(ColourSpace.Rgb, 0.25d, 0.39d, 0.47d), new(ColourSpace.Rgb, 0.48d, 0.51d, 0.38d),
+        new(ColourSpace.Rgb, 0.67d, 0.32d, 0.26d), new(ColourSpace.Rgb, 0.78d, 0.60d, 0.34d), new(ColourSpace.Rgb, 0.94d, 0.90d, 0.81d),
+    ], Dither.FloydSteinberg);
+
+    public static PaletteMapping Cyanotype { get; } = new([
+        new(ColourSpace.Rgb, 0.06d, 0.15d, 0.24d), new(ColourSpace.Rgb, 0.12d, 0.32d, 0.47d), new(ColourSpace.Rgb, 0.37d, 0.59d, 0.71d),
+        new(ColourSpace.Rgb, 0.73d, 0.82d, 0.84d), new(ColourSpace.Rgb, 0.96d, 0.94d, 0.85d),
+    ], Dither.FloydSteinberg);
+
+    public static PaletteMapping Primaries { get; } = new([Css.Black, Css.Red, Css.Lime, Css.Blue, Css.Yellow, Css.Magenta, Css.Cyan, Css.White], Dither.FloydSteinberg);
+
+    public EffectClock Clock { get; init; } = EffectClock.Default;
+
+    public EffectNeeds Needs => Clock.Reseeding;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => context.Table(Palette).Map(lights => Some<EffectResult>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(new PaletteSource.Mapped(lights), Method, DitherStrength))));
+        => from strength in Fault.Unless(DitherStrength is >= 0f and < float.PositiveInfinity, ImagingReason.Range, DitherStrength)
+           from lights in context.Table(Palette)
+           select Some<EffectResult>(new PixelPass.Quantized(input, new QuantizationScheme.Palette(
+               new PaletteSource.Mapped(lights), Method, DitherStrength, Clock.At(context).Period)));
 }
 
 public sealed record Halftone(
@@ -114,30 +167,39 @@ public sealed record Halftone(
     ];
 
     public static Halftone Default { get; } = new(
-        SpotFunction.Round, ShortSideLength.Create(PixelExtent.Reference.Share(120d)), Separation.Mono, HalftoneScreen.Cyan, HalftoneScreen.Magenta, HalftoneScreen.Yellow, HalftoneScreen.Key, 1f,
+        SpotFunction.Round, ShortSideLength.Create(PixelExtent.Reference.Share(8d)), Separation.Mono, HalftoneScreen.Cyan,
+        HalftoneScreen.Magenta, HalftoneScreen.Yellow, HalftoneScreen.Default, 1f,
         Css.Black, Css.White);
+
+    [Range(0f, 0.25f)]
+    [Description("Increase in covered area when the plate prints a 50 percent tint")]
+    public float DotGain { get; init; } = 0.06f;
+
+    [Range(0f, 1f)]
+    [Description("Share of neutral ink replaced with the black plate")]
+    public float BlackReplacement { get; init; } = 1f;
+
+    [Range(1f, 4f)]
+    [Description("Maximum total ink coverage, with 3 permitting 300 percent coverage over the four plates")]
+    public float InkLimit { get; init; } = 3f;
+
+    public static Halftone Process { get; } = Default with { Separation = Separation.Process };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from pitch in Fault.Unless(Size > 0f, ImagingReason.Range, Size)
-           select Some<EffectResult>(new PixelPass.Generated(context.Extent, new ProceduralField.Halftone(
-               input, Cyan, Magenta, Yellow, Key, Size.Pixels(context.Extent), CrossOnset, Shape, Separation, KeyColor, Paper, context.Encoding)));
-}
-
-[SmartEnum<string>]
-public sealed partial class GlyphFont {
-    public static readonly GlyphFont Menlo = new("Menlo-Regular");
-    public static readonly GlyphFont Monaco = new("Monaco");
-    public static readonly GlyphFont Courier = new("Courier");
-    public static readonly GlyphFont AndaleMono = new("AndaleMono");
-    public static readonly GlyphFont Helvetica = new("Helvetica");
-    public static readonly GlyphFont TimesNewRoman = new("TimesNewRomanPSMT");
-    public static readonly GlyphFont SnellRoundhand = new("SnellRoundhand");
-    public static readonly GlyphFont Zapfino = new("Zapfino");
+           from inks in Fault.Unless(DotGain is >= 0f and <= 0.25f && BlackReplacement is >= 0f and <= 1f && InkLimit is >= 1f and <= 4f
+               && CrossOnset is >= 0f and <= 1f, ImagingReason.Range, (DotGain, BlackReplacement, InkLimit, CrossOnset))
+           let linear = context.Formed ? new PixelPass.Point(input, context.Signal.Decode) : input
+           let screened = context.Field(new ProceduralField.Halftone(
+               linear, Cyan, Magenta, Yellow, Key, Size.Pixels(context.Extent), CrossOnset, Shape, Separation, KeyColor, Paper,
+               new ColorEncoding(context.Working, new Transfer.Linear())) {
+               DotGain = DotGain, BlackReplacement = BlackReplacement, InkLimit = InkLimit,
+           })
+           select Some<EffectResult>(context.Formed ? new PixelPass.Point(screened, context.Signal.Encode) : screened);
 }
 
 public sealed record GlyphCells(
     [property: Description("Graphemes drawn, each cell taking the one whose rank by ink matches its brightness")] string Characters,
-    GlyphFont Font,
     [property: Description("Side of each glyph cell")] ShortSideLength Size,
     GlyphColoring Coloring,
     [property: Description("Glyph color under text coloring")] Unicolour Text,
@@ -149,7 +211,18 @@ public sealed record GlyphCells(
         DomainRule.Of(static (GlyphCells state) => state.Size, static _ => Scale.Free with { Usual = Some((0.01d, 0.08d)) }),
     ];
 
-    public static GlyphCells Default { get; } = new(" .:-=+*#%@", GlyphFont.Menlo, ShortSideLength.Create(1f / 24f), GlyphColoring.Input, Css.White, Css.Black, 1f, 0.1f, 0);
+    public static GlyphCells Default { get; } =
+        new(" .:-=+*#%@", ShortSideLength.Create(1f / 29f), GlyphColoring.Input, Css.White, new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.65d), 1f, 0f, 0);
+
+    [Description("PostScript name of an installed font face. Leave unset for the host's monospaced font")]
+    public Option<string> Font { get; init; }
+
+    [Description("Ratio of glyph cell width to height, and none uses the font's advance and line height")]
+    public Option<Factor> Aspect { get; init; }
+
+    [Range(0f, 1f)]
+    [Description("Share of the local edge angle by which the characters rotate")]
+    public float FollowEdges { get; init; }
 
     public static GlyphCells Binary { get; } = Default with { Characters = " 01" };
     public static GlyphCells Numbers { get; } = Default with { Characters = " 0123456789" };
@@ -157,13 +230,17 @@ public sealed record GlyphCells(
     public static GlyphCells Latin { get; } = Default with { Characters = " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" };
     public static GlyphCells Mixed { get; } = Default with { Characters = " .:-=+*#%@01xX" };
 
-    public EffectClock Clock { get; init; } = EffectClock.Default;
-    public Hold Hold { get; init; } = Hold.Create(NodaTime.Duration.FromSeconds(0.25d));
+    public EffectClock Clock { get; init; } = EffectClock.Default with { Hold = Hold.Create(NodaTime.Duration.FromSeconds(0.25d)) };
 
-    public EffectNeeds Needs => Jitter is 0f && Coloring != GlyphColoring.PerCell ? EffectNeeds.None : Clock.Needs;
+    public EffectNeeds Needs => Jitter is 0f && Coloring != GlyphColoring.PerCell ? EffectNeeds.None : Clock.Reseeding;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => ProceduralField.Glyphs.Validated(Characters, Font.Key, Size.Pixels(context.Extent)).Map(glyphs => Some<EffectResult>(
-            new PixelPass.Generated(context.Extent, new ProceduralField.GlyphTiles(
-                input, glyphs, Coloring, Saturation, Jitter, Text, Background, context.Encoding, HashSeed.Of(NoiseSequence.GlyphCells, Seed, Hold.Period(Clock.At(context)))))));
+        => from valid in Fault.Unless(
+               FollowEdges is >= 0f and <= 1f && Saturation is >= 0f and <= 1f && Jitter is >= 0f and < float.PositiveInfinity,
+               ImagingReason.Range, (FollowEdges, Saturation, Jitter))
+           from glyphs in ProceduralField.Glyphs.Validated(Characters, Size.Pixels(context.Extent), Font)
+           select Some(context.Layer(new ProceduralField.GlyphTiles(
+               input, glyphs, Coloring, Saturation, Jitter, Text, Background, context.Encoding, HashSeed.Of(NoiseSequence.GlyphCells, Seed, Clock.At(context).Period)) {
+               FollowEdges = FollowEdges, Aspect = Aspect.Map(static aspect => (float)aspect),
+           }));
 }

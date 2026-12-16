@@ -51,6 +51,7 @@ public closed record EffectResult {
 
     public sealed record Movement(Seq<WarpSample> Samples) : EffectResult {
         public Movement(CoordinateMap map) : this([new WarpSample(map, Vector4.One)]) { }
+        public Option<Func<PixelPass, Fin<PixelPass>>> Finish { get; init; }
     }
 
     public static implicit operator EffectResult(PixelPass pass) => new Picture(pass);
@@ -59,18 +60,20 @@ public closed record EffectResult {
         => transform.Map(EffectResult (grade) => new Picture(new PixelPass.Point(input, grade)));
 
     internal Fin<PixelPass> Joined(PixelPass input, Effect effect, EffectContext context)
-        => this switch {
-            Picture { Pass: var pass } => effect.Where.Masks(input, context).Map(masks => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks).IfNone(input)),
-            Layer { Pass: var pass } => effect.Where.Masks(input, context).Map(masks => effect.Blend.Layered(input, pass.Exposed(effect.Exposure), effect.Mixed, masks)),
-            Light { Pass: var pass } => effect.Where.Masks(input, context).Map(masks => {
-                PixelPass light = pass.Exposed(effect.Exposure).Opaque;
-                return effect.Blend == BlendingMode.Normal || effect.Blend == BlendingMode.Add
-                    ? BlendingMode.Normal.Composite(input, light, effect.Mixed, masks, AlphaComposition.Plus).WithAlpha(input)
-                    : effect.Blend.Composite(input, light, effect.Mixed, masks, AlphaComposition.SrcAtop);
-            }),
-            Movement { Samples: var samples } => effect.Where.Plane(input, context).Map(plane =>
-                effect.Blend.Mixed(input, new PixelPass.Warped(input, samples) { Share = new VaryingNumber(effect.Mixed, Coverage: plane) }, 1f, []).IfNone(input)),
-        };
+        => effect.Where.Masks(input, context).Bind<PixelPass>(masks => this switch {
+            Picture { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks).IfNone(input),
+            Layer { Pass: var pass } => effect.Blend.Layered(input, pass.Exposed(effect.Exposure), effect.Mixed, masks),
+            Light { Pass: var pass } => effect.Blend == BlendingMode.Normal || effect.Blend == BlendingMode.Add
+                ? BlendingMode.Normal.Composite(input, pass.Exposed(effect.Exposure).Opaque, effect.Mixed, masks, AlphaComposition.Plus).WithAlpha(input)
+                : effect.Blend.Composite(input, pass.Exposed(effect.Exposure).Opaque, effect.Mixed, masks, AlphaComposition.SrcAtop),
+            Movement { Samples: var samples, Finish: var finish } =>
+                from plane in Coverage.Plane(masks, context.Extent)
+                let warped = new PixelPass.Warped(input, samples) { Share = new VaryingNumber(effect.Mixed, Coverage: plane) }
+                from combined in finish.Match(
+                    Some: step => step(warped).Map(finished => effect.Blend.Mixed(warped, finished.Exposed(effect.Exposure), effect.Mixed, masks).IfNone(warped)),
+                    None: () => effect.Blend.Mixed(input, warped, 1f, []).IfNone(input))
+                select combined,
+        });
 }
 
 public sealed record EffectNeeds {
@@ -199,7 +202,8 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
     private protected static JsonNode? Laid(JsonNode? first, JsonNode? stored)
         => (first, stored) switch {
             (JsonObject held, JsonObject over) when JsonNode.DeepEquals(held[Discriminator], over[Discriminator]) => new JsonObject(
-                held.Select(member => KeyValuePair.Create(member.Key, over.TryGetPropertyValue(member.Key, out JsonNode? value) ? Laid(member.Value, value) : member.Value?.DeepClone()))
+                held.Select(member => KeyValuePair.Create(member.Key,
+                    over.TryGetPropertyValue(member.Key, out JsonNode? value) ? Laid(member.Value, value) : member.Value?.DeepClone()))
                     .Concat(over.Where(member => !held.ContainsKey(member.Key)).Select(static member => KeyValuePair.Create(member.Key, member.Value?.DeepClone())))),
             _ => stored?.DeepClone(),
         };

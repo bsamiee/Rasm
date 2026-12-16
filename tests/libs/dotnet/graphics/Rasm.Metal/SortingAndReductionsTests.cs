@@ -12,12 +12,12 @@ using Xunit;
 namespace Rasm.Metal.Tests;
 
 public sealed class SortingAndReductionsTests {
-    public static TheoryData<SortDirection, float[]> SpanOrder => new() {
+    public static TheoryData<SortDirection, float[]> SpanOrder { get; } = new() {
         { SortDirection.Down, [0.9f, 0.3f, 0.6f, 0.1f, 0.2f, 0.5f] },
         { SortDirection.Up, [0.9f, 0.6f, 0.3f, 0.1f, 0.5f, 0.2f] },
     };
 
-    public static TheoryData<int, bool, float[]> PrefixSums => new() {
+    public static TheoryData<int, bool, float[]> PrefixSums { get; } = new() {
         { 0, false, [1f, 2f, 3f, 5f, 7f, 9f] },
         { 0, true, [0f, 0f, 0f, 1f, 2f, 3f] },
         { 1, false, [1f, 3f, 6f, 4f, 9f, 15f] },
@@ -31,10 +31,11 @@ public sealed class SortingAndReductionsTests {
         => Gen.Int[-2, 2].Array[6].Sample(keys => {
             PixelExtent extent = PixelExtent.Validated(6, 2).ThrowIfFail();
             float[] firstRow = [2f, -0f, -3f, 0f, 2f, 1f];
-            Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(p.Index, p.Y == 0 ? firstRow[p.X] : keys[p.X], p.X, 1f));
+            Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(p.Index, p.Y is 0 ? firstRow[p.X] : keys[p.X], p.X, 1f));
             PixelPass source = PassEncoderTests.Data(pixels, extent);
             SortOrder order = SortOrder.Keyed.Validated(1, descending).ThrowIfFail();
-            Vector4[] expected = [.. pixels.Chunk(extent.Width).SelectMany(row => descending ? row.OrderByDescending(static pixel => pixel.Y) : row.OrderBy(static pixel => pixel.Y))];
+            Vector4[] expected = [.. pixels.Chunk(extent.Width)
+                .SelectMany(row => descending ? row.OrderByDescending(static pixel => pixel.Y) : row.OrderBy(static pixel => pixel.Y))];
 
             PixelFrame result = PassEncoder.Rendered(new PixelPass.Sorted(source, order), extent).Run();
 
@@ -46,7 +47,7 @@ public sealed class SortingAndReductionsTests {
     public void VerticalSortKeepsOutOfRangeBarriersFixedAndOnlyReordersEachSpan(SortDirection direction, float[] expected) {
         float[] levels = [0.9f, 0.6f, 0.3f, 0.1f, 0.2f, 0.5f];
         PixelExtent extent = PixelExtent.Validated(2, levels.Length).ThrowIfFail();
-        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(p.X == 0 ? levels[p.Y] : 1f), 1f));
+        Vector4[] pixels = PixelSamples.Create(extent.Width, extent.Height, p => new Vector4(new Vector3(p.X is 0 ? levels[p.Y] : 1f), 1f));
         PixelPass source = PassEncoderTests.Data(pixels, extent);
 
         PixelFrame result = PassEncoder.Rendered(direction.Sorted(source, SortMetric.Luma, GradingStyle.Linear, Gamut.StandardRgb, 0.15f, 0.75f), extent).Run();

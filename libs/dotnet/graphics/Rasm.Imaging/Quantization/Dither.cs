@@ -122,7 +122,7 @@ public closed record PaletteSource {
 }
 
 public closed record QuantizationScheme {
-    public sealed record Uniform(Quantizer Levels, Dither Method, float Amount) : QuantizationScheme;
+    public sealed record Uniform(Quantizer Levels, Dither Method, float Amount, uint Period = 0u) : QuantizationScheme;
 
     public sealed record Posterized : QuantizationScheme {
         private Posterized(Quantizer levels, float amount, float preserveHue, float cell) => (Levels, Amount, PreserveHue, Cell) = (levels, amount, preserveHue, cell);
@@ -134,9 +134,10 @@ public closed record QuantizationScheme {
 
         [MethodShape]
         public static Fin<Posterized> Validated(Quantizer levels, float amount, float preserveHue, float cell)
-            => Fault.Unless(cell is > 0f and < float.PositiveInfinity && float.IsFinite(amount) && float.IsFinite(preserveHue), ImagingReason.Range, (amount, preserveHue, cell)).Map(_ => new Posterized(levels, amount, preserveHue, cell));
+            => Fault.Unless(cell is > 0f and < float.PositiveInfinity && float.IsFinite(amount) && float.IsFinite(preserveHue), ImagingReason.Range,
+                (amount, preserveHue, cell)).Map(_ => new Posterized(levels, amount, preserveHue, cell));
     }
 
-    public sealed record Palette(PaletteSource Source, Dither Method, float Strength) : QuantizationScheme;
+    public sealed record Palette(PaletteSource Source, Dither Method, float Strength, uint Period = 0u) : QuantizationScheme;
     public sealed record Jpeg(RasterCodec.Jpeg Codec, int Generations, Option<PixelExtent> Coded, Transfer Encoding) : QuantizationScheme;
 }

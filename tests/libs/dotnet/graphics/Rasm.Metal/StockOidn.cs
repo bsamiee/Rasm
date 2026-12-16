@@ -1,6 +1,5 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
-using Foundation;
 using Metal;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -13,7 +12,8 @@ internal static unsafe class StockOidn {
         => NativeLibrary.SetDllImportResolver(typeof(StockOidnApi).Assembly, static (name, _, _) =>
             NativeLibrary.Load(Path.Join(NSBundle.MainBundle.ResourcePath, "stock-oidn", "lib", name)));
 
-    internal static Vector3[] Render(IMTLCommandQueue queue, PixelExtent extent, Vector4[] primary, Vector4[] albedo, Vector4[] normal, DenoiseFilter mode, DenoiseQuality quality) {
+    internal static Vector3[] Render(IMTLCommandQueue queue, PixelExtent extent,
+        Vector4[] primary, Vector4[] albedo, Vector4[] normal, DenoiseFilter mode, DenoiseQuality quality) {
         void* handle = (void*)(nint)queue.Handle;
         OIDNDeviceImpl* device = StockOidnApi.oidnNewMetalDevice(&handle, 1);
         try {
@@ -37,14 +37,15 @@ internal static unsafe class StockOidn {
         }
     }
 
-    private static Vector3[] Render(OIDNDeviceImpl* device, OIDNFilterImpl* filter, PixelExtent extent, Vector4[] primary, Vector4[] albedo, Vector4[] normal, DenoiseFilter mode, DenoiseQuality quality) {
+    private static Vector3[] Render(OIDNDeviceImpl* device, OIDNFilterImpl* filter, PixelExtent extent,
+        Vector4[] primary, Vector4[] albedo, Vector4[] normal, DenoiseFilter mode, DenoiseQuality quality) {
         ReadOnlySpan<byte> primaryName = mode switch {
             DenoiseFilter.Beauty or DenoiseFilter.Lightmap => "color\0"u8,
             DenoiseFilter.Albedo => "albedo\0"u8,
             DenoiseFilter.Normal => "normal\0"u8,
         };
         Input(device, filter, extent, primaryName, primary);
-        toSeq(new[] { (Name: "albedo\0"u8.ToArray(), Pixels: albedo), (Name: "normal\0"u8.ToArray(), Pixels: normal) })
+        Seq((Name: "albedo\0"u8.ToArray(), Pixels: albedo), (Name: "normal\0"u8.ToArray(), Pixels: normal))
             .Filter(static plane => plane.Pixels.Length > 0)
             .Iter(plane => Input(device, filter, extent, plane.Name, plane.Pixels));
 
@@ -83,7 +84,6 @@ internal static unsafe class StockOidn {
             DenoiseQuality.Fast => OIDNQuality.OIDN_QUALITY_FAST,
             DenoiseQuality.Balanced => OIDNQuality.OIDN_QUALITY_BALANCED,
             DenoiseQuality.High => OIDNQuality.OIDN_QUALITY_HIGH,
-            _ => throw new ArgumentOutOfRangeException(nameof(quality)),
         };
         fixed (byte* qualityName = "quality\0"u8)
             StockOidnApi.oidnSetFilterInt(filter, (sbyte*)qualityName, (int)native);

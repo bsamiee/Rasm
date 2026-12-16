@@ -7,10 +7,6 @@ using Rasm.Imaging.Warping;
 
 namespace Rasm.Imaging.Filtering;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-public sealed record GrainBands(float Shadows, float Midtones, float Highlights, float Edge, float Span, float Width, float Exposure);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class GrainNoise {
@@ -24,21 +20,38 @@ public static class GrainNoise {
                 new ImageFilter.NormalScores()));
     }
 
-    public static Fin<PixelPass> Multiplied(PixelPass input, PixelPass draws, double sigma, float deviation, float chroma, GrainBands bands, Gamut working)
+    public static Fin<PixelPass> Multiplied(
+        PixelPass input, Option<PixelPass> draws, Vector3 sizes, HashSeed seed, float deviation, float chroma,
+        (float Shadows, float Midtones, float Highlights) weights, (float ShadowEdge, float MidtoneSpan, float HighlightSpan) bands, double exposure, Gamut working)
         => from mix in Mix(chroma)
-           from _ in Fault.Unless(float.IsFinite(deviation * deviation), ImagingReason.Range, deviation)
-           from taps in Gaussian.Kernel(sigma, 2d)
-           let field = taps.Length is 1 ? draws : new PixelPass.Filtered(draws, new ImageFilter.Separable(taps, taps, WrapMode.Periodic))
-           select deviation is 0f ? input : new PixelPass.Positional(input, new PositionalOperation.Grain(field, deviation * mix, deviation * deviation / 2f, working, bands));
+           from strength in Fault.Unless(float.IsFinite(deviation * deviation), ImagingReason.Range, deviation)
+           from scale in Fault.Unless(Vector3.GreaterThanOrEqualAll(sizes, Vector3.Zero) && Vector3.LessThanAll(sizes, new Vector3(float.PositiveInfinity)),
+               ImagingReason.Range, sizes)
+           from zones in Fault.Unless(
+               weights.Shadows is >= 0f and < float.PositiveInfinity
+               && weights.Midtones is >= 0f and < float.PositiveInfinity
+               && weights.Highlights is >= 0f and < float.PositiveInfinity,
+               ImagingReason.Range, weights)
+           let gain = (float)double.Exp2(exposure)
+           let spans = new Vector2(bands.ShadowEdge, bands.HighlightSpan)
+           let slopes = new Vector2(gain) / Vector2.Max(spans, new Vector2(float.BitIncrement(1f) - 1f))
+           let onset = (bands.ShadowEdge + bands.MidtoneSpan) / gain
+           from curve in Fault.Unless(
+               float.IsFinite(onset) && float.IsFinite(slopes.X) && float.IsFinite(slopes.Y), ImagingReason.Range, (bands, exposure))
+           select deviation is 0f ? input : new PixelPass.Positional(input,
+               new PositionalOperation.Grain(draws, sizes, seed, deviation * mix, deviation * deviation / 2f, working, weights, slopes, onset));
 
-    public static Fin<PixelPass> Photon(PixelPass input, float shot, float read, float chroma, double exposure, Gamut working, HashSeed seed)
+    public static Fin<PixelPass> Photon(PixelPass input, float shot, float read, float chroma, double exposure,
+        Gamut working, HashSeed seed, float size, float row, PointScatter hot)
         => from mix in Mix(chroma)
            let gain = double.Exp2(-exposure)
            let photons = (float)(shot * gain * shot / Metering.MiddleGray)
            let noise = (float)double.Pow(read * gain, 2d)
            from _ in Fault.Unless(
                shot >= 0f && read >= 0f && double.IsFinite(exposure) && float.IsFinite(photons) && float.IsFinite(noise), ImagingReason.Range, (shot, read, exposure))
-           select (photons, noise) is (0f, 0f) ? input : new PixelPass.Positional(input, new PositionalOperation.PhotonNoise(photons, noise, mix, working, seed));
+           from sensor in Fault.Unless(size is >= 0f and < float.PositiveInfinity && row >= 0f && float.IsFinite((float)(row * gain)), ImagingReason.Range, (size, row))
+           select (photons, noise, row, hot.Density.Value) is (0f, 0f, 0f, 0f) ? input
+               : new PixelPass.Positional(input, new PositionalOperation.PhotonNoise(photons, noise, mix, working, seed, size, (float)(row * gain), hot));
 
     private static Fin<Vector4> Mix(float chroma)
         => Fault.Unless(chroma is >= 0f and <= 1f, ImagingReason.Range, chroma).Map(_ => new Vector4(new Vector3(float.Sqrt(chroma)), float.Sqrt(1f - chroma)));

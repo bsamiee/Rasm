@@ -6,6 +6,8 @@ using CoreImage;
 using Foundation;
 using Metal;
 using MetalPerformanceShaders;
+using Rasm.Imaging;
+using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
@@ -16,6 +18,20 @@ using Rasm.Traversals;
 namespace Rasm.Metal.Passes;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class GlyphFonts {
+    public static Seq<string> Installed {
+        get {
+            using NSAutoreleasePool pool = new();
+            return toSeq(NSFontManager.SharedFontManager.AvailableFonts.Distinct(StringComparer.Ordinal).Order(StringComparer.CurrentCulture)).Strict();
+        }
+    }
+
+    internal static Fin<NSFont> Open(Option<string> font, NFloat size)
+        => font.Match<Fin<NSFont>>(
+            Some: name => Optional(NSFont.FromFontName(name, size)).ToFin(Fault.Of(MetalReason.Missing, name)),
+            None: () => Optional(NSFont.MonospacedSystemFont(size, NSFontWeight.Regular)).ToFin(Fault.Of(MetalReason.Missing, nameof(NSFont.MonospacedSystemFont))));
+}
 
 internal static class CoreImageRendering {
     private const int ClusterPasses = 20;
@@ -28,6 +44,26 @@ internal static class CoreImageRendering {
                from most in Optional(count[CIFilterAttributes.Max] as NSNumber).ToFin(Fault.Of(MetalReason.Missing, CIFilterAttributes.Max))
                select most.Int32Value;
     }
+
+    // --- [CONTOURS]
+
+    internal static IO<Unit> Canny(Target target, ImageFilter.Canny settings)
+        => (from valid in IO.lift(Fault.Unless(
+                settings.Low is >= 0f and <= 1f && settings.High >= settings.Low && settings.High <= 1f
+                    && settings.Sigma.ForAll(static sigma => sigma is >= 0f and < float.PositiveInfinity) && settings.HysteresisPasses.ForAll(static passes => passes >= 0),
+                ImagingReason.Range, settings))
+            from image in Textured(target.Source)
+            from filter in use(() => {
+                CICannyEdgeDetector filter = new() {
+                    InputImage = image, ThresholdLow = settings.Low, ThresholdHigh = settings.High, Perceptual = settings.Perceptual,
+                };
+                settings.Sigma.Iter(sigma => filter.GaussianSigma = sigma);
+                settings.HysteresisPasses.Iter(passes => filter.HysteresisPasses = passes);
+                return filter;
+            })
+            from output in Output(filter, filter.Name)
+            from rendered in Render(target.Scope, output, target.Destination, flipped: false)
+            select rendered).Bracket();
 
     // --- [PALETTES]
 
@@ -82,7 +118,8 @@ internal static class CoreImageRendering {
         => from image in Textured(colors)
            from centers in Textured(seeds)
            from filter in use(() => new CIKMeans {
-               InputImage = image, InputExtent = new CGRect(0, 0, extent.Width, extent.Height), InputCount = count, InputPasses = ClusterPasses, Perceptual = false, Means = centers,
+               InputImage = image, InputExtent = new CGRect(0, 0, extent.Width, extent.Height), InputCount = count,
+               InputPasses = ClusterPasses, Perceptual = false, Means = centers,
            })
            from output in Output(filter, filter.Name)
            from clustered in Render(scope, output, means, flipped: false)
@@ -93,28 +130,28 @@ internal static class CoreImageRendering {
     internal static IO<Unit> Glyphs(CommandScope scope, ProceduralField.Glyphs field, MPSImage destination) {
         int side = field.Side;
         int rows = field.Extent.Height / side;
-        return (from font in Fitted(field.Font, field.Elements, side)
-                from tiles in toSeq(field.Elements.Index()).MapM(held => Tile(held.Item, font, new Point(held.Index % field.Columns, rows - 1 - held.Index / field.Columns), side))
+        Seq<(int Index, string Item)> ink = toSeq(field.Elements.Index()).Filter(static held => !string.IsNullOrWhiteSpace(held.Item)).Strict();
+        return (from font in Fitted(field.Font, ink.Map(static held => held.Item), side)
+                from tiles in ink.MapM(held => Tile(held.Item, font, new Point(held.Index % field.Columns, rows - 1 - held.Index / field.Columns), side))
                 from atlas in tiles.FoldM(CIImage.ClearImage, static (atlas, tile) => use(() => tile.CreateByCompositingOverImage(atlas)))
                 from written in Render(scope, atlas, destination, flipped: true)
                 select written).Bracket();
     }
 
-    private static IO<NSFont> Fitted(string font, Seq<string> elements, int side)
-        => from nominal in IO.lift(Sized(font, side))
+    private static IO<NSFont> Fitted(Option<string> font, Seq<string> elements, int side)
+        => from nominal in use(IO.lift(() => GlyphFonts.Open(font, side)))
            from sizes in elements.MapM(element => use(() => new NSAttributedString(element, new NSStringAttributes { Font = nominal })).Map(static text => text.GetSize()))
            let most = sizes.Fold((Width: 1d, Height: 1d), static (held, size) => (double.Max(held.Width, size.Width), double.Max(held.Height, size.Height)))
-           from fitted in IO.lift(Sized(font, side * double.Min(side / most.Width, side / most.Height)))
+           from fitted in use(IO.lift(() => GlyphFonts.Open(font, (NFloat)(side * double.Min(side / most.Width, side / most.Height)))))
            select fitted;
-
-    private static Fin<NSFont> Sized(string font, double size) => Optional(NSFont.FromFontName(font, (NFloat)size)).ToFin(Fault.Of(MetalReason.Missing, font));
 
     private static IO<CIImage> Tile(string element, NSFont font, Point cell, int side)
         => from text in use(() => new NSAttributedString(element, new NSStringAttributes { Font = font, ForegroundColor = NSColor.White }))
            from generator in use(() => new CIAttributedTextImageGenerator { Text = text, ScaleFactor = 1f, Padding = 0f })
            from image in Output(generator, element)
            from placed in use(() => image.ImageByApplyingTransform(CGAffineTransform.MakeTranslation(
-               (NFloat)((double)cell.X * side + double.Round((side - image.Extent.Width) / 2d, MidpointRounding.ToEven) - image.Extent.X), (NFloat)((double)cell.Y * side - image.Extent.Y))))
+               (NFloat)((double)cell.X * side + double.Round((side - image.Extent.Width) / 2d, MidpointRounding.ToEven) - image.Extent.X),
+               (NFloat)((double)cell.Y * side + double.Round((side - image.Extent.Height) / 2d, MidpointRounding.ToEven) - image.Extent.Y))))
            from tile in use(() => placed.ImageByCroppingToRect(new CGRect((double)cell.X * side, (double)cell.Y * side, side, side)))
            select tile;
 
@@ -147,6 +184,8 @@ internal static class CoreImageRendering {
            from target in use(() => new CIRenderDestination(destination.Texture, root) {
                AlphaMode = CIRenderDestinationAlphaMode.Premultiplied, ColorSpace = null, Clamped = false, Dithered = false, Flipped = flipped,
            })
-           from task in use(IO.lift(() => PipelineCache.Refused(context.StartTaskToRender(image, new CGRect(0, 0, extent.Width, extent.Height), target, CGPoint.Empty, out NSError? error), error, (extent.Width, extent.Height))))
+           from task in use(IO.lift(() => PipelineCache.Refused(
+               context.StartTaskToRender(image, new CGRect(0, 0, extent.Width, extent.Height), target, CGPoint.Empty, out NSError? error),
+               error, (extent.Width, extent.Height))))
            select unit;
 }

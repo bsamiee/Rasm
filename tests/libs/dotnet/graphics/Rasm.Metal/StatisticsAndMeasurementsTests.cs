@@ -13,7 +13,7 @@ using Xunit;
 namespace Rasm.Metal.Tests;
 
 public sealed class StatisticsAndMeasurementsTests {
-    public static TheoryData<FrameStatistic, float> GrayLevels => new() {
+    public static TheoryData<FrameStatistic, float> GrayLevels { get; } = new() {
         { FrameStatistic.White, 2f },
         { FrameStatistic.LogMean, -2f / 3f },
         { FrameStatistic.LogMinimum, -2f },
@@ -65,8 +65,8 @@ public sealed class StatisticsAndMeasurementsTests {
         MeasuredValue.Clipped measured = Assert.IsType<MeasuredValue.Clipped>(
             PassEncoder.Measure(source, new Measurement.Clipping(new LevelRange(0.25f, 0.75f))).Run());
 
-        Assert.Equal([1, 2, 0], measured.Below.ToArray());
-        Assert.Equal([2, 1, 3], measured.Above.ToArray());
+        Assert.Equal([1, 2, 0], [.. measured.Below]);
+        Assert.Equal([2, 1, 3], [.. measured.Above]);
     }
 
     [Fact]
@@ -79,7 +79,7 @@ public sealed class StatisticsAndMeasurementsTests {
             PassEncoder.Measure(source, new Measurement.Comparison(reference)).Run());
 
         Assert.Equal(10d * double.Log10(32d / 3d), difference.Psnr, 1e-5d);
-        Assert.Equal(Some(0.6d), difference.Nrmse.Map(static error => double.Round(error, 6)));
+        Assert.Equal(Some(0.6d), difference.Nrmse.Map(static error => double.Round(error, 6, MidpointRounding.ToEven)));
         Assert.Equal(new Vector4(0.5f, 0f, 0.5f, 1f), difference.Difference.View.Span[0, 0]);
         Assert.Equal(new Vector4(0f, 0.25f, 0f, 1f), difference.Difference.View.Span[0, 1]);
     }
@@ -201,11 +201,11 @@ public sealed class StatisticsAndMeasurementsTests {
             PassEncoder.Measure(source, new Measurement.Palette(2, None, Gamut.StandardRgb)).Run());
 
         Assert.Collection(measured.Entries.OrderBy(static entry => entry.Share),
-            red => {
+            static red => {
                 Assert.Equal(0.25f, red.Share, 1e-4f);
                 Expect.Close(Vector3.UnitX, red.Color, 1e-4, static (expected, actual) => Vector3.Distance(expected, actual));
             },
-            blue => {
+            static blue => {
                 Assert.Equal(0.75f, blue.Share, 1e-4f);
                 Expect.Close(Vector3.UnitZ, blue.Color, 1e-4, static (expected, actual) => Vector3.Distance(expected, actual));
             });

@@ -11,7 +11,7 @@ public sealed class ColorimetryAndGamutTests {
     [Fact]
     public void StandardObserverMatchesThePublishedFiveHundredFiftyFiveNanometerRow() {
         Arr<(float Wavelength, Vector3 Matching)> rows = StandardObserver.Matching(Gamut.StandardRgb).ThrowIfFail();
-        (_, Vector3 working) = Assert.Single(rows, static row => row.Wavelength == 555f);
+        (_, Vector3 working) = Assert.Single(rows, static row => row.Wavelength is 555f);
         Matrix4x4 rgbToXyz = new(
             0.4123908f, 0.2126390f, 0.0193308f, 0f,
             0.3575843f, 0.7151687f, 0.1191948f, 0f,
@@ -24,7 +24,7 @@ public sealed class ColorimetryAndGamutTests {
 
     [Fact]
     public void AnObserverWithoutASpectrumRefusesToProvideALocus()
-        => Expect.FailedReason(new Observer(new Cmf(), nameof(AnObserverWithoutASpectrumRefusesToProvideALocus)).Locus, ImagingReason.Missing);
+        => Expect.FailedReason(new Observer([], nameof(AnObserverWithoutASpectrumRefusesToProvideALocus)).Locus, ImagingReason.Missing);
 
     [Fact]
     public void AdaptingTheD50WhiteProducesTheD65White() {
@@ -62,8 +62,7 @@ public sealed class ColorimetryAndGamutTests {
         => Expect.FailedReason(Gamut.Of(new(rx, ry), new(gx, gy), new(bx, by), XyzConfiguration.D65.WhitePoint), ImagingReason.Degenerate);
 
     [Fact]
-    public void BlackHasNoCorrelatedColorTemperature()
-        => Expect.FailedReason(Gamut.StandardRgb.Temperature(Vector3.Zero), ImagingReason.Range);
+    public void BlackHasNoCorrelatedColorTemperature() => Expect.FailedReason(Gamut.StandardRgb.Temperature(Vector3.Zero), ImagingReason.Range);
 
     [Theory]
     [InlineData(-0.01f, 1.2f, 1.2f)]

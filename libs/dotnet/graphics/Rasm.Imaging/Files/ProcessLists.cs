@@ -30,13 +30,16 @@ internal static partial class ProcessLists {
                 ([3f, 4f] or [3f, 4f, 3f], 12) => 4,
                 _ => Malformed(node),
             }
-            select (ColorTransform)new ColorTransform.Affine(Matrix4x4.CreateScale(scales.In) * LutFormat.Homogeneous(array.Values, columns) * Matrix4x4.CreateScale(1f / scales.Out)));
+            select (ColorTransform)new ColorTransform.Affine(Matrix4x4.CreateScale(scales.In) * LutFormat.Homogeneous(array.Values, columns)
+                * Matrix4x4.CreateScale(1f / scales.Out)));
         public static readonly ClfNode Lut1D = new("LUT1D", static (node, scales) => ReadCurve(node, scales, static curve => curve));
-        public static readonly ClfNode InverseLut1D = new("InverseLUT1D", static (node, scales) => ReadCurve(node, (scales.Out, scales.In), static curve => curve.Inverse()), Dialect.Ctf);
+        public static readonly ClfNode InverseLut1D = new("InverseLUT1D", static (node, scales) => ReadCurve(node, (scales.Out, scales.In), static curve
+            => curve.Inverse()), Dialect.Ctf);
         public static readonly ClfNode Lut3D = new("LUT3D", static (node, scales) =>
             from array in Values(node)
             from interpolation in Attribute(node, Interpolation).Match(Some: s_interpolations.Read, None: static () => LutInterpolation.Trilinear).ToFin(Malformed(node))
-            from size in (array.Dimensions is [.. var edges, 3f] ? LutFormat.Sized(edges, 3) : None).Filter(edge => array.Values.Length == 3 * LutFormat.Cubed(edge)).ToFin(Malformed(node))
+            from size in (array.Dimensions is [.. var edges, 3f] ? LutFormat.Sized(edges, 3) : None).Filter(edge => array.Values.Length == 3 * LutFormat.Cubed(edge))
+                .ToFin(Malformed(node))
             from cube in LutFormat.Lattice(size, LutFormat.Transposed(array.Values, size, 1f / scales.Out), LutFormat.s_unitDomain, interpolation)
             from table in Indexed(node, scales.In, size, cube)
             select table);
@@ -76,7 +79,8 @@ internal static partial class ProcessLists {
             from compression in Attribute(node, FixedParams).Bind(static text => LutFormat.Numbers(text)).ToFin(Malformed(node)).Bind(Fin<GamutCompression> (values) =>
                 values is [var limitCyan, var limitMagenta, var limitYellow, var thresholdCyan, var thresholdMagenta, var thresholdYellow, var power]
                     ? GamutCompression.TryCreate(
-                        new Vector3(thresholdCyan, thresholdMagenta, thresholdYellow), new Vector3(limitCyan, limitMagenta, limitYellow), power, out GamutCompression? held, out Fault<ImagingReason>? fault)
+                        new Vector3(thresholdCyan, thresholdMagenta, thresholdYellow), new Vector3(limitCyan, limitMagenta, limitYellow), power,
+                            out GamutCompression? held, out Fault<ImagingReason>? fault)
                         ? held
                         : fault
                     : Malformed(node))
@@ -144,7 +148,8 @@ internal static partial class ProcessLists {
     private const string Version = "version";
 
     internal static Fin<ColorTransform> Read(XDocument document, Dialect dialect)
-        => from root in document.Root is { Name.LocalName: ProcessListNode } held ? Fin.Succ(held) : Fault.Of(ImagingReason.Malformed, dialect, document.Root is { } other ? Line(other) : 1)
+        => from root in document.Root is { Name.LocalName: ProcessListNode } held ? Fin.Succ(held) : Fault.Of(ImagingReason.Malformed, dialect, document.Root is { } other
+            ? Line(other) : 1)
            from identified in Fault.Unless(dialect == Dialect.Ctf || (Attribute(root, Identifier).Exists(static id => !string.IsNullOrWhiteSpace(id))
                && Attribute(root, Compatible).Bind(LutFormat.Single<float>).Exists(static version => version is > 0f and < float.PositiveInfinity)),
                ImagingReason.Malformed, dialect, Line(root))
@@ -155,7 +160,8 @@ internal static partial class ProcessLists {
                    .Bind(bypass => bypass.IfNone(noneValue: false) ? chain : Appended(chain, node, dialect))).As()
            select ColorTransform.Of(parsed.Steps);
 
-    private static Fin<(Option<OutputDepth> Previous, Seq<ColorTransform> Steps)> Appended((Option<OutputDepth> Previous, Seq<ColorTransform> Steps) chain, XElement node, Dialect dialect)
+    private static Fin<(Option<OutputDepth> Previous, Seq<ColorTransform> Steps)> Appended((Option<OutputDepth> Previous, Seq<ColorTransform> Steps) chain, XElement node,
+        Dialect dialect)
         => from kind in ClfNode.TryGet(node.Name.LocalName, out ClfNode? known) && known.Exclusive.ForAll(only => only == dialect)
                ? Fin.Succ(known) : Fault.Of(ImagingReason.Unsupported, node.Name.LocalName, Line(node))
            from input in Depth(node, InBitDepth)
@@ -169,7 +175,8 @@ internal static partial class ProcessLists {
     internal static Option<XElement> Written(ColorTransform table, string name, Dialect dialect)
         => Nodes(table.Steps, dialect).Filter(_ => dialect == Dialect.Ctf || !string.IsNullOrWhiteSpace(name)).Map(nodes =>
             new XElement(ProcessListNode, new XAttribute(Identifier, name),
-                dialect == Dialect.Ctf ? new XAttribute(Version, table.Steps.Exists(static step => step is ColorTransform.GamutCompression) ? "2.1" : "2") : new XAttribute(Compatible, "3.0"),
+                dialect == Dialect.Ctf ? new XAttribute(Version, table.Steps.Exists(static step => step is ColorTransform.GamutCompression)
+                    ? "2.1" : "2") : new XAttribute(Compatible, "3.0"),
                 nodes.IsEmpty ? Seq(Matrix(Matrix4x4.Identity)) : nodes));
 
     internal static Fin<ColorTransform> Corrected(XDocument document)
@@ -179,12 +186,16 @@ internal static partial class ProcessLists {
 
     internal static Option<XElement> Correction(ColorTransform table, string name, Seq<string> ancestors)
         => table.Steps is [ColorTransform.Cdl cdl] && (cdl.Style == CdlStyle.Fwd || cdl.Style == CdlStyle.FwdNoClamp)
-            ? Some(ancestors.FoldBack(new XElement(s_asc + CorrectionNode, new XAttribute(Identifier, name), CorrectionNodes(s_asc, cdl)), static (inner, ancestor) => new XElement(s_asc + ancestor, inner)))
+            ? Some(ancestors.FoldBack(new XElement(s_asc + CorrectionNode, new XAttribute(Identifier, name), CorrectionNodes(s_asc, cdl)), static (inner, ancestor)
+                => new XElement(s_asc + ancestor, inner)))
             : None;
 
     internal static IO<Unit> Saved(XElement root, Stream stream)
         => IO.liftAsync(async env => {
-            XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), Indent = true, NewLineChars = "\n", Async = true });
+            XmlWriter writer = XmlWriter.Create(stream, new XmlWriterSettings {
+                Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), Indent = true,
+                NewLineChars = "\n", Async = true,
+            });
             await using (writer.ConfigureAwait(false))
                 await root.SaveAsync(writer, env.Token).ConfigureAwait(false);
             return unit;
@@ -203,10 +214,12 @@ internal static partial class ProcessLists {
                 ? Some(array.Values).Filter(static codes => System.Array.TrueForAll(codes, static code => code is >= 0f and <= ushort.MaxValue && float.IsInteger(code)))
                     .Map(static codes => System.Array.ConvertAll(codes, static code => (float)BitConverter.UInt16BitsToHalf((ushort)code)))
                 : Some(array.Values)).ToFin(Malformed(node))
-            from width in (array.Dimensions is [var length, (1f or 3f) and var columns] && length >= 2f && float.IsInteger(length) && entries.Length == (double)length * columns ? Some((int)columns) : None).ToFin(Malformed(node))
+            from width in (array.Dimensions is [var length, (1f or 3f) and var columns] && length >= 2f && float.IsInteger(length) && entries.Length == (double)length
+                * columns ? Some((int)columns) : None).ToFin(Malformed(node))
             from _ in Fault.Unless(Attribute(node, HueAdjust).ForAll(static held => held is HueRestore), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
             from linear in Fault.Unless(Attribute(node, Interpolation).ForAll(static held => held is "linear"), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
-            from curve in LutFormat.Curve(LutFormat.Rows(entries.Length / width, (row, channel) => entries[row * width + channel % width] / scales.Out), LutFormat.s_unitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
+            from curve in LutFormat.Curve(LutFormat.Rows(entries.Length / width, (row, channel) => entries[row * width + channel % width] / scales.Out),
+                LutFormat.s_unitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
             from indexed in Indexed(node, scales.In, entries.Length / width, curve)
             from table in direction(indexed)
             select table;
@@ -263,19 +276,23 @@ internal static partial class ProcessLists {
     private static Fin<ColorTransform> Indexed(XElement node, float scale, int length, ColorTransform table)
         => Child(node, "IndexMap").Match(
             Some: map =>
-                from entries in LutFormat.Numbers(map.Value.Replace('@', ' ')).Bind(static values => values is [var low, var lowAt, var high, var highAt] ? Some((Low: low, LowAt: lowAt, High: high, HighAt: highAt)) : None).ToFin(Malformed(map))
-                select ColorTransform.Of([new ColorTransform.Range((entries.Low / scale, entries.LowAt / (length - 1)), (entries.High / scale, entries.HighAt / (length - 1))), table]),
+                from entries in LutFormat.Numbers(map.Value.Replace('@', ' ')).Bind(static values => values is [var low, var lowAt, var high, var highAt]
+                    ? Some((Low: low, LowAt: lowAt, High: high, HighAt: highAt)) : None).ToFin(Malformed(map))
+                select ColorTransform.Of([new ColorTransform.Range((entries.Low / scale, entries.LowAt / (length - 1)), (entries.High / scale,
+                    entries.HighAt / (length - 1))), table]),
             None: () => table);
 
     private static Fin<Option<(float In, float Out)>> Bound(XElement node, string input, string output, (float In, float Out) scales)
         => (Child(node, input), Child(node, output)) switch {
             var (inside, outside) when inside.IsNone && outside.IsNone => Option<(float In, float Out)>.None,
-            var (inside, outside) => (from value in inside.Bind(static element => LutFormat.Single<float>(element.Value)) from mapped in outside.Bind(static element => LutFormat.Single<float>(element.Value))
+            var (inside, outside) => (from value in inside.Bind(static element => LutFormat.Single<float>(element.Value)) from mapped in outside.Bind(static element
+                => LutFormat.Single<float>(element.Value))
                                       select Some((value / scales.In, mapped / scales.Out))).ToFin(Malformed(node)),
         };
 
     private static Fin<LogCurve> Converted(XElement node, Seq<Option<XElement>> channels)
-        => from stated in channels.Traverse(held => held.Map(static element => s_cineon.Map(name => Attribute(element, name).Bind(LutFormat.Single<double>)).Somes()).Filter(static values => values.Count is 5).ToFin(Malformed(node))
+        => from stated in channels.Traverse(held => held.Map(static element => s_cineon.Map(name => Attribute(element, name).Bind(LutFormat.Single<double>)).Somes())
+            .Filter(static values => values.Count is 5).ToFin(Malformed(node))
                 .Bind(values => values is [var gamma, var white, var black, var highlight, var shadow] && gamma > 0.01d && white > black && highlight > shadow
                     ? Fin.Succ((Gamma: gamma, White: white / 1023d, Black: black / 1023d, Highlight: highlight, Shadow: shadow))
                     : Fault.Of(ImagingReason.Range, LogParams, Line(node))))
@@ -290,9 +307,11 @@ internal static partial class ProcessLists {
                LutFormat.Across(parameters, static held => (float)held.LinSlope), LutFormat.Across(parameters, static held => (float)held.LinOffset));
 
     private static Fin<LogCurve> Parametric(XElement node, Seq<Option<XElement>> channels, bool camera)
-        => from stated in (Stated(channels, LogBase), Stated(channels, LogSideSlope), Stated(channels, LogSideOffset), Stated(channels, LinSideSlope), Stated(channels, LinSideOffset), Stated(channels, LinSideBreak), Stated(channels, LinearSlope))
+        => from stated in (Stated(channels, LogBase), Stated(channels, LogSideSlope), Stated(channels, LogSideOffset), Stated(channels, LinSideSlope), Stated(channels,
+            LinSideOffset), Stated(channels, LinSideBreak), Stated(channels, LinearSlope))
                .Apply(static (bases, logSlopes, logOffsets, linSlopes, linOffsets, breaks, slopes) => (
-                   Bases: bases.Somes().Distinct(), LogSlope: Filled(logSlopes, 1f), LogOffset: Filled(logOffsets, 0f), LinSlope: Filled(linSlopes, 1f), LinOffset: Filled(linOffsets, 0f), Breaks: breaks, Slopes: slopes))
+                   Bases: bases.Somes().Distinct(), LogSlope: Filled(logSlopes, 1f), LogOffset: Filled(logOffsets, 0f), LinSlope: Filled(linSlopes, 1f),
+                       LinOffset: Filled(linOffsets, 0f), Breaks: breaks, Slopes: slopes))
                .As()
            from logBase in stated.Bases switch {
                [] => Fin.Succ(2f),
@@ -300,7 +319,8 @@ internal static partial class ProcessLists {
                _ => Malformed(node),
            }
            from _ in Fault.Unless(
-               !Vector3.AnyWhereAllBitsSet(Vector3.Equals(stated.LogSlope, Vector3.Zero) | Vector3.Equals(stated.LinSlope, Vector3.Zero)) && stated.Breaks.ForAll(held => held.IsSome == camera) && (camera || stated.Slopes.ForAll(static held => held.IsNone)),
+               !Vector3.AnyWhereAllBitsSet(Vector3.Equals(stated.LogSlope, Vector3.Zero) | Vector3.Equals(stated.LinSlope, Vector3.Zero)) && stated.Breaks.ForAll(held
+                   => held.IsSome == camera) && (camera || stated.Slopes.ForAll(static held => held.IsNone)),
                ImagingReason.Malformed, LogParams, Line(node))
            let curve = LogCurve.Of(logBase, stated.LogSlope, stated.LogOffset, stated.LinSlope, stated.LinOffset, Filled(stated.Breaks, 0f))
            select curve with {
@@ -310,13 +330,16 @@ internal static partial class ProcessLists {
     private static Fin<Seq<Option<XElement>>> Channels(XElement node, string name) {
         Seq<XElement> elements = Children(node, name);
         return Fault.Unless(
-            !elements.IsEmpty && elements.ForAll(static element => Attribute(element, Channel).ForAll(static letter => s_channels.Exists(known => string.Equals(known, letter, StringComparison.OrdinalIgnoreCase)))),
+            !elements.IsEmpty && elements.ForAll(static element => Attribute(element, Channel).ForAll(static letter => s_channels.Exists(known => string.Equals(known,
+                letter, StringComparison.OrdinalIgnoreCase)))),
             ImagingReason.Malformed, name, Line(node))
-            .Map(_ => s_channels.Map(letter => elements.Filter(element => Attribute(element, Channel).ForAll(held => string.Equals(held, letter, StringComparison.OrdinalIgnoreCase))).Last).Strict());
+            .Map(_ => s_channels.Map(letter => elements.Filter(element => Attribute(element, Channel).ForAll(held => string.Equals(held, letter,
+                StringComparison.OrdinalIgnoreCase))).Last).Strict());
     }
 
     private static Fin<Seq<Option<float>>> Stated(Seq<Option<XElement>> channels, string name)
-        => channels.Traverse(held => held.Bind(element => Attribute(element, name).Map(text => LutFormat.Single<float>(text).ToFin(Malformed(element)))).Traverse(static value => value).As()).As();
+        => channels.Traverse(held => held.Bind(element => Attribute(element, name).Map(text => LutFormat.Single<float>(text).ToFin(Malformed(element))))
+            .Traverse(static value => value).As()).As();
 
     private static Vector3 Filled(Seq<Option<float>> channels, float absent) => LutFormat.Across(channels, held => held.IfNone(absent));
 
@@ -338,7 +361,8 @@ internal static partial class ProcessLists {
             ColorTransform.Cube cube => s_interpolations.Of(Interpolation, cube.Interpolation).Map(interpolation => {
                 int size = cube.Lattice.Size;
                 float[] values = LutFormat.Transposed(cube.Lattice.Data.ToArray(), size, 1f);
-                return Normalized(cube.Lattice.DomainMinimum, cube.Lattice.DomainMaximum).Add(Node(ClfNode.Lut3D.Key, interpolation, Grid([size, size, size, 3], at => values[at])));
+                return Normalized(cube.Lattice.DomainMinimum, cube.Lattice.DomainMaximum).Add(Node(ClfNode.Lut3D.Key, interpolation, Grid([size, size, size, 3], at
+                    => values[at])));
             }),
             ColorTransform.ChannelCurve curve => (curve.Inversion.IsSome, dialect == Dialect.Ctf) switch {
                 (false, _) when curve.HueAdjust && !LutFormat.Uniform(curve.Table.DomainMinimum, curve.Table.DomainMaximum) => None,
@@ -358,7 +382,8 @@ internal static partial class ProcessLists {
                 ClfNode.Log.Key,
                 style,
                 Parameters(LogParams, channel =>
-                    Seq((LogBase, log.Curve.Base), (LogSideSlope, log.Curve.LogSideSlope[channel]), (LogSideOffset, log.Curve.LogSideOffset[channel]), (LinSideSlope, log.Curve.LinSideSlope[channel]), (LinSideOffset, log.Curve.LinSideOffset[channel]))
+                    Seq((LogBase, log.Curve.Base), (LogSideSlope, log.Curve.LogSideSlope[channel]), (LogSideOffset, log.Curve.LogSideOffset[channel]), (LinSideSlope,
+                        log.Curve.LinSideSlope[channel]), (LinSideOffset, log.Curve.LinSideOffset[channel]))
                     + log.Curve.Camera.ToSeq().Bind(camera => Seq((LinSideBreak, camera.LinSideBreak[channel]), (LinearSlope, camera.LinearSlope[channel]))))))),
             ColorTransform.Exponent exponent => Some(Seq(Node(
                 ClfNode.Exponent.Key,
@@ -369,14 +394,20 @@ internal static partial class ProcessLists {
             ColorTransform.Cdl cdl => Some(Seq(Node(ClfNode.Cdl.Key, new XAttribute(Style, cdl.Style.Key), CorrectionNodes(XNamespace.None, cdl)))),
             ColorTransform.GamutCompression compression => (dialect == Dialect.Ctf, compression.Compression) switch {
                 (true, var held) when held.Power >= 1f && held.Power <= (float)Half.MaxValue && Vector3.AllWhereAllBitsSet(
-                    Vector3.GreaterThanOrEqual(held.Limit, new Vector3(1.001f)) & Vector3.LessThanOrEqual(held.Limit, new Vector3((float)Half.MaxValue)) & Vector3.LessThanOrEqual(held.Threshold, new Vector3(0.9995f))) => s_compressions.Of(Style, compression.Inverted).Map(style => Seq(Node(
+                    Vector3.GreaterThanOrEqual(held.Limit, new Vector3(1.001f)) & Vector3.LessThanOrEqual(held.Limit,
+                        new Vector3((float)Half.MaxValue)) & Vector3.LessThanOrEqual(held.Threshold, new Vector3(0.9995f))) => s_compressions.Of(Style,
+                        compression.Inverted).Map(style => Seq(Node(
                     ClfNode.FixedFunction.Key,
                     style,
-                    new XAttribute(FixedParams, string.Join(' ', Seq(held.Limit.X, held.Limit.Y, held.Limit.Z, held.Threshold.X, held.Threshold.Y, held.Threshold.Z, held.Power).Map(Invariant)))))),
+                    new XAttribute(FixedParams, string.Join(' ', Seq(held.Limit.X, held.Limit.Y, held.Limit.Z, held.Threshold.X, held.Threshold.Y, held.Threshold.Z,
+                        held.Power).Map(Invariant)))))),
                 _ => None,
             },
             ColorTransform.Sequence sequence => Nodes(sequence.Steps, dialect),
-            ColorTransform.Transfer or ColorTransform.Primary or ColorTransform.Tone or ColorTransform.RgbCurve or ColorTransform.HueCurve or ColorTransform.HueRange or ColorTransform.HueWeight or ColorTransform.Wheels or ColorTransform.Ramp or ColorTransform.ToneCurve or ColorTransform.Aces or ColorTransform.Eetf or ColorTransform.NegativeDesaturation or ColorTransform.PbrNeutral or ColorTransform.Photoreceptor or ColorTransform.Film => None,
+            ColorTransform.Transfer or ColorTransform.GamutCheck or ColorTransform.Primary or ColorTransform.Tone or ColorTransform.RgbCurve
+                or ColorTransform.HueCurve or ColorTransform.HueRange or ColorTransform.HueWeight or ColorTransform.Wheels or ColorTransform.Ramp
+                or ColorTransform.ToneCurve or ColorTransform.Aces or ColorTransform.AcesFitted or ColorTransform.Eetf or ColorTransform.NegativeDesaturation
+                or ColorTransform.PbrNeutral or ColorTransform.Photoreceptor or ColorTransform.Film => None,
         };
 
     private static Option<Seq<XElement>> Nodes(Seq<ColorTransform> steps, Dialect dialect)
@@ -384,7 +415,8 @@ internal static partial class ProcessLists {
 
     private static XElement[] CorrectionNodes(XNamespace space, ColorTransform.Cdl cdl)
         => [
-        new(space + SopNode, new XElement(space + nameof(cdl.Slope), LutFormat.Spaced(cdl.Slope)), new XElement(space + nameof(cdl.Offset), LutFormat.Spaced(cdl.Offset)), new XElement(space + nameof(cdl.Power), LutFormat.Spaced(cdl.Power))),
+        new(space + SopNode, new XElement(space + nameof(cdl.Slope), LutFormat.Spaced(cdl.Slope)), new XElement(space + nameof(cdl.Offset), LutFormat.Spaced(cdl.Offset)),
+            new XElement(space + nameof(cdl.Power), LutFormat.Spaced(cdl.Power))),
         new(space + SatNode, new XElement(space + nameof(cdl.Saturation), Invariant(cdl.Saturation))),
     ];
 
@@ -403,10 +435,12 @@ internal static partial class ProcessLists {
     }
 
     private static Seq<XElement> Normalized(Vector3 minimum, Vector3 maximum)
-        => (minimum, maximum) == LutFormat.s_unitDomain ? [] : [Matrix(Matrix4x4.CreateScale(Vector3.One / (maximum - minimum)) with { Translation = -minimum / (maximum - minimum) })];
+        => (minimum, maximum) == LutFormat.s_unitDomain
+            ? [] : [Matrix(Matrix4x4.CreateScale(Vector3.One / (maximum - minimum)) with { Translation = -minimum / (maximum - minimum) })];
 
     private static XElement Grid(int[] dimensions, Func<int, float> value)
-        => new(ArrayNode, new XAttribute(Dimensions, string.Join(' ', dimensions)), new TableText(new LutFormat.Section("\n", dimensions.Aggregate(1, static (count, length) => count * length), dimensions[^1], value)));
+        => new(ArrayNode, new XAttribute(Dimensions, string.Join(' ', dimensions)), new TableText(new LutFormat.Section("\n", dimensions.Aggregate(1, static (count,
+            length) => count * length), dimensions[^1], value)));
 
     private static Seq<XElement> Parameters(string element, Func<int, Seq<(string Name, float Value)>> channel)
         => Seq(0, 1, 2).Map(channel).Strict() switch {
@@ -431,6 +465,7 @@ internal static partial class ProcessLists {
 
     private sealed class TableText(LutFormat.Section table) : XText("") {
         public override async Task WriteToAsync(XmlWriter writer, CancellationToken cancellationToken)
-            => _ = await LutFormat.Section.Written(Seq(table), (text, _) => new ValueTask(writer.WriteStringAsync(Encoding.UTF8.GetString(text.Span)))).RunAsync(cancellationToken).ConfigureAwait(false);
+            => _ = await LutFormat.Section.Written(Seq(table), (text, _) => new ValueTask(writer.WriteStringAsync(Encoding.UTF8.GetString(text.Span))))
+                .RunAsync(cancellationToken).ConfigureAwait(false);
     }
 }
