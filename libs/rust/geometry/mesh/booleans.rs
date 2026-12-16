@@ -3,7 +3,8 @@ use manifold_rust::csg_tree::CsgNode;
 use manifold_rust::linalg;
 use manifold_rust::manifold::Manifold;
 use manifold_rust::progress::ProgressReporter;
-use manifold_rust::types::OpType;
+use manifold_rust::robust::{self, soup};
+use manifold_rust::types::{Error, OpType, WindingRule};
 use nalgebra::Affine3;
 
 use crate::{MeshError, Operation, Solid};
@@ -49,7 +50,14 @@ pub fn minkowski(solid: &Solid, tool: &Solid, minkowski: Minkowski, token: Optio
     Solid::checked(
         Operation::Minkowski,
         match minkowski {
-            Minkowski::Sum => solid.minkowski_sum_with_progress(tool, token, progress),
+            Minkowski::Sum => {
+                let sum = solid.minkowski_sum_with_progress(tool, token, progress);
+                match (sum.status(), sum.as_impl()) {
+                    (Error::NoError, surface) if !surface.is_soup && surface.is_finite() && soup::has_self_intersections_with_token(surface, token) =>
+                        Manifold::from_impl(robust::rebuild_with_rule(surface, WindingRule::Positive, token, progress)),
+                    _ => sum,
+                }
+            }
             Minkowski::Difference => solid.try_convex_erosion(tool, token, progress).unwrap_or_else(|| solid.minkowski_difference_with_progress(tool, token, progress)),
         },
         token,
