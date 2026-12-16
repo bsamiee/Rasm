@@ -162,8 +162,6 @@ pub(crate) struct Environment {
     pub(crate) folder: Utf8PathBuf,
     pub(crate) variables: BTreeMap<OsString, OsString>,
     pub(crate) root: Utf8PathBuf,
-    /// Open flakenv GC root, keeping the selected toolchain alive while the session owns this adapter
-    _toolchain_lease: Option<fs_err::tokio::File>,
 }
 
 #[derive(Debug, derive_more::Display)]
@@ -332,7 +330,7 @@ impl Environment {
             None if folder != caller => find_ancestor(caller, ".git").await?.unwrap_or_else(|| folder.clone()),
             None => folder.clone(),
         };
-        let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect(), root, _toolchain_lease: None };
+        let inherited = Self { folder, variables: env::vars_os().filter(|(key, _)| key != "MallocSpaceEfficient").collect(), root };
         match inherited.program("flakenv").await {
             Ok(program) => {
                 let flakenv = Invocation::new(program.as_str(), ["export", "json"]);
@@ -340,9 +338,7 @@ impl Environment {
                 let mut merged = inherited.variables;
                 merged.retain(|key, _| key.to_str().is_none_or(|key| !overlay.contains_key(key)));
                 merged.extend(overlay.into_iter().filter_map(|(key, value)| Some((OsString::from(key), OsString::from(value?)))));
-                let toolchain_lease = OptionFuture::from(merged.get(OsStr::new("_FLAKENV_GCROOT")).map(fs_err::tokio::File::open)).await.transpose()?;
-                let variables = merged.into_iter().filter(|(key, _)| key != "_FLAKENV_GCROOT").collect();
-                Ok(Self { variables, _toolchain_lease: toolchain_lease, ..inherited })
+                Ok(Self { variables: merged, ..inherited })
             }
             Err(DerangError::Fault(Fault::Missing { source: which::Error::CannotFindBinaryPath, .. }))
                 if !(cfg!(unix) && inherited.folder.ancestors().any(|dir| dir.join("flake.nix").is_file() && dir.join("flake.lock").is_file())) =>
