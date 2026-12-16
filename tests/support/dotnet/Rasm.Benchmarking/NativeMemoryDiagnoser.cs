@@ -9,16 +9,10 @@ using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 internal readonly record struct Footprint(long CurrentBytes, long IntervalPeakBytes);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-public sealed class NativeMemoryDiagnoser() : CaseDiagnoser(nameof(NativeMemoryDiagnoser)) {
+public sealed class NativeMemoryDiagnoser : CaseDiagnoser {
     public const string StableFootprint = nameof(StableFootprint);
-
-    public static NativeMemoryDiagnoser Default { get; } = new();
 
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase)
         => new(typeof(NativeMemoryHandler), JsonSerializer.Serialize(benchmarkCase.Descriptor.HasCategory(StableFootprint), ReadingJson.Default.Boolean));
@@ -57,8 +51,6 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
 
     public string SerializeResults() => _reading.Encode();
 
-    // --- [STAGE]
-
     private Unit Opened() {
         Settle();
         _before = (from reset in OperatingSystem.IsMacOS() ? DarwinKernel.ResetFootprintInterval()
@@ -85,8 +77,6 @@ public sealed class NativeMemoryHandler : IInProcessDiagnoserHandler {
             _ => unit,
         };
     }
-
-    // --- [SOURCES]
 
     private static void Settle() {
         GC.Collect();

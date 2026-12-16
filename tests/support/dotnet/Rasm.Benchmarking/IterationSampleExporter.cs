@@ -1,6 +1,5 @@
 using System.Globalization;
 using System.Text.Json;
-using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Exporters;
 using BenchmarkDotNet.Loggers;
 using BenchmarkDotNet.Reports;
@@ -8,38 +7,30 @@ using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class IterationSampleExporter(string source, Func<BenchmarkCase, Option<CaseReading>> reading) : IExporter {
     public string Name => $"{nameof(IterationSampleExporter)}-{source}";
 
-    public ValueTask ExportAsync(Summary summary, ILogger logger, CancellationToken cancellationToken)
-        => toSeq(summary.Reports).Choose(report => Sampled(report, logger)).Strict() switch {
-            { IsEmpty: true } => ValueTask.CompletedTask,
-            var sampled => WrittenAsync(
-                Path.Combine(summary.ResultsDirectoryPath, $"{summary.Title}-samples-{source}.json"),
-                sampled.Fold(ImmutableSortedDictionary.Create<string, SampleEntry>(StringComparer.Ordinal), static (file, entry) => file.Add(entry.Benchmark, entry.Entry)),
-                logger,
-                cancellationToken),
-        };
+    public async ValueTask ExportAsync(Summary summary, ILogger logger, CancellationToken cancellationToken) {
+        ImmutableSortedDictionary<string, SampleEntry> samples = summary.Reports
+            .SelectMany(report => reading(report.BenchmarkCase).Filter(static held => !held.Series.IsEmpty || !held.Host.IsEmpty).ToSeq()
+                .Map(held => (Name: FullNameProvider.GetBenchmarkName(report.BenchmarkCase), Reading: held, Iterations: report.AllMeasurements.Count(CaseReading.Measured))))
+            .ToImmutableSortedDictionary(static row => row.Name, row => {
+                CaseReading held = row.Reading;
+                string[] mismatches = [.. held.Series.Where(series => series.Value.Length != row.Iterations)
+                    .Select(static series => string.Create(CultureInfo.InvariantCulture, $"{series.Key}={series.Value.Length}"))];
+                return mismatches.Length is 0
+                    ? new SampleEntry(held.Series, held.Host, Error: null)
+                    : new SampleEntry(ImmutableSortedDictionary<string, ImmutableArray<double>>.Empty, ImmutableSortedDictionary<string, double>.Empty,
+                        string.Create(CultureInfo.InvariantCulture, $"{source} reported {string.Join(", ", mismatches)} samples for {row.Iterations} actual iterations"));
+            }, StringComparer.Ordinal);
 
-    private Option<(string Benchmark, SampleEntry Entry)> Sampled(BenchmarkReport report, ILogger logger)
-        => reading(report.BenchmarkCase).Filter(static held => !held.Series.IsEmpty || !held.Host.IsEmpty).Bind(held =>
-            (Benchmark: FullNameProvider.GetBenchmarkName(report.BenchmarkCase),
-             Iterations: report.AllMeasurements.Count(static measurement => measurement is { IterationMode: IterationMode.Workload, IterationStage: IterationStage.Actual })) switch {
-                 var (benchmark, iterations) when held.Series.Values.All(series => series.Length == iterations) => Some((benchmark, new SampleEntry(held.Series, held.Host, Error: null))),
-                 var (benchmark, iterations) => Refused(logger, benchmark, string.Create(CultureInfo.InvariantCulture,
-                     $"{source} series hold {string.Join(", ", held.Series.Select(static series => $"{series.Key}={series.Value.Length.ToString(CultureInfo.InvariantCulture)}"))} samples for {iterations} actual iterations")),
-             });
-
-    private static Option<(string, SampleEntry)> Refused(ILogger logger, string benchmark, string message) {
-        logger.WriteLineError($"{benchmark}: {message}");
-        return Some((benchmark, new SampleEntry(ImmutableSortedDictionary<string, ImmutableArray<double>>.Empty, ImmutableSortedDictionary<string, double>.Empty, message)));
-    }
-
-    private static async ValueTask WrittenAsync(string path, ImmutableSortedDictionary<string, SampleEntry> samples, ILogger logger, CancellationToken cancellationToken) {
-        await using FileStream stream = File.Create(path);
-        await JsonSerializer.SerializeAsync(stream, samples, ReadingJson.Default.SampleFile, cancellationToken).ConfigureAwait(false);
-        logger.WriteLineInfo($"  {path}");
+        await when(!samples.IsEmpty, IO.liftAsync(async () => {
+            toSeq(samples).Iter(entry => Optional(entry.Value.Error).Iter(error => logger.WriteLineError($"{entry.Key}: {error}")));
+            string path = Path.Combine(summary.ResultsDirectoryPath, $"{summary.Title}-samples-{source}.json");
+            await using FileStream stream = File.Create(path);
+            await JsonSerializer.SerializeAsync(stream, samples, ReadingJson.Default.SampleFile, cancellationToken).ConfigureAwait(false);
+            logger.WriteLineInfo($"  {path}");
+            return unit;
+        })).As().RunAsync(cancellationToken).ConfigureAwait(false);
     }
 }

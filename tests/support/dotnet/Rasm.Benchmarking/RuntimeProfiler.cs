@@ -12,13 +12,11 @@ using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 
 namespace Rasm.Benchmarking;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed class RuntimeProfiler(EventPipeProfile profile)
     : EventPipeProfiler(profile, [
         new(ClrTraceEventParser.ProviderName, EventLevel.Verbose, (long)(ClrTraceEventParser.Keywords.AllocationSampling | ClrTraceEventParser.Keywords.Jit
             | ClrTraceEventParser.Keywords.Type | (profile is EventPipeProfile.CpuSampling ? ClrTraceEventParser.Keywords.Default : ClrTraceEventParser.Keywords.None))),
-    ], performExtraBenchmarksRun: true), IDiagnoser {
+    ]), IDiagnoser {
     private static readonly Guid s_engine = EventSource.GetGuid(typeof(EngineEventSource));
     private const double SamplingMeanBytes = 100d * 1_024d;
     private FrozenSet<string> _prior = [];
@@ -43,8 +41,7 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile)
         source.Clr.AllocationSampling += Allocated;
         source.Clr.MethodLoadVerbose += Compiled;
         DigestValidator.Require(nameof(EventPipeEventSource), source.Process() && source.EventsLost is 0 && _open.IsNone && _operations > 0);
-        DigestValidator.RequireEqual(nameof(IterationStage.Actual), results.Measurements.Count(static sample =>
-            sample is { IterationMode: IterationMode.Workload, IterationStage: IterationStage.Actual }), _iterations);
+        DigestValidator.RequireEqual(nameof(IterationStage.Actual), results.Measurements.Count(CaseReading.Measured), _iterations);
         double count = _observations.GetValueOrDefault("alloc_count") / _operations;
         CaseReading details = new CaseReading { Totals = _observations, Benchmark = FullNameProvider.GetBenchmarkName(results.BenchmarkCase) }.Placed("operations", _operations).Placed("iterations", _iterations)
             .Placed("sampling_mean_bytes", SamplingMeanBytes);

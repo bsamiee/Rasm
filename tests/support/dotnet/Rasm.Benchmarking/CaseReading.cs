@@ -1,11 +1,14 @@
+using BenchmarkDotNet.Engines;
+using BenchmarkDotNet.Reports;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace Rasm.Benchmarking;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 internal sealed record CaseReading {
+    internal static bool Measured(Measurement measurement)
+        => measurement is { IterationMode: IterationMode.Workload, IterationStage: IterationStage.Actual };
+
     public string? Benchmark { get; init; }
 
     public ImmutableSortedDictionary<string, double> Totals { get; init; } = ImmutableSortedDictionary.Create<string, double>(StringComparer.Ordinal);

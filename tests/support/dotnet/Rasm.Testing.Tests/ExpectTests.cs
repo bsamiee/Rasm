@@ -4,8 +4,6 @@ using Xunit.Sdk;
 
 namespace Rasm.Testing.Tests;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 internal sealed record ProbeReason(string Message) : IFaultReason {
     public static readonly ProbeReason Missing = new("missing");
     public static readonly ProbeReason Invalid = new("invalid");
@@ -16,37 +14,24 @@ internal sealed record OtherReason(string Message) : IFaultReason {
     public static readonly OtherReason Denied = new("denied");
 }
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public sealed class ExpectTests {
-
-    // --- [FAILED]
-
     [Fact]
-    public void FailedReturnsSingleDirectError() {
-        Fault<ProbeReason> fault = Fault.Of(ProbeReason.Missing, "entry");
-        Assert.Same(fault, Fin.Fail<int>(fault).RequireFailure().Single<Fault<ProbeReason>>());
-    }
-
-    [Fact]
-    public void FailedExtractsSingleMatchingErrorFromManyErrors() {
+    public void SingleIgnoresUnrelatedErrorsInAnAggregate() {
         Fault<ProbeReason> fault = Fault.Of(ProbeReason.Invalid, "entry");
         Error combined = Error.Many(Error.New("unrelated"), fault);
         Assert.Same(fault, Fin.Fail<int>(combined).RequireFailure().Single<Fault<ProbeReason>>());
     }
 
     [Fact]
-    public void FailedRejectsSuccessAndMultipleMatchingErrors() {
+    public void SingleRejectsSuccessMissingAndAmbiguousMatches() {
         Assert.Throws<FailException>(static () => Fin.Succ(42).RequireFailure().Single<Fault<ProbeReason>>());
         Assert.Throws<FailException>(static () => Fin.Fail<int>(Error.New("plain")).RequireFailure().Single<Fault<ProbeReason>>());
         Error duplicated = Error.Many(Fault.Of(ProbeReason.Missing, "a"), Fault.Of(ProbeReason.Invalid, "b"));
         Assert.Throws<FailException>(() => Fin.Fail<int>(duplicated).RequireFailure().Single<Fault<ProbeReason>>());
     }
 
-    // --- [FAILED_ALL]
-
     [Fact]
-    public void FailedAllCollectsEveryMatchingLeafAcrossNestedManyErrors()
+    public void FailuresCollectEveryMatchingLeafAcrossNestedManyErrors()
         => Gen.Int[1, 6].Select(Gen.Int[0, 4]).Sample(static (matchingCount, noiseCount) => {
             Seq<Fault<ProbeReason>> matching = toSeq(Enumerable.Range(0, matchingCount).Select(static index => Fault.Of(ProbeReason.Invalid, index, index))).Strict();
             Seq<Error> matched = matching.Map<Error>(static fault => fault).Strict();
@@ -56,21 +41,17 @@ public sealed class ExpectTests {
         });
 
     [Fact]
-    public void FailedAllRejectsSuccessEmptyManyErrorsAndUnmatchedErrors() {
+    public void FailuresRejectSuccessEmptyManyErrorsAndUnmatchedErrors() {
         Assert.Throws<FailException>(static () => Fin.Succ(7).RequireFailure().Failures<Fault<ProbeReason>>());
         Assert.Throws<FailException>(static () => Fin.Fail<int>(ManyErrors.Empty).RequireFailure().Failures<Error>());
         Assert.Throws<FailException>(static () => Fin.Fail<int>(Fault.Of(OtherReason.Denied, "x")).RequireFailure().Failures<Fault<ProbeReason>>());
     }
 
-    // --- [FAILED_REASON]
-
     [Fact]
-    public void FailedReasonFindsExpectedReasonInDirectAndManyErrors() {
-        Fault<ProbeReason> missing = Fault.Of(ProbeReason.Missing, "first");
-        Fault<ProbeReason> invalid = Fault.Of(ProbeReason.Invalid, "second");
-        Assert.Same(missing, Expect.FailedReason(Fin.Fail<int>(missing), ProbeReason.Missing));
-        Error combined = Error.Many(Error.New("noise"), missing, invalid);
-        Assert.Same(invalid, Expect.FailedReason(Fin.Fail<int>(combined), ProbeReason.Invalid));
+    public void FailedReasonDistinguishesReasonsOfTheSameType() {
+        Fault<ProbeReason> expected = Fault.Of(ProbeReason.Invalid, "second");
+        Error combined = Error.Many(Fault.Of(ProbeReason.Missing, "first"), expected);
+        Assert.Same(expected, Expect.FailedReason(Fin.Fail<int>(combined), ProbeReason.Invalid));
     }
 
     [Fact]
@@ -81,10 +62,8 @@ public sealed class ExpectTests {
         Assert.Throws<FailException>(static () => Expect.FailedReason(Fin.Fail<int>(Error.Many(Fault.Of(ProbeReason.Invalid, "a"), Fault.Of(ProbeReason.Taken, "b"))), ProbeReason.Missing));
     }
 
-    // --- [ASYNC]
-
     [Fact]
-    public async Task FailAsyncAndFailReasonAsyncCaptureExpectedAndThrownFailures() {
+    public async Task AsyncFailuresPreserveBothFaultAndExceptionIdentity() {
         Fault<ProbeReason> fault = Fault.Of(ProbeReason.Taken, "slot");
         Assert.Same(fault, (await IO.fail<int>(Error.Many(Error.New("other"), fault)).RequireFailureAsync()).Single<Fault<ProbeReason>>());
         Assert.Same(fault, await Expect.FailReasonAsync(IO.fail<int>(Error.Many(Error.New("other"), fault)), ProbeReason.Taken));

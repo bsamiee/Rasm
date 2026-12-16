@@ -5,16 +5,9 @@ using Xunit.v3;
 
 namespace Rasm.Testing;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record Fixture<T>(T Value, Func<TestResult, IO<Unit>> Settle);
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class Fixtures : INotifyTestLifecycleAsync {
-
-    // --- [SCOPES]
-
     private readonly ConditionalWeakTable<ITest, Scope> _scopes = [];
 
     public ValueTask OnTestStartingAsync(IXunitTest test) {
@@ -36,6 +29,12 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
             None: () => ValueTask.FromResult(opened.Value)).ConfigureAwait(false);
     }
 
+    public ValueTask<T> OwnAsync<T>(IO<T> open) where T : IAsyncDisposable
+        => TakeAsync(open.Map(static resource => new Fixture<T>(resource, _ => IO.liftVAsync(async _ => {
+            await resource.DisposeAsync().ConfigureAwait(false);
+            return unit;
+        }))));
+
     public async ValueTask OnTestFinishedAsync(IXunitTest test) {
         TestResult result = TestContext.Current.TestState?.Result ?? TestResult.NotRun;
         Seq<Func<TestResult, IO<Unit>>> settles = _scopes.Remove(test, out Scope? scope) ? scope.Close(result) : [];
@@ -56,8 +55,21 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
         public Seq<Func<TestResult, IO<Unit>>> Close(TestResult result) => Interlocked.Exchange(ref _state, result).IfLeft([]);
     }
 
-    // --- [LOCAL]
-
     public static IO<Fixture<DirectoryInfo>> Folder { get; } =
-        IO.lift(static () => Directory.CreateTempSubdirectory()).Map(static folder => new Fixture<DirectoryInfo>(folder, _ => IO.lift(() => folder.Delete(recursive: true))));
+        IO.lift(static () => new TemporaryFolder()).Map(static folder => new Fixture<DirectoryInfo>(folder.Directory, _ => IO.lift(folder.Dispose)));
+
+    public async ValueTask<string> PathAsync(string fileName)
+        => fileName.Length > 0 && fileName is not ("." or "..") && Path.GetFileName(fileName) == fileName
+            ? Path.Combine((await TakeAsync(Folder).ConfigureAwait(false)).FullName, fileName)
+            : throw new ArgumentException("A single file name is required.", nameof(fileName));
+
+    public static Task<T[]> TogetherAsync<T>(params Func<Task<T>>[] actions) {
+        TaskCompletionSource start = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task<T[]> results = Task.WhenAll(actions.Select(async action => {
+            await start.Task.ConfigureAwait(false);
+            return await action().ConfigureAwait(false);
+        }));
+        start.SetResult();
+        return results;
+    }
 }

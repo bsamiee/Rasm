@@ -5,30 +5,22 @@ using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly record struct CounterMark {
     internal int Thread { get; init; }
     internal LevelCounts Counts { get; init; }
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public sealed class CpuCounterDiagnoser : CaseDiagnoser {
     public const string ProcessCounters = nameof(ProcessCounters);
     internal const double PerformanceFloor = 0.98d;
 
-    private readonly Func<BenchmarkCase, bool> _processCounted;
+    private readonly BenchHost _host;
 
-    private CpuCounterDiagnoser(Func<BenchmarkCase, bool> processCounted) : base(nameof(CpuCounterDiagnoser)) => _processCounted = processCounted;
-
-    public static CpuCounterDiagnoser Default { get; } = new(static benchmarkCase => benchmarkCase.Descriptor.HasCategory(ProcessCounters));
-
-    internal static CpuCounterDiagnoser Dispatched { get; } = new(static _ => true);
+    internal CpuCounterDiagnoser(BenchHost host) => _host = host;
 
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase)
         => (OperatingSystem.IsMacOS(), OperatingSystem.IsLinux()) switch {
-            (true, _) => new(typeof(CpuCounterHandler), JsonSerializer.Serialize(_processCounted(benchmarkCase), ReadingJson.Default.Boolean)),
+            (true, _) => new(typeof(CpuCounterHandler), JsonSerializer.Serialize(_host is BenchHost.Rhino || benchmarkCase.Descriptor.HasCategory(ProcessCounters), ReadingJson.Default.Boolean)),
             (_, true) => new(typeof(PowercapHandler), serializedConfig: null),
             _ => default,
         };

@@ -2,34 +2,31 @@ using System.Runtime.InteropServices;
 
 namespace Rasm.Benchmarking;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public readonly record struct DeterministicLcg(uint State) {
-
-    // --- [TRANSITIONS]
-
-    private const double Scale = 1d / 4_294_967_296d;
+    private const double Scale = 1d / (1L << (sizeof(uint) * 8));
 
     public (uint Value, DeterministicLcg Next) NextUInt32() {
         uint next = unchecked(State * 1_664_525u + 1_013_904_223u);
         return (next, new DeterministicLcg(next));
     }
 
-    public (double Value, DeterministicLcg Next) NextUnit() {
-        (uint raw, DeterministicLcg next) = NextUInt32();
-        return (raw * Scale, next);
-    }
-
     public (float Value, DeterministicLcg Next) NextSingle() {
-        (double value, DeterministicLcg next) = NextUnit();
-        return ((float)value, next);
+        (uint raw, DeterministicLcg next) = NextUInt32();
+        return ((float)(raw * Scale), next);
     }
 
     public (double Value, DeterministicLcg Next) NextSigned() => NextRange(-1d, 1d);
 
     public (double Value, DeterministicLcg Next) NextRange(double min, double max) {
-        (double value, DeterministicLcg next) = NextUnit();
-        return (min + (max - min) * value, next);
+        (uint raw, DeterministicLcg next) = NextUInt32();
+        return (min + (max - min) * (raw * Scale), next);
+    }
+
+    public (T Value, DeterministicLcg Next) NextTriple<T>(double min, double max, Func<double, double, double, T> create) {
+        (double x, DeterministicLcg first) = NextRange(min, max);
+        (double y, DeterministicLcg second) = first.NextRange(min, max);
+        (double z, DeterministicLcg next) = second.NextRange(min, max);
+        return (create(x, y, z), next);
     }
 
     public (int Value, DeterministicLcg Next) NextInt(int minInclusive, int maxExclusive) {
@@ -37,8 +34,6 @@ public readonly record struct DeterministicLcg(uint State) {
         (uint raw, DeterministicLcg next) = NextUInt32();
         return ((int)(minInclusive + raw % ((long)maxExclusive - minInclusive)), next);
     }
-
-    // --- [COLLECTIONS]
 
     public (ImmutableArray<T> Items, DeterministicLcg Next) Generate<T>(int count, Func<DeterministicLcg, int, (T Value, DeterministicLcg Next)> step) {
         ArgumentOutOfRangeException.ThrowIfNegative(count);

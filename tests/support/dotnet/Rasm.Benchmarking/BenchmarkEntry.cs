@@ -2,63 +2,58 @@ using System.Reflection;
 using BenchmarkDotNet.Configs;
 using BenchmarkDotNet.ConsoleArguments;
 using BenchmarkDotNet.ConsoleArguments.ListBenchmarks;
+using BenchmarkDotNet.Filters;
 using BenchmarkDotNet.Loggers;
 using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
 public static class BenchmarkEntry {
-    public const string ProfileVariable = "BENCH_PROFILE";
-
     extension(CommandLineOptions options) {
-        public bool Informational => options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled };
+        private bool Informational => options is { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled };
 
         private bool Filtered
             => options.Filters.Any() || options.AttributeNames.Any() || options.AllCategories.Any() || options.AnyCategories.Any() || options.AnyJobCategories.Any();
     }
 
-    public static async Task<int> RunAsync(Assembly assembly, string[] args, BenchHost host) {
+    public static async Task<int> RunAsync(Assembly assembly, string[] args, BenchHost host, string? launchDirectory = null,
+        IFilter? filter = null, Func<IO<int>, IO<int>>? session = null) {
+        string name = assembly.GetName().Name ?? AppDomain.CurrentDomain.FriendlyName;
+        string path = Environment.GetEnvironmentVariable("ARTIFACTS_DIR") switch {
+            { Length: > 0 } artifacts => Path.Combine(Path.GetFullPath(artifacts, launchDirectory ?? Environment.CurrentDirectory), "dotnet", "bench", name),
+            _ => Path.Combine(AppContext.BaseDirectory, "bench", name),
+        };
+        ManualConfig config = Profile.Create(host, path);
+        _ = Optional(filter).Iter(selected => config.AddFilter(selected));
+        (bool parsed, _, CommandLineOptions? options) = ConfigParser.Parse(args, NullLogger.Instance, config);
+        BenchmarkSwitcher switcher = BenchmarkSwitcher.FromAssembly(assembly);
+
+        async Task<int> RunCasesAsync(CancellationToken token) {
+            Summary[] summaries = [.. options is not null && !options.Filtered
+                ? await switcher.RunAllAsync(config, args, token).ConfigureAwait(false)
+                : await switcher.RunAsync(args, config, token).ConfigureAwait(false)];
+            return summaries.Length > 0 && summaries.All(static summary =>
+                !summary.HasCriticalValidationErrors && !summary.Reports.IsEmpty &&
+                summary.Reports.All(static report => report is { Success: true, ResultStatistics: not null })) ? 0 : 1;
+        }
+
         try {
-            return await RunAsync(assembly, args, Configured(host, ResolveArtifactsPath(assembly)), CancellationToken.None).ConfigureAwait(false);
+            return session switch {
+                _ when !parsed || options is null || options.Informational =>
+                    ignore(await switcher.RunAsync(args, config, CancellationToken.None).ConfigureAwait(false)).Return(parsed && options is not null ? 0 : 1),
+                null => await RunCasesAsync(CancellationToken.None).ConfigureAwait(false),
+                { } hosted => await hosted(IO.liftAsync(environment => RunCasesAsync(environment.Token))).RunAsync(CancellationToken.None).ConfigureAwait(false),
+            };
         } catch (OperationCanceledException interrupted) when (interrupted.CancellationToken.IsCancellationRequested) {
             return 130;
         }
     }
 
-    public static async Task<int> RunAsync(Assembly assembly, string[] args, IConfig config, CancellationToken cancellationToken) {
-        BenchmarkSwitcher switcher = BenchmarkSwitcher.FromAssembly(assembly);
-        (bool parsed, _, CommandLineOptions? options) = ParseArguments(args);
-        bool informational = options?.Informational ?? false;
-        Summary[] summaries = [.. parsed && options is not null && !informational && !options.Filtered
-            ? await switcher.RunAllAsync(config, args, cancellationToken).ConfigureAwait(false)
-            : await switcher.RunAsync(args, config, cancellationToken).ConfigureAwait(false)];
-        return (parsed, informational, summaries) switch {
-            (true, true, _) => 0,
-            (true, false, [_, ..]) when summaries.All(static summary =>
-                !summary.HasCriticalValidationErrors && !summary.Reports.IsEmpty &&
-                summary.Reports.All(static report => report is { Success: true, ResultStatistics: not null })) => 0,
-            _ => 1,
-        };
-    }
-
-    public static ManualConfig Configured(BenchHost host, string artifactsPath)
-        => Optional(Environment.GetEnvironmentVariable(ProfileVariable)).Map(static name => name.Trim()).Filter(static name => name.Length > 0).Match(
+    private static BenchProfile Profile
+        => Optional(Environment.GetEnvironmentVariable("BENCH_PROFILE")).Map(static name => name.Trim()).Filter(static name => name.Length > 0).Match(
             Some: static name => BenchProfile.TryGet(name, out BenchProfile? found)
                 ? found
                 : throw new ArgumentException($"Unknown benchmark profile '{name}'. Expected one of: {string.Join(", ", BenchProfile.Items.Select(static item => item.Key))}.", nameof(name)),
-            None: static () => BenchProfile.Default).Create(host, artifactsPath);
-
-    public static (bool IsSuccess, IConfig? Config, CommandLineOptions? Options) ParseArguments(string[] args)
-        => ConfigParser.Parse(args, NullLogger.Instance, DefaultConfig.Instance);
-
-    public static string ResolveArtifactsPath(Assembly assembly, string? launchDirectory = null) {
-        string name = assembly.GetName().Name ?? AppDomain.CurrentDomain.FriendlyName;
-        return Environment.GetEnvironmentVariable("ARTIFACTS_DIR") switch {
-            { Length: > 0 } artifacts => Path.Combine(Path.GetFullPath(artifacts, launchDirectory ?? Environment.CurrentDirectory), "dotnet", "bench", name),
-            _ => Path.Combine(AppContext.BaseDirectory, "bench", name),
-        };
-    }
+            None: static () => BenchProfile.Default);
 }

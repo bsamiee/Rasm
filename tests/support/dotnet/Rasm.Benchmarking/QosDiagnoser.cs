@@ -1,43 +1,24 @@
 using System.Collections.Generic;
 using System.Diagnostics.Tracing;
-using BenchmarkDotNet.Analysers;
 using BenchmarkDotNet.Diagnosers;
 using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Exporters;
-using BenchmarkDotNet.Loggers;
-using BenchmarkDotNet.Reports;
 using BenchmarkDotNet.Running;
 using BenchmarkDotNet.Validators;
 
 namespace Rasm.Benchmarking;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-public sealed class QosDiagnoser : IInProcessDiagnoser {
+internal sealed class QosDiagnoser : CaseDiagnoser {
     public static QosDiagnoser Default { get; } = new();
 
-    private QosDiagnoser() { }
+    public override IEnumerable<IExporter> Exporters => [];
 
-    public IEnumerable<string> Ids => [nameof(QosDiagnoser)];
-
-    public IEnumerable<IExporter> Exporters => [];
-
-    public IEnumerable<IAnalyser> Analysers => [];
-
-    public RunMode GetRunMode(BenchmarkCase benchmarkCase) => RunMode.NoOverhead;
-
-    public ValueTask HandleAsync(HostSignal signal, DiagnoserActionParameters parameters, CancellationToken cancellationToken) => default;
-
-    public IEnumerable<Metric> ProcessResults(DiagnoserResults results) => [];
-
-    public void DisplayResults(ILogger logger) { }
-
-    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
+    public override IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
         => AsyncEnumerable.Empty<BenchmarkDotNet.Validators.ValidationError>();
 
-    public InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => OperatingSystem.IsMacOS() ? new(typeof(QosHandler), serializedConfig: null) : default;
+    public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => OperatingSystem.IsMacOS() ? new(typeof(QosHandler), serializedConfig: null) : default;
 
-    public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults) { }
+    public override void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults) { }
 }
 
 public sealed class QosHandler : EngineListener, IInProcessDiagnoserHandler {

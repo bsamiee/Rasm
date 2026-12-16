@@ -7,24 +7,15 @@ using Microsoft.IO;
 
 namespace Rasm.Benchmarking;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
 public enum TextCorpus {
     Latin = 0,
     PersoArabic = 1,
     MixedBidi = 2,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 public sealed record NoisyAovBuffers(int Width, int Height, ImmutableArray<Vector4> Color, ImmutableArray<Vector4> Albedo, ImmutableArray<Vector4> Normal);
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 public static class ProceduralFixtures {
-
-    // --- [CONSTANTS]
-
     public const uint DefaultSeed = 42u;
 
     public static RecyclableMemoryStreamManager Streams { get; } = new();
@@ -42,8 +33,6 @@ public static class ProceduralFixtures {
         "ایوان", "حیاط", "ستون", "پلان", "برش", "نما", "طراحی", "هندسه",
     ];
 
-    // --- [STREAMS]
-
     extension(RecyclableMemoryStream stream) {
         public long Rewritten(Func<Stream, IO<Unit>> write) {
             stream.SetLength(0L);
@@ -52,14 +41,12 @@ public static class ProceduralFixtures {
         }
     }
 
-    // --- [IMAGES]
-
     public static Vector4[] CreateHdrPlate(int width, int height, uint seed = DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
         float invW = 1f / float.Max(1, width - 1);
         float invH = 1f / float.Max(1, height - 1);
-        return [.. new DeterministicLcg(seed).Generate(width * height, (rng, index) => {
+        return System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsArray(new DeterministicLcg(seed).Generate(checked(width * height), (rng, index) => {
             (int x, int y) = (index % width, index / width);
             (float fx, float fy) = (x * invW, y * invH);
             (float jitter, DeterministicLcg next) = rng.NextSingle();
@@ -69,13 +56,13 @@ public static class ProceduralFixtures {
                 fy * 1.1f + float.Sin((fx + fy) * float.Pi) * 0.35f + jitter * 0.06f,
                 (1f - fx) * 0.9f + fy * 0.5f + jitter * 0.05f,
                 0.25f + 0.75f * ((x + y) % 8 / 7f)), next);
-        }).Items];
+        }).Items) ?? throw new InvalidOperationException("The generated image has no storage.");
     }
 
     public static NoisyAovBuffers CreateNoisyAovSet(int width, int height, uint seed = DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(width);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(height);
-        (ImmutableArray<(Vector4 Color, Vector4 Albedo, Vector4 Normal)> texels, _) = new DeterministicLcg(seed).Generate(width * height, (rng, index) => {
+        (ImmutableArray<(Vector4 Color, Vector4 Albedo, Vector4 Normal)> texels, _) = new DeterministicLcg(seed).Generate(checked(width * height), (rng, index) => {
             bool leftHalf = index % width < width / 2;
             (float n1, DeterministicLcg drawn) = rng.NextSingle();
             (float n2, DeterministicLcg next) = drawn.NextSingle();
@@ -89,12 +76,10 @@ public static class ProceduralFixtures {
         return new NoisyAovBuffers(width, height, [.. texels.Select(static texel => texel.Color)], [.. texels.Select(static texel => texel.Albedo)], [.. texels.Select(static texel => texel.Normal)]);
     }
 
-    // --- [LUTS]
-
     public static byte[] CreateCubeLutBytes(int edge) {
         ArgumentOutOfRangeException.ThrowIfLessThan(edge, 2);
-        StringBuilder builder = new(edge * edge * edge * 30);
-        _ = builder.Append(CultureInfo.InvariantCulture, $"TITLE \"RasmBenchmark_{edge}\"\nLUT_3D_SIZE {edge}\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n");
+        StringBuilder builder = new(checked(edge * edge * edge * 30));
+        _ = builder.Append(CultureInfo.InvariantCulture, $"TITLE \"LUT_{edge}\"\nLUT_3D_SIZE {edge}\nDOMAIN_MIN 0.0 0.0 0.0\nDOMAIN_MAX 1.0 1.0 1.0\n");
         float scale = 1f / (edge - 1);
         IEnumerable<string> rows = from b in Enumerable.Range(0, edge)
                                    let fb = b * scale
@@ -109,8 +94,6 @@ public static class ProceduralFixtures {
         _ = builder.AppendJoin("", rows);
         return Encoding.UTF8.GetBytes(builder.ToString());
     }
-
-    // --- [TEXT]
 
     public static string CreateTextCorpus(int targetCharacters, TextCorpus corpus, uint seed = DefaultSeed) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(targetCharacters);

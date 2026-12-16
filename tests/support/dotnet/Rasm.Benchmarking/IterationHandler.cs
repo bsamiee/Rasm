@@ -4,52 +4,40 @@ using BenchmarkDotNet.Engines;
 
 namespace Rasm.Benchmarking;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
 public abstract class IterationHandler<TMark> : EngineListener, IInProcessDiagnoserHandler {
     private Fin<(Option<(TMark Mark, long Operations)> Open, Seq<(TMark Start, TMark Stop, long Operations)> Windows)> _iterations = (None, []);
     private CaseReading _reading = new();
 
-    // --- [LIFECYCLE]
-
     public virtual void Initialize(string? serializedConfig) { }
 
-    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken)
-        => signal switch {
-            BenchmarkSignal.BeforeActualRun => OpeningAsync(cancellationToken),
-            BenchmarkSignal.AfterActualRun => ClosingAsync(cancellationToken),
-            BenchmarkSignal.AfterEngine => ReleasedAsync(),
-            _ => ValueTask.CompletedTask,
-        };
+    public async ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) {
+        switch (signal) {
+            case BenchmarkSignal.BeforeActualRun:
+                await OpenedAsync(cancellationToken).ConfigureAwait(false);
+                _iterations = (None, []);
+                _ = Engine.IsSome
+                    ? Listen()
+                    : throw new InvalidOperationException($"{EngineEventSource.SourceName} is unavailable. The runtime must enable diagnostics.");
+                break;
+            case BenchmarkSignal.AfterActualRun:
+                _ = Mute();
+                _reading = await ClosedAsync(_iterations.ThrowIfFail() switch {
+                    { Open.IsSome: true } => throw new InvalidDataException("The actual stage ended with an unfinished iteration."),
+                    { Windows.IsEmpty: true } => throw new InvalidDataException("The actual stage emitted no iteration windows."),
+                    { Windows: var windows } => windows,
+                }, cancellationToken).ConfigureAwait(false);
+                break;
+            case BenchmarkSignal.AfterEngine:
+                Dispose();
+                break;
+        }
+    }
 
     public string SerializeResults() => _reading.Encode();
 
     private protected virtual ValueTask OpenedAsync(CancellationToken cancellationToken) => ValueTask.CompletedTask;
 
     private protected abstract ValueTask<CaseReading> ClosedAsync(Seq<(TMark Start, TMark Stop, long Operations)> windows, CancellationToken cancellationToken);
-
-    private async ValueTask OpeningAsync(CancellationToken cancellationToken) {
-        await OpenedAsync(cancellationToken).ConfigureAwait(false);
-        _ = Engine.IsSome
-            ? Listen()
-            : throw new InvalidOperationException($"{EngineEventSource.SourceName} is unavailable, so iteration windows cannot be read; macOS apps need EnableDiagnostics.");
-    }
-
-    private async ValueTask ClosingAsync(CancellationToken cancellationToken) {
-        _ = Mute();
-        _reading = await ClosedAsync(_iterations.ThrowIfFail() switch {
-            { Open.IsSome: true } => throw new InvalidDataException("The actual stage ended with an unfinished iteration."),
-            { Windows.IsEmpty: true } => throw new InvalidDataException("The actual stage emitted no iteration windows."),
-            { Windows: var windows } => windows,
-        }, cancellationToken).ConfigureAwait(false);
-    }
-
-    private ValueTask ReleasedAsync() {
-        Dispose();
-        return ValueTask.CompletedTask;
-    }
-
-    // --- [ITERATIONS]
 
     protected abstract Fin<TMark> Mark();
 

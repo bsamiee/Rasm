@@ -4,11 +4,7 @@ using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-public sealed class RuntimeDiagnoser() : CaseDiagnoser(nameof(RuntimeDiagnoser)) {
-    public static RuntimeDiagnoser Default { get; } = new();
-
+internal sealed class RuntimeDiagnoser : CaseDiagnoser {
     public override InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase) => new(typeof(RuntimeHandler), serializedConfig: null);
 }
 

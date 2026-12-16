@@ -5,17 +5,13 @@ using BenchmarkDotNet.Running;
 
 namespace Rasm.Benchmarking;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
 internal readonly record struct Completion(double GpuSeconds, double ScheduleSeconds);
-
-// --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class MetalGpuDiagnoser : CaseDiagnoser, IDisposable {
     private static readonly Atom<Option<MetalGpuDiagnoser>> s_active = Atom(Option<MetalGpuDiagnoser>.None);
     private readonly Lazy<CommandBuffers> _buffers;
 
-    public MetalGpuDiagnoser(TimeProvider clock) : base(nameof(MetalGpuDiagnoser)) {
+    public MetalGpuDiagnoser(TimeProvider clock) {
         _buffers = new Lazy<CommandBuffers>(() => new CommandBuffers(clock));
         _ = s_active.Swap(held => held.IsNone ? Some(this) : throw new InvalidOperationException("A Metal benchmark session is already collecting GPU measurements."));
         try {
@@ -51,15 +47,15 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
     protected override Fin<long> Mark() => _buffers.Expected;
 
     private protected override async ValueTask OpenedAsync(CancellationToken cancellationToken) {
-        await _buffers.DrainedAsync(exact: false, cancellationToken).ConfigureAwait(false);
-        _base = _buffers.Rebased();
+        (long expected, long failures, _) = await _buffers.DrainedAsync(cancellationToken).ConfigureAwait(false);
+        _base = (expected, failures);
     }
 
     private protected override async ValueTask<CaseReading> ClosedAsync(Seq<(long Start, long Stop, long Operations)> windows, CancellationToken cancellationToken) {
-        await _buffers.DrainedAsync(exact: true, cancellationToken).ConfigureAwait(false);
-        Seq<Completion> completions = _buffers.Taken();
-        return (_buffers.Failures - _base.Failures, windows.Count(static window => window.Stop <= window.Start)) switch {
-            ( > 0L and var failures, _) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"{failures} Metal command buffers failed during the actual stage.")),
+        (long expected, long failures, Seq<Completion> completions) = await _buffers.DrainedAsync(cancellationToken).ConfigureAwait(false);
+        DigestValidator.RequireEqual("Completed command buffers during the actual stage", expected - _base.Expected, (long)completions.Count);
+        return (failures - _base.Failures, windows.Count(static window => window.Stop <= window.Start)) switch {
+            (> 0L and var failed, _) => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture, $"{failed} Metal command buffers failed during the actual stage.")),
             (_, var idle) when idle == windows.Count => new CaseReading(),
             (_, > 0) => throw new InvalidDataException("An actual iteration committed no command buffer it reported through ExpectCommandBuffers, while others did."),
             _ => new CaseReading()
@@ -73,12 +69,6 @@ public sealed class MetalGpuHandler : IterationHandler<long> {
 }
 
 internal sealed class CommandBuffers : IDisposable {
-
-    // --- [CONSTANTS]
-
-    private const string MeterName = "Rasm.Metal";
-    private const string GpuFailures = "rasm.metal.gpu.failures";
-
     private static readonly TimeSpan s_drainTimeout = TimeSpan.FromSeconds(30);
     private readonly Lock _gate = new();
     private readonly TimeProvider _clock;
@@ -91,18 +81,15 @@ internal sealed class CommandBuffers : IDisposable {
     private Seq<Completion> _completions = [];
     private (long Target, TaskCompletionSource Reached)? _waiter;
 
-    // --- [LEDGER]
-
     internal long Expected => Interlocked.Read(ref _expected);
 
-    internal long Failures => Interlocked.Read(ref _failures);
 
     internal void Expect(int count) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(count);
         _ = Interlocked.Add(ref _expected, count);
     }
 
-    internal async ValueTask DrainedAsync(bool exact, CancellationToken cancellationToken) {
+    internal async ValueTask<(long Expected, long Failures, Seq<Completion> Completions)> DrainedAsync(CancellationToken cancellationToken) {
         long target = Expected;
         TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_gate) {
@@ -119,24 +106,9 @@ internal sealed class CommandBuffers : IDisposable {
                 _waiter = _waiter is { Reached: var pending } && pending == reached ? null : _waiter;
         }
 
-        _ = (exact, Completed) switch {
-            (true, var completed) when completed != target => throw new InvalidDataException(string.Create(CultureInfo.InvariantCulture,
-                $"Metal completed {completed} command buffers where benchmarks expected {target}; a measured path commits without ExpectCommandBuffers.")),
-            _ => unit,
-        };
-    }
-
-    internal (long Expected, long Failures) Rebased() {
         lock (_gate) {
-            (_completions, _completed) = ([], Expected);
-            return (_completed, Failures);
-        }
-    }
-
-    internal Seq<Completion> Taken() {
-        lock (_gate) {
-            (Seq<Completion> taken, _completions) = (_completions, []);
-            return taken;
+            (Seq<Completion> taken, _completions, _completed) = (_completions, Seq<Completion>(), target);
+            return (target, Interlocked.Read(ref _failures), taken);
         }
     }
 
@@ -147,46 +119,35 @@ internal sealed class CommandBuffers : IDisposable {
         }
     }
 
-    // --- [MEASUREMENTS]
-
     internal CommandBuffers(TimeProvider clock) {
         _clock = clock;
         _listener = new MeterListener {
-            InstrumentPublished = static (instrument, listener) => _ = instrument.Meter.Name is MeterName ? Enabled(listener, instrument) : unit,
+            InstrumentPublished = (instrument, listener) => {
+                string meter = instrument.Meter.Name;
+                Delegate? record = instrument switch {
+                    Histogram<double> when instrument.Name.Equals($"{meter}.gpu.duration", StringComparison.OrdinalIgnoreCase) =>
+                        (Action<double>)(seconds => _gpuSeconds.Value = seconds),
+                    Histogram<double> when instrument.Name.Equals($"{meter}.schedule.duration", StringComparison.OrdinalIgnoreCase) =>
+                        (Action<double>)(seconds => {
+                            lock (_gate) {
+                                (_completions, _completed) = (_completions.Add(new Completion(_gpuSeconds.Value, seconds)), _completed + 1L);
+                                _waiter = _waiter is { } pending && _completed >= pending.Target && pending.Reached.TrySetResult() ? null : _waiter;
+                            }
+                        }),
+                    Counter<long> when instrument.Name.Equals($"{meter}.gpu.failures", StringComparison.OrdinalIgnoreCase) =>
+                        (Action<long>)(count => Interlocked.Add(ref _failures, count)),
+                    _ => null,
+                };
+                _ = Optional(record).Iter(callback => listener.EnableMeasurementEvents(instrument, callback));
+            },
         };
-        _listener.SetMeasurementEventCallback<double>((instrument, value, _, _) => Measured(instrument.Name, value));
-        _listener.SetMeasurementEventCallback<long>((instrument, value, _, _) => _ = instrument.Name is GpuFailures ? Interlocked.Add(ref _failures, value) : 0L);
+        _listener.SetMeasurementEventCallback<double>(static (_, value, _, state) => (state as Action<double>)?.Invoke(value));
+        _listener.SetMeasurementEventCallback<long>(static (_, value, _, state) => (state as Action<long>)?.Invoke(value));
         _listener.Start();
     }
 
     public void Dispose() {
         _listener.Dispose();
         _gpuSeconds.Dispose();
-    }
-
-    private static Unit Enabled(MeterListener listener, Instrument instrument) {
-        listener.EnableMeasurementEvents(instrument);
-        return unit;
-    }
-
-    private void Measured(string instrument, double seconds)
-        => _ = instrument switch {
-            "rasm.metal.gpu.duration" => Held(seconds),
-            "rasm.metal.schedule.duration" => Recorded(new Completion(_gpuSeconds.Value, seconds)),
-            _ => unit,
-        };
-
-    private Unit Held(double seconds) {
-        _gpuSeconds.Value = seconds;
-        return unit;
-    }
-
-    private Unit Recorded(Completion completion) {
-        lock (_gate) {
-            (_completions, _completed) = (_completions.Add(completion), _completed + 1L);
-            _waiter = _waiter is { } pending && _completed >= pending.Target && pending.Reached.TrySetResult() ? null : _waiter;
-        }
-
-        return unit;
     }
 }

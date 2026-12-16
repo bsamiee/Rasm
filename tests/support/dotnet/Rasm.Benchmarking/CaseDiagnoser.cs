@@ -12,16 +12,13 @@ using BenchmarkDotNet.Validators;
 
 namespace Rasm.Benchmarking;
 
-// --- [SERVICES] ------------------------------------------------------------------------
-
-public abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
+public abstract class CaseDiagnoser : IInProcessDiagnoser {
+    private string Id => GetType().Name;
     private readonly ConcurrentDictionary<BenchmarkCase, CaseReading> _readings = [];
 
-    // --- [IDIAGNOSER]
+    public IEnumerable<string> Ids => [Id];
 
-    public IEnumerable<string> Ids => [id];
-
-    public IEnumerable<IExporter> Exporters => field ??= [new IterationSampleExporter(id, benchmarkCase => Optional(_readings.GetValueOrDefault(benchmarkCase)))];
+    public virtual IEnumerable<IExporter> Exporters => field ??= [new IterationSampleExporter(Id, benchmarkCase => Optional(_readings.GetValueOrDefault(benchmarkCase)))];
 
     public IEnumerable<IAnalyser> Analysers => [];
 
@@ -33,19 +30,17 @@ public abstract class CaseDiagnoser(string id) : IInProcessDiagnoser {
 
     public void DisplayResults(ILogger logger) { }
 
-    public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
+    public virtual IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
         => validationParameters.Benchmarks
             .GroupBy(static benchmark => FullNameProvider.GetBenchmarkName(benchmark), StringComparer.Ordinal)
             .Where(static cases => cases.Skip(1).Any())
-            .Select(cases => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, $"{id} keys samples by full name, and {cases.Key} runs under {cases.Count()} jobs.", cases.First()))
+            .Select(cases => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, $"{Id} keys samples by full name, and {cases.Key} runs under {cases.Count()} jobs.", cases.First()))
             .ToAsyncEnumerable();
-
-    // --- [IN_PROCESS]
 
     public abstract InProcessDiagnoserHandlerData GetHandlerData(BenchmarkCase benchmarkCase);
 
-    public void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults)
-        => _ = _readings.AddOrUpdate(benchmarkCase, static (_, launch) => new CaseReading().Merged(launch), static (_, held, launch) => held.Merged(launch),
+    public virtual void DeserializeResults(BenchmarkCase benchmarkCase, string serializedResults)
+        => _ = _readings.AddOrUpdate(benchmarkCase, static (_, launch) => launch, static (_, held, launch) => held.Merged(launch),
             JsonSerializer.Deserialize(serializedResults, ReadingJson.Default.CaseReading) ?? throw new InvalidDataException($"Diagnoser handler sent no reading: '{serializedResults}'."));
 
     private protected virtual IEnumerable<Metric> Metrics(CaseReading reading) => [];
