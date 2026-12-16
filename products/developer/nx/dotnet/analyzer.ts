@@ -41,8 +41,19 @@ const publishEditable = Effect.fnUntraced(function* (cwd: string) {
         ? Effect.void
         : Effect.scoped(
               fs.makeDirectory(store, { recursive: true }).pipe(
-                  Effect.andThen(fs.makeTempDirectoryScoped({ directory: store, prefix: '.' })),
-                  Effect.tap((stage) => run(['dotnet', 'publish', PROJECT, '--output', join(stage, digest), `-property:ArtifactsPath=${join(stage, 'artifacts')}`, '-property:RunAnalyzers=false'], { cwd, env: { DOTNET_EnableDiagnostics: '0' } })),
+                  Effect.andThen(fs.makeTempDirectoryScoped({ directory: store, prefix: '.stage-' })),
+                  Effect.tap((stage) =>
+                      run(['dotnet', 'publish', PROJECT, '--output', join(stage, digest), `-property:ArtifactsPath=${join(stage, 'artifacts')}`, '-property:RunAnalyzers=false'], { cwd, env: { DOTNET_EnableDiagnostics: '0' } }).pipe(
+                          Effect.flatMap(({ subject, stdout, stderr }) =>
+                              fs.exists(join(stage, digest, basename(PACKAGED))).pipe(
+                                  Effect.filterOrFail(
+                                      (written) => written,
+                                      () => new Cause.UnknownError(undefined, `${subject} wrote no ${basename(PACKAGED)} into ${join(stage, digest)}\n${stdout}${stderr}`),
+                                  ),
+                              ),
+                          ),
+                      ),
+                  ),
                   Effect.flatMap((stage) =>
                       fs.rename(join(stage, digest), published).pipe(
                           Effect.catchTag('PlatformError', (error) =>

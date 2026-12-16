@@ -552,7 +552,7 @@ class CMakeTree extends Data.Class<{ readonly workspaceRoot: string; readonly tr
     static readonly PresetStep = Schema.Struct({ configure: Schema.String.annotate({ description: 'Configure preset run first' }), build: Schema.Array(Schema.String).check(Schema.isMinLength(1)).pipe(Schema.optionalKey).annotate({ description: 'cmake --build preset or folder for the targets of the project' }) });
 
     get records() {
-        return NxWorkspace.dataDirectory(this.workspaceRoot, 'cpp', hashArray([this.tree]));
+        return NxWorkspace.dataDirectory(this.workspaceRoot, 'cpp', hashArray([join(this.workspaceRoot, this.tree)]));
     }
 
     get presets() {

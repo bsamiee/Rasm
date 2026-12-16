@@ -43,6 +43,7 @@ const plugin = Plugin({
                           file,
                           worker: import.meta.resolve('#/worker'),
                           reply: Reply,
+                          fresh: true,
                           task: { ...(resolvedOutput !== undefined && { outputPath: resolvedOutput, variables: { [OUTPUT_DIR]: join(workspaceRoot, resolvedOutput) } }) },
                           specifiers: ['@playwright/test', ...declaredPackages],
                           codegen: targetName('codegen'),

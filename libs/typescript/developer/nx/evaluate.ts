@@ -5,7 +5,6 @@ import { isAbsolute, join, relative, sep } from 'node:path';
 import process from 'node:process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parentPort, Worker } from 'node:worker_threads';
-import { layer } from '@effect/platform-node/NodeWorker';
 import { hashObject } from '@nx/devkit/internal';
 import { Array, Cache, Cause, Duration, Effect, Filter, Formatter, Layer, ManagedRuntime, Number, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
 import { Rpc, RpcClient, RpcGroup, RpcServer } from 'effect/rpc';
@@ -32,7 +31,9 @@ const EvaluateRpc = RpcGroup.make(
 
 const poolLayer = (fresh: boolean) => {
     const options = { env: { ...process.env, NODE_OPTIONS: [...Array.fromNullishOr(process.env['NODE_OPTIONS']), '--disable-warning=ExperimentalWarning', '--experimental-import-meta-resolve'].join(' ') } };
-    return RpcClient.layerProtocolWorker(fresh ? { size: 1, concurrency: 1 } : { minSize: 0, maxSize: POOL_MAX, concurrency: 1, timeToLive: Duration.millis(500) }).pipe(Layer.provide(layer(() => new Worker(new URL(import.meta.url), options))));
+    return RpcClient.layerProtocolWorker(fresh ? { size: 1, concurrency: 1 } : { minSize: 0, maxSize: POOL_MAX, concurrency: 1, timeToLive: Duration.millis(500) }).pipe(
+        Layer.provide(Layer.unwrap(Effect.promise(() => import('@effect/platform-node/NodeWorker')).pipe(Effect.map(({ layer }) => layer(() => new Worker(new URL(import.meta.url), options)))))),
+    );
 };
 const pooled = ManagedRuntime.make(poolLayer(false));
 const toEvaluateError = (cause: unknown): typeof EvaluateError.Type => (Error.isError(cause) ? { message: cause.message, ...(cause.stack !== undefined && { stack: cause.stack }) } : { message: Formatter.format(cause) });
