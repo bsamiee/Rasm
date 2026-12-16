@@ -200,18 +200,26 @@ extension ApplicationSession {
             ? Set(handleStore.located.values).union(handleStore.liveHandleIDs).union(
                 ([applicationElement] + reconciliation.notifiedWindows.values).compactMap { element in handleStore.table[element] }) : nil
         switch live {
-        case let live?: handleStore.table.compactMap { element, id in live.contains(id) ? nil : element }.forEach { element in handleStore.forget(element) }
+        case let live?:
+            handleStore.table.compactMap { element, id in live.contains(id) ? nil : element }.forEach { element in handleStore.forget(element) }
+            reconciliation.walked = reconciliation.walked.filter { id, _ in live.contains(id) }
         case nil: ()
         }
     }
 
     // --- [RECONCILIATION]
 
-    func reconcile(_ marked: [AXUIElement: Set<NSAccessibility.Notification>]) throws(AutomationError) {
-        let noticed = { (names: Set<NSAccessibility.Notification>) -> [AXUIElement] in marked.filter { _, held in !held.isDisjoint(with: names) }.map(\.key) }
+    func reconcile(_ marked: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)]) throws(AutomationError) -> [AXUIElement: (
+        names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant
+    )] {
+        let noticed = { (names: Set<NSAccessibility.Notification>) -> [AXUIElement] in marked.filter { _, held in !held.names.isDisjoint(with: names) }.map(\.key) }
         let referenced = { (names: Set<NSAccessibility.Notification>) in noticed(names).compactMap { element in self.reference(of: element).map { ref in (element: element, ref: ref) } } }
+        let enclosing = { (ref: Int) -> [Int] in
+            Array(Swift.sequence(first: ref) { held in self.open[held]?.parent.flatMap { parent in parent == held ? nil : parent } }.prefix(self.open.count + 1))
+        }
+        let holder = { (ref: Int) -> Int? in self.open[ref] != nil || self.bars[ref] != nil ? ref : self.handleStore.controls[ref]?.container }
         register()
-        reconciliation.notifiedWindows.removeAll { _, element in marked[element]?.contains(.uiElementDestroyed) == true }
+        reconciliation.notifiedWindows.removeAll { _, element in marked[element]?.names.contains(.uiElementDestroyed) == true }
         let unnamed: [AXUIElement] = noticed(windowNamingNotifications).filter { element in !reconciliation.notifiedWindows.values.contains(element) && element.role == .window }
         let records: [WindowRecord] = unnamed.isEmpty ? [] : connection.windows()
         reconciliation.notifiedWindows.merge(unnamed.compactMap { element in element.drawingWindow(using: records).map { number in (number, element) } }) { _, element in element }
@@ -222,14 +230,17 @@ extension ApplicationSession {
         _ = try noticed([.menuOpened]).map { element throws(AutomationError) in try track(element) }
         referenced([.selectedTextChanged]).compactMap { _, ref in handleStore.controls[ref].map { held in InstanceEvent.Change.selection(control: ref, kind: held.control.kind, evidence: .attribute) }
         }.forEach(emit)
-        let changed: [AXUIElement] = marked.filter { (_: AXUIElement, names: Set<NSAccessibility.Notification>) -> Bool in
-            names.contains(.valueChanged) && names.isDisjoint(with: invalidatingNotifications)
+        let destroyed: Set<AXUIElement> = Set(noticed([.uiElementDestroyed]))
+        let gone: Set<Int> = Set(destroyed.compactMap { element in reference(of: element).flatMap { ref in open[ref].flatMap { held in held.kind == .menu ? nil : ref } } })
+        shut(open.values.filter { container in !gone.isDisjoint(with: enclosing(container.ref)) })
+        let changed: [AXUIElement] = marked.filter { (element: AXUIElement, held: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)) -> Bool in
+            held.names.contains(.valueChanged) && held.names.isDisjoint(with: invalidatingNotifications)
         }.map(\.key)
         let read: [(element: AXUIElement, shown: AccessibilityElement)?] = try changed.map { (element: AXUIElement) throws(AutomationError) -> (element: AXUIElement, shown: AccessibilityElement)? in
             try readAvailable(element).map { (shown: AccessibilityElement) -> (element: AXUIElement, shown: AccessibilityElement) in (element: element, shown: shown) }
         }
-        let (values, bars) = read.compactMap(\.self).partitioned { (entry: (element: AXUIElement, shown: AccessibilityElement)) -> Bool in entry.shown.role == .scrollBar }
-        reconciliation.scrolled.formUnion(bars.compactMap { bar in bar.shown.values[.topLevelUIElement]?.element })
+        let (values, scrollers) = read.compactMap(\.self).partitioned { (entry: (element: AXUIElement, shown: AccessibilityElement)) -> Bool in entry.shown.role == .scrollBar }
+        reconciliation.scrolled.formUnion(scrollers.compactMap { bar in bar.shown.values[.topLevelUIElement]?.element })
         let restated = values.compactMap { element, shown -> (element: AXUIElement, held: (control: Control, container: Int), index: Int, value: AttributeValue?, characters: Int?)? in
             let held: (control: Control, container: Int)? = reference(of: element).flatMap { ref in handleStore.controls[ref] }.flatMap { held in
                 held.control.kind.traits.holdsValueAttribute && held.control.subrole != .secureTextField ? held : nil
@@ -252,41 +263,65 @@ extension ApplicationSession {
         }
         updates.compactMap { entry in entry.value.map { value in InstanceEvent.Change.value(control: entry.held.control.ref, kind: entry.held.control.kind, value: value) } }.forEach(emit)
         _ = try updates.map(\.held.container).uniqued().compactMap { container in open[container] }.map { container throws(AutomationError) in try observe(container) }
-        let settled: Set<AXUIElement> = Set(bars.map(\.element) + restated.map(\.element))
-        let rewalked: [AXUIElement] = marked.filter { element, names in !names.isDisjoint(with: invalidatingNotifications) || (names.contains(.valueChanged) && !settled.contains(element)) }.map(\.key)
-        let touched: Set<AccessibilityElement.ID> = Set(
-            try rewalked.map { element throws(AutomationError) -> AccessibilityElement.ID? in
-                switch reference(of: element).flatMap({ ref in handleStore.locator(ref) }).flatMap({ locator in root(of: locator) }) {
-                case let rooted?: rooted
-                case nil: try readAvailable(element).flatMap { read in read.values[.window]?.element ?? read.values[.topLevelUIElement]?.element }
+        let settled: Set<AXUIElement> = Set(scrollers.map(\.element) + restated.map(\.element))
+        let rewalked: [AXUIElement] = marked.filter { element, held in
+            let read: Bool = handleStore.table[element].flatMap { id in reconciliation.walked[id] }.map { walked in walked > held.since } == true
+            return !read && (!held.names.isDisjoint(with: invalidatingNotifications) || (held.names.contains(.valueChanged) && !settled.contains(element)))
+        }.map(\.key)
+        let selecting: Bool = marked.values.contains { held in !held.names.isDisjoint(with: windowSelectionNotifications) }
+        let rereading: Bool = reconciliation.windowsChanged || marked.isEmpty || selecting || !rewalked.isEmpty || marked.values.contains { held in held.names.contains(.focusedUIElementChanged) }
+        let left: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] =
+            try (rereading ? application() : nil).map { app throws(AutomationError) -> [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] in
+                let focus: AccessibilityElement.ID? = app.values[.focusedUIElement]?.element.flatMap { element in element == focused ? nil : element }
+                reconciliation.windowsChanged = false
+                focused = focus ?? focused
+                switch focus.flatMap({ element in handleStore.owners[element] }).flatMap({ control in
+                    handleStore.controls[control].map { held in InstanceEvent.Change.focused(control: control, kind: held.control.kind) }
+                }) {
+                case let change?: emit(change)
+                case nil: ()
                 }
-            }.compactMap(\.self))
-        let selecting: Bool = marked.values.contains { names in !names.isDisjoint(with: windowSelectionNotifications) }
-        let rereading: Bool = reconciliation.windowsChanged || marked.isEmpty || selecting || !rewalked.isEmpty || marked.values.contains { names in names.contains(.focusedUIElementChanged) }
-        switch try rereading ? application() : nil {
-        case let app?:
-            let focus: AccessibilityElement.ID? = app.values[.focusedUIElement]?.element.flatMap { element in element == focused ? nil : element }
-            reconciliation.windowsChanged = false
-            focused = focus ?? focused
-            switch focus.flatMap({ element in handleStore.owners[element] }).flatMap({ control in
-                handleStore.controls[control].map { held in InstanceEvent.Change.focused(control: control, kind: held.control.kind) }
-            }) {
-            case let change?: emit(change)
-            case nil: ()
-            }
-            let windows: Set<AccessibilityElement.ID> = Set(app.values[.windows]?.elements ?? [])
-            let known: Set<AccessibilityElement.ID> = Set(
-                open.values.filter { container in container.parent == nil && container.kind != .menu }.compactMap { container in handleStore.located[container.ref] })
-            let selected: [AccessibilityElement.ID] =
-                selecting ? [NSAccessibility.Attribute.mainWindow, .focusedWindow].compactMap { attribute in app.values[attribute]?.element }.filter(windows.contains) : []
-            let full: Set<AccessibilityElement.ID> = touched.union(windows.subtracting(known)).union(selected)
-            switch try windows != known || !full.isEmpty ? snapshot(of: app, full: full.union(app.menuBars.keys)) : nil {
-            case let read?: _ = try merged(read)
-            case nil: ()
-            }
-        case nil: ()
+                let windows: Set<AccessibilityElement.ID> = Set(app.values[.windows]?.elements ?? [])
+                let known: Set<AccessibilityElement.ID> = Set(
+                    open.values.filter { container in container.parent == nil && container.kind != .menu }.compactMap { container in handleStore.located[container.ref] })
+                let (touched, surfacing) = rewalked.partitioned { element in marked[element].map { held in !held.names.isDisjoint(with: passiveSessionNotifications) } == true }
+                let placed: [(element: AXUIElement, scope: AccessibilityElement.ID, above: [Int], created: Bool)] = touched.compactMap { element in
+                    reference(of: element).flatMap(holder).flatMap { ref in handleStore.located[ref].map { scope in (element, scope, Array(enclosing(ref).dropFirst()), false) } }
+                }
+                let covered: Bool = windows.isSubset(of: placed.map(\.scope))
+                let unplaced: [AXUIElement] = surfacing.filter { element in !destroyed.contains(element) } + (covered ? [] : touched.filter { element in
+                    reference(of: element).flatMap(holder) == nil && !destroyed.contains(element)
+                })
+                let found: [(element: AXUIElement, scope: AccessibilityElement.ID, above: [Int], created: Bool)] = try unplaced.map {
+                    element throws(AutomationError) -> (element: AXUIElement, scope: AccessibilityElement.ID, above: [Int], created: Bool)? in
+                    let shown: AccessibilityElement? = try readAvailable(element)
+                    let parent: Int? = shown?.values[.parent]?.element.flatMap { parent in handleStore.owners[parent] }.flatMap(holder)
+                    let surfaced: Bool = [NSAccessibility.Role.sheet, .drawer, .popover].contains { role in shown?.role == role } && parent.map { parent in open[parent]?.parent == nil } == true
+                    let top: AccessibilityElement.ID? = [NSAccessibility.Attribute.topLevelUIElement, .window].firstNonNil { attribute in shown?.values[attribute]?.element }
+                    return switch (surfaced, shown, top) {
+                    case (true, let shown?, _): (element, shown.id, parent.map(enclosing) ?? [], true)
+                    case (false, _, let top?): (element, top, handleStore.owners[top].flatMap(holder).map { ref in Array(enclosing(ref).dropFirst()) } ?? [], false)
+                    case (true, nil, _), (false, _, nil): nil
+                    }
+                }.compactMap(\.self)
+                let units = placed + found
+                let scopes: Set<AccessibilityElement.ID> = Set(units.map(\.scope))
+                let kept = units.filter { unit in unit.created || !unit.above.contains { ref in handleStore.located[ref].map(scopes.contains) == true } }
+                let (rest, created) = kept.partitioned(by: \.created)
+                let opening: Set<AccessibilityElement.ID> = Set(created.map(\.scope)).union(windows.subtracting(known))
+                let remaining: Set<AccessibilityElement.ID> = Set(rest.map(\.scope)).subtracting(opening)
+                _ = try opening.isEmpty ? nil : merged(snapshot(of: app, full: opening))
+                let deferring: Bool = !opening.isEmpty && !remaining.isEmpty
+                _ = try !deferring && (!remaining.isEmpty || (opening.isEmpty && windows != known)) ? merged(snapshot(of: app, full: remaining)) : nil
+                let waiting: Set<AXUIElement> = deferring ? Set(rest.map(\.element)) : []
+                return marked.filter { element, _ in waiting.contains(element) }
+            } ?? [:]
+        let forgotten: [AXUIElement] = Array(destroyed)
+        forgotten.forEach { element in handleStore.forget(element) }
+        Dictionary(grouping: forgotten) { element in element.process ?? instance.process.pid }.forEach { pid, elements in
+            Result { () throws(WindowServerError) in try axWorkers.worker(for: pid) }[case: \.success]?.forget(elements)
         }
-        noticed([.uiElementDestroyed]).forEach { element in handleStore.forget(element) }
+        return left
     }
 
     func invalidate(window number: CGWindowID?) {

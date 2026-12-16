@@ -523,10 +523,10 @@ extension AccessibilityElement {
 
 extension AXUIElement {
     func acceptsKeyboardFocus() throws(AutomationError) -> Bool {
-        switch (isRemoteWebContent, process) {
-        case (true, _): try value(.focused)?.bool == true
-        case (false, let process?): try AXUIElementCreateApplication(process).elements(.focusedUIElement).contains { holder in holder.ancestors.contains(self) }
-        case (false, nil): false
+        let holders: [AXUIElement] = try (isRemoteWebContent ? nil : process).map { process throws(AutomationError) in try AXUIElementCreateApplication(process).elements(.focusedUIElement) } ?? []
+        return switch holders.isEmpty {
+        case true: try value(.focused)?.bool == true
+        case false: holders.contains { holder in holder.ancestors.contains(self) }
         }
     }
 

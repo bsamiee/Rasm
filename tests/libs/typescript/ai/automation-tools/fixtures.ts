@@ -187,7 +187,7 @@ const Fixtures = {
     container: (ref: number, locator: string, options: { readonly title: string; readonly children: readonly Element[] } & Partial<typeof Element.cases.container.Type>) => Element.cases.container.make({ ref, locator, kind: 'window', ...options }),
     control: (ref: number, locator: string, { text, ...options }: { readonly text: string } & Partial<typeof Element.cases.control.Type>) => Element.cases.control.make({ ref, locator, label: { text }, kind: 'action', ...options }),
     tree,
-    index: (elements: readonly Element[], map = InterfaceMap.empty) => new InterfaceIndex({ instance: live.instance, tree: tree(0, elements), map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty() }),
+    index: (elements: readonly Element[], map = InterfaceMap.empty) => new InterfaceIndex({ instance: live.instance, tree: tree(0, elements), map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty(), filled: HashMap.empty() }),
     live,
     row,
     window,

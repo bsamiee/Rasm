@@ -74,6 +74,7 @@ package struct AXWorkerPolicy: Equatable, Sendable {
     package let windowCacheCapacity: Int
     package let menuSearchMaxDepth: Int
     package let workerLanes: Int
+    package let factsCapacity: Int
 
     package static let `default` = Self()
 
@@ -82,7 +83,7 @@ package struct AXWorkerPolicy: Equatable, Sendable {
     package init(
         messagingTimeout: Duration = .seconds(1), unresponsiveStallThreshold: Duration = .seconds(1), circuitBreakerFailureThreshold: Int = 3, circuitBreakerCooldown: Duration = .seconds(5),
         droppedAttributeRetryCap: Int = 3, observerDetachTimeout: Duration = .seconds(1), windowCacheCapacity: Int = 256, menuSearchMaxDepth: Int = 4,
-        workerLanes: Int = min(max(4, ProcessInfo.processInfo.activeProcessorCount), 8)
+        workerLanes: Int = min(max(4, ProcessInfo.processInfo.activeProcessorCount), 8), factsCapacity: Int = 16_384
     ) {
         (self.messagingTimeout, self.unresponsiveStallThreshold, self.circuitBreakerCooldown, self.observerDetachTimeout) = (
             messagingTimeout, unresponsiveStallThreshold, circuitBreakerCooldown, observerDetachTimeout
@@ -90,7 +91,7 @@ package struct AXWorkerPolicy: Equatable, Sendable {
         (self.circuitBreakerFailureThreshold, self.droppedAttributeRetryCap, self.windowCacheCapacity, self.menuSearchMaxDepth) = (
             max(1, circuitBreakerFailureThreshold), max(0, droppedAttributeRetryCap), max(1, windowCacheCapacity), max(1, menuSearchMaxDepth)
         )
-        self.workerLanes = max(1, workerLanes)
+        (self.workerLanes, self.factsCapacity) = (max(1, workerLanes), max(0, factsCapacity))
     }
 }
 
@@ -140,6 +141,7 @@ package final class ProcessAXWorker: Sendable {
         var jobs: [Job] = []
         var observers: [UUID: @Sendable () -> Void] = [:]
         var retries: [NSAccessibility.Attribute: Int] = [:]
+        var facts: OrderedDictionary<AXUIElement, AXElementFacts> = [:]
 
         mutating func admit(_ job: Job) -> Admission {
             jobs.append(job)
@@ -156,6 +158,11 @@ package final class ProcessAXWorker: Sendable {
         mutating func next() -> (@Sendable () -> Void)? { jobs.indices.max { lhs, rhs in jobs[lhs].priority < jobs[rhs].priority }.map { index in jobs.remove(at: index).run } }
 
         mutating func withdraw(_ id: UUID) -> (@Sendable () -> Void)? { jobs.firstIndex { job in job.id == id }.map { index in jobs.remove(at: index).cancel } }
+
+        mutating func learn(_ element: AXUIElement, _ learned: AXElementFacts?, capacity: Int) {
+            facts[element] = learned
+            facts.removeFirst(max(0, facts.count - capacity))
+        }
     }
 
     private struct State: Sendable {
@@ -279,13 +286,18 @@ package final class ProcessAXWorker: Sendable {
                 handles.append(ref)
                 return AccessibilityElement.ID(rawValue: handles.count - 1)
             }
-            let (answer, read) = target.element(0, reading: { requested, advertised in self.batch(requested, of: target, advertised: advertised, interning: intern) }, interning: intern)
+            let known = self.state.withLock { held in held.live?.facts[element] }
+            let (answer, read, learned) = target.element(
+                0, known: known, reading: { requested, advertised in self.batch(requested, of: target, advertised: advertised, interning: intern) }, interning: intern)
+            self.state.withLock { held in held.live?.learn(element, learned, capacity: self.policy.factsCapacity) }
             switch answer {
             case .success: return (read, handles)
             case let refused: throw WindowServerError(refused, process: self.pid)
             }
         }
     }
+
+    package func forget(_ elements: some Sequence<AXUIElement>) { state.withLock { held in elements.forEach { element in held.live?.facts[element] = nil } } }
 
     package func access<Value: Sendable>(_ element: AXUIElement, _ operation: @escaping @Sendable (AXUIElement) throws(WindowServerError) -> Value) async -> AXCallOutcome<Value> {
         await perform { () throws(WindowServerError) in try operation(self.timed(element)) }
@@ -543,13 +555,13 @@ package final class ProcessAXWorkerPool: Sendable {
     package func shutdown() { workers.withLock { table in table.take() }?.values.forEach { held in held.retire() } }
 
     package func worker(for pid: pid_t) throws(WindowServerError) -> ProcessAXWorker {
-        let identity = try WindowServerError.catching(as: { _ in .noSuchProcess }, { try ProcessInstance(of: pid) })
         let (held, retired) = try workers.withLock { table throws(WindowServerError) -> (Worker, [Worker]) in
-            switch (table != nil, table?[identity]) {
+            switch (table != nil, table?.first { instance, _ in instance.pid == pid }?.value) {
             case (false, _): throw .init(.cancelled)
             case (_, let held?): return (held, [])
             case (true, nil):
-                let retired = table?.filter { instance, _ in instance.pid == pid || instance.hasExited } ?? [:]
+                let identity = try WindowServerError.catching(as: { _ in .noSuchProcess }, { try ProcessInstance(of: pid) })
+                let retired = table?.filter { instance, _ in instance.hasExited } ?? [:]
                 let held = Worker(worker: ProcessAXWorker(pid: pid, connectionID: connectionID, policy: policy, identity: identity), watch: watch(identity))
                 retired.keys.forEach { instance in table?[instance] = nil }
                 table?[identity] = held

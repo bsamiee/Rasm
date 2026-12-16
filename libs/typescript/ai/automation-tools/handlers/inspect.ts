@@ -3,7 +3,7 @@ import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
-import { Array, Effect, Fiber, Match, Option, Record, Result, Stream, UndefinedOr } from 'effect';
+import { Array, Effect, Fiber, Match, Option, Record, Result, Schema, Stream, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
@@ -37,10 +37,29 @@ const Inspect = {
             ),
             Effect.transposeOption,
         );
-        const first = yield* InterfaceIndex.read(target).pipe(Effect.withSpan('Inspect.read', { attributes: { application: row.identifier } }));
+        const settled = yield* InterfaceIndex.read(target).pipe(
+            Effect.map((read) => ({ read, waited: Option.none<Option.Option<typeof Event.InstanceEvent.Type>>() })),
+            Effect.catchIf(
+                (failure) => Option.isSome(next) && Schema.is(AutomationError)(failure) && failure.reason._tag === 'Reported' && failure.reason.code === 'unanswered',
+                (failure) =>
+                    Option.match(next, {
+                        onNone: () => Effect.fail(failure),
+                        onSome: (fiber) =>
+                            fiber.pipe(
+                                Fiber.join,
+                                Effect.flatMap((waited) => Effect.map(InterfaceIndex.read(target), (read) => ({ read, waited: Option.some(waited) }))),
+                            ),
+                    }),
+            ),
+            Effect.withSpan('Inspect.read', { attributes: { application: row.identifier } }),
+        );
+        const first = settled.read;
         const shouldWait = Option.match(before, { onNone: () => true, onSome: ({ tree }) => first.tree.sequence <= tree.sequence });
-        const event: Option.Option<typeof Event.InstanceEvent.Type> = yield* Option.match(next, { onNone: () => Effect.succeedNone, onSome: (fiber) => (shouldWait ? Fiber.join(fiber) : fiber.pipe(Fiber.interrupt, Effect.as(Option.none()))) });
-        const read = Option.isSome(event) ? yield* InterfaceIndex.read(target) : first;
+        const event: Option.Option<typeof Event.InstanceEvent.Type> = yield* Option.match(settled.waited, {
+            onSome: (waited) => Effect.succeed(waited),
+            onNone: () => Option.match(next, { onNone: () => Effect.succeedNone, onSome: (fiber) => (shouldWait ? Fiber.join(fiber) : fiber.pipe(Fiber.interrupt, Effect.as(Option.none()))) }),
+        });
+        const read = Option.isSome(event) && Option.isNone(settled.waited) ? yield* InterfaceIndex.read(target) : first;
         const scope = yield* Effect.fromResult(Option.fromUndefinedOr(within).pipe(Result.transposeMapOption((given) => InterfaceIndex.resolve(read, given))));
         const rememberedContainer = scope.pipe(
             Option.flatMap((node) => (node.live && node.element._tag === 'control' ? Option.some(node.element) : Option.none())),

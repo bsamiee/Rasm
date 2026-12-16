@@ -118,7 +118,7 @@ extension ApplicationSession {
     func hasOpenMenus() -> Bool { open.values.contains { container in container.kind == .menu } }
 
     func walk(
-        _ starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?
+        _ starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)], page: AccessibilitySnapshot.Page?, scoped: Set<AccessibilityElement.ID> = []
     ) throws(AutomationError) -> (elements: [AccessibilityElement.ID: AccessibilityElement], truncated: [AccessibilityElement.ID]) {
         let top: AccessibilityElement.ID = intern(applicationElement)
         let shared: Set<CGWindowID> = Set(reconciliation.rows.filter(\.shared).map(\.number))
@@ -126,6 +126,7 @@ extension ApplicationSession {
         let visits = Swift.sequence(state: (read: Set<AccessibilityElement.ID>(), expanded: [AccessibilityElement.ID: Int](), pending: pending)) {
             [self] state -> Result<(node: AccessibilityElement?, cut: [AccessibilityElement.ID]), AutomationError>? in
             state.pending.popLast().map { next -> Result<(node: AccessibilityElement?, cut: [AccessibilityElement.ID]), AutomationError> in
+                let asked: ContinuousClock.Instant = .now
                 let room: Bool = state.read.count < policy.walkBudget && !Task.isCancelled
                 let element: AXUIElement? =
                     room && (!state.read.contains(next.id) || (next.reach != .application && (state.expanded[next.id].map { $0 < next.depth } ?? true))) ? handleStore.handles[next.id] : nil
@@ -157,7 +158,10 @@ extension ApplicationSession {
                 case (let node, let children, let below)?:
                     state.read.insert(node.id)
                     _ = reach != .application ? state.expanded.updateValue(max(state.expanded[node.id] ?? -1, depth), forKey: node.id) : nil
-                    let climb = (node.values[.parent]?.elements ?? []).filter { parent in reach != .menu && node.role != .window && parent != top && !state.read.contains(parent) }.map { parent in
+                    _ = reach != .application ? reconciliation.walked.updateValue(asked, forKey: node.id) : nil
+                    let climb = (node.values[.parent]?.elements ?? []).filter { parent in
+                        reach != .menu && !scoped.contains(node.id) && node.role != .window && parent != top && !state.read.contains(parent)
+                    }.map { parent in
                         (id: parent, parent: AccessibilityElement.ID?.none, reach: Reach.window, depth: 0)
                     }
                     state.pending.append(contentsOf: climb + children.reversed().map { child in (id: child, parent: Optional(next.id), reach: below, depth: depth - 1) })
@@ -180,13 +184,22 @@ extension ApplicationSession {
     ) throws(AutomationError) -> AccessibilitySnapshot {
         let windows: [AccessibilityElement.ID] = app.values[.windows]?.elements ?? []
         let bars: [AccessibilityElement.ID] = app.menuBars.keys.elements.filter(full.contains)
+        let inner: [AccessibilityElement.ID] = full.filter { id in !windows.contains(id) && app.menuBars[id] == nil }.sorted { first, second in first.rawValue < second.rawValue }
         let starts: [(id: AccessibilityElement.ID, reach: Reach, depth: Int)] =
-            windows.map { window in (window, full.contains(window) ? .window : .application, 0) } + bars.map { bar in (bar, .menu, 1) }
+            windows.map { window in (window, full.contains(window) ? .window : .application, 0) } + bars.map { bar in (bar, .menu, 1) } + inner.map { scope in (scope, .window, 0) }
             + [page?.collection, target].compactMap(\.self).map { hit in (hit, .window, Int.max) }
-        let (elements, truncated) = try walk(starts, page: page)
+        let (elements, truncated) = try walk(starts, page: page, scoped: Set(inner))
+        switch Set(elements.values.compactMap(\.window)).isSubset(of: reconciliation.rows.map(\.number)) {
+        case true: ()
+        case false: refresh()
+        }
         var read = AccessibilitySnapshot(
             elements: Array(elements.values), roots: windows + bars, windows: self.windows(blocking: false), documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular,
             focused: app.values[.focusedUIElement]?.element, truncated: truncated, bars: app.menuBars, full: full, runs: runs, page: page)
+        read.anchors = Dictionary(
+            inner.compactMap { scope in
+                handleStore.owners[scope].flatMap { ref in open[ref] }.map { held in (scope, (locator: held.locator, parent: held.parent, window: held.window, title: held.title)) }
+            }) { first, _ in first }
         let (described, hosts, _) = read.coverage
         let remote: [InstanceState.Window] = read.windows.filter { row in row.remote != nil && !described.contains(row.number) }
         let records: [WindowRecord] = remote.isEmpty ? [] : connection.windows()
@@ -231,13 +244,20 @@ extension ApplicationSession {
         locate(read)
         let roots: Set<AccessibilityElement.ID> = Set(snapshot.roots)
         let (contents, menuBars) = read.containers.partitioned { container in container.kind == .menuBar || container.kind == .statusItem }
-        let fresh = OrderedDictionary(contents.filter { container in root(of: container.locator).map(snapshot.full.contains) == true }.map { container in (container.ref, container) }) { first, _ in
-            first
+        let current: [Int: Container] = contents.keyed(by: \.ref)
+        let scope = { (container: Container) -> AccessibilityElement.ID? in
+            Swift.sequence(first: container) { held in held.parent.flatMap { parent in parent == held.ref ? nil : current[parent] ?? self.open[parent] } }.prefix(current.count + self.open.count + 1)
+                .firstNonNil { held in self.handleStore.located[held.ref].flatMap { element in snapshot.full.contains(element) ? element : nil } }
+                ?? self.root(of: container.locator).flatMap { root in snapshot.full.contains(root) ? root : nil }
         }
+        let fresh = OrderedDictionary(contents.filter { container in scope(container) != nil }.map { container in (container.ref, container) }) { first, _ in first }
         let opened: Set<Int> = Set(fresh.keys.filter { ref in open[ref] == nil })
+        let partial: Set<AccessibilityElement.ID> = Set(contents.filter(\.truncated).compactMap(scope))
+        sequence += fresh.values.contains { container in open[container.ref] != container } ? 1 : 0
         shut(
             open.values.filter { container in
-                container.kind != .menu && fresh[container.ref] == nil && root(of: container.locator).map { root in snapshot.full.contains(root) || !roots.contains(root) } != false
+                container.kind != .menu && fresh[container.ref] == nil
+                    && (scope(container).map { held in !partial.contains(held) } == true || root(of: container.locator).map { root in !roots.contains(root) } ?? true)
             })
         let answers: [(Int, InstanceEvent.Answer)?] = try fresh.values.filter { container in container.prompting && secured[container.ref] == nil }.map {
             container throws(AutomationError) -> (Int, InstanceEvent.Answer)? in
@@ -355,7 +375,8 @@ extension ApplicationSession {
             let read: InterfaceTree? = try (open[ref] ?? bars[ref]).flatMap { within throws(AutomationError) -> InterfaceTree? in
                 switch (within.kind, root(of: within.locator)) {
                 case (.menu, _): try tracked(within)
-                case (_, let root?): try merged(snapshot(of: application(), full: [root])).filter { container in container.locator.steps.starts(with: within.locator.steps) }
+                case (_, let root?):
+                    try merged(snapshot(of: application(), full: [handleStore.located[within.ref] ?? root])).filter { container in container.locator.steps.starts(with: within.locator.steps) }
                 case (_, nil): nil
                 }
             }

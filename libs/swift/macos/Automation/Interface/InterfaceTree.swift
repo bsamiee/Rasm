@@ -125,7 +125,7 @@ public struct InterfaceTree: Encodable, Sendable {
 
 extension InterfaceTree {
     init(
-        _ snapshot: AccessibilitySnapshot, sequence: Int, under: [AccessibilityElement.ID: Locator] = [:], locale: Locale = .autoupdatingCurrent, pointer: Pointer? = nil,
+        _ snapshot: AccessibilitySnapshot, sequence: Int, locale: Locale = .autoupdatingCurrent, pointer: Pointer? = nil,
         windowFrameTolerance: CGFloat = 2, ref intern: (Locator) -> Int
     ) {
         let read: [AccessibilityElement.ID: AccessibilityElement] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
@@ -156,6 +156,7 @@ extension InterfaceTree {
         let synthesized = Set(regions.flatMap { region in (region.hosted ? [] : [region.head.id]) + region.members.map(\.element.id) })
         let heads = Set(regions.map(\.head.id))
         let roots = OrderedSet(snapshot.roots.filter { root in held[root] != nil } + regions.compactMap { region in region.hosted ? nil : region.head.id })
+        let starts = roots.union(snapshot.full.filter { scope in held[scope] != nil }.sorted { first, second in first.rawValue < second.rawValue })
         let recognized: [AccessibilityElement.ID: RecognizedText] = Dictionary(
             regions.flatMap { region in region.members.compactMap { member in member.line.map { line in (member.element.id, line) } } }
         ) { first, _ in first }
@@ -171,7 +172,7 @@ extension InterfaceTree {
             return places.first { place in shown.windows(ofCount: place.words.count).contains { window in window.elementsEqual(place.words) } }?.url
         }
         let traversed: [(id: AccessibilityElement.ID, via: AccessibilityElement.ID?)] = Swift.sequence(
-            state: (pending: roots.reversed().map { root in (id: root, via: AccessibilityElement.ID?.none) }, seen: Set<AccessibilityElement.ID>())
+            state: (pending: starts.reversed().map { root in (id: root, via: AccessibilityElement.ID?.none) }, seen: Set<AccessibilityElement.ID>())
         ) { state -> (id: AccessibilityElement.ID, via: AccessibilityElement.ID?)?? in
             state.pending.popLast().map { next in
                 let fresh = state.seen.insert(next.id).inserted
@@ -183,7 +184,7 @@ extension InterfaceTree {
         }.compactMap(\.self)
         let parents: [AccessibilityElement.ID: AccessibilityElement.ID] = held.compactMapValues { element in element.values[.parent]?.element.flatMap { parent in held[parent]?.id } }.merging(
             traversed.compactMap { entry in entry.via.map { via in (entry.id, via) } }
-        ) { stated, _ in stated }
+        ) { stated, _ in stated }.filter { child, _ in snapshot.anchors[child] == nil }
         let ancestry = { (id: AccessibilityElement.ID) in Swift.sequence(first: id) { child in parents[child] }.prefix(held.count) }
         let kinds: [AccessibilityElement.ID: Container.Kind] = held.compactMapValues { element in element.containerKind(root: roots.contains(element.id), in: snapshot) }
         let lineage: [AccessibilityElement.ID: (owner: AccessibilityElement.ID?, inner: [AccessibilityElement.ID])] = held.mapValues { element in
@@ -206,7 +207,7 @@ extension InterfaceTree {
         let scopes: OrderedDictionary<AccessibilityElement.ID, (element: AccessibilityElement, kind: Container.Kind, locator: Locator, ref: Int)> = OrderedDictionary(
             uniqueKeysWithValues: scoped.map { element, kind in
                 let chain: [AccessibilityElement.ID] = owners(element.id).reversed()
-                let root: Locator? = chain.first.flatMap { root in under[root] }
+                let root: Locator? = chain.first.flatMap { root in snapshot.anchors[root]?.locator }
                 let locator = Locator(steps: (root?.steps ?? []) + chain.dropFirst(root == nil ? 0 : 1).compactMap { scope in steps[scope] })
                 return (element.id, (element: element, kind: kind, locator: locator, ref: intern(locator)))
             })
@@ -409,18 +410,18 @@ extension InterfaceTree {
                     row.onScreen && row.layer >= popUpLevel && abs(row.frame.width - rect.width) <= windowFrameTolerance && abs(row.frame.height - rect.height) <= windowFrameTolerance
                 }.min { first, second in first.frame.width * first.frame.height < second.frame.width * second.frame.height }
             }
-            let owning: CGWindowID? = owners(element.id).firstNonNil { scope in held[scope]?.window }
+            let owning: CGWindowID? = owners(element.id).firstNonNil { scope in held[scope]?.window ?? snapshot.anchors[scope]?.window }
             let window: CGWindowID? = kind == .menu ? enclosing?.number ?? owning : owning ?? enclosing?.number
             let row: InstanceState.Window? = window.flatMap { number in rows[number] }
-            let modal: Bool = element.flag(.modal) == true
+            let modal: Bool = element.flag(.modal) == true || kind == .sheet
             let button = { (attribute: NSAccessibility.Attribute) -> Int? in element.values[attribute]?.element.flatMap { id in refs[id] } }
             let buttons: [Int] = [NSAccessibility.Attribute.closeButton, .minimizeButton, .zoomButton, .fullScreenButton].compactMap(button)
             return Container(
-                ref: ref, locator: locator, kind: kind, title: named(element)?.text, help: element.text(.help), document: element.text(.document).flatMap(URL.init(string:)),
+                ref: ref, locator: locator, kind: kind, title: named(element)?.text ?? snapshot.anchors[element.id]?.title, help: element.text(.help), document: element.text(.document).flatMap(URL.init(string:)),
                 edited: element.values[.closeButton]?.element.flatMap { close in held[close]?.flag(.edited) }, fullScreen: element.flag(.fullScreen),
                 minimized: element.flag(.minimized) ?? row?.minimized, loaded: element.flag(.loaded), loadingProgress: element.values[.loadingProgress]?.number, window: window, frame: frame,
                 layer: row?.layer, closed: kind == .menu && frame == nil, modal: modal, prompting: modal && (kind.isPrompting || frame != nil), focused: focus(element),
-                parent: lineage[element.id]?.owner.flatMap { owner in refs[owner] }, default: button(.defaultButton), cancel: button(.cancelButton), close: button(.closeButton),
+                parent: lineage[element.id]?.owner.flatMap { owner in refs[owner] } ?? snapshot.anchors[element.id]?.parent, default: button(.defaultButton), cancel: button(.cancelButton), close: button(.closeButton),
                 windowButtons: buttons.isEmpty ? nil : buttons,
                 text: inner.filter { member in member.role == .staticText && member.worded && !claimed.contains(member.id) }.compactMap { member in member.text(.value) }, runs: runs(element),
                 truncated: truncated.contains(element.id) || inner.contains { member in truncated.contains(member.id) }, opaque: heads.contains(element.id) && kind != .menu,

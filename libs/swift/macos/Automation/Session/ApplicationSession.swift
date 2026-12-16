@@ -130,7 +130,7 @@ public actor ApplicationSession {
     }
 
     struct ReconciliationState {
-        var deferredNotifications: [AXUIElement: Set<NSAccessibility.Notification>] = [:]
+        var deferredNotifications: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] = [:]
         var reordered = false
         var lowered: Set<CGWindowID> = []
         var stepWindows: Set<CGWindowID> = []
@@ -139,6 +139,7 @@ public actor ApplicationSession {
         var notifiedWindows: OrderedDictionary<CGWindowID, AXUIElement> = [:]
         var scrolled: Set<AccessibilityElement.ID> = []
         var unanswered: ContinuousClock.Instant?
+        var walked: [AccessibilityElement.ID: ContinuousClock.Instant] = [:]
     }
 
     struct ArrangementState {
@@ -196,7 +197,7 @@ public actor ApplicationSession {
     var observer: Result<AXObserverSession, AutomationError>?
     let updates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     let windowUpdates = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
-    let pendingNotifications = Mutex<[NoticeElement: Set<NSAccessibility.Notification>]>([:])
+    let pendingNotifications = Mutex<[NoticeElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)]>([:])
     let announced = Mutex<[(text: String, priority: InstanceEvent.Change.Priority?)]>([])
     let notified = Dictionary(uniqueKeysWithValues: sessionNotifications.map { name in (name, Broadcast<Void>()) })
     let live = Broadcast<Message>()

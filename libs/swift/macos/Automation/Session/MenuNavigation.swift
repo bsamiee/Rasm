@@ -20,7 +20,6 @@ extension ApplicationSession {
         let container: Container?
         let activation: ActivationState?
         let keeping: Bool
-        let raised: Bool
     }
 
     private enum Move: Sendable {
@@ -62,9 +61,15 @@ extension ApplicationSession {
             let tree = InterfaceTree(
                 AccessibilitySnapshot(
                     elements: Array(elements.merging(framed.map { framed in [framed.id: framed] } ?? [:]) { _, framed in framed }.values), roots: [root.id], windows: windows(blocking: false),
-                    documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular, focused: nil, truncated: truncated, bars: [:], full: [root.id]), sequence: sequence,
-                under: opener.map { entry in [root.id: entry.control.opens.map { ref in handleStore.locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole))]
-                } ?? [:], windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
+                    documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular, focused: nil, truncated: truncated, bars: [:], full: [root.id],
+                    anchors: opener.map { entry in
+                        [
+                            root.id: (
+                                locator: entry.control.opens.map { ref in handleStore.locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole)),
+                                parent: entry.container, window: nil, title: entry.control.label?.text
+                            )
+                        ]
+                    } ?? [:]), sequence: sequence, windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
             locate(tree)
             _ = try tree.containers.map { container throws(AutomationError) in
                 let held: Container? = open.updateValue(container, forKey: container.ref)
@@ -94,11 +99,11 @@ extension ApplicationSession {
         _ body: ([Container]) async throws(AutomationError) -> Value
     ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         let process: pid_t = instance.process.pid
-        let front: RunningApplication? = try refs.isEmpty ? nil : RunningApplication.front
+        let front: RunningApplication? = try RunningApplication.front
         let presentedWindows = { [connection] () -> Set<CGWindowID> in
             Set(InstanceState.Window.listed(in: connection, of: process) { row in row.onScreen && row.layer < CGWindowLevelForKey(.popUpMenuWindow) }.map(\.number))
         }
-        let before: Set<CGWindowID>? = front.map { _ in presentedWindows() }
+        let before: Set<CGWindowID>? = front.flatMap { front in front.process.pid == process ? nil : presentedWindows() }
         let (levels, reached) = await reach(refs, by: opening, keeping: keeping, clock: clock)
         let containers: [Container] = levels.compactMap(\.container)
         let value: Result<Value, AutomationError> = await Result { () async throws(AutomationError) -> Value in
@@ -109,28 +114,35 @@ extension ApplicationSession {
         let appeared: Bool = before.map { held in !presentedWindows().isSubset(of: held) } ?? false
         let standing: Bool = kept || appeared || containers.contains { container in container.kind != .menu }
         let opened: Int? = kept && levels.last?.container?.kind == .menu ? nil : levels.first { level in level.container?.kind == .menu && level.activation != nil }?.container?.ref
-        let back: RunningApplication? = front.flatMap { front in standing || front.process.pid == process || !levels.contains(where: \.raised) ? nil : front }
+        let back: RunningApplication? = front.flatMap { front in standing || front.process.pid == process ? nil : front }
         let closed: Result<Int?, AutomationError> = await withTaskCancellationShield { await Result { () async throws(AutomationError) -> Int? in try await self.cancel(opened, clock: clock) } }
         let restoring: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
             await Result { () async throws(AutomationError) -> ActivationState? in
-                let activations = await self.messages()
                 let receding: RunningApplication? = try back.flatMap { back throws(AutomationError) in
                     try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? back : nil
                 }
-                return switch (receding, receding.flatMap { back in back.application.activate() ? back : nil }) {
-                case (nil, _): nil
-                case (_?, nil): .restored(back: false)
-                case (_?, _?):
+                let activations: AsyncStream<Message>? =
+                    switch receding {
+                    case .some: await self.messages()
+                    case nil: nil
+                    }
+                return switch (receding, activations, receding.flatMap { back in back.application.activate() ? back : nil }) {
+                case (nil, _, _), (_, nil, _): nil
+                case (_?, _?, nil): .restored(back: false)
+                case (_?, let activations?, _?):
                     try await self.next({ change in change[case: \.frontmost] == false ? ActivationState.restored(back: true) : nil }, in: activations, clock: clock) ?? .restored(back: false)
                 }
             }
         }
-        let restoration = AutomationError.joined([restoring[case: \.failure], closed[case: \.failure]])
-        let presented: Value = try value.mapError { failure in AutomationError.joined([failure, restoration]) ?? failure }.get()
+        let presented: Value = try value.mapError { failure in AutomationError.joined([failure, restoring[case: \.failure], closed[case: \.failure]]) ?? failure }.get()
         let shown: [ActivationState] = levels.compactMap(\.activation)
-        let fronted: pid_t? = try shown.isEmpty ? nil : AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess)
-        let stated: ActivationState? = (standing && !shown.isEmpty && front?.process.pid != process && fronted == process) || shown.contains(.foreground) ? .foreground : shown.first
-        return (presented, restoring[case: \.success].flatMap(\.self) ?? stated, restoration)
+        let fronted: pid_t? = try front.flatMap { front in front.process.pid == process ? nil : front }.flatMap { _ throws(AutomationError) in
+            try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess)
+        }
+        let raised: Bool = standing && fronted == process
+        let holding: AutomationError? = raised && appeared ? AutomationError(.frontKept(front?.localizedName)) : nil
+        let stated: ActivationState? = raised || shown.contains(.foreground) ? .foreground : shown.first
+        return (presented, restoring[case: \.success].flatMap(\.self) ?? stated, AutomationError.joined([restoring[case: \.failure], closed[case: \.failure], holding]))
     }
 
     private nonisolated func reach(
@@ -159,7 +171,7 @@ extension ApplicationSession {
 
     private func advance(_ move: Move, by opening: NSAccessibility.Action?, keeping: Bool, clock: some Clock<Duration>) async throws(AutomationError) -> [Level] {
         switch move {
-        case .held(let held): [Level(container: held, activation: nil, keeping: true, raised: false)]
+        case .held(let held): [Level(container: held, activation: nil, keeping: true)]
         case .unreachable(let failure): throw failure
         case .step(let ref, let index):
             switch opener(along: handleStore.locators[ref].steps, at: index, by: opening).map({ opener in
@@ -171,7 +183,7 @@ extension ApplicationSession {
                 case .some: []
                 case nil: throw AutomationError(.unansweredMayHaveRun)
                 }
-            case (_, let standing?)?: [Level(container: standing, activation: nil, keeping: false, raised: false)]
+            case (_, let standing?)?: [Level(container: standing, activation: nil, keeping: false)]
             case (let opener, nil)?: [try await popUp(opener.control, by: opener.action, terminal: opener.terminal, keeping: keeping, clock: clock)]
             }
         }
@@ -179,6 +191,14 @@ extension ApplicationSession {
 
     private func popUp(_ control: Control, by requested: NSAccessibility.Action, terminal: Bool, keeping: Bool, clock: some Clock<Duration>) async throws(AutomationError) -> Level {
         let element: AXUIElement = try await resolve(control.ref)
+        let barred: Bool = bars.values.contains { bar in bar.kind == .menuBar && control.locator.steps.starts(with: bar.locator.steps) }
+        let unopened: Container? = try (barred && !terminal && !instance.isActive ? element.elements(.children).first(where: { child in child.role == .menu }) : nil).flatMap { menu throws(AutomationError) in
+            try track(menu, openedBy: control)?.containers.first
+        }
+        switch unopened {
+        case let container?: return Level(container: container, activation: nil, keeping: false)
+        case nil: ()
+        }
         let shown: AccessibilityElement =
             switch read(element) {
             case (.success, let shown): shown
@@ -186,7 +206,7 @@ extension ApplicationSession {
             }
         let action: NSAccessibility.Action = terminal ? requested : [requested, .showMenu, .press].first { candidate in shown.actions.contains(candidate) } ?? requested
         let process: pid_t = instance.process.pid
-        let activating: RunningApplication? = try (bars.values.contains { bar in bar.kind == .menuBar && control.locator.steps.starts(with: bar.locator.steps) } && !instance.isActive ? instance : nil)
+        let activating: RunningApplication? = try (barred && !instance.isActive ? instance : nil)
             .flatMap { application throws(AutomationError) in try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) == process ? nil : application }
         switch activating {
         case let application?: _ = application.application.activate()
@@ -244,7 +264,7 @@ extension ApplicationSession {
                     }
                 }.get()
             }
-        return Level(container: container, activation: activation, keeping: keeping && terminal && container != nil, raised: activating != nil)
+        return Level(container: container, activation: activation, keeping: keeping && terminal && container != nil)
     }
 
     private func presented(by opener: Control, collapsed: Bool) throws(AutomationError) -> [Container] {

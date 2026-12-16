@@ -49,6 +49,7 @@ class InterfaceIndex extends Data.Class<{
     readonly snapshots: HashMap.HashMap<typeof Element.Ref.Type, { readonly sequence: number; readonly whole: boolean }>;
     readonly unvisited: HashMap.HashMap<typeof Element.Ref.Type, { readonly node: Extract<Node, { readonly live: true }>; readonly gone: Option.Option<readonly string[]> }>;
     readonly routes: HashMap.HashMap<typeof Element.Ref.Type, typeof InterfaceDescription.LocatorPath.Type>;
+    readonly filled: HashMap.HashMap<typeof Element.Ref.Type, number>;
 }> {
     static readonly Last = Last;
     static readonly Source = Source;
@@ -130,9 +131,9 @@ class InterfaceIndex extends Data.Class<{
     static readonly lastOf = (instance: Instance['instance']) => Server.Handle.use((handle) => handle.get(Last)).pipe(Effect.map(Option.filter((read: InterfaceIndex) => read.instance === instance)));
     static readonly read = (target: Current, scope: typeof Element.ReadScope.Type = APPLICATION) => Effect.map(scan(target, scope), ({ stated, held }) => Element.ReadScope.matchOrElse(scope, { application: () => held }, () => InterfaceIndex.narrow(held, stated.elements)));
     static readonly fill = Effect.fnUntraced(function* (target: Current) {
-        return yield* Effect.forEach(
+        const pages = yield* Effect.forEach(
             Option.toArray(yield* InterfaceIndex.lastOf(target.live.instance))
-                .flatMap((last) => walk(last).nodes.filter(({ element }) => !HashMap.has(last.unvisited, element.ref)))
+                .flatMap((last) => walk(last).nodes.filter(({ element }) => !HashMap.has(last.unvisited, element.ref) && !HashMap.get(last.filled, element.ref).pipe(Option.exists(Number.isGreaterThanOrEqualTo(last.tree.sequence)))))
                 .flatMap(({ element }) => Element.matchOrElse(element, { control: (collection) => Option.toArray(Option.liftPredicate(collection, ({ kind, total = 0 }) => kind === 'collection' && total > rows(collection))) }, Array.empty)),
             Effect.fnUntraced(function* ({ ref, total = 0 }) {
                 const page = yield* Effect.result(InterfaceIndex.read(target, { _tag: 'rows', ref, from: 0, count: Number.min(total, 200) }));
@@ -140,6 +141,13 @@ class InterfaceIndex extends Data.Class<{
             }),
             { concurrency: 4 },
         );
+        yield* Server.Handle.use((handle) =>
+            handle.update(
+                Last,
+                Option.map((held) => new InterfaceIndex({ ...held, filled: HashMap.setMany(held.filled, pages.filter(({ read }) => Result.isSuccess(read)).map(({ ref }) => [ref, held.tree.sequence] as const)) })),
+            ),
+        );
+        return pages;
     });
     static readonly reach = Effect.fnUntraced(function* (target: Current, at: number | string) {
         const held = yield* InterfaceIndex.lastOf(target.live.instance);
@@ -364,6 +372,7 @@ const reconcile = (
             HashMap.filter((_, ref) => !present.has(ref)),
         ),
         routes: HashMap.union(before.routes, routes),
+        filled: before.filled,
     });
 };
 const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof Element.ReadScope.Type) {
@@ -388,7 +397,7 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
     return {
         stated,
         held: yield* handle.modify(Last, (state) => {
-            const merged = reconcile(Option.filter(state, (prior) => prior.instance === live.instance).pipe(Option.getOrElse(() => new InterfaceIndex({ instance: live.instance, tree: { sequence: 0, elements: [] }, map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty() }))), {
+            const merged = reconcile(Option.filter(state, (prior) => prior.instance === live.instance).pipe(Option.getOrElse(() => new InterfaceIndex({ instance: live.instance, tree: { sequence: 0, elements: [] }, map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty(), filled: HashMap.empty() }))), {
                 stated,
                 cause: scope,
                 map,

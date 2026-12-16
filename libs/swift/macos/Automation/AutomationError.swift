@@ -51,6 +51,7 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
         case undelivered(routes: [ActionStep.StepOutcome.Attempt])
         case systemShortcut(KeyChord)
         case frontElsewhere(String?)
+        case frontKept(String?)
         case keyFocusElsewhere(String?)
         case covered(by: String?)
         case closedToCapture
@@ -92,6 +93,9 @@ public struct NearestContainer: Codable, CustomStringConvertible, Hashable, Send
             case .noBackingStore: "Bring the window onto an active display or Space before capturing it."
             case .frontElsewhere(let owner):
                 owner.map { name in "Bring the target application in front of \(name) before sending system input." } ?? "Bring the target application to the front before sending system input."
+            case .frontKept(let owner):
+                owner.map { name in "Close or answer the window the step opened, then bring \(name) back in front, as its window hides once the target leaves the front." }
+                    ?? "Close or answer the window the step opened before bringing another application in front, as its window hides once the target leaves the front."
             case .alreadyRunning: "Attach to the running instance or request a new instance when launching."
             case .notOnConsole: "Switch the macOS session back to the active console."
             case .screenLocked: "Unlock the macOS screen before running desktop automation."

@@ -33,6 +33,7 @@ struct AccessibilitySnapshot: Sendable {
     var recognized: [CGWindowID: [RecognizedText]] = [:]
     var runs: [AccessibilityElement.ID: [Control.Run]] = [:]
     var page: Page?
+    var anchors: [AccessibilityElement.ID: (locator: Locator, parent: Int?, window: CGWindowID?, title: String?)] = [:]
 
     var coverage: (described: Set<CGWindowID>, hosts: [CGWindowID: AccessibilityElement.ID], drawn: [(window: InstanceState.Window, popUp: Bool)]) {
         let read = Set(elements.map(\.id))

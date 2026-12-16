@@ -144,6 +144,13 @@ package struct AXParameterizedAttribute<Parameter, Value>: Sendable {
     }
 }
 
+package struct AXElementFacts: Sendable {
+    package let names: [NSAccessibility.Attribute]
+    package let actions: [NSAccessibility.Action]
+    package let descriptions: [NSAccessibility.Action: String]
+    package let window: CGWindowID?
+}
+
 package struct AXAttributeBatch: Sendable {
     package enum Observation: Sendable {
         case value(AttributeValue)
@@ -394,10 +401,10 @@ extension AXUIElement {
     }
 
     package func element(
-        _ id: AccessibilityElement.ID, reading attributes: (([NSAccessibility.Attribute], Set<NSAccessibility.Attribute>) -> AXAttributeBatch)? = nil,
+        _ id: AccessibilityElement.ID, known: AXElementFacts? = nil, reading attributes: (([NSAccessibility.Attribute], Set<NSAccessibility.Attribute>) -> AXAttributeBatch)? = nil,
         interning intern: (AXUIElement) -> AccessibilityElement.ID
-    ) -> (answer: AXError, element: AccessibilityElement) {
-        let listed = attributeNames()
+    ) -> (answer: AXError, element: AccessibilityElement, facts: AXElementFacts?) {
+        let listed = known.map { known in (answer: AXError.success, names: known.names) } ?? attributeNames()
         let sized: [NSAccessibility.Attribute] = listed.names.contains(.ariaPosInSet) && !listed.names.contains(.ariaSetSize) ? [.ariaSetSize] : []
         let requested = listed.names.filter { name in name != .rows } + sized
         let read: AXAttributeBatch =
@@ -406,8 +413,8 @@ extension AXUIElement {
             case let refused: AXAttributeBatch(answer: refused, slots: [])
             }
         let values = read.values
-        let performable = read.answer == .success ? actions() : (answer: read.answer, actions: [])
-        let described = actionDescriptions(for: performable.actions.filter { action in action.description == action.rawValue })
+        let performable = read.answer == .success ? known.map { known in (answer: AXError.success, actions: known.actions) } ?? actions() : (answer: read.answer, actions: [])
+        let described = known?.descriptions ?? actionDescriptions(for: performable.actions.filter { action in action.description == action.rawValue })
         let role = values[.role]?.text.map(NSAccessibility.Role.init(rawValue:))
         let writable: (answer: AXError, settable: Bool) =
             switch (role, values[.editableAncestor]) {
@@ -416,15 +423,20 @@ extension AXUIElement {
             }
         let rows: (answer: AXError, count: Int)? = read.answer == .success && listed.names.contains(.rows) ? valueCount(.rows) : nil
         let window: (answer: AXError, window: CGWindowID?) =
-            switch role {
-            case .window, .sheet, .drawer, .popover: drawingWindow
-            case _?, nil: (.success, nil)
+            switch (known, role) {
+            case (let known?, _): (.success, known.window)
+            case (nil, .window), (nil, .sheet), (nil, .drawer), (nil, .popover): drawingWindow
+            case (nil, _?), (nil, nil): (.success, nil)
             }
+        let answers: [AXError] = [listed.answer, read.answer, performable.answer, window.answer]
+        let settled: Bool = answers.allSatisfy { (answer: AXError) -> Bool in answer == AXError.success }
+        let facts: AXElementFacts? = settled ? AXElementFacts(names: listed.names, actions: performable.actions, descriptions: described, window: window.window) : nil
         return (
             read.answer,
             AccessibilityElement(
                 id: id, values: values, actions: performable.actions, window: window.window, descriptions: described, settable: writable.answer == .success ? writable.settable : nil,
-                rows: rows.flatMap { rows in rows.answer == .success ? rows.count : nil })
+                rows: rows.flatMap { rows in rows.answer == .success ? rows.count : nil }),
+            facts
         )
     }
 }

@@ -407,9 +407,7 @@ extension ActionStep {
             }
         ).map { closed throws(AutomationError) in try closed.get() }.compactMap(\.self)
         let attempt = { () async throws(AutomationError) in try await execute(on: session, environment: environment) }
-        let scoped =
-            try await closed.isEmpty
-            ? (value: attempt(), activation: nil, restored: nil) : session.presenting(closed, clock: environment.clock) { _ async throws(AutomationError) in try await attempt() }
+        let scoped = try await session.presenting(closed, clock: environment.clock) { _ async throws(AutomationError) in try await attempt() }
         return scoped.value.with { outcome in
             outcome.activation = scoped.activation ?? outcome.activation
             outcome.restored = AutomationError.joined([outcome.restored, scoped.restored])
@@ -508,7 +506,11 @@ extension ActionStep {
             case .key, .text, .modifiers:
                 switch Result(catching: { () throws(AutomationError) in
                     let application = AXUIElementCreateApplication(process)
-                    return try (application.elements(.focusedWindow).first?.drawingWindowID.flatMap { number in shown(number) ? number : nil }, application.elements(.focusedUIElement).first?.actualProcess)
+                    let held: AXUIElement? = try application.elements(.focusedUIElement).first
+                    let serving: pid_t? = held.flatMap { element in
+                        element.actualProcess.flatMap { actual in element.drawingWindowID.flatMap { number in session.connection.window(id: number)?.ownerPID } == actual ? actual : nil }
+                    }
+                    return try (application.elements(.focusedWindow).first?.drawingWindowID.flatMap { number in shown(number) ? number : nil }, serving)
                 }) {
                 case .success(let focus): focus
                 case .failure(let failure) where failure.reason.is(\.unanswered) || failure.reason.is(\.unansweredMayHaveRun): (nil, nil)
