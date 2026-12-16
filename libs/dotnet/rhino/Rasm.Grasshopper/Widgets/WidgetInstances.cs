@@ -105,7 +105,7 @@ internal sealed class WidgetInstances<TState>(IDocumentObject owner, int display
 
     // --- [PUBLICATION]
 
-    public override Unit Published(SolutionData result, Option<DisplayRules> rules) => ignore(Session.Start(Reconciled(result, rules).OnMainThread));
+    public override Unit Published(SolutionData result, Option<DisplayRules> rules) => ignore(Session.StartAsync(Reconciled(result, rules).OnMainThread));
 
     private IO<Unit> Reconciled(SolutionData result, Option<DisplayRules> rules)
         => from open in IO.lift(() => _scope.Value.Filter(_ => owner.State.CurrentId == result.Id))

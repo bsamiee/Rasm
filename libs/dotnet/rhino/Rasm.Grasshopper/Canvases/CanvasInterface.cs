@@ -138,7 +138,7 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
         => (HostEvent.Of<EventArgs>(handler => canvas.SizeChanged += handler, handler => canvas.SizeChanged -= handler).Signal
                 + HostEvent.Of<EventArgs>(handler => canvas.LocationChanged += handler, handler => canvas.LocationChanged -= handler).Signal
                 + Optional(Editor.Instance).Map(static editor => HostEvent.Of<EventArgs>(handler => editor.SizeChanged += handler, handler => editor.SizeChanged -= handler).Signal
-                    + HostEvent.Of<EventArgs>(handler => editor.LocationChanged += handler, handler => editor.LocationChanged -= handler).Signal).IfNone(HostEvent<Unit>.Empty))
+                    + HostEvent.Of<EventArgs>(handler => editor.LocationChanged += handler, handler => editor.LocationChanged -= handler).Signal).IfNone(HostEvent.Empty<Unit>()))
             .Within(_ => Covered, Delivery.Posted);
 
     private IO<Unit> Covered

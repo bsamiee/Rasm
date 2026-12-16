@@ -155,7 +155,7 @@ public sealed record Mounted(Eto.Forms.Control Content) {
     public IO<Unit> Listen { get; init; } = unitIO;
     public IO<Unit> Reread { get; init; } = unitIO;
     public IO<Unit> Reset { get; init; } = unitIO;
-    public HostEvent<Unit> Edited { get; init; } = HostEvent<Unit>.Empty;
+    public HostEvent<Unit> Edited { get; init; } = HostEvent.Empty<Unit>();
     public Func<RhinoDoc, IO<Unit>> Scripted { get; init; } = static _ => unitIO;
 
     public static Mounted Joined(Eto.Forms.Control stack, Seq<Mounted> parts)
@@ -225,7 +225,7 @@ public closed record CommitMode {
 }
 
 public sealed record RowRule(Func<RowScope, IO<bool>> Holds) {
-    public Func<RowScope, HostEvent<Unit>> Changed { get; init; } = static _ => HostEvent<Unit>.Empty;
+    public Func<RowScope, HostEvent<Unit>> Changed { get; init; } = static _ => HostEvent.Empty<Unit>();
 
     public static RowRule Over<T>(Func<RowScope, Preference<T>> store, Func<T, bool> holds) where T : notnull
         => new(scope => store(scope).Read.Map(holds)) { Changed = scope => HostEvent.Of(store(scope).State.Changed) };

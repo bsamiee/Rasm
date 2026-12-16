@@ -52,7 +52,7 @@ public sealed class SessionTests {
         TaskCompletionSource canceled = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         await RhinoHost.RunAsync(RhinoHost.Bound(IO.liftVAsync(async environment => {
-            Task<Fin<int>> running = Session.Start(IO.liftVAsync(async scope => {
+            Task<Fin<int>> running = Session.StartAsync(IO.liftVAsync(async scope => {
                 await using CancellationTokenRegistration registration = scope.Token.Register(() => canceled.TrySetResult());
                 entered.SetResult();
                 await released.Task.WaitAsync(TimeSpan.FromSeconds(10d), TimeProvider.System, environment.Token).ConfigureAwait(false);

@@ -18,7 +18,7 @@ public sealed class SessionTests {
         owned.Resources.Acquire(releases, static counter => counter.SwapIO(static count => count + 1).Map(unit));
         await (before ? cancellation.CancelAsync() : Task.CompletedTask);
 
-        Fin<Unit> result = await Session.Start(use(() => owned).Bind(_ => IO.liftAsync(async environment => {
+        Fin<Unit> result = await Session.StartAsync(use(() => owned).Bind(_ => IO.liftAsync(async environment => {
             Assert.False(before);
             await cancellation.CancelAsync().ConfigureAwait(false);
             return await Task.FromCanceled<Unit>(environment.Token).ConfigureAwait(false);

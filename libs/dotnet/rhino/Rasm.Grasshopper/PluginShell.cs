@@ -48,7 +48,7 @@ public static class PluginShell {
         GrasshopperDefinition definition = declared.IfFail(static () => new GrasshopperDefinition());
         return new(
             () => ignore(Session.Run(Harvested(host, body, declared)).IfFail(error => Session.Failed(error))),
-            () => ignore(Session.Start(Opened(definition).Scoped())),
+            () => ignore(Session.StartAsync(Opened(definition).Scoped())),
             definition.Icon.IfNone(() => Optional(AbstractIcon.FromResource(IconResource.Mark, body)).IfNone(() => StandardIcons.LetterDisc(host.Name))),
             [body]) {
             LicenceDescription = definition.Licence.Map(static licence => licence.Description).ValueUnsafe(),

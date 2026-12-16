@@ -49,7 +49,7 @@ public sealed class AttributesTests {
                 Assert.True(attributes.SetUserString("name", "original"));
                 return doc.Objects.AddPoint(Point3d.Origin, attributes);
             })
-            from result in IO.liftAsync(environment => Session.Start(ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [
+            from result in IO.liftAsync(environment => Session.StartAsync(ObjectEdits.Attributes(doc, new ObjectTarget.Ids([id]), static _ => [
                     Step.Of<ObjectAttributes>(static staged => staged.SetUserString("name", "mutated")),
                     Step.Of<ObjectAttributes>(static _ => false),
                 ]).Scoped(Some(environment))))

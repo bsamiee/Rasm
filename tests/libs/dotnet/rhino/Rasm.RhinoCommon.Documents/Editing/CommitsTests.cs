@@ -56,7 +56,7 @@ public sealed class CommitsTests {
             (from source in use(static environment => CancellationTokenSource.CreateLinkedTokenSource(environment.Token))
              from enabled in IO.lift(() => doc.Views.EnableRedraw(enable: true, redrawDocument: false, redrawLayers: false))
              from scope in use(() => EnvIO.New(token: source.Token))
-             from failure in IO.liftAsync(() => Session.Start(Commits.Commit(doc, "Canceled",
+             from failure in IO.liftAsync(() => Session.StartAsync(Commits.Commit(doc, "Canceled",
                  Layers.Table.Put(doc, Some<ComponentRef<Layer>>(new ComponentRef<Layer>.ByName("A")), []) >> RhinoHost.CancelBeforeResume(source),
                  new Redraw.Suppressed(Deferred: false, RepaintLayers: false)).Scoped(Some(scope))))
              from checkedState in IO.lift(() => {

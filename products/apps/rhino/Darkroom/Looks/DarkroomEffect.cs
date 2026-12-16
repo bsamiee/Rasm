@@ -33,7 +33,7 @@ internal sealed class DarkroomEffect : StackEffect<DarkroomEffect>, IDefined<Sta
                 new Guid(0x6affd2cd, 0x7fc8, 0x41fb, 0x8c, 0x42, 0x79, 0x67, 0x63, 0x65, 0x60, 0xb3), plugIn.Name, SnapShotsClient.RenderingCategory) {
             Document = new SnapshotRecord<RhinoDoc, EffectChain>(
                     TypeCode: 0x5244_5353u,
-                    Codec: DictionaryCodec<EffectChain>.Of(nameof(EffectChain), 6, EffectCatalog.Standard.Info),
+                    Codec: DictionaryCodec.Of<EffectChain>(nameof(EffectChain), 6, EffectCatalog.Standard.Info),
                     Read: static doc => EffectList.State<DarkroomEffect, EffectChain>(doc),
                     Write: static (doc, stack) => EffectList.Edit(doc, ListEdit.State<DarkroomEffect, EffectChain>(stack))),
         }))

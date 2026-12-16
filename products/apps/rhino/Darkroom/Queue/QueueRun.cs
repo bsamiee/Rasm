@@ -140,7 +140,7 @@ internal static partial class QueueRun {
                .Iter(found => Cautioned(logger, found.Reason.Message))))
            from accepted in IO.lift(findings.Accepted)
            from ran in target switch {
-               QueueTarget.Here => IO.lift(() => ignore(Session.Start(Worked(doc, job, settings)))),
+               QueueTarget.Here => IO.lift(() => ignore(Session.StartAsync(Worked(doc, job, settings)))),
                QueueTarget.JobFile { Folder: var folder, Stem: var stem } => job.Packed(doc, folder, stem).Map(static _ => unit),
                QueueTarget.OtherRhino other => HandedOver(doc, job, other, settings),
            }
@@ -171,7 +171,7 @@ internal static partial class QueueRun {
                WorkStatus.Leased => Some<ReleaseAction>(new ReleaseAction.Reclaim(None)),
                _ => None,
            }).Traverse(action => Release(settings, item.Id, action)).As()
-           from started in IO.lift(() => ignore(Session.Start(Belongs(doc, item.Data) switch {
+           from started in IO.lift(() => ignore(Session.StartAsync(Belongs(doc, item.Data) switch {
                true => Worked(doc, item.Data, settings),
                false => Opened(item.Data).Use(opened => Worked(opened, item.Data, settings)),
            })))
@@ -303,7 +303,7 @@ internal static partial class QueueRun {
 
     // --- [JOBS]
 
-    public static IO<Unit> Offered => IO.lift(static () => ignore(Session.Start(Offering)));
+    public static IO<Unit> Offered => IO.lift(static () => ignore(Session.StartAsync(Offering)));
 
     public static IO<Unit> Job(CommandRun run)
         => from keys in IO.lift((Variable(JobVariable), Variable(ParentVariable)).Apply(static (job, parent) => (Job: job, Parent: parent)).As())
@@ -322,7 +322,7 @@ internal static partial class QueueRun {
            from job in QueueJob.Read(path)
            from settings in Settings
            from link in IO.lift(static () => new TraceLink(ProcessEnvironment.Extract(Session.Activities.Map(static activities => activities.Name).ToOption()), ActivityKind.Consumer))
-           from started in IO.lift(() => ignore(Session.Start(
+           from started in IO.lift(() => ignore(Session.StartAsync(
                from exited in parent.Traverse(Exited).As()
                from worked in Opened(job).Use(doc => Worked(doc, job, settings))
                from quit in when(keyed.IsSome, RhinoProcess.Quit.OnMainThread).As()

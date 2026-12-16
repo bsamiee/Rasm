@@ -188,7 +188,7 @@ public sealed class SkinBody {
             select unit))));
 
     public void ShowChooseRecent()
-        => ignore(Session.Start(Chosen(_definition.ChooseRecent.IfNone(() =>
+        => ignore(Session.StartAsync(Chosen(_definition.ChooseRecent.IfNone(() =>
             from recent in _definition.Recent
             from chosen in new ValueDialog<string>(LocalText.Of("Open Recent")) {
                 Domain = new Domain<string>.Offered(recent.Map(static path => path.To())),

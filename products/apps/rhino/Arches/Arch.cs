@@ -108,7 +108,7 @@ internal sealed record Arch(ArchShape Shape, ArchSpan Span, double Rise, ArchFor
     // --- [DOCUMENTS]
 
     public static CustomObjectDefinition<Arch> Definition { get; } = new(
-        DictionaryCodec<Arch>.Json(nameof(Arch), version: 1),
+        DictionaryCodec.Json<Arch>(nameof(Arch), version: 1),
         static (conditions, arch) => new ArchGeometry().Run(conditions, arch).Bind(static made => made.Only),
         static (arch, motion) => FrameChange.Of(arch.Span.Frame, motion).MapFail(inner => Fault.Of(ArchReason.Degenerate, motion, inner: inner)).Bind(arch.Moved)) {
         Shell = static geometry => geometry switch {

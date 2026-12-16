@@ -48,7 +48,7 @@ internal sealed record RenderQueue(Seq<QueuedRender> Entries, OutputCapture Outp
 
     // --- [STATE]
 
-    private static readonly DictionaryCodec<RenderQueue> s_codec = DictionaryCodec<RenderQueue>.Json(nameof(RenderQueue), 1);
+    private static readonly DictionaryCodec<RenderQueue> s_codec = DictionaryCodec.Json<RenderQueue>(nameof(RenderQueue), 1);
     private static readonly Seq<(NamedTable Table, Func<string, RenderView> View)> s_named = [
         (NamedViews.Table, static name => new RenderView.Named(name)),
         (Snapshots.Table, static name => new RenderView.Snapshot(name)),

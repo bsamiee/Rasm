@@ -138,7 +138,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
     private HostEvent<PersistentSettingsSavedEventArgs> Saves
         => (Root, OwnedByRhino) switch {
             (_, true) => s_rhinoSaves,
-            (SettingsRoot.SkinNode, false) => HostEvent<PersistentSettingsSavedEventArgs>.Empty,
+            (SettingsRoot.SkinNode, false) => HostEvent.Empty<PersistentSettingsSavedEventArgs>(),
             (SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode, false) => new(
                 $"{Root}.{nameof(PlugIn.SettingsSaved)}",
                 deliver => IO.lift(() => Root.Owner).Bind(found => found.Match(

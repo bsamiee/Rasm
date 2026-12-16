@@ -135,7 +135,7 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title) : StockDialog<T>(T
            from chosen in StockDialog.Answered(() => Conversions.Present(
                Dialogs.ShowColorDialog(
                    StockDialog.Parent(owner), ref color.Value, true, Palette.ValueUnsafe(),
-                   Preview.Map(static preview => (Dialogs.OnColorChangedEvent)(shown => ignore(Session.Start(preview(Raised(shown)))))).ValueUnsafe()),
+                   Preview.Map(static preview => (Dialogs.OnColorChangedEvent)(shown => ignore(Session.StartAsync(preview(Raised(shown)))))).ValueUnsafe()),
                color.Value))
            select Raised(chosen);
 

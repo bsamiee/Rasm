@@ -54,7 +54,7 @@ public static class DisplayModes {
                 from owner in Owner
                 from moved in Reassigned(doc, toHashMap(spec.Successors.AsIterable().Map(pair => (Uuid.NewNameBased(owner, pair.Key), Id(owner, pair.Value)))))
                 select moved)).As()
-            from refreshed in spec.Refreshed.Fold(HostEvent<Unit>.Empty, static (all, next) => all + next).Within(_ => Reconcile(spec).Map(static _ => unit))
+            from refreshed in spec.Refreshed.Fold(HostEvent.Empty<Unit>(), static (all, next) => all + next).Within(_ => Reconcile(spec).Map(static _ => unit))
             select unit).Scoped();
 
     // --- [RECONCILIATION]

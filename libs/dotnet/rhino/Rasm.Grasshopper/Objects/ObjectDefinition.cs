@@ -53,7 +53,7 @@ public abstract record ObjectDefinition(Guid Id) {
                     from released in prior.Traverse(static held => IO.lift(held.Dispose)).As()
                     from fresh in IO.lift(() => Optional(args.NewDocument).Map(static _ => EnvIO.New(token: CancellationToken.None)))
                     from stored in scope.SwapIO(_ => fresh)
-                    from started in fresh.Traverse(scoped => IO.lift(() => ignore(Session.Start(Attached(owner).Scoped(Some(scoped)))))).As()
+                    from started in fresh.Traverse(scoped => IO.lift(() => ignore(Session.StartAsync(Attached(owner).Scoped(Some(scoped)))))).As()
                     select unit)
             select unit).Scoped()));
 }

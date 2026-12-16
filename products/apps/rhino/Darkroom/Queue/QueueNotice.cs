@@ -99,7 +99,7 @@ internal static partial class NoticeSender {
             _ => Notification.Severity.Info,
         }))
             .Return(action.Iter(held => (raised.ConfirmButtonTitle, raised.ButtonClicked) = (held.Caption, clicked => ignore(
-                Conversions.Present(clicked.ButtonClicked is ButtonType.Confirm, held.Run).Map(static run => Session.Start(run))))));
+                Conversions.Present(clicked.ButtonClicked is ButtonType.Confirm, held.Run).Map(static run => Session.StartAsync(run))))));
 
     private static IO<Unit> Sent(Uri server, string topic, QueueNotice notice, string description)
         => (from absolute in IO.lift(Fault.Unless(server.IsAbsoluteUri, DarkroomReason.Address, server))
