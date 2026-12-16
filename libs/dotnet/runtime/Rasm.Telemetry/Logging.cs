@@ -199,7 +199,7 @@ internal sealed partial class PlatformAtomicFileTarget : AtomicFileTarget {
 
         public static AppendStream At(string path) {
             using SafeFileHandle created = File.OpenHandle(path, FileMode.OpenOrCreate, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
-            return Open(path, flags: 0x0001 | 0x00000008 | 0x01000000) switch {
+            return Open(path, OpenFlags.WRONLY | OpenFlags.APPEND | OpenFlags.CLOEXEC) switch {
                 < 0 => throw new IOException($"{path}: {Marshal.GetPInvokeErrorMessage(Marshal.GetLastPInvokeError())}"),
                 var descriptor => new AppendStream(new SafeFileHandle(descriptor, ownsHandle: true)),
             };
@@ -214,8 +214,16 @@ internal sealed partial class PlatformAtomicFileTarget : AtomicFileTarget {
                 _ => throw new IOException("The log record could not be appended in full"),
             });
 
+        [Flags]
+        private enum OpenFlags {
+            RDONLY = 0,
+            WRONLY = 1,
+            APPEND = 1 << 3,
+            CLOEXEC = 1 << 24,
+        }
+
         [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        private static partial int Open(string path, int flags);
+        private static partial int Open(string path, OpenFlags flags);
 
         [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
         private static partial nint Appended(SafeFileHandle handle, ReadOnlySpan<byte> buffer, nuint count);

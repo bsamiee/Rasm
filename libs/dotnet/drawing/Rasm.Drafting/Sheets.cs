@@ -43,6 +43,7 @@ public sealed record DraftingConvention {
         LetteringStandard.AsmeY142, Terminator.Oblique, RevisionAlphabet.Asme, IsoZoneLetters,
         static (_, first, last) => Stepped(first, UnitsNet.Length.FromInches(1.5m), 1, (int)QuantityValue.Round((last - first) / UnitsNet.Length.FromInches(1.5m), MidpointRounding.ToPositiveInfinity) - 1));
 
+    [MethodShape]
     public static Fin<DraftingConvention> Validated(UnitsNet.Length binding, UnitsNet.Length border, bool rowsFromTop, bool columnsFromRight, LetteringStandard lettering, Terminator terminator, RevisionAlphabet revisions,
         string zoneLetters, Func<UnitsNet.Length, UnitsNet.Length, UnitsNet.Length, Seq<UnitsNet.Length>> divisions, Option<UnitsNet.Length> topRightZonesUpTo = default, Option<(UnitsNet.Length Reach, UnitsNet.Length TitleBlock)> centering = default)
         => (Fault.Unless(Seq(binding, border).ForAll(Measured) && topRightZonesUpTo.ForAll(Measured) && centering.ForAll(static held => Measured(held.Reach) && Measured(held.TitleBlock)),
@@ -57,8 +58,7 @@ public sealed record DraftingConvention {
     internal static bool Measured(UnitsNet.Length length) => QuantityValue.IsFinite(length.Value) && !QuantityValue.IsNegative(length.Value);
 }
 
-[RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial class SheetSize {
+public closed partial class SheetSize {
     private SheetSize((UnitsNet.Length Short, UnitsNet.Length Long) sides, DraftingConvention convention) => (Sides, Convention) = (sides, convention);
     public abstract string Name { get; }
     public (UnitsNet.Length Short, UnitsNet.Length Long) Sides { get; }
@@ -93,6 +93,7 @@ public abstract partial class SheetSize {
         private Custom(string name, (UnitsNet.Length Short, UnitsNet.Length Long) sides, DraftingConvention convention) : base(sides, convention) => Name = name;
         public override string Name { get; }
 
+        [MethodShape]
         public static Fin<Custom> Validated(string name, UnitsNet.Length width, UnitsNet.Length height, DraftingConvention convention) {
             string trimmed = name.Trim();
             return (Fault.Unless(trimmed.Length > 0, DraftingReason.Blank, name),
@@ -126,8 +127,7 @@ public sealed record ZoneGrid(Seq<UnitsNet.Length> Columns, Seq<UnitsNet.Length>
     }
 }
 
-[RegularUnion]
-public abstract partial record FrameMark {
+public closed record FrameMark {
     public sealed record Stroke(LineWeight Weight, Seq<(UnitsNet.Length X, UnitsNet.Length Y)> Points) : FrameMark;
 
     public sealed record Label(string Text, (UnitsNet.Length X, UnitsNet.Length Y) Center, UnitsNet.Length Height) : FrameMark;

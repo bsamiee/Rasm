@@ -47,8 +47,7 @@ public sealed partial class FieldRole {
     public int Compare(ReadOnlySpan<char> left, ReadOnlySpan<char> right) => Rank(left).CompareTo(Rank(right)) is var order and not 0 ? order : left.SequenceCompareTo(right);
 }
 
-[RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record NameLayout {
+public closed record NameLayout {
     internal abstract (int Kind, char Symbol) Order { get; }
     internal abstract string Compose(Seq<NameField> fields, HashMap<NameField, string> entries);
     internal abstract Option<Seq<System.Range>> Split(Seq<NameField> fields, string text);
@@ -144,6 +143,7 @@ public sealed record NamingStandard {
         new("view", FieldRole.Code, MinWidth: 3, MaxWidth: 3, Required: false, Upper + Lower),
     ]);
 
+    [MethodShape]
     public static Fin<NamingStandard> Validated(string name, NameLayout layout, Seq<NameField> fields)
         => (Fault.Unless(!string.IsNullOrWhiteSpace(name), DraftingReason.Blank, name),
          Fault.Unless(!fields.IsEmpty, DraftingReason.NoEntries, name),
@@ -182,6 +182,7 @@ public sealed record StandardName : IComparable<StandardName> {
             .Scan(toHashMap(Fields.Filter(static entry => entry.Field.Required)), static (prefix, entry) => prefix.Add(entry.Field, entry.Value))
             .Choose(fields => Validated(Standard, fields).ToOption()).Strict();
 
+    [MethodShape]
     public static Fin<StandardName> Validated(NamingStandard standard, HashMap<NameField, string> fields)
         => From(standard, standard.Layout.Compose(standard.Fields, fields)).ToOption().Filter(name => toHashMap(name.Fields) == fields)
             .Match<Fin<StandardName>>(Some: static name => name, None: () => Fault.Of(DraftingReason.NameBroken, fields));

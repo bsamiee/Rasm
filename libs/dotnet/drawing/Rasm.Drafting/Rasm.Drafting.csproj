@@ -8,11 +8,16 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" PrivateAssets="all" />
+    </ItemGroup>
+
     <ItemGroup Label="Functional Programming">
         <PackageReference Include="LanguageExt.Core" />
     </ItemGroup>
 
     <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="PolyType" />
         <PackageReference Include="Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 

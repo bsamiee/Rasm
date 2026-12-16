@@ -1,4 +1,3 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -11,7 +10,7 @@ namespace Rasm.Hosting;
 public closed partial record MachinePower {
     public sealed record Sleep : MachinePower;
 
-    public sealed record ShutDown(TimeSpan Delay) : MachinePower;
+    public sealed record ShutDown(NodaTime.Duration Delay) : MachinePower;
 
     // --- [ACTIONS]
 
@@ -20,7 +19,7 @@ public closed partial record MachinePower {
             Sleep => OperatingSystem.IsWindows()
                 ? Suspended
                 : Executed(OperatingSystem.IsMacOS() ? ["pmset", "sleepnow"] : ["systemctl", "suspend"]),
-            ShutDown { Delay: var delay } => IO.yieldFor(delay) >> Executed(
+            ShutDown { Delay: var delay } => IO.yieldFor(delay.ToTimeSpan()) >> Executed(
                 OperatingSystem.IsMacOS() ? ["osascript", "-e", """tell application "System Events" to shut down"""]
                 : OperatingSystem.IsWindows() ? ["shutdown", "/s", "/t", "0"]
                 : ["systemctl", "poweroff"]),
@@ -41,12 +40,12 @@ public closed partial record MachinePower {
         => (from process in use(Started(command))
             from exited in IO.liftAsync(environment => process.WaitForExitAsync(environment.Token).ToUnit())
             let code = process.ExitCode
-            from succeeded in guard<Error>(code is 0, () => Error.New(code, string.Join(' ', command)))
+            from succeeded in guard<Error>(code is 0, () => Fault.Of(HostingReason.Exited, (Command: string.Join(' ', command), Code: code)))
             select unit).Bracket();
 
     private static IO<Process> Started(Seq<string> command)
         => IO.lift(() => Optional(Process.Start(new ProcessStartInfo(command[0], command.Tail) { UseShellExecute = false, CreateNoWindow = true }))
-            .ToFin(Error.New(string.Join(' ', command))));
+            .ToFin(Fault.Of(HostingReason.Unstarted, string.Join(' ', command))));
 
     // --- [HOLDS]
 
@@ -54,7 +53,7 @@ public closed partial record MachinePower {
     private static IO<T> Asserted<T>(string reason, IO<T> body)
         => use(Assertion(reason), static assertion => IO.lift(() => IOPMAssertionRelease(assertion) switch {
             0 => Fin.Succ(unit),
-            var code => Error.New(code, nameof(IOPMAssertionRelease)),
+            var code => Fault.Of(HostingReason.Refused, code),
         }))
             .Bind(_ => body)
             .Bracket();
@@ -63,9 +62,9 @@ public closed partial record MachinePower {
     private static IO<uint> Assertion(string reason)
         => (from kind in Text("PreventUserIdleSystemSleep")
             from name in Text(reason)
-            from assertion in IO.lift(() => IOPMAssertionCreateWithName(kind, level: 255, name, out uint held) switch {
+            from assertion in IO.lift(() => IOPMAssertionCreateWithName(kind, IOPMAssertionLevel.On, name, out uint held) switch {
                 0 => Fin.Succ(held),
-                var code => Error.New(code, nameof(IOPMAssertionCreateWithName)),
+                var code => Fault.Of(HostingReason.Refused, code),
             })
             select assertion).Bracket();
 
@@ -73,7 +72,7 @@ public closed partial record MachinePower {
     private static IO<nint> Text(string text)
         => use(
             IO.lift(() => CFStringCreateWithCharacters(0, text, text.Length) switch {
-                0 => Fin.Fail<nint>(Error.New(nameof(CFStringCreateWithCharacters))),
+                0 => Fin.Fail<nint>(Fault.Of(HostingReason.Refused, text)),
                 var made => made,
             }),
             static made => IO.lift(() => CFRelease(made)));
@@ -81,19 +80,19 @@ public closed partial record MachinePower {
     [SupportedOSPlatform("windows")]
     private static IO<T> Requested<T>(string reason, IO<T> body)
         => (from text in use(IO.lift(() => Marshal.StringToHGlobalUni(reason)), static held => IO.lift(() => Marshal.FreeHGlobal(held)))
-            from request in use(IO.lift(() => PowerCreateRequest(new ReasonContext(Version: 0, Flags: 1, text))))
+            from request in use(IO.lift(() => PowerCreateRequest(new REASON_CONTEXT(Version: 0, POWER_REQUEST_CONTEXT.SIMPLE_STRING, text))))
             from created in IO.lift(() => request.IsInvalid switch {
-                true => Fin.Fail<Unit>(Failure),
+                true => Fin.Fail<Unit>(HostingReason.Refusal),
                 false => unit,
             })
             from held in use(
-                IO.lift(() => PowerSetRequest(request, SystemRequired) switch {
+                IO.lift(() => PowerSetRequest(request, POWER_REQUEST_TYPE.SystemRequired) switch {
                     true => Fin.Succ(request),
-                    false => Failure,
+                    false => HostingReason.Refusal,
                 }),
-                static set => IO.lift(() => PowerClearRequest(set, SystemRequired) switch {
+                static set => IO.lift(() => PowerClearRequest(set, POWER_REQUEST_TYPE.SystemRequired) switch {
                     true => Fin.Succ(unit),
-                    false => Failure,
+                    false => HostingReason.Refusal,
                 }))
             from value in body
             select value).Bracket();
@@ -102,16 +101,24 @@ public closed partial record MachinePower {
     private static IO<Unit> Suspended
         => IO.lift(static () => SetSuspendState(hibernate: false, force: false, disableWakeEvent: false) switch {
             true => Fin.Succ(unit),
-            false => Failure,
+            false => HostingReason.Refusal,
         });
-
-    private static Error Failure => Error.New(new Win32Exception(Marshal.GetLastPInvokeError()));
 
     // --- [NATIVES]
 
-    private const int SystemRequired = 1;
+    private enum IOPMAssertionLevel : uint {
+        On = 255,
+    }
 
-    private readonly record struct ReasonContext(uint Version, uint Flags, nint Reason);
+    private enum POWER_REQUEST_CONTEXT : uint {
+        SIMPLE_STRING = 1,
+    }
+
+    private enum POWER_REQUEST_TYPE {
+        SystemRequired = 1,
+    }
+
+    private readonly record struct REASON_CONTEXT(uint Version, POWER_REQUEST_CONTEXT Flags, nint SimpleReasonString);
 
     [LibraryImport("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", StringMarshalling = StringMarshalling.Utf16)]
     [SupportedOSPlatform("macos")]
@@ -123,7 +130,7 @@ public closed partial record MachinePower {
 
     [LibraryImport("/System/Library/Frameworks/IOKit.framework/IOKit")]
     [SupportedOSPlatform("macos")]
-    private static partial int IOPMAssertionCreateWithName(nint type, uint level, nint name, out uint assertion);
+    private static partial int IOPMAssertionCreateWithName(nint type, IOPMAssertionLevel level, nint name, out uint assertion);
 
     [LibraryImport("/System/Library/Frameworks/IOKit.framework/IOKit")]
     [SupportedOSPlatform("macos")]
@@ -131,17 +138,17 @@ public closed partial record MachinePower {
 
     [LibraryImport("kernel32", SetLastError = true)]
     [SupportedOSPlatform("windows")]
-    private static partial SafeFileHandle PowerCreateRequest(in ReasonContext context);
+    private static partial SafeFileHandle PowerCreateRequest(in REASON_CONTEXT context);
 
     [LibraryImport("kernel32", SetLastError = true)]
     [SupportedOSPlatform("windows")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool PowerSetRequest(SafeFileHandle request, int type);
+    private static partial bool PowerSetRequest(SafeFileHandle request, POWER_REQUEST_TYPE type);
 
     [LibraryImport("kernel32", SetLastError = true)]
     [SupportedOSPlatform("windows")]
     [return: MarshalAs(UnmanagedType.Bool)]
-    private static partial bool PowerClearRequest(SafeFileHandle request, int type);
+    private static partial bool PowerClearRequest(SafeFileHandle request, POWER_REQUEST_TYPE type);
 
     [LibraryImport("powrprof", SetLastError = true)]
     [SupportedOSPlatform("windows")]

@@ -16,9 +16,9 @@
       },
       "LanguageExt.Core": {
         "type": "Direct",
-        "requested": "[5.0.0-beta-78, )",
-        "resolved": "5.0.0-beta-78",
-        "contentHash": "amBmQqt8sHehM1IVPZQuM1W/uFhQh3cTHkHCAk3pZzZ1nBZ48fs8nyh1URHRj5d3eIwNr8htKg3BcFD26KA9xw=="
+        "requested": "[5.0.0-beta-78.1, )",
+        "resolved": "5.0.0-beta-78.1",
+        "contentHash": "fP3pMfrmoTRv4+hjgHLvQO1ScLDcq2DyL7WBEyE9Lnwjp/n5OvLCq+OB3vqAnJwGWhp2lJahFaNmZoebxMdFZQ=="
       },
       "Meziantou.Analyzer": {
         "type": "Direct",
@@ -184,9 +184,10 @@
       "rasm.drafting": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "NodaTime": "[3.3.7, )",
+          "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
@@ -195,7 +196,7 @@
       "rasm.telemetry.api": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.15, 11.0.0)",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -203,7 +204,7 @@
       "rasm.testing": {
         "type": "Project",
         "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.1, )",
           "Rasm.Telemetry.Api": "[0.1.0, )",
           "xunit.v3.assert": "[4.0.4, )",
           "xunit.v3.extensibility.core": "[4.0.4, )"
@@ -263,6 +264,12 @@
         "dependencies": {
           "Microsoft.Testing.Platform": "[2.5.3, 3.0.0)"
         }
+      },
+      "PolyType": {
+        "type": "CentralTransitive",
+        "requested": "[2.0.0-rc.4, )",
+        "resolved": "2.0.0-rc.4",
+        "contentHash": "HQ2hTrIyfDBywB2VfQ6byzSuLwYrQ1bS0Em50Nuut3CsIjhtidiWStG6TpJAWUtI+yOHDCianZBBewVZ3tDhZQ=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "CentralTransitive",

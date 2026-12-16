@@ -26,8 +26,7 @@ public sealed partial class RollSide {
     public int Sign { get; }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record Roll {
+public closed record Roll {
     public sealed record Line(int Arches) : Roll;
     public sealed record Circle(int Fixed, int Rolling, RollSide Side) : Roll {
         internal double Speed => (Fixed + (double)Side.Sign * Rolling) / Rolling;
@@ -44,8 +43,7 @@ public readonly record struct HarmonicTerm(int Frequency, Vector3D<double> Cosin
     }
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record AnalyticCurve {
+public closed record AnalyticCurve {
     private AnalyticCurve(Seq<double> joins) => Joins = joins;
     public Seq<double> Joins { get; }
     public abstract Vector3D<double> At(double t);
@@ -57,24 +55,24 @@ public abstract partial record AnalyticCurve {
         public double Arm { get; }
 
         public override Vector3D<double> At(double t)
-            => Planar(Roll.Switch(
-                (Radius: RollingRadius, Arm, Turn: t),
-                line: static (pen, _) => new Complex(pen.Radius * pen.Turn, pen.Radius) - pen.Arm * new Complex(double.Sin(pen.Turn), double.Cos(pen.Turn)),
-                circle: static (pen, circle) => Complex.FromPolarCoordinates(pen.Radius * circle.Speed, pen.Turn) - Complex.FromPolarCoordinates(circle.Side.Sign * pen.Arm, circle.Side.Sign * circle.Speed * pen.Turn)));
+            => Planar(Roll switch {
+                Roll.Line => new Complex(RollingRadius * t, RollingRadius) - Arm * new Complex(double.Sin(t), double.Cos(t)),
+                Roll.Circle circle => Complex.FromPolarCoordinates(RollingRadius * circle.Speed, t) - Complex.FromPolarCoordinates(circle.Side.Sign * Arm, circle.Side.Sign * circle.Speed * t),
+            });
 
         [MethodShape]
         public static Fin<Trochoid> Validated(Roll roll, double rollingRadius, double arm)
-            => (Fault.Unless(double.IsFinite(rollingRadius) && rollingRadius > 0d && double.IsFinite(arm) && arm >= 0d, GeometryReason.Range, (rollingRadius, arm)), roll.Switch(
-                arm == rollingRadius,
-                line: static (_, line) => Fault.Unless(line.Arches is >= 1 and < int.MaxValue, GeometryReason.Count, line.Arches).Map(_ => toSeq(Generate.LinearSpaced(line.Arches + 1, 0d, double.Tau * line.Arches))),
-                circle: static (rimmed, circle) =>
+            => (Fault.Unless(double.IsFinite(rollingRadius) && rollingRadius > 0d && double.IsFinite(arm) && arm >= 0d, GeometryReason.Range, (rollingRadius, arm)), roll switch {
+                Roll.Line line => Fault.Unless(line.Arches is >= 1 and < int.MaxValue, GeometryReason.Count, line.Arches).Map(_ => toSeq(Generate.LinearSpaced(line.Arches + 1, 0d, double.Tau * line.Arches))),
+                Roll.Circle circle =>
                     from valid in (Fault.Unless(circle.Fixed >= 1 && circle.Rolling >= 1, GeometryReason.Count, (circle.Fixed, circle.Rolling)),
-                         Fault.Unless(circle.Side == RollSide.Outside || (circle.Fixed != circle.Rolling && !(rimmed && circle.Fixed == 2L * circle.Rolling)), GeometryReason.Degenerate, (circle.Side, circle.Fixed, circle.Rolling)))
+                         Fault.Unless(circle.Side == RollSide.Outside || (circle.Fixed != circle.Rolling && !(arm == rollingRadius && circle.Fixed == 2L * circle.Rolling)), GeometryReason.Degenerate, (circle.Side, circle.Fixed, circle.Rolling)))
                             .Apply(static (_, _) => unit).As()
                     let gcd = Euclid.GreatestCommonDivisor(circle.Fixed, circle.Rolling)
                     let petals = circle.Fixed / gcd
                     from count in Fault.Unless(petals < int.MaxValue, GeometryReason.Count, (circle.Fixed, circle.Rolling))
-                    select toSeq(Generate.LinearSpaced((int)petals + 1, 0d, double.Tau * circle.Rolling / gcd))))
+                    select toSeq(Generate.LinearSpaced((int)petals + 1, 0d, double.Tau * circle.Rolling / gcd)),
+            })
                 .Apply((_, joins) => new Trochoid(roll, rollingRadius, arm, joins)).As();
     }
 

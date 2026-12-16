@@ -98,19 +98,16 @@ public sealed record MasonryRing {
             .Bind(_ => Line(Joints[0].At(start), Joints[^1].At(end), _sides.Span * thrust));
 
     public Fin<(Option<ThrustLine> Least, Option<ThrustLine> Greatest)> Range(CancellationToken token, Option<ThrustBand> band = default) {
-        using HighsLpSolver solver = Solver(Program((double)band.IfNone(ThrustBand.MiddleThird), slack: false));
-        return from least in Extreme(solver, HighsObjectiveSense.kMinimize, token)
+        using HighsLpSolver solver = Solver();
+        return from passed in Fault.Unless(solver.passLp(Program((double)band.IfNone(ThrustBand.MiddleThird), slack: false)) is not HighsStatus.kError, GeometryReason.Unsolved, Joints.Count)
+               from least in Extreme(solver, HighsObjectiveSense.kMinimize, token)
                from greatest in Extreme(solver, HighsObjectiveSense.kMaximize, token)
                select (least, greatest);
     }
 
     public Fin<double> SafetyFactor(CancellationToken token) {
-        using HighsLpSolver solver = Solver(Program(1d, slack: true));
-        return Try.lift(() => Brent.FindRootExpand(band =>
-                    (solver.passLp(Program(band, slack: true)), solver.run(token)) is (not HighsStatus.kError, not HighsStatus.kError) && solver.GetModelStatus() is HighsModelStatus.kOptimal
-                        ? solver.getObjectiveValue()
-                        : double.NaN,
-                0d, 1d, accuracy: 1e-7, maxExpandIteratons: 24))
+        using HighsLpSolver solver = Solver();
+        return Try.lift(() => Brent.FindRootExpand(band => Margin(solver, band, token), 0d, 1d, accuracy: 1e-7, maxExpandIteratons: 24))
             .Run()
             .MapFail(error => token.IsCancellationRequested ? Errors.Cancelled : Fault.Of(GeometryReason.Unstable, Joints.Count, inner: error))
             .Map(static root => root switch {
@@ -118,6 +115,22 @@ public sealed record MasonryRing {
                 _ => double.PositiveInfinity,
             });
     }
+
+    public static Fin<double> Critical(Func<double, Fin<MasonryRing>> family, ParameterSpan span, ThrustBand band, double accuracy, CancellationToken token) {
+        using HighsLpSolver solver = Solver();
+        Func<double, double> margin = at => family(at).Map(ring => ring.Margin(solver, (double)band, token)).IfFail(double.NaN);
+        return (Start: margin(span.Start), End: margin(span.End)) switch {
+            _ when token.IsCancellationRequested => Errors.Cancelled,
+            (_, not >= 0d) => Fault.Of(GeometryReason.Unstable, span),
+            ( >= 0d, _) => span.Start,
+            _ => Brent.TryFindRoot(margin, span.Start, span.End, accuracy, 100, out double root) ? root : Fault.Of(GeometryReason.Unsolved, span),
+        };
+    }
+
+    private double Margin(HighsLpSolver solver, double band, CancellationToken token)
+        => (solver.passLp(Program(band, slack: true)), solver.run(token)) is (not HighsStatus.kError, not HighsStatus.kError) && solver.GetModelStatus() is HighsModelStatus.kOptimal
+            ? solver.getObjectiveValue()
+            : double.NaN;
 
     private Fin<ThrustLine> Line(Complex start, Complex end, double horizontal)
         => Funicular.Carried(_loads, start, end, horizontal).Map(polygon => new ThrustLine(polygon, Crossings(polygon), _sides.Span * horizontal, Tolerance));
@@ -187,12 +200,11 @@ public sealed record MasonryRing {
         return joint.Intrados + joint.Span * ((moment + carried.Moment - ((joint.Intrados - _scale.Origin) / _scale.Length).Cross(total)) / (joint.Span / _scale.Length).Cross(total));
     }
 
-    private static HighsLpSolver Solver(HighsModel model) {
+    private static HighsLpSolver Solver() {
         HighsLpSolver solver = new();
         solver.setBoolOptionValue("output_flag", 0);
         solver.setStringOptionValue("presolve", "off");
         solver.setIntOptionValue("threads", 1);
-        solver.passLp(model);
         return solver;
     }
 }

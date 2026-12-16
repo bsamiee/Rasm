@@ -51,6 +51,13 @@ public readonly record struct CircularArc(Complex Center, Complex Start, double 
 
     public Complex Tangent(double t) => (At(t) - Center) * new Complex(0d, double.Sign(Sweep)) / Circle.Radius;
 
+    public Option<double> Parameter(Complex at, double tolerance)
+        => (Turn: (((at - Center) / (Start - Center)).Phase * double.Sign(Sweep) + double.Tau) % double.Tau, Reach: double.Abs(Sweep), Slip: tolerance / Circle.Radius) switch {
+            var (turn, _, slip) when double.Tau - turn <= slip => 0d,
+            var (turn, reach, slip) when turn <= reach + slip => double.Min(turn / reach, 1d),
+            _ => None,
+        };
+
     public Option<CircularArc> Offset(double distance)
         => (Circle.Radius - double.CopySign(distance, Sweep)) switch {
             > 0d and var radius => Some(this with { Start = Center + (Start - Center) * (radius / Circle.Radius) }),
@@ -58,8 +65,9 @@ public readonly record struct CircularArc(Complex Center, Complex Start, double 
         };
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record ArcTurn {
+public closed record ArcTurn {
+    public abstract Complex Center { get; init; }
+
     public sealed record To(Complex Center, Complex End) : ArcTurn;
 
     public sealed record Tangent(Complex Center) : ArcTurn;
@@ -117,12 +125,21 @@ public sealed partial class ArcChain {
 
     public ArcChain Reversed() => new(Arcs.Rev().Map(static arc => arc.Reversed()).Strict(), Tolerance);
 
-    public Complex At(double along) {
+    public Complex At(double along) => On(along) switch { (var arc, var t) => arc.At(t) };
+
+    public Complex Tangent(double along) => On(along) switch { (var arc, var t) => arc.Tangent(t) };
+
+    public Seq<double> Crossings(Complex through, Complex direction)
+        => Measured.Bind(row => row.Arc.Circle.Crossings(through, direction, Tolerance)
+            .Choose(at => row.Arc.Parameter(at, Tolerance))
+            .Map(t => (row.Before + t * row.Arc.Length) / Length)).Strict();
+
+    private Seq<(CircularArc Arc, double Before)> Measured => Arcs.Zip(Arcs.Scan(0d, static (sum, arc) => sum + arc.Length), static (arc, before) => (Arc: arc, Before: before));
+
+    private (CircularArc Arc, double T) On(double along) {
         double reach = along * Length;
-        (CircularArc arc, double before) = Arcs.Zip(Arcs.Scan(0d, static (sum, arc) => sum + arc.Length))
-            .Find(row => row.Second + row.First.Length >= reach)
-            .IfNone((Arcs[^1], Length - Arcs[^1].Length));
-        return arc.At(arc.Length switch {
+        (CircularArc arc, double before) = Measured.Find(row => row.Before + row.Arc.Length >= reach).IfNone(() => (Arcs[^1], Length - Arcs[^1].Length));
+        return (arc, arc.Length switch {
             > 0d and var span => (reach - before) / span,
             _ => 0d,
         });
@@ -144,13 +161,13 @@ public sealed partial class ArcChain {
             .As();
 
     public static Fin<ArcChain> About(Complex start, Seq<ArcTurn> turns, double tolerance)
-        => turns.Zip(turns.Tail.Map(static turn => Some(turn.Switch(to: static to => to.Center, tangent: static tangent => tangent.Center, reversed: static reversed => reversed.Center))).Add(None))
+        => turns.Zip(turns.Tail.Map(static turn => Some(turn.Center)).Add(None))
             .Map(static (pair, index) => (Turn: pair.First, Next: pair.Second, Index: index))
-            .FoldM((Arcs: Seq<CircularArc>(), At: start, Heading: Option<Complex>.None), (state, row) => row.Turn.Switch(
-                    (State: state, row.Next, row.Index, Tolerance: tolerance),
-                    to: static (held, to) => new CircularArc(to.Center, held.State.At, ((to.End - to.Center) / (held.State.At - to.Center)).Phase),
-                    tangent: static (held, tangent) => Struck(held.State.At, held.State.Heading, tangent.Center, held.Next, 1, held.Index, held.Tolerance),
-                    reversed: static (held, reversed) => Struck(held.State.At, held.State.Heading, reversed.Center, held.Next, -1, held.Index, held.Tolerance))
+            .FoldM((Arcs: Seq<CircularArc>(), At: start, Heading: Option<Complex>.None), (state, row) => (row.Turn switch {
+                    ArcTurn.To to => new CircularArc(to.Center, state.At, ((to.End - to.Center) / (state.At - to.Center)).Phase),
+                    ArcTurn.Tangent tangent => Struck(state.At, state.Heading, tangent.Center, row.Next, 1, row.Index, tolerance),
+                    ArcTurn.Reversed reversed => Struck(state.At, state.Heading, reversed.Center, row.Next, -1, row.Index, tolerance),
+                })
                 .Map(arc => (state.Arcs.Add(arc), arc.End, Some(arc.Tangent(1d)))))
             .As()
             .Bind(chain => Validated(chain.Arcs, tolerance));

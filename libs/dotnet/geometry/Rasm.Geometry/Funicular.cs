@@ -11,6 +11,13 @@ public readonly record struct Load(Complex At, Complex Force) {
     public static Fin<Load> Weight(double measure, Complex centroid, double density)
         => Fault.Unless(measure is >= 0d and < double.PositiveInfinity && density is >= 0d and < double.PositiveInfinity && Complex.IsFinite(centroid), GeometryReason.Range, (measure, centroid, density))
             .Map(_ => new Load(centroid, new Complex(0d, -measure * density)));
+
+    public static Fin<Load> Region(Seq<Complex> outline, double density) {
+        (double doubled, Complex moment) = outline.Zip(outline.Tail.Add(outline[0])).Fold((Doubled: 0d, Moment: Complex.Zero), static (held, side) => side.First.Cross(side.Second) switch {
+            var swept => (held.Doubled + swept, held.Moment + (side.First + side.Second) * swept),
+        });
+        return Weight(double.Abs(doubled) / 2d, moment / (3d * doubled), density);
+    }
 }
 
 public sealed record Funicular {

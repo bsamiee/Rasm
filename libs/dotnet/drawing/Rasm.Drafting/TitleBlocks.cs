@@ -25,6 +25,7 @@ public sealed partial class RevisionIndex {
     public RevisionAlphabet Alphabet { get; }
     public int Ordinal { get; }
 
+    [MethodShape]
     public static Fin<RevisionIndex> Validated(RevisionAlphabet alphabet, int ordinal)
         => Fault.Unless(ordinal >= 1 && ordinal <= alphabet.Count, DraftingReason.RevisionOrdinal, (ordinal, alphabet.Count)).Map(_ => new RevisionIndex(alphabet, ordinal));
 
@@ -43,27 +44,26 @@ public sealed partial class RevisionIndex {
         }).Reverse());
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record TitleValue {
-    public sealed record Text(string Value) : TitleValue;
-
-    public sealed record Revision(RevisionIndex Index) : TitleValue;
-
-    public sealed record Date(LocalDate Day) : TitleValue;
+public readonly union TitleValue(string, RevisionIndex, LocalDate) {
+    public string Text
+        => this switch {
+            string text => text,
+            RevisionIndex index => index.ToString(),
+            LocalDate day => LocalDatePattern.Iso.Format(day),
+        };
 }
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class TitleFormat {
-    public static readonly TitleFormat Text = new(static (_, text) => new TitleValue.Text(text));
-    public static readonly TitleFormat Revision = new(static (alphabet, text) => RevisionIndex.FromLetters(alphabet, text).Map(static TitleValue (index) => new TitleValue.Revision(index)));
-    public static readonly TitleFormat Date = new(static (_, text) => LocalDatePattern.Iso.Parse(text) is { Success: true } parsed ? new TitleValue.Date(parsed.Value) : Fault.Of(DraftingReason.IssueDate, text));
+    public static readonly TitleFormat Text = new(static (_, text) => (TitleValue)text);
+    public static readonly TitleFormat Revision = new(static (alphabet, text) => RevisionIndex.FromLetters(alphabet, text).Map(static TitleValue (index) => index));
+    public static readonly TitleFormat Date = new(static (_, text) => LocalDatePattern.Iso.Parse(text) is { Success: true } parsed ? (TitleValue)parsed.Value : Fault.Of(DraftingReason.IssueDate, text));
 
     [UseDelegateFromConstructor]
     public partial Fin<TitleValue> Parse(RevisionAlphabet alphabet, string text);
 }
 
-[RegularUnion(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial class TitleField {
+public closed partial class TitleField {
     private TitleField(bool mandatory, TitleFormat format) => (Mandatory, Format) = (mandatory, format);
     public abstract string Name { get; }
     public bool Mandatory { get; }
@@ -105,6 +105,7 @@ public abstract partial class TitleField {
         public static readonly Custom Client = new("Client", mandatory: false, TitleFormat.Text);
         public static readonly Custom Checker = new("Checker", mandatory: false, TitleFormat.Text);
 
+        [MethodShape]
         public static Fin<Custom> Validated(string name, bool mandatory, TitleFormat format) {
             string trimmed = name.Trim();
             return (Fault.Unless(trimmed.Length > 0, DraftingReason.Blank, name), Fault.Unless(!Iso7200.TryGet(trimmed, out _), DraftingReason.Repeated, name))
@@ -117,6 +118,7 @@ public sealed record TitleBlock {
     private TitleBlock(HashMap<TitleField, TitleValue> values) => Values = values;
     public HashMap<TitleField, TitleValue> Values { get; }
 
+    [MethodShape]
     public static Fin<TitleBlock> Validated(Seq<TitleField> fields, RevisionAlphabet alphabet, HashMap<TitleField, string> entries) {
         Seq<string> unknown = toSeq(entries.Keys.Except(fields)).Map(static field => field.Name);
         return (Fault.Unless(fields.ToHashSet().Count == fields.Count, DraftingReason.Repeated, fields.Map(static field => field.Name)),

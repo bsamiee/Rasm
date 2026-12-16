@@ -86,9 +86,9 @@ public sealed class TitleBlocksTests {
             (TitleField.Iso7200.RevisionIndex, "b"));
 
         TitleBlock block = TitleBlock.Validated(schema, RevisionAlphabet.Iso, validEntries).ThrowIfFail();
-        Assert.Equal(Some((TitleValue)new TitleValue.Text("Ground Floor Plan")), block.Values.Find(TitleField.Iso7200.Title));
-        Assert.Equal(Some((TitleValue)new TitleValue.Date(new LocalDate(2026, 4, 15))), block.Values.Find(TitleField.Iso7200.DateOfIssue));
-        Assert.Equal(Some((TitleValue)new TitleValue.Revision(RevisionIndex.FromLetters(RevisionAlphabet.Iso, "B").ThrowIfFail())), block.Values.Find(TitleField.Iso7200.RevisionIndex));
+        Assert.Equal(Some((TitleValue)"Ground Floor Plan"), block.Values.Find(TitleField.Iso7200.Title));
+        Assert.Equal(Some((TitleValue)new LocalDate(2026, 4, 15)), block.Values.Find(TitleField.Iso7200.DateOfIssue));
+        Assert.Equal(Some((TitleValue)RevisionIndex.FromLetters(RevisionAlphabet.Iso, "B").ThrowIfFail()), block.Values.Find(TitleField.Iso7200.RevisionIndex));
 
         Expect.FailedReason(
             TitleBlock.Validated(schema, RevisionAlphabet.Iso, HashMap<TitleField, string>((TitleField.Iso7200.Title, "   "), (TitleField.Iso7200.DateOfIssue, "2026-04-15"))),

@@ -21,6 +21,7 @@ public sealed partial class DrawingScale {
     public UnitsNet.Length ToModel(UnitsNet.Length paper) => paper / _value;
     public UnitsNet.Length ToPaper(UnitsNet.Length model) => model * _value;
 
+    [MethodShape]
     public static Fin<DrawingScale> Validated(QuantityValue ratio) => TryCreate(ratio, out DrawingScale? scale, out Fault<DraftingReason>? fault) ? scale : fault;
 
     public static Fin<DrawingScale> Parse(string text)
@@ -58,6 +59,7 @@ public sealed partial record ScaleSeries {
         Seq(60, 50, 40, 30, 20, 10).Map(static feet => UnitsNet.Length.FromInches(1) / UnitsNet.Length.FromFeet(feet)).Traverse(DrawingScale.Validated).As().ThrowIfFail(),
         static _ => UnitsNet.Length.FromInches(1), static member => member.ToModel(UnitsNet.Length.FromInches(1)));
 
+    [MethodShape]
     public static Fin<ScaleSeries> Validated(Seq<DrawingScale> members, Func<DrawingScale, Option<string>> notation)
         => Fault.Unless(!members.IsEmpty, DraftingReason.NoEntries, members.Count).Map(_ => new ScaleSeries(toSeq(members.Distinct()), notation));
 

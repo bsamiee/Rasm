@@ -48,8 +48,7 @@ public sealed partial class Combination {
     public partial Option<Bounds> Bounded(Seq<Option<Bounds>> operands);
 }
 
-[RegularUnion(ConversionFromValue = ConversionOperatorsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public abstract partial record ScalarField {
+public closed record ScalarField {
 
     // --- [EVALUATION]
 
@@ -197,7 +196,7 @@ public abstract partial record ScalarField {
     }
 }
 
-internal abstract record Cluster(Bounds Extent, double Steepness) {
+internal closed record Cluster(Bounds Extent, double Steepness) {
     private static readonly ImmutableArray<Func<Vector3D<double>, double>> s_axes = [static at => at.X, static at => at.Y, static at => at.Z];
 
     private double Floor(Vector3D<double> point) => Extent.Reach(point).Upper(default).Norm switch { 0d => double.NegativeInfinity, var away => Steepness * away };

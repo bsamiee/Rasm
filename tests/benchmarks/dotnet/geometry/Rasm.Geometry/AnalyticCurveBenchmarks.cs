@@ -38,13 +38,13 @@ public class AnalyticCurveBenchmarks {
         AnalyticCurve curve = Case.Curve().ThrowIfFail();
         _curve = curve;
         _parameters = [.. Generate.LinearSpaced(Samples, curve.Joins[0], curve.Joins[^1])];
-        Vector3D<double> start = curve.Switch(
-            trochoid: static arc => arc.Roll.Switch<Vector3D<double>>(
-                line: _ => new(0d, arc.RollingRadius - arc.Arm, 0d),
-                circle: roll => new(arc.RollingRadius * (roll.Fixed + (double)roll.Side.Sign * roll.Rolling) / roll.Rolling - roll.Side.Sign * arc.Arm, 0d, 0d)),
-            harmonic: static wave => wave.Terms.Fold(default(Vector3D<double>), static (sum, term) => sum + term.Cosine),
-            superformula: static shape => new(double.Pow(shape.Radii.A, shape.Exponents.N2 / shape.Exponents.N1), 0d, 0d),
-            intrinsic: static _ => default);
+        Vector3D<double> start = curve switch {
+            AnalyticCurve.Trochoid { Roll: Roll.Line } arc => new(0d, arc.RollingRadius - arc.Arm, 0d),
+            AnalyticCurve.Trochoid { Roll: Roll.Circle circle } arc => new(arc.RollingRadius * circle.Speed - circle.Side.Sign * arc.Arm, 0d, 0d),
+            AnalyticCurve.Harmonic wave => wave.Terms.Fold(default(Vector3D<double>), static (sum, term) => sum + term.Cosine),
+            AnalyticCurve.Superformula shape => new(double.Pow(shape.Radii.A, shape.Exponents.N2 / shape.Exponents.N1), 0d, 0d),
+            AnalyticCurve.Intrinsic => default,
+        };
         DigestValidator.RequireFiniteInRange(Case.Name, (curve.At(_parameters[0]) - start).Length(), 0d, 1e-10d);
         _expected = GeometryFixtures.Digest(Case.Name, At());
     }
