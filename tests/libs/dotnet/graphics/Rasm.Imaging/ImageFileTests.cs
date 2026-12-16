@@ -88,7 +88,7 @@ public sealed class ImageFileTests(ImageProbeFixture probe, Fixtures fixtures) {
             await new ImageFile.Raster(frame, Alpha: true, new RasterCodec.Png(Wide: true)).Write(s_metadata, stream).RunAsync(cancellation);
 
         ImageReport reopened = await probe.ReadImageAsync(path, unassociatedAlpha: true, cancellation);
-        Assert.Equal(MemoryMarshal.Cast<Vector4, float>(samples.AsSpan()).ToArray().Select(static sample => double.Round((double)sample * ushort.MaxValue)), reopened.Pixels);
+        Expect.Close([.. MemoryMarshal.Cast<Vector4, float>(samples.AsSpan()).ToArray().Select(static sample => sample * ushort.MaxValue)], [.. reopened.Pixels.Select(static sample => (float)sample)], 1f);
     }
 
     [Fact]

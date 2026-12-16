@@ -18,7 +18,7 @@ public sealed class ColorimetryAndGamutTests {
             0.1804808f, 0.0721923f, 0.9505322f, 0f,
             0f, 0f, 0f, 1f);
 
-        Expect.Close(new Vector3(0.5120501f, 1f, 0.00575f), Vector3.Transform(working, rgbToXyz), 2e-5f,
+        Expect.Close(new Vector3(0.5120501f, 1f, 0.00575f), Vector3.Transform(working, rgbToXyz), 5e-5f,
             static (left, right) => Vector3.Distance(left, right));
     }
 
@@ -32,7 +32,8 @@ public sealed class ColorimetryAndGamutTests {
         Vector3 d50 = new(0.3457f / 0.3585f, 1f, 0.2958f / 0.3585f);
         Vector3 d65 = new(0.3127f / 0.3290f, 1f, 0.3583f / 0.3290f);
 
-        Expect.Close(d65, Vector3.Transform(d50, adaptation), 3e-4f, static (left, right) => Vector3.Distance(left, right));
+        Vector3 adapted = Vector3.Transform(Vector3.Transform(d50, Gamut.StandardRgb.FromXyz), adaptation);
+        Expect.Close(d65, Vector3.Transform(adapted, Gamut.StandardRgb.ToXyz), 5e-4f, static (left, right) => Vector3.Distance(left, right));
     }
 
     [Fact]

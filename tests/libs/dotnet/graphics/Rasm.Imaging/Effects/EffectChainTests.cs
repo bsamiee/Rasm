@@ -364,7 +364,7 @@ public sealed class EffectChainTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public async Task GraphCachesLutByTimestampAndEvictsUnrequestedPaths() {
+    public async Task ALutIsReadAgainOnlyWhenItsTimeOrLengthChangesOrNoChainAskedForIt() {
         string file = await fixtures.PathAsync("curve.spi1d");
         DateTime first = new(2025, 1, 2, 3, 4, 5, DateTimeKind.Utc);
         string relative = Path.GetFileName(file);
@@ -377,11 +377,11 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         Assert.Equal([0.125f, 0.25f, 0.5f, 1f, 1f, 1f], ReadCurve(await loaded.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken), relative));
         WriteCurve(file, "0.25 0.5 0.75", first.AddMinutes(1));
         Assert.Equal([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(await loaded.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken), relative));
-        WriteCurve(file, "0.5 0.125 0.25", first.AddMinutes(1));
+        WriteCurve(file, "0.75 0.5 0.25", first.AddMinutes(1));
         Assert.Equal([0.25f, 0.5f, 0.75f, 1f, 1f, 1f], ReadCurve(await loaded.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken), relative));
 
         _ = await EffectChain.Empty.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken);
-        Assert.Equal([0.5f, 0.125f, 0.25f, 1f, 1f, 1f], ReadCurve(await loaded.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken), relative));
+        Assert.Equal([0.75f, 0.5f, 0.25f, 1f, 1f, 1f], ReadCurve(await loaded.Graph(input, context, files).RunAsync(TestContext.Current.CancellationToken), relative));
     }
 
     private static Seq<float> ReadCurve(EffectGraph graph, string path)
