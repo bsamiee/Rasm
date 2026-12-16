@@ -1,4 +1,5 @@
 using System.Numerics;
+using CommunityToolkit.HighPerformance;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue;
@@ -22,8 +23,8 @@ using Rasm.UI.Styling;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
+using SkiaSharp;
 using Wacton.Unicolour;
-using ImageSource = Rasm.UI.Media.ImageSource;
 
 namespace Darkroom.Interface;
 
@@ -39,8 +40,9 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public required Gamut Working { get; init; }
     public HashMap<Measurement, MeasuredValue> Measured { get; init; }
     public HashMap<Key, Transform> Sheets { get; init; }
-    public Content<ImageSource> Still { get; init; } = new Content<ImageSource>.Pending();
+    public Content<Rasm.UI.Media.ImageSource> Still { get; init; } = new Content<Rasm.UI.Media.ImageSource>.Pending();
     public Seq<double> Response { get; init; }
+    public Option<ColorAxis> Legend { get; init; }
 
     private Measurement Mean => new Measurement.Luminance(FrameStatistic.MeanColor, Working);
     private Measurement Spread => new Measurement.Percentiles(0.01f, 0.99f, Some(Working));
@@ -49,53 +51,34 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
 
     // --- [READINGS]
 
-    public Option<Fraction> Brightness
-        => Measured.Find(Mean).Bind(static value => value switch {
-            MeasuredValue.Statistic { Value: var mean } => Some(mean),
-            MeasuredValue.Levels or MeasuredValue.Stops or MeasuredValue.Counts or MeasuredValue.Clipped or MeasuredValue.Palette or MeasuredValue.Lighting or MeasuredValue.Patches or MeasuredValue.Comparison or MeasuredValue.Cct => None,
-        }).Map(mean => Fraction.Clamped(Vector3.Dot(Working.Luminance, mean.AsVector3())));
+    public Option<Fraction> Brightness => Found<MeasuredValue.Statistic>(Mean).Map(mean => Fraction.Clamped(Vector3.Dot(Working.Luminance, mean.Value.AsVector3())));
 
     public Option<double> Contrast
-        => Measured.Find(Spread).Bind(static value => value switch {
-            MeasuredValue.Levels { Low: > 0f and var low, High: var high } => Some((double)float.Log2(high / low)),
-            MeasuredValue.Levels or MeasuredValue.Statistic or MeasuredValue.Stops or MeasuredValue.Counts or MeasuredValue.Clipped or MeasuredValue.Palette or MeasuredValue.Lighting or MeasuredValue.Patches or MeasuredValue.Comparison or MeasuredValue.Cct => None,
+        => Found<MeasuredValue.Levels>(Spread).Bind(static levels => levels switch {
+            { Low: > 0f and var low, High: var high } => Some((double)float.Log2(high / low)),
+            _ => None,
         });
 
-    public Option<int> Clipped
-        => Measured.Find(Clipping).Bind(static value => value switch {
-            MeasuredValue.Clipped { Below: var below, Above: var above } => toSeq(below).Zip(toSeq(above)).Map(static pair => pair.First + pair.Second).Max(0) switch {
-                0 => None,
-                var most => Some(most),
-            },
-            MeasuredValue.Statistic or MeasuredValue.Levels or MeasuredValue.Stops or MeasuredValue.Counts or MeasuredValue.Palette or MeasuredValue.Lighting or MeasuredValue.Patches or MeasuredValue.Comparison or MeasuredValue.Cct => None,
-        });
+    public Option<Fraction> Clipped
+        => from clipped in Found<MeasuredValue.Clipped>(Clipping)
+           from frame in Frame
+           select Fraction.Clamped(clipped.Below.Zip(clipped.Above, static (below, above) => below + above).DefaultIfEmpty().Max() / ((float)frame.Extent.Width * frame.Extent.Height));
 
     public Option<Hue> Lit
-        => Measured.Find(Colors).Bind(static value => value switch {
-            MeasuredValue.Palette { Entries: var entries } => Some(entries),
-            MeasuredValue.Statistic or MeasuredValue.Levels or MeasuredValue.Stops or MeasuredValue.Counts or MeasuredValue.Clipped or MeasuredValue.Lighting or MeasuredValue.Patches or MeasuredValue.Comparison or MeasuredValue.Cct => None,
-        })
-        .Bind(entries => toSeq(entries.OrderByDescending(entry => Vector3.Dot(Working.Luminance, entry.Color))).Head)
-        .Map(brightest => new Unicolour(Working.Configuration, ColourSpace.RgbLinear, brightest.Color.X, brightest.Color.Y, brightest.Color.Z).Oklch)
-        .Filter(static oklch => oklch.C >= 0.04d)
-        .Map(static oklch => new Hue(oklch.H));
-
-    public Fin<ColorAxis> Legend(PictureTool.Stops stops)
-        => AxisRange.Validated(stops.Low, stops.High).Map(range => new ColorAxis(new Axis.Linear(range), ExposureLegend.Ramp(stops.Low, stops.High)));
+        => Found<MeasuredValue.Palette>(Colors)
+            .Bind(palette => toSeq(palette.Entries.OrderByDescending(entry => Vector3.Dot(Working.Luminance, entry.Color))).Head)
+            .Map(brightest => new Unicolour(Working.Configuration, ColourSpace.RgbLinear, brightest.Color.X, brightest.Color.Y, brightest.Color.Z).Oklch)
+            .Filter(static oklch => oklch.C >= 0.04d)
+            .Map(static oklch => new Hue(oklch.H));
 
     public View Drawn(ScopeKind scope)
         => scope.Scoped(Working)
-            .Bind(kind => Measured.Find(new Measurement.Scope(kind)).ToFin(Fault.Of(UIReason.Missing, kind)))
-            .Bind(static value => value switch {
-                MeasuredValue.Counts { Planes: var planes } => Fin.Succ(planes),
-                MeasuredValue.Statistic or MeasuredValue.Levels or MeasuredValue.Stops or MeasuredValue.Clipped or MeasuredValue.Palette or MeasuredValue.Lighting or MeasuredValue.Patches or MeasuredValue.Comparison or MeasuredValue.Cct => Fault.Of(UIReason.Missing, value),
-            })
-            .Match(
-                Succ: planes => new Chart(planes.Map(static (plane, index) => new Series(s_planes.At(index).IfNone(nameof(Scope)), plane.Height switch {
-                    1 => new Figure.Curve(new Samples(Flat(plane))),
-                    _ => (Figure)new Figure.Field(plane.Width, plane.Height, new Samples(Flat(plane))),
-                }))),
-                Fail: static error => (View)new View.Text(error.Message) { Role = TypeRole.Note });
+            .Bind(kind => Found<MeasuredValue.Counts>(new Measurement.Scope(kind)).ToFin(Fault.Of(UIReason.Missing, kind)))
+            .Bind(static counts => counts.Planes
+                .Map(static (plane, index) => Figured(plane).Map(figure => new Series(s_planes.At(index).IfNone(nameof(Scope)), figure)))
+                .Traverse(static series => series)
+                .As())
+            .Match(Succ: static series => (View)new Chart(series), Fail: static error => new View.Text(error.Message) { Role = TypeRole.Note });
 
     public Option<FrameSample> At(Spot spot)
         => Sheets.Find(spot.Region)
@@ -114,18 +97,15 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                 new Redraw.AllViews())
                 .Map(static _ => unit));
 
+    private Option<TValue> Found<TValue>(Measurement asked) where TValue : MeasuredValue => Measured.Find(asked).Bind(static value => value is TValue held ? Some(held) : None);
+
     private Seq<Measurement> Asks(DarkroomView shown)
         => Seq(Mean, Spread, Clipping, Colors)
-            + Levelled(shown) switch {
-                true => shown.Scope.Scoped(Working).Map(static kind => (Measurement)new Measurement.Scope(kind)).ToSeq(),
-                false => [],
-            };
-
-    private static bool Levelled(DarkroomView shown) => shown.Tool.Exists(static tool => tool is PictureTool.Stops { Levels: true });
+            + shown.Held<PictureTool.Stops>().Filter(static stops => stops.Levels).ToSeq().Bind(_ => shown.Scope.Scoped(Working).Map(static Measurement (kind) => new Measurement.Scope(kind)).ToSeq());
 
     // --- [SOURCES]
 
-    public static StateSource<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view) {
+    public static StateReading<PictureReading> Of(RhinoDoc doc, StateSource<DarkroomView> view) {
         Atom<Option<(object Key, GradedFrame Frame, ForkIO<Unit> Following)>> held = Atom(Option<(object Key, GradedFrame Frame, ForkIO<Unit> Following)>.None);
         Atom<HashMap<Measurement, MeasuredValue>> measured = Atom(HashMap<Measurement, MeasuredValue>());
         Conduit<Unit, Unit> arrived = Conduit.make(Buffer<Unit>.Newest(1));
@@ -134,6 +114,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from shown in view.Read.Map(static views => views.Head.IfNone(static () => new DarkroomView()))
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
             from run in DarkroomEffect.Definition.Run(Some(doc), stack)
+            let stops = shown.Held<PictureTool.Stops>()
             from wanted in shown.Entry.Match(
                 Some: entry => IO.pure(Some<object>(entry)),
                 None: static () => RenderSession.Latest(new Renderer.Current()).Map(static found => found.Map(static session => (object)session.Id)))
@@ -155,34 +136,27 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from values in measured.ValueIO
             from sheets in IO.lift(() => frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()))
             from still in (shown.Loupe, frame) switch {
-                (true, { IsSome: true } graded) => graded.Traverse(picture => IO.lift(() => new SkiaSharp.SKSizeI(picture.Extent.Width, picture.Extent.Height))
-                        .Bind(size => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => picture.Run(stack, extent)).Bind(texture => RenderPicture.Read(texture, size))))
+                (true, { IsSome: true } graded) => graded.Traverse(picture => picture.Run(stack, picture.Extent).Bind(texture => RenderPicture.Read(texture, new SKSizeI(picture.Extent.Width, picture.Extent.Height))))
                     .As()
-                    .Map(static image => image.Match(Some: static picture => (Content<ImageSource>)new Content<ImageSource>.Ready(new ImageSource.Still(picture)), None: static () => new Content<ImageSource>.Pending()))
-                    .Catch(static _ => true, static error => IO.pure<Content<ImageSource>>(new Content<ImageSource>.Failed(error))),
-                _ => IO.pure<Content<ImageSource>>(new Content<ImageSource>.Pending()),
+                    .Map(static image => image.Match(Some: static picture => (Content<Rasm.UI.Media.ImageSource>)new Content<Rasm.UI.Media.ImageSource>.Ready(new Rasm.UI.Media.ImageSource.Still(picture)), None: static () => new Content<Rasm.UI.Media.ImageSource>.Pending()))
+                    .Catch(static _ => true, static error => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Failed(error))),
+                _ => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Pending()),
             }
-            from response in Levelled(shown) switch {
-                true => Responded(run, stack, shown.Tool.Bind(static tool => tool switch {
-                    PictureTool.Stops stops => Some(stops),
-                    PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Frame => None,
-                }).IfNone(static () => new PictureTool.Stops())),
-                false => IO.pure(Seq<double>()),
-            }
-            select reading with { Measured = values, Sheets = sheets, Still = still, Response = response },
+            from response in stops.Filter(static held => held.Levels).Traverse(held => Responded(run, stack, held)).As()
+            from legend in stops.Traverse(held => new LegendChoice(held.Low, held.High).Ramp(stack)
+                .Bind(ramp => IO.lift(AxisRange.Validated(held.Low, held.High)).Map(range => new ColorAxis(new Axis.Linear(range), ramp)))).As()
+            select reading with { Measured = values, Sheets = sheets, Still = still, Response = response.IfNone([]), Legend = legend },
             Source.merge(
                 view.Changed, stacks.Changed, arrived.Source,
                 RenderingEvent.Events.Of<RenderingEvent.Finished>().In(doc).Signal.Source,
-                Viewports.ProjectionChanged.In(doc).Signal.Source),
-            static _ => unitIO);
+                Viewports.ProjectionChanged.In(doc).Signal.Source));
     }
 
     private static IO<Seq<double>> Responded(StackRun run, EffectChain stack, PictureTool.Stops stops)
-        => from formation in IO.lift(stack.Effects.Choose(static effect => effect is Effect<ImageFormation> held ? Some(held.State) : None).Head
-               .IfNone(ImageFormation.Default)
-               .View.Transform(run.Working, run.Display))
+        => from formation in IO.lift(() => stack.Effects.Choose(static effect => effect is Effect<ImageFormation> held ? Some(held.State) : None).Head.IfNone(ImageFormation.Default))
+           from view in IO.lift(formation.View.Transform(run.Working, formation.Shown(run.Display)))
            from extent in IO.lift(s_response)
-           from rendered in PassEncoder.Rendered(formation.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), stops.Low, stops.High, extent), new FramePixels(extent))
+           from rendered in PassEncoder.Rendered(view.Legend(new ColorEncoding(run.Working, new Transfer.Linear()), stops.Low, stops.High, extent), new FramePixels(extent))
            select toSeq(rendered.View.Span.GetRowSpan(0).ToArray()).Map(texel => (double)Vector3.Dot(run.Working.Luminance, texel.AsVector3())).Strict();
 
     private static HashMap<Key, Transform> Sheeted(RhinoDoc doc, Rectangle3d sheet)
@@ -207,9 +181,11 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             : None;
     }
 
-    private static ReadOnlyMemory<float> Flat(CommunityToolkit.HighPerformance.ReadOnlyMemory2D<float> plane) {
-        float[] copied = GC.AllocateUninitializedArray<float>(checked((int)plane.Length));
-        plane.Span.CopyTo(copied);
-        return copied;
-    }
+    private static Fin<Figure> Figured(ReadOnlyMemory2D<float> plane)
+        => plane.Height switch {
+            1 => new Figure.Curve(new Samples(Flat(plane))),
+            _ => Figure.Field.Validated(plane.Width, plane.Height, new Samples(Flat(plane))).Map(static Figure (field) => field),
+        };
+
+    private static ReadOnlyMemory<float> Flat(ReadOnlyMemory2D<float> plane) => plane.TryGetMemory(out ReadOnlyMemory<float> flat) ? flat : plane.ToArray().Cast<float>().ToArray();
 }

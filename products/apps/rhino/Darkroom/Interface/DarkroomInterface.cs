@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using Rasm.Data.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.UI;
 using Rasm.UI.Interfaces;
@@ -27,6 +28,7 @@ internal static class DarkroomInterface {
             Row.Of(static (DarkroomState room) => room.View.Loupe) with { Keys = Some<Shortcut>(new Shortcut.Held('z') { Modifiers = KeyModifiers.Option }) }],
         Hide = Some<Shortcut>(new Shortcut.Pressed('/')),
         Search = Some<Shortcut>(new Shortcut.Pressed('k') { Modifiers = KeyModifiers.Primary | KeyModifiers.Option }),
+        Dropped = Some<Func<DarkroomState, Seq<FileSystemInfo>, Fin<IO<Unit>>>>(static (room, files) => files.Traverse(static file => FilePath.From(file.FullName)).As().Bind(paths => room.Taking(paths))),
         Theme = Over,
     };
 
@@ -49,7 +51,7 @@ internal static class DarkroomInterface {
         };
 
     private static Tool<DarkroomState> Page(string name, Seq<Group<DarkroomState>> groups, params Seq<Command<DarkroomState>> actions)
-        => new(name, groups) { Icon = Icon.Embedded(s_icons, name).ToOption(), Actions = actions };
+        => new(name, groups) { Hue = static room => room.Picture.Lit, Icon = Icon.Embedded(s_icons, name).ToOption(), Actions = actions };
 }
 
 [Guid("4ec27339-5b71-4c7e-91f0-86a34cf050d3")]

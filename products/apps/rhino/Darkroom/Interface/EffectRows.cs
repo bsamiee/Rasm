@@ -18,7 +18,7 @@ internal sealed record EffectSettings(Option<DarkroomState> Room) : EffectReader
         => Room.Map(room => new Group<Effect>(
                 Row.Choose<Effect, Effect>("Steps", static held => held.Kind.Around(held, 5), static (_, step) => step) with {
                     Arrangement = new Arrangement.Frames(),
-                    Face = (_, step) => new Item<Effect>(EffectRows.Named(step.Kind)) {
+                    Face = (_, step) => new Item<Effect>(step.Kind.Name) {
                         Value = step.Kind.Main.Map(EffectRows.Valued),
                         Picture = Some<ItemPicture>(new ItemPicture.Live((room.Stack, step), size => RenderPicture.Of(room, room.Stack.Applied(new EffectEdit.Replace(step)), size))),
                     },
@@ -53,7 +53,7 @@ internal static class EffectRows {
         Row.Choose("Add effect", static (DarkroomState _) => EffectCatalog.Standard.Kinds, static (room, kind) =>
             room.Stack.Applied(new EffectEdit.Insert(kind.First with { Id = Guid.CreateVersion7() })).Map(stack => room with { Stack = stack, View = room.View with { Browser = false } })) with {
             Arrangement = new Arrangement.Gallery(),
-            Face = static (room, kind) => new Item<EffectKind>(Named(kind)) {
+            Face = static (room, kind) => new Item<EffectKind>(kind.Name) {
                 Section = kind.Family.Caption,
                 Icon = Icon.Embedded(typeof(EffectRows).Assembly, kind.Family.Caption).ToOption(),
                 Picture = Some<ItemPicture>(new ItemPicture.Live((room.Stack, kind.Id), size => RenderPicture.Of(room, room.Stack.Applied(new EffectEdit.Insert(kind.First)), size))),
@@ -79,9 +79,7 @@ internal static class EffectRows {
 
     // --- [ROWS]
 
-    internal static string Named(EffectKind kind) => StateShape.Worded(kind.Preset.IfNone(() => kind.StateType.Name));
-
-    internal static Field<Effect> Valued(Property<Effect> main) => StateShape.Of(main.GetType().GenericTypeArguments[1]).Read(new MainField(main));
+    internal static Field<Effect> Valued(Property<Effect> main) => main.Open(new MainField(main));
 
     private static Group<TState> Stage<TState>(EffectStage stage, Property<TState, Seq<Effect>> effects, Option<Field<TState>> selected, Func<TState, Option<DarkroomState>> room)
         where TState : notnull
@@ -92,7 +90,7 @@ internal static class EffectRows {
                 _ => EffectCatalog.Standard.Kinds.Filter(kind => kind.Stage == stage),
                 (state, kind) => effects.Read(state).ToFin(Fault.Of(DarkroomReason.Missing, stage))
                     .Bind(held => effects.Write.ToFin(Fault.Of(DarkroomReason.Missing, stage)).Bind(write => write(state, held.Add(kind.First with { Id = Guid.CreateVersion7() })))))),
-            Face = (state, effect) => new Item<Effect>(Named(effect.Kind)) {
+            Face = (state, effect) => new Item<Effect>(effect.Kind.Name) {
                 Icon = Icon.Embedded(typeof(EffectRows).Assembly, effect.Kind.Family.Caption).ToOption(),
                 On = Some(s_on),
                 Value = Some(effect.Kind.Main.Map(Valued).IfNone(s_mix)),
@@ -151,7 +149,7 @@ internal static class LookRows {
     public static IO<Unit> Named(DarkroomState room, Either<EffectChain, Effect> named)
         => from answer in DarkroomPanel.Asked(room.Document, new Question<Look>("Save look", named.Match(
                Left: static stack => (Look)new Look.Stack(Guid.CreateVersion7(), nameof(Look), LookPlace.Library, stack),
-               Right: static effect => new Look.Single(Guid.CreateVersion7(), EffectRows.Named(effect.Kind), LookPlace.Library, effect)), s_named) {
+               Right: static effect => new Look.Single(Guid.CreateVersion7(), effect.Kind.Name, LookPlace.Library, effect)), s_named) {
             Accept = Some(nameof(Save)),
         })
            from saved in answer.Traverse(look => LookLibrary.Of(room.Document).Write(new Commit<LookLibrary>(nameof(Save), library => library.Applied(new LookEdit.Saved(look))))).As()

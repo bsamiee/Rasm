@@ -73,12 +73,10 @@ internal static class RenderPicture {
 
     private static Fin<EffectChain> FalseColored(EffectChain stack)
         => stack.Effects.Choose(static effect => effect is Effect<ImageFormation> formation ? Some(formation) : None).Head.Match(
-            Some: formation => stack.Applied(new EffectEdit.Replace(formation with {
-                State = formation.State with { View = new ToneMapping.AgXFalseColor(formation.State.View is ToneMapping.AgXView { Look: var look } ? look : None) },
-            })),
+            Some: formation => stack.Applied(new EffectEdit.Replace(formation with { State = formation.State with { View = formation.State.View.FalseColored } })),
             None: () => EffectCatalog.Standard.Kinds.Choose(static kind => kind is EffectKind<ImageFormation> formation ? Some(formation) : None).Head
                 .ToFin(Fault.Of(RhinoReason.Missing, typeof(ImageFormation)))
-                .Bind(kind => stack.Applied(new EffectEdit.Insert(new Effect<ImageFormation>(kind.Id, kind, kind.State with { View = new ToneMapping.AgXFalseColor() })))));
+                .Bind(kind => stack.Applied(new EffectEdit.Insert(new Effect<ImageFormation>(kind.Id, kind, kind.State with { View = kind.State.View.FalseColored })))));
 
     private static unsafe Fin<SKImage> Copied(IMTLTexture texture, SKSizeI size) {
         SKImageInfo info = new(size.Width, size.Height, SKColorType.RgbaF32, SKAlphaType.Premul, SKColorSpace.CreateSrgb());

@@ -1,12 +1,11 @@
 using System.Drawing;
 using System.Numerics;
-using System.Text.Json;
 using Darkroom.Looks;
 using Darkroom.Queue;
+using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Render.Frames;
@@ -113,9 +112,13 @@ internal sealed record DarkroomView {
     public ScopeKind Scope { get; init; } = ScopeKind.Histogram;
     public Option<Guid> Effect { get; init; }
     public Option<Guid> Entry { get; init; }
+
+    public Option<TTool> Held<TTool>() where TTool : PictureTool => Tool.Bind(static tool => tool is TTool held ? Some(held) : None);
 }
 
 internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookLibrary Looks, RenderQueue Queue, RunReading Run, PictureReading Picture, DarkroomView View) {
+    private static readonly FileExtension s_look = FileExtension.Create(".json");
+    private static readonly StoreCodec<EffectChain> s_chain = EffectCatalog.Standard.Info;
 
     // --- [READINGS]
 
@@ -129,10 +132,7 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
     public PictureKind Shown
         => View.Plain switch {
             true => new PictureKind.Plain(),
-            false => View.Tool.Bind(static tool => tool switch {
-                PictureTool.Stops stops => Some<PictureKind>(new PictureKind.Stops(stops.Low, stops.High)),
-                PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Frame => None,
-            }).IfNone(static () => new PictureKind.Graded()),
+            false => View.Held<PictureTool.Stops>().Map(static PictureKind (stops) => new PictureKind.Stops(stops.Low, stops.High)).IfNone(static () => new PictureKind.Graded()),
         };
 
     public Option<SunWindow> Sun {
@@ -146,35 +146,26 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
         => this with {
             View = View with {
                 Tool = tool,
-                Region = tool.Bind(static held => held switch {
-                    PictureTool.Frame frame => Some(frame.Ratio),
-                    PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Stops => None,
-                })
-                    .Map(ratio => ratio.Area(Picture.Frame.Map(static frame => frame.Camera.Pixels).IfNone(Size.Empty))) || View.Region,
+                Region = (View with { Tool = tool }).Held<PictureTool.Frame>()
+                    .Map(frame => frame.Ratio.Area(Picture.Frame.Map(static graded => graded.Camera.Pixels).IfNone(Size.Empty))) || View.Region,
             },
         };
 
-    public IO<DarkroomState> Taking(Seq<FilePath> files)
-        => files.FoldM(this, static (room, file) =>
-            from extension in IO.lift(file.Extension.ToFin(Fault.Of(UIReason.Unfit, file)))
-            let named = extension.To()
-            from taken in room.Effect.Bind(effect => effect.Read(new FileSetting(file, named))).Match(
-                Some: effect => IO.lift(room.Stack.Applied(new EffectEdit.Replace(effect)).Map(stack => room with { Stack = stack })),
-                None: () => (toSeq(LutFormat.Items).Exists(format => string.Equals(format.Extension, named, StringComparison.OrdinalIgnoreCase)),
-                        string.Equals(named, ".json", StringComparison.OrdinalIgnoreCase)) switch {
-                            (true, _) => IO.lift(EffectCatalog.Standard.Kinds.Choose(static kind => kind is EffectKind<ColorLut> table ? Some(table) : None).Head
-                                .ToFin(Fault.Of(UIReason.Missing, typeof(ColorLut)))
-                                .Bind(kind => room.Stack.Applied(new EffectEdit.Insert(new Effect<ColorLut>(Guid.CreateVersion7(), kind, kind.State with { Lut = file.To() }))))
-                                .Map(stack => room with { Stack = stack })),
-                            (false, true) => use(() => File.OpenRead(file.To()))
-                                .Bind(stream => IO.liftAsync(env => JsonSerializer.DeserializeAsync(stream, EffectCatalog.Standard.Info, env.Token).AsTask()))
-                                .Bind(chain => IO.lift(Optional(chain).ToFin(Fault.Of(UIReason.Unreadable, file))
-                                    .Bind(read => LookLibrary.Validated(room.Looks.Looks.Add(new Look.Stack(Guid.CreateVersion7(), Path.GetFileNameWithoutExtension(file.To()), LookPlace.Document, read))))))
-                                .Map(looks => room with { Looks = looks })
-                                .Bracket(),
-                            (false, false) => IO.fail<DarkroomState>(Fault.Of(UIReason.Unfit, file)),
-                        })
-            select taken);
+    public Fin<IO<Unit>> Taking(Seq<FilePath> files) => files.Traverse(file => Took(file)).As().Map(static takes => takes.MapM(static take => take).Map(static _ => unit));
+
+    private Fin<IO<Unit>> Took(FilePath file)
+        => file.Extension.ToFin(Fault.Of(UIReason.Unfit, file)).Bind(extension => (
+                Effect.Bind(effect => effect.Read(new FileSetting(file, extension))).Map(static EffectEdit (effect) => new EffectEdit.Replace(effect))
+                || EffectCatalog.Standard.Kinds.Choose(kind => kind.First.Read(new FileSetting(file, extension))).Head
+                    .Map(static EffectEdit (effect) => new EffectEdit.Insert(effect with { Id = Guid.CreateVersion7() })))
+            .Map(edit => DarkroomEffect.Of(Document).Write(new Commit<EffectChain>(nameof(Taking), stack => stack.Applied(edit))))
+            .Match(
+                Some: static write => Fin.Succ(write),
+                None: () => extension == s_look
+                    ? Fin.Succ(FilePublication.Read(file, s_chain).Bind(read => LookLibrary.Of(Document).Write(new Commit<LookLibrary>(nameof(Taking), library =>
+                        read.ToFin(Fault.Of(UIReason.Unreadable, file)).Bind(stack => library.Applied(
+                            new LookEdit.Saved(new Look.Stack(Guid.CreateVersion7(), Path.GetFileNameWithoutExtension(file.To()), LookPlace.Document, stack))))))))
+                    : Fault.Of(UIReason.Unfit, file)));
 
     // --- [SOURCES]
 
@@ -182,9 +173,17 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
 
     private static StateSource<DarkroomState> Of(RhinoDoc doc, StateSource<DarkroomView> view)
         => StateSource.Join(
-            DarkroomEffect.Of(doc), LookLibrary.Of(doc), RenderQueue.Of(doc), QueueRun.Of(doc), PictureReading.Of(doc, view), view,
-            (stack, looks, queue, run, picture, shown) => new DarkroomState(doc, stack, looks, queue, run, picture, shown),
-            static room => (room.Stack, room.Looks, room.Queue, room.Run, room.Picture, room.View));
+            StateSource.Join(
+                StateSource.Join(
+                    DarkroomEffect.Of(doc), LookLibrary.Of(doc), RenderQueue.Of(doc), view,
+                    static (stack, looks, queue, shown) => (Stack: stack, Looks: looks, Queue: queue, View: shown),
+                    static parts => parts),
+                QueueRun.Reading.State(doc),
+                static (parts, run) => (Parts: parts, Run: run),
+                static held => held.Parts),
+            PictureReading.Of(doc, view),
+            (held, picture) => new DarkroomState(doc, held.Parts.Stack, held.Parts.Looks, held.Parts.Queue, held.Run, picture, held.Parts.View),
+            static room => (Parts: (room.Stack, room.Looks, room.Queue, room.View), room.Run));
 
     private static StateSource<DarkroomView> Moded(RhinoDoc doc, StateSource<DarkroomView> view, Atom<Option<(Guid Viewport, Guid Mode)>> replaced)
         => view with {
@@ -192,9 +191,9 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
                 from written in view.Write(commit)
                 from shown in view.Read
                 from held in replaced.ValueIO
-                from moded in (shown.Head.Bind(static next => next.Tool).Bind(static tool => tool switch {
-                    PictureTool.Compare { Against: CompareSide.Model { Mode: var mode } } => Some(mode),
-                    PictureTool.Compare or PictureTool.Light or PictureTool.Strip or PictureTool.Stops or PictureTool.Frame => None,
+                from moded in (shown.Head.Bind(static next => next.Held<PictureTool.Compare>()).Bind(static compare => compare.Against switch {
+                    CompareSide.Model { Mode: var mode } => Some(mode),
+                    CompareSide.Plain or CompareSide.Channel => None,
                 }), held) switch {
                     ( { IsSome: true } wanted, _) => Viewports.Edit(doc, new ViewportSet.One(new ViewportTarget.Active()), viewport =>
                             from kept in replaced.SwapIO(prior => prior || Some((viewport.Id, viewport.DisplayMode.Id)))
@@ -211,19 +210,19 @@ internal sealed record DarkroomState(RhinoDoc Document, EffectChain Stack, LookL
 
     private static Fin<Unit> Displayed(RhinoViewport viewport, Guid mode)
         => Optional(DisplayModeDescription.GetDisplayMode(mode)).ToFin(Fault.Of(UIReason.Missing, mode)).Map(found => ignore(viewport.DisplayMode = found));
+}
 
-    // --- [READERS]
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
-    private sealed record FileSetting(FilePath File, string Extension) : EffectReader<Option<Effect>> {
-        public override Option<Effect> Read<T>(Effect<T> effect)
-            => Property.Derived<T>()
-                .Choose(property => property switch {
-                    Property<T, Option<string>> path when path.Domain(effect.State) is Domain<Option<string>>.File { Rules.Kinds: var kinds }
-                        && kinds.Exists(kind => kind.Extensions.Exists(held => string.Equals(held, Extension, StringComparison.OrdinalIgnoreCase)))
-                        => path.Write.Bind(write => write(effect.State, Some(File.To())).ToOption()),
-                    _ => None,
-                })
-                .Head
-                .Map(state => (Effect)(effect with { State = state }));
-    }
+file sealed record FileSetting(FilePath File, FileExtension Extension) : EffectReader<Option<Effect>> {
+    public override Option<Effect> Read<T>(Effect<T> effect)
+        => Property.Derived<T>()
+            .Choose(property => property switch {
+                Property<T, Option<string>> path when path.Domain(effect.State) is Domain<Option<string>>.File { Rules.Kinds: var kinds }
+                    && kinds.Exists(kind => kind.Extensions.Exists(held => FileExtension.From(held).ToOption() == Some(Extension)))
+                    => path.Write.Bind(write => write(effect.State, Some(File.To())).ToOption()),
+                _ => None,
+            })
+            .Head
+            .Map(Effect (state) => effect with { State = state });
 }

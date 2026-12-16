@@ -29,8 +29,11 @@ internal static class DarkroomPanes {
 
     public static Pane<DarkroomState> Tiles { get; } = new("Tiles", new Place.Beside(),
         new(Row.Run<DarkroomState>("Render", static room => FinSucc(QueueRun.Act(room.Document, new RunAct.Now(room.Now)))) with { Emphasis = Emphasis.Primary }),
-        new(Tile(new PictureTool.Light(UnitPoint.Center)), Tile(new PictureTool.Strip(new TestStrip.Looks()))),
-        new(Tile(new PictureTool.Compare(s_upright, new CompareSide.Plain())), Tile(new PictureTool.Stops()), Tile(new PictureTool.Frame(FrameRatio.Whole))),
+        new(Tile(nameof(PictureTool.Light), new PictureTool.Light(UnitPoint.Center)), Tile(nameof(PictureTool.Strip), new PictureTool.Strip(new TestStrip.Looks()))),
+        new(
+            Tile(nameof(PictureTool.Compare), new PictureTool.Compare(s_upright, new CompareSide.Plain())),
+            Tile(nameof(PictureTool.Stops), new PictureTool.Stops()),
+            Tile(nameof(PictureTool.Frame), new PictureTool.Frame(FrameRatio.Whole))),
         new(Row.Run<DarkroomState>("Bare", static room => FinSucc(DarkroomPanel.Interface.Show(room.Document).Bind(static shown => shown.Session.Show(static state => state with { Hidden = true })))))) {
         Arrangement = new Arrangement.Icons(),
         Tier = Tier.Strip,
@@ -56,17 +59,19 @@ internal static class DarkroomPanes {
                 static (room, step) => room.Stack.Applied(new EffectEdit.Replace(step)).Map(stack => room with { Stack = stack })) with {
                 Shown = static room => room.Effect.IsSome,
                 Arrangement = new Arrangement.Frames { Height = s_frame },
-                Face = static (room, step) => new Item<Effect>(EffectRows.Named(step.Kind)) {
+                Face = static (room, step) => new Item<Effect>(step.Kind.Name) {
                     Value = step.Kind.Main.Map(EffectRows.Valued),
                     Picture = Some<ItemPicture>(new ItemPicture.Live((room.Stack, step), size => RenderPicture.Of(room, room.Stack.Applied(new EffectEdit.Replace(step)), size))),
                 },
             },
             LookRows.Save)) {
+        Tools = ["Picture"],
         Arrangement = new Arrangement.Frames { Height = s_frame },
         Tier = Tier.Strip,
     };
 
     public static Pane<DarkroomState> Views { get; } = new("Views", new Place.Floating(UnitPoint.Bottom) { Movable = true }, new Group<DarkroomState>(QueueRows.Entries)) {
+        Tools = ["Views"],
         Arrangement = new Arrangement.Frames { Height = s_frame },
         Tier = Tier.Strip,
     };
@@ -80,16 +85,15 @@ internal static class DarkroomPanes {
             Row.Of(static (DarkroomState room) => room.Picture.Brightness),
             Row.Of(static (DarkroomState room) => room.Picture.Contrast),
             Row.Of(static (DarkroomState room) => room.Picture.Clipped)) { Arrangement = new Arrangement.Line() }) {
-        Shown = static room => room.View.Tool.Exists(static tool => tool is PictureTool.Stops { Levels: true }),
+        Shown = static room => room.View.Held<PictureTool.Stops>().Exists(static stops => stops.Levels),
         Width = s_half,
     };
 
     public static Pane<DarkroomState> Legend { get; } = new("Legend", new Place.Floating(new UnitPoint(Fraction.MaxValue, Fraction.MinValue)) { Region = Region.Each },
-        new Group<DarkroomState>(Row.Show<DarkroomState>("Stops", static room => Stops(room)
-            .ToFin(Fault.Of(DarkroomReason.Missing, nameof(PictureTool.Stops)))
-            .Bind(room.Picture.Legend)
-            .Match(Succ: static axis => (View)new Rasm.UI.Plotting.Legend.Ramp(axis), Fail: static error => new View.Text(error.Message) { Role = TypeRole.Note })))) {
-        Shown = static room => Stops(room).IsSome,
+        new Group<DarkroomState>(new Display<DarkroomState>(static (room, _) => room.Picture.Legend.Map(static View (axis) => new Rasm.UI.Plotting.Legend.Ramp(axis))) {
+            Name = nameof(PictureTool.Stops),
+        })) {
+        Shown = static room => room.Picture.Legend.IsSome,
         Captured = true,
     };
 
@@ -102,7 +106,7 @@ internal static class DarkroomPanes {
                 .Bind(id => Optional(room.Document.Objects.FindId(id))).Map(static found => found.Name ?? found.ShortDescription(plural: false))),
             Row.At<DarkroomState, string>("Material", static (room, spot) => room.Picture.At(spot).Bind(static sample => sample.Material)
                 .Bind(id => Optional(room.Document.RenderMaterials.Find(id))).Map(static found => found.DisplayName)))) {
-        Shown = static room => Stops(room).IsSome,
+        Shown = static room => room.View.Held<PictureTool.Stops>().IsSome,
     };
 
     public static Pane<DarkroomState> Loupe { get; } = new("Loupe", new Place.Pointer(),
@@ -132,17 +136,11 @@ internal static class DarkroomPanes {
 
     // --- [ROWS]
 
-    private static Update<DarkroomState> Tile(PictureTool first)
-        => Row.Change(first.GetType().Name, (DarkroomState room) => room.Tooled(room.View.Tool.Exists(held => held.GetType() == first.GetType()) switch {
+    private static Update<DarkroomState> Tile<TTool>(string name, TTool first) where TTool : PictureTool
+        => Row.Change(name, (DarkroomState room) => room.Tooled(room.View.Held<TTool>().IsSome switch {
             true => None,
-            false => Some(first),
+            false => Some<PictureTool>(first),
         }));
-
-    private static Option<PictureTool.Stops> Stops(DarkroomState room)
-        => room.View.Tool.Bind(static tool => tool switch {
-            PictureTool.Stops stops => Some(stops),
-            PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Frame => None,
-        });
 
     private static Option<UnitRect> Lensed(Spot spot, int width, int height)
         => (Fraction.Validated(spot.Share.X - LoupeSpan / width / 2f), Fraction.Validated(spot.Share.Y - LoupeSpan / height / 2f),

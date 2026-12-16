@@ -57,9 +57,10 @@ internal static class QueueRows {
                "Hand over", new QueueTarget.JobFile(QueueTarget.Jobs(room.Queue.Output.Folder), room.Queue.Output.Stem), Group.Derived<QueueTarget>()) {
             Accept = Some("Hand over"),
         })
-           from marked in answer.Traverse(_ => unless(room.View.Marked.IsEmpty, RenderQueue.Of(room.Document).Write(new Commit<RenderQueue>("Hand over", queue =>
-               queue.Entries.Fold(queue, (held, entry) => held.Replaced(entry with { Active = room.View.Marked.Contains(entry.Id) }))))).As()).As()
-           from started in answer.Traverse(target => QueueRun.Act(room.Document, new RunAct.Start(target))).As()
+           from handed in answer.Traverse(target => unless(room.View.Marked.IsEmpty, RenderQueue.Of(room.Document).Write(new Commit<RenderQueue>("Hand over", queue =>
+                   queue with { Entries = queue.Entries.Map(entry => entry with { Active = room.View.Marked.Contains(entry.Id) }) })))
+               .As()
+               .Bind(_ => QueueRun.Act(room.Document, new RunAct.Start(target)))).As()
            select unit;
 
     private static Item<RenderFinding> Found(DarkroomState room, RenderFinding finding)

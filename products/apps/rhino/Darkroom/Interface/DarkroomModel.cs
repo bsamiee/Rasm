@@ -14,33 +14,26 @@ namespace Darkroom.Interface;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed record EffectHandles(WidgetState<DarkroomState> Room, Rectangle3d Sheet) : EffectReader<Widget> {
-    private static readonly Seq<Property<Effect, Vector2>> Places = [
-        Effect.Setting(static (Twirl state) => state.Center),
-        Effect.Setting(static (Bulge state) => state.Center),
-        Effect.Setting(static (WaveWarp state) => state.Center),
-        Effect.Setting(static (Kaleidoscope state) => state.Center),
-        Effect.Setting(static (PolarCoordinates state) => state.Center),
-        Property.Of(static (FlareSource.Point point) => point.At).Under<Effect>(
-            static effect => effect switch {
-                Effect<LensFlare> { State.Source: FlareSource.Point point } => Some(point),
-                Effect<LightRays> { State.Source: FlareSource.Point point } => Some(point),
-                _ => None,
-            },
-            static (effect, point) => effect switch {
-                Effect<LensFlare> flare => flare with { State = flare.State with { Source = point } },
-                Effect<LightRays> rays => rays with { State = rays.State with { Source = point } },
-                _ => effect,
-            })];
-
-    public override Widget Read<T>(Effect<T> effect) {
-        WidgetState<Effect> whole = Room.Under<Effect>(room => room.Stack.Find(effect.Id), static (room, held) => room.Stack.Applied(new EffectEdit.Replace(held)).Map(stack => room with { Stack = stack }));
-        return Sheet.Each(Room.Under<T>(
+    public override Widget Read<T>(Effect<T> effect)
+        => Sheet.Each(Room.Under<T>(
                     room => room.Stack.Find(effect.Id).Bind(static held => held is Effect<T> own ? Some(own.State) : None),
                     (room, state) => room.Stack.Applied(new EffectEdit.Replace(effect with { State = state })).Map(stack => room with { Stack = stack }))
                 .Derived
-                .Filter(static bound => bound is not Bound<Vector2>))
-            + Places.Map(place => whole.Of(place)).Filter(static bound => bound.Value.IsSome).Fold(Widget.Empty, (widget, bound) => widget + Sheet.Point(bound));
-    }
+            + Room.Under<FlareSource.Point>(
+                    room => room.Stack.Find(effect.Id).Bind(static held => held switch {
+                        Effect<LensFlare> { State.Source: FlareSource.Point point } => Some(point),
+                        Effect<LightRays> { State.Source: FlareSource.Point point } => Some(point),
+                        _ => None,
+                    }),
+                    (room, point) => room.Stack.Find(effect.Id).ToFin(Fault.Of(DarkroomReason.Missing, effect.Id))
+                        .Bind(held => held switch {
+                            Effect<LensFlare> flare => room.Stack.Applied(new EffectEdit.Replace(flare with { State = flare.State with { Source = point } })),
+                            Effect<LightRays> rays => room.Stack.Applied(new EffectEdit.Replace(rays with { State = rays.State with { Source = point } })),
+                            _ => Fault.Of(DarkroomReason.Missing, effect.Id),
+                        })
+                        .Map(stack => room with { Stack = stack }))
+                .Derived
+                .Filter(static bound => bound is Bound<Vector2> { Value.IsSome: true }));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -66,10 +59,7 @@ internal static class DarkroomModel {
 
     private static Widget Pictured(WidgetState<DarkroomState> room, GradedFrame frame)
         => new WidgetPart(new CameraPicture(frame.Camera, (room.Value.Stack, room.Value.Shown), RenderPicture.Shown(room.Value, frame, room.Value.Shown)))
-            + room.Value.View.Tool.Bind(static tool => tool switch {
-                PictureTool.Compare compare => Some(compare),
-                PictureTool.Light or PictureTool.Strip or PictureTool.Stops or PictureTool.Frame => None,
-            })
+            + room.Value.View.Held<PictureTool.Compare>()
                 .Map(compare => (compare.Against switch {
                     CompareSide.Plain => Some<PictureKind>(new PictureKind.Plain()),
                     CompareSide.Channel { Source: var channel } => Some<PictureKind>(new PictureKind.Channel(channel)),
@@ -80,10 +70,7 @@ internal static class DarkroomModel {
                     }))
                     .IfNone(Widget.Empty)
                     + frame.Camera.Sheet.Line(room.Under<PictureTool.Compare>(
-                            static state => state.View.Tool.Bind(static tool => tool switch {
-                                PictureTool.Compare held => Some(held),
-                                PictureTool.Light or PictureTool.Strip or PictureTool.Stops or PictureTool.Frame => None,
-                            }),
+                            static state => state.View.Held<PictureTool.Compare>(),
                             static (state, held) => state.Tooled(Some<PictureTool>(held)))
                         .Of(static held => held.Line)))
                 .IfNone(Widget.Empty)
@@ -93,11 +80,11 @@ internal static class DarkroomModel {
     private static Widget Banded(WidgetState<DarkroomState> room, GradedFrame frame, TestStrip bands) {
         Seq<(string Name, EffectChain Stack)> listed = (bands switch {
             TestStrip.Values { Effect: var id } => room.Value.Stack.Find(id)
-                .Map(effect => effect.Kind.Around(effect, 5).Map(step => (Name: EffectRows.Named(step.Kind), Stack: room.Value.Stack.Applied(new EffectEdit.Replace(step)))))
+                .Map(effect => effect.Kind.Around(effect, 5).Map(step => (Name: step.Kind.Name, Stack: room.Value.Stack.Applied(new EffectEdit.Replace(step)))))
                 .IfNone(Seq<(string Name, Fin<EffectChain> Stack)>()),
             TestStrip.Looks => room.Value.Looks.Looks.Map(look => (look.Name, Stack: look.On(room.Value.Stack))),
             TestStrip.Family { Of: var family } => EffectCatalog.Standard.Kinds.Filter(kind => kind.Family == family)
-                .Map(kind => (Name: EffectRows.Named(kind), Stack: room.Value.Stack.Applied(new EffectEdit.Insert(kind.First with { Id = Guid.CreateVersion7() })))),
+                .Map(kind => (Name: kind.Name, Stack: room.Value.Stack.Applied(new EffectEdit.Insert(kind.First with { Id = Guid.CreateVersion7() })))),
         })
             .Choose(static band => band.Stack.ToOption().Map(stack => (band.Name, Stack: stack)))
             .Strict();
@@ -114,13 +101,7 @@ internal static class DarkroomModel {
     private static Widget Gumball(WidgetState<DarkroomState> room, Rectangle3d sheet, UnitPoint at) {
         Point3d origin = sheet.Plane.PointAt(sheet.X.T0 + (float)at.X * sheet.X.Length, sheet.Y.T1 - (float)at.Y * sheet.Y.Length);
         double reach = double.Min(sheet.Width, sheet.Height) / 4d;
-        return sheet.Point(room.Under<PictureTool.Light>(
-                    static state => state.View.Tool.Bind(static tool => tool switch {
-                        PictureTool.Light held => Some(held),
-                        PictureTool.Strip or PictureTool.Compare or PictureTool.Stops or PictureTool.Frame => None,
-                    }),
-                    static (state, held) => PicturePicks.Moved(state, held.At))
-                .Of(static held => held.At))
+        return sheet.Point(room.Under<PictureTool.Light>(static state => state.View.Held<PictureTool.Light>(), static (state, held) => PicturePicks.Moved(state, held.At)).Of(static held => held.At))
             + PicturePicks.Arrows.Zip(Seq(sheet.Plane.XAxis, sheet.Plane.YAxis, sheet.Plane.ZAxis)).Fold(Widget.Empty, (widget, arrow) => widget + Handles.Along(
                 room.Under<Effect>(
                         state => state.Stack.Effects.Find(effect => effect.Kind.Id == arrow.First.Kind.Id) || Some(arrow.First.Kind.First),
@@ -129,14 +110,11 @@ internal static class DarkroomModel {
                                 None: () => new EffectEdit.Insert(effect)))
                             .Map(stack => state with { Stack = stack }))
                     .Of(arrow.First.Setting),
-                Left(new Ray3d(origin, arrow.Second * (reach / arrow.First.Span)))));
+                Right<Ray3d, Curve>(new LineCurve(origin - arrow.Second * reach / 2d, origin + arrow.Second * reach / 2d))));
     }
 
     private static Widget Framed(WidgetState<DarkroomState> room)
-        => room.Value.Picture.Frame.Bind(frame => room.Value.View.Tool.Bind(static tool => tool switch {
-            PictureTool.Frame held => Some(held),
-            PictureTool.Light or PictureTool.Strip or PictureTool.Compare or PictureTool.Stops => None,
-        }).Map(tool => (frame.Camera, Tool: tool)))
+        => room.Value.Picture.Frame.Bind(frame => room.Value.View.Held<PictureTool.Frame>().Map(tool => (frame.Camera, Tool: tool)))
             .Map(held => new Widget(toSeq(held.Camera.Sheet.ToPolyline()).Take(4).Map(corner => new WidgetPart(
                         new Primitive.Path(held.Camera.Pose.Frame.Origin, corner),
                         new Primitive.Label(Readout.Of($"{(Scalar)held.Camera.Pose.Frame.Origin.DistanceTo(corner)}"), corner)) { Role = WidgetRole.Guide }))
