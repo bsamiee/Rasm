@@ -7,6 +7,7 @@ internal import Files
 package import Foundation
 internal import Logging
 package import Processes
+internal import System
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -48,7 +49,7 @@ package actor DictionaryCache {
 
     private struct Definition: Equatable, Sendable {
         let installation: Installation
-        let resourceDates: [Date?]
+        let resourceDates: [Duration?]
         let running: ProcessInstance?
         let fallback: URL?
         let deadline: Duration?
@@ -86,9 +87,8 @@ package actor DictionaryCache {
             }
         }
         let resourceFiles = resources + [cache, fallbackDefinition].compactMap(\.self)
-        let dates = try resourceFiles.map { file throws(ApplicationError) -> Date? in
-            let date: Date?? = try ApplicationError.catching { try file.ifPresent { try file.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate } }
-            return date.flatMap(\.self)
+        let dates = try resourceFiles.map { file throws(ApplicationError) -> Duration? in
+            try ApplicationError.catching { try file.ifPresent { try Duration(file.filePath.stat().st_mtim) } }
         }
         let definition = Definition(installation: installation, resourceDates: dates, running: running, fallback: fallbackDefinition, deadline: effectiveDeadline)
         let dynamic = installation.scriptingDefinitionIsDynamic

@@ -31,7 +31,7 @@ extension Installation {
 }
 
 private struct Held: Sendable {
-    let stamp: [Date?]?
+    let stamp: [Duration]?
     let read: Result<Installation, ApplicationError>
 }
 
@@ -158,10 +158,7 @@ extension Installation {
                     let stamp = Result { () throws(ApplicationError) in
                         try ApplicationError.catching {
                             try bundle.ifPresent {
-                                try [
-                                    bundle.resourceValues(forKeys: [.attributeModificationDateKey]).attributeModificationDate,
-                                    infoPlist(in: bundle).resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                                ]
+                                try [Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)]
                             }
                         }
                     }
