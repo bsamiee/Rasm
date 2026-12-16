@@ -57,18 +57,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         if let Some(binding) = expr.res_local_id()
             && let Some(locals) = cx.enclosing_body.and_then(|body| self.locals.get_mut(&body))
             && let IndexEntry::Occupied(candidate) = locals.entry(binding)
-            && !get_parent_expr(cx, expr).is_some_and(|parent| {
-                let (receiver, call) = match parent.kind {
-                    ExprKind::AddrOf(..) => (parent, get_parent_expr(cx, parent)),
-                    _ => (expr, Some(parent)),
-                };
-                call.is_some_and(|call| {
-                    matches!(call.kind, ExprKind::MethodCall(_, owner, arguments, _) | ExprKind::Call(_, [owner, arguments @ ..])
-                        if owner.hir_id == receiver.hir_id
-                        && !expanded_externally(cx, call.span)
-                        && fn_def_id(cx, call).and_then(|operation| self.operations.get(&operation)).is_some_and(|&replacement| !replacement || !is_local_used(cx, arguments, binding)))
+            && !get_parent_expr(cx, expr)
+                .and_then(|parent| match parent.kind {
+                    ExprKind::AddrOf(..) => Some((parent, get_parent_expr(cx, parent)?)),
+                    _ => Some((expr, parent)),
                 })
-            })
+                .and_then(|(receiver, call)| match call.kind {
+                    ExprKind::MethodCall(_, owner, arguments, _) | ExprKind::Call(_, [owner, arguments @ ..]) if owner.hir_id == receiver.hir_id && !expanded_externally(cx, call.span) =>
+                        Some((arguments, *self.operations.get(&fn_def_id(cx, call)?)?)),
+                    _ => None,
+                })
+                .is_some_and(|(arguments, replacement)| !replacement || !is_local_used(cx, arguments, binding))
         {
             candidate.swap_remove();
         }

@@ -4,22 +4,23 @@ use core::{iter, mem};
 use clippy_utils::macros::root_macro_call_first_node;
 use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::ty::{same_type_modulo_regions, ty_from_hir_ty};
-use clippy_utils::visitors::{for_each_expr, for_each_expr_without_closures};
+use clippy_utils::visitors::for_each_expr;
 use clippy_utils::{desugar_await, expr_or_init, find_binding_init, fn_def_id, get_expr_use_site, get_parent_expr, is_test_function, peel_blocks, sym};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::{FxHashMap, FxIndexMap};
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor};
-use rustc_hir::{AmbigArg, Body, ClosureKind, CoroutineKind, CoroutineSource, Expr, ExprKind, FnRetTy, HirId, ImplItem, ImplItemKind, Item, ItemKind, MatchSource, Node, TraitItem, TyKind};
+use rustc_hir::{AmbigArg, Arm, Body, ClosureKind, CoroutineKind, CoroutineSource, Expr, ExprKind, FnRetTy, HirId, ImplItem, ImplItemKind, Item, ItemKind, MatchSource, Node, TraitItem, TyKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::print::with_forced_trimmed_paths;
-use rustc_middle::ty::{self, Binder, CallerBoundsIterator as _, Clause, GenericArg, Ty, TypeVisitableExt as _};
+use rustc_middle::ty::{self, GenericArg, GenericArgs, Ty, TypeVisitableExt as _, TypeckResults};
 use rustc_span::{DesugaringKind, Span, Symbol};
 
 use super::{UntypedKind, body_output, text_source, untyped_kind};
 use crate::{
-    associated_trait, awaited_output, constructed, emit, expanded_externally, exported, impl_owner, is_error, is_text, literal_or_const, parameter_of, result_parts, signature, workspace_def,
+    associated_trait, awaited_output, constructed, emit, expanded_externally, exported, fn_once_outputs, impl_owner, is_error, is_text, literal_or_const, parameter_of, result_parts, signature,
+    workspace_def,
 };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -58,31 +59,28 @@ impl<'pass, 'tcx> Signature<'pass, 'tcx> {
 impl<'tcx> Visitor<'tcx> for Signature<'_, 'tcx> {
     fn visit_ty(&mut self, t: &'tcx rustc_hir::Ty<'tcx, AmbigArg>) {
         let hir_ty = t.as_unambig_ty();
-        match hir_ty.kind {
-            TyKind::Path(_) if !expanded_externally(self.cx, hir_ty.span) => {
-                let output = self.output == Some(hir_ty.span);
-                let held = ty_from_hir_ty(self.cx, hir_ty);
-                match result_parts(self.cx, held) {
-                    Some((_, error)) =>
-                        if let Some(untyped) = untyped_kind(self.cx, error)
-                            && match untyped {
-                                UntypedKind::Unit => !self.exported || !output,
-                                UntypedKind::Erased => !output || !test_entrypoint(self.cx, self.owner),
-                                UntypedKind::Report => output && !test_entrypoint(self.cx, self.owner) && !self.pass.retained_report(self.cx, self.owner, error),
-                                UntypedKind::Text | UntypedKind::Code | UntypedKind::Tuple | UntypedKind::Many(_) | UntypedKind::Messages | UntypedKind::NoError(_) => true,
-                            }
-                            && !matches!(*hir_ty.basic_res(), Res::Def(DefKind::TyAlias, alias) if alias.is_local()
-                            && result_parts(self.cx, self.cx.tcx.type_of(alias).instantiate_identity().skip_normalization()).is_some_and(|(_, aliased)| untyped_kind(self.cx, aliased).is_some()))
-                        {
-                            report(self.cx, hir_ty.hir_id, hir_ty.span, error, untyped);
-                        },
-                    None if output && let Some(UntypedKind::Many(item)) = untyped_kind(self.cx, held) =>
-                        emit(self.cx, UNTYPED_ERROR, hir_ty.hir_id, hir_ty.span, with_forced_trimmed_paths!(format!("function signals success with an empty `{held}`")), |diag| {
-                            _ = diag.help(with_forced_trimmed_paths!(format!("collect the results into `validated::Validated` and return `Result<(), NEVec<{item}>>` from `.ok()`")));
-                        }),
-                    None => (),
-                }
-            }
+        let output = self.output == Some(hir_ty.span);
+        let held = match hir_ty.kind {
+            TyKind::Path(_) if !expanded_externally(self.cx, hir_ty.span) => Some(ty_from_hir_ty(self.cx, hir_ty)),
+            _ => None,
+        };
+        let aliased = matches!(*hir_ty.basic_res(), Res::Def(DefKind::TyAlias, alias) if alias.is_local()
+            && result_parts(self.cx, self.cx.tcx.type_of(alias).instantiate_identity().skip_normalization()).is_some_and(|(_, aliased)| untyped_kind(self.cx, aliased).is_some()));
+        match held.map(|held| (held, result_parts(self.cx, held))) {
+            Some((_, Some((_, error))))
+                if let Some(untyped) = untyped_kind(self.cx, error)
+                    && match untyped {
+                        UntypedKind::Unit => !self.exported || !output,
+                        UntypedKind::Erased => !output || !test_entrypoint(self.cx, self.owner),
+                        UntypedKind::Report => output && !test_entrypoint(self.cx, self.owner) && self.pass.retained_report(self.cx, self.owner, error) != Some(true),
+                        UntypedKind::Text | UntypedKind::Code | UntypedKind::Tuple | UntypedKind::Many(_) | UntypedKind::Messages | UntypedKind::NoError(_) => true,
+                    }
+                    && !aliased =>
+                report(self.cx, hir_ty.hir_id, hir_ty.span, error, untyped),
+            Some((held, None)) if output && let Some(UntypedKind::Many(item)) = untyped_kind(self.cx, held) =>
+                emit(self.cx, UNTYPED_ERROR, hir_ty.hir_id, hir_ty.span, with_forced_trimmed_paths!(format!("function signals success with an empty `{held}`")), |diag| {
+                    _ = diag.help(with_forced_trimmed_paths!(format!("collect the results into `validated::Validated` and return `Result<(), NEVec<{item}>>` from `.ok()`")));
+                }),
             _ => (),
         }
         intravisit::walk_ty(self, t);
@@ -90,112 +88,78 @@ impl<'tcx> Visitor<'tcx> for Signature<'_, 'tcx> {
 }
 
 impl<'tcx> Pass<'tcx> {
-    fn retained_report(&mut self, cx: &LateContext<'tcx>, owner: LocalDefId, report: Ty<'tcx>) -> bool {
-        cx.tcx.hir_maybe_body_owned_by(owner).is_some_and(|body| {
-            let body = match body.value.kind {
-                ExprKind::Closure(closure) if matches!(closure.kind, ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Fn))) => cx.tcx.hir_body(closure.body),
-                _ => body,
+    fn retained_report(&mut self, cx: &LateContext<'tcx>, owner: LocalDefId, report: Ty<'tcx>) -> Option<bool> {
+        fn proof<'tcx>(cx: &LateContext<'tcx>, typeck: &'tcx TypeckResults<'tcx>, report: Ty<'tcx>, value: &'tcx Expr<'tcx>) -> Option<bool> {
+            let value = peel_blocks(value);
+            let next = value.res_local_id().and_then(|local| find_binding_init(cx, local)).filter(|init| typeck.expr_adjustments(init).is_empty()).or_else(|| desugar_await(value));
+            let called = match value.kind {
+                ExprKind::Call(function, arguments) if let ty::FnDef(callee, _) = *typeck.expr_ty(function).kind() => Some((callee, None, arguments)),
+                ExprKind::MethodCall(_, receiver, arguments, _) => typeck.type_dependent_def_id(value.hir_id).map(|callee| (callee, Some(receiver), arguments)),
+                _ => None,
             };
-            let body_owner = cx.tcx.hir_body_owner_def_id(body.id());
-            *self.retained.entry(body_owner).or_insert_with(|| {
-                let typeck = cx.tcx.typeck_body(body.id());
-                let mut known = FxHashMap::<HirId, Option<bool>>::default();
-                let step = |value: &'tcx Expr<'tcx>| {
-                    let value = peel_blocks(value);
-                    let next = value.res_local_id().and_then(|local| find_binding_init(cx, local)).filter(|init| typeck.expr_adjustments(init).is_empty()).or_else(|| desugar_await(value));
-                    next.map(ControlFlow::Continue).or_else(|| {
-                        let (callee, receiver, arguments) = match value.kind {
-                            ExprKind::Call(function, arguments) if let ty::FnDef(callee, _) = *typeck.expr_ty(function).kind() => Some((callee, None, arguments)),
-                            ExprKind::MethodCall(_, receiver, arguments, _) => typeck.type_dependent_def_id(value.hir_id).map(|callee| (callee, Some(receiver), arguments)),
-                            _ => None,
-                        }?;
-                        if callee.ctor_parent(cx).is_lang_item(cx, LangItem::ResultOk) || callee.is_lang_item(cx, LangItem::TryTraitFromOutput) && value.span.is_desugaring(DesugaringKind::TryBlock) {
-                            Some(ControlFlow::Break(false))
-                        } else {
-                            let declared = awaited_output(cx.tcx, callee);
-                            let result = result_parts(cx, declared);
-                            let error = result.map_or(declared, |(_, error)| error);
-                            match error {
-                                _ if same_type_modulo_regions(error, report) && !error.has_non_region_param() && !callee.is_local() => {
-                                    let incoming = iter::chain(receiver, arguments)
-                                        .map(|input| typeck.expr_ty(input))
-                                        .any(|input| same_type_modulo_regions(input, report) || result_parts(cx, input).is_some_and(|(_, carried)| same_type_modulo_regions(carried, report)));
-                                    (incoming || report.ty_adt_def().is_some_and(|report| report.did().krate != callee.krate)).then_some(ControlFlow::Break(true))
-                                }
-                                _ if result.is_some()
-                                    && let [first, rest @ ..] = signature(cx.tcx, callee).inputs()
-                                    && result_parts(cx, first.peel_refs()).is_some_and(|(ok, incoming)| {
-                                        same_type_modulo_regions(incoming, error) && !result_parts(cx, ok).is_some_and(|(_, nested)| same_type_modulo_regions(nested, error))
-                                    })
-                                    && impl_owner(cx.tcx, callee).is_diag_item(cx, sym::Result)
-                                    && !rest.iter().any(|&input| result_parts(cx, input.peel_refs()).is_some_and(|(_, incoming)| same_type_modulo_regions(incoming, error)))
-                                    && !cx
-                                        .tcx
-                                        .param_env(callee)
-                                        .caller_bounds()
-                                        .non_trait_clauses()
-                                        .iter()
-                                        .filter_map(Clause::as_projection_clause)
-                                        .map(Binder::skip_binder)
-                                        .filter(|bound| cx.tcx.is_lang_item(bound.trait_def_id(cx.tcx), LangItem::FnOnce))
-                                        .filter_map(|bound| bound.term.as_type())
-                                        .filter_map(|output| result_parts(cx, output))
-                                        .any(|(_, incoming)| same_type_modulo_regions(incoming, error)) =>
-                                    receiver.or_else(|| arguments.first()).map(ControlFlow::Continue),
-                                _ => None,
-                            }
-                        }
-                    })
-                };
-                let mut source = |value: &'tcx Expr<'tcx>| {
-                    let mut visited = Vec::new();
-                    let proof = iter::successors(Some(ControlFlow::Continue(value)), |&resolved| match resolved {
-                        ControlFlow::Continue(candidate) => known.get(&candidate.hir_id).copied().map_or_else(
-                            || {
-                                visited.push(candidate.hir_id);
-                                step(candidate)
-                            },
-                            |cached| cached.map(ControlFlow::Break),
-                        ),
-                        ControlFlow::Break(_) => None,
-                    })
-                    .find_map(ControlFlow::break_value);
-                    known.extend(visited.into_iter().map(|hir_id| (hir_id, proof)));
-                    proof
-                };
+            let declared = called.map(|(callee, ..)| awaited_output(cx.tcx, callee));
+            let result = declared.and_then(|declared| result_parts(cx, declared));
+            let error = declared.map(|declared| result.map_or(declared, |(_, error)| error));
+            match (next, called, error) {
+                (Some(next), ..) => proof(cx, typeck, report, next),
+                (None, Some((callee, ..)), _)
+                    if callee.ctor_parent(cx).is_lang_item(cx, LangItem::ResultOk) || callee.is_lang_item(cx, LangItem::TryTraitFromOutput) && value.span.is_desugaring(DesugaringKind::TryBlock) =>
+                    Some(false),
+                (None, Some((callee, receiver, arguments)), Some(error)) if same_type_modulo_regions(error, report) && !error.has_non_region_param() && !callee.is_local() =>
+                    (iter::chain(receiver, arguments)
+                        .map(|input| typeck.expr_ty(input))
+                        .any(|input| same_type_modulo_regions(input, report) || result_parts(cx, input).is_some_and(|(_, carried)| same_type_modulo_regions(carried, report)))
+                        || report.ty_adt_def().is_some_and(|report| report.did().krate != callee.krate))
+                    .then_some(true),
+                (None, Some((callee, receiver, arguments)), Some(error))
+                    if result.is_some()
+                        && let [first, rest @ ..] = signature(cx.tcx, callee).inputs()
+                        && result_parts(cx, first.peel_refs())
+                            .is_some_and(|(ok, incoming)| same_type_modulo_regions(incoming, error) && !result_parts(cx, ok).is_some_and(|(_, nested)| same_type_modulo_regions(nested, error)))
+                        && impl_owner(cx.tcx, callee).is_diag_item(cx, sym::Result)
+                        && !rest.iter().any(|&input| result_parts(cx, input.peel_refs()).is_some_and(|(_, incoming)| same_type_modulo_regions(incoming, error)))
+                        && !fn_once_outputs(cx.tcx, callee).filter_map(|(_, output)| result_parts(cx, output)).any(|(_, incoming)| same_type_modulo_regions(incoming, error)) =>
+                    proof(cx, typeck, report, receiver.or_else(|| arguments.first())?),
+                _ => None,
+            }
+        }
 
-                let returned = |part: &'tcx Expr<'tcx>| match get_expr_use_site(cx.tcx, typeck, part.span.ctxt(), part).node {
-                    Node::Item(item) => item.owner_id.def_id == body_owner,
-                    Node::ImplItem(item) => item.owner_id.def_id == body_owner,
-                    Node::Expr(Expr { kind: ExprKind::Closure(closure), .. }) => closure.def_id == body_owner,
-                    Node::Expr(Expr { hir_id, kind: ExprKind::Ret(_), .. }) => cx.tcx.hir_enclosing_body_owner(*hir_id) == body_owner,
-                    _ => false,
-                };
-                let unknown = for_each_expr_without_closures(body.value, |part| {
-                    let proof = match part.kind {
-                        ExprKind::Match(&Expr { kind: ExprKind::Call(_, [tried]), .. }, arms, MatchSource::TryDesugar(_))
-                            if arms.iter().any(|arm| match arm.body.kind {
-                                ExprKind::Ret(Some(value)) | ExprKind::Break(_, Some(value)) =>
-                                    result_parts(cx, typeck.expr_ty(value)).is_some_and(|(_, error)| same_type_modulo_regions(error, report)) && returned(value),
-                                _ => false,
-                            }) =>
-                            Some(source(tried)),
-                        ExprKind::Block(..) | ExprKind::If(..) | ExprKind::Loop(..) | ExprKind::Ret(..) | ExprKind::Break(..) | ExprKind::DropTemps(..) | ExprKind::Type(..) => None,
-                        ExprKind::Match(..) if desugar_await(part).is_none() => None,
-                        _ if !part.span.is_desugaring(DesugaringKind::QuestionMark)
-                            && (same_type_modulo_regions(typeck.expr_ty(part), report) || result_parts(cx, typeck.expr_ty(part)).is_some_and(|(_, error)| same_type_modulo_regions(error, report)))
-                            && returned(part) =>
-                            Some(source(part)),
-                        _ => None,
-                    };
-                    match proof {
-                        Some(None) => ControlFlow::Break(()),
-                        Some(Some(_)) | None => ControlFlow::Continue(()),
-                    }
-                });
-                unknown.is_none() && known.values().any(|&proof| proof == Some(true))
+        let body = cx.tcx.hir_maybe_body_owned_by(owner)?;
+        let body = match body.value.kind {
+            ExprKind::Closure(closure) if matches!(closure.kind, ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Fn))) => cx.tcx.hir_body(closure.body),
+            _ => body,
+        };
+        let body_owner = cx.tcx.hir_body_owner_def_id(body.id());
+        let typeck = cx.tcx.typeck_body(body.id());
+        let reported = |held: Ty<'tcx>| same_type_modulo_regions(held, report) || result_parts(cx, held).is_some_and(|(_, error)| same_type_modulo_regions(error, report));
+        let returned = |part: &'tcx Expr<'tcx>| match get_expr_use_site(cx.tcx, typeck, part.span.ctxt(), part).node {
+            Node::Item(item) => item.owner_id.def_id == body_owner,
+            Node::ImplItem(item) => item.owner_id.def_id == body_owner,
+            Node::Expr(Expr { kind: ExprKind::Closure(closure), .. }) => closure.def_id == body_owner,
+            Node::Expr(Expr { hir_id, kind: ExprKind::Ret(_), .. }) => cx.tcx.hir_enclosing_body_owner(*hir_id) == body_owner,
+            _ => false,
+        };
+        let sites = cx
+            .tcx
+            .hir_owner_nodes(cx.tcx.local_def_id_to_hir_id(body_owner).owner)
+            .nodes
+            .iter()
+            .filter_map(|parented| match parented.node {
+                Node::Expr(part) if typeck.node_type_opt(part.hir_id).is_some() => Some(part),
+                _ => None,
             })
-        })
+            .filter_map(|part| match part.kind {
+                ExprKind::Match(
+                    &Expr { kind: ExprKind::Call(_, [tried]), .. },
+                    [Arm { body: Expr { kind: ExprKind::Ret(Some(value)) | ExprKind::Break(_, Some(value)), .. }, .. }, _],
+                    MatchSource::TryDesugar(_),
+                ) if reported(typeck.expr_ty(value)) && returned(value) => Some(tried),
+                ExprKind::Block(..) | ExprKind::If(..) | ExprKind::Loop(..) | ExprKind::Ret(..) | ExprKind::Break(..) | ExprKind::DropTemps(..) | ExprKind::Type(..) => None,
+                ExprKind::Match(..) if desugar_await(part).is_none() => None,
+                _ if !part.span.is_desugaring(DesugaringKind::QuestionMark) && reported(typeck.expr_ty(part)) && returned(part) => Some(part),
+                _ => None,
+            });
+        Some(*self.retained.entry(body_owner).or_insert_with(|| sites.map(|site| proof(cx, typeck, report, site)).collect::<Option<Vec<_>>>().is_some_and(|proofs| proofs.contains(&true))))
     }
 }
 
@@ -205,18 +169,12 @@ fn test_entrypoint(cx: &LateContext<'_>, owner: LocalDefId) -> bool { matches!(c
 
 fn fixed(cx: &LateContext<'_>, closure: &Expr<'_>) -> bool {
     let tcx = cx.tcx;
-    get_parent_expr(cx, closure).and_then(|call| parameter_of(cx, call, closure)).filter(|&(callee, _)| !workspace_def(cx, callee) || expanded_externally(cx, tcx.def_span(callee))).is_some_and(
-        |(callee, parameter)| {
-            let inherited = tcx.generics_of(callee).parent_count;
-            tcx.param_env(callee).caller_bounds().non_trait_clauses().iter().filter_map(Clause::as_projection_clause).map(Binder::skip_binder).any(|bound| {
-                bound.self_ty() == parameter
-                    && tcx.is_lang_item(bound.trait_def_id(tcx), LangItem::FnOnce)
-                    && bound.term.as_type().and_then(|output| result_parts(cx, output)).is_some_and(|(_, error)| {
-                        !error.walk().filter_map(GenericArg::as_type).any(|part| matches!(part.kind(), ty::Param(declared) if usize::try_from(declared.index).is_ok_and(|index| index >= inherited)))
-                    })
-            })
-        },
-    )
+    let called = get_parent_expr(cx, closure).and_then(|call| parameter_of(cx, call, closure)).filter(|&(callee, _)| !workspace_def(cx, callee) || expanded_externally(cx, tcx.def_span(callee)));
+    let own = called
+        .map_or_else(Vec::new, |(callee, _)| GenericArgs::identity_for_item(tcx, callee).iter().skip(tcx.generics_of(callee).parent_count).filter(|declared| declared.as_type().is_some()).collect());
+    called.is_some_and(|(callee, parameter)| {
+        fn_once_outputs(tcx, callee).filter(|&(callable, _)| callable == parameter).filter_map(|(_, output)| result_parts(cx, output)).any(|(_, error)| !error.walk().any(|held| own.contains(&held)))
+    })
 }
 
 fn report<'tcx>(cx: &LateContext<'tcx>, node: HirId, span: Span, error: Ty<'tcx>, untyped: UntypedKind<'tcx>) {
@@ -249,23 +207,26 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx Item<'tcx>) {
         let owner = item.owner_id.def_id;
         let checked = matches!(cx.tcx.def_kind(owner), DefKind::Fn | DefKind::Struct | DefKind::Enum | DefKind::Union | DefKind::TyAlias) && !expanded_externally(cx, item.span);
-        if checked {
-            let error = matches!(item.kind, ItemKind::Struct(..) | ItemKind::Enum(..)) && is_error(cx, cx.tcx.type_of(owner).instantiate_identity().skip_normalization());
-            error
-                .then_some(owner)
-                .into_iter()
-                .flat_map(|owner| cx.tcx.adt_def(owner).variants().iter())
-                .filter_map(|variant| {
-                    let (reason, help) = variant.fields.iter().find_map(|field| match untyped_kind(cx, cx.tcx.type_of(field.did).instantiate_identity().skip_normalization()) {
+        (checked && matches!(item.kind, ItemKind::Struct(..) | ItemKind::Enum(..)) && is_error(cx, cx.tcx.type_of(owner).instantiate_identity().skip_normalization()))
+            .then_some(owner)
+            .into_iter()
+            .flat_map(|owner| cx.tcx.adt_def(owner).variants().iter())
+            .filter_map(|variant| Some((variant, variant.def_id.as_local()?)))
+            .filter_map(|(variant, local)| {
+                variant
+                    .fields
+                    .iter()
+                    .find_map(|field| match untyped_kind(cx, cx.tcx.type_of(field.did).instantiate_identity().skip_normalization()) {
                         Some(untyped @ UntypedKind::Erased) => Some((<&str>::from(untyped), String::from("hold the wrapped error's concrete type as `#[source]`"))),
                         Some(untyped @ UntypedKind::Many(element)) => Some((<&str>::from(untyped), with_forced_trimmed_paths!(format!("hold the errors as `nonempty_collections::NEVec<{element}>`")))),
                         Some(UntypedKind::Report | UntypedKind::Text | UntypedKind::Code | UntypedKind::Tuple | UntypedKind::Unit | UntypedKind::Messages | UntypedKind::NoError(_)) | None => None,
-                    })?;
-                    Some((variant, variant.def_id.as_local()?, reason, help))
-                })
-                .for_each(|(variant, local, reason, help)| {
-                    emit(cx, UNTYPED_ERROR, cx.tcx.local_def_id_to_hir_id(local), cx.tcx.def_span(local), format!("error `{}` holds {reason}", variant.name), |diag| _ = diag.help(help));
-                });
+                    })
+                    .map(|(reason, help)| (variant, local, reason, help))
+            })
+            .for_each(|(variant, local, reason, help)| {
+                emit(cx, UNTYPED_ERROR, cx.tcx.local_def_id_to_hir_id(local), cx.tcx.def_span(local), format!("error `{}` holds {reason}", variant.name), |diag| _ = diag.help(help));
+            });
+        if checked {
             intravisit::walk_item(&mut Signature::new(self, cx, owner), item);
         }
     }
@@ -278,12 +239,14 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
 
     fn check_impl_item(&mut self, cx: &LateContext<'tcx>, item: &'tcx ImplItem<'tcx>) {
         fn error_alias(cx: &LateContext<'_>, declared: DefId) -> bool {
-            cx.tcx.associated_items(cx.tcx.parent(declared)).in_definition_order().filter(|method| method.is_fn()).any(|method| {
-                awaited_output(cx.tcx, method.def_id)
-                    .walk()
-                    .filter_map(GenericArg::as_type)
-                    .any(|held| result_parts(cx, held).is_some_and(|(_, error)| matches!(error.kind(), ty::Alias(_, alias) if matches!(alias.kind, ty::Projection { def_id } if def_id == declared))))
-            })
+            cx.tcx
+                .associated_items(cx.tcx.parent(declared))
+                .in_definition_order()
+                .filter(|method| method.is_fn())
+                .flat_map(|method| awaited_output(cx.tcx, method.def_id).walk())
+                .filter_map(GenericArg::as_type)
+                .filter_map(|held| result_parts(cx, held))
+                .any(|(_, error)| matches!(error.kind(), ty::Alias(_, ty::AliasTy { kind: ty::Projection { def_id }, .. }) if *def_id == declared))
         }
 
         let owner = item.owner_id.def_id;
@@ -339,13 +302,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let mut found = FxHashMap::default();
             for_each_expr(tcx, tcx.hir_body_owned_by(root).value, |part| {
                 let conversion = match part.kind {
-                    ExprKind::Match(&Expr { kind: ExprKind::Call(_, [tried]), .. }, arms, MatchSource::TryDesugar(_)) => arms
-                        .iter()
-                        .find_map(|arm| match arm.body.kind {
-                            ExprKind::Ret(Some(returned)) | ExprKind::Break(_, Some(returned)) => result_parts(cx, typeck.expr_ty(returned)).map(|(_, target)| target),
-                            _ => None,
-                        })
-                        .zip(result_parts(cx, typeck.expr_ty(tried)).map(|(_, source)| source)),
+                    ExprKind::Match(
+                        &Expr { kind: ExprKind::Call(_, [tried]), .. },
+                        [Arm { body: Expr { kind: ExprKind::Ret(Some(returned)) | ExprKind::Break(_, Some(returned)), .. }, .. }, _],
+                        MatchSource::TryDesugar(_),
+                    ) => result_parts(cx, typeck.expr_ty(returned)).map(|(_, target)| target).zip(result_parts(cx, typeck.expr_ty(tried)).map(|(_, source)| source)),
                     ExprKind::MethodCall(_, operand, [], _) if declared(typeck.type_dependent_def_id(part.hir_id), sym::Into) => Some((typeck.expr_ty(part), typeck.expr_ty(operand))),
                     ExprKind::Path(qpath)
                         if matches!(typeck.qpath_res(&qpath, part.hir_id).opt_def_id().and_then(|method| associated_trait(tcx, method)).opt_diag_name(cx), Some(sym::From | sym::Into)) =>
@@ -410,7 +371,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             _ if expanded_externally(cx, expr.span) => None,
             ExprKind::Closure(closure) if !matches!(closure.kind, ClosureKind::Coroutine(CoroutineKind::Desugared(_, CoroutineSource::Fn))) && !fixed(cx, expr) => body_output(cx, closure.def_id)
                 .and_then(|returned| result_parts(cx, returned).map(|(_, error)| error).or_else(|| mapped(cx, expr, returned)))
-                .filter(|&error| !matches!(untyped_kind(cx, error), Some(UntypedKind::Report)) || !self.retained_report(cx, closure.def_id, error))
+                .filter(|&error| !matches!(untyped_kind(cx, error), Some(UntypedKind::Report)) || self.retained_report(cx, closure.def_id, error) != Some(true))
                 .map(|error| (closure.fn_decl_span, error)),
             ExprKind::Path(_) if typeck.expr_ty(expr).is_fn() => {
                 let declaration = typeck.expr_ty(expr).fn_sig(cx.tcx).skip_binder();
@@ -438,7 +399,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                             || !test_entrypoint(cx, owner)
                                 && !expanded_externally(cx, cx.tcx.def_span(owner))
                                 && !matches!(cx.tcx.hir_node_by_def_id(owner), Node::Expr(closure) if matches!(closure.kind, ExprKind::Closure(_)) && fixed(cx, closure))
-                                && !self.retained_report(cx, owner, error))
+                                && self.retained_report(cx, owner, error) != Some(true))
                 })
             }
         {

@@ -88,7 +88,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     let field_span = cx.tcx.def_span(field);
                     let offset = declaration.contains(field_span).then(|| field_span.lo().0.abs_diff(declaration.lo().0))?;
                     let written = &data.fields().iter().find(|written| written.span.lo().0.abs_diff(start.0) == offset)?.ty;
-                    let optional = matches!(&written.kind, TyKind::Path(_, path) if path.segments.last().is_some_and(|segment| segment.ident.name == sym::Option && segment.args.is_some()));
+                    let optional = match &written.kind {
+                        TyKind::Path(_, path) => path.segments.last(),
+                        _ => None,
+                    }
+                    .is_some_and(|segment| segment.ident.name == sym::Option && segment.args.is_some());
                     (self.visit_ty(written).is_continue() && !optional).then(|| Source::Field { field, source: cx.tcx.type_of(field).instantiate(cx.tcx, arguments).skip_normalization() })
                 }
                 _ => None,

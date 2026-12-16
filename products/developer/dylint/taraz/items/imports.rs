@@ -6,9 +6,9 @@ use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor};
 use rustc_hir::{FieldDef, HirId, ItemKind, OwnerNode, Path, UseKind, UseTree};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::TyCtxt;
+use rustc_middle::ty::{AdtDef, TyCtxt};
 use rustc_span::def_id::LOCAL_CRATE;
-use rustc_span::kw;
+use rustc_span::{Ident, kw};
 
 use crate::{emit, expanded_externally, exported};
 
@@ -23,21 +23,13 @@ lint!(
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {
-        let leaves = |root, root_node| {
-            let mut pending = vec![(root, root_node, None)];
-            core::iter::from_fn(move || {
-                let (tree, at, parent): (UseTree<'tcx>, _, _) = pending.pop()?;
-                let original = tree.prefix.segments.iter().rev().map(|segment| segment.ident).find(|ident| ident.name != kw::SelfLower).or(parent);
-                Some(match tree.kind {
-                    UseKind::Nested { items } => {
-                        pending.extend(items.iter().rev().map(|&(nested, node, _)| (nested, node, original)));
-                        None
-                    }
-                    UseKind::Single(_) | UseKind::Glob => Some((tree, at, original)),
-                })
-            })
-            .flatten()
-        };
+        fn leaves(tree: UseTree<'_>, at: HirId, parent: Option<Ident>) -> Vec<(UseTree<'_>, HirId, Option<Ident>)> {
+            let original = tree.prefix.segments.iter().rev().map(|segment| segment.ident).find(|ident| ident.name != kw::SelfLower).or(parent);
+            match tree.kind {
+                UseKind::Nested { items } => items.iter().flat_map(|&(nested, node, _)| leaves(nested, node, original)).collect(),
+                UseKind::Single(_) | UseKind::Glob => vec![(tree, at, original)],
+            }
+        }
 
         let tcx = cx.tcx;
         let signatures = LazyCell::new(|| {
@@ -67,7 +59,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let mut signatures = Signatures { tcx, named: FxHashSet::default() };
             let reached = |item: LocalDefId| cx.effective_visibilities.is_exported(item);
             let signed = tcx.hir_crate_items(()).owners().filter(|&owner| match tcx.def_kind(owner) {
-                DefKind::Impl { of_trait: true } => tcx.type_of(owner).instantiate_identity().skip_normalization().peel_refs().ty_adt_def().and_then(|adt| adt.did().as_local()).is_some_and(reached),
+                DefKind::Impl { of_trait: true } =>
+                    tcx.type_of(owner).instantiate_identity().skip_normalization().peel_refs().ty_adt_def().map(AdtDef::did).and_then(DefId::as_local).is_some_and(reached),
                 DefKind::Impl { of_trait: false } | DefKind::Use => false,
                 _ => reached(owner.def_id),
             });
@@ -79,46 +72,63 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             });
             signatures.named
         });
-        let authored = tcx.hir_free_items().map(|id| tcx.hir_item(id)).filter(|item| matches!(item.kind, ItemKind::Use(_) | ItemKind::ExternCrate(Some(_), _)) && !expanded_externally(cx, item.span));
-        authored.for_each(|item| match item.kind {
-            ItemKind::ExternCrate(Some(original), alias) if alias.name != kw::Underscore && (original != kw::SelfLower || alias.name != tcx.crate_name(LOCAL_CRATE)) => {
+        let authored = tcx.hir_free_items().map(|id| tcx.hir_item(id)).filter(|item| !expanded_externally(cx, item.span)).collect::<Vec<_>>();
+        authored
+            .iter()
+            .filter_map(|&item| match item.kind {
+                ItemKind::ExternCrate(Some(original), alias) if alias.name != kw::Underscore && (original != kw::SelfLower || alias.name != tcx.crate_name(LOCAL_CRATE)) =>
+                    Some((item, original, alias)),
+                _ => None,
+            })
+            .for_each(|(item, original, alias)| {
                 emit(cx, NEEDLESS_IMPORT_RENAME, item.hir_id(), alias.span, format!("`{original}` is imported as `{alias}`"), |diag| {
                     diag.help("name the crate directly at each use and remove its alias");
                 });
-            }
-            ItemKind::Use(root) => {
+            });
+        authored
+            .into_iter()
+            .filter_map(|item| match item.kind {
+                ItemKind::Use(root) => Some((item, root)),
+                _ => None,
+            })
+            .flat_map(|(item, root)| {
                 let public = tcx.visibility(item.owner_id).is_public() && exported(cx, tcx.parent_module_from_def_id(item.owner_id.def_id).to_local_def_id());
-                leaves(root, item.hir_id()).for_each(|(tree, node, original)| {
-                    let dependency = public.then(|| tree.prefix.res.present_items().find_map(|res| res.opt_def_id().filter(|imported| !imported.is_local()))).flatten();
-                    let exposed = dependency.and_then(|imported| match (tree.kind, tree.prefix.res.type_ns) {
-                        (UseKind::Glob, _) | (_, Some(Res::Def(DefKind::Mod, _))) => Some((imported, " whole")),
-                        (_, Some(Res::Def(kind @ (DefKind::Struct | DefKind::Enum | DefKind::Union | DefKind::ForeignTy | DefKind::Trait | DefKind::TraitAlias | DefKind::TyAlias), declared)))
-                            if signatures.contains(&declared)
-                                || kind == DefKind::TyAlias && tcx.type_of(declared).instantiate_identity().skip_normalization().ty_adt_def().is_some_and(|adt| signatures.contains(&adt.did())) =>
-                            None,
-                        _ => Some((imported, ", which no exported signature takes or returns")),
+                leaves(root, item.hir_id(), None).into_iter().map(move |(tree, node, original)| (public, tree, node, original))
+            })
+            .map(|(public, tree, node, original)| {
+                let dependency = tree.prefix.res.present_items().filter_map(|res| res.opt_def_id()).find(|imported| public && !imported.is_local());
+                let exposed = match (dependency, tree.kind, tree.prefix.res.type_ns) {
+                    (None, ..) => None,
+                    (Some(imported), UseKind::Glob, _) | (Some(imported), _, Some(Res::Def(DefKind::Mod, _))) => Some((imported, " whole")),
+                    (
+                        Some(_),
+                        _,
+                        Some(Res::Def(kind @ (DefKind::Struct | DefKind::Enum | DefKind::Union | DefKind::ForeignTy | DefKind::Trait | DefKind::TraitAlias | DefKind::TyAlias), declared)),
+                    ) if signatures.contains(&declared)
+                        || kind == DefKind::TyAlias && tcx.type_of(declared).instantiate_identity().skip_normalization().ty_adt_def().is_some_and(|adt| signatures.contains(&adt.did())) =>
+                        None,
+                    (Some(imported), ..) => Some((imported, ", which no exported signature takes or returns")),
+                };
+                (public, tree, node, original, exposed)
+            })
+            .for_each(|(public, tree, node, original, exposed)| match (exposed, tree.kind, original) {
+                (Some((imported, reach)), ..) => {
+                    let path = tcx.def_path_str(imported);
+                    emit(cx, REEXPORTED_DEPENDENCY, node, tree.prefix.span, format!("`pub use` exports `{path}`{reach}"), |diag| {
+                        diag.help(format!("delete the re-export and import `{path}` in each consumer"));
                     });
-                    match (exposed, tree.kind, original) {
-                        (Some((imported, reach)), ..) => {
-                            let path = tcx.def_path_str(imported);
-                            emit(cx, REEXPORTED_DEPENDENCY, node, tree.prefix.span, format!("`pub use` exports `{path}`{reach}"), |diag| {
-                                diag.help(format!("delete the re-export and import `{path}` in each consumer"));
-                            });
-                        }
-                        (None, UseKind::Single(alias), Some(original)) if ![kw::SelfLower, kw::Underscore].contains(&alias.name) && original.span != alias.span => {
-                            emit(cx, NEEDLESS_IMPORT_RENAME, node, alias.span, format!("`{original}` is imported as `{alias}`"), |diag| {
-                                diag.help(match (public, tree.prefix.res.present_items().filter_map(|res| res.opt_def_id()).all(DefId::is_local)) {
-                                    (true, true) => "rename the item at its declaration and export it under that name",
-                                    (true, false) => "use the dependency's own name at the boundary and update each consumer",
-                                    (false, _) => "remove the alias and qualify conflicting names with their owning modules",
-                                });
-                            });
-                        }
-                        _ => (),
-                    }
-                });
-            }
-            _ => (),
-        });
+                }
+                (None, UseKind::Single(alias), Some(original)) if ![kw::SelfLower, kw::Underscore].contains(&alias.name) && original.span != alias.span => {
+                    let help = match (public, tree.prefix.res.present_items().filter_map(|res| res.opt_def_id()).all(DefId::is_local)) {
+                        (true, true) => "rename the item at its declaration and export it under that name",
+                        (true, false) => "use the dependency's own name at the boundary and update each consumer",
+                        (false, _) => "remove the alias and qualify conflicting names with their owning modules",
+                    };
+                    emit(cx, NEEDLESS_IMPORT_RENAME, node, alias.span, format!("`{original}` is imported as `{alias}`"), |diag| {
+                        diag.help(help);
+                    });
+                }
+                _ => (),
+            });
     }
 }

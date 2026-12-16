@@ -65,30 +65,31 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 Rendering::Interpolated => "tracing message interpolates values into text",
                 Rendering::Formatted | Rendering::Converted { .. } => "tracing field records a value rendered to text",
             };
+            let mut applicability = Applicability::MaybeIncorrect;
+            let rewrite = match rendering {
+                Rendering::Converted { receiver, typed } if value.hir_id == field.hir_id => {
+                    let source = Sugg::hir_with_context(cx, receiver, call.ctxt(), "..", &mut applicability);
+                    let help = typed.map_or_else(|| String::from("record the value through its `Display` impl"), |converted| format!("record the `{converted}` as a typed field"));
+                    let replacement = match (typed, expr.kind) {
+                        (Some(_), ExprKind::Cast(..)) => source.to_string(),
+                        (Some(_), _) => source.addr().to_string(),
+                        (None, ExprKind::Cast(..)) => format!("%{source}"),
+                        (None, _) => format!("tracing::field::display({})", source.addr()),
+                    };
+                    Some((help, replacement))
+                }
+                Rendering::Interpolated | Rendering::Formatted | Rendering::Converted { .. } => None,
+            };
+            let recorded = match expr.kind {
+                ExprKind::Cast(..) => "record the value as a field: bare for `tracing::Value`, `%value` for `Display`, `?value` for `Debug`",
+                _ => "pass `Span::record` a `tracing::Value`, `tracing::field::display(value)`, or `tracing::field::debug(value)`",
+            };
             emit(cx, FORMATTED_TRACING_VALUE, expr.hir_id, span, message, |diag| {
                 matches!(rendering, Rendering::Formatted).then_some(value.hir_id).into_iter().for_each(|source| self.renderings.record(cx, source));
-                match rendering {
-                    Rendering::Interpolated => {
-                        diag.help("move each value out of the message into a field: bare for `tracing::Value`, `%value` for `Display`, `?value` for `Debug`");
-                    }
-                    Rendering::Converted { receiver, typed } if value.hir_id == field.hir_id => {
-                        let mut applicability = Applicability::MaybeIncorrect;
-                        let source = Sugg::hir_with_context(cx, receiver, call.ctxt(), "..", &mut applicability);
-                        let help = typed.map_or_else(|| String::from("record the value through its `Display` impl"), |converted| format!("record the `{converted}` as a typed field"));
-                        let replacement = match (typed, expr.kind) {
-                            (Some(_), ExprKind::Cast(..)) => source.to_string(),
-                            (Some(_), _) => source.addr().to_string(),
-                            (None, ExprKind::Cast(..)) => format!("%{source}"),
-                            (None, _) => format!("tracing::field::display({})", source.addr()),
-                        };
-                        suggest(cx, value.hir_id, diag, span, help, replacement, applicability);
-                    }
-                    Rendering::Formatted | Rendering::Converted { .. } => {
-                        diag.help(match expr.kind {
-                            ExprKind::Cast(..) => "record the value as a field: bare for `tracing::Value`, `%value` for `Display`, `?value` for `Debug`",
-                            _ => "pass `Span::record` a `tracing::Value`, `tracing::field::display(value)`, or `tracing::field::debug(value)`",
-                        });
-                    }
+                match (rendering, rewrite) {
+                    (Rendering::Interpolated, _) => _ = diag.help("move each value out of the message into a field: bare for `tracing::Value`, `%value` for `Display`, `?value` for `Debug`"),
+                    (Rendering::Formatted | Rendering::Converted { .. }, Some((help, replacement))) => suggest(cx, value.hir_id, diag, span, help, replacement, applicability),
+                    (Rendering::Formatted | Rendering::Converted { .. }, None) => _ = diag.help(recorded),
                 }
             });
         }

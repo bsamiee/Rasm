@@ -1,4 +1,4 @@
-use core::{iter, mem, slice};
+use core::{iter, mem};
 
 use clippy_utils::res::{MaybeQPath as _, MaybeResPath as _};
 use clippy_utils::{fn_def_id, get_parent_expr, peel_blocks};
@@ -8,11 +8,11 @@ use rustc_data_structures::fx::{FxIndexMap, FxIndexSet};
 use rustc_errors::listify;
 use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId, LocalDefIdMap};
-use rustc_hir::{BinOpKind, Expr, ExprKind, HirId, PatKind};
+use rustc_hir::{BinOpKind, Expr, ExprKind, HirId};
 use rustc_lint::{LateContext, LateLintPass};
 
 use super::fieldless_local_enum;
-use crate::{associated_trait, emit, expanded_externally, exported, fn_item_value, generated, literal_or_const};
+use crate::{alternatives, associated_trait, emit, expanded_externally, exported, fn_item_value, generated, literal_or_const};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -26,7 +26,7 @@ lint!(|_, _| Pass {
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
         let typeck = cx.typeck_results();
-        match expr.kind {
+        let tabulated = match expr.kind {
             ExprKind::Match(scrutinee, arms, _)
                 if let Some(keyed) = fieldless_local_enum(typeck.expr_ty_adjusted(scrutinee))
                     && let owner = cx.tcx.hir_enclosing_body_owner(expr.hir_id)
@@ -41,38 +41,38 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     && !generated(cx, expr.hir_id)
                     && !arms.iter().all(|arm| matches!(peel_blocks(arm.body).kind, ExprKind::Lit(literal) if matches!(literal.node, LitKind::Str(..))))
                     && arms.iter().all(|arm| {
-                        arm.guard.is_none()
-                            && literal_or_const(typeck, peel_blocks(arm.body))
-                            && if let PatKind::Or(alternatives) = arm.pat.kind { alternatives } else { slice::from_ref(arm.pat) }
-                                .iter()
-                                .all(|alternative| matches!(alternative.res(typeck), Res::Def(..)))
+                        arm.guard.is_none() && literal_or_const(typeck, peel_blocks(arm.body)) && alternatives(arm.pat).into_iter().all(|alternative| matches!(alternative.res(typeck), Res::Def(..)))
                     }) =>
-                self.functions.entry(keyed.did()).or_default().push(owner),
+                Some((keyed.did(), owner)),
+            _ => None,
+        };
+        tabulated.into_iter().for_each(|(keyed, owner)| self.functions.entry(keyed).or_default().push(owner));
+        let called = match expr.kind {
             ExprKind::Call(_, [receiver]) | ExprKind::MethodCall(_, receiver, [], _)
                 if fieldless_local_enum(typeck.expr_ty_adjusted(receiver)).is_some()
                     && let Some(called) = fn_def_id(cx, expr).and_then(DefId::as_local) =>
-            {
-                let site = receiver.peel_borrows();
-                let read = self.readers.entry(called).or_insert_with(|| Some(FxIndexSet::default()));
-                *read = read.take().and_then(|mut sites| {
-                    let subject = site.res_local_id().filter(|_| fieldless_local_enum(typeck.expr_ty(site)).is_some())?;
-                    let group = iter::successors(Some(expr), |inner| {
-                        get_parent_expr(cx, inner).filter(|parent| match parent.kind {
-                            ExprKind::Tup(_) | ExprKind::Array(_) | ExprKind::Struct(..) => true,
-                            ExprKind::Binary(operator, ..) => !matches!(operator.node, BinOpKind::And | BinOpKind::Or),
-                            _ => false,
-                        })
-                    })
-                    .last()?;
-                    sites.insert((subject, group.hir_id));
-                    Some(sites)
-                });
-            }
-            ExprKind::Path(_) if let Some(named) = fn_item_value(cx, expr).and_then(DefId::as_local) => {
-                self.readers.insert(named, None);
-            }
-            _ => {}
-        }
+                Some((called, receiver.peel_borrows())),
+            _ => None,
+        };
+        let group = iter::successors(called.map(|_| expr), |inner| {
+            get_parent_expr(cx, inner).filter(|parent| match parent.kind {
+                ExprKind::Tup(_) | ExprKind::Array(_) | ExprKind::Struct(..) => true,
+                ExprKind::Binary(operator, ..) => !matches!(operator.node, BinOpKind::And | BinOpKind::Or),
+                _ => false,
+            })
+        })
+        .last();
+        called.into_iter().for_each(|(called, site)| {
+            let subject = site.res_local_id().filter(|_| fieldless_local_enum(typeck.expr_ty(site)).is_some());
+            let read = self.readers.entry(called).or_insert_with(|| Some(FxIndexSet::default()));
+            *read = read.take().zip(subject).zip(group).map(|((mut sites, subject), group)| {
+                sites.insert((subject, group.hir_id));
+                sites
+            });
+        });
+        fn_item_value(cx, expr).and_then(DefId::as_local).into_iter().for_each(|named| {
+            self.readers.insert(named, None);
+        });
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {

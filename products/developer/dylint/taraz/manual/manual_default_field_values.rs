@@ -56,20 +56,26 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && fields.iter().is_sorted_by_key(|field| typeck.field_index(field.hir_id))
             && let construction = (LateContext { enclosing_body: Some(construction.id()), typeck_results: Some(typeck), param_env: cx.tcx.param_env(built.hir_id.owner), ..*cx })
             && let (explicit, implicit) = fields.iter().partition_map::<Vec<&ExprField<'tcx>>, HirIdSet, _, _, _>(|field| {
-                if for_each_expr_without_closures(field.expr, |part| match (part.kind, fn_def_id(&construction, part).and_then(|called| associated_trait(cx.tcx, called))) {
-                    (ExprKind::Call(callee, []), contract)
-                        if !is_default_equivalent_call(&construction, callee, None) || contract.is_some_and(|implemented| !implemented.is_diag_item(cx, sym::Default)) =>
-                        ControlFlow::Break(()),
-                    (ExprKind::Call(_, [_]), contract) if !contract.is_diag_item(cx, sym::From) => ControlFlow::Break(()),
-                    _ if typeck
-                        .expr_adjustments(part)
-                        .iter()
-                        .filter(|adjustment| matches!(adjustment.kind, Adjust::Pointer(PointerCoercion::Unsize)))
-                        .flat_map(|adjustment| adjustment.target.walk())
-                        .filter_map(ty::GenericArg::as_type)
-                        .any(|held| matches!(held.kind(), ty::Dynamic(..))) =>
-                        ControlFlow::Break(()),
-                    _ => ControlFlow::Continue(()),
+                if for_each_expr_without_closures(field.expr, |part| {
+                    let called = match (part.kind, fn_def_id(&construction, part).and_then(|called| associated_trait(cx.tcx, called))) {
+                        (ExprKind::Call(callee, []), Some(implemented)) => !implemented.is_diag_item(cx, sym::Default) || !is_default_equivalent_call(&construction, callee, None),
+                        (ExprKind::Call(callee, []), None) => !is_default_equivalent_call(&construction, callee, None),
+                        (ExprKind::Call(_, [_]), contract) => !contract.is_diag_item(cx, sym::From),
+                        _ => false,
+                    };
+                    if called
+                        || typeck
+                            .expr_adjustments(part)
+                            .iter()
+                            .filter(|adjustment| matches!(adjustment.kind, Adjust::Pointer(PointerCoercion::Unsize)))
+                            .flat_map(|adjustment| adjustment.target.walk())
+                            .filter_map(ty::GenericArg::as_type)
+                            .any(|held| matches!(held.kind(), ty::Dynamic(..)))
+                    {
+                        ControlFlow::Break(())
+                    } else {
+                        ControlFlow::Continue(())
+                    }
                 })
                 .is_some()
                     || !is_default_equivalent(&construction, field.expr)
@@ -82,27 +88,22 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && (explicit.is_empty() || self.fields.open())
             && (!cx.tcx.is_const_trait_impl(implementation) || self.derive.open())
             && explicit.iter().all(|field| is_const_evaluatable(cx.tcx, typeck, field.expr))
-            && {
-                let (infcx, param_env) = cx.tcx.infer_ctxt().build_with_typing_env(TypingEnv::non_body_analysis(cx.tcx, definition));
-                let obligations = ObligationCtxt::new(&infcx);
-                let cause = ObligationCause::dummy();
-                _ = for_each_expr_without_closures::<(), _>(built, |part| match fn_def_id_with_node_args(&construction, part) {
-                    _ if implicit.contains(&part.hir_id) => ControlFlow::Continue(Descend::No),
-                    Some((called, arguments)) if cx.tcx.is_conditionally_const(called) => {
-                        obligations.register_obligations(
-                            cx.tcx
-                                .const_conditions(called)
-                                .instantiate(cx.tcx, arguments)
-                                .into_iter()
-                                .map(|(bound, _)| obligations.normalize(&cause, param_env, bound).to_host_effect_clause(cx.tcx, ty::BoundConstness::Const))
-                                .map(|clause| Obligation::new(cx.tcx, cause.clone(), param_env, clause)),
-                        );
-                        ControlFlow::Continue(Descend::Yes)
-                    }
-                    _ => ControlFlow::Continue(Descend::Yes),
-                });
-                obligations.evaluate_obligations_error_on_ambiguity().no_errors()
-            }
+            && let (infcx, param_env) = cx.tcx.infer_ctxt().build_with_typing_env(TypingEnv::non_body_analysis(cx.tcx, definition))
+            && let obligations = ObligationCtxt::new(&infcx)
+            && let cause = ObligationCause::dummy()
+            && for_each_expr_without_closures(built, |part| {
+                let skipped = implicit.contains(&part.hir_id);
+                obligations.register_obligations(
+                    fn_def_id_with_node_args(&construction, part)
+                        .filter(|&(called, _)| !skipped && cx.tcx.is_conditionally_const(called))
+                        .into_iter()
+                        .flat_map(|(called, arguments)| cx.tcx.const_conditions(called).instantiate(cx.tcx, arguments))
+                        .map(|(bound, _)| obligations.normalize(&cause, param_env, bound).to_host_effect_clause(cx.tcx, ty::BoundConstness::Const))
+                        .map(|clause| Obligation::new(cx.tcx, cause.clone(), param_env, clause)),
+                );
+                if obligations.evaluate_obligations_error_on_ambiguity().no_errors() { ControlFlow::Continue(Descend::from(!skipped)) } else { ControlFlow::Break(()) }
+            })
+            .is_none()
             && (explicit.is_empty() || {
                 let construction_owner = built.hir_id.owner.def_id;
                 let parent = cx.tcx.parent(construction_owner.to_def_id());

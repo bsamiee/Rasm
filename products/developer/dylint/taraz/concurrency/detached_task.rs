@@ -82,33 +82,32 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        _ = expr
-            .res_local_id()
+        expr.res_local_id()
             .filter(|binding| self.unowned.contains_key(binding))
             .filter(|_| match access(cx, expr) {
                 Access::Moved | Access::Mutated | Access::Assigned(_) => true,
                 Access::Copied | Access::Borrowed => false,
             })
-            .and_then(|binding| self.unowned.swap_remove(&binding));
-        _ = try {
-            (!expanded_externally(cx, expr.span)).then_some(())?;
-            let dropped = match expr.kind {
-                ExprKind::Call(_, [argument]) if fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop) => self.detached(cx, argument).map(|handle| (handle, expr.span)),
-                ExprKind::Call(..) | ExprKind::MethodCall(..) =>
-                    self.detached(cx, expr).filter(|_| is_expr_temporary_value(cx, expr) && matches!(access(cx, expr), Access::Borrowed)).map(|handle| (handle, expr.span.source_callsite())),
-                _ => None,
-            };
-            dropped.into_iter().for_each(|(handle, span)| Self::report(cx, handle, expr.hir_id, span));
-            fn_def_id(cx, expr).filter(|called| self.detach_all.contains(called)).and_then(|called| impl_owner(cx.tcx, called).opt_def_id()).into_iter().for_each(|set| {
-                let span = match expr.kind {
-                    ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
-                    _ => expr.span,
-                };
-                emit(cx, DETACHED_TASK, expr.hir_id, span, format!("`{}::detach_all` detaches every task in the set", cx.tcx.def_path_str(set)), |diag| {
-                    diag.help("join the tasks or call `JoinSet::shutdown` to abort them and wait for their exit");
-                });
-            });
+            .into_iter()
+            .for_each(|binding| _ = self.unowned.swap_remove(&binding));
+        let external = expanded_externally(cx, expr.span);
+        let dropped = match expr.kind {
+            _ if external => None,
+            ExprKind::Call(_, [argument]) if fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop) => self.detached(cx, argument).map(|handle| (handle, expr.span)),
+            ExprKind::Call(..) | ExprKind::MethodCall(..) =>
+                self.detached(cx, expr).filter(|_| is_expr_temporary_value(cx, expr) && matches!(access(cx, expr), Access::Borrowed)).map(|handle| (handle, expr.span.source_callsite())),
+            _ => None,
         };
+        dropped.into_iter().for_each(|(handle, span)| Self::report(cx, handle, expr.hir_id, span));
+        fn_def_id(cx, expr).filter(|called| !external && self.detach_all.contains(called)).and_then(|called| impl_owner(cx.tcx, called).opt_def_id()).into_iter().for_each(|set| {
+            let span = match expr.kind {
+                ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
+                _ => expr.span,
+            };
+            emit(cx, DETACHED_TASK, expr.hir_id, span, format!("`{}::detach_all` detaches every task in the set", cx.tcx.def_path_str(set)), |diag| {
+                diag.help("join the tasks or call `JoinSet::shutdown` to abort them and wait for their exit");
+            });
+        });
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) { mem::take(&mut self.unowned).into_iter().for_each(|(binding, (span, handle))| Self::report(cx, handle, binding, span)); }

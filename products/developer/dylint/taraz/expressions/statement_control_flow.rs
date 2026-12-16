@@ -7,13 +7,12 @@ use itertools::Itertools as _;
 use rustc_attr_ir::LangItem;
 use rustc_hir::def::DefKind;
 use rustc_hir::def_id::DefId;
-use rustc_hir::{BindingMode, Block, BorrowKind, CaptureBy, ClosureKind, Expr, ExprKind, HirId, LoopSource, MatchSource, Mutability, Node, Pat, PatKind, Stmt, StmtKind};
+use rustc_hir::{Arm, BindingMode, Block, BorrowKind, CaptureBy, ClosureKind, Expr, ExprKind, HirId, LoopSource, MatchSource, Mutability, Node, Pat, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty::{self, Binder, CallerBoundsIterator as _, Clause};
 use rustc_span::Symbol;
 use rustc_span::hygiene::DesugaringKind;
 
-use crate::{bounds_of, emit, expanded_externally, parameter_of};
+use crate::{called_once, emit, expanded_externally, fn_once_outputs, parameter_of};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -97,64 +96,56 @@ fn prunes<'tcx>(cx: &LateContext<'tcx>, closure: &'tcx Expr<'tcx>, body: &'tcx E
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        let tcx = cx.tcx;
         let found = match expr.kind {
             ExprKind::Loop(_, _, source, _) => Some(Statement::Loop(source)),
-            ExprKind::Ret(_) => {
-                let tcx = cx.tcx;
-                iter::once(expr.hir_id)
-                    .chain(tcx.hir_parent_id_iter(expr.hir_id))
-                    .tuple_windows()
-                    .find_map(|(child, parent)| match tcx.hir_node(parent) {
-                        Node::Stmt(Stmt { kind: StmtKind::Semi(_) | StmtKind::Expr(_), .. }) | Node::Expr(Expr { kind: ExprKind::Block(..) | ExprKind::DropTemps(_), .. }) => None,
-                        Node::Block(block) => (block.expr.map_or_else(|| block.stmts.last().map(|stmt| stmt.hir_id), |value| Some(value.hir_id)) != Some(child)).then_some(false),
-                        Node::Expr(Expr { kind: ExprKind::If(condition, ..), .. }) => (condition.hir_id == child).then_some(false),
-                        Node::Expr(Expr { kind: ExprKind::Match(scrutinee, ..), .. }) => (scrutinee.hir_id == child).then_some(false),
-                        Node::Arm(arm) => arm.guard.is_some_and(|guard| guard.hir_id == child).then_some(false),
-                        Node::Expr(Expr { kind: ExprKind::Closure(_), .. }) | Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_) => Some(true),
-                        _ => Some(false),
-                    })
-                    .filter(|finished| !finished)
-                    .map(|_| Statement::Exit)
-            }
+            ExprKind::Ret(_) => iter::once(expr.hir_id)
+                .chain(tcx.hir_parent_id_iter(expr.hir_id))
+                .tuple_windows()
+                .find_map(|(child, parent)| match tcx.hir_node(parent) {
+                    Node::Stmt(Stmt { kind: StmtKind::Semi(_) | StmtKind::Expr(_), .. }) | Node::Expr(Expr { kind: ExprKind::Block(..) | ExprKind::DropTemps(_), .. }) => None,
+                    Node::Block(&Block { expr: Some(value), .. }) => (value.hir_id != child).then_some(false),
+                    Node::Block(&Block { stmts: [.., last], .. }) => (last.hir_id != child).then_some(false),
+                    Node::Block(_) => Some(false),
+                    Node::Expr(Expr { kind: ExprKind::If(condition, ..), .. }) => (condition.hir_id == child).then_some(false),
+                    Node::Expr(Expr { kind: ExprKind::Match(scrutinee, ..), .. }) => (scrutinee.hir_id == child).then_some(false),
+                    Node::Arm(&Arm { guard: Some(guard), .. }) => (guard.hir_id == child).then_some(false),
+                    Node::Arm(_) => None,
+                    Node::Expr(Expr { kind: ExprKind::Closure(_), .. }) | Node::Item(_) | Node::ImplItem(_) | Node::TraitItem(_) => Some(true),
+                    _ => Some(false),
+                })
+                .filter(|finished| !finished)
+                .map(|_| Statement::Exit),
             ExprKind::Assign(target, ..)
                 if let Some(local) = target.res_local_id()
-                    && matches!(cx.tcx.hir_node(local), Node::Pat(Pat { kind: PatKind::Binding(BindingMode(_, Mutability::Mut), ..), .. })) =>
-            {
-                let tcx = cx.tcx;
-                let owner = tcx.hir_enclosing_body_owner(expr.hir_id);
-                let transferred = match tcx.hir_node(tcx.local_def_id_to_hir_id(owner)) {
-                    Node::Expr(closure @ Expr { kind: ExprKind::Closure(held), .. })
-                        if tcx.hir_enclosing_body_owner(local) != owner && held.kind == ClosureKind::Closure && held.capture_clause == CaptureBy::Ref =>
-                    {
-                        let body = tcx.hir_body(held.body).value;
-                        let direct = body.hir_id == expr.hir_id
+                    && let owner = tcx.hir_enclosing_body_owner(expr.hir_id)
+                    && let Node::Expr(closure @ Expr { kind: ExprKind::Closure(held), .. }) = tcx.hir_node(tcx.local_def_id_to_hir_id(owner))
+                    && tcx.hir_enclosing_body_owner(local) != owner
+                    && held.kind == ClosureKind::Closure
+                    && held.capture_clause == CaptureBy::Ref
+                    && let body = tcx.hir_body(held.body).value
+                    && (prunes(cx, closure, body, expr.hir_id, local)
+                        || (body.hir_id == expr.hir_id
                             || matches!(body.kind, ExprKind::Block(block, _)
-                                if tcx.hir_parent_iter(expr.hir_id).find(|(_, parent)| !matches!(parent, Node::Stmt(_))).is_some_and(|(parent, _)| parent == block.hir_id));
-                        prunes(cx, closure, body, expr.hir_id, local)
-                            || (direct
-                                && get_parent_expr(cx, closure).and_then(|call| parameter_of(cx, call, closure)).is_some_and(|(callee, parameter)| {
-                                    bounds_of(tcx, callee, parameter).filter_map(|bound| tcx.fn_trait_kind_from_def_id(bound.def_id())).eq([ty::ClosureKind::FnOnce])
-                                        && tcx.param_env(callee).caller_bounds().non_trait_clauses().iter().filter_map(Clause::as_projection_clause).map(Binder::skip_binder).any(|bound| {
-                                            bound.self_ty() == parameter
-                                                && tcx.is_lang_item(bound.trait_def_id(tcx), LangItem::FnOnce)
-                                                && bound.term.as_type().is_some_and(|output| output.is_unit() || output.is_bool())
-                                        })
-                                })
-                                && local_used_once(cx, body, local).is_some_and(|use_| use_.hir_id == target.hir_id))
-                    }
-                    _ => false,
-                };
-                (!transferred).then(|| Statement::Assignment(tcx.hir_name(local)))
-            }
+                                if tcx.hir_parent_iter(expr.hir_id).find(|(_, parent)| !matches!(parent, Node::Stmt(_))).is_some_and(|(parent, _)| parent == block.hir_id)))
+                            && get_parent_expr(cx, closure).and_then(|call| parameter_of(cx, call, closure)).is_some_and(|(callee, parameter)| {
+                                called_once(tcx, callee, parameter) && fn_once_outputs(tcx, callee).any(|(callable, output)| callable == parameter && (output.is_unit() || output.is_bool()))
+                            })
+                            && local_used_once(cx, body, local).is_some_and(|used| used.hir_id == target.hir_id)) =>
+                None,
+            ExprKind::Assign(target, ..)
+                if let Some(local) = target.res_local_id()
+                    && matches!(tcx.hir_node(local), Node::Pat(Pat { kind: PatKind::Binding(BindingMode(_, Mutability::Mut), ..), .. })) =>
+                Some(Statement::Assignment(tcx.hir_name(local))),
             ExprKind::Match(scrutinee, arms, MatchSource::TryDesugar(_))
                 if let ExprKind::Call(branch, [tried]) = scrutinee.kind
                     && let ExprKind::Path(branch) = branch.kind
-                    && cx.tcx.qpath_is_lang_item(branch, LangItem::TryTraitBranch)
+                    && tcx.qpath_is_lang_item(branch, LangItem::TryTraitBranch)
                     && let ExprKind::Call(constructor, [_]) = tried.kind
                     && constructor.res(cx).ctor_parent(cx).is_lang_item(cx, LangItem::ResultErr)
                     && arms.iter().any(|arm| matches!(arm.body.kind, ExprKind::Ret(_))) =>
                 Some(Statement::Refusal),
-            ExprKind::AssignOp(_, target, _) => target.res_local_id().map(|local| Statement::Assignment(cx.tcx.hir_name(local))),
+            ExprKind::AssignOp(_, target, _) => target.res_local_id().map(|local| Statement::Assignment(tcx.hir_name(local))),
             _ => None,
         };
         found.into_iter().for_each(|statement| statement.report(cx, expr));

@@ -59,14 +59,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             })
             .for_each(|(declared, implementor, single)| {
                 let name = tcx.def_path_str(declared);
-                let bound = match implementor.kind() {
-                    ty::Param(param) => tcx
-                        .hir_get_generics(single)
-                        .zip(tcx.generics_of(single).type_param(*param, tcx).def_id.as_local())
-                        .map(|(generics, param)| generics.bounds_for_param(param).flat_map(|predicate| predicate.bounds).map(|bound| snippet(cx, bound.span(), "..")).join(" + "))
-                        .filter(|bound| !bound.is_empty()),
+                let parameter = match implementor.kind() {
+                    ty::Param(param) => tcx.generics_of(single).type_param(*param, tcx).def_id.as_local(),
                     _ => None,
                 };
+                let bound = tcx
+                    .hir_get_generics(single)
+                    .zip(parameter)
+                    .map(|(generics, param)| generics.bounds_for_param(param).flat_map(|predicate| predicate.bounds).map(|bound| snippet(cx, bound.span(), "..")).join(" + "))
+                    .filter(|bound| !bound.is_empty());
+                let objects =
+                    self.objects.get(&declared).map(|objects| objects.iter().copied().filter(|&object| !expanded_externally(cx, object)).collect::<Vec<_>>()).filter(|objects| !objects.is_empty());
                 emit(
                     cx,
                     SINGLE_IMPL_TRAIT,
@@ -74,17 +77,13 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     tcx.def_span(declared),
                     with_forced_trimmed_paths!(format!("trait `{name}` is implemented only for `{implementor}`")),
                     |diag| {
-                        self.objects
-                            .get(&declared)
-                            .map(|objects| objects.iter().copied().filter(|&object| !expanded_externally(cx, object)).collect::<Vec<_>>())
-                            .filter(|objects| !objects.is_empty())
-                            .into_iter()
-                            .fold(diag, |diag, objects| diag.span_note(objects, with_forced_trimmed_paths!(format!("`dyn {name}` always holds `{implementor}`"))))
-                            .help(match (bound, implementor.kind()) {
+                        objects.into_iter().fold(diag, |diag, objects| diag.span_note(objects, with_forced_trimmed_paths!(format!("`dyn {name}` always holds `{implementor}`")))).help(
+                            match (bound, implementor.kind()) {
                                 (None, ty::Param(_)) => format!("replace `{name}` with generic functions over `{implementor}`"),
                                 (None, _) => with_forced_trimmed_paths!(format!("replace `{name}` with an inherent `impl {implementor}` block")),
                                 (Some(bound), _) => format!("replace `{name}` with the `{bound}` bound and retain behavior in generic functions"),
-                            });
+                            },
+                        );
                     },
                 );
             });

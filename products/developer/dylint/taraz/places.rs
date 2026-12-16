@@ -1,16 +1,17 @@
 use core::iter;
 
 use clippy_utils::get_expr_use_site;
+use clippy_utils::res::{MaybeDef as _, MaybeQPath as _};
 use clippy_utils::ty::is_copy;
 use itertools::Either;
 use rustc_abi::FieldIdx;
-use rustc_hir::def::Res;
+use rustc_hir::def::{DefKind, Res};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::pat_util::EnumerateAndAdjustIterator as _;
 use rustc_hir::{Expr, ExprKind, HirId, Mutability, Node, Pat, PatKind, UnOp};
 use rustc_lint::LateContext;
-use rustc_middle::ty::TypeckResults;
 use rustc_middle::ty::adjustment::{Adjust, AutoBorrow, DerefAdjustKind};
+use rustc_middle::ty::{TyCtxt, TypeckResults};
 use rustc_span::{Span, Symbol};
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -117,6 +118,24 @@ pub(crate) fn access<'tcx>(cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) -> Ac
             Either::Right(Access::Moved) => Some(Access::Moved),
         })
         .unwrap_or(Access::Moved),
+    }
+}
+
+pub(crate) fn pattern_variant(tcx: TyCtxt<'_>, typeck: &TypeckResults<'_>, pat: &Pat<'_>) -> Option<DefId> {
+    let selected = match pat.kind {
+        PatKind::Struct(qpath, ..) | PatKind::TupleStruct(qpath, ..) => typeck.qpath_res(&qpath, pat.hir_id),
+        _ => pat.res(typeck),
+    };
+    match selected {
+        Res::Def(DefKind::Variant, variant) => Some(variant),
+        _ => selected.ctor_parent(&tcx),
+    }
+}
+
+pub(crate) fn alternatives<'tcx>(pat: &'tcx Pat<'tcx>) -> Vec<&'tcx Pat<'tcx>> {
+    match pat.kind {
+        PatKind::Or(nested) => nested.iter().flat_map(alternatives).collect(),
+        _ => vec![pat],
     }
 }
 

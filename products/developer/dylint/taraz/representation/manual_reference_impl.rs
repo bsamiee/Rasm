@@ -6,8 +6,8 @@ use rustc_attr_ir::find_attr;
 use rustc_data_structures::fx::FxHashSet;
 use rustc_hir::{Constness, Expr, ExprKind, Item, ItemKind};
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::ty;
 use rustc_middle::ty::print::with_forced_trimmed_paths;
+use rustc_middle::ty::{self, Ty};
 
 use crate::{accessed_field, associated_trait, emit, expanded_externally, exported, generated};
 
@@ -65,9 +65,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 .filter(|&(called, _)| associated_trait(tcx, called) == Some(implemented))
                 .is_some_and(|(called, args)| {
                     let selected = tcx.fn_sig(called).instantiate(tcx, args).skip_normalization().skip_binder();
-                    matches!((selected.inputs(), selected.output().kind()), ([input], ty::Ref(_, output, _))
-                            if matches!(input.kind(), ty::Ref(_, owner, _) if tcx.erase_and_anonymize_regions(*owner) == tcx.erase_and_anonymize_regions(held))
-                                && tcx.erase_and_anonymize_regions(*output) == tcx.erase_and_anonymize_regions(target))
+                    matches!((selected.inputs().len(), selected.inputs().first().copied().map(Ty::kind), selected.output().kind()), (1, Some(ty::Ref(_, owner, _)), ty::Ref(_, output, _))
+                            if tcx.erase_and_anonymize_regions(*owner) == tcx.erase_and_anonymize_regions(held) && tcx.erase_and_anonymize_regions(*output) == tcx.erase_and_anonymize_regions(target))
                 }),
                 _ => held == target && reads_field(value),
             }

@@ -28,14 +28,14 @@ use rustc_lint::LintStore;
 use rustc_session::Session;
 
 use crate::bodies::{constructed, fn_item_value, literal_or_const, parameter, parameter_of, parameters_match, receiver_and_arguments, repeatable};
-use crate::definitions::{associated_trait, impl_owner, item_path, path, paths, resolve};
+use crate::definitions::{associated_trait, helper_arguments, impl_owner, item_path, path, paths, resolve};
 use crate::gate::Gate;
 use crate::origins::{derived_impl, entry, expanded_externally, exported, generated, in_test, workspace_def};
-use crate::places::{Access, Place, access, accessed_field, pattern_fields, place};
+use crate::places::{Access, Place, access, accessed_field, alternatives, pattern_fields, pattern_variant, place};
 use crate::renderings::{FormatArgsCollector, Recorded, Renderings, displayed};
 use crate::report::{emit, suggest};
 use crate::shared::Shared;
-use crate::types::{awaited_output, bounds_of, collects_vec, is_error, is_text, pointee, result_parts, signature, uses_global_allocator};
+use crate::types::{awaited_output, called_once, collects_vec, fn_once_outputs, is_error, is_text, pointee, result_parts, signature, uses_global_allocator};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

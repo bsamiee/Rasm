@@ -99,6 +99,14 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<()> {
                     .map(|called| (called, typeck.node_args(expr.hir_id)))
                     .filter(|(_, called_args)| called_args.types().any(|held| held.contains(body_owner)))
                     .map(|(called, called_args)| (called, rebased(tcx, called_args, arguments, declared_owner)));
+                obligations.register_obligations(
+                    affected
+                        .iter()
+                        .map(|&(_, held)| ty::ClauseKind::WellFormed(held.into()).upcast(tcx))
+                        .chain(affected.iter().filter(|(source, _)| !source.is_ref()).map(|&(_, held)| TraitRef::new(tcx, sized, [held]).upcast(tcx)))
+                        .chain(called.into_iter().flat_map(|(called, called_args)| tcx.clauses_of(called).instantiate(tcx, called_args).clauses).map(Unnormalized::skip_normalization))
+                        .map(required),
+                );
                 if matches!(expr.kind, ExprKind::Field(base, _) if typeck.expr_ty_adjusted(base).peel_refs() == body_owner)
                     || resolved.and_then(|item| impl_owner(tcx, item)) == Some(original_owner)
                     || typeck.expr_ty_adjusted(expr).peel_refs() == body_owner && constructed(typeck, expr).is_some()
@@ -108,11 +116,6 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<()> {
                 {
                     ControlFlow::Break(())
                 } else {
-                    let formed = affected
-                        .into_iter()
-                        .flat_map(|(source, held)| iter::once(ty::ClauseKind::WellFormed(held.into()).upcast(tcx)).chain((!source.is_ref()).then(|| TraitRef::new(tcx, sized, [held]).upcast(tcx))));
-                    let bounds = called.into_iter().flat_map(|(called, called_args)| tcx.clauses_of(called).instantiate(tcx, called_args).clauses).map(Unnormalized::skip_normalization);
-                    obligations.register_obligations(formed.chain(bounds).map(required));
                     ControlFlow::Continue(())
                 }
             })
@@ -126,16 +129,27 @@ fn bound_to_trait<'tcx>(tcx: TyCtxt<'tcx>, function: LocalDefId) -> Option<()> {
 
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
-        fn clustered<T>(tcx: TyCtxt<'_>, mut pending: Vec<LocalDefId>, mut varied: impl FnMut(LocalDefId, LocalDefId) -> Option<T>) -> impl Iterator<Item = (Vec<LocalDefId>, Option<T>)>
-        where T: Clone + PartialEq {
+        fn clustered<T>(
+            tcx: TyCtxt<'_>,
+            buckets: impl Iterator<Item = Vec<LocalDefId>>,
+            mut varied: impl FnMut(LocalDefId, LocalDefId) -> Option<T>,
+        ) -> impl Iterator<Item = (Vec<LocalDefId>, Option<T>)>
+        where
+            T: Clone + PartialEq,
+        {
             let expansion = move |function: LocalDefId| tcx.def_span(function).macro_backtrace().last().and_then(|expansion| expansion.macro_def_id);
+            let mut pending = buckets.enumerate().flat_map(|(bucket, functions)| functions.into_iter().map(move |function| (bucket, function))).collect::<Vec<_>>();
             iter::from_fn(move || {
-                let &root = pending.first()?;
+                let &(bucket, root) = pending.first()?;
                 let written = expansion(root);
                 let mut shared = None;
                 let mut joins = |found: T| *shared.get_or_insert_with(|| found.clone()) == found;
-                let functions =
-                    pending.extract_if(.., |&mut function| function == root || (written.is_none() || expansion(function) != written) && varied(root, function).is_some_and(&mut joins)).collect();
+                let functions = pending
+                    .extract_if(..pending.partition_point(|&(held, _)| held == bucket), |&mut (_, function)| {
+                        function == root || (written.is_none() || expansion(function) != written) && varied(root, function).is_some_and(&mut joins)
+                    })
+                    .map(|(_, function)| function)
+                    .collect();
                 Some((functions, shared))
             })
         }
@@ -158,6 +172,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 from.ty_adt_def() != to.ty_adt_def()
                     && substitute_types(tcx, (later_contract.signature, later_contract.clauses), swapped(from, to)) == (earlier_contract.signature, earlier_contract.clauses)
             })?;
+            let symbolic = Ty::new_param(tcx, 0, Symbol::intern("S"));
             let ctor_of = |held: Ty<'tcx>, adt: Ty<'tcx>| matches!(*held.kind(), ty::FnDef(ctor, _) if adt.ty_adt_def().is_some_and(|built| built.did() == tcx.parent(ctor)));
             bodies.equal(
                 cx,
@@ -180,7 +195,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                         .filter(|_| arguments.types().next().map(Ty::peel_refs) == Some(from))
                         .and_then(|item| tcx.trait_of_assoc(item))
                         .map(|implemented| TraitRef::from_assoc(tcx, implemented, arguments))
-                        .map(|bound| substitute_types(tcx, bound, |written| (written == from).then(|| Ty::new_param(tcx, 0, Symbol::intern("S"))))),
+                        .map(|bound| substitute_types(tcx, bound, |written| (written == from).then_some(symbolic))),
                 );
                 match called.and_then(|item| impl_owner(tcx, item)).and_then(Ty::ty_adt_def) {
                     Some(inherent) if [from, to].into_iter().any(|held| held.ty_adt_def() == Some(inherent)) => ControlFlow::Break(()),
@@ -254,86 +269,73 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                 && tcx.erase_and_anonymize_regions(left_typeck.expr_ty(left_expr)) == tcx.erase_and_anonymize_regions(right_typeck.expr_ty(right_expr))
         };
         let mut compared = FxHashMap::default();
-        let groups = ordered_groups(functions.iter().map(|(function, contract)| (contract, *function)))
-            .map(|(_, bucket)| {
-                clustered(tcx, bucket, |kept, function| {
-                    let differences = bodies.equal(cx, kept, function, literal_difference, |first, second| first == second)?;
-                    compared.entry((kept, function)).insert_entry(differences).get().is_empty().then_some(())
-                })
-                .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>();
-        groups
-            .iter()
-            .flatten()
-            .filter(|(group, _)| matches!(group, [first, _, ..] if !is_const_evaluatable(tcx, tcx.typeck(*first), value(tcx, *first))))
-            .for_each(|(group, _)| _ = duplicated(cx, group));
-        let distinct = groups.iter().flatten().filter_map(|(group, _)| group.first()).collect::<FxHashSet<_>>();
+        let groups = clustered(tcx, ordered_groups(functions.iter().map(|(function, contract)| (contract, *function))).map(|(_, bucket)| bucket), |kept, function| {
+            let differences = bodies.equal(cx, kept, function, literal_difference, |first, second| first == second)?;
+            compared.entry((kept, function)).insert_entry(differences).get().is_empty().then_some(())
+        })
+        .collect::<Vec<_>>();
+        groups.iter().filter(|(group, _)| matches!(group, [first, _, ..] if !is_const_evaluatable(tcx, tcx.typeck(*first), value(tcx, *first)))).for_each(|(group, _)| _ = duplicated(cx, group));
+        let distinct = groups.iter().filter_map(|(group, _)| group.first()).collect::<FxHashSet<_>>();
         let shaped = functions.iter().filter(|(function, _)| distinct.contains(function)).map(|(function, contract)| {
             let mut hasher = SpanlessHash::new(cx);
             hasher.hash_body(tcx.hir_body_owned_by(*function).id());
             ((hasher.finish(), contract.attributes), *function)
         });
         let names = |listed: &[LocalDefId]| listify(listed, |&function| format!("`{}`", item_path(cx, function.to_def_id())));
-        let valued = groups
-            .iter()
-            .flat_map(|bucket| {
-                clustered(tcx, bucket.iter().filter_map(|(group, _)| group.first()).copied().collect(), |earlier, later| {
-                    let differences = compared.get(&(earlier, later))?;
-                    let [earlier_owner, later_owner] = [earlier, later].map(|function| owner(tcx, function));
-                    let fieldless = |held: Ty<'tcx>| held.ty_adt_def().is_some_and(|adt| adt.is_struct() && adt.all_fields().next().is_none()) && !is_error(cx, held);
-                    match (tcx.trait_item_of(earlier), tcx.trait_item_of(later)) {
-                        _ if is_const_evaluatable(tcx, tcx.typeck(earlier), value(tcx, earlier))
-                            || differences.iter().all(|&(site, _)| matches!(tcx.parent_hir_node(site), Node::Arm(arm) if arm.body.hir_id == site)) =>
-                            None,
-                        (None, _) | (_, None) => (earlier_owner == later_owner
-                            && substantive(tcx, earlier)
-                            && !differences
-                                .iter()
-                                .all(|&(site, _)| matches!(tcx.parent_hir_node(site), Node::Expr(Expr { kind: ExprKind::Binary(operator, ..), .. }) if operator.node.is_comparison())))
-                        .then_some(None),
-                        (Some(declaration), Some(other)) => (other == declaration
-                            && [earlier_owner, later_owner].into_iter().flatten().all(fieldless)
-                            && [earlier, later].into_iter().all(|function| bound_to_trait(tcx, function).is_some()))
+        let representatives = groups.iter().filter_map(|(group, _)| group.first()).filter_map(|&root| Some((bodies.callable(tcx, root)?, root)));
+        let valued = clustered(tcx, ordered_groups(representatives).map(|(_, bucket)| bucket), |earlier, later| {
+            let differences = compared.get(&(earlier, later))?;
+            let [earlier_owner, later_owner] = [earlier, later].map(|function| owner(tcx, function));
+            let fieldless = |held: Ty<'tcx>| held.ty_adt_def().is_some_and(|adt| adt.is_struct() && adt.all_fields().next().is_none()) && !is_error(cx, held);
+            match (
+                tcx.trait_item_of(earlier),
+                tcx.trait_item_of(later),
+                differences.iter().all(|&(site, _)| matches!(tcx.parent_hir_node(site), Node::Arm(arm) if arm.body.hir_id == site)),
+                differences.iter().all(|&(site, _)| matches!(tcx.parent_hir_node(site), Node::Expr(Expr { kind: ExprKind::Binary(operator, ..), .. }) if operator.node.is_comparison())),
+            ) {
+                (_, _, true, _) => None,
+                _ if is_const_evaluatable(tcx, tcx.typeck(earlier), value(tcx, earlier)) => None,
+                (None, _, _, comparisons) | (_, None, _, comparisons) => (earlier_owner == later_owner && substantive(tcx, earlier) && !comparisons).then_some(None),
+                (Some(declaration), Some(other), ..) =>
+                    (other == declaration && [earlier_owner, later_owner].into_iter().flatten().all(fieldless) && [earlier, later].into_iter().all(|function| bound_to_trait(tcx, function).is_some()))
                         .then(|| Some(tcx.parent(declaration))),
-                    }
-                })
-            })
-            .filter_map(|(family, shared)| {
-                let implemented = shared?;
-                let every = names(&family)?;
-                let (&root, members) = family.split_first()?;
-                let sites = members.iter().filter_map(|&member| compared.get(&(root, member))).flatten().map(|&(site, _)| site).collect::<FxIndexSet<_>>();
-                let written = sites.iter().map(|&site| snippet(cx, tcx.hir_span(site), "..")).unique().collect::<Vec<_>>();
-                let other = match &written {
-                    [_] => "another value",
-                    _ => "other values",
-                };
-                let varied = format!("{other} in place of {}", listify(&written, |value| format!("`{value}`"))?);
-                let typeck = tcx.typeck(root);
-                let body = peel_blocks(tcx.hir_body_owned_by(root).value);
-                let passed = |arguments: &[Expr<'_>]| sites.iter().all(|&site| arguments.iter().any(|argument| argument.hir_id == site));
-                let direct = match body.kind {
-                    ExprKind::Call(callee, arguments) if passed(arguments) => callee.res(typeck).opt_def_id(),
-                    ExprKind::MethodCall(_, _, arguments, _) if passed(arguments) => typeck.type_dependent_def_id(body.hir_id),
-                    _ => None,
-                }
-                .filter(|&called| matches!(tcx.def_kind(called), DefKind::Fn | DefKind::AssocFn));
-                let help = with_forced_trimmed_paths!(match (implemented, direct) {
-                    (Some(implemented), _) => format!(
-                        "replace {} with one type holding the value as a field and one `{}` impl",
-                        listify(&family.iter().filter_map(|&function| owner(tcx, function)).collect::<Vec<_>>(), |held| format!("`{held}`"))?,
-                        tcx.item_name(implemented)
-                    ),
-                    (None, Some(called)) => format!("call `{}` directly at each call site of {every}", item_path(cx, called)),
-                    (None, None) => format!("replace {every} with one function that takes {}", match sites.len() {
-                        1 => "the value as a parameter",
-                        _ => "the values as parameters",
-                    }),
-                });
-                Some((family, varied, help))
+            }
+        })
+        .filter_map(|(family, shared)| {
+            let implemented = shared?;
+            let every = names(&family)?;
+            let (&root, members) = family.split_first()?;
+            let sites = members.iter().filter_map(|&member| compared.get(&(root, member))).flatten().map(|&(site, _)| site).collect::<FxIndexSet<_>>();
+            let written = sites.iter().map(|&site| snippet(cx, tcx.hir_span(site), "..")).unique().collect::<Vec<_>>();
+            let other = match &written {
+                [_] => "another value",
+                _ => "other values",
+            };
+            let varied = format!("{other} in place of {}", listify(&written, |value| format!("`{value}`"))?);
+            let typeck = tcx.typeck(root);
+            let body = peel_blocks(tcx.hir_body_owned_by(root).value);
+            let passed = |arguments: &[Expr<'_>]| sites.iter().all(|&site| arguments.iter().any(|argument| argument.hir_id == site));
+            let direct = match body.kind {
+                ExprKind::Call(callee, arguments) if passed(arguments) => callee.res(typeck).opt_def_id(),
+                ExprKind::MethodCall(_, _, arguments, _) if passed(arguments) => typeck.type_dependent_def_id(body.hir_id),
+                _ => None,
+            }
+            .filter(|&called| matches!(tcx.def_kind(called), DefKind::Fn | DefKind::AssocFn));
+            let help = with_forced_trimmed_paths!(match (implemented, direct) {
+                (Some(implemented), _) => format!(
+                    "replace {} with one type holding the value as a field and one `{}` impl",
+                    listify(&family.iter().filter_map(|&function| owner(tcx, function)).collect::<Vec<_>>(), |held| format!("`{held}`"))?,
+                    tcx.item_name(implemented)
+                ),
+                (None, Some(called)) => format!("call `{}` directly at each call site of {every}", item_path(cx, called)),
+                (None, None) => format!("replace {every} with one function that takes {}", match sites.len() {
+                    1 => "the value as a parameter",
+                    _ => "the values as parameters",
+                }),
             });
-        let typed = ordered_groups(shaped).flat_map(|(_, bucket)| clustered(tcx, bucket, |earlier, later| varied_type(bodies, cx, earlier, later))).filter_map(|(family, shared)| {
+            Some((family, varied, help))
+        });
+        let typed = clustered(tcx, ordered_groups(shaped).map(|(_, bucket)| bucket), |earlier, later| varied_type(bodies, cx, earlier, later)).filter_map(|(family, shared)| {
             let (from, traits) = shared?;
             let every = names(&family)?;
             Some(with_forced_trimmed_paths!((

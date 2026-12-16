@@ -6,7 +6,7 @@ use clippy_utils::ty::implements_trait;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::def_id::DefId;
 use rustc_lint::LateContext;
-use rustc_middle::ty::{self, AdtDef, CallerBoundsIterator as _, FnSig, GenericArgs, PolyTraitClause, Ty, TyCtxt, TypingEnv, Unnormalized};
+use rustc_middle::ty::{self, AdtDef, Binder, CallerBoundsIterator as _, Clause, FnSig, GenericArgs, Ty, TyCtxt, TypingEnv, Unnormalized};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -44,8 +44,19 @@ pub(crate) fn awaited_output(tcx: TyCtxt<'_>, item: DefId) -> Ty<'_> {
     tcx.get_impl_future_output_ty(output).map_or(output, |future| tcx.normalize_erasing_regions(TypingEnv::non_body_analysis(tcx, item), Unnormalized::new(future)))
 }
 
-pub(crate) fn bounds_of<'tcx>(tcx: TyCtxt<'tcx>, item: DefId, param: Ty<'tcx>) -> impl Iterator<Item = PolyTraitClause<'tcx>> {
-    tcx.param_env(item).caller_bounds().trait_clauses(tcx).with_self_ty(param).iter()
+pub(crate) fn called_once<'tcx>(tcx: TyCtxt<'tcx>, item: DefId, param: Ty<'tcx>) -> bool {
+    tcx.param_env(item).caller_bounds().trait_clauses(tcx).with_self_ty(param).iter().filter_map(|bound| tcx.fn_trait_kind_from_def_id(bound.def_id())).eq([ty::ClosureKind::FnOnce])
+}
+
+pub(crate) fn fn_once_outputs(tcx: TyCtxt<'_>, item: DefId) -> impl Iterator<Item = (Ty<'_>, Ty<'_>)> {
+    tcx.param_env(item)
+        .caller_bounds()
+        .non_trait_clauses()
+        .iter()
+        .filter_map(Clause::as_projection_clause)
+        .map(Binder::skip_binder)
+        .filter(move |bound| tcx.is_lang_item(bound.trait_def_id(tcx), LangItem::FnOnce))
+        .filter_map(|bound| Some((bound.self_ty(), bound.term.as_type()?)))
 }
 
 pub(crate) fn uses_global_allocator<'tcx>(cx: &LateContext<'tcx>, owner: AdtDef<'tcx>, arguments: GenericArgs<'tcx>) -> bool {

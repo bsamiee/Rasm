@@ -1,20 +1,17 @@
-use core::iter;
-use core::ops::ControlFlow;
-
 use clippy_utils::res::MaybeDef as _;
 use clippy_utils::ty::implements_trait;
-use clippy_utils::visitors::{for_each_expr_without_closures, is_local_used};
-use clippy_utils::{fn_def_id, peel_blocks, sym};
+use clippy_utils::visitors::{contains_break_or_continue, is_local_used};
+use clippy_utils::{contains_return, fn_def_id, peel_blocks, sym};
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{Expr, ExprKind, PatKind};
 use rustc_lint::LateContext;
 use rustc_middle::ty::fast_reject::DeepRejectCtxt;
 use rustc_middle::ty::layout::LayoutOf as _;
-use rustc_middle::ty::{self, GenericArg, Ty, TypeVisitableExt as _, TypeckResults};
+use rustc_middle::ty::{self, CallerBoundsIterator as _, GenericArg, Ty, TypeVisitableExt as _, TypeckResults};
 use rustc_span::Symbol;
 
-use crate::{associated_trait, bounds_of, derived_impl, impl_owner, is_error, is_text, pointee, result_parts, workspace_def};
+use crate::{associated_trait, derived_impl, impl_owner, is_error, is_text, pointee, result_parts, workspace_def};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -65,66 +62,43 @@ fn singular<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> bool {
 
 fn failure_cause<'tcx>(cx: &LateContext<'tcx>, conversion: &'tcx Expr<'tcx>) -> Option<Cause> {
     let typeck = cx.typeck_results();
-    let without_abrupt_exits = |root: &'tcx Expr<'tcx>| {
-        for_each_expr_without_closures(root, |part| match part.kind {
-            ExprKind::Ret(..) | ExprKind::Break(..) | ExprKind::Continue(..) => ControlFlow::Break(()),
-            _ => ControlFlow::Continue(()),
-        })
-        .is_none()
-        .then_some(root)
+    let expr = (!contains_return(conversion) && !contains_break_or_continue(conversion)).then(|| peel_blocks(conversion))?;
+    let selected = match *typeck.expr_ty(expr).kind() {
+        ty::FnDef(callee, arguments) => Some((callee, arguments)),
+        _ => None,
     };
-    let mut pending = vec![without_abrupt_exits(conversion)?];
-    iter::from_fn(|| {
-        pending.pop().map(|expr| {
-            let expr = peel_blocks(expr);
-            let selected = if let ty::FnDef(callee, arguments) = *typeck.expr_ty(expr).kind() { Some((callee, arguments)) } else { None };
-            let callee = selected.map(|(callee, _)| callee).or_else(|| fn_def_id(cx, expr))?;
-            let owner = associated_trait(cx.tcx, callee);
-            let array = owner.is_none() && impl_owner(cx.tcx, callee).is_lang_item(cx, LangItem::AllocLayout) && cx.tcx.item_name(callee) == sym::array;
-            if array || matches!(owner.opt_diag_name(cx), Some(sym::TryFrom | sym::TryInto)) {
-                let (source, target) = match (selected, expr.kind) {
-                    (Some((_, arguments)), _) => arguments
-                        .no_bound_vars()
-                        .map(|arguments| cx.tcx.fn_sig(callee).instantiate(cx.tcx, arguments).skip_normalization().skip_binder())
-                        .and_then(|declared| result_parts(cx, declared.output()).map(|(target, _)| (declared.inputs()[0], target))),
-                    (None, ExprKind::Call(_, [source]) | ExprKind::MethodCall(_, source, [], _)) => Some((typeck.expr_ty_adjusted(source), result_parts(cx, typeck.expr_ty(expr))?.0)),
-                    (None, _) => None,
-                }?;
-                match (array, source.kind(), target.kind()) {
-                    (true, ..) => Some(Some(Cause::Layout)),
-                    (false, ty::Uint(_), ty::Int(_) | ty::Uint(_)) => Some(Some(Cause::Above)),
-                    (false, ty::Int(_), ty::Uint(_)) if source.int_size_and_signed(cx.tcx).0 <= target.int_size_and_signed(cx.tcx).0 => Some(Some(Cause::Below)),
-                    (false, ..) => None,
-                }
-            } else if impl_owner(cx.tcx, callee).is_diag_item(cx, sym::Result) {
-                match (cx.tcx.item_name(callee), expr.kind) {
-                    (sym::map, ExprKind::MethodCall(_, receiver, [_], _) | ExprKind::Call(_, [receiver, _])) => {
-                        pending.push(receiver);
-                        Some(None)
-                    }
-                    (sym::and_then, ExprKind::MethodCall(_, receiver, [handler], _) | ExprKind::Call(_, [receiver, handler])) => {
-                        pending.extend([receiver, match handler.kind {
-                            ExprKind::Closure(closure) => without_abrupt_exits(cx.tcx.hir_body(closure.body).value)?,
-                            _ => handler,
-                        }]);
-                        Some(None)
-                    }
-                    _ => None,
-                }
-            } else {
-                None
-            }
-        })
-    })
-    .try_fold(None, |previous, next| {
-        let next = next?;
-        (previous.is_none() || next.is_none() || previous == next).then_some(previous.or(next))
-    })
-    .flatten()
+    let callee = selected.map(|(callee, _)| callee).or_else(|| fn_def_id(cx, expr))?;
+    let owner = associated_trait(cx.tcx, callee);
+    let array = owner.is_none() && impl_owner(cx.tcx, callee).is_lang_item(cx, LangItem::AllocLayout) && cx.tcx.item_name(callee) == sym::array;
+    let converted = match (array || matches!(owner.opt_diag_name(cx), Some(sym::TryFrom | sym::TryInto)), selected, expr.kind) {
+        (true, Some((_, arguments)), _) => {
+            let declared = cx.tcx.fn_sig(callee).instantiate(cx.tcx, arguments.no_bound_vars()?).skip_normalization().skip_binder();
+            Some(Some((declared.inputs()[0], result_parts(cx, declared.output())?.0)))
+        }
+        (true, None, ExprKind::Call(_, [source]) | ExprKind::MethodCall(_, source, [], _)) => Some(Some((typeck.expr_ty_adjusted(source), result_parts(cx, typeck.expr_ty(expr))?.0))),
+        (true, None, _) => None,
+        (false, ..) => Some(None),
+    }?;
+    match (converted, impl_owner(cx.tcx, callee).is_diag_item(cx, sym::Result), cx.tcx.item_name(callee), expr.kind) {
+        (Some(_), ..) if array => Some(Cause::Layout),
+        (Some((source, target)), ..) if matches!((source.kind(), target.kind()), (ty::Uint(_), ty::Int(_) | ty::Uint(_))) => Some(Cause::Above),
+        (Some((source, target)), ..) if matches!((source.kind(), target.kind()), (ty::Int(_), ty::Uint(_))) && source.int_size_and_signed(cx.tcx).0 <= target.int_size_and_signed(cx.tcx).0 =>
+            Some(Cause::Below),
+        (None, true, sym::map, ExprKind::MethodCall(_, receiver, [_], _) | ExprKind::Call(_, [receiver, _])) => failure_cause(cx, receiver),
+        (None, true, sym::and_then, ExprKind::MethodCall(_, receiver, [handler], _) | ExprKind::Call(_, [receiver, handler])) => {
+            let handled = match handler.kind {
+                ExprKind::Closure(closure) => cx.tcx.hir_body(closure.body).value,
+                _ => handler,
+            };
+            let cause = failure_cause(cx, receiver)?;
+            (failure_cause(cx, handled)? == cause).then_some(cause)
+        }
+        _ => None,
+    }
 }
 
 fn untyped_kind<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> Option<UntypedKind<'tcx>> {
-    let (error_trait, display) = (cx.tcx.get_diagnostic_item(sym::Error)?, cx.tcx.get_diagnostic_item(sym::Display)?);
+    let (error_trait, display, from) = (cx.tcx.get_diagnostic_item(sym::Error)?, cx.tcx.get_diagnostic_item(sym::Display)?, cx.tcx.get_diagnostic_item(sym::From)?);
     match error.kind() {
         _ if error.is_unit() => Some(UntypedKind::Unit),
         _ if is_text(cx, error) => Some(UntypedKind::Text),
@@ -135,15 +109,13 @@ fn untyped_kind<'tcx>(cx: &LateContext<'tcx>, error: Ty<'tcx>) -> Option<Untyped
             if !report.did().is_local()
                 && report.is_struct()
                 && !implements_trait(cx, error, error_trait, &[])
-                && cx.tcx.get_diagnostic_item(sym::From).is_some_and(|from| {
-                    cx.tcx.non_blanket_impls_for_ty(from, error).any(|implementation| {
-                        let converted = cx.tcx.impl_trait_ref(implementation).instantiate_identity().skip_normalization();
-                        let source = converted.args.type_at(1);
-                        matches!(source.kind(), ty::Param(_))
-                            && DeepRejectCtxt::relate_rigid_infer(cx.tcx).types_may_unify(error, converted.self_ty())
-                            && !converted.self_ty().walk().any(|held| held == source.into())
-                            && bounds_of(cx.tcx, implementation, source).any(|bound| bound.def_id() == error_trait)
-                    })
+                && cx.tcx.non_blanket_impls_for_ty(from, error).any(|implementation| {
+                    let converted = cx.tcx.impl_trait_ref(implementation).instantiate_identity().skip_normalization();
+                    let source = converted.args.type_at(1);
+                    matches!(source.kind(), ty::Param(_))
+                        && DeepRejectCtxt::relate_rigid_infer(cx.tcx).types_may_unify(error, converted.self_ty())
+                        && !converted.self_ty().walk().any(|held| held == source.into())
+                        && cx.tcx.param_env(implementation).caller_bounds().trait_clauses(cx.tcx).with_self_ty(source).iter().any(|bound| bound.def_id() == error_trait)
                 }) =>
             Some(UntypedKind::Report),
         ty::Adt(collection, args) if matches!(collection.opt_diag_name(cx), Some(sym::Vec | sym::BTreeSet)) =>

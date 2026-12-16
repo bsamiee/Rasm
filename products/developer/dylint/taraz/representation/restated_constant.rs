@@ -48,59 +48,55 @@ lint!(|tcx, shared| {
 
 impl Pass {
     fn restated(&mut self, cx: &LateContext<'_>, domain: Domain, node: HirId, span: Span, text: Symbol) {
+        let tcx = cx.tcx;
         let variable = |name: Symbol| name.as_str().contains('_') && name.as_str().bytes().all(|byte| byte == b'_' || byte.is_ascii_uppercase() || byte.is_ascii_digit());
-        if !expanded_externally(cx, span) && !generated(cx, node) && (!matches!(domain, Domain::Environment) || variable(text)) {
-            let tcx = cx.tcx;
-            let candidates = match domain {
-                Domain::Environment => Either::Left(
-                    self.variables
-                        .get_or_init(|| {
-                            tcx.with_stable_hashing_context(|mut stable| {
-                                tcx.visible_parent_map(())
-                                    .items()
-                                    .filter(|&(&constant, &module)| tcx.def_kind(constant) == DefKind::Const && tcx.extern_crate(module.krate).is_some_and(ExternCrate::is_direct))
-                                    .map(|(&constant, _)| constant)
-                                    .filter(|&constant| variable(tcx.item_name(constant)))
-                                    .into_sorted(&mut stable)
-                            })
-                            .into_iter()
-                            .map(|constant| (tcx.item_name(constant), constant))
-                            .into_grouping_map_with_hasher(FxBuildHasher)
-                            .collect()
-                        })
-                        .get(&text)
-                        .into_iter()
-                        .flatten()
-                        .copied(),
-                ),
-                Domain::Convention(module) => {
-                    let name = Symbol::intern(&text.as_str().to_ascii_uppercase().replace(['.', '-'], "_"));
-                    Either::Right(tcx.module_children(module).iter().filter_map(move |child| match child.res {
-                        Res::Def(DefKind::Const, id) if child.vis.is_public() && child.ident.name == name => Some(id),
-                        _ => None,
-                    }))
-                }
-            };
-            let matched = candidates.filter(|&constant| {
-                *self.values.entry(constant).or_insert_with(|| {
-                    let held = tcx.type_of(constant).instantiate_identity().skip_normalization();
-                    if tcx.lookup_deprecation(constant).is_none()
-                        && held.peel_refs().is_str()
-                        && let Ok(value) = tcx.const_eval_poly(constant)
-                        && let Some(Constant::Str(contents)) = mir_to_const(tcx, value, held)
-                    {
-                        Some(Symbol::intern(&contents))
-                    } else {
-                        None
-                    }
-                }) == Some(text)
-            });
-            if let Ok(constant) = matched.exactly_one() {
-                let path = tcx.def_path_str(constant);
-                emit(cx, RESTATED_CONSTANT, node, span, format!("`\"{text}\"` spells `{path}`"), |diag| {
-                    suggest(cx, node, diag, span, "replace the literal with the constant", &path, Applicability::MaybeIncorrect);
-                });
+        let variables = self.variables.get_or_init(|| {
+            tcx.with_stable_hashing_context(|mut stable| {
+                tcx.visible_parent_map(())
+                    .items()
+                    .filter(|&(&constant, &module)| tcx.def_kind(constant) == DefKind::Const && tcx.extern_crate(module.krate).is_some_and(ExternCrate::is_direct))
+                    .map(|(&constant, _)| constant)
+                    .filter(|&constant| variable(tcx.item_name(constant)))
+                    .into_sorted(&mut stable)
+            })
+            .into_iter()
+            .map(|constant| (tcx.item_name(constant), constant))
+            .into_grouping_map_with_hasher(FxBuildHasher)
+            .collect()
+        });
+        let candidates = match domain {
+            Domain::Environment => Either::Left(variables.get(&text).into_iter().flatten().copied()),
+            Domain::Convention(module) => {
+                let name = Symbol::intern(&text.as_str().to_ascii_uppercase().replace(['.', '-'], "_"));
+                Either::Right(tcx.module_children(module).iter().filter_map(move |child| match child.res {
+                    Res::Def(DefKind::Const, id) if child.vis.is_public() && child.ident.name == name => Some(id),
+                    _ => None,
+                }))
             }
+        };
+        let matched = candidates.filter(|&constant| {
+            *self.values.entry(constant).or_insert_with(|| {
+                let held = tcx.type_of(constant).instantiate_identity().skip_normalization();
+                if tcx.lookup_deprecation(constant).is_none()
+                    && held.peel_refs().is_str()
+                    && let Ok(value) = tcx.const_eval_poly(constant)
+                    && let Some(Constant::Str(contents)) = mir_to_const(tcx, value, held)
+                {
+                    Some(Symbol::intern(&contents))
+                } else {
+                    None
+                }
+            }) == Some(text)
+        });
+        if !expanded_externally(cx, span)
+            && !generated(cx, node)
+            && (!matches!(domain, Domain::Environment) || variable(text))
+            && let Ok(constant) = matched.exactly_one()
+        {
+            let path = tcx.def_path_str(constant);
+            emit(cx, RESTATED_CONSTANT, node, span, format!("`\"{text}\"` spells `{path}`"), |diag| {
+                suggest(cx, node, diag, span, "replace the literal with the constant", &path, Applicability::MaybeIncorrect);
+            });
         }
     }
 }

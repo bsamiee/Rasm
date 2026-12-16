@@ -4,6 +4,7 @@ extern crate rustc_driver as _;
 extern crate rustc_lexer;
 
 use core::iter;
+use core::num::NonZero;
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Report;
 use std::io;
@@ -11,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus};
 
 use cargo_metadata::diagnostic::{Applicability, Diagnostic, DiagnosticLevel};
-use cargo_metadata::{Message, MetadataCommand};
+use cargo_metadata::{CompilerMessage, Message, MetadataCommand};
 use itertools::Itertools as _;
 use rustc_lexer::{FrontmatterAllowed, TokenKind, tokenize};
 use thiserror::Error;
@@ -154,11 +155,8 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             })
             .filter_map(|(at, kind, written)| {
                 let comment = matches!(kind, TokenKind::LineComment { doc_style: None }).then_some(written)?.strip_prefix("//")?;
-                let (target, marked) = comment
-                    .strip_prefix('[')
-                    .and_then(|bracketed| bracketed.split_once("]~"))
-                    .map(|(target, after)| (Some(target), after))
-                    .or_else(|| comment.strip_prefix('~').map(|after| (None, after)))?;
+                let (target, marked) =
+                    comment.strip_prefix('[').and_then(|bracketed| bracketed.split_once("]~")).map(|(target, after)| (Some(target), after)).or_else(|| Some((None, comment.strip_prefix('~')?)))?;
                 Some((line_starts.partition_point(|&start| start <= at), target, marked, written))
             })
             .try_fold(Vec::<(usize, Annotation)>::new(), |mut held, (row, target, marked, written)| {
@@ -168,22 +166,30 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
                 let (lint, wording) = named.split_at(named.find(char::is_whitespace).unwrap_or(named.len()));
                 let aimed = match direction.as_bytes() {
                     [] => Some(row),
-                    [b'|'] => held.last().filter(|(previous, _)| *previous + 1 == row).map(|(_, annotation)| annotation.line),
-                    [b'^', ..] if direction.bytes().all(|step| step == b'^') => row.checked_sub(direction.len()).filter(|aimed| *aimed > 0),
-                    [b'v', ..] if direction.bytes().all(|step| step == b'v') => Some(row + direction.len()).filter(|aimed| *aimed <= source.lines().count()),
+                    [b'|']
+                        if let Some((previous, annotation)) = held.last()
+                            && previous + 1 == row =>
+                        Some(annotation.line),
+                    [b'^', ..] if direction.trim_start_matches('^').is_empty() => row.checked_sub(direction.len()).and_then(NonZero::new).map(NonZero::get),
+                    [b'v', ..] if direction.trim_start_matches('v').is_empty() => (row + direction.len() <= source.lines().count()).then_some(row + direction.len()),
                     _ => None,
                 };
-                let aimed = aimed.filter(|_| declared.contains(lint) && target.is_none_or(|name| !name.is_empty())).ok_or_else(|| invalid(None))?;
+                let aimed = aimed.filter(|_| declared.contains(lint) && target != Some("")).ok_or_else(|| invalid(None))?;
                 let wording = wording.trim();
-                let claim = match wording.split_once(' ') {
-                    Some((mode @ ("fix" | "suggest"), edit)) if edit.starts_with('[') => {
+                let edit = match wording.split_once(' ') {
+                    Some(("fix", edit)) if edit.starts_with('[') => Some((Applicability::MachineApplicable, edit)),
+                    Some(("suggest", edit)) if edit.starts_with('[') => Some((Applicability::MaybeIncorrect, edit)),
+                    _ => None,
+                };
+                let claim = match edit {
+                    Some((applicability, edit)) => {
                         let mut json = serde_json::Deserializer::from_str(edit);
-                        let [original, replacement] = serde_path_to_error::deserialize(&mut json).map_err(|error| invalid(Some(error.into())))?;
-                        json.end().map_err(|error| invalid(Some(error.into())))?;
-                        let applicability = if mode == "fix" { Applicability::MachineApplicable } else { Applicability::MaybeIncorrect };
+                        let [original, replacement] = serde_path_to_error::deserialize(&mut json).map_err(EditError::from).map_err(Some).map_err(invalid)?;
+                        json.end().map_err(EditError::from).map_err(Some).map_err(invalid)?;
                         Some(Claim::Edit { applicability, original, replacement })
                     }
-                    _ => (!wording.is_empty()).then(|| Claim::Wording(wording.to_owned())),
+                    None if wording.is_empty() => None,
+                    None => Some(Claim::Wording(wording.to_owned())),
                 };
                 held.push((row, Annotation { line: aimed, target: target.map(str::to_owned), lint: lint.to_owned(), claim }));
                 Ok::<_, Failure>(held)
@@ -222,18 +228,17 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
                     compiled.insert((artifact.target.src_path, artifact.target.name));
                     finished
                 }
-                Message::CompilerMessage(message) => {
-                    let diagnostic = &message.message;
-                    let rendered = diagnostic.rendered.as_deref().unwrap_or(&diagnostic.message).trim_end();
-                    match &diagnostic.code {
-                        Some(code) if declared.contains(&code.code) => {
-                            let mut primaries = diagnostic.spans.iter().filter(|span| span.is_primary);
-                            let (path, line, primaries) = primaries.next().map_or((PathBuf::new(), 0, 0), |span| (root.join(&span.file_name), span.line_start, primaries.count() + 1));
-                            found.entry(path).or_default().push(Finding { line, lint: code.code.clone(), target: message.target.name.clone(), primaries, diagnostic: diagnostic.clone() });
-                        }
-                        _ if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) => errors.extend([rendered, "\n\n"]),
-                        _ => (),
-                    }
+                Message::CompilerMessage(CompilerMessage { message: ref diagnostic, ref target, .. })
+                    if let Some(code) = &diagnostic.code
+                        && declared.contains(&code.code) =>
+                {
+                    let mut primaries = diagnostic.spans.iter().filter(|span| span.is_primary);
+                    let (path, line, primaries) = primaries.next().map_or((PathBuf::new(), 0, 0), |span| (root.join(&span.file_name), span.line_start, primaries.count() + 1));
+                    found.entry(path).or_default().push(Finding { line, lint: code.code.clone(), target: target.name.clone(), primaries, diagnostic: diagnostic.clone() });
+                    finished
+                }
+                Message::CompilerMessage(CompilerMessage { message: diagnostic, .. }) if matches!(diagnostic.level, DiagnosticLevel::Warning | DiagnosticLevel::Error | DiagnosticLevel::Ice) => {
+                    errors.extend([diagnostic.rendered.as_deref().unwrap_or(&diagnostic.message).trim_end(), "\n\n"]);
                     finished
                 }
                 Message::BuildFinished(build) => Some(build.success),
@@ -249,33 +254,33 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
     })?;
     let paths = expected.keys().chain(found.keys()).cloned().collect::<BTreeSet<_>>();
     let meets = |path: &Path, annotation: &Annotation, finding: &Finding| {
+        let suggested = finding.diagnostic.children.iter().flat_map(|child| &child.spans).filter(|span| span.suggested_replacement.is_some()).exactly_one().ok();
         finding.line == annotation.line
             && finding.lint == annotation.lint
             && finding.primaries == 1
             && finding.diagnostic.level == DiagnosticLevel::Warning
             && annotation.target.as_ref().is_none_or(|target| *target == finding.target)
             && match &annotation.claim {
-                Some(Claim::Wording(text)) => worded(&finding.diagnostic).contains(text.as_str()),
-                Some(Claim::Edit { applicability, original, replacement }) =>
-                    finding.diagnostic.children.iter().flat_map(|child| &child.spans).filter(|span| span.suggested_replacement.is_some()).exactly_one().is_ok_and(|span| {
-                        span.suggestion_applicability.as_ref() == Some(applicability)
-                            && span.suggested_replacement.as_ref() == Some(replacement)
-                            && root.join(&span.file_name) == path
-                            && span.line_start == annotation.line
-                            && fixtures.get(path).and_then(|source| source.get(span.byte_start as usize..span.byte_end as usize)) == Some(original)
-                    }),
+                Some(Claim::Wording(text)) => worded(&finding.diagnostic).contains(text),
+                Some(Claim::Edit { applicability, original, replacement }) => suggested.zip(fixtures.get(path)).is_some_and(|(span, source)| {
+                    span.suggestion_applicability.as_ref() == Some(applicability)
+                        && span.suggested_replacement.as_ref() == Some(replacement)
+                        && root.join(&span.file_name) == path
+                        && span.line_start == annotation.line
+                        && source.get(span.byte_start as usize..span.byte_end as usize) == Some(original)
+                }),
                 None => true,
             }
     };
     let (mut problems, met) = paths.into_iter().fold((Vec::new(), BTreeSet::new()), |(mut problems, mut met), path| {
         let mut written = expected.remove(&path).unwrap_or_default();
         written.sort_by_key(|annotation| usize::from(annotation.target.is_none()) + usize::from(annotation.claim.is_none()));
-        let mut open = found.remove(&path).unwrap_or_default().into_iter().map(Some).collect::<Vec<_>>();
-        written.into_iter().for_each(|annotation| match open.iter_mut().find(|slot| slot.as_ref().is_some_and(|finding| meets(&path, &annotation, finding))).and_then(Option::take) {
+        let mut open = found.remove(&path).unwrap_or_default();
+        written.into_iter().for_each(|annotation| match open.iter().position(|finding| meets(&path, &annotation, finding)).map(|index| open.remove(index)) {
             Some(finding) => _ = met.insert(finding.lint),
             None => problems.push(Problem::Missing { path: path.clone(), annotation }),
         });
-        problems.extend(open.into_iter().flatten().map(|finding| Problem::Unexpected { path: path.clone(), finding }));
+        problems.extend(open.into_iter().map(|finding| Problem::Unexpected { path: path.clone(), finding }));
         (problems, met)
     });
     problems.extend(declared.difference(&met).cloned().map(|lint| Problem::Unfired { lint }));
@@ -287,11 +292,11 @@ fn diagnostics_and_edits_match_the_fixtures() -> Result<(), Report<Failure>> {
             .map(|(path, target)| Problem::Uncompiled { path: path.into_std_path_buf(), target }),
     );
     problems.extend(fixtures.iter().flat_map(|(path, text)| {
-        let subject = path.strip_prefix(manifest).ok().and_then(|relative| relative.ancestors().filter_map(Path::file_stem).filter_map(std::ffi::OsStr::to_str).find(|name| declared.contains(*name)));
+        let subject = path.strip_prefix(manifest).ok().and_then(|relative| relative.ancestors().filter_map(Path::file_stem).filter_map(std::ffi::OsStr::to_str).find(|&name| declared.contains(name)));
         text.lines()
-            .filter_map(|line| line.split_once(allowed.as_str()))
+            .filter_map(|line| line.split_once(&allowed))
             .flat_map(|(_, options)| options.split([',', ')']).map(str::trim))
-            .filter(move |lint| Some(*lint) == subject)
+            .filter(move |&lint| Some(lint) == subject)
             .map(move |lint| Problem::Silenced { path: path.clone(), lint: lint.to_owned() })
     }));
     Ok(problems.is_empty().ok_or(Failure::Mismatch { problems })?)

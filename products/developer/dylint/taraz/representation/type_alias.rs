@@ -29,10 +29,14 @@ fn report_type_alias(cx: &LateContext<'_>, node: HirId, span: Span, alias: Ident
         && let Some(target) = bound.map_or_else(
             || {
                 let held = tcx.type_of(owner).instantiate_identity().skip_normalization();
-                let defines_opaque = held.walk().filter_map(GenericArg::as_type).any(|written| {
-                    matches!(*written.kind(), ty::Alias(_, ty::AliasTy { kind: ty::Opaque { def_id }, .. })
-                    if def_id.as_local().is_some_and(|defined| matches!(tcx.local_opaque_ty_origin(defined), OpaqueTyOrigin::TyAlias { parent, .. } if parent == owner.def_id)))
-                });
+                let defines_opaque = held
+                    .walk()
+                    .filter_map(GenericArg::as_type)
+                    .filter_map(|written| match *written.kind() {
+                        ty::Alias(_, ty::AliasTy { kind: ty::Opaque { def_id }, .. }) => def_id.as_local(),
+                        _ => None,
+                    })
+                    .any(|defined| matches!(tcx.local_opaque_ty_origin(defined), OpaqueTyOrigin::TyAlias { parent, .. } if parent == owner.def_id));
                 (!defines_opaque).then(|| with_forced_trimmed_paths!(held.to_string()))
             },
             |written| snippet_opt(cx, written.span()),

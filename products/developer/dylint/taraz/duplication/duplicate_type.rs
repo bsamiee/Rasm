@@ -26,7 +26,7 @@ use rustc_trait_selection::regions::test_region_obligations;
 use rustc_trait_selection::traits::{Obligation, ObligationCause, ObligationCtxt};
 
 use super::{Bodies, canonical, declaration, normalized, owner, substitute_types};
-use crate::{accessed_field, associated_trait, constructed, emit, expanded_externally, pattern_fields, signature};
+use crate::{accessed_field, associated_trait, constructed, emit, expanded_externally, helper_arguments, pattern_fields, signature};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -103,33 +103,25 @@ fn current(tcx: TyCtxt<'_>, item: DefId) -> bool {
 }
 
 fn path(tcx: TyCtxt<'_>, item: DefId) -> Option<String> {
+    let mut walked = FxHashSet::default();
     if item.is_local() {
         Some(tcx.item_name(item).to_string())
+    } else if iter::successors(tcx.visible_parent_map(()).get(&item), |module| tcx.visible_parent_map(()).get(module)).take_while(|&&module| walked.insert(module)).all(|&module| current(tcx, module))
+    {
+        Some(tcx.def_path_str(item))
     } else {
-        let parents = tcx.visible_parent_map(());
-        let mut walked = FxHashSet::default();
-        let visible = iter::successors(parents.get(&item), |module| parents.get(module)).take_while(|&&module| walked.insert(module)).all(|&module| current(tcx, module));
-        if visible {
-            Some(tcx.def_path_str(item))
-        } else {
-            let mut pending = VecDeque::from([(item.krate.as_def_id(), tcx.crate_name(item.krate).to_string())]);
-            let mut seen = FxHashSet::default();
-            iter::from_fn(|| {
-                let (module, prefix) = pending.pop_front()?;
-                Some(tcx.module_children(module).iter().filter(|child| child.vis.is_public()).find_map(|child| {
-                    let def = child.res.opt_def_id()?;
-                    let named = || format!("{prefix}::{}", child.ident);
-                    if def == item {
-                        Some(named())
-                    } else {
-                        _ = (tcx.def_kind(def) == DefKind::Mod && current(tcx, def) && seen.insert(def)).then(|| pending.push_back((def, named())));
-                        None
-                    }
-                }))
-            })
-            .flatten()
-            .next()
-        }
+        let mut pending = VecDeque::from([(item.krate.as_def_id(), Rc::<str>::from(tcx.crate_name(item.krate).as_str()))]);
+        let mut seen = FxHashSet::default();
+        iter::from_fn(|| {
+            let (module, prefix) = pending.pop_front()?;
+            let children = tcx.module_children(module).iter().filter(|child| child.vis.is_public()).filter_map(|child| Some((child.res.opt_def_id()?, child.ident))).collect::<Vec<_>>();
+            pending.extend(
+                children.iter().filter(|&&(def, _)| tcx.def_kind(def) == DefKind::Mod && current(tcx, def) && seen.insert(def)).map(|&(def, ident)| (def, Rc::from(format!("{prefix}::{ident}")))),
+            );
+            Some(iter::repeat(prefix).zip(children))
+        })
+        .flatten()
+        .find_map(|(prefix, (def, ident))| (def == item).then(|| format!("{prefix}::{ident}")))
     }
 }
 
@@ -171,26 +163,29 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             })
         }
 
-        let recorded: Option<()> = try {
-            (!expanded_externally(cx, expr.span)).then_some(())?;
-            let typeck = cx.typeck_results();
-            let (conversions, key, pairs, retyped) = if let ExprKind::Match(scrutinee, arms, MatchSource::Normal) = expr.kind {
-                let source = typeck.expr_ty_adjusted(scrutinee).peel_refs().ty_adt_def().filter(|adt| adt.is_enum() && arms.len() == adt.variants().len())?;
-                let mapped = arms.iter().map(|arm| matched(cx, arm, source)).collect::<Option<Vec<_>>>()?;
-                let (first, rest) = mapped.split_first()?;
-                (first.target.did() != source.did()
-                    && first.target.variants().len() == arms.len()
+        let typeck = cx.typeck_results();
+        let external = expanded_externally(cx, expr.span);
+        let matching = match expr.kind {
+            ExprKind::Match(scrutinee, arms, MatchSource::Normal) if !external =>
+                typeck.expr_ty_adjusted(scrutinee).peel_refs().ty_adt_def().filter(|adt| adt.is_enum() && arms.len() == adt.variants().len()).map(|source| (source, arms)),
+            _ => None,
+        }
+        .and_then(|(source, arms)| Some((source, arms.iter().map(|arm| matched(cx, arm, source)).collect::<Option<Vec<_>>>()?)))
+        .and_then(|(source, mapped)| match mapped.as_slice() {
+            [first, rest @ ..]
+                if first.target.did() != source.did()
+                    && first.target.variants().len() == mapped.len()
                     && rest.iter().all(|other| other.target == first.target)
                     && (first.target.all_fields().next().is_none() || mapped.iter().all(|arm| arm.copied_payload.is_some()))
                     && mapped.iter().map(|arm| arm.source).all_unique()
-                    && mapped.iter().map(|arm| arm.built).all_unique())
-                .then_some(())?;
-                let pairs = mapped.iter().map(|arm| (arm.built, arm.source)).collect();
-                (&mut self.matches, (source.did(), first.target.did()), pairs, mapped.iter().any(|arm| arm.copied_payload == Some(true)))
-            } else {
-                let (variant, assigned) = constructed(typeck, expr)?;
-                let built = typeck.expr_ty(expr).ty_adt_def().filter(|adt| adt.is_struct())?;
-                (!variant.fields.is_empty() && assigned.len() == variant.fields.len()).then_some(())?;
+                    && mapped.iter().map(|arm| arm.built).all_unique() =>
+                Some(((source.did(), first.target.did()), mapped.iter().map(|arm| (arm.built, arm.source)).collect(), mapped.iter().any(|arm| arm.copied_payload == Some(true)))),
+            _ => None,
+        });
+        let copying = constructed(typeck, expr)
+            .filter(|(variant, assigned)| !external && !variant.fields.is_empty() && assigned.len() == variant.fields.len())
+            .and_then(|(_, assigned)| Some((typeck.expr_ty(expr).ty_adt_def().filter(|adt| adt.is_struct())?, assigned)))
+            .and_then(|(built, assigned)| {
                 let reads = assigned
                     .map(|(field, value)| {
                         let read = converted(cx, value);
@@ -201,13 +196,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                         Some((field.did, accessed_field(typeck, read)?, base.res_local_id()?, typeck.expr_ty_adjusted(base).peel_refs(), typeck.expr_ty(value) != typeck.expr_ty(read)))
                     })
                     .collect::<Option<Vec<_>>>()?;
-                let (&(_, _, binding, owner, _), rest) = reads.split_first()?;
-                let source = owner
-                    .ty_adt_def()
-                    .filter(|adt| adt.is_struct() && adt.did() != built.did() && rest.iter().all(|&(_, _, other_binding, other_owner, _)| other_binding == binding && other_owner == owner))?;
-                let pairs = reads.iter().map(|&(target, read, ..)| (target, read)).collect();
-                (&mut self.copies, (built.did(), source.did()), pairs, reads.iter().any(|&(.., retyped)| retyped))
-            };
+                Some((built, reads))
+            })
+            .and_then(|(built, reads)| match reads.as_slice() {
+                [(_, _, binding, owner, _), rest @ ..]
+                    if let Some(source) = owner.ty_adt_def()
+                        && source.is_struct()
+                        && source.did() != built.did()
+                        && rest.iter().all(|&(_, _, other_binding, other_owner, _)| other_binding == *binding && other_owner == *owner) =>
+                    Some(((built.did(), source.did()), reads.iter().map(|&(target, read, ..)| (target, read)).collect(), reads.iter().any(|&(.., retyped)| retyped))),
+                _ => None,
+            });
+        [(matching, &mut self.matches), (copying, &mut self.copies)].into_iter().filter_map(|(found, conversions)| Some((found?, conversions))).for_each(|((key, pairs, retyped), conversions)| {
             let held = conversions.entry(key).and_modify(|held| held.pairs = held.pairs.take().filter(|earlier| *earlier == pairs)).or_insert_with(|| Conversion {
                 pairs: Some(pairs),
                 retyped: false,
@@ -215,8 +215,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             });
             held.retyped |= retyped;
             held.spans.push(expr.span);
-        };
-        _ = recorded;
+        });
     }
 
     fn check_crate_post(&mut self, cx: &LateContext<'tcx>) {
@@ -293,38 +292,52 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                         *unifier.bound.entry(param.index).or_insert(left) == left,
                     (GenericArgKind::Const(_), GenericArgKind::Const(right_constant)) if let ty::ConstKind::Param(param) = right_constant.kind() =>
                         *unifier.bound.entry(param.index).or_insert(left) == left,
-                    (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty)) => match (left_ty.kind(), right_ty.kind()) {
-                        (ty::Adt(left_adt, left_args), ty::Adt(right_adt, right_args)) if left_adt == right_adt => {
-                            pending.extend(iter::zip(*left_args, *right_args).rev());
-                            true
-                        }
-                        (ty::Adt(left_adt, left_args), ty::Adt(right_adt, right_args)) if (left_adt.did(), right_adt.did()) == (unifier.pair.0.to_def_id(), unifier.pair.1) =>
-                            *left_args == identity(left_adt.did()) && *right_args == identity(right_adt.did()),
-                        (&ty::Ref(left_region, left_inner, left_mutability), &ty::Ref(right_region, right_inner, right_mutability)) if left_mutability == right_mutability => {
-                            pending.extend([(left_inner.into(), right_inner.into()), (left_region.into(), right_region.into())]);
-                            true
-                        }
-                        (&ty::RawPtr(left_inner, left_mutability), &ty::RawPtr(right_inner, right_mutability)) if left_mutability == right_mutability => {
-                            pending.push((left_inner.into(), right_inner.into()));
-                            true
-                        }
-                        (&ty::Slice(left_inner), &ty::Slice(right_inner)) => {
-                            pending.push((left_inner.into(), right_inner.into()));
-                            true
-                        }
-                        (&ty::Array(left_inner, left_length), &ty::Array(right_inner, right_length)) => {
-                            pending.extend([(left_inner.into(), right_inner.into()), (left_length.into(), right_length.into())]);
-                            true
-                        }
-                        (ty::Tuple(left_items), ty::Tuple(right_items)) if left_items.len() == right_items.len() => {
-                            pending.extend(left_items.iter().map(GenericArg::from).zip(right_items.iter().map(GenericArg::from)).rev());
-                            true
-                        }
-                        _ => unifier.differences.as_mut().is_some_and(|(forward, backward)| {
-                            shared = false;
-                            *forward.entry(left_ty).or_insert(right_ty) == right_ty && *backward.entry(right_ty).or_insert(left_ty) == left_ty
-                        }),
-                    },
+                    (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty))
+                        if let (ty::Adt(left_adt, left_args), ty::Adt(right_adt, right_args)) = (left_ty.kind(), right_ty.kind())
+                            && left_adt == right_adt =>
+                    {
+                        pending.extend(iter::zip(*left_args, *right_args).rev());
+                        true
+                    }
+                    (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty))
+                        if let (ty::Adt(left_adt, left_args), ty::Adt(right_adt, right_args)) = (left_ty.kind(), right_ty.kind())
+                            && (left_adt.did(), right_adt.did()) == (unifier.pair.0.to_def_id(), unifier.pair.1) =>
+                        *left_args == identity(left_adt.did()) && *right_args == identity(right_adt.did()),
+                    (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty))
+                        if let (&ty::Ref(left_region, left_inner, left_mutability), &ty::Ref(right_region, right_inner, right_mutability)) = (left_ty.kind(), right_ty.kind())
+                            && left_mutability == right_mutability =>
+                    {
+                        pending.extend([(left_inner.into(), right_inner.into()), (left_region.into(), right_region.into())]);
+                        true
+                    }
+                    (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty))
+                        if let (&ty::RawPtr(left_inner, left_mutability), &ty::RawPtr(right_inner, right_mutability)) = (left_ty.kind(), right_ty.kind())
+                            && left_mutability == right_mutability =>
+                    {
+                        pending.push((left_inner.into(), right_inner.into()));
+                        true
+                    }
+                    (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty)) if let (&ty::Slice(left_inner), &ty::Slice(right_inner)) = (left_ty.kind(), right_ty.kind()) => {
+                        pending.push((left_inner.into(), right_inner.into()));
+                        true
+                    }
+                    (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty))
+                        if let (&ty::Array(left_inner, left_length), &ty::Array(right_inner, right_length)) = (left_ty.kind(), right_ty.kind()) =>
+                    {
+                        pending.extend([(left_inner.into(), right_inner.into()), (left_length.into(), right_length.into())]);
+                        true
+                    }
+                    (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty))
+                        if let (ty::Tuple(left_items), ty::Tuple(right_items)) = (left_ty.kind(), right_ty.kind())
+                            && left_items.len() == right_items.len() =>
+                    {
+                        pending.extend(left_items.iter().map(GenericArg::from).zip(right_items.iter().map(GenericArg::from)).rev());
+                        true
+                    }
+                    (GenericArgKind::Type(left_ty), GenericArgKind::Type(right_ty)) => unifier.differences.as_mut().is_some_and(|(forward, backward)| {
+                        shared = false;
+                        *forward.entry(left_ty).or_insert(right_ty) == right_ty && *backward.entry(right_ty).or_insert(left_ty) == left_ty
+                    }),
                     _ => left == right,
                 })
             })
@@ -421,39 +434,47 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     .def_id
                     .as_local()
                     .into_iter()
-                    .flat_map(|variant| tcx.hir_attrs(tcx.local_def_id_to_hir_id(variant)))
-                    .filter_map(|attribute| match attribute {
-                        Attribute::DeriveHelper(helper)
-                            if helper.path.segments.last().is_some_and(|segment| segment.as_str() == "error")
-                                && let AttrArgs::Delimited(delimited) = &helper.args =>
-                            delimited.tokens.iter().exactly_one().ok(),
-                        Attribute::DeriveHelper(_) | Attribute::Tool { .. } | Attribute::Parsed(_) => None,
-                    })
+                    .flat_map(|variant| helper_arguments(tcx, variant.to_def_id(), Symbol::intern("error")))
+                    .filter_map(|(_, tokens)| tokens.iter().exactly_one().ok())
                     .any(|token| matches!(token, TokenTree::Token(token, _) if token.is_ident_named(sym::transparent)))
             };
             let every = matches!(&shape.cases, [first, rest @ ..]
                 if !rest.is_empty() && (first.variant.ctor_kind() != Some(CtorKind::Fn) && !first.fields.is_empty() || first.fields.len() > 1) && rest.iter().all(|case| alike(case, first)));
-            if every {
-                emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item), tcx.def_span(item), format!("every variant of `{}` repeats the same fields", tcx.item_name(item)), |diag| {
-                    _ = diag.help(format!("declare `{}` as one struct of the shared fields holding what its variants differ by as a field", tcx.item_name(item)))
-                });
-            } else {
-                let repeated: Option<_> = try {
-                    tcx.get_diagnostic_item(sym::Error)
-                        .is_some_and(|error| tcx.non_blanket_impls_for_ty(error, tcx.type_of(item).instantiate_identity().skip_normalization()).next().is_some())
-                        .then_some(())?;
-                    let candidates = shape.cases.iter().filter(|case| !case.fields.is_empty() && !forwarding(case)).collect::<Vec<_>>();
-                    let group = candidates.iter().map(|case| candidates.iter().filter(|other| alike(other, case)).map(|other| other.variant).collect::<Vec<_>>()).find(|group| group.len() > 1)?;
-                    let listed = listify(&group, |variant| format!("`{}`", variant.name))?;
-                    let spans = group.iter().map(|variant| tcx.def_span(variant.def_id)).collect::<Vec<_>>();
-                    (listed, spans)
-                };
-                repeated.into_iter().for_each(|(listed, repeated)| {
-                    emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item), tcx.def_span(item), format!("error variants {listed} of `{}` repeat the same fields", tcx.item_name(item)), |diag| {
-                        _ = diag.span_note(repeated, "repeated here").help(format!("replace {listed} with one variant of the shared fields holding what they differ by as a field"))
+            let repeated: Option<_> = try {
+                (!every).then_some(())?;
+                tcx.get_diagnostic_item(sym::Error)
+                    .is_some_and(|error| tcx.non_blanket_impls_for_ty(error, tcx.type_of(item).instantiate_identity().skip_normalization()).next().is_some())
+                    .then_some(())?;
+                let candidates = shape.cases.iter().filter(|case| !case.fields.is_empty() && !forwarding(case)).collect::<Vec<_>>();
+                let group = candidates.iter().map(|case| candidates.iter().filter(|other| alike(other, case)).map(|other| other.variant).collect::<Vec<_>>()).find(|group| group.len() > 1)?;
+                let listed = listify(&group, |variant| format!("`{}`", variant.name))?;
+                let spans = group.iter().map(|variant| tcx.def_span(variant.def_id)).collect::<Vec<_>>();
+                (listed, spans)
+            };
+            let name = tcx.item_name(item);
+            every
+                .then(|| {
+                    (format!("every variant of `{name}` repeats the same fields"), None, format!("declare `{name}` as one struct of the shared fields holding what its variants differ by as a field"))
+                })
+                .or_else(|| {
+                    repeated.map(|(listed, spans)| {
+                        (
+                            format!("error variants {listed} of `{name}` repeat the same fields"),
+                            Some(spans),
+                            format!("replace {listed} with one variant of the shared fields holding what they differ by as a field"),
+                        )
+                    })
+                })
+                .into_iter()
+                .for_each(|(message, spans, help)| {
+                    emit(cx, DUPLICATE_TYPE, tcx.local_def_id_to_hir_id(item), tcx.def_span(item), message, |diag| {
+                        match spans {
+                            Some(spans) => diag.span_note(spans, "repeated here"),
+                            None => diag,
+                        }
+                        .help(help);
                     });
                 });
-            }
         }
 
         fn report(cx: &LateContext<'_>, item: LocalDefId, duplicate: Duplicate, derive: Option<DefId>, mapping: Option<DefId>) {

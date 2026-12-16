@@ -34,6 +34,7 @@ lint!(|tcx, shared| {
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
+        let available = |member| self.msrv.is_stable_or_const_stable(cx, member) && self.msrv.is_stable(cx, member);
         if let ExprKind::Call(_, [source]) | ExprKind::MethodCall(_, source, [], _) = expr.kind
             && matches!(fn_def_id(cx, expr).and_then(|method| associated_trait(cx.tcx, method)).opt_diag_name(cx), Some(sym::TryFrom | sym::TryInto))
             && !expanded_externally(cx, expr.span)
@@ -46,24 +47,19 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 ty::ConstKind::Param(parameter) => Some(Either::Left(cx.tcx.generics_of(typeck.hir_owner).const_param(parameter, cx.tcx).def_id)),
                 _ => array.try_to_target_usize(cx.tcx).map(Either::Right),
             }
-        {
-            let viewed = source.peel_borrows();
-            let bounded = match viewed.kind {
+            && let viewed = source.peel_borrows()
+            && let bounded = match viewed.kind {
                 ExprKind::Index(base, index, _)
                     if let &ty::Array(_, capacity) = typeck.expr_ty(base).peel_refs().kind()
                         && (capacity == array || matches!((length, capacity.try_to_target_usize(cx.tcx)), (Either::Right(size), Some(capacity)) if capacity >= size)) =>
                     Range::hir(cx, index).map(|range| (base, range)),
                 _ => None,
-            };
-            let sized = |bound: &Expr<'_>| match length {
+            }
+            && let sized = (|bound: &Expr<'_>| match length {
                 Either::Left(parameter) => bound.basic_res().opt_def_id() == Some(parameter),
                 Either::Right(size) => ConstEvalCtxt::new(cx).eval(bound) == Some(Constant::Int(size.into())),
-            };
-            let borrowed: fn(_) -> _ = match mutability {
-                Mutability::Mut => Sugg::mut_addr,
-                Mutability::Not => Sugg::addr,
-            };
-            let (receiver, methods) = match bounded {
+            })
+            && let (receiver, methods) = match bounded {
                 Some((base, Range { ty: RangeTy::OpsTo, end: Some(end), .. })) if sized(end) => (base, self.first),
                 Some((base, Range { ty: RangeTy::OpsFrom, start: Some(start), .. }))
                     if let ExprKind::Binary(Spanned { node: BinOpKind::Sub, .. }, total, kept) = start.kind
@@ -74,23 +70,31 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         && sized(kept) =>
                     (base, self.last),
                 Some(_) | None => (viewed, self.whole),
+            }
+            && let Some(member) = methods[usize::from(*mutability == Mutability::Mut)].filter(|&member| available(member) && (target.is_ref() || self.copied.is_some_and(available)))
+        {
+            let borrowed: fn(_) -> _ = match mutability {
+                Mutability::Mut => Sugg::mut_addr,
+                Mutability::Not => Sugg::addr,
             };
-            let available = |member| self.msrv.is_stable_or_const_stable(cx, member) && self.msrv.is_stable(cx, member);
-            methods[usize::from(*mutability == Mutability::Mut)].filter(|&member| available(member) && (target.is_ref() || self.copied.is_some_and(available))).into_iter().for_each(|member| {
-                let method = cx.tcx.item_name(member);
-                let mut applicability = Applicability::MachineApplicable;
-                let argument = Sugg::hir_with_context(cx, receiver, expr.span.ctxt(), "..", &mut applicability);
-                let argument = if typeck.expr_ty(receiver).is_ref() { argument } else { borrowed(argument) };
-                let length = length.map_left(|parameter| snippet(cx, cx.tcx.item_ident(parameter).span, ".."));
-                let copied = if target.is_ref() { "" } else { ".copied()" };
-                emit(cx, MANUAL_SLICE_AS_ARRAY, expr.hir_id, expr.span, format!("fallible conversion checks the length of `{}` to view it as `{target}`", snippet(cx, viewed.span, "..")), |diag| {
-                    match get_parent_expr(cx, expr) {
-                        Some(ok) if fn_def_id(cx, ok).is_diag_item(cx, sym::result_ok_method) =>
-                            suggest(cx, expr.hir_id, diag, ok.span, format!("call `<[T]>::{method}`"), format!("<[_]>::{method}::<{length}>({argument}){copied}"), applicability),
-                        _ => _ = diag.help(format!("call `<[T]>::{method}::<{length}>` and handle `None`")),
-                    }
-                });
-            });
+            let method = cx.tcx.item_name(member);
+            let mut applicability = Applicability::MachineApplicable;
+            let argument = Sugg::hir_with_context(cx, receiver, expr.span.ctxt(), "..", &mut applicability);
+            let argument = if typeck.expr_ty(receiver).is_ref() { argument } else { borrowed(argument) };
+            let length = length.map_left(|parameter| snippet(cx, cx.tcx.item_ident(parameter).span, ".."));
+            let copied = if target.is_ref() { "" } else { ".copied()" };
+            let ok = get_parent_expr(cx, expr).filter(|ok| fn_def_id(cx, ok).is_diag_item(cx, sym::result_ok_method));
+            emit(
+                cx,
+                MANUAL_SLICE_AS_ARRAY,
+                expr.hir_id,
+                expr.span,
+                format!("fallible conversion checks the length of `{}` to view it as `{target}`", snippet(cx, viewed.span, "..")),
+                |diag| match ok {
+                    Some(ok) => suggest(cx, expr.hir_id, diag, ok.span, format!("call `<[T]>::{method}`"), format!("<[_]>::{method}::<{length}>({argument}){copied}"), applicability),
+                    None => _ = diag.help(format!("call `<[T]>::{method}::<{length}>` and handle `None`")),
+                },
+            );
         }
     }
 }

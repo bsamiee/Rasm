@@ -1,7 +1,9 @@
+use core::iter;
+
 use clippy_utils::paths::PathNS;
-use clippy_utils::res::MaybeResPath as _;
+use clippy_utils::res::{MaybeDef as _, MaybeResPath as _};
 use clippy_utils::ty::get_iterator_item_ty;
-use clippy_utils::{fn_def_id, is_lang_item_or_ctor, peel_blocks, peel_hir_expr_while, peel_hir_pat_refs};
+use clippy_utils::{fn_def_id, peel_blocks, peel_hir_expr_while, peel_hir_pat_refs};
 use rustc_ast::LitKind;
 use rustc_attr_ir::lang_items::LangItem;
 use rustc_data_structures::fx::FxHashMap;
@@ -10,7 +12,7 @@ use rustc_hir::{Arm, Expr, ExprKind, HirId, MatchSource, Pat, PatKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::TypeckResults;
 
-use crate::{emit, expanded_externally, fn_item_value, path, receiver_and_arguments, resolve, result_parts};
+use crate::{emit, expanded_externally, fn_item_value, path, pattern_variant, receiver_and_arguments, resolve, result_parts};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -28,18 +30,15 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let reaches = |operand: &Expr<'_>| {
                 peel_hir_expr_while(operand, |inner| match inner.kind {
                     ExprKind::AddrOf(_, _, peeled) | ExprKind::Unary(UnOp::Deref, peeled) => Some(peeled),
-                    ExprKind::MethodCall(_, peeled, [], _) if typeck.type_dependent_def_id(inner.hir_id).is_some_and(|method| Some(method) == pass.as_ref) => Some(peeled),
+                    ExprKind::MethodCall(_, peeled, [], _) if typeck.type_dependent_def_id(inner.hir_id) == pass.as_ref => Some(peeled),
                     _ => None,
                 })
                 .res_local_id()
                     == Some(item)
             };
             let case = |pat: &Pat<'_>| match pat.kind {
-                PatKind::TupleStruct(qpath, fields, _) if fields.iter().all(|field| matches!(field.kind, PatKind::Wild)) => typeck
-                    .qpath_res(&qpath, pat.hir_id)
-                    .opt_def_id()
-                    .filter(|&ctor| [LangItem::ResultOk, LangItem::ResultErr].into_iter().any(|lang| is_lang_item_or_ctor(cx, ctor, lang)))
-                    .map(|ctor| is_lang_item_or_ctor(cx, ctor, LangItem::ResultOk)),
+                PatKind::TupleStruct(_, fields, _) if fields.iter().all(|field| matches!(field.kind, PatKind::Wild)) =>
+                    [LangItem::ResultOk, LangItem::ResultErr].into_iter().find(|&lang| pattern_variant(cx.tcx, typeck, pat).is_lang_item(cx, lang)).map(|lang| lang == LangItem::ResultOk),
                 _ => None,
             };
             let answer = |arm: &Arm<'_>| match arm.body.kind {
@@ -49,14 +48,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     Some(answer),
                 _ => None,
             };
-            let mut negated = false;
-            let tested = peel_hir_expr_while(peel_blocks(tested), |inner| match inner.kind {
-                ExprKind::Unary(UnOp::Not, operand) => {
-                    negated.toggle();
-                    Some(peel_blocks(operand))
-                }
+            let (negations, tested) = iter::successors(Some(peel_blocks(tested)), |inner| match inner.kind {
+                ExprKind::Unary(UnOp::Not, operand) => Some(peel_blocks(operand)),
                 _ => None,
-            });
+            })
+            .enumerate()
+            .last()?;
             match tested.kind {
                 ExprKind::MethodCall(_, receiver, [], _) => typeck.type_dependent_def_id(tested.hir_id).and_then(|method| pass.cases.get(&method).copied()).filter(|_| reaches(receiver)),
                 ExprKind::Call(Expr { kind: ExprKind::Path(qpath), hir_id, .. }, [operand]) =>
@@ -69,7 +66,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     Some(case(hit.pat)? == hit_answer),
                 _ => None,
             }
-            .map(|selected| selected != negated)
+            .map(|selected| selected == negations.is_multiple_of(2))
         }
 
         if let Some((span, receiver, [predicate])) = receiver_and_arguments(expr)

@@ -2,9 +2,10 @@ use core::iter;
 
 use clippy_utils::sym;
 use rustc_ast::LitKind;
+use rustc_ast::attr::AttributeExt as _;
 use rustc_ast::token::{self, TokenKind};
 use rustc_ast::tokenstream::TokenTree;
-use rustc_attr_ir::{AttrArgs, Attribute};
+use rustc_attr_ir::HasAttrs as _;
 use rustc_hir::{HirId, Item, ItemKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty::{FieldDef, VariantDef};
@@ -12,7 +13,7 @@ use rustc_parse_format::{ParseMode, Parser, Piece, Position};
 use rustc_span::{Span, Symbol};
 
 use super::derives;
-use crate::{emit, expanded_externally};
+use crate::{emit, expanded_externally, helper_arguments};
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -26,15 +27,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             let tcx = cx.tcx;
             let [error, source] = ["error", "source"].map(Symbol::intern);
             let node = tcx.local_def_id_to_hir_id(variant.def_id.as_local()?);
-            let parsed = tcx.hir_attrs(node).iter().find_map(|attribute| match attribute {
-                Attribute::DeriveHelper(parsed) if *parsed.path.segments == [error] => Some(parsed),
-                Attribute::DeriveHelper(_) | Attribute::Tool { .. } | Attribute::Parsed(_) => None,
-            })?;
-            let delimited = match &parsed.args {
-                AttrArgs::Delimited(delimited) => Some(delimited),
-                _ => None,
-            }?;
-            let tokens = delimited.tokens.iter().map(|tree| if let TokenTree::Token(token, _) = tree { Some(&token.kind) } else { None }).collect::<Vec<_>>();
+            let (span, written) = helper_arguments(tcx, variant.def_id, error).next()?;
+            let tokens = written.iter().map(|tree| if let TokenTree::Token(token, _) = tree { Some(&token.kind) } else { None }).collect::<Vec<_>>();
             let mut groups = tokens.split(|kind| matches!(kind, Some(TokenKind::Comma)));
             let text = match groups.next()? {
                 [Some(TokenKind::Literal(literal))] if let Ok(LitKind::Str(text, _)) = LitKind::from_token_lit(*literal) => Some(text),
@@ -54,12 +48,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     (name, field)
                 })
                 .collect::<Vec<_>>();
-            let marked = |field: &FieldDef| {
-                field.did.as_local().into_iter().flat_map(|local| tcx.hir_attrs(tcx.local_def_id_to_hir_id(local))).any(|marker| match marker {
-                    Attribute::DeriveHelper(helper) => [[source], [sym::from]].iter().any(|&name| *helper.path.segments == name),
-                    Attribute::Tool { .. } | Attribute::Parsed(_) => false,
-                })
-            };
+            let marked = |field: &FieldDef| field.did.get_attrs(&tcx).iter().any(|marker| [Some(source), Some(sym::from)].contains(&marker.name()));
             let named = |name: Symbol| variant.fields.iter().find(|field| field.name == name).filter(|field| field.name == source || marked(field)).map(|_| name.to_string());
             let mut pieces = Parser::new(text.as_str(), None, None, false, ParseMode::Format).peekable();
             let first = pieces.next()?;
@@ -75,7 +64,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                         arguments.iter().filter(|(written, _)| written.is_none()).nth(index).and_then(|&(_, field)| field).and_then(named),
                 })?;
             let help = if source_only { format!("state the failure in the message in place of field `{shown}`") } else { format!("delete field `{shown}` from the message") };
-            Some((node, parsed.span, format!("`{}` message prints its source field `{shown}`", variant.name), help))
+            Some((node, span, format!("`{}` message prints its source field `{shown}`", variant.name), help))
         }
 
         if let ItemKind::Struct(..) | ItemKind::Enum(..) = item.kind

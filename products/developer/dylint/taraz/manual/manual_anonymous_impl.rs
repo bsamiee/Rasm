@@ -92,30 +92,31 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             let built = tcx.hir_expect_expr(site);
             let built_type = context.typeck_results().expr_ty(built);
             let structure = built_type.ty_adt_def();
+            let item = get_iterator_item_ty(&context, built_type);
+            let call = get_parent_expr(&context, built).filter(|call| matches!(call.kind, ExprKind::MethodCall(_, receiver, ..) | ExprKind::Call(_, [receiver, ..]) if receiver.hir_id == site));
+            let method = call.and_then(|call| fn_def_id(&context, call)).filter(|&method| matches!(associated_trait(tcx, method).opt_diag_name(cx), Some(sym::Iterator | sym::DoubleEndedIterator)));
             !built_type.has_significant_drop(tcx, context.typing_env())
-                && get_iterator_item_ty(&context, built_type).is_some_and(|item| {
-                    !item.walk().filter_map(ty::GenericArg::as_type).any(|held| held.ty_adt_def() == structure)
-                        && get_parent_expr(&context, built)
-                            .filter(|call| matches!(call.kind, ExprKind::MethodCall(_, receiver, ..) | ExprKind::Call(_, [receiver, ..]) if receiver.hir_id == site))
-                            .and_then(|call| fn_def_id(&context, call).map(|method| (call, method)))
-                            .filter(|&(_, method)| matches!(associated_trait(tcx, method).opt_diag_name(cx), Some(sym::Iterator | sym::DoubleEndedIterator)))
-                            .is_some_and(|(call, method)| match tcx.item_name(method) {
-                                sym::count | sym::fold | sym::for_each | sym::last | sym::reduce => true,
-                                sym::collect => collects_vec(&context, item, context.typeck_results().expr_ty(call)),
-                                sym::sum | sym::product => context.typeck_results().expr_ty(call).is_numeric() && item.peel_refs().is_numeric(),
-                                _ => false,
-                            })
-                })
+                && item.is_some_and(|item| !item.walk().filter_map(ty::GenericArg::as_type).any(|held| held.ty_adt_def() == structure))
+                && match (call, method.map(|method| tcx.item_name(method)), item) {
+                    (Some(_), Some(sym::count | sym::fold | sym::for_each | sym::last | sym::reduce), Some(_)) => true,
+                    (Some(call), Some(sym::collect), Some(item)) => collects_vec(&context, item, context.typeck_results().expr_ty(call)),
+                    (Some(call), Some(sym::sum | sym::product), Some(item)) => context.typeck_results().expr_ty(call).is_numeric() && item.peel_refs().is_numeric(),
+                    _ => false,
+                }
         };
         let implementations = self.bodies.implementations(tcx);
-        let candidates = self.mentions.iter().filter_map(|(&structure, &site)| {
-            let (site, owned) = (site?, implementations.get(&structure)?);
-            let anonymous = (!exported(cx, structure)
-                && !expanded_externally(cx, tcx.def_span(structure))
-                && tcx.inherent_impls(structure).is_empty()
-                && owned.iter().any(|&(_, implementation)| !derived_impl(tcx, implementation.to_def_id())))
-            .then(|| {
-                owned
+        let candidates = self
+            .mentions
+            .iter()
+            .filter_map(|(&structure, &site)| Some((structure, site?, implementations.get(&structure)?)))
+            .filter(|&(structure, _, owned)| {
+                !exported(cx, structure)
+                    && !expanded_externally(cx, tcx.def_span(structure))
+                    && tcx.inherent_impls(structure).is_empty()
+                    && owned.iter().any(|&(_, implementation)| !derived_impl(tcx, implementation.to_def_id()))
+            })
+            .filter_map(|(structure, site, owned)| {
+                let anonymous = owned
                     .iter()
                     .map(|&(implemented, _)| match tcx.get_diagnostic_name(implemented) {
                         Some(sym::Display | sym::Debug) => Some(Anonymous::Formatter),
@@ -124,28 +125,29 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     })
                     .all_equal_value()
                     .ok()
-                    .flatten()
+                    .flatten()?;
+                Some((structure, site, owned, anonymous))
             })
-            .flatten()?;
-            match anonymous {
-                Anonymous::Generator if !self.generator.open() => false,
-                Anonymous::Formatter if !self.formatter.open() => false,
-                Anonymous::Generator =>
-                    consumed(site)
-                        && owned.iter().all(|&(_, implementation)| tcx.associated_items(implementation.to_def_id()).in_definition_order().all(|item| !item.is_fn() || item.name() == sym::next)),
-                Anonymous::Formatter => owned
-                    .iter()
-                    .flat_map(|&(_, implementation)| tcx.associated_items(implementation.to_def_id()).in_definition_order())
-                    .filter(|item| item.is_fn())
-                    .filter_map(|item| item.def_id.as_local())
-                    .tuple_windows()
-                    .all(|(left, right)| {
-                        self.bodies.callable(tcx, left).zip(self.bodies.callable(tcx, right)).is_some_and(|(left_contract, right_contract)| left_contract == right_contract)
-                            && self.bodies.equal(cx, left, right, |_, _, _, _| false, |left_type, right_type| left_type == right_type).is_some()
-                    }),
-            }
-            .then_some((structure, site, owned, anonymous))
-        });
+            .filter(|&(_, site, owned, anonymous)| {
+                anonymous != Anonymous::Generator
+                    || self.generator.open()
+                        && consumed(site)
+                        && owned.iter().flat_map(|&(_, implementation)| tcx.associated_items(implementation.to_def_id()).in_definition_order()).all(|item| !item.is_fn() || item.name() == sym::next)
+            })
+            .filter(|&(.., owned, anonymous)| {
+                anonymous != Anonymous::Formatter
+                    || self.formatter.open()
+                        && owned
+                            .iter()
+                            .flat_map(|&(_, implementation)| tcx.associated_items(implementation.to_def_id()).in_definition_order())
+                            .filter(|item| item.is_fn())
+                            .filter_map(|item| item.def_id.as_local())
+                            .tuple_windows()
+                            .all(|(left, right)| {
+                                self.bodies.callable(tcx, left).zip(self.bodies.callable(tcx, right)).is_some_and(|(left_contract, right_contract)| left_contract == right_contract)
+                                    && self.bodies.equal(cx, left, right, |_, _, _, _| false, |left_type, right_type| left_type == right_type).is_some()
+                            })
+            });
         candidates.for_each(|(structure, site, owned, anonymous)| {
             let (name, traits) = (tcx.item_name(structure), owned.iter().map(|&(implemented, _)| implemented).unique().map(|implemented| tcx.item_name(implemented)).format("`, `"));
             let (lint, help) = match anonymous {

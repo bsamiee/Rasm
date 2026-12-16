@@ -34,22 +34,20 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && !exported(cx, owner)
             && !expanded_externally(cx, span)
             && let stored = field.ty(tcx, arguments).skip_normalization()
-            && match peel_blocks_with_stmt(body.value).kind {
-                ExprKind::Call(callee, []) => matches!(stored.kind(), ty::Param(_)) && held(callee),
-                _ => IfLet::hir(cx, peel_blocks_with_stmt(body.value)).is_some_and(|branch| {
-                    matches!(stored.kind(), ty::Adt(option, inner) if option.is_diag_item(cx, sym::Option) && matches!(inner.type_at(0).kind(), ty::Param(_)))
-                        && branch.if_else.is_none()
-                        && matches!(
-                            (branch.let_pat.kind, branch.let_expr.kind, peel_blocks_with_stmt(branch.if_then).kind),
-                            (PatKind::TupleStruct(path, [Pat { kind: PatKind::Binding(_, local, _, None), .. }], _),
-                             ExprKind::MethodCall(_, value, [], _) | ExprKind::Call(_, [value]),
-                             ExprKind::Call(callee, []))
-                                if cx.qpath_res(&path, branch.let_pat.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::OptionSome)
-                                    && held(value)
-                                    && fn_def_id(cx, branch.let_expr).is_some_and(|method| tcx.item_name(method) == sym::take && impl_owner(tcx, method).is_diag_item(cx, sym::Option))
-                                    && callee.res_local_id() == Some(*local)
-                        )
-                }),
+            && let run = peel_blocks_with_stmt(body.value)
+            && match (run.kind, stored.kind(), IfLet::hir(cx, run)) {
+                (ExprKind::Call(callee, []), ty::Param(_), _) => held(callee),
+                (_, ty::Adt(option, inner), Some(branch)) if option.is_diag_item(cx, sym::Option) && matches!(inner.type_at(0).kind(), ty::Param(_)) && branch.if_else.is_none() => matches!(
+                    (branch.let_pat.kind, branch.let_expr.kind, peel_blocks_with_stmt(branch.if_then).kind),
+                    (PatKind::TupleStruct(path, [Pat { kind: PatKind::Binding(_, local, _, None), .. }], _),
+                     ExprKind::MethodCall(_, value, [], _) | ExprKind::Call(_, [value]),
+                     ExprKind::Call(callee, []))
+                        if cx.qpath_res(&path, branch.let_pat.hir_id).ctor_parent(cx).is_lang_item(cx, LangItem::OptionSome)
+                            && held(value)
+                            && fn_def_id(cx, branch.let_expr).is_some_and(|method| tcx.item_name(method) == sym::take && impl_owner(tcx, method).is_diag_item(cx, sym::Option))
+                            && callee.res_local_id() == Some(*local)
+                ),
+                _ => false,
             }
         {
             let name = tcx.item_name(owner.to_def_id());

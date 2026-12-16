@@ -1,7 +1,9 @@
+use core::cell::LazyCell;
+
 use clippy_utils::macros::{FormatArgsStorage, first_node_macro_backtrace, is_panic, macro_backtrace};
 use clippy_utils::paths::PathNS;
 use clippy_utils::{fn_def_id, is_inside_always_const_context, sym};
-use rustc_ast::{FormatArgsPiece, FormatTrait};
+use rustc_ast::{FormatArgsPiece, FormatPlaceholder, FormatTrait};
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::{Body, Expr, ExprKind, LetStmt};
@@ -61,59 +63,57 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
     }
 
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
-        if expr.span.from_expansion() {
-            let local = |span: Span| macro_backtrace(span).next().is_some_and(|call| call.kind == MacroKind::Bang && call.def_id.is_local());
-            let compile_time = is_inside_always_const_context(cx.tcx, expr.hir_id);
-            (!compile_time && local(expr.span))
-                .then(|| {
-                    let method = fn_def_id(cx, expr)?;
-                    Some((method, *self.methods.get(&method)?))
-                })
-                .into_iter()
-                .flatten()
-                .for_each(|(method, (lint, (failure, help)))| {
-                    let span = match expr.kind {
-                        ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
-                        _ => expr.span,
-                    };
-                    emit(cx, lint, expr.hir_id, span, format!("`{}` in a local macro expansion panics on {failure}", item_path(cx, method)), |diag| {
-                        diag.help(help);
-                    });
-                });
-            first_node_macro_backtrace(cx, expr).filter(|call| local(call.span)).for_each(|call| {
-                let name = cx.tcx.item_name(call.def_id);
-                let kind = cx.tcx.get_diagnostic_name(call.def_id);
-                let output = match kind {
-                    Some(sym::print_macro | sym::println_macro) => Some("stdout"),
-                    Some(sym::eprint_macro | sym::eprintln_macro) => Some("stderr"),
-                    _ => None,
+        let local = |span: Span| macro_backtrace(span).next().is_some_and(|call| call.kind == MacroKind::Bang && call.def_id.is_local());
+        let compile_time = LazyCell::new(|| is_inside_always_const_context(cx.tcx, expr.hir_id));
+        (expr.span.from_expansion() && !*compile_time && local(expr.span)).then(|| fn_def_id(cx, expr)).flatten().and_then(|method| Some((method, *self.methods.get(&method)?))).into_iter().for_each(
+            |(method, (lint, (failure, help)))| {
+                let span = match expr.kind {
+                    ExprKind::MethodCall(segment, ..) => segment.ident.span.to(expr.span.shrink_to_hi()),
+                    _ => expr.span,
                 };
-                output.into_iter().for_each(|stream| {
-                    emit(cx, PRINT_IN_MACRO, expr.hir_id, call.span, format!("`{name}!` in a local macro expansion writes to {stream}"), |diag| {
-                        diag.help(format!("emit a `tracing` event in place of `{name}!`"));
-                    });
+                emit(cx, lint, expr.hir_id, span, format!("`{}` in a local macro expansion panics on {failure}", item_path(cx, method)), |diag| {
+                    diag.help(help);
                 });
-                let debug = || {
-                    self.format_args
-                        .get(cx, expr, call.expn)
-                        .is_some_and(|args| args.template.iter().any(|piece| matches!(piece, FormatArgsPiece::Placeholder(argument) if argument.format_trait == FormatTrait::Debug)))
-                };
-                ((output.is_some() || matches!(kind, Some(sym::write_macro | sym::writeln_macro))) && debug()).then_some(()).into_iter().for_each(|()| {
-                    emit(cx, USE_DEBUG_IN_MACRO, expr.hir_id, call.span, format!("`{name}!` in a local macro expansion formats through `Debug`"), |diag| {
-                        diag.help("format through `Display` with `{}`");
-                    });
+            },
+        );
+        first_node_macro_backtrace(cx, expr).filter(|call| local(call.span)).for_each(|call| {
+            let name = cx.tcx.item_name(call.def_id);
+            let kind = cx.tcx.get_diagnostic_name(call.def_id);
+            let output = match kind {
+                Some(sym::print_macro | sym::println_macro) => Some("stdout"),
+                Some(sym::eprint_macro | sym::eprintln_macro) => Some("stderr"),
+                _ => None,
+            };
+            output.into_iter().for_each(|stream| {
+                emit(cx, PRINT_IN_MACRO, expr.hir_id, call.span, format!("`{name}!` in a local macro expansion writes to {stream}"), |diag| {
+                    diag.help(format!("emit a `tracing` event in place of `{name}!`"));
                 });
-                let help = match kind {
-                    Some(sym::todo_macro | sym::unimplemented_macro) => Some(format!("replace `{name}!` with the implementation")),
-                    _ if !compile_time && (is_panic(cx, call.def_id) || kind == Some(sym::unreachable_macro)) =>
-                        Some(String::from("return a typed error for a failure the input causes, or state the invariant in the types")),
-                    _ => None,
-                };
-                if let Some(help) = help {
-                    emit(cx, PANIC_IN_MACRO, expr.hir_id, call.span, format!("`{name}!` in a local macro expansion panics"), |diag| _ = diag.help(help));
-                }
             });
-        }
+            ((output.is_some() || matches!(kind, Some(sym::write_macro | sym::writeln_macro)))
+                && self
+                    .format_args
+                    .get(cx, expr, call.expn)
+                    .is_some_and(|args| args.template.iter().any(|piece| matches!(piece, FormatArgsPiece::Placeholder(FormatPlaceholder { format_trait: FormatTrait::Debug, .. })))))
+            .then_some(())
+            .into_iter()
+            .for_each(|()| {
+                emit(cx, USE_DEBUG_IN_MACRO, expr.hir_id, call.span, format!("`{name}!` in a local macro expansion formats through `Debug`"), |diag| {
+                    diag.help("format through `Display` with `{}`");
+                });
+            });
+            match kind {
+                Some(sym::todo_macro | sym::unimplemented_macro) => Some(format!("replace `{name}!` with the implementation")),
+                _ if !*compile_time && (is_panic(cx, call.def_id) || kind == Some(sym::unreachable_macro)) =>
+                    Some(String::from("return a typed error for a failure the input causes, or state the invariant in the types")),
+                _ => None,
+            }
+            .into_iter()
+            .for_each(|help| {
+                emit(cx, PANIC_IN_MACRO, expr.hir_id, call.span, format!("`{name}!` in a local macro expansion panics"), |diag| {
+                    diag.help(help);
+                });
+            });
+        });
     }
 
     fn check_body_post(&mut self, cx: &LateContext<'tcx>, body: &Body<'tcx>) { self.pin_sites.remove(&cx.tcx.hir_body_owner_def_id(body.id())); }

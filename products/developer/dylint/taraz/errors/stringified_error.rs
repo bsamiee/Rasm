@@ -12,7 +12,7 @@ use rustc_data_structures::fx::{FxHashMap, FxHashSet};
 use rustc_data_structures::sso::SsoHashSet;
 use rustc_hir::def_id::{DefId, LocalDefId};
 use rustc_hir::intravisit::{self, Visitor};
-use rustc_hir::{Body, Expr, ExprKind, HirId, LetStmt, MatchSource, Node, Pat, PatKind};
+use rustc_hir::{Arm, Block, Body, Expr, ExprKind, HirId, LetStmt, MatchSource, Node, Pat, PatKind};
 use rustc_hir_typeck::expr_use_visitor::{Delegate, ExprUseVisitor, PlaceBase, PlaceWithHirId};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::hir::nested_filter;
@@ -176,8 +176,8 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                                     ..
                                 }) => ControlFlow::Continue(parent),
                                 Node::Expr(expr @ Expr { kind: ExprKind::Match(..) | ExprKind::AddrOf(..) | ExprKind::Tup(_), .. }) if relaying(expr) => ControlFlow::Continue(parent),
-                                Node::Block(block) if block.expr.is_some_and(|tail| tail.hir_id == child) => ControlFlow::Continue(parent),
-                                Node::Arm(arm) if arm.guard.is_some_and(|guard| guard.hir_id == child) => ControlFlow::Continue(parent),
+                                Node::Block(Block { expr: Some(Expr { hir_id: tail, .. }), .. }) | Node::Arm(Arm { guard: Some(Expr { hir_id: tail, .. }), .. }) if *tail == child =>
+                                    ControlFlow::Continue(parent),
                                 _ => ControlFlow::Break(false),
                             }) == ControlFlow::Break(true),
                     }
@@ -246,20 +246,18 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                         }) =>
                         Some(ControlFlow::Break(Sink::Source)),
                     _ if let Some(variant) = callee.ctor_parent(cx) => built(variant),
-                    _ => {
-                        let local = callee.as_local()?;
-                        let body = tcx.hir_maybe_body_owned_by(local)?;
-                        let constructor_typeck = tcx.typeck(local);
-                        match constructed(constructor_typeck, peel_blocks(body.value)) {
-                            Some((variant, mut fields)) => fields
-                                .any(|(_, value)| {
-                                    parameter(body, peel_blocks(peel_hir_expr_while(value, |part| text_source(cx, constructor_typeck, peel_blocks(part.peel_borrows()))).peel_borrows()))
-                                        == Some(position)
-                                })
-                                .then(|| built(variant.def_id))?,
-                            None => signature(tcx, callee).inputs().get(position).filter(|&&input| is_text(cx, input)).map(|_| ControlFlow::Break(Sink::Passed)),
-                        }
-                    }
+                    _ if let Some(local) = callee.as_local()
+                        && let Some(body) = tcx.hir_maybe_body_owned_by(local)
+                        && let constructor_typeck = tcx.typeck(local)
+                        && let Some((variant, mut fields)) = constructed(constructor_typeck, peel_blocks(body.value)) =>
+                        fields
+                            .any(|(_, value)| {
+                                parameter(body, peel_blocks(peel_hir_expr_while(value, |part| text_source(cx, constructor_typeck, peel_blocks(part.peel_borrows()))).peel_borrows())) == Some(position)
+                            })
+                            .then(|| built(variant.def_id))?,
+                    _ if callee.as_local().is_some_and(|local| tcx.hir_maybe_body_owned_by(local).is_some()) =>
+                        signature(tcx, callee).inputs().get(position).filter(|&&input| is_text(cx, input)).map(|_| ControlFlow::Break(Sink::Passed)),
+                    _ => None,
                 }
             }
 

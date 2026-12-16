@@ -98,20 +98,26 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 ExprKind::Path(path) if let Res::Def(DefKind::Const | DefKind::Static { .. }, item) = cx.qpath_res(&path, list.hir_id) => peel_blocks(body_of(item)?.value),
                 _ => list,
             };
-            match source.kind {
-                ExprKind::Array(items) => items.iter().map(|item| if let ExprKind::Lit(literal) = peel_blocks(item).kind { literal.node.str() } else { None }).collect::<Option<Vec<_>>>(),
+            let items = match source.kind {
+                ExprKind::Array(items) => Some(items),
                 _ => None,
-            }
+            }?;
+            items
+                .iter()
+                .map(|item| match peel_blocks(item).kind {
+                    ExprKind::Lit(literal) => literal.node.str(),
+                    _ => None,
+                })
+                .collect::<Option<Vec<_>>>()
         };
 
         let literals = |pat: &'tcx Pat<'tcx>| {
             let mut tags = Vec::new();
             pat.walk_short(|inner| match inner.kind {
-                PatKind::Expr(stated) => ConstEvalCtxt::new(cx)
-                    .eval_pat_expr(stated)
-                    .and_then(|constant| if let Constant::Str(text) = constant { Some(Symbol::intern(&text)) } else { None })
-                    .map(|tag| tags.push(tag))
-                    .is_some(),
+                PatKind::Expr(stated) if let Some(Constant::Str(text)) = ConstEvalCtxt::new(cx).eval_pat_expr(stated) => {
+                    tags.push(Symbol::intern(&text));
+                    true
+                }
                 PatKind::Or(_) | PatKind::Ref(..) | PatKind::Deref(_) => true,
                 _ => false,
             })
@@ -136,26 +142,25 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         };
         compared.filter(|_| authored()).into_iter().for_each(|(subject, tags)| {
             let value = peel_hir_expr_while(subject, |inner| text_view(cx, inner));
-            match place(cx, value) {
-                Some(held) => record(self.branches.entry(held).or_default(), expr.span.source_callsite(), tags),
-                None if !self.interned.is_empty()
-                    && let ExprKind::Match(..) | ExprKind::Binary(..) = expr.kind
-                    && let Some(callee) = fn_def_id(cx, value)
-                    && let Some(&comparison) = self.interned.get(&callee).or_else(|| {
-                        let body = body_of(callee)?;
-                        let returned = peel_blocks(body.value);
-                        let owned = cx.tcx.typeck_body(body.id());
-                        let origin = match returned.kind {
-                            ExprKind::MethodCall(..) => owned.type_dependent_def_id(returned.hir_id),
-                            ExprKind::Call(function, _) => function.res(owned).opt_def_id(),
-                            _ => None,
-                        }?;
-                        self.interned.get(&origin)
-                    }) =>
+            let held = place(cx, value);
+            let callee = fn_def_id(cx, value).filter(|_| held.is_none() && !self.interned.is_empty() && matches!(expr.kind, ExprKind::Match(..) | ExprKind::Binary(..)));
+            let origin = callee.and_then(body_of).and_then(|body| {
+                let returned = peel_blocks(body.value);
+                let owned = cx.tcx.typeck_body(body.id());
+                match returned.kind {
+                    ExprKind::MethodCall(..) => owned.type_dependent_def_id(returned.hir_id),
+                    ExprKind::Call(function, _) => function.res(owned).opt_def_id(),
+                    _ => None,
+                }
+            });
+            let comparison = callee.and_then(|callee| self.interned.get(&callee)).or_else(|| self.interned.get(&origin?)).copied();
+            match (held, callee.zip(comparison)) {
+                (Some(held), _) => record(self.branches.entry(held).or_default(), expr.span.source_callsite(), tags),
+                (None, Some((callee, comparison))) =>
                     emit(cx, STRINGLY_TYPED_VALUE, subject.hir_id, subject.span, format!("text from `{}` is compared with string literals", cx.tcx.def_path_str(callee)), |diag| {
-                        _ = diag.help(comparison);
+                        diag.help(comparison);
                     }),
-                None => {}
+                (None, None) => {}
             }
         });
         let keyed = || {

@@ -8,7 +8,7 @@ use clippy_utils::res::MaybeDef as _;
 use clippy_utils::source::{snippet, walk_span_to_context};
 use clippy_utils::sugg::{Sugg, make_binop};
 use clippy_utils::visitors::for_each_expr_without_closures;
-use clippy_utils::{eq_expr_value, fn_def_id, get_parent_expr, peel_hir_expr_while, sym};
+use clippy_utils::{eq_expr_value, fn_def_id, get_parent_expr, last_path_segment, peel_hir_expr_while, sym};
 use itertools::Itertools as _;
 use rustc_ast::{AssignOpKind, BinOpKind, BorrowKind, LitKind, Mutability, RangeLimits, UnOp};
 use rustc_ast_pretty::pprust;
@@ -16,10 +16,10 @@ use rustc_data_structures::fx::FxHashMap;
 use rustc_data_structures::smallvec::SmallVec;
 use rustc_errors::{Applicability, FatalError};
 use rustc_hir::def_id::DefId;
-use rustc_hir::{Block, Expr, ExprKind, LetStmt, LoopSource, MatchSource, Node, Pat, PatKind, PrimTy, QPath, Stmt, StmtKind};
+use rustc_hir::{Block, Expr, ExprKind, LetStmt, LoopSource, MatchSource, Node, Pat, PatKind, PrimTy, Stmt, StmtKind};
 use rustc_lint::{LateContext, Lint, std_or_core};
 use rustc_middle::ty::TyCtxt;
-use rustc_middle::ty::adjustment::Adjust;
+use rustc_middle::ty::adjustment::{Adjust, Adjustment};
 use rustc_middle::ty::fast_reject::{SimplifiedType, TreatParams, simplify_type};
 use rustc_parse::lexer::StripTokens;
 use rustc_parse::{new_parser_from_source_str, unwrap_or_emit_fatal};
@@ -91,48 +91,49 @@ pub(crate) struct Templates {
 
 impl Templates {
     pub(crate) fn new(tcx: TyCtxt<'_>, shared: &Shared, rewrites: &'static [Rewrite]) -> Self {
+        fn holes(shape: &Shape) -> Vec<usize> {
+            match shape {
+                &Shape::Hole(hole) => vec![hole],
+                Shape::Node(_, parts) => parts.iter().flat_map(holes).collect(),
+            }
+        }
+
         rewrites
             .iter()
-            .flat_map(|rewrite| {
-                let variants = rewrite.holes.iter().map(|(_, types)| types.len()).max().unwrap_or(1).max(1);
-                iter::repeat_n(rewrite, variants).enumerate().flat_map(|(variant, rewrite)| rewrite.before.iter().map(move |before| (rewrite, variant, before)))
+            .flat_map(|rewrite| iter::repeat_n(rewrite, rewrite.holes.iter().map(|(_, types)| types.len()).max().unwrap_or(1).max(1)).enumerate())
+            .flat_map(|(variant, rewrite)| rewrite.before.iter().map(move |before| (rewrite, variant, before)))
+            .filter_map(|(rewrite, variant, before)| {
+                let types = rewrite
+                    .holes
+                    .iter()
+                    .map(|(_, types)| {
+                        let named = types.get(variant).or(types.first()).copied();
+                        match (named, named.and_then(|named| PrimTy::from_name(Symbol::intern(named)))) {
+                            (None, _) => Some(None),
+                            (Some(_), Some(PrimTy::Int(width))) => Some(Some(SimplifiedType::Int(width))),
+                            (Some(_), Some(PrimTy::Uint(width))) => Some(Some(SimplifiedType::Uint(width))),
+                            (Some(_), Some(PrimTy::Float(width))) => Some(Some(SimplifiedType::Float(width))),
+                            (Some(_), Some(PrimTy::Str)) => Some(Some(SimplifiedType::Str)),
+                            (Some(_), Some(PrimTy::Bool)) => Some(Some(SimplifiedType::Bool)),
+                            (Some(_), Some(PrimTy::Char)) => Some(Some(SimplifiedType::Char)),
+                            (Some(named), None) => path(tcx, PathNS::Type, named).map(|item| Some(SimplifiedType::Adt(item))),
+                        }
+                    })
+                    .collect::<Option<Vec<_>>>()?;
+                Some((rewrite, before, types))
             })
-            .fold(Self::default(), |mut templates, (rewrite, variant, before)| {
-                fn holes(shape: &Shape) -> Vec<usize> {
-                    match shape {
-                        &Shape::Hole(hole) => vec![hole],
-                        Shape::Node(_, parts) => parts.iter().flat_map(holes).collect(),
-                    }
-                }
-
-                let mut compiler = Compiler { tcx, holes: rewrite.holes, types: Vec::new(), calls: Vec::new(), copies: &mut templates.copies };
+            .map(|(rewrite, before, types)| {
+                let [after, before] = [rewrite.after, before].map(|form| {
+                    unwrap_or_emit_fatal(new_parser_from_source_str(&tcx.sess.psess, FileName::anon_source_code(form), form.to_owned(), StripTokens::Nothing)).parse_expr().unwrap_or_else(|refused| {
+                        refused.emit();
+                        FatalError.raise()
+                    })
+                });
+                (rewrite, types, after, before)
+            })
+            .fold(Self::default(), |mut templates, (rewrite, types, after, before)| {
+                let mut compiler = Compiler { tcx, holes: rewrite.holes, types, calls: Vec::new(), copies: &mut templates.copies };
                 let entry: Option<(Kind, Form)> = try {
-                    compiler.types = rewrite
-                        .holes
-                        .iter()
-                        .map(|(_, types)| {
-                            types.get(variant).or_else(|| types.first()).map_or(Some(None), |named| {
-                                match PrimTy::from_name(Symbol::intern(named)) {
-                                    Some(PrimTy::Int(width)) => Some(SimplifiedType::Int(width)),
-                                    Some(PrimTy::Uint(width)) => Some(SimplifiedType::Uint(width)),
-                                    Some(PrimTy::Float(width)) => Some(SimplifiedType::Float(width)),
-                                    Some(PrimTy::Str) => Some(SimplifiedType::Str),
-                                    Some(PrimTy::Bool) => Some(SimplifiedType::Bool),
-                                    Some(PrimTy::Char) => Some(SimplifiedType::Char),
-                                    None => path(tcx, PathNS::Type, named).map(SimplifiedType::Adt),
-                                }
-                                .map(Some)
-                            })
-                        })
-                        .collect::<Option<_>>()?;
-                    let [after, before] = [rewrite.after, before].map(|form| {
-                        unwrap_or_emit_fatal(new_parser_from_source_str(&tcx.sess.psess, FileName::anon_source_code(form), form.to_owned(), StripTokens::Nothing)).parse_expr().unwrap_or_else(
-                            |refused| {
-                                refused.emit();
-                                FatalError.raise()
-                            },
-                        )
-                    });
                     let (written, _) = compiler.shape(&after)?;
                     let called = compiler.calls.last().copied();
                     let (shape, _) = compiler.shape(&before)?;
@@ -166,19 +167,21 @@ impl Templates {
         ) -> Option<[Option<&'tcx Expr<'tcx>>; HOLES]> {
             let (_, shapes) = whole.try_as_node_ref()?;
             (shapes.len() == parts.len()).then_some(())?;
-            iter::zip(shapes, parts).try_fold(bound, |bound, (shape, part)| match shape {
+            let effects = parts.iter().map(|&part| {
+                peel_hir_expr_while(part, |expr| match expr.kind {
+                    ExprKind::DropTemps(inner) => Some(inner),
+                    ExprKind::Block(block, _) => statements(block)?.into_iter().exactly_one().ok(),
+                    ExprKind::Call(_, [dropped]) if fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop) => Some(dropped),
+                    _ => None,
+                })
+            });
+            iter::zip(shapes, iter::zip(parts, effects)).try_fold(bound, |bound, (shape, (&part, effect))| match shape {
                 &Shape::Hole(hole) => {
                     let fits = types[hole].is_none_or(|held| simplify_type(cx.tcx, cx.typeck_results().expr_ty_adjusted(part).peel_refs(), TreatParams::AsRigid) == Some(held));
                     let repeats = bound[hole].is_none_or(|earlier| eq_expr_value(cx, earlier.span.ctxt(), earlier.peel_borrows(), part.peel_borrows()));
-                    (fits && repeats).then(|| array::from_fn(|slot| if slot == hole { bound[slot].or(Some(part)) } else { bound[slot] }))
+                    (fits && repeats).then_some(array::from_fn(|slot| bound[slot].or((slot == hole).then_some(part))))
                 }
                 Shape::Node(expected, _) => {
-                    let effect = peel_hir_expr_while(part, |expr| match expr.kind {
-                        ExprKind::DropTemps(inner) => Some(inner),
-                        ExprKind::Block(block, _) => statements(block)?.into_iter().exactly_one().ok(),
-                        ExprKind::Call(_, [dropped]) if fn_def_id(cx, expr).is_diag_item(cx, sym::mem_drop) => Some(dropped),
-                        _ => None,
-                    });
                     let (_, inner) = templates.node(cx, effect).filter(|(kind, _)| kind == expected)?;
                     bind(templates, cx, types, shape, &inner, bound)
                 }
@@ -192,18 +195,19 @@ impl Templates {
                     let (typeck, held) = (site.cx.typeck_results(), site.holes[hole]);
                     let target = typeck.expr_ty_adjusted(held);
                     let borrow = |written: Sugg<'static>| if mutability.is_mut() { written.mut_addr() } else { written.addr() };
-                    Some(if !operand {
-                        let place = held.peel_borrows();
-                        let written = site.written(place);
-                        if typeck.expr_ty(place).is_ref() { written } else { borrow(written) }
-                    } else if typeck.expr_ty(held) == target {
-                        site.written(held)
-                    } else {
-                        typeck.expr_adjustments(held).iter().take_while_inclusive(|step| step.target != target).fold(site.written(held), |written, step| match step.kind {
-                            Adjust::Deref(_) => written.deref(),
-                            Adjust::Borrow(_) => borrow(written),
-                            _ => written,
-                        })
+                    let adjusted = |written: Sugg<'static>, adjustment: &Adjustment<'_>| match adjustment.kind {
+                        Adjust::Deref(_) => written.deref(),
+                        Adjust::Borrow(_) => borrow(written),
+                        _ => written,
+                    };
+                    Some(match (operand, typeck.expr_ty(held) == target) {
+                        (false, _) => {
+                            let place = held.peel_borrows();
+                            let written = site.written(place);
+                            if typeck.expr_ty(place).is_ref() { written } else { borrow(written) }
+                        }
+                        (true, true) => site.written(held),
+                        (true, false) => typeck.expr_adjustments(held).iter().take_while_inclusive(|step| step.target != target).fold(site.written(held), adjusted),
                     })
                 }
                 rustc_ast::ExprKind::Binary(operator, left, right) => Some(make_binop(operator.node, &render(site, left, true)?, &render(site, right, true)?)),
@@ -219,12 +223,9 @@ impl Templates {
                     let qualifier = for_each_expr_without_closures(site.expr, |part| match part.kind {
                         ExprKind::Call(Expr { kind: ExprKind::Path(path), span, .. }, _)
                             if span.ctxt() == site.ctxt
-                                && let Some(last) = match path {
-                                    QPath::Resolved(_, path) => path.segments.last(),
-                                    QPath::TypeRelative(_, segment) => Some(*segment),
-                                }
+                                && let last = last_path_segment(path)
                                 && last.ident.span.lo() > span.lo()
-                                && fn_def_id(site.cx, part).is_some_and(|written| parent(written) == parent(item)) =>
+                                && fn_def_id(site.cx, part).map(parent) == Some(parent(item)) =>
                             ControlFlow::Break(span.with_hi(last.ident.span.lo())),
                         _ => ControlFlow::Continue(()),
                     });
@@ -240,30 +241,36 @@ impl Templates {
         }
 
         let typeck = cx.typeck_results();
-        if let Some((kind, parts)) = self.node(cx, expr)
-            && let Some(forms) = self.forms.get(&kind)
-            && let span = if expr.span.desugaring_kind().is_some() { expr.span.ctxt().outer_expn_data().call_site } else { expr.span }
-            && let Some((form, terminator, bound)) = forms.iter().find_map(|form| {
-                let looped = matches!(expr.kind, ExprKind::Loop(..) | ExprKind::DropTemps(_));
-                let terminator = match cx.tcx.parent_hir_node(expr.hir_id) {
-                    Node::Stmt(Stmt { kind: StmtKind::Semi(_), .. }) => Some(""),
-                    Node::Stmt(_) | Node::Block(_) if looped => Some(";"),
-                    _ => (!looped && (!form.unit || typeck.expr_ty(expr).is_unit())).then_some(""),
-                }?;
-                let bound = bind(self, cx, &form.types, &form.shape, &parts, [None; HOLES])?;
-                let sound = form.repeated.is_empty()
-                    || bound.iter().enumerate().filter_map(|(hole, held)| Some((hole, held.as_ref()?.peel_borrows()))).all(|(hole, held)| {
-                        repeatable(cx, held)
-                            && !typeck.expr_ty(held).peel_refs().has_significant_drop(cx.tcx, cx.typing_env())
-                            && form.repeated.iter().filter(|&&repeated| repeated != hole).filter_map(|&repeated| bound[repeated]).all(|repeated| {
+        let span = if expr.span.desugaring_kind().is_some() { expr.span.ctxt().outer_expn_data().call_site } else { expr.span };
+        let looped = matches!(expr.kind, ExprKind::Loop(..) | ExprKind::DropTemps(_));
+        let terminator = |unit: bool| match cx.tcx.parent_hir_node(expr.hir_id) {
+            Node::Stmt(Stmt { kind: StmtKind::Semi(_), .. }) => Some(""),
+            Node::Stmt(_) | Node::Block(_) if looped => Some(";"),
+            _ => (!looped && (!unit || typeck.expr_ty(expr).is_unit())).then_some(""),
+        };
+        let found = self
+            .node(cx, expr)
+            .and_then(|(kind, parts)| Some((self.forms.get(&kind)?, parts)))
+            .into_iter()
+            .flat_map(|(forms, parts)| forms.iter().map(move |form| (form, parts.clone())))
+            .filter_map(|(form, parts)| Some((form, terminator(form.unit)?, bind(self, cx, &form.types, &form.shape, &parts, [None; HOLES])?)))
+            .find(|&(form, _, bound)| {
+                let held = bound.iter().enumerate().filter_map(|(hole, held)| Some((hole, held.as_ref()?.peel_borrows())));
+                form.repeated.is_empty()
+                    || held.clone().all(|(_, held)| repeatable(cx, held) && !typeck.expr_ty(held).peel_refs().has_significant_drop(cx.tcx, cx.typing_env()))
+                        && held
+                            .cartesian_product(form.repeated.iter().copied())
+                            .filter(|&((hole, _), repeated)| repeated != hole)
+                            .filter_map(|((_, held), repeated)| Some((held, bound[repeated]?)))
+                            .all(|(held, repeated)| {
                                 for_each_expr_without_closures(held, |part| {
-                                    if eq_expr_value(cx, repeated.span.ctxt(), repeated.peel_borrows(), part) { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+                                    (!eq_expr_value(cx, repeated.span.ctxt(), repeated.peel_borrows(), part)).then_some(()).map_or(ControlFlow::Break(()), ControlFlow::Continue)
                                 })
                                 .is_none()
                             })
-                    });
-                (sound && !expanded_externally(cx, span)).then_some((form, terminator, bound))
             })
+            .filter(|_| !expanded_externally(cx, span));
+        if let Some((form, terminator, bound)) = found
             && let holes = bound.into_iter().flatten().collect::<Vec<_>>()
             && form.rewrite.when.iter().all(|when| when(cx, expr, &holes))
         {
@@ -273,21 +280,20 @@ impl Templates {
                 .message
                 .split(['{', '}'])
                 .enumerate()
-                .map(|(index, text)| if index % 2 == 0 { text.to_owned() } else { site.hole(text).map_or_else(|| text.to_owned(), |hole| hole.to_string()) })
+                .map(|(index, text)| (index % 2 == 1).then(|| site.hole(text)).flatten().map_or_else(|| text.to_owned(), |hole| hole.to_string()))
                 .join("");
-            let replacement = render(&mut site, &form.after, false);
+            let operand = get_parent_expr(cx, expr).is_some_and(|parent| match parent.kind {
+                ExprKind::MethodCall(_, receiver, ..) | ExprKind::Field(receiver, _) | ExprKind::Index(receiver, ..) => receiver.hir_id == expr.hir_id,
+                ExprKind::Unary(..) | ExprKind::AddrOf(..) | ExprKind::Cast(..) | ExprKind::Binary(..) => true,
+                _ => false,
+            });
+            let replacement = render(&mut site, &form.after, false).map(|after| if operand { after.maybe_paren() } else { after });
             let help = format!("write `{}`{}", form.rewrite.after, form.gate);
             emit(cx, form.rewrite.lint, expr.hir_id, span, message, |diag| match replacement {
-                Some(after) => {
-                    let operand = get_parent_expr(cx, expr).is_some_and(|parent| match parent.kind {
-                        ExprKind::MethodCall(_, receiver, ..) | ExprKind::Field(receiver, _) | ExprKind::Index(receiver, ..) => receiver.hir_id == expr.hir_id,
-                        ExprKind::Unary(..) | ExprKind::AddrOf(..) | ExprKind::Cast(..) | ExprKind::Binary(..) => true,
-                        _ => false,
-                    });
-                    let after = if operand { after.maybe_paren() } else { after };
-                    suggest(cx, expr.hir_id, diag, span, help, format!("{after}{terminator}"), site.applicability);
+                Some(after) => suggest(cx, expr.hir_id, diag, span, help, format!("{after}{terminator}"), site.applicability),
+                None => {
+                    diag.help(help);
                 }
-                None => _ = diag.help(help),
             });
         }
     }
