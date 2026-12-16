@@ -39,7 +39,13 @@ public closed record CurvatureSubject {
                         .Bind(static made => Optional(made))).Strict()).As())),
         };
 
-    private static Seq<Option<SurfaceCurvature>> Principal(Mesh mesh) => toSeq(mesh.PrincipalCurvatures).Map(static curvature => Optional(curvature)).Strict();
+    private static Seq<Option<SurfaceCurvature>> Principal(Mesh mesh)
+        => toSeq(mesh.PrincipalCurvatures).Map(static curvature => Optional(curvature).Bind(static held => Optional(SurfaceSigned(held)))).Strict();
+
+    private static SurfaceCurvature? SurfaceSigned(SurfaceCurvature stored) {
+        using SurfaceCurvature held = stored;
+        return SurfaceCurvature.CreateFromGaussianAndMeanCurvatures(held.Gaussian, -held.Mean);
+    }
 
     [SupportedOSPlatform("macos")]
     private static unsafe Fin<Seq<Option<SurfaceCurvature>>> Computed(Mesh mesh, bool laplacian)

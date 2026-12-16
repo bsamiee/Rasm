@@ -25,12 +25,12 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
     public bool ResolveSelfIntersections { get; init; }
 
     public IO<MeshBooleanShapes> Run(Conditions conditions, Operands<Mesh> meshes)
-        => Products.OnGeometry(meshes.Held, (Cutting.CompleteOpenCuts, Native.Available, Operation == SetOperation.Split) switch {
+        => Products.OnGeometry(meshes.Held, IO.lift(() => (Cutting.CompleteOpenCuts, Native.Available, Operation == SetOperation.Split)).Bind(state => state switch {
             (false, _, _) => Managed(conditions, meshes),
             (true, true, _) => Completed(conditions, meshes),
             (true, false, true) => Split(conditions, meshes),
             (true, false, false) => IO.fail<MeshBooleanShapes>(Fault.Of(RhinoReason.Unavailable, (Operation, Cutting))),
-        });
+        }));
 
     private IO<MeshBooleanShapes> Managed(Conditions conditions, Operands<Mesh> meshes)
         => (from options in Cutting.Options(conditions, () => new MeshBooleanOptions { RequestReport = true, ResolveSelfIntersections = ResolveSelfIntersections })

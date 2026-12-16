@@ -135,9 +135,9 @@ public closed record Sweep : IOperation<Seq<Curve>, Shapes<Brep>> {
             Straight { Direction: var direction, Cap: var cap, Taper: var taper } => Profiled(conditions, profiles, cap, profile => taper.Match(
                 Some: held => Products.Many(() => held switch {
                     Taper.FromBase { Angle: var angle, Corners: var corners, Base: var origin } => Brep.CreateFromTaperedExtrude(
-                        profile, direction.Length, direction, origin.IfNone(profile.PointAtStart), angle, corners, conditions.Tolerances.Absolute, conditions.Tolerances.Angle),
+                        profile, direction.Length, direction / direction.Length, origin.IfNone(profile.PointAtStart), angle, corners, conditions.Tolerances.Absolute, conditions.Tolerances.Angle),
                     Taper.FromPlane { Angle: var angle, Reference: var reference } => Brep.CreateFromTaperedExtrudeWithRef(
-                        profile, direction, direction.Length, angle, reference, conditions.Tolerances.Absolute),
+                        profile, direction / direction.Length, direction.Length, angle, reference, conditions.Tolerances.Absolute),
                 }),
                 None: () => Faced(Products.Of<Surface>(() => Surface.CreateExtrusion(profile, direction))))),
             ToPoint { Apex: var apex, Cap: var cap } => Profiled(conditions, profiles, cap, profile => Faced(Products.Of(() => Surface.CreateExtrusionToPoint(profile, apex)))),

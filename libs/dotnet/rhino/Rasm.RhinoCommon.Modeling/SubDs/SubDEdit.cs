@@ -132,7 +132,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                 Patched(staged, patch)).As(),
             Bridge { From: var source, To: var target } bridge => IO.lift(Apart(source, target).Bind(_ =>
                     Fault.Unless(source.Edges.Count == target.Edges.Count, RhinoReason.Mismatched, (From: source.Edges.Count, To: target.Edges.Count))))
-                .Bind(_ => iff(Native.Available, Natively(staged, rasm_rhino_subd_edit_kind.bridge, Joined(source, 0d, bridge.EdgeTag)), Bridged(staged, bridge)).As()),
+                .Bind(_ => Bridged(staged, bridge)),
             Extrude extrude => Natively(staged, rasm_rhino_subd_edit_kind.extrude, new() {
                 extrusion = new() { transform = extrude.By, boundary_edges = extrude.BoundaryEdges, permit_non_manifold = extrude.PermitNonManifold },
             }),

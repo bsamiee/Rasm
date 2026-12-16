@@ -185,7 +185,9 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             ShrinkToEdge { Face: var face } => Step.At<Brep>(ComponentIndexType.BrepFace, [face], (brep, _) => brep.Faces[face].ShrinkSurfaceToEdge()),
             Untrim { Faces: var faces, KeepHoles: true } => Folded(faces, static (brep, face) => brep.UntrimOuterLoop(face)),
             Untrim { Faces: var faces } => Folded(faces, (brep, face) => brep.UntrimFace(face, conditions.Tolerances.Absolute)),
-            RefitTrim refit => Step.Then<Brep>(brep => refit.Fitted(conditions, brep).Bind(static shapes => shapes.Only)),
+            RefitTrim refit => Step.Then<Brep>(brep => refit.Fitted(conditions, brep).Bind(shapes => shapes.Only.Bind(fitted => Replaced(
+                conditions.Tolerances.Absolute + shapes.Findings.Choose(static finding => finding is Finding.Deviation { Distance: var distance } ? Some(distance) : None).Fold(0d, double.Max),
+                brep, refit.Face, fitted)))),
             RemoveHoles { Loops: var loops } => loops
                 .Map(held => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepLoop, held)
                         .Bind(inner => Products.Each(inner, (loop, at) => brep.Loops[loop].LoopType switch {
@@ -231,7 +233,8 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             JoinNaked => Step.Count<Brep>(brep => brep.JoinNakedEdges(conditions.Tolerances.Absolute), static joined => joined >= 0),
             RemoveMicroEdges => Step.Count<Brep>(brep => brep.Edges.RemoveNakedMicroEdges(conditions.Tolerances.Absolute, cleanUp: true), static removed => removed >= 0),
             Combine { Vertices: var vertices, Edges: var edges, Complete: var required } => Step.Then<Brep>(brep =>
-                IO.lift(() => (brep.Within(ComponentIndexType.BrepVertex, vertices), brep.Within(ComponentIndexType.BrepEdge, edges)).Apply(static (_, _) => unit).As())
+                IO.lift(() => Fault.Unless(vertices.Count == brep.Vertices.Count && edges.Count == brep.Edges.Count, RhinoReason.Mismatched,
+                        (Vertices: (vertices.Count, brep.Vertices.Count), Edges: (edges.Count, brep.Edges.Count))))
                     .Bind(_ => Applied(brep, new() {
                         kind = rasm_rhino_brep_edit_kind.combine,
                         data = new() { combine = new() { vertex_count = (nuint)vertices.Count, edge_count = (nuint)edges.Count, tolerance = conditions.Tolerances.Absolute } },
@@ -272,6 +275,15 @@ public closed record BrepEdit : GeometryEdit<Brep> {
 
     private static Step<Brep> Faced(int face, Func<Brep, BrepFace, Brep?> made)
         => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face])).Bind(_ => Products.Of(() => made(brep, brep.Faces[face]))));
+
+    private static IO<Brep> Replaced(double tolerance, Brep brep, int face, Brep fitted)
+        => brep.Faces.Count switch {
+            1 => IO.pure(fitted),
+            _ => Products.Acquired(IO.pure(fitted))
+                .Bind(held => Products.Transfer<Brep, Brep>(() => brep.DuplicateSubBrep(Enumerable.Range(0, brep.Faces.Count).Where(other => other != face)), rest =>
+                    IO.lift(() => rest.Append(held)).Bind(_ => IO.lift(() => rest.JoinNakedEdges(tolerance))).Map(_ => rest)))
+                .Bracket(),
+        };
 
     private static Step<Brep> Folded(Seq<int> faces, Func<Brep, int, Brep?> made)
         => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, faces))

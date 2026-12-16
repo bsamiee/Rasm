@@ -134,8 +134,10 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
             Delaunay delaunay => IO.lift(() => Polylines(curves, static _ => true))
                 .Bind(edges => Products.Of(() => Mesh.CreateFromTessellation(delaunay.Points, edges, delaunay.Plane, delaunay.NewVertices)))
                 .Map(static mesh => Seq(mesh)),
-            Pipe pipe => Products.Many(() => curves.Map(curve =>
-                Mesh.CreateFromCurvePipe(curve, pipe.Radius, pipe.Segments, pipe.Accuracy, pipe.Cap, pipe.Faceted, pipe.Within.IsEmpty ? null : [.. pipe.Within]))),
+            Pipe pipe => IO.lift(() => Products.Each(curves, (curve, index) =>
+                    Fault.Unless(pipe.Within.ForAll(span => span.IsIncreasing && curve.Domain.IncludesInterval(span)), RhinoReason.OutOfRange, (pipe.Within, curve.Domain), index)))
+                .Bind(_ => Products.Many(() => curves.Map(curve =>
+                    Mesh.CreateFromCurvePipe(curve, pipe.Radius, pipe.Segments, pipe.Accuracy, pipe.Cap, pipe.Faceted, pipe.Within.IsEmpty ? null : [.. pipe.Within])))),
             Extruded extruded => conditions.Meshing(extruded.Meshing, meshing => Products.Many(() => curves.Map(curve => extruded.Reach.Match(
                 Some: reach => Mesh.CreateFromCurveExtrusion(curve, extruded.Direction, meshing, reach),
                 None: () => Mesh.CreateExtrusion(curve, extruded.Direction, meshing))))),

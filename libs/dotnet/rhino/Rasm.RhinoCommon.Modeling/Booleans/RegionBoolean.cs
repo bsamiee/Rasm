@@ -44,7 +44,7 @@ public closed record RegionBoolean : IOperation<Operands<Curve>, RegionShapes> {
                      Sources = shapes.Map((boundaries, region) => boundaries.Map((_, boundary) => toSeq(Enumerable.Range(0, found.SegmentCount(region, boundary))
                              .Select(segment => found.SegmentDetails(region, boundary, segment, out Interval _, out bool _))
                              .Where(static curve => curve >= 0)
-                             .Distinct())))
+                             .Distinct()).Strict()))
                          .Flatten()
                          .Strict(),
                  }).Bracket(),

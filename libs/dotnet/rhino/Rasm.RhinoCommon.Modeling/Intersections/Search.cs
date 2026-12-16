@@ -24,8 +24,8 @@ public sealed record Duplicates(Plane Plane) {
     public bool LockedExclusive { get; init; }
 
     public IO<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Run(Conditions conditions, Seq<GeometryBase> objects)
-        => Products.OnGeometry(objects + Locked, (Native.Available, Extent) switch {
-            (true, _) => cancelToken.Bind(token => IO.lift(() => Native.Available ? Read(conditions.Tolerances, objects, token) : Fault.Of(RhinoReason.Unavailable, Extent))),
+        => Products.OnGeometry(objects + Locked, IO.lift(() => (Native.Available, Extent)).Bind(state => state switch {
+            (true, _) => cancelToken.Map(token => Read(conditions.Tolerances, objects, token)).Bind(static read => IO.lift(read)),
             (false, DuplicateExtent.Partial) => IO.fail<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>>(Fault.Of(RhinoReason.Unavailable, Extent)),
             (false, DuplicateExtent.WholeCurves or DuplicateExtent.Segments) =>
                 from answered in IO.lift(() => (
@@ -35,9 +35,8 @@ public sealed record Duplicates(Plane Plane) {
                 from indices in IO.lift(Conversions.Required(answered.Indices, subject: nameof(GeometryBase.GetOverlaps)))
                 from replacements in Products.Transfer(toSeq(indices).Map((_, at) => Products.Maybe(() => answered.Replacements[at])))
                 select replacements.Map((replacement, at) => (Object: indices[at], Entire: answered.Entire[at], Removed: toSeq(answered.Removed[at]), Replacement: replacement)).Strict(),
-        });
+        }));
 
-    [SupportedOSPlatform("macos")]
     private unsafe Fin<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Read(Tolerances tolerances, Seq<GeometryBase> objects, CancellationToken token) {
         using SimpleArrayGeometryPointer geometries = new(objects);
         using SimpleArrayGeometryPointer locked = new(Locked);
