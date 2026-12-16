@@ -498,14 +498,11 @@ function mount<L extends LayerInput = Layer.Layer<never>, L2 extends LayerInput 
         },
     };
     const lifecycle: Hooks<Env> = {
-        'session.start': (e, next) => Effect.tap(next(e), () => Detached.use(({ reconcile }) => reconcile).pipe(Effect.ignore)),
+        'session.start': (e, next) => Effect.tap(next(e), () => Detached.use(({ reconcile }) => reconcile).pipe(Effect.ignore({ log: 'Warn', message: 'ending orphaned detached children failed' }))),
         'session.end': (e, next) =>
-            Effect.ensuring(
-                next(e),
-                Detached.use(({ children, kill, release }) => children.pipe(Effect.flatMap(Effect.forEach((child) => kill(child, 'SIGTERM').pipe(Effect.andThen(release(child))), { concurrency: 'unbounded', discard: true })))).pipe(
-                    Effect.ignore,
-                    Effect.andThen(e.reason === 'clear' || e.reason === 'resume' ? withHost(({ turns, blocked }) => Effect.all([SubscriptionRef.set(turns, HashSet.empty()), Ref.set(blocked, HashSet.empty())], { discard: true })) : disposeLive),
-                ),
+            Detached.use(({ children, kill, release }) => children.pipe(Effect.flatMap(Effect.forEach((child) => kill(child, 'SIGTERM').pipe(Effect.andThen(release(child))), { concurrency: 'unbounded', discard: true })))).pipe(
+                Effect.ignore({ log: 'Warn', message: 'ending detached children failed' }),
+                Effect.andThen(Effect.ensuring(next(e), e.reason === 'clear' || e.reason === 'resume' ? withHost(({ turns, blocked }) => Effect.all([SubscriptionRef.set(turns, HashSet.empty()), Ref.set(blocked, HashSet.empty())], { discard: true })) : disposeLive)),
             ),
         'session.compact': (e, next) => Effect.tap(next(e), (result) => (e.trigger !== 'precompute' && e.agentId === undefined && result.skip === undefined ? withHost(({ ui }) => ui.compact) : Effect.void).pipe(Effect.asVoid)),
         'turn.start': (e, next) => Effect.andThen(updateTurns(HashSet.add, e.agentId), next(e)),

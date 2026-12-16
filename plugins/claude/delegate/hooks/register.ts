@@ -258,7 +258,7 @@ function register(on: On) {
                                     ]),
                                 Cut: () => Effect.succeed<ToolCallResult>({ deny: `${command.label} runs on as pid ${child.pid}: this plugin copy stopped watching it, and the next one takes it over` }),
                             });
-                        }, Effect.catch(({ message }) => Effect.succeed<ToolCallResult>({ result: `${input.description} failed: ${message}` }))),
+                        }, Effect.catch(({ message }) => Effect.succeed<ToolCallResult>({ deny: `${input.description} failed: ${message}` }))),
                     });
                 }),
             },

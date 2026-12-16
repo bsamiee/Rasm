@@ -1,4 +1,4 @@
-import type { AgentCallArgs, AgentInfo, AgentSpawnArgs, CommandSpec, ConfigSetArgs, EngineInterface, FsBytes, FsStatOptions, InvalidatableEventName, NotifyOptions, SessionMessage, SessionUsageArgs, SettingsSource, ToastOptions, ToolSpec, TurnCompleteReason } from 'claude-code';
+import type { AgentCallArgs, AgentInfo, AgentSpawnArgs, CommandSpec, ConfigSetArgs, EngineInterface, FsBytes, FsStatOptions, InvalidatableEventName, NotifyOptions, ProcessRunInit, SessionMessage, SessionUsageArgs, SettingsSource, ToastOptions, ToolSpec, TurnCompleteReason } from 'claude-code';
 import { Array, ByteSize, Cause, type Data, Deferred, Effect, Equivalence, Exit, FiberSet, Function, HashSet, Match, MutableRef, Number, Option, Record, Ref, Result, Semaphore, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import { HarnessError } from '#/errors';
 import { HostCall } from '#/host/call';
@@ -174,6 +174,9 @@ function makeEngine(
                 list: (path: string) => HostCall.platform('fs.list', path, () => $.fs.list(path)),
                 writeIf: (path: string, data: string | FsBytes, ifVersion: number) => HostCall.platform('fs.write', path, () => $.fs.write(path, data, { ifVersion })),
                 removeIf: (path: string, ifVersion: number) => HostCall.platform('fs.remove', path, () => $.fs.remove(path, { ifVersion })),
+            },
+            process: {
+                run: (argv: readonly [program: string, ...args: readonly string[]], init?: ProcessRunInit) => HostCall.platform('process.run', argv[0], () => $.process.run(argv, init)),
             },
             agent: {
                 spawn: spawnAgent,

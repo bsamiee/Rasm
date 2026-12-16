@@ -62,13 +62,24 @@ class Detached extends Context.Service<Detached>()('@rasm/claude-harness/session
         const copy = yield* random.uuidV7();
         const read = (entries: readonly string[]) => Effect.forEach(entries, (entry) => store.get(entry, Child).pipe(Effect.option, Effect.map(Option.flatten)), { concurrency: 'unbounded' }).pipe(Effect.map(Array.getSomes));
         const shell = (script: string, words: readonly CommandLine.Word[], options: ChildProcess.CommandOptions = {}) => run(ChildProcess.make('bash', ['-c', script, 'bash', ...words], options)).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, processes));
-        const kill = (child: Child, signal: ChildProcess.Signal) => run(['kill', '-s', signal.replace(/^SIG/v, ''), '--', `-${child.pid}`]).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, processes), Effect.ignore);
-        const release = (child: Child) => Effect.all([store.remove(child.entry), fs.remove(child.folder, { recursive: true, force: true })], { discard: true, concurrency: 'unbounded' });
+        const kill = (child: Child, signal: ChildProcess.Signal) => engine.process.run(['kill', '-s', signal.replace(/^SIG/v, ''), '--', `-${child.pid}`]).pipe(Effect.ignore({ log: 'Warn', message: `signal ${signal} to process group ${child.pid} failed` }));
+        const release = (child: Child) =>
+            engine.process
+                .run([
+                    'bash',
+                    '-c',
+                    `exec 3<>"$1/exit" 4<"$1/exit" 3>&-
+cat <&4 >/dev/null
+exec rm -rf -- "$1"`,
+                    'bash',
+                    child.folder,
+                ])
+                .pipe(Effect.andThen(store.remove(child.entry)));
         const started = (pids: readonly number[]) => ProcessTree.started(pids).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, processes));
         return {
             copy,
             start: Effect.fnUntraced(function* ({ key, name, command }: { readonly key: string; readonly name: string; readonly command: ChildProcess.StandardCommand }) {
-                const [session, data, id, claude] = yield* Effect.all([engine.id, Config.String('CLAUDE_PLUGIN_DATA'), random.uuidV7(), Config.Int('CLAUDE_PID')]);
+                const [session, data, id, claude, start] = yield* Effect.all([engine.id, Config.String('CLAUDE_PLUGIN_DATA'), random.uuidV7(), Config.Int('CLAUDE_PID'), DateTime.now]);
                 const owner = { pid: claude, start: yield* started([claude]).pipe(Effect.flatMap((starts) => Option.fromUndefinedOr(starts.get(claude)).pipe(Effect.fromOption, Effect.mapError(() => HarnessError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${claude}`))))) };
                 const folder = path.join(data, 'detached', id);
                 const { stdout } = yield* shell(
@@ -90,7 +101,7 @@ printf '%s %s\\n' "$child" "$!"`,
                     command.options,
                 );
                 const [pid, supervisor] = yield* decodeLaunched(String.split(stdout.trim(), ' ')).pipe(Effect.mapError((error) => HarnessError.of({ _tag: 'InvalidReply', detail: stdout }, name, error)));
-                const child = Child.make({ key, name, session, owner, copy, pid, supervisor, start: yield* DateTime.now, folder });
+                const child = Child.make({ key, name, session, owner, copy, pid, supervisor, start, folder });
                 yield* store.set(child.entry, Child, child).pipe(Effect.tapError(() => kill(child, 'SIGTERM')));
                 return child;
             }),
