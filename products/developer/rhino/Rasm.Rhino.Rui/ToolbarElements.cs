@@ -22,7 +22,8 @@ internal static class ToolbarElements {
 
     internal static Option<(ToolbarDefinition Toolbar, FlyoutStyle Style)> Flyout(CommandItem<Macro> item)
         => item switch {
-            CommandItem<Macro>.Choice choice => (new ToolbarDefinition(choice.Presentation with { Display = None }, [choice.Members.Map<CommandItem<Macro>>(static member => member)]), FlyoutStyle.Floating),
+            CommandItem<Macro>.Choice choice => (new ToolbarDefinition(choice.Presentation with { Display = None },
+                [choice.Members.Map<CommandItem<Macro>>(static member => member)]), FlyoutStyle.Floating),
             CommandItem<Macro>.Menu menu => (new ToolbarDefinition(menu.Presentation with { Display = None }, menu.Groups), menu.Flyout),
             CommandItem<Macro>.Run or CommandItem<Macro>.Link => None,
         };
@@ -79,7 +80,7 @@ internal static class ToolbarElements {
             .Flatten()
             .Map((held, index) => (Held: held, Id: RuiFile.ItemId(id, "tool_bar_item", index)))
             .Traverse(item => item.Held
-                .Map(held => Button(document, item.Id, held.Item, held.Platform, Routed(held.Item, held.Platform)))
+                .Map(held => Button(document, item.Id, held.Item, held.Platform))
                 .IfNone(() => Seq(new XElement("tool_bar_item", new XAttribute("guid", item.Id), new XAttribute("button_style", "spacer")))))
             .As()
             .Map(items => new XElement("tool_bar",
@@ -90,39 +91,39 @@ internal static class ToolbarElements {
                 document.Text.Of("text", toolbar.Presentation.Caption),
                 items));
 
-    private static Seq<(HostPlatforms Platform, Option<CommandItem<Macro>.Run> Left, Option<CommandItem<Macro>.Run> Right)> Routed(CommandItem<Macro> item, HostPlatforms scope)
-        => (from platform in scope == HostPlatforms.All ? Hosts : Seq(scope)
-            let left = Press(item, platform)
-            let right = left.Bind(static run => run.Alternate).Filter(run => run.Presentation.Platforms.Within(platform).IsSome)
-            select (Platform: platform, Left: left, Right: right)).Strict() switch {
-                [var first, var second] when first.Left == second.Left && first.Right == second.Right => [first with { Platform = scope }],
-                var separate => separate,
-            };
-
-    private static Fin<Seq<XElement>> Button(
-        RuiDocument document, Guid id, CommandItem<Macro> item, HostPlatforms scope,
-        Seq<(HostPlatforms Platform, Option<CommandItem<Macro>.Run> Left, Option<CommandItem<Macro>.Run> Right)> routes)
-        => Fault.Unless(
+    private static Fin<Seq<XElement>> Button(RuiDocument document, Guid id, CommandItem<Macro> item, HostPlatforms scope) {
+        Seq<(HostPlatforms Platform, Option<CommandItem<Macro>.Run> Left, Option<CommandItem<Macro>.Run> Right)> routes =
+            (from platform in scope == HostPlatforms.All ? Hosts : Seq(scope)
+             let left = Press(item, platform)
+             let right = left.Bind(static run => run.Alternate).Filter(run => run.Presentation.Platforms.Within(platform).IsSome)
+             select (Platform: platform, Left: left, Right: right)).Strict() switch {
+                 [var first, ..] and var presses when presses.ForAll(press => (press.Left, press.Right) == (first.Left, first.Right)) => [first with { Platform = scope }],
+                 var separate => separate,
+             };
+        return Fault.Unless(
                 Spared(item.Enabled) && routes.ForAll(static route => (route.Left.ToSeq() + route.Right.ToSeq()).ForAll(static run => Spared(run.Enabled) && Spared(run.Marked))),
                 RuiReason.Unsupported,
                 item.Presentation.Name)
             .Map(_ => Linked(document, item, scope))
             .Bind(linked => routes.Traverse(route => (
-                    document.MacroId(route.Left.Map(static run => run.Action), item.Presentation),
-                    route.Right.Traverse(run => document.MacroId(Some(run.Action), run.Presentation)).As())
+                    document.Script(route.Left.Map(static run => run.Action), item.Presentation),
+                    route.Right.Traverse(run => document.Script(Some(run.Action), run.Presentation)).As())
                 .Apply((left, right) => new XElement("tool_bar_item",
                     new XAttribute("guid", routes.Count is 1 ? id : Uuid.NewNameBased(id, route.Platform.Key)),
                     linked.Bind(static held => held.Style.ButtonStyle).Map(static style => new XAttribute("button_style", style)).ToSeq(),
-                    item.Presentation.Shown.ToSeq().Bind(static display => Seq(new XAttribute("button_display_mode", display.Key), new XAttribute("display_style_from_parent", bool.FalseString))),
+                    item.Presentation.Shown.ToSeq().Bind(static display
+                        => Seq(new XAttribute("button_display_mode", display.Key), new XAttribute("display_style_from_parent", bool.FalseString))),
                     Platforms(route.Platform),
                     document.Text.Of("text", item.Presentation.Caption),
-                    new XElement("left_macro_id", left),
-                    right.Map(static held => new XElement("right_macro_id", held)).ToSeq(),
+                    new XElement("left_macro_id", left.Id),
+                    right.Map(static held => new XElement("right_macro_id", held.Id)).ToSeq(),
                     linked.Map(static held => held.Link).ToSeq())).As()).As());
+    }
 
     private static Option<(FlyoutStyle Style, XElement Link)> Linked(RuiDocument document, CommandItem<Macro> item, HostPlatforms scope)
         => item switch {
-            CommandItem<Macro>.Link link => (link.Flyout, new XElement("link", new XAttribute("style", link.Flyout.LinkStyle), new XAttribute("source_file_guid", link.File), link.Toolbar)),
+            CommandItem<Macro>.Link link
+                => (link.Flyout, new XElement("link", new XAttribute("style", link.Flyout.LinkStyle), new XAttribute("source_file_guid", link.File), link.Toolbar)),
             CommandItem<Macro>.Run or CommandItem<Macro>.Choice or CommandItem<Macro>.Menu
                 => Flyout(item).Map(flyout => (flyout.Style, new XElement("link", new XAttribute("style", flyout.Style.LinkStyle), document.ToolbarId(flyout.Toolbar, scope)))),
         };
@@ -133,7 +134,8 @@ internal static class ToolbarElements {
 
     public static Fin<XElement> Icon(RuiDocument document, IconResource icon)
         => icon switch {
-            IconResource.Embedded { Assembly: var assembly, Id: var id } => Svg(assembly, Seq(Variant(id, document.Target.ResourceSuffix), id)).ToFin(Fault.Of(RuiReason.Missing, id)).Map(light =>
+            IconResource.Embedded { Assembly: var assembly, Id: var id }
+                => Svg(assembly, Seq(Variant(id, document.Target.ResourceSuffix), id)).ToFin(Fault.Of(RuiReason.Missing, id)).Map(light =>
                 new XElement("icon",
                     new XAttribute("guid", document.IconId(icon)),
                     new XAttribute("name", id),

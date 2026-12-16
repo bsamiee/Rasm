@@ -11,8 +11,8 @@
 #include <ranges>
 #include <span>
 
-#include "rhino/headless_document.hpp"
 #include "rhino/document/history.h"
+#include "rhino/headless_document.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -40,6 +40,8 @@ TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget protects the
         REQUIRE(document->UndoRecordCount() == static_cast<int>(floor));
         std::ranges::for_each(ids | std::views::reverse | std::views::take(floor), [&](const ON_UUID& id) {
             REQUIRE(document->Undo());
+            const auto active = document->CurrentUndoRecordSerialNumber();
+            REQUIRE(active == 0U || document->EndUndoRecord(active));
             CHECK(CRhinoObject::FromId(serial, id) == nullptr);
         });
         CHECK(std::ranges::all_of(std::span{ids}.first(ids.size() - floor), [serial](const ON_UUID& id) { return CRhinoObject::FromId(serial, id) != nullptr; }));

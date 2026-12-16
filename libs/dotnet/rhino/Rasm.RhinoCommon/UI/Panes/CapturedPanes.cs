@@ -36,7 +36,8 @@ internal static class CapturedPanes {
         SKRect window = SKRect.Create(display.FrameSize.Width, display.FrameSize.Height);
         return from mount in mounted
                let panes = mount.Panes.Filter(static pane => pane.Captured && pane.Opacity > 0f && !pane.Frame.IsEmpty).Strict()
-               from printed in panes.Exists(static pane => pane.Plane == PanePlane.Framed) ? Printed(doc, display) : IO.pure(false)
+               let framed = panes.Exists(static pane => pane.Plane == PanePlane.Framed)
+               from printed in framed && OperatingSystem.IsMacOS() ? Framed(doc, display) : IO.pure(framed && display.IsPrinting)
                from drawn in panes.Filter(pane => (pane.Plane == PanePlane.Above && mount.Stage.Detached(pane.Region) == region.Window)
                        || (pane.Plane == PanePlane.Framed && printed))
                    .Map(pane => (Pane: pane, Frame: SKRect.Create(
@@ -47,12 +48,6 @@ internal static class CapturedPanes {
                    .MapM(placed => Placed(display, placed.Pane, placed.Frame, scale))
                select unit;
     }
-
-    private static IO<bool> Printed(RhinoDoc doc, DisplayPipeline display)
-        => OperatingSystem.IsMacOS() switch {
-            true => Framed(doc, display),
-            false => IO.pure(display.IsPrinting),
-        };
 
     [SupportedOSPlatform("macos")]
     private static IO<bool> Framed(RhinoDoc doc, DisplayPipeline display) => MetalFrame.Read(display, doc.ModelAbsoluteTolerance).Map(static frame => frame.Print.IsSome);

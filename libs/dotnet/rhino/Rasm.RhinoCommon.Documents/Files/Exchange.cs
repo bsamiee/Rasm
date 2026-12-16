@@ -196,8 +196,6 @@ public static class Exchange {
             (WriteTarget.Template, _, ModelFormat template) => DocumentSave.Observed(doc, path, IO.lift(() => doc.SaveAsTemplate(path, template.Version.IfNone(0)))),
             (WriteTarget.Template, _, null) => DocumentSave.Observed(doc, path, IO.lift(() => doc.SaveAsTemplate(path))),
             (_, _, Func<RhinoDoc, FilePath, Fin<Unit>> direct) => IO.lift(() => direct(doc, path)).Map(_ => new FileWritten(path, None)),
-            (WriteTarget.SaveAs, false, ModelFormat { Textures.IsSome: true } model)
-                => DocumentSave.Observed(doc, path, IO.lift(() => model.SaveAs(doc, path))),
             (_, false, ModelFormat { Flags.Stated: not rhino_write_flags.none } model)
                 => IO.fail<FileWritten>(Fault.Of(RhinoReason.Unavailable, model)),
             (_, var native, ModelFormat or Func<ArchivableDictionary> or Prompted or null) => (

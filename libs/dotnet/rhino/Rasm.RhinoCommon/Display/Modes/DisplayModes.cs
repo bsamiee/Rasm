@@ -51,14 +51,14 @@ public static class DisplayModes {
             from owner in Owner
             from registered in atomIO(HashMap<Guid, PipelineDefinition>())
             let successors = toHashMap(spec.Successors.AsIterable().Map(pair => (Uuid.NewNameBased(owner, pair.Key), Id(owner, pair.Value))))
-            let refresh = (from modes in spec.Modes
+            let refresh = from modes in spec.Modes
                            from pipelines in IO.lift(Conversions.Unique(modes.Choose(static mode => mode.Pipeline).Distinct(), static pipeline => pipeline.Id))
                            from added in pipelines.MapM(pipeline => registered.Value.Find(pipeline.Id).Match(
                                Some: held => IO.lift(Fault.Unless(held == pipeline, RhinoReason.Taken, pipeline.Id)),
                                None: () => pipeline.Register().Scoped(Some(scope))
                                    >> registered.SwapIO(current => current.Add(pipeline.Id, pipeline)).Map(unit)))
                            from reconciled in Reconcile(owner, spec, modes)
-                           select unit)
+                           select unit
             from loaded in refresh
             from opened in when(!successors.IsEmpty, DocumentEvents.Opened.Within(args =>
                 IO.lift(() => Conversions.Required(args.Document)).Bind(doc => Reassigned(doc, successors)))).As()
@@ -67,8 +67,7 @@ public static class DisplayModes {
 
     // --- [RECONCILIATION]
 
-    public static IO<Seq<Guid>> Reconcile(DisplayModeSpec spec)
-        => Owner.Bind(owner => spec.Modes.Bind(modes => Reconcile(owner, spec, modes)));
+    public static IO<Seq<Guid>> Reconcile(DisplayModeSpec spec) => Owner.Bind(owner => spec.Modes.Bind(modes => Reconcile(owner, spec, modes)));
 
     private static IO<Seq<Guid>> Reconcile(Guid owner, DisplayModeSpec spec, Seq<DisplayModeDefinition> definitions)
         => from declared in IO.lift(Conversions.Unique(definitions.Map(mode => (Id: Id(owner, mode), Mode: mode)).Strict(), static row => row.Id))
@@ -183,8 +182,7 @@ public static class DisplayModes {
     private static IO<Option<ModeTable>> Recorded(Guid id)
         => IO.lift(Stored(id)).Bind(static stored => stored.Read).Bind(static text => IO.lift(text.Traverse(ModeTable.Read).As()));
 
-    private static IO<Unit> Record(Guid id, ModeTable live, ModeTable owned)
-        => IO.lift(Stored(id)).Bind(stored => stored.Write(Some(live.Restricted(owned).Owned.Serialized)));
+    private static IO<Unit> Record(Guid id, ModeTable live, ModeTable owned) => IO.lift(Stored(id)).Bind(stored => stored.Write(Some(live.Restricted(owned).Owned.Serialized)));
 
     // --- [HOLDERS]
 

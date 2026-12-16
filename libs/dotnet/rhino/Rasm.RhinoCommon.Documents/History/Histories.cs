@@ -46,16 +46,16 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             from built in Outputs(inputs)
             let held = data.Results
             from prepared in IO.lift(() => Calls.Each(built, (pair, index) => Prepared(pair, index, held.ElementAtOrDefault(index)?.ExistingObject)))
-            from resized in when(prepared.Count != held.Length, IO.lift(() =>
-                data.UpdateResultArray(Enumerable.Range(0, prepared.Count).Select(index => held.ElementAtOrDefault(index))))).As()
-            from applied in IO.lift(() => Applied(data, prepared))
+            let count = prepared.Count
+            from results in count == held.Length ? IO.pure(held) : IO.lift(() => {
+                data.UpdateResultArray(Enumerable.Range(0, count).Select(index => held.ElementAtOrDefault(index)));
+                return data.Results;
+            })
+            from matched in IO.lift(Fault.Unless(results.Length == count, RhinoReason.Mismatched, results.Length))
+            from applied in IO.lift(() => prepared.FoldM(unit, (_, update) => update(data, results)).As())
             select applied).Bracket().OnMainThread;
 
-    private static Fin<Unit> Applied(ReplayHistoryData data, Seq<Func<ReplayHistoryData, Fin<Unit>>> updates)
-        => Fault.Unless(data.Results.Length == updates.Count, RhinoReason.Mismatched, data.Results.Length)
-            .Bind(_ => updates.FoldM(unit, (_, update) => update(data)).As());
-
-    private static Fin<Func<ReplayHistoryData, Fin<Unit>>> Prepared(GeometryPair pair, int index, RhinoObject? existing) {
+    private static Fin<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>> Prepared(GeometryPair pair, int index, RhinoObject? existing) {
         GeometryBase geometry = pair.Geometry;
         ObjectType type = geometry.ObjectType;
         return geometry switch {
@@ -65,9 +65,9 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
             _ when type is ObjectType.MorphControl or ObjectType.Cage || geometry is Centermark or OrdinateDimension =>
                 !Native.Available ? Native.Unavailable :
                 pair.Attributes.IsSome ? Fault.Of(RhinoReason.Unsupported, (type, nameof(pair.Attributes)), index) :
-                Fin.Succ<Func<ReplayHistoryData, Fin<Unit>>>(data => NativeUpdate(data, index, geometry)),
+                Fin.Succ<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>>((data, _) => NativeUpdate(data, index, geometry)),
             _ when HostUpdate(geometry, pair.Attributes.ValueUnsafe()) is { } update =>
-                Fin.Succ<Func<ReplayHistoryData, Fin<Unit>>>(data => Fault.Unless(update(data.Results[index]), RhinoReason.Declined, type, index)),
+                Fin.Succ<Func<ReplayHistoryData, ReplayHistoryResult[], Fin<Unit>>>((_, results) => Fault.Unless(update(results[index]), RhinoReason.Declined, type, index)),
             _ => Fault.Of(RhinoReason.Unsupported, type, index),
         };
     }

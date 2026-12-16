@@ -20,12 +20,13 @@
 
 #include "data/handles/slot_map.hpp"
 #include "rhino/events/events.h"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/callbacks.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
-#include "rhino/values/retirement.hpp"
+#include "rhino/values/identities.h"
 
 namespace rhino::events {
 
@@ -183,6 +184,8 @@ public:
     }
 
 private:
+    friend class Watchers;
+
     auto attach() -> std::expected<void, values::Rhino_error> final {
         enable(false);
         constexpr values::Overloaded register_sdk{
@@ -203,6 +206,8 @@ private:
 class Watchers {
 public:
     static constexpr std::uint32_t pool_count{2U};
+
+    static auto application() -> std::shared_ptr<Sdk_watcher<CRhinoEventWatcher>>;
 
     Watchers(const ON_UUID& product, std::uint32_t first_pool);
 
@@ -233,8 +238,6 @@ private:
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-auto application_watcher() -> std::shared_ptr<Watcher>;
 
 auto notification_watchers(const ON_UUID& product) -> std::vector<std::shared_ptr<Watcher>>;
 

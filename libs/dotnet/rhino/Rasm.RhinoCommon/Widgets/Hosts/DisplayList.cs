@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Metal;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -11,7 +12,6 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Hosting;
-using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -96,7 +96,6 @@ internal sealed class Pool<T>(rhino_display_pool kind) : Pool(kind) where T : un
     }
 }
 
-
 [SupportedOSPlatform("macos")]
 internal sealed unsafe class DisplayList {
 
@@ -129,7 +128,8 @@ internal sealed unsafe class DisplayList {
     private readonly Pool<nint> _geometries = new(rhino_display_pool.geometries);
 
     public DisplayList() {
-        Shapes = [_components, _landmarks, _operations, _scalars, _pieces, _formats, _graduations, _stops, _gradients, _styles, _fonts, _readoutRuns, _labelPlaces, _rails, _motions, _joins,
+        Shapes = [_components, _landmarks, _operations, _scalars, _pieces, _formats, _graduations,
+            _stops, _gradients, _styles, _fonts, _readoutRuns, _labelPlaces, _rails, _motions, _joins,
             _snapCurves, _drags, _primitives, _parts, _objects, _texts, _characters];
         All = [.. Shapes.Append(_values).Append(_geometries).OrderBy(static pool => pool.Kind)];
     }
@@ -171,20 +171,21 @@ internal sealed unsafe class DisplayList {
             ? hold.Drag.Scrubbed(motion, theme)
             : Fault.Of(RhinoReason.OutOfRange, index);
 
-    internal Option<ObjectType> Receivers(StateEdit edit) => toSeq(_laid)
-        .Choose(static row => Optional(row.Part.Input as PartInput.Carry)).Find(carry => ReferenceEquals(carry.Drop, edit)).Map(static carry => carry.Onto);
+    internal Option<ObjectType> Receivers(StateEdit edit)
+        => toSeq(_laid)
+            .Choose(static row => Optional(row.Part.Input as PartInput.Carry)).Find(carry => ReferenceEquals(carry.Drop, edit)).Map(static carry => carry.Onto);
 
     public Option<StateEdit> Edit(uint index) => toSeq(_edits).Find(row => row.Value == index).Map(static row => row.Key);
 
     // --- [LOWERING]
 
-    public Fin<Unit> Lowered(Widget widget, WidgetPresence presence, Residence residence, rhino_presence_flags stated, StyleEnvironment environment, RhinoDoc doc,
+    public Fin<Unit> Lowered(Widget widget, WidgetPresence presence, WidgetHost host, rhino_presence_flags stated, StyleEnvironment environment, RhinoDoc doc,
         HashMap<(Key Pane, Key Control), SkiaSharp.SKRect> controls, Func<DisplayImage, rhino_handle> image) {
         _controls = controls;
         _angles = doc.DimStyles.Current.AngleFormat;
         _culture = environment.Culture;
         Lay(widget, WidgetStyleSheet.Base.Combine(widget.StyleSheet).Combine(presence.StyleSheet));
-        Write(widget, presence, residence, stated, environment, image);
+        Write(widget, presence, host, stated, environment, image);
         return _faults.Count is 0 ? unit : Error.Many(toSeq(_faults));
     }
 
@@ -244,11 +245,13 @@ internal sealed unsafe class DisplayList {
     private uint Emit(Scalar scalar)
         => 1u + scalar switch {
             Scalar.Constant { Amount: var value } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.constant, constant = value }),
-            Scalar.Read { Of: var bound, Component: var component, Kind: var kind } => _operations.Add(new rhino_operation { kind = kind, component = First(bound) + (uint)component }),
+            Scalar.Read { Of: var bound, Component: var component, Kind: var kind } =>
+                _operations.Add(new rhino_operation { kind = kind, component = First(bound) + (uint)component }),
             Scalar.Pane pane => _operations.Add(_controls.Find((pane.Owner, pane.Control)).Map(box => new rhino_operation {
                 kind = rhino_operation_kind.screen, axis = (uint)pane.Axis, constant = box.Left + box.Width * (float)pane.At.X, ordinate = box.Top + box.Height * (float)pane.At.Y,
             }).IfNone(new rhino_operation { kind = rhino_operation_kind.constant, constant = Point3d.Unset.X })),
-            Scalar.Placed { Of: var part, Axis: var axis } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.placed, component = Index(part), axis = (uint)axis }),
+            Scalar.Placed { Of: var part, Axis: var axis } =>
+                _operations.Add(new rhino_operation { kind = rhino_operation_kind.placed, component = Index(part), axis = (uint)axis }),
             Scalar.PointAt { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.point_at, component = Index(part) }),
             Scalar.State { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.state, component = Index(part) }),
             Scalar.Seen { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.seen, component = Index(part) }),
@@ -266,10 +269,12 @@ internal sealed unsafe class DisplayList {
         => widget.Parts.Bind(part => {
             Seq<Primitive> visible = part.Primitives.Filter(static primitive => primitive is not CameraPicture);
             Seq<Primitive> sheets = part.Input is not PartInput.Passive || part.Tooltip.IsSome
-                ? part.Primitives.Choose(static primitive => Optional(primitive as CameraPicture)).Map(static picture => picture.Outline).Filter(static corners => corners.Count >= 3)
+                ? part.Primitives.Choose(static primitive => Optional(primitive as CameraPicture))
+                    .Map(static picture => picture.Outline).Filter(static corners => corners.Count >= 3)
                     .Map(static corners => (Primitive)new Primitive.Path(corners.Map(static point => (ScalarPoint)point)) { Closed = true })
                 : [];
-            return (visible.IsEmpty && part.Primitives.Count != 0 ? Seq<(WidgetPart Part, WidgetStyleSheet Styles)>() : Seq((Part: part with { Primitives = visible }, Styles: sheet)))
+            return (visible.IsEmpty && part.Primitives.Count is not 0 ? Seq<(WidgetPart Part, WidgetStyleSheet Styles)>()
+                : Seq((Part: part with { Primitives = visible }, Styles: sheet)))
                 + (sheets.IsEmpty ? [] : Seq((Part: part with {
                     Primitives = sheets,
                     Identity = visible.IsEmpty ? part.Identity : new object(),
@@ -286,7 +291,7 @@ internal sealed unsafe class DisplayList {
         }).Iter(entry => {
             (WidgetPart part, WidgetStyleSheet styles) = entry;
             uint at = (uint)_laid.Count;
-            uint style = Requested(styles, part.Role, part.Series, Gripped(part));
+            uint style = Requested(styles, part.Role, part.Series, Styled(part, styles));
             _indices.TryAdd(part.Identity, at);
             _laid.Add((
                 part,
@@ -296,12 +301,23 @@ internal sealed unsafe class DisplayList {
                 part.Input is PartInput.Carry ? Requested(sheet, WidgetRole.Candidate, part.Series, WidgetStyle.Empty) : style));
         });
 
-    private static WidgetStyle Gripped(WidgetPart part)
-        => part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Grip)).Head.Map(grip => part.Style.Combine(new WidgetStyle {
+    private static WidgetStyle Styled(WidgetPart part, WidgetStyleSheet sheet) {
+        WidgetStyle own = part.Primitives.Choose(static primitive => Optional(primitive as Primitive.Grip)).Head.Map(grip => part.Style.Combine(new WidgetStyle {
             Point = grip.Point,
             Extent = grip.Radius.Map(static radius => (Scalar)(2d * radius)),
             Width = grip.Stroke.Map(static stroke => (Scalar)stroke),
         })).IfNone(part.Style);
+        return part.Primitives.Find(static primitive => primitive is Primitive.Inset.Model).Map(_ => {
+            WidgetStyle role = sheet[part.Role, part.Series];
+            WidgetStyle scale = sheet[WidgetRole.TickLabel, part.Series];
+            return own with {
+                Face = own.Face | role.Face | scale.Face,
+                FontSize = own.FontSize | role.FontSize | scale.FontSize,
+                Weight = own.Weight | role.Weight | scale.Weight,
+                Ink = own.Ink | role.Ink | scale.Ink,
+            };
+        }).IfNone(own);
+    }
 
     private uint Requested(WidgetStyleSheet sheet, WidgetRole role, Option<uint> series, WidgetStyle own) {
         int at = _requests.IndexOf((sheet, own, role, series));
@@ -311,7 +327,8 @@ internal sealed unsafe class DisplayList {
 
     // --- [ROWS]
 
-    private void Write(Widget widget, WidgetPresence presence, Residence residence, rhino_presence_flags stated, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
+    private void Write(Widget widget, WidgetPresence presence, WidgetHost host,
+        rhino_presence_flags stated, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
         _parts.Add(toSeq(_laid), laid => Lowered(laid, environment, image));
         (rhino_style Shown, rhino_style Alternate)[] styles = [.. _requests.Values.Select(request => Style(request, environment))];
         _styles.Add(System.Array.ConvertAll(styles, static style => style.Shown));
@@ -334,8 +351,8 @@ internal sealed unsafe class DisplayList {
         });
         _header = new rhino_display_list {
             scale = double.Max(presence.Scale, 0.25d),
-            singular = Lowered(residence.Named.Singular),
-            plural = Lowered(residence.Named.Plural),
+            singular = Lowered(host.Named.Singular),
+            plural = Lowered(host.Named.Plural),
             frame = framed,
             presence = stated
                 | (presence.Visible ? rhino_presence_flags.none : rhino_presence_flags.hidden)
@@ -365,11 +382,11 @@ internal sealed unsafe class DisplayList {
     private uint Lowered(ReadoutFormat format)
         => _formatted.TryGetValue(format, out uint at) ? at
         : _formatted[format] = _formats.Add(format switch {
-            ReadoutFormat.Measured { Dimension: Rasm.UI.Editing.Quantities.Dimension.Number { Decimals: var places, Suffix: var suffix } }
+            ReadoutFormat.Measured { Notation: Notation.Number { Decimals: var places, Suffix: var suffix } }
                 => new rhino_format { kind = rhino_format_kind.number, factor = 1d, dimension = 1, digits = places, suffix = Lowered(suffix) },
-            ReadoutFormat.Measured { Dimension: Rasm.UI.Editing.Quantities.Dimension.Spatial { Power: var power, Places: var places } }
+            ReadoutFormat.Measured { Notation: Notation.Spatial { Power: var power, Places: var places } }
                 => new rhino_format { kind = rhino_format_kind.length, factor = 1d, dimension = power, digits = places.IfNone(-1) },
-            ReadoutFormat.Measured { Dimension: Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: var unit, Places: var places } } => new rhino_format {
+            ReadoutFormat.Measured { Notation: Notation.Angle { Unit: var unit, Places: var places } } => new rhino_format {
                 kind = rhino_format_kind.angle,
                 factor = 1d,
                 dimension = 1,
@@ -380,8 +397,8 @@ internal sealed unsafe class DisplayList {
                     _ => _angles,
                 },
             },
-            ReadoutFormat.Measured { Dimension: Rasm.UI.Editing.Quantities.Dimension.Time } => Split(ReadoutFormat.Clock),
-            ReadoutFormat.Measured { Dimension: Rasm.UI.Editing.Quantities.Dimension.Physical { Of: var unit, Places: var places } } => new rhino_format {
+            ReadoutFormat.Measured { Notation: Notation.Time } => Split(ReadoutFormat.Clock),
+            ReadoutFormat.Measured { Notation: Notation.Physical { Unit: var unit, Places: var places } } => new rhino_format {
                 kind = rhino_format_kind.number,
                 factor = UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit).ConversionFromBase.Evaluate(1d).ToDouble(),
                 dimension = 1,
@@ -389,7 +406,10 @@ internal sealed unsafe class DisplayList {
                 suffix = Lowered(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit), _culture)),
             },
             ReadoutFormat.Split { Pieces: var pieces } => Split(pieces),
-            ReadoutFormat.Named { Labels: var labels } => new rhino_format { kind = rhino_format_kind.item, factor = 1d, dimension = 1, digits = -1, items = _texts.Add(labels, Lowered) },
+            ReadoutFormat.Named { Labels: var labels } => new rhino_format {
+                kind = rhino_format_kind.item,
+                factor = 1d, dimension = 1, digits = -1, items = _texts.Add(labels, Lowered),
+            },
         });
 
     private rhino_format Split(Seq<SplitPiece> pieces)
@@ -406,7 +426,8 @@ internal sealed unsafe class DisplayList {
             ReadoutRun.Text { Content: var content } => new rhino_readout_run { kind = rhino_readout_kind.text, text = Lowered(content) },
             ReadoutRun.Value { Of: var value, Format: var format } => new rhino_readout_run { kind = rhino_readout_kind.value, value = Lowered(value), format = Lowered(format) },
             ReadoutRun.Field field => new rhino_readout_run {
-                kind = rhino_readout_kind.value, value = Lowered(field.Of.Number()), format = Lowered(field.Format), refused = field.Of.Refused.IsSome ? 1u : 0u, field = new() { first = First(field.Of), count = 1u },
+                kind = rhino_readout_kind.value, value = Lowered(field.Of.Number()), format = Lowered(field.Format),
+                refused = field.Of.Refused.IsSome ? 1u : 0u, field = new() { first = First(field.Of), count = 1u },
             },
             ReadoutRun.Displacement => new rhino_readout_run { kind = rhino_readout_kind.displacement },
         }) with {
@@ -560,7 +581,7 @@ internal sealed unsafe class DisplayList {
             }],
             Primitive.Inset inset => [new rhino_primitive {
                 kind = rhino_primitive_kind.inset,
-                data = new() { inset = new() { center = Lowered(inset.Center), zoom = Lowered(inset.Zoom), radius = Lowered(inset.Radius) } },
+                data = new() { inset = Framed(inset, image) },
             }],
             Primitive.Painting painting => Failing(Fault.Of(RhinoReason.Missing, painting.View), Seq<rhino_primitive>()),
             Primitive.Built { Identity: var identity } => Failing(Fault.Of(RhinoReason.Missing, identity), Seq<rhino_primitive>()),
@@ -600,9 +621,11 @@ internal sealed unsafe class DisplayList {
             }],
             Primitive.Samples { Values: var values, Across: var across, Along: var along } => [new rhino_primitive {
                 kind = rhino_primitive_kind.path,
-                data = new() { path = new() { samples = _scalars.Add(values, static value => new rhino_scalar { constant = value }), spans = Lowered(Seq(across, along)), degree = 1 } },
+                data = new() { path = new() { samples = _scalars.Add(values, static value => new rhino_scalar { constant = value }),
+                    spans = Lowered(Seq(across, along)), degree = 1 } },
             }],
-            Primitive.Ruler ruler => [new rhino_primitive { kind = rhino_primitive_kind.ruler, fill = Lowered(ruler.Stroke, environment), data = new() { ruler = Lowered(ruler, laid.Label) } }],
+            Primitive.Ruler ruler => [new rhino_primitive { kind = rhino_primitive_kind.ruler,
+                fill = Lowered(ruler.Stroke, environment), data = new() { ruler = Lowered(ruler, laid.Label) } }],
             Primitive.Shape { Form: var form, Unit: var unit, Sweep: var sweep } => [new rhino_primitive {
                 kind = rhino_primitive_kind.shape,
                 data = new() {
@@ -641,6 +664,36 @@ internal sealed unsafe class DisplayList {
             CameraPicture picture => Failing(Fault.Of(RhinoReason.Invalid, picture.Identity), Seq<rhino_primitive>()),
         };
 
+    private rhino_inset Framed(Primitive.Inset inset, Func<DisplayImage, rhino_handle> image) {
+        rhino_inset frame = new() {
+            center = Lowered(inset.Center), zoom = Lowered(inset.Zoom), radius = Lowered(inset.Radius), places = Lowered(inset.Places),
+        };
+        return inset switch {
+            Primitive.Inset.Model model when model.Viewport.Exists(static id => id == Guid.Empty) || model.Mode.Exists(static id => id == Guid.Empty)
+                || model.Section.Exists(static plane => !plane.IsValid) || model.Objects.Exists(static id => id == Guid.Empty)
+                => Failing(Fault.Of(RhinoReason.Invalid, model), frame),
+            Primitive.Inset.Model model => frame with {
+                viewport = model.Viewport.IfNone(Guid.Empty),
+                mode = model.Mode.IfNone(Guid.Empty),
+                objects = _objects.Add(model.Objects.AsSpan()),
+                section = Lowered(model.Section.ToSeq().Bind(static plane => Seq(plane.Origin, (Point3d)plane.Normal)), At),
+                edge = Lowered(model.Fit.ToSeq(), fit => Lowered(fit.Edge)),
+                minimum = model.Fit.Map(fit => Lowered(fit.Minimum)).IfNone(default(rhino_scalar)),
+            },
+            Primitive.Inset.Pixels pixels => frame with {
+                image = image(pixels.Picture),
+                sample = new Vector2d(pixels.Sample.Vector.X, pixels.Sample.Vector.Y),
+            },
+            Primitive.Inset.Texture texture when (nint)texture.Surface.Handle is 0 => Failing(Fault.Of(RhinoReason.Missing, texture), frame),
+            Primitive.Inset.Texture texture when texture.Surface.FramebufferOnly || texture.Surface.StorageMode is MTLStorageMode.Memoryless
+                => Failing(Fault.Of(RhinoReason.Unsupported, texture), frame),
+            Primitive.Inset.Texture texture => frame with {
+                texture = (void*)(nint)texture.Surface.Handle,
+                sample = new Vector2d(texture.Sample.Vector.X, texture.Sample.Vector.Y),
+            },
+        };
+    }
+
     private rhino_primitive Labeled(Primitive.Label label, rhino_place at, WidgetStyle style, StyleEnvironment environment)
         => new() {
             kind = rhino_primitive_kind.label,
@@ -649,7 +702,7 @@ internal sealed unsafe class DisplayList {
                     at = at,
                     readout = Lowered(label.Readout, style, environment),
                     along = Lowered(label.Along.ToSeq(), static held => At((Point3d)held)),
-                    rail = Indexed(label.Path, Lowered),
+                    rail = Indexed(label.Rail, Lowered),
                     places = Lowered(label.Places),
                     most = label.Most,
                     priority = label.Priority,
@@ -660,13 +713,14 @@ internal sealed unsafe class DisplayList {
 
     private rhino_range Lowered(Seq<LabelPlace> places)
         => _placed.TryGetValue(places, out rhino_range held) ? held
-        : _placed[places] = _labelPlaces.Add(places, static place => new rhino_label_place { offset = place.Offset, cost = place.Cost, horizontal = place.Horizontal, vertical = place.Vertical });
+        : _placed[places] = _labelPlaces.Add(places, static place => new rhino_label_place {
+            offset = place.Offset,
+            cost = place.Cost, horizontal = place.Horizontal, vertical = place.Vertical,
+        });
 
     private static rhino_primitive Point(rhino_place at) => new() { kind = rhino_primitive_kind.point, data = new() { point = at } };
 
     private rhino_range Lowered(Option<Gradient> fill, StyleEnvironment environment) => Indexed(fill, gradient => _gradients.Add(Fill(gradient, environment)));
-
-    private rhino_graduation Lowered(Graduation graduation) => new() { step = graduation.Step, marks = Lowered(graduation.Marks), format = Lowered(graduation.Format) };
 
     private rhino_ruler Lowered(Primitive.Ruler ruler, uint label) {
         (Scalar from, Scalar to) = ruler.Drawn.IfNone((ruler.Rail.From, ruler.Rail.To));
@@ -679,7 +733,9 @@ internal sealed unsafe class DisplayList {
             plane = plane,
             drawn_from = Lowered(from),
             drawn_to = Lowered(to),
-            graduations = _graduations.Add(ruler.Graduations, Lowered),
+            graduations = _graduations.Add(ruler.Graduations, graduation => new rhino_graduation {
+                step = graduation.Step, marks = Lowered(graduation.Marks), format = Lowered(graduation.Format),
+            }),
             rail = Lowered(ruler.Rail),
             label_style = label,
             spacing = ruler.Spacing,
@@ -732,16 +788,17 @@ internal sealed unsafe class DisplayList {
             end_thickness = style.Taper.Map(static taper => taper.End).IfNone(0f),
             flags = (style.Uppercase.IfNone(noneValue: false) ? rhino_style_flags.uppercase : rhino_style_flags.none)
                 | (style.Taper.IsSome ? rhino_style_flags.taper : rhino_style_flags.none)
-                | (style.Blend.Exists(static blend => blend == SkiaSharp.SKBlendMode.Plus) ? rhino_style_flags.add : rhino_style_flags.none),
+                | (style.Blend.Exists(static blend => blend is SkiaSharp.SKBlendMode.Plus) ? rhino_style_flags.add : rhino_style_flags.none),
             reveal = style.Reveal.Map(static reveal => reveal.Lowered).IfNone(rhino_reveal.always),
         };
         rhino_style alternate = lowered with { preview = alternatePreview };
         ImmutableArray<(rhino_state_style Shown, rhino_state_style Alternate)> states = ImmutableArray.CreateRange(s_entered, row => (
             Own: row.Of.Bind(style.States.Find),
-            Marked: environment.Choices.Contains(DisplayChoice.WithoutColor) && row.State is rhino_style_state.hover or rhino_style_state.pressed or rhino_style_state.selected) switch {
-                ( { IsNone: true }, false) => resting,
-                var (own, marked) => Surface(idle, own.Map(idle.Combine).IfNone(idle), marked, environment),
-            });
+            Marked: environment.Choices.Contains(DisplayChoice.WithoutColor) && row.State is rhino_style_state.hover
+                or rhino_style_state.pressed or rhino_style_state.selected) switch {
+                    ( { IsNone: true }, false) => resting,
+                    var (own, marked) => Surface(idle, own.Map(idle.Combine).IfNone(idle), marked, environment),
+                });
         ImmutableArray.CreateRange(states, static state => state.Shown).AsSpan().CopyTo(lowered.states);
         ImmutableArray.CreateRange(states, static state => state.Alternate).AsSpan().CopyTo(alternate.states);
         return (lowered, alternate);
@@ -760,7 +817,8 @@ internal sealed unsafe class DisplayList {
         (rhino_paint fill, rhino_paint alternateFill) = Paint(state.Fill, idle.Fill, environment, environment.Floor(4.5d), environment.Solid && state.Ink.IsSome);
         (rhino_paint stroke, rhino_paint alternateStroke) = Paint(state.Stroke, idle.Stroke, environment, environment.Floor(4.5d), opaque: false);
         (rhino_paint ink, rhino_paint alternateInk) = Paint(state.Ink, idle.Ink, environment, environment.Floor(7d), opaque: false);
-        (rhino_paint halo, rhino_paint alternateHalo) = Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetStyleSheet.GroundHalo) : state.Halo, idle.Halo, environment, environment.Floor(4.5d), opaque: false);
+        (rhino_paint halo, rhino_paint alternateHalo) = Paint(marked ? state.Halo | Some<WidgetPaint>(WidgetStyleSheet.GroundHalo)
+            : state.Halo, idle.Halo, environment, environment.Floor(4.5d), opaque: false);
         rhino_state_style shown = Cornered(new rhino_state_style {
             fill = fill,
             stroke = stroke,
@@ -789,8 +847,10 @@ internal sealed unsafe class DisplayList {
         => paint.Map(held => held switch {
             WidgetPaint.Fixed { Color: var color } => Each(Colors(color, environment, floor, opaque), default(rhino_paint), static (row, lowered) => row with { color = lowered }),
             WidgetPaint.Hsv hsv => Shared(new rhino_paint { color_components = Hued(hsv) }),
-            WidgetPaint.Ramp { At: var at, Stops: var stops } => Each(StopRows(stops, environment, floor, opaque), new rhino_paint { at = Lowered(at) }, static (row, rows) => row with { stops = rows }),
-            WidgetPaint.Shifted { By: var by } => Paint(Settled(idle.Traverse(prior => by.FoldM(prior, static (current, modifier) => current.Modified(modifier)).As()).As()), idle: None, environment, floor, opaque),
+            WidgetPaint.Ramp { At: var at, Stops: var stops } => Each(StopRows(stops, environment, floor, opaque),
+                new rhino_paint { at = Lowered(at) }, static (row, rows) => row with { stops = rows }),
+            WidgetPaint.Shifted { By: var by } => Paint(Settled(idle.Traverse(prior => by.FoldM(prior,
+                static (current, modifier) => current.Modified(modifier)).As()).As()), idle: None, environment, floor, opaque),
         }).IfNone(default((rhino_paint Shown, rhino_paint Alternate)));
 
     private (rhino_color Shown, rhino_color Alternate) Colors(ColorBinding binding, StyleEnvironment environment, double floor, bool opaque)
@@ -798,7 +858,8 @@ internal sealed unsafe class DisplayList {
 
     private (rhino_range Shown, rhino_range Alternate) StopRows(Seq<GradientStop> stops, StyleEnvironment environment, double floor, bool opaque) {
         (rhino_stop Shown, rhino_stop Alternate)[] rows = [.. stops.AsEnumerable().Select(stop => stop.Color.Match(
-            Left: binding => Each(Colors(binding, environment, floor, opaque), new rhino_stop { position = Lowered(stop.Position) }, static (row, color) => row with { color = color }),
+            Left: binding => Each(Colors(binding, environment, floor, opaque),
+                new rhino_stop { position = Lowered(stop.Position) }, static (row, color) => row with { color = color }),
             Right: hsv => Shared(new rhino_stop { position = Lowered(stop.Position), color_components = Hued(hsv) })))];
         rhino_range lowered = _stops.Add(System.Array.ConvertAll(rows, static row => row.Shown));
         return (lowered, System.Array.TrueForAll(rows, static row => row.Shown.color.argb == row.Alternate.color.argb)
@@ -829,7 +890,8 @@ internal sealed unsafe class DisplayList {
     public bool Shaped(DisplayList other)
         => Pool.Equal(in _header, in other._header)
         && _crossings.Count == other._crossings.Count
-        && _crossings.Zip(other._crossings).All(static pair => ReferenceEquals(pair.First.Key, pair.Second.Key) && pair.First.Value.Crc.IsSome && pair.First.Value.Crc == pair.Second.Value.Crc)
+        && _crossings.Zip(other._crossings).All(static pair => ReferenceEquals(pair.First.Key, pair.Second.Key)
+            && pair.First.Value.Crc.IsSome && pair.First.Value.Crc == pair.Second.Value.Crc)
         && Shapes.Zip(other.Shapes).All(static pair => pair.First.Same(pair.Second));
 
     public rhino_status Add(rhino_session* session, rhino_display_callbacks callbacks, rhino_handle* list) {
@@ -879,18 +941,26 @@ internal sealed unsafe class DisplayList {
     }
 
     public string Named(rhino_refused_row refused)
-        => string.Create(CultureInfo.InvariantCulture, $"{refused.pool} {refused.row}{Owner(refused).Map(static name => $" ({name})").IfNone("")}");
+        => Owner(refused).Match(
+            Some: name => $"{refused.pool} {refused.row} ({name})",
+            None: () => $"{refused.pool} {refused.row}");
 
     private Option<string> Owner(rhino_refused_row refused)
         => refused.pool switch {
-            rhino_display_pool.components or rhino_display_pool.values => toSeq(_bounds.Values).Find(held => refused.row - held.First < held.Codec.Count).Map(static held => held.Bound.Name),
+            rhino_display_pool.components or rhino_display_pool.values => toSeq(_bounds.Values)
+                .Find(held => refused.row - held.First < held.Codec.Count).Map(static held => held.Bound.Name),
             rhino_display_pool.parts => Titled((int)refused.row),
             rhino_display_pool.primitives => Holding(refused.row, static part => part.primitives),
             rhino_display_pool.readout_runs => Holding(refused.row, static part => part.readout),
-            rhino_display_pool.motions => Holding(refused.row, static part => part.motions) || Holding(refused.row, part => Dragged(part).count is 0u ? default : _drags.Rows[(int)part.input.drag].motions),
+            rhino_display_pool.motions => Holding(refused.row, static part => part.motions)
+                || Holding(refused.row, part => Dragged(part).count is 0u ? default : _drags.Rows[(int)part.input.drag].motions),
             rhino_display_pool.drags => Holding(refused.row, Dragged),
             rhino_display_pool.styles => Holding(refused.row, static part => new() { first = part.style, count = 1u }),
-            _ => None,
+            rhino_display_pool.landmarks or rhino_display_pool.operations or rhino_display_pool.scalars or rhino_display_pool.pieces
+                or rhino_display_pool.formats or rhino_display_pool.graduations or rhino_display_pool.stops or rhino_display_pool.gradients
+                or rhino_display_pool.fonts or rhino_display_pool.label_places or rhino_display_pool.rails or rhino_display_pool.joins
+                or rhino_display_pool.snap_curves or rhino_display_pool.objects or rhino_display_pool.texts or rhino_display_pool.characters
+                or rhino_display_pool.geometries => None,
         };
 
     private static rhino_range Dragged(rhino_part part) => new() { first = part.input.drag, count = part.input.kind is rhino_input_kind.hold ? 1u : 0u };
@@ -898,7 +968,9 @@ internal sealed unsafe class DisplayList {
     private Option<string> Holding(uint row, Func<rhino_part, rhino_range> range)
         => toSeq(_parts.Rows.ToArray()).Map((part, at) => (Range: range(part), At: at)).Find(held => row - held.Range.first < held.Range.count).Bind(held => Titled(held.At));
 
-    private Option<string> Titled(int part) => toSeq(_laid).At(part).Bind(static laid => laid.Part.Tooltip | laid.Part.Group.IfNone(laid.Part).Input.Held.Map(static bound => bound.Name));
+    private Option<string> Titled(int part)
+        => toSeq(_laid).At(part)
+            .Bind(static laid => laid.Part.Tooltip | laid.Part.Group.IfNone(laid.Part).Input.Held.Map(static bound => bound.Name));
 
     // --- [HOSTING]
 

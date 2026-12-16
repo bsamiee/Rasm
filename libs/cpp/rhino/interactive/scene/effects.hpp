@@ -54,9 +54,19 @@ struct Burst_uniforms {
 
 struct Inset_uniforms {
     simd_float4 ink;
-    simd_float2 bar_center;
-    float bar_half_width;
-    float bar_half_thickness;
+    simd_float4 rim;
+    simd_float4 halo;
+    simd_float4 wash;
+    simd_float2 center;
+    simd_float2 texel;
+    float radius;
+    float width;
+    float spread;
+    float opacity;
+    float zoom;
+    float ruler;
+    float baseline;
+    float weight;
 };
 
 static_assert(sizeof(Gradient_mode) == 4U && alignof(Gradient_mode) == 4U);
@@ -83,12 +93,23 @@ static_assert(__builtin_offsetof(Burst_uniforms, center) == 0U);
 static_assert(__builtin_offsetof(Burst_uniforms, extent) == 8U);
 static_assert(__builtin_offsetof(Burst_uniforms, seed) == 16U);
 static_assert(__builtin_offsetof(Burst_uniforms, progress) == 20U);
-static_assert(sizeof(Inset_uniforms) == 32U && alignof(Inset_uniforms) == 16U);
+static_assert(sizeof(Inset_uniforms) == 112U && alignof(Inset_uniforms) == 16U);
 static_assert(__builtin_offsetof(Inset_uniforms, ink) == 0U);
-static_assert(__builtin_offsetof(Inset_uniforms, bar_center) == 16U);
-static_assert(__builtin_offsetof(Inset_uniforms, bar_half_width) == 24U);
-static_assert(__builtin_offsetof(Inset_uniforms, bar_half_thickness) == 28U);
+static_assert(__builtin_offsetof(Inset_uniforms, rim) == 16U);
+static_assert(__builtin_offsetof(Inset_uniforms, halo) == 32U);
+static_assert(__builtin_offsetof(Inset_uniforms, wash) == 48U);
+static_assert(__builtin_offsetof(Inset_uniforms, center) == 64U);
+static_assert(__builtin_offsetof(Inset_uniforms, texel) == 72U);
+static_assert(__builtin_offsetof(Inset_uniforms, radius) == 80U);
+static_assert(__builtin_offsetof(Inset_uniforms, width) == 84U);
+static_assert(__builtin_offsetof(Inset_uniforms, spread) == 88U);
+static_assert(__builtin_offsetof(Inset_uniforms, opacity) == 92U);
+static_assert(__builtin_offsetof(Inset_uniforms, zoom) == 96U);
+static_assert(__builtin_offsetof(Inset_uniforms, ruler) == 100U);
+static_assert(__builtin_offsetof(Inset_uniforms, baseline) == 104U);
+static_assert(__builtin_offsetof(Inset_uniforms, weight) == 108U);
 
 #ifndef __METAL_VERSION__
+
 }
 #endif

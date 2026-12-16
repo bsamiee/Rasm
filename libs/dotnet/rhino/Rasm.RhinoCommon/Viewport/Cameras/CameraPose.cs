@@ -29,7 +29,8 @@ public closed record CameraLens {
         => Valid.Bind(_ => RadiansOf.Traverse(radians => Lensed(aspect, camera => camera.CameraAngle = radians,
             static camera => UnitsNet.Length.FromMillimeters(camera.Camera35mmLensLength))).As());
 
-    private Option<double> RadiansOf => this switch {
+    private Option<double> RadiansOf
+        => this switch {
         Parallel => None,
         Perspective lens => lens.Radians,
         TwoPoint lens => lens.Radians,
@@ -46,16 +47,17 @@ public closed record CameraLens {
 
     // --- [PROJECTION]
 
-    internal Fin<Unit> Valid => this switch {
+    internal Fin<Unit> Valid
+        => this switch {
         Parallel lens => Fault.Unless(lens.Extent is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, lens),
         TwoPoint { Up.IsValid: false } lens => Fault.Of(RhinoReason.Invalid, lens.Up),
-        Perspective or TwoPoint => Fault.Unless(RadiansOf.Exists(static angle => angle > 0d && angle < double.Pi / 2d), RhinoReason.OutOfRange, this),
+        Perspective or TwoPoint => Fault.Unless(RadiansOf.Exists(static angle => angle is > 0d and < double.Pi / 2d), RhinoReason.OutOfRange, this),
     };
 
     internal Fin<Unit> Project(ViewportInfo camera, double distance)
         => (this is not Parallel { Reflected: true } && camera.GetViewScale() is [var x, var y, < 0d and var z]
             ? Try.lift(() => camera.SetViewScale(x, y, -z)).Run()
-            : Fin.Succ(unit)).Bind(_ => this switch {
+            : unit).Bind(_ => this switch {
             Parallel parallel =>
                 from changed in Fault.Unless(parallel.Reflected ? camera.ChangeToParallelReflectedProjection() : camera.ChangeToParallelProjection(symmetricFrustum: true),
                     RhinoReason.Declined, parallel)
@@ -97,7 +99,9 @@ public closed record CameraLens {
         Vector3d cross = Vector3d.CrossProduct(from, to);
         double angle = Vector3d.VectorAngle(from, to);
         Vector3d axis = cross.IsTiny() ? new Plane(Point3d.Origin, from).XAxis : cross;
-        return progress => Transform.Rotation(progress * angle, axis, Point3d.Origin) * from;
+        return angle == RhinoMath.UnsetValue
+            ? static _ => Vector3d.Unset
+            : progress => Transform.Rotation(progress * angle, axis, Point3d.Origin) * from;
     }
 }
 

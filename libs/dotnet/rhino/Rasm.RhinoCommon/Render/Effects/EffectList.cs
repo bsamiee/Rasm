@@ -44,9 +44,11 @@ public closed record ListEdit {
     public sealed record Parameter(Guid Effect, string Name, object Value) : ListEdit;
     public sealed record CopiedFrom(RenderSettings Settings) : ListEdit;
 
-    public static ListEdit State<TEffect, TState>(TState state)
-        where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
-        => new Parameter(typeof(TEffect).GUID, EffectList.StateParameter, EffectList.Encoded(state, TEffect.Definition.Codec));
+    public static Fin<ListEdit> State<TEffect, TState>(TState state)
+        where TEffect : DefinedEffect<TEffect, TState>, IDefinesEffect<TState>, new() where TState : notnull
+        => from definition in DefinedEffect<TEffect, TState>.PreparedDefinition()
+           from encoded in Try.lift(() => EffectList.Encoded(state, definition.Codec)).Run()
+           select (ListEdit)new Parameter(typeof(TEffect).GUID, EffectList.StateParameter, encoded);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -81,10 +83,12 @@ public static class EffectList {
         };
 
     public static IO<TState> State<TEffect, TState>(EffectListSource source)
-        where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
-        => Parameter(source, typeof(TEffect).GUID, StateParameter).Bind(static found => IO.lift(found
-            .Map(static value => Conversions.Cast<string>(value, typeof(TEffect)).Bind(static text => Decoded(text, TEffect.Definition.Codec)))
-            .IfNone(static () => TEffect.Definition.Default)));
+        where TEffect : DefinedEffect<TEffect, TState>, IDefinesEffect<TState>, new() where TState : notnull
+        => from definition in IO.lift(DefinedEffect<TEffect, TState>.PreparedDefinition)
+           from found in Parameter(source, typeof(TEffect).GUID, StateParameter)
+           from state in IO.lift(found.Map(value => Conversions.Cast<string>(value, typeof(TEffect)).Bind(text => Decoded(text, definition.Codec)))
+               .IfNone(() => definition.Default))
+           select state;
 
     public static HostEvent<Unit> Changed(RhinoDoc doc) => DocumentEvents.PropertiesChanged.In(doc).Signal;
 

@@ -46,13 +46,14 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     public required ChannelNaming Naming { get; init; }
     public bool ViewSpace { get; init; }
     public bool Position { get; init; }
-    public bool Mattes { get; init; } = true;
+    public Seq<RenderWindow.StandardChannels> Mattes { get; init; } = [RenderWindow.StandardChannels.ObjectIds, RenderWindow.StandardChannels.MaterialIds];
     public Option<Rectangle> Region { get; init; }
     public Gamut Working { get; init; } = Gamut.StandardRgb;
 
     // --- [LAYERS]
 
-    public IO<Seq<ExrLayer<PixelFrame>>> Read(IRenderedFrame frame, Option<Seq<RenderChannel>> channels = default)
+    public IO<Seq<(RenderWindow.StandardChannels Channel, Seq<ExrLayer<PixelFrame>> Planes, Seq<ExrLayer<PixelFrame>> Mattes)>> Read(
+        IRenderedFrame frame, Option<Seq<RenderChannel>> channels = default)
         => from held in frame.Channels
            from size in frame.Size
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
@@ -79,20 +80,20 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                extent,
                window.Location))))
            from planes in IO.lift(() => {
-               Seq<RhinoObject> objects = Mattes && read.Exists(static channel => channel is RenderWindow.StandardChannels.MaterialIds or RenderWindow.StandardChannels.ObjectIds)
-                   ? Objects(Document)
-                   : [];
-               return frames.Traverse(row => Planes(row.Channel, row.Frame, meters, objects)).As();
+               Seq<RhinoObject> objects = read.Exists(channel => Mattes.Exists(matte => matte == channel)) ? Objects(Document) : [];
+               return frames.Traverse(row => Planes(row.Channel, row.Frame, meters, objects)
+                   .Map(layers => (row.Channel, layers.Planes, layers.Mattes))).As();
            }).OnMainThread
-           from placed in IO.lift(Position
-               ? frames.Find(static row => row.Channel is RenderWindow.StandardChannels.DistanceFromCamera)
-                   .ToFin(Fault.Of(RhinoReason.Missing, RenderWindow.StandardChannels.DistanceFromCamera))
-                   .Bind(row => Camera.Imaging.Map(camera => Seq(Naming.Position(GuideRole.Depth.Measured(PixelPass.Of(row.Frame), row.Frame.Size, Some(meters)), camera))))
-               : Seq<ExrLayer<PixelPass>>())
-           from rendered in (planes.Flatten() + placed).MapM(layer => Rendered(layer, window.Location, cropped, extent))
+           from ready in IO.lift(Fault.Unless(!Position || read.Exists(static channel => channel is RenderWindow.StandardChannels.DistanceFromCamera),
+               RhinoReason.Missing, RenderWindow.StandardChannels.DistanceFromCamera))
+           from rendered in planes.MapM(row =>
+               from samples in row.Planes.MapM(layer => Rendered(layer, window.Location, cropped, extent))
+               from mattes in row.Mattes.MapM(layer => Rendered(layer, window.Location, cropped, extent))
+               select (row.Channel, Planes: samples, Mattes: mattes))
            select rendered;
 
-    private Fin<Seq<ExrLayer<PixelPass>>> Planes(RenderWindow.StandardChannels channel, PixelFrame frame, float meters, Seq<RhinoObject> objects)
+    private Fin<(Seq<ExrLayer<PixelPass>> Planes, Seq<ExrLayer<PixelPass>> Mattes)> Planes(
+        RenderWindow.StandardChannels channel, PixelFrame frame, float meters, Seq<RhinoObject> objects)
         => from plane in Fin.Succ(toSeq(GuideRole.Items).Find(role => role.Channel == new RenderChannel.Standard(channel))
                .Map(role => role.Measured(PixelPass.Of(frame), frame.Size, Some(meters)))
                .IfNone(() => PixelPass.Of(frame)))
@@ -106,10 +107,13 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                RenderWindow.StandardChannels.ObjectIds => Seq(new ExrLayer<PixelPass>("IndexOB", plane, ExrChannels.V)),
                var wire => Seq(new ExrLayer<PixelPass>(wire.ToString(), plane, ExrChannels.Rgba)),
            }
-           from mattes in Mattes && channel is RenderWindow.StandardChannels.MaterialIds or RenderWindow.StandardChannels.ObjectIds
+           from position in Position && channel is RenderWindow.StandardChannels.DistanceFromCamera
+               ? Camera.Imaging.Map(camera => Seq(Naming.Position(plane, camera)))
+               : Seq<ExrLayer<PixelPass>>()
+           from mattes in Mattes.Exists(matte => matte == channel)
                ? Matted(channel, plane, Identified(Owners(Document, objects, channel), Present(frame.View)))
                : Seq<ExrLayer<PixelPass>>()
-           select named + mattes;
+           select (named + position, mattes);
 
     private static Fin<Seq<ExrLayer<PixelPass>>> Matted(RenderWindow.StandardChannels channel, PixelPass plane, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities)
         => toSeq(identities.GroupBy(static owner => owner.Name.IfNone(() => owner.Id.ToString(CultureInfo.InvariantCulture)), StringComparer.Ordinal))
@@ -121,11 +125,11 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                     .As(),
             };
 
-    private Seq<(ushort Id, Option<string> Name, Vector3 Color)> Identified(Seq<(ushort Id, Guid Owner, Func<(string Name, Color Color)> Shown)> owners, bool[] present)
+    private Seq<(ushort Id, Option<string> Name, Vector3 Color)> Identified(Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> owners, bool[] present)
         => toSeq(owners.AsEnumerable().Where(owner => present[owner.Id])
                 .GroupBy(static owner => owner.Id, static owner => owner.Shown())
                 .OrderBy(static group => group.Key)
-                .Select(static group => (Id: group.Key, Names: group.Select(static shown => shown.Name).Where(static name => name.Length > 0), group.First().Color))
+                .Select(static group => (Id: group.Key, Names: group.SelectMany(static shown => shown.Name.ToSeq()), group.First().Color))
                 .Select(owner => (owner.Id, Name: Conversions.Present(string.Join(", ", owner.Names)),
                     Color: Working.Linear(new Unicolour(ColourSpace.Rgb255, owner.Color.R, owner.Color.G, owner.Color.B)).AsVector3())))
             .Strict();
@@ -150,7 +154,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
             NormalObjects = true, LockedObjects = true, ReferenceObjects = true,
         })).Strict();
 
-    internal static Seq<(RhinoObject Item, Seq<Guid> Objects, string Name)> Members(Seq<RhinoObject> objects) {
+    internal static Seq<(RhinoObject Item, Seq<Guid> Objects, Option<string> Name)> Members(Seq<RhinoObject> objects) {
         Func<InstanceDefinition, Seq<RhinoObject>> children = memo<InstanceDefinition, Seq<RhinoObject>>(
             static definition => Conversions.Rows(definition.GetObjects()).Strict());
 
@@ -165,12 +169,13 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
     }
 
     internal static Seq<RenderMaterial> Materials(RhinoObject item)
-        => Seq(true, false).Choose(side => Optional(item.GetRenderMaterial(side))).Distinct();
+        => Seq(Optional(item.GetRenderMaterial(frontMaterial: true)), Optional(item.GetRenderMaterial(frontMaterial: false))).Somes().Distinct();
 
-    private static string Name(RhinoObject item)
-        => Conversions.Present(item.Attributes.Name).IfNone(() => item is InstanceObject block ? block.InstanceDefinition?.Name ?? string.Empty : string.Empty);
+    private static Option<string> Name(RhinoObject item)
+        => Conversions.Present(item.Attributes.Name)
+            | (item is InstanceObject { InstanceDefinition.Name: var block } ? Conversions.Present(block) : None);
 
-    internal static Seq<(ushort Id, Guid Owner, Func<(string Name, Color Color)> Shown)> Owners(RhinoDoc doc, Seq<RhinoObject> objects, RenderWindow.StandardChannels channel)
+    internal static Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> Owners(RhinoDoc doc, Seq<RhinoObject> objects, RenderWindow.StandardChannels channel)
         => channel switch {
             RenderWindow.StandardChannels.MaterialIds => toSeq((Conversions.Rows(doc.RenderMaterials)
                 + Conversions.Rows(doc.Layers).Filter(static layer => !layer.IsDeleted).Choose(static layer => Optional(layer.RenderMaterial))
@@ -187,9 +192,9 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     private static ushort Channeled(Guid found) => (ushort)(RhinoMath.CRC32(0u, found.ToByteArray()) & IdMask);
 
-    private static (string Name, Color Color) Simulated(RenderMaterial material) {
+    private static (Option<string> Name, Color Color) Simulated(RenderMaterial material) {
         using Material simulated = material.ToMaterial(RenderTexture.TextureGeneration.Skip);
-        return (material.Name, simulated.DiffuseColor);
+        return (Conversions.Present(material.Name), simulated.DiffuseColor);
     }
 
     private static bool[] Present(ReadOnlyMemory2D<Vector4> ids) {

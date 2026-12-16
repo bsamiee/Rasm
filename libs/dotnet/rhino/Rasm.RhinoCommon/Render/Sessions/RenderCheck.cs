@@ -136,8 +136,8 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 .Filter(static channel => channel is not RenderWindow.StandardChannels.None)
                 .Distinct()
                 .Sum(static channel => new RenderChannel.Standard(channel).PixelBytes)
-            let width = read.Extent.Width + 2d * double.Round(read.Extent.Width * job.Overscan)
-            let height = read.Extent.Height + 2d * double.Round(read.Extent.Height * job.Overscan)
+            let width = read.Extent.Width + 2d * double.Round(read.Extent.Width * job.Overscan, MidpointRounding.ToEven)
+            let height = read.Extent.Height + 2d * double.Round(read.Extent.Height * job.Overscan, MidpointRounding.ToEven)
             let bytes = long.CreateSaturating(width * height * depth)
             select Conversions.Present(!double.IsFinite(share) || bytes > share * available, Found(CheckGrade.Caution, RhinoReason.OutOfMemory, (bytes, available, share), index)).ToSeq());
 
@@ -205,8 +205,9 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
         IO<InstanceDefinition> Definition(Guid id)
             => use(IO.lift(() => Conversions.Required(doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: true), subject: id)));
 
-        IO<Unit> Reload() => definitions.MapM(id => Definition(id).Bind(row =>
-            Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(row)))).Map(static _ => unit).Bracket().OnMainThread;
+        IO<Unit> Reload()
+            => definitions.MapM(id => Definition(id).Bind(row => Calls.Accepted(() => doc.InstanceDefinitions.RefreshLinkedBlock(row))))
+                .Map(static _ => unit).Bracket().OnMainThread;
 
         IO<Unit> Relink()
             => link.Source != links.Root
@@ -227,9 +228,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
     public static RenderCheck TexturesFound { get; } = new(static plan =>
         RenderSettingsSource.Read(plan.Document, scope =>
-            from ground in use(() => scope.Settings.GroundPlane)
-            from found in IO.lift(() => Missing(plan.Document, scope.Settings, ground))
-            select found).OnMainThread);
+            use(() => scope.Settings.GroundPlane).Bind(ground => IO.lift(() => Missing(plan.Document, scope.Settings, ground)))).OnMainThread);
 
     private static Seq<RenderFinding> Missing(RhinoDoc doc, RenderSettings settings, GroundPlane ground) {
         Func<RenderContent, Seq<(string Path, Option<Guid> Texture)>> files = memo<RenderContent, Seq<(string, Option<Guid>)>>(
@@ -237,20 +236,20 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
 
         Seq<(string Path, Option<Guid> Texture)> Assets(RhinoObject item)
             => FrameLayers.Materials(item).Bind(paint => files(paint))
-                + Seq(true, false).Choose(side => Optional(item.GetMaterial(side))).Distinct().Bind(static paint =>
+                + Seq(Optional(item.GetMaterial(frontMaterial: true)), Optional(item.GetMaterial(frontMaterial: false))).Somes().Distinct().Bind(static paint =>
                     Conversions.Rows(paint.GetTextures()).Choose(static texture => {
                         using (texture)
-                            return Conversions.Present(texture.FileName).Map(static path => (path, Option<Guid>.None));
+                            return Conversions.Present(texture.FileName).Map(static path => (Path: path, Texture: Option<Guid>.None));
                     }).Strict());
 
         Seq<RenderContent> surroundings = toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>())
             .Choose(usage => Optional<RenderContent>(settings.RenderEnvironment(usage, RenderSettings.EnvironmentPurpose.ForRendering)))
             + Conversions.Present(ground.Enabled, ground.MaterialInstanceId).Bind(id => Optional<RenderContent>(doc.RenderMaterials.Find(id))).ToSeq();
 
-        Seq<(string Path, Option<Guid> Texture, Seq<Guid> Objects, string Owner)> surfaces = FrameLayers.Members(FrameLayers.Objects(doc))
+        Seq<(string Path, Option<Guid> Texture, Seq<Guid> Objects, Option<string> Owner)> surfaces = FrameLayers.Members(FrameLayers.Objects(doc))
             .Bind(row => Assets(row.Item).Map(asset => (asset.Path, asset.Texture, row.Objects, Owner: row.Name)));
-        Seq<(string Path, Option<Guid> Texture, Seq<Guid> Objects, string Owner)> world = surroundings.Distinct().Bind(content => files(content)
-            .Map(asset => (asset.Path, asset.Texture, Objects: Seq<Guid>(), Owner: content.Name)));
+        Seq<(string Path, Option<Guid> Texture, Seq<Guid> Objects, Option<string> Owner)> world = surroundings.Distinct().Bind(content => files(content)
+            .Map(asset => (asset.Path, asset.Texture, Objects: Seq<Guid>(), Owner: Conversions.Present(content.Name))));
 
         return toSeq((surfaces + world).GroupBy(static row => Utilities.ExpandEnvVarsInFileName(row.Path), StringComparer.OrdinalIgnoreCase))
             .Filter(rows => Conversions.Present(Utilities.FindFile(doc, rows.Key)).IsNone)
@@ -258,7 +257,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                 Seq<Guid> targets = toSeq(rows).Choose(static row => row.Texture).Distinct().Strict();
                 return Found(CheckGrade.Caution, RhinoReason.Missing, rows.Key) with {
                     Asset = Some(rows.Key),
-                    Owner = toSeq(rows).Choose(static row => Conversions.Present(row.Owner)).Head,
+                    Owner = toSeq(rows).Choose(static row => row.Owner).Head,
                     Objects = toSeq(rows).Bind(static row => row.Objects).Distinct().Strict(),
                     Remedy = Some(new Remedy(LocalText.Of("Locate and relink textures").Local, Relink(doc, rows.Key, targets))),
                 };
@@ -268,8 +267,8 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
     private static Seq<(string Path, Option<Guid> Texture)> Files(RenderContent content) {
         Seq<RenderContent> children = toSeq(LanguageExt.List.unfold(Optional(content.FirstChild),
             static child => child.Map(static held => (held, Optional(held.NextSibling)))));
-        return Conversions.Rows(content.FilesToEmbed).Choose(static path => Conversions.Present(path)).Map(static path => (path, Option<Guid>.None))
-            + Optional(content as RenderTexture).Bind(static texture => Conversions.Present(texture.Filename).Map(path => (path, Some(texture.Id)))).ToSeq()
+        return Conversions.Rows(content.FilesToEmbed).Choose(static path => Conversions.Present(path)).Map(static path => (Path: path, Texture: Option<Guid>.None))
+            + Optional(content as RenderTexture).Bind(static texture => Conversions.Present(texture.Filename).Map(path => (Path: path, Texture: Some(texture.Id)))).ToSeq()
             + children.Bind(Files);
     }
 

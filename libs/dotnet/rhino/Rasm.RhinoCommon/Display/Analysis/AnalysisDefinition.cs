@@ -85,9 +85,9 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
         => _ = (_definition switch {
             AnalysisDefinition.FalseColor mode => Try.lift(mode.Scale).Run().Bind(Tabulated)
                 .Bind(color => Calls.Each(toSeq(meshes), (mesh, index) => mesh is null
-                    ? Fin.Fail<Unit>(Fault.Of(RhinoReason.Missing, obj.Id, index))
+                    ? Fault.Of(RhinoReason.Missing, obj.Id, index)
                     : mode.Paint(obj, mesh, index, color))).Map(static _ => unit),
-            AnalysisDefinition.Texture or AnalysisDefinition.Wireframe => Fin.Succ(unit),
+            AnalysisDefinition.Texture or AnalysisDefinition.Wireframe => unit,
         }).IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));
 
     private Fin<Func<double, Color>> Tabulated(FalseColorScale scale)

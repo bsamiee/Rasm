@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -20,9 +18,9 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
 
     // --- [STATE]
 
-    private static readonly ConcurrentDictionary<Guid, Func<GripHost<TState>>> s_owners = [];
     private static readonly Lazy<Unit> s_enabled = new(static () => fun(static () => RegisterGripsEnabler(
-        static owner => ignore(s_owners.TryGetValue(owner.Id, out Func<GripHost<TState>>? made) && owner.EnableCustomGrips(made())),
+        static owner => Optional(owner.Document?.RuntimeData.TryGetValue<Func<GripHost<TState>>>((typeof(WidgetHost.Grips), owner.Id)))
+            .Iter(made => ignore(owner.EnableCustomGrips(made()))),
         typeof(GripHost<TState>)))());
 
     private readonly RhinoDoc _document;
@@ -46,17 +44,21 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
 
     internal static IO<(ShownWidget Shown, IO<Unit> Refreshed)> Open(
         WidgetSource<TState>.State source, RhinoDoc document, IO<(Widget Widget, WidgetState<TState> State)> defined, WidgetNeeds needs)
-        => from painted in OverlayHost<TState>.Open(source with { Residence = new Residence.Drawn(document) }, document, defined, needs)
-           from owner in IO.lift(() => source.Residence is Residence.Grips { Object: var id } ? Conversions.Required(document.Objects.FindId(id), subject: id) : Fault.Of(RhinoReason.Mismatched, source.Residence))
-           let enabled = s_enabled.Value
+        => from painted in OverlayHost<TState>.Open(source with { Host = new WidgetHost.Drawn(document) }, document, defined, needs)
+           from owner in IO.lift(() => source.Host is WidgetHost.Grips { Object: var id } ? Conversions.Required(document.Objects.FindId(id), subject: id) : Fault.Of(RhinoReason.Mismatched, source.Host)).OnMainThread
+           from enabled in IO.lift(static () => s_enabled.Value).OnMainThread
+           let key = (typeof(WidgetHost.Grips), owner.Id)
            let made = fun(() => Session.Run(defined.Map(held => new GripHost<TState>(source, document, defined, painted.Shown, held.Widget))).ThrowIfFail())
-           from registered in IO.lift(() => s_owners[owner.Id] = made)
-           from grips in Calls.Accepted(() => owner.EnableCustomGrips(made()))
-           from released in Scopes.Released(IO.lift(() => ignore(s_owners.TryRemove(owner.Id, out _))).Bind(_ => IO.lift(() => Optional(document.Objects.FindId(owner.Id)).Iter(static held => held.GripsOn = false))))
-           select (painted.Shown with { Unserved = needs }, painted.Refreshed.Bind(_ => Regripped(document, owner.Id)));
+           from registered in Scopes.Acquired(
+               IO.lift(() => Fault.Unless(document.RuntimeData.TryAdd(key, made), RhinoReason.Taken, key.Id)).OnMainThread,
+               _ => IO.lift(() => ignore(document.RuntimeData.Remove(key))).OnMainThread)
+           from grips in Scopes.Acquired(Calls.Accepted(() => owner.EnableCustomGrips(made())).OnMainThread,
+               _ => IO.lift(() => Optional(document.Objects.FindId(key.Id))
+                   .Filter(static held => held.EnabledGripsId == typeof(GripHost<TState>).GUID).Iter(static held => held.GripsOn = false)).OnMainThread)
+           select (painted.Shown with { Unserved = needs }, painted.Refreshed.Bind(_ => Regripped(document, key.Id)));
 
     private static IO<Unit> Regripped(RhinoDoc document, Guid owner)
-        => IO.lift(() => (Dragging(), document.Objects.FindId(owner), s_owners.GetValueOrDefault(owner)) switch {
+        => IO.lift(() => (Dragging(), document.Objects.FindId(owner), document.RuntimeData.TryGetValue<Func<GripHost<TState>>>((typeof(WidgetHost.Grips), owner))) switch {
             (false, { } held, { } made) => ignore(held.EnableCustomGrips(made())),
             _ => unit,
         }).OnMainThread;
@@ -73,7 +75,9 @@ internal sealed class GripHost<TState> : CustomObjectGrips where TState : notnul
                 from written in _source.Together(_grips.Filter(static row => row.Grip.Moved).Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Preview)).As().Map(static _ => unit))
                 from held in _defined
                 from built in _source.Responses.Replaced.Match(
-                    Some: made => made(held.State.Value, Dragging() ? Fidelity.Draft : Fidelity.Final).Map(static replacement => replacement.Geometry.Duplicate()),
+                    Some: made => Scopes.Acquired(made(held.State.Value, Dragging() ? Fidelity.Draft : Fidelity.Final),
+                            static replacement => IO.lift(() => replacement.Document is null ? fun(replacement.Dispose)() : unit))
+                        .Bind(static replacement => Calls.Of(replacement.DuplicateGeometry)).Bracket(),
                     None: () => Calls.Of(() => _document.Objects.FindId(OwnerObject.Id)?.Geometry.Duplicate()))
                 from settled in Dragging() ? unitIO : _source.Together(_grips.Traverse(row => row.Part.Moved(Scope, row.Grip.CurrentLocation, EditPhase.Cancel)).As().Map(static _ => unit))
                 select built)

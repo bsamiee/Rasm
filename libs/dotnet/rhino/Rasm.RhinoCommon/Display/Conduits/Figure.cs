@@ -71,7 +71,7 @@ public closed record Figure {
     public sealed record Arrows(Seq<Line> Along, DisplayPen Pen, ArrowHead Head) : Figure {
         internal Func<DisplayPipeline, Fin<Unit>> Draw {
             get {
-                Line[] lines = Along.ToArray();
+                Line[] lines = [.. Along];
                 (double pixels, double share) = Head.Sizes;
                 return pipeline => Drew(() => {
                     pipeline.DrawLines(lines, Pen);
@@ -137,8 +137,7 @@ public closed record Figure {
             Custom { Area: var area } => area,
         };
 
-    private static BoundingBox Transformed(BoundingBox box, Transform motion)
-        => box.IsValid && box.Transform(motion) ? box : BoundingBox.Empty;
+    private static BoundingBox Transformed(BoundingBox box, Transform motion) => box.IsValid && box.Transform(motion) ? box : BoundingBox.Empty;
 
     private static BoundingBox Spanned(Seq<GeometryBase> geometry)
         => geometry.Fold(BoundingBox.Empty, static (box, piece) => BoundingBox.Union(box, piece.GetBoundingBox(accurate: false)));
@@ -266,7 +265,7 @@ public closed record Figure {
         => (geometry, finish) switch {
             (Mesh mesh, Finish.Material material) => material.Faces.Match(
                 Some: indices => indices.Traverse(index => Conversions.Within(index, mesh.Faces.Count)).As()
-                    .Bind(_ => Drew(() => pipeline.DrawMeshShaded(mesh, material.Value, indices.ToArray()))),
+                    .Bind(_ => Drew(() => pipeline.DrawMeshShaded(mesh, material.Value, [.. indices]))),
                 None: () => Drew(() => pipeline.DrawMeshShaded(mesh, material.Value))),
             (_, Finish.Material { Faces.IsSome: true }) => Fault.Of(RhinoReason.Unsupported, geometry.GetType()),
             (Brep brep, Finish.Material { Value: var material }) => Drew(() => pipeline.DrawBrepShaded(brep, material)),

@@ -24,14 +24,12 @@ public enum InferenceKinds {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record DraftingAids(ModelAidSettingsState Settings, ConstructionPlane Grid, SmartTrackSettingsState Tracking) {
-    public static IO<DraftingAids> Read(RhinoViewport viewport)
-        => IO.lift(() => Current(viewport)).OnMainThread;
+    public static IO<DraftingAids> Read(RhinoViewport viewport) => IO.lift(() => Current(viewport)).OnMainThread;
 
-    internal static DraftingAids Current(RhinoViewport viewport)
-        => new(ModelAidSettings.GetCurrentState(), viewport.GetConstructionPlane(), SmartTrackSettings.GetCurrentState());
+    internal static DraftingAids Current(RhinoViewport viewport) => new(ModelAidSettings.GetCurrentState(), viewport.GetConstructionPlane(), SmartTrackSettings.GetCurrentState());
 
     internal Option<Line> Lattice(Vector3d direction) {
-        bool Parallel(Plane plane) => direction.IsParallelTo(plane.XAxis) != 0 || direction.IsParallelTo(plane.YAxis) != 0 || direction.IsParallelTo(plane.ZAxis) != 0;
+        bool Parallel(Plane plane) => direction.IsParallelTo(plane.XAxis) is not 0 || direction.IsParallelTo(plane.YAxis) is not 0 || direction.IsParallelTo(plane.ZAxis) is not 0;
         bool world = Parallel(Plane.WorldXY);
         return Conversions.Present(Settings.GridSnap && Grid.SnapSpacing > 0d && double.IsFinite(Grid.SnapSpacing) && (world || Parallel(Grid.Plane)),
             new Line(world ? Point3d.Origin : Grid.Plane.Origin, direction, Grid.SnapSpacing));
@@ -74,7 +72,7 @@ public sealed record PointSnap(OsnapModes Mode, OsnapModes Secondary) {
                 .Map(_ => Conversions.Present(mode is not OsnapModes.None && snapped.IsValid, new PointSnap(mode, OsnapModes.None) { At = snapped })))).OnMainThread;
 
     internal static unsafe IO<Option<PointSnap>> Read(GetPoint getter, Point3d point, Option<ObjRef> picked = default)
-        => IO.lift(() => Native.Value<rhino_snap>(getter.GetType(), snap => HostNative.rhino_snap_read((void*)Prompt.Pointer(getter), snap), getter)
+        => IO.lift(() => Native.Value<rhino_snap>(getter.GetType(), snap => HostNative.rhino_snap_read((void*)Rhino.Runtime.Interop.NativeNonConstPointer(getter), snap), getter)
                 .Found.Map(static found => found.Map(Raised)))
             | @catch(
                 static error => error.Only(RhinoReason.Missing, RhinoReason.Unavailable),

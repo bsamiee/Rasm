@@ -7,10 +7,11 @@
 #include "data/handles/slot_map.hpp"
 #include "rhino/events/events.h"
 #include "rhino/render/windows.h"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace rhino::render {
 

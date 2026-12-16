@@ -17,36 +17,18 @@ namespace Rasm.RhinoCommon.Documents.Attachments;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public closed record StoredRecord<T> {
-    public sealed record Decoded(T Value) : StoredRecord<T>;
-
-    public sealed record Absent : StoredRecord<T>;
-
-    public sealed record Newer(ArchivableDictionary Raw) : StoredRecord<T>;
-
-    public Option<T> Present
-        => this switch {
-            Decoded { Value: var value } => Some(value),
-            Absent or Newer => None,
-        };
-}
-
 public sealed record DictionaryCodec<T>(string Name, int Version, Func<T, Fin<ArchivableDictionary>> Encode, Func<ArchivableDictionary, Fin<T>> Decode) {
     public Fin<ArchivableDictionary> ToDictionary(T value) => Encode(value).Map(encoded => ignore((encoded.Name, encoded.Version) = (Name, Version)).Return(encoded));
 
-    internal Fin<Option<ArchivableDictionary>> ToDictionary(StoredRecord<T> record)
+    internal Fin<Option<ArchivableDictionary>> ToDictionary(Envelope<T, ArchivableDictionary> record)
         => record switch {
-            StoredRecord<T>.Decoded { Value: var value } => ToDictionary(value).Map(Some),
-            StoredRecord<T>.Absent => Option<ArchivableDictionary>.None,
-            StoredRecord<T>.Newer { Raw: var raw } => Some(raw),
+            Envelope<T, ArchivableDictionary>.Decoded { Value: var value } => ToDictionary(value).Map(Some),
+            Envelope<T, ArchivableDictionary>.Absent => Option<ArchivableDictionary>.None,
+            Envelope<T, ArchivableDictionary>.Newer { Raw: var raw } => Some(raw),
         };
 
-    public Fin<StoredRecord<T>> FromDictionary(ArchivableDictionary stored)
-        => stored.Version.CompareTo(Version) switch {
-            0 => Decode(stored).Map(static StoredRecord<T> (value) => new StoredRecord<T>.Decoded(value)),
-            > 0 => new StoredRecord<T>.Newer(stored),
-            < 0 => new StoredRecord<T>.Absent(),
-        };
+    public Fin<Envelope<T, ArchivableDictionary>> FromDictionary(ArchivableDictionary stored)
+        => Document.Decode(stored, Decode, stored.Version, maximum: Version, minimum: Version);
 
     internal Fin<Unit> Writable(ArchivableDictionary target)
         => target.Find<ArchivableDictionary>(Name).Bind(held => held.Filter(stored => stored.Version > Version)

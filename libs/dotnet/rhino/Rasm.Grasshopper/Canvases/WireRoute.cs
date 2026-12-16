@@ -14,7 +14,7 @@ namespace Rasm.Grasshopper.Canvases;
 
 public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
     private static readonly Lock s_gate = new();
-    private static WireRoute? s_installed;
+    private static readonly Atom<Option<WireRoute>> s_installed = Atom(Option<WireRoute>.None);
 
     public float Radius { get; init; }
     public Func<Option<(IParameter Source, IParameter Target)>, float, float> Opacity { get; init; } = static (_, _) => 1f;
@@ -40,22 +40,22 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
 
     // --- [INSTALLATION]
 
-    internal static WireRoute Installed => Volatile.Read(ref s_installed) ?? Straight;
+    internal static WireRoute Installed => s_installed.Value.IfNone(Straight);
 
     public IO<Unit> Install
         => Scopes.Acquired(IO.lift(() => {
             lock (s_gate) {
                 Type? current = WireShape.ShapeType;
-                return Fault.Unless(current is null && s_installed is null, RhinoReason.Taken, current ?? typeof(RoutedWire)).Map(_ => {
+                return Fault.Unless(current is null && s_installed.Value.IsNone, RhinoReason.Taken, current ?? typeof(RoutedWire)).Map(_ => {
+                    s_installed.Swap(_ => Some(this));
                     WireShape.ShapeType = typeof(RoutedWire);
-                    Volatile.Write(ref s_installed, this);
                     return unit;
                 });
             }
         }), _ => IO.lift(static () => {
             lock (s_gate) {
                 Optional(WireShape.ShapeType).Filter(static type => type == typeof(RoutedWire)).Iter(static _ => WireShape.ShapeType = null);
-                Volatile.Write(ref s_installed, null);
+                s_installed.Swap(static _ => None);
             }
         }) >> Redrawn) >> Redrawn;
 

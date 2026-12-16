@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <ranges>
+#include <tuple>
 #include <vector>
 
 #include "rhino/modeling/meshes.h"
@@ -19,26 +20,26 @@ TEST_CASE("A mesh boolean accounts for the overlap volume exactly once unless ca
     const auto x = GENERATE(1.25, 3.5);
     const ON_BoundingBox left{ON_3dPoint::Origin, ON_3dPoint{4.0, 5.0, 6.0}};
     const ON_BoundingBox right{ON_3dPoint{x, 2.0, 3.0}, ON_3dPoint{x + 5.0, 6.0, 8.0}};
-    std::array<ON_3dPoint, 8> corners{};
-    REQUIRE(left.GetCorners(corners.data()));
-    const std::unique_ptr<ON_Mesh> a{RhinoMeshBox(corners.data(), 1, 1, 1)};
-    REQUIRE(right.GetCorners(corners.data()));
-    const std::unique_ptr<ON_Mesh> b{RhinoMeshBox(corners.data(), 1, 1, 1)};
-    REQUIRE(a != nullptr);
-    REQUIRE(b != nullptr);
+    const auto meshes = std::array{left, right} | std::views::transform([](const ON_BoundingBox& box) static {
+        std::array<ON_3dPoint, 8> corners{};
+        REQUIRE(box.GetCorners(corners.data()));
+        // RhinoMeshBox winds each XY face counterclockwise, starting at the minimum.
+        std::ranges::sort(corners, {}, [&box](const ON_3dPoint& point) { return std::tuple{point.z, point.y, point.y > box.m_min.y ? -point.x : point.x}; });
+        return std::unique_ptr<ON_Mesh>{RhinoMeshBox(corners.data(), 1, 1, 1)};
+    }) | std::ranges::to<std::vector>();
+    REQUIRE(meshes.front() != nullptr);
+    REQUIRE(meshes.back() != nullptr);
     ON_SimpleArray<const ON_Mesh*> first;
     ON_SimpleArray<const ON_Mesh*> second;
-    first.Append(a.get());
-    second.Append(b.get());
+    first.Append(meshes.front().get());
+    second.Append(meshes.back().get());
     const auto overlap = (4.0 - x) * (5.0 - 2.0) * (6.0 - 3.0);
-    const auto [kind, volume] = GENERATE_COPY(table<rhino_mesh_boolean_kind, std::optional<double>>({
-        {rhino_mesh_boolean_kind_union, 4.0 * 5.0 * 6.0 + 5.0 * 4.0 * 5.0 - overlap},
-        {rhino_mesh_boolean_kind_difference, 4.0 * 5.0 * 6.0 - overlap},
-        {rhino_mesh_boolean_kind_intersection, overlap},
-        {rhino_mesh_boolean_kind_difference, std::nullopt}
-    }));
-    rhino_mesh_boolean request{.kind = kind, .completes_open_cuts = false, .resolves_self_intersections = false, .reserved = {},
-        .tolerance = 1.0e-6, .overlap_tolerance = 1.0e-6, .cancellation = {}};
+    const auto [kind, volume] = GENERATE_COPY(table<rhino_mesh_boolean_kind, std::optional<double>>(
+        {{rhino_mesh_boolean_kind_union, 4.0 * 5.0 * 6.0 + 5.0 * 4.0 * 5.0 - overlap},
+            {rhino_mesh_boolean_kind_difference, 4.0 * 5.0 * 6.0 - overlap},
+            {rhino_mesh_boolean_kind_intersection, overlap},
+            {rhino_mesh_boolean_kind_difference, std::nullopt}}));
+    rhino_mesh_boolean request{.kind = kind, .completes_open_cuts = false, .resolves_self_intersections = false, .reserved = {}, .tolerance = 1.0e-6, .overlap_tolerance = 1.0e-6, .cancellation = {}};
     unsigned publications{};
     const rhino_rows facts{.context = &publications, .receive = [](void* context, const void*, std::size_t) { ++*static_cast<unsigned*>(context); }};
     ON_SimpleArray<ON_Mesh*> pieces;
@@ -65,8 +66,7 @@ TEST_CASE("Voronoi cells partition an unwelded rectangle in either vertex space"
     const auto width = GENERATE(1.5, 6.0);
     const auto height = GENERATE(2.0, 7.0);
     const auto field = GENERATE(rhino_mesh_field_voronoi, rhino_mesh_field_topology_voronoi);
-    const std::array points{ON_3dPoint::Origin, ON_3dPoint{width, 0.0, 0.0}, ON_3dPoint{width, height, 0.0}, ON_3dPoint::Origin,
-        ON_3dPoint{width, height, 0.0}, ON_3dPoint{0.0, height, 0.0}};
+    const std::array points{ON_3dPoint::Origin, ON_3dPoint{width, 0.0, 0.0}, ON_3dPoint{width, height, 0.0}, ON_3dPoint::Origin, ON_3dPoint{width, height, 0.0}, ON_3dPoint{0.0, height, 0.0}};
     ON_Mesh mesh;
     std::ranges::for_each(std::views::enumerate(points), [&](const auto& entry) {
         const auto& [index, point] = entry;

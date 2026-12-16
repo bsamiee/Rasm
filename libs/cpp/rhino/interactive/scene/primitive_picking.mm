@@ -18,9 +18,10 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace rhino::interactive::scene {
 
@@ -278,7 +279,9 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                 return reachable ? copy.local().and_then(picked) : std::nullopt;
             },
             [&](const rhino_place& point) { return point_hit(world, place_of(reader, point), placed); },
-            [&](const rhino_label&) { return pointer ? nearest_of(accepted_labels(reader, primitive), [&](const Candidate& candidate) { return reached(candidate.anchor.box); }) : std::nullopt; },
+            [&](const rhino_label&) {
+                return pointer ? nearest_of(accepted(reader, primitive, Claim::label), [&](const Candidate& candidate) { return reached(candidate.anchor.box); }) : std::nullopt;
+            },
             [&](const rhino_burst& burst) { return point_hit(world, placed * place_of(reader, burst.at)); },
             [&](const rhino_field& field) -> std::optional<Pick_sample> {
                 return copy.local().and_then([&](const CRhinoPickContext& local) -> std::optional<Pick_sample> {
@@ -295,9 +298,13 @@ auto pick_sample(const Reader& reader, std::uint32_t primitive, Copy_pick& copy,
                 });
             },
             [&](const rhino_inset& inset) -> std::optional<Pick_sample> {
-                const ON_3dPoint center = placed * place_of(reader, inset.center);
-                return pointer && device && ON_2dPoint{*device * center}.DistanceTo(*pointer) <= evaluate(reader, inset.radius) * reader.evaluation().dpi ? std::optional{Pick_sample{}}
-                                                                                                                                                          : point_hit(world, center);
+                return pointer ? nearest_of(accepted(reader, primitive, Claim::inset),
+                                     [&](const Candidate& candidate) {
+                                         const double radius = 0.5 * candidate.anchor.box.Diagonal().x;
+                                         const ON_Xform transform = reader.placement().frame.sized * copy_of(reader.placement(), candidate.run);
+                                         return placed == transform && candidate.anchor.at.DistanceTo(*pointer) <= radius ? std::optional{Pick_sample{}} : std::nullopt;
+                                     })
+                               : point_hit(world, place_of(reader, inset.center), placed);
             },
             [&](const rhino_image& image) { return pointer && device ? reached(image_box_of(reader, image, *device * placed)) : point_hit(world, place_of(reader, image.at), placed); },
             [&](const rhino_uuid& item) {

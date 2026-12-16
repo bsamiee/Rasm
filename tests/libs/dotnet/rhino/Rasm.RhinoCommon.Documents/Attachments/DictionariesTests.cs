@@ -69,7 +69,7 @@ public sealed class DictionariesTests(Fixtures fixtures) {
             from copy in use(() => original.Duplicate())
             from inherited in new AttachmentAddress.Attached(copy, "Schedules", static () => new SurveyData()).Use(s_now,
                 static store => store.Run(Document.Get("Doors", "West", s_integer)))
-            from preserved in IO.lift(() => Assert.Equal(placed, Assert.Single(inherited.ToSeq()).Revision))
+            from preserved in IO.lift(() => Assert.Equal(placed, Assert.Single(inherited.Present.ToSeq()).Revision))
             from changed in new AttachmentAddress.Attached(copy, "Schedules", static () => new SurveyData()).Use(s_now,
                 static store => store.Run(Document.Put("Doors", "West", 41, s_integer)))
             from file in use(static () => new File3dm())

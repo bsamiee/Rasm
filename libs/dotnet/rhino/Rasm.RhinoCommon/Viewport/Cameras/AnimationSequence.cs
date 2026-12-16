@@ -82,7 +82,6 @@ public closed record AnimationKind {
             AnimationProperties.CaptureTypes.DaySunStudy or AnimationProperties.CaptureTypes.SeasonalSunStudy =>
                 SunWindow.Read(held).Bind(window => window.Traverse(sun => GeoCoordinate.From(held.Latitude, held.Longitude)
                     .Map(place => (AnimationKind)new Sun(place, Angle.FromDegrees(Quantities.Exact(held.NorthAngle)), sun))).As()),
-            var unsupported => Fault.Of(RhinoReason.Unsupported, unsupported),
         };
 
     internal void Write(AnimationProperties held) {
@@ -115,7 +114,7 @@ public sealed record AnimationSequence(AnimationKind Kind, int Frames, string Vi
                 .Traverse(kind => use(() => new AnimationProperties(held) { CaptureType = kind })).As()
             let source = selection.IfNone(held)
             from found in IO.lift(held.CaptureType is AnimationProperties.CaptureTypes.None && string.IsNullOrWhiteSpace(held.ViewportName)
-                ? Fin.Succ(Option<AnimationKind>.None)
+                ? Option<AnimationKind>.None
                 : AnimationKind.Read(source))
             from sequence in IO.lift(found.Traverse(kind => (AnimationOutput.Read(source), AnimationQuality.Read(source))
                 .Apply((output, quality) => new AnimationSequence(kind, source.FrameCount, source.ViewportName, Conversions.Present(source.DisplayMode), output, quality))

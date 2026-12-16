@@ -27,53 +27,49 @@ public sealed record LayerStateMask(RestoreLayerProperties Properties, bool Mode
 
     // --- [PANELS]
 
-    private static readonly Seq<MaskKey> s_keys = [
-        MaskKey.Of(nameof(RestoreLayerProperties), static mask => (uint)mask.Properties, static (mask, held) => mask with { Properties = (RestoreLayerProperties)held },
-            static (settings, key) => Conversions.Present(settings.TryGetUnsignedInteger(key, out uint held), held), static (settings, key, held) => settings.SetUnsignedInteger(key, held)),
-        MaskKey.Flag("ModelPropertiesChecked", static mask => mask.ModelProperties, static (mask, held) => mask with { ModelProperties = held }),
-        MaskKey.Flag("ViewportPropertiesChecked", static mask => mask.ViewportProperties, static (mask, held) => mask with { ViewportProperties = held }),
-    ];
+    private const string Model = nameof(ModelProperties) + "Checked";
+    private const string Viewport = nameof(ViewportProperties) + "Checked";
 
     private static IO<Guid> Panel => IO.lift(static () => Conversions.Required(Conversions.Present(PlugIn.IdFromName("Commands"))));
 
     public static IO<LayerStateMask> Read(RhinoDoc doc)
         => Panel.Map(panel => {
             string section = panel.ToString();
-            Option<PersistentSettings> settings = Conversions.Present(
-                PersistentSettings.FromPlugInId(panel).TryGetChild(nameof(LayerStates), out PersistentSettings child), child);
-            return s_keys.Fold(Default, (mask, key) => key.Read(mask, Conversions.Present(doc.Strings.GetValue(section, key.Name)), settings));
+            Option<PersistentSettings> local = Session.Settings.ToOption().Bind(Defaults);
+            Option<PersistentSettings> shared = Defaults(PersistentSettings.FromPlugInId(panel));
+
+            return new LayerStateMask(
+                (RestoreLayerProperties)Value(nameof(RestoreLayerProperties), (uint)Default.Properties,
+                    static (held, key) => Conversions.Present(held.TryGetUnsignedInteger(key, out uint flags), flags)),
+                Value(Model, Default.ModelProperties, Toggle),
+                Value(Viewport, Default.ViewportProperties, Toggle));
+
+            T Value<T>(string key, T fallback, Func<PersistentSettings, string, Option<T>> read) where T : struct, IParsable<T>
+                => T.TryParse(doc.Strings.GetValue(section, key), CultureInfo.InvariantCulture, out T value)
+                    ? value
+                    : (local.Bind(held => read(held, key)) || shared.Bind(held => read(held, key))).IfNone(fallback);
+
+            static Option<bool> Toggle(PersistentSettings held, string key) => Conversions.Present(held.TryGetBool(key, out bool value), value);
+
+            static Option<PersistentSettings> Defaults(PersistentSettings root) => Conversions.Present(root.TryGetChild(nameof(LayerStates), out PersistentSettings child), child);
         }).OnMainThread;
 
     public IO<Unit> Write(RhinoDoc doc)
-        => Panel.Map(static panel => panel.ToString()).Bind(section => IO.lift(() =>
-            s_keys.Iter(key => doc.Strings.SetString(section, key.Name, key.Text(this))))).OnMainThread;
+        => Panel.Map(panel => {
+            string section = panel.ToString();
+            doc.Strings.SetString(section, nameof(RestoreLayerProperties), ((uint)Properties).ToString(CultureInfo.InvariantCulture));
+            doc.Strings.SetString(section, Model, ModelProperties.ToString(CultureInfo.InvariantCulture));
+            doc.Strings.SetString(section, Viewport, ViewportProperties.ToString(CultureInfo.InvariantCulture));
+            return unit;
+        }).OnMainThread;
 
     public IO<Unit> WriteDefaults()
-        => Panel.Bind(panel => IO.lift(() => Conversions.Required(PersistentSettings.FromPlugInId(panel).AddChild(nameof(LayerStates)))))
-            .Bind(settings => IO.lift(() => s_keys.Iter(key => key.Store(this, settings)))).OnMainThread;
-
-    private sealed record MaskKey(
-        string Name,
-        Func<LayerStateMask, Option<string>, Option<PersistentSettings>, LayerStateMask> Read,
-        Func<LayerStateMask, string> Text,
-        Action<LayerStateMask, PersistentSettings> Store) {
-        public static MaskKey Flag(string name, Func<LayerStateMask, bool> get, Func<LayerStateMask, bool, LayerStateMask> put)
-            => Of(
-                name, get, put,
-                static (settings, key) => Conversions.Present(settings.TryGetBool(key, out bool held), held),
-                static (settings, key, held) => settings.SetBool(key, held));
-
-        public static MaskKey Of<T>(
-            string name, Func<LayerStateMask, T> get, Func<LayerStateMask, T, LayerStateMask> put, Func<PersistentSettings, string, Option<T>> load, Action<PersistentSettings, string, T> store)
-            where T : IParsable<T>
-            => new(
-                name,
-                (mask, text, settings) => text.Bind(static held => T.TryParse(held, CultureInfo.InvariantCulture, out T? parsed) ? Some(parsed) : Option<T>.None)
-                    .Map(held => put(mask, held))
-                    .IfNone(() => settings.Bind(held => load(held, name)).Fold(mask, put)),
-                mask => string.Create(CultureInfo.InvariantCulture, $"{get(mask)}"),
-                (mask, settings) => store(settings, name, get(mask)));
-    }
+        => IO.lift(static () => Session.Settings.Bind(static root => Conversions.Required(root.AddChild(nameof(LayerStates)))))
+            .Bind(settings => IO.lift(() => {
+                settings.SetUnsignedInteger(nameof(RestoreLayerProperties), (uint)Properties);
+                settings.SetBool(Model, ModelProperties);
+                settings.SetBool(Viewport, ViewportProperties);
+            })).OnMainThread;
 }
 
 public sealed record LayerState(StateName Name) : NamedState(LayerStates.Table, Name) {

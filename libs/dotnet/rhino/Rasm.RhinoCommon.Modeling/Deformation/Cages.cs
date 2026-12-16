@@ -17,7 +17,8 @@ public enum CageAxis { R, S, T }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ComplexValueObject(SkipFactoryMethods = true)]
+[ComplexValueObject]
+[ValidationError<Fault<RhinoReason>>]
 public sealed partial class CageDirection {
     public int Order { get; }
 
@@ -27,13 +28,18 @@ public sealed partial class CageDirection {
 
     [MethodShape]
     public static Fin<CageDirection> Validated(int order, int pointCount, Seq<double> knots = default)
-        => (Fault.Unless(order >= 2, RhinoReason.OutOfRange, (nameof(Order), order)),
-            Fault.Unless(pointCount >= order, RhinoReason.OutOfRange, (nameof(PointCount), pointCount)),
-            Fault.Unless(knots.IsEmpty || knots.Count == (long)order + pointCount - 2L, RhinoReason.Mismatched, (nameof(Knots), knots.Count)))
-            .Apply((_, _, _) => new CageDirection(order, pointCount, knots.Strict())).As()
-            .Bind(static direction => Fault.Unless(direction.Knots.IsEmpty || (direction.Knots[direction.Order - 2] < direction.Knots[direction.PointCount - 1]
-                    && direction.Knots.ForAll(RhinoMath.IsValidDouble) && direction.Knots.Zip(direction.Knots.Tail, static (a, b) => a <= b).ForAll(identity)),
-                RhinoReason.Invalid, direction.Knots).Map(_ => direction));
+        => TryCreate(order, pointCount, knots, out CageDirection? direction, out Fault<RhinoReason>? fault) ? direction : fault.Inner.IfNone(fault);
+
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref int order, ref int pointCount, ref Seq<double> knots) {
+        knots = knots.Strict();
+        validationError = Fault.Rejection(
+            (Fault.Unless(order >= 2, RhinoReason.OutOfRange, (nameof(Order), order)),
+                Fault.Unless(pointCount >= order, RhinoReason.OutOfRange, (nameof(PointCount), pointCount)),
+                Fault.Unless(knots.IsEmpty || knots.Count == (long)order + pointCount - 2L, RhinoReason.Mismatched, (nameof(Knots), knots.Count)))
+                .Apply(static (_, _, _) => unit).As(),
+            RhinoReason.Invalid) ?? (knots.IsEmpty || (knots[order - 2] < knots[pointCount - 1] && knots.ForAll(RhinoMath.IsValidDouble)
+                && knots.Zip(knots.Tail, static (a, b) => a <= b).ForAll(identity)) ? null : Fault.Of(RhinoReason.Invalid, knots));
+    }
 }
 
 public closed record LocalizerShape {
@@ -159,7 +165,8 @@ public sealed record CageDefinition {
         return (Fault.Unless(unitToWorld is { IsValid: true, IsAffine: true }, RhinoReason.Invalid, unitToWorld),
                 Fault.Unless(count <= int.MaxValue / (Unsafe.SizeOf<ControlPoint>() / sizeof(double)), RhinoReason.OutOfRange, (r.PointCount, s.PointCount, t.PointCount)),
                 Fault.Unless(points.IsEmpty || points.Count == count, RhinoReason.Mismatched, (nameof(Points), points.Count)),
-                Fault.Unless(points.ForAll(static point => point.Location.IsValid && point.Weight is not 0d && RhinoMath.IsValidDouble(point.Weight)), RhinoReason.Invalid, nameof(Points)),
+                Fault.Unless(points.ForAll(static point
+                    => point.Location.IsValid && point.Weight is not 0d && RhinoMath.IsValidDouble(point.Weight)), RhinoReason.Invalid, nameof(Points)),
                 Knotted(points, Seq(r, s, t)))
             .Apply((_, _, _, _, _) => new CageDefinition(unitToWorld, r, s, t, points.Strict(), rational || points.Exists(static point => point.Weight is not 1d))).As();
     }
@@ -167,7 +174,8 @@ public sealed record CageDefinition {
     private static Fin<Unit> Knotted(Seq<ControlPoint> points, Seq<CageDirection> directions)
         => directions.ForAll(static direction => direction.Knots.IsEmpty)
             ? unit
-            : Calls.Each(directions, (direction, index) => Fault.Unless(!points.IsEmpty && !direction.Knots.IsEmpty, RhinoReason.Mismatched, ((CageAxis)index, nameof(CageDirection.Knots))))
+            : Calls.Each(directions, (direction, index)
+                => Fault.Unless(!points.IsEmpty && !direction.Knots.IsEmpty, RhinoReason.Mismatched, ((CageAxis)index, nameof(CageDirection.Knots))))
                 .Map(static _ => unit);
 
     public CageDefinition WithoutLocalizers() => this with { Localizers = [] };
@@ -194,7 +202,8 @@ public sealed record CageDefinition {
             (from points in use(static () => new SimpleArrayDouble())
              from knots in use(static () => new SimpleArrayDouble())
              from localizers in use(static () => new SimpleArrayByte())
-             from dimensions in IO.lift(() => Native.Value(subject, read(points.NonConstPointer(), knots.NonConstPointer(), localizers.NonConstPointer()), held, points, knots, localizers))
+             from dimensions in IO.lift(()
+                 => Native.Value(subject, read(points.NonConstPointer(), knots.NonConstPointer(), localizers.NonConstPointer()), held, points, knots, localizers))
              from raised in IO.lift(() => Raised(dimensions, points.ToArray(), knots.ToArray()))
              select raised with { Localizers = toSeq(localizers.ToArray()) }).Bracket());
 

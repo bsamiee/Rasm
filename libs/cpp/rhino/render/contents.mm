@@ -20,13 +20,15 @@
 
 #include "rhino/events/events.h"
 #include "rhino/render/holds.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace rhino::render {
 
@@ -206,6 +208,16 @@ auto bake_texture(const rhino_bake_request& request, const rhino_rows& filename)
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+extern "C" rhino_status rhino_content_discard(void* content) noexcept {
+    return values::boundary(
+        [](CRhRdkContent& held) static {
+            return values::require_main_thread()
+                .and_then([&] { return values::require(held.IsTopLevel() && !held.IsOwnedByDocument(), values::Rhino_error::declined); })
+                .transform([&] { CRhRdkContent::UninitializeAndDelete(&held); });
+        },
+        values::borrowed(static_cast<CRhRdkContent*>(content)));
+}
 
 // --- [DATA]
 

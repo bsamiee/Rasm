@@ -19,27 +19,31 @@ public static class UnitText {
     public static IO<double> ParseNumber(string text, Option<StringParserSettings> settings = default) => IO.lift(() => Parsed(text, LengthUnit.None, Settings(settings)));
 
     private static Fin<double> Parsed(string text, LengthUnit unit, StringParserSettings settings) {
-        using LengthValue parsed = LengthValue.Create(text, settings, out bool whole);
-        return whole && !parsed.IsUnset() && (!LengthUnit.IsNone(in unit) || LengthUnit.IsNone(parsed.Units))
+        using LengthValue? parsed = LengthValue.Create(text, settings, out bool whole);
+        return whole ? Measured(parsed, unit, text) : Fault.Of(RhinoReason.Unreadable, text);
+    }
+
+    private static Fin<double> Measured(LengthValue? parsed, LengthUnit unit, string text)
+        => parsed?.IsUnset() is false && (!LengthUnit.IsNone(in unit) || LengthUnit.IsNone(parsed.Units))
             && parsed.Length(unit) is var length && RhinoMath.IsValidDouble(length)
             ? length
             : Fault.Of(RhinoReason.Unreadable, text);
-    }
 
     // --- [SCALES]
 
     public static IO<DrawingScale> ParseScale(string text, LengthUnit unit, Option<StringParserSettings> settings = default)
         => IO.lift(() => {
-            StringParserSettings parsing = Settings(settings);
-            return text.Split([':', '='], StringSplitOptions.TrimEntries) switch {
-                [var first, var second] when first.Length > 0 && second.Length > 0 =>
-                    from paper in Parsed(first, unit, parsing)
-                    from model in Parsed(second, unit, parsing)
-                    from positive in Fault.Unless(paper > 0d && model > 0d, RhinoReason.Unreadable, text)
-                    from scale in DrawingScale.Validated(Quantities.Exact(paper) / Quantities.Exact(model))
-                    select scale,
-                _ => Fault.Of(RhinoReason.Unreadable, text),
-            };
+            using ScaleValue? parsed = text.AsSpan().ContainsAny(':', '=') && !text.Contains('\0', StringComparison.Ordinal)
+                ? ScaleValue.Create(text, Settings(settings))
+                : null;
+            ScaleValue? scale = parsed?.IsUnset() is false ? parsed : null;
+            using LengthValue? left = scale?.LeftLengthValue();
+            using LengthValue? right = scale?.RightLengthValue();
+            return from paper in Measured(left, unit, text)
+                   from model in Measured(right, unit, text)
+                   from positive in Fault.Unless(paper > 0d && model > 0d, RhinoReason.Unreadable, text)
+                   from ratio in DrawingScale.Validated(Quantities.Exact(paper) / Quantities.Exact(model))
+                   select ratio;
         });
 
     // --- [ANGLES]

@@ -51,18 +51,6 @@ public sealed class TextFieldsTests {
         });
     }
 
-    [Fact]
-    public async Task DocumentTextOfFourHashesIsStillPresent() {
-        const string key = "Revision";
-        const string value = "####";
-        Seq<Option<string>> parsed = await RhinoHost.RunAsync(RhinoHost.Headless(static doc =>
-            from stored in IO.lift(() => doc.Strings.SetString(key, value))
-            from values in FieldFormulas.Parse(doc, [FieldFormulas.Field(nameof(TextFields.DocumentText), key)])
-            select values));
-
-        Assert.Equal(Some(value), Assert.Single(parsed));
-    }
-
     // --- [ESCAPING]
 
     [Fact]

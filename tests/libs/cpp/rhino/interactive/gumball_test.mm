@@ -8,7 +8,6 @@
 #include "rhino/headless_document.hpp"
 #include "rhino/interactive/gumball.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

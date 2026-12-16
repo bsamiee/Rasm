@@ -22,7 +22,7 @@
 #include <vector>
 
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/pixels.h"
 #include "rhino/viewport/depth.h"
 #include "rhino/viewport/frames.h"
 
@@ -66,7 +66,6 @@ struct Frame_state {
 
 class Frame_engine final : public CRhinoDisplayEngine_GDI {
 public:
-
     auto state() -> Frame_state& { return state_; }
 
     auto balanced() const -> bool { return saved_back_.empty() && saved_depth_.empty() && saved_color_.empty(); }
@@ -85,15 +84,15 @@ public:
         state_.region = std::array{left, bottom, across, rows};
         const bool fits = left >= 0 && bottom >= 0 && across > 0 && rows > 0 && std::int64_t{left} + across <= Frame_state::width && std::int64_t{bottom} + rows <= Frame_state::height;
         return out != nullptr && fits && [&] {
-                const auto available = state_.readable_rows.value_or(rows);
-                const auto copied = std::min(available, rows);
-                auto source = std::views::iota(bottom, bottom + copied) | std::views::transform([&](int row) {
-                    const auto offset = static_cast<std::size_t>(row) * static_cast<std::size_t>(Frame_state::width) + static_cast<std::size_t>(left);
-                    return std::span{state_.depth}.subspan(offset, static_cast<std::size_t>(across));
-                }) | std::views::join;
-                std::ranges::copy(source, out);
-                return copied == rows;
-            }();
+            const auto available = state_.readable_rows.value_or(rows);
+            const auto copied = std::min(available, rows);
+            auto source = std::views::iota(bottom, bottom + copied) | std::views::transform([&](int row) {
+                const auto offset = static_cast<std::size_t>(row) * static_cast<std::size_t>(Frame_state::width) + static_cast<std::size_t>(left);
+                return std::span{state_.depth}.subspan(offset, static_cast<std::size_t>(across));
+            }) | std::views::join;
+            std::ranges::copy(source, out);
+            return copied == rows;
+        }();
     }
 
     auto SaveBackBuffer() -> bool override {
@@ -161,7 +160,6 @@ public:
     auto DrawString(const wchar_t*, const ON_Color&, const ON_2dPoint&, bool, float, const ON_Font*) -> void override { std::abort(); }
 
 private:
-
     template <typename Value>
     static auto save(std::vector<Value>& stack, const Value& current, bool accepted) -> bool {
         stack.append_range(accepted ? std::optional<const Value&>{current} : std::nullopt);
@@ -239,10 +237,9 @@ TEST_CASE_METHOD(Frame, "A cropped depth read reverses rows and limits extrema t
     const auto area = GENERATE(rhino_region{0, 0, 4, 4}, rhino_region{1, 1, 2, 3}, rhino_region{3, 4, 1, 1});
     auto& pipeline = *attached;
     const auto& depth = pipeline.driver().state().depth;
-    const auto expected = std::views::indices(frame_height) | std::views::reverse
-        | std::views::drop(area.y) | std::views::take(area.height)
-        | std::views::transform([&](int row) { return depth | std::views::drop(row * Frame_state::width + area.x) | std::views::take(area.width); })
-        | std::views::join | std::ranges::to<std::vector>();
+    const auto expected = std::views::indices(frame_height) | std::views::reverse | std::views::drop(area.y) | std::views::take(area.height) | std::views::transform([&](int row) {
+        return depth | std::views::drop(row * Frame_state::width + area.x) | std::views::take(area.width);
+    }) | std::views::join | std::ranges::to<std::vector>();
     std::vector<float> buffer(expected.size() + 2U, canary);
     auto pixels = std::span{buffer}.subspan(1U, expected.size());
     float low = canary;
@@ -301,9 +298,19 @@ TEST_CASE_METHOD(Frame, "Failure saving a frame unwinds only resources already a
     state.saves_back = saves_back;
     state.saves_depth = saves_depth;
     using magic_enum::bitwise_operators::operator|;
-    const rhino_frame_scope scope{.kind = rhino_frame_scope_kind_projection, .reserved = 0U,
-        .data = {.projection = {.projection = nullptr, .lights = nullptr, .clipping = nullptr,
-            .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write, .reserved = 0U}}};
+    const rhino_frame_scope scope{
+        .kind = rhino_frame_scope_kind_projection,
+        .reserved = 0U,
+        .data = {
+            .projection = {
+                .projection = nullptr,
+                .lights = nullptr,
+                .clipping = nullptr,
+                .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write,
+                .reserved = 0U
+            }
+        }
+    };
     rhino_prior_frame* prior{};
     CHECK(rhino_frame_push(&pipeline, &scope, &prior) == rhino_status_unsupported);
     CHECK(prior == nullptr);
@@ -326,7 +333,8 @@ TEST_CASE_METHOD(Frame, "A nested frame returns to its owner and restores the en
         .data = {
             .projection = {
                 .projection = nullptr,
-                .lights = nullptr, .clipping = nullptr,
+                .lights = nullptr,
+                .clipping = nullptr,
                 .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write,
                 .reserved = 0U
             }
@@ -406,7 +414,8 @@ TEST_CASE_METHOD(Frame, "Failure after the depth buffer was cleared restores the
         .data = {
             .projection = {
                 .projection = &changed,
-                .lights = &lights, .clipping = nullptr,
+                .lights = &lights,
+                .clipping = nullptr,
                 .flags = rhino_frame_push_flags_clears_depth | rhino_frame_push_flags_saves_back_buffer | rhino_frame_push_flags_disables_color_write,
                 .reserved = 0U
             }

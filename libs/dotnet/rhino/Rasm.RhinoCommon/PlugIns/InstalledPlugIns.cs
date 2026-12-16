@@ -73,9 +73,7 @@ public static class InstalledPlugIns {
         return PlugIn.GetPlugInInfo(PlugIn.IdFromPath(file)) is { } known
             ? Load(known, options)
             : Conversions.Known(PlugIn.LoadPlugIn(file, out Guid loaded)).Bind(Fin<Guid> (result) => result switch {
-                LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded => loaded != Guid.Empty
-                    ? loaded
-                    : Conversions.Present(PlugIn.IdFromPath(file)).ToFin(Fault.Of(RhinoReason.Missing, path)),
+                LoadPlugInResult.Success or LoadPlugInResult.SuccessAlreadyLoaded => (Conversions.Present(loaded) || Conversions.Present(PlugIn.IdFromPath(file))).ToFin(Fault.Of(RhinoReason.Missing, path)),
                 LoadPlugInResult.NotRhinoPlugIn => Fault.Of(RhinoReason.Mismatched, path),
                 LoadPlugInResult.ErrorUnknown => Fault.Of(RhinoReason.Unreadable, (path, result)),
             });
@@ -89,6 +87,6 @@ public static class InstalledPlugIns {
             silently => IO.lift(() => PlugIn.GetPlugInInfo(plugIn) switch {
                 null => Fin.Fail<Unit>(Fault.Of(RhinoReason.Missing, plugIn)),
                 { IsLoaded: true } => Fault.Of(RhinoReason.Unavailable, plugIn),
-                _ => Fin.Succ(unit),
+                _ => unit,
             }) >> IO.lift(() => PlugIn.SetLoadProtection(plugIn, silently)));
 }

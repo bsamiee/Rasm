@@ -14,7 +14,6 @@ using Rasm.Grasshopper.Objects;
 using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Settings;
 
 namespace Rasm.Grasshopper.Ports;
 
@@ -107,21 +106,27 @@ public sealed record Port<T> : Port where T : notnull {
 
     internal override Option<BarItem> Row(IDocumentObject owner)
         => Placement is Placement.Panel
-            ? Default.Map(fallback => ObjectValue.Of(owner, Key, fallback, Nomen)).Bind(preference => Session.Run(preference.Read).ToOption().Bind(current => current switch {
-                bool state => Some<BarItem>(new RadioToggle(icon: null, Nomen, state, value => Written(preference, (T)(object)value))),
-                _ when Wire is Wire<T> { Presets.IsEmpty: false } typed => Some<BarItem>(Chosen(preference, current, typed.Presets)),
-                _ => Typed(preference, current),
-            }))
+            ? Default.Bind(fallback => Session.Run(ObjectValue.Of(owner, Key, fallback, Nomen).Read).ToOption()).Bind(current => Faced(owner, current))
             : None;
 
-    private DropDown<T> Chosen(Preference<T> preference, T current, Seq<Preset<T>> presets) {
-        DropDown<T> choice = new(Nomen, value => Written(preference, value));
+    private Option<BarItem> Faced(IDocumentObject owner, T current) {
+        Guid gesture = Guid.NewGuid();
+        void Write(T value) => ignore(Session.Run(ObjectValue.Written(owner, Key, value, ("Set", Nomen.Name), gesture)));
+        return current switch {
+            bool state => Some<BarItem>(new RadioToggle(icon: null, Nomen, state, value => Write((T)(object)value))),
+            _ when Wire is Wire<T> { Presets.IsEmpty: false } typed => Some<BarItem>(Chosen(Write, current, typed.Presets)),
+            _ => Typed(Write, current),
+        };
+    }
+
+    private DropDown<T> Chosen(Action<T> write, T current, Seq<Preset<T>> presets) {
+        DropDown<T> choice = new(Nomen, write);
         presets.Iter(preset => choice.AddOption(preset.Value, new Nomen(preset.Name, Nomen.Info)));
         choice.SetValue(current);
         return choice;
     }
 
-    private Option<BarItem> Typed(Preference<T> preference, T current) {
+    private Option<BarItem> Typed(Action<T> write, T current) {
         TypeAssistantServer.FindOrMake<T>(out ITypeAssistant<T> editor);
         return Optional(editor).Filter(static assistant => assistant.ZupportsRoundTripping).Map(assistant => {
             TextField field = new(icon: null, Nomen, assistant.Format(current));
@@ -130,13 +135,11 @@ public sealed record Port<T> : Port where T : notnull {
             field.Validator = text => parse(text).Success;
             field.TextChanged += (_, text) => {
                 Result<T> parsed = parse(text);
-                _ = Conversions.Present(parsed.Success, parsed.Value).Iter(value => Written(preference, value));
+                _ = Conversions.Present(parsed.Success, parsed.Value).Iter(write);
             };
             return (BarItem)field;
         });
     }
-
-    private static Unit Written(Preference<T> preference, T value) => ignore(Session.Run(preference.Write(value)));
 }
 
 public closed record Placement {

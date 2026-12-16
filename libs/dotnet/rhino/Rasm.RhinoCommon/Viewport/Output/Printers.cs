@@ -64,7 +64,8 @@ public static class Printers {
             IO.lift(() => {
                 PrintedPageDefinition[] prior = FilePdf.GetCustomPages();
                 PrintedPageDefinition[] combined = [.. prior, .. pages];
-                var added = toHashSet(toSeq(combined.IndexBy(Stated).Skip(prior.Length).Select(static row => (Stated(row.item), row.index))));
+                HashSet<((string Description, double Width, double Height, UnitSystem Units), int)> added =
+                    toHashSet(combined.IndexBy(Stated).Skip(prior.Length).Select(static row => (Stated(row.item), row.index)));
                 FilePdf.SetCustomPages(combined);
                 return added;
             }).OnMainThread,

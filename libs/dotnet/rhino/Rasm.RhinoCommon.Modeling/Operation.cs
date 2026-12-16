@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
@@ -15,6 +16,24 @@ public interface IOperation<in TSubject, TShapes> : IOperation<TSubject> where T
     public IO<TShapes> Run(Conditions conditions, TSubject subject);
 
     IO<Shapes> IOperation<TSubject>.Shape(Conditions conditions, TSubject subject) => Run(conditions, subject).Map(static Shapes (made) => made);
+}
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public abstract record GeometryEdit<T> : IOperation<T, Shapes<T>> where T : GeometryBase {
+    public abstract Step<T> Stepped(Conditions conditions);
+
+    public IO<Shapes<T>> Run(Conditions conditions, T subject) => Apply(conditions, subject, this);
+
+    internal static IO<Shapes<T>> Apply(Conditions conditions, T subject, params Seq<GeometryEdit<T>> edits)
+        => IO.lift(() => edits.Map(edit => edit.Stepped(conditions)).Strict())
+            .Bind(steps => EditStage.Geometry<T>().Apply(subject, steps))
+            .Bind(edited => ReferenceEquals(edited, subject) ? Calls.Copied(subject) : IO.pure(edited))
+            .Map(static edited => new Shapes<T>(edited));
+}
+
+public sealed record Recipe<T>(params Seq<GeometryEdit<T>> Steps) : IOperation<T, Shapes<T>> where T : GeometryBase {
+    public IO<Shapes<T>> Run(Conditions conditions, T subject) => GeometryEdit<T>.Apply(conditions, subject, Steps);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

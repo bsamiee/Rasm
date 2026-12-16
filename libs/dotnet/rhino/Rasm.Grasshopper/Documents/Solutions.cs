@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Grasshopper2.Components.Standard;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
@@ -7,7 +8,6 @@ using Grasshopper2.Parameters.Special;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Documents;
 
@@ -42,31 +42,32 @@ public static class Solutions {
         => (from caller in cancelToken
             from source in use(() => CancellationTokenSource.CreateLinkedTokenSource(caller))
             let token = source.Token
-            from faults in atomIO(Seq<Error>())
+            from faults in IO.lift(static () => new ConcurrentQueue<Error>())
             from watched in HostEvent.Of<SolutionExceptionEventArgs>(handler => document.Solution.SolutionFaulted += handler, handler => document.Solution.SolutionFaulted -= handler)
-                .Subscribe(args => ignore(faults.Swap(errors => args.Solution.Token == token ? errors.Add(Error.New(args.Exception)) : errors)))
+                .Choose(args => Conversions.Present(args.Solution.Token == token, Error.New(args.Exception)))
+                .Subscribe(faults.Enqueue)
             from started in (document.State is DocumentState.Inert
                     ? IO.lift(() => document.Solution.StartWait(source, mode))
                     : IO.liftAsync(() => document.Solution.Start(source, mode)))
                 .Map(static solution => Optional(solution))
                 | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<Solution>.None))
-            from report in IO.lift(() => {
-                Seq<Error> errors = faults.Value;
-                Error stopped = caller.IsCancellationRequested ? Errors.Cancelled
-                    : Fault.Of(SolutionServer.EnableSolutions ? RhinoReason.Taken : RhinoReason.Declined, (document.Identity, mode));
-                return started.Match(
-                    Some: Fin<SolutionReport> (Solution solution) => solution switch {
-                        _ when solution.Token != token => Fault.Of(RhinoReason.Taken, solution.Id),
-                        _ when caller.IsCancellationRequested => Errors.Cancelled,
-                        { Phase: SolutionPhase.Cancelled } when errors.IsEmpty => stopped,
-                        { Phase: SolutionPhase.Completed } when errors.IsEmpty => SolutionReport.Of(solution),
-                        _ => SolutionReport.Of(solution).Valid.Match(
-                            Succ: _ => Fin.Fail<SolutionReport>(Error.Many(errors)),
-                            Fail: error => Fin.Fail<SolutionReport>(errors.IsEmpty ? error : Error.Many(errors.Add(error)))),
-                    },
-                    None: () => Fin.Fail<SolutionReport>(errors.IsEmpty ? stopped : Error.Many(errors.Add(stopped))));
-            })
+            from stopped in IO.lift(Error () => caller.IsCancellationRequested ? Errors.Cancelled
+                : Fault.Of(SolutionServer.EnableSolutions ? RhinoReason.Taken : RhinoReason.Declined, (document.Identity, mode)))
+            from report in IO.lift(Reported(started.ValueUnsafe(), [.. faults], stopped, caller.IsCancellationRequested, token))
             select report).Bracket();
+
+    private static Fin<SolutionReport> Reported(Solution? solution, Seq<Error> errors, Error stopped, bool cancelled, CancellationToken token) {
+        Error Combined(Error error) => errors.IsEmpty ? error : Error.Many(errors.Add(error));
+
+        return solution switch {
+            null => Combined(stopped),
+            _ when solution.Token != token => Fault.Of(RhinoReason.Taken, solution.Id),
+            _ when cancelled => Errors.Cancelled,
+            { Phase: SolutionPhase.Cancelled } when errors.IsEmpty => stopped,
+            { Phase: SolutionPhase.Completed } when errors.IsEmpty => SolutionReport.Of(solution),
+            _ => SolutionReport.Of(solution).Valid.Match<Fin<SolutionReport>>(Succ: _ => Error.Many(errors), Fail: error => Combined(error)),
+        };
+    }
 
     public static IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Document document, Map<string, ITree> inputs) {
         static Fin<Seq<(string Name, IParameter Parameter)>> Ports(IDocumentObject?[] members, Func<int, IParameter> parameter)

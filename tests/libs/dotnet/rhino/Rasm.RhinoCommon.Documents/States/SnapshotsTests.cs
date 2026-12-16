@@ -68,7 +68,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         SnapshotName name = SnapshotName.Validated("Plan").ThrowIfFail();
         SnapshotDefinition<int, Unit> client = PrecisionClient;
         StoreCodec<int> codec = DictionaryCodec.Info<int>();
-        Fin<Option<Stored<Either<EncodedBytes, int>>>> result = await RhinoHost.RunAsync(RhinoHost.Native(
+        Fin<Envelope<Stored<int>, Stored<EncodedBytes>>> result = await RhinoHost.RunAsync(RhinoHost.Native(
             from registered in client.Register
             from snapshot in NamedStates.Apply(doc, [new SnapshotState(StateName.Validated(name).ThrowIfFail(), Some(Seq(client.Client)))])
             from changed in Commits.Commit(doc, nameof(SnapshotEdit.ClientData),

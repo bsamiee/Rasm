@@ -8,7 +8,7 @@
 #include "data/handles/slot_map.hpp"
 #include "rhino/interactive/picks.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace rhino::interactive::picks {
 

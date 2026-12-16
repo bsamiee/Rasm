@@ -128,7 +128,7 @@ public static class PluginShell {
     internal static Fin<Type> Shared(Type host)
         => from id in Identified(host, None)
            from restorable in Fault.Unless(
-               GrasshopperIO.IO.RegisterRestorableType(host, id) || GrasshopperIO.IO.ResolveType(id) is { } held && GrasshopperIO.IO.TryGetIoId(held, out Guid kept) && kept == id,
+               GrasshopperIO.IO.RegisterRestorableType(host, id) || (GrasshopperIO.IO.ResolveType(id) is { } held && GrasshopperIO.IO.TryGetIoId(held, out Guid kept) && kept == id),
                RhinoReason.Taken,
                (host, id))
            select host;
@@ -139,9 +139,10 @@ public static class PluginShell {
            select host;
 
     private static Fin<Guid> Identified(Type host, Option<Guid> declared)
-        => from storable in Fault.Unless(GrasshopperIO.IO.ValidateIStorable(host, out string reason), RhinoReason.Invalid, (host, reason))
-           from id in GrasshopperIO.IO.TryGetIoId(host, out Guid stored) && declared.ForAll(wanted => wanted == stored) ? Fin.Succ(stored) : Fault.Of(RhinoReason.Mismatched, (host, declared))
-           select id;
+        => Fault.Unless(GrasshopperIO.IO.ValidateIStorable(host, out string reason), RhinoReason.Invalid, (host, reason))
+            .Bind<Guid>(_ => GrasshopperIO.IO.TryGetIoId(host, out Guid stored) && declared.ForAll(wanted => wanted == stored)
+                ? stored
+                : Fault.Of(RhinoReason.Mismatched, (host, declared)));
 
     private static Fin<Type> Formed(ObjectDefinition definition, Type host) {
         (int inputs, int outputs) = definition.Sides;

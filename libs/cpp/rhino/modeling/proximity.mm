@@ -10,13 +10,15 @@
 #include <limits>
 #include <optional>
 #include <ranges>
+#include <span>
 
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/records.h"
 
 namespace rhino::modeling {
 
@@ -41,18 +43,29 @@ auto build_tree(const ON_Object& geometry, values::Cancellation& cancellation) -
 // --- [CLOSEST_POINTS]
 
 auto mesh_location(const ON_Mesh& mesh, const rhino_mesh_location& location) -> std::expected<rhino_point, values::Rhino_error> {
-    const auto near = [](double value, double target) static { return std::abs(value - target) <= ON_SQRT_EPSILON; };
-    const auto& weights = location.weights;
+    const std::span weights{location.weights};
+    const double sum_error = std::abs(std::ranges::fold_left(weights, 0.0, std::plus{}) - 1.0);
+    const auto [minimum, maximum] = std::ranges::minmax(weights);
     return values::present(mesh.m_F.At(location.face), values::Rhino_error::failed)
         .and_then([&](const ON_MeshFace& facet) {
-            return values::require(facet.IsValid(mesh.VertexCount()) && std::ranges::all_of(weights, [](double weight) static { return weight >= -ON_SQRT_EPSILON && weight <= 1.0 + ON_SQRT_EPSILON; })
-                                       && near(std::ranges::fold_left(weights, 0.0, std::plus{}), 1.0) && (!facet.IsTriangle() || near(weights[3], 0.0)),
+            const bool triangle = facet.IsTriangle();
+            return values::require(facet.IsValid(mesh.VertexCount()) && minimum >= -ON_SQRT_EPSILON && maximum <= 1.0 + ON_SQRT_EPSILON
+                                       && sum_error <= ON_SQRT_EPSILON && (!triangle || std::abs(weights.back()) <= ON_SQRT_EPSILON),
                 values::Rhino_error::failed)
-                .transform([&] {
-                    return ON_3dPoint{std::ranges::fold_left(std::views::zip(weights, facet.vi), ON_3dVector::ZeroVector, [&mesh](ON_3dVector sum, const auto& corner) {
-                        const auto& [weight, vertex] = corner;
-                        return sum + weight * ON_3dVector{mesh.Vertex(vertex)};
-                    })};
+                .and_then([&] {
+                    // SetFacePoint evaluates single-precision vertices and demands exact bounds on each weight.
+                    const bool sdk_weights = minimum >= 0.0 && maximum <= 1.0 && sum_error <= ON_ZERO_TOLERANCE && (!triangle || std::fpclassify(weights.back()) == FP_ZERO);
+                    const auto evaluated = [&] {
+                        ON_MESH_POINT point;
+                        return values::require(point.SetFacePoint(&mesh, location.face, weights.data()), values::Rhino_error::failed).transform([&point] { return point.m_P; });
+                    };
+                    const auto interpolated = [&] -> std::expected<ON_3dPoint, values::Rhino_error> {
+                        return ON_3dPoint{std::ranges::fold_left(std::views::zip(weights, facet.vi), ON_3dVector::ZeroVector, [&mesh](ON_3dVector sum, const auto& corner) {
+                            const auto& [weight, vertex] = corner;
+                            return sum + weight * ON_3dVector{mesh.Vertex(vertex)};
+                        })};
+                    };
+                    return sdk_weights && !mesh.HasDoublePrecisionVertices() ? evaluated() : interpolated();
                 });
         })
         .and_then([](const ON_3dPoint& point) static { return values::require(point.IsValid(), values::Rhino_error::failed).transform([&point] { return std::bit_cast<rhino_point>(point); }); });

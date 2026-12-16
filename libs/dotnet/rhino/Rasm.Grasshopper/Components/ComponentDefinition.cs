@@ -23,17 +23,16 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
 
     private Option<Side> Expansion { get; init; }
 
-    public static ComponentDefinition Construct<T>(Guid id) where T : notnull
-        => new(id, static (T value) => Garden.Pear(value)) { Expansion = Side.Input };
+    public static ComponentDefinition Construct<T>(Guid id) where T : notnull => new(id, static (T value) => Garden.Pear(value)) { Expansion = Side.Input };
 
-    public static ComponentDefinition Deconstruct<T>(Guid id) where T : notnull
-        => new(id, static (Pear<T> value) => value.Item) { Expansion = Side.Output };
+    public static ComponentDefinition Deconstruct<T>(Guid id) where T : notnull => new(id, static (Pear<T> value) => value.Item) { Expansion = Side.Output };
 
-    private static readonly ConditionalWeakTable<ComponentDefinition, Lazy<Fin<PortSet>>> s_layouts = new();
+    private static readonly ConditionalWeakTable<ComponentDefinition, Lazy<Fin<PortSet>>> s_layouts = [];
 
-    internal Fin<PortSet> Layout => s_layouts.GetValue(this, static definition => new(() =>
-        Try.lift(() => PortSet.Of(definition.Solve, definition.Ports, definition.Expansion)).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Invalid, definition.Id, inner: error)))).Value;
+    internal Fin<PortSet> Layout
+        => s_layouts.GetValue(this, static definition => new(() =>
+            Try.lift(() => PortSet.Of(definition.Solve, definition.Ports, definition.Expansion)).Run()
+                .MapFail(error => Fault.Of(RhinoReason.Invalid, definition.Id, inner: error)))).Value;
 
     internal override (int Inputs, int Outputs) Sides
         => Layout.Map(static ports => (

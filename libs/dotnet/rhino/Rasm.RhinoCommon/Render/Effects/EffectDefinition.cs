@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Runtime.Versioning;
 using System.Text.Json.Serialization.Metadata;
@@ -12,6 +13,12 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Render.Effects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public interface IDefinesEffect<TState> where TState : notnull {
+    public static abstract EffectDefinition<TState> DefineEffect();
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record EffectDefinition<TState>(TState Default) where TState : notnull {
@@ -25,7 +32,11 @@ public sealed record EffectDefinition<TState>(TState Default) where TState : not
     public Func<TState, bool> CanSynchronize { get; init; } = static _ => true;
     public Seq<Func<RhinoDoc, StateSource<TState>, HostView.Section>> Sections { get; init; }
     public Option<HelpTopic> Help { get; init; }
-    public JsonTypeInfo<TState> Codec { get; init; } = DictionaryCodec.Info<TState>();
+    [field: MaybeNull]
+    public JsonTypeInfo<TState> Codec {
+        get => field ?? DictionaryCodec.Info<TState>();
+        init;
+    }
 }
 
 public sealed record EffectFrame<TPixels>(Rectangle Region, Size Extent, TPixels Read, TPixels Write) {

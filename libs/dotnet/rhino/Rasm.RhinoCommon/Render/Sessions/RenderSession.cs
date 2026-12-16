@@ -172,8 +172,7 @@ public sealed unsafe record RenderSession {
     private static IO<rhino_render_session> Row(rhino_render_session_request request)
         => IO.lift(() => Native.Value<rhino_render_session>(request.id, session => Called(request, session))).OnMainThread;
 
-    private static rhino_status Called(rhino_render_session_request request, rhino_render_session* session)
-        => HostNative.rhino_render_session_read(&request, session);
+    private static rhino_status Called(rhino_render_session_request request, rhino_render_session* session) => HostNative.rhino_render_session_read(&request, session);
 
     // --- [PLAYBACK]
 

@@ -1,6 +1,7 @@
 using Metal;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.UI.Editing.Values;
 using Rhino.DocObjects;
 using Rhino.UI;
 
@@ -126,8 +127,7 @@ public closed record Primitive {
         public bool Cells { get; init; }
         internal Option<(double Reach, double Length, double Strength)> Proximity { get; init; }
 
-        public Ruler Near(double reach, double length, double strength)
-            => this with { Proximity = (reach, length, strength) };
+        public Ruler Near(double reach, double length, double strength) => this with { Proximity = (reach, length, strength) };
 
         public bool Snaps { get; init; }
         public bool AlignedLabels { get; init; }
@@ -148,7 +148,7 @@ public closed record Primitive {
 
     public sealed record Label(Readout Readout, ScalarPoint At) : Primitive {
         public Seq<LabelPlace> Places { get; init; } = LabelPlace.On;
-        public Option<Rail> Path { get; init; }
+        public Option<Rail> Rail { get; init; }
         public Option<Vector3d> Along { get; init; }
         public int Priority { get; init; }
         public double Most { get; init; } = double.PositiveInfinity;
@@ -161,7 +161,21 @@ public closed record Primitive {
         public ScalarPoint At { get; init; } = ScalarPoint.Origin;
     }
 
-    public sealed record Inset(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Primitive;
+    public closed record Inset(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Primitive {
+        public Seq<LabelPlace> Places { get; init; }
+
+        public sealed record Model(ScalarPoint Center, Scalar Zoom, Scalar Radius) : Inset(Center, Zoom, Radius) {
+            public Option<Guid> Viewport { get; init; }
+            public Option<Guid> Mode { get; init; }
+            public Seq<Guid> Objects { get; init; }
+            public Option<Plane> Section { get; init; }
+            public Option<(ScalarPoint Edge, Scalar Minimum)> Fit { get; init; }
+        }
+
+        public sealed record Pixels(ScalarPoint Center, Scalar Zoom, Scalar Radius, DisplayImage.Pixels Picture, UnitPoint Sample) : Inset(Center, Zoom, Radius);
+
+        public sealed record Texture(ScalarPoint Center, Scalar Zoom, Scalar Radius, IMTLTexture Surface, UnitPoint Sample) : Inset(Center, Zoom, Radius);
+    }
 
     public sealed record Painting(Rasm.UI.View View, ScalarPoint At, Scalar Width) : Primitive;
 
@@ -194,7 +208,7 @@ public closed record Primitive {
             Sector { Plane: var plane, Outer: var outer, From: var from, To: var to, Origin: var origin }
                 => Seq(origin.IfNone(plane.Origin), ScalarPoint.Polar(plane, outer, from), ScalarPoint.Polar(plane, outer, to)),
             Label { At: var at } => [at],
-            Field field => Seq<ScalarPoint>(field.Plane.PointAt(field.Bounds.X.T0, field.Bounds.Y.T0), field.Plane.PointAt(field.Bounds.X.T1, field.Bounds.Y.T1)),
+            Field surface => Seq<ScalarPoint>(surface.Plane.PointAt(surface.Bounds.X.T0, surface.Bounds.Y.T0), surface.Plane.PointAt(surface.Bounds.X.T1, surface.Bounds.Y.T1)),
             Burst burst => [burst.At],
             Inset inset => [inset.Center],
             Painting { At: var at } => [at],

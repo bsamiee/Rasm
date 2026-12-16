@@ -31,19 +31,19 @@ TEST_CASE("Concurrent top-origin bands keep the nearest captured object at each 
     REQUIRE(camera.SetCameraUp(ON_3dVector::YAxis));
     REQUIRE(camera.SetFrustum(width / -2.0, width / 2.0, height / -2.0, height / 2.0, 1.0, 40.0));
     REQUIRE(camera.SetScreenPort(0, width, height, 0, 0, 1));
+
     struct Sample {
         unsigned column;
         unsigned row;
         double elevation;
         std::uint32_t id;
     };
+
     const auto split = GENERATE(1U, 4U, height - 1U);
     const std::array visible{Sample{2U, split - 1U, 4.0, 17U}, Sample{width - 1U, split, -1.0, 41U}};
     std::unique_ptr<rhino_depth_scene, decltype(&rhino_depth_scene_destroy)> scene{nullptr, rhino_depth_scene_destroy};
     {
-        const auto point = [](Sample sample) {
-            return ON_Point{ON_3dPoint{sample.column + 0.5 - width / 2.0, height / 2.0 - sample.row - 0.5, sample.elevation}};
-        };
+        const auto point = [](Sample sample) { return ON_Point{ON_3dPoint{sample.column + 0.5 - width / 2.0, height / 2.0 - sample.row - 0.5, sample.elevation}}; };
         const auto near_point = point(visible.front());
         const auto behind = point({visible.front().column, visible.front().row, -3.0, 23U});
         const auto bottom = point(visible.back());
@@ -83,9 +83,8 @@ TEST_CASE("Concurrent top-origin bands keep the nearest captured object at each 
         CHECK(std::ranges::count(depths, std::numeric_limits<double>::infinity()) == empty);
     }
     SECTION("An invalid band cannot erase either buffer") {
-        const auto [top, rows, count] = GENERATE_COPY(table<unsigned, unsigned, std::size_t>({
-            {0U, height, width * height - 1U}, {height - 1U, 2U, width * 2U}, {std::numeric_limits<unsigned>::max(), 1U, width}, {0U, 0U, 0U}
-        }));
+        const auto [top, rows, count] =
+            GENERATE_COPY(table<unsigned, unsigned, std::size_t>({{0U, height, width * height - 1U}, {height - 1U, 2U, width * 2U}, {std::numeric_limits<unsigned>::max(), 1U, width}, {0U, 0U, 0U}}));
         ids.fill(53U);
         depths.fill(-1.0);
         CHECK(rhino_depth_scene_render(scene.get(), top, rows, depths.data(), ids.data(), count) == rhino_status_invalid);

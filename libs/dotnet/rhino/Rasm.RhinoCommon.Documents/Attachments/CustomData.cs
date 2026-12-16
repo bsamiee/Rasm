@@ -1,3 +1,4 @@
+using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino.Collections;
@@ -14,19 +15,19 @@ public abstract class DefinedUserData<TState>(uint typeCode, DictionaryCodec<TSt
 
     // --- [STATE]
 
-    private readonly Atom<StoredRecord<TState>> _stored = Atom<StoredRecord<TState>>(new StoredRecord<TState>.Absent());
+    private readonly Atom<Envelope<TState, ArchivableDictionary>> _stored = Atom<Envelope<TState, ArchivableDictionary>>(new Envelope<TState, ArchivableDictionary>.Absent());
 
     public Option<TState> State => _stored.Value.Present;
 
     internal IO<Unit> Assign(TState state)
-        => _stored.SwapIO(held => held is StoredRecord<TState>.Newer ? held : new StoredRecord<TState>.Decoded(state))
-            .Bind(held => held is StoredRecord<TState>.Newer newer ? IO.fail<Unit>(codec.Refusal(newer.Raw)) : IO.pure(unit));
+        => _stored.SwapIO(held => held is Envelope<TState, ArchivableDictionary>.Newer ? held : new Envelope<TState, ArchivableDictionary>.Decoded(state))
+            .Bind(held => held is Envelope<TState, ArchivableDictionary>.Newer newer ? IO.fail<Unit>(codec.Refusal(newer.Raw)) : IO.pure(unit));
 
     // --- [CALLBACKS]
 
     public sealed override string Description => GetType().Name;
 
-    public sealed override bool ShouldWrite => _stored.Value is not StoredRecord<TState>.Absent;
+    public sealed override bool ShouldWrite => _stored.Value is not Envelope<TState, ArchivableDictionary>.Absent;
 
     protected sealed override bool Write(BinaryArchiveWriter archive)
         => Session.Run(IO.lift(() => codec.ToDictionary(_stored.Value))
@@ -47,7 +48,7 @@ public abstract class DefinedUserData<TState>(uint typeCode, DictionaryCodec<TSt
             from held in IO.lift(() => Conversions.Cast<DefinedUserData<TState>>(source, typeof(TState)))
             from dictionary in IO.lift(() => codec.ToDictionary(held._stored.Value))
             from copy in IO.lift(dictionary.Traverse(raw => codec.FromDictionary(raw.Clone())).As())
-            from stored in _stored.SwapIO(_ => copy.IfNone(static () => new StoredRecord<TState>.Absent()))
+            from stored in _stored.SwapIO(_ => copy.IfNone(static () => new Envelope<TState, ArchivableDictionary>.Absent()))
             select unit));
 }
 
@@ -79,8 +80,10 @@ public static class AttachedData {
             .Bind(_ => IO.lift(() => writer.WriteDictionary(dictionary)))
             .Bracket();
 
-    public static IO<StoredRecord<T>> Read<T>(BinaryArchiveReader reader, uint typeCode, DictionaryCodec<T> codec)
-        => use(IO.lift(() => Fault.Unless(reader.BeginRead3dmChunk(typeCode, out _, out _), RhinoReason.Declined, typeCode)), _ => Calls.Accepted(() => reader.EndRead3dmChunk(suppressPartiallyReadChunkWarning: true)))
+    public static IO<Envelope<T, ArchivableDictionary>> Read<T>(BinaryArchiveReader reader, uint typeCode, DictionaryCodec<T> codec)
+        => use(
+                IO.lift(() => Fault.Unless(reader.BeginRead3dmChunk(typeCode, out _, out _), RhinoReason.Declined, typeCode)),
+                _ => Calls.Accepted(() => reader.EndRead3dmChunk(suppressPartiallyReadChunkWarning: true)))
             .Bind(_ => IO.lift(reader.ReadDictionary))
             .Bind(dictionary => IO.lift(codec.FromDictionary(dictionary)))
             .Bracket();

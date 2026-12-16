@@ -37,7 +37,7 @@ public sealed record ScreenPath(params Seq<PathFigure> Figures) {
 public sealed record PathFigure(PointF Start, Seq<PathSegment> Segments, bool Closed = false) {
     internal Seq<rhino_path_segment> Rows
         => Seq(Start).Cons(Segments.Map(static segment => segment.Points)).Map((points, index) => {
-            rhino_path_segment row = new() { point_count = (uint)points.Count, starts = index == 0, closes = Closed && index == Segments.Count };
+            rhino_path_segment row = new() { point_count = (uint)points.Count, starts = index is 0, closes = Closed && index == Segments.Count };
             points.Map(static point => new Vector2d(point.X, point.Y)).AsSpan().CopyTo(row.points);
             return row;
         });
@@ -69,23 +69,50 @@ public closed record DisplayImage {
         public bool BottomUp { get; init; }
         public Option<int> RowBytes { get; init; }
 
-        internal Fin<int> Stride => Format.Stride(Size, RowBytes.Match(
+        public static Fin<Pixels> Of(SKImage image) {
+            DisplayPixelFormat format = toSeq(DisplayPixelFormat.Items).Find(held => held.Layout == image.ColorType).IfNone(DisplayPixelFormat.Rgba8);
+            SKImageInfo info = image.Info.WithColorType(format.Layout).WithAlphaType(SKAlphaType.Unpremul);
+            byte[] pixels = GC.AllocateUninitializedArray<byte>(checked((int)info.BytesSize64));
+            unsafe {
+                fixed (byte* start = pixels)
+                    return Fault.Unless(image.ReadPixels(info, (nint)start, info.RowBytes), RhinoReason.Declined, info)
+                        .Map(_ => new Pixels(pixels, new Size(info.Width, info.Height)) { Format = format });
+            }
+        }
+
+        public static Fin<Pixels> Of(Eto.Drawing.Bitmap bitmap) {
+            using Eto.Drawing.BitmapData rows = bitmap.Lock();
+            SKColorType layout = (rows.TranslateArgbToData(Eto.Drawing.Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888;
+            SKImageInfo info = new(bitmap.Width, bitmap.Height, layout, rows.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul);
+            using SKImage? image = rows.BytesPerPixel == layout.GetBytesPerPixel() && rows.ScanWidth >= info.RowBytes
+                ? SKImage.FromPixels(info, rows.Data, rows.ScanWidth) : null;
+            return Optional(image).Match<Fin<Pixels>>(Some: static held => Of(held), None: () => {
+                int[] colors = [.. rows.GetPixels().Select(static pixel => pixel.ToArgb())];
+                return new Pixels(System.Runtime.InteropServices.MemoryMarshal.AsBytes(colors.AsSpan()).ToArray(), new Size(bitmap.Width, bitmap.Height));
+            });
+        }
+
+        internal Fin<int> Stride
+            => Format.Stride(Size, RowBytes.Match(
             Some: static bytes => (nuint)bytes, None: () => (nuint)Size.Width * (nuint)Format.Layout.GetBytesPerPixel()), (nuint)Data.Length);
 
-        internal unsafe Fin<DisplayBitmap> Bitmap()
+        internal Fin<DisplayBitmap> Bitmap()
             => Stride.Bind(stride => Try.lift<DisplayBitmap>(() => {
                 SKImageInfo info = new(Size.Width, Size.Height, Format.Layout, SKAlphaType.Unpremul);
                 using System.Drawing.Bitmap bitmap = new(Size.Width, Size.Height, PixelFormat.Format32bppArgb);
                 BitmapData rows = bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, Size), ImageLockMode.WriteOnly, bitmap.PixelFormat);
                 bool copied;
                 try {
-                    fixed (byte* data = Data.Span) {
-                        using SKPixmap source = new(info, (nint)data, stride);
-                        copied = source.ReadPixels(info.WithColorType(SKColorType.Bgra8888), rows.Scan0, rows.Stride);
+                    unsafe {
+                        fixed (byte* data = Data.Span) {
+                            using SKPixmap source = new(info, (nint)data, stride);
+                            copied = source.ReadPixels(info.WithColorType(SKColorType.Bgra8888), rows.Scan0, rows.Stride);
+                        }
                     }
                 } finally {
                     bitmap.UnlockBits(rows);
                 }
+
                 return Fault.Unless(copied, RhinoReason.Declined, info).Map(_ => {
                     bitmap.RotateFlip(BottomUp ? RotateFlipType.RotateNoneFlipY : RotateFlipType.RotateNoneFlipNone);
                     return new DisplayBitmap(bitmap);

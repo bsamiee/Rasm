@@ -1,5 +1,6 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
@@ -7,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
 using Rhino.Display;
+using Rhino.DocObjects;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
@@ -30,10 +32,38 @@ public sealed partial class FrameStage {
     internal static bool Completes(DisplayPipeline pipeline) => pipeline.IsPrinting || pipeline.IsInViewCapture;
 }
 
+public readonly ref struct FrameStartContext {
+    private readonly Span<rhino_frame_fill> _fill;
+
+    internal unsafe FrameStartContext(rhino_frame_start frame) {
+        _fill = new Span<rhino_frame_fill>(frame.fill, 1);
+        Viewport = frame.viewport;
+        Document = frame.document;
+        Space = frame.page_space ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace;
+    }
+
+    public Guid Viewport { get; }
+    public uint Document { get; }
+    public ActiveSpace Space { get; }
+
+    public void SetFill(Color color) => SetFill(color, color, color, color);
+
+    public void SetFill(Color top, Color bottom) => SetFill(top, bottom, top, bottom);
+
+    public void SetFill(Color topLeft, Color bottomLeft, Color topRight, Color bottomRight)
+        => _fill[0] = new rhino_frame_fill {
+            top_left = Native.Argb(topLeft),
+            bottom_left = Native.Argb(bottomLeft),
+            top_right = Native.Argb(topRight),
+            bottom_right = Native.Argb(bottomRight),
+            set = true,
+        };
+}
+
 public closed record ConduitChannel {
     public sealed record Bounds(Func<CalculateBoundingBoxEventArgs, Option<BoundingBox>> Box, bool ZoomExtents = false) : ConduitChannel;
     public sealed record Culling(Func<CullObjectEventArgs, bool> Culled) : ConduitChannel;
-    public sealed record FrameStart(Action<InitFrameBufferEventArgs> Draw) : ConduitChannel;
+    public sealed record FrameStart(Action<FrameStartContext> Draw) : ConduitChannel;
     public sealed record BeforeObject(Func<DrawObjectEventArgs, bool> Draws) : ConduitChannel;
     public sealed record AfterObject(Action<DrawObjectEventArgs> Draw) : ConduitChannel;
     public sealed record Drawn(FrameStage Stage, Action<DrawEventArgs> Draw) : ConduitChannel;
@@ -43,7 +73,7 @@ public closed record ConduitChannel {
 
     // --- [HOSTS]
 
-    internal IO<Seq<DisplayConduit>> Hosted(ObjectScope scope, Func<RhinoViewport, bool> shows, IO<Unit> redrawn)
+    internal IO<Seq<DisplayConduit>> Hosted(ObjectScope scope, Func<Guid, uint, ActiveSpace, bool> contains, Func<RhinoViewport, bool> shows, IO<Unit> redrawn)
         => this switch {
             Bounds bounds => IO.pure(Seq<DisplayConduit>(bounds.ZoomExtents ? new ZoomExtentsConduit(bounds.Box) : new BoundsConduit(bounds.Box))),
             Culling culling => IO.pure(Seq<DisplayConduit>(new CullingConduit(scope.Selection is SelectionScope.Unselected
@@ -52,10 +82,7 @@ public closed record ConduitChannel {
             BeforeObject before => IO.pure(Seq<DisplayConduit>(new BeforeObjectConduit(scope.Selection is SelectionScope.Unselected
                 ? args => !scope.Accepts(args.RhinoObject) || before.Draws(args)
                 : before.Draws))),
-            FrameStart start => HostEvent.Of<InitFrameBufferEventArgs>(
-                    static handler => DisplayPipeline.InitFrameBuffer += handler, static handler => DisplayPipeline.InitFrameBuffer -= handler)
-                .Choose(args => Conversions.Present(shows(PipelineDefinition.Wrapped(Pipeline(args)).Viewport), args))
-                .Subscribe(start.Draw).Map(static _ => Seq<DisplayConduit>()),
+            FrameStart start => Starting(new FrameStartHandler(contains, start.Draw)),
             AfterObject after => IO.lift(() => (Holds: scope.Predicate, Frame: new FrameScope(shows))).Bind(held =>
                 HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.PreDrawObjects += handler, static handler => DisplayPipeline.PreDrawObjects -= handler)
                     .Subscribe(args => held.Frame.Open(args.Viewport))
@@ -71,8 +98,43 @@ public closed record ConduitChannel {
             Widget => IO.pure(Seq<DisplayConduit>()),
         };
 
+    private static unsafe IO<Seq<DisplayConduit>> Starting(FrameStartHandler held)
+        => IO.lift(static () => Native.Available).Bind(available => available
+            ? Native.Register(nameof(FrameStart), held, static (session, context, handle) =>
+                    HostNative.rhino_frame_start_add(session, new() { on = &Beginning, released = &Native.Released, context = context }, handle))
+                .Map(static _ => Seq<DisplayConduit>())
+            : HostEvent.Of<InitFrameBufferEventArgs>(
+                    static handler => DisplayPipeline.InitFrameBuffer += handler, static handler => DisplayPipeline.InitFrameBuffer -= handler)
+                .Subscribe(args => BeginManaged(held, args))
+                .Map(static _ => Seq<DisplayConduit>()));
+
+    private static unsafe void BeginManaged(FrameStartHandler held, InitFrameBufferEventArgs args) {
+        RhinoViewport viewport = PipelineDefinition.Wrapped(ManagedPipeline(args)).Viewport;
+        rhino_frame_fill fill = default;
+        held.Run(new FrameStartContext(new rhino_frame_start {
+            viewport = viewport.Id,
+            document = viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u,
+            page_space = viewport.ViewportType is ViewportType.PageViewMainViewport,
+            fill = &fill,
+        }));
+        Action<Color, Color, Color, Color>? paint = fill.set ? args.SetFill : null;
+        paint?.Invoke(Native.Argb(fill.top_left), Native.Argb(fill.bottom_left), Native.Argb(fill.top_right), Native.Argb(fill.bottom_right));
+    }
+
+    // The managed frame initialization event exposes fill setters. The SDK supplies the viewport through the native conduit on macOS.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pDisplayPipeline")]
-    private static extern ref nint Pipeline(InitFrameBufferEventArgs args);
+    private static extern ref nint ManagedPipeline(InitFrameBufferEventArgs args);
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe rhino_status Beginning(void* context, rhino_frame_start* frame)
+        => Native.Dispatch<FrameStartHandler>(context, held => {
+            held.Run(new FrameStartContext(*frame));
+            return rhino_status.done;
+        });
+
+    private sealed record FrameStartHandler(Func<Guid, uint, ActiveSpace, bool> Contains, Action<FrameStartContext> Draw) {
+        public void Run(FrameStartContext frame) => (Contains(frame.Viewport, frame.Document, frame.Space) ? Draw : null)?.Invoke(frame);
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -133,16 +195,14 @@ file sealed class PixelsConduit(ConduitChannel.Pixels channel) : DisplayConduit 
             .IfFail(static error => Session.Failed(error, nameof(PostProcessFrameBuffer)));
     }
 
-    private unsafe Fin<Unit> Copy(PostProcessFrameBufferEventArgs e, Size size, int stride) {
+    private Fin<Unit> Copy(PostProcessFrameBufferEventArgs e, Size size, int stride) {
         int length = stride * size.Height;
-        _frame = length > _frame.Length ? GC.AllocateUninitializedArray<byte>(length, pinned: true) : _frame;
-        fixed (byte* destination = _frame) {
-            return Fault.Unless(e.TryCopyFrameBuffer((nint)destination, channel.BottomUp ? -stride : stride, length, channel.Alpha), RhinoReason.Declined, size)
-                .Map(_ => {
-                    channel.Read(e.Viewport, new PixelView(size, stride, DisplayPixelFormat.Bgra8, _frame.AsSpan(0, length), channel.BottomUp));
-                    return unit;
-                });
-        }
+        _frame = length > _frame.Length ? GC.AllocateUninitializedArray<byte>(length) : _frame;
+        return Fault.Unless(e.TryCopyFrameBuffer(_frame, channel.BottomUp ? -stride : stride, channel.Alpha), RhinoReason.Declined, size)
+            .Map(_ => {
+                channel.Read(e.Viewport, new PixelView(size, stride, DisplayPixelFormat.Bgra8, _frame.AsSpan(0, length), channel.BottomUp));
+                return unit;
+            });
     }
 
     protected override void OnEnable(bool enable) => _frame = enable ? _frame : [];

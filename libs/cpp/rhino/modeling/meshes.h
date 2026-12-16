@@ -3,8 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/pixels.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,7 +24,8 @@ typedef enum rhino_mesh_edit_kind : uint32_t {
     rhino_mesh_edit_kind_split_edge,
     rhino_mesh_edit_kind_weld_edges,
     rhino_mesh_edit_kind_fill_attributes,
-    rhino_mesh_edit_kind_compute_curvature
+    rhino_mesh_edit_kind_compute_curvature,
+    rhino_mesh_edit_kind_unweld_vertices
 } rhino_mesh_edit_kind;
 
 typedef enum __attribute__((flag_enum)) rhino_mesh_attribute_flags : uint32_t {
@@ -84,6 +87,13 @@ typedef struct rhino_mesh_weld {
     size_t count;
 } rhino_mesh_weld;
 
+typedef struct rhino_mesh_vertex_unweld {
+    const int32_t* _Nullable vertices;
+    size_t count;
+    bool modifies_normals;
+    uint8_t reserved[7];
+} rhino_mesh_vertex_unweld;
+
 typedef struct rhino_mesh_fill {
     rhino_mesh_attribute_flags attributes;
     int32_t cached_texture_coordinates;
@@ -95,6 +105,7 @@ typedef union rhino_mesh_edit_data {
     int32_t face;
     rhino_mesh_edge_split split;
     rhino_mesh_weld weld;
+    rhino_mesh_vertex_unweld unweld;
     rhino_mesh_fill fill;
     bool uses_laplacian;
 } rhino_mesh_edit_data;

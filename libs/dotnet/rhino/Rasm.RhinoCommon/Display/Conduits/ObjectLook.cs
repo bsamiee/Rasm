@@ -24,7 +24,7 @@ public sealed record ObjectScope {
         get {
             FrozenSet<Guid> ids = Objects.ToFrozenSet();
             return found => (Geometry is ObjectType.AnyObject || (found.ObjectType & Geometry) is not ObjectType.None)
-                && (ids.Count == 0 || ids.Contains(found.Id)) && Accepts(found);
+                && (ids.Count is 0 || ids.Contains(found.Id)) && Accepts(found);
         }
     }
 
@@ -41,9 +41,7 @@ public sealed record ObjectLook(ObjectScope Scope, Seq<LookEffect> Effects) {
 
     // --- [ROWS]
 
-    internal unsafe delegate T Receiver<T>(rhino_object_look* rows, nuint count);
-
-    internal static unsafe T Rows<T>(Seq<ObjectLook> looks, Receiver<T> written) {
+    internal static unsafe T Rows<T>(Seq<ObjectLook> looks, Func<ReadOnlySpan<rhino_object_look>, T> written) {
         Guid[] objects = [.. looks.Bind(static look => look.Scope.Objects)];
         rhino_look_effect[] effects = [.. looks.Bind(static look => look.Effects).Map(static effect => effect.Row)];
         fixed (Guid* ids = objects)
@@ -61,8 +59,7 @@ public sealed record ObjectLook(ObjectScope Scope, Seq<LookEffect> Effects) {
                     effects = (rhino_look_effect*)firstEffect + at.Effect,
                     effect_count = (nuint)look.Effects.Count,
                 })];
-            fixed (rhino_object_look* pinned = rows)
-                return written(pinned, (nuint)rows.Length);
+            return written(rows);
         }
     }
 }

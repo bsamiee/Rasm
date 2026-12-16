@@ -132,7 +132,7 @@ public sealed record ViewportDrawing {
                     frame_rate = Conversions.Unset(FrameRate),
                     samples = Conversions.Unset(Samples),
                     flags = flags,
-                    downgrade = Conversions.Unset(Downgrades),
+                    downgrade = Downgrades.IfNone(noneValue: false),
                 };
                 return HostNative.rhino_viewport_settings_add(session, &settings, handle);
             }
@@ -189,8 +189,7 @@ public static class Viewports {
 
     // --- [RESOLUTION]
 
-    public static IO<ViewportRef> Resolve(RhinoDoc doc, ViewportTarget target)
-        => Scopes.Acquired(IO.lift(() => Found(doc, target).ToFin(Fault.Of(RhinoReason.Missing, target))));
+    public static IO<ViewportRef> Resolve(RhinoDoc doc, ViewportTarget target) => Scopes.Acquired(IO.lift(() => Found(doc, target).ToFin(Fault.Of(RhinoReason.Missing, target))));
 
     public static IO<Seq<ViewportRef>> Resolve(RhinoDoc doc, ViewportSet set)
         => set switch {

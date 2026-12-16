@@ -36,9 +36,10 @@ public sealed record Picking<T>(IO<Option<T>> One) where T : notnull {
     public Option<IO<Seq<T>>> Many { get; init; }
     public Option<(Nomen Nomen, IO<Seq<T>> Pick)> Related { get; init; }
 
-    internal IO<Seq<T>> Items => Many.IfNone(() => +Monad.recur(Seq<T>(), items => One.Map(found => found.Match(
-        Some: value => Next.Loop<Seq<T>, Seq<T>>(items.Add(value)),
-        None: () => Next.Done<Seq<T>, Seq<T>>(items)))));
+    internal IO<Seq<T>> Items
+        => Many.IfNone(() => +Monad.recur(Seq<T>(), items => One.Map(found => found.Match(
+            Some: value => Next.Loop<Seq<T>, Seq<T>>(items.Add(value)),
+            None: () => Next.Done<Seq<T>, Seq<T>>(items)))));
 }
 
 public sealed record ParameterModifier<T>(GrasshopperIO.Name Key, Nomen Nomen, IIcon Icon, Func<Tree<T>, IO<Tree<T>>> Apply) where T : notnull;

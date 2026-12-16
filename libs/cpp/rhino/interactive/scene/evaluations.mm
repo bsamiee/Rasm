@@ -24,9 +24,12 @@
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/interactive/scene/screens.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/enumerations.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 #include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::scene {

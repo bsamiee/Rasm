@@ -2,6 +2,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <boost/scope/scope_exit.hpp>
 #include <dispatch/data.h>
 #include <magic_enum/magic_enum_flags.hpp>
 #include <simd/packed.h>
@@ -9,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +21,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <variant>
 #include <vector>
 
 #include "graphics/shading/primitives.h"
@@ -26,8 +29,10 @@
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/interactive/scene/screens.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/geometry.hpp"
+#include "rhino/values/host.hpp"
 #include "rhino/viewport/frames.h"
 
 namespace rhino::interactive::scene {
@@ -75,21 +80,6 @@ struct Segment_span {
     double to;
     double world_from;
     double world_to;
-};
-
-struct Inset_setup {
-    ON_Viewport projection;
-    ON_3dPoint center;
-    ON_2dPoint point;
-    double radius;
-    std::reference_wrapper<const CRhinoViewport> source;
-    std::reference_wrapper<const CDisplayPipelineAttributes> attributes;
-    int side;
-};
-
-struct Inset_pixels {
-    const BYTE* bytes;
-    double scale;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -170,6 +160,130 @@ auto bind_bytes(id<MTLRenderCommandEncoder> encoder, Stage stage, std::span<cons
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
+
+struct Capture {
+    std::unique_ptr<CRhinoViewport> port{};
+    std::unique_ptr<CRhinoDisplayPipeline> pipeline{};
+    std::unique_ptr<CRhinoDib> bitmap{};
+    id<MTLTexture> texture{};
+    rhino_handle image{};
+    ON_SHA1_Hash projection{};
+    std::uint64_t definition{};
+    unsigned int changes{};
+    unsigned int frame{};
+
+    auto upload(id<MTLDevice> device, MTLPixelFormat format, int width, int height, NSUInteger stride, const void* bytes) -> id<MTLTexture> {
+        MTLTextureDescriptor* const description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:format
+                                                                                                     width:static_cast<NSUInteger>(width)
+                                                                                                    height:static_cast<NSUInteger>(height)
+                                                                                                 mipmapped:NO];
+        description.storageMode = MTLStorageModeShared;
+        description.usage = MTLTextureUsageShaderRead;
+        texture = [device newTextureWithDescriptor:description];
+        [texture replaceRegion:MTLRegionMake2D(0U, 0U, description.width, description.height) mipmapLevel:0U withBytes:bytes bytesPerRow:stride];
+        return texture;
+    }
+
+    auto pixels(id<MTLDevice> device, const viewport::Bitmap& picture, rhino_handle handle) -> id<MTLTexture> {
+        const auto format = [](CRhinoDisplayEngine::PixelFormat layout) static {
+            switch (layout) {
+            case CRhinoDisplayEngine::PixelFormat::RGBA32F:
+                return MTLPixelFormatRGBA32Float;
+            case CRhinoDisplayEngine::PixelFormat::RGBA16F:
+                return MTLPixelFormatRGBA16Float;
+            case CRhinoDisplayEngine::PixelFormat::RGBA8:
+                return MTLPixelFormatRGBA8Unorm;
+            case CRhinoDisplayEngine::PixelFormat::BGRA8:
+                return MTLPixelFormatBGRA8Unorm;
+            }
+        };
+        const auto load = [&] {
+            image = handle;
+            return upload(device, format(picture.format), picture.width, picture.height, static_cast<NSUInteger>(picture.row_stride), picture.pixels.data());
+        };
+        return image == handle && texture.device == device ? texture : load();
+    }
+
+    auto model(const Reader& reader, const rhino_inset& inset, CRhinoDisplayPipeline& parent, const ON_3dPoint& center, double scale, int side) -> id<MTLTexture> {
+        const ON_UUID target = std::bit_cast<ON_UUID>(inset.viewport);
+        const CRhinoViewport* const source = ON_UuidIsNil(target) ? parent.GetRhinoVP() : CRhinoViewport::FromViewportId(target);
+        const auto& current = reader.evaluation().frame;
+        const bool available = source && current && current->view.viewport && current->view.document && source->DocumentRuntimeSerialNumber() == current->view.document->RuntimeSerialNumber();
+        const auto framed = [&]() -> std::optional<ON_Viewport> {
+            ON_Viewport camera = ON_UuidIsNil(target) ? *current->view.viewport : source->VP();
+            const ON_3dVector offset = center - camera.CameraLocation();
+            const double depth = -(offset * camera.CameraZ());
+            const double ratio = camera.IsPerspectiveProjection() ? (depth > 0.0 ? camera.FrustumNear() / depth : 0.0) : 1.0;
+            const double x = ratio * (offset * camera.CameraX());
+            const double y = ratio * (offset * camera.CameraY());
+            const double half = 0.5 * side * ratio / scale;
+            double horizontal{};
+            double vertical{};
+            camera.GetViewScale(&horizontal, &vertical);
+            const double extent = half * std::abs(horizontal);
+            camera.UnlockFrustumSymmetry();
+            return ON_IsValidPositiveNumber(extent) && camera.SetFrustum(x - extent, x + extent, y - extent, y + extent, camera.FrustumNear(), camera.FrustumFar())
+                           && camera.SetScreenPort(0, side, side, 0)
+                       ? std::optional{camera}
+                       : std::nullopt;
+        };
+        const auto render = [&](const ON_Viewport& camera) -> id<MTLTexture> {
+            const ON_UUID mode = std::bit_cast<ON_UUID>(inset.mode);
+            const ON_UUID display = ON_UuidIsNil(mode) && !ON_UuidIsNil(target) ? source->View().m_display_mode_id : mode;
+            const auto* const attributes = ON_UuidIsNil(display) ? parent.DisplayAttrs() : CRhinoDisplayAttrsMgr::FindDisplayAttrs(display);
+            const auto hash = camera.ViewProjectionContentHash();
+            const bool same = pipeline && pipeline->ClonedFrom() == parent.RuntimeSerialNumber();
+            const auto* const channel = parent.ChannelAttrs();
+            const bool fresh = same && texture.device == parent.GetMetalDevice() && image == rhino_handle{} && projection == hash && definition == reader.list().defined
+                               && changes == source->ChangeCounter() && (frame == current->serial || (channel && !channel->m_bFramebufferCleared));
+            const auto draw = [&](const ObjectArray& objects) -> id<MTLTexture> {
+                CRhinoViewport& destination = port ? *port : *(port = std::make_unique<CRhinoViewport>());
+                destination.CopyFrom(*source, false, true);
+                const auto sectioned = [&] {
+                    const auto points = places_of(reader, inset.section);
+                    const ON_Plane plane{points.front(), ON_3dVector{points.back()}};
+                    ON_ClippingPlaneInfo clip;
+                    clip.m_plane_equation = plane.plane_equation;
+                    clip.m_plane_id = destination.ViewportId();
+                    clip.m_bEnabled = true;
+                    ON_3dmView section = destination.View();
+                    section.m_clipping_planes.Append(clip);
+                    destination.SetView(section);
+                    return plane.IsValid();
+                };
+                const auto raster = [&]() -> id<MTLTexture> {
+                    auto* const copy = same ? pipeline.get() : (pipeline = std::unique_ptr<CRhinoDisplayPipeline>{parent.ClonePipeline(destination)}).get();
+                    CRhinoDib& buffer = bitmap && bitmap->Width() == side ? *bitmap : *(bitmap = std::make_unique<CRhinoDib>(side, side, 32));
+                    CDisplayPipelineAttributes style{*attributes};
+                    style.m_bDisableConduits = true;
+                    const auto sample = [&]() -> const BYTE* {
+                        copy->SetCustomDrawList(objects);
+                        const auto restore = boost::scope::make_scope_exit([copy] noexcept { values::contain([copy] { copy->SetCustomDrawList(ObjectArray{}); }); });
+                        return copy->DrawToDib(buffer, side, side, style) ? buffer.FindDIBBits(CRhinoDib::ComponentOrders::BGRA) : nullptr;
+                    };
+                    const auto* const bytes = copy ? sample() : nullptr;
+                    const auto store = [&] {
+                        image = {};
+                        projection = hash;
+                        definition = reader.list().defined;
+                        changes = source->ChangeCounter();
+                        frame = current->serial;
+                        return upload(parent.GetMetalDevice(), MTLPixelFormatBGRA8Unorm, side, side, buffer.ScanWidth(), bytes);
+                    };
+                    return bytes ? store() : nil;
+                };
+                return (inset.section.count == 0U || sectioned()) && destination.SetVP(camera, BOOL32{1}, BOOL32{0}) ? raster() : nil;
+            };
+            const auto capture = [&]() -> id<MTLTexture> {
+                const auto objects = values::simple_array_of(
+                    slice(reader.rows().objects, inset.objects), [source](ON_UUID object) -> const CRhinoObject* { return CRhinoObject::FromId(source->DocumentRuntimeSerialNumber(), object); });
+                return objects && !std::ranges::contains(std::span{*objects}, nullptr) ? draw(*objects) : nil;
+            };
+            return !attributes ? nil : fresh ? texture : capture();
+        };
+        return available ? framed().transform(render).value_or(nil) : nil;
+    }
+};
 
 struct Shaders {
     id<MTLDevice> device;
@@ -332,80 +446,99 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, c
     });
 }
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
-    const auto setup = [&]() -> std::optional<Inset_setup> {
-        const double radius = evaluate(reader, inset.radius) * look.dpi;
-        const double zoom = evaluate(reader, inset.zoom);
-        const CRhinoViewport* const source = pipeline.GetRhinoVP();
-        const CDisplayPipelineAttributes* const attributes = pipeline.DisplayAttrs();
-        const bool valid = source != nullptr && attributes != nullptr && view.viewport && !pipeline.IsCloned() && zoom > 0.0 && radius >= 1.0 && std::isfinite(radius + zoom);
-        const auto framed = [&]() -> std::optional<Inset_setup> {
-            const ON_3dPoint center = pipeline.ModelTransform() * place_of(reader, inset.center);
-            const ON_2dPoint point{view.device * center};
-            const double half = radius / zoom;
-            const int side = ON_Round(2.0 * radius);
-            ON_Viewport projection = *view.viewport;
-            const bool zoomed = side >= 1 && projection.ZoomToScreenRect(ON_Round(point.x - half), ON_Round(point.y - half), ON_Round(point.x + half), ON_Round(point.y + half))
-                                && projection.SetFrustumAspect(1.0) && projection.SetScreenPort(0, side, side, 0);
-            return zoomed ? std::optional{Inset_setup{.projection = projection, .center = center, .point = point, .radius = radius, .source = *source, .attributes = *attributes, .side = side}}
-                          : std::nullopt;
+auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+    const id<MTLDevice> device = pipeline.GetMetalDevice();
+    const bool active = device != nil && pipeline.GetMetalRenderCommandEncoder() != nil && !pipeline.IsCloned() && look.opacity > 0.0;
+    const ON_2dPoint at = candidate.anchor.at;
+    const double radius = 0.5 * candidate.anchor.box.Diagonal().x;
+    const bool model = inset.texture == nullptr && inset.image == rhino_handle{};
+    const auto picture = inset.image == rhino_handle{}
+                             ? nullptr
+                             : state.viewport->drawings.find(inset.image).transform([](const auto& drawing) { return std::get_if<viewport::Bitmap>(&drawing.get()); }).value_or(nullptr);
+    const auto captured = [&]() -> Capture& {
+        auto& held = reader.cache(candidate.primitive).capture;
+        return held ? *held : *(held = std::shared_ptr<Capture>{new Capture{}, values::Release_on_main_thread<Capture>{}});
+    };
+    const ON_3dPoint center = pipeline.ModelTransform() * place_of(reader, inset.center);
+    double pixels{};
+    const bool measured = model && view.viewport && view.viewport->GetWorldToScreenScale(center, &pixels);
+    const double scale = measured ? pixels * candidate.zoom : 0.0;
+    const id<MTLTexture> image = !active                           ? nil
+                                 : inset.texture != nullptr        ? (__bridge id<MTLTexture>)inset.texture
+                                 : picture != nullptr              ? captured().pixels(device, *picture, inset.image)
+                                 : ON_IsValidPositiveNumber(scale) ? captured().model(reader, inset, pipeline, center, scale, ON_Round(2.0 * radius))
+                                                                   : nil;
+    const auto available = active && image.device == device ? std::optional{image} : std::nullopt;
+    std::ranges::for_each(available, [&](id<MTLTexture> surface) {
+        const bool flipped = model || (picture != nullptr && picture->bottom_up);
+        const double zoom = model ? 1.0 : candidate.zoom;
+        const double unit = model ? std::pow(10.0, std::floor(std::log10(radius / scale))) : 0.0;
+        const double length = unit * (5.0 * unit * scale <= radius ? 5.0 : 2.0 * unit * scale <= radius ? 2.0 : 1.0);
+        const double baseline = radius * 0.6;
+        const double width = look.width * look.dpi;
+        const double spread = look.halo_width * look.dpi;
+        const ON_Color ink = visible(look.ink) ? look.ink : look.stroke;
+        const ON_Color rim = visible(look.stroke) ? look.stroke : ink;
+        const Inset_uniforms uniforms{
+            .ink = rgba(ink),
+            .rim = rgba(rim),
+            .halo = rgba(look.halo),
+            .wash = rgba(visible(look.fill) ? look.fill : look.halo) * static_cast<float>(std::min(look.dpi / radius, 1.0)),
+            .center = model ? simd_float2{0.5F, 0.5F} : simd_float2{static_cast<float>(inset.sample.x), static_cast<float>(flipped ? 1.0 - inset.sample.y : inset.sample.y)},
+            .texel = {static_cast<float>(1.0 / (static_cast<double>(surface.width) * zoom)), static_cast<float>((flipped ? -1.0 : 1.0) / (static_cast<double>(surface.height) * zoom))},
+            .radius = static_cast<float>(radius),
+            .width = static_cast<float>(width),
+            .spread = static_cast<float>(spread),
+            .opacity = static_cast<float>(look.opacity),
+            .zoom = static_cast<float>(zoom),
+            .ruler = static_cast<float>(0.5 * length * scale),
+            .baseline = static_cast<float>(baseline),
+            .weight = static_cast<float>(look.dpi)
         };
-        return valid ? framed() : std::nullopt;
-    }();
-    std::ranges::for_each(setup, [&](const Inset_setup& target) {
-        CRhinoViewport port;
-        port.CopyFrom(target.source.get(), false, true);
-        CRhinoDib bitmap{target.side, target.side, 32};
-        const auto captured = [&]() -> std::optional<Inset_pixels> {
-            const std::unique_ptr<CRhinoDisplayPipeline> copy{port.SetVP(target.projection, BOOL32{1}, BOOL32{0}) ? pipeline.ClonePipeline(port) : nullptr};
-            double scale{};
-            const auto* const pixels = copy && copy->DrawToDib(bitmap, target.side, target.side, target.attributes.get()) ? bitmap.FindDIBBits(CRhinoDib::ComponentOrders::BGRA) : nullptr;
-            return pixels != nullptr && target.projection.GetWorldToScreenScale(target.center, &scale) && scale > 0.0 ? std::optional{Inset_pixels{.bytes = pixels, .scale = scale}} : std::nullopt;
-        }();
-        const auto labeled = captured.and_then([&](const Inset_pixels& sampled) -> std::optional<double> {
-            const double unit = std::pow(10.0, std::floor(std::log10(target.radius / sampled.scale)));
-            const double length = unit * (5.0 * unit * sampled.scale <= target.radius ? 5.0 : 2.0 * unit * sampled.scale <= target.radius ? 2.0 : 1.0);
-            const auto side_extent = static_cast<double>(target.side);
-            const Inset_uniforms uniforms{
-                .ink = rgba(with_opacity(look.ink, look.opacity)),
-                .bar_center = {0.5F, 0.8F},
-                .bar_half_width = static_cast<float>(0.5 * length * sampled.scale / side_extent),
-                .bar_half_thickness = static_cast<float>(look.dpi / side_extent)
+        const auto corner = [&](double across, double down) {
+            const simd_float2 xy = screen_of(view, at + ON_2dVector{across, down});
+            return Surface_vertex{.clip = {xy.x, xy.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(across), static_cast<float>(down)}};
+        };
+        const std::array corners{corner(-radius, -radius), corner(radius, -radius), corner(-radius, radius), corner(radius, radius)};
+        const auto leader = candidate.origin.and_then([&](ON_2dPoint origin) { return origin.DistanceTo(at) > radius && width > 0.0 ? std::optional{origin} : std::nullopt; });
+        std::ranges::for_each(leader, [&](ON_2dPoint origin) {
+            const ON_2dVector delta = origin - at;
+            const ON_2fPoint from{origin};
+            const ON_2fPoint to{at + radius * delta.UnitVector()};
+            const auto lead = [&](ON_Color color, double thickness) {
+                pipeline.Draw2dLine(from.x, from.y, to.x, to.y, with_opacity(color, look.opacity), static_cast<float>(thickness), RhinoDashStyle::Solid, false);
             };
-            const auto corner = [&](float across, float down) {
-                const simd_float2 xy = screen_of(view, target.point + target.radius * ON_2dVector{(2.0 * double{across}) - 1.0, (2.0 * double{down}) - 1.0});
-                return Surface_vertex{.clip = {xy.x, xy.y, 0.0F, 1.0F}, .world = {}, .plane = {across, down}};
-            };
-            const std::array corners{corner(0.0F, 0.0F), corner(1.0F, 0.0F), corner(0.0F, 1.0F), corner(1.0F, 1.0F)};
-            const auto pixels_wide = static_cast<NSUInteger>(target.side);
-            const bool drawn = render_pass_of(state, pipeline)
-                                   .and_then([&](const Render_pass& pass) -> std::optional<id<MTLRenderCommandEncoder>> {
-                                       MTLTextureDescriptor* const description = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
-                                                                                                                                    width:pixels_wide
-                                                                                                                                   height:pixels_wide
-                                                                                                                                mipmapped:NO];
-                                       description.storageMode = MTLStorageModeShared;
-                                       const id<MTLTexture> image = [pass.device newTextureWithDescriptor:description];
-                                       const Shaders& shaders = pass.shaders.get();
-                                       const auto encoded = image != nil ? pass.bound(shaders.project, shaders.magnified, MTLBlendFactorOneMinusSourceAlpha, shaders.depth_always) : std::nullopt;
-                                       std::ranges::for_each(encoded, [&](id<MTLRenderCommandEncoder> encoder) {
-                                           [image replaceRegion:MTLRegionMake2D(0U, 0U, pixels_wide, pixels_wide) mipmapLevel:0U withBytes:sampled.bytes bytesPerRow:bitmap.ScanWidth()];
-                                           [encoder setVertexBytes:corners.data() length:sizeof(corners) atIndex:0U];
-                                           [encoder setFragmentTexture:image atIndex:0U];
-                                           [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
-                                           [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0U vertexCount:corners.size()];
-                                       });
-                                       return encoded;
-                                   })
-                                   .has_value();
-            return drawn ? std::optional{length} : std::nullopt;
+            std::ranges::for_each(painted(look.halo, spread > 0.0 ? 1.0 : 0.0), [&](ON_Color color) { lead(color, width + 2.0 * spread); });
+            lead(rim, width);
         });
-        std::ranges::for_each(labeled, [&](double length) {
-            const ON_wString label = format(reader.rows(),
+        const auto ready = render_pass_of(state, pipeline).and_then([](const Render_pass& pass) {
+            const Shaders& shaders = pass.shaders.get();
+            return pass.bound(shaders.project, shaders.magnified, MTLBlendFactorOneMinusSourceAlpha, shaders.depth_always);
+        });
+        std::ranges::for_each(ready, [&](id<MTLRenderCommandEncoder> encoder) {
+            [encoder setVertexBytes:corners.data() length:sizeof(corners) atIndex:0U];
+            [encoder setFragmentTexture:surface atIndex:0U];
+            [encoder setFragmentBytes:&uniforms length:sizeof(uniforms) atIndex:0U];
+            [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0U vertexCount:corners.size()];
+        });
+        const auto labeled = ready && model && look.font_size > 0.0 ? std::optional{length} : std::nullopt;
+        std::ranges::for_each(labeled, [&](double distance) {
+            const ON_wString text = format(reader.rows(),
                 rhino_format{.factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = {}, .reserved = {}},
-                length,
+                distance,
                 view.document);
-            pipeline.DrawString(label.Array(), look.ink, target.point + ON_2dVector{0.0, (0.6 * target.radius) - (look.font_size * look.dpi)}, true, ON_Round(look.font_size * look.dpi));
+            const auto& style = look.row.get();
+            const Run run = measure(std::array{Word{.text = text, .font = style.font}}, reader.rows(), style, look.font_size, look.dpi);
+            const ON_2dPoint origin = at + ON_2dVector{-0.5 * (run.max.x + run.min.x), baseline - (3.0 * look.dpi) - run.max.y};
+            const Anchor anchor = anchor_of(run, origin, 0.0, style, look.dpi);
+            const bool fits = anchor.box.MaximumDistanceTo(ON_3dPoint{at}) < radius - spread - width;
+            std::ranges::for_each(std::span{&anchor, 1U}.first(fits ? 1UZ : 0UZ), [&](const Anchor& placed) {
+                Look caption = look;
+                caption.ink = ink;
+                caption.fill = look.halo;
+                caption.width = 0.0;
+                label(pipeline, run, placed, caption, false, std::nullopt);
+            });
         });
     });
 }

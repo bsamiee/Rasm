@@ -56,7 +56,7 @@ public closed record Notice {
             Number { Value: var value } => Transient(IO.lift(() => StatusBar.SetNumberPane(value))),
             Badge { Label: var label } => Transient(Scopes.Acquired(IO.lift(() => {
                 Eto.Forms.Application application = Eto.Forms.Application.Instance;
-                string prior = application.BadgeLabel ?? "";
+                string? prior = application.BadgeLabel;
                 application.BadgeLabel = label;
                 return (application, prior);
             }), static held => IO.lift(() => ignore(held.application.BadgeLabel = held.prior)).OnMainThread).Map(unit)),
@@ -73,11 +73,11 @@ public closed record Notice {
 
     private static IO<Unit> Message(string text) {
         IO<Unit> write = IO.lift(() => StatusBar.SetMessagePane(LocalText.Of(text).Local));
-        return Scopes.Acquired(s_messages.SwapIO(held => held.Cons(write)), _ =>
+        return Scopes.Acquired(s_messages.SwapIO(held => write.Cons(held)), _ =>
                    s_messages.SwapIO(held => held.Filter(message => !ReferenceEquals(message, write)))
                        .Bind(static held => held.Head.IfNone(() => IO.lift(StatusBar.ClearMessagePane)))
                        .OnMainThread)
-               >> write;
+               .Bind(_ => write);
     }
 
     private static IO<Unit> Toasted(Toast toast)
@@ -103,7 +103,7 @@ public closed record Notice {
         => from image in posted.Icon.Traverse(static icon => Icons.Frames(icon, IconSlot.Banner)).As()
            from banner in use(() => new Eto.Forms.Notification {
                Title = raised.Title,
-               Message = Conversions.Present(raised.Description).IfNone(raised.Message ?? ""),
+               Message = (Conversions.Present(raised.Description) | Optional(raised.Message)).ValueUnsafe(),
                UserData = Conversions.Unset(posted.Reveals.Map(static panel => panel.Identity.GUID.ToString("D", CultureInfo.InvariantCulture))),
                ContentImage = image.ValueUnsafe(),
            }, static notice => IO.lift(notice.Dispose).OnMainThread)

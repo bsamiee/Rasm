@@ -289,11 +289,17 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             }))),
             Unweld unweld => Step.Write<Mesh>(mesh => IO.lift(() => mesh.Unweld(unweld.Angle, unweld.ModifyNormals))),
             UnweldEdges unweld => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, unweld.Edges, (mesh, held) => mesh.UnweldEdge(held, unweld.ModifyNormals)),
-            UnweldVertices unweld => Step.At<Mesh>(ComponentIndexType.MeshTopologyVertex, unweld.Vertices, (mesh, held) => {
-                bool changed = !held.IsEmpty && UnweldAt(owner: null, Interop.NativeGeometryNonConstPointer(mesh), held.Count, [.. held], unweld.ModifyNormals);
+            UnweldVertices unweld when OperatingSystem.IsWindows() => Step.At<Mesh>(ComponentIndexType.MeshTopologyVertex, unweld.Vertices, (mesh, held) => {
+                bool changed = !held.IsEmpty && UnweldOnWindows(owner: null, Interop.NativeGeometryNonConstPointer(mesh), held.Count, [.. held], unweld.ModifyNormals);
                 GC.KeepAlive(mesh);
                 return changed;
             }),
+            UnweldVertices unweld => Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(ComponentIndexType.MeshTopologyVertex, unweld.Vertices).Bind(vertices => {
+                fixed (int* first = vertices.AsSpan())
+                    return Edited(mesh, rhino_mesh_edit_kind.unweld_vertices, new() {
+                        unweld = new() { vertices = first, count = (nuint)vertices.Count, modifies_normals = unweld.ModifyNormals },
+                    });
+            }))),
             CombineIdentical combine => Step.Write<Mesh>(mesh => IO.lift(() => ignore(mesh.Vertices.CombineIdentical(combine.IgnoreNormals, combine.IgnoreAttributes)))),
             Align { Vertices.IsEmpty: true } align => Counted(mesh => mesh.Vertices.Align(align.Distance, align.OnlyNaked, align.Average)),
             Align align => Step.At<Mesh>(ComponentIndexType.MeshVertex, align.Vertices, (mesh, held) => {
@@ -400,8 +406,9 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
 
     // --- [NATIVE]
 
+    // The pinned public RhinoCommon method routes vertex indices to edge unwelding.
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "RHC_RhinoUnWeldMeshVertexes")]
-    private static extern bool UnweldAt([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, nint mesh, int count, int[] vertices, bool modifyNormals);
+    private static extern bool UnweldOnWindows([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, nint mesh, int count, int[] vertices, bool modifyNormals);
 
     private static unsafe Fin<Mesh> Edited(Mesh mesh, rhino_mesh_edit_kind kind, rhino_mesh_edit_data data)
         => Native.Geometry<Mesh>(kind, made => {

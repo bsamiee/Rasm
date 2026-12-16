@@ -113,7 +113,7 @@ public:
 
 class Defined_drag final : public CRhinoGetXform {
 public:
-    static constexpr auto elevator = &Defined_drag::InElevatorMode;
+    static auto elevator_of(const CRhinoGetPoint& getter) -> std::optional<ON_Line>;
 
     static auto run(Subject& subject, std::uint32_t document, std::optional<const Settings&> pressed = std::nullopt) -> std::expected<Drag_result, values::Rhino_error>;
 
@@ -128,6 +128,8 @@ public:
     auto DynamicDraw(CRhinoDisplayPipeline& pipeline, const ON_3dPoint& point) -> void override;
 
 private:
+    static thread_local const Defined_drag* active_;
+
     struct Sampled {
         Pointer pointer;
         unsigned int viewport;

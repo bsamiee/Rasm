@@ -10,7 +10,7 @@
 #include <vector>
 
 #include "rhino/modeling/subds.h"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -26,22 +26,21 @@ TEST_CASE("Splitting a SubD edge at its midpoint reports just the new components
     const auto midpoint = edge.ControlNetCenterPoint();
     const auto index = std::bit_cast<rhino_component_index>(edge.ComponentIndex());
     const rhino_subd_component subject{.type = index.type, .id = index.index, .reversed = false, .reserved = {}};
-    const rhino_subd_edit edit{.kind = rhino_subd_edit_kind_split_edge, .reserved = 0U,
-        .parameters = {.point = std::bit_cast<rhino_point>(ON_3dPoint::UnsetPoint)}, .components = &subject, .count = 1U};
+    const rhino_subd_edit edit{
+        .kind = rhino_subd_edit_kind_split_edge, .reserved = 0U, .parameters = {.point = std::bit_cast<rhino_point>(ON_3dPoint::UnsetPoint)}, .components = &subject, .count = 1U
+    };
     ON_SimpleArray<ON_SubDComponentPtr> existing;
     subd.GetMarkedComponents(false, 0, true, true, true, existing);
     std::vector<ON_COMPONENT_INDEX> added;
     const rhino_rows receive{.context = &added, .receive = [](void* context, const void* rows, std::size_t count) {
-        static_cast<decltype(added)*>(context)->append_range(rhino::values::elements_of(static_cast<const rhino_component_index*>(rows), count).value()
-            | std::views::transform([](rhino_component_index row) static { return std::bit_cast<ON_COMPONENT_INDEX>(row); }));
-    }};
+                                 static_cast<decltype(added)*>(context)->append_range(rhino::values::elements_of(static_cast<const rhino_component_index*>(rows), count).value()
+                                                                                      | std::views::transform([](rhino_component_index row) static { return std::bit_cast<ON_COMPONENT_INDEX>(row); }));
+                             }};
     REQUIRE(rhino_subd_edit_apply(&subd, &edit, receive) == rhino_status_done);
     REQUIRE(added.size() == 2U);
     CHECK(selected.Mark());
     CHECK(std::ranges::none_of(existing, [](ON_SubDComponentPtr component) static { return component.Mark(); }));
-    std::ranges::for_each(added, [&](ON_COMPONENT_INDEX id) {
-        CHECK_FALSE(std::ranges::contains(existing, id, [](ON_SubDComponentPtr component) static { return component.ComponentIndex(); }));
-    });
+    std::ranges::for_each(added, [&](ON_COMPONENT_INDEX id) { CHECK_FALSE(std::ranges::contains(existing, id, [](ON_SubDComponentPtr component) static { return component.ComponentIndex(); })); });
     const auto vertex = std::ranges::find_if(added, [&](ON_COMPONENT_INDEX id) { return subd.VertexFromComponentIndex(id) != nullptr; });
     REQUIRE(vertex != added.end());
     CHECK_THAT(subd.VertexFromComponentIndex(*vertex)->ControlNetPoint().DistanceTo(midpoint), Catch::Matchers::WithinAbs(0.0, ON_ZERO_TOLERANCE));

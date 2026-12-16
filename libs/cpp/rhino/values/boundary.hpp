@@ -15,9 +15,9 @@
 #include <type_traits>
 #include <utility>
 
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/records.h"
 
 namespace rhino::values {
 

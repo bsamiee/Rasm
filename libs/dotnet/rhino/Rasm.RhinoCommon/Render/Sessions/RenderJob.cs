@@ -154,20 +154,17 @@ public sealed unsafe record RenderJob {
         => Material.Fold(Watched(doc, window, finished), (body, material) => material.Within(doc, body));
 
     private IO<T> Watched<T>(RhinoDoc doc, Option<Rectangle> window, Func<RenderSession, IO<T>> finished)
-        => (from watch in atomIO((Ended: HashSet<Guid>(), Moved: HashMap<Guid, Guid>()))
-            from turns in IO.lift(static () => new AsyncAutoResetEvent())
-            from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>()
-                .Within(ended => IO.lift(() => ignore(watch.Swap(held => (held.Ended.TryAdd(ended.Session), held.Moved)))) >> IO.lift(turns.Set))
-            from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>()
-                .Within(cloned => IO.lift(() => ignore(watch.Swap(held => (held.Ended, held.Moved.AddOrUpdate(cloned.From, cloned.To))))) >> IO.lift(turns.Set))
+        => (from watch in IO.lift(static () => new RenderObservations())
+            from ends in RenderingEvent.Events.Of<RenderingEvent.Finished>().Within(watch.Finished)
+            from clones in RenderingEvent.Events.Of<RenderingEvent.Cloned>().Within(watch.Cloned)
             from ended in (from listed in s_running.SwapIO(jobs => jobs.AddOrUpdate(doc.RuntimeSerialNumber, this))
                            from started in Renderer switch {
                                Renderer.Own { Engine: var engine } => EnginePipeline.Start(doc, engine, Start, Mode, Preview),
                                Renderer.Current => Launched(doc, Guid.Empty),
                                Renderer.Installed { PlugIn: var plugIn } => Launched(doc, plugIn),
                            }
-                           from ended in IO.env.Bind(scope => (Followed(watch, turns, started).Scoped(Some(scope))
-                               | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, turns, started))).Uninterrupted)
+                           from ended in IO.env.Bind(scope => (watch.Follow(started).Scoped(Some(scope))
+                               | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, started))).Uninterrupted)
                            select ended)
                 .Ensuring(s_running.SwapIO(jobs => jobs.Remove(doc.RuntimeSerialNumber)).Map(static _ => unit))
             from session in RenderSession.Find(ended).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, ended))))
@@ -180,19 +177,29 @@ public sealed unsafe record RenderJob {
                            select result).Ensuring(when(Closes, session.Close).As())
             select value).Bracket();
 
-    private static IO<Guid> Followed(Atom<(HashSet<Guid> Ended, HashMap<Guid, Guid> Moved)> watch, AsyncAutoResetEvent turns, Guid session)
-        => IO.lift(() => Traced(watch.Value, session))
-            .Bind(found => found.IsSome ? IO.pure(found) : Session.Waited(token => turns.WaitAsync(token).ToUnit()).Map(_ => found))
-            .RepeatUntil(static found => found.IsSome)
-            .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, session))));
+    private sealed class RenderObservations {
+        private readonly Atom<(HashSet<Guid> Ended, HashMap<Guid, Guid> Moved)> _changes = Atom((HashSet<Guid>(), HashMap<Guid, Guid>()));
+        private readonly AsyncAutoResetEvent _turns = new();
 
-    private static Option<Guid> Traced((HashSet<Guid> Ended, HashMap<Guid, Guid> Moved) watch, Guid session)
-        => watch.Moved.Find(session).Match(Some: moved => Traced(watch, moved), None: () => Conversions.Present(watch.Ended.Contains(session), session));
+        internal IO<Unit> Finished(RenderingEvent.Finished ended) => _changes.SwapIO(held => (held.Ended.TryAdd(ended.Session), held.Moved)).Bind(_ => IO.lift(_turns.Set));
 
-    private static IO<Guid> Stopped(Atom<(HashSet<Guid> Ended, HashMap<Guid, Guid> Moved)> watch, AsyncAutoResetEvent turns, Guid session)
+        internal IO<Unit> Cloned(RenderingEvent.Cloned cloned)
+            => _changes.SwapIO(held => (held.Ended, held.Moved.AddOrUpdate(cloned.From, cloned.To))).Bind(_ => IO.lift(_turns.Set));
+
+        internal IO<Guid> Follow(Guid session)
+            => _changes.ValueIO.Map(held => Traced(held, session))
+                .Bind(found => found.IsSome ? IO.pure(found) : Session.Waited(token => _turns.WaitAsync(token).ToUnit()).Map(_ => found))
+                .RepeatUntil(static found => found.IsSome)
+                .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, session))));
+
+        private static Option<Guid> Traced((HashSet<Guid> Ended, HashMap<Guid, Guid> Moved) watch, Guid session)
+            => watch.Moved.Find(session).Match(Some: moved => Traced(watch, moved), None: () => Conversions.Present(watch.Ended.Contains(session), session));
+    }
+
+    private static IO<Guid> Stopped(RenderObservations watch, Guid session)
         => (from found in RenderSession.Find(session)
             from stopped in found.Traverse(static held => held.Stop).As()
-            from ended in Followed(watch, turns, session)
+            from ended in watch.Follow(session)
             from last in RenderSession.Find(ended)
             from closed in last.Traverse(static held => held.Close).As()
             select unit) >> IO.fail<Guid>(Errors.Cancelled);

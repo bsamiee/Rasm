@@ -19,9 +19,10 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace rhino::interactive::scene {
 
@@ -507,6 +508,7 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
         built.hatch = built.fill && stated.hatch_pitch > 0.0 ? hatch_pattern() : nullptr;
         built.bounds = extent_of(reader, primitive, built);
         built.marks = std::move(held.marks);
+        built.capture = as<rhino_inset>(stated) ? std::move(held.capture) : nullptr;
         built.key = key;
         held = std::move(built);
         return held;

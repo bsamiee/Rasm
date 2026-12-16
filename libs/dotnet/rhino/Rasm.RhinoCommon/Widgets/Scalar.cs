@@ -113,7 +113,8 @@ public closed record Scalar {
             rhino_operation_kind.sine => left * double.Sin(right),
             rhino_operation_kind.arctangent => double.Atan2(left, right),
             rhino_operation_kind.constant or rhino_operation_kind.component or rhino_operation_kind.initial or rhino_operation_kind.requested
-                or rhino_operation_kind.screen or rhino_operation_kind.placed or rhino_operation_kind.point_at or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier
+                or rhino_operation_kind.screen or rhino_operation_kind.placed or rhino_operation_kind.point_at
+                    or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier
                 or rhino_operation_kind.point_size => None,
         };
 
@@ -162,7 +163,8 @@ public closed record Scalar {
             Pane pane => scope.Control(pane.Owner, pane.Control, pane.At)[pane.Axis],
             Placed { Of: var part, Axis: var axis } => scope.Placed(part, axis),
             PointAt { Of: var part } => scope.PointAt(part),
-            State { Of: var part } => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state)).Fold(0d, static (held, state) => double.Max(held, (double)state.Lowered)),
+            State { Of: var part } => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state))
+                .Fold(0d, static (held, state) => double.Max(held, (double)state.Lowered)),
             Seen { Of: var part } => scope.Seen(part),
             Applied { Operation: var operation, Left: var left, Right: var right } => Evaluated(operation, left.Value(scope), right.Value(scope)).IfNone(double.NaN),
             Uniform { Kind: rhino_operation_kind.point_size } => scope.PointSize,
@@ -207,7 +209,8 @@ public sealed record ScalarPoint(Scalar X, Scalar Y, Scalar Z) {
     public Point3d Value(ScalarScope scope) => new(X.Value(scope), Y.Value(scope), Z.Value(scope));
 }
 
-public sealed record ScalarScope(Func<Bound, int, double> Component, Func<WidgetPart, int, double> Placed, Func<WidgetPart, WidgetStyleState, bool> In, KeyModifiers Held, double PointSize) {
+public sealed record ScalarScope(Func<Bound, int, double> Component, Func<WidgetPart, int, double> Placed,
+    Func<WidgetPart, WidgetStyleState, bool> In, KeyModifiers Held, double PointSize) {
     public Func<Key, Key, UnitPoint, Point3d> Control { get; init; } = static (_, _, _) => Point3d.Unset;
     public Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;
 
@@ -271,7 +274,7 @@ internal sealed record BoundComponents<T>(
     private static readonly (Scale Scale, ReadoutFormat Format) s_turn = Stated((Scale.Angle with { Step = 0d }).Within(0d, double.Tau));
     private static readonly (Scale Scale, ReadoutFormat Format) s_beyond = Stated(Scale.Percent.Within(-1d, 2d) with { Usual = Some((0d, 1d)) });
 
-    private static (Scale Scale, ReadoutFormat Format) Stated(Scale scale) => (scale, scale.Dimension);
+    private static (Scale Scale, ReadoutFormat Format) Stated(Scale scale) => (scale, scale.Notation);
 
     internal static Option<BoundComponents<T>> Typed { get; } = Chosen();
 
@@ -279,12 +282,17 @@ internal sealed record BoundComponents<T>(
         => typeof(T) switch {
             var flag when flag == typeof(bool) => Indexed,
             { IsEnum: true } => Indexed,
-            var span when span == typeof(Interval) => Spaced(2, static value => value is Interval held ? Seq(held.T0, held.T1) : [], static values => new Interval(values[0], values[1])),
-            var point when point == typeof(Point3d) => Spaced(3, static value => value is Point3d held ? Seq(held.X, held.Y, held.Z) : [], static values => new Point3d(values[0], values[1], values[2])),
-            var vector when vector == typeof(Vector3d) => Spaced(3, static value => value is Vector3d held ? Seq(held.X, held.Y, held.Z) : [], static values => new Vector3d(values[0], values[1], values[2])),
+            var span when span == typeof(Interval) => Spaced(2, static value => value is Interval held
+                ? Seq(held.T0, held.T1) : [], static values => new Interval(values[0], values[1])),
+            var point when point == typeof(Point3d) => Spaced(3, static value => value is Point3d held
+                ? Seq(held.X, held.Y, held.Z) : [], static values => new Point3d(values[0], values[1], values[2])),
+            var vector when vector == typeof(Vector3d) => Spaced(3, static value => value is Vector3d held
+                ? Seq(held.X, held.Y, held.Z) : [], static values => new Vector3d(values[0], values[1], values[2])),
             var plane when plane == typeof(Plane) => Spaced(9,
-                static value => value is Plane held ? Seq(held.Origin.X, held.Origin.Y, held.Origin.Z, held.XAxis.X, held.XAxis.Y, held.XAxis.Z, held.YAxis.X, held.YAxis.Y, held.YAxis.Z) : [],
-                static values => new Plane(new Point3d(values[0], values[1], values[2]), new Vector3d(values[3], values[4], values[5]), new Vector3d(values[6], values[7], values[8]))),
+                static value => value is Plane held ? Seq(held.Origin.X, held.Origin.Y, held.Origin.Z,
+                    held.XAxis.X, held.XAxis.Y, held.XAxis.Z, held.YAxis.X, held.YAxis.Y, held.YAxis.Z) : [],
+                static values => new Plane(new Point3d(values[0], values[1], values[2]),
+                    new Vector3d(values[3], values[4], values[5]), new Vector3d(values[6], values[7], values[8]))),
             var color when color == typeof(Unicolour) => Some(new BoundComponents<T>(4,
                 static (_, value) => value is Unicolour held ? Seq(double.DegreesToRadians(held.Hsb.H), held.Hsb.S, held.Hsb.B, held.Alpha.A) : [],
                 static (_, _, values) => (T)(object)new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(values[0]), values[1], values[2], values[3]),
@@ -331,7 +339,8 @@ internal sealed record BoundComponents<T>(
         };
 
     private static Seq<double> Index(Seq<T> items, T value)
-        => items.Map(static (item, index) => (Item: item, Index: (double)index)).Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => row.Index).ToSeq();
+        => items.Map(static (item, index) => (Item: item, Index: (double)index))
+            .Find(row => EqualityComparer<T>.Default.Equals(row.Item, value)).Map(static row => row.Index).ToSeq();
 
     private static Fin<T> Picked(Seq<T> items, Seq<double> values)
         => items.At((int)double.Round(values[0], MidpointRounding.ToEven)).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
@@ -360,7 +369,8 @@ internal sealed record BoundComponents<T>(
 
     internal override Fin<Seq<ComponentRow>> Rows(Bound bound)
         => bound is Bound<T> typed
-            ? Fin.Succ(Shapes(typed).Map((shape, index) => new ComponentRow(shape.Scale, shape.Format, typed.Default.Bind(rest => Split(typed.Domain, rest).At(index)), typed.Settable)).Strict())
+            ? Shapes(typed).Map((shape, index) => new ComponentRow(shape.Scale, shape.Format,
+                typed.Default.Bind(rest => Split(typed.Domain, rest).At(index)), typed.Settable)).Strict()
             : Fault.Of(RhinoReason.Mismatched, (bound.GetType(), typeof(Bound<T>)));
 
     internal override Seq<double> Values(Bound bound)

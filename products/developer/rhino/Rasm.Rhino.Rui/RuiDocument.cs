@@ -67,8 +67,8 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
     public Guid ToolbarId(ToolbarDefinition toolbar, HostPlatforms scope)
         => scope == toolbar.Presentation.Platforms ? toolbar.Id(Id) : Uuid.NewNameBased(toolbar.Id(Id), scope.Key);
 
-    public Fin<Guid> MacroId(Option<Macro> macro, Presentation presentation)
-        => macro.Traverse(static held => held.Text).As().Map(script => Uuid.NewNameBased(Id, $"macro_item/{presentation.Name}/{script.IfNone("")}"));
+    public Fin<(Guid Id, Option<string> Text)> Script(Option<Macro> macro, Presentation presentation)
+        => macro.Traverse(static held => held.Text).As().Map(text => (Uuid.NewNameBased(Id, $"macro_item/{presentation.Name}/{text.IfNone("")}"), text));
 
     public Guid IconId(IconResource icon)
         => icon switch {
@@ -80,7 +80,8 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
 
     private static readonly Seq<string> s_ignored = ["mac", "win", "linux"];
 
-    private static readonly XmlWriterSettings s_settings = new() { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true, Async = true };
+    private static readonly XmlWriterSettings s_settings =
+        new() { Encoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), OmitXmlDeclaration = true, Indent = true, Async = true };
 
     private static readonly Seq<(Type Contract, Func<object?, Option<PlugInDefinition>> Read)> s_definitions = [
         Defining<PlugInDefinition>(static definition => definition),
@@ -92,12 +93,14 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
 
     public static IO<Unit> Write(FilePath plugIn, FilePath rui)
         => from named in IO.lift(() => Fault.Unless(
-               !s_ignored.Exists(suffix => Path.GetFileNameWithoutExtension(plugIn.To()).EndsWith(suffix, StringComparison.OrdinalIgnoreCase)), RuiReason.Ignored, Path.GetFileName(plugIn.To())))
+               !s_ignored.Exists(suffix
+                   => Path.GetFileNameWithoutExtension(plugIn.To()).EndsWith(suffix, StringComparison.OrdinalIgnoreCase)), RuiReason.Ignored, Path.GetFileName(plugIn.To())))
            from loaded in IO.lift(() => Loaded(plugIn))
            from document in IO.lift(loaded.Definition.Bind(static definition => definition.Toolbars.Map(declared => (Declared: declared, definition.Commands)))
                .Traverse(held => Of(loaded.PlugIn, held.Declared, held.Commands)).As())
            from written in document
-               .Map(held => FilePublication.Write(rui, stream => use(() => XmlWriter.Create(stream, s_settings)).Bind(writer => IO.liftAsync(env => held.SaveAsync(writer, env.Token).ToUnit())).Bracket()))
+               .Map(held => FilePublication.Write(rui, stream
+                   => use(() => XmlWriter.Create(stream, s_settings)).Bind(writer => IO.liftAsync(env => held.SaveAsync(writer, env.Token).ToUnit())).Bracket()))
                .IfNone(() => IO.lift(() => File.Delete(rui.To())).Catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(unit)))
            select written;
 
@@ -118,7 +121,8 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
             from getter in type.GetInterfaceMap(row.Contract).TargetMethods
             select (Getter: getter, row.Read)).DistinctBy(static held => (held.Getter.DeclaringType, held.Getter.MetadataToken)).ToArray() switch {
                 [] => Option<PlugInDefinition>.None,
-                [var only] => only.Read(only.Getter.Invoke(obj: null, parameters: null)).ToFin(Fault.Of(RuiReason.Unloadable, only.Getter.DeclaringType)).Map(static definition => Some(definition)),
+                [var only] => only.Read(only.Getter.Invoke(obj: null, parameters: null)).ToFin(Fault.Of(RuiReason.Unloadable, only.Getter.DeclaringType)).Map(static definition
+                    => Some(definition)),
                 var getters => Fault.Of(RuiReason.Ambiguous, toSeq(getters).Map(static held => held.Getter.DeclaringType?.FullName)),
             };
 
@@ -134,12 +138,16 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
            let copies = toSeq(tabs.GroupBy(tab => document.ToolbarId(tab.Toolbar, tab.Scope)).SelectMany(static held =>
                held.DistinctBy(static tab => tab.Id).Skip(1).Select(tab => (Tab: tab.Id, Copy: Uuid.NewNameBased(held.Key, tab.Id.ToString("D")), tab.Toolbar, tab.Scope))))
            let copied = toHashMap(copies.Map(static held => (held.Tab, held.Copy)))
-           let toolbars = Reached(declared.Toolbars.Map(static toolbar => (Toolbar: toolbar, Scope: toolbar.Presentation.Platforms)) + tabs.Map(static tab => (tab.Toolbar, tab.Scope)))
-           let macros = Macros(toolbars.Bind(static held => held.Toolbar.Groups) + declared.Extensions.Bind(static extension => extension.Groups) + declared.Menus.Bind(static menu => menu.Groups))
-           let icons = toSeq((toolbars.Choose(held => held.Toolbar.Presentation.Icon || document.DefaultIcon) + macros.Choose(static held => held.Presentation.Icon)).DistinctBy(document.IconId))
+           let toolbars = Reached(declared.Toolbars.Map(static toolbar
+               => (Toolbar: toolbar, Scope: toolbar.Presentation.Platforms)) + tabs.Map(static tab => (tab.Toolbar, tab.Scope)))
+           let macros = Macros(toolbars.Bind(static held => held.Toolbar.Groups) + declared.Extensions.Bind(static extension
+               => extension.Groups) + declared.Menus.Bind(static menu => menu.Groups))
+           let icons = toSeq((toolbars.Choose(held => held.Toolbar.Presentation.Icon || document.DefaultIcon) + macros.Choose(static held
+               => held.Presentation.Icon)).DistinctBy(document.IconId))
            from elements in (
                    icons.Traverse(icon => ToolbarElements.Icon(document, icon)).As(),
-                   (toolbars.Map(held => (Id: document.ToolbarId(held.Toolbar, held.Scope), held.Toolbar, held.Scope)) + copies.Map(static held => (Id: held.Copy, held.Toolbar, held.Scope)))
+                   (toolbars.Map(held => (Id: document.ToolbarId(held.Toolbar, held.Scope), held.Toolbar, held.Scope)) + copies.Map(static held
+                       => (Id: held.Copy, held.Toolbar, held.Scope)))
                        .Traverse(held => ToolbarElements.Toolbar(document, held.Id, held.Toolbar, held.Scope)).As().Bind(Unique),
                    Unique(containers.Map(held => ToolbarElements.Container(document, held.Container, held.Tabs, copied))),
                    macros.Traverse(held => MenuElements.MacroItem(document, held.Macro, held.Presentation)).As().Bind(Unique),
@@ -159,10 +167,11 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
                new XElement("bitmaps")));
 
     private static Fin<Seq<XElement>> Unique(Seq<XElement> elements)
-        => toSeq(elements.GroupBy(static element => element.Attribute("guid")?.Value, StringComparer.Ordinal)).Traverse(static held => held.Distinct<XElement>(XNode.EqualityComparer).ToArray() switch {
-            [var only] => (Fin<XElement>)only,
-            var repeated => Fault.Of(RuiReason.Repeated, repeated[0].Elements("text").First().Value),
-        }).As();
+        => toSeq(elements.GroupBy(static element => element.Attribute("guid")?.Value, StringComparer.Ordinal)).Traverse(static held
+            => held.Distinct<XElement>(XNode.EqualityComparer).ToArray() switch {
+                [var only] => (Fin<XElement>)only,
+                var repeated => Fault.Of(RuiReason.Repeated, repeated[0].Elements("text").First().Value),
+            }).As();
 
     // --- [REACH]
 

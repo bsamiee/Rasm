@@ -53,11 +53,8 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
             Scopes.Acquired(Calls.Many(getter.Objects, minimum: Minimum.IfNone(0))).Scoped(Some(scope)).Bind(answered)));
 
     internal IO<T> Selected<T>(RhinoDoc doc, Asked<T> asked, Func<GetObject, IO<T>> selected)
-        => from range in IO.lift(Counts)
-           from selection in asked.Run(doc, static () => new GetObject(),
-               (getter, _) => Read(getter, range),
-               getter => [new Route<T>(GetResult.Object, selected(getter))])
-           select selection;
+        => IO.lift(Counts).Bind(range => asked.Run(doc, static () => new GetObject(),
+            (getter, _) => Read(getter, range), getter => [new Route<T>(GetResult.Object, selected(getter))]));
 
     private Fin<(int Minimum, int Maximum)> Counts {
         get {
@@ -99,7 +96,8 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
         getter.AcceptEnterWhenDone(End is SelectionEnd.OnEnter);
         Filter.Iter(getter.SetCustomGeometryFilter);
         Conversions.Present(PreSelect.IsSome || IgnoreUnacceptablePreselectedObjects.IsSome, unit)
-            .Iter(_ => getter.EnablePreSelect(PreSelect.IfNone(true), IgnoreUnacceptablePreselectedObjects.IfNone(true)));
+            .Iter(_ => getter.EnablePreSelect(
+                enable: PreSelect.IfNone(noneValue: true), ignoreUnacceptablePreselectedObjects: IgnoreUnacceptablePreselectedObjects.IfNone(noneValue: true)));
         PostSelect.Iter(getter.EnablePostSelect);
         OneByOnePostSelect.Iter(held => getter.OneByOnePostSelect = held);
         DeselectAllBeforePostSelect.Iter(held => getter.DeselectAllBeforePostSelect = held);
@@ -112,7 +110,7 @@ public sealed record ObjectRequest(ObjectType Geometry) : Request<Seq<ObjRef>> {
         ProxyBrepFromSubD.Iter(held => getter.ProxyBrepFromSubD = held);
         AlreadySelectedObjectSelect.Iter(held => getter.AlreadySelectedObjectSelect = held);
         ChooseOneQuestion.Iter(held => getter.ChooseOneQuestion = held);
-        (ClearObjectsOnEntry | Conversions.Present(!Picked.IsEmpty, false)).Iter(getter.EnableClearObjectsOnEntry);
+        (ClearObjectsOnEntry | Conversions.Present(!Picked.IsEmpty, value: false)).Iter(getter.EnableClearObjectsOnEntry);
         Picked.Iter(getter.AppendToPickList);
     }
 }

@@ -38,13 +38,13 @@ public sealed class SourceTests(Fixtures fixtures) {
             from edited in DocumentEdit.Apply(graph.Document, ("Change", "Stock"),
                 new DocumentEdit.Assign(graph.Component.Parameters.Input(0), Garden.TreeFromList([23d])))
             from copied in new GrasshopperTarget.Copy(copy).Write(graph.Document, FileContents.Objects)
-            from borrowed in new GrasshopperSource.File(original).Open(new Opening { Blocking = [graph.Document] }).Bracket()
+            from borrowed in new GrasshopperSource.OnDisk(original).Open(new Opening { Blocking = [graph.Document] }).Bracket()
             from associated in IO.lift(() => {
                 Assert.Same(graph.Document, borrowed);
                 Assert.Equal(original.To(), borrowed.File.Path);
                 Assert.NotEqual(DocumentState.Closed, borrowed.State);
             })
-            from older in new GrasshopperSource.File(original).Open(new Opening())
+            from older in new GrasshopperSource.OnDisk(original).Open(new Opening())
             from newer in use(() => {
                 DocumentIO reader = new(null, false, false, false, false);
                 Assert.True(reader.Open(copy.To()));
@@ -89,7 +89,7 @@ public sealed class SourceTests(Fixtures fixtures) {
         await RhinoHost.RunAsync((
             from current in GrasshopperHost.Inert
             let bag = new DocumentBag(current)
-            from failed in new GrasshopperSource.File(path).Open(new Opening { Bag = Some(bag) }).Try().Run().As()
+            from failed in new GrasshopperSource.OnDisk(path).Open(new Opening { Bag = Some(bag) }).Try().Run().As()
             from observed in IO.lift(() => {
                 Assert.Equal(path.To(), Expect.FailedReason(failed, RhinoReason.Missing).Subject);
                 Assert.Same(current, bag.Current);

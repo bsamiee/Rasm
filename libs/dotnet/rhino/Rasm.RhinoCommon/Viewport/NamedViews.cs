@@ -49,8 +49,8 @@ public closed record RestorePacing {
            let port = viewport.Size
            from measured in Fault.Unless(port is { Width: > 0, Height: > 0 } && aspect is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (port, aspect))
            let fitted = port.Width > port.Height * aspect
-               ? new Size(int.CreateChecked(double.Round(port.Height * aspect)), port.Height)
-               : new Size(port.Width, int.CreateChecked(double.Round(port.Width / aspect)))
+               ? new Size(int.CreateChecked(double.Round(port.Height * aspect, MidpointRounding.ToEven)), port.Height)
+               : new Size(port.Width, int.CreateChecked(double.Round(port.Width / aspect, MidpointRounding.ToEven)))
            from usable in Fault.Unless(fitted is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, fitted)
            from restored in !OperatingSystem.IsMacOS()
                ? Fault.Unless(table.RestoreWithAspectRatio(index, viewport), RhinoReason.Declined, index)
@@ -129,9 +129,8 @@ public sealed class NamedViews : NamedTable {
 
     internal static IO<NamedWrite> Staged(RhinoDoc doc, string name, Func<RhinoViewport> copy, Func<RhinoViewport, ViewInfo, IO<Unit>> stage, [CallerMemberName] string action = "")
         => Scopes.Transfer(copy, held =>
-            from staged in use(() => new ViewInfo(held)).Bind(view => stage(held, view) >> IO.lift(() => { view.Name = name; })).Bracket()
-            from written in Written(doc, name, use(() => new ViewInfo(held)).Bind(view => Added(doc, view)).Bracket(), action)
-            select written);
+            use(() => new ViewInfo(held)).Bind(view => stage(held, view) >> IO.lift(() => { view.Name = name; })).Bracket()
+                .Bind(_ => Written(doc, name, use(() => new ViewInfo(held)).Bind(view => Added(doc, view)).Bracket(), action)));
 
     internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
         => Rows(doc, view => moves.Find(view.DisplayModeId).Traverse(target => IO.lift(() => { view.DisplayModeId = target; }) >> Added(doc, view)).As()).Map(unit);
@@ -170,8 +169,8 @@ public sealed class NamedViews : NamedTable {
         => (from view in use(() => new ViewInfo(copy))
             from pushed in Pushed(viewport, view)
             from moded in Moded(viewport, view.DisplayModeId)
-            from sized in size.Traverse((Size held) => Calls.Of(() => viewport.ParentView)
-                .Bind((RhinoView parent) => unless(parent.Size == held, IO.lift(() => { parent.Size = held; })).As())).As()
+            from sized in size.Traverse(held => Calls.Of(() => viewport.ParentView)
+                .Bind(parent => unless(parent.Size == held, IO.lift(() => { parent.Size = held; })).As())).As()
             select unit).Bracket();
 
     private static IO<RhinoViewport> Loaded(ViewInfo view)

@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Eto.Forms;
 using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -28,9 +29,8 @@ public sealed class WorkProgress<T>(Atom<Content<T>> work, long total) : IProgre
 
     public IO<(Content<T> Content, Option<string> Stage)> Now
         => IO.lift(() => {
-            lock (_reporting) {
+            lock (_reporting)
                 return (work.Value, _stage);
-            }
         });
 
     public HostEvent<Unit> Changed => HostEvent.Of(work).Signal;
@@ -54,7 +54,7 @@ public sealed class WorkProgress<T>(Atom<Content<T>> work, long total) : IProgre
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Progresses {
-    private static readonly ConditionalWeakTable<RhinoDoc, AsyncSemaphore> s_gates = new();
+    private static readonly ConditionalWeakTable<RhinoDoc, AsyncSemaphore> s_gates = [];
     private static readonly Atom<Seq<IO<Unit>>> s_taskbars = Atom(Seq<IO<Unit>>());
 
     public static IO<T> Metered<T>(ProgressScope scope, string label, long total, Func<WorkProgress<T>, IO<T>> work, bool cancelOnEscape = true) where T : notnull
@@ -75,15 +75,15 @@ public static class Progresses {
            from released in Scopes.Released(IO.lift(() => meters.Value.Iter(Hide)).OnMainThread)
            let open = fun((uint serial) => Open(meters, serial, LocalText.Of(label).Local, progress.Total))
            let redraw = fun(((Content<T> Content, Option<string> Stage) reading) => Draw(meters, label, progress.Total, reading.Stage, Running(reading.Content)))
-           let taskbar = progress.Now.Bind(static reading => IO.lift(() => Taskbar(Running(reading.Content))))
+           let taskbar = progress.Now.Bind(static reading => IO.lift(() => Painted(Running(reading.Content))))
            from shown in Show(scope, open, meters, progress.Now.Bind(redraw))
-           from foreground in Scopes.Acquired(s_taskbars.SwapIO(held => held.Cons(taskbar)), _ =>
+           from foreground in Scopes.Acquired(s_taskbars.SwapIO(held => taskbar.Cons(held)), _ =>
                s_taskbars.SwapIO(held => held.Filter(meter => !ReferenceEquals(meter, taskbar)).Strict())
-                   .Bind(static held => held.Head.IfNone(() => IO.lift(static () => Eto.Forms.Taskbar.SetProgress(Eto.Forms.TaskbarProgressState.None))))
+                   .Bind(static held => held.Head.IfNone(() => IO.lift(static () => Taskbar.SetProgress(TaskbarProgressState.None))))
                    .OnMainThread)
            from painted in taskbar
            from followed in progress.Changed.PerTurn.Within(_ => progress.Now.Bind(reading => redraw(reading) >>
-               when(s_taskbars.Value.Head.Exists(meter => ReferenceEquals(meter, taskbar)), IO.lift(() => Taskbar(Running(reading.Content)))).As()))
+               when(s_taskbars.Value.Head.Exists(meter => ReferenceEquals(meter, taskbar)), IO.lift(() => Painted(Running(reading.Content)))).As()))
            select unit;
 
     private static IO<Unit> Show(ProgressScope scope, Func<uint, IO<Unit>> open, Atom<HashSet<uint>> meters, IO<Unit> redraw)
@@ -108,7 +108,7 @@ public static class Progresses {
         => IO.lift(Fin<Unit> () => (meters.Value.Contains(serial), RhinoDoc.FromRuntimeSerialNumber(serial)) switch {
             (false, { IsClosing: false, IsHeadless: false }) => StatusBar.ShowProgressMeter(
                 serial, 0, (int)long.Clamp(total, 1, int.MaxValue), label, embedLabel: true, showPercentComplete: true) switch {
-                1 => meters.Swap(held => held.Add(serial)).Return(unit),
+                1 => ignore(meters.Swap(held => held.Add(serial))),
                 -1 => unit,
                 var result => Fault.Of(RhinoReason.Declined, (label, serial, result)),
             },
@@ -130,8 +130,8 @@ public static class Progresses {
             meters.Value.Iter(serial => StatusBar.UpdateProgressMeter(serial, text, position, absolute: true));
         });
 
-    private static void Taskbar(Option<Progress.Running> running)
+    private static void Painted(Option<Progress.Running> running)
         => running.Bind(static held => held.Share).Match(
-            Some: static share => Eto.Forms.Taskbar.SetProgress(Eto.Forms.TaskbarProgressState.Progress, (float)share),
-            None: static () => Eto.Forms.Taskbar.SetProgress(Eto.Forms.TaskbarProgressState.Indeterminate));
+            Some: static share => Taskbar.SetProgress(TaskbarProgressState.Progress, (float)share),
+            None: static () => Taskbar.SetProgress(TaskbarProgressState.Indeterminate));
 }

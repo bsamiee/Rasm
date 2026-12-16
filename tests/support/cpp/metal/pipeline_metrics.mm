@@ -1,99 +1,28 @@
 #include "metal/pipeline_metrics.hpp"
 
 #import <Foundation/Foundation.h>
-#include <mach-o/fat.h>
-#include <mach-o/loader.h>
 
 #include <algorithm>
-#include <array>
-#include <bit>
-#include <cstddef>
 #include <cstdint>
-#include <filesystem>
-#include <optional>
+#include <expected>
+#include <functional>
+#include <map>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
-#include <vector>
+#include <variant>
 
 namespace test::metal {
 
 namespace {
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr std::uint32_t metal_fat_cigam = 0xBEBA'FECBU;
-
-constexpr std::array<std::string_view, 4> stage_sections{"__compute", "__vertex", "__fragment", "__mesh"};
-
-constexpr std::array<std::string_view, 7> memory_opcodes{"load", "store", "getelementptr", "atomicrmw", "cmpxchg", "fence", "alloca"};
-
-constexpr std::array<std::string_view, 36> alu_opcodes{
-    "fadd",
-    "fsub",
-    "fmul",
-    "fdiv",
-    "frem",
-    "fneg",
-    "add",
-    "sub",
-    "mul",
-    "udiv",
-    "sdiv",
-    "urem",
-    "srem",
-    "shl",
-    "lshr",
-    "ashr",
-    "and",
-    "or",
-    "xor",
-    "fcmp",
-    "icmp",
-    "select",
-    "bitcast",
-    "zext",
-    "sext",
-    "trunc",
-    "fpext",
-    "fptrunc",
-    "sitofp",
-    "uitofp",
-    "fptosi",
-    "fptoui",
-    "extractelement",
-    "insertelement",
-    "shufflevector",
-    "extractvalue"
-};
-
-constexpr std::array<std::string_view, 6> texture_calls{"texture", "sample", "read_", "write_", "get_width", "get_height"};
-
-constexpr std::array<std::string_view, 3> memory_calls{"@air.atomic", "@air.wg.barrier", "@air.simdgroup"};
-
-constexpr std::array<std::string_view, 7> alu_calls{"@air.fast_", "@air.precise_", "@air.clamp", "@air.fma", "@llvm.fma", "@air.min", "@air.max"};
-
 // --- [MODELS] --------------------------------------------------------------------------
-
-struct Slice_range {
-    std::size_t offset;
-    std::size_t size;
-};
-
-struct Macho_walk {
-    std::size_t cursor;
-    std::vector<section_64> sections{};
-};
 
 struct Captured_compiler {
     id<MTL4PipelineDataSetSerializer> _Nonnull serializer;
     id<MTL4Compiler> _Nonnull compiler;
-};
-
-struct Air_parse_state {
-    std::map<std::string, Air_counts, std::less<>> counts{};
-    std::optional<std::string> active{};
 };
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -110,138 +39,16 @@ public:
 
     auto url() const noexcept -> NSURL* _Nonnull { return url_; }
 
-    auto contents() const -> NSData* _Nullable { return [NSData dataWithContentsOfURL:url_]; }
+    auto byte_size() const -> std::uint64_t {
+        NSData* const raw = [NSData dataWithContentsOfURL:url_];
+        return raw != nil ? static_cast<std::uint64_t>(raw.length) : 0ULL;
+    }
 
 private:
     NSURL* _Nonnull url_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename T>
-auto load_at(std::span<const std::byte> bytes, std::size_t offset) -> std::optional<T> {
-    return offset <= bytes.size() && sizeof(T) <= bytes.size() - offset ? [&] {
-        std::array<std::byte, sizeof(T)> raw{};
-        std::ranges::copy(bytes.subspan(offset, sizeof(T)), raw.begin());
-        return std::optional{std::bit_cast<T>(raw)};
-    }()
-                                                                        : std::nullopt;
-}
-
-auto fixed_name(std::span<const char, 16> chars) -> std::string_view {
-    const auto zero = std::ranges::find(chars, '\0');
-    return std::string_view{chars.data(), static_cast<std::size_t>(zero - chars.begin())};
-}
-
-auto sections_of(std::span<const std::byte> object) -> std::vector<section_64> {
-    const auto header = load_at<mach_header_64>(object, 0U).and_then([](const mach_header_64& held) { return held.magic == MH_MAGIC_64 ? std::optional{held} : std::nullopt; });
-    const bool bounded = header && header->sizeofcmds <= object.size() - sizeof(mach_header_64) && header->ncmds <= header->sizeofcmds / sizeof(load_command);
-    const auto commands = std::views::indices(bounded ? header->ncmds : 0U);
-    const auto end = bounded ? sizeof(mach_header_64) + header->sizeofcmds : 0UZ;
-    return std::ranges::fold_left(commands, Macho_walk{.cursor = sizeof(mach_header_64)}, [object, end](Macho_walk held, std::uint32_t) {
-        const auto command = load_at<load_command>(object, held.cursor);
-        const auto segment = command && command->cmd == LC_SEGMENT_64 ? load_at<segment_command_64>(object, held.cursor) : std::nullopt;
-        const bool valid = command && held.cursor <= end && command->cmdsize >= sizeof(load_command) && command->cmdsize <= end - held.cursor;
-        const bool contained = valid && segment && command->cmdsize >= sizeof(segment_command_64) && segment->nsects <= (command->cmdsize - sizeof(segment_command_64)) / sizeof(section_64);
-        held.sections.append_range(std::views::indices(contained ? segment->nsects : 0U) | std::views::transform([object, cursor = held.cursor](std::uint32_t at) {
-            return *load_at<section_64>(object, cursor + sizeof(segment_command_64) + (std::size_t{at} * sizeof(section_64)));
-        }) | std::views::filter([object](const section_64& section) { return section.offset <= object.size() && section.size <= object.size() - section.offset; }));
-        held.cursor = valid ? held.cursor + command->cmdsize : end;
-        return held;
-    }).sections;
-}
-
-auto code_bytes_of(std::span<const std::byte> object) -> std::uint64_t {
-    return std::ranges::fold_left(sections_of(object), 0ULL, [](std::uint64_t sum, const section_64& section) {
-        return sum + (fixed_name(section.segname) == SEG_TEXT && fixed_name(section.sectname) == SECT_TEXT ? section.size : 0ULL);
-    });
-}
-
-auto parse_gpu_slice(std::span<const std::byte> slice) -> Binary_sizes {
-    auto stages = sections_of(slice) | std::views::filter([](const section_64& section) { return std::ranges::contains(stage_sections, fixed_name(section.sectname)); });
-    return std::ranges::fold_left(stages, Binary_sizes{}, [slice](Binary_sizes held, const section_64& section) {
-        held.binary_bytes += section.size;
-        held.code_bytes += code_bytes_of(slice.subspan(section.offset, section.size));
-        return held;
-    });
-}
-
-auto fat_slices(std::span<const std::byte> bytes) -> std::vector<Slice_range> {
-    const auto header = load_at<fat_header>(bytes, 0U).value_or(fat_header{});
-    const auto listed = [&]<typename Arch>(std::type_identity<Arch>) {
-        const auto count = std::byteswap(header.nfat_arch);
-        return std::views::indices(count <= (bytes.size() - sizeof(fat_header)) / sizeof(Arch) ? count : 0U) | std::views::transform([bytes](std::uint32_t at) {
-            const auto arch = load_at<Arch>(bytes, sizeof(fat_header) + (std::size_t{at} * sizeof(Arch))).value_or(Arch{});
-            return Slice_range{.offset = std::byteswap(arch.offset), .size = std::byteswap(arch.size)};
-        }) | std::ranges::to<std::vector>();
-    };
-    return header.magic == FAT_CIGAM_64                                   ? listed(std::type_identity<fat_arch_64>{})
-           : header.magic == FAT_CIGAM || header.magic == metal_fat_cigam ? listed(std::type_identity<fat_arch>{})
-                                                                          : std::vector<Slice_range>{{.offset = 0U, .size = bytes.size()}};
-}
-
-auto extract_defined_name(std::string_view line) -> std::optional<std::string> {
-    const bool is_define = line.starts_with("define ");
-    const auto at_pos = is_define ? line.find('@') : std::string_view::npos;
-    const auto open_pos = at_pos != std::string_view::npos ? line.find('(', at_pos + 1U) : std::string_view::npos;
-    return open_pos != std::string_view::npos && open_pos > at_pos + 1U ? [&] {
-        const std::string_view raw = line.substr(at_pos + 1U, open_pos - at_pos - 1U);
-        const bool quoted = raw.size() >= 2U && raw.front() == '"' && raw.back() == '"';
-        return std::optional{std::string{quoted ? raw.substr(1U, raw.size() - 2U) : raw}};
-    }()
-                                                                        : std::nullopt;
-}
-
-auto trimmed_opcode(std::string_view instruction) -> std::string_view {
-    const auto eq_pos = instruction.find(" = ");
-    const std::string_view rhs = eq_pos != std::string_view::npos ? instruction.substr(eq_pos + 3U) : instruction;
-    const auto non_space = rhs.find_first_not_of(' ');
-    const std::string_view started = non_space != std::string_view::npos ? rhs.substr(non_space) : std::string_view{};
-    const auto after_tail = started.starts_with("tail ") ? started.substr(5U) : started;
-    const auto end = after_tail.find(' ');
-    return end != std::string_view::npos ? after_tail.substr(0U, end) : after_tail;
-}
-
-auto mentions(std::string_view line, std::span<const std::string_view> calls) -> bool {
-    return std::ranges::any_of(calls, [line](std::string_view call) { return line.contains(call); });
-}
-
-auto classify_air_line(std::string_view line) -> Air_counts {
-    const bool is_instruction = line.size() >= 3U && line[0] == ' ' && line[1] == ' ' && line[2] != ' ' && line[2] != ';' && !line.contains(':');
-    return !is_instruction ? Air_counts{} : [&] {
-        const std::string_view opcode = trimmed_opcode(line);
-        const bool is_texture = line.contains("@air.") && mentions(line, texture_calls);
-        const bool is_memory = !is_texture && (std::ranges::contains(memory_opcodes, opcode) || mentions(line, memory_calls));
-        const bool is_alu = !is_texture && !is_memory && (std::ranges::contains(alu_opcodes, opcode) || mentions(line, alu_calls));
-        return Air_counts{.total = 1ULL, .alu = is_alu ? 1ULL : 0ULL, .texture = is_texture ? 1ULL : 0ULL, .memory = is_memory ? 1ULL : 0ULL};
-    }();
-}
-
-auto disassemble_metallib(const std::filesystem::path& library_path) -> std::string {
-    @autoreleasepool {
-        NSTask* const task = [NSTask new];
-        task.executableURL = [NSURL fileURLWithPath:@"/usr/bin/xcrun"];
-        task.arguments = @[ @"metal-objdump", @"--metallib", @"-d", ns_string(library_path.string()) ];
-        NSPipe* const output_pipe = [NSPipe pipe];
-        task.standardOutput = output_pipe;
-        NSError* launch_error = nil;
-        const BOOL launched = [task launchAndReturnError:&launch_error];
-        return launched == YES && launch_error == nil ? [&] {
-            NSData* const raw = [output_pipe.fileHandleForReading readDataToEndOfFile];
-            [task waitUntilExit];
-            return task.terminationStatus == 0 && raw.length != 0U ? std::string{static_cast<const char*>(raw.bytes), raw.length} : std::string{};
-        }()
-                                                      : std::string{};
-    }
-}
-
-auto parse_metal_archive_sizes(std::span<const std::byte> archive_bytes) -> Binary_sizes;
-
-auto archive_sizes(NSData* _Nullable archive) -> Binary_sizes {
-    std::vector<std::byte> bytes(archive.length);
-    [archive getBytes:bytes.data() length:bytes.size()];
-    return parse_metal_archive_sizes(bytes);
-}
 
 auto capturing_compiler(id<MTLDevice> _Nonnull device) -> std::expected<Captured_compiler, Compute_error> {
     MTL4PipelineDataSetSerializerDescriptor* const captured = [MTL4PipelineDataSetSerializerDescriptor new];
@@ -262,74 +69,40 @@ auto flushed(id<MTL4PipelineDataSetSerializer> _Nonnull serializer, const Tempor
 }
 
 template <std::invocable<id<MTL4Compiler>> Compile>
-auto compiled_sizes(const Compute_harness& harness, std::string_view entry, Compile compile) -> Binary_sizes {
+auto serialized_bytes(const Compute_harness& harness, std::string_view entry, Compile compile) -> std::uint64_t {
     @autoreleasepool {
         return capturing_compiler(harness.device())
             .and_then([&](const Captured_compiler& captured) {
                 const Temporary_archive archive{entry};
-                return std::invoke(compile, captured.compiler).and_then([&](const auto&) { return flushed(captured.serializer, archive); }).transform([&] {
-                    return archive_sizes(archive.contents());
-                });
+                return std::invoke(compile, captured.compiler).and_then([&](const auto&) { return flushed(captured.serializer, archive); }).transform([&] { return archive.byte_size(); });
             })
-            .value_or(Binary_sizes{});
+            .value_or(0ULL);
     }
 }
 
-auto compiled(id<MTL4Compiler> _Nonnull compiler, MTL4ComputePipelineDescriptor* _Nonnull descriptor, std::string detail)
-    -> std::expected<id<MTLComputePipelineState>, Compute_error> {
-    NSError* error = nil;
-    const auto made = [compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&error];
-    return present(made, Compute_failure::pipeline, std::move(detail), error);
-}
-
-auto sum_air(Air_counts lhs, Air_counts rhs) noexcept -> Air_counts {
-    return Air_counts{.total = lhs.total + rhs.total, .alu = lhs.alu + rhs.alu, .texture = lhs.texture + rhs.texture, .memory = lhs.memory + rhs.memory};
-}
-
-auto parse_metal_archive_sizes(std::span<const std::byte> archive_bytes) -> Binary_sizes {
-    const auto slices = fat_slices(archive_bytes);
-    const Binary_sizes summed = std::ranges::fold_left(slices, Binary_sizes{}, [&](Binary_sizes held, Slice_range range) {
-        const bool valid = range.offset <= archive_bytes.size() && range.size <= archive_bytes.size() - range.offset;
-        const Binary_sizes piece = valid ? parse_gpu_slice(archive_bytes.subspan(range.offset, range.size)) : Binary_sizes{};
-        return Binary_sizes{.archive_bytes = 0ULL, .binary_bytes = held.binary_bytes + piece.binary_bytes, .code_bytes = held.code_bytes + piece.code_bytes};
-    });
-    return Binary_sizes{.archive_bytes = archive_bytes.size(), .binary_bytes = summed.binary_bytes, .code_bytes = summed.code_bytes};
-}
-
-auto parse_air_disassembly(std::string_view text) -> std::map<std::string, Air_counts, std::less<>> {
-    return std::ranges::fold_left(text | std::views::split('\n'), Air_parse_state{}, [](Air_parse_state state, auto raw_line) {
-        const std::string_view line{raw_line.begin(), raw_line.end()};
-        state.active = line.starts_with('}') ? std::nullopt : extract_defined_name(line).or_else([&state] { return state.active; });
-        std::ranges::for_each(state.active, [&state, line](const std::string& name) {
-            Air_counts& held = state.counts[name];
-            held = sum_air(held, classify_air_line(line));
-        });
-        return state;
-    }).counts;
-}
+auto min_positive(NSUInteger lhs, NSUInteger rhs) noexcept -> NSUInteger { return lhs == 0U ? rhs : rhs == 0U ? lhs : std::min(lhs, rhs); }
 
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-auto Pipeline_inspector::open(const Compute_harness& harness) -> Pipeline_inspector { return Pipeline_inspector{harness, parse_air_disassembly(disassemble_metallib(harness.library_path()))}; }
-
-auto Pipeline_inspector::air_of(std::string_view entry) const -> Air_counts {
-    const auto found = air_table_.find(entry);
-    return found != air_table_.end() ? found->second : Air_counts{};
-}
+auto Pipeline_inspector::open(const Compute_harness& harness) -> Pipeline_inspector { return Pipeline_inspector{harness}; }
 
 template <std::invocable Measure>
-auto Pipeline_inspector::sizes_of(const std::string& key, Measure measure) -> Binary_sizes {
+auto Pipeline_inspector::binary_bytes_of(const std::string& key, Measure measure) -> std::uint64_t {
     const auto found = binary_cache_.find(key);
     return found != binary_cache_.end() ? found->second : binary_cache_.emplace(key, std::invoke(measure)).first->second;
 }
 
 auto Pipeline_inspector::inspect_kernel(const Kernel& kernel) -> Pipeline_metrics {
     const Dispatch& dispatch = kernel.dispatch;
-    const Binary_sizes sizes = sizes_of(pipeline_key(dispatch), [&] {
-        return compiled_sizes(harness_, dispatch.entry, [&](id<MTL4Compiler> _Nonnull compiler) {
-            return pipeline_descriptor(harness_.library(), dispatch).and_then([&](MTL4ComputePipelineDescriptor* _Nonnull descriptor) { return compiled(compiler, descriptor, dispatch.entry); });
+    const std::uint64_t binary_bytes = binary_bytes_of(pipeline_key(dispatch), [&] {
+        return serialized_bytes(harness_, dispatch.entry, [&](id<MTL4Compiler> _Nonnull compiler) {
+            return pipeline_descriptor(harness_.library(), dispatch).and_then([&](MTL4ComputePipelineDescriptor* _Nonnull descriptor) {
+                NSError* error = nil;
+                const auto made = [compiler newComputePipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&error];
+                return present(made, Compute_failure::pipeline, dispatch.entry, error);
+            });
         });
     });
     const NSUInteger max_threads = kernel.pipeline.maxTotalThreadsPerThreadgroup;
@@ -341,19 +114,15 @@ auto Pipeline_inspector::inspect_kernel(const Kernel& kernel) -> Pipeline_metric
         .threadgroup_bytes = kernel.pipeline.staticThreadgroupMemoryLength,
         .tile_bytes = [kernel.pipeline imageblockMemoryLengthForDimensions:kernel.group],
         .allocated_bytes = kernel.pipeline.allocatedSize,
-        .archive_bytes = sizes.archive_bytes,
-        .binary_bytes = sizes.binary_bytes,
-        .code_bytes = sizes.code_bytes,
-        .air =
-            std::ranges::fold_left(dispatch.stitched.value_or(Stitched_graph{}).steps, air_of(dispatch.entry), [this](Air_counts held, const std::string& step) { return sum_air(held, air_of(step)); })
+        .binary_bytes = binary_bytes
     };
 }
 
 auto Pipeline_inspector::inspect_draw(const Compiled_draw& compiled_draw) -> Pipeline_metrics {
     const Render_draw& draw = compiled_draw.draw;
     const id<MTLRenderPipelineState> pipeline = compiled_draw.pipeline;
-    const Binary_sizes sizes = sizes_of(pipeline_key(draw, compiled_draw.color_formats), [&] {
-        return compiled_sizes(harness_, draw.fragment_entry, [&](id<MTL4Compiler> _Nonnull compiler) {
+    const std::uint64_t binary_bytes = binary_bytes_of(pipeline_key(draw, compiled_draw.color_formats), [&] {
+        return serialized_bytes(harness_, draw.fragment_entry, [&](id<MTL4Compiler> _Nonnull compiler) {
             return pipeline_descriptor(harness_.library(), draw, compiled_draw.color_formats).and_then([&](MTL4RenderPipelineDescriptor* _Nonnull descriptor) {
                 NSError* error = nil;
                 const auto made = [compiler newRenderPipelineStateWithDescriptor:descriptor compilerTaskOptions:nil error:&error];
@@ -366,14 +135,11 @@ auto Pipeline_inspector::inspect_draw(const Compiled_draw& compiled_draw) -> Pip
     return Pipeline_metrics{
         .occupancy_ratio = device_max > 0U ? static_cast<double>(max_threads) / static_cast<double>(device_max) : 0.0,
         .max_threads_per_threadgroup = max_threads,
-        .simd_width = pipeline.meshThreadExecutionWidth,
+        .simd_width = 0U,
         .threadgroup_bytes = 0U,
         .tile_bytes = pipeline.imageblockSampleLength,
         .allocated_bytes = pipeline.allocatedSize,
-        .archive_bytes = sizes.archive_bytes,
-        .binary_bytes = sizes.binary_bytes,
-        .code_bytes = sizes.code_bytes,
-        .air = sum_air(air_of(draw.vertex_entry), air_of(draw.fragment_entry))
+        .binary_bytes = binary_bytes
     };
 }
 
@@ -393,14 +159,11 @@ auto Pipeline_inspector::inspect_graph(std::span<const std::variant<Kernel, Fill
         return Pipeline_metrics{
             .occupancy_ratio = std::min(held.occupancy_ratio, item.occupancy_ratio),
             .max_threads_per_threadgroup = std::min(held.max_threads_per_threadgroup, item.max_threads_per_threadgroup),
-            .simd_width = std::min(held.simd_width, item.simd_width),
+            .simd_width = min_positive(held.simd_width, item.simd_width),
             .threadgroup_bytes = std::max(held.threadgroup_bytes, item.threadgroup_bytes),
             .tile_bytes = std::max(held.tile_bytes, item.tile_bytes),
             .allocated_bytes = held.allocated_bytes + item.allocated_bytes,
-            .archive_bytes = held.archive_bytes + item.archive_bytes,
-            .binary_bytes = held.binary_bytes + item.binary_bytes,
-            .code_bytes = held.code_bytes + item.code_bytes,
-            .air = sum_air(held.air, item.air)
+            .binary_bytes = held.binary_bytes + item.binary_bytes
         };
     };
     return std::ranges::fold_left_first(pipelines | std::views::values, joined).value_or(Pipeline_metrics{});

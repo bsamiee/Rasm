@@ -27,13 +27,13 @@ internal sealed class HostedView(Eto.Forms.Panel frame, Func<IO<Mounted>> mount)
     // --- [MOUNTING]
 
     internal IO<Mounted> Mounting
-        => (from open in IO.lift(() => Fault.Unless(!_disposed, RhinoReason.Unavailable, frame))
-            from mounted in Current.Match(
+        => IO.lift(() => Fault.Unless(!_disposed, RhinoReason.Unavailable, frame))
+            .Bind(_ => Current.Match(
                 Some: static made => IO.pure(made),
                 None: () => Scopes.Replace(_mounted, mount()).Bind(made =>
                     IO.lift(() => frame.Content = made.Content).Map(_ => made)
-                    | @catch(error => Cleared >> IO.fail<Mounted>(error))))
-            select mounted).OnMainThread.Scoped(Scope);
+                    | @catch(error => Cleared >> IO.fail<Mounted>(error)))))
+            .OnMainThread.Scoped(Scope);
 
     internal static IO<Mounted> Opened(HostView view, RowScope scope)
         => from identified in IO.lift(Conversions.Identified(view.Identity))
@@ -66,15 +66,14 @@ internal sealed class HostedView(Eto.Forms.Panel frame, Func<IO<Mounted>> mount)
                : use(() => new RhinoScrollableDialogPanel { Content = stack }).Map(static Eto.Forms.Control (scroll) => scroll)
            select joined with { Content = content };
 
-    internal static IO<Mounted> Styled(IO<Mounted> opened)
-        => opened.Bind(static mounted => IO.lift(mounted.Content.UseRhinoStyle).Map(_ => mounted).OnMainThread);
+    internal static IO<Mounted> Styled(IO<Mounted> opened) => opened.Bind(static mounted => IO.lift(mounted.Content.UseRhinoStyle).Map(_ => mounted).OnMainThread);
 
     // --- [VISIBILITY]
 
     internal IO<Unit> Showing(bool visible)
         => IO.lift(() => !_disposed && visible).Bind(show =>
             show
-                ? Mounting.Bind(made => Toggled(_listening, true,
+                ? Mounting.Bind(made => Toggled(_listening, shown: true,
                     made.Listen >> when(_shown, made.Reread).As() >> IO.lift(() => { _shown = true; })))
                 : Scopes.Clear(_listening)).OnMainThread.Scoped(Scope);
 
@@ -146,8 +145,7 @@ internal sealed class PageFrame(Func<IO<Mounted>> mount) : IDisposable {
 
     private Option<HostFrame> Opened => _frame.IsValueCreated ? Some(Control) : None;
 
-    internal bool Activated(bool active)
-        => Session.Run((active ? Some(Control) : Opened).Traverse(frame => frame.Hosted.Showing(active)).As()).IsSucc;
+    internal bool Activated(bool active) => Session.Run((active ? Some(Control) : Opened).Traverse(frame => frame.Hosted.Showing(active)).As()).IsSucc;
 
     internal Unit Reread() => Opened.Iter(static frame => frame.Hosted.Reread());
 

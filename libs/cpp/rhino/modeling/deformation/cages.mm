@@ -19,12 +19,13 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/records.h"
 
 namespace rhino::modeling {
 
@@ -61,8 +62,7 @@ auto knot_offsets(const rhino_cage& dimensions) -> std::array<std::size_t, axes.
 
 auto indices_of(const std::array<int, 3>& counts) {
     const auto& [r, s, t] = counts;
-    return std::views::indices(r * s * t)
-           | std::views::transform([s, t](int index) { return std::array{index / (s * t), index / t % s, index % t}; });
+    return std::views::indices(r * s * t) | std::views::transform([s, t](int index) { return std::array{index / (s * t), index / t % s, index % t}; });
 }
 
 auto grid_point(const ON_NurbsCage& cage, std::array<int, 3> at) -> ON_4dPoint {
@@ -169,8 +169,7 @@ auto read_cage(const ON_NurbsCage& cage, rhino_cage description, ON_SimpleArray<
                 return values::each(std::views::enumerate(indices_of(counts)), [&](const auto& row) {
                     const auto& [index, at] = row;
                     const auto [r, s, t] = at;
-                    return values::require(
-                        cage.GetCV(r, s, t, ON::homogeneous_rational, read.subspan(static_cast<std::size_t>(index) * coordinates_per_point).data()), values::Rhino_error::failed);
+                    return values::require(cage.GetCV(r, s, t, ON::homogeneous_rational, read.subspan(static_cast<std::size_t>(index) * coordinates_per_point).data()), values::Rhino_error::failed);
                 });
             })
             .transform([&] {
@@ -318,11 +317,10 @@ auto build_rest(ON_NurbsCage& cage, const rhino_cage& dimensions) -> std::expect
     const auto [order0, order1, order2] = std::to_array(dimensions.order);
     const auto [count0, count1, count2] = std::to_array(dimensions.cv_count);
     const auto frame = std::bit_cast<ON_Xform>(dimensions.unit_to_world);
-    ON_3dPointArray box;
     const ON_BoundingBox unit{ON_3dPoint::Origin, ON_3dPoint{1.0, 1.0, 1.0}};
-    return values::require(unit.GetCorners(box) && box.Transform(frame) && cage.Create(box.Array(), order0, order1, order2, count0, count1, count2) && (!dimensions.rational || cage.MakeRational()),
-        values::Rhino_error::out_of_memory)
-        .and_then([&] { return values::require(cage.IsValid(), values::Rhino_error::invalid); });
+    return values::require(cage.Create(unit, order0, order1, order2, count0, count1, count2) && (!dimensions.rational || cage.MakeRational()), values::Rhino_error::out_of_memory).and_then([&] {
+        return values::require(cage.Transform(frame) && cage.IsValid(), values::Rhino_error::invalid);
+    });
 }
 
 auto build_cage(ON_NurbsCage& cage, const rhino_cage_definition& definition) -> std::expected<void, values::Rhino_error> {

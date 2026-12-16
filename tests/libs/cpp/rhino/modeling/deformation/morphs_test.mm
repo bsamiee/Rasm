@@ -37,8 +37,15 @@ TEST_CASE("A composed lattice preserves transformation order across parallel bat
     const std::array controls{std::span{translated}, std::span{sheared}};
     std::vector<std::unique_ptr<void, decltype(&rhino_morph_destroy)>> owners;
     std::ranges::for_each(controls, [&](auto points) {
-        const rhino_morph_definition source{.kind = rhino_morph_kind_lattice, .reserved = 0U, .source = {.lattice = {
-            .world_to_unit = std::bit_cast<rhino_xform>(ON_Xform::IdentityTransformation), .cv_count = {2, 2, 2}, .count = static_cast<std::uint32_t>(points.size()), .points = points.data()}}};
+        const rhino_morph_definition source{
+            .kind = rhino_morph_kind_lattice,
+            .reserved = 0U,
+            .source = {
+                .lattice = {
+                    .world_to_unit = std::bit_cast<rhino_xform>(ON_Xform::IdentityTransformation), .cv_count = {2, 2, 2}, .count = static_cast<std::uint32_t>(points.size()), .points = points.data()
+                }
+            }
+        };
         auto& owner = owners.emplace_back(nullptr, rhino_morph_destroy);
         REQUIRE(rhino_morph_create(&source, std::out_ptr(owner)) == rhino_status_done);
     });
@@ -66,8 +73,15 @@ TEST_CASE("Invalid source or result coordinates leave the entire point batch unc
         const auto [z, y, x] = corner;
         return rhino_point{.x = x * 0x1p600, .y = y * 1.0, .z = z * 1.0};
     }) | std::ranges::to<std::vector>();
-    const rhino_morph_definition scale{.kind = rhino_morph_kind_lattice, .reserved = 0U, .source = {.lattice = {
-        .world_to_unit = std::bit_cast<rhino_xform>(ON_Xform::IdentityTransformation), .cv_count = {2, 2, 2}, .count = static_cast<std::uint32_t>(lattice.size()), .points = lattice.data()}}};
+    const rhino_morph_definition scale{
+        .kind = rhino_morph_kind_lattice,
+        .reserved = 0U,
+        .source = {
+            .lattice = {
+                .world_to_unit = std::bit_cast<rhino_xform>(ON_Xform::IdentityTransformation), .cv_count = {2, 2, 2}, .count = static_cast<std::uint32_t>(lattice.size()), .points = lattice.data()
+            }
+        }
+    };
     std::unique_ptr<void, decltype(&rhino_morph_destroy)> morph{nullptr, rhino_morph_destroy};
     REQUIRE(rhino_morph_create(&scale, std::out_ptr(morph)) == rhino_status_done);
     std::array<rhino_point, 9> points{};
@@ -81,13 +95,17 @@ TEST_CASE("Invalid source or result coordinates leave the entire point batch unc
 
 TEST_CASE("A malformed plane reports the first unfinished index and leaves the suffix recoverable", "[modeling][morphs]") {
     const rhino_morph_definition twist{
-        .kind = rhino_morph_kind_twist, .reserved = 0U, .source = {.twist = {.axis = {.from = {}, .to = {.x = 0.0, .y = 0.0, .z = 2.0}},
-            .angle = ON_PI, .infinite = false, .reserved = {}}}
+        .kind = rhino_morph_kind_twist, .reserved = 0U, .source = {.twist = {.axis = {.from = {}, .to = {.x = 0.0, .y = 0.0, .z = 2.0}}, .angle = ON_PI, .infinite = false, .reserved = {}}}
     };
     std::unique_ptr<void, decltype(&rhino_morph_destroy)> morph{nullptr, rhino_morph_destroy};
     REQUIRE(rhino_morph_create(&twist, std::out_ptr(morph)) == rhino_status_done);
-    constexpr rhino_plane plane{.origin = {.x = 3.0, .y = 0.0, .z = 1.0}, .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
-        .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0}, .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0}, .equation = {0.0, 0.0, 1.0, -1.0}};
+    constexpr rhino_plane plane{
+        .origin = {.x = 3.0, .y = 0.0, .z = 1.0},
+        .xaxis = {.x = 1.0, .y = 0.0, .z = 0.0},
+        .yaxis = {.x = 0.0, .y = 1.0, .z = 0.0},
+        .zaxis = {.x = 0.0, .y = 0.0, .z = 1.0},
+        .equation = {0.0, 0.0, 1.0, -1.0}
+    };
     const auto bad = GENERATE(0UZ, 1UZ, 2UZ);
     std::array planes{plane, plane, plane};
     planes[bad] = {};
@@ -96,8 +114,7 @@ TEST_CASE("A malformed plane reports the first unfinished index and leaves the s
     std::size_t refused = planes.size();
     CHECK(rhino_morph_apply(morph.get(), {}, &batch, &refused) == rhino_status_invalid);
     CHECK(refused == bad);
-    std::ranges::for_each(std::span{planes}.first(bad), [](const rhino_plane& moved) static {
-        CHECK_THAT(std::bit_cast<ON_3dPoint>(moved.origin).DistanceTo(ON_3dPoint{0.0, 3.0, 1.0}), Catch::Matchers::WithinAbs(0.0, tolerance));
-    });
+    std::ranges::for_each(std::span{planes}.first(bad),
+        [](const rhino_plane& moved) static { CHECK_THAT(std::bit_cast<ON_3dPoint>(moved.origin).DistanceTo(ON_3dPoint{0.0, 3.0, 1.0}), Catch::Matchers::WithinAbs(0.0, tolerance)); });
     CHECK(std::ranges::equal(std::as_bytes(std::span{planes}.subspan(bad)), std::as_bytes(std::span{original}.subspan(bad))));
 }

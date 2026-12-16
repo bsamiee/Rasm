@@ -24,10 +24,10 @@ namespace bench {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Objc_traffic {
-    static std::atomic<std::uint64_t> retain __asm__("_rasm_bench_objc_retain");
-    static std::atomic<std::uint64_t> release __asm__("_rasm_bench_objc_release");
-    static std::atomic<std::uint64_t> autorelease __asm__("_rasm_bench_objc_autorelease");
-    static std::atomic<std::uint64_t> msg_send __asm__("_rasm_bench_objc_msg_send");
+    static std::atomic<std::uint64_t> retain __asm__("_bench_objc_retain");
+    static std::atomic<std::uint64_t> release __asm__("_bench_objc_release");
+    static std::atomic<std::uint64_t> autorelease __asm__("_bench_objc_autorelease");
+    static std::atomic<std::uint64_t> msg_send __asm__("_bench_objc_msg_send");
 };
 
 alignas(128) constinit std::atomic<std::uint64_t> Objc_traffic::retain{};
@@ -82,6 +82,12 @@ static void initialize_tracing() noexcept {
 
 auto store_resized(std::size_t size) noexcept -> void { static_cast<void>(pthread_setspecific(Tracing::resized, std::bit_cast<const void*>(size))); }
 
+auto take_resized() noexcept -> std::size_t {
+    const auto previous = std::bit_cast<std::size_t>(pthread_getspecific(Tracing::resized));
+    store_resized(0U);
+    return previous;
+}
+
 auto ignore_resized(std::size_t) noexcept -> void {}
 
 auto logged(std::uint32_t type, std::uintptr_t, std::uintptr_t released, std::uintptr_t, std::uintptr_t block, std::uint32_t) noexcept -> void {
@@ -100,7 +106,7 @@ auto logged(std::uint32_t type, std::uintptr_t, std::uintptr_t released, std::ui
     const bool allocates = is(Malloc_event::allocates);
     const bool frees = is(Malloc_event::frees);
     const auto taken = allocates ? size_of(block) : 0UZ;
-    const auto resized = block != 0U && allocates && frees && Tracing::ready.load(std::memory_order_acquire) ? std::bit_cast<std::size_t>(pthread_getspecific(Tracing::resized)) : 0UZ;
+    const auto resized = block != 0U && allocates && frees && Tracing::ready.load(std::memory_order_acquire) ? take_resized() : 0UZ;
     bench::moved(taken, !frees ? 0UZ : allocates ? resized : size_of(released), taken == 0U ? std::array<const void*, bench_stack_depth>{} : asking());
 }
 

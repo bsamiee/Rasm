@@ -68,6 +68,7 @@ public sealed class MotionTests(Fixtures fixtures) {
             from camera in new CameraSource.Port(target).Read(doc)
             from ticks in atomIO(Seq<Func<NodaTime.Duration, bool>>())
             let move = new CameraMove(new ViewportSet.One(target), Shift(camera.Pose, stride), NodaTime.Duration.FromSeconds(4), identity, new Redraw.Silent()) {
+                Clock = TimeProvider.System,
                 Frames = Some<Func<Func<NodaTime.Duration, bool>, IO<Unit>>>(tick => ticks.SwapIO(held => held.Add(tick)).Map(unit)),
             }
             from motion in move.Drive(doc)
@@ -111,6 +112,7 @@ public sealed class MotionTests(Fixtures fixtures) {
                 _ = shares.Swap(held => held.Add(share));
                 return share * share / 2d;
             }, new Redraw.Silent()) {
+                Clock = TimeProvider.System,
                 Frames = Some<Func<Func<NodaTime.Duration, bool>, IO<Unit>>>(tick => IO.lift(() => toSeq(ticks).Iter(at => ignore(tick(NodaTime.Duration.FromSeconds(at)))))),
             }
             from handle in move.Drive(doc)

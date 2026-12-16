@@ -16,13 +16,16 @@
 #include <vector>
 
 #include "rhino/document/holds.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 
 namespace rhino::document {
 

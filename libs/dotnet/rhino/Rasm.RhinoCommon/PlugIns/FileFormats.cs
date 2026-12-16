@@ -1,3 +1,4 @@
+using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
@@ -23,7 +24,7 @@ public sealed record FileFormat<TOptions>(string Description, IterableNE<FileExt
         => from chosen in extension.Match(
                Some: requested => toSeq(Extensions).Find(item => string.Equals(item.To(), requested.To(), StringComparison.OrdinalIgnoreCase))
                    .ToFin(Fault.Of(RhinoReason.Mismatched, requested)),
-               None: () => Fin.Succ(Extensions.Head))
+               None: () => Extensions.Head)
            from options in codec.ToDictionary(settings)
            select new PlugInFormat(chosen, options);
 }
@@ -37,9 +38,9 @@ public sealed record FileRun<TOptions>(FilePath Path, RhinoDoc Document, TOption
         })
             .Bind(codec.FromDictionary)
             .Bind(stored => stored switch {
-                StoredRecord<TSettings>.Decoded { Value: var value } => Fin.Succ(value),
-                StoredRecord<TSettings>.Absent => fallback,
-                StoredRecord<TSettings>.Newer { Raw: var raw } => codec.Refusal(raw),
+                Envelope<TSettings, ArchivableDictionary>.Decoded { Value: var value } => Fin.Succ(value),
+                Envelope<TSettings, ArchivableDictionary>.Absent => fallback,
+                Envelope<TSettings, ArchivableDictionary>.Newer { Raw: var raw } => codec.Refusal(raw),
             });
 }
 
@@ -56,7 +57,7 @@ file sealed class FileTypes<TOptions>(Seq<FileFormat<TOptions>> formats) where T
 
     internal Seq<HostView> Dialogs { get; } = formats.Choose(static format => format.Options.Map(static HostView (dialog) => dialog)).Strict();
 
-    internal FileTypeList AddFileTypes(TOptions options)
+    internal FileTypeList AddFileTypes()
         => Session.Run(
             from list in IO.lift(static () => new FileTypeList())
             from added in formats.MapM(format => IO.lift(() => {
@@ -84,7 +85,7 @@ file sealed class FileTypes<TOptions>(Seq<FileFormat<TOptions>> formats) where T
                 | @catch(static error => error.IsCancellation, static _ => IO.pure(WriteFileResult.Cancel)),
             $"{nameof(FileFormat<>)}.{nameof(FileFormat<>.Run)}").IfFail(WriteFileResult.Failure);
 
-    internal void DisplayOptionsDialog(nint parent, string description, string extension)
+    internal void DisplayOptionsDialog(string description, string extension)
         => ignore(Session.Run(
             (from wanted in IO.lift(extension.StartsWith('.') ? FileExtension.From(extension) : FileExtension.Named(extension))
              from dialog in IO.lift(_listed.Value.Dialogs.Find((description, wanted.Name.ToUpperInvariant())).ToFin(Fault.Of(RhinoReason.Missing, (description, extension))))
@@ -104,7 +105,7 @@ public static partial class PlugInShell {
         FileDefinition<FileReadOptions> definition = TDefinition.Definition;
         FileTypes<FileReadOptions> types = new(toSeq(definition.Formats).Strict());
         return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, types.Dialogs, members, registered),
-            types.AddFileTypes, types.DisplayOptionsDialog,
+            _ => types.AddFileTypes(), (_, description, extension) => types.DisplayOptionsDialog(description, extension),
             (filename, index, doc, options) => types.Run(filename, index, doc, options, name => makeReferenceTableName(doc, name)) is WriteFileResult.Success);
     }
 
@@ -114,7 +115,7 @@ public static partial class PlugInShell {
         FileDefinition<FileWriteOptions> definition = TDefinition.Definition;
         FileTypes<FileWriteOptions> types = new(toSeq(definition.Formats).Strict());
         return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, types.Dialogs, members, registered),
-            types.AddFileTypes, types.DisplayOptionsDialog, !types.Dialogs.IsEmpty,
+            _ => types.AddFileTypes(), (_, description, extension) => types.DisplayOptionsDialog(description, extension), !types.Dialogs.IsEmpty,
             (filename, index, doc, options) => types.Run(filename, index, doc, options, identity));
     }
 }

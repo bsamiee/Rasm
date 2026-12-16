@@ -98,7 +98,7 @@ public closed record ModeValue {
             Whole whole => whole.Value.ToString(CultureInfo.InvariantCulture),
             Real real when float.IsFinite(real.Value) => real.Value.ToString(CultureInfo.InvariantCulture),
             Colour { Value.IsEmpty: true } => NoColor,
-            Colour { Value: var color } => string.Create(CultureInfo.InvariantCulture, $"{color.R},{color.G},{color.B}"),
+            Colour { Value: var color } => $"{color.R},{color.G},{color.B}",
             Id id => id.Value.ToString("D"),
             Vector { Value: { IsValid: true } value } => string.Create(CultureInfo.InvariantCulture, $"{value.X},{value.Y},{value.Z}"),
             Real or Vector => Fault.Of(RhinoReason.Invalid, this),
@@ -110,7 +110,7 @@ public closed record ModeValue {
                     .Bind(file => {
                         string relative = Path.GetRelativePath(folder.To(), file.To());
                         return Fault.Unless(!Path.IsPathRooted(relative) && !relative.StartsWith($"..{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
-                            && relative != "..", RhinoReason.OutOfRange, asset.Path).Map(_ => file);
+                            && relative is not "..", RhinoReason.OutOfRange, asset.Path).Map(_ => file);
                     }),
                 None: () => FilePath.From(asset.Path))
                 .Bind(file => Fault.Unless(File.Exists(file.To()), RhinoReason.Missing, file).Map(_ => file.To())),
@@ -121,7 +121,7 @@ public closed record ModeValue {
             Flag => string.Equals(host, formatted, StringComparison.OrdinalIgnoreCase),
             Whole whole => Number<int>(host) == Some(whole.Value),
             Real real => Number<float>(host) == Some(real.Value),
-            Colour { Value.IsEmpty: true } => host == NoColor,
+            Colour { Value.IsEmpty: true } => host is NoColor,
             Colour colour => Triple<byte, Color>(host, static (r, g, b) => Color.FromArgb(r, g, b)) == Some(colour.Value),
             Id id => parseGuid(host) == Some(id.Value),
             Vector vector => Triple<double, Vector3d>(host, static (x, y, z) => new Vector3d(x, y, z)) == Some(vector.Value),

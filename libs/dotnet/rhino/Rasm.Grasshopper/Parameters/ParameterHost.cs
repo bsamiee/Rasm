@@ -37,7 +37,8 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     // --- [CONSTRUCTION]
 
-    public ParameterHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")), s_definition.Access) => AttachDefinition();
+    public ParameterHost() : base(s_definition.Nomen.IfNone(static () => new Nomen(Naming.Format<T>(casing: Prose.GrammarCasing.Upper), "")), s_definition.Access)
+        => AttachDefinition();
 
     public ParameterHost(Nomen nomen, Access access) : base(nomen, access) => AttachDefinition();
 
@@ -66,11 +67,9 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     public override bool DisplayCapable => s_definition.Display.IsSome || TypeAssistant is { ZupportsDraw: true };
 
-    protected override void CreateDisplayFromTree(Tree<T> tree, DisplayBag bag, CancellationToken token) => s_definition.Display.IfNone(Drawn)(tree, bag, token);
-
-    private void Drawn(Tree<T> tree, DisplayBag bag, CancellationToken token)
-        => Optional(TypeAssistant).Filter(static assistant => assistant.ZupportsDraw)
-            .Iter(assistant => toSeq(tree.NonNullPears).TakeWhile(_ => !token.IsCancellationRequested).Iter(pear => assistant.Draw(pear, bag)));
+    protected override void CreateDisplayFromTree(Tree<T> tree, DisplayBag bag, CancellationToken token)
+        => s_definition.Display.IfNone((items, target, cancellation) => Optional(TypeAssistant).Filter(static assistant => assistant.ZupportsDraw)
+            .Iter(assistant => toSeq(items.NonNullPears).TakeWhile(_ => !cancellation.IsCancellationRequested).Iter(pear => assistant.Draw(pear, target))))(tree, bag, token);
 
     // --- [PICKING]
 
@@ -82,8 +81,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
                 Some: pick => Picked(pick(toSeq(PersistentData.NonNullPears).Head)).Bind(static held => held).ValueUnsafe(),
                 None: base.PickOneItem));
 
-    protected override ITree? PickManyItems()
-        => s_definition.Picking.Match(Some: static picking => Listed(picking.Items), None: base.PickManyItems);
+    protected override ITree? PickManyItems() => s_definition.Picking.Match(Some: static picking => Listed(picking.Items), None: base.PickManyItems);
 
     protected override ITree? PickRelatedItems()
         => s_definition.Picking.Bind(static picking => picking.Related)
@@ -160,7 +158,8 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
 
     // --- [BAKING]
 
-    public override bool BakeCapable => Optional(State?.Data?.Tree()).Filter(static tree => tree.ItemCount > 0).Bind(tree => s_definition.Bakes(new Bake(Nomen.Name, InstanceId, tree))).IsSome;
+    public override bool BakeCapable
+        => Optional(State?.Data?.Tree()).Filter(static tree => tree.ItemCount > 0).Bind(tree => s_definition.Bakes(new Bake(Nomen.Name, InstanceId, tree))).IsSome;
 
     string[] IBakeAware.BakeShapes(BakeContext context, BakeUpdateMode mode)
         => Optional(State?.Data?.Tree()).Map(tree => Bake.Shapes(s_definition.Bakes, context, mode, (context.ProcessGuid, tree))).IfNone([]);
@@ -179,7 +178,7 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
     }
 
     public PinHost(GrasshopperIO.IReader reader) : base(reader) {
-        _ = Optional(PersistentData).Filter(static tree => tree.ItemCount == 0).Iter(_ =>
+        _ = Optional(PersistentData).Filter(static tree => tree.ItemCount is 0).Iter(_ =>
             LoadNewPersistentData(reader.HasItemOrNode(nameof(Value))
                 ? s_storage.Read(reader, nameof(Value)).IfFail(static error => Session.Failed(error).Return(s_definition.Fallback))
                 : s_definition.Fallback));
@@ -219,5 +218,7 @@ internal sealed class PinHost<TMarker, T> : Pin<T>, GrasshopperIO.ICustomIoId, I
 internal sealed class TypeParameter<TMarker, T> : IDefined<ObjectDefinition> where TMarker : IDefined<TypeDefinition> where T : notnull {
     private static readonly TypeDefinition<T> s_type = (TypeDefinition<T>)TMarker.Definition;
 
-    public static ObjectDefinition Definition { get; } = s_type.Parameter(new ParameterDefinition<T>(s_type.Id));
+    internal static ParameterDefinition<T> Definition { get; } = s_type.Parameter(new ParameterDefinition<T>(s_type.Id));
+
+    static ObjectDefinition IDefined<ObjectDefinition>.Definition => Definition;
 }

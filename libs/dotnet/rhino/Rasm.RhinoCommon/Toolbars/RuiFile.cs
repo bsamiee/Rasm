@@ -139,18 +139,15 @@ public sealed record RuiFile {
             select unit).Scoped();
 
     private static IO<bool> Applied(Guid file, Seq<(Guid Id, bool Visible)> rows, IO<Unit> placed)
-        => (from groups in IO.lift(() => OpenToolbars.Files.Find(open => open.Id == file)
-                    .ToSeq().Bind(OpenToolbars.Groups).ToFrozenDictionary(static group => group.Id))
-            let found = rows.Traverse(row => groups.TryGetValue(row.Id, out ToolbarGroup? group)
-                ? Some((Group: group, row.Visible)) : None).As()
-            from arranged in found.Match(
+        => IO.lift(() => OpenToolbars.Files.Find(open => open.Id == file).ToSeq().Bind(OpenToolbars.Groups).ToFrozenDictionary(static group => group.Id))
+            .Bind(groups => rows.Traverse(row => groups.TryGetValue(row.Id, out ToolbarGroup? group)
+                ? Some((Group: group, row.Visible)) : None).As().Match(
                 Some: held => Placed(held, placed),
-                None: () => Native.Available ? IO.pure(false) : IO.fail<bool>(Fault.Of(RhinoReason.Missing, (file, rows.Map(static row => row.Id)))))
-            select arranged).OnMainThread;
+                None: () => Native.Available ? IO.pure(value: false) : IO.fail<bool>(Fault.Of(RhinoReason.Missing, (file, rows.Map(static row => row.Id)))))).OnMainThread;
 
     private static IO<bool> Placed(Seq<(ToolbarGroup Group, bool Visible)> groups, IO<Unit> placed)
         => Preference.Swap(groups.Map(static row => Visibility(row.Group, row.Visible)))
-            .Bind(restore => placed.Map(true)
+            .Bind(restore => placed.Map(value: true)
                 | @catch(error => restore.MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<bool>(error)));
 
     private static IO<IO<Unit>> Visibility(ToolbarGroup group, bool shown)

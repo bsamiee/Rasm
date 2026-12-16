@@ -34,8 +34,8 @@ public readonly ref struct PixelView {
 
     internal static unsafe Fin<T> Read<T>(rhino_pixels pixels, Func<PixelView, T> read)
         => DisplayPixelFormat.TryGet(pixels.format, out DisplayPixelFormat? format) && pixels.pixel_size == format.Layout.GetBytesPerPixel()
-            ? format.Stride(pixels.region.Size, pixels.stride, pixels.length).Bind(stride => pixels.data == null
-                ? Fin.Fail<T>(Fault.Of(RhinoReason.Missing, pixels.region))
+            ? format.Stride(pixels.region.Size, pixels.stride, pixels.length).Bind(stride => pixels.data is null
+                ? Fault.Of(RhinoReason.Missing, pixels.region)
                 : Try.lift(() => read(new PixelView(pixels.region.Size, stride, format, new ReadOnlySpan<byte>(pixels.data, (int)pixels.length), pixels.bottom_up))).Run())
             : Fault.Of(RhinoReason.Mismatched, (pixels.format, pixels.pixel_size));
 }

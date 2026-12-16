@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Linq.Expressions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -33,7 +34,7 @@ internal sealed class WidgetHistory {
     }
 
     internal Seq<(object Value, UndoRecordEntry Record, StateEdit Press)> Read(RhinoDoc document, Bound bound, bool held) {
-        if (!held) _current.Swap(values => bound.Read(new SnapshotOf(bound)).Map(value => values.AddOrUpdate(bound.Key, value)).IfNone(() => values.Remove(bound.Key)));
+        _ = held ? _current.Value : _current.Swap(values => bound.Read(new SnapshotOf(bound)).Map(value => values.AddOrUpdate(bound.Key, value)).IfNone(() => values.Remove(bound.Key)));
         HashMap<uint, HashMap<Key, object>> before = _before.Value;
         return _undoable.Value.Choose(record => before.Find(record.SerialNumber).Bind(values => values.Find(bound.Key))
             .Map(value => (value, record, new StateEdit((_, _) => UndoRecords.Undo(document, record.SerialNumber))))).Strict();
@@ -92,8 +93,8 @@ public sealed record WidgetState<TState> where TState : notnull {
     internal Readout Reached<T>(Property<TState, T> property) where T : notnull
         => _scope.Targets.Choose(property.Read).Strict() switch {
             { Count: > 1 } values => values.Count(value => System.Collections.Generic.EqualityComparer<T>.Default.Equals(value, values[0])) switch {
-                var alike when alike == values.Count => $"  all {alike}",
-                var alike => $"  {alike} of {values.Count} reach it",
+                var alike when alike == values.Count => string.Create(CultureInfo.CurrentCulture, $"  all {alike}"),
+                var alike => string.Create(CultureInfo.CurrentCulture, $"  {alike} of {values.Count} reach it"),
             },
             _ => new Readout(),
         };
@@ -156,7 +157,6 @@ public sealed record WidgetState<TState> where TState : notnull {
 
         public abstract Option<Key> Held { get; }
 
-
         public abstract Option<Error> Refused { get; }
 
         public abstract Bound<T> Of<T>(Property<TState, T> property) where T : notnull;
@@ -168,7 +168,6 @@ public sealed record WidgetState<TState> where TState : notnull {
         public override Seq<TState> Targets => Snapshot.Targets;
 
         public override Option<Key> Held => Snapshot.Held;
-
 
         public override Option<Error> Refused => toSeq(Snapshot.Refused.Values).Head;
 
@@ -182,7 +181,6 @@ public sealed record WidgetState<TState> where TState : notnull {
         public override Seq<TState> Targets => Outer.Targets.Choose(Read);
 
         public override Option<Key> Held => Outer.Held;
-
 
         public override Option<Error> Refused => Outer.Refused;
 

@@ -329,7 +329,7 @@ public static unsafe class RealtimeEngine {
                Attributes(raised.mode),
                Some((mode, raised.instance)),
                Conversions.Present(raised.maximum_passes > 0, raised.maximum_passes))
-               .Catch(error => RealtimeEngine<TSelf>.s_native.Exchange(state => (state.Mode, state.Instances.Remove(raised.instance))) >> IO.fail<Unit>(error)).As()
+               | @catch(error => RealtimeEngine<TSelf>.s_native.Exchange(state => (state.Mode, state.Instances.Remove(raised.instance))).Bind(_ => IO.fail<Unit>(error)))
            select unit;
 
     private static Option<DisplayPipelineAttributes> Attributes(Guid mode)

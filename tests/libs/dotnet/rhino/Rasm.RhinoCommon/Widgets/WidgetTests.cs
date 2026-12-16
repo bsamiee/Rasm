@@ -30,7 +30,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 Assert.True(doc.Objects.Delete(id, quiet: true));
             }))
             from shown in new WidgetDefinition<Point3d>(static _ => new WidgetPart(new Primitive.Path(Point3d.Origin, new Point3d(2, 0, 0))))
-                .Show(new WidgetSource<Point3d>.State(source, new Residence.DocumentObject(doc, new ObjectName("Test widget", "Test widgets"))) {
+                .Show(new WidgetSource<Point3d>.State(source, new WidgetHost.DocumentObject(doc, new ObjectName("Test widget", "Test widgets"))) {
                     Responses = new ObjectResponses<Point3d> {
                         Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, transform) => transform * point),
                         Removed = Some<Func<Guid, IO<Unit>>>(_ => IO.lift(() => ignore(released.TrySetResult()))),
@@ -63,7 +63,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
                     Role = WidgetRole.Line,
                     Style = new WidgetStyle { Stroke = Some<WidgetPaint>(marker), Width = Some<Scalar>(12d), Halo = None },
                 }) { Output = output })
-                .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new Residence.Overlay { Document = Some(doc) }))
+                .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
             from redrawn in IO.lift(view.Redraw)
             from settings in use(() => new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))
             from captures in IO.lift(() => Seq(

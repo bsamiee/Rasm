@@ -68,7 +68,7 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
     private Option<(Scale Scale, bool Reversed)> Scaled(ScalarScope scope)
         => (From.Value(scope), To.Value(scope)) switch {
             var (from, to) when from != to && double.IsFinite(from) && double.IsFinite(to)
-                => Some((new Scale(new Rasm.UI.Editing.Quantities.Dimension.Number()) { Low = double.Min(from, to), High = double.Max(from, to), Curve = Scaling }, from > to)),
+                => Some((new Scale(new Notation.Number()) { Low = double.Min(from, to), High = double.Max(from, to), Curve = Scaling }, from > to)),
             _ => None,
         };
 
@@ -96,7 +96,7 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
            select value;
 
     internal Option<Func<Scalar, ScalarPoint>> Place
-        => Shape.Swap().ToOption().Filter(_ => Scaling is ScaleCurve.Linear).Bind(curve => (curve.TryGetArc(out Arc arc), curve.IsLinear()) switch {
+        => Shape.Swap().ToOption().Filter(_ => ByLength && Scaling is ScaleCurve.Linear).Bind(curve => (curve.TryGetArc(out Arc arc), curve.IsLinear()) switch {
             (true, _) => Some<Func<Scalar, ScalarPoint>>(at => ScalarPoint.Polar(arc.Plane, arc.Radius, arc.StartAngle + arc.Angle * Shared(at))),
             (false, true) => Some<Func<Scalar, ScalarPoint>>(at => ((ScalarPoint)curve.PointAtStart).Toward(curve.PointAtEnd, Shared(at))),
             (false, false) => None,
@@ -139,7 +139,8 @@ public closed record Motion {
     }
 
     public Motion Times(Scalar factor)
-        => factor is Scalar.Constant { Amount: 1d } ? this : this with { Spans = By.Rows.Map(rows => rows.Map(row => (factor * row.Range.T0, factor * row.Range.T1))).IfFail(Seq<(Scalar, Scalar)>()) };
+        => factor is Scalar.Constant { Amount: 1d } ? this : this
+            with { Spans = By.Rows.Map(rows => rows.Map(row => (factor * row.Range.T0, factor * row.Range.T1))).IfFail(Seq<(Scalar, Scalar)>()) };
 
     internal Plane Frame
         => this switch {
@@ -165,7 +166,8 @@ public closed record Motion {
 
     // --- [PLACEMENT]
 
-    internal Seq<(Interval Range, double Value)> Held(ScalarScope scope, Seq<ComponentRow> rows) => rows.Map((row, index) => (row.Range, Value: scope.Component(By, index))).Strict();
+    internal Seq<(Interval Range, double Value)> Held(ScalarScope scope, Seq<ComponentRow> rows)
+        => rows.Map((row, index) => (row.Range, Value: scope.Component(By, index))).Strict();
 
     private double Mapped(ScalarScope scope, int index, Interval range, double value)
         => Spans.At(index).Map(span => span.From.Value(scope) + (span.To.Value(scope) - span.From.Value(scope)) * range.Length switch {
@@ -213,10 +215,14 @@ public closed record Motion {
             Translate { Plane: var plane, Axes: var axes } => axes.Along(plane)
                 .Zip(held)
                 .Map((pair, index) => pair.Second.Value + (end - start) * pair.First / Slope(scope, index, pair.Second.Range)),
-            Rotate { Plane: var plane, Axes: var axes } => from row in held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key))
-                                                           let axis = axes.Along(plane).Head.IfNone(plane.ZAxis)
-                                                           let center = Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin)
-                                                           select Seq(row.Value + Vector3d.VectorAngle(start - center, end - center, new Plane(center, axis)) / Slope(scope, 0, row.Range)),
+            Rotate { Plane: var plane, Axes: var axes } => held.Head.ToFin(Fault.Of(RhinoReason.Missing, By.Key)).Bind<Seq<double>>(row => {
+                Vector3d axis = axes.Along(plane).Head.IfNone(plane.ZAxis);
+                Point3d center = Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin);
+                double angle = Vector3d.VectorAngle(start - center, end - center, new Plane(center, axis));
+                return Rhino.RhinoMath.IsValidDouble(angle)
+                    ? Seq(row.Value + angle / Slope(scope, 0, row.Range))
+                    : Fault.Of(RhinoReason.Declined, (start, end, center));
+            }),
             Scale { Plane: var plane } => (start - plane.Origin).Length switch {
                 0d => held.Map(static row => row.Value),
                 var reach => held.Map(row => row.Value * (end - plane.Origin).Length / reach),
@@ -319,7 +325,8 @@ public sealed record Drag(params Seq<Motion> Motions) {
         => Motions switch {
             [Motion.Translate { Plane: var plane, Axes: var axes }] when axes.Along(plane) is [var along] => new GuideConstraint.OnLine(new Line(at, along)),
             [Motion.Translate { Plane: var plane, Axes: var axes }] when axes.Along(plane) is [var first, var second] => new GuideConstraint.OnPlane(new Plane(at, first, second)),
-            [Motion.Rotate { Plane: var plane } turn] => new GuideConstraint.OnCircle(new Circle(plane with { Origin = turn.Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin) }, at.DistanceTo(plane.Origin))),
+            [Motion.Rotate { Plane: var plane } turn] => new GuideConstraint.OnCircle(new Circle(plane
+                with { Origin = turn.Origin.Map(origin => origin.Value(scope)).IfNone(plane.Origin) }, at.DistanceTo(plane.Origin))),
             [Motion.Along { Rail: var rail }] => rail.Shaped(scope).ToOption().Map<GuideConstraint>(static curve => new GuideConstraint.OnGeometry(curve)),
             [Motion.Outward outward] => outward.Station(scope, Some(at)).ToOption().Map<GuideConstraint>(station => new GuideConstraint.OnLine(new Line(at, station.ZAxis))),
             [Motion.Rotate { Plane: var plane }, Motion.Translate] => new GuideConstraint.OnPlane(plane with { Origin = at }),
@@ -335,34 +342,35 @@ public sealed record Drag(params Seq<Motion> Motions) {
         Option<Vector3d> along = path.Bind(constraint => constraint switch {
             GuideConstraint.OnLine line => Some(line.Line.UnitTangent),
             GuideConstraint.OnGeometry { Geometry: Curve curve } when curve.ClosestPoint(anchor, out double at) => Some(curve.TangentAt(at)),
-            _ => None,
+            GuideConstraint.OnArc or GuideConstraint.OnCircle or GuideConstraint.OnPlane or GuideConstraint.OnSphere or GuideConstraint.OnCylinder
+                or GuideConstraint.OnGeometry or GuideConstraint.OnConstructionPlane or GuideConstraint.OnTargetPlane or GuideConstraint.OnVirtualPlane => None,
         });
         Option<Line> grid = GridSnap && Motions is [Motion.Translate or Motion.Along]
                 && !path.Exists(static constraint => constraint is GuideConstraint.OnGeometry { Geometry: Curve curve } && !curve.IsLinear())
             ? view.Bind(viewport => along.Bind(DraftingAids.Current(viewport).Lattice))
             : None;
-        Point3d Snapped(Point3d point) => grid.Map(line => {
-            double projected = line.ClosestParameter(point);
-            return point + (double.Round(projected, MidpointRounding.AwayFromZero) - projected) * line.Direction;
-        }).IfNone(point);
+        Point3d Snapped(Point3d point)
+            => grid.Map(line => {
+                double projected = line.ClosestParameter(point);
+                return point + (double.Round(projected, MidpointRounding.AwayFromZero) - projected) * line.Direction;
+            }).IfNone(point);
         Option<Func<System.Drawing.Point, EditPhase, IO<Unit>>> lanes =
             from settings in Scrub
             from viewport in view
             from motion in Motions.Head
             let origin = viewport.WorldToClient(anchor)
             let tangent = along.Map(direction => viewport.WorldToClient(anchor + direction) - origin).IfNone(Vector2d.Zero)
-            let reversed = motion.Spans.Head.Map(span => span.To.Value(scope) < span.From.Value(scope)).IfNone(false)
+            let reversed = motion.Spans.Head.Exists(span => span.To.Value(scope) < span.From.Value(scope))
                 ^ (motion is Motion.Along slide && slide.Rail.To.Value(scope) < slide.Rail.From.Value(scope))
             let axis = tangent.Length > Rhino.RhinoMath.ZeroTolerance ? tangent * ((reversed ? -1d : 1d) / tangent.Length) : new Vector2d(1d, 0d)
             let dpi = viewport.ParentView.DisplayPipeline.DpiScale
             let initial = scope.Component(motion.By, 0)
-            let codec = BoundComponents.For(motion.By)
-            let rest = codec.Map(held => held.Values(motion.By).Tail.Strict())
+            let encoding = BoundComponents.For(motion.By).Map(held => (Codec: held, Tail: held.Values(motion.By).Tail.Strict()))
             select new Func<System.Drawing.Point, EditPhase, IO<Unit>>((at, phase) => {
                 Vector2d delta = (new Point2d(at.X, at.Y) - origin) / dpi;
                 Point3d travel = new(initial, delta * axis, double.Abs(delta.X * axis.Y - delta.Y * axis.X));
-                return IO.lift(Scrubbed(travel, theme).Bind(value => codec.Bind(held => rest.Bind(tail => held.Written(motion.By, [value, .. tail], phase)))))
-                    .Bind(static write => write);
+                Fin<IO<Unit>> write = Scrubbed(travel, theme).Bind(value => encoding.Bind(held => held.Codec.Written(motion.By, [value, .. held.Tail], phase)));
+                return IO.lift(write).Flatten();
             });
         IO<Unit> Follow(Point3d point, Option<System.Drawing.Point> window, Option<PointSnap> snap, EditPhase phase)
             => together(snap.IsSome ? Moved(scope, anchor, point, phase)
@@ -374,7 +382,7 @@ public sealed record Drag(params Seq<Motion> Motions) {
             On = moment,
             SnapPoints = SnapPoints,
             ConstructionPoints = ConstructionPoints,
-            Handlers = [PointHandler.MouseMove((PointMove move) => Follow(move.At, move.WindowPoint, move.Snap, EditPhase.Preview))],
+            Handlers = [PointHandler.MouseMove(move => Follow(move.At, move.WindowPoint, move.Snap, EditPhase.Preview))],
         }, pick => Follow(pick.Point, pick.WindowPoint, pick.Snap, EditPhase.Commit));
     }
 
@@ -394,13 +402,13 @@ public sealed record Drag(params Seq<Motion> Motions) {
            from write in codec.Written(step.Motion.By, values, phase)
            let moved = outer.Scope with { Component = (bound, index) => ReferenceEquals(bound, step.Motion.By) ? values[index] : outer.Scope.Component(bound, index) }
            from carried in step.Index == Motions.Count - 1
-               ? Fin.Succ((Start: outer.Start, End: outer.End))
+               ? (outer.Start, outer.End)
                : (Returned(step.Motion, outer.Scope, held), Returned(step.Motion, moved, step.Motion.Held(moved, rows)))
                    .Apply((before, after) => (Start: before * outer.Start, End: after * outer.End)).As()
            select (moved, carried.Start, carried.End, outer.Writes.Add(write));
 
     private static Fin<Transform> Returned(Motion motion, ScalarScope scope, Seq<(Interval Range, double Value)> held)
-        => motion.Placed(scope, held).Bind(placed => placed.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Declined, placed));
+        => motion.Placed(scope, held).Bind(static placed => placed.TryGetInverse(out Transform inverse) ? Fin.Succ(inverse) : Fault.Of(RhinoReason.Declined, placed));
 }
 
 internal static class ScaleCurves {

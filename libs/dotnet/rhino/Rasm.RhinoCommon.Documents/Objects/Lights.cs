@@ -21,7 +21,8 @@ public enum LightSpace { World, Camera }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ComplexValueObject(SkipFactoryMethods = true)]
+[ComplexValueObject]
+[ValidationError<Fault<RhinoReason>>]
 public sealed partial class ColorFilter {
     public double Red { get; }
     public double Green { get; }
@@ -31,8 +32,12 @@ public sealed partial class ColorFilter {
 
     [MethodShape]
     public static Fin<ColorFilter> Validated(double red, double green, double blue)
-        => Fault.Unless(double.Min(red, double.Min(green, blue)) >= 0d && double.Max(red, double.Max(green, blue)) is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, (red, green, blue))
-            .Map(_ => new ColorFilter(red, green, blue));
+        => TryCreate(red, green, blue, out ColorFilter? filter, out Fault<RhinoReason>? fault) ? filter : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref double red, ref double green, ref double blue)
+        => validationError = double.Min(red, double.Min(green, blue)) >= 0d && double.Max(red, double.Max(green, blue)) is > 0d and < double.PositiveInfinity
+            ? null
+            : Fault.Of(RhinoReason.OutOfRange, (red, green, blue));
 }
 
 public closed record LightShape {
@@ -73,11 +78,14 @@ public closed record LightShape {
 
     public static Fin<Option<LightShape>> Of(Light light)
         => Conversions.Known(light.LightStyle).Map(Option<LightShape> (style) => style switch {
-            LightStyle.CameraPoint or LightStyle.WorldPoint => new PointLight(light.Location, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
+            LightStyle.CameraPoint or LightStyle.WorldPoint
+                => new PointLight(light.Location, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
             LightStyle.CameraSpot or LightStyle.WorldSpot => new SpotLight(
-                light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)), light.HotSpot, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
+                light.Location, light.Direction, Angle.FromRadians(Quantities.Exact(light.SpotAngleRadians)),
+                    light.HotSpot, light.Radius, light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
             LightStyle.CameraDirectional or LightStyle.WorldDirectional =>
-                new DirectionalLight(light.Location, light.Direction, Angle.FromDegrees(Quantities.Exact(light.Radius)), light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
+                new DirectionalLight(light.Location, light.Direction, Angle.FromDegrees(Quantities.Exact(light.Radius)),
+                    light.CoordinateSystem is CoordinateSystem.Camera ? LightSpace.Camera : LightSpace.World),
             LightStyle.WorldLinear => new LinearLight(light.Location, light.Length, light.Width),
             LightStyle.WorldRectangular => new RectangularLight(light.Location, light.Length, light.Width, light.Direction),
             LightStyle.Ambient => new AmbientLight(),
@@ -213,7 +221,8 @@ public static class Lights {
             let written = spec.Written(gamma)
             from placed in id.Match(
                 Some: held =>
-                    from row in IO.lift(() => Conversions.Present(doc.Lights.Find(held, ignoreDeleted: true)).Map(index => doc.Lights[index]).ToFin(Fault.Of(RhinoReason.Missing, held)))
+                    from row in IO.lift(()
+                        => Conversions.Present(doc.Lights.Find(held, ignoreDeleted: true)).Map(index => doc.Lights[index]).ToFin(Fault.Of(RhinoReason.Missing, held)))
                     from edited in Edited(doc, row, written)
                     from styled in attributes.Traverse(style => Calls.Accepted(() => doc.Objects.ModifyAttributes(held, style, quiet: true))).As()
                     select held,

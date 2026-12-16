@@ -292,7 +292,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
     ];
 
     private static ColorBinding.Inherit Text(ColorModifier legible)
-        => new(new ThemeKey.Entry(Zone.Content, RhinoTheme.Combine(owner: null, nameof(ThemeZone.Text), nameof(TextThemeElement.Enabled))), [legible]);
+        => new(new ThemeKey.Entry(Zone.Content, $"{nameof(ThemeZone.Text)}.{nameof(TextThemeElement.Enabled)}"), [legible]);
 
     private static ColorModifier.Legible Legible(double ratio) => new(new ThemeKey.Ground(), ratio);
 

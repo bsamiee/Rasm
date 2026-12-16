@@ -30,12 +30,16 @@
 #include "data/handles/slot_map.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
+#include "rhino/interactive/scene/geometry.hpp"
+#include "rhino/interactive/scene/lettering.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/callbacks.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/values/retirement.hpp"
 #include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::hosts {
@@ -77,29 +81,10 @@ struct Primitive {
     double hatch_angle{};
     rhino_range fill{};
     std::variant<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_ruler, rhino_shape, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset> shape;
-    std::shared_ptr<const void> program{};
+    std::shared_ptr<const void> resource{};
 };
 
 // --- [ROWS]
-
-struct Geometry : std::variant<std::shared_ptr<const ON_Curve>,
-                      std::shared_ptr<const ON_Hatch>,
-                      std::shared_ptr<const ON_PointCloud>,
-                      std::shared_ptr<const ON_Mesh>,
-                      std::shared_ptr<const ON_Brep>,
-                      std::shared_ptr<const ON_Surface>,
-                      std::shared_ptr<const ON_SubD>,
-                      std::shared_ptr<const ON_Annotation>,
-                      std::shared_ptr<const ON_TextDot>,
-                      std::shared_ptr<const ON_Light>,
-                      std::shared_ptr<const ON_NurbsCage>> {
-    using variant::variant;
-};
-
-struct Font {
-    std::reference_wrapper<const ON_Font> face;
-    std::optional<int> tabular;
-};
 
 struct Part_facts {
     std::vector<std::uint32_t> reads;
@@ -375,6 +360,14 @@ consteval auto indexed(const std::array<Row, Count>& rows, Kind Row::* kind) -> 
     return Count == magic_enum::enum_count<Kind>() && std::ranges::all_of(std::views::indices(Count), [&](std::size_t index) { return std::cmp_equal(std::to_underlying(rows[index].*kind), index); });
 }
 
+template <auto Decode, std::integral Integer>
+auto from_unsigned(Integer value) -> std::expected<std::invoke_result_t<decltype(Decode), unsigned int>, values::Rhino_error> {
+    return values::require(std::in_range<unsigned int>(value), values::Rhino_error::invalid).and_then([value] {
+        const auto host = Decode(static_cast<unsigned int>(value));
+        return values::require(std::cmp_equal(std::to_underlying(host), value), values::Rhino_error::invalid).transform([host] { return host; });
+    });
+}
+
 // --- [NUMBERS]
 
 template <typename Value>
@@ -409,6 +402,12 @@ constexpr auto slice(Pool& pool [[clang::lifetimebound]], rhino_range range) noe
     return std::span{pool}.subspan(range.first, range.count);
 }
 
+template <rhino_display_pool Pool, typename Element>
+auto pool_of(const rhino_display_list& list [[clang::lifetimebound]]) noexcept -> std::expected<std::span<const Element>, values::Rhino_error> {
+    const rhino_span& span = list.pools[Pool];
+    return values::elements_of(static_cast<const Element*>(span.data), span.count);
+}
+
 inline auto places_of(Reader reader, rhino_range places) {
     const auto scalars = slice(reader.rows().scalars, places);
     const std::mdspan<const rhino_scalar, std::extents<std::size_t, std::dynamic_extent, coordinates>> points{scalars.data(), scalars.size() / coordinates};
@@ -436,12 +435,6 @@ template <typename Shape>
 constexpr auto as(const Primitive& primitive [[clang::lifetimebound]]) -> std::optional<const Shape&> {
     return primitive.shape.visit(
         values::Overloaded{[](const Shape& held [[clang::lifetimebound]]) static { return std::optional<const Shape&>{held}; }, [](const auto&) static { return std::optional<const Shape&>{}; }});
-}
-
-template <std::derived_from<ON_Geometry> Derived>
-auto as(const Geometry& geometry [[clang::lifetimebound]]) -> std::optional<const Derived&> {
-    return geometry.visit(
-        values::Overloaded{[](const std::shared_ptr<const Derived>& held) static { return values::borrowed(held.get()); }, [](const auto&) static { return std::optional<const Derived&>{}; }});
 }
 
 inline auto frame_of(const rhino_plane& plane) -> ON_Plane {
@@ -519,7 +512,7 @@ struct Scalar_walk {
 
     auto operator()(const rhino_burst& burst) const -> void { (*this)(burst.at); }
 
-    auto operator()(const rhino_inset& inset) const -> void { (*this)(inset.center, inset.zoom, inset.radius); }
+    auto operator()(const rhino_inset& inset) const -> void { (*this)(inset.center, inset.zoom, inset.radius, inset.edge, inset.minimum, inset.section); }
 
     auto operator()(const rhino_image& image) const -> void { (*this)(image.at, image.width, image.height); }
 
@@ -542,10 +535,6 @@ inline auto digest_of(const Reader& reader, const auto&... nodes) -> std::uint64
 }
 
 // --- [TEXT]
-
-constexpr auto key_of(rhino_range range) noexcept -> std::uint64_t { return range.count == 0U ? std::uint64_t{0} : (std::uint64_t{range.first} << 32U) | range.count; }
-
-inline auto text_of(const Rows& rows [[clang::lifetimebound]], rhino_range range) -> const ON_wString& { return rows.strings.find(key_of(range))->second; }
 
 inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> const rhino_style& {
     const Rows& rows = reader.rows();

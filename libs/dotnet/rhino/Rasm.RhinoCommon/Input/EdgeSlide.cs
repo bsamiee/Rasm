@@ -22,8 +22,7 @@ public sealed record EdgeSlide : IDomains<EdgeSlide> {
 
     public static Seq<DomainRule<EdgeSlide>> Domains { get; } = [DomainRule.Of<EdgeSlide, double>(static slide => slide.Smoothness, static _ => Scale.Free.Within(0d, 1d))];
 
-    internal rhino_edge_slide Lowered
-        => new() { across = Across, absolute = Absolute, smoothness = Smoothness, amount = Amount };
+    internal rhino_edge_slide Lowered => new() { across = Across, absolute = Absolute, smoothness = Smoothness, amount = Amount };
 }
 
 public sealed record EdgeSlideRequest<TGeometry>(TGeometry Geometry, Seq<ComponentIndex> Components) : Request<(TGeometry Geometry, EdgeSlide Slide)> where TGeometry : GeometryBase {

@@ -34,7 +34,8 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         => _ = await RhinoFaults.Current.Checked($"before {test.TestDisplayName}", Diagnose).RunAsync(CancellationToken.None).ConfigureAwait(false);
 
     public async ValueTask OnTestFinishedAsync(IXunitTest test)
-        => _ = await RhinoFaults.Current.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line)).RunAsync(CancellationToken.None).ConfigureAwait(false);
+        => _ = await RhinoFaults.Current.Checked($"during {test.TestDisplayName}", static line => TestContext.Current.TestOutputHelper?.Write(line))
+            .RunAsync(CancellationToken.None).ConfigureAwait(false);
 
     private static void Diagnose(string line) => TestContext.Current.SendDiagnosticMessage(line);
 
@@ -52,7 +53,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         => (from raised in IO.lift(static () => new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously))
             from subscribed in notice.Subscribe(value => ignore(raised.TrySetResult(value))).OnMainThread
             from started in trigger.OnMainThread
-            from received in Session.Waited(token => RhinoProcess.WaitForAsync(raised.Task, notice.Label, timeout, token), notice.Label)
+            from received in Session.Waited(token => RhinoProcess.WaitForAsync(raised, notice.Label, timeout, token), notice.Label)
             select received).Bracket();
 
     internal static IO<Unit> CancelBeforeResume(CancellationTokenSource source)
@@ -81,9 +82,8 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         => Expect.Close(expected, actual, tolerance, static (first, second) => first.IsValid && second.IsValid ? first.DistanceTo(second) : double.NaN, context);
 
     public static IO<Unit> Write(RhinoDoc doc, string path)
-        => (from options in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false, WriteUserData = true })
-            from saved in Calls.Accepted(() => doc.Write3dmFile(path, options))
-            select saved).Bracket().OnMainThread;
+        => use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false, WriteUserData = true })
+            .Bind(options => Calls.Accepted(() => doc.Write3dmFile(path, options))).Bracket().OnMainThread;
 
     private static IO<Unit> Attached(RhinoDoc doc)
         => (from folder in use(Fixtures.Folder, static owned => owned.Settle(TestResult.Failed))

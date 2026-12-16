@@ -36,12 +36,14 @@ public sealed record StackDefinition(EffectCatalog Catalog) {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
-public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, IDefined<EffectDefinition<EffectChain>>
+public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, IDefinesEffect<EffectChain>
     where TSelf : StackEffect<TSelf>, IDefined<StackDefinition>, new() {
 
     // --- [DEFINITION]
 
-    static EffectDefinition<EffectChain> IDefined<EffectDefinition<EffectChain>>.Definition { get; } = StackEffect.Defined<TSelf, StackDefinition>().Effect;
+    static EffectDefinition<EffectChain> IDefinesEffect<EffectChain>.DefineEffect() => DefineEffect();
+
+    protected static EffectDefinition<EffectChain> DefineEffect() => TSelf.Definition.Effect;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -55,10 +57,9 @@ public static class StackEffect {
             Write: commit => Commits.Commit(doc, commit.Name,
                     from current in EffectList.State<TSelf, EffectChain>(doc)
                     from next in IO.lift(commit.Change(current))
-                    from edited in EffectList.Edit(doc, ListEdit.State<TSelf, EffectChain>(next))
+                    from edit in IO.lift(ListEdit.State<TSelf, EffectChain>(next))
+                    from edited in EffectList.Edit(doc, edit)
                     from included in ChannelRequest.Include(doc, next.Channels)
-                    select unit)
-                .Map(static _ => unit));
-
-    internal static TDefinition Defined<T, TDefinition>() where T : IDefined<TDefinition> => T.Definition;
+                    select unit, echo: true)
+                .Map(unit));
 }

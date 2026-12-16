@@ -1,3 +1,4 @@
+using Grasshopper2.Components;
 using Grasshopper2.Types.Colour;
 using Grasshopper2.Types.Fields;
 using Grasshopper2.Types.Functions;
@@ -75,8 +76,11 @@ internal static class HostValues {
 
     // --- [WIRES]
 
-    internal static Option<Wire> For(Grasshopper2.Components.Side side, Type value)
-        => s_written.Find(value) || (side is Grasshopper2.Components.Side.Input ? s_read.Find(value) : None);
+    internal static Option<Wire> For(Side side, Type value)
+        => s_written.Find(value) || (side switch {
+            Side.Input => s_read.Find(value),
+            Side.Output => None,
+        });
 
     // --- [ROWS]
 
@@ -88,7 +92,8 @@ internal static class HostValues {
             (at, number) => made(Quantities.Exact(number * double.Pow(LengthUnit.Scale(at.Length, in LengthUnit.Meters), power))),
             (at, quantity) => (based(quantity) * double.Pow(LengthUnit.Scale(in LengthUnit.Meters, at.Length), power)).ToDouble());
 
-    private static Fin<Field> Capable(Field field, FieldType required) => Fault.Unless(field.Type.HasFlag(required), RhinoReason.Mismatched, (field.Type, required)).Map(_ => field);
+    private static Fin<Field> Capable(Field field, FieldType required)
+        => Fault.Unless(field.Type.HasFlag(required), RhinoReason.Mismatched, (field.Type, required)).Map(_ => field);
 
     private static Fin<SpaceMorph> Morphed(Deform deform) => Optional(deform.CreateMorph()).ToFin(Fault.Of(RhinoReason.Missing, deform));
 }

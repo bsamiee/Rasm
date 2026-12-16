@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
-using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Documents;
 
@@ -20,21 +19,24 @@ public static class Readiness {
             static deliver => (_, args) => deliver(args))
         .Choose(static _ => Some(PluginServer.LoadState));
 
-    public static IO<Unit> Reached(LoadState stage)
-        => IO.lift(() => Conversions.Known(stage)).Bind(requested => PluginServer.LoadState >= requested ? unitIO : (
-            from signal in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
+    public static IO<Unit> Reached(LoadState stage) => IO.lift(() => Conversions.Known(stage)).Bind(requested => PluginServer.LoadState >= requested ? unitIO : Await(requested));
+
+    private static IO<Unit> Await(LoadState requested)
+        => (from signal in IO.lift(static () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously))
             from watched in Changed.Subscribe(state => ignore(state >= requested && signal.TrySetResult()))
             from started in IO.lift(() => requested <= LoadState.Plugins && PluginServer.LoadState < requested && !PluginServer.IsLoading)
-                .Bind(start => when(start,
-                    from loaded in when(PluginServer.LoadState is LoadState.None,
-                        InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId, new LoadOptions()).Map(unit)).As()
-                    from result in IO.lift(PluginServer.LoadAllScopedPlugins)
-                    from ready in IO.lift(() => Fault.Unless(PluginServer.LoadState >= requested, RhinoReason.Unavailable, (requested, PluginServer.LoadState, result)))
-                    select unit).As()).OnMainThread
+                .Bind(start => when(start, Load(requested)).As()).OnMainThread
             from reached in IO.liftAsync(environment => PluginServer.LoadState >= requested
                 ? Task.FromResult(unit)
                 : signal.Task.WaitAsync(environment.Token).ToUnit())
-            select unit).Bracket());
+            select unit).Bracket();
+
+    private static IO<Unit> Load(LoadState requested)
+        => from loaded in when(PluginServer.LoadState is LoadState.None,
+               InstalledPlugIns.Load(Grasshopper2.Folders.GrasshopperPluginId, new LoadOptions()).Map(unit)).As()
+           from result in IO.lift(PluginServer.LoadAllScopedPlugins)
+           from ready in IO.lift(() => Fault.Unless(PluginServer.LoadState >= requested, RhinoReason.Unavailable, (requested, PluginServer.LoadState, result)))
+           select unit;
 }
 
 public static class PluginRestore {
@@ -50,12 +52,10 @@ public static class PluginRestore {
         PluginRequirements requirements,
         Installation installation = Installation.Permanent,
         Option<IProgress<string>> log = default)
-        => from mode in IO.lift(() => Conversions.Known(installation))
-           from reports in Calls.Each(toSeq(requirements.Missing).Map(requirement => requirement.Core
+        => IO.lift(() => Conversions.Known(installation)).Bind(mode => Calls.Each(toSeq(requirements.Missing).Map(requirement => requirement.Core
                ? IO.fail<RestoreReport>(Fault.Of(RhinoReason.Unavailable, (requirement.Id, requirement.Name, requirement.Version)))
                : Session.Waited(token => Task.Run(async () => {
                    PackageOffer offer = await PackageRestore.Offer(requirement).WaitAsync(token).ConfigureAwait(false);
                    return await PackageRestore.Restore(offer, mode is Installation.Fleeting, log.ValueUnsafe()).WaitAsync(token).ConfigureAwait(false);
-               }, token))))
-           select reports;
+                }, token)))));
 }

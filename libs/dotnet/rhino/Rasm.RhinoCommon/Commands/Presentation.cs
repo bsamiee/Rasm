@@ -22,8 +22,7 @@ public sealed partial class HostPlatforms {
     [UseDelegateFromConstructor]
     private partial bool Current();
 
-    public Option<HostPlatforms> Within(HostPlatforms outer)
-        => this == All ? outer : Conversions.Present(outer == All || outer == this, this);
+    public Option<HostPlatforms> Within(HostPlatforms outer) => this == All ? outer : Conversions.Present(outer == All || outer == this, this);
 }
 
 [SmartEnum<string>]
@@ -34,7 +33,11 @@ public sealed partial class ButtonDisplay {
 }
 
 public sealed record Presentation(string Name) {
-    public string Caption { get; init; } = Name;
+    public string Caption {
+        get => field ?? Name;
+        init;
+    }
+
     public Option<string> Help { get; init; }
     public Option<IconResource> Icon { get; init; }
     public Option<ButtonDisplay> Display { get; init; }

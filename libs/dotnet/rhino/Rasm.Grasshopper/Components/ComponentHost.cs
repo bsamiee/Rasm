@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Reflection;
 using Grasshopper2.Animation;
 using Grasshopper2.Bake;
 using Grasshopper2.Components;
@@ -38,8 +37,7 @@ internal interface IDeclaredHost : IAnimatableObject, IStateHost {
 
     IObjectState IAnimatableObject.GetCurrentState(out IObjectState lowest, out IObjectState highest) => Host.Current(out lowest, out highest);
 
-    IObjectState IAnimatableObject.Animate(IObjectState start, IObjectState end, long currentFrame, long totalFrames)
-        => Host.Posed(start, end, currentFrame, totalFrames);
+    IObjectState IAnimatableObject.Animate(IObjectState start, IObjectState end, long currentFrame, long totalFrames) => Host.Posed(start, end, currentFrame, totalFrames);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -60,13 +58,12 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     protected override IIcon IconInternal => s_definition.Iconed(typeof(TDefinition), () => base.IconInternal);
 
-    protected override IAttributes CreateAttributes() => s_definition.Bodied(base.CreateAttributes);
+    protected override IAttributes CreateAttributes()
+        => (s_definition.Body || ViewportWidget.Body(s_ports.Inputs)).Map(body => (IAttributes)new BodyAttributes(base.CreateAttributes(), body)).IfNone(base.CreateAttributes);
 
-    protected override void AddInputs(ModularInputAdder inputs)
-        => _ = ComponentHost.Added(this, s_ports.Parameters, ComponentHost.Inputs(inputs));
+    protected override void AddInputs(ModularInputAdder inputs) => _ = ComponentHost.Added(this, s_ports.Parameters, ComponentHost.Inputs(inputs));
 
-    protected override void AddOutputs(ModularOutputAdder outputs)
-        => _ = ComponentHost.Added(this, s_ports.Outputs, ComponentHost.Outputs(outputs));
+    protected override void AddOutputs(ModularOutputAdder outputs) => _ = ComponentHost.Added(this, s_ports.Outputs, ComponentHost.Outputs(outputs));
 
     public override void VariableParameterMaintenance() => _ = ComponentHost.Matched(this, s_ports);
 
@@ -118,21 +115,24 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 
     protected override IIcon IconInternal => s_definition.Iconed(typeof(TDefinition), () => base.IconInternal);
 
-    protected override IAttributes CreateAttributes() => s_definition.Body.Map(body => (IAttributes)new VariableBodyAttributes(this, body)).IfNone(base.CreateAttributes);
+    protected override IAttributes CreateAttributes()
+        => (s_definition.Body || ViewportWidget.Body(s_ports.Inputs)).Map(body => (IAttributes)new VariableBodyAttributes(this, body)).IfNone(base.CreateAttributes);
 
     protected override void AddInputs(InputAdder inputs)
         => _ = ComponentHost.Added(this, s_ports.Parameters, (port, parameter) => fun(() => inputs.Add(parameter, port.Requirement))());
 
-    protected override void AddOutputs(OutputAdder outputs)
-        => _ = ComponentHost.Added(this, s_ports.Outputs, (_, parameter) => fun(() => outputs.Add(parameter))());
+    protected override void AddOutputs(OutputAdder outputs) => _ = ComponentHost.Added(this, s_ports.Outputs, (_, parameter) => fun(() => outputs.Add(parameter))());
 
     public override bool CanCreateParameter(Side side, int index) => side is Side.Input && Host.Insertion(index).IsSome;
 
     public override bool CanRemoveParameter(Side side, int index)
-        => side is Side.Input && Host.Groups.Exists(group => group.Indices.Count > group.Repeat.Minimum && group.Indices.Contains(index));
+        => side is Side.Input && Host.Groups.Exists(group => group.Indices.Count > group.Repeat.Minimum && group.Indices.Exists(at => at == index));
 
     public override void DoCreateParameter(Side side, int index, ActionList undo)
-        => _ = (side is Side.Input ? Host.Insertion(index) : None)
+        => _ = (side switch {
+                Side.Input => Host.Insertion(index),
+                Side.Output => None,
+            })
             .ToFin(Fault.Of(RhinoReason.OutOfRange, (side, index)))
             .Bind(port => port.Wire.Parameter(port))
             .Map(parameter => fun(() => Parameters.AddInput(parameter, index, undo))())
@@ -191,11 +191,9 @@ internal sealed class ComponentHost {
 
     private readonly ComponentDefinition _definition;
     private readonly Lazy<HashMap<string, WidgetInstances>> _widgets;
-    private readonly MethodInvoker _invoke;
 
     internal ComponentHost(Component owner, ComponentDefinition definition, PortSet ports) {
         (Owner, _definition, Ports) = (owner, definition, ports);
-        _invoke = MethodInvoker.Create(definition.Solve.Method);
         _widgets = new(() => {
             ILookup<string, AbstractParameter> parameters = owner.Parameters.Inputs.OfType<AbstractParameter>()
                 .ToLookup(static parameter => Wire.Keyed(parameter), StringComparer.Ordinal);
@@ -303,7 +301,7 @@ internal sealed class ComponentHost {
             .Bind(static port => port.Cases.Map(static row => row.Chooser))
             .Distinct()
             .Choose(chooser => Wire.Found(owner, Side.Input, chooser)
-                .Filter(static row => row.Parameter.Inputs.Count == 0)
+                .Filter(static row => row.Parameter.Inputs.Count is 0)
                 .Bind(static row => Optional(row.Parameter as IParameter<int>))
                 .Bind(static typed => toSeq(typed.PersistentData.NonNullItems).Head)
                 .Map(index => (chooser, index)))
@@ -367,14 +365,12 @@ internal sealed class ComponentHost {
             return peers.Head.Map(head => Solved(new Solving(this, head.Access, environment) { Iterations = peers })).IfNone(unit);
         }
 
-        return Owner.Threading is ThreadingState.UiSingleThreaded ? Eto.Forms.Application.Instance.Invoke(() => Gathered()) : Gathered();
+        return Owner.Threading is ThreadingState.UiSingleThreaded ? Eto.Forms.Application.Instance.Invoke(Gathered) : Gathered();
     }
 
     private Unit Solved(Solving at)
         => Try.lift<object?[]>(() => Ports.Read(at)).Run().Match(
-            Succ: arguments => Try.lift(() => _invoke.Invoke(_definition.Solve.Target, arguments.AsSpan())).Run()
-                .Bind(value => Try.lift<Unit>(() => Ports.Write(at, value)).Run())
-                .IfFail(error => SolveNotice.Reported(at.Access, error)),
+            Succ: arguments => Ports.Apply(at, arguments).IfFail(error => SolveNotice.Reported(at.Access, error)),
             Fail: error => SolveNotice.Reported(at.Access, error, absent: MessageLevel.Warning));
 
     // --- [PHASES]
@@ -384,9 +380,9 @@ internal sealed class ComponentHost {
     internal Unit Starting(Solution solution) {
         Seq<(Name Key, int Index)> inputs = toSeq(Owner.Parameters.Inputs)
             .Map(static (parameter, index) => ((Name)Wire.Keyed(parameter), index)).Strict();
-        Indices = toHashMap(inputs.Map(static row => ((Side.Input, row.Key), row.Index))
-            + toSeq(Owner.Parameters.Outputs).Map(static (parameter, index) => ((Side.Output, (Name)Wire.Keyed(parameter)), index)));
-        Series = toHashMap(toSeq(inputs.Where(static row => row.Key.IsIndexed).GroupBy(static row => row.Key.Label))
+        Indices = toHashMap(inputs.Map<((Side, Name), int)>(static row => ((Side.Input, row.Key), row.Index))
+            + toSeq(Owner.Parameters.Outputs).Map<((Side, Name), int)>(static (parameter, index) => ((Side.Output, (Name)Wire.Keyed(parameter)), index)));
+        Series = toHashMap(toSeq(inputs.Where(static row => row.Key.IsIndexed).GroupBy(static row => row.Key.Label, StringComparer.Ordinal))
             .Map(static group => (new Name(group.Key), toSeq(group.Select(static row => row.Index)).Strict())));
         Document = Optional(RhinoDoc.ActiveDoc);
         _ = Labels.Swap(static _ => []);
@@ -396,9 +392,9 @@ internal sealed class ComponentHost {
     internal string Finished(Solution solution, FleetingCustomData data)
         => Session.Run(_definition.Phases.Finished(solution, data)).Map(_ => string.Join(", ", Labels.Value)).IfFail("");
 
-    internal ITree Tree(ITree tree, int index) => Ports.Outputs
-        .Find(port => Indices.Find((Side.Output, port.Key)).Exists(at => at == index))
-        .Map(port => Session.Run(_definition.Phases.Tree(port, tree)).IfFail(tree)).IfNone(tree);
+    internal ITree Tree(ITree tree, int index)
+        => Ports.Outputs.Find(port => Indices.Find((Side.Output, port.Key)).Exists(at => at == index))
+            .Map(port => Session.Run(_definition.Phases.Tree(port, tree)).IfFail(tree)).IfNone(tree);
 
     // --- [DISPLAY]
 
@@ -452,7 +448,7 @@ internal sealed class ComponentHost {
 
     internal Unit Panelled(InputPanel panel) {
         _ = toSeq(Ports.Inputs.Where(static port => port.Placement is Placement.Panel)
-            .GroupBy(static port => ((Placement.Panel)port.Placement).Category)).Iter(group => {
+            .GroupBy(static port => ((Placement.Panel)port.Placement).Category, StringComparer.Ordinal)).Iter(group => {
                 using IDisposable category = panel.BeginCategory(group.Key);
                 _ = toSeq(group).Choose(port => port.Row(Owner)).Iter(row => panel.AddBar(drawCategoryLabels: false, row));
             });

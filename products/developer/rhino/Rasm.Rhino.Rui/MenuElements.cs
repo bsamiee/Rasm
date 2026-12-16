@@ -43,15 +43,17 @@ internal static class MenuElements {
 
     private static Fin<Option<(bool Separator, XElement Element)>> Entry(RuiDocument document, MenuEntry<Macro> entry, Option<string> path, HostPlatforms scope)
         => entry switch {
-            MenuEntry<Macro>.Separator { Id: var id } => Some((true, new XElement("menu_item", new XAttribute("guid", id), Placed(path), ToolbarElements.Platforms(scope), new XAttribute("item_type", "separator")))),
-            MenuEntry<Macro>.Item item => item.Run.Presentation.Platforms.Within(scope).Traverse(platform => document.MacroId(Some(item.Run.Action), item.Run.Presentation).Map(macro => (false, new XElement("menu_item",
-                new XAttribute("guid", item.Id),
-                Placed(path),
-                ToolbarElements.Platforms(platform),
-                item.Run.Marked.Map(_ => new XAttribute("item_type", item.Mark.Key)).ToSeq(),
-                (item.Run.Enabled.IsSome || item.Run.Marked.IsSome) ? Seq(new XAttribute("DemandLoadUpdatePlugIn", value: true)) : Seq<XAttribute>(),
-                document.Text.Of("text", item.Run.Presentation.Caption),
-                new XElement("macro_id", macro))))).As(),
+            MenuEntry<Macro>.Separator { Id: var id } => Some((true,
+                new XElement("menu_item", new XAttribute("guid", id), Placed(path), ToolbarElements.Platforms(scope), new XAttribute("item_type", "separator")))),
+            MenuEntry<Macro>.Item item => item.Run.Presentation.Platforms.Within(scope).Traverse(platform =>
+                document.Script(Some(item.Run.Action), item.Run.Presentation).Map(macro => (false, new XElement("menu_item",
+                    new XAttribute("guid", item.Id),
+                    Placed(path),
+                    ToolbarElements.Platforms(platform),
+                    item.Run.Marked.Map(_ => new XAttribute("item_type", item.Mark.Key)).ToSeq(),
+                    (item.Run.Enabled.IsSome || item.Run.Marked.IsSome) ? Seq(new XAttribute("DemandLoadUpdatePlugIn", value: true)) : Seq<XAttribute>(),
+                    document.Text.Of("text", item.Run.Presentation.Caption),
+                    new XElement("macro_id", macro.Id))))).As(),
             MenuEntry<Macro>.Submenu submenu => submenu.Menu.Presentation.Platforms.Within(scope)
                 .Traverse(platform => Rows(document, submenu.Children, None, platform).Map(children => (Platform: platform, Children: children))).As()
                 .Map(held => from row in held
@@ -64,30 +66,33 @@ internal static class MenuElements {
     // --- [MACROS]
 
     public static Fin<XElement> MacroItem(RuiDocument document, Option<Macro> macro, Presentation presentation)
-        => from id in document.MacroId(macro, presentation)
-           from script in macro.Traverse(static held => held.Text).As()
-           select new XElement("macro_item",
-               new XAttribute("guid", id),
-               ToolbarElements.Bitmap(document, presentation.Icon).ToSeq(),
-               ToolbarElements.Platforms(presentation.Platforms),
-               document.Text.Of("text", presentation.Caption),
-               presentation.Help.ToSeq().Bind(help => Seq(document.Text.Of("tooltip", help), document.Text.Of("help_text", help))),
-               document.Text.Of("button_text", presentation.Caption),
-               document.Text.Of("menu_text", presentation.Caption),
-               script.Map(static text => new XElement("script", text)).ToSeq());
+        => document.Script(macro, presentation).Map(script => new XElement("macro_item",
+            new XAttribute("guid", script.Id),
+            ToolbarElements.Bitmap(document, presentation.Icon).ToSeq(),
+            ToolbarElements.Platforms(presentation.Platforms),
+            document.Text.Of("text", presentation.Caption),
+            presentation.Help.ToSeq().Bind(help => Seq(document.Text.Of("tooltip", help), document.Text.Of("help_text", help))),
+            document.Text.Of("button_text", presentation.Caption),
+            document.Text.Of("menu_text", presentation.Caption),
+            script.Text.Map(static text => new XElement("script", text)).ToSeq()));
 
-    public static Fin<Unit> Checked(Seq<CommandDefinition> registered, Seq<(Option<Macro> Macro, Presentation Presentation)> macros)
-        => macros.Choose(static held => held.Macro).Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static macro => macro.Then.ToSeq()))).Distinct()
-            .Traverse(macro => macro.Definition.Traverse(definition => (
-                    Fault.Unless(registered.Exists(held => string.Equals(held.EnglishName, definition.EnglishName, StringComparison.Ordinal)), RuiReason.Unregistered, definition.EnglishName),
-                    macro.Steps
-                        .Choose(static step => step switch {
-                            MacroStep.Assign assign => Some(assign),
-                            MacroStep.Literal or MacroStep.Pause or MacroStep.Enter => None,
-                        })
-                        .Traverse(step => definition.Accepts(step).MapFail(error => Fault.Of(RuiReason.Refused, (Command: definition.EnglishName, step.Option), inner: error)))
-                        .As())
-                .Apply(static (_, _) => unit).As()).As())
+    public static Fin<Unit> Checked(Seq<CommandDefinition> registered, Seq<(Option<Macro> Macro, Presentation Presentation)> macros) {
+        ILookup<string, CommandDefinition> commands = registered.ToLookup(static command => command.EnglishName, StringComparer.Ordinal);
+        return macros.Choose(static held => held.Macro)
+            .Bind(static root => toSeq(SuperEnumerable.TraverseDepthFirst(root, static macro => macro.Then.ToSeq())))
+            .Distinct()
+            .Filter(static macro => macro.Definition.IsSome)
+            .Traverse(macro =>
+                from command in toSeq(commands[macro.Command]).Head.ToFin(Fault.Of(RuiReason.Unregistered, macro.Command))
+                from accepted in macro.Steps
+                    .Choose(static step => step switch {
+                        MacroStep.Assign assign => Some(assign),
+                        MacroStep.Literal or MacroStep.Pause or MacroStep.Enter => None,
+                    })
+                    .Traverse(step => command.Accepts(step).MapFail(error => Fault.Of(RuiReason.Refused, (macro.Command, step.Option), inner: error)))
+                    .As()
+                select unit)
             .As()
             .Map(static _ => unit);
+    }
 }

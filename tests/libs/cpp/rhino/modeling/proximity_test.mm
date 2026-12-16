@@ -2,11 +2,13 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
 #include <limits>
 #include <memory>
+#include <tuple>
 
 #include "rhino/modeling/proximity.h"
 
@@ -36,9 +38,8 @@ TEST_CASE("The closest pair is the perpendicular foot inside the other triangle 
         CHECK_THAT(pair.b.weights[0], Catch::Matchers::WithinAbs(1.0, ON_ZERO_TOLERANCE));
     }
     SECTION("A missed or invalid radius cannot publish an approximate match") {
-        const auto [limit, reason] = GENERATE_COPY(table<double, rhino_status>({
-            {std::nextafter(gap, 0.0), rhino_status_declined}, {-gap, rhino_status_invalid}, {std::numeric_limits<double>::quiet_NaN(), rhino_status_invalid}
-        }));
+        const auto [limit, reason] = GENERATE_COPY(
+            table<double, rhino_status>({{std::nextafter(gap, 0.0), rhino_status_declined}, {-gap, rhino_status_invalid}, {std::numeric_limits<double>::quiet_NaN(), rhino_status_invalid}}));
         pair.a.face = 8;
         pair.b.face = 13;
         CHECK(rhino_closest_points_read(&floor, &tip, limit, threaded, &pair) == reason);
@@ -48,9 +49,10 @@ TEST_CASE("The closest pair is the perpendicular foot inside the other triangle 
 }
 
 TEST_CASE("A cancelled tree build leaves no cached search state", "[modeling][mesh]") {
-    std::array<ON_3dPoint, 8> corners{};
     const ON_BoundingBox box{ON_3dPoint::Origin, ON_3dPoint{4.0, 5.0, 6.0}};
+    std::array<ON_3dPoint, 8> corners{};
     REQUIRE(box.GetCorners(corners.data()));
+    std::ranges::sort(corners, {}, [&box](const ON_3dPoint& point) { return std::tuple{point.z, point.y, point.y > box.m_min.y ? -point.x : point.x}; });
     const std::unique_ptr<ON_Mesh> mesh{RhinoMeshBox(corners.data(), 24, 32, 16)};
     REQUIRE(mesh != nullptr);
     mesh->DestroyTree();

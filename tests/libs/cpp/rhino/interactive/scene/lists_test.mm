@@ -22,7 +22,9 @@
 #include "rhino/session/display.h"
 #include "rhino/session/library.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 #include "rhino/viewport/drawings.h"
 
 namespace {
@@ -73,9 +75,7 @@ struct Display {
     std::unique_ptr<rhino_session, decltype(&rhino_close)> owner{nullptr, rhino_close};
     rhino_refused_row refusal{};
     rhino_handle handle{};
-    const rhino_display_callbacks callbacks{
-        .on = [](void*, const rhino_display_event*) { return rhino_status_done; }, .released = [](void*) {}, .context = this
-    };
+    const rhino_display_callbacks callbacks{.on = [](void*, const rhino_display_event*) { return rhino_status_done; }, .released = [](void*) {}, .context = this};
 
     Display() {
         ON::Begin();
@@ -144,25 +144,37 @@ TEST_CASE_METHOD(Display, "A corrupt style reports the first offending row even 
 }
 
 TEST_CASE_METHOD(Display, "Only a live bitmap can supply a shadow after a drawing slot is reused", "[rhino][lists]") {
-    const auto [kind, retired, reason] = GENERATE(table<rhino_drawing_kind, bool, rhino_status>({
-        {rhino_drawing_kind_bitmap, false, rhino_status_done},
-        {rhino_drawing_kind_path, false, rhino_status_mismatched},
-        {rhino_drawing_kind_bitmap, true, rhino_status_missing}
-    }));
+    const auto [kind, retired, reason] = GENERATE(table<rhino_drawing_kind, bool, rhino_status>(
+        {{rhino_drawing_kind_bitmap, false, rhino_status_done}, {rhino_drawing_kind_path, false, rhino_status_mismatched}, {rhino_drawing_kind_bitmap, true, rhino_status_missing}}));
     CAPTURE(kind, retired);
     std::uint32_t pixel = 0xFF8000FFU;
-    const rhino_drawing bitmap{.kind = rhino_drawing_kind_bitmap, .reserved = 0U, .data = {.bitmap = {
-        .data = &pixel, .length = sizeof(pixel), .stride = sizeof(pixel), .region = {0, 0, 1, 1},
-        .format = static_cast<rhino_pixel_format>(CRhinoDisplayEngine::PixelFormat::BGRA8), .pixel_size = sizeof(pixel), .bottom_up = false, .reserved = {}}}};
+    const rhino_drawing bitmap{
+        .kind = rhino_drawing_kind_bitmap,
+        .reserved = 0U,
+        .data = {
+            .bitmap = {
+                .data = &pixel,
+                .length = sizeof(pixel),
+                .stride = sizeof(pixel),
+                .region = {0, 0, 1, 1},
+                .format = static_cast<rhino_pixel_format>(CRhinoDisplayEngine::PixelFormat::BGRA8),
+                .pixel_size = sizeof(pixel),
+                .bottom_up = false,
+                .reserved = {}
+            }
+        }
+    };
     std::array<rhino_path_segment, 3> segments{};
     std::ranges::for_each(segments, [](auto& segment) { segment.point_count = 1U; });
     segments.front().starts = true;
     segments[1].points[0].x = 1.0;
     segments.back().points[0].y = 1.0;
     segments.back().closes = true;
-    const rhino_drawing path{.kind = rhino_drawing_kind_path, .reserved = 0U, .data = {.path = {
-        .segments = segments.data(), .count = segments.size(), .stroke = nullptr,
-        .fill = {.kind = rhino_path_fill_kind_color, .reserved = 0U, .data = {.color = {.argb = pixel}}}}}};
+    const rhino_drawing path{
+        .kind = rhino_drawing_kind_path,
+        .reserved = 0U,
+        .data = {.path = {.segments = segments.data(), .count = segments.size(), .stroke = nullptr, .fill = {.kind = rhino_path_fill_kind_color, .reserved = 0U, .data = {.color = {.argb = pixel}}}}}
+    };
     REQUIRE(rhino_drawing_add(owner.get(), kind == rhino_drawing_kind_path ? &path : &bitmap, &handle) == rhino_status_done);
     Scene scene{};
     scene.styles.front().shadow.image = handle;
@@ -217,10 +229,11 @@ TEST_CASE_METHOD(Display, "Authored part ranges must cover each primitive exactl
     auto list = scene.list();
     std::array<rhino_primitive, 8> primitives{};
     std::ranges::fill(primitives, rhino_primitive{.data = {.point = {}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U});
-    auto parts = std::array{part_at(), part_at(1U)};
-    parts.front().primitives.count = static_cast<std::uint32_t>(static_cast<int>(split) - gap);
-    parts.back().primitives = {.first = split, .count = static_cast<std::uint32_t>(primitives.size()) - split};
-    reversed ? std::ranges::swap(parts.front(), parts.back()) : void();
+    auto first = part_at();
+    auto second = part_at(1U);
+    first.primitives.count = static_cast<std::uint32_t>(static_cast<int>(split) - gap);
+    second.primitives = {.first = split, .count = static_cast<std::uint32_t>(primitives.size()) - split};
+    const auto parts = reversed ? std::array{second, first} : std::array{first, second};
     populate(list, rhino_display_pool_primitives, primitives);
     populate(list, rhino_display_pool_parts, parts);
     REQUIRE(rhino_display_list_refusal_read(owner.get(), &list, &refusal) == rhino_status_done);
@@ -273,15 +286,10 @@ TEST_CASE_METHOD(Display, "A component batch must supply exactly one finite valu
     const Scene scene{};
     auto list = scene.list();
     std::vector<double> values{std::from_range, scene.values};
-    std::optional<std::uint32_t> bad;
-    SECTION("A missing or extra coordinate cannot be associated with a component") {
-        values.resize(GENERATE_COPY(values.size() - 1U, values.size() + 1U));
-    }
-    SECTION("An invalid coordinate names its row") {
-        const auto row = GENERATE(range(0U, 3U));
-        values[row] = GENERATE(nonfinite, infinity, -infinity);
-        bad = row;
-    }
+    const auto count = GENERATE_COPY(scene.values.size() - 1U, scene.values.size(), scene.values.size() + 1U);
+    values.resize(count);
+    const auto bad = count == scene.values.size() ? std::optional{GENERATE(range(0U, 3U))} : std::nullopt;
+    std::ranges::for_each(bad, [&](auto row) { values[row] = GENERATE(nonfinite, infinity, -infinity); });
     CAPTURE(values);
     populate(list, rhino_display_pool_values, values);
     REQUIRE(rhino_display_list_refusal_read(owner.get(), &list, &refusal) == rhino_status_done);
@@ -291,8 +299,8 @@ TEST_CASE_METHOD(Display, "A component batch must supply exactly one finite valu
 }
 
 TEST_CASE_METHOD(Display, "Alternate palettes require exactly two equal style banks", "[rhino][lists]") {
-    const auto [style_count, alternate, want] = GENERATE(table<std::size_t, std::uint32_t, rhino_status>(
-        {{1U, 0U, rhino_status_done}, {4U, 2U, rhino_status_done}, {3U, 2U, rhino_status_invalid}, {2U, (max_index / 2U) + 2U, rhino_status_invalid}}));
+    const auto [style_count, alternate, want] = GENERATE(
+        table<std::size_t, std::uint32_t, rhino_status>({{1U, 0U, rhino_status_done}, {4U, 2U, rhino_status_done}, {3U, 2U, rhino_status_invalid}, {2U, (max_index / 2U) + 2U, rhino_status_invalid}}));
     CAPTURE(style_count, alternate);
     const Scene scene{};
     auto list = scene.list();
@@ -340,8 +348,7 @@ TEST_CASE_METHOD(Display, "A unit conversion needs a normal factor and a dimensi
 }
 
 TEST_CASE_METHOD(Display, "Mixed-radix pieces require positive radix and nonnegative padding", "[rhino][lists]") {
-    const auto [radix, padding, want] = GENERATE(
-        table<double, std::int32_t, rhino_status>({{12.0, 0, rhino_status_done}, {0.0, 2, rhino_status_out_of_range}, {60.0, -1, rhino_status_invalid}}));
+    const auto [radix, padding, want] = GENERATE(table<double, std::int32_t, rhino_status>({{12.0, 0, rhino_status_done}, {0.0, 2, rhino_status_out_of_range}, {60.0, -1, rhino_status_invalid}}));
     CAPTURE(radix, padding);
     const Scene scene{};
     auto list = scene.list();
@@ -352,8 +359,8 @@ TEST_CASE_METHOD(Display, "Mixed-radix pieces require positive radix and nonnega
 }
 
 TEST_CASE_METHOD(Display, "Graduation uses a positive step unless explicit marks are provided", "[rhino][lists]") {
-    const auto [step, count, want] = GENERATE(table<double, std::uint32_t, rhino_status>(
-        {{0.25, 0U, rhino_status_done}, {0.0, 3U, rhino_status_done}, {0.0, 0U, rhino_status_out_of_range}, {1.0, 13U, rhino_status_out_of_range}}));
+    const auto [step, count, want] = GENERATE(
+        table<double, std::uint32_t, rhino_status>({{0.25, 0U, rhino_status_done}, {0.0, 3U, rhino_status_done}, {0.0, 0U, rhino_status_out_of_range}, {1.0, 13U, rhino_status_out_of_range}}));
     CAPTURE(step, count);
     const Scene scene{};
     auto list = scene.list();
@@ -364,8 +371,7 @@ TEST_CASE_METHOD(Display, "Graduation uses a positive step unless explicit marks
 }
 
 TEST_CASE_METHOD(Display, "Color component overrides are absent or exactly four HSVA scalars", "[rhino][lists]") {
-    const auto [count, want] =
-        GENERATE(table<std::uint32_t, rhino_status>({{0U, rhino_status_done}, {4U, rhino_status_done}, {3U, rhino_status_invalid}, {5U, rhino_status_invalid}}));
+    const auto [count, want] = GENERATE(table<std::uint32_t, rhino_status>({{0U, rhino_status_done}, {4U, rhino_status_done}, {3U, rhino_status_invalid}, {5U, rhino_status_invalid}}));
     CAPTURE(count);
     const Scene scene{};
     auto list = scene.list();
@@ -494,8 +500,8 @@ TEST_CASE_METHOD(Display, "Scalar program operands name an existing component, p
 }
 
 TEST_CASE_METHOD(Display, "A rail with explicit places requires at least two complete points and a positive degree", "[rhino][lists]") {
-    const auto [count, degree, want] = GENERATE(table<std::uint32_t, std::int32_t, rhino_status>(
-        {{6U, 1, rhino_status_done}, {3U, 1, rhino_status_invalid}, {6U, 0, rhino_status_invalid}, {0U, 1, rhino_status_out_of_range}}));
+    const auto [count, degree, want] =
+        GENERATE(table<std::uint32_t, std::int32_t, rhino_status>({{6U, 1, rhino_status_done}, {3U, 1, rhino_status_invalid}, {6U, 0, rhino_status_invalid}, {0U, 1, rhino_status_out_of_range}}));
     CAPTURE(count, degree);
     Scene scene{};
     scene.rails.front().places = {.first = 0U, .count = count};
@@ -507,9 +513,7 @@ TEST_CASE_METHOD(Display, "A rail with explicit places requires at least two com
 
 TEST_CASE_METHOD(Display, "Only numeric readouts require a format index", "[rhino][lists]") {
     const auto [kind, format, want] = GENERATE(table<rhino_readout_kind, std::uint32_t, rhino_status>(
-        {{rhino_readout_kind_text, max_index, rhino_status_done},
-            {rhino_readout_kind_value, 1U, rhino_status_out_of_range},
-            {std::bit_cast<rhino_readout_kind>(99U), 0U, rhino_status_invalid}}));
+        {{rhino_readout_kind_text, max_index, rhino_status_done}, {rhino_readout_kind_value, 1U, rhino_status_out_of_range}, {std::bit_cast<rhino_readout_kind>(99U), 0U, rhino_status_invalid}}));
     CAPTURE(std::to_underlying(kind), format);
     const Scene scene{};
     auto list = scene.list();

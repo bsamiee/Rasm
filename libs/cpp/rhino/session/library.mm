@@ -33,14 +33,18 @@
 #include "rhino/render/holds.hpp"
 #include "rhino/session/display.h"
 #include "rhino/session/session.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/callbacks.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/values/retirement.hpp"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/pipelines.h"
@@ -241,6 +245,10 @@ extern "C" rhino_status rhino_drawing_draw(rhino_session* session, void* pipelin
 
 extern "C" rhino_status rhino_pipeline_register(rhino_session* session, const rhino_pipeline* pipeline, rhino_pipeline_callbacks callbacks, rhino_handle* handle) noexcept {
     return entry<&rhino_session::viewport>(session_key_of(session), values::borrowed(handle), std::bind_back(viewport::register_pipeline, callbacks), values::borrowed(pipeline));
+}
+
+extern "C" rhino_status rhino_frame_start_add(rhino_session* session, rhino_frame_start_callbacks callbacks, rhino_handle* handle) noexcept {
+    return entry<&rhino_session::viewport>(session_key_of(session), values::borrowed(handle), std::bind_back(viewport::add_frame_start, callbacks));
 }
 
 extern "C" rhino_status rhino_realtime_mode_register(rhino_session* session, const rhino_realtime_mode* mode, rhino_realtime_callbacks callbacks, rhino_handle* handle) noexcept {

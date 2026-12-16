@@ -49,10 +49,10 @@ public sealed record SheetNumbers(NamingStandard Standard, HashMap<TitleField, T
            let others = Numbered(remaining)
            from numbered in IO.lift(distinct.Traverse(page => StandardName.From(Standard, page.PageName).Map(number => (Sheet: page, Number: number))).As())
            from renumbered in IO.lift(StandardName.Renumber(numbered, others.Map(static sheet => sheet.Number)))
-           from named in renumbered.MapM(static sheet => EditStage.InPlace<RhinoPageView>().Apply(sheet.Sheet, [
-               Step.Set<RhinoPageView, string>(static view => view.PageName, static (view, name) => view.PageName = name, sheet.Number.Text)]))
-           from arranged in Layouts.Arrange(named)
-           select others + renumbered;
+           from arranged in renumbered.FoldM(Seq<RhinoPageView>(), static (named, sheet) => EditStage.InPlace<RhinoPageView>().Apply(sheet.Sheet, [
+               Step.Set<RhinoPageView, string>(static view => view.PageName, static (view, name) => view.PageName = name, sheet.Number.Text)]).Map(named.Add))
+               .Bind(Layouts.Arrange)
+           select others + renumbered.Map(static sheet => (Page: sheet.Sheet, sheet.Number));
 
     private IO<Unit> Placed(RhinoDoc doc, RhinoPageView page, Option<(int Ordinal, int Count)> position)
         => Stored(doc, page, Seq(

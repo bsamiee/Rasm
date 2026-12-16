@@ -38,7 +38,8 @@ public static class HostedGroups {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock, Func<RowScope, StateSource<TState>> State, Seq<IO<Seq<Command<TState>>>> Actions) : Child where TState : notnull {
+file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock,
+    Func<RowScope, StateSource<TState>> State, Seq<IO<Seq<Command<TState>>>> Actions) : Child where TState : notnull {
     public override IO<Mounted> Mount(RowScope scope)
         => from control in use(() => new InterfaceControl(Clock))
            from source in scope.Mode.Over(State(scope))
@@ -49,16 +50,12 @@ file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock
            from host in use(() => new ViewportPaneHost(control.Host, scope.Document, None))
            from appearance in host.Appearance
            from store in use(Store.Open(tracked, appearance.Format))
-           from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node, new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
+           from layout in IO.lift(() => scope.Settings.Map(node => Preference.Of(node,
+               new Key.Named(nameof(SessionLayout)), new SessionLayout(new Key.Named(scope.Identity.Name))).State))
            from actions in Actions.MapM(identity)
-           from session in use(InterfaceSession.Open(
-               host,
-               store,
-               layout,
-               new Interface<TState>(new Tool<TState>(scope.Identity.Name, Groups) {
-                   Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change(commit.Name, commit.Change)).ToSeq(),
-               }),
-               Clock))
+           from session in use(new Interface<TState>(new Tool<TState>(scope.Identity.Name, Groups) {
+               Actions = actions.Flatten() + reset.Map(static commit => (Command<TState>)Row.Change(commit.Name, commit.Change)).ToSeq(),
+           }).Open(host, store, layout, Clock))
            select new Mounted(control) {
                Fills = true,
                Reread = refreshed.Post(unit),
@@ -68,7 +65,7 @@ file sealed record Grouped<TState>(Seq<Group<TState>> Groups, TimeProvider Clock
 
     private Option<Commit<TState>> Reset {
         get {
-            Seq<Func<TState, Fin<TState>>> steps = Fields(Groups.Map(static Row<TState> (group) => group)).Choose(static field => field.Read(Defaults.Instance)).Strict();
+            Seq<Func<TState, Fin<TState>>> steps = Fields(Groups.Map(static Row<TState> (group) => group)).Choose(static member => member.Read(Defaults.Instance)).Strict();
             return steps.IsEmpty ? None : Some(new Commit<TState>(nameof(Mounted.Reset), state => steps.FoldM(state, static (held, step) => step(held)).As()));
         }
     }

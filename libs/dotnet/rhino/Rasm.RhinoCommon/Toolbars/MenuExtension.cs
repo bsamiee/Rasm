@@ -9,8 +9,7 @@ namespace Rasm.RhinoCommon.Toolbars;
 public sealed record MenuExtension {
     private const string Delimiter = "::";
 
-    private MenuExtension(Seq<string> path, Seq<Seq<CommandItem<Macro>>> groups)
-        => (Path, Text, Groups) = (path, string.Join(Delimiter, path), groups);
+    private MenuExtension(Seq<string> path, Seq<Seq<CommandItem<Macro>>> groups) => (Path, Text, Groups) = (path, string.Join(Delimiter, path), groups);
 
     public Seq<string> Path { get; }
     public Seq<Seq<CommandItem<Macro>>> Groups { get; }

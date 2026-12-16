@@ -17,12 +17,14 @@
 #include <vector>
 
 #include "rhino/document/holds.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace rhino::document {
 
@@ -87,7 +89,10 @@ auto write_file(const CRhinoFileWriteOptions& options, const ON_wString& target,
             ON_UUID format = ON_nil_uuid;
             unsigned int index = 0U;
             const bool has_exporter = CRhinoFileWriteOptions::GetFileTypeIdAndIndexFromFileName(target, format, index) && !ON_UuidIsNil(format);
-            return values::require((!has_exporter || staged.SetFileTypeIdAndIndex(format, index)) && staged.SetFileName(target), values::Rhino_error::invalid);
+            const bool selected = staged.SelectedObjectFilter() || staged.SelectedSubobjectFilter();
+            return values::require(
+                (!has_exporter || staged.SetFileTypeIdAndIndex(format, index)) && staged.SetFileName(target) && (!selected || !staged.UpdateDocumentPath() || staged.SetUpdateDocumentPath(false)),
+                values::Rhino_error::invalid);
         })
         .and_then([&] {
             CRhinoFileWriteOptions actual;

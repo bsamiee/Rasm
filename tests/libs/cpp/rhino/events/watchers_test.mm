@@ -12,9 +12,10 @@
 #include <span>
 #include <vector>
 
+#include "rhino/events/watchers.hpp"
 #include "rhino/headless_document.hpp"
 #include "rhino/session/library.h"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
 
 namespace {
 
@@ -28,14 +29,17 @@ constexpr auto headless = static_cast<rhino_headless_flags>(rhino_headless_flags
 
 TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the eligible listeners still subscribed when the queue drains", "[rhino][events]") {
     REQUIRE(ready());
+
     struct Listener {
         std::vector<std::array<std::uint32_t, 3>> replacements;
         unsigned releases{};
     };
+
     struct Subscription {
         Listener* listener;
         rhino_headless_flags audience;
     };
+
     Listener kept;
     Listener detached;
     Listener late;
@@ -45,10 +49,11 @@ TEST_CASE_METHOD(test::Headless_document, "Each replacement reaches exactly the 
     const auto subscribe = [&](Subscription subscription) {
         const rhino_watch watch{.kinds = std::uint64_t{1} << rhino_event_kind_object_replaced, .subject = {}, .headless = subscription.audience, .answers = true, .reserved = {}};
         const rhino_watch_callbacks callbacks{
-            .on = [](void* context, const rhino_event* event) {
-                static_cast<Listener*>(context)->replacements.push_back({event->document, event->previous, event->serial});
-                return rhino_status_done;
-            },
+            .on =
+                [](void* context, const rhino_event* event) {
+                    static_cast<Listener*>(context)->replacements.push_back({event->document, event->previous, event->serial});
+                    return rhino_status_done;
+                },
             .released = [](void* context) { ++static_cast<Listener*>(context)->releases; },
             .context = subscription.listener
         };
@@ -93,6 +98,7 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
     auto& table = document->m_layer_table;
     const std::array layers{table.AddLayer(), table.AddLayer(), table.AddLayer()};
     REQUIRE(std::ranges::min(layers) >= 0);
+
     struct Vote {
         int veto;
         std::vector<int> offered{};
@@ -102,6 +108,7 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
         unsigned releases{};
         unsigned during{};
     };
+
     std::array votes{Vote{.veto = layers.front()}, Vote{.veto = layers[1]}, Vote{.veto = layers.back()}};
     std::unique_ptr<rhino_session, decltype(&rhino_close)> owner{nullptr, rhino_close};
     REQUIRE(rhino_open(std::bit_cast<rhino_uuid>(ON_CreateId()), std::out_ptr(owner)) == rhino_status_done);
@@ -110,21 +117,29 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
     const rhino_watch watch{.kinds = std::uint64_t{1} << rhino_event_kind_delete_layer_check, .subject = {}, .headless = headless, .answers = true, .reserved = {}};
     std::ranges::for_each(votes, [&](Vote& vote) {
         const rhino_watch_callbacks callbacks{
-            .on = [](void* context, const rhino_event* event) {
-                auto& ballot = *static_cast<Vote*>(context);
-                const auto offered = rhino::values::elements_of(event->layers, event->layer_count).value();
-                ballot.offered.append_range(offered);
-                std::ranges::replace(offered, ballot.veto, -1);
-                ballot.result = ballot.withdraw == nullptr ? rhino_status_done : rhino_release(ballot.withdraw, ballot.handle);
-                ballot.during = ballot.releases;
-                return ballot.result;
-            },
+            .on =
+                [](void* context, const rhino_event* event) {
+                    auto& ballot = *static_cast<Vote*>(context);
+                    const auto offered = rhino::values::elements_of(event->layers, event->layer_count).value();
+                    ballot.offered.append_range(offered);
+                    std::ranges::replace(offered, ballot.veto, -1);
+                    ballot.result = ballot.withdraw == nullptr ? rhino_status_done : rhino_release(ballot.withdraw, ballot.handle);
+                    ballot.during = ballot.releases;
+                    return ballot.result;
+                },
             .released = [](void* context) { ++static_cast<Vote*>(context)->releases; },
             .context = &vote
         };
         REQUIRE(rhino_watch_register(owner.get(), &watch, callbacks, &vote.handle) == rhino_status_done);
     });
-    CHECK(table.DeleteLayers(static_cast<int>(layers.size()), layers.data(), true) == 1);
+    const auto watcher = rhino::events::Watchers::application();
+    REQUIRE(watcher != nullptr);
+    REQUIRE(watcher->IsEnabled());
+    ON_SimpleArray<int> allowed;
+    allowed.Append(static_cast<int>(layers.size()), layers.data());
+    REQUIRE(watcher->DeleteLayerCheck(*document, allowed, true) == 2);
+    const auto accepted = allowed | std::views::filter([](int layer) static { return layer >= 0; }) | std::ranges::to<std::vector>();
+    CHECK(table.DeleteLayers(static_cast<int>(accepted.size()), accepted.data(), true) == 1);
     std::ranges::for_each(votes, [&](const Vote& vote) {
         CHECK(std::ranges::equal(vote.offered, layers));
         CHECK(vote.result == rhino_status_done);
@@ -137,7 +152,8 @@ TEST_CASE_METHOD(test::Headless_document, "Layer deletion combines independent v
 
 TEST_CASE("An invalid audience cannot take ownership of the callback context or publish a handle", "[rhino][events]") {
     ON::Begin();
-    const auto kinds = GENERATE(std::uint64_t{1} << rhino_event_kind_delete_layer_check, std::uint64_t{1} << rhino_event_kind_render_window_channel,
+    const auto kinds = GENERATE(std::uint64_t{1} << rhino_event_kind_delete_layer_check,
+        std::uint64_t{1} << rhino_event_kind_render_window_channel,
         (std::uint64_t{1} << rhino_event_kind_object_replaced) | (std::uint64_t{1} << 63U));
     unsigned releases{};
     std::unique_ptr<rhino_session, decltype(&rhino_close)> owner{nullptr, rhino_close};

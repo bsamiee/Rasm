@@ -2,9 +2,9 @@ using System.Runtime.Versioning;
 using AppKit;
 using Eto.Drawing;
 using Grasshopper2.Doc;
-using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Flex;
+using Rasm.Grasshopper.Objects;
 using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -37,7 +37,8 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
             from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
             from released in Scopes.Released(Scopes.Clear(slot))
             from opened in Scopes.Replace(slot, Opened(editor.Canvas))
-            from reopened in HostEvent.Of<EventHandler, EventArgs>(handler => editor.Canvas.DocumentChanged += handler, handler => editor.Canvas.DocumentChanged -= handler, static deliver => (_, args) => deliver(args))
+            from reopened in HostEvent.Of<EventHandler, EventArgs>(handler => editor.Canvas.DocumentChanged += handler,
+                handler => editor.Canvas.DocumentChanged -= handler, static deliver => (_, args) => deliver(args))
                 .Within(_ => Scopes.Replace(slot, Opened(editor.Canvas)).Scoped(Some(scope)))
             select unit);
 
@@ -47,14 +48,14 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
            from appearance in host.Appearance
            from store in Scopes.Acquired(Store.Open(State(canvas), appearance.Format))
            from layout in Layout
-           from session in Scopes.Acquired(InterfaceSession.Open(host, store, layout, Interface, Clock))
+           from session in Scopes.Acquired(Interface.Open(host, store, layout, Clock))
            select unit;
 
     // --- [LAYOUT]
 
     private IO<StateSource<SessionLayout>> Layout
         => from node in IO.lift(static () => SettingsNode.Current)
-           let fallback = new SessionLayout(new Key.Named(Interface.Tools.Head.Map(static tool => tool.Name).IfNone(typeof(TState).Name)))
+           let fallback = new SessionLayout(Interface.Tools.Head.Map(static tool => tool.Key).IfNone(() => new Key.Named(typeof(TState).Name)))
            select Preference.Stored<SessionLayout>(node, new Key.Named(typeof(TState).FullName ?? typeof(TState).Name))
                .Map(stored => Pinned(stored.IfNone(fallback)), static layout => Some(Pinned(layout)))
                .State;
@@ -76,44 +77,34 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
         public Option<(Bitmap Image, bool Flipped)> Raster { get; init; }
         public RectangleF Bounds { get; init; }
 
-        public void Draw(Graphics graphics) {
-            _ = (from moved in Placement
-                 from raster in Raster
-                 let clip = SKRect.Intersect(moved.Frame, moved.Clip)
-                 where !clip.IsEmpty && !Bounds.IsEmpty
-                 let horizontal = (clip.Left - moved.Frame.Left) / moved.Frame.Width
-                 let vertical = (clip.Top - moved.Frame.Top) / moved.Frame.Height
-                 let width = clip.Width / moved.Frame.Width
-                 let height = clip.Height / moved.Frame.Height
-                 let bitmap = raster.Image
-                 let source = new RectangleF(horizontal * bitmap.Width, (raster.Flipped ? 1f - vertical - height : vertical) * bitmap.Height,
-                     width * bitmap.Width, height * bitmap.Height)
-                 let target = new RectangleF(Bounds.Left + horizontal * Bounds.Width, Bounds.Top + vertical * Bounds.Height,
-                     width * Bounds.Width, height * Bounds.Height)
-                 select (bitmap, raster.Flipped, source, target)).Iter(draw => {
-                     using IDisposable transform = graphics.SaveTransformState();
-                     graphics.TranslateTransform(0f, draw.Flipped ? draw.target.Top + draw.target.Bottom : 0f);
-                     graphics.ScaleTransform(1f, draw.Flipped ? -1f : 1f);
-                     graphics.DrawImage(draw.bitmap, draw.source, draw.target);
-                 });
-        }
+        public void Draw(Graphics graphics)
+            => (from moved in Placement
+                from raster in Raster
+                let clip = SKRect.Intersect(moved.Frame, moved.Clip)
+                where !clip.IsEmpty && !Bounds.IsEmpty
+                let horizontal = (clip.Left - moved.Frame.Left) / moved.Frame.Width
+                let vertical = (clip.Top - moved.Frame.Top) / moved.Frame.Height
+                let width = clip.Width / moved.Frame.Width
+                let height = clip.Height / moved.Frame.Height
+                let bitmap = raster.Image
+                let source = new RectangleF(horizontal * bitmap.Width, (raster.Flipped ? 1f - vertical - height : vertical) * bitmap.Height,
+                    width * bitmap.Width, height * bitmap.Height)
+                let target = new RectangleF(Bounds.Left + horizontal * Bounds.Width, Bounds.Top + vertical * Bounds.Height,
+                    width * Bounds.Width, height * Bounds.Height)
+                select (bitmap, raster.Flipped, source, target)).Iter(draw => {
+                    using IDisposable transform = graphics.SaveTransformState();
+                    graphics.TranslateTransform(0f, draw.Flipped ? draw.target.Top + draw.target.Bottom : 0f);
+                    graphics.ScaleTransform(1f, draw.Flipped ? -1f : 1f);
+                    graphics.DrawImage(draw.bitmap, draw.source, draw.target);
+                });
 
         public IO<Framed> Painted(float scale)
             => (from moved in Placement
                 from painting in Painting
                 where !moved.Frame.IsEmpty
                 select new Composition(moved.Frame.Size, (painting, SKRect.Create(moved.Frame.Size), moved.Opacity)))
-                .Traverse(composition => Scopes.Acquired(Capture.Image(new SKImageInfo(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul))
-                        .Run(composition, scale))
-                    .Bind(image => Scopes.Transfer(
-                        () => new Bitmap(image.Width, image.Height, PixelFormat.Format32bppRgba),
-                        bitmap => IO.lift(() => {
-                            using BitmapData data = bitmap.Lock();
-                            SKImageInfo format = new(image.Width, image.Height,
-                                (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
-                                data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul);
-                            return Fault.Unless(image.ReadPixels(format, data.Data, data.ScanWidth), RhinoReason.Unfinished, format).Map(_ => (bitmap, data.Flipped));
-                        }))).Bracket()).As()
+                .Traverse(composition => Scopes.Acquired(composition.Image(new SKImageInfo(0, 0, SKColorType.Rgba8888, SKAlphaType.Premul), scale))
+                    .Bind(InterfaceBody.Raster).Bracket()).As()
                 .Map(raster => this with { Raster = raster });
     }
 
@@ -175,7 +166,8 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
 
     private IO<Unit> Windowed
         => (HostEvent.Of<EventArgs>(handler => canvas.SizeChanged += handler, handler => canvas.SizeChanged -= handler).Signal
-                + Optional(canvas.ParentWindow).Map(static editor => HostEvent.Of<EventArgs>(handler => editor.SizeChanged += handler, handler => editor.SizeChanged -= handler).Signal
+                + Optional(canvas.ParentWindow).Map(static editor => HostEvent.Of<EventArgs>(handler =>
+                    editor.SizeChanged += handler, handler => editor.SizeChanged -= handler).Signal
                     + HostEvent.Of<EventArgs>(handler => editor.LocationChanged += handler, handler => editor.LocationChanged -= handler).Signal).IfNone(HostEvent.Empty<Unit>()))
             .Within(_ => Covered, Delivery.Posted);
 
@@ -183,7 +175,8 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Func<Docume
         => docked switch {
             PaneHost.AppKit appKit when OperatingSystem.IsMacOS() => Covering(appKit.Host, canvas),
             PaneHost.Raster raster => Optional(canvas.ParentWindow)
-                .Map(editor => raster.Host.Cover(editor, HashMap<Key, (Eto.Forms.Window Owner, RectangleF Frame)>((s_region, (editor, canvas.RectangleToScreen(new RectangleF(canvas.Size)))))))
+                .Map(editor => raster.Host.Cover(editor,
+                    HashMap<Key, (Eto.Forms.Window Owner, RectangleF Frame)>((s_region, (editor, canvas.RectangleToScreen(new RectangleF(canvas.Size)))))))
                 .IfNone(() => IO.fail<Unit>(Fault.Of(RhinoReason.Missing, nameof(canvas.ParentWindow)))),
             PaneHost.AppKit => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, docked)),
         };

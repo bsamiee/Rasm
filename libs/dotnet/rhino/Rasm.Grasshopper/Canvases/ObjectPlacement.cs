@@ -42,7 +42,7 @@ internal sealed partial class LayoutAxis {
     private Seq<string> Sides { get; }
 
     public Nomen Alignment(float edge, string verb) {
-        string side = Sides[int.Clamp(int.CreateSaturating(float.Round(edge * (Sides.Count - 1))), 0, Sides.Count - 1)];
+        string side = Sides[int.Clamp(int.CreateSaturating(float.Round(edge * (Sides.Count - 1), MidpointRounding.ToEven)), 0, Sides.Count - 1)];
         return new($"{verb} {CultureInfo.InvariantCulture.TextInfo.ToTitleCase(side)}", $"{verb} the selected objects to the {side}.");
     }
 
@@ -203,6 +203,21 @@ public closed record ObjectPlacement {
                 args.Handled = true;
                 canvas.Invalidate();
             }
+
+            IO<Unit> Nudge((KeyEventArgs Args, SizeF Direction, Document Document) key)
+                => from allowed in enabled
+                   from moved in when<IO>(allowed, Moved(key)).As()
+                   select unit;
+
+            IO<Unit> Moved((KeyEventArgs Args, SizeF Direction, Document Document) key)
+                => from rows in IO.lift(() => Movable(key.Document, toSeq(key.Document.Objects.SelectedObjects)))
+                   let offset = key.Args.Modifiers switch {
+                       Keys.Shift when SnappingSettings.Current is { } settings => key.Direction * new SizeF(settings.HorizontalGapSize, settings.VerticalGapSize),
+                       _ => key.Direction,
+                   }
+                   from moved in when<IO>(!rows.IsEmpty && offset != SizeF.Empty, IO.lift(() => Move(key.Document, rows, key.Args, offset))).As()
+                   select unit;
+
             IO<Unit> end = gesture.Exchange(static _ => None).Bind(static held => held.Traverse(static nudge => DocumentEdit.Apply(
                 nudge.Document, ("Nudge", nudge.Starts.Count is 1 ? "Object" : "Objects"),
                 new DocumentEdit.Effect(actions => IO.lift(() => nudge.Starts.Values.Iter(action => actions.Add(action)))))).As()).Map(unit);
@@ -214,14 +229,7 @@ public closed record ObjectPlacement {
                                        where !args.Handled && args.Modifiers is Keys.None or Keys.Shift && canvas.AllowedActions.AllowDrag
                                        from document in Optional(canvas.Document)
                                        select (Args: args, Direction: direction, Document: document))
-                       .Within(key => enabled.Bind(allowed => when(allowed,
-                           from rows in IO.lift(() => Movable(key.Document, toSeq(key.Document.Objects.SelectedObjects)))
-                           let offset = key.Args.Modifiers switch {
-                               Keys.Shift when SnappingSettings.Current is { } settings => key.Direction * new SizeF(settings.HorizontalGapSize, settings.VerticalGapSize),
-                               _ => key.Direction,
-                           }
-                           from moved in when(!rows.IsEmpty && offset != SizeF.Empty, IO.lift(() => Move(key.Document, rows, key.Args, offset))).As()
-                           select unit).As()))
+                       .Within(Nudge)
                    from lifted in HostEvent.Of<KeyEventArgs>(handler => canvas.KeyUp += handler, handler => canvas.KeyUp -= handler)
                        .Within(args => when(Direction(args.Key).IsSome, end).As())
                    from lost in HostEvent.Of<EventArgs>(handler => canvas.LostFocus += handler, handler => canvas.LostFocus -= handler).Within(_ => end)
@@ -294,6 +302,7 @@ public closed record ObjectPlacement {
                 float position = float.Lerp(edges.Min(float.MaxValue), edges.Max(float.MinValue), fraction);
                 return _indices.Map(at => Constraint.Equal(Side(at, fraction), position, Strength.Strong));
             }
+
             Seq<Constraint> Tidied() {
                 Seq<(int A, int B)> adjacent = _pairs(axis);
                 Seq<float> edges = s_edges.Filter(edge => edge.Align.Axis == axis.Key && settings.Rules.HasFlag(edge.Rule)).Map(static edge => edge.Align.Edge).Strict();
@@ -305,6 +314,7 @@ public closed record ObjectPlacement {
                         .Select(near => Some(Constraint.Equal(Side(pair.A, near.Fraction), Side(pair.B, near.Fraction), Strength.Strong))).FirstOrDefault())
                     + (settings.AlignWires ? levels.Value.Filter(row => row.Distance <= settings.WireRadius).Map(static row => row.Level) : []);
             }
+
             Seq<Constraint> constraints = placements.Bind<Constraint>(placement => placement switch {
                 Align align when align.Axis == axis.Key => Aligned(align.Edge),
                 Space space when space.Axis == axis.Key => Spaced(toSeq(_indices.OrderBy(at => Edge(at, 0f))), space.Gap),

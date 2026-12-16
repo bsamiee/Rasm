@@ -38,6 +38,13 @@ public closed record PickChoice {
     public sealed record All : PickChoice;
 
     public sealed record OtherSelection : PickChoice;
+
+    internal static Fin<PickChoice> Of(rhino_choice choice)
+        => Conversions.Known(choice.kind).Map<PickChoice>(kind => kind switch {
+            rhino_choice_kind.one or rhino_choice_kind.only => new One(choice.index, Alone: kind is rhino_choice_kind.only),
+            rhino_choice_kind.all => new All(),
+            rhino_choice_kind.other_selection => new OtherSelection(),
+        });
 }
 
 public readonly ref struct PickCandidate {
@@ -96,7 +103,7 @@ public static class Picks {
                 using RhinoViewport port = detail.Viewport;
                 return port.Id == viewport.Id;
             }).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id)).Map(Some)
-            : Fin.Succ(Option<DetailViewObject>.None);
+            : Option<DetailViewObject>.None;
 
     private static IO<T> Framed<T>(RhinoView view, RhinoViewport viewport, PickRequest request, Func<PickContext, IO<T>> body)
         => (from frame in IO.lift(() => Frame(viewport, request.Region))
@@ -114,15 +121,17 @@ public static class Picks {
             from value in body(context)
             select value).Bracket();
 
-    private static Fin<(PickStyle Style, Transform Transform, Line Ray)> Frame(RhinoViewport viewport, PickRegion region)
-        => (region switch {
-            PickRegion.At { Client: var client } => Fin.Succ((Style: PickStyle.PointPick, Transform: viewport.GetPickTransform(client), Ray: viewport.ClientToWorld(client))),
+    private static Fin<(PickStyle Style, Transform Transform, Line Ray)> Frame(RhinoViewport viewport, PickRegion region) {
+        Fin<(PickStyle Style, Transform Transform, Line Ray)> framed = region switch {
+            PickRegion.At { Client: var client } => (PickStyle.PointPick, viewport.GetPickTransform(client), viewport.ClientToWorld(client)),
             PickRegion.Area { Client: var client, Crossing: var crossing } when client.Width > 0 && client.Height > 0
                 && (long)client.X + client.Width <= int.MaxValue && (long)client.Y + client.Height <= int.MaxValue
-                => Fin.Succ((Style: crossing ? PickStyle.CrossingPick : PickStyle.WindowPick, Transform: viewport.GetPickTransform(client),
-                    Ray: viewport.ClientToWorld(new Point2d(client.X + client.Width / 2d, client.Y + client.Height / 2d)))),
-            PickRegion.Area { Client: var client } => Fin.Fail<(PickStyle Style, Transform Transform, Line Ray)>(Fault.Of(RhinoReason.OutOfRange, client)),
-        }).Bind(frame => Fault.Unless(frame.Transform.IsValid && frame.Ray.IsValid, RhinoReason.Declined, region).Map(_ => frame));
+                => (crossing ? PickStyle.CrossingPick : PickStyle.WindowPick, viewport.GetPickTransform(client),
+                    viewport.ClientToWorld(new Point2d(client.X + client.Width / 2d, client.Y + client.Height / 2d))),
+            PickRegion.Area { Client: var client } => Fault.Of(RhinoReason.OutOfRange, client),
+        };
+        return framed.Bind(frame => Fault.Unless(frame.Transform.IsValid && frame.Ray.IsValid, RhinoReason.Declined, region).Map(_ => frame));
+    }
 
     private static IO<T> InViewport<T>(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail, IO<T> body)
         => view switch {
@@ -176,18 +185,13 @@ public static class Picks {
 
     public static unsafe IO<Option<PickChoice>> Choose(
         RhinoDoc doc, ViewportTarget viewport, System.Drawing.Point at, Seq<ObjRef> candidates, bool offersAll = false, Option<int> preferred = default)
-        => (from available in IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, viewport))
-            from picked in Viewports.With(doc, viewport, row => InViewport(row.View, row.Viewport, row.Pending, IO.lift(() => Native.Value<rhino_choice>(
-                    candidates.Count,
-                    choice => Chosen(candidates.Map(static candidate => SnapReference.Of(candidate).Lowered), at, row.View.RuntimeSerialNumber, offersAll, preferred, choice),
-                    candidates)
-                .Found
-                .Bind(static found => found.Traverse(static choice => Conversions.Known(choice.kind).Map(PickChoice (kind) => kind switch {
-                    rhino_choice_kind.one or rhino_choice_kind.only => new PickChoice.One(choice.index, Alone: kind is rhino_choice_kind.only),
-                    rhino_choice_kind.all => new PickChoice.All(),
-                    rhino_choice_kind.other_selection => new PickChoice.OtherSelection(),
-                })).As()))))
-            select picked).OnMainThread;
+        => IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, viewport))
+            .Bind(_ => Viewports.With<Option<PickChoice>>(doc, viewport, row => InViewport(row.View, row.Viewport, row.Pending,
+                IO.lift(() => Native.Value<rhino_choice>(candidates.Count,
+                        choice => Chosen(candidates.Map(static candidate => SnapReference.Of(candidate).Lowered), at, row.View.RuntimeSerialNumber, offersAll, preferred, choice),
+                        candidates).Found)
+                    .Bind(static found => IO.lift(found.Traverse(static choice => PickChoice.Of(choice)).As())))))
+            .OnMainThread;
 
     private static unsafe rhino_status Chosen(
         Seq<rhino_object_component> rows, System.Drawing.Point at, uint view, bool offersAll, Option<int> preferred, rhino_choice* choice) {
@@ -206,7 +210,7 @@ public static class Picks {
         => (from available in IO.lift(() => Fault.Unless(Native.Available, RhinoReason.Unavailable, definition))
             from registered in definition.IsAcceptableCandidate.Match(
                 Some: predicate => Native.Register(definition, predicate, (session, context, handle) =>
-                    Registered(session, handle, definition, new rhino_pick_filter_callbacks { on = &Decided, released = &Native.Released, context = context })),
+                    Registered(session, handle, definition, new rhino_pick_filter_callbacks { @on = &Decided, released = &Native.Released, context = context })),
                 None: () => Native.Acquire(definition, (session, handle) => Registered(session, handle, definition, default)))
             select unit).OnMainThread;
 

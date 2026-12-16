@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Reflection;
+using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
@@ -48,8 +49,7 @@ public record ArchiveFrame<T>(
     T Default,
     Func<RhinoDoc, FileWriteOptions, IO<T>> Held,
     Func<RhinoDoc, T, IO<Unit>> Restore) : DocumentFrame where T : IEquatable<T> {
-    public IO<Unit> Writable(RhinoDoc doc)
-        => Newer(doc).Bind(newer => newer.Traverse(raw => IO.fail<Unit>(Codec.Refusal(raw))).As().Map(unit));
+    public IO<Unit> Writable(RhinoDoc doc) => Newer(doc).Bind(newer => newer.Traverse(raw => IO.fail<Unit>(Codec.Refusal(raw))).As().Map(unit));
 
     internal override IO<bool> Filled(RhinoDoc doc, FileWriteOptions options)
         => Newer(doc).Bind(newer => newer.IsSome ? IO.pure(value: true) : Held(doc, options).Map(held => !held.Equals(Default)));
@@ -61,9 +61,9 @@ public record ArchiveFrame<T>(
 
     internal override IO<Unit> Read(RhinoDoc doc, BinaryArchiveReader reader)
         => AttachedData.Read(reader, TypeCode, Codec).Bind(stored => stored switch {
-            StoredRecord<T>.Decoded { Value: var value } => Restore(doc, value) >> IO.lift(() => ignore(doc.RuntimeData.Remove(this))),
-            StoredRecord<T>.Absent => IO.lift(() => ignore(doc.RuntimeData.Remove(this))),
-            StoredRecord<T>.Newer { Raw: var raw } => IO.lift(() => ignore(doc.RuntimeData[this] = raw)),
+            Envelope<T, ArchivableDictionary>.Decoded { Value: var value } => Restore(doc, value) >> IO.lift(() => ignore(doc.RuntimeData.Remove(this))),
+            Envelope<T, ArchivableDictionary>.Absent => IO.lift(() => ignore(doc.RuntimeData.Remove(this))),
+            Envelope<T, ArchivableDictionary>.Newer { Raw: var raw } => IO.lift(() => ignore(doc.RuntimeData[this] = raw)),
         });
 
     private IO<Option<ArchivableDictionary>> Newer(RhinoDoc doc) => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<ArchivableDictionary>(this)));
@@ -89,16 +89,14 @@ public sealed class PlugInBody {
 
     // --- [IDENTITY]
 
-    private PlugInDefinition Definition => _catalog.Definition;
+    public string? LocalPlugInName => _catalog.Definition.Presentation.Map(static presentation => presentation.Text).ValueUnsafe();
 
-    public string? LocalPlugInName => Definition.Presentation.Map(static presentation => presentation.Text).ValueUnsafe();
+    public object? GetPlugInObject() => _catalog.Definition.Published.ValueUnsafe();
 
-    public object? GetPlugInObject() => Definition.Published.ValueUnsafe();
-
-    public bool AddToHelpMenu => Definition.Help.IsSome || Definition.HelpWindow.IsSome;
+    public bool AddToHelpMenu => _catalog.Definition.Help.IsSome || _catalog.Definition.HelpWindow.IsSome;
 
     public PlugInLoadTime LoadTime
-        => Definition.LoadTime.IfNone(() => (Shared: Definition.Modes.IsSome || !Definition.Themes.IsEmpty, _catalog.Rows) switch {
+        => _catalog.Definition.LoadTime.IfNone(() => (Shared: _catalog.Definition.Modes.IsSome || !_catalog.Definition.Themes.IsEmpty, _catalog.Rows) switch {
             { Shared: true } => PlugInLoadTime.AtStartup,
             { Rows: var rows } when rows.Exists(static view => view is HostView.Panel) => PlugInLoadTime.WhenNeededOrTabbedDockBar,
             { Rows: var rows } when rows.Exists(static view => view is HostView.Page) => PlugInLoadTime.WhenNeededOrOptionsDialog,
@@ -106,9 +104,9 @@ public sealed class PlugInBody {
         });
 
     public bool DisplayHelp(nint windowHandle)
-        => Session.Run(Definition.HelpWindow.Match(
-            Some: show => show(windowHandle).Map(true),
-            None: () => Definition.Help.Traverse(static topic => topic.Show).As().Map(static help => help.IsSome))).IfFail(alternative: false);
+        => Session.Run(_catalog.Definition.HelpWindow.Match(
+            Some: show => show(windowHandle).Map(static _ => true),
+            None: () => _catalog.Definition.Help.Traverse(static topic => topic.Show).As().Map(static help => help.IsSome))).IfFail(alternative: false);
 
     // --- [PAGES]
 
@@ -126,50 +124,49 @@ public sealed class PlugInBody {
     public bool ShouldCallWriteDocument(FileWriteOptions options)
         => Session.Run(options switch {
             { WriteGeometryOnly: false, WriteUserData: true, WriteSelectedObjectsOnly: false, RhinoDoc: { } doc } =>
-                Definition.Frames.FoldM(false, (filled, frame) => filled ? IO.pure(value: true) : frame.Filled(doc, options)),
+                _catalog.Definition.Frames.FoldM(initial: false, (filled, frame) => filled ? IO.pure(value: true) : frame.Filled(doc, options)),
             _ => IO.pure(value: false),
         }, $"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Filled)}").IfFail(alternative: false);
 
     public void WriteDocument(RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options)
-        => ignore(Session.Run(Definition.Frames.MapM(frame => frame.Write(doc, archive, options)), $"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Write)}"));
+        => ignore(Session.Run(_catalog.Definition.Frames.MapM(frame => frame.Write(doc, archive, options)), $"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Write)}"));
 
     public void ReadDocument(RhinoDoc doc, BinaryArchiveReader archive, FileReadOptions options)
         => ignore(Session.Run(
-            when(options.OpenMode || options.NewMode, Definition.Frames.MapM(frame => frame.Read(doc, archive)).Map(unit)).As(),
+            when(options.OpenMode || options.NewMode, _catalog.Definition.Frames.MapM(frame => frame.Read(doc, archive)).Map(unit)).As(),
             $"{nameof(DocumentFrame)}.{nameof(DocumentFrame.Read)}"));
 
     // --- [LIFECYCLE]
 
     public (LoadReturnCode Code, string Message) OnLoad()
-        => Session.Run(Loading, $"{nameof(PlugIn)}.{nameof(OnLoad)}").Match(
-            Succ: static _ => (LoadReturnCode.Success, string.Empty),
+        => Session.Run(
+            from realized in Telemetry.Realized
+            from licensed in _catalog.Definition.License.Traverse(license => Licensing.Request(_members, license)).As()
+            from dependencies in toSeq(_catalog.Definition.Dependencies.Distinct()).MapM(static plugIn => InstalledPlugIns.Load(plugIn, new LoadOptions()))
+            let body = FilePath.From(_assembly.Location).ToOption()
+            from folders in IO.lift(_catalog.Definition.AssemblyFolders.Traverse(folder => folder.Of(body)).As())
+            from searched in IO.lift(() => toSeq(folders.Distinct()).Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
+            from registered in Registrations.Register(_host, _assembly, _registered)
+            from endpoints in ComputeEndpoint.Register(_catalog.Definition.Endpoints)
+            from views in ViewCatalog.Load(_catalog)
+            from toolbars in _catalog.Definition.Toolbars.Traverse(static file => file.Register).As()
+            from effects in EffectList.Following
+            from modes in _catalog.Definition.Modes.Traverse(DisplayModes.Declared).As()
+            from themes in when(!_catalog.Definition.Themes.IsEmpty, RhinoTheme.Following(_catalog.Definition.Themes)).As()
+            let scheme = Scheme.Current
+            from schemes in _catalog.Definition.Schemes(scheme).Applied(scheme, _catalog.Definition.Toolbars, _assembly)
+            from loaded in _catalog.Definition.Load.MapM(identity).Scoped()
+            select unit,
+            $"{nameof(PlugIn)}.{nameof(OnLoad)}").Match(
+            Succ: static _ => (LoadReturnCode.Success, ""),
             Fail: static error => Session.Run(Session.Close).Match(
-                Succ: _ => error.IsCancellation ? (LoadReturnCode.ErrorNoDialog, string.Empty) : (LoadReturnCode.ErrorShowDialog, error.Messages()),
+                Succ: _ => error.IsCancellation ? (LoadReturnCode.ErrorNoDialog, "") : (LoadReturnCode.ErrorShowDialog, error.Messages()),
                 Fail: cleanup => (LoadReturnCode.ErrorShowDialog, (error + cleanup).Messages())));
-
-    private IO<Unit> Loading
-        => from realized in Telemetry.Realized
-           from licensed in Definition.License.Traverse(license => Licensing.Request(_members, license)).As()
-           from dependencies in toSeq(Definition.Dependencies.Distinct()).MapM(static plugIn => InstalledPlugIns.Load(plugIn, new LoadOptions()))
-           let body = FilePath.From(_assembly.Location).ToOption()
-           from folders in IO.lift(Definition.AssemblyFolders.Traverse(folder => folder.Of(body)).As())
-           from searched in IO.lift(() => toSeq(folders.Distinct()).Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
-           from registered in Registrations.Register(_host, _assembly, _registered)
-           from endpoints in ComputeEndpoint.Register(Definition.Endpoints)
-           from views in ViewCatalog.Load(_catalog)
-           from toolbars in Definition.Toolbars.Traverse(static file => file.Register).As()
-           from effects in EffectList.Following
-           from modes in Definition.Modes.Traverse(DisplayModes.Declared).As()
-           from themes in when(!Definition.Themes.IsEmpty, RhinoTheme.Following(Definition.Themes)).As()
-           let scheme = Scheme.Current
-           from schemes in Definition.Schemes(scheme).Applied(scheme, Definition.Toolbars, _assembly)
-           from loaded in Definition.Load.MapM(identity).Scoped()
-           select unit;
 
     public static void OnShutdown() => ignore(Session.Run(Session.Close));
 
     public void CreateCommands()
-        => ignore(Session.Run(Calls.Each(Definition.Commands.Map((definition, index) =>
+        => ignore(Session.Run(Calls.Each(_catalog.Definition.Commands.Map((definition, index) =>
             from command in IO.lift(definition.Realized)
             from registered in IO.lift(() => Fault.Unless(_members.RegisterCommand(command), RhinoReason.Declined, definition.EnglishName, index))
             from configured in IO.lift(() => definition.Configured(command))

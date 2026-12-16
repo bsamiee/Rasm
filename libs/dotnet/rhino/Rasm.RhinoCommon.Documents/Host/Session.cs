@@ -21,7 +21,8 @@ public static class Session {
 
     // --- [STATE]
 
-    private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, ILogger Logger, EnvIO Scope, JoinableTaskCollection Pending, Fin<NativeSession> Native) {
+    private sealed record Bound(Either<Skin, PlugIn> Host, Assembly Assembly, ActivitySource Activities, ILogger Logger,
+        EnvIO Scope, JoinableTaskCollection Pending, Fin<NativeSession> Native) {
         public JoinableTaskFactory Starting { get; } = Pending.Context.CreateFactory(Pending);
     }
 
@@ -54,6 +55,11 @@ public static class Session {
     public static Fin<ActivitySource> Activities => Current.Map(static bound => bound.Activities);
 
     public static Fin<ILogger> Logger => Current.Map(static bound => bound.Logger);
+
+    internal static Fin<PersistentSettings> Settings
+        => Current.Bind(static bound => bound.Host.Match(
+            Left: static skin => Conversions.Required(skin.Settings),
+            Right: static plugIn => Conversions.Required(plugIn.Settings)));
 
     internal static Fin<NativeSession> Native => Current.Bind(static bound => bound.Native);
 

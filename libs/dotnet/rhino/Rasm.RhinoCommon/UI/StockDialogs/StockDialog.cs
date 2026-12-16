@@ -41,8 +41,7 @@ public sealed record AboutDialog(LocalizeStringPair Title) : StockDialog<Unit>(T
 }
 
 public sealed record SunDialog(LocalizeStringPair Title, Sun Sun) : StockDialog<Unit>(Title) {
-    internal override IO<Unit> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowSunDialog(Sun), unit));
+    internal override IO<Unit> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box) => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowSunDialog(Sun), unit));
 }
 
 public sealed record MenuDialog(Seq<Seq<CommandItem<IO<Unit>>>> Groups, System.Drawing.Point At) : StockDialog<Unit>(new LocalizeStringPair("", "")) {
@@ -51,30 +50,26 @@ public sealed record MenuDialog(Seq<Seq<CommandItem<IO<Unit>>>> Groups, System.D
 
     internal override IO<Unit> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
         => from groups in Groups.Map(static items => items.Bind(static item => item.Runs).Filter(static run => run.Presentation.Platforms.IsCurrent))
-               .Filter(static runs => !runs.IsEmpty).MapM(runs => runs.MapM(run => ContextItem(run, owner)))
+               .Filter(static runs => !runs.IsEmpty).MapM(runs => runs.MapM(run => run.Read(owner).Map(state => (
+                   run.Presentation.Text,
+                   Mode: (state.Marked.IfNone(noneValue: false) ? 2 : 0) + (state.Enabled ? 0 : 1),
+                   Run: Conversions.Present(state.Enabled, run.Action)))))
            let rows = groups.Intersperse(Seq((Text: "", Mode: 0, Run: Option<IO<Unit>>.None))).Flatten().Strict()
            from chosen in StockDialog.Answered(() => rows.At(Dialogs.ShowContextMenu(rows.Map(static row => row.Text), At, rows.Map(static row => row.Mode))).Bind(static row => row.Run))
            from ran in chosen
            select unit;
 
-    private static IO<(string Text, int Mode, Option<IO<Unit>> Run)> ContextItem(CommandItem<IO<Unit>>.Run run, Option<RhinoDoc> owner)
-        => run.Read(owner).Map(state => (
-            run.Presentation.Text,
-            Mode: (state.Marked.IfNone(noneValue: false) ? 2 : 0) + (state.Enabled ? 0 : 1),
-            Run: Conversions.Present(state.Enabled, run.Action)));
-
     // --- [TRAY_MENU]
 
-    internal static IO<Eto.Forms.ContextMenu> Menu(Seq<Seq<CommandItem<IO<Unit>>>> groups)
-        => Items(groups, None).Bind(static items => use(() => new Eto.Forms.ContextMenu(items)));
+    internal static IO<Eto.Forms.ContextMenu> Menu(Seq<Seq<CommandItem<IO<Unit>>>> groups) => Items(groups, None).Bind(static items => use(() => new Eto.Forms.ContextMenu(items)));
 
     private static IO<Seq<Eto.Forms.MenuItem>> Items(Seq<Seq<CommandItem<IO<Unit>>>> groups, Option<ItemRule> parent)
         => groups.Map(group => group.Filter(static item => item.Presentation.Platforms.IsCurrent))
             .Filter(static group => !group.IsEmpty)
             .MapM(group => group.MapM(item => Item(item, parent)))
-            .Bind(static built => built.Map((group, index) => index == 0
+            .Bind(static built => built.Map((group, index) => index is 0
                 ? IO.pure(group)
-                : use(static () => new Eto.Forms.SeparatorMenuItem()).Map(separator => group.Cons(separator)))
+                : use<Eto.Forms.MenuItem>(static () => new Eto.Forms.SeparatorMenuItem()).Map(separator => separator.Cons(group)))
                 .MapM(identity).Map(static groups => groups.Flatten().Strict()));
 
     private static IO<Eto.Forms.MenuItem> Item(CommandItem<IO<Unit>> item, Option<ItemRule> parent)
@@ -94,11 +89,11 @@ public sealed record MenuDialog(Seq<Seq<CommandItem<IO<Unit>>>> Groups, System.D
            select (Eto.Forms.MenuItem)nested;
 
     private static IO<Eto.Forms.MenuItem> Pressed(CommandItem<IO<Unit>>.Run run)
-        => from command in use(() => new Eto.Forms.Command((_, _) => ignore(Session.StartAsync(run.Action))))
+        => from command in IO.lift(() => new Eto.Forms.Command((_, _) => ignore(Session.StartAsync(run.Action))))
            from made in run.Marked.IsSome
                ? use(() => new Eto.Forms.CheckMenuItem { Text = run.Presentation.Text, Command = command }).Map(static item => (Eto.Forms.MenuItem)item)
                : Button(run, command)
-           let validate = IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).Bind(owner => run.Read(owner)).Bind(state => IO.lift(() => {
+           let validate = IO.lift(static () => Optional(RhinoDoc.ActiveDoc)).Bind(run.Read).Bind(state => IO.lift(() => {
                command.Enabled = state.Enabled;
                Optional(made as Eto.Forms.CheckMenuItem).Iter(check => check.Checked = state.Marked.IfNone(noneValue: false));
            }))
@@ -110,8 +105,6 @@ public sealed record MenuDialog(Seq<Seq<CommandItem<IO<Unit>>>> Groups, System.D
         => from image in run.Presentation.Drawn.Traverse(static icon => Icons.Frames(icon, IconSlot.Small)).As()
            from button in use(() => new Eto.Forms.ButtonMenuItem { Text = run.Presentation.Text, Image = image.ValueUnsafe(), Command = command })
            select (Eto.Forms.MenuItem)button;
-
-
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

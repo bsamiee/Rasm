@@ -136,7 +136,8 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                  let span = Domain.IfNone(curve.Domain)
                  from valid in IO.lift(Fault.Unless(span.IsIncreasing && curve.Domain.IncludesInterval(span)
                      && NurbsCurveFitParameters.ValidInput(settings.SampleCount, settings.Degree, settings.PointCount, settings.Closed, span), RhinoReason.OutOfRange, span))
-                 from fit in Calls.Of(() => (Curve.CreateNurbsCurveFit(curve, span, settings, out Line separation, out double source, out double fitted), (separation, source, fitted)))
+                 from fit in Calls.Of(()
+                     => (Curve.CreateNurbsCurveFit(curve, span, settings, out Line separation, out double source, out double fitted), (separation, source, fitted)))
                  select fit).Bracket());
     }
 
@@ -258,7 +259,8 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                     (void*)Interop.NativeGeometryConstPointer(nurbs), rhino_fit_kind.polyline, conditions.Tolerances.Absolute, (void**)made), nurbs)))).Bracket()),
             RemoveShort => Step.Then<Curve>(curve => IO.lift(() => curve.RemoveShortSegments(conditions.Tolerances.Absolute)).Map(_ => curve)),
             CombineShort => Step.Then<Curve>(curve => IO.lift(() => curve.CombineShortSegments(conditions.Tolerances.Absolute)).Map(_ => curve)),
-            RevisionCloud cloud => Step.Then<Curve>(curve => IO.lift(Fault.Unless(Validator.TryValidateObject(cloud, new(cloud), validationResults: null, validateAllProperties: true)
+            RevisionCloud cloud
+                => Step.Then<Curve>(curve => IO.lift(Fault.Unless(Validator.TryValidateObject(cloud, new(cloud), validationResults: null, validateAllProperties: true)
                     && cloud.Arcs.ForAll(static count => count >= 0), RhinoReason.OutOfRange, cloud))
                 .Bind(_ => Calls.Of(() => Curve.CreateRevisionCloud(curve, cloud.Arcs.IfNone(0), cloud.Angle, cloud.Flip)))),
             FilletCorners { Radius: var radius } =>
@@ -293,12 +295,10 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                         Seq<(double Start, double End)> pairs = toSeq(cuts.Batch(2, static pair => (Start: pair[0], End: pair[1]))).Strict();
                         Seq<double> starts = pairs.Map(static pair => pair.Start);
                         Seq<double> ends = pairs.Map(static pair => pair.End);
-                        return curve.Domain.T0.Cons(ends).Zip(starts.Add(curve.Domain.T1)).Map(span => curve.Trim(span.First, span.Second))
-                            .Interleave(starts.Zip(ends).Map(Curve (span) => new LineCurve(curve.PointAt(span.First), curve.PointAt(span.Second))));
+                        return curve.Domain.T0.Cons(ends).Zip(starts.Add(curve.Domain.T1)).Map(span => curve.Trim(span.First, span.Second));
                     }))
-                       from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, pieces)
-                       from only in joined.Only
-                       select only).Bracket()
+                       from joined in CornerTrim.Joined.Chamfer(conditions, new() { PreserveDirection = true }, pieces.Map(static piece => (piece, CurveEnd.Start)))
+                       select joined[0]).Bracket()
                 select chamfered),
             Smooth { Smoothing: var smoothing } => smoothing.Curves,
             SoftMove { At: var at, Delta: var delta, Falloff: var falloff, FixEnds: var fixEnds } =>
@@ -312,13 +312,14 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                  from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, Seq(curve, reflected))
                  from only in joined.Only
                  select only).Bracket()),
-            Symmetric { Symmetry: var symmetry } => Step.Then<Curve>(curve => curve.Nurbs.Bind(nurbs => Calls.OnGeometry([nurbs], IO.lift(() => Native.Geometry<Curve>(this, made => {
-                rhino_curve_edit edit = new() {
-                    kind = rhino_curve_edit_kind.symmetrize,
-                    data = new() { symmetrize = symmetry.Lowered(conditions.Tolerances.Absolute) },
-                };
-                return ModelingNative.rhino_curve_edit_apply((void*)Interop.NativeGeometryConstPointer(nurbs), &edit, (void**)made);
-            }, nurbs)))).Bracket()),
+            Symmetric { Symmetry: var symmetry }
+                => Step.Then<Curve>(curve => curve.Nurbs.Bind(nurbs => Calls.OnGeometry([nurbs], IO.lift(() => Native.Geometry<Curve>(this, made => {
+                    rhino_curve_edit edit = new() {
+                        kind = rhino_curve_edit_kind.symmetrize,
+                        data = new() { symmetrize = symmetry.Lowered(conditions.Tolerances.Absolute) },
+                    };
+                    return ModelingNative.rhino_curve_edit_apply((void*)Interop.NativeGeometryConstPointer(nurbs), &edit, (void**)made);
+                }, nurbs)))).Bracket()),
             Involute { Start: var start } => Step.Then<Curve>(curve =>
                 from at in IO.lift(Conversions.Within(curve.Domain, start))
                 from kinks in IO.lift(new Spacing.Kinks { Angle = conditions.Tolerances.Angle }.On(conditions.Tolerances, curve))
@@ -333,7 +334,8 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                 from smooth in IO.lift(Fault.Unless(inflections.IsEmpty, RhinoReason.Invalid, inflections.Count))
                 from bent in IO.lift(Calls.Each(toSeq(Enumerable.Range(0, curve.SpanCount).Select(curve.SpanDomain)), (span, index) =>
                     Spacing.Measured(curve, span.T0, span.T1).Bind(length =>
-                        Fault.Unless(Seq(0.25, 0.5, 0.75).ForAll(share => curve.CurvatureAt(span.ParameterAt(share)).Length * length > RhinoMath.ZeroTolerance), RhinoReason.Invalid, span, index))))
+                        Fault.Unless(Seq(0.25, 0.5, 0.75).ForAll(share
+                            => curve.CurvatureAt(span.ParameterAt(share)).Length * length > RhinoMath.ZeroTolerance), RhinoReason.Invalid, span, index))))
                 from maxima in IO.lift(new Spacing.CurvatureMaxima().On(conditions.Tolerances, curve))
                 from breaks in IO.lift(new Spacing.Discontinuities(Continuity.G2_continuous).On(conditions.Tolerances, curve))
                 from traced in CurveForm.Traced(conditions,

@@ -36,7 +36,12 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
         _targets = new CommitMode.Targets(
             IO.lift(() => toSeq(_context.Objects)).OnMainThread,
             IO.lift(() => Optional(_context.Viewport)).OnMainThread);
-        _frame = new PageFrame(Mounting);
+        _frame = new PageFrame(() =>
+            from scope in IO.lift(() => Scope(_context.Document))
+            from mounted in HostedView.Opened(_page, scope)
+            select _page.Subject is PageSubject.Objects
+                ? mounted with { Listen = mounted.Listen >> Changes(mounted) }
+                : mounted);
     }
 
     // --- [PAGE]
@@ -92,15 +97,8 @@ internal sealed class DefinedPropertiesPage : ObjectPropertiesPage, IDisposable 
 
     private RowScope Scope(RhinoDoc? document) => new(_page.Identity, Optional(document), _targets);
 
-    private IO<Mounted> Mounting()
-        => from scope in IO.lift(() => Scope(_context.Document))
-           from mounted in HostedView.Opened(_page, scope)
-           select _page.Subject is PageSubject.Objects
-               ? mounted with { Listen = mounted.Listen >> Changes(mounted) }
-               : mounted;
-
     private IO<Unit> Changes(Mounted mounted)
-        => (DocumentEvents.AttributesChanged.Choose(static args => Some((Document: args.DocumentSerialNumber, Id: args.RhinoObject.Id)))
+        => (DocumentEvents.AttributesChanged.Choose(static args => Some((Document: args.DocumentSerialNumber, args.RhinoObject.Id)))
             + DocumentEvents.ObjectReplacing.Choose(static args => Some((Document: args.DocumentSerialNumber, Id: args.ObjectId))))
             .PerTurn
             .Within(changed =>

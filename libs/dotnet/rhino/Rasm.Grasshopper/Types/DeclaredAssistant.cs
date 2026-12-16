@@ -32,10 +32,9 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     public override int Sort(T a, T b) => definition.Sort.Filter(_ => a is not null && b is not null).Map(sort => sort(a, b)).IfNone(() => base.Sort(a, b));
 
-    private readonly ConditionalWeakTable<Pear<T>, Lazy<(string Primary, string Secondary)>> _descriptions = new();
+    private readonly ConditionalWeakTable<Pear<T>, Lazy<(string Primary, string Secondary)>> _descriptions = [];
 
-    private (string Primary, string Secondary) Description(Pear<T> pear)
-        => _descriptions.GetValue(pear, held => new(() => definition.Description(held))).Value;
+    private (string Primary, string Secondary) Description(Pear<T> pear) => _descriptions.GetValue(pear, held => new(() => definition.Description(held))).Value;
 
     public override string DescribePrimary(Pear<T> pear) => Description(pear).Primary;
 
@@ -60,8 +59,8 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
 
     // --- [PERSISTENCE]
 
-    public override bool Write(IWriter writer, Name location, T instance) => definition.Storage.Write(writer, location, instance)
-        .Match(Succ: static _ => true, Fail: static error => Session.Failed(error).Return(false));
+    public override bool Write(IWriter writer, Name location, T instance)
+        => definition.Storage.Write(writer, location, instance).Match(Succ: static _ => true, Fail: static error => Session.Failed(error).Return(anything: false));
 
     public override bool Read(IReader reader, Name location, out T instance) {
         (bool read, T value) = definition.Storage.Read(reader, location).Match(
@@ -107,12 +106,10 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
             Some: role => role.Morphed(instance, morph).Match(Succ: static held => (object?)held, Fail: static error => Session.Failed(error).Return((object?)null)),
             None: () => base.Deform(instance, morph));
 
-    public override BoundingBox BoundingBox(T instance) => Bounds(instance, static part => part.GetBoundingBox(accurate: true));
+    public override BoundingBox BoundingBox(T instance) => GeometryRole<T>.Bounds(definition.Geometry, instance, static part => part.GetBoundingBox(accurate: true));
 
-    public override BoundingBox TransformBox(T instance, Transform transformation) => Bounds(instance, part => part.GetBoundingBox(transformation));
-
-    private BoundingBox Bounds(T instance, Func<GeometryBase, BoundingBox> measure)
-        => Parts(instance).Map(measure).Fold(Rhino.Geometry.BoundingBox.Empty, static (box, next) => Rhino.Geometry.BoundingBox.Union(box, next));
+    public override BoundingBox TransformBox(T instance, Transform transformation)
+        => GeometryRole<T>.Bounds(definition.Geometry, instance, part => part.GetBoundingBox(transformation));
 
     public override bool ClosestPoint(T instance, Point3d locus, out Point3d site)
         => Answered(Reached(instance, locus, static (assistant, part, at) => (assistant.ClosestPoint(part, at, out Point3d found), found), static (sites, reach) => sites.MinBy(reach)), locus, out site);
@@ -185,11 +182,9 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition)
             .Filter(static sites => !sites.IsEmpty)
             .Map(sites => pick(sites, site => site.DistanceToSquared(locus)));
 
-    private Option<(double Size, Point3d Centroid)> Measured(Metric metric, T instance)
-        => definition.Geometry.Filter(role => role.Metrics.Contains(metric)).Bind(role => metric.Measured(role.Parts(instance)));
-
     private bool Centroid(Metric metric, T instance, out double size, out Point3d centroid) {
-        Option<(double Size, Point3d Centroid)> measured = Measured(metric, instance);
+        Option<(double Size, Point3d Centroid)> measured = definition.Geometry.Filter(role => role.Metrics.Contains(metric))
+            .Bind(role => metric.Measured(role.Parts(instance)));
         (size, centroid) = measured.IfNone((0d, Point3d.Origin));
         return measured.IsSome;
     }

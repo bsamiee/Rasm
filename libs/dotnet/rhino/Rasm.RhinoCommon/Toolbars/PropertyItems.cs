@@ -26,24 +26,36 @@ public sealed partial class ItemArrangement {
 }
 
 public sealed record PropertyItems<TState, T>(CommandDefinition Command, Property<TState, T> Property) where TState : notnull where T : notnull {
+    private readonly Option<Func<T, Presentation>> _presented;
+    private readonly Option<Presentation> _whole;
+
     public ItemArrangement Arrangement { get; init; } = ItemArrangement.Buttons;
     public Seq<Assignment<TState>> Fixed { get; init; }
     public Seq<Assignment<TState>> Alternate { get; init; }
     public Seq<T> Stops { get; init; }
     public Option<Preference<TState>> Marks { get; init; }
-    public Func<T, Presentation> Presented { get; init; } = value => new((StateShape.Of<T>(), value) switch {
-        (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
-        (_, bool) => Property.Name,
-        (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
-    });
+    public Func<T, Presentation> Presented {
+        get
+            => _presented.IfNone(() => value => new Presentation((StateShape.Of<T>(), value) switch {
+            (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
+            (_, bool) => Property.Name,
+            (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe, _) => string.Create(CultureInfo.InvariantCulture, $"{value}"),
+        }));
+        init => _presented = Some(value);
+    }
+
+    public Presentation Whole {
+        get => _whole.IfNone(() => new Presentation($"{Command.EnglishName}.{Property.Key.Identifier}") { Caption = Property.Name, Help = Property.Help });
+        init => _whole = Some(value);
+    }
+
     public Func<T, Option<Presentation>> Grouped { get; init; } = static _ => None;
-    public Presentation Whole { get; init; } = new($"{Command.EnglishName}.{Property.Key.Identifier}") { Caption = Property.Name, Help = Property.Help };
     public Func<Presentation, Seq<string>, string> AlternateHelp { get; init; } = static (shown, effects) => string.Join(", ", shown.Help.IfNone(shown.Caption).Cons(effects));
     public Func<Macro, Macro> Shaped { get; init; } = static macro => macro;
 
     public Seq<Seq<CommandItem<Macro>>> Groups {
         get {
-            Seq<Assignment<TState>> alternates = Alternate.IsEmpty && false is T off ? [Property.To(off)] : Alternate;
+            Seq<Assignment<TState>> alternates = Alternate.IsEmpty ? Typed(item: false).Map(Property.To).ToSeq() : Alternate;
             Seq<string> effects = alternates.Map(static assignment => assignment.Effect).Strict();
             HashSet<Key> replaced = toHashSet(alternates.Map(static assignment => assignment.Property.Key));
             Seq<Assignment<TState>> fixedSteps = Fixed.Filter(step => step.Property.Key != Property.Key).Strict();
@@ -64,10 +76,12 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
     private Seq<T> Values
         => (Stops, StateShape.Of<T>()) switch {
             ( { IsEmpty: false }, _) => Stops,
-            (_, StateShape.Choice { Items: var items }) => items.Choose(static item => item.Item is T value ? Some(value) : None),
-            (_, StateShape.Cases { Instances: var instances }) => instances.Choose(static item => item is T value ? Some(value) : None),
-            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe) => Seq<object>(value: true).Choose(static flag => flag is T on ? Some(on) : None),
+            (_, StateShape.Choice { Items: var items }) => items.Choose(static item => Typed(item.Item)),
+            (_, StateShape.Cases { Instances: var instances }) => instances.Choose(Typed),
+            (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe) => Typed(item: true).ToSeq(),
         };
+
+    private static Option<T> Typed(object? item) => item is T value ? Some(value) : None;
 
     private CommandItem<Macro>.Run Run(Presentation presented, Seq<Assignment<TState>> assigned)
         => new(presented, Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)))) {

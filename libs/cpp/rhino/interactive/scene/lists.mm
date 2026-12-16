@@ -16,12 +16,13 @@
 
 #include "rhino/interactive/hosts/attachments.hpp"
 #include "rhino/interactive/scene/model.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/callbacks.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/values/retirement.hpp"
 #include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::scene {

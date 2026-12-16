@@ -28,14 +28,22 @@ auto digest(const Range& values) noexcept -> std::uint64_t {
     return digest(std::as_bytes(std::span{values}));
 }
 
+inline auto record_digest(benchmark::State& state, std::uint64_t hash) -> void {
+    state.counters["oracle"] = benchmark::Counter{static_cast<double>(hash & ((1ULL << 52U) - 1U)), benchmark::Counter::kAvgThreads};
+}
+
 auto verify_oracle(benchmark::State& state, bool holds, std::string_view message) -> void;
+
+inline auto verify_oracle(benchmark::State& state, bool holds, std::uint64_t hash, std::string_view message) -> void {
+    record_digest(state, hash);
+    verify_oracle(state, holds, message);
+}
 
 template <std::equality_comparable Value>
     requires std::formattable<Value, char>
 auto verify_oracle(benchmark::State& state, const Value& expected, const Value& actual) -> void {
     const auto text = std::format("{}", expected);
-    state.counters["oracle"] = benchmark::Counter{static_cast<double>(digest(text) & ((1ULL << 52U) - 1U)), benchmark::Counter::kAvgThreads};
-    verify_oracle(state, expected == actual, expected == actual || state.skipped() ? std::string{} : std::format("expected {}, measured {}", text, actual));
+    verify_oracle(state, expected == actual, digest(text), expected == actual || state.skipped() ? std::string{} : std::format("expected {}, measured {}", text, actual));
 }
 
 template <typename Value>
@@ -47,9 +55,8 @@ auto verify_oracle(benchmark::State& state, Value expected, Value actual) -> voi
 template <std::floating_point Value>
 auto verify_oracle(benchmark::State& state, Value expected, Value actual, Value tolerance) -> void {
     const auto text = std::format("{}", expected);
-    state.counters["oracle"] = benchmark::Counter{static_cast<double>(digest(text) & ((1ULL << 52U) - 1U)), benchmark::Counter::kAvgThreads};
     const bool holds = std::isfinite(expected) && std::isfinite(actual) && std::abs(actual - expected) <= tolerance;
-    verify_oracle(state, holds, holds || state.skipped() ? std::string{} : std::format("expected {} within {}, measured {}", text, tolerance, actual));
+    verify_oracle(state, holds, digest(text), holds || state.skipped() ? std::string{} : std::format("expected {} within {}, measured {}", text, tolerance, actual));
 }
 
 template <std::equality_comparable Value, std::formattable<char> Error>

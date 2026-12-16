@@ -51,6 +51,8 @@ public closed record ThemeKey {
     public Option<bool> Dark { get; init; }
 
     public sealed record Entry(Zone Zone, string Id) : ThemeKey {
+        internal string SettingKey => $"{Zone.Map(frame: nameof(ThemeSettings.Frame), content: nameof(ThemeSettings.Content))}.{Id}";
+
         public bool Within(Func<ThemeZone, ThemeBase> element) => element(Zone.Live()).Enumerate().Any(entry => string.Equals(entry.Id, Id, StringComparison.Ordinal));
     }
 
@@ -260,12 +262,6 @@ public sealed record RhinoTheme(string Name) {
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     private static extern Color? GetPaintColorHook([UnsafeAccessorType("Rhino.UI.ThemeSettings, Rhino.UI")] object? owner, PaintColor paintColor);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_SettingId")]
-    private static extern string SettingId(ThemeBase zone);
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    internal static extern string Combine(ThemeBase? owner, string parentId, string childId);
-
     // --- [LISTING]
 
     private static readonly Atom<Seq<RhinoTheme>> s_listed = Atom(Seq<RhinoTheme>());
@@ -296,24 +292,22 @@ public sealed record RhinoTheme(string Name) {
 
     private IO<Unit> Painted(Seq<IO<IO<Unit>>> swaps)
         => from latest in IO.lift(static () => Ref(Option<Owned<bool>>.None))
-           from dark in Running
+           from dark in Appearance.DarkMode.Read
            from colored in Scopes.Replace(latest, ColorsFor(dark))
            from held in Preference.Swap(swaps).Bind(Scopes.Released)
            from followed in Changed.PerTurn.Within(_ =>
-               from mode in Running
+               from mode in Appearance.DarkMode.Read
                from current in Current.Read
                from switched in when(current.Exists(named => string.Equals(named, Name, StringComparison.Ordinal)) && latest.Value.ForAll(owned => owned.Value != mode),
                    Scopes.Clear(latest) >> Scopes.Replace(latest, ColorsFor(mode)).Map(unit)).As()
                select switched)
            select unit;
 
-    private IO<bool> ColorsFor(bool dark)
-        => PaletteFor(dark).Bind(Swapped).Bind(Scopes.Released).Map(_ => dark);
+    private IO<bool> ColorsFor(bool dark) => PaletteFor(dark).Bind(Swapped).Bind(Scopes.Released).Map(_ => dark);
 
     private static IO<IO<Unit>> Swapped(HashMap<ThemeKey, Color> palette)
         => Preference.Swap(toSeq(palette.AsIterable()).Map(static row => row.Key switch {
-            ThemeKey.Entry entry => Calls.Scoped(() => Combine(owner: null, SettingId(entry.Zone.Live()), entry.Id))
-                .Bind(name => Preference.Stored<Color>(s_keys, new Key.Named(name)).Swap(Some(row.Value))),
+            ThemeKey.Entry entry => Preference.Stored<Color>(s_keys, new Key.Named(entry.SettingKey)).Swap(Some(row.Value)),
             ThemeKey.Paint paint => Moded(paint, Preference.Of(
                 IO.lift(() => AppearanceSettings.GetPaintColor(paint.Member)),
                 held => IO.lift(() => AppearanceSettings.SetPaintColor(paint.Member, held, forceUiUpdate: true))).Swap(row.Value)),
@@ -325,18 +319,16 @@ public sealed record RhinoTheme(string Name) {
         }));
 
     private static IO<IO<Unit>> Moded(ThemeKey key, IO<IO<Unit>> swap)
-        => swap.Map(restore => Running.Bind(dark => when(key.Dark.ForAll(mode => mode == dark), restore).As()));
+        => swap.Map(restore => Appearance.DarkMode.Read.Bind(dark => when(key.Dark.ForAll(mode => mode == dark), restore).As()));
 
     private static readonly SettingsNode s_keys = SettingsNode.Application.Child("UI").Child(nameof(ThemeSettings));
-
-    private static IO<bool> Running => Appearance.DarkMode.Read;
 
     // --- [PALETTE]
 
     private static readonly Seq<PaintColor> s_paints = toSeq(Enum.GetValues<PaintColor>()).Distinct().Strict();
     private static readonly Seq<WidgetColor> s_widgets = toSeq(Enum.GetValues<WidgetColor>()).Distinct().Strict();
 
-    public IO<HashMap<ThemeKey, Color>> Palette => Running.Bind(PaletteFor).OnMainThread;
+    public IO<HashMap<ThemeKey, Color>> Palette => Appearance.DarkMode.Read.Bind(PaletteFor).OnMainThread;
 
     private IO<HashMap<ThemeKey, Color>> PaletteFor(bool dark)
         => from live in IO.lift(() => toHashMap(Live(Settings).Map(row => (row.Key with { Dark = Some(dark) }, row.Color))))
@@ -357,7 +349,7 @@ public sealed record RhinoTheme(string Name) {
         ThemeKey Source(ThemeKey key) => (key is ThemeKey.Ground ? ViewportBackground : key) with { Dark = key.Dark || Some(dark) };
         return toSeq(bound.Keys)
             .ToBidirectionalGraph(
-                key => bound[key].Sources(dark).Map(Source)
+                key => bound.Find(key).ToSeq().Bind(binding => binding.Sources(dark)).Map(Source)
                     .Filter(source => source != key && bound.ContainsKey(source))
                     .Map(source => new SEquatableEdge<ThemeKey>(key, source)),
                 allowParallelEdges: false)
@@ -370,7 +362,7 @@ public sealed record RhinoTheme(string Name) {
         Fin<Unicolour> Resolve(ThemeKey key, HashMap<ThemeKey, Fin<Unicolour>> known)
             => key is ThemeKey.Paint paint && hooked.Contains(paint.Member)
                 ? Fault.Of(RhinoReason.Unsupported, paint.Member)
-                : bound[key].Resolved(source => Value(Source(source), known), dark, 0d);
+                : bound.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)).Bind(binding => binding.Resolved(source => Value(Source(source), known), dark, 0d));
 
         Fin<Unicolour> Value(ThemeKey key, HashMap<ThemeKey, Fin<Unicolour>> known)
             => known.Find(key).IfNone(() => live.Find(key).Map(ToUnicolour).ToFin(Fault.Of(RhinoReason.Missing, key)));
@@ -378,8 +370,7 @@ public sealed record RhinoTheme(string Name) {
 
     // --- [RESOLUTION]
 
-    internal static IO<HashMap<ThemeKey, Unicolour>> HostPalette
-        => IO.lift(static () => toHashMap(Live(s_settings).Map(static row => (row.Key, ToUnicolour(row.Color)))));
+    internal static IO<HashMap<ThemeKey, Unicolour>> HostPalette => IO.lift(static () => toHashMap(Live(s_settings).Map(static row => (row.Key, ToUnicolour(row.Color)))));
 
     internal static Fin<Unicolour> Resolved(ColorBinding binding, Func<ThemeKey, Fin<Unicolour>> color, Unicolour ground, double floor)
         => binding.Resolved(

@@ -39,6 +39,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <print>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -120,7 +121,7 @@ auto contain(Operation&& operation) noexcept -> void {
         try {
             std::invoke(std::forward<Operation>(operation));
         } catch (...) {
-            std::fputs("[background] Unable to record the refused window\n", stderr);
+            std::fprintf(stderr, "[background] Unable to record the refused window\n");
         }
     }
 }
@@ -177,8 +178,7 @@ auto refuse(NSString* const line) -> void {
     NSString* const flattened = [[line componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet] componentsJoinedByString:@" "];
     NSData* const text = [flattened dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:YES];
     const std::string_view record{static_cast<const char*>(text.bytes), text.length};
-    std::fwrite(record.data(), 1UZ, record.size(), stderr);
-    std::fputc('\n', stderr);
+    std::println(stderr, "{}", record);
     std::ranges::for_each(Background::configuration(), [record](const Config& cfg) { append_alert(cfg, record); });
 }
 
@@ -238,11 +238,13 @@ auto hide_document(NSWindow* window, std::invocable<NSWindowOrderingMode, NSInte
 
 auto document_class(NSString* type) -> Class {
     NSArray<NSDictionary<NSString*, NSString*>*>* const rows = rhino().infoDictionary[@"CFBundleDocumentTypes"];
-    const auto indices = std::views::indices(rows.count);
-    const auto found = std::ranges::find_if(indices, [rows, type](NSUInteger index) {
-        return [rows[index][@"CFBundleTypeName"] isEqualToString:type] && rows[index][@"NSDocumentClass"] != nil && NSClassFromString(rows[index][@"NSDocumentClass"]) != Nil;
+    const auto classes = std::views::indices(rows.count) | std::views::transform([rows, type](NSUInteger index) {
+        NSDictionary<NSString*, NSString*>* const row = rows[index];
+        NSString* const name = row[@"NSDocumentClass"];
+        return name != nil && [row[@"CFBundleTypeName"] isEqualToString:type] ? NSClassFromString(name) : Nil;
     });
-    return found == indices.end() ? Nil : NSClassFromString(rows[*found][@"NSDocumentClass"]);
+    const auto found = std::ranges::find_if(classes, [](Class candidate) { return candidate != Nil; });
+    return found == classes.end() ? Nil : *found;
 }
 
 auto text_of(std::string_view bytes) -> NSString* _Nullable { return bytes.empty() ? nil : [[NSString alloc] initWithBytes:bytes.data() length:bytes.size() encoding:NSUTF8StringEncoding]; }

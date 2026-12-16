@@ -34,7 +34,8 @@ public sealed partial class Resolution {
         => validationError = QuantityValue.IsFinite(length.Value) && length.Value > QuantityValue.Zero ? null : Fault.Of(RhinoReason.OutOfRange, length);
 }
 
-[ComplexValueObject(SkipFactoryMethods = true, SkipToString = true)]
+[ComplexValueObject(SkipToString = true)]
+[ValidationError<Fault<RhinoReason>>]
 public sealed partial class DocumentUnits {
     public LengthUnit Length { get; }
     public Tolerances Tolerances { get; }
@@ -47,9 +48,14 @@ public sealed partial class DocumentUnits {
 
     [MethodShape]
     public static Fin<DocumentUnits> Validated(LengthUnit length, Tolerances tolerances, DistanceDisplayMode display, int precision)
-        => (Conversions.Known(display), Fault.Unless(precision is >= 0 and <= Resolution.FinestPrecision, RhinoReason.OutOfRange, precision))
-            .Apply((known, _) => new DocumentUnits(length, tolerances, known, precision))
-            .As();
+        => TryCreate(length, tolerances, display, precision, out DocumentUnits? units, out Fault<RhinoReason>? fault) ? units : fault.Inner.IfNone(fault);
+
+    static partial void ValidateFactoryArguments(
+        ref Fault<RhinoReason>? validationError, ref LengthUnit length, ref Tolerances tolerances, ref DistanceDisplayMode display, ref int precision)
+        => validationError = Fault.Rejection(
+            (Conversions.Known(display), Fault.Unless(precision is >= 0 and <= Resolution.FinestPrecision, RhinoReason.OutOfRange, precision))
+                .Apply(static (_, _) => unit).As(),
+            RhinoReason.Invalid);
 
     public static IO<DocumentUnits> Read(RhinoDoc doc, Option<Space> space = default) => IO.lift(() => space.IfNone(Space.Model).Read(doc)).OnMainThread;
 
@@ -77,14 +83,18 @@ public sealed partial class DocumentUnits {
 public sealed partial class Space {
     public static readonly Space Model = new(
         nameof(Model),
-        static doc => Held(doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision),
-        static (doc, value) => (doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision) =
+        static doc => Held(doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance,
+            doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision),
+        static (doc, value)
+            => (doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians, doc.ModelDistanceDisplayMode, doc.ModelDistanceDisplayPrecision) =
             (value.Tolerances.Absolute, value.Tolerances.Relative, value.Tolerances.Angle, value.Display, value.Precision));
 
     public static readonly Space Page = new(
         nameof(Page),
-        static doc => Held(doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision),
-        static (doc, value) => (doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision) =
+        static doc => Held(doc.PageUnits, doc.PageAbsoluteTolerance, doc.PageRelativeTolerance,
+            doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision),
+        static (doc, value)
+            => (doc.PageAbsoluteTolerance, doc.PageRelativeTolerance, doc.PageAngleToleranceRadians, doc.PageDistanceDisplayMode, doc.PageDistanceDisplayPrecision) =
             (value.Tolerances.Absolute, value.Tolerances.Relative, value.Tolerances.Angle, value.Display, value.Precision));
 
     private static Fin<DocumentUnits> Held(LengthUnit units, double absolute, double relative, double angle, DistanceDisplayMode display, int precision)

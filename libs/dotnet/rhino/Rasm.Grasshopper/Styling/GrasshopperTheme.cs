@@ -89,8 +89,8 @@ public sealed record GrasshopperTheme(string Name) {
                }));
                NamedPalette supplied = new(Swatches);
                return Collisions.Match(
-                   Right: merge => NamedPalette.Merge(merge, bindings, supplied),
-                   Left: behaviour => NamedPalette.Merge(behaviour, bindings, supplied));
+                   Left: behaviour => NamedPalette.Merge(behaviour, bindings, supplied),
+                   Right: merge => NamedPalette.Merge(merge, bindings, supplied));
            }).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, (Name, Collisions), inner: error)))
            let chapters = toSeq(ObjectProxies.Proxies.Where(proxy => proxy.Type.Assembly == assembly)
                .Select(static proxy => proxy.Nomen.Chapter).Distinct(StringComparer.Ordinal)).Strict()
@@ -122,11 +122,13 @@ public sealed record GrasshopperTheme(string Name) {
     private static bool Same(NamedPalette expected, NamedPalette saved)
         => expected.Count == saved.Count && expected.Colours.All(colour => saved.Find(colour.Name) is { } stored
             && colour.Importance == stored.Importance
-            && colour.ToNamesString() == stored.ToNamesString()
-            && colour.ToAdjectivesString() == stored.ToAdjectivesString()
+            && string.Equals(colour.ToNamesString(), stored.ToNamesString(), StringComparison.Ordinal)
+            && string.Equals(colour.ToAdjectivesString(), stored.ToAdjectivesString(), StringComparison.Ordinal)
             && (colour.Colour.Rb, colour.Colour.Gb, colour.Colour.Bb) == (stored.Colour.Rb, stored.Colour.Gb, stored.Colour.Bb)
-            && (colour.Source ?? string.Empty) == (stored.Source ?? string.Empty)
-            && (colour.Footnote?.Trim() ?? string.Empty) == (stored.Footnote?.Trim() ?? string.Empty));
+            && SameText(colour.Source, stored.Source)
+            && SameText(colour.Footnote?.Trim(), stored.Footnote?.Trim()));
+
+    private static bool SameText(string? first, string? second) => (first, second) is (null or "", null or "") || string.Equals(first, second, StringComparison.Ordinal);
 
     private static IO<Unit> Refreshed(PreferenceSource.Node stamps, string path, Func<byte[], bool> same, IO<Unit> write) {
         Preference<Option<string>> stamp = Preference.Stored<string>(stamps, new Key.Named(Path.GetFileName(path)));
@@ -177,7 +179,7 @@ public sealed record GrasshopperTheme(string Name) {
            select unit;
 
     private IO<Unit> Restored
-        => from restore in IO.lift(() => s_applied.TryRemove(Name, out var held) ? held : unitIO)
+        => from restore in IO.lift(() => s_applied.TryRemove(Name, out IO<Unit>? held) ? held : unitIO)
            from restored in restore
            from current in IO.lift(() => SkinServer.IsCurrent(Name))
            from reset in when(current, GrasshopperPreferences.Setting(Settings.CanvasSkin).Write(Settings.CanvasSkin.Default)).As()
@@ -201,25 +203,24 @@ public sealed record GrasshopperTheme(string Name) {
 }
 
 public abstract record SkinRule {
-
     public abstract Option<Binding> Bound(PropertyId id, SkinDefinition host);
+}
 
-    public sealed record Tinted : SkinRule {
-        private readonly ColorModifier.Tint _tint;
+public sealed record TintedSkin : SkinRule {
+    private readonly ColorModifier.Tint _tint;
 
-        public Tinted(Unicolour neutral, Unicolour accent) => _tint = new(neutral, accent);
+    public TintedSkin(Unicolour neutral, Unicolour accent) => _tint = new(neutral, accent);
 
-        public override Option<Binding> Bound(PropertyId id, SkinDefinition host)
-            => (SkinProperties.Family(id), SkinProperties.Variant(id).HasFlag(PropertyId.Tentative), host[id]) switch {
-                (PropertyId.Messaging or PropertyId.Icons, _, _) or (_, true, _) => None,
-                (_, _, { IsInherited: false, Kind: PropertyType.Colour } binding) => Some(Binding.Literal(SkinValue.From(
-                    Colored(_tint.Of(EtoAppearance.Tone(binding.Value.ToEto())))))),
-                _ => None,
-            };
+    public override Option<Binding> Bound(PropertyId id, SkinDefinition host)
+        => (SkinProperties.Family(id), SkinProperties.Variant(id).HasFlag(PropertyId.Tentative), host[id]) switch {
+            (PropertyId.Messaging or PropertyId.Icons, _, _) or (_, true, _) => None,
+            (_, _, { IsInherited: false, Kind: PropertyType.Colour } binding) => Some(Binding.Literal(SkinValue.From(
+                Colored(_tint.Of(EtoAppearance.Tone(binding.Value.ToEto())))))),
+            _ => None,
+        };
 
-        private static Color Colored(Unicolour color) {
-            Rgb255 rgb = color.MapToRgbGamut().Rgb.Byte255;
-            return Color.FromArgb(rgb.R, rgb.G, rgb.B, color.Alpha.A255);
-        }
+    private static Color Colored(Unicolour color) {
+        Rgb255 rgb = color.MapToRgbGamut().Rgb.Byte255;
+        return Color.FromArgb(rgb.R, rgb.G, rgb.B, color.Alpha.A255);
     }
 }

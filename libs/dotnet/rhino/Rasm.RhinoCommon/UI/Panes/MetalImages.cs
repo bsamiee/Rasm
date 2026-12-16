@@ -87,21 +87,21 @@ public static class MetalImages {
         }
     }
 
-    private static unsafe Fin<SKImage> Read(IMTLTexture texture, IMTLTexture staging, IMTLCommandBuffer buffer, IMTLBlitCommandEncoder blit, SKImageInfo info) {
+    private static Fin<SKImage> Read(IMTLTexture texture, IMTLTexture staging, IMTLCommandBuffer buffer, IMTLBlitCommandEncoder blit, SKImageInfo info) {
         MTLRegion region = MTLRegion.Create2D(0, 0, info.Width, info.Height);
         blit.CopyFromTexture(texture, 0, 0, region.Origin, region.Size, staging, 0, 0, region.Origin);
         blit.EndEncoding();
         buffer.Commit();
         buffer.WaitUntilCompleted();
-        return (buffer.Status is MTLCommandBufferStatus.Completed
-            ? Fin.Succ(unit)
-            : Fin.Fail<Unit>(Fault.Of(RhinoReason.Failed, buffer.Status, inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error))))))
-            .Bind(_ => {
-                using MemoryOwner<byte> pixels = MemoryOwner<byte>.Allocate(checked((int)info.BytesSize64));
-                fixed (byte* start = pixels.Span) {
-                    staging.GetBytes((nint)start, (nuint)info.RowBytes, region, 0);
-                    return Optional(SKImage.FromPixelCopy(info, (nint)start, info.RowBytes)).ToFin(Fault.Of(RhinoReason.Declined, info));
-                }
-            });
+        if (buffer.Status is not MTLCommandBufferStatus.Completed)
+            return Fault.Of(RhinoReason.Failed, buffer.Status, inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error))));
+
+        using MemoryOwner<byte> pixels = MemoryOwner<byte>.Allocate(checked((int)info.BytesSize64));
+        unsafe {
+            fixed (byte* start = pixels.Span) {
+                staging.GetBytes((nint)start, (nuint)info.RowBytes, region, 0);
+                return Optional(SKImage.FromPixelCopy(info, (nint)start, info.RowBytes)).ToFin(Fault.Of(RhinoReason.Declined, info));
+            }
+        }
     }
 }

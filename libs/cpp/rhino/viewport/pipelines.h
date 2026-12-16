@@ -3,8 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -64,6 +67,31 @@ typedef struct rhino_pipeline_callbacks {
     void (*released)(void* context);
     void* context;
 } rhino_pipeline_callbacks;
+
+typedef struct rhino_frame_fill {
+    rhino_color top_left;
+    rhino_color bottom_left;
+    rhino_color top_right;
+    rhino_color bottom_right;
+    bool set;
+    uint8_t reserved[3];
+} rhino_frame_fill;
+
+typedef struct rhino_frame_start {
+    rhino_uuid viewport;
+    // The callback may set the fill while this frame is borrowed.
+    rhino_frame_fill* fill;
+    uint32_t document;
+    bool page_space;
+    uint8_t reserved[3];
+} rhino_frame_start;
+
+typedef struct rhino_frame_start_callbacks {
+    // The SDK calls on during framebuffer initialization and released once ownership ends.
+    rhino_status (*on)(void* context, const rhino_frame_start* frame);
+    void (*released)(void* context);
+    void* context;
+} rhino_frame_start_callbacks;
 
 typedef struct rhino_viewport_settings {
     rhino_uuid viewport;

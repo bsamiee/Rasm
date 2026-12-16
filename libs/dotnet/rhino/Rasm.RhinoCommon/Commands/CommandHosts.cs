@@ -36,13 +36,11 @@ public static class ActiveCommands {
     public static IO<Seq<MostRecentCommandDescription>> Recent { get; } =
         IO.lift(static () => Conversions.Rows(Command.GetMostRecentCommands()).Strict()).OnMainThread;
 
-    public static IO<Seq<string>> Names(bool english, bool loadedOnly)
-        => IO.lift(() => Conversions.Rows(Command.GetCommandNames(english, loadedOnly)).Strict()).OnMainThread;
+    public static IO<Seq<string>> Names(bool english, bool loadedOnly) => IO.lift(() => Conversions.Rows(Command.GetCommandNames(english, loadedOnly)).Strict()).OnMainThread;
 
     public static IO<Style> StyleOf(Guid command) => IO.lift(() => Command.GetCommandStyle(command)).OnMainThread;
 
-    public static IO<Unit> RunProxyCommand(RhinoDoc doc, IO<Unit> body)
-        => IO.lift(Command.InCommand).Bind(running => running ? body : Proxied(doc, body)).OnMainThread;
+    public static IO<Unit> RunProxyCommand(RhinoDoc doc, IO<Unit> body) => IO.lift(Command.InCommand).Bind(running => running ? body : Proxied(doc, body)).OnMainThread;
 
     private static IO<Unit> Proxied(RhinoDoc doc, IO<Unit> body)
         => IO.env.Bind(scope => Calls.Captured<Unit>(deliver => IO.lift(() =>
@@ -112,8 +110,7 @@ public abstract class SelectionHost(CommandDefinition definition) : SelCommand {
         };
     }
 
-    private SelectionAnswer Answered(RhinoObject rhObj)
-        => _body.Definition.Input is CommandInput.Selection { Filter: var filter } ? filter(rhObj) : new SelectionAnswer.Skipped();
+    private SelectionAnswer Answered(RhinoObject rhObj) => _body.Definition.Input is CommandInput.Selection { Filter: var filter } ? filter(rhObj) : new SelectionAnswer.Skipped();
 }
 
 public abstract class TransformationHost(CommandDefinition definition) : TransformCommand {
@@ -140,7 +137,7 @@ public abstract class TransformationHost(CommandDefinition definition) : Transfo
         => (from list in use(static () => new TransformObjectList())
             from selected in IO.lift(() => {
                 string prompt = LocalText.Of(input.Prompt).Local;
-                return (input.Filter == ObjectType.AnyObject ? SelectObjects(prompt, list) : SelectObjects(prompt, input.Filter, list)).ToFin(input.Prompt);
+                return (input.Filter is ObjectType.AnyObject ? SelectObjects(prompt, list) : SelectObjects(prompt, input.Filter, list)).ToFin(input.Prompt);
             })
             from moved in input.Body(run, list)
             from applied in IO.lift(() => Fault.Unless(moved.Xform.IsValid, RhinoReason.Invalid, moved.Xform))

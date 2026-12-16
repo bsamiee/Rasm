@@ -17,7 +17,6 @@ using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
@@ -61,7 +60,7 @@ public static class InterfaceBody {
             _ => Fault.Of(RhinoReason.Mismatched, (owner.Nomen.Name, typeof(TState))),
         }, groups));
 
-    private static BodyFace Faced<TState>(TimeProvider clock, IDocumentObject owner, Fin<StateSource<TState>> source, Seq<Group<TState>> groups) where TState : notnull
+    internal static BodyFace Faced<TState>(TimeProvider clock, IDocumentObject owner, Fin<StateSource<TState>> source, Seq<Group<TState>> groups) where TState : notnull
         => Session.Run(Scopes.Transfer(
             static () => EnvIO.New(token: CancellationToken.None),
             scope => (
@@ -69,9 +68,8 @@ public static class InterfaceBody {
                 from host in Scopes.Acquired(IO.lift(() => new BodyPaneHost(clock)))
                 from appearance in host.Appearance
                 from store in Scopes.Acquired(Store.Open(state, appearance.Format))
-                let name = owner.Nomen.Name
-                from opened in Scopes.Acquired(InterfaceSession.Open(host, store, StateSource.Held(new SessionLayout(new Key.Named(name))),
-                    new Interface<TState>(new Tool<TState>(name, groups)), clock))
+                let tool = new Tool<TState>(owner.Nomen.Name, groups)
+                from opened in Scopes.Acquired(new Interface<TState>(tool).Open(host, store, StateSource.Held(new SessionLayout(tool.Key)), clock))
                 select new BodyFace(BodyPaneHost.Measure, (_, context, _, _, box) => host.Draw(opened, context, box)) {
                     Responder = Some<IResponsive>(host),
                     Released = IO.lift(scope.Dispose),
@@ -85,7 +83,9 @@ public static class InterfaceBody {
             IO.lift(() => toSeq(parameter.PersistentData.NonNullItems).Strict()),
             Changes(parameter),
             commit => from document in IO.lift(() => Conversions.Required(parameter.Document, subject: parameter.InstanceId))
-                      from data in IO.lift(() => Try.lift(() => parameter.PersistentData.ConvertItems(item => commit.Change(item).ThrowIfFail())).Run())
+                      from environment in IO.env
+                      from data in IO.lift(() => Try.lift(() =>
+                          parameter.PersistentData.ConvertItems(item => commit.Change(item).ThrowIfFail(), token: environment.Token)).Run())
                       from applied in DocumentEdit.Apply(document, (commit.Name, parameter.Nomen.Name), new DocumentEdit.Assign(parameter, data))
                       select unit);
 
@@ -95,10 +95,10 @@ public static class InterfaceBody {
         StateShape output = StateShape.Of<TOutput>();
         Seq<StateMember> members = toSeq((input.Parameters + input.Stored).DistinctBy(static member => member.Key)).Strict();
         Atom<(Option<TInput> Input, Option<TOutput> Output)> kept = Atom((Option<TInput>.None, Option<TOutput>.None));
-        var inlets = Bindings(members, host.Ports.Inputs);
-        var outlets = Bindings(output.Parameters + output.Stored, host.Ports.Outputs);
-        var targets = IO.lift(() => Bound(inlets, toSeq(owner.Parameters.Inputs.OfType<AbstractParameter>())));
-        var read =
+        HashMap<Key, string> inlets = Bindings(members, host.Ports.Inputs);
+        HashMap<Key, string> outlets = Bindings(output.Parameters + output.Stored, host.Ports.Outputs);
+        IO<HashMap<Key, AbstractParameter>> targets = IO.lift(() => Bound(inlets, toSeq(owner.Parameters.Inputs.OfType<AbstractParameter>())));
+        IO<(Solved<TInput, TOutput> Shown, HashMap<Key, AbstractParameter> Inputs)> read =
             from inputs in targets
             let outputs = Bound(outlets, toSeq(owner.Parameters.Outputs.OfType<AbstractParameter>()))
             let progress = owner.State.Phase switch {
@@ -115,7 +115,7 @@ public static class InterfaceBody {
             let status = current.Match(
                 Succ: _ => progress is Progress.Done ? result.Match(Succ: _ => progress, Fail: static error => new Progress.Failed(error)) : progress,
                 Fail: static error => new Progress.Failed(error))
-            from shown in IO.lift(held.Input.Match(Some: static value => Fin.Succ(value), None: () => current))
+            from shown in IO.lift(held.Input.Match<Fin<TInput>>(Some: static value => value, None: () => current))
             select (Shown: new Solved<TInput, TOutput>(shown, held.Output) { Progress = status }, Inputs: inputs);
 
         return new(
@@ -139,8 +139,9 @@ public static class InterfaceBody {
 
         static Option<object> First(ITree tree) => toSeq(tree.AllItems).Head;
 
-        static HashMap<Key, string> Bindings(Seq<StateMember> fields, Seq<Port> ports) => toHashMap(fields
-            .Choose(member => ports.Find(port => port.Reaches(member.Owner, [member.Key.Identifier])).Map(port => (member.Key, port.Key.ToString()))));
+        static HashMap<Key, string> Bindings(Seq<StateMember> fields, Seq<Port> ports)
+            => toHashMap(fields
+                .Choose(member => ports.Find(port => port.Reaches(member.Owner, [member.Key.Identifier])).Map(port => (member.Key, port.Key.ToString()))));
 
         static HashMap<Key, AbstractParameter> Bound(HashMap<Key, string> bindings, Seq<AbstractParameter> parameters) {
             HashMap<string, AbstractParameter> available = toHashMap(parameters.Map(static parameter => (Wire.Keyed(parameter), parameter)));
@@ -150,12 +151,25 @@ public static class InterfaceBody {
 
     private static Source<Unit> Changes(IDocumentObject owner)
         => Optional(owner.Document)
-            .Map(static document => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler, handler => document.Solution.SolutionStopped -= handler).Signal)
+            .Map(static document => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStopped += handler,
+                handler => document.Solution.SolutionStopped -= handler).Signal)
             .Fold(
                 HostEvent.Of<ObjectEventArgs>(handler => owner.Expired += handler, handler => owner.Expired -= handler).Signal
                     + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal,
                 static (signals, stopped) => signals + stopped)
             .Feed;
+
+    internal static IO<(Bitmap Image, bool Flipped)> Raster(SKImage pixels) {
+        IO<(Bitmap Image, bool Flipped)> Read(Bitmap bitmap)
+            => IO.lift(() => {
+                using BitmapData data = bitmap.Lock();
+                SKImageInfo format = new(pixels.Width, pixels.Height,
+                    (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
+                    data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul);
+                return Fault.Unless(pixels.ReadPixels(format, data.Data, data.ScanWidth), RhinoReason.Unfinished, format).Map(_ => (Image: bitmap, data.Flipped));
+            });
+        return Scopes.Transfer(() => new Bitmap(pixels.Width, pixels.Height, PixelFormat.Format32bppRgba), Read);
+    }
 
     // --- [SERVICES]
 
@@ -210,8 +224,7 @@ public static class InterfaceBody {
                 return _dirty;
             }).Bind(redraw => when(redraw, Redrawn).As());
 
-        public IO<Unit> Run(bool frames)
-            => IO.lift(() => { _frames = frames; }) >> when(frames, Redrawn).As();
+        public IO<Unit> Run(bool frames) => IO.lift(() => { _frames = frames; }) >> when(frames, Redrawn).As();
 
         public void Dispose() {
             _ = _picture.Iter(static held => held.Image.Dispose());
@@ -232,27 +245,21 @@ public static class InterfaceBody {
                 return unit;
             });
             IO<Unit> tick = _frames ? _answer(new HostSignal.Ticked(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(_epoch)))).Map(unit) : unitIO;
-            (Bitmap image, bool flipped) = Session.Run(resize >> tick >> IO.lift(() => _picture.Filter(_ => !_dirty))
-                .Bind(cached => cached.Match(
-                    Some: static picture => IO.pure(picture),
-                    None: () => (
-                        from mount in session.Mounted
-                        from pixels in Scopes.Acquired(session.Picture(None, stage.Scale))
-                        from raster in Scopes.Transfer(
-                            () => new Bitmap(pixels.Width, pixels.Height, PixelFormat.Format32bppRgba),
-                            bitmap => IO.lift(() => {
-                                using BitmapData data = bitmap.Lock();
-                                SKImageInfo format = new(pixels.Width, pixels.Height,
-                                    (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
-                                    data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul);
-                                return Fault.Unless(pixels.ReadPixels(format, data.Data, data.ScanWidth), RhinoReason.Unfinished, format).Map(_ => (Image: bitmap, data.Flipped));
-                            }))
-                        from replaced in IO.lift(() => {
-                            Option<(Bitmap Image, bool Flipped)> prior = _picture;
-                            (_picture, _panes, _dirty) = (Some(raster), toSeq(mount.Panes.Reverse()).Strict(), false);
-                            return prior.Iter(static held => held.Image.Dispose());
-                        })
-                        select raster).Bracket()))).ThrowIfFail();
+            IO<(Bitmap Image, bool Flipped)> Capture()
+                => (from mount in session.Mounted
+                    from pixels in Scopes.Acquired(session.Picture(None, stage.Scale))
+                    from raster in Raster(pixels)
+                    from replaced in IO.lift(() => Replace(mount, raster))
+                    select raster).Bracket();
+
+            void Replace(Mount mount, (Bitmap Image, bool Flipped) raster) {
+                Option<(Bitmap Image, bool Flipped)> prior = _picture;
+                (_picture, _panes, _dirty) = (Some(raster), toSeq(mount.Panes.Reverse()).Strict(), false);
+                prior.Iter(static held => held.Image.Dispose());
+            }
+
+            IO<(Bitmap Image, bool Flipped)> pictured = IO.lift(() => _picture.Filter(_ => !_dirty)).Bind(cached => cached.Match(Some: IO.pure, None: Capture));
+            (Bitmap image, bool flipped) = Session.Run(resize >> tick >> pictured).ThrowIfFail();
             Graphics graphics = context.Graphics;
             using IDisposable transform = graphics.SaveTransformState();
             graphics.TranslateTransform(0f, flipped ? box.Top + box.Bottom : 0f);
@@ -281,13 +288,14 @@ public static class InterfaceBody {
                         Focused = Focused.Filter(key => key != closed.Pane),
                         Typing = Typing.Filter(key => key != closed.Pane),
                     },
-                    _ => this,
+                    PaneChange.Opened or PaneChange.Moved or PaneChange.Backed or PaneChange.Painted or PaneChange.Placed or PaneChange.Spoken or PaneChange.Pointing
+                        or PaneChange.Lifted or PaneChange.Copied or PaneChange.Pasting or PaneChange.Browsing => this,
                 };
         }
 
         private Option<(Key Pane, SKPoint At)> Aimed(PointF point, Touches takes) {
             SKPoint at = new(point.X - _box.Left, point.Y - _box.Top);
-            return _input.Pressed.Bind(held => _panes.Find(pane => pane.Pane == held.Pane).Map(pane => (pane.Pane, at - pane.Frame.Location)))
+            return _input.Pressed.Bind(held => _panes.Find(pane => pane.Pane == held.Pane).Map(pane => (pane.Pane, At: at - pane.Frame.Location)))
                 || _panes.Filter(pane => pane.Opacity > 0f && pane.Clip.Contains(at) && pane.Frame.Contains(at))
                     .Map(pane => (pane.Pane, At: at - pane.Frame.Location))
                     .Find(aim => _input.Touches.Find(aim.Pane).Exists(shapes => shapes.Exists(shape => shape.Takes.HasFlag(takes) && shape.Holds(aim.At))));
@@ -339,7 +347,7 @@ public static class InterfaceBody {
         public override Response MouseWheel(ResponseMouseArgs e)
             => Aimed(e.ContentLocation, Touches.Scroll).Exists(aim => Sent(aim.Pane, new InputEvent.Scroll(EditPhase.Step, aim.At, new Vector2(-e.Delta.Width, -e.Delta.Height)) {
                 Modifiers = RasterPaneHost.Modifiers(e.Modifiers),
-                IsDirectionInvertedFromDevice = RasterPaneHost.IsDirectionInvertedFromDevice,
+                IsDirectionInvertedFromDevice = e.UnderlyingEtoEventArgs.IsDirectionInverted,
             })) ? Response.Handled : Response.Ignored;
 
         public override Response Rotation(ResponseRotationArgs e)

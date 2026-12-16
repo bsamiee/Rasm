@@ -19,7 +19,7 @@
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 @class NSCursor;
 @class NSEvent;

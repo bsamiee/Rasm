@@ -33,11 +33,13 @@
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace rhino::interactive::gestures {
 
@@ -149,9 +151,8 @@ auto join(const scene::Rows& rows, const Drag& drag, std::span<const std::uint32
 // --- [FEEDBACK]
 
 auto feel(std::initializer_list<values::Row<NSHapticFeedbackPattern, bool>> feedback) -> void {
-    std::ranges::for_each(feedback | std::views::filter(&values::Row<NSHapticFeedbackPattern, bool>::decoded), [](const auto& row) static {
-        [NSHapticFeedbackManager.defaultPerformer performFeedbackPattern:row.encoded performanceTime:NSHapticFeedbackPerformanceTimeDefault];
-    });
+    std::ranges::for_each(feedback | std::views::filter(&values::Row<NSHapticFeedbackPattern, bool>::decoded),
+        [](const auto& row) static { [NSHapticFeedbackManager.defaultPerformer performFeedbackPattern:row.encoded performanceTime:NSHapticFeedbackPerformanceTimeDefault]; });
 }
 
 // --- [APPLYING]
@@ -321,7 +322,8 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
         const scene::Reader reader{target, evaluation, part};
         const std::span<const rhino_motion> motions = scene::drag_slice(rows, part, rows.motions, &rhino_drag::motions);
         std::vector<double> initials = scene::values_of(target, &scene::Value::current);
-        const ON_Xform outer = placement_of(reader, outer_of(reader), initials);
+        auto carriers = outer_of(reader);
+        const ON_Xform outer = placement_of(reader, carriers, initials);
         const ON_Xform into = outer.Inverse();
         std::vector<Motion_start> starts = motions | std::views::transform([&](const rhino_motion& motion) { return start_of(reader, motion, initials); }) | std::ranges::to<std::vector>();
         return settings_of(reader, starts, outer, into * pointer.point, document).transform([&](Settings settings) {
@@ -344,7 +346,7 @@ auto press_at(const std::shared_ptr<scene::List>& list, std::uint32_t part, cons
                 .initials = std::move(initials),
                 .workspace = std::move(workspace),
                 .motions = std::move(starts),
-                .into = into,
+                .outer = std::move(carriers),
                 .frames = motions | std::views::filter(scene::moves_plane) | std::views::transform(&rhino_motion::components) | std::ranges::to<std::vector>(),
                 .order = std::move(order),
                 .joins = std::move(joins),

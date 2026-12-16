@@ -6,6 +6,7 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;
@@ -63,12 +64,12 @@ public static class AcceptedValue {
                     getter.AcceptNumber(enable: true, acceptZero: scale.Nearest(0d).Refusal.IsNone);
                     return @default.Bind(Domain.Number).Iter(based => {
                         LengthUnit length = Viewports.Units(doc, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport));
-                        getter.SetDefaultNumber(scale.Dimension.Shown(based, length));
+                        getter.SetDefaultNumber(scale.Notation.Shown(based, length));
                     });
                 }),
                 (getter, doc) => IO.lift(() => {
                     LengthUnit length = Viewports.Units(doc, (Optional(getter.View()) || Optional(doc.Views.ActiveView)).Map(static view => view.ActiveViewport));
-                    return domain.Entered(@default, scale.Dimension.Based(getter.Number(), length), doc);
+                    return domain.Entered(@default, scale.Notation.Based(getter.Number(), length), doc);
                 }).Bind(then)),
             (Domain<string> rule, Func<string, IO<T>> text, Option<string> seed) => Accepted(
                 rule, GetResult.String, seed, static getter => getter.AcceptString(enable: true), static (getter, value) => getter.SetDefaultString(value),
@@ -101,53 +102,52 @@ public static class AcceptedValue {
     }
 }
 
-internal static class Dimensions {
+internal static class NumericInput {
     extension<T>(Domain<T> domain) where T : notnull {
         internal Fin<T> Decoded(Option<T> current, double based)
-            => (domain is Domain<T>.Measured { Scale.Dimension: Rasm.UI.Editing.Quantities.Dimension.Number } && PromptOptions.Integral<T>() && !double.IsInteger(based)
+            => (domain is Domain<T>.Measured { Scale.Notation: Notation.Number } && PromptOptions.Integral<T>() && !double.IsInteger(based)
                 ? None
                 : Domain.Numbered(current, based)).IfNone(() => Fault.Of(RhinoReason.Mismatched, (typeof(T), based)));
 
-        internal Fin<T> Entered(Option<T> current, double based, RhinoDoc doc)
-            => domain.Decoded(current, based).Bind(value => domain.Admitted(value, RhinoQuantities.Of(doc)));
+        internal Fin<T> Entered(Option<T> current, double based, RhinoDoc doc) => domain.Decoded(current, based).Bind(value => domain.Admitted(value, RhinoQuantities.Of(doc)));
     }
 
-    extension(Rasm.UI.Editing.Quantities.Dimension dimension) {
+    extension(Notation notation) {
         public double Shown(double based, LengthUnit length)
-            => dimension switch {
-                Rasm.UI.Editing.Quantities.Dimension.Spatial { Power: var power } => based * double.Pow(PerMeter(length), power),
-                Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: var unit } => Info(unit).ConversionFromBase.Evaluate(based).ToDouble(),
-                Rasm.UI.Editing.Quantities.Dimension.Physical { Of: var unit } => Info(unit).ConversionFromBase.Evaluate(based).ToDouble(),
-                Rasm.UI.Editing.Quantities.Dimension.Number or Rasm.UI.Editing.Quantities.Dimension.Time => based,
+            => notation switch {
+                Notation.Spatial { Power: var power } => based * double.Pow(PerMeter(length), power),
+                Notation.Angle { Unit: var unit } => Info(unit).ConversionFromBase.Evaluate(based).ToDouble(),
+                Notation.Physical { Unit: var unit } => Info(unit).ConversionFromBase.Evaluate(based).ToDouble(),
+                Notation.Number or Notation.Time => based,
             };
 
         public double Based(double shown, LengthUnit length)
-            => dimension switch {
-                Rasm.UI.Editing.Quantities.Dimension.Spatial { Power: var power } => shown / double.Pow(PerMeter(length), power),
-                Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: var unit } => Info(unit).ConversionToBase.Evaluate(shown).ToDouble(),
-                Rasm.UI.Editing.Quantities.Dimension.Physical { Of: var unit } => Info(unit).ConversionToBase.Evaluate(shown).ToDouble(),
-                Rasm.UI.Editing.Quantities.Dimension.Number or Rasm.UI.Editing.Quantities.Dimension.Time => shown,
+            => notation switch {
+                Notation.Spatial { Power: var power } => shown / double.Pow(PerMeter(length), power),
+                Notation.Angle { Unit: var unit } => Info(unit).ConversionToBase.Evaluate(shown).ToDouble(),
+                Notation.Physical { Unit: var unit } => Info(unit).ConversionToBase.Evaluate(shown).ToDouble(),
+                Notation.Number or Notation.Time => shown,
             };
 
         public Option<string> Symbol(LengthUnit length)
-            => dimension switch {
-                Rasm.UI.Editing.Quantities.Dimension.Spatial { Power: 1 } => Some(length.Symbol),
-                Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),
-                Rasm.UI.Editing.Quantities.Dimension.Physical { Of: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),
-                Rasm.UI.Editing.Quantities.Dimension.Number { Suffix: var suffix } => Conversions.Present(suffix),
-                Rasm.UI.Editing.Quantities.Dimension.Spatial or Rasm.UI.Editing.Quantities.Dimension.Time => None,
+            => notation switch {
+                Notation.Spatial { Power: 1 } => Some(length.Symbol),
+                Notation.Angle { Unit: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),
+                Notation.Physical { Unit: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),
+                Notation.Number { Suffix: var suffix } => Conversions.Present(suffix),
+                Notation.Spatial or Notation.Time => None,
             };
 
         public rhino_number_format Format
-            => dimension switch {
-                Rasm.UI.Editing.Quantities.Dimension.Spatial { Power: 1 } => rhino_number_format.distance,
-                Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: UnitsNet.Units.AngleUnit.Radian } => rhino_number_format.radians,
-                Rasm.UI.Editing.Quantities.Dimension.Angle { Unit: UnitsNet.Units.AngleUnit.Degree } => rhino_number_format.degrees,
-                Rasm.UI.Editing.Quantities.Dimension.Spatial or Rasm.UI.Editing.Quantities.Dimension.Angle or Rasm.UI.Editing.Quantities.Dimension.Physical or Rasm.UI.Editing.Quantities.Dimension.Number or Rasm.UI.Editing.Quantities.Dimension.Time => rhino_number_format.general,
+            => notation switch {
+                Notation.Spatial { Power: 1 } => rhino_number_format.distance,
+                Notation.Angle { Unit: UnitsNet.Units.AngleUnit.Radian } => rhino_number_format.radians,
+                Notation.Angle { Unit: UnitsNet.Units.AngleUnit.Degree } => rhino_number_format.degrees,
+                Notation.Spatial or Notation.Angle or Notation.Physical or Notation.Number or Notation.Time => rhino_number_format.general,
             };
     }
 
     private static double PerMeter(LengthUnit length) => Quantities.As(UnitsNet.Length.FromMeters(1), length);
 
-    private static UnitsNet.UnitInfo Info(Enum unit) => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit);
+    private static UnitsNet.UnitInfo Info(UnitsNet.UnitKey unit) => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit);
 }

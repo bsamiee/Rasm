@@ -20,11 +20,12 @@
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
 #include "rhino/render/holds.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/callbacks.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/records.h"
-#include "rhino/values/retirement.hpp"
+#include "rhino/values/identities.h"
 
 namespace rhino::events {
 

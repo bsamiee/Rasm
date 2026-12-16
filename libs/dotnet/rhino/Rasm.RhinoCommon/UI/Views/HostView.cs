@@ -73,7 +73,7 @@ public closed record HostView {
         public CommandDefinition Command
             => new(Presentation.Name, new CommandInput.Document(run => run.Mode switch {
                 RunMode.Scripted => Floated(run.Document, Some(Panels.FloatPanelMode.Toggle)),
-                _ => HostPanel.Show(this, Panels.FloatPanelMode.Toggle),
+                RunMode.Interactive => HostPanel.Show(this, Panels.FloatPanelMode.Toggle),
             })) {
                 Help = Help,
             };

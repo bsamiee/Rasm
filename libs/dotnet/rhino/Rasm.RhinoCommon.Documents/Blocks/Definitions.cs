@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using QuikGraph;
 using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Files;
@@ -108,7 +107,10 @@ public static class Definitions {
     extension(InstanceDefinition definition) {
         public bool Hidden => definition.Name.StartsWith('*');
 
-        public bool ClippingDrawing => IsDrawing(owner: null, definition);
+        public unsafe IO<bool> ClippingDrawing
+            => IO.lift(() => Native.Available
+                ? Native.Value<bool>(definition.Id, drawing => DocumentNative.rhino_definition_clipping_drawing_read(definition.ModelSerialNumber, definition.Id, drawing))
+                : !string.IsNullOrEmpty(definition.GetUserString("SectionTools"))).OnMainThread;
 
         public IO<UInt128> Key(RhinoDoc doc)
             => (from id in IO.lift(() => definition.Id)
@@ -167,7 +169,4 @@ public static class Definitions {
                 dress.RemoveFromAllGroups();
             })
             select (member.Geometry.DataCRC(0u), dress.ToJSON(new SerializationOptions()), references)).Bracket();
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
-    private static extern bool IsDrawing([UnsafeAccessorType("Rhino.Geometry.ClippingDrawingTags, RhinoCommon")] object? owner, InstanceDefinitionGeometry instanceDefinition);
 }

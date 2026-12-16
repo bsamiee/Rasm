@@ -5,6 +5,7 @@
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_bitwise.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
+#include <rhinoSdkChannelAttributes.h>
 
 #include <algorithm>
 #include <array>
@@ -25,15 +26,18 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/callbacks.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/values/retirement.hpp"
 #include "rhino/viewport/displays.hpp"
 
 namespace rhino::viewport {
@@ -70,10 +74,8 @@ public:
         : slot_{slot} {}
 
     auto ClassId() const -> const ON_ClassId* override {
-        return slot_.get().gate.run([this] -> const ON_ClassId* {
-            const auto& identity = slot_.get().identity;
-            return identity ? &*identity : nullptr;
-        });
+        const auto identity = slot_.get().gate.run([this] { return slot_.get().identity; });
+        return identity ? &*identity : nullptr;
     }
 
     // --- [STAGES]
@@ -383,6 +385,54 @@ auto mode_of(rhino_uuid mode) -> std::expected<std::reference_wrapper<DisplayAtt
 }
 
 // --- [REGISTRATIONS]
+
+Frame_start::Frame_start(rhino_frame_start_callbacks callbacks)
+    : CRhinoDisplayConduit{CSupportChannels::SC_INITFRAMEBUFFER}, registration{callbacks} {}
+
+Frame_start::~Frame_start() { values::contain([this] { Disable(); }); }
+
+auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> bool {
+    const values::Protected_region region;
+    values::contain([&] {
+        const auto viewport = live.load(std::memory_order_acquire) ? values::borrowed(pipeline.GetRhinoVP()) : std::nullopt;
+        const auto channel = values::borrowed(m_pChannelAttrs);
+        std::ranges::for_each(viewport, [&](const CRhinoViewport& shown) {
+            std::ranges::for_each(channel, [&](CChannelAttributes& attributes) {
+                rhino_frame_fill fill{};
+                const rhino_frame_start frame{
+                    .viewport = std::bit_cast<rhino_uuid>(shown.ViewportId()),
+                    .fill = &fill,
+                    .document = values::borrowed(shown.ParentView()).transform([](const CRhinoView& view) static { return CRhinoDoc::RuntimeSerialNumber(view.GetDocument()); }).value_or(0U),
+                    .page_space = shown.View().m_view_type == ON::page_view_type,
+                    .reserved = {}
+                };
+                const auto update = [&] {
+                    attributes.m_eFrameBufferFillMode = FBFM_GRADIENT_4_COLOR;
+                    attributes.m_GradTopLeft = values::color_of(fill.top_left);
+                    attributes.m_GradBotLeft = values::color_of(fill.bottom_left);
+                    attributes.m_GradTopRight = values::color_of(fill.top_right);
+                    attributes.m_GradBotRight = values::color_of(fill.bottom_right);
+                };
+                constexpr auto unchanged = [] static noexcept {};
+                registration.ask(frame) && fill.set ? update() : unchanged();
+            });
+        });
+    });
+    return true;
+}
+
+auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
+    return values::require_callbacks(callbacks).and_then([&] {
+        return displays.frame_starts.add([&](rhino_handle) {
+            auto conduit = std::make_shared<Frame_start>(callbacks);
+            conduit->Enable();
+            return values::require(conduit->IsEnabled(), values::Rhino_error::declined).transform([&] {
+                conduit->registration.adopt();
+                return std::move(conduit);
+            });
+        });
+    });
+}
 
 Pipeline::~Pipeline() {
     values::contain([this] {

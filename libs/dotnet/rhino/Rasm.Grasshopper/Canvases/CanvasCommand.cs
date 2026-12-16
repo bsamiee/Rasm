@@ -25,8 +25,7 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
 
     // --- [EXECUTION]
 
-    internal bool Available(Canvas canvas, Option<SelectionResult> pick)
-        => Enabled(canvas) && (Action is not CanvasAction.Picked || pick.IsSome);
+    internal bool Available(Canvas canvas, Option<SelectionResult> pick) => Enabled(canvas) && (Action is not CanvasAction.Picked || pick.IsSome);
 
     internal Unit Execute(Canvas canvas, Option<SelectionResult> pick)
         => Ran(canvas, pick, () => Action switch {
@@ -46,9 +45,9 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
 
     internal IO<Seq<MenuItem>> Items(Canvas canvas, Option<SelectionResult> pick, Option<SubMenuItem> menu)
         => Action switch {
-            CanvasAction.Group group =>
+            CanvasAction.Group submenu =>
                 from parent in IO.lift(() => new SubMenuItem { Text = Nomen.Name, ToolTip = Nomen.Info, Image = Image })
-                from nested in group.Commands.MapM(command => (command with { Enabled = held => Enabled(held) && command.Enabled(held) })
+                from nested in submenu.Commands.MapM(command => (command with { Enabled = held => Enabled(held) && command.Enabled(held) })
                     .Items(canvas, pick, menu.Map(_ => parent)))
                 from added in IO.lift(() => parent.Items.AddRange(nested.Flatten()))
                 from watched in EnabledOn(value => parent.Enabled = value, canvas, pick, menu)
@@ -92,10 +91,11 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
             .Within(_ => refresh)).IfNone(unitIO);
     }
 
-    private Image? Image => Icon.Map(static icon => {
-        int side = int.CreateChecked(float.Ceiling(SystemFonts.Default().LineHeight));
-        return (Image)icon.DrawToBitmap(new Size(side, side), 0, Colors.Transparent);
-    }).ValueUnsafe();
+    private Image? Image
+        => Icon.Map(static icon => {
+            int side = int.CreateChecked(float.Ceiling(SystemFonts.Default().LineHeight));
+            return (Image)icon.DrawToBitmap(new Size(side, side), 0, Colors.Transparent);
+        }).ValueUnsafe();
 
     private Unit Ran(Canvas canvas, Option<SelectionResult> pick, Func<IO<Unit>> effect)
         => ignore(Session.Run(

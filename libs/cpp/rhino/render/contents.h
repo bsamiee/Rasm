@@ -4,8 +4,9 @@
 #include <stdint.h>
 
 #include "rhino/events/events.h"
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -83,6 +84,9 @@ typedef struct rhino_bake_need {
 } rhino_bake_need;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// Uninitializes and deletes a caller-owned content hierarchy that has not been attached.
+[[gnu::nothrow]] rhino_status rhino_content_discard(void* content);
 
 // --- [DATA]
 

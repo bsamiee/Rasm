@@ -11,13 +11,10 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Hosting;
 using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.Runtime;
 using SuperLinq;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
@@ -68,7 +65,8 @@ internal sealed unsafe class WidgetPeer<TState>(
     internal IO<ShownWidget> Added
         => from first in Lowering
            from registered in Listed(first,
-               Native.Register(typeof(TState), this, (session, context, list) => first.Add(session, new rhino_display_callbacks { @on = &Raised, released = &Native.Released, context = context }, list)))
+               Native.Register(typeof(TState), this, (session, context, list) =>
+                   first.Add(session, new rhino_display_callbacks { @on = &Raised, released = &Native.Released, context = context }, list)))
            from held in _handle.SwapIO(_ => registered)
            from installed in _shown.SwapIO(_ => Some(first))
            select Widget;
@@ -78,7 +76,8 @@ internal sealed unsafe class WidgetPeer<TState>(
             from prior in Shown
             from defined in Listed(fresh, Native.Call<Unit>(typeof(TState), (session, _) => fresh.Define(session, _handle.Value, prior, animate: _pressed.Value.IsEmpty)))
             from installed in _shown.SwapIO(_ => Some(fresh))
-            from recycled in _spare.SwapIO(_ => Some(prior.Cleared()))
+            let cleared = prior.Cleared()
+            from recycled in _spare.SwapIO(_ => Some(cleared))
             select unit).OnMainThread;
 
     private static IO<T> Listed<T>(DisplayList list, IO<T> sent)
@@ -99,18 +98,20 @@ internal sealed unsafe class WidgetPeer<TState>(
            from kept in _environment.SwapIO(_ => Some(environment))
            from widget in Paintings.Mounted(held.Widget, held.State.Theme, source.Session.Value)
            from shadows in StyleEnvironment.Rasters(widget.Styles, environment)
-           let images = toSeq(widget.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Image)).Map(static image => image.Of)
-               .Concat(shadows.Map(static shadow => shadow.Image)).Distinct())
-           from handles in images.Traverse(image => _images.Value.Find(image)
+           let images = toHashSet(widget.Parts.Bind(static part => part.Primitives)
+               .Choose(static primitive => Optional((primitive as Primitive.Image)?.Of ?? (primitive as Primitive.Inset.Pixels)?.Picture))
+               + shadows.Map(static shadow => shadow.Image))
+           from handles in toSeq(images).Traverse(image => _images.Value.Find(image)
                    .Match(Some: static owned => IO.pure(owned.Value), None: () => Scopes.Replace(_images, image, image.Added))
                    .Map(handle => (Image: image, Handle: handle)))
                .As()
-           from trimmed in toSeq(_images.Value.Keys).Filter(image => !images.Exists(held => held == image)).Traverse(image => Scopes.Clear(_images, image)).As()
+           from trimmed in toSeq(_images.Value.Keys).Filter(image => !images.Contains(image)).Traverse(image => Scopes.Clear(_images, image)).As()
            let lookup = toHashMap(handles.Map(static row => (row.Image, row.Handle)))
            let renewed = environment.Renewed(toHashMap(shadows.Map(shadow => (shadow.Key, lookup.Find(shadow.Image).IfNone(default(rhino_handle))))))
            from list in IO.lift(() => _spare.Value.IfNone(static () => new DisplayList()))
            from taken in _spare.SwapIO(static _ => None)
-           from lowered in IO.lift(list.Lowered(widget, presence, source.Residence, Stated(held.State), renewed, document, source.Controls.Value, image => lookup.Find(image).IfNone(default(rhino_handle))))
+           from lowered in IO.lift(list.Lowered(widget, presence, source.Host, Stated(held.State), renewed, document, source.Controls.Value,
+               image => lookup.Find(image).IfNone(default(rhino_handle))))
            select list;
 
     private rhino_presence_flags Stated(WidgetState<TState> state) => source.Follows || state.Observed ? rhino_presence_flags.follows : rhino_presence_flags.none;
@@ -118,28 +119,36 @@ internal sealed unsafe class WidgetPeer<TState>(
     // --- [HOSTS]
 
     internal IO<Unit> Attached
-        => source.Residence is Residence.Drawn
+        => source.Host is WidgetHost.Drawn
             ? unitIO
-            : Scopes.Replace(_attached, Ports.Bind(ports => ports.Traverse(port => Native.Acquire(source.Residence, (session, attached) => Hosted(session, port, attached))).As())).Scoped(Some(scope)).Map(static _ => unit);
+            : Scopes.Replace(_attached, Ports.Bind(ports => ports.Traverse(port =>
+                Native.Acquire(source.Host, (session, attached) => Hosted(session, port, attached))).As())).Scoped(Some(scope)).Map(static _ => unit);
 
     private IO<Seq<Guid>> Ports
-        => source.Residence switch {
-            Residence.Overlay { View: ViewScope.One { Target: var target } } => Viewports.With(document, target, static held => IO.pure(Seq(held.Viewport.Id))),
-            Residence.Overlay { View: ViewScope.Active } => IO.lift(() => Optional(document.Views.ActiveView).Map(static view => view.ActiveViewportID).ToSeq()),
-            Residence.Overlay { Viewports: { IsSome: true } views } => IO.lift(() => toSeq(document.Views.GetViewList(ViewTypeFilter.All)).Filter(view => views.Exists(shows => shows(view))).Map(static view => view.ActiveViewportID).Strict()),
-            Residence.Overlay or Residence.DocumentObject or Residence.Unselectable or Residence.Grips or Residence.Drawn => IO.pure(Seq(Guid.Empty)),
+        => source.Host switch {
+            WidgetHost.Overlay { View: ViewScope.One { Target: var target } } => Viewports.With(document, target, static held => IO.pure(Seq(held.Viewport.Id))),
+            WidgetHost.Overlay { View: ViewScope.Active } => IO.lift(() => Optional(document.Views.ActiveView).Map(static view => view.ActiveViewportID).ToSeq()),
+            WidgetHost.Overlay { Viewports: { IsSome: true } views } => IO.lift(() => toSeq(document.Views.GetViewList(ViewTypeFilter.All))
+                .Filter(view => views.Exists(shows => shows(view))).Map(static view => view.ActiveViewportID).Strict()),
+            WidgetHost.Overlay or WidgetHost.DocumentObject or WidgetHost.Unselectable or WidgetHost.Grips or WidgetHost.Drawn => IO.pure(Seq(Guid.Empty)),
         };
 
     private rhino_status Hosted(rhino_session* session, Guid viewport, rhino_handle* attached)
-        => Native.Archived(source.Residence is Residence.DocumentObject placing ? placing.Attributes : None, archived => {
-            Seq<Guid> associated = source.Residence is Residence.DocumentObject { Associated: var held } ? held : [];
+        => Native.Archived(source.Host is WidgetHost.DocumentObject placing ? placing.Attributes : None, archived => {
+            Seq<Guid> associated = source.Host is WidgetHost.DocumentObject { Associated: var held } ? held : [];
             fixed (Guid* pinned = associated.AsSpan()) {
-                rhino_host host = source.Residence switch {
-                    Residence.Overlay overlay => new() {
+                rhino_host host = source.Host switch {
+                    WidgetHost.Overlay overlay => new() {
                         kind = rhino_host_kind.overlay,
-                        data = new() { overlay = new() { viewport = viewport, owner = overlay.Owner.IfNone(Guid.Empty), document = overlay.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u) } },
+                        data = new() {
+                            overlay = new() {
+                                viewport = viewport,
+                                owner = overlay.Owner.IfNone(Guid.Empty),
+                                document = overlay.Document.Map(static doc => doc.RuntimeSerialNumber).IfNone(0u),
+                            },
+                        },
                     },
-                    Residence.DocumentObject placed => new() {
+                    WidgetHost.DocumentObject placed => new() {
                         kind = rhino_host_kind.widget,
                         data = new() {
                             widget = new() {
@@ -151,9 +160,12 @@ internal sealed unsafe class WidgetPeer<TState>(
                             },
                         },
                     },
-                    Residence.Unselectable phantom => new() { kind = rhino_host_kind.phantom, data = new() { phantom = phantom.Document.RuntimeSerialNumber } },
-                    Residence.Grips grips => new() { kind = rhino_host_kind.grips, data = new() { grips = new() { document = grips.Document.RuntimeSerialNumber, id = grips.Object } } },
-                    Residence.Drawn => default,
+                    WidgetHost.Unselectable phantom => new() { kind = rhino_host_kind.phantom, data = new() { phantom = phantom.Document.RuntimeSerialNumber } },
+                    WidgetHost.Grips grips => new() {
+                        kind = rhino_host_kind.grips,
+                        data = new() { grips = new() { document = grips.Document.RuntimeSerialNumber, id = grips.Object } },
+                    },
+                    WidgetHost.Drawn => default,
                 };
                 rhino_status status = HostNative.rhino_host_add(session, _handle.Value, &host, attached);
                 GC.KeepAlive(source);
@@ -162,14 +174,16 @@ internal sealed unsafe class WidgetPeer<TState>(
         }).IfFail(rhino_status.invalid);
 
     internal IO<Unit> Watched
-        => source.Residence switch {
-            Residence.DocumentObject => Opened.Within(_ => Detached),
-            Residence.Unselectable => (Opened + DocumentEvents.UnitsChanged.In(document).Signal).Within(_ => Detached),
-            Residence.Overlay { View: ViewScope.Active } => HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Within(_ => Attached),
-            Residence.Overlay { Viewports.IsSome: true } => (HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
+        => source.Host switch {
+            WidgetHost.DocumentObject => Opened.Within(_ => Detached),
+            WidgetHost.Unselectable => (Opened + DocumentEvents.UnitsChanged.In(document).Signal).Within(_ => Detached),
+            WidgetHost.Overlay { View: ViewScope.Active } =>
+                HostEvent.Of<ViewEventArgs>(static handler => RhinoView.SetActive += handler, static handler => RhinoView.SetActive -= handler).Within(_ => Attached),
+            WidgetHost.Overlay { Viewports.IsSome: true } =>
+                (HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler)
                     + HostEvent.Of<ViewEventArgs>(static handler => RhinoView.Destroy += handler, static handler => RhinoView.Destroy -= handler))
                 .Within(_ => Attached),
-            Residence.Overlay or Residence.Grips or Residence.Drawn => unitIO,
+            WidgetHost.Overlay or WidgetHost.Grips or WidgetHost.Drawn => unitIO,
         };
 
     internal IO<Unit> Themed => RhinoTheme.Changed.Within(_ => _environment.SwapIO(static _ => None).Map(static _ => unit));
@@ -182,23 +196,22 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private IO<Unit> Ran(DisplayList shown, StateEdit edit, rhino_display_event raised) {
         Point3d point = raised.point;
-        IO<Unit> Drop(Guid id) => (from first in use(() => new ObjRef(document, id, raised.component))
-                                   from dropped in (from onto in shown.Receivers(edit)
-                                                    from view in Optional(document.Views.ActiveView)
-                                                    let at = view.ActiveViewport.WorldToClient(point)
-                                                    where at.IsValid
-                                                    select Picks.Within(view.ActiveViewport,
-                                                        new PickRequest(new PickRegion.At(new System.Drawing.Point((int)double.Round(at.X), (int)double.Round(at.Y)))) {
-                                                            SubObjectSelectionEnabled = true,
-                                                        }, context => Offered(first, onto, context))).IfNone(() => edit.Ran([first], point))
-                                   select dropped).Bracket();
+        IO<Unit> Drop(Guid id)
+            => use(() => new ObjRef(document, id, raised.component)).Bind(first =>
+                (from onto in shown.Receivers(edit)
+                 from view in Optional(document.Views.ActiveView)
+                 let at = view.ActiveViewport.WorldToClient(point)
+                 where at.IsValid
+                 select Picks.Within(view.ActiveViewport,
+                     new PickRequest(new PickRegion.At(new System.Drawing.Point(
+                         (int)double.Round(at.X, MidpointRounding.ToEven), (int)double.Round(at.Y, MidpointRounding.ToEven)))) {
+                         SubObjectSelectionEnabled = true,
+                     }, context => Offered(first, onto, context))).IfNone(() => edit.Ran([first], point))).Bracket();
 
         IO<Unit> Offered(ObjRef first, ObjectType onto, Rhino.Input.Custom.PickContext context)
-            => from hits in Scopes.Acquired(Calls.Many(() => document.Objects.PickObjects(context), minimum: 0))
-               let others = hits.Filter(hit => hit.Object() is { } target && (target.ObjectType & onto) != 0
-                   && (hit.ObjectId != first.ObjectId || !hit.GeometryComponentIndex.Equals(first.GeometryComponentIndex)))
-               from ran in edit.Ran(others.Cons(first), point)
-               select ran;
+            => Scopes.Acquired(Calls.Many(() => document.Objects.PickObjects(context), minimum: 0)).Bind(hits =>
+                edit.Ran(first.Cons(hits.Filter(hit => hit.Object() is { } target && (target.ObjectType & onto) is not ObjectType.None
+                    && (hit.ObjectId != first.ObjectId || !hit.GeometryComponentIndex.Equals(first.GeometryComponentIndex)))), point));
 
         return Conversions.Present(raised.@object.id).Match(Some: Drop, None: () => edit.Ran([], point));
     }
@@ -212,16 +225,17 @@ internal sealed unsafe class WidgetPeer<TState>(
             rhino_display_event_kind.moved => Written(ValuesOf(raised), raised.held, EditPhase.Preview),
             rhino_display_event_kind.dropped => Written(ValuesOf(raised), raised.held, EditPhase.Commit).Bind(status => Replaced(raised.replacement).Map(_ => status)),
             rhino_display_event_kind.ran => from shown in Shown
-                                                 from edit in IO.lift(shown.Edit(raised.edit).ToFin(Fault.Of(RhinoReason.OutOfRange, raised.edit)))
-                                                 from ran in Ran(shown, edit, raised)
-                                                 select rhino_status.done,
+                                            from edit in IO.lift(shown.Edit(raised.edit).ToFin(Fault.Of(RhinoReason.OutOfRange, raised.edit)))
+                                            from ran in Ran(shown, edit, raised)
+                                            select rhino_status.done,
             rhino_display_event_kind.canceled => Canceled,
             rhino_display_event_kind.transforming => source.Responses.Transforming.Traverse(send => send(raised.xform)).As().Map(static _ => rhino_status.done),
             rhino_display_event_kind.transformed => source.Responses.Transformed.Match(
                 Some: transform => source.Source.Write(new Commit<TState>("Transform", state => transform(state, raised.xform))).Map(static _ => rhino_status.done),
                 None: static () => IO.pure(rhino_status.done)),
             rhino_display_event_kind.grips_deleted => source.Responses.GripsDeleted.Match(
-                Some: remove => source.Source.Write(new Commit<TState>("Delete grips", state => remove(state, toSeq(new ReadOnlySpan<uint>(raised.parts, checked((int)raised.part_count)).ToArray()))))
+                Some: remove => source.Source.Write(new Commit<TState>("Delete grips",
+                        state => remove(state, toSeq(new ReadOnlySpan<uint>(raised.parts, checked((int)raised.part_count)).ToArray()))))
                     .Bind(_ => Replaced(raised.replacement))
                     .Map(static _ => rhino_status.done),
                 None: static () => IO.pure(rhino_status.declined)),
@@ -259,9 +273,9 @@ internal sealed unsafe class WidgetPeer<TState>(
 
     private IO<Unit> Replaced(void** replacement)
         => (replacement is null ? None : source.Responses.Replaced).Traverse(construct =>
-            from states in source.Source.Read
-            from state in IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))))
-            from made in construct(state, Fidelity.Final)
-            from moved in IO.lift(() => ObjectTracking.Transferred(document.Objects, made, replacement)).OnMainThread.Ensuring(IO.lift(() => ObjectTracking.Released(made)))
-            select moved).As().Map(static _ => unit);
+            (from states in source.Source.Read
+             from state in IO.lift(states.Head.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))))
+             from made in Scopes.Acquired(construct(state, Fidelity.Final), static held => IO.lift(() => ObjectTracking.Released(held)).OnMainThread)
+             from moved in IO.lift(() => ObjectTracking.Transferred(document.Objects, made, replacement)).OnMainThread
+             select moved).Bracket()).As().Map(static _ => unit);
 }

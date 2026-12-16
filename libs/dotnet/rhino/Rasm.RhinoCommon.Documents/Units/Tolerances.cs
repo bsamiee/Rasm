@@ -5,7 +5,8 @@ namespace Rasm.RhinoCommon.Documents.Units;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[ComplexValueObject(SkipFactoryMethods = true)]
+[ComplexValueObject]
+[ValidationError<Fault<RhinoReason>>]
 public sealed partial class Tolerances {
     public double Absolute { get; }
     public double Relative { get; }
@@ -15,8 +16,12 @@ public sealed partial class Tolerances {
 
     [MethodShape]
     public static Fin<Tolerances> Validated(double absolute, double relative, double angle)
-        => Fault.Unless((absolute, relative, angle) is ( > 0d and < double.PositiveInfinity, > 0d and < 1d, > 0d and <= double.Pi), RhinoReason.OutOfRange, (absolute, relative, angle))
-            .Map(_ => new Tolerances(absolute, relative, angle));
+        => TryCreate(absolute, relative, angle, out Tolerances? tolerances, out Fault<RhinoReason>? fault) ? tolerances : fault;
+
+    static partial void ValidateFactoryArguments(ref Fault<RhinoReason>? validationError, ref double absolute, ref double relative, ref double angle)
+        => validationError = (absolute, relative, angle) is ( > 0d and < double.PositiveInfinity, > 0d and < 1d, > 0d and <= double.Pi)
+            ? null
+            : Fault.Of(RhinoReason.OutOfRange, (absolute, relative, angle));
 
     public static IO<Tolerances> Read(RhinoDoc doc, Option<Space> space = default) => DocumentUnits.Read(doc, space).Map(static units => units.Tolerances);
 

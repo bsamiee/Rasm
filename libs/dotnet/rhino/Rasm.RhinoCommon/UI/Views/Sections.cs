@@ -1,6 +1,5 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Views;
@@ -38,8 +37,7 @@ internal sealed class HostedSection : IDisposable {
 
     internal Unit Reread() => _hosted.Reread();
 
-    internal Unit Visible(bool shown)
-        => ignore(Session.Run((IO.lift(() => { _visible = shown; }) >> Evaluated).OnMainThread));
+    internal Unit Visible(bool shown) => ignore(Session.Run((IO.lift(() => { _visible = shown; }) >> Evaluated).OnMainThread));
 
     private Option<Eto.Forms.Expander> Expander => Optional(_section.FindParent(typeof(Eto.Forms.Expander)) as Eto.Forms.Expander);
 
@@ -73,8 +71,7 @@ internal sealed class HostedSection : IDisposable {
             return shown;
         }
 
-        public bool OnButtonClicked(int index)
-            => Session.Run(actions.At(index).Traverse(Execute).As()).Exists(static outcome => outcome.Exists(static ran => ran));
+        public bool OnButtonClicked(int index) => Session.Run(actions.At(index).Traverse(Execute).As()).Exists(static outcome => outcome.Exists(static ran => ran));
 
         private static IO<bool> Execute(CommandItem<IO<Unit>>.Run action)
             => from doc in IO.lift(static () => Optional(RhinoDoc.ActiveDoc))
@@ -85,7 +82,7 @@ internal sealed class HostedSection : IDisposable {
         public Rectangle ButtonRect(int index, Rectangle rectHeader)
             => actions.At(index).Map(_ => Session.Run(IconSlot.PanelButton.Device(Some(section))).Match(
                 Succ: size =>
-                    (Math.Min(size.Width, rectHeader.Height), (long)index + 1L) switch {
+                    (Math.Min(size.Width, rectHeader.Height), index + 1L) switch {
                         (int side, long count) when side > 0 && count * side <= rectHeader.Width =>
                             new Rectangle(rectHeader.Right - (int)(count * side), rectHeader.Top + (rectHeader.Height - side) / 2, side, side),
                         _ => Rectangle.Empty,

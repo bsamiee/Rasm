@@ -165,6 +165,7 @@ public closed record DrawState {
         } finally {
             restored = Try.lift<Unit>(pop).Run();
         }
+
         return (drawn, restored).Apply(static (_, _) => unit).As();
     }
 

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <memory>
 
-#include "rhino/values/retirement.hpp"
+#include "rhino/values/callbacks.hpp"
 
 namespace rhino::document {
 

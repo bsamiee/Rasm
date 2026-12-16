@@ -33,13 +33,11 @@ public sealed record ContentPicker(Bound<Picked<Guid>> Value, ContentBrowser Bro
                Utilities.ContentNewExistingResults.Instance => Contents.Resolve(doc, Browser.Kinds, existing).Map(static ContentSource (found) => new ContentSource.Instance(found)),
                Utilities.ContentNewExistingResults.Reference => IO.pure<ContentSource>(existing),
                Utilities.ContentNewExistingResults.None => IO.fail<ContentSource>(Errors.Cancelled),
-               _ => IO.fail<ContentSource>(Fault.Of(RhinoReason.Unsupported, picked.Choice)),
            }
            from content in Contents.Resolve(doc, Browser.Kinds, source).OnMainThread
            select new Picked<Guid>(content.Id, content.DisplayName);
 
-    private static IO<SKImage> Icon(Guid id, SKSizeI size)
-        => new DocumentSource.Modeless().Use(doc => Drawn(doc, id, size).OnMainThread);
+    private static IO<SKImage> Icon(Guid id, SKSizeI size) => new DocumentSource.Modeless().Use(doc => Drawn(doc, id, size).OnMainThread);
 
     private static IO<SKImage> Drawn(RhinoDoc doc, Guid id, SKSizeI size)
         => (from content in IO.lift(() => Conversions.Required(RenderContent.FromId(doc, id), subject: id))

@@ -41,7 +41,6 @@ public static class Appearance {
 
     private const string IToolbarSettings = "Rhino.UI.Internal.TabPanels.IToolbarSettings, Rhino.UI";
     private const string ToolbarButtonSettings = "Rhino.UI.Internal.TabPanels.ToolbarButtonSettings, Rhino.UI";
-    private const string ToolbarIntSetting = "Rhino.UI.Internal.TabPanels.ToolbarIntSetting, Rhino.UI";
     private const string TabPanelDockSites = "Rhino.UI.Internal.TabPanels.TabPanelDockSites, Rhino.UI";
 
     private static object ToolbarButtons => Buttons(Instance(owner: null));
@@ -60,19 +59,17 @@ public static class Appearance {
     [return: UnsafeAccessorType(ToolbarButtonSettings)]
     private static extern object Buttons([UnsafeAccessorType(IToolbarSettings)] object settings);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern int Get([UnsafeAccessorType(ToolbarIntSetting)] object setting);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_ButtonPadding")]
+    private static extern int GetButtonPadding([UnsafeAccessorType(ToolbarButtonSettings)] object buttons);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method)]
-    private static extern void Set([UnsafeAccessorType(ToolbarIntSetting)] object setting, int value);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_ButtonPadding")]
+    private static extern void SetButtonPadding([UnsafeAccessorType(ToolbarButtonSettings)] object buttons, int size);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PrivateButtonPadding")]
-    [return: UnsafeAccessorType(ToolbarIntSetting)]
-    private static extern object PrivateButtonPadding([UnsafeAccessorType(ToolbarButtonSettings)] object buttons);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PanelButtonSize")]
+    private static extern int GetPanelButtonSize([UnsafeAccessorType(ToolbarButtonSettings)] object buttons);
 
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "get_PrivatePanelButtonSize")]
-    [return: UnsafeAccessorType(ToolbarIntSetting)]
-    private static extern object PrivatePanelButtonSize([UnsafeAccessorType(ToolbarButtonSettings)] object buttons);
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_PanelButtonSize")]
+    private static extern void SetPanelButtonSize([UnsafeAccessorType(ToolbarButtonSettings)] object buttons, int size);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     private static extern void RefreshIcons([UnsafeAccessorType("Rhino.UI.Internal.TabPanels.OldCodeExtensions, Rhino.UI")] object? owner);
@@ -126,7 +123,7 @@ public static class Appearance {
 
     public static Preference<CommandPromptStyle> PromptStyle { get; } =
         Preference.Of(
-            s_promptStyle.Read.Bind(stored => stored.Match(
+            s_promptStyle.Read.Bind(static stored => stored.Match(
                 Some: static style => IO.lift(Conversions.Known(style)),
                 None: static () => PromptLocation.Read.Map(static location => location.Style))),
             static style => IO.lift(Conversions.Known(style)).Bind(static known => CommandMode($"_Style=_{known}")),
@@ -240,18 +237,18 @@ public static class Appearance {
             static size => Calls.Scoped(() => Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size)).Bind(static _ => Calls.Scoped(static () => RefreshIcons(owner: null))),
             Some(SettingsNode.Application.Saved));
 
-    public static Preference<int> ButtonPadding { get; } = Button(static () => PrivateButtonPadding(ToolbarButtons));
+    public static Preference<int> ButtonPadding { get; } = Button(GetButtonPadding, SetButtonPadding);
 
-    public static Preference<int> PanelButtonSize { get; } = Button(static () => PrivatePanelButtonSize(ToolbarButtons));
+    public static Preference<int> PanelButtonSize { get; } = Button(GetPanelButtonSize, SetPanelButtonSize);
 
     public static Preference<Option<int>> OSnapIconSize { get; } = Stored<int>(SettingsNode.Application);
 
     public static Preference<Option<int>> SelectionFilterIconSize { get; } = Stored<int>(SettingsNode.Application);
 
-    private static Preference<int> Button(Func<object> setting)
+    private static Preference<int> Button(Func<object, int> read, Action<object, int> write)
         => Preference.Of(
-            Calls.Scoped(() => Get(setting())),
-            size => Calls.Scoped(() => Set(setting(), size)),
+            Calls.Scoped(() => read(ToolbarButtons)),
+            size => Calls.Scoped(() => write(ToolbarButtons, size)),
             Some(SettingsNode.Application.Saved));
 
     // --- [DENSITY]

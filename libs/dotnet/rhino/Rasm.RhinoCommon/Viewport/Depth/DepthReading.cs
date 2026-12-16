@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Drawing.Imaging;
-using System.Runtime.InteropServices;
 using CommunityToolkit.HighPerformance;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -69,20 +68,22 @@ public sealed class DepthReading {
             (double far, double span) = found.Map(static row => (row.Far, row.Far - row.Near)).IfNone((0d, 0d));
             return Scopes.Transfer(() => new Bitmap(area.Width, area.Height, PixelFormat.Format32bppArgb), bitmap =>
                 (from data in use(() => bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, area.Size), ImageLockMode.WriteOnly, bitmap.PixelFormat), bitmap.UnlockBits)
-                 from copied in IO.lift(() => {
-                     int[] shades = GC.AllocateUninitializedArray<int>(grid.Width);
-                     Enumerable.Range(0, grid.Height).Iter(y => {
-                         Enumerable.Range(0, shades.Length).Iter(x => {
-                             double depth = grid.Span[y, x];
-                             double share = !hit(depth) ? 0d : span > 0d ? double.Clamp((far - depth) / span, 0d, 1d) : 1d;
-                             int gray = (int)double.Round(share * byte.MaxValue, MidpointRounding.AwayFromZero);
-                             shades[x] = Color.FromArgb(gray, gray, gray).ToArgb();
-                         });
-                         Marshal.Copy(shades, 0, data.Scan0 + (nint)y * data.Stride, shades.Length);
-                     });
-                 })
+                 from copied in IO.lift(() => Shades(grid.Span, data, hit, far, span))
                  select bitmap).Bracket());
         });
+    }
+
+    private static unsafe void Shades(ReadOnlySpan2D<double> grid, BitmapData data, Func<double, bool> hit, double far, double span) {
+        for (int y = 0; y < grid.Height; y++) {
+            ReadOnlySpan<double> depths = grid.GetRowSpan(y);
+            Span<int> shades = new((void*)(data.Scan0 + (nint)y * data.Stride), depths.Length);
+            for (int x = 0; x < depths.Length; x++) {
+                double depth = depths[x];
+                double share = !hit(depth) ? 0d : span is > 0d ? double.Clamp((far - depth) / span, 0d, 1d) : 1d;
+                int gray = (int)double.Round(share * byte.MaxValue, MidpointRounding.AwayFromZero);
+                shades[x] = Color.FromArgb(gray, gray, gray).ToArgb();
+            }
+        }
     }
 
     // --- [READS]

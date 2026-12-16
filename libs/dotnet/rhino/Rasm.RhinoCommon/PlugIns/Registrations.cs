@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Render.Engines;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Traversals;
@@ -41,6 +42,9 @@ public static class Registrations {
     public static Registration Effect<T>() where T : PostEffect
         => new Registration.Scan(typeof(T), static (plugIn, assembly) => Registered(assembly, plugIn.Id, PostEffect.RegisterPostEffect));
 
+    public static Registration DefinedEffect<T>() where T : PostEffect, IEffectRegistration
+        => new Registration.Scan(typeof(T), static (plugIn, assembly) => T.Prepare().Bind(_ => Registered(assembly, plugIn.Id, PostEffect.RegisterPostEffect)));
+
     private static IO<Unit> Registered(Assembly assembly, Guid id, Func<Assembly, Guid, Type[]?> register)
         => IO.lift(() => toSeq(assembly.GetExportedTypes().Except(register(assembly, id) ?? [])).Strict() switch {
             { IsEmpty: true } => Fin.Succ(unit),
@@ -68,24 +72,26 @@ public static class Registrations {
              from registered in Calls.Accepted(() => RenderMeshProvider.RegisterProvider(provider, plugIn))
              select unit).Scoped());
 
-    public static Registration Engine<T>() where T : RealtimeEngine<T>, IDefined<RealtimeDefinition>, new()
-        => new Registration.Direct(static _ => RealtimeEngine.Register<T>());
+    public static Registration Engine<T>() where T : RealtimeEngine<T>, IDefined<RealtimeDefinition>, new() => new Registration.Direct(static _ => RealtimeEngine.Register<T>());
 
     public static Registration Analysis<T>() where T : VisualAnalysisMode, new()
         => new Registration.Direct(static _ => Calls.Of(static () => VisualAnalysisMode.Register(typeof(T))).Map(unit));
 
     public static Registration UserData<T>() where T : UserData
-        => new Registration.Direct(static _ =>
-            from name in IO.lift(Conversions.Required(typeof(T).FullName, subject: typeof(T)))
-            from native in IO.lift(() => RegisterNative(owner: null, name, typeof(T).GUID, ClassId(owner: null, typeof(T))))
-            from registered in IO.lift(static () => RegisterType(owner: null, typeof(T)))
-            select unit);
+        => new Registration.Direct(static plugIn =>
+            typeof(T).Assembly == plugIn.Assembly && typeof(T).IsVisible && !typeof(T).IsAbstract
+                ? unitIO
+                : from name in IO.lift(Conversions.Required(typeof(T).FullName, subject: typeof(T)))
+                  from registered in IO.lift(() => {
+                      Guid id = Optional(typeof(T).GetCustomAttribute<ClassIdAttribute>(inherit: false)).Bind(static attribute => Conversions.Present(attribute.Id)).IfNone(typeof(T).GUID);
+                      RegisterNative(owner: null, name, typeof(T).GUID, id);
+                      RegisterType(owner: null, typeof(T));
+                  })
+                  select unit);
 
-    public static Registration CustomObject<T>() where T : RhinoObject, new()
-        => new Registration.Direct(static _ => use(static () => new T()).Map(unit).Bracket());
+    public static Registration CustomObject<T>() where T : RhinoObject, new() => new Registration.Direct(static _ => use(static () => new T()).Map(unit).Bracket());
 
-    public static Registration ObjectManager<T>() where T : IDefined<ObjectManagerDefinition>
-        => new Registration.Direct(static _ => T.Definition.Registered);
+    public static Registration ObjectManager<T>() where T : IDefined<ObjectManagerDefinition> => new Registration.Direct(static _ => T.Definition.Registered);
 
     // --- [REGISTRATION]
 
@@ -96,9 +102,6 @@ public static class Registrations {
             .Map(unit);
 
     // --- [HOST_MEMBERS]
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "GetGuid")]
-    private static extern Guid ClassId(ClassIdAttribute? owner, Type type);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "RegisterType")]
     private static extern void RegisterType(UserData? owner, Type type);

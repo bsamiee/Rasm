@@ -57,8 +57,7 @@ public abstract record TypeDefinition(Guid Id) {
 
     internal static Option<TypeDefinition> Declared(Type item) => s_entries.Find(item).Map(static entry => entry.Definition);
 
-    internal static Option<TypeDefinition<T>> Declared<T>() where T : notnull
-        => Declared(typeof(T)).Bind(static definition => Optional(definition as TypeDefinition<T>));
+    internal static Option<TypeDefinition<T>> Declared<T>() where T : notnull => Declared(typeof(T)).Bind(static definition => Optional(definition as TypeDefinition<T>));
 
     public static Option<Func<Parameter<T>, Control>> Slider<T>() where T : notnull, IMinMaxValue<T> => DerivedDefaults<T>.Ranged(T.MinValue, T.MaxValue);
 }
@@ -128,6 +127,9 @@ public sealed record GeometryRole<T>(Func<T, Seq<GeometryBase>> Parts, Func<T, T
     public HashSet<Metric> Metrics { get; init; }
     public Option<Action<Pear<T>, DisplayBag>> Draw { get; init; }
     public Func<Pear<T>, ObjectAttributes, ObjectAttributes> Attributes { get; init; } = static (_, attributes) => attributes;
+
+    internal static BoundingBox Bounds(Option<GeometryRole<T>> geometry, T instance, Func<GeometryBase, BoundingBox> measure)
+        => geometry.Map(role => role.Parts(instance)).IfNone([]).Map(measure).Fold(BoundingBox.Empty, BoundingBox.Union);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

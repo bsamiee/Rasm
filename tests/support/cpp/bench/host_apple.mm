@@ -22,7 +22,6 @@
 #include <ranges>
 #include <string>
 #include <string_view>
-#include <utility>
 
 #include "bench/host.hpp"
 
@@ -44,6 +43,11 @@ struct Host {
 };
 
 constinit NSProcessInfo* Host::process;
+
+struct Thermal_row {
+    NSProcessInfoThermalState state;
+    Thermal thermal;
+};
 
 struct Level_counts {
     std::uint64_t instructions;
@@ -67,13 +71,13 @@ auto power_source() -> std::string_view {
 
 auto thermal_state() noexcept -> std::optional<Thermal> {
     constexpr std::array rows{
-        std::pair{NSProcessInfoThermalStateNominal, Thermal::nominal},
-        std::pair{NSProcessInfoThermalStateFair, Thermal::fair},
-        std::pair{NSProcessInfoThermalStateSerious, Thermal::serious},
-        std::pair{NSProcessInfoThermalStateCritical, Thermal::critical}
+        Thermal_row{.state = NSProcessInfoThermalStateNominal, .thermal = Thermal::nominal},
+        Thermal_row{.state = NSProcessInfoThermalStateFair, .thermal = Thermal::fair},
+        Thermal_row{.state = NSProcessInfoThermalStateSerious, .thermal = Thermal::serious},
+        Thermal_row{.state = NSProcessInfoThermalStateCritical, .thermal = Thermal::critical}
     };
-    const auto* const row = std::ranges::find(rows, Host::process.thermalState, &std::pair<NSProcessInfoThermalState, Thermal>::first);
-    return row == rows.end() ? std::nullopt : std::optional{row->second};
+    const auto* const row = std::ranges::find(rows, Host::process.thermalState, &Thermal_row::state);
+    return row == rows.end() ? std::nullopt : std::optional{row->thermal};
 }
 
 auto thread_meter() -> std::function<Reading()> {

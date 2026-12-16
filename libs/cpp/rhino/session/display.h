@@ -6,8 +6,11 @@
 #include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/picks.h"
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
@@ -29,6 +32,8 @@ extern "C" {
 // --- [PIPELINES]
 
 [[gnu::nothrow]] rhino_status rhino_pipeline_register(rhino_session* session, const rhino_pipeline* pipeline, rhino_pipeline_callbacks callbacks, rhino_handle* handle);
+
+[[gnu::nothrow]] rhino_status rhino_frame_start_add(rhino_session* session, rhino_frame_start_callbacks callbacks, rhino_handle* handle);
 
 [[gnu::nothrow]] rhino_status rhino_realtime_mode_register(rhino_session* session, const rhino_realtime_mode* mode, rhino_realtime_callbacks callbacks, rhino_handle* handle);
 

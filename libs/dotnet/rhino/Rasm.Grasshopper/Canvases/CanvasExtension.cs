@@ -77,22 +77,22 @@ public closed record CanvasExtension {
     public sealed record Highlight(Func<Seq<WireEnds>> Wires, float Glow = 4f) : CanvasExtension {
         internal IO<Unit> Paint(Canvas canvas)
             => IO.lift(() => {
-                HashMap<WireEnds, WireShape> cache = [];
+                Atom<HashMap<WireEnds, WireShape>> cache = Atom(HashMap<WireEnds, WireShape>());
                 return CanvasPass.BeforeWires.Within(canvas, (args, document) => {
                     RectangleF visible = canvas.VisibleFrame;
                     Type kind = WireShape.ShapeType ?? typeof(WireShapeDefault);
-                    Seq<(WireEnds Ends, WireKind Kind, WireShape Shape)> shapes = Wires().Distinct().Choose(ends =>
+                    Seq<(WireEnds Ends, WireKind Kind, IParameterAttributes Outlet, IParameterAttributes Inlet)> wires = Wires().Distinct().Choose(ends =>
                         from source in Optional(document.Objects.FindParameter(ends.Source))
                         from target in Optional(document.Objects.FindParameter(ends.Target))
                         from outlet in Optional(source.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasOutlet)
                         from inlet in Optional(target.Attributes as IParameterAttributes).Filter(static attributes => attributes.HasInlet)
-                        let shape = cache.Find(ends)
-                            .Filter(held => held.GetType() == kind && held.Source == outlet.Outlet && held.Target == inlet.Inlet)
-                            .IfNone(() => WireShape.Create(outlet, inlet))
-                        select (ends, WiresSkin.ResolveKind(source, target), shape)).Strict();
-                    cache = toHashMap(shapes.Map(static row => (row.Ends, row.Shape)));
+                        select (ends, WiresSkin.ResolveKind(source, target), outlet, inlet)).Strict();
+                    HashMap<WireEnds, WireShape> shapes = cache.Swap(prior => toHashMap(wires.Map(row => (row.Ends, prior.Find(row.Ends)
+                        .Filter(held => held.GetType() == kind && held.Source == row.Outlet.Outlet && held.Target == row.Inlet.Inlet)
+                        .IfNone(() => WireShape.Create(row.Outlet, row.Inlet))))));
                     WiresSkin skin = args.Skin.Wires;
-                    toSeq(shapes.Filter(row => row.Shape.Bounds.Intersects(visible)).GroupBy(static row => row.Kind, static row => row.Shape))
+                    toSeq(wires.Choose(row => shapes.Find(row.Ends).Filter(shape => shape.Bounds.Intersects(visible)).Map(shape => (row.Kind, Shape: shape)))
+                        .GroupBy(static row => row.Kind, static row => row.Shape))
                         .Iter(group => {
                             using Pen pen = new(skin.Glow, skin[group.Key].Outer.Width + Glow);
                             toSeq(group).Iter(shape => shape.Draw(args.Graphics.Content, pen));

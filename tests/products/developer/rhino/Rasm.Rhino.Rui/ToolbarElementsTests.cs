@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using System.Xml.Linq;
 using CsCheck;
 using Rasm.RhinoCommon.Commands;
@@ -26,14 +27,17 @@ public sealed class ToolbarElementsTests {
             ToolbarDefinition bar = new("Output", [[action]]);
             RuiFile file = new() {
                 Containers = toSeq(Enumerable.Range(0, count)).Map(index =>
-                    new ToolbarContainer(FormattableString.Invariant($"Layout{index}"), IterableNE.create(new ToolbarTab(bar))) { Selected = Some(bar) }),
+                    new ToolbarContainer(string.Create(CultureInfo.InvariantCulture, $"Layout{index}"), IterableNE.create(new ToolbarTab(bar) { AsMenu = index is 0 })) {
+                        Selected = Some(bar),
+                    }),
             };
 
             XDocument document = RuiDocument.Of(typeof(ToolbarElementsTests).Assembly, file, []).ThrowIfFail();
 
             Guid command = (Guid)Assert.Single(document.Descendants("macro_item").Attributes("guid"));
-            Guid[] references = [.. document.Descendants("tool_bar_group").Select(group => {
+            Guid[] references = [.. document.Descendants("tool_bar_group").Select(static (group, index) => {
                 XElement tab = Assert.Single(group.Elements("tool_bar_group_item"));
+                Assert.Equal(index is 0, (bool)Assert.Single(tab.Attributes("as_menu")));
                 Assert.Equal((Guid)Assert.Single(tab.Attributes("guid")), (Guid)Assert.Single(group.Attributes("active_tool_bar_group")));
                 return Guid.Parse(Assert.Single(tab.Elements("tool_bar_id")).Value);
             })];
@@ -89,7 +93,7 @@ public sealed class ToolbarElementsTests {
         Property<Placement, DayOfWeek> day = Property.Of(static (Placement state) => state.Day);
         Property<Placement, bool> centered = Property.Of(static (Placement state) => state.Centered);
         CommandDefinition command = new("Place", new CommandInput.Document(static _ => unitIO) {
-            Properties = CommandProperties.Of(Some(new Placement(DayOfWeek.Friday, false)), day, centered),
+            Properties = CommandProperties.Of(Some(new Placement(DayOfWeek.Friday, Centered: false)), day, centered),
         });
         ToolbarDefinition bar = new("Days", (PropertyItems.Of(command, day) with {
             Stops = [DayOfWeek.Monday],
@@ -103,12 +107,12 @@ public sealed class ToolbarElementsTests {
         Assert.All(Seq<(string Click, string Script, string Help)>(
             ("left_macro_id", "! _Place _Day=_Monday", "Monday, at its start"),
             ("right_macro_id", "! _Place _Day=_Monday _Centered=_Yes", "Monday, at its start, from the middle")), expected => {
-            Guid id = (Guid)Assert.Single(button.Elements(expected.Click));
-            XElement macro = Assert.Single(document.Descendants("macro_item"), row => (Guid?)row.Attribute("guid") == id);
-            Assert.Equal(expected.Script, macro.Element("script")?.Value);
-            Assert.Equal(expected.Help, macro.Element("tooltip")?.Element("locale_1033")?.Value);
-            Assert.Equal(expected.Help, macro.Element("help_text")?.Element("locale_1033")?.Value);
-        });
+                Guid id = (Guid)Assert.Single(button.Elements(expected.Click));
+                XElement macro = Assert.Single(document.Descendants("macro_item"), row => (Guid?)row.Attribute("guid") == id);
+                Assert.Equal(expected.Script, macro.Element("script")?.Value);
+                Assert.Equal(expected.Help, macro.Element("tooltip")?.Element("locale_1033")?.Value);
+                Assert.Equal(expected.Help, macro.Element("help_text")?.Element("locale_1033")?.Value);
+            });
     }
 
     [Fact]

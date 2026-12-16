@@ -84,10 +84,10 @@ public static class RhinoAppearance {
         => IO.lift(() => {
             System.Drawing.Font font = Fonts.NormalFont;
             return platform with {
-                Palette = AppearanceSettings.UsePaintColors ? platform.Palette with {
+                Palette = platform.Palette with {
                     Ground = RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
                     Ink = RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
-                } : platform.Palette,
+                },
                 Face = HostFont.Faced(font),
                 TextSize = font.SizeInPoints,
                 Format = doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture)),

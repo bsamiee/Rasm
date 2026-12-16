@@ -21,9 +21,10 @@
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/interactive/scene/screens.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 #include "rhino/viewport/displays.hpp"
 #include "rhino/viewport/drawings.h"
 
@@ -447,7 +448,7 @@ auto draw_geometry(CRhinoDisplayPipeline& pipeline, const Reader& reader, const 
 
 // --- [PRIMITIVES]
 
-auto draw(const List_snapshot& list, Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw(const List_snapshot& list, Scene& state, const Reader& reader, std::uint32_t primitive, std::uint32_t copy, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     Primitive_cache& built = reader.cache(primitive);
     list.rows->primitives[primitive].shape.visit(values::Overloaded{
         [&](const rhino_geometry_primitive& geometry) {
@@ -456,7 +457,7 @@ auto draw(const List_snapshot& list, Scene& state, const Reader& reader, std::ui
         },
         [&](const rhino_label&) {
             const bool backed = std::ranges::any_of(indices_of(reader.row().primitives), [&reader](std::uint32_t sibling) { return reader.cache(sibling).fill != nullptr; });
-            std::ranges::for_each(accepted_labels(reader, primitive), [&](const Candidate& candidate) {
+            std::ranges::for_each(accepted(reader, primitive, Claim::label), [&](const Candidate& candidate) {
                 const Run& run = *built.text->run;
                 const ON_BoundingBox& box = candidate.anchor.box;
                 const auto led = candidate.origin.and_then([&](const ON_2dPoint& origin) {
@@ -472,7 +473,12 @@ auto draw(const List_snapshot& list, Scene& state, const Reader& reader, std::ui
                 backed ? write(pipeline, run, candidate.anchor, look) : label(pipeline, run, candidate.anchor, look, list.interaction.focused == reader.part(), *state.viewport);
             });
         },
-        [&](const values::One_of<rhino_field, rhino_burst, rhino_inset> auto& effect) { draw_effect(state, reader, effect, look, view, pipeline); },
+        [&](const values::One_of<rhino_field, rhino_burst> auto& effect) { draw_effect(state, reader, effect, look, view, pipeline); },
+        [&](const rhino_inset& inset) {
+            auto candidates = accepted(reader, primitive, Claim::inset);
+            std::ranges::for_each(candidates | std::views::filter([copy](const Candidate& held) { return held.run == copy; }),
+                [&](const Candidate& held) { draw_effect(state, reader, inset, held, look, view, pipeline); });
+        },
         [&](const rhino_image& image) {
             std::ranges::for_each(values::borrowed(pipeline.Engine()),
                 [&](const CRhinoDisplayEngine& engine) { blit(*state.viewport, image, pipeline, rectangle_of(image_box_of(reader, image, engine.WorldToScreen(true))), look); });

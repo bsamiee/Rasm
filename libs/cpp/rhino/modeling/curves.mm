@@ -18,12 +18,14 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace rhino::modeling {
 
@@ -216,17 +218,19 @@ auto solve(const ON_Surface& surface, std::span<const rhino_surface_node> nodes,
                                && std::ranges::adjacent_find(nodes, std::ranges::greater_equal{}, &rhino_surface_node::parameter) == nodes.end(),
         values::Rhino_error::invalid)
         .and_then([&] {
-            return values::require(levels >= 1 && nodes.size() - 1U <= std::size_t{std::numeric_limits<int>::max()} >> static_cast<unsigned int>(std::min(levels, std::numeric_limits<int>::digits)),
-                values::Rhino_error::out_of_range);
+            constexpr std::size_t segment_limit{std::numeric_limits<int>::max() - 1};
+            return values::require(levels >= 1 && levels < std::numeric_limits<int>::digits && nodes.size() - 1U <= (segment_limit >> (levels - 1)), values::Rhino_error::out_of_range);
         })
         .and_then([&] {
+            const auto count = 1U + ((nodes.size() - 1U) << (levels - 1));
             const auto fixed = std::views::indices(static_cast<int>(nodes.size()))
                                | std::views::filter([nodes](int position) { return nodes[static_cast<std::size_t>(position)].fixed; })
                                | std::ranges::to<std::vector>();
             return values::build_from(
                 [&](ON_SimpleArray<ON_2dPoint> points, ON_SimpleArray<int> indices, ON_SimpleArray<double> parameters, ON_SimpleArray<double> accuracy) {
-                    const auto count = 1U + ((nodes.size() - 1U) << static_cast<unsigned int>(levels - 1));
-                    return values::require(RhinoCurveOnSurfaceSolver(surface, points, indices, parameters, accuracy, periodic, levels), values::Rhino_error::declined)
+                    // Rhino subdivides both arrays in place without growing their capacity.
+                    return values::require(points.Reserve(count) != nullptr && parameters.Reserve(count) != nullptr, values::Rhino_error::out_of_memory)
+                        .and_then([&] { return values::require(RhinoCurveOnSurfaceSolver(surface, points, indices, parameters, accuracy, periodic, levels), values::Rhino_error::declined); })
                         .and_then([&] {
                             return values::require(
                                 points.UnsignedCount() == count && parameters.UnsignedCount() == count && indices.UnsignedCount() == fixed.size() && indices[0] == 0 && indices.Last() != nullptr

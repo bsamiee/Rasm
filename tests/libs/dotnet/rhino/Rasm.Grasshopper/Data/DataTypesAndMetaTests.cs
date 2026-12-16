@@ -25,9 +25,9 @@ public sealed class DataTypesAndMetaTests {
         => RhinoHost.RunAsync(IO.lift(static () => {
             Assert.True(MetaValue.TryCreate("B", out MetaValue mark, out _));
             MetaData only = new(("Piece.Mark", mark));
-            Tagged<int, Cut> read = Tagged<int, Cut>.Of(Garden.Pear(5, only)).ThrowIfFail();
+            Tagged<int, Cut> read = Tagged.Of<int, Cut>(Garden.Pear(5, only)).ThrowIfFail();
             Assert.Equal(new Cut("B", None), read.Meta);
-            Fault<UIReason> error = Expect.FailedReason(Tagged<int, Cut>.Of(Garden.Pear(5, MetaData.Empty)), UIReason.Missing);
+            Fault<UIReason> error = Expect.FailedReason(Tagged.Of<int, Cut>(Garden.Pear(5, MetaData.Empty)), UIReason.Missing);
             Assert.Equal(new Key.Named(nameof(Cut.Mark)), error.Subject);
         }));
 
@@ -38,7 +38,7 @@ public sealed class DataTypesAndMetaTests {
             Assert.True(MetaValue.TryCreate("A", out MetaValue prior, out _));
             Assert.True(MetaValue.TryCreate(3, out MetaValue revision, out _));
             MetaData issued = new(("Shop", shopName), ("Piece.Mark", prior), (nameof(Cut.Revision), revision));
-            Tagged<int, Cut> cut = Tagged<int, Cut>.Of(Garden.Pear(19, issued)).ThrowIfFail();
+            Tagged<int, Cut> cut = Tagged.Of<int, Cut>(Garden.Pear(19, issued)).ThrowIfFail();
             Assert.Equal(Some(3), cut.Meta.Revision);
             Pear<int> revised = (cut with { Meta = new Cut("B", None) }).ToPear().ThrowIfFail();
             Assert.False(revised.Meta.ContainsName(nameof(Cut.Revision)));
@@ -135,12 +135,15 @@ public sealed class DataTypesAndMetaTests {
         }).OnMainThread);
 
     [Fact]
-    public Task ASequenceArchiveRefusesADictionaryBeforeItCanLoseDistinctKeysWithEqualValues()
+    public Task AMapArchiveRoundTripsDistinctKeysWithEqualValues()
         => RhinoHost.RunAsync(IO.lift(static () => {
             Node archive = Node.Create("Schedule");
             ImmutableDictionary<string, int> quantities = ImmutableDictionary<string, int>.Empty.Add("Upper", 7).Add("Lower", 7);
-            _ = Expect.FailedReason(ShapeArchive.Stored<ImmutableDictionary<string, int>>().Write(archive, "Cuts", quantities), RhinoReason.Unsupported);
-            Assert.False(archive.HasItemOrNode("Cuts"));
+            StoredForm<ImmutableDictionary<string, int>> form = ShapeArchive.Stored<ImmutableDictionary<string, int>>();
+            Assert.Equal(unit, form.Write(archive, "Cuts", quantities).ThrowIfFail());
+            GrasshopperIO.IReader reopened = GrasshopperIO.IO.ReadNodeFromByteArray(GrasshopperIO.IO.WriteNodeToByteArray(archive, pathHint: null), pathHint: null);
+            ImmutableDictionary<string, int> restored = form.Read(reopened, "Cuts").ThrowIfFail();
+            Assert.Equal(quantities.OrderBy(static pair => pair.Key, StringComparer.Ordinal), restored.OrderBy(static pair => pair.Key, StringComparer.Ordinal));
         }));
 
     public static TheoryData<Action<GrasshopperIO.IWriter>, RhinoReason> BrokenSequences => new() {

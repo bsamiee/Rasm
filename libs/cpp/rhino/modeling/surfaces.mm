@@ -18,12 +18,14 @@
 #include <vector>
 
 #include "rhino/modeling/breps.h"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
-#include "rhino/values/records.h"
 
 namespace rhino::modeling {
 
@@ -127,13 +129,22 @@ auto arguments_of(const rhino_loft& loft) -> std::expected<CArgsRhinoLoftEx, val
         [&](double tolerance, double angle_tolerance, double refit_tolerance, enum CArgsRhinoLoftEx::LoftType kind, CArgsRhinoLoftEx::LoftSimplify simplification) {
             arguments.SetTolerance(tolerance);
             arguments.SetAngleToleranceRadians(angle_tolerance);
-            arguments.SetRefitTolerance(refit_tolerance);
-            arguments.SetRebuildPointCount(loft.rebuild_points);
             arguments.SetLoftType(kind);
             arguments.SetSimplifyMethod(simplification);
             arguments.SetClosed(loft.closed);
             arguments.SetSolid(loft.solid);
             arguments.SetSplitAtTangents(loft.splits_at_tangents);
+            switch (simplification) {
+            case CArgsRhinoLoftEx::LoftSimplify::None:
+                return std::expected<void, values::Rhino_error>{};
+            case CArgsRhinoLoftEx::LoftSimplify::Rebuild:
+                arguments.SetRebuildPointCount(loft.rebuild_points);
+                return std::expected<void, values::Rhino_error>{};
+            case CArgsRhinoLoftEx::LoftSimplify::Refit:
+                // The SDK clamps refit tolerance against the active document's absolute tolerance.
+                return values::require(RhinoApp().ActiveDoc() != nullptr, values::Rhino_error::missing).transform([&] { arguments.SetRefitTolerance(refit_tolerance); });
+            }
+            std::unreachable();
         },
         values::positive(loft.tolerance),
         values::positive(loft.angle_tolerance),

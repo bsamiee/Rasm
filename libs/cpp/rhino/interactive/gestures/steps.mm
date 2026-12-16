@@ -17,7 +17,6 @@
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
-#include "rhino/values/records.h"
 
 namespace rhino::interactive::gestures {
 

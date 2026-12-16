@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using AppKit;
 using CoreFoundation;
 using Foundation;
-using Rasm.Testing;
 using Rhino;
 using Rhino.Runtime.InProcess;
 using RhinoInside;
@@ -41,9 +40,9 @@ internal sealed partial class ScratchProfile : IDisposable {
 }
 
 internal static partial class RhinoPlatform {
-    private static string? s_alertLog;
+    private static string Alerts(string home) => Path.Combine(home, "alerts.log");
 
-    internal static partial string? AlertLog => s_alertLog;
+    internal static partial string? AlertLog => Environment.GetEnvironmentVariable("CFFIXED_USER_HOME") is { } home ? Alerts(home) : null;
 
     internal static partial IDisposable? Prepare(string application, string hostKind) {
         string directory = Environment.CurrentDirectory;
@@ -52,8 +51,7 @@ internal static partial class RhinoPlatform {
             : throw new DirectoryNotFoundException($"Rhino application bundle '{application}' is missing.");
         try {
             Environment.CurrentDirectory = profile.Home;
-            s_alertLog = Path.Combine(profile.Home, "alerts.log");
-            _ = Install(profile.Preferences, s_alertLog) ? unit : throw new InvalidOperationException("Could not install the Rhino background host hooks.");
+            _ = Install(profile.Preferences, Alerts(profile.Home)) ? unit : throw new InvalidOperationException("Could not install the Rhino background host hooks.");
             Resolver.Initialize(application);
             return profile;
         } catch {

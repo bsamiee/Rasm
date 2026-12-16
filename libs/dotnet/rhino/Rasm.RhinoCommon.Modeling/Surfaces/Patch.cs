@@ -119,7 +119,10 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
                  from valid in Calls.Of(() => held)
                  from brep in Calls.Of(() => Brep.CreateFromSurface(valid))
                  select new Shapes<Brep>(brep)).Bracket(),
-            Fitted { Spans: var spans, Trim: var trim, Tangent: var tangent, PointSpacing: var spacing, Flexibility: var flexibility, Start: var start, FixedSides: var fixedSides } =>
+            Fitted {
+                Spans: var spans, Trim: var trim, Tangent: var tangent, PointSpacing: var spacing,
+                Flexibility: var flexibility, Start: var start, FixedSides: var fixedSides,
+            } =>
                 Calls.Of(() => Brep.CreatePatch(
                         boundary, start.Map(static held => held.Surface).ValueUnsafe(), spans.U, spans.V, trim, tangent, spacing, flexibility,
                         start.Map(static held => held.Pull).IfNone(0d), [.. s_sides.Map(side => fixedSides.Exists(held => held == side))], conditions.Tolerances.Absolute))
@@ -156,19 +159,15 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
                  from made in IO.lift(environment.Token.IsCancellationRequested
                      ? Errors.Cancelled
                      : Conversions.Unreported(held.IsNone ? patched.Result.Error : null).Bind(_ => Conversions.Required(held)))
-                 let checks = Seq(
-                         (Kind: Continuity.C0_continuous, Interior: false, Met: patched.Result.G0),
-                         (Kind: Continuity.G1_continuous, Interior: false, Met: patched.Result.G1),
-                         (Kind: Continuity.G2_continuous, Interior: false, Met: patched.Result.G2),
-                         (Kind: Continuity.C0_continuous, Interior: true, Met: patched.Result.G0Int))
-                     .Choose(static row => Optional(row.Met).Map(met => (row.Kind, row.Interior, Met: met))).Strict()
                  select new Shapes<Brep>(made) {
                      Findings = [
-                         .. Conversions.Present<Finding>(!checks.IsEmpty, new Finding.Smoothness(checks)).ToSeq(),
+                         .. Conversions.Present<Finding>(patched.Result is { G0: not null } or { G1: not null } or { G2: not null } or { G0Int: not null },
+                             new Finding.Smoothness(patched.Result)).ToSeq(),
                          .. Conversions.Present(patched.Result.Warning).Map<Finding>(static warning => new Finding.Log(warning)).ToSeq(),
                      ],
                  }).BracketFail(),
-            Blend { Continuity: not (BlendContinuity.Position or BlendContinuity.Tangency or BlendContinuity.Curvature) } blend => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Blend), blend.Continuity))),
+            Blend { Continuity: not (BlendContinuity.Position or BlendContinuity.Tangency or BlendContinuity.Curvature) } blend
+                => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Blend), blend.Continuity))),
             Blend { Spans: var spans, Continuity: var continuity, Center: var center } =>
                 (from curves in IO.lift(() => Curves(boundary))
                  from profile in use(() => new SimpleArrayCurvePointer(curves))

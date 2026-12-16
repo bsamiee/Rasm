@@ -1,7 +1,6 @@
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
-using System.Runtime.InteropServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -10,18 +9,18 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Shells.Tests;
 
-file sealed class Options(FrozenDictionary<string, string> settings) : AnalyzerConfigOptions {
+file sealed class Options(IReadOnlyDictionary<string, string> settings) : AnalyzerConfigOptions {
     public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value) => settings.TryGetValue(key, out value);
 }
 
 file sealed class ProjectOptions(string shells, string registrations) : AnalyzerConfigOptionsProvider {
     private static readonly Options s_empty = new(FrozenDictionary<string, string>.Empty);
 
-    public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(new Dictionary<string, string> {
-        ["build_property.PlugInBody"] = shells.Length == 0 ? "" : "lib/Body.dll",
+    public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+        ["build_property.PlugInBody"] = shells.Length is 0 ? "" : "lib/Body.dll",
         ["build_property.PlugInShellTypes"] = shells,
         ["build_property.PlugInRegistrationTypes"] = registrations,
-    }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase));
+    });
 
     public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => s_empty;
 
@@ -32,9 +31,8 @@ public sealed class ShellFixture {
     private readonly CSharpParseOptions _parse = new(LanguageVersion.Preview);
     private readonly CSharpCompilation _project = CSharpCompilation.Create(
         "Body",
-        references: Assert.IsType<string>(AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")).Split(Path.PathSeparator)
-            .Where(path => path.StartsWith(RuntimeEnvironment.GetRuntimeDirectory(), StringComparison.Ordinal))
-            .Append(typeof(Assert).Assembly.Location)
+        references: Assert.IsType<string>(AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+            .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
             .Select(static path => MetadataReference.CreateFromFile(path)),
         options: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
 
@@ -43,7 +41,7 @@ public sealed class ShellFixture {
         EmitResult emitted = body.WithOptions(body.Options.WithOutputKind(OutputKind.ConsoleApplication))
             .Emit(image, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
-        Assert.IsAssignableFrom<MethodInfo>(Assembly.Load(image.ToArray()).EntryPoint).CreateDelegate<Action>()();
+        Assert.IsType<MethodInfo>(Assembly.Load(image.ToArray()).EntryPoint, exactMatch: false).CreateDelegate<Action>()();
     }
 
     public (Compilation Output, ImmutableArray<Diagnostic> Diagnostics) Generate(
@@ -126,9 +124,9 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
         using MemoryStream image = new();
         EmitResult emitted = shell.Emit(image, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
-        INamedTypeSymbol engine = Assert.IsAssignableFrom<INamedTypeSymbol>(shell.GetTypeByMetadataName("Draft"));
-        INamedTypeSymbol host = Assert.IsAssignableFrom<INamedTypeSymbol>(engine.BaseType);
-        IMethodSymbol overload = Assert.Single(host.GetMembers("Render").OfType<IMethodSymbol>(), static method => method.Parameters.Length == 2);
+        INamedTypeSymbol engine = Assert.IsType<INamedTypeSymbol>(shell.GetTypeByMetadataName("Draft"), exactMatch: false);
+        INamedTypeSymbol host = Assert.IsType<INamedTypeSymbol>(engine.BaseType, exactMatch: false);
+        IMethodSymbol overload = Assert.Single(host.GetMembers("Render").OfType<IMethodSymbol>(), static method => method.Parameters.Length is 2);
         IMethodSymbol render = Assert.Single(engine.GetMembers(overload.Name).OfType<IMethodSymbol>());
         Assert.True(SymbolEqualityComparer.Default.Equals(overload, render.OverriddenMethod));
     }
@@ -177,28 +175,29 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
     [InlineData("public static System.Func<int> Draft(Host Value, System.Func<int> absent) => absent;", "SHELL002")]
     [InlineData("public static System.Func<bool> Draft(Host Unsupported) => () => true;", "SHELL003")]
     public void AStaleBodyThatNoLongerFitsTheHostReportsAShellErrorWithoutASourceLocation(string entry, string code) {
-        (Compilation body, _) = fixture.Generate($"""
+        Compilation body = fixture.Generate($$"""
             public class Host { public virtual int Value() => 0; }
             public static class PlugInEntry { {{entry}} }
-            """);
+            """).Output;
         Diagnostic diagnostic = Assert.Single(fixture.Generate("", "T:Hosts.Binding", body: body).Diagnostics);
         Assert.Equal(code, diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
         Assert.Equal(Location.None, diagnostic.Location);
     }
 
-    public static TheoryData<string, string, string, string> InvalidBindings => [
-        ("T:Hosts.Absent", "", "", "SHELL001"),
-        ("", "T:Hosts.Absent", "", "SHELL001"),
-        ("T:Hosts.ByMember", "", "Definition", "SHELL002"),
-        ("T:Hosts.ByOverride", "", "Definition", "SHELL003"),
-        ("T:Hosts.First|T:Hosts.Second", "", "Definition", "SHELL004"),
-        ("", "T:Hosts.Rows", "Hidden", "SHELL005"),
-    ];
+    public static TheoryData<string, string, string?, string> InvalidBindings
+        => [
+            ("T:Hosts.Absent", "", null, "SHELL001"),
+            ("", "T:Hosts.Absent", null, "SHELL001"),
+            ("T:Hosts.ByMember", "", "Definition", "SHELL002"),
+            ("T:Hosts.ByOverride", "", "Definition", "SHELL003"),
+            ("T:Hosts.First|T:Hosts.Second", "", "Definition", "SHELL004"),
+            ("", "T:Hosts.Rows", "Hidden", "SHELL005"),
+        ];
 
     [Theory]
     [MemberData(nameof(InvalidBindings))]
-    public void InvalidBindingsIdentifyTheOffendingDeclarationOrTheProjectOption(string shells, string registrations, string subject, string code) {
+    public void InvalidBindingsIdentifyTheOffendingDeclarationOrTheProjectOption(string shells, string registrations, string? subject, string code) {
         const string Source = """
             using System;
             namespace Hosts;
@@ -229,7 +228,7 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
         Diagnostic diagnostic = Assert.Single(fixture.Generate(Source, shells, registrations).Diagnostics);
         Assert.Equal(code, diagnostic.Id);
         Assert.Equal(DiagnosticSeverity.Error, diagnostic.Severity);
-        Assert.Equal(subject, diagnostic.Location.SourceTree?.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan) ?? string.Empty);
-        Assert.Equal(subject.Length == 0, diagnostic.Location == Location.None);
+        Assert.Equal(subject, diagnostic.Location.SourceTree?.GetText(TestContext.Current.CancellationToken).ToString(diagnostic.Location.SourceSpan));
+        Assert.Equal(subject is null, diagnostic.Location == Location.None);
     }
 }

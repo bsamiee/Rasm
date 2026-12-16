@@ -23,7 +23,7 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/viewport/displays.hpp"
 
@@ -92,9 +92,9 @@ constexpr auto parse = [](this const auto& self, std::span<const Token> tokens) 
 auto programs(FuzzedDataProvider& input) -> std::optional<std::string_view> {
     static constexpr std::array kinds{rhino_operation_kind_constant, rhino_operation_kind_add, std::bit_cast<rhino_operation_kind>(99U)};
     const auto tokens = input.ConsumeBytes<std::uint8_t>(64UZ) | std::views::transform([](std::uint8_t value) { return static_cast<Token>(value % kinds.size()); }) | std::ranges::to<std::vector>();
-    const auto operations = tokens
-                            | std::views::transform([](Token token) { return rhino_operation{.constant = 7.0, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = kinds[std::to_underlying(token)], .reserved = 0U}; })
-                            | std::ranges::to<std::vector>();
+    const auto operations = tokens | std::views::transform([](Token token) {
+        return rhino_operation{.constant = 7.0, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = kinds[std::to_underlying(token)], .reserved = 0U};
+    }) | std::ranges::to<std::vector>();
     const std::array scalars{rhino_scalar{.constant = -3.5, .program = {.first = 0U, .count = static_cast<std::uint32_t>(operations.size())}}};
     rhino_display_list list{};
     list.scale = 1.0;

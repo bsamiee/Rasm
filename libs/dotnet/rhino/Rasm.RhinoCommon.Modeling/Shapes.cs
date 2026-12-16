@@ -10,6 +10,7 @@ public abstract record Shapes : IDisposable {
     public abstract Seq<GeometryBase> Geometry { get; }
 
     public Seq<Finding> Findings { get; init; }
+    public virtual Seq<(int Source, Error Error)> Refusals => [];
 
     public void Dispose() {
         Dispose(disposing: true);
@@ -45,6 +46,8 @@ public record Shapes<T>(params Seq<T> Values) : Shapes where T : GeometryBase {
 
 public sealed record Batch<TShapes>(Seq<(int Source, TShapes Made)> Made, Seq<(int Source, Error Error)> Refused) : Shapes where TShapes : Shapes {
     public override Seq<GeometryBase> Geometry => Made.Bind(static row => row.Made.Geometry).Strict();
+
+    public override Seq<(int Source, Error Error)> Refusals => Refused;
 }
 
 public closed record Finding {
@@ -52,7 +55,7 @@ public closed record Finding {
         public Option<Line> Between { get; init; }
     }
 
-    public sealed record Smoothness(Seq<(Continuity Kind, bool Interior, bool Met)> Checks) : Finding;
+    public sealed record Smoothness(Brep.VariationalPatchResult Result) : Finding;
 
     public sealed record RailFit(Seq<double> Deviations, Seq<double> FaceAngles, double BezierAngle, double BezierCurvature) : Finding;
 

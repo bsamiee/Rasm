@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.UI.Editing.Quantities;
 using Rhino.UI;
 using SuperLinq;
 using UnitsNet;
@@ -46,7 +47,7 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
 
     // --- [LENGTHS]
 
-    private static readonly ReadoutFormat s_lengths = new Rasm.UI.Editing.Quantities.Dimension.Spatial();
+    private static readonly ReadoutFormat s_lengths = new Notation.Spatial();
 
     private static readonly QuantityValue s_foot = UnitsNet.Length.FromFeet(1).Inches;
 
@@ -94,7 +95,7 @@ public sealed record Graduation(double Step, ReadoutFormat Format) {
         static row => toSeq(row.Value.AsEnumerable().TakeWhile(static graduation => graduation.Step < s_point).Append(new Graduation(s_point, new ReadoutFormat.Named(s_points)))));
 
     private static Seq<Graduation> Turned(IEnumerable<QuantityValue> rows, AngleUnit measured)
-        => toSeq(Series(rows, count => Angle.From(count, measured).Radians.ToDouble(), new Rasm.UI.Editing.Quantities.Dimension.Angle(measured)).AsEnumerable().TakeUntil(static row => row.Step >= s_turn));
+        => toSeq(Series(rows, count => Angle.From(count, measured).Radians.ToDouble(), new Notation.Angle(measured)).AsEnumerable().TakeUntil(static row => row.Step >= s_turn));
 
     public static Seq<Graduation> Angular(AngleDisplayFormat display) => s_angular[display];
 

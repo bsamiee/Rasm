@@ -23,7 +23,7 @@
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace rhino::interactive::gestures {
 
@@ -140,7 +140,7 @@ struct Drag {
     std::vector<double> initials;
     std::vector<double> workspace;
     std::vector<Motion_start> motions;
-    ON_Xform into;
+    std::vector<rhino_motion> outer;
     std::vector<rhino_range> frames;
     std::vector<std::uint32_t> order;
     std::vector<rhino_join> joins;

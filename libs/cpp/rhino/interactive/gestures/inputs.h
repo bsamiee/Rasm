@@ -4,8 +4,10 @@
 #include <stdint.h>
 
 #include "rhino/interactive/lists.h"
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,7 +19,7 @@ extern "C" {
 
 // --- [GUIDES]
 
-typedef enum rhino_getter_kind : uint32_t { rhino_getter_kind_point, rhino_getter_kind_object, rhino_getter_kind_cancel } rhino_getter_kind;
+typedef enum rhino_getter_kind : uint32_t { rhino_getter_kind_point, rhino_getter_kind_object } rhino_getter_kind;
 
 typedef enum __attribute__((flag_enum)) rhino_guide_flags : uint32_t {
     rhino_guide_flags_none = 0U,
@@ -69,11 +71,14 @@ typedef struct rhino_getter_guide {
     const rhino_object* _Nullable excluded;
     const rhino_bounding_box* _Nullable draw_bounds;
     rhino_text preview;
-    int32_t concurrent_tasks;
     rhino_guide_flags flags;
     rhino_getter_kind kind;
-    uint32_t reserved;
 } rhino_getter_guide;
+
+typedef struct rhino_work {
+    void* _Nullable context;
+    rhino_status (*_Nullable run)(void* _Nullable context, rhino_cancellation cancellation);
+} rhino_work;
 
 typedef struct rhino_number_option {
     rhino_text english;
@@ -142,6 +147,8 @@ typedef struct rhino_edge_slider rhino_edge_slider;
 [[gnu::nothrow]] rhino_status rhino_held_keys_read(rhino_key_flags* keys);
 
 [[gnu::nothrow]] rhino_status rhino_input_state_read(uint32_t document, rhino_input_state_flags* state);
+
+[[gnu::nothrow]] rhino_status rhino_work_run(uint32_t document, rhino_text prompt, int32_t concurrent_tasks, const rhino_work* _Nullable tasks, size_t count);
 
 [[gnu::nothrow]] rhino_status rhino_edge_slider_create(const void* geometry,
     const int32_t* _Nullable edges,

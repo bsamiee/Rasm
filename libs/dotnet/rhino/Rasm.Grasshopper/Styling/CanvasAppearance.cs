@@ -18,9 +18,8 @@ public static class CanvasAppearance {
     // --- [APPEARANCE]
 
     public static HostAppearance Of(HostAppearance platform, Skin skin) {
-        var normal = skin.Shades[ShadeKind.Normal];
+        Shade normal = skin.Shades[ShadeKind.Normal];
         Font word = skin.Shape.FontWord;
-        var height = StandardLayout.ParameterMinHeight;
         return platform with {
             Palette = platform.Palette with {
                 Ground = EtoAppearance.Tone(normal.Slab),
@@ -30,8 +29,8 @@ public static class CanvasAppearance {
             Face = Faced(word),
             TextSize = word.Size,
             CodeFace = Faced(skin.Shape.FontCode),
-            ControlHeight = height,
-            CornerShare = skin.Shape.Corners.Largest / height,
+            ControlHeight = StandardLayout.ParameterMinHeight,
+            CornerShare = skin.Shape.Corners.Largest / StandardLayout.ParameterMinHeight,
             Choices = Settings.Animations.Value ? platform.Choices : platform.Choices.TryAdd(DisplayChoice.LessMotion),
         };
 

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Drawing;
 using System.Numerics;
 using System.Runtime.Versioning;
@@ -30,14 +31,20 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     private static EffectFiles Shared { get; } = EffectFiles.Create(image: Some<Func<string, IO<PixelFrame>>>(static path => ImageDecoding.Read(path)));
 
-    public EffectFiles Files { get; init; } = Document.Map(static doc => Shared with {
-        Resolve = path => IO.lift(Fin<string> () => Utilities.FindFile(doc, path, true) switch {
-            { Length: > 0 } found => found,
-            _ => Fault.Of(RhinoReason.Missing, path),
-        }),
-    }).IfNone(Shared);
+    [field: MaybeNull]
+    public EffectFiles Files {
+        get
+            => field ?? Document.Map(static doc => Shared with {
+                Resolve = path => IO.lift(Fin<string> () => Utilities.FindFile(doc, path, unpackFromBitmapTableIfNecessary: true) switch {
+                    { Length: > 0 } found => found,
+                    _ => Fault.Of(RhinoReason.Missing, path),
+                }),
+            }).IfNone(Shared);
+        init;
+    }
     public Option<NodaTime.Duration> Time { get; init; }
     public Option<CameraView> Camera { get; init; }
+    public Option<CameraView> PreviousCamera { get; init; }
     public Option<OutputDepth> Depth { get; init; }
     public DisplayDevice Display { get; init; } = DisplayDevice.Srgb;
     public Gamut Working { get; init; } = Gamut.StandardRgb;
@@ -46,32 +53,57 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     // --- [CONTEXT]
 
-    public IO<EffectContext> Context(PixelExtent extent) => Scene(extent, extent, Stack.Needs.Guides, None);
+    public IO<EffectContext> Context(PixelExtent extent) => Scene(extent, extent, Stack.Needs.Guides, None, Stack.Needs, None);
 
-    internal IO<EffectGraph> Graph(PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject)
-        => Scene(size, source, held, Stack.Needs.Subject ? Some(subject) : None).Bind(context => Stack.Graph(Scaled(new PixelPass.Frame(), source, size, Sampling.Lanczos), context, Files));
+    internal IO<EffectGraph> Graph(
+        PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null, Option<Rectangle> window = default) {
+        EffectNeeds needs = additional is null ? Stack.Needs : Stack.Needs + additional;
+        return Scene(size, source, held, needs.Subject ? Some(subject) : None, needs, window)
+            .Bind(context => Stack.Graph(Windowed(new PixelPass.Frame(), source, size, Sampling.Lanczos, window), context, Files));
+    }
 
-    private IO<EffectContext> Scene(PixelExtent size, PixelExtent source, Seq<GuideRole> held, Option<IO<PixelFrame>> subject)
+    private IO<EffectContext> Scene(
+        PixelExtent size, PixelExtent source, Seq<GuideRole> held, Option<IO<PixelFrame>> subject, EffectNeeds needs, Option<Rectangle> window)
         => from view in Camera.Map(static chosen => IO.pure(Some(chosen))).IfNone(() => Document.Traverse(static doc => new CameraSource.Rendered().Read(doc)).As())
-           from camera in IO.lift(view.Traverse(chosen => chosen.Sized(new Size(size.Width, size.Height)).Imaging).As())
+           from camera in IO.lift(view.Traverse(chosen => Windowed(chosen, source, size, window).Imaging).As())
+           from previous in IO.lift(PreviousCamera.Traverse(chosen => Windowed(chosen, source, size, window).Imaging).As())
            let meters = view.Map(static chosen => (float)LengthUnit.Scale(chosen.Unit, in LengthUnit.Meters))
-           from lights in Document.Traverse(Lit).As()
-           from foreground in subject.Traverse(identity).As()
+           from lights in Document.Traverse(doc => Lit(doc, needs.Lights)).As()
+           from foreground in subject.Traverse(static read => read).As()
            select Samples.Fold(new EffectContext(size, Working, Display) {
                Depth = Depth,
                Camera = camera,
+               PreviousCamera = previous,
                Lights = lights,
-               Owners = toHashMap(Document.ToSeq().Bind(doc => Stack.Needs.Owners.Map(owner => (owner, FrameLayers.Channeled(doc, owner))))),
-               Subject = foreground.Map(PixelPass.Of),
+               Owners = toHashMap(Document.ToSeq().Bind(doc => needs.Owners.Map(owner => (owner, FrameLayers.Channeled(doc, owner))))),
+               Subject = foreground.Map(mask => Windowed(PixelPass.Of(mask), mask.Size, size, Sampling.Linear, window.Filter(_ => mask.Size.Equals(source)))),
                Time = Time,
                Rendering = Rendering,
-               Guides = toHashMap(Stack.Needs.Guides.Filter(role => held.Exists(kept => kept == role))
-                   .Map(role => (role, Scaled(role.Measured(new PixelPass.Guide(role), source, meters), source, size, Sampled(role))))),
+               Guides = toHashMap(needs.Guides.Filter(role => held.Exists(kept => kept == role))
+                   .Map(role => (role, Windowed(role.Measured(new PixelPass.Guide(role), source, meters), source, size, Sampled(role), window)))),
            }, static (context, samples) => context with { Samples = samples });
 
-    private IO<SceneLights> Lit(RhinoDoc doc)
+    private static CameraView Windowed(CameraView camera, PixelExtent source, PixelExtent size, Option<Rectangle> window)
+        => window.Match(
+            Some: crop => camera with {
+                Pixels = crop.Size,
+                Window = camera.Window with {
+                    Left = double.Lerp(camera.Window.Left, camera.Window.Right, (double)crop.Left / source.Width),
+                    Right = double.Lerp(camera.Window.Left, camera.Window.Right, (double)crop.Right / source.Width),
+                    Top = double.Lerp(camera.Window.Top, camera.Window.Bottom, (double)crop.Top / source.Height),
+                    Bottom = double.Lerp(camera.Window.Top, camera.Window.Bottom, (double)crop.Bottom / source.Height),
+                },
+            },
+            None: () => camera.Sized(new Size(size.Width, size.Height)));
+
+    private static PixelPass Windowed(PixelPass input, PixelExtent source, PixelExtent size, Sampling sampling, Option<Rectangle> window)
+        => window.Match(
+            Some: PixelPass (crop) => new PixelPass.Filtered(input, new ImageFilter.Crop(crop)),
+            None: () => Scaled(input, source, size, sampling));
+
+    private static IO<SceneLights> Lit(RhinoDoc doc, Seq<Guid> targets)
         => use(() => doc.Lights.Sun)
-            .Bind(sun => IO.lift(Lighting(doc, Stack.Needs.Lights, sun.Enabled ? Some(-sun.Vector) : None, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters))))
+            .Bind(sun => IO.lift(Lighting(doc, targets, sun.Enabled ? Some(-sun.Vector) : None, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters))))
             .Bracket();
 
     private static Fin<SceneLights> Lighting(RhinoDoc doc, Seq<Guid> targets, Option<Vector3d> sun, double meters)
@@ -116,8 +148,12 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                Some<IProgress<double>>(new Reporting(frame.Report)))
            select (IMTLCommandBuffer)buffer;
 
-    public IO<PixelFrame> Rendered(RenderFrame frame, Option<PixelExtent> size = default)
-        => from pixels in frame.Size
+    public IO<PixelFrame> Rendered(IRenderedFrame frame, Option<PixelExtent> size = default)
+        => Prepared(frame, size).Bind(static prepared => PassEncoder.Rendered(prepared.Graph.Root, prepared.Pixels));
+
+    public IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(IRenderedFrame frame, Option<PixelExtent> size = default)
+        => frame is GradedFrame kept ? kept.Prepared(this, size) :
+           from pixels in frame.Size
            from extent in IO.lift(PixelExtent.Validated(pixels.Width, pixels.Height))
            let target = size.Map(extent.Fitted).IfNone(extent)
            from channels in frame.Channels
@@ -125,8 +161,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
            let held = Stack.Needs.Guides.Filter(role => channels.Holds(role.Channel)).Strict()
            from guides in held.MapM(role => frame.Read(role.Channel.Channel).Map(read => (role, FrameLayers.Framed(read, new PixelContent.Values(), extent, extent))))
            from graph in Graph(extent, target, held, ForegroundMask.Read(light))
-           from rendered in PassEncoder.Rendered(graph.Root, new FramePixels(target) { Frame = light, Guides = toHashMap(guides) })
-           select rendered;
+           select (graph, new FramePixels(target) { Frame = light, Guides = toHashMap(guides) });
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

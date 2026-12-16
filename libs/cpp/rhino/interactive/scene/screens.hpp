@@ -7,7 +7,8 @@
 
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::scene {

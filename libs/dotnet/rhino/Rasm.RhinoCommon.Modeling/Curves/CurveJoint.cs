@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
@@ -21,18 +22,26 @@ public sealed record CurvePick(Curve Curve, double Parameter) {
 
 [SmartEnum]
 public sealed partial class CornerTrim {
-    public static readonly CornerTrim Joined = new(join: true, trim: true, finished: static (conditions, ending, corner, starting) =>
-        new CurveCombination.Joined().Run(conditions, Seq(ending, corner, starting)).Bind(static joined => joined.Only).Map(static only => Seq(only)));
-    public static readonly CornerTrim Trimmed = new(join: false, trim: true, finished: static (_, ending, corner, starting) =>
-        Calls.Many(() => Seq(ending, corner, starting).Map(static piece => piece.DuplicateCurve())));
-    public static readonly CornerTrim Kept = new(join: false, trim: false, finished: static (_, _, corner, _) => Calls.Many(() => Seq(corner.DuplicateCurve())));
+    public static readonly CornerTrim Joined = new(join: true, trim: true, finished: static (conditions, joining, sides, corners) =>
+        joining.Run(conditions, toSeq(sides.Interleave(corners))).Bind(static joined => joined.Only).Map(static only => Seq(only)));
+    public static readonly CornerTrim Trimmed = new(join: false, trim: true, finished: static (_, _, sides, corners) =>
+        Calls.Many(() => sides.Interleave(corners).Select(static piece => piece.DuplicateCurve())));
+    public static readonly CornerTrim Kept = new(join: false, trim: false, finished: static (_, _, _, corners) =>
+        Calls.Many(() => corners.Map(static corner => corner.DuplicateCurve())));
 
     internal bool Join { get; }
 
     internal bool Trim { get; }
 
     [UseDelegateFromConstructor]
-    internal partial IO<Seq<Curve>> Finished(Conditions conditions, Curve ending, Curve corner, Curve starting);
+    private partial IO<Seq<Curve>> Finished(Conditions conditions, CurveCombination.Joined joining, Seq<Curve> sides, Seq<Curve> corners);
+
+    internal IO<Seq<Curve>> Chamfer(Conditions conditions, CurveCombination.Joined joining, Seq<(Curve Curve, CurveEnd Entry)> sides)
+        => Scopes.Acquired(Calls.Many<Curve>(() => sides.Zip(sides.Tail, static (before, after) =>
+                new LineCurve(Tip(before.Curve, before.Entry is CurveEnd.Start ? CurveEnd.End : CurveEnd.Start), Tip(after.Curve, after.Entry)))))
+            .Bind(corners => Finished(conditions, joining, sides.Map(static side => side.Curve), corners)).Bracket();
+
+    internal static Point3d Tip(Curve curve, CurveEnd end) => end is CurveEnd.Start ? curve.PointAtStart : curve.PointAtEnd;
 }
 
 public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second), Shapes<Curve>> {
@@ -98,7 +107,8 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
                 Match { Continuity: var continuity, OtherEnd: var preserve, Average: var average } => Calls.Many(() => Curve.CreateMatchCurve(
                     subject.First.Curve, subject.First.End is CurveEnd.Start, continuity, subject.Second.Curve, subject.Second.End is CurveEnd.End, preserve, average)),
                 Fillet { Radius: var radius, Trim: var trim, ArcExtension: var extension } => Calls.Many(() => Curve.CreateFilletCurves(
-                    subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point, radius, trim.Join, trim.Trim, extension, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
+                    subject.First.Curve, subject.First.Point, subject.Second.Curve, subject.Second.Point,
+                        radius, trim.Join, trim.Trim, extension, conditions.Tolerances.Absolute, conditions.Tolerances.Angle)),
                 Chamfer chamfer when chamfer.First is not (> 0d and < double.PositiveInfinity) || chamfer.Second is not (> 0d and < double.PositiveInfinity) =>
                     IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.OutOfRange, chamfer)),
                 Chamfer { First: var first, Second: var second, Trim: var trim } =>
@@ -110,11 +120,11 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
                      let ends = (from left in Seq(CurveEnd.Start, CurveEnd.End)
                                  from right in Seq(CurveEnd.Start, CurveEnd.End)
                                  select (Ending: left, Starting: right))
-                         .MinBy(row => Tip(pair.Ending, row.Ending).DistanceTo(Tip(pair.Starting, row.Starting)))
+                         .MinBy(row => CornerTrim.Tip(pair.Ending, row.Ending).DistanceTo(CornerTrim.Tip(pair.Starting, row.Starting)))
                      from ending in Scopes.Acquired(Calls.Of(() => pair.Ending.Trim(ends.Ending, first)))
                      from starting in Scopes.Acquired(Calls.Of(() => pair.Starting.Trim(ends.Starting, second)))
-                     from line in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(Tip(ending, ends.Ending), Tip(starting, ends.Starting))))
-                     from made in trim.Finished(conditions, ending, line, starting)
+                     from made in trim.Chamfer(conditions, new(),
+                         [(ending, ends.Ending is CurveEnd.Start ? CurveEnd.End : CurveEnd.Start), (starting, ends.Starting)])
                      select made).Bracket(),
                 Arcs arcs => Between(arcs.LengthRatio, Curve.CreateArcBlend),
                 ArcLineArc blend => Between(blend.Radius, Curve.CreateArcLineArcBlend),
@@ -125,13 +135,12 @@ public closed record CurveJoint : IOperation<(CurvePick First, CurvePick Second)
                      select Seq(first, second)).BracketFail(),
                 TangentCircle { Third: var third } =>
                     from circle in IO.lift(() => third.Match(
-                        Some: pick => Circle.TryFitCircleTTT(subject.First.Curve, subject.Second.Curve, pick.Curve, subject.First.Parameter, subject.Second.Parameter, pick.Parameter),
+                        Some: pick
+                            => Circle.TryFitCircleTTT(subject.First.Curve, subject.Second.Curve, pick.Curve, subject.First.Parameter, subject.Second.Parameter, pick.Parameter),
                         None: () => Circle.TryFitCircleTT(subject.First.Curve, subject.Second.Curve, subject.First.Parameter, subject.Second.Parameter)))
                     from valid in IO.lift(Fault.Unless(circle.IsValid, RhinoReason.Declined, circle))
                     from arc in Calls.Many<Curve>(() => [new ArcCurve(circle)])
                     select arc,
             }).Map(static curves => new Shapes<Curve>(curves)));
     }
-
-    private static Point3d Tip(Curve curve, CurveEnd end) => end is CurveEnd.Start ? curve.PointAtStart : curve.PointAtEnd;
 }

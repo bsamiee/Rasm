@@ -94,7 +94,7 @@ public sealed class SkinBody {
 
     internal SkinBody(Skin host, Assembly assembly, SkinDefinition definition, SkinMembers members) {
         (_assembly, _definition, _members) = (assembly, definition, members);
-        ApplicationName = definition.ApplicationName.IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? string.Empty);
+        ApplicationName = definition.ApplicationName.IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? assembly.ManifestModule.Name);
         _ = Session.Run(
                 Telemetry.Bind(host, assembly, [])
                 >> HostEvent.Of<EventHandler, EventArgs>(static handler => RhinoApp.Closing += handler, static handler => RhinoApp.Closing -= handler, static deliver => (_, args) => deliver(args))
@@ -169,8 +169,7 @@ public sealed class SkinBody {
            from shown in IO.lift(window.Show)
            select (window, content);
 
-    private static IO<Unit> Detached(Window window)
-        => IO.lift(() => ignore(window.Content = null)).Ensuring(IO.lift(window.Dispose));
+    private static IO<Unit> Detached(Window window) => IO.lift(() => ignore(window.Content = null)).Ensuring(IO.lift(window.Dispose));
 
     // --- [HELP]
 

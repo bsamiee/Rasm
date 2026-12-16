@@ -23,7 +23,8 @@ public sealed class MenuElementsTests {
         XDocument document = RuiDocument.Of(typeof(MenuElementsTests).Assembly, new RuiFile { Extensions = [extension] }, []).ThrowIfFail();
 
         XElement[] rows = [.. document.Descendants("menu_item")];
-        Assert.Equal(["Open", "separator", "Close"], rows.Select(static row => row.Attribute("item_type")?.Value ?? row.Element("text")?.Element("locale_1033")?.Value));
+        Assert.Equal(["Open", "separator", "Close"],
+            rows.Select(static row => row.Attribute("item_type")?.Value ?? row.Element("text")?.Element("locale_1033")?.Value), StringComparer.Ordinal);
         Assert.All(rows, static row => Assert.Equal("Tools::File", row.Attribute("ExtendRhinoMenu")?.Value));
     }
 
@@ -60,7 +61,7 @@ public sealed class MenuElementsTests {
         Property<Placement, bool> centered = Property.Of(static (Placement state) => state.Centered);
         CommandDefinition registered = new("Place", new CommandInput.Document(static _ => unitIO));
         CommandDefinition previous = registered with {
-            Input = registered.Input with { Properties = CommandProperties.Of(Some(new Placement(DayOfWeek.Friday, false)), centered) },
+            Input = registered.Input with { Properties = CommandProperties.Of(Some(new Placement(DayOfWeek.Friday, Centered: false)), centered) },
         };
         CommandItem<Macro>.Run place = new("Center", Macro.Of(previous, MacroStep.Of(centered, value: true)));
         RuiFile file = new() { Menus = [new("Placement", [[place]])] };

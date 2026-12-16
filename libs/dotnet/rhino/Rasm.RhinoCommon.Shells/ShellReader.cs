@@ -45,7 +45,8 @@ internal static class ShellReader {
                 .OfType<INamedTypeSymbol>().ToImmutableArray() switch {
                     { IsEmpty: true } => default,
                     var types => types.SelectMany(static type => type.GetMembers().OfType<IMethodSymbol>())
-                        .Where(static method => method is { MethodKind: MethodKind.Ordinary, IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsVoid: false })
+                        .Where(static method
+                            => method is { MethodKind: MethodKind.Ordinary, IsStatic: true, DeclaredAccessibility: Accessibility.Public, Arity: 1, ReturnsVoid: false })
                         .ToImmutableArray(),
                 }, StringComparer.Ordinal);
         ImmutableArray<INamedTypeSymbol> types = [.. Declared(compilation.Assembly.GlobalNamespace, token)];
@@ -58,15 +59,12 @@ internal static class ShellReader {
                where Satisfies(compilation, method.TypeParameters[0], type)
                select (type, method.Construct(type), binding.Exposed ?? type.Name + binding.Suffix, binding.Exposed is not null),
         ];
-        ImmutableArray<IGrouping<ITypeSymbol, IMethodSymbol>> groups = [
+        ImmutableArray<(ITypeSymbol Element, string Name, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> Calls)> sets = [
             .. owners.Where(owner => !methods[owner].IsDefaultOrEmpty).SelectMany(owner => methods[owner])
                 .Where(static method => method.Parameters.IsEmpty)
-                .GroupBy<IMethodSymbol, ITypeSymbol>(static method => method.ReturnType, SymbolEqualityComparer.Default),
-        ];
-        ImmutableArray<(ITypeSymbol Element, string Name, ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> Calls)> sets = [
-            .. groups.Select((group, index) => (group.Key, groups.Where(other => string.Equals(other.Key.Name, group.Key.Name, StringComparison.Ordinal)).Take(2).Count() is 1
-                ? group.Key.Name : group.Key.Name + index.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                Calls(compilation, types, [.. group], token))),
+                .GroupBy<IMethodSymbol, ITypeSymbol>(static method => method.ReturnType, SymbolEqualityComparer.Default)
+                .Select((group, index) => (group.Key, group.Key.Name + "_" + index.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    Calls(compilation, types, [.. group], token))),
         ];
         ImmutableHashSet<INamedTypeSymbol> unreachable = entries.Select(static row => row.Definition)
             .Concat(sets.SelectMany(static set => set.Calls.Select(static call => call.Type)))
@@ -141,7 +139,8 @@ internal static class ShellReader {
     private static ITypeSymbol Substitute(Compilation compilation, ITypeSymbol type, ITypeParameterSymbol parameter, ITypeSymbol argument)
         => type switch {
             ITypeParameterSymbol held when SymbolEqualityComparer.Default.Equals(held, parameter) => argument,
-            INamedTypeSymbol { IsGenericType: true } named => named.ConstructedFrom.Construct([.. named.TypeArguments.Select(held => Substitute(compilation, held, parameter, argument))]),
+            INamedTypeSymbol { IsGenericType: true } named
+                => named.ConstructedFrom.Construct([.. named.TypeArguments.Select(held => Substitute(compilation, held, parameter, argument))]),
             IArrayTypeSymbol array => compilation.CreateArrayTypeSymbol(Substitute(compilation, array.ElementType, parameter, argument), array.Rank),
             _ => type,
         };

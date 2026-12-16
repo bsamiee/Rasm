@@ -15,8 +15,8 @@ __asm__(R"(
 .text
 .p2align 2
 counted_\function:
-    adrp x16, _rasm_bench_\event@GOTPAGE
-    ldr x16, [x16, _rasm_bench_\event@GOTPAGEOFF]
+    adrp x16, _bench_\event@GOTPAGE
+    ldr x16, [x16, _bench_\event@GOTPAGEOFF]
     mov x17, #1
     stadd x17, [x16]
     b _\function

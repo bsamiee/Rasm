@@ -3,6 +3,7 @@
 #include <magic_enum/magic_enum.hpp>
 
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -18,11 +19,13 @@
 #include <vector>
 
 #include "data/handles/slot_map.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/callbacks.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/values/retirement.hpp"
 #include "rhino/viewport/drawings.h"
 #include "rhino/viewport/pipelines.h"
 #include "rhino/viewport/realtime.h"
@@ -126,6 +129,18 @@ struct Pipeline final : values::Protected_region::Retire_node {
     rhino_pipeline_stage_flags observed;
 };
 
+class Frame_start final : public CRhinoDisplayConduit, public values::Protected_region::Retire_node {
+public:
+    explicit Frame_start(rhino_frame_start_callbacks callbacks);
+
+    ~Frame_start() override;
+
+    auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool& terminate) -> bool override;
+
+    values::Registration<rhino_frame_start_callbacks> registration;
+    std::atomic_bool live{true};
+};
+
 // --- [REALTIME_MODES]
 
 class Realtime_engine;
@@ -171,23 +186,29 @@ struct Settings {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct Displays {
-    static constexpr std::uint32_t pool_count{4U};
+    static constexpr std::uint32_t pool_count{5U};
 
     explicit Displays(std::uint32_t first_pool) noexcept
-        : drawings{first_pool}, pipelines{first_pool + 1U}, modes{first_pool + 2U}, settings{first_pool + 3U} {}
+        : drawings{first_pool}, pipelines{first_pool + 1U}, modes{first_pool + 2U}, settings{first_pool + 3U}, frame_starts{first_pool + 4U} {}
 
     auto release(rhino_handle handle) noexcept -> std::expected<void, values::Rhino_error> {
         const auto retire = [](std::shared_ptr<values::Protected_region::Retire_node> held) static noexcept { values::Protected_region::end(std::move(held)); };
-        return handle.pool == drawings.serial()    ? drawings.remove(handle)
-               : handle.pool == pipelines.serial() ? pipelines.take(handle).transform(retire)
-               : handle.pool == modes.serial()     ? modes.take(handle).transform(retire)
-                                                   : settings.take(handle).and_then([](const std::unique_ptr<Settings>& held) static noexcept { return held->restore(); });
+        const auto end_frame_start = [&](std::shared_ptr<Frame_start> held) {
+            held->live.store(false, std::memory_order_release);
+            retire(std::move(held));
+        };
+        return handle.pool == drawings.serial()     ? drawings.remove(handle)
+               : handle.pool == pipelines.serial()  ? pipelines.take(handle).transform(retire)
+               : handle.pool == modes.serial()      ? modes.take(handle).transform(retire)
+               : handle.pool == frame_starts.serial() ? frame_starts.take(handle).transform(end_frame_start)
+                                                      : settings.take(handle).and_then([](const std::unique_ptr<Settings>& held) static noexcept { return held->restore(); });
     }
 
     data::handles::Slot_map<Drawing, rhino_handle, values::Rhino_error> drawings;
     data::handles::Slot_map<std::shared_ptr<Pipeline>, rhino_handle, values::Rhino_error> pipelines;
     data::handles::Slot_map<std::shared_ptr<Realtime_mode>, rhino_handle, values::Rhino_error> modes;
     data::handles::Slot_map<std::unique_ptr<Settings>, rhino_handle, values::Rhino_error> settings;
+    data::handles::Slot_map<std::shared_ptr<Frame_start>, rhino_handle, values::Rhino_error> frame_starts;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -237,6 +258,8 @@ auto draw_framed(Displays& displays, CRhinoDisplayPipeline& pipeline, rhino_hand
 // --- [PIPELINES]
 
 auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
+
+auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error>;
 
 // --- [REALTIME_MODES]
 

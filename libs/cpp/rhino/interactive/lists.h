@@ -3,8 +3,11 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -84,23 +87,11 @@ typedef enum rhino_scale_curve_kind : uint32_t {
 
 // --- [FORMATS]
 
-typedef enum rhino_format_kind : uint32_t {
-    rhino_format_kind_length,
-    rhino_format_kind_angle,
-    rhino_format_kind_number,
-    rhino_format_kind_split,
-    rhino_format_kind_item
-} rhino_format_kind;
+typedef enum rhino_format_kind : uint32_t { rhino_format_kind_length, rhino_format_kind_angle, rhino_format_kind_number, rhino_format_kind_split, rhino_format_kind_item } rhino_format_kind;
 
 // --- [MOTIONS]
 
-typedef enum rhino_motion_kind : uint32_t {
-    rhino_motion_kind_translate,
-    rhino_motion_kind_rotate,
-    rhino_motion_kind_scale,
-    rhino_motion_kind_along,
-    rhino_motion_kind_outward
-} rhino_motion_kind;
+typedef enum rhino_motion_kind : uint32_t { rhino_motion_kind_translate, rhino_motion_kind_rotate, rhino_motion_kind_scale, rhino_motion_kind_along, rhino_motion_kind_outward } rhino_motion_kind;
 
 typedef enum __attribute__((flag_enum)) rhino_rail_flags : uint32_t { rhino_rail_flags_none = 0U, rhino_rail_flags_by_length = 1U << 0U } rhino_rail_flags;
 
@@ -184,7 +175,12 @@ typedef enum rhino_style_state : uint32_t {
     rhino_style_state_faulted
 } rhino_style_state;
 
-typedef enum __attribute__((flag_enum)) rhino_style_flags : uint32_t { rhino_style_flags_none = 0U, rhino_style_flags_uppercase = 1U << 0U, rhino_style_flags_taper = 1U << 1U, rhino_style_flags_add = 1U << 2U } rhino_style_flags;
+typedef enum __attribute__((flag_enum)) rhino_style_flags : uint32_t {
+    rhino_style_flags_none = 0U,
+    rhino_style_flags_uppercase = 1U << 0U,
+    rhino_style_flags_taper = 1U << 1U,
+    rhino_style_flags_add = 1U << 2U
+} rhino_style_flags;
 
 typedef enum rhino_easing : uint32_t {
     rhino_easing_bezier,
@@ -241,11 +237,7 @@ typedef enum __attribute__((flag_enum)) rhino_shape_flags : uint32_t {
     rhino_shape_flags_normal_backward = 1U << 2U
 } rhino_shape_flags;
 
-typedef enum __attribute__((flag_enum)) rhino_path_flags : uint32_t {
-    rhino_path_flags_none = 0U,
-    rhino_path_flags_interpolated = 1U << 0U,
-    rhino_path_flags_closed = 1U << 1U
-} rhino_path_flags;
+typedef enum __attribute__((flag_enum)) rhino_path_flags : uint32_t { rhino_path_flags_none = 0U, rhino_path_flags_interpolated = 1U << 0U, rhino_path_flags_closed = 1U << 1U } rhino_path_flags;
 
 // --- [POOLS]
 
@@ -692,6 +684,17 @@ typedef struct rhino_inset {
     rhino_place center;
     rhino_scalar zoom;
     rhino_scalar radius;
+    rhino_range places;
+    rhino_range edge;
+    rhino_scalar minimum;
+    rhino_uuid viewport;
+    rhino_uuid mode;
+    rhino_range objects;
+    rhino_range section;
+    rhino_vector2d sample;
+    const void* _Nullable texture;
+    rhino_handle image;
+    uint32_t reserved;
 } rhino_inset;
 
 typedef union rhino_primitive_data {

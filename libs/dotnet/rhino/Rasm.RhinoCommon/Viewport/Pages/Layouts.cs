@@ -75,12 +75,11 @@ public static class Layouts {
                 from named in IO.lift(() => ignore(copy.PageName = name))
                 select copy),
             LayoutSource.Imported { File: var file, Page: var page, Name: var name } => Found(doc, name,
-                from before in IO.lift(() => toHashSet(doc.Views.GetPageViews().Select(static held => held.RuntimeSerialNumber)))
-                from added in (Calls.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
-                    >> IO.lift(() => Conversions.Required(Find(doc, name), subject: name)))
+                IO.lift(() => toHashSet(doc.Views.GetPageViews().Select(static held => held.RuntimeSerialNumber))).Bind(before =>
+                    (Calls.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
+                        >> IO.lift(() => Conversions.Required(Find(doc, name), subject: name)))
                     | @catch(error => IO.lift(() => toSeq(doc.Views.GetPageViews()).Filter(held => !before.Contains(held.RuntimeSerialNumber)).Iter(static stray => stray.Close()))
-                        >> IO.fail<RhinoPageView>(error))
-                select added),
+                        >> IO.fail<RhinoPageView>(error)))),
         };
 
     public static IO<Option<Sheet>> SheetOf(RhinoDoc doc, RhinoPageView page, Seq<SheetSize> sizes)
@@ -109,7 +108,8 @@ public static class Layouts {
     private static IO<RhinoPageView> Found(RhinoDoc doc, LayoutName name, IO<RhinoPageView> made)
         => IO.lift(() => Find(doc, name)).Bind(found => found.Match(Some: IO.pure, None: () => made));
 
-    private static Option<RhinoPageView> Find(RhinoDoc doc, LayoutName name) => Optional(doc.Views.GetPageViews().Where(page => name == page.PageName).MinBy(static page => page.PageNumber));
+    private static Option<RhinoPageView> Find(RhinoDoc doc, LayoutName name)
+        => Optional(doc.Views.GetPageViews().Where(page => name == page.PageName).MinBy(static page => page.PageNumber));
 
     // --- [GROUPS]
 
@@ -164,9 +164,9 @@ public static class Layouts {
                          select index).Bracket());
 
     private static IO<ObjectAttributes> Attributed(RhinoDoc doc, int layer, Option<double> weight)
-        => use(doc.CreateDefaultAttributes).Bind((ObjectAttributes held) => EditStage.InPlace<ObjectAttributes>().Apply(held,
+        => use(doc.CreateDefaultAttributes).Bind(held => EditStage.InPlace<ObjectAttributes>().Apply(held,
             Seq(Step.Set<ObjectAttributes, int>(static value => value.LayerIndex, static (value, index) => value.LayerIndex = index, layer))
-            + weight.ToSeq().Bind(static (double stroke) => Seq(
+            + weight.ToSeq().Bind(static stroke => Seq(
                 Step.Set<ObjectAttributes, ObjectPlotWeightSource>(static value => value.PlotWeightSource, static (value, source) => value.PlotWeightSource = source, ObjectPlotWeightSource.PlotWeightFromObject),
                 Step.Set<ObjectAttributes, double>(static value => value.PlotWeight, static (value, plotted) => value.PlotWeight = plotted, stroke)))));
 
@@ -182,6 +182,5 @@ public static class Layouts {
                     Step.Set<TextEntity, double>(static held => held.TextHeight, static (held, size) => held.TextHeight = size, height)]))
                 .Map<(GeometryBase, Option<double>)>(static entity => (entity, None)));
 
-    private static Point3d Placed(LengthUnit units, (UnitsNet.Length X, UnitsNet.Length Y) point)
-        => new(Quantities.As(point.X, units), Quantities.As(point.Y, units), 0d);
+    private static Point3d Placed(LengthUnit units, (UnitsNet.Length X, UnitsNet.Length Y) point) => new(Quantities.As(point.X, units), Quantities.As(point.Y, units), 0d);
 }

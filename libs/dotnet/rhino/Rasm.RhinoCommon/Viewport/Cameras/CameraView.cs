@@ -23,8 +23,7 @@ public readonly record struct FrustumWindow(double Left, double Right, double Bo
             ? new FrustumWindow(left, right, bottom, top, near, far)
             : Fault.Of(RhinoReason.Invalid, camera.FrustumAspect);
 
-    internal Fin<Unit> Write(ViewportInfo camera)
-        => Fault.Unless(camera.SetFrustum(Left, Right, Bottom, Top, Near, Far), RhinoReason.Declined, this);
+    internal Fin<Unit> Write(ViewportInfo camera) => Fault.Unless(camera.SetFrustum(Left, Right, Bottom, Top, Near, Far), RhinoReason.Declined, this);
 }
 
 public sealed record FocalBlur(ViewInfoFocalBlurModes Mode, double Distance, double Aperture, double Jitter, uint Samples) {
@@ -135,8 +134,7 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
 
     // --- [VIEWPORTS]
 
-    public IO<T> Within<T>(RhinoDoc doc, ViewportTarget target, IO<T> body)
-        => IO.env.Bind(scope => Viewports.With(doc, target, row => Within(row, Projected, body.Scoped(scope))));
+    public IO<T> Within<T>(RhinoDoc doc, ViewportTarget target, IO<T> body) => IO.env.Bind(scope => Viewports.With(doc, target, row => Within(row, Projected, body.Scoped(scope))));
 
     internal static IO<T> Within<T>(ViewportRef row, Func<ViewportInfo, Fin<Unit>> project, IO<T> body)
         => (from held in use(IO.lift(() => new ViewportInfo(row.Viewport)).OnMainThread)

@@ -16,8 +16,7 @@ internal static class ModeStore {
 
     // --- [READS]
 
-    internal static IO<ModeTable> Keys(Guid id)
-        => Native.Available ? NativeKeys(id) : DisplayModes.With(id, static mode => Scoped(file => Exported(mode, file))).OnMainThread;
+    internal static IO<ModeTable> Keys(Guid id) => Native.Available ? NativeKeys(id) : DisplayModes.With(id, static mode => Scoped(file => Exported(mode, file))).OnMainThread;
 
     internal static IO<ModeTable> Basis(Guid id)
         => Native.Available
@@ -54,8 +53,7 @@ internal static class ModeStore {
     private static IO<Guid> Copy(Guid id, string name)
         => IO.lift(() => Conversions.Present(DisplayModeDescription.CopyDisplayMode(id, name)).ToFin(Fault.Of(RhinoReason.Declined, id)));
 
-    internal static IO<Unit> Delete(Guid id)
-        => IO.lift(() => Fault.Unless(DisplayModeDescription.DeleteDisplayMode(id), RhinoReason.Declined, id)).OnMainThread;
+    internal static IO<Unit> Delete(Guid id) => IO.lift(() => Fault.Unless(DisplayModeDescription.DeleteDisplayMode(id), RhinoReason.Declined, id)).OnMainThread;
 
     // --- [UPDATES]
 
@@ -74,13 +72,12 @@ internal static class ModeStore {
         };
 
     private static IO<ModeTable> Patched(Guid id, ModeTable before, Seq<Step<DisplayModeDescription>> steps, ModePatch patch)
-        => from pipeline in Pipeline(id)
-           from after in (from written in Written(id, before, steps, patch)
-                          from reset in when(written != before, Reset(id, pipeline)).As()
-                          select written)
+        => Pipeline(id).Bind(pipeline =>
+               (from written in Written(id, before, steps, patch)
+                from reset in when(written != before, Reset(id, pipeline)).As()
+                select written)
                .Catch(error => (WriteRows(id, before) >> Reset(id, pipeline)).MapFail(failed => Error.Many(Seq(error, failed)))
-                   >> IO.fail<ModeTable>(error)).As().Uninterrupted
-           select after;
+                   >> IO.fail<ModeTable>(error)).As().Uninterrupted);
 
     internal static IO<Guid> Temporary(DisplayModeDefinition mode, ModePatch patch)
         => Native.Available

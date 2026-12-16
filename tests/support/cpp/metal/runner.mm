@@ -56,13 +56,19 @@ constexpr double timed_ticks = 1000.0;
 
 constexpr std::array gpu_metrics{
     Metric{.name = "*_ns", .unit = Unit::nanoseconds},
-    Metric{.name = "*_bytes", .budget = Budget::ceiling, .unit = Unit::bytes},
-    Metric{.name = "pipeline_*_instructions", .budget = Budget::instructions},
-    Metric{.name = "residency_allocations", .budget = Budget::ceiling},
+    Metric{.name = "gpu_allocated_bytes", .budget = Budget::zero_tolerance, .sampling = Sampling::exact, .unit = Unit::bytes},
+    Metric{.name = "gpu_passes", .budget = Budget::ceiling, .sampling = Sampling::exact},
+    Metric{.name = "gpu_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
+    Metric{.name = "pipeline_binary_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
+    Metric{.name = "threadgroup_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
+    Metric{.name = "tile_bytes", .budget = Budget::ceiling, .sampling = Sampling::exact, .unit = Unit::bytes},
+    Metric{.name = "resource_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
+    Metric{.name = "residency_bytes", .sampling = Sampling::context, .unit = Unit::bytes},
+    Metric{.name = "residency_allocations", .sampling = Sampling::context},
     Metric{.name = "max_threads_per_threadgroup", .polarity = Polarity::higher, .sampling = Sampling::context},
     Metric{.name = "simd_width", .polarity = Polarity::higher, .sampling = Sampling::context},
     Metric{.name = "occupancy_ratio", .polarity = Polarity::higher, .sampling = Sampling::context},
-    Metric{.name = "mpix_per_sec", .polarity = Polarity::higher, .unit = Unit::megapixels_per_second}
+    Metric{.name = "mpix_per_sec", .polarity = Polarity::higher, .sampling = Sampling::context, .unit = Unit::megapixels_per_second}
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -162,8 +168,8 @@ struct Gpu_session {
         state.counters["cpu_wait_ns"] = benchmark::Counter{totals.cpu_wait_ns / frames_divisor};
         state.counters["gpu_stall_ns"] = benchmark::Counter{totals.gpu_stall_ns / submissions_divisor};
         state.counters["gpu_allocated_bytes"] = benchmark::Counter{static_cast<double>(gpu_allocated_bytes)};
+        state.counters["gpu_passes"] = benchmark::Counter{static_cast<double>(frames_.front().size())};
         state.counters["resource_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.resource_bytes + pipeline_.allocated_bytes)};
-        state.counters["residency_ns"] = benchmark::Counter{res_metrics.residency_ns};
         state.counters["residency_bytes"] = benchmark::Counter{static_cast<double>(res_metrics.residency_bytes)};
         state.counters["residency_allocations"] = benchmark::Counter{static_cast<double>(res_metrics.allocation_count)};
         state.counters["max_threads_per_threadgroup"] = benchmark::Counter{static_cast<double>(pipeline_.max_threads_per_threadgroup)};
@@ -172,31 +178,10 @@ struct Gpu_session {
         state.counters["threadgroup_bytes"] = benchmark::Counter{static_cast<double>(pipeline_.threadgroup_bytes)};
         state.counters["tile_bytes"] = benchmark::Counter{static_cast<double>(pipeline_.tile_bytes)};
         state.counters["pipeline_binary_bytes"] = benchmark::Counter{static_cast<double>(pipeline_.binary_bytes)};
-        state.counters["pipeline_code_bytes"] = benchmark::Counter{static_cast<double>(pipeline_.code_bytes)};
-        state.counters["pipeline_archive_bytes"] = benchmark::Counter{static_cast<double>(pipeline_.archive_bytes)};
-        state.counters["pipeline_air_instructions"] = benchmark::Counter{static_cast<double>(pipeline_.air.total)};
-        state.counters["pipeline_alu_instructions"] = benchmark::Counter{static_cast<double>(pipeline_.air.alu)};
-        state.counters["pipeline_texture_instructions"] = benchmark::Counter{static_cast<double>(pipeline_.air.texture)};
-        state.counters["pipeline_memory_instructions"] = benchmark::Counter{static_cast<double>(pipeline_.air.memory)};
         std::ranges::for_each(totals.spans, [&, kind = workload_.mode == Commit_mode::pass_timestamps ? "pass" : "stage"](const auto& span) {
             state.counters[std::format("{}_{}_ns", kind, span.first)] = benchmark::Counter{span.second / frames_divisor};
         });
-        const std::array writers{
-            Metric_writer{
-                .amount = workload_.pixels,
-                .record =
-                    +[](benchmark::State& measured, std::size_t pixels) {
-                        measured.counters["mpix_per_sec"] = benchmark::Counter{static_cast<double>(measured.iterations()) * static_cast<double>(pixels) / 1.0e6, benchmark::Counter::kIsRate};
-                    }
-            },
-            Metric_writer{
-                .amount = workload_.bytes, .record = +[](benchmark::State& measured, std::size_t bytes) { measured.SetBytesProcessed(measured.iterations() * static_cast<std::int64_t>(bytes)); }
-            },
-            Metric_writer{.amount = workload_.complexity, .record = +[](benchmark::State& measured, std::size_t complexity) {
-                              measured.SetComplexityN(static_cast<benchmark::ComplexityN>(complexity));
-                          }}
-        };
-        std::ranges::for_each(writers | std::views::filter([](Metric_writer row) { return row.amount > 0U; }), [&state](Metric_writer row) { row.record(state, row.amount); });
+        record_throughput(state, workload_.pixels, workload_.bytes, workload_.complexity);
     }
 
     auto measure(benchmark::State& state, std::invocable<const Compute_harness&, const std::variant<id<MTLBuffer>, id<MTLTexture>>&> auto&& read_digest) -> void {
@@ -346,11 +331,33 @@ auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, std:
     registered.ArgNames(names)->UseManualTime()->Unit(benchmark::kMicrosecond)->Complexity(benchmark::oN);
 }
 
+auto record_throughput(benchmark::State& state, std::size_t pixels, std::size_t bytes, std::size_t complexity) -> void {
+    const std::array writers{
+        Metric_writer{
+            .amount = pixels,
+            .record =
+                +[](benchmark::State& measured, std::size_t count) {
+                    measured.counters["mpix_per_sec"] = benchmark::Counter{static_cast<double>(measured.iterations()) * static_cast<double>(count) / 1.0e6, benchmark::Counter::kIsRate};
+                }
+        },
+        Metric_writer{
+            .amount = bytes,
+            .record =
+                +[](benchmark::State& measured, std::size_t count) {
+                    measured.counters["gpu_bytes"] = benchmark::Counter{static_cast<double>(count)};
+                    measured.SetBytesProcessed(measured.iterations() * static_cast<std::int64_t>(count));
+                }
+        },
+        Metric_writer{.amount = complexity, .record = +[](benchmark::State& measured, std::size_t count) { measured.SetComplexityN(static_cast<benchmark::ComplexityN>(count)); }}
+    };
+    std::ranges::for_each(writers | std::views::filter([](Metric_writer row) { return row.amount > 0U; }), [&state](Metric_writer row) { row.record(state, row.amount); });
+}
+
 auto measure_frames(benchmark::State& state, Bench_context& context, const Gpu_workload& workload) -> std::expected<void, std::string> {
     const auto& harness = context.harness;
     const auto& output = workload.output;
     return test::metal::collected(workload.frames | std::views::transform([&](const auto& frame) { return harness.compile(frame); })).transform_error(described).and_then([&](const auto& compiled) {
-        return harness.residency_scope(compiled, context.clock).transform_error(described).and_then([&](test::metal::Residency_scope residency) {
+        return harness.residency_scope(compiled).transform_error(described).and_then([&](test::metal::Residency_scope residency) {
             const auto reference = [&](const auto& frame) {
                 return test::metal::collected(frame | std::views::transform([&](const auto& command) {
                     return harness.commit(std::span{&command, 1U}, residency).and_then([](const test::metal::Gpu_commit& made) { return made.wait(); });
@@ -377,14 +384,18 @@ auto record_gpu_context() -> void {
         const io_service_t accelerator = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AGXAccelerator"));
         const auto cores = registry_number(accelerator, CFSTR("gpu-core-count"));
         IOObjectRelease(accelerator);
-        const auto name = std::format("{}", gpu.name.UTF8String);
+        const auto name = gpu.name.UTF8String;
+        const auto architecture = gpu.architecture.name.UTF8String;
         const auto counter = [sets = gpu.counterSets](MTLCommonCounterSet target) {
             return std::ranges::any_of(std::views::indices(sets.count), [=](NSUInteger index) { return [sets[index].name isEqualToString:target]; });
         };
         const auto sampling = [gpu](MTLCounterSamplingPoint point) { return static_cast<bool>([gpu supportsCounterSampling:point]); };
         return std::vector<Context_entry>{
-            {.key = "gpu", .value = cores ? std::format("{} {}-core", name, *cores) : name},
-            {.key = "gpu_arch", .value = gpu.architecture.name.UTF8String},
+            {.key = "gpu",
+                .value = name == nullptr ? std::string{}
+                         : cores         ? std::format("{} {}-core", name, *cores)
+                                         : std::string{name}},
+            {.key = "gpu_arch", .value = architecture == nullptr ? std::string{} : std::string{architecture}},
             {.key = "gpu_max_working_set_bytes", .value = std::to_string(gpu.recommendedMaxWorkingSetSize)},
             {.key = "gpu_max_threadgroup_bytes", .value = std::to_string(gpu.maxThreadgroupMemoryLength)},
             {.key = "gpu_timestamp_hz", .value = std::to_string([gpu queryTimestampFrequency])},

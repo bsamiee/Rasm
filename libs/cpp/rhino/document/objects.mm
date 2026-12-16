@@ -19,13 +19,17 @@
 #include <vector>
 
 #include "rhino/document/holds.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
+
+extern "C" auto clipping_drawing(const ON_InstanceDefinition& definition) -> bool asm("__ZN25CRhinoClippingDrawingTags9IsDrawingERK21ON_InstanceDefinition");
 
 namespace rhino::document {
 
@@ -399,6 +403,16 @@ extern "C" rhino_status rhino_default_override_remove(rhino_archive staged, rhin
         values::receiver_of(edited));
 }
 
+extern "C" rhino_status rhino_definition_clipping_drawing_read(uint32_t document, rhino_uuid id, bool* drawing) noexcept {
+    return values::boundary(values::borrowed(drawing), [=] {
+        return document_at(document).and_then([id](const CRhinoDoc& found) {
+            const auto& definitions = found.m_instance_definition_table;
+            const int index = definitions.FindInstanceDefinition(std::bit_cast<ON_UUID>(id), false);
+            return values::present(index >= 0 ? definitions[index] : nullptr, values::Rhino_error::missing).transform(clipping_drawing);
+        });
+    });
+}
+
 extern "C" rhino_status rhino_decal_edit_apply(rhino_archive staged, const rhino_decal_edit* edit, uint32_t* crc, rhino_rows edited) noexcept {
     return values::boundary(
         values::borrowed(crc),
@@ -507,11 +521,11 @@ extern "C" rhino_status rhino_grips_drag(const rhino_grip_drag* drag) noexcept {
         values::borrowed(drag));
 }
 
-extern "C" rhino_status rhino_cage_grip_read(rhino_object object, int32_t along_r, int32_t along_s, int32_t along_t, int32_t* grip) noexcept {
+extern "C" rhino_status rhino_cage_grip_read(rhino_object object, int32_t r, int32_t s, int32_t t, int32_t* grip) noexcept {
     return values::boundary(values::borrowed(grip), [=] {
         return values::require_main_thread()
             .and_then([&object] { return grips_of(object); })
-            .and_then([=](const CRhinoObjectGrips& grips) { return values::present(grips.NurbsCageGrip(along_r, along_s, along_t), values::Rhino_error::missing); })
+            .and_then([=](const CRhinoObjectGrips& grips) { return values::present(grips.NurbsCageGrip(r, s, t), values::Rhino_error::missing); })
             .transform([](const CRhinoGripObject& found) static { return found.m_grip_index; });
     });
 }

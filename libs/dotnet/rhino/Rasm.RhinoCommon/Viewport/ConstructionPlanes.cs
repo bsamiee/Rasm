@@ -48,7 +48,9 @@ public sealed class ConstructionPlanes : NamedTable {
 
     public override IO<Seq<NamedEntry>> Entries(File3dm file) => IO.lift(() => Conversions.Rows(file.AllNamedConstructionPlanes).Map(Entry).Strict());
 
-    protected override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name) => Reversible(doc, entry, name, Renamed);
+    protected override IO<NamedWrite> Rename(RhinoDoc doc, NamedEntry entry, StateName name)
+        => Reversible(doc, entry, name, static (document, from, to) => Found(document, from).Bind(plane =>
+            IO.lift(() => { plane.Name = to; }) >> Put(document, to, plane) >> unless(Table.Comparer.Equals(from, to), Put(document, from, None)).As()));
 
     protected override IO<Unit> Rename(File3dm file, NamedEntry entry, StateName name)
         => Row(file, entry.Name).Bind(plane =>
@@ -91,9 +93,6 @@ public sealed class ConstructionPlanes : NamedTable {
 
     private static IO<Option<ConstructionPlane>> Stored(RhinoDoc doc, string name)
         => IO.lift(() => Conversions.Present(doc.NamedConstructionPlanes.Find(name)).Map(index => doc.NamedConstructionPlanes[index]));
-
-    private static IO<Unit> Renamed(RhinoDoc doc, string from, string to)
-        => Found(doc, from).Bind(plane => IO.lift(() => { plane.Name = to; }) >> Put(doc, to, plane) >> unless(Table.Comparer.Equals(from, to), Put(doc, from, None)).As());
 
     private static IO<Unit> Put(RhinoDoc doc, string name, Option<ConstructionPlane> row)
         => row.Match(

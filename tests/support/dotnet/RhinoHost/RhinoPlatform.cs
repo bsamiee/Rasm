@@ -51,7 +51,7 @@ internal sealed class RhinoFaults {
 }
 
 internal sealed class RhinoStartup {
-    private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource<Unit> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private enum State { Starting, Permitted, Denied, Waiting, Licensed }
 
     private readonly Lock _gate = new();
@@ -64,7 +64,7 @@ internal sealed class RhinoStartup {
             Transition(_state switch {
                 State.Permitted => State.Licensed,
                 State.Starting when RhinoApp.CanSave => State.Licensed,
-                _ => State.Waiting,
+                State.Starting or State.Denied or State.Waiting or State.Licensed => State.Waiting,
             });
     }
 
@@ -82,7 +82,7 @@ internal sealed class RhinoStartup {
         _ = (_state, next) switch {
             (State.Licensed, State.Waiting) => IO.lift(static () => RhinoFaults.Current.Reported(nameof(RhinoApp.LicenseStateChanged),
                 new InvalidOperationException("Rhino no longer permits licensed operations."))).Run(),
-            (_, State.Licensed) => ignore(_completion.TrySetResult()),
+            (_, State.Licensed) => ignore(_completion.TrySetResult(unit)),
             _ => unit,
         };
         _state = next;
@@ -90,8 +90,8 @@ internal sealed class RhinoStartup {
 
     internal bool Failed(Exception error) => _completion.TrySetException(error);
 
-    internal Task LicensedAsync(CancellationToken cancellation)
-        => RhinoProcess.WaitForAsync(_completion.Task, "Rhino initialization and license", TimeSpan.FromMinutes(2), cancellation);
+    internal Task<Unit> LicensedAsync(CancellationToken cancellation)
+        => RhinoProcess.WaitForAsync(_completion, "Rhino initialization and license", TimeSpan.FromMinutes(2), cancellation);
 }
 
 internal static partial class RhinoPlatform {
@@ -137,15 +137,24 @@ internal static partial class RhinoProcess {
         }
     }
 
-    internal static async Task<T> WaitForAsync<T>(Task<T> completion, string expected, TimeSpan timeout, CancellationToken cancellation) {
-        await WaitForAsync((Task)completion, expected, timeout, cancellation).ConfigureAwait(false);
-        return await completion.ConfigureAwait(false);
+    internal static Task<T> WaitForAsync<T>(TaskCompletionSource<T> signal, string expected, TimeSpan timeout, CancellationToken cancellation)
+        => WaitForAsync<T>(signal.Task.WaitAsync, expected, timeout, cancellation);
+
+    internal static Task<T> WaitForAsync<T>(Task<T> completion, string expected, TimeSpan timeout, CancellationToken cancellation)
+        => WaitForAsync<T>(completion.WaitAsync, expected, timeout, cancellation);
+
+    private static async Task<T> WaitForAsync<T>(Func<TimeSpan, TimeProvider, CancellationToken, Task<T>> wait, string expected, TimeSpan timeout, CancellationToken cancellation) {
+        try {
+            return await wait(Debugger.IsAttached ? Timeout.InfiniteTimeSpan : timeout, TimeProvider.System, cancellation).ConfigureAwait(false);
+        } catch (TimeoutException error) {
+            throw new TimeoutException($"Timed out waiting for {expected} after {timeout}.", error);
+        }
     }
 
     internal static IO<Unit> Boot
-        => IO.liftVAsync(static environment => {
+        => IO.liftAsync(static environment => {
             s_requested.Set();
-            return new ValueTask(s_booted.LicensedAsync(environment.Token)).ToUnit();
+            return s_booted.LicensedAsync(environment.Token);
         });
 
     internal static IO<T> Finished<T>(IO<T> work, string phase, Action<string> write)
@@ -208,6 +217,7 @@ internal static partial class RhinoProcess {
                 Environment.CurrentDirectory = launchDirectory;
             }
         }
+
         return ended(status);
     }
 
@@ -249,7 +259,8 @@ internal static partial class RhinoProcess {
                 RhinoMode.Interface => WindowStyle.Hidden,
             });
             RhinoApp.CommandWindowCaptureEnabled = true;
-            _ = (Build: RhinoApp.Version, Unattended: RhinoApp.IsRunningHeadless == (RhinoPlatform.Mode is RhinoMode.Headless) && RhinoApp.IsOnMainThread && RhinoApp.IsRunningUnattended) switch {
+            _ = (Build: RhinoApp.Version, Unattended: RhinoApp.IsRunningHeadless == (RhinoPlatform.Mode is RhinoMode.Headless) && RhinoApp.IsOnMainThread
+            && RhinoApp.IsRunningUnattended) switch {
                 (Version build, _) when build.Major != RhinoPlatform.SdkBuild.Major || build < RhinoPlatform.SdkBuild =>
                     throw new InvalidOperationException($"Rhino {build} must match the major version of RhinoCommon {RhinoPlatform.SdkBuild} and meet its minimum build."),
                 (_, false) => throw new InvalidOperationException($"Rhino did not start in unattended {RhinoPlatform.Mode} mode on the main thread."),

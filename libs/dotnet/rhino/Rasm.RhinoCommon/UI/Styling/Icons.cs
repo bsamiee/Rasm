@@ -85,13 +85,11 @@ public static class Icons {
 
     public static IO<System.Drawing.Bitmap> Raster(IconResource icon, IconSlot slot, Option<Control> owner) => slot.Device(owner).Bind(pixels => Raster(icon, pixels));
 
-    internal static IO<System.Drawing.Bitmap> Raster(IconResource icon, System.Drawing.Size pixels)
-        => Found(icon, static assets => assets.SystemDrawing.Bitmaps, pixels);
+    internal static IO<System.Drawing.Bitmap> Raster(IconResource icon, System.Drawing.Size pixels) => Found(icon, static assets => assets.SystemDrawing.Bitmaps, pixels);
 
     public static IO<System.Drawing.Icon> DrawingIcon(IconResource icon, IconSlot slot) => slot.Device(None).Bind(pixels => DrawingIcon(icon, pixels));
 
-    internal static IO<System.Drawing.Icon> DrawingIcon(IconResource icon, System.Drawing.Size pixels)
-        => Found(icon, static assets => assets.SystemDrawing.Icons, pixels);
+    internal static IO<System.Drawing.Icon> DrawingIcon(IconResource icon, System.Drawing.Size pixels) => Found(icon, static assets => assets.SystemDrawing.Icons, pixels);
 
     // --- [RESOURCES]
 

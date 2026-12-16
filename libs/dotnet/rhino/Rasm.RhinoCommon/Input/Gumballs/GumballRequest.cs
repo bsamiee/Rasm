@@ -7,7 +7,6 @@ using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 using Rhino.Input;
-using Rhino.Input.Custom;
 using Rhino.UI.Gumball;
 using UnitsNet;
 
@@ -49,7 +48,7 @@ public closed record GumballDirections {
     public static Option<GumballDirections> Of(GripObject grip)
         => grip.GetGripDirections(out Vector3d u, out Vector3d v, out Vector3d normal) && normal.IsValid && !normal.IsZero
             ? Some((grip.Owner?.Geometry is SubD subd ? Optional(subd.Vertices.Find(grip.SubDComponentId)) : None)
-                .Filter(static vertex => !vertex.IsSmooth || vertex.EdgeCount != 4 || vertex.FaceCount != 4)
+                .Filter(static vertex => vertex is not { IsSmooth: true, EdgeCount: 4, FaceCount: 4 })
                 .Map<GumballDirections>(vertex => new Edges(normal, toSeq(vertex.Edges)
                     .Map(edge => (edge.VertexFrom.Id == vertex.Id ? edge.VertexTo : edge.VertexFrom).ControlNetPoint - vertex.ControlNetPoint)
                     .Strict()))
@@ -217,7 +216,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                         PickGroupsEnabled = false,
                         SubObjectSelectionEnabled = false,
                     }, context => IO.lift(() => ignore(conduit.PickGumball(context, args.Source))))).As()),
-                PointHandler.MouseMove((GetPointMouseEventArgs args) => when(conduit.PickResult.Mode is not GumballMode.None, IO.lift(() => {
+                PointHandler.MouseMove(args => when(conduit.PickResult.Mode is not GumballMode.None, IO.lift(() => {
                     conduit.CheckShiftAndControlKeys();
                     Conversions.Present(args.Viewport.ClientToWorld(args.WindowPoint))
                         .Iter(ray => ignore(conduit.UpdateGumball(args.Point, ray)));
@@ -236,6 +235,5 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
                 (_, _) => new Route<T>(GetResult.Point, IO.lift(() => Move(conduit)).Bind(answered)));
     }
 
-    private static GumballMove Move(GumballDisplayConduit conduit)
-        => new(conduit.TotalTransform, conduit.Gumball.Frame, Left<GumballMode, Vector3d>(conduit.PickResult.Mode));
+    private static GumballMove Move(GumballDisplayConduit conduit) => new(conduit.TotalTransform, conduit.Gumball.Frame, Left<GumballMode, Vector3d>(conduit.PickResult.Mode));
 }

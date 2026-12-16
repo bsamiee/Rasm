@@ -72,12 +72,12 @@ public sealed class ArchiveAddressTests(Fixtures fixtures) {
         Assert.True(original.Write(path, new File3dmWriteOptions()));
         byte[] before = await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken);
         StoreCodec<int> old = DictionaryCodec.Info<int>();
-        Option<Stored<Either<EncodedBytes, int>>> found = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue),
+        Envelope<Stored<int>, Stored<EncodedBytes>> found = await RhinoHost.RunAsync(new ArchiveAddress(path).Use(IO.pure(Instant.MinValue),
             store => store.Run(Document.Get("Looks", "Plan", old, maxSchemaVersion: 5))));
 
-        Stored<Either<EncodedBytes, int>> future = Assert.Single(found.ToSeq());
+        Stored<EncodedBytes> future = Assert.IsType<Envelope<Stored<int>, Stored<EncodedBytes>>.Newer>(found).Raw;
         Assert.Equal(Some(6), future.SchemaVersion);
-        EncodedBytes bytes = Assert.Single(future.Value.Swap().ToOption().ToSeq());
+        EncodedBytes bytes = future.Value;
         using JsonDocument payload = JsonDocument.Parse(bytes.Bytes);
         Assert.Equal([2, 3], payload.RootElement.GetProperty("new").EnumerateArray().Select(static item => item.GetInt32()));
         Assert.Equal(before, await File.ReadAllBytesAsync(path, TestContext.Current.CancellationToken));

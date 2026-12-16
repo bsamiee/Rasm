@@ -3,8 +3,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "rhino/values/buffers.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -22,17 +24,9 @@ typedef enum rhino_decal_edit_kind : uint32_t {
     rhino_decal_edit_kind_cull
 } rhino_decal_edit_kind;
 
-typedef enum rhino_captive_change_kind : uint32_t {
-    rhino_captive_change_kind_capture,
-    rhino_captive_change_kind_release,
-    rhino_captive_change_kind_show_grips
-} rhino_captive_change_kind;
+typedef enum rhino_captive_change_kind : uint32_t { rhino_captive_change_kind_capture, rhino_captive_change_kind_release, rhino_captive_change_kind_show_grips } rhino_captive_change_kind;
 
-typedef enum rhino_grip_commit : uint32_t {
-    rhino_grip_commit_in_place,
-    rhino_grip_commit_copies,
-    rhino_grip_commit_grouped_copies
-} rhino_grip_commit;
+typedef enum rhino_grip_commit : uint32_t { rhino_grip_commit_in_place, rhino_grip_commit_copies, rhino_grip_commit_grouped_copies } rhino_grip_commit;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -80,6 +74,8 @@ typedef struct rhino_grip_drag {
 
 [[gnu::nothrow]] rhino_status rhino_default_override_remove(rhino_archive staged, rhino_rows edited);
 
+[[gnu::nothrow]] rhino_status rhino_definition_clipping_drawing_read(uint32_t document, rhino_uuid id, bool* drawing);
+
 [[gnu::nothrow]] rhino_status rhino_decal_edit_apply(rhino_archive staged, const rhino_decal_edit* edit, uint32_t* crc, rhino_rows edited);
 
 [[gnu::nothrow]] rhino_status rhino_control_set(rhino_object object, const void* control, rhino_uuid* id);
@@ -92,7 +88,7 @@ typedef struct rhino_grip_drag {
 
 [[gnu::nothrow]] rhino_status rhino_grips_drag(const rhino_grip_drag* drag);
 
-[[gnu::nothrow]] rhino_status rhino_cage_grip_read(rhino_object object, int32_t along_r, int32_t along_s, int32_t along_t, int32_t* grip);
+[[gnu::nothrow]] rhino_status rhino_cage_grip_read(rhino_object object, int32_t r, int32_t s, int32_t t, int32_t* grip);
 
 #pragma clang assume_nonnull end
 

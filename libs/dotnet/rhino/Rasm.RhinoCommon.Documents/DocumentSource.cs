@@ -50,8 +50,8 @@ public closed record DocumentSource {
         => (this switch {
             Live live => IO.pure(live.Document),
             Active => IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)),
-            Modeless => Current(static documents => documents.modeless),
-            Target => Current(static documents => documents.target),
+            Modeless modeless => Current(modeless, static documents => documents.modeless),
+            Target target => Current(target, static documents => documents.target),
             Keyed keyed => IO.lift(() => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(keyed.Serial), subject: keyed.Serial)),
             Window { Close: true } window when !OperatingSystem.IsMacOS() => IO.fail<RhinoDoc>(Fault.Of(RhinoReason.Unsupported, window)),
             Window window => Shown(window),
@@ -65,12 +65,12 @@ public closed record DocumentSource {
                 select doc,
         }).OnMainThread.Bind(body).Bracket();
 
-    private static unsafe IO<RhinoDoc> Current(Func<rhino_documents, uint> serial)
+    private static unsafe IO<RhinoDoc> Current(DocumentSource source, Func<rhino_documents, uint> serial)
         => IO.lift(() => OperatingSystem.IsMacOS()
-            ? Native.Value<rhino_documents>(typeof(DocumentSource), static documents => DocumentNative.rhino_documents_read(documents))
+            ? Native.Value<rhino_documents>(source, DocumentNative.rhino_documents_read)
                 .Map(serial)
                 .Bind(static held => Conversions.Required(RhinoDoc.FromRuntimeSerialNumber(held), subject: held))
-            : Conversions.Required(RhinoDoc.ActiveDoc));
+            : Fault.Of(RhinoReason.Unsupported, source));
 
     private static IO<RhinoDoc> Owned(IO<RhinoDoc> open) => use(open, static held => IO.lift(held.Dispose).OnMainThread).Uninterrupted;
 

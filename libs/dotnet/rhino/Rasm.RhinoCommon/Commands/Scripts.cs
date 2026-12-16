@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
+using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Input;
@@ -49,18 +50,20 @@ public closed record ScriptValue {
             .Filter(static pair => CommandLineOption.IsValidOptionName(pair.English) && CommandLineOption.IsValidOptionName(pair.Local))
             .ToFin(Fault.Of(RhinoReason.Invalid, english));
 
-    internal static string OptionName<TState>(Property<TState> property) where TState : notnull
-        => (property.Key is Key.Path { Segments: [.., var last] } ? last : property.Key) switch {
+    internal static string OptionName<TState>(Property<TState> property) where TState : notnull {
+        Key key = property.Key is Key.Path { Segments: [.., var last] } ? last : property.Key;
+        return key switch {
             Key.Named { Name: var name } => name,
-            var key => key.Identifier,
+            Key.Ordinal or Key.Position or Key.Slot or Key.Path => key.Identifier,
         };
+    }
 
     public static ScriptValue Of<T>(T value) where T : notnull
         => ((value, StateShape.Of<T>()) switch {
             (bool flag, StateShape.Value) => Some(flag ? On : Off),
             (_, StateShape.Choice { Items: var items }) => items.Find(item => Equals(item.Item, value)).Map(static ScriptValue (item) => new Named(item.Identifier)),
             (_, StateShape.Cases) => Some<ScriptValue>(new Case(value.GetType())),
-            (_, StateShape.Value { Dimension: var dimension }) when dimension.Exists(static held => held is Rasm.UI.Editing.Quantities.Dimension.Number)
+            (_, StateShape.Value { Notation: var notation }) when notation.Exists(static held => held is Notation.Number)
                 => Domain.Number(value).Map(static ScriptValue (number) => new Number(number)),
             (_, StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe) => Option<ScriptValue>.None,
         }).IfNone(() => new Quoted(string.Create(CultureInfo.InvariantCulture, $"{value}")));
@@ -166,7 +169,8 @@ public static class Scripts {
             object[] values = node.Evaluate(inputs.Map(static input => input.ValueUnsafe()), keepTree, out string[] warnings);
             return from outputs in Conversions.Required(values, subject: node.ComponentGuid)
                    from count in Fault.Unless(outputs.Length == node.OutputNames.Count, RhinoReason.Mismatched, (node.ComponentGuid, outputs.Length, node.OutputNames.Count))
-                   from rows in Conversions.Unique(toSeq(node.OutputNames.Zip(outputs, static (name, value) => (Name: name, Value: Optional(value)))), static row => row.Name, StringComparer.Ordinal)
+                   from rows in Conversions.Unique(toSeq(node.OutputNames.Zip(outputs, static (name, value) => (Name: name, Value: Optional(value)))),
+                       static row => row.Name, StringComparer.Ordinal)
                    select (toHashMap(rows.Map(static row => (row.Name, row.Value))), Conversions.Rows(warnings).Strict());
         });
 }

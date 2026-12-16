@@ -30,8 +30,7 @@ internal sealed record SettingAccess<T>(
     Action<PersistentSettings, string, T> Set,
     Action<PersistentSettings, string, T>? SetDefault,
     Action<PersistentSettings, string, Func<T, bool>> Guard) where T : notnull {
-    public Fin<Option<T>> Read(PersistentSettings settings, string name)
-        => Get(settings, name).Bind(found => found.IsSome ? Fin.Succ(found) : Default(settings, name));
+    public Fin<Option<T>> Read(PersistentSettings settings, string name) => Get(settings, name).Bind(found => found.IsSome ? found : Default(settings, name));
 
     public void Register(PersistentSettings settings, string name, T fallback, Option<Func<T, bool>> rule, PreferenceSource.Node source) {
         rule.Iter(accept => Guard(settings, name, accept));
@@ -95,8 +94,7 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
     internal static Option<PersistentSettings> Find(PersistentSettings root, Seq<string> path)
         => path.Fold(Some(root), static (held, key) => held.Bind(parent => parent.TryGetChild(key, out PersistentSettings child) ? Some(child) : None));
 
-    internal static PersistentSettings Create(PersistentSettings root, Seq<string> path)
-        => path.Fold(root, static (parent, key) => parent.AddChild(key));
+    internal static PersistentSettings Create(PersistentSettings root, Seq<string> path) => path.Fold(root, static (parent, key) => parent.AddChild(key));
 
     public IO<Unit> Delete(string key)
         => Existing.Bind(found => found.Filter(node => node.TryGetChild(key, out _)).Traverse(node =>
@@ -124,26 +122,27 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     internal IO<Unit> Write<T>(PersistentSettings settings, string name, SettingAccess<T> access, Option<T> value, PreferenceSource.Node source) where T : notnull {
         IO<Unit> stored = value.Match(
-            Some: (T held) => IO.lift(() => access.Set(settings, name, held))
-                .Bind((Unit _) => IO.lift(() => access.Get(settings, name)))
-                .Bind((Option<T> read) => IO.lift(Fault.Unless(read.Exists(actual => Preference.Same(actual, held)), RhinoReason.Invalid, name)))
-                .Bind((Unit _) => IO.lift(() => source.Conceal(settings, name))),
-            None: () => IO.lift(() => settings.DeleteItem(name)).Bind((Unit deleted) => IO.lift(() =>
-                Fault.Unless(!settings.TryGetSettingType(name, out _), RhinoReason.Unwritable, name))));
+            Some: held => from put in IO.lift(() => access.Set(settings, name, held))
+                          from read in IO.lift(() => access.Get(settings, name))
+                          from landed in IO.lift(Fault.Unless(read.Exists(actual => Preference.Same(actual, held)), RhinoReason.Invalid, name))
+                          from concealed in IO.lift(() => source.Conceal(settings, name))
+                          select unit,
+            None: () => IO.lift(() => settings.DeleteItem(name)) >>
+                IO.lift(() => Fault.Unless(!settings.TryGetSettingType(name, out _), RhinoReason.Unwritable, name)));
         return from writable in IO.lift(() => Fault.Unless(!ReadOnly(settings, name), RhinoReason.Unwritable, name))
                from written in stored
                from saved in Notify
                select unit;
     }
 
-    internal static bool ReadOnly(PersistentSettings settings, string key)
-        => settings.TryGetSettingIsReadOnly(key, out bool locked) && locked;
+    internal static bool ReadOnly(PersistentSettings settings, string key) => settings.TryGetSettingIsReadOnly(key, out bool locked) && locked;
 
-    private IO<Unit> Notify => Root switch {
-        SettingsRoot.ApplicationNode => IO.lift(static () => PlugIn.FlushSettingsSavedQueue()).OnMainThread,
-        SettingsRoot.SkinNode => s_skinWrites.SwapIO(static count => unchecked(count + 1)).Map(unit),
-        SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode => unitIO,
-    };
+    private IO<Unit> Notify
+        => Root switch {
+            SettingsRoot.ApplicationNode => IO.lift(static () => PlugIn.FlushSettingsSavedQueue()).OnMainThread,
+            SettingsRoot.SkinNode => s_skinWrites.SwapIO(static count => unchecked(count + 1)).Map(unit),
+            SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode => unitIO,
+        };
 
     // --- [EVENTS]
 
@@ -153,14 +152,15 @@ public sealed record SettingsNode(SettingsRoot Root, Seq<string> Path = default)
 
     public HostEvent<PersistentSettingsSavedEventArgs> SavedByAnotherRhino => Saves.Choose(static args => Conversions.Present(!args.SavedByThisRhino, args));
 
-    private HostEvent<PersistentSettingsSavedEventArgs> Saves => Root switch {
-        SettingsRoot.ApplicationNode => HostEvent.Of<PersistentSettingsSavedEventArgs>(
-            static handler => add_SettingsSaved(owner: null, handler), static handler => remove_SettingsSaved(owner: null, handler)),
-        SettingsRoot.SkinNode => HostEvent.Empty<PersistentSettingsSavedEventArgs>(),
-        SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode => new(
-            $"{Root}.{nameof(PlugIn.SettingsSaved)}",
-            deliver => IO.lift(() => Root.Owner.ToFin(Fault.Of(RhinoReason.Missing, Root))).Bind(plugIn => SettingsAddress.Saves(plugIn).Subscribe(deliver))),
-    };
+    private HostEvent<PersistentSettingsSavedEventArgs> Saves
+        => Root switch {
+            SettingsRoot.ApplicationNode => HostEvent.Of<PersistentSettingsSavedEventArgs>(
+                static handler => add_SettingsSaved(owner: null, handler), static handler => remove_SettingsSaved(owner: null, handler)),
+            SettingsRoot.SkinNode => HostEvent.Empty<PersistentSettingsSavedEventArgs>(),
+            SettingsRoot.PlugInNode or SettingsRoot.CommandNode or SettingsRoot.WindowPositionNode => new(
+                $"{Root}.{nameof(PlugIn.SettingsSaved)}",
+                deliver => IO.lift(() => Root.Owner.ToFin(Fault.Of(RhinoReason.Missing, Root))).Bind(plugIn => SettingsAddress.Saves(plugIn).Subscribe(deliver))),
+        };
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod)]
     private static extern void add_SettingsSaved([UnsafeAccessorType("Rhino.RhinoApp, RhinoCommon")] object? owner, EventHandler<PersistentSettingsSavedEventArgs> value);
@@ -290,12 +290,12 @@ internal static class SettingAccess {
         => (s_types.GetValueOrDefault(typeof(T)), typeof(T).IsEnum) switch {
             (SettingAccess<T> typed, _) => typed,
             (_, true) => new(
-                static (node, key) => node.TryGetString(key, out string text) && text is { Length: > 0 }
-                    ? Enum.TryParse(typeof(T), text, out object? value)
-                        ? Conversions.Cast<T>(value, key).Map(static held => Some(held))
-                        : Fault.Of(RhinoReason.Unreadable, (key, text))
-                    : Fin.Succ(Option<T>.None),
-                static (node, key) => node.TryGetDefault(key, out int value) ? Fin.Succ(Some((T)Enum.ToObject(typeof(T), value))) : Fin.Succ(Option<T>.None),
+                static (node, key) => (node.TryGetString(key, out string text), text) switch {
+                    (true, { Length: > 0 }) when Enum.TryParse(typeof(T), text, out object? value) => Conversions.Cast<T>(value, key).Map(static held => Some(held)),
+                    (true, { Length: > 0 }) => Fault.Of(RhinoReason.Unreadable, (key, text)),
+                    _ => Option<T>.None,
+                },
+                static (node, key) => node.TryGetDefault(key, out int value) ? Some((T)Enum.ToObject(typeof(T), value)) : Option<T>.None,
                 static (node, key, value) => node.SetString(key, Enum.Format(typeof(T), value, "G")),
                 static (node, key, value) => node.SetDefault(key, Enum.Format(typeof(T), value, "D")),
                 static (node, key, check) => node.RegisterSettingsValidator<string>(key, (_, args) =>
@@ -308,8 +308,7 @@ internal static class SettingAccess {
                 (node, key, check) => node.RegisterSettingsValidator<string>(key, (_, args) => args.Cancel = !decode(args.NewValue).Exists(check))),
         };
 
-    private static Fin<Option<T>> Text<T>(string? value, Func<string, Fin<T>> decode)
-        => Conversions.Present(value).Traverse(decode).As();
+    private static Fin<Option<T>> Text<T>(string? value, Func<string, Fin<T>> decode) => Conversions.Present(value).Traverse(decode).As();
 
     private static KeyValuePair<Type, object> Typed<T>(
         SettingRead<T> read, Action<PersistentSettings, string, T> write, Action<PersistentSettings, string, T>? setDefault = null, SettingRead<T>? getDefault = null)

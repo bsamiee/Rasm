@@ -134,7 +134,8 @@ public static class Contents {
                 _ => Fault.Of(RhinoReason.Repeated, (kinds, source)),
             }),
             ContentSource.Type or ContentSource.Library or ContentSource.Xml or ContentSource.Copy or ContentSource.Instance or ContentSource.Basic or ContentSource.Physical
-                or ContentSource.Image or ContentSource.Raster or ContentSource.Environment or ContentSource.Sky => Scopes.Acquired(Create(doc, source), Discard),
+                or ContentSource.Image or ContentSource.Raster or ContentSource.Environment or ContentSource.Sky =>
+                    Scopes.Acquired(Create(doc, source), content => Discard(content, source is ContentSource.Xml)),
         }
             from covered in IO.lift(() => Fault.Unless(Covers(kinds, top), RhinoReason.Mismatched, (kinds, top.Id)))
             from found in IO.lift(() => slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As())
@@ -145,8 +146,8 @@ public static class Contents {
         => source switch {
             ContentSource.Existing or ContentSource.Named or ContentSource.Indexed => Resolve(doc, s_kinds, source).Bind(found => Made(source, name, found.MakeCopy, IO.pure)),
             ContentSource.Type { TypeId: var id } => Made(source, name, () => RenderContentType.NewContentFromTypeId(id, doc), IO.pure),
-            ContentSource.Library { File: var file } => Made(source, name, () => RenderContent.LoadFromFile(file.To()), Retained),
-            ContentSource.Xml { Text: var text } => Made(source, name, () => RenderContent.FromXml(text, doc), Retained),
+            ContentSource.Library { File: var file } => Made(source, name, () => RenderContent.LoadFromFile(file.To()), IO.pure),
+            ContentSource.Xml { Text: var text } => Made(source, name, () => RenderContent.FromXml(text, doc), IO.pure),
             ContentSource.Copy { Content: var content } => Made(source, name, content.MakeCopy, IO.pure),
             ContentSource.Instance { Content: var content } => Made(source, name, content.MakeGroupInstance, IO.pure),
             ContentSource.Basic { Material: var material } => Made(source, name, () => RenderMaterial.CreateBasicMaterial(material, doc), IO.pure),
@@ -169,16 +170,24 @@ public static class Contents {
                 select created),
         };
 
+    private static IO<Unit> Discard(RenderContent content, bool fromXml)
+        => IO.lift(Fin<Unit> () => (content.TopLevel, content.DocumentOwner, fromXml) switch {
+                (true, null, true) when !Custom(content) => DiscardXml(content),
+                (true, null, _) => fun(content.Dispose)(),
+                _ => unit,
+            }).OnMainThread;
+
+    private static unsafe Fin<Unit> DiscardXml(RenderContent content)
+        => Native.Available
+            ? Native.Value<byte>(content.Id, _ => HostNative.rhino_content_discard((void*)content.CppPointer), content).Map(static _ => unit)
+            : fun(() => {
+                SetXmlOwnership(content, owned: true);
+                content.Dispose();
+            })();
+
+    // RhinoCommon does not grant ownership of built-in XML temporaries on hosts without the SDK export.
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
-    private static extern void SetAutoDelete(RenderContent content, bool value);
-
-    private static IO<RenderContent> Retained(RenderContent content) => IO.lift(() => SetAutoDelete(content, false)).Map(_ => content);
-
-    private static IO<Unit> Discard(RenderContent content)
-        => IO.lift(() => {
-            SetAutoDelete(content, content.TopLevel && content.DocumentOwner is null);
-            content.Dispose();
-        });
+    private static extern void SetXmlOwnership(RenderContent content, bool owned);
 
     internal static IO<(string Parameter, double Value)> Gain(RenderContent texture, Option<Seq<string>> named = default) {
         ParameterOwner.Content owner = new(texture);
@@ -190,7 +199,7 @@ public static class Contents {
     }
 
     private static IO<RenderContent> Made(ContentSource source, Option<string> name, Func<RenderContent?> make, Func<RenderContent, IO<RenderContent>> then)
-        => (from made in Scopes.Acquired(IO.lift(() => Conversions.Required(make(), subject: source)), Discard)
+        => (from made in Scopes.Acquired(IO.lift(() => Conversions.Required(make(), subject: source)), content => Discard(content, source is ContentSource.Xml))
             from named in name.Traverse(title => IO.lift(() => made.SetName(title, renameEvents: false, ensureNameUnique: false))).As()
             from finished in then(made)
             select finished).BracketFail();
@@ -268,7 +277,7 @@ public static class Contents {
 
     public static Step<RenderContent> Child(ContentSource source, string slot)
         => new(target => (from doc in IO.lift(() => Conversions.Required(target.DocumentAssoc, subject: (target.Id, slot)))
-                          from child in Scopes.Acquired(Create(doc, source), Discard)
+                          from child in Scopes.Acquired(Create(doc, source), content => Discard(content, source is ContentSource.Xml))
                           from set in Calls.Accepted(() => target.SetChild(child, slot))
                           select target).BracketFail(), (Source: source, Slot: slot));
 

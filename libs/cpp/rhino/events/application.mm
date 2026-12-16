@@ -1,11 +1,13 @@
 #include <algorithm>
 #include <cstdint>
 #include <memory>
+#include <utility>
 
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/enumerations.hpp"
 
 namespace rhino::events {
 
@@ -70,6 +72,19 @@ public:
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto application_watcher() -> std::shared_ptr<Watcher> { return std::make_shared<Application_watcher>(); }
+auto Watchers::application() -> std::shared_ptr<Sdk_watcher<CRhinoEventWatcher>> {
+    [[clang::no_destroy]] static constinit std::weak_ptr<Application_watcher> current{};
+    auto held = current.lock();
+    const auto install = [] {
+        auto watcher = std::make_shared<Application_watcher>();
+        return watcher->attach()
+            .transform([&] {
+                current = watcher;
+                return std::move(watcher);
+            })
+            .value_or(nullptr);
+    };
+    return held ? std::move(held) : install();
+}
 
 }

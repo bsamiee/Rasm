@@ -61,8 +61,9 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public bool Enabled { get; init; } = true;
     internal object Identity { get; init; } = new();
 
-    internal Seq<Bound> Fields => (Primitives.Choose(static primitive => Optional(primitive as Primitive.Label)).Map(static label => label.Readout) + Readout.ToSeq())
-        .Bind(static readout => readout.Runs.Choose(static run => Optional(run as ReadoutRun.Field)).Map(static field => field.Of));
+    internal Seq<Bound> Fields
+        => (Primitives.Choose(static primitive => Optional(primitive as Primitive.Label)).Map(static label => label.Readout) + Readout.ToSeq())
+            .Bind(static readout => readout.Runs.Choose(static run => Optional(run as ReadoutRun.Field)).Map(static bound => bound.Of));
 
     public static WidgetPart Anchored(Point3d at) => new() { Frame = new PartFrame.Model(new Plane(at, Vector3d.ZAxis)) };
 

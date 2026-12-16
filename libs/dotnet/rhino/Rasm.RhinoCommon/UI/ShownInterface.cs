@@ -27,7 +27,8 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
     private readonly Atom<int> _followers = Atom(0);
     private EnvIO? _scope;
 
-    private ShownInterface(InterfaceSession<TState> session, ShownWidget model, InterfaceControl control, ViewportArea area, DockedPane dock, EnvIO scope)
+    private ShownInterface(InterfaceSession<TState> session,
+        ShownWidget model, InterfaceControl control, ViewportArea area, DockedPane dock, EnvIO scope)
         => (Session, Model, Control, _area, Dock, _scope) = (session, model, control, area, dock, scope);
 
     internal DockedPane Dock { get; }
@@ -46,9 +47,9 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
 
     internal IO<Unit> Followed
         => Scopes.Acquired(_followers.SwapIO(static count => count + 1), _ =>
-            _followers.SwapIO(static count => count - 1).Bind(left => when(left == 0, IO.lift(Dispose)).As()).OnMainThread).Map(static _ => unit);
+            _followers.SwapIO(static count => count - 1).Bind(left => when(left is 0, IO.lift(Dispose)).As()).OnMainThread).Map(static _ => unit);
 
-    public void Dispose() => Interlocked.Exchange(ref _scope, null)?.Dispose();
+    public void Dispose() => Interlocked.Exchange(ref _scope, value: null)?.Dispose();
 
     private static IO<ShownInterface<TState>> Acquired(RhinoInterface<TState> declared, RhinoDoc doc, StateSource<TState> state, Option<HostPanel> panel)
         => from control in use(() => new InterfaceControl(declared.Clock, ViewportPaneHost.InterceptsKey(doc)))
@@ -57,30 +58,34 @@ public sealed class ShownInterface<TState> : IDisposable where TState : notnull 
            from controls in atomIO(HashMap<(Key Pane, Key Control), SKRect>())
            from view in atomIO(Option<SessionView>.None)
            from opened in atomIO(Option<ViewportPaneHost>.None)
-           from model in new WidgetDefinition<TState>(declared.Model).Show(new WidgetSource<TState>.State(state, new Residence.Overlay { Document = Some(doc), Viewports = Some(declared.Viewports) }) {
-               Hovered = hover,
-               Theme = theme,
-               Session = view,
-               Controls = controls,
-           })
-           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, model.Tones, signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(value: false)))))
+           from model in new WidgetDefinition<TState>(declared.Model)
+               .Show(new WidgetSource<TState>.State(state, new WidgetHost.Overlay { Document = Some(doc), Viewports = Some(declared.Viewports) }) {
+                   Hovered = hover,
+                   Theme = theme,
+                   Session = view,
+                   Controls = controls,
+               })
+           from area in use(ViewportArea.Open(doc, control.Host, declared.Viewports, model.Targets, model.Tones,
+               signal => opened.ValueIO.Bind(held => held.Map(pane => pane.Sent(signal)).IfNone(() => IO.pure(value: false)))))
            from host in use(() => new ViewportPaneHost(control.Host, doc, area) { PointerDepth = declared.PointerDepth })
            from appearance in host.Appearance
            from store in use(Store.Open(state, appearance.Format))
            from preference in declared.Layout
            from dock in DockedPane.Joined(doc, panel, preference)
-           from session in use(InterfaceSession.Open(host, store, dock.Layout, declared.Interface, declared.Clock))
+           from session in use(declared.Interface.Open(host, store, dock.Layout, declared.Clock))
            from seated in opened.SwapIO(_ => Some(host))
-           let refresh = session.Mounted.Bind(mount => session.Shown.Bind(next => IO.lift(() => {
-               SessionView current = new(mount.Stage, next.Layout.Panel, next.Layout.Tool, next.Hidden);
-               HashMap<(Key Pane, Key Control), SKRect> positions = host.Positions(mount.Stage);
-               ignore(controls.SwapMaybe(prior => Conversions.Present(prior != positions, positions)));
-               bool placed = view.Value.Exists(previous => previous.Panel != current.Panel);
-               ignore(theme.SwapMaybe(prior => Conversions.Present(!prior.Exists(solved => ReferenceEquals(solved, mount.Theme)), Some(mount.Theme))));
-               ignore(view.SwapMaybe(prior => Conversions.Present(prior != Some(current), Some(current))));
-               ignore(hover.SwapMaybe(prior => Conversions.Present(prior != next.Hovered, next.Hovered)));
-               return placed ? dock.Apply(current.Panel) : unitIO;
-           }).Flatten()))
+           let refresh =
+               from mount in session.Mounted
+               from next in session.Shown
+               let current = new SessionView(mount.Stage, next.Layout.Panel, next.Layout.Tool, next.Hidden) { Spot = next.Spot }
+               let positions = host.Positions(mount.Stage)
+               from positioned in controls.SwapMaybeIO(prior => Conversions.Present(prior != positions, positions))
+               let placed = view.Value.Exists(previous => previous.Panel != current.Panel)
+               from themed in theme.SwapMaybeIO(prior => Conversions.Present(!prior.Exists(solved => ReferenceEquals(solved, mount.Theme)), Some(mount.Theme)))
+               from viewed in view.SwapMaybeIO(prior => Conversions.Present(prior != Some(current), Some(current)))
+               from highlighted in hover.SwapMaybeIO(prior => Conversions.Present(prior != next.Hovered, next.Hovered))
+               from applied in when(placed, dock.Apply(current.Panel)).As()
+               select unit
            from synced in refresh
            from mounted in IO.lift(() => ignore(host.Refreshed = refresh))
            from captured in CapturedPanes.Drawn(doc, declared.Viewports, session.Mounted, area)

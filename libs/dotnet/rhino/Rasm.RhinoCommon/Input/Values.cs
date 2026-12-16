@@ -47,13 +47,15 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
     internal override IO<TOut> Ask<TOut>(RhinoDoc doc, Asked<TOut> asked, Func<Entered<T>, IO<TOut>> answered)
         => (Allowed, this, answered) switch {
             (Domain<Unit>.Any, _, _) => asked.Run(doc, static () => new GetOption(), static (getter, _) => IO.lift(getter.Get), static _ => []),
-            (Domain<T>.Measured { Scale: { Dimension: Rasm.UI.Editing.Quantities.Dimension.Spatial { Power: 1 } } scale }, _, _) when asked.Bare
+            (Domain<T>.Measured { Scale: { Notation: Notation.Spatial { Power: 1 } } scale }, _, _) when asked.Bare
                 => DocumentUnits.Read(doc).Bind(units => asked.Closed(
-                    IO.lift(() => (RhinoGet.GetDistance(asked.Shown, Conversions.Unset(Default.Bind(static held => Domain.Number(held)).Map(based => scale.Dimension.Shown(based, units.Length))),
+                    IO.lift(() => (RhinoGet.GetDistance(asked.Shown,
+                        Conversions.Unset(Default.Bind(static held => Domain.Number(held)).Map(based => scale.Notation.Shown(based, units.Length))),
                         out double distance), distance)),
-                    distance => Numbered(doc, scale.Dimension.Based(distance, units.Length), gotDefault: false).Bind(answered))),
-            (Domain<T>.Measured { Scale.Dimension: Rasm.UI.Editing.Quantities.Dimension.Angle }, _, _) when asked.Bare => asked.Closed(
-                IO.lift(() => (RhinoGet.GetAngle(asked.Shown, Point3d.Unset, Point3d.Unset, Conversions.Unset(Default.Bind(static held => Domain.Number(held))), out double radians), radians)),
+                    distance => Numbered(doc, scale.Notation.Based(distance, units.Length), gotDefault: false).Bind(answered))),
+            (Domain<T>.Measured { Scale.Notation: Notation.Angle }, _, _) when asked.Bare => asked.Closed(
+                IO.lift(() => (RhinoGet.GetAngle(asked.Shown, Point3d.Unset, Point3d.Unset,
+                    Conversions.Unset(Default.Bind(static held => Domain.Number(held))), out double radians), radians)),
                 radians => Numbered(doc, radians, gotDefault: false).Bind(answered)),
             (Domain<T>.Measured { Scale: var scale }, _, _) => Counted(doc, asked, scale, answered),
             (Domain<T>.Offered or Domain<T>.Any, _, _) when PromptOptions.Offered(Allowed) is { IsEmpty: false } items => Offered(doc, asked, items, Default, answered),
@@ -90,11 +92,11 @@ public sealed record ValueRequest<T>(Domain<T> Allowed) : Request<Entered<T>> wh
             (getter, _) => IO.lift(() => {
                 PromptOptions.Bounded(scale, scale.Low, length).Iter(bound => low(getter, bound));
                 PromptOptions.Bounded(scale, scale.High, length).Iter(bound => high(getter, bound));
-                Default.Bind(Domain.Number).Iter(based => seed(getter, scale.Dimension.Shown(based, length)));
+                Default.Bind(Domain.Number).Iter(based => seed(getter, scale.Notation.Shown(based, length)));
                 return get(getter);
             }),
             getter => [new Route<TOut>(GetResult.Number, IO.lift(() => (Number: getter.Number(), Defaulted: getter.GotDefault()))
-                .Bind(got => Numbered(doc, scale.Dimension.Based(got.Number, length), got.Defaulted)).Bind(answered))]));
+                .Bind(got => Numbered(doc, scale.Notation.Based(got.Number, length), got.Defaulted)).Bind(answered))]));
 
     private static IO<TOut> Offered<TItem, TOut>(RhinoDoc doc, Asked<TOut> asked, Seq<TItem> items, Option<TItem> @default, Func<Entered<TItem>, IO<TOut>> answered)
         where TItem : notnull
@@ -183,18 +185,24 @@ public sealed record MeshingRequest(MeshingAnswer Initial) : Request<MeshingAnsw
 public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request<T> where T : notnull {
     public Option<string> Meter { get; init; }
     public long Total { get; init; } = 1;
-    public Option<int> ConcurrentTasks { get; init; }
+    public Option<(int Count, TimeProvider Clock)> ConcurrentTasks { get; init; }
 
     internal override IO<TOut> Ask<TOut>(RhinoDoc doc, Asked<TOut> asked, Func<T, IO<TOut>> answered)
+        => ConcurrentTasks.Match(Some: concurrency => Queued(doc, asked.Shown, concurrency).Bind(answered), None: () => Waited(doc, asked, answered)).OnMainThread;
+
+    private IO<T> Queued(RhinoDoc doc, string prompt, (int Count, TimeProvider Clock) concurrency)
+        => Meter.Match(
+            Some: meter => Progresses.Metered<T>(new ProgressScope.Document(doc), meter, Total,
+                progress => BackgroundWork.Run(doc, prompt, concurrency.Count, concurrency.Clock, IO.lift(() => Work(progress)).Flatten()), cancelOnEscape: false),
+            None: () => atomIO<Content<T>>(new Content<T>.Pending()).Bind(reading => BackgroundWork.Run(doc, prompt, concurrency.Count, concurrency.Clock,
+                IO.lift(() => Work(new WorkProgress<T>(reading, Total))).Flatten())));
+
+    private IO<TOut> Waited<TOut>(RhinoDoc doc, Asked<TOut> asked, Func<T, IO<TOut>> answered)
         => (from getter in use(() => new GetCancel {
             ProgressReporting = Meter.IsSome,
             ProgressMessage = Conversions.Unset(Meter.Map(static meter => LocalText.Of(meter).Local)),
         })
             from prompted in IO.lift(() => getter.SetCommandPrompt(asked.Shown))
-            from guided in ConcurrentTasks.Traverse(tasks => IO.lift(() => Guide.Guided(getter, new rhino_getter_guide {
-                concurrent_tasks = tasks,
-                kind = rhino_getter_kind.cancel,
-            }))).As()
             from reading in atomIO<Content<T>>(new Content<T>.Pending())
             let progress = new WorkProgress<T>(reading, Total)
             from reported in when(Meter.IsSome, progress.Changed.Within(_ => progress.Now.Bind(now => IO.lift(() => Reported(getter, now.Content))))).As()
@@ -205,7 +213,7 @@ public sealed record WorkRequest<T>(Func<WorkProgress<T>, IO<T>> Work) : Request
             from waited in IO.lift(() => getter.Wait(running, doc).ToFin(asked.Text))
             from value in IO.liftAsync(() => running).Bind(static ran => IO.lift(ran))
             from answer in answered(value)
-            select answer).Bracket().OnMainThread;
+            select answer).Bracket();
 
     private static Unit Reported(GetCancel getter, Content<T> content)
         => (content is Content<T>.Pending { Work: var work }

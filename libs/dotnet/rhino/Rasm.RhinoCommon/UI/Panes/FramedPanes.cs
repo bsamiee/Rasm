@@ -89,8 +89,9 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
         float per = Client(scale);
         Point2d origin = args.Viewport.WorldToClient(target);
         return from bitmap in held.Bitmap.Filter(_ => held.Scale.Equals(scale)).Map(static kept => IO.pure(kept)).IfNone(() =>
-                   from made in IO.lift(() => Rastered(painting, held.Frame.Size, held.Clip, held.Opacity, scale, held.Bitmap))
+                   from made in IO.lift(() => Rastered(painting, held.Frame.Size, held.Clip, held.Opacity, scale))
                    from kept in Kept(pane, prior => prior with { Bitmap = made, Scale = scale })
+                   from released in IO.lift(() => held.Bitmap.Iter(static image => image.Dispose()))
                    select made)
                from drawn in IO.lift(() => args.Display.DrawBitmap(
                    bitmap,
@@ -101,7 +102,7 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
                select unit;
     }
 
-    internal static Fin<DisplayBitmap> Rastered(Painting painting, SKSize size, SKRect clip, float opacity, float scale, Option<DisplayBitmap> prior = default) {
+    internal static Fin<DisplayBitmap> Rastered(Painting painting, SKSize size, SKRect clip, float opacity, float scale) {
         SKSizeI pixels = SKRectI.Ceiling(SKRect.Create(size.Width * scale, size.Height * scale), outwards: true).Size;
         return pixels is { Width: > 0, Height: > 0 }
             ? Try.lift<DisplayBitmap>(Fin<DisplayBitmap> () => {
@@ -126,10 +127,8 @@ internal sealed class FramedPanes(RhinoDoc doc, Func<RhinoView, bool> viewports,
                 } finally {
                     bitmap.UnlockBits(rows);
                 }
-                return drawn.Map(_ => prior.Match(Some: held => {
-                    held.Update(bitmap);
-                    return held;
-                }, None: () => new DisplayBitmap(bitmap)));
+
+                return drawn.Map(_ => new DisplayBitmap(bitmap));
             }).Run()
             : Fault.Of(RhinoReason.OutOfRange, pixels);
     }

@@ -21,7 +21,10 @@
 #include <vector>
 
 #include "rhino/interactive/lists.h"
-#include "rhino/values/records.h"
+#include "rhino/interactive/scene/lettering.hpp"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 
 namespace rhino::interactive::scene {
 
@@ -32,10 +35,6 @@ struct Clock : std::chrono::steady_clock {
 
     static auto elapsed(time_point since, time_point now) noexcept -> double { return std::chrono::duration<double>(std::max(now - since, duration::zero())).count(); }
 };
-
-enum class Claim : std::uint8_t { label, tick, readout, handle };
-
-enum class Verdict : std::uint8_t { pending, accepted, refused };
 
 enum class Depth : std::uint8_t { every, tested, front };
 
@@ -51,41 +50,6 @@ struct List;
 struct Scene;
 
 // --- [BUILDS]
-
-struct Formatting {
-    ON_UnitSystem units;
-    ON::OBSOLETE_DistanceDisplayMode mode{};
-    int precision{};
-    ON_SHA1_Hash dimstyle;
-
-    auto operator==(const Formatting&) const -> bool = default;
-};
-
-struct Word {
-    ON_wString text;
-    std::uint32_t font;
-    rhino_range field{};
-    std::uint32_t format{};
-    bool refused{};
-};
-
-struct Line {
-    ON_wString text;
-    std::vector<ON_2dPoint> positions;
-    std::reference_wrapper<const ON_Font> font;
-    ON_2dVector origin;
-    ON_BoundingBox box;
-    rhino_range field;
-    std::uint32_t format;
-    bool refused;
-};
-
-struct Run {
-    std::vector<Line> lines;
-    ON_2dPoint min;
-    ON_2dPoint max;
-    double height;
-};
 
 struct Shaft {
     std::array<float, 2> key;
@@ -108,50 +72,10 @@ struct Stroke {
     bool inked{};
 };
 
-struct Field {
-    std::uint32_t component;
-    std::uint32_t format;
-    ON_BoundingBox box;
-};
-
-struct Placed_glyph {
-    ON_2dPoint at;
-    double angle;
-};
-
-struct Anchor {
-    ON_2dPoint at{};
-    double angle{};
-    ON_BoundingBox box{};
-    std::vector<Field> fields{};
-    std::vector<Placed_glyph> glyphs{};
-};
-
 struct Major {
     double value;
     double index;
     std::optional<Run> run{};
-};
-
-struct Lettering {
-    std::uint64_t defined{};
-    Formatting formatting;
-    bool dark{};
-
-    auto operator==(const Lettering&) const -> bool = default;
-};
-
-struct Text_key {
-    Lettering lettering;
-    std::uint64_t values;
-    std::array<double, 2> sizes;
-
-    auto operator==(const Text_key&) const -> bool = default;
-};
-
-struct Text {
-    Text_key key;
-    std::optional<Run> run;
 };
 
 struct Majors_key {
@@ -299,6 +223,8 @@ struct Rail_track {
     std::optional<Track> track;
 };
 
+struct Capture;
+
 struct Primitive_cache {
     struct Gradient {
         ON_GradientType type;
@@ -317,6 +243,7 @@ struct Primitive_cache {
     std::unique_ptr<Solid> solid{};
     CRhinoCacheHandle filled{};
     Marks marks{};
+    std::shared_ptr<Capture> capture{};
     ON_BoundingBox bounds{};
 };
 
@@ -343,36 +270,6 @@ struct Placement {
     bool crowded{};
     bool seen{true};
 };
-
-struct Option {
-    Anchor anchor;
-    double cost{};
-};
-
-struct Cover {
-    ON_Line line;
-    double weight;
-};
-
-struct Candidate {
-    Anchor anchor{};
-    std::vector<Option> options{};
-    std::optional<ON_2dPoint> origin{};
-    std::optional<std::uint32_t> chosen{};
-    double most{std::numeric_limits<double>::infinity()};
-    double depth{};
-    std::uint32_t part{};
-    std::uint32_t primitive{};
-    std::uint32_t run{};
-    std::int32_t priority{};
-    Claim claim{};
-    Verdict verdict{};
-    bool stands{};
-};
-
-constexpr auto text_key_of(const Candidate& held) noexcept -> std::uint64_t {
-    return (std::uint64_t{held.part} << 32U) | (held.claim == Claim::readout ? std::numeric_limits<std::uint32_t>::max() : held.primitive);
-}
 
 struct Projection {
     ON_Xform camera;
@@ -575,15 +472,13 @@ auto nearest_of(std::ranges::input_range auto&& elements, auto sample) {
     return std::ranges::fold_left(candidates, std::ranges::range_value_t<decltype(candidates)>{}, nearer);
 }
 
-inline constexpr auto claim_of = [](const Candidate& held) static noexcept { return std::tuple{held.claim, held.part, held.primitive}; };
-
 inline constexpr auto united = [](ON_BoundingBox box, const ON_BoundingBox& next) static {
     box.Union(next);
     return box;
 };
 
-inline auto accepted_labels(const Reader& reader [[clang::lifetimebound]], std::uint32_t primitive) {
-    return std::ranges::equal_range(reader.evaluation().candidates, std::tuple{Claim::label, reader.part(), primitive}, {}, claim_of)
+inline auto accepted(const Reader& reader [[clang::lifetimebound]], std::uint32_t primitive, Claim claim) {
+    return std::ranges::equal_range(reader.evaluation().candidates, std::tuple{claim, reader.part(), primitive}, {}, claim_of)
            | std::views::filter([drawn = reader.source() == Source::current](const Candidate& held) { return drawn && held.verdict == Verdict::accepted; });
 }
 
@@ -705,7 +600,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, c
 
 auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw_stroke(Scene& state,
     std::span<const ON_Line> lines,
@@ -724,7 +619,7 @@ auto build(const Reader& reader, std::uint32_t primitive) -> const Primitive_cac
 
 auto render_form(Solid& solid [[clang::lifetimebound]], CRhinoCacheHandle& filled, std::optional<const CRhinoDoc&> document) -> std::optional<const ON_Brep&>;
 
-auto draw(const List_snapshot& list, Scene& state, const Reader& reader, std::uint32_t primitive, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw(const List_snapshot& list, Scene& state, const Reader& reader, std::uint32_t primitive, std::uint32_t copy, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw(CRhinoDisplayPipeline& pipeline, std::span<const ON_3dPoint> points, const Look& look) -> void;
 

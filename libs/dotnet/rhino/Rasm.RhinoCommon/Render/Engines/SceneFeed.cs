@@ -38,7 +38,7 @@ public sealed class SceneFeed : ChangeQueue {
 
     private readonly FeedPolicy _policy;
     private readonly Option<IO<Unit>> _wake;
-    private readonly Ref<Option<Batches>> _batches = Ref(Some(new Batches(SceneBatch.Unchanged, [], SceneBatch.Unchanged, [])));
+    private readonly Ref<Option<Batches>> _batches = Ref(Some(new Batches(SceneBatch.Unchanged, [], SceneBatch.Unchanged, [], [])));
 
     private SceneFeed(Guid plugIn, FeedSource.Document source, FeedPolicy policy, Option<IO<Unit>> wake)
         : base(plugIn, source.Value.RuntimeSerialNumber, source.View, source.Attributes.ValueUnsafe(), policy.RespectDisplayAttributes, policy.NotifyChanges)
@@ -52,7 +52,15 @@ public sealed class SceneFeed : ChangeQueue {
             FeedSource.Preview preview => new SceneFeed(plugIn.Id, preview, policy, wake),
         }));
 
-    private sealed record Batches(SceneBatch Collecting, Seq<EnvIO> Held, SceneBatch Pending, Seq<EnvIO> Published);
+    private sealed record Batches(
+        SceneBatch Collecting, Seq<EnvIO> Held, SceneBatch Pending, Seq<EnvIO> Published, HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments) {
+        internal Batches Publish(Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>> snapshot) {
+            HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> changes = snapshot
+                .Map(current => current.Filter((usage, environment) => Environments.Find(usage).Bind(identity) != environment))
+                .IfNone(HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>());
+            return new(SceneBatch.Unchanged, [], Pending.Combine(Collecting with { Environments = changes }), Published + Held, snapshot.IfNone(Environments));
+        }
+    }
 
     // --- [FEED]
 
@@ -66,10 +74,19 @@ public sealed class SceneFeed : ChangeQueue {
 
     private IO<Unit> Drain
         => from flushed in IO.lift(Flush)
-           from published in atomicIO(() => _batches.Swap(held => held.Map(current =>
-               new Batches(SceneBatch.Unchanged, [], current.Pending.Combine(current.Collecting), current.Published + current.Held))))
+           from environments in IO.lift(ReadEnvironments)
+           from published in atomicIO(() => _batches.Swap(held => held.Map(current => current.Publish(environments))))
            from woken in Signal
            select unit;
+
+    private Option<HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>>> ReadEnvironments() {
+        using RenderSettings? settings = GetQueueRenderSettings();
+        return Optional(settings).Map(held => toHashMap(Enum.GetValues<RenderSettings.EnvironmentUsage>().Select(usage =>
+            (usage, Environment(held.RenderEnvironmentId(usage, RenderSettings.EnvironmentPurpose.ForRendering))))));
+    }
+
+    private Option<SceneEnvironment> Environment(Guid id)
+        => Conversions.Present(id).Bind(instance => Optional(EnvironmentFromOriginalInstanceId(instance)).Map(held => new SceneEnvironment(instance, held.RenderHash)));
 
     private IO<Unit> Signal => _wake.Traverse(static signal => signal).As().Map(static _ => unit);
 
@@ -96,11 +113,6 @@ public sealed class SceneFeed : ChangeQueue {
             .Distinct());
 
     // --- [CHANGES]
-
-    protected override void ApplyEnvironmentChanges(RenderEnvironment.Usage usage)
-        => Collect(IO.lift(() => new SceneBatch {
-            Environments = HashMap((usage, Conversions.Present(EnvironmentIdForUsage(usage)))),
-        }));
 
     protected override void ApplyViewChange(ViewInfo viewInfo) => Collect(use(() => new ViewportInfo(viewInfo.Viewport)).Map(static view => new SceneBatch { View = Some(view) }));
 

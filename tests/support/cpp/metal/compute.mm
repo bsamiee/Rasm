@@ -81,7 +81,6 @@ struct Gpu_commit::Report {
 };
 
 struct Compute_harness::State {
-    std::filesystem::path library_path;
     id<MTLDevice> _Nonnull device;
     id<MTL4CommandQueue> _Nonnull queue;
     id<MTLLibrary> _Nonnull library;
@@ -333,7 +332,8 @@ auto with_allocations(const std::variant<Kernel, Fill, Copy, Compiled_render>& c
     const auto resources = [](const auto& rows, auto member) { return rows | std::views::transform([member](const auto& row) -> id<MTLAllocation> { return row.*member; }); };
     return command.visit(Overloaded{
         [&](const Kernel& kernel) {
-            return consume(std::views::concat(resources(kernel.dispatch.buffers, &Buffer_binding::buffer), resources(kernel.dispatch.textures, &Texture_binding::texture), kernel.dispatch.indirect_resources));
+            return consume(
+                std::views::concat(resources(kernel.dispatch.buffers, &Buffer_binding::buffer), resources(kernel.dispatch.textures, &Texture_binding::texture), kernel.dispatch.indirect_resources));
         },
         [&](const Fill& fill) { return consume(std::array<id<MTLAllocation>, 1>{fill.buffer}); },
         [&](const Copy& copy) { return consume(std::array<id<MTLAllocation>, 2>{copy.source, copy.destination}); },
@@ -394,8 +394,7 @@ auto encode_compute(id<MTL4CommandBuffer> _Nonnull command_buffer,
                 launch(encoder, kernel);
             },
             [encoder](const Fill& fill) { [encoder fillBuffer:fill.buffer range:NSMakeRange(0U, fill.buffer.length) value:fill.value]; },
-            [encoder](
-                const Copy& copy) { [encoder copyFromBuffer:copy.source sourceOffset:0U toBuffer:copy.destination destinationOffset:0U size:copy.source.length]; },
+            [encoder](const Copy& copy) { [encoder copyFromBuffer:copy.source sourceOffset:0U toBuffer:copy.destination destinationOffset:0U size:copy.source.length]; },
             [](const Compiled_render&) { __builtin_verbose_trap("compute harness", "render pass in a compute encoder"); }
         };
         const auto step = [&](std::size_t at) {
@@ -469,9 +468,8 @@ auto Compute_harness::open(const std::filesystem::path& library_path) -> std::ex
                     return require(
                         !std::ranges::contains(allocators, nil) && !std::ranges::contains(commands, nil), Compute_failure::command, "Cannot create Metal 4 command allocators and command buffers");
                 });
-                return ready.transform([&] {
-                    return Compute_harness{std::make_shared<State>(library_path, device, *queue, *library, *compiler, *compute_table, *vertex_table, *fragment_table, allocators, commands)};
-                });
+                return ready.transform(
+                    [&] { return Compute_harness{std::make_shared<State>(device, *queue, *library, *compiler, *compute_table, *vertex_table, *fragment_table, allocators, commands)}; });
             });
     }
 }
@@ -479,8 +477,6 @@ auto Compute_harness::open(const std::filesystem::path& library_path) -> std::ex
 auto Compute_harness::device() const noexcept -> id<MTLDevice> _Nonnull { return state_->device; }
 
 auto Compute_harness::library() const noexcept -> id<MTLLibrary> _Nonnull { return state_->library; }
-
-auto Compute_harness::library_path() const noexcept -> const std::filesystem::path& { return state_->library_path; }
 
 auto Compute_harness::buffer(NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error> {
     @autoreleasepool {
@@ -539,28 +535,21 @@ auto Compute_harness::texture(MTLSize extent, MTLPixelFormat format, MTLTextureU
     }
 }
 
-auto Compute_harness::residency_scope(std::span<const std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>> frames,
-    const std::function<std::chrono::steady_clock::time_point()>& clock) const
-    -> std::expected<Residency_scope, Compute_error> {
+auto Compute_harness::residency_scope(std::span<const std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>> frames) const -> std::expected<Residency_scope, Compute_error> {
     @autoreleasepool {
         MTLResidencySetDescriptor* const descriptor = [MTLResidencySetDescriptor new];
         NSError* error = nil;
         const id<MTLResidencySet> made = [state_->device newResidencySetWithDescriptor:descriptor error:&error];
         return present(made, Compute_failure::buffer, "Cannot create workload MTLResidencySet", error).transform([&](id<MTLResidencySet> _Nonnull set) {
             std::ranges::for_each(frames | std::views::join, [set](const auto& command) {
-                with_allocations(command, [set](auto&& resources) {
-                    std::ranges::for_each(resources, [set](id<MTLAllocation> allocation) { [set addAllocation:allocation]; });
-                });
+                with_allocations(command, [set](auto&& resources) { std::ranges::for_each(resources, [set](id<MTLAllocation> allocation) { [set addAllocation:allocation]; }); });
             });
-            const auto start = clock();
             [set commit];
             auto membership = std::make_shared<Residency_scope::Membership>(state_->queue, set);
-            const double residency_ns = std::chrono::duration<double, std::nano>{clock() - start}.count();
             NSArray<id<MTLAllocation>>* const held = set.allAllocations;
             return Residency_scope{
                 std::move(membership),
                 Residency_metrics{
-                    .residency_ns = residency_ns,
                     .residency_bytes = set.allocatedSize,
                     .resource_bytes = std::ranges::fold_left(std::views::indices(held.count), NSUInteger{0U}, [held](NSUInteger sum, NSUInteger at) { return sum + held[at].allocatedSize; }),
                     .allocation_count = set.allocationCount
@@ -604,9 +593,7 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                         return present(made.reflection, Compute_failure::pipeline, "Missing compute binding reflection")
                             .and_then([&](MTLComputePipelineReflection* reflection) { return required_bindings(reflection.bindings, dispatch.buffers, dispatch.textures, dispatch.entry); })
                             .and_then([&] { return resolve_group(sizing_grid, held.device, made, dispatch.threadgroup); })
-                            .transform([&](MTLSize group) {
-                                return Kernel{.pipeline = made, .group = group, .dispatch = dispatch};
-                            });
+                            .transform([&](MTLSize group) { return Kernel{.pipeline = made, .group = group, .dispatch = dispatch}; });
                     });
             },
             [&](const Fill& fill) -> std::expected<std::variant<Kernel, Fill, Copy, Compiled_render>, Compute_error> {
@@ -619,8 +606,9 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                     .transform([&] { return copy; });
             },
             [&](const Render_pass& render) -> std::expected<std::variant<Kernel, Fill, Copy, Compiled_render>, Compute_error> {
-                const bool colors_ok =
-                    !render.colors.empty() && render.colors.size() <= 8U && std::ranges::all_of(render.colors, [&held](const Render_attachment& color) { return color.texture != nil && color.texture.device == held.device && (color.texture.usage == MTLTextureUsageUnknown || (color.texture.usage & MTLTextureUsageRenderTarget) != 0U); });
+                const bool colors_ok = !render.colors.empty() && render.colors.size() <= 8U && std::ranges::all_of(render.colors, [&held](const Render_attachment& color) {
+                    return color.texture != nil && color.texture.device == held.device && (color.texture.usage == MTLTextureUsageUnknown || (color.texture.usage & MTLTextureUsageRenderTarget) != 0U);
+                });
                 return require(colors_ok && !render.draws.empty(), Compute_failure::binding, "Render pass requires nonempty color attachments and draw commands").and_then([&] {
                     const auto formats = render.colors | std::views::transform([](const Render_attachment& color) { return color.texture.pixelFormat; }) | std::ranges::to<std::vector>();
                     return collected(render.draws | std::views::transform([&](const Render_draw& draw) -> std::expected<Compiled_draw, Compute_error> {
@@ -631,8 +619,11 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                             .and_then([&] { return draw_pipeline(draw, formats); })
                             .and_then([&](id<MTLRenderPipelineState> _Nonnull made) {
                                 return present(made.reflection, Compute_failure::pipeline, "Missing render binding reflection")
-                                    .and_then([&](MTLRenderPipelineReflection* reflection) { return required_bindings(reflection.vertexBindings, draw.vertex_buffers, {}, draw.vertex_entry); })
-                                    .and_then([&] { return required_bindings(made.reflection.fragmentBindings, draw.fragment_buffers, draw.fragment_textures, draw.fragment_entry); })
+                                    .and_then([&](MTLRenderPipelineReflection* reflection) {
+                                        return required_bindings(reflection.vertexBindings, draw.vertex_buffers, {}, draw.vertex_entry).and_then([&] {
+                                            return required_bindings(reflection.fragmentBindings, draw.fragment_buffers, draw.fragment_textures, draw.fragment_entry);
+                                        });
+                                    })
                                     .transform([&] { return Compiled_draw{.pipeline = made, .color_formats = formats, .draw = draw}; });
                             });
                     })).transform([&](std::vector<Compiled_draw> draws) -> std::variant<Kernel, Fill, Copy, Compiled_render> {
@@ -654,24 +645,27 @@ auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy, Co
         const std::scoped_lock lock{held.encoding};
         const std::size_t slot = held.submitted % ring_depth;
         const auto& previous = held.reports[slot];
-        const auto counters = mode == Commit_mode::unmeasured ? 0UZ
-            : 2UZ * commands.size() + (mode == Commit_mode::stage_timestamps_precise ? static_cast<std::size_t>(std::ranges::count_if(commands, is_render)) : 0UZ);
+        const auto counters = mode == Commit_mode::unmeasured
+                                  ? 0UZ
+                                  : 2UZ * commands.size() + (mode == Commit_mode::stage_timestamps_precise ? static_cast<std::size_t>(std::ranges::count_if(commands, is_render)) : 0UZ);
         const auto prepare = [&] -> std::expected<void, Compute_error> {
             MTL4CounterHeapDescriptor* const descriptor = [MTL4CounterHeapDescriptor new];
             descriptor.type = MTL4CounterHeapTypeTimestamp;
             descriptor.count = counters;
             NSError* error = nil;
             const auto heap = [held.device newCounterHeapWithDescriptor:descriptor error:&error];
-            return present(heap, Compute_failure::timestamp, "Cannot allocate timestamps for the entire submission", error)
-                .transform([&](id<MTL4CounterHeap> made) { held.counter_heaps[slot] = made; });
+            return present(heap, Compute_failure::timestamp, "Cannot allocate timestamps for the entire submission", error).transform([&](id<MTL4CounterHeap> made) {
+                held.counter_heaps[slot] = made;
+            });
         };
         return require(!commands.empty(), Compute_failure::command, "Expected a nonempty command buffer")
             .and_then([&] { return require(residency.membership_ && residency.membership_->queue == held.queue, Compute_failure::command, "Residency scope belongs to another harness"); })
             .and_then([&] {
                 const auto resident = [set = residency.membership_->set](id<MTLAllocation> resource) { return [set containsAllocation:resource]; };
-                return require(std::ranges::all_of(commands, [&](const auto& command) {
-                    return with_allocations(command, [&](auto&& resources) { return std::ranges::all_of(resources, resident); });
-                }), Compute_failure::binding, "A command references an allocation outside the residency set");
+                return require(
+                    std::ranges::all_of(commands, [&](const auto& command) { return with_allocations(command, [&](auto&& resources) { return std::ranges::all_of(resources, resident); }); }),
+                    Compute_failure::binding,
+                    "A command references an allocation outside the residency set");
             })
             .and_then([&] { return require(previous == nullptr || previous->settled(), Compute_failure::command, "Metal 4 command allocator stayed in flight past the completion timeout"); })
             .and_then([&] { return counters <= held.counter_heaps[slot].count ? std::expected<void, Compute_error>{} : prepare(); })
@@ -709,13 +703,14 @@ auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy, Co
                         const Gpu_interval interval{.start = feedback.GPUStartTime, .end = feedback.GPUEndTime};
                         const bool valid = feedback.error == nil && interval.start > 0.0 && interval.end > interval.start && std::isfinite(interval.end);
                         auto spans = valid ? resolved_spans(recorded, frequency_hz) : std::vector<Pass_timing>{};
-                        auto outcome = require(valid, Compute_failure::command, std::format("{} reported a failed Metal 4 commit or missing GPU interval", retained->device.name.UTF8String), feedback.error)
-                            .and_then([&] {
-                                return require(std::ranges::all_of(spans, [](const Pass_timing& pass) { return pass.ns > 0.0 && std::isfinite(pass.ns); }),
-                                    Compute_failure::timestamp,
-                                    "Metal returned an incomplete pass interval");
-                            })
-                            .transform([&] { return Commit_timing{.gpu = interval, .encode_ns = 0.0, .cpu_wait_ns = 0.0, .spans = std::move(spans)}; });
+                        auto outcome =
+                            require(valid, Compute_failure::command, std::format("{} reported a failed Metal 4 commit or missing GPU interval", retained->device.name.UTF8String), feedback.error)
+                                .and_then([&] {
+                                    return require(std::ranges::all_of(spans, [](const Pass_timing& pass) { return pass.ns > 0.0 && std::isfinite(pass.ns); }),
+                                        Compute_failure::timestamp,
+                                        "Metal returned an incomplete pass interval");
+                                })
+                                .transform([&] { return Commit_timing{.gpu = interval, .encode_ns = 0.0, .cpu_wait_ns = 0.0, .spans = std::move(spans)}; });
                         {
                             const std::scoped_lock guard{report->lock};
                             report->residency.reset();
@@ -736,7 +731,7 @@ auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy, Co
 
 auto Compute_harness::run(std::span<const Step> steps, Commit_mode mode, const std::function<std::chrono::steady_clock::time_point()>& clock) const -> std::expected<Commit_timing, Compute_error> {
     return compile(steps).and_then([&](const auto& commands) {
-        return residency_scope(std::span{&commands, 1U}, clock).and_then([&](const Residency_scope& residency) {
+        return residency_scope(std::span{&commands, 1U}).and_then([&](const Residency_scope& residency) {
             return commit(commands, residency, mode, clock).and_then([](const Gpu_commit& made) { return made.wait(); });
         });
     });

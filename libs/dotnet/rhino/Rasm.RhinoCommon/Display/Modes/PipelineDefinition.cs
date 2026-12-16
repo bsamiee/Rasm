@@ -82,10 +82,11 @@ public sealed record PipelineDefinition(Guid Id, string Name) {
                                 *(BoundingBox*)bounds = box;
                                 return rhino_status.done;
                             }),
-                        None: static () => Fin.Succ(rhino_status.done)))
+                        None: static () => rhino_status.done))
                 : Fault.Of(RhinoReason.Mismatched, bit));
     }
 
+    // Native stage and realtime callbacks can supply temporary pipelines. RhinoView.DisplayPipeline returns the pipeline owned by the view.
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     internal static extern DisplayPipeline Wrapped(nint pointer);
 }

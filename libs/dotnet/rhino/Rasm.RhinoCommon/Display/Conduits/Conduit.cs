@@ -40,11 +40,13 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
             from ports in atomIO(Seq<Guid>())
             from hosts in IO.lift(static () => Ref(Option<Owned<Seq<rhino_handle>>>.None))
             from styles in IO.lift(static () => Ref(Option<Owned<Seq<rhino_handle>>>.None))
-            let shows = Shows(ports)
+            let contains = Shows(ports)
+            let shows = fun((RhinoViewport viewport) => contains(viewport.Id, viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u,
+                viewport.ViewportType is ViewportType.PageViewMainViewport ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace))
             let repaint = Redrawn(redraw, unitIO)
             let lists = toSeq(Channels.OfType<ConduitChannel.Widget>()).Map(static widget => widget.Shown).Strict()
             from valid in IO.lift(Fault.Unless(lists.ForAll(static list => list.Handle.pool != 0), RhinoReason.Unavailable, typeof(ShownWidget)))
-            from made in Channels.MapM(channel => channel.Hosted(Scope, shows, repaint))
+            from made in Channels.MapM(channel => channel.Hosted(Scope, contains, shows, repaint))
             let managed = made.Flatten().Map(Filtered).Strict()
             from released in Scopes.Released(IO.lift(() => managed.Iter(static conduit => conduit.Enabled = false)).OnMainThread)
             let styled = Looks.Traverse(looks => Scopes.Replace(styles, Styled(looks, ports))).As().Map(unit)
@@ -65,14 +67,13 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
 
     // --- [VIEWPORTS]
 
-    private Func<RhinoViewport, bool> Shows(Atom<Seq<Guid>> ports) {
-        bool InSpace(RhinoViewport viewport) => Space is ActiveSpace.None ||
-            Space == (viewport.ViewportType is ViewportType.PageViewMainViewport ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace);
+    private Func<Guid, uint, ActiveSpace, bool> Shows(Atom<Seq<Guid>> ports) {
+        bool InSpace(ActiveSpace space) => Space is ActiveSpace.None || Space == space;
 
         return Binding switch {
-            ConduitBinding.Everywhere => InSpace,
-            ConduitBinding.Bound { Document.RuntimeSerialNumber: var serial } => viewport =>
-                InSpace(viewport) && ports.Value.Exists(port => port == viewport.Id) && viewport.ParentView?.Document?.RuntimeSerialNumber == serial,
+            ConduitBinding.Everywhere => (_, _, space) => InSpace(space),
+            ConduitBinding.Bound { Document.RuntimeSerialNumber: var serial } => (viewport, document, space) =>
+                InSpace(space) && document == serial && ports.Value.Exists(port => port == viewport),
         };
     }
 
@@ -151,7 +152,7 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
         };
 
     private static unsafe IO<rhino_handle> Attached(Option<ShownWidget> list, Conduit settings, Seq<ObjectLook> looks, Seq<Guid> ports)
-        => Native.Acquire((settings.Binding, ports), (session, attached) => ObjectLook.Rows(looks, (rows, count) => {
+        => Native.Acquire((settings.Binding, ports), (session, attached) => ObjectLook.Rows(looks, rows => {
             (uint document, bool exclusive) = settings.Binding switch {
                 ConduitBinding.Everywhere => (0u, false),
                 ConduitBinding.Bound bound => (bound.Document.RuntimeSerialNumber, bound.Exclusive),
@@ -159,15 +160,16 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
             using SimpleArrayGeometryPointer? lights = settings.Lighting.Map(static value => new SimpleArrayGeometryPointer(value.Lights)).ValueUnsafe();
             fixed (Guid* viewports = ports.AsSpan())
             fixed (Plane* cuts = settings.Clipping.AsSpan())
-            fixed (Interval* depth = settings.Depth.ToSeq().AsSpan()) {
+            fixed (Interval* depth = settings.Depth.ToSeq().AsSpan())
+            fixed (rhino_object_look* entries = rows) {
                 rhino_host host = new() {
                     kind = rhino_host_kind.conduit,
                     data = new() {
                         conduit = new() {
                             viewports = viewports,
                             viewport_count = (nuint)ports.Count,
-                            looks = rows,
-                            look_count = count,
+                            looks = entries,
+                            look_count = (nuint)rows.Length,
                             clipping = cuts,
                             clipping_count = (nuint)settings.Clipping.Count,
                             depth = depth,

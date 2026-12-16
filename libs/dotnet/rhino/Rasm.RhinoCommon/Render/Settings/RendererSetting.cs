@@ -10,20 +10,15 @@ namespace Rasm.RhinoCommon.Render.Settings;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public record RendererSetting<T>(IO<SettingsNode> Owner, [CallerMemberName] string Name = "") where T : notnull {
-    internal Option<IO<T>> Stated { get; init; }
-
     public Key Key => new Key.Named(Name);
 
-    public IO<Option<T>> Default => Fallback(Owner);
+    public IO<Option<T>> Default => Owner.Bind(node => node.Default<T>(Key));
 
     public IO<Option<T>> Applied
         => from node in Owner
            from stored in Preference.Stored<T>(node, Key).Read
-           from value in stored.IsSome ? IO.pure(stored) : Fallback(IO.pure(node))
+           from value in stored.IsSome ? IO.pure(stored) : node.Default<T>(Key)
            select value;
-
-    private IO<Option<T>> Fallback(IO<SettingsNode> owner)
-        => Stated.Map(static stated => stated.Map(static value => Some(value))).IfNone(() => owner.Bind(node => node.Default<T>(Key)));
 
     public IO<Preference<T>> Application(T fallback) => Owner.Map(node => Preference.Of(node, Key, fallback));
 }
@@ -33,7 +28,7 @@ public sealed record RendererDocumentSetting<T>(IO<SettingsNode> Owner, [CallerM
         => RenderSettingsSource.Read(source, scope => IO.lift(() => scope.Settings.UserDictionary.Find<T>(Name)))
             .Bind(stored => stored.Map(static held => IO.pure(Some(held))).IfNone(() => Applied));
 
-    public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preference.Of(new PreferenceSource.Dictionary(RenderSettingsSource.Dictionary(source)), Key, fallback);
+    public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preference.Of(new PreferenceSource.Attached(RenderSettingsSource.Dictionary(source)), Key, fallback);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -91,8 +86,5 @@ public static class CyclesSettings {
     public static readonly RendererSetting<string> SelectedDeviceStr = new(Node);
     public static readonly RendererSetting<bool> StartGpuKernelCompiler = new(Node);
     public static readonly RendererSetting<bool> UseLightTree = new(Node);
-    public static readonly RendererSetting<int> PixelSize = new(Node) { Stated = IO.lift(static () => DefaultPixelSize(owner: null)) };
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "get_PixelSize")]
-    private static extern int DefaultPixelSize([UnsafeAccessorType("RhinoCyclesCore.Settings.DefaultEngineSettings, RhinoCyclesCore")] object? owner);
+    public static readonly RendererSetting<int> PixelSize = new(Node);
 }

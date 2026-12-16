@@ -11,6 +11,7 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
 using Rhino;
+using Rhino.Collections;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 
@@ -45,14 +46,12 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
                 .FirstOrDefault(added => added < 0 || added >= index, -1) == index, RhinoReason.Declined, index);
 
         return this switch {
-            RhinoDoc document => document.Layers.FindIndex(index) is { IsDeleted: false }
-                ? Fin.Succ(unit)
-                : Added(index, () => document.Layers.Add()),
-            File3dm file => file.AllLayers.FindIndex(index) is { IsDeleted: false }
-                ? Fin.Succ(unit)
-                : Added(index, () => file.AllLayers.Count is 0
-                    ? file.AllLayers.AddDefaultLayer(nameof(Layer.Default), System.Drawing.Color.Black)
-                    : file.AllLayers.AddLayer($"{nameof(Layer)} {file.AllLayers.Count}", file.AllLayers.FindIndex(0)?.Color ?? System.Drawing.Color.Black)),
+            RhinoDoc document when document.Layers.FindIndex(index) is { IsDeleted: false } => unit,
+            File3dm file when file.AllLayers.FindIndex(index) is { IsDeleted: false } => unit,
+            RhinoDoc document => Added(index, document.Layers.Add),
+            File3dm file => Added(index, () => file.AllLayers.Count is 0
+                ? file.AllLayers.AddDefaultLayer(nameof(Layer.Default), System.Drawing.Color.Black)
+                : file.AllLayers.AddLayer($"{nameof(Layer)} {file.AllLayers.Count}", file.AllLayers.FindIndex(0)?.Color ?? System.Drawing.Color.Black)),
         };
     }
 
@@ -113,7 +112,7 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
 
     internal Fin<Unit> Severed(Guid id) {
         static Fin<Unit> Clear(ObjectAttributes attributes) {
-            var dictionary = attributes.UserDictionary;
+            ArchivableDictionary dictionary = attributes.UserDictionary;
             return s_keys.Filter(dictionary.ContainsKey).Strict()
                 .Traverse(key => Fault.Unless(dictionary.Remove(key), RhinoReason.Declined, key)).As().Map(static _ => unit);
         }
@@ -141,6 +140,10 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     // --- [RECONCILIATION]
 
+    private sealed record Part(BakeKey Key, GeometryBase Shape, bool Skip, Option<Guid> Prior, bool Borrowed);
+
+    private sealed record Entry(IPear Pear, ITypeAssistant Assistant, Seq<Part> Parts);
+
     public IO<Seq<Guid>> Into(BakeTarget target) => Committed(target, Process, [this]);
 
     public static string[] Shapes(Func<Bake, Option<Bake>> rule, BakeContext context, BakeUpdateMode mode, params Seq<(Guid Source, ITree Values)> outputs)
@@ -151,11 +154,11 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             Fallback = Optional(context.FallbackAttributes),
         })).Strict() switch {
             { IsEmpty: true } => [],
-            var bakes => Session.Run(IO.lift(() => Conversions.Required(
+            var bakes => [.. Session.Run(IO.lift(() => Conversions.Required(
                         Optional(context.TargetDocument).Map(static document => (BakeTarget)document) | Optional(context.TargetFile3dm).Map(static file => (BakeTarget)file),
                         subject: context.ProcessName))
                     .Bind(target => Committed(target, context.ProcessName, bakes)))
-                .ThrowIfFail().Map(static id => id.ToString()).ToArray(),
+                .ThrowIfFail().Map(static id => id.ToString())],
         };
 
     private static IO<Seq<Guid>> Committed(BakeTarget target, string process, Seq<Bake> bakes) {
@@ -165,7 +168,7 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             let counts = toHashMap(bakes.Choose(static bake => bake.Source.Filter(static id => id != Guid.Empty))
                 .CountBy(static id => id).Select(static pair => (pair.Key, pair.Value)))
             let shared = toHashSet(bakes.Filter(static bake => bake.Mode is BakeUpdateMode.Update)
-                .Choose(bake => bake.Source.Filter(id => counts.Find(id).Exists(static count => count == 1))))
+                .Choose(bake => bake.Source.Filter(id => counts.Find(id).Exists(static count => count is 1))))
             let existing = target.Baked(shared).ToLookup(static row => row.Key.ProcessGuid)
             from batches in bakes.MapM(bake => bake.Reconciled(target,
                 bake.Source.Filter(id => id != Guid.Empty && bake.Mode is BakeUpdateMode.Update)
@@ -196,24 +199,14 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
                 let parts = Conversions.Rows(assistant.ToGeometry(leaf.Item)).Map((shape, index) => {
                     BakeKey key = new(Process, Conversions.Unset(Source), twig.Index, leaf.Index, index);
                     (bool skip, Option<Guid> prior) = slots.Find((twig.Index, leaf.Index, index)).IfNone((false, Option<Guid>.None));
-                    return (Key: key, Shape: shape, Skip: skip, Prior: prior);
+                    return new Part(key, shape, skip, prior, ReferenceEquals(shape, leaf.Item.Item));
                 }).Strict()
                 where !parts.IsEmpty
-                select (Pear: leaf.Item, Assistant: assistant, Parts: parts)).Strict()
+                select new Entry(leaf.Item, assistant, parts)).Strict()
             let skipped = toHashSet(entries.Bind(static entry => entry.Parts.Filter(static part => part.Skip)
                 .Map(static part => (part.Key.TwigIndex, part.Key.ItemIndex, part.Key.PartIndex))))
             from written in (from staging in IO.env
-                             from groups in entries.MapM(entry => entry.Parts.Filter(static part => !part.Skip).Strict() switch {
-                                 { IsEmpty: true } => IO.pure(Seq<Guid>()),
-                                 var parts => (
-                                     from styled in Prepared(target, baseline, entry.Pear, entry.Assistant)
-                                     from grouped in when(entry.Parts.Count > 1, IO.lift(() => target.Group(styled))).As()
-                                     from placed in parts.MapM(part => (ReferenceEquals(part.Shape, entry.Pear.Item)
-                                             ? Scopes.Acquired(IO.lift(() => Conversions.Required(part.Shape.Duplicate(), subject: part.Key)))
-                                             : IO.pure(part.Shape))
-                                         .Bind(shape => target.Write(part.Key, shape, styled, part.Prior, staging)))
-                                     select placed).Bracket(),
-                             })
+                             from groups in entries.MapM(entry => Written(target, baseline, entry, staging))
                              select groups.Flatten().Strict()).BracketFail()
             let retained = toHashSet(written)
             let stale = earlier.Filter(row => !retained.Contains(row.Id) && (row.State is BakeDataState.Valid || Edited is StashOverwriteMode.Overwrite)
@@ -222,6 +215,22 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
             from severed in when(Edited is StashOverwriteMode.Sever, IO.lift(() => earlier.Filter(static row => row.State is BakeDataState.Expired)
                 .Traverse(row => target.Severed(row.Id)).As()).Map(unit)).As()
             select written).Bracket();
+
+    private IO<Seq<Guid>> Written(BakeTarget target, ObjectAttributes baseline, Entry entry, EnvIO staging) {
+        IO<Guid> Place(Part part, ObjectAttributes styled)
+            => (part.Borrowed
+                    ? Scopes.Acquired(IO.lift(() => Conversions.Required(part.Shape.Duplicate(), subject: part.Key)))
+                    : IO.pure(part.Shape))
+                .Bind(shape => target.Write(part.Key, shape, styled, part.Prior, staging));
+
+        Seq<Part> pending = entry.Parts.Filter(static part => !part.Skip).Strict();
+        return pending.IsEmpty
+            ? IO.pure(Seq<Guid>())
+            : (from styled in Prepared(target, baseline, entry.Pear, entry.Assistant)
+               from grouped in when(entry.Parts.Count > 1, IO.lift(() => target.Group(styled))).As()
+               from placed in pending.MapM(part => Place(part, styled))
+               select placed).Bracket();
+    }
 
     private IO<ObjectAttributes> Prepared(BakeTarget target, ObjectAttributes baseline, IPear pear, ITypeAssistant assistant)
         => from metadata in IO.lift(() => Optional(pear.TryMeta()))

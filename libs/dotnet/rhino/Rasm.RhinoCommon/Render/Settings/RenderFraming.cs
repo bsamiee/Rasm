@@ -93,31 +93,38 @@ public closed record RenderRegion {
                     : [];
                 BoundingBox projected = new(bounds.Filter(static box => box.IsValid).Bind(box =>
                     toSeq(box.GetEdges()).Bind(edge => Clipped(edge, toClip))
-                    + frustum.Bind(edge => Intersection.LineBox(edge, box, 0d, out Interval span) && span.Max >= 0d && span.Min <= 1d
-                        ? Seq(edge.PointAt(double.Max(0d, span.Min)), edge.PointAt(double.Min(1d, span.Max)))
-                        : Seq<Point3d>())).Map(point => toClip * point));
+                    + frustum.Bind(edge => Clipped(edge, box))).Map(point => toClip * point));
                 return Conversions.Present(projected).Map(box => {
-                    (Fraction left, Fraction right) = Padded(box.Min.X, box.Max.X, size.Width);
-                    (Fraction top, Fraction bottom) = Padded(-box.Max.Y, -box.Min.Y, size.Height);
+                    (Fraction left, Fraction right) = Padded(box.Min.X, box.Max.X, size.Width, padPixels, minimumPixels);
+                    (Fraction top, Fraction bottom) = Padded(-box.Max.Y, -box.Min.Y, size.Height, padPixels, minimumPixels);
                     return new Share(new UnitRect(new UnitPoint(left, top), new UnitPoint(right, bottom)));
                 });
-
-                (Fraction Low, Fraction High) Padded(double low, double high, int pixels) {
-                    double start = double.Floor((low + 1d) * pixels / 2d) - padPixels;
-                    double end = double.Ceiling((high + 1d) * pixels / 2d) + padPixels;
-                    double width = double.Clamp(end - start, int.Min(pixels, int.Max(1, minimumPixels)), pixels);
-                    double first = double.Clamp(double.Floor((start + end - width) / 2d), 0d, pixels - width);
-                    float left = (float)(first / pixels);
-                    float right = (float)((first + width) / pixels);
-                    return (Fraction.Clamped(Edge(pixels, left) > first ? float.BitDecrement(left) : left),
-                        Fraction.Clamped(Edge(pixels, right) < first + width ? float.BitIncrement(right) : right));
-                }
             })
             : None;
 
+    private static (Fraction Low, Fraction High) Padded(double low, double high, int pixels, int padPixels, int minimumPixels) {
+        double start = double.Floor((low + 1d) * pixels / 2d) - padPixels;
+        double end = double.Ceiling((high + 1d) * pixels / 2d) + padPixels;
+        double width = double.Clamp(end - start, int.Min(pixels, int.Max(1, minimumPixels)), pixels);
+        double first = double.Clamp(double.Floor((start + end - width) / 2d), 0d, pixels - width);
+        float left = (float)(first / pixels);
+        float right = (float)((first + width) / pixels);
+        return (Fraction.Clamped(Edge(pixels, left) > first ? float.BitDecrement(left) : left),
+            Fraction.Clamped(Edge(pixels, right) < first + width ? float.BitIncrement(right) : right));
+    }
+
+    private static Seq<Point3d> Clipped(Line edge, BoundingBox box) {
+        if (!Intersection.LineBox(edge, box, 0d, out Interval span))
+            return [];
+
+        (double low, double high) = (span.Min, span.Max);
+        return RhinoMath.IsValidDouble(low) && RhinoMath.IsValidDouble(high) && high >= 0d && low <= 1d
+            ? [edge.PointAt(double.Max(0d, low)), edge.PointAt(double.Min(1d, high))]
+            : [];
+    }
+
     private static Seq<Point3d> Clipped(Line edge, Transform toClip) {
-        static Seq<double> Distances(Point4d point)
-            => [point.W + point.X, point.W - point.X, point.W + point.Y, point.W - point.Y, point.W + point.Z, point.W - point.Z];
+        static Seq<double> Distances(Point4d point) => [point.W + point.X, point.W - point.X, point.W + point.Y, point.W - point.Y, point.W + point.Z, point.W - point.Z];
 
         Point4d start = new(edge.From);
         Point4d end = new(edge.To);

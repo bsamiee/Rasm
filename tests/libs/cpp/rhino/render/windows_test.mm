@@ -1,3 +1,4 @@
+#include <RhRdkPlugIn.h>
 #include <boost/scope/scope_exit.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -12,7 +13,7 @@
 #include "rhino/headless_document.hpp"
 #include "rhino/render/windows.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace {
 
@@ -41,10 +42,15 @@ public:
     }
 
     auto PauseRendering() -> void override { playback_.get().requests.push_back(IRhRdkRenderSession::Status::Paused); }
+
     auto ResumeRendering() -> void override { playback_.get().requests.push_back(IRhRdkRenderSession::Status::Rendering); }
+
     auto StopRendering() -> void override { playback_.get().requests.push_back(IRhRdkRenderSession::Status::Canceled); }
+
     auto OnQuietRenderFinished(const IRhRdkRenderSession&) -> void override {}
+
     auto DeleteThis() -> void override { delete this; }
+
     auto EVF(const wchar_t*, void*) -> void* override { return nullptr; }
 
 private:
@@ -58,13 +64,21 @@ private:
 
 TEST_CASE_METHOD(test::Headless_document, "Only a live pausable renderer receives a change of playback state", "[rhino][render]") {
     using enum IRhRdkRenderSession::Status;
-    const auto [status, supported, available] = GENERATE(table<IRhRdkRenderSession::Status, bool, bool>({
-        {Rendering, true, true}, {Paused, true, true}, {Rendering, false, false}, {Paused, false, false},
-        {Initializing, true, false}, {Completed, true, false}, {Canceled, true, false}, {Failed, true, false}, {Aborted, true, false}, {Waiting, true, false}
-    }));
+    const auto [status, supported, available] = GENERATE(table<IRhRdkRenderSession::Status, bool, bool>(
+        {{Rendering, true, true},
+            {Paused, true, true},
+            {Rendering, false, false},
+            {Paused, false, false},
+            {Initializing, true, false},
+            {Completed, true, false},
+            {Canceled, true, false},
+            {Failed, true, false},
+            {Aborted, true, false},
+            {Waiting, true, false}}));
     const bool pause = GENERATE(false, true);
     CAPTURE(status, supported, pause);
     REQUIRE(ready());
+    REQUIRE(RhRdkIsAvailable());
     auto* const session = RhRdkNewRenderSession(*document, ON_nil_uuid);
     REQUIRE(session != nullptr);
     const auto id = session->RenderSessionId();

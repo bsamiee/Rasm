@@ -38,11 +38,15 @@ public closed record PresetTier {
 
         internal IO<Preset> Read(Store store, PresetName name, Revision revision)
             => store.Run(Document.Get<ValueSet>(Collection, name, ValueSetContext.Default.ValueSet))
-                .Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, name))))
-                .Map(entry => new Preset(name, entry.Value.ToOption().ToFin(Fault.Of(RhinoReason.Unreadable, (name, entry.SchemaVersion)))) {
-                    Tier = Some(this), Revision = Some(entry.Revision),
+                .Map(found => found switch {
+                    Envelope<Stored<ValueSet>, Stored<EncodedBytes>>.Decoded { Value: var entry }
+                        => new Preset(name, entry.Value) { Tier = Some(this), Revision = Some(entry.Revision) },
+                    Envelope<Stored<ValueSet>, Stored<EncodedBytes>>.Newer { Raw: var entry }
+                        => new Preset(name, Fault.Of(RhinoReason.Unreadable, (name, entry.SchemaVersion))) { Tier = Some(this), Revision = Some(entry.Revision) },
+                    Envelope<Stored<ValueSet>, Stored<EncodedBytes>>.Absent
+                        => new Preset(name, Fault.Of(RhinoReason.Missing, name)) { Tier = Some(this), Revision = Some(revision) },
                 })
-                .Catch(static error => !error.IsCancellation, error => IO.pure(new Preset(name, error) { Tier = Some(this), Revision = Some(revision) }));
+                | @catch(static error => !error.IsCancellation, error => IO.pure(new Preset(name, error) { Tier = Some(this), Revision = Some(revision) }));
 
         internal IO<Preset> Put(Store store, PresetName name, ValueSet values, Precondition condition)
             => store.Run(Document.Put(Collection, name, values, ValueSetContext.Default.ValueSet, Some(condition)))
@@ -75,9 +79,10 @@ public sealed record Preset(PresetName Name, Fin<ValueSet> Values) {
 
     internal Fin<PresetTier.Stored> Storage => Tier.ToFin(Fault.Of(RhinoReason.Missing, Name));
 
-    internal Precondition Condition => Revision.Match<Precondition>(
-        Some: static revision => new Precondition.Matching(revision),
-        None: static () => new Precondition.Exists());
+    internal Precondition Condition
+        => Revision.Match<Precondition>(
+            Some: static revision => new Precondition.Matching(revision),
+            None: static () => new Precondition.Exists());
 }
 
 public sealed record PresetShelf(Seq<(PresetTier Tier, Seq<Preset> Presets)> Tiers) {
@@ -94,11 +99,9 @@ public sealed record PresetShelf(Seq<(PresetTier Tier, Seq<Preset> Presets)> Tie
 
     public Option<Preset> Find(PresetName name) => Listed.Find(preset => preset.Name == name);
 
-    public Option<Preset> Current(ValueSet captured, HashSet<EntryKey> locks)
-        => Listed.Find(preset => preset.Values.Exists(values => Matches(values, captured, locks)));
+    public Option<Preset> Current(ValueSet captured, HashSet<EntryKey> locks) => Listed.Find(preset => preset.Values.Exists(values => Matches(values, captured, locks)));
 
-    public static ValueDiff Preview(ValueSet values, ValueSet captured, HashSet<EntryKey> locks)
-        => captured.Diff(new ValueSet(Common(values, captured, locks) + captured.Entries));
+    public static ValueDiff Preview(ValueSet values, ValueSet captured, HashSet<EntryKey> locks) => captured.Diff(new ValueSet(Common(values, captured, locks) + captured.Entries));
 
     public static bool Matches(ValueSet values, ValueSet captured, HashSet<EntryKey> locks)
         => Common(values, captured, locks) is { IsEmpty: false } shared && shared == captured.Entries.Intersect(shared.Keys);
@@ -116,8 +119,7 @@ public sealed record PresetBinding(
 
     private Seq<PresetTier.Stored> Stores => toSeq(Tiers.OfType<PresetTier.Stored>()).Distinct();
 
-    public IO<PresetShelf> Shelf
-        => Tiers.MapM(tier => Listing(tier).Map(presets => (tier, presets))).Map(static rows => new PresetShelf(rows));
+    public IO<PresetShelf> Shelf => Tiers.MapM(tier => Listing(tier).Map(presets => (tier, presets))).Map(static rows => new PresetShelf(rows));
 
     private IO<Seq<Preset>> Listing(PresetTier tier)
         => tier switch {
@@ -182,8 +184,7 @@ public sealed record PresetBinding(
            from added in Create(name, tier, values)
            select added;
 
-    public static IO<Unit> Export(Preset preset, FilePath target)
-        => IO.lift(preset.Values).Bind(values => FilePublication.Write(target, values, ValueSetContext.Default.ValueSet));
+    public static IO<Unit> Export(Preset preset, FilePath target) => IO.lift(preset.Values).Bind(values => FilePublication.Write(target, values, ValueSetContext.Default.ValueSet));
 
     // --- [NAMES]
 
@@ -198,21 +199,19 @@ public sealed record PresetBinding(
         return (from stock in IO.lift(Fault.Unless(!Tiers.OfType<PresetTier.Stock>().Any(row => row.Presets.Exists(held => held.Name == name)), RhinoReason.Taken, name))
                 from at in Now
                 from reserved in Scopes.Acquired(claim, _ => s_pending.Exchange(held => held.Except(keys)).Map(unit))
-                from added in tier.Address.Use(IO.pure(at), (Store store) => Placed(store, at))
+                from added in tier.Address.Use(IO.pure(at), store => Placed(store, at))
                 select added).Bracket();
 
         IO<Preset> Placed(Store store, Instant at)
             => from names in tier.Names(store)
                from free in IO.lift(Available(names))
-               from current in IO.lift(source.Traverse((Preset original) => original.Condition.Met(
+               from current in IO.lift(source.Traverse(original => original.Condition.Met(
                    names.Find(row => row.Name == original.Name).Map(static row => row.Revision), original.Name)).As())
-               from others in stores.Tail.MapM((PresetTier.Stored other) => other.Address.Use(IO.pure(at), (Store connection) =>
-                   other.Names(connection).Bind((Seq<(PresetName Name, Revision Revision)> rows) => IO.lift(Available(rows)))))
+               from others in stores.Tail.MapM(other => other.Address.Use(IO.pure(at), connection => other.Names(connection).Bind(rows => IO.lift(Available(rows)))))
                from created in Publish(store).Uninterrupted
                select created;
 
-        Fin<Unit> Available(Seq<(PresetName Name, Revision Revision)> names)
-            => Fault.Unless(!names.Exists(row => row.Name == name), RhinoReason.Taken, name);
+        Fin<Unit> Available(Seq<(PresetName Name, Revision Revision)> names) => Fault.Unless(!names.Exists(row => row.Name == name), RhinoReason.Taken, name);
 
         IO<Preset> Publish(Store store)
             => from target in tier.Put(store, name, values, new Precondition.Absent())

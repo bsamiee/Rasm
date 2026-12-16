@@ -92,42 +92,45 @@ public closed record ObjectQuery {
 
     // --- [COMMANDS]
 
-    public static Seq<CanvasCommand> Commands
-        => (from mode in toSeq(Enum.GetValues<SelectionMode>())
-            let phrase = mode switch {
-                SelectionMode.Promote => (Verb: "Select", Info: "Replaces the selection with"),
-                SelectionMode.Include => (Verb: "Add", Info: "Adds to the selection"),
-                SelectionMode.Exclude => (Verb: "Remove", Info: "Removes from the selection"),
-                SelectionMode.Inverse => (Verb: "Toggle", Info: "Toggles in the selection"),
-            }
-            from relation in toSeq(Relationship.Items)
-            select new CanvasCommand(
-                new Nomen($"{phrase.Verb} {relation.Noun}", $"{phrase.Info} the {relation.Noun} of the selected objects"),
-                new CanvasAction.Run(canvas => new Related(new Selected(), relation, 1).Select(canvas.Document, mode).Map(unit))) {
-                Places = [new CommandPlace.Menu()],
-            })
-            .Add(new CanvasCommand(
-                new Nomen("Find Objects", "Selects the objects whose name, nickname or type matches a wildcard pattern"),
-                new CanvasAction.Run(Searched)) {
-                Shortcut = Application.Instance.CommonModifier | Keys.F,
-                Places = [new CommandPlace.Menu()],
-            });
+    public static Seq<CanvasCommand> Commands {
+        get {
+            static IO<Unit> Search(Canvas canvas)
+                => IO.lift(() => {
+                    Document document = canvas.Document;
+                    Seq<IDocumentObject> prior = toSeq(document.Objects.PrimaryAndSecondary.Where(static member => member.Selected)).Strict();
+                    RectangleF frame = canvas.VisibleFrame;
+                    SizeF size = new(StandardLayout.LargeObjectWidth, StandardLayout.ParameterMinHeight);
+                    canvas.ShowInlineEditor(
+                        new RectangleF(new PointF(frame.MiddleX - size.Width / 2f, frame.Top + size.Height), size),
+                        "",
+                        text => Session.Run(IO.lift(Fin<int> () => (text.Length is 0 ? prior : new Matching(text).Find(document)) switch {
+                            { IsEmpty: true } when text.Length > 0 => Fault.Of(RhinoReason.Missing, text),
+                            var found => Select(document, SelectionMode.Promote, found),
+                        })).Match(count => (IResult)Result<int>.Succeed(count, text), error => Result<int>.Fail(error.Message, text)),
+                        () => ignore(Session.Run(IO.lift(() => Select(document, SelectionMode.Promote, prior)))));
+                });
 
-    private static IO<Unit> Searched(Canvas canvas)
-        => IO.lift(() => {
-            Document document = canvas.Document;
-            Seq<IDocumentObject> prior = toSeq(document.Objects.PrimaryAndSecondary.Where(static member => member.Selected)).Strict();
-            RectangleF frame = canvas.VisibleFrame;
-            SizeF size = new(StandardLayout.LargeObjectWidth, StandardLayout.ParameterMinHeight);
-            canvas.ShowInlineEditor(
-                new RectangleF(new PointF(frame.MiddleX - size.Width / 2f, frame.Top + size.Height), size),
-                "",
-                text => Session.Run(IO.lift(Fin<int> () => (text.Length is 0 ? prior : new Matching(text).Find(document)) switch {
-                    { IsEmpty: true } when text.Length > 0 => Fault.Of(RhinoReason.Missing, text),
-                    var found => Select(document, SelectionMode.Promote, found),
-                })).Match(count => (IResult)Result<int>.Succeed(count, text), error => Result<int>.Fail(error.Message, text)),
-                () => ignore(Session.Run(IO.lift(() => Select(document, SelectionMode.Promote, prior)))));
-        });
+            return (from mode in toSeq(Enum.GetValues<SelectionMode>())
+                    let phrase = mode switch {
+                        SelectionMode.Promote => (Verb: "Select", Info: "Replaces the selection with"),
+                        SelectionMode.Include => (Verb: "Add", Info: "Adds to the selection"),
+                        SelectionMode.Exclude => (Verb: "Remove", Info: "Removes from the selection"),
+                        SelectionMode.Inverse => (Verb: "Toggle", Info: "Toggles in the selection"),
+                    }
+                    from relation in toSeq(Relationship.Items)
+                    select new CanvasCommand(
+                        new Nomen($"{phrase.Verb} {relation.Noun}", $"{phrase.Info} the {relation.Noun} of the selected objects"),
+                        new CanvasAction.Run(canvas => new Related(new Selected(), relation, 1).Select(canvas.Document, mode).Map(unit))) {
+                        Places = [new CommandPlace.Menu()],
+                    })
+                .Add(new CanvasCommand(
+                    new Nomen("Find Objects", "Selects the objects whose name, nickname or type matches a wildcard pattern"),
+                    new CanvasAction.Run(Search)) {
+                    Shortcut = Application.Instance.CommonModifier | Keys.F,
+                    Places = [new CommandPlace.Menu()],
+                });
+        }
+    }
 }
 
 [SmartEnum]

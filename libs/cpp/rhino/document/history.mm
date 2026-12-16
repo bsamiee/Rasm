@@ -18,13 +18,17 @@
 #include <vector>
 
 #include "rhino/document/holds.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 
 namespace rhino::document {
 
@@ -237,18 +241,6 @@ auto write_subd_edge_chains(CRhinoHistory& history, int slot, std::span<const rh
     });
 }
 
-template <typename Element, auto Write>
-auto write_rows(CRhinoHistory& history, int slot, const void* _Nullable rows, std::size_t count) -> std::expected<void, values::Rhino_error> {
-    return values::elements_of(static_cast<const Element*>(rows), count).and_then([&history, slot](std::span<const Element> stated) { return std::invoke(Write, history, slot, stated); });
-}
-
-constexpr values::Correspondence writers{
-    values::Row{.encoded = rhino_history_value_kind_geometries, .decoded = &write_rows<const ON_Geometry*, &write_geometries>},
-    values::Row{.encoded = rhino_history_value_kind_transforms, .decoded = &write_rows<ON_Xform, &write_transforms>},
-    values::Row{.encoded = rhino_history_value_kind_poly_edges, .decoded = &write_rows<rhino_poly_edge, &write_poly_edges>},
-    values::Row{.encoded = rhino_history_value_kind_subd_edge_chains, .decoded = &write_rows<rhino_subd_edge_chain, &write_subd_edge_chains>}
-};
-
 // --- [RESULTS]
 
 template <typename Object, typename Geometry>
@@ -303,10 +295,25 @@ extern "C" rhino_status rhino_history_values_read(uint32_t document, rhino_uuid 
 extern "C" rhino_status rhino_history_values_write(void* record, rhino_history_value_kind kind, int32_t slot, const void* _Nullable values, size_t count) noexcept {
     return values::boundary(
         [=](CRhinoHistory& history) {
-            return values::require(std::in_range<int>(count), values::Rhino_error::out_of_range)
-                .and_then([kind] { return values::enumerator_of(kind); })
-                .and_then([](rhino_history_value_kind stated) static { return writers.decode(stated).transform_error([](values::Rhino_error) static { return values::Rhino_error::unsupported; }); })
-                .and_then([&](auto write) { return write(history, slot, values, count); });
+            const auto write = [&]<typename Element>(std::expected<void, values::Rhino_error> (*apply)(CRhinoHistory&, int, std::span<const Element>)) {
+                return values::elements_of(static_cast<const Element*>(values), count).and_then(std::bind_front(apply, std::ref(history), slot));
+            };
+            return values::require(std::in_range<int>(count), values::Rhino_error::out_of_range).and_then([&] {
+                return values::visit_enumerator(kind,
+                    values::Overloaded{
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_geometries>) { return write(write_geometries); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_transforms>) { return write(write_transforms); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_poly_edges>) { return write(write_poly_edges); },
+                        [&](magic_enum::enum_constant<rhino_history_value_kind_subd_edge_chains>) { return write(write_subd_edge_chains); },
+                        [](values::One_of<magic_enum::enum_constant<rhino_history_value_kind_bools>,
+                            magic_enum::enum_constant<rhino_history_value_kind_points>,
+                            magic_enum::enum_constant<rhino_history_value_kind_vectors>,
+                            magic_enum::enum_constant<rhino_history_value_kind_colors>,
+                            magic_enum::enum_constant<rhino_history_value_kind_strings>> auto) static -> std::expected<void, values::Rhino_error> {
+                            return std::unexpected{values::Rhino_error::unsupported};
+                        }
+                    });
+            });
         },
         values::borrowed(static_cast<CRhinoHistory*>(record)));
 }
@@ -388,7 +395,9 @@ extern "C" rhino_status rhino_undo_cull(uint32_t document, uint32_t minimum, siz
     return values::boundary(values::borrowed(result), [document, minimum, budget] {
         return values::require(std::in_range<int>(minimum), values::Rhino_error::out_of_range).and_then([=] {
             return document_at(document).transform([=](CRhinoDoc& found) {
-                const auto removed = found.CullUndoRecords(static_cast<int>(minimum), budget);
+                const int before = found.UndoRecordCount();
+                found.CullUndoRecords(static_cast<int>(minimum), budget);
+                const int removed = before - found.UndoRecordCount();
                 return rhino_undo_result{.remaining_bytes = found.UndoRecordMemorySize(), .records_removed = removed, .reserved = 0U};
             });
         });

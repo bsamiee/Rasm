@@ -27,12 +27,12 @@ public static class Commits {
 
     // --- [RECORDS]
 
-    public static IO<Committed<T>> Commit<T>(RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default)
+    public static IO<Committed<T>> Commit<T>(RhinoDoc doc, string name, IO<T> edit, Option<Redraw> redraw = default, bool echo = false)
         => IO.lift(() => (doc.UndoRecordingEnabled, doc.UndoRecordingIsActive)).Bind(state => state switch {
             (false, _) => IO.fail<Committed<T>>(Fault.Of(RhinoReason.Unavailable, nameof(RhinoDoc.UndoRecordingEnabled))),
             (true, true) => redraw.Fold(edit, (body, policy) => Drawn(doc, policy, body)).Map(static value => new Committed<T>(value, None)),
             (true, false) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), Recorded(doc, name, edit)),
-        }).OnMainThread;
+        }).Bind(committed => when(echo && committed.Record.IsSome, IO.lift(fun(() => RhinoApp.WriteLine(name)))).As().Map(_ => committed)).OnMainThread;
 
     private static IO<Committed<T>> Recorded<T>(RhinoDoc doc, string name, IO<T> edit)
         => IO.env.Bind(scope => (

@@ -19,13 +19,16 @@
 #include <variant>
 #include <vector>
 
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 #include "rhino/viewport/displays.hpp"
 
 extern "C" auto create_native_path() noexcept -> CRhino2dDisplayPath* _Nullable asm("_CRhino2dDisplayPath_New");
@@ -44,6 +47,7 @@ extern "C" auto quadratic_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dP
 
 extern "C" auto cubic_native_path(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint control1, ON_2dPoint control2, ON_2dPoint end) noexcept -> void asm("_CRhino2dDisplayPath_CubicBezierTo");
 
+// The public SDK forward-declares CRhinoDisplayBrush. These SDK entry points construct the solid and gradient brushes.
 extern "C" auto fill_native_path(CRhinoDisplayPipeline* _Nonnull pipeline,
     const CRhino2dDisplayPath* _Nonnull path,
     std::int32_t argb,
@@ -268,11 +272,7 @@ auto path_of(decltype(Displays::drawings)& drawings, const rhino_path_drawing& p
     return values::require(path.fill.kind != rhino_path_fill_kind_none || path.stroke != nullptr, values::Rhino_error::invalid).and_then([&] {
         return values::build_from(
             [](std::unique_ptr<CRhino2dDisplayPath, Release_path> outline, std::optional<std::unique_ptr<CRhinoDisplayPen, Release_pen>> pen, Path::Fill fill) static {
-                return Drawing{Path{
-                    .outline = std::move(outline),
-                    .stroke = std::move(pen).transform([](auto held) static { return Path::Stroke{.pen = std::move(held)}; }),
-                    .fill = std::move(fill)
-                }};
+                return Drawing{Path{.outline = std::move(outline), .stroke = std::move(pen).transform([](auto held) static { return Path::Stroke{.pen = std::move(held)}; }), .fill = std::move(fill)}};
             },
             values::elements_of(path.segments, path.count).and_then(outline_of),
             values::decode_optional(values::borrowed(path.stroke), make_pen),

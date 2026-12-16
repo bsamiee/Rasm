@@ -128,6 +128,11 @@ struct Tracked {
     std::uint64_t total{};
 };
 
+struct Defect_check {
+    bool triggered;
+    Defect defect;
+};
+
 struct Published {
     Metric metric;
     Quantity value;
@@ -242,8 +247,8 @@ auto boundary(Work work, Failure fail) noexcept -> int try {
 }
 
 auto counting_environment() -> std::string {
-    const std::string_view value{BENCH_COUNTING_VALUE};
-    return value.empty() ? std::string{"{}"} : glz::ex::write_json(std::map<std::string_view, std::string_view>{{BENCH_COUNTING_VARIABLE, value}});
+    constexpr std::string_view value{BENCH_COUNTING_VALUE};
+    return glz::ex::write_json(value.empty() ? std::map<std::string_view, std::string_view>{} : std::map<std::string_view, std::string_view>{{BENCH_COUNTING_VARIABLE, value}});
 }
 
 }
@@ -321,17 +326,17 @@ auto Measurement::publish() -> void {
     std::ranges::for_each(session_->counts | std::views::filter([&](const Tracked& row) { return std::isfinite(per_iteration(row)); }),
         [&](const Tracked& row) { state_.counters[row.count.name] = benchmark::Counter{per_iteration(row), benchmark::Counter::kDefaults}; });
     const std::array defects{
-        std::pair{
-            state_.threads() == 1 && session_->total[Quantity::cycles] > settled_cycles
-                && session_->total[Quantity::performance_cycles] < minimum_performance_share * session_->total[Quantity::cycles],
-            Defect::efficiency_core
+        Defect_check{
+            .triggered = state_.threads() == 1 && session_->total[Quantity::cycles] > settled_cycles
+                         && session_->total[Quantity::performance_cycles] < minimum_performance_share * session_->total[Quantity::cycles],
+            .defect = Defect::efficiency_core
         },
-        std::pair{std::isfinite(session_->began[Quantity::cycles]) && !std::isfinite(session_->total[Quantity::cycles]), Defect::host_stopped_counting},
-        std::pair{!session_->counting && !state_.skipped() && thermal_state() != session_->thermal, Defect::thermal_change}
+        Defect_check{.triggered = std::isfinite(session_->began[Quantity::cycles]) && !std::isfinite(session_->total[Quantity::cycles]), .defect = Defect::host_stopped_counting},
+        Defect_check{.triggered = !session_->counting && !state_.skipped() && thermal_state() != session_->thermal, .defect = Defect::thermal_change}
     };
     const double samples = iterations * state_.threads();
     const Note note{
-        .defects = defects | std::views::filter(&std::pair<bool, Defect>::first) | std::views::values | std::ranges::to<std::vector>(),
+        .defects = defects | std::views::filter(&Defect_check::triggered) | std::views::transform(&Defect_check::defect) | std::ranges::to<std::vector>(),
         .sites = session_->counting && samples > 0.0 ? call_sites(samples) : std::vector<Call_site>{},
         .counts = session_->counts | std::views::transform([](const Tracked& row) static { return row.count.name; }) | std::ranges::to<std::vector>()
     };
@@ -350,7 +355,8 @@ auto verify_oracle(benchmark::State& state, bool holds, std::string_view message
 }
 
 auto describe(std::string_view owner, std::span<const Metric> metrics) -> void {
-    const auto named = metrics | std::views::transform([](const Metric& metric) static { return std::pair{metric.name, metric}; }) | std::ranges::to<std::map>();
+    std::map<std::string_view, Metric> named{};
+    std::ranges::for_each(metrics, [&named](const Metric& metric) { named.emplace(metric.name, metric); });
     benchmark::AddCustomContext(std::format("metrics/{}", owner), glz::ex::write_json(named));
 }
 

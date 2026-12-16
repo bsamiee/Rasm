@@ -88,7 +88,7 @@ TEST_CASE("Concurrent profiles elect one owner for both defaults and refused ale
         REQUIRE(background_install(owner.domain.UTF8String, owner.alerts.UTF8String));
 
         [NSUserDefaults.standardUserDefaults setObject:other.domain forKey:owner.domain];
-        CHECK([[owner.suite objectForKey:owner.domain] isEqual:other.domain]);
+        CHECK([[owner.suite stringForKey:owner.domain] isEqualToString:other.domain]);
         CHECK([other.suite objectForKey:owner.domain] == nil);
         CHECK([owner.original objectForKey:owner.domain] == nil);
         NSAlert* const alert = [NSAlert new];
@@ -110,17 +110,17 @@ TEST_CASE("Batch edits from the host share the isolated domain with individual p
         const auto host = kCFPreferencesAnyHost;
         CFPreferencesSetAppValue(domain, CFSTR("foreign"), (__bridge CFStringRef)foreign.domain);
         CFPreferencesSetAppValue(domain, CFSTR("obsolete"), kCFPreferencesCurrentApplication);
-        const auto changes = @{foreign.domain: profile.alerts};
+        const auto changes = @{foreign.domain : profile.alerts};
         const auto removed = @[ profile.domain ];
         CFPreferencesSetMultiple((__bridge CFDictionaryRef)changes, (__bridge CFArrayRef)removed, application, user, host);
         REQUIRE(CFPreferencesSynchronize(domain, user, host));
-        const auto isolated = (__bridge_transfer NSDictionary*)CFPreferencesCopyMultiple(nullptr, domain, user, host);
+        NSDictionary<NSString*, NSString*>* const isolated = CFBridgingRelease(CFPreferencesCopyMultiple(nullptr, domain, user, host));
         CHECK(isolated[profile.domain] == nil);
-        CHECK([isolated[foreign.domain] isEqual:profile.alerts]);
+        CHECK([isolated[foreign.domain] isEqualToString:profile.alerts]);
         CFPreferencesSetValue(domain, CFSTR("private"), domain, user, host);
-        const auto current = (__bridge_transfer NSDictionary*)CFPreferencesCopyMultiple((__bridge CFArrayRef)removed, kCFPreferencesCurrentApplication, user, host);
-        CHECK([current[profile.domain] isEqual:@"private"]);
-        CHECK([[foreign.suite objectForKey:profile.domain] isEqual:@"foreign"]);
+        NSDictionary<NSString*, NSString*>* const current = CFBridgingRelease(CFPreferencesCopyMultiple((__bridge CFArrayRef)removed, kCFPreferencesCurrentApplication, user, host));
+        CHECK([current[profile.domain] isEqualToString:@"private"]);
+        CHECK([[foreign.suite stringForKey:profile.domain] isEqualToString:@"foreign"]);
         CHECK([profile.original objectForKey:profile.domain] == nil);
     }
 }

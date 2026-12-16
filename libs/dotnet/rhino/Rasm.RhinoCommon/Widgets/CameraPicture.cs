@@ -7,6 +7,7 @@ using Rasm.Metal.Frames;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -51,7 +52,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 from frame in FrustumWindow.Read(current)
                 select Camera.Pose.Matches(pose, tolerances)
                     && Close(window.Left, frame.Left) && Close(window.Right, frame.Right)
-                    && Close(window.Top, frame.Top) && Close(window.Bottom, frame.Bottom)).IfFail(false);
+                    && Close(window.Top, frame.Top) && Close(window.Bottom, frame.Bottom)).IfFail(alternative: false);
     }
 
     internal Seq<Point3d> Outline {
@@ -115,33 +116,33 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                     .Within(args => Trim(key => key.View == args.View.RuntimeSerialNumber));
 
         public void Dispose() {
-            toSeq(_presenters.Value.Values).Filter(static owned => owned.IsValueCreated).Iter(static owned => owned.Value.Dispose());
+            toSeq(_presenters.Value.Values).Iter(static owned => ignore(owned.IsValueCreated ? fun(owned.Value.Dispose)() : unit));
             tones.Swap(static _ => HashMap<uint, ToneField.Grid>());
         }
 
         private IO<Unit> Trim(Func<(uint View, object Id), bool> removed)
-            => (from cleared in (toSeq(_running.Value.Keys) + toSeq(_shown.Value.Keys)).Distinct().Filter(removed)
-                    .MapM(key => Scopes.Clear(_running, key) >> Scopes.Clear(_shown, key))
-                let alive = toHashSet(toSeq(_shown.Value.Keys).Map(static key => key.View))
-                from pruned in _grids.SwapIO(held => held.Filter((key, _) => alive.Contains(key.View)))
-                from trimmed in tones.SwapIO(held => held.Filter((key, _) => alive.Contains(key)))
-                select unit);
+            => from cleared in (toSeq(_running.Value.Keys) + toSeq(_shown.Value.Keys)).Distinct().Filter(removed)
+                   .MapM(key => Scopes.Clear(_running, key) >> Scopes.Clear(_shown, key))
+               let alive = toHashSet(toSeq(_shown.Value.Keys).Map(static key => key.View))
+               from pruned in _grids.SwapIO(held => held.Filter((key, _) => alive.Contains(key.View)))
+               from trimmed in tones.SwapIO(held => held.Filter((key, _) => alive.Contains(key)))
+               select unit;
 
         private void Draw(DrawEventArgs args, FrameStage stage) {
             RhinoView? view = args.Viewport.ParentView;
             bool output = FrameStage.Completes(args.Display);
-            if ((args.RhinoDoc ?? view?.Document)?.RuntimeSerialNumber != document.RuntimeSerialNumber || view is null && !output
-                || stage == FrameStage.Overlay && output || stage == FrameStage.Foreground && !output) return;
+            if ((args.RhinoDoc ?? view?.Document)?.RuntimeSerialNumber != document.RuntimeSerialNumber
+                || (view is null && !output) || (stage == FrameStage.Overlay && output) || (stage == FrameStage.Foreground && !output)) return;
             Seq<CameraPicture> active = pictures.Value.Filter(picture => picture.Opacity > 0f && (picture.Projection is PictureProjection.Matched
                 ? stage != FrameStage.AfterObjects && picture.Stands(args.Viewport, tolerances)
                 : stage == FrameStage.AfterObjects)).Strict();
-            if (active.IsEmpty) {
-                if (!output && view is not null) Publish(view.RuntimeSerialNumber, stage, None);
-                return;
-            }
-            ignore(Session.Run(MetalFrame.Read(args.Display, tolerances.Absolute)
-                .Bind(frame => stage == FrameStage.Foreground && frame.Print.IsNone && !args.Display.IsInViewCapture
-                    ? unitIO : Paint(args, frame, view, active, stage)).Bracket()));
+            _ = (active.IsEmpty, output, view) switch {
+                (true, false, { } shown) => Publish(shown.RuntimeSerialNumber, stage, None),
+                (true, _, _) => unit,
+                (false, _, _) => ignore(Session.Run(MetalFrame.Read(args.Display, tolerances.Absolute)
+                    .Bind(frame => stage == FrameStage.Foreground && frame.Print.IsNone && !args.Display.IsInViewCapture
+                        ? unitIO : Paint(args, frame, view, active, stage)).Bracket())),
+            };
         }
 
         private IO<Unit> Paint(DrawEventArgs args, MetalFrame frame, RhinoView? view, Seq<CameraPicture> active, FrameStage stage)
@@ -156,7 +157,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         private readonly Atom<HashMap<(uint View, FrameStage Stage), ToneField.Grid>> _grids = Atom(HashMap<(uint, FrameStage), ToneField.Grid>());
 
         private Unit Publish(uint serial, FrameStage stage, Option<ToneField.Grid> grid) {
-            var current = _grids.Swap(held => grid.Match(Some: value => held.AddOrUpdate((serial, stage), value), None: () => held.Remove((serial, stage))));
+            HashMap<(uint View, FrameStage Stage), ToneField.Grid> current = _grids.Swap(held => grid.Match(Some: value => held.AddOrUpdate((serial, stage), value), None: () => held.Remove((serial, stage))));
             Option<ToneField.Grid> top = current.Find((serial, FrameStage.Overlay)) | current.Find((serial, FrameStage.AfterObjects));
             return tones.Value.Find(serial) == top ? unit : ignore(tones.Swap(held => top.Match(
                 Some: value => held.AddOrUpdate(serial, value), None: () => held.Remove(serial))));
@@ -210,7 +211,13 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     private Fin<Unit> Presented(RhinoViewport viewport, Size pixels, RectangleF area,
         (IMTLRenderCommandEncoder Encoder, IMTLCommandQueue Queue, ViewportPresenter Presenter, PresentTarget Target) pass, TextureLease texture, Option<TextureLease> depth) {
         IMTLTexture source = texture.Reading(pass.Queue);
-        if (Projection is PictureProjection.Matched) {
+        return Projection switch {
+            PictureProjection.Matched => Matched(),
+            PictureProjection.Standing => Projected(None),
+            PictureProjection.Worn worn => Projected(Some(worn)),
+        };
+
+        Fin<Unit> Matched() {
             pass.Encoder.SetViewport(new MTLViewport(area.X, area.Y, area.Width, area.Height, 0d, 1d));
             try {
                 return pass.Presenter.Draw(pass.Encoder, pass.Target, source, Opacity, halfPlane: Side.Map(static edge => new HalfPlane(edge, LineSide.Left)), clip: Clip);
@@ -219,16 +226,18 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 pass.Encoder.SetViewport(new MTLViewport(0d, 0d, pixels.Width, pixels.Height, 0d, 1d));
             }
         }
-        PictureProjection.Worn? worn = Projection as PictureProjection.Worn;
-        double scale = LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters);
-        Transform clip = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Clip) * Transform.Scale(Point3d.Origin, 1d / scale);
-        Transform metal = Transform.Identity;
-        metal.M22 = -0.5d;
-        metal.M23 = 0.5d;
-        Matrix4x4 matrix = MemoryMarshal.Cast<float, Matrix4x4>((metal * clip).ToFloatArray(rowDominant: false))[0];
-        float distance = (float)(-Camera.Pose.Frame.DistanceTo(Camera.Pose.Target) * scale);
-        return Camera.Imaging.Bind(camera => pass.Presenter.DrawProjected(pass.Encoder, pass.Target, source, depth.Map(lease => lease.Reading(pass.Queue)),
-            new ProjectedFrame(matrix, camera, distance, worn?.GridWidth ?? 1, worn?.GridHeight ?? 1, worn?.JumpThreshold ?? 0f),
-            Opacity * (depth.IsNone ? worn?.FallbackOpacity ?? 1f : 1f)));
+
+        Fin<Unit> Projected(Option<PictureProjection.Worn> worn) {
+            double scale = LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters);
+            Transform clip = viewport.GetTransform(CoordinateSystem.World, CoordinateSystem.Clip) * Transform.Scale(Point3d.Origin, 1d / scale);
+            Transform metal = Transform.Identity;
+            metal.M22 = -0.5d;
+            metal.M23 = 0.5d;
+            Matrix4x4 matrix = MemoryMarshal.Cast<float, Matrix4x4>((metal * clip).ToFloatArray(rowDominant: false))[0];
+            float distance = (float)(-Camera.Pose.Frame.DistanceTo(Camera.Pose.Target) * scale);
+            (int width, int height, float jump, float fallback) = worn.Map(static held => (held.GridWidth, held.GridHeight, held.JumpThreshold, held.FallbackOpacity)).IfNone((1, 1, 0f, 1f));
+            return Camera.Imaging.Bind(camera => pass.Presenter.DrawProjected(pass.Encoder, pass.Target, source, depth.Map(lease => lease.Reading(pass.Queue)),
+                new ProjectedFrame(matrix, camera, distance, width, height, jump), Opacity * (depth.IsNone ? fallback : 1f)));
+        }
     }
 }

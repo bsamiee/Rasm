@@ -11,8 +11,8 @@
 
 #include "rhino/events/events.h"
 #include "rhino/events/watchers.hpp"
-#include "rhino/values/decoding.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/identities.h"
 
 namespace rhino::events {
 

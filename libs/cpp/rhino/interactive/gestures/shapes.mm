@@ -11,13 +11,15 @@
 #include <functional>
 #include <optional>
 
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
 
 namespace rhino::interactive::gestures {
 
@@ -80,9 +82,8 @@ auto circle_mode_of(rhino_circle_mode mode) noexcept -> std::optional<CArgsRhino
 }
 
 template <typename Target, typename Wire, typename Decode, typename Set>
-auto configure(Target& target, const Wire* requested, Decode decode, Set set) -> std::expected<void, values::Rhino_error> {
-    return values::borrowed(requested)
-        .transform([&](const Wire& value) { return std::invoke(decode, value).transform([&](auto decoded) { std::invoke(set, target, decoded); }); })
+auto configure(Target& target, std::optional<Wire&> requested, Decode decode, Set set) -> std::expected<void, values::Rhino_error> {
+    return requested.transform([&](const Wire& value) { return std::invoke(decode, value).transform([&](auto decoded) { std::invoke(set, target, decoded); }); })
         .value_or(std::expected<void, values::Rhino_error>{});
 }
 
@@ -102,9 +103,9 @@ auto vector(const rhino_vector& value) -> std::expected<ON_3dVector, values::Rhi
 template <typename Args>
 auto radial(Args& args, const rhino_radial_request& request, void (Args::*size)(double)) -> std::expected<void, values::Rhino_error> {
     const auto positive_count = [](std::int32_t value) { return values::require(value > 0, values::Rhino_error::out_of_range).transform([=] { return value; }); };
-    return values::all(configure(args, request.default_size, values::positive, size),
-        configure(args, request.degree, positive_count, &Args::SetDegree),
-        configure(args, request.point_count, positive_count, &Args::SetPointCount),
+    return values::all(configure(args, values::borrowed(request.default_size), values::positive, size),
+        configure(args, values::borrowed(request.degree), positive_count, &Args::SetDegree),
+        configure(args, values::borrowed(request.point_count), positive_count, &Args::SetPointCount),
         prompt(request.radius_prompt, [&](const wchar_t* text) { args.SetRadiusPrompt(text); }))
         .transform([&] {
             std::ranges::for_each(values::borrowed(request.allow_deformable), [&](bool value) { args.SetAllowDeformable(value); });
@@ -157,17 +158,17 @@ auto arc(const rhino_shape_request& request) -> std::expected<rhino_shape_answer
                 prompt(stated.end_angle_prompt, [&](const wchar_t* text) { args.SetEndAnglePrompt(text); }),
                 prompt(stated.point_on_arc_prompt, [&](const wchar_t* text) { args.SetPointOnArcPrompt(text); }),
                 prompt(stated.direction_prompt, [&](const wchar_t* text) { args.SetDirectionPrompt(text); }),
-                configure(args, stated.radial.first, values::point_of, &CArgsRhinoGetArc::SetPoint1),
-                configure(args, stated.radial.second, values::point_of, &CArgsRhinoGetArc::SetPoint2),
+                configure(args, values::borrowed(stated.radial.first), values::point_of, &CArgsRhinoGetArc::SetPoint1),
+                configure(args, values::borrowed(stated.radial.second), values::point_of, &CArgsRhinoGetArc::SetPoint2),
                 configure(args,
-                    stated.radial.third,
+                    values::borrowed(stated.radial.third),
                     values::point_of,
                     [](CArgsRhinoGetArc& getter, const ON_3dPoint& at) {
                         getter.SetPoint3(at);
                         getter.SetUsePoint3();
                     }),
-                configure(args, stated.normal, vector, &CArgsRhinoGetArc::SetNormal),
-                configure(args, stated.angle, values::valid, &CArgsRhinoGetArc::SetAngle));
+                configure(args, values::borrowed(stated.normal), vector, &CArgsRhinoGetArc::SetNormal),
+                configure(args, values::borrowed(stated.angle), values::valid, &CArgsRhinoGetArc::SetAngle));
         })
         .and_then([&] {
             std::ranges::for_each(values::borrowed(stated.accept_number), [&](bool value) { args.SetAcceptNumber(value); });
@@ -191,22 +192,22 @@ auto circle(const rhino_shape_request& request) -> std::expected<rhino_shape_ans
         prompt(stated.third_prompt, [&](const wchar_t* text) { args.SetPrompt2(text); }),
         prompt(stated.diameter_prompt, [&](const wchar_t* text) { args.SetDiameterPrompt(text); }),
         configure(args,
-            stated.radial.first,
+            values::borrowed(stated.radial.first),
             values::point_of,
             [](CArgsRhinoGetCircle& getter, const ON_3dPoint& at) {
                 getter.SetPoint0(at);
                 getter.SetUsePoint0();
             }),
         configure(args,
-            stated.radial.second,
+            values::borrowed(stated.radial.second),
             values::point_of,
             [](CArgsRhinoGetCircle& getter, const ON_3dPoint& at) {
                 getter.SetPoint1(at);
                 getter.SetUsePoint1();
             }),
-        configure(args, stated.radial.third, values::point_of, &CArgsRhinoGetCircle::SetPoint2),
+        configure(args, values::borrowed(stated.radial.third), values::point_of, &CArgsRhinoGetCircle::SetPoint2),
         configure(args,
-            stated.plane,
+            values::borrowed(stated.plane),
             values::plane_of,
             [](CArgsRhinoGetCircle& getter, const ON_Plane& plane) {
                 getter.SetPlane(plane);
@@ -248,8 +249,8 @@ auto direction(const rhino_shape_request& request) -> std::expected<rhino_shape_
     getter.EnableTransparentCommands(stated.transparent_commands ? TRUE : FALSE);
     return values::all(prompt(request.prompt, [&](const wchar_t* text) { getter.SetCommandPrompt(text); }),
         prompt(stated.second_prompt, [&](const wchar_t* text) { getter.SetSecondPrompt(text); }),
-        configure(getter, stated.base, values::point_of, &CRhinoGetDirection::SetBase),
-        configure(getter, stated.initial, vector, &CRhinoGetDirection::SetDefault))
+        configure(getter, values::borrowed(stated.base), values::point_of, &CRhinoGetDirection::SetBase),
+        configure(getter, values::borrowed(stated.initial), vector, &CRhinoGetDirection::SetDefault))
         .and_then([&] {
             const auto got = getter.GetDirection();
             return answer<CRhinoGet::direction>(

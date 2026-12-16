@@ -114,6 +114,8 @@ auto extent_of(const benchmark::State& state) -> Extent;
 
 auto sized(benchmark::Benchmark& registered, std::span<const Extent> sizes, std::optional<Parameter> parameter = {}) -> void;
 
+auto record_throughput(benchmark::State& state, std::size_t pixels, std::size_t bytes, std::size_t complexity) -> void;
+
 template <typename Transform, typename... Values>
     requires(sizeof...(Values) > 0U) && std::invocable<Transform, Values...> && Compute_expected<std::invoke_result_t<Transform, Values...>>
 auto lift(Transform&& transform, std::expected<Values, test::metal::Compute_error>... parts) -> std::invoke_result_t<Transform, Values...> {

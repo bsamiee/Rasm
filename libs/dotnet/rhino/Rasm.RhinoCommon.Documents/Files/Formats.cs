@@ -68,14 +68,6 @@ public sealed record ModelFormat {
             Fault.Unless(Directory.Exists(folder), RhinoReason.Missing, folder).Map(_ => ignore(options.BackupFileFolder = folder))).As().Map(static _ => unit);
     }
 
-    internal Fin<bool> SaveAs(RhinoDoc doc, FilePath path)
-        => from textures in Textures.ToFin(Fault.Of(RhinoReason.Unavailable, this))
-           from supported in Fault.Unless(TemporaryFile.IsNone && Autosave.IsNone && Placement.IsNone && Backups == Default.Backups && History == Default.History
-                && (PreviewImage == Default.PreviewImage || PreviewImage == RenderMeshes) && (Bitmaps == Default.Bitmaps || Bitmaps == textures),
-                RhinoReason.Unavailable, this)
-           select doc.SaveAs(path, Version.IfNone(0), saveSmall: !RenderMeshes, saveTextures: textures,
-                saveGeometryOnly: GeometryOnly, savePluginData: PlugInData, useCompression: Compressed);
-
     private static ModelFormat Read() {
         using FileWriteOptions options = new();
         return new ModelFormat {

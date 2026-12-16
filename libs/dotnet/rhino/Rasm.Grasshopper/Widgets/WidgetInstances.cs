@@ -83,8 +83,8 @@ internal sealed class WidgetInstances<TState>(
         }
     }
 
-    public StateSource<TState> State => new(IO.lift(() => Cells.Map(static cell => cell.Value.State).Strict()), HostEvent.Of(_version).Signal.Feed,
-        commit => Committed(Cells, commit)) { Locked = Locked };
+    public StateSource<TState> State
+        => new(IO.lift(() => Cells.Map(static cell => cell.Value.State).Strict()), HostEvent.Of(_version).Signal.Feed, commit => Committed(Cells, commit)) { Locked = Locked };
 
     private IO<HashSet<Key>> Locked => IO.lift(() => toHashSet(links.Filter(static link => Driven(link.Parameter)).Map(static link => link.Link.Key)));
 
@@ -134,7 +134,7 @@ internal sealed class WidgetInstances<TState>(
         => from cell in IO.lift(() => Ref(row))
            from shown in widget.Widget.Show(new WidgetSource<TState>.State(
                new StateSource<TState>(IO.lift(() => Seq(cell.Value.State)), HostEvent.Of(cell).Signal.Feed, commit => Committed(Seq(cell), commit)) { Locked = Locked },
-               new Residence.Overlay { Owner = Some(owner.InstanceId) }) {
+               new WidgetHost.Overlay { Owner = Some(owner.InstanceId) }) {
                Presence = IO.lift(() => cell.Value.Presence),
                Follows = true,
                Drafted = Some<Func<Option<TState>, IO<Unit>>>(draft => Drafted(cell, draft)),
@@ -163,8 +163,7 @@ internal sealed class WidgetInstances<TState>(
             });
         });
 
-    private static WidgetStyleSheet Tinted(Color colour)
-        => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(EtoAppearance.Tone(colour)));
+    private static WidgetStyleSheet Tinted(Color colour) => WidgetStyleSheet.Empty.Tinted(new ColorBinding.Set(EtoAppearance.Tone(colour)));
 
     private IO<Unit> Dressed
         => from present in Presented
@@ -188,12 +187,13 @@ internal sealed class WidgetInstances<TState>(
            from moved in IO.lift(() => {
                double eased = widget.Easing.At(Fraction.Clamped((float)fraction)).Map(static at => at.Progress).IfNone(fraction);
                Seq<(WidgetLink<TState> Link, AbstractParameter Parameter, int Position)> editable = Editable;
-               Fin<TState> Pose(Instance<TState> row) => editable.FoldM(row.State, (state, link) => {
-                   Seq<(double Value, Option<Scale> Scale)> parts = link.Link.Split(state);
-                   Seq<double> next = parts.Map((part, component) => values.Find(new KnobAt(display, row.At, link.Position, component))
-                       .Map(ends => double.Lerp(ends.Start, ends.End, eased)).IfNone(part.Value)).Strict();
-                   return next == parts.Map(static part => part.Value) ? Fin.Succ(state) : link.Link.Joined(state, next);
-               }).As();
+               Fin<TState> Pose(Instance<TState> row)
+                   => editable.FoldM(row.State, (state, link) => {
+                       Seq<(double Value, Option<Scale> Scale)> parts = link.Link.Split(state);
+                       Seq<double> next = parts.Map((part, component) => values.Find(new KnobAt(display, row.At, link.Position, component))
+                           .Map(ends => double.Lerp(ends.Start, ends.End, eased)).IfNone(part.Value)).Strict();
+                       return next == parts.Map(static part => part.Value) ? state : link.Link.Joined(state, next);
+                   }).As();
                return Cells.Filter(static cell => cell.Value.Presence.Enabled)
                    .TraverseM(cell => Pose(cell.Value).Map(next => (Cell: cell, Next: next))).As();
            })
@@ -211,8 +211,16 @@ internal sealed class WidgetInstances<TState>(
            from closed in _gesture.Exchange(static _ => None)
            select unit;
 
-    private IO<Unit> Drafted(Ref<Instance<TState>> cell, Option<TState> draft)
-        => from open in IO.lift(() => _gesture.Value)
+    private IO<Unit> Drafted(Ref<Instance<TState>> cell, Option<TState> draft) {
+        IO<Unit> Restored(VerbNoun name, Gesture gesture) {
+            IO<Unit> reset = atomicIO(() => {
+                cell.Value = cell.Value with { State = gesture.Pressed };
+                _gesture.Value = None;
+            });
+            return Applied(name, gesture.Id, toSeq(gesture.Prior.Values)) >> reset >> Bumped;
+        }
+
+        return from open in IO.lift(() => _gesture.Value)
            from available in IO.lift(Fault.Unless(open.ForAll(gesture => ReferenceEquals(gesture.Cell, cell)), RhinoReason.Taken, owner.InstanceId))
            let name = new VerbNoun("Edit", owner.Nomen.Name)
            from changed in draft.Match(
@@ -222,16 +230,9 @@ internal sealed class WidgetInstances<TState>(
                           from kept in _gesture.Exchange(_ => Some(gesture with { Prior = gesture.Prior.TryAddRange(prior) }))
                           select unit;
                },
-               None: () => open.Map(gesture =>
-                   from restored in Applied(name, gesture.Id, toSeq(gesture.Prior.Values))
-                   from closed in IO.lift(() => atomic(() => {
-                       cell.Value = cell.Value with { State = gesture.Pressed };
-                       _gesture.Value = None;
-                       return unit;
-                   }))
-                   from bumped in Bumped
-                   select unit).IfNone(unitIO))
+               None: () => open.Map(gesture => Restored(name, gesture)).IfNone(unitIO))
            select unit;
+    }
 
     // --- [WRITES]
 
@@ -251,16 +252,19 @@ internal sealed class WidgetInstances<TState>(
            let writes = edits.Map(static edit => (edit.Parameter, Data: edit.Next)).Strict()
            from applied in record.Match(
                Some: edit => Applied(edit.Name, edit.Gesture, writes),
-               None: () => Persisted(writes).Catch(error => Persisted(prior.Map(static row => row.Item2))
-                   .MapFail(failed => Error.Many(error, failed)).Bind(_ => IO.fail<Unit>(error))).As())
+               None: () => Persisted(writes, prior.Map(static row => row.Item2)))
            from swapped in unless(changed.IsEmpty, IO.lift(() => atomic(() => changed.Iter(static move => move.Cell.Value = move.Cell.Value with { State = move.Next }))) >> Bumped).As()
            select prior;
 
-    private static IO<Unit> Persisted(Seq<(AbstractParameter Parameter, ITree Data)> writes)
-        => IO.lift(() => writes.Iter(static write => {
-            write.Parameter.PersistentDataWeak = write.Data;
-            write.Parameter.Expire();
-        }));
+    private static IO<Unit> Persisted(Seq<(AbstractParameter Parameter, ITree Data)> writes, Seq<(AbstractParameter Parameter, ITree Data)> prior) {
+        static IO<Unit> Write(Seq<(AbstractParameter Parameter, ITree Data)> rows)
+            => IO.lift(() => rows.Iter(static write => {
+                write.Parameter.PersistentDataWeak = write.Data;
+                write.Parameter.Expire();
+            }));
+
+        return Write(writes) | @catch(error => Write(prior).MapFail(failed => Error.Many(error, failed)) >> IO.fail<Unit>(error));
+    }
 
     private IO<Unit> Applied(VerbNoun name, Guid gesture, Seq<(AbstractParameter Parameter, ITree Data)> writes)
         => when(!writes.IsEmpty, IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))

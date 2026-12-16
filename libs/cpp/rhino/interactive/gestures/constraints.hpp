@@ -17,7 +17,8 @@
 
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
 

@@ -24,7 +24,9 @@ internal sealed class WidgetProbe : IDefined<ObjectDefinition> {
     public static ObjectDefinition Definition { get; } = new ComponentDefinition(new(0xa3e7f2c9, 0x6d18, 0x4b05, 0x8f, 0x4e, 0x2c, 0x91, 0xd7, 0xb6, 0xe5, 0x08), static (WidgetRead read) => 2 * read.State.Value) {
         Ports = static ports => ports.With(
             static (WidgetRead read) => read.State,
-            static port => port with { Placement = new Placement.Viewport(new ViewportWidget<WidgetState>(new WidgetDefinition<WidgetState>(static _ => Widget.Empty))) }),
+            static port => port with {
+                Placement = new Placement.Viewport(new ViewportWidget<WidgetState>(new WidgetDefinition<WidgetState>(static _ => Widget.Empty), TimeProvider.System)),
+            }),
     };
 }
 

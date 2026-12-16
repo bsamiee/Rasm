@@ -37,7 +37,7 @@ internal sealed record WidgetPose(HashMap<KnobAt, double> Values, string Text) :
     internal static Option<WidgetPose> Held(IObjectState state)
         => state switch {
             WidgetPose own => Some(own),
-            var foreign when GrasshopperIO.IO.TryGetIoId(foreign.GetType(), out Guid id) && GrasshopperIO.IO.TryGetIoId(typeof(WidgetPose), out Guid kept) && id == kept
+            var foreign when foreign.GetType().TryGetIoId(out Guid id) && typeof(WidgetPose).TryGetIoId(out Guid kept) && id == kept
                 => Try.lift(() => new WidgetPose(((IReader)Node.Create(nameof(WidgetPose), foreign)).FindReader(nameof(WidgetPose)))).Run()
                     .Match(Succ: static restored => Some(restored), Fail: error => Session.Failed(Fault.Of(RhinoReason.Invalid, id, inner: error)).Return(Option<WidgetPose>.None)),
             _ => None,

@@ -1,3 +1,8 @@
+using System.Diagnostics;
+using System.Runtime.Versioning;
+using AppKit;
+using Foundation;
+using Rasm.Traversals;
 using Rasm.Data;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -103,4 +108,23 @@ public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mo
                        : error))
                .As()
            select planned;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+public static class FileViewer {
+    public static IO<Unit> Reveal(Seq<FilePath> files)
+        => IO.lift(() => files switch {
+            [] => unitIO,
+            _ when OperatingSystem.IsMacOS() => Selected(files).OnMainThread,
+            _ when OperatingSystem.IsWindows() => files.Distinct().MapM(static file => IO.lift(() => {
+                using Process? window = Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = false, ArgumentList = { "/select,", file.To() } });
+            })).Map(unit),
+            _ => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Environment.OSVersion)),
+        }).Flatten();
+
+    [SupportedOSPlatform("macos")]
+    private static IO<Unit> Selected(Seq<FilePath> files)
+        => files.Distinct().MapM(static file => use(() => NSUrl.FromFilename(file.To())))
+            .Bind(urls => IO.lift(() => NSWorkspace.SharedWorkspace.ActivateFileViewer([.. urls]))).Bracket();
 }

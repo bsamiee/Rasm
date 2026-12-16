@@ -103,6 +103,7 @@ internal static class Windows {
             from done in applied
             select unit)
             .Catch(error => IO.fail<Unit>(error).Ensuring(reverted))
+            .As()
             .OnMainThread.Bracket();
 
     // --- [POPOVERS]

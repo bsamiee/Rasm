@@ -15,7 +15,7 @@
 #include <utility>
 #include <vector>
 
-#include "rhino/values/retirement.hpp"
+#include "rhino/values/callbacks.hpp"
 
 namespace rhino::values {
 

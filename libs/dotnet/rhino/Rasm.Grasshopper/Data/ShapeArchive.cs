@@ -39,8 +39,7 @@ public static class ShapeArchive {
 
     internal static Option<KeyForm> Keyed(Type type) => s_keys.FindOrAdd(type, () => StateShape.Of(type).Read(s_keying));
 
-    private static Option<ITypeAssistant> Assistant(StateShape shape)
-        => shape is StateShape.Value ? Optional(TypeAssistantServer.FindByType(shape.Type)) : None;
+    private static Option<ITypeAssistant> Assistant(StateShape shape) => shape is StateShape.Value ? Optional(TypeAssistantServer.FindByType(shape.Type)) : None;
 
     internal static Option<object> Held(StateMember member, object owner)
         => member.Held(owner).Bind(value => member.Shape is StateShape.Maybe maybe ? maybe.Inner.Read(s_eraser).Present(value) : Some(value));
@@ -81,14 +80,14 @@ public static class ShapeArchive {
     private static Fin<Unit> Listed<T>(IWriter node, Seq<T> items, StateShape element, Func<T, object> value, Func<IWriter, int, T, Fin<Unit>>? key = null) {
         node.Integer32(s_count, items.Count);
         Option<ITypeAssistant> assistant = Assistant(element);
-        return items.Map((item, index) => (key?.Invoke(node, index, item) ?? Fin.Succ(unit))
+        return items.Map((item, index) => (key?.Invoke(node, index, item) ?? unit)
                 .Bind(_ => Written(node, s_item.WithIndex(index), element, value(item), assistant)))
             .Traverse(static result => result).As().Map(static _ => unit);
     }
 
     private static Fin<Unit> OptionalValue(IWriter node, StateShape inner, Option<object> held) {
         node.Boolean(s_present, held.IsSome);
-        return held.Match(Some: value => Written(node, s_item, inner, value, Assistant(inner)), None: static () => Fin.Succ(unit));
+        return held.Match(Some: value => Written(node, s_item, inner, value, Assistant(inner)), None: static () => unit);
     }
 
     // --- [READS]
@@ -174,7 +173,7 @@ public static class ShapeArchive {
         public Option<KeyForm> Read<TKey>() where TKey : notnull
             => StateShape.Keys<T, TKey>().Map(static form => new KeyForm(
                 typeof(TKey),
-                value => value is T held ? Fin.Succ<object>(form.ToKey(held)) : Fault.Of(RhinoReason.Mismatched, (value.GetType(), typeof(T))),
+                value => value is T held ? form.ToKey(held) : Fault.Of(RhinoReason.Mismatched, (value.GetType(), typeof(T))),
                 key => key is TKey held ? form.FromKey(held).Map(static object (made) => made) : Fault.Of(RhinoReason.Mismatched, (key.GetType(), typeof(TKey)))));
     }
 

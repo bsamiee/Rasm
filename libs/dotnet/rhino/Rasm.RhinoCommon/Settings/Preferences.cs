@@ -44,7 +44,7 @@ public closed record PreferenceSource {
 
     public sealed record Object(RhinoDoc Doc, Guid Id) : PreferenceSource;
 
-    public sealed record Dictionary(DictionaryOwner Owner, Option<HostEvent<Unit>> Changed = default) : PreferenceSource;
+    public sealed record Attached(DictionaryOwner Owner, Option<HostEvent<Unit>> Changed = default) : PreferenceSource;
 
     public static implicit operator PreferenceSource(SettingsNode settings) => new Node(settings);
 }
@@ -64,11 +64,11 @@ public sealed class Preference<T> where T : notnull {
 
     internal HostEvent<Unit> Signal { get; }
 
-    public StateSource<T> State => new(Read.Map(static value => Seq(value)), Signal.Feed,
-        commit => Read.Bind(held => IO.lift(commit.Change(held)).Bind(next => Swap(held, next))).Map(unit));
+    public StateSource<T> State
+        => new(Read.Map(static value => Seq(value)), Signal.Feed,
+            commit => Read.Bind(held => IO.lift(commit.Change(held)).Bind(next => Swap(held, next))).Map(unit));
 
-    public Preference<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) where TOut : notnull
-        => new(Read.Map(to), value => Write(from(value)), Signal);
+    public Preference<TOut> Map<TOut>(Func<T, TOut> to, Func<TOut, T> from) where TOut : notnull => new(Read.Map(to), value => Write(from(value)), Signal);
 
     public IO<Unit> Changed(Func<T, IO<Unit>> react) => Signal.Within(_ => Read.Bind(react));
 
@@ -93,7 +93,7 @@ public sealed class Preference<T> where T : notnull {
                 holder => (from layers in _layers.ValueIO
                            let remaining = layers.Filter(layer => !ReferenceEquals(layer.Holder, holder)).Strict()
                            from restored in remaining.Last.Traverse(top => Write(top.Value)).As()
-                           from kept in _layers.SwapIO(_ => remaining.Count == 1 ? [] : remaining)
+                           from kept in _layers.SwapIO(_ => remaining.Count is 1 ? [] : remaining)
                            select unit).OnMainThread)
             .Map(unit);
 }
@@ -133,8 +133,7 @@ public static class Preference {
                 return new Preference<T>(read, value => write(value) >> writes.SwapIO(static count => unchecked(count + 1)).Map(unit), HostEvent.Of(writes).Signal);
             });
 
-    public static Preference<T> Shared<T>(RhinoDoc doc, object key, Preference<T> target) where T : notnull
-        => doc.RuntimeData.GetValue((typeof(Preference<T>), key), _ => target);
+    public static Preference<T> Shared<T>(RhinoDoc doc, object key, Preference<T> target) where T : notnull => doc.RuntimeData.GetValue((typeof(Preference<T>), key), _ => target);
 
     // --- [LIFECYCLE]
 
@@ -171,14 +170,15 @@ public static class Preference {
         IO<Unit> Write(TextOwner owner, Option<string> value, Option<KeyName> section = default)
             => UserText.Write(owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((name, value)), section);
 
-        Preference<Option<T>> Text(Preference<Option<string>> text) => new(
-            text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded(name, fallback, stored)).As())),
-            value => text.Store(value.Filter(held => !fallback.Exists(rest => Same(rest, held))).Map(static held => JsonSerializer.Serialize(held, DictionaryCodec.Options))),
-            text.Signal);
+        Preference<Option<T>> Text(Preference<Option<string>> text)
+            => new(
+                text.Read.Bind(held => IO.lift(held.Traverse(stored => Decoded(name, fallback, stored)).As())),
+                value => text.Store(value.Filter(held => !fallback.Exists(rest => Same(rest, held))).Map(static held => JsonSerializer.Serialize(held, DictionaryCodec.Options))),
+                text.Signal);
 
         return source switch {
             PreferenceSource.Node node => node.Open(name, fallback, rule),
-            PreferenceSource.Dictionary { Owner: var owner, Changed: var changed } => Of(
+            PreferenceSource.Attached { Owner: var owner, Changed: var changed } => Of(
                 owner.Read.Bind(dictionary => IO.lift(dictionary.Find<T>(name))),
                 value => owner.Edit(dictionary => value.Match(
                     Some: held => dictionary.Put(name, held),

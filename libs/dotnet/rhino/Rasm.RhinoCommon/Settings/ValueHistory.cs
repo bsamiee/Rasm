@@ -42,8 +42,7 @@ public sealed record ValueHistory(Seq<HistoryEntry> Done, Seq<HistoryEntry> Undo
                 var merged => (head with { Diff = merged, At = at }).Cons(Done.Tail),
             };
 
-        Seq<HistoryEntry> Append()
-            => new HistoryEntry((Undone.Last || Done.Head).Map(static entry => entry.Serial + 1L).IfNone(0L), diff, at).Cons(Done);
+        Seq<HistoryEntry> Append() => new HistoryEntry((Undone.Last || Done.Head).Map(static entry => entry.Serial + 1L).IfNone(0L), diff, at).Cons(Done);
     }
 
     public ValueHistory Undo(long serial)
@@ -96,7 +95,7 @@ public sealed record HistoryFrame(HistoryLimits Limits, IO<Instant> Now)
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group, HistoryScope Scope, HistoryLimits Limits, IO<Instant> Now) {
-    private static readonly ConditionalWeakTable<Atom<HashMap<Guid, ValueHistory>>, AsyncSemaphore> s_gates = new();
+    private static readonly ConditionalWeakTable<Atom<HashMap<Guid, ValueHistory>>, AsyncSemaphore> s_gates = [];
 
     // --- [READS]
 
@@ -144,14 +143,15 @@ public sealed record HistoryBinding(Guid Id, string Caption, BindingGroup Group,
 
     // --- [STEPS]
 
-    public IO<ValueDiff> Undo => Taken(static history => history.Done.Head,
-        (history, entry) => Write(history, entry.Diff.Before(), [], _ => history.Undo(entry.Serial)));
+    public IO<ValueDiff> Undo
+        => Taken(static history => history.Done.Head,
+            (history, entry) => Write(history, entry.Diff.Before(), [], _ => history.Undo(entry.Serial)));
 
-    public IO<ValueDiff> Redo => Taken(static history => history.Undone.Head,
-        (history, entry) => Write(history, entry.Diff.After(), [], _ => history.Redo(entry.Serial)));
+    public IO<ValueDiff> Redo
+        => Taken(static history => history.Undone.Head,
+            (history, entry) => Write(history, entry.Diff.After(), [], _ => history.Redo(entry.Serial)));
 
-    public IO<ValueDiff> Restore(long serial)
-        => Serialized(history => IO.lift(Conversions.Required(history.Toward(serial))).Bind(target => Commit(history, target, [])));
+    public IO<ValueDiff> Restore(long serial) => Serialized(history => IO.lift(Conversions.Required(history.Toward(serial))).Bind(target => Commit(history, target, [])));
 
     public IO<ValueDiff> Revert(EntryKey key)
         => Taken(

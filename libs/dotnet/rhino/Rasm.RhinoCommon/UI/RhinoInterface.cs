@@ -43,7 +43,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
 
     internal IO<Preference<SessionLayout>> Layout
         => IO.lift(() => SettingsNode.Current.Map(node => Preference.Of(node,
-            new Key.Named(Identity.FullName ?? Identity.Name), new SessionLayout(new Key.Named(Named)))));
+            new Key.Named(Identity.FullName ?? Identity.Name), new SessionLayout(Interface.Tools.Head.Map(static tool => tool.Key).IfNone(() => new Key.Named(Identity.Name))))));
 
     // --- [SESSIONS]
 
@@ -64,8 +64,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
 
     private (Type Session, Type Panel) Registration => (typeof(ShownInterface<TState>), Identity);
 
-    private IO<Option<ShownInterface<TState>>> Present(RhinoDoc doc)
-        => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<ShownInterface<TState>>(Registration))).OnMainThread;
+    private IO<Option<ShownInterface<TState>>> Present(RhinoDoc doc) => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<ShownInterface<TState>>(Registration))).OnMainThread;
 
     internal IO<Unit> Register(RhinoDoc doc, ShownInterface<TState> shown)
         => Scopes.Acquired(
@@ -85,7 +84,8 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
 
     private IO<Option<TState>> Asked(RhinoDoc doc, StateSource<TState> held, TState initial)
         => (use(ShownInterface<TState>.Opened(this, doc, held, None))
-                .Bind(_ => new WidgetRequest<TState>(new WidgetDefinition<TState>(static _ => Widget.Empty), initial) { Source = held }.Asked(doc).Map(static answer => Some(answer)))
+                .Bind(_ => new WidgetRequest<TState>(new WidgetDefinition<TState>(static _ => Widget.Empty),
+                    initial) { Source = held }.Asked(doc).Map(static answer => Some(answer)))
             | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(Option<TState>.None)))
             .Bracket();
 }
@@ -93,21 +93,25 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored, Atom<PanelState> presence) {
-    internal StateSource<SessionLayout> Layout => Preference.Of(
-        stored.Read.Map(layout => layout with { Panel = presence.Value }),
-        next => stored.Write(next) >> Apply(next.Panel),
-        Some(stored.Signal + HostEvent.Of(presence).Signal)).State;
+    internal StateSource<SessionLayout> Layout
+        => Preference.Of(
+            stored.Read.Map(layout => layout with { Panel = presence.Value }),
+            next => stored.Write(next) >> Apply(next.Panel),
+            Some(stored.Signal + HostEvent.Of(presence).Signal)).State;
 
     internal static IO<DockedPane> Joined(RhinoDoc doc, Option<HostPanel> panel, Preference<SessionLayout> stored)
         => from saved in stored.Read
            from visible in panel.Traverse(static host => host.Visible(isSelectedTab: true)).As()
            from presence in atomIO(visible.Match(
-               Some: shown => shown ? PanelState.Docked : saved.Panel == PanelState.Docked ? PanelState.Closed : saved.Panel,
+               Some: shown => (shown, saved.Panel) switch {
+                   (true, _) => PanelState.Docked,
+                   (false, var state) when state == PanelState.Docked => PanelState.Closed,
+                   (false, var state) => state,
+               },
                None: () => saved.Panel))
            let dock = new DockedPane(doc, panel, stored, presence)
-           from watched in panel.Traverse(host => host.Shown(doc).Within(shown => shown
-               ? presence.SwapMaybeIO(current => current == PanelState.Docked ? None : Some(PanelState.Docked)).Map(unit)
-               : dock.Closed)).As()
+           let opened = presence.SwapMaybeIO(current => Conversions.Present(current != PanelState.Docked, PanelState.Docked)).Map(unit)
+           from watched in panel.Traverse(host => host.Shown(doc).Within(shown => shown ? opened : dock.Closed)).As()
            select dock;
 
     internal IO<Unit> Closed => presence.SwapMaybeIO(current => current == PanelState.Docked ? Some(PanelState.Closed) : None).Map(unit);

@@ -27,12 +27,11 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
 
     public static SolveNotice Warning(string text, Option<string> details = default) => new(MessageLevel.Warning, text) { Details = details };
 
-    public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error)
-        => toSeq(error.AsIterable()).Choose(leaf => Notice(leaf, absent)).Strict();
+    public static Seq<SolveNotice> Of(Error error, MessageLevel absent = MessageLevel.Error) => toSeq(error.AsIterable()).Choose(leaf => Notice(leaf, absent)).Strict();
 
     private static Option<SolveNotice> Notice(Error leaf, MessageLevel absent)
         => leaf.Is(Errors.Cancelled) ? None : Some(new SolveNotice(
-            leaf is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing) ? absent : MessageLevel.Error,
+            leaf.Filter<Fault<RhinoReason>>().Head is Fault<RhinoReason> fault && fault.Reason.Exists(static reason => reason == RhinoReason.Missing) ? absent : MessageLevel.Error,
             leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) });
 
     internal static Unit Reported(IDataAccess access, Error error, MessageLevel absent = MessageLevel.Error)

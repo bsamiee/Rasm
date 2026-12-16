@@ -21,14 +21,16 @@
 #include <utility>
 
 #include "rhino/render/holds.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/callbacks.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/values/retirement.hpp"
 #include "rhino/viewport/displays.hpp"
 
 namespace rhino::viewport {
@@ -162,9 +164,9 @@ public:
     auto ShowCaptureProgress() const -> bool override { return holds(&Realtime_mode::capture_progress); }
 
     auto EVF(const wchar_t* function, void* data) -> void* override {
-        return function != nullptr && std::wstring_view{function} == L"RenderWindow"
-                   ? values::contain(nullptr, [this] { return window().transform([](IRhRdkRenderWindow& shown) static { return static_cast<void*>(&shown); }).value_or(nullptr); })
-                   : DisplayMode::EVF(function, data);
+        const bool requested = function != nullptr && std::wstring_view{function} == L"RenderWindow";
+        const auto shown = requested ? values::contain(std::nullopt, [this] { return window(); }) : std::nullopt;
+        return shown ? &*shown : requested ? nullptr : DisplayMode::EVF(function, data);
     }
 
     // --- [STATE]

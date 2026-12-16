@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Telemetry;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
 
@@ -75,10 +76,8 @@ public static class RhinoProcess {
             + start.Scheme.Map(scheme => $"{prefix}scheme={scheme}").ToSeq());
 
     private static IO<Unit> ConfigureEnvironment(RhinoStart start, IDictionary<string, string?> target)
-        => IO.lift(() => {
-            _ = start.Environment.Iter((key, value) => target[key] = value);
-            return ProcessEnvironment.Inject(target, Session.Activities.Map(static source => source.Name).ToOption());
-        });
+        => toSeq(start.Environment.AsIterable()).MapM(pair => IO.lift(() => { target[pair.Key] = pair.Value; })).Map(unit)
+            >> IO.lift(() => ProcessEnvironment.Inject(target, Session.Activities.Map(static source => source.Name).ToOption()));
 
     // --- [MACOS]
 
@@ -90,7 +89,7 @@ public static class RhinoProcess {
             from traced in ConfigureEnvironment(start, variables)
             let present = variables.Where(static pair => pair.Value is not null).ToArray()
             from environment in use(() => NSDictionary<NSString, NSString>.FromObjectsAndKeys(
-                present.Select(static pair => pair.Value!).ToArray(), present.Select(static pair => pair.Key).ToArray()))
+                [.. present.Select(static pair => pair.Value)], [.. present.Select(static pair => pair.Key)]))
             from configuration in use(static () => NSWorkspaceOpenConfiguration.Create())
             from configured in IO.lift(() => ignore((configuration.CreatesNewApplicationInstance, configuration.Activates, configuration.Hides, configuration.Arguments, configuration.Environment)
                 = (true, false, start.Hidden, [.. arguments], environment)))
@@ -106,7 +105,7 @@ public static class RhinoProcess {
     private static IO<int> Started(RhinoStart start)
         => (from arguments in IO.lift(Arguments(start, '/'))
             from information in IO.lift(() => new ProcessStartInfo(Path.Join(RhinoApp.GetExecutableDirectory().FullName, "Rhino.exe"),
-                [.. arguments, .. start.Model.Map(static model => model.To()).ToSeq()]))
+                [.. arguments, .. start.Model.Map(static model => model.To()).ToSeq()]) { UseShellExecute = false })
             from minimized in when(start.Hidden, IO.lift(() => ignore(information.WindowStyle = ProcessWindowStyle.Minimized))).As()
             from traced in ConfigureEnvironment(start, information.Environment)
             from process in use(Calls.Of(() => Process.Start(information)))

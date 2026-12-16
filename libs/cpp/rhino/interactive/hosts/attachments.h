@@ -4,7 +4,10 @@
 #include <stdint.h>
 
 #include "rhino/interactive/lists.h"
-#include "rhino/values/records.h"
+#include "rhino/values/buffers.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
+#include "rhino/values/pixels.h"
 
 #ifdef __cplusplus
 extern "C" {

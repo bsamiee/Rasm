@@ -92,12 +92,18 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
 }
 
 [[fragment]] auto magnified(const Sample sample [[stage_in]], const metal::texture2d<float> image [[texture(0)]], constant Inset_uniforms& uniforms [[buffer(0)]]) -> float4 {
-    constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
-    const float pixel = metal::max(metal::length(metal::dfdx(sample.plane)), metal::length(metal::dfdy(sample.plane)));
-    const float coverage = sdf_aa_fill(metal::distance(sample.plane, float2(0.5F)) - 0.5F, pixel);
-    const float2 delta = metal::abs(sample.plane - uniforms.bar_center);
-    const bool rule = delta.x <= uniforms.bar_half_width && delta.y <= uniforms.bar_half_thickness;
-    const bool tick = metal::abs(delta.x - uniforms.bar_half_width) <= uniforms.bar_half_thickness && delta.y <= 3.0F * uniforms.bar_half_thickness;
-    const float4 picture = float4(image.sample(linear, float2(sample.plane.x, 1.0F - sample.plane.y)).rgb, 1.0F);
-    return (rule || tick ? blend_normal_premul(picture, uniforms.ink) : picture) * coverage;
+    constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_zero);
+    constexpr metal::sampler nearest(metal::filter::nearest, metal::address::clamp_to_zero);
+    const float2 uv = uniforms.center + sample.plane * uniforms.texel;
+    const float4 color = uniforms.zoom > 1.0F ? image.sample(nearest, uv) : image.sample(linear, uv);
+    const float4 picture = uniforms.ruler > 0.0F ? float4(color.rgb, 1.0F) : float4(color.rgb * color.a, color.a);
+    const float4 tinted = blend_normal_premul(picture, uniforms.wash);
+    const float2 delta = metal::abs(sample.plane - float2(0.0F, uniforms.baseline));
+    const float end = delta.x - uniforms.ruler;
+    const float rule = metal::min(metal::max(end, delta.y - uniforms.weight), metal::max(metal::abs(end) - uniforms.weight, delta.y - 3.0F * uniforms.weight));
+    const float4 scale = blend_normal_premul(uniforms.halo * sdf_aa_fill(rule - uniforms.spread, 1.0F), uniforms.ink * sdf_aa_fill(rule, 1.0F));
+    const float4 shown = uniforms.ruler > 0.0F ? blend_normal_premul(tinted, scale) : tinted;
+    const float edge = metal::length(sample.plane) - uniforms.radius + uniforms.spread + 0.5F * uniforms.width;
+    const float4 frame = blend_normal_premul(uniforms.halo * sdf_aa_stroke(edge, uniforms.width + 2.0F * uniforms.spread, 1.0F), uniforms.rim * sdf_aa_stroke(edge, uniforms.width, 1.0F));
+    return uniforms.opacity * blend_normal_premul(shown * sdf_aa_fill(edge, 1.0F), frame);
 }

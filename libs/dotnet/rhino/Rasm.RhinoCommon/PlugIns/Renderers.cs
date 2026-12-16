@@ -94,8 +94,7 @@ public sealed class RenderBody {
 
     public Guid? InitialChannelToDisplay => _definition.Engine.InitialChannel.Map(static channel => channel.Id).ToNullable();
 
-    public string CustomChannelName(Guid id)
-        => _channels.TryGetValue(id, out string? name) ? LocalText.Of(name).Local : string.Empty;
+    public string CustomChannelName(Guid id) => _channels.TryGetValue(id, out string? name) ? LocalText.Of(name).Local : "";
 
     // --- [CONTENT]
 
@@ -114,10 +113,10 @@ public sealed class RenderBody {
 
     public bool SupportsEditProperties => _definition.Engine.Decals.IsSome;
 
-    public (bool Shown, List<NamedValue> Properties) ShowDecalProperties(List<NamedValue> properties)
+    public (bool Shown, List<NamedValue> Properties) ShowDecalProperties(IEnumerable<NamedValue> properties)
         => Session.Run(_definition.Engine.Decals.Traverse(decals => decals.Edit(toSeq(properties).Strict())).As())
             .IfFail(Option<Seq<NamedValue>>.None)
-            .Match(Some: static edited => (true, edited.ToList()), None: () => (false, properties));
+            .Match(Some: static edited => (true, edited.ToList()), None: () => (false, [.. properties]));
 
     public void InitializeDecalProperties(ICollection<NamedValue> properties) => ignore(_definition.Engine.Decals.Iter(decals => decals.Defaults.Iter(properties.Add)));
 

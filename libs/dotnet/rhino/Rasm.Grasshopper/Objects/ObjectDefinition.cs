@@ -36,18 +36,16 @@ public abstract record ObjectDefinition(Guid Id) {
         => Nomen.IfNone(() => new Nomen(
             StateShape.Worded(marker.Name),
             marker.GetCustomAttribute<DescriptionAttribute>()?.Description,
-            section: marker.Namespace?.Split('.').Last())) switch {
+            section: marker.Namespace?.Split('.')[^1])) switch {
                 { Chapter.Length: > 0 } named => named,
                 var named => marker.Assembly.GetCustomAttribute<AssemblyTitleAttribute>() is { Title: var title } ? named.WithChapter(title) : named,
             };
 
     internal IAttributes Bodied(Func<IAttributes> inner) => Body.Map(body => (IAttributes)new BodyAttributes(inner(), body)).IfNone(inner);
 
-    internal Unit Panelled(IDocumentObject owner, InputPanel panel, Seq<BarItem> rows)
-        => (rows + Rows(owner)).Iter(row => panel.AddBar(drawCategoryLabels: false, row));
+    internal Unit Panelled(IDocumentObject owner, InputPanel panel, Seq<BarItem> rows) => (rows + Rows(owner)).Iter(row => panel.AddBar(drawCategoryLabels: false, row));
 
-    internal IIcon Iconed(Type marker, Func<IIcon> fallback)
-        => Icon.IfNone(() => AbstractIcon.FromResource($"{marker.Name}.ghicon", marker.Assembly) ?? fallback());
+    internal IIcon Iconed(Type marker, Func<IIcon> fallback) => Icon.IfNone(() => AbstractIcon.FromResource($"{marker.Name}.ghicon", marker.Assembly) ?? fallback());
 
     internal Unit Attach(DocumentObject owner)
         => ignore(Session.Run((
@@ -95,19 +93,18 @@ public static class ObjectValue {
 
     internal static IO<Unit> Written<T>(IDocumentObject owner, GrasshopperIO.Name key, T value, VerbNoun name, Guid gesture) where T : notnull {
         string address = key.ToString();
-        Unit Store(KeyedValues values) {
+        void Store(KeyedValues values) {
             IPear pear = value switch {
                 Enum choice when Convert.ToDecimal(choice, CultureInfo.InvariantCulture) is >= int.MinValue and <= int.MaxValue and var number => Garden.Pear((int)number),
                 Enum choice => Garden.Pear(choice.ToString("D")),
                 _ => Garden.Pear(value),
             };
             values.Set(address, new NTuple((Element, pear)));
-            return unit;
         }
 
         return IO.lift(() => Optional(owner.Document)).Bind(held => held.Match(
             Some: document => DocumentEdit.Apply(document, name, new DocumentEdit.Change(
-                new ObjectQuery.Ids(owner.InstanceId), new ObjectChange.Stored(address, Store) { Gesture = gesture })).Map(unit),
+                new ObjectQuery.Ids(owner.InstanceId), new Documents.ObjectChange.Stored(address, Store) { Gesture = gesture })).Map(unit),
             None: () => IO.lift(() => Store(owner.CustomValues))));
     }
 }

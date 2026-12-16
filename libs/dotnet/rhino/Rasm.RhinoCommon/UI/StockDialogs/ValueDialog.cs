@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -63,10 +62,25 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind)
         => Kind switch {
             ValueKind<T>.File file => FileBrowse.Asked(Title, file.Rules, Initial.Bind(file.Current), file.MultiSelect, owner).Bind(paths => IO.lift(file.Made(paths))),
             ValueKind<T>.Range range => Ranged(range, owner),
-            ValueKind<T>.Color color => Colored(color, owner),
+            ValueKind<T>.Color color => StockDialog.Answered(() => {
+                Color4f held = Initial.Map(color.Read).IfNone(Color4f.White);
+                Dialogs.OnColorChangedEvent? preview = Preview.Map(write =>
+                    new Dialogs.OnColorChangedEvent(shown => ignore(Session.Run(write(color.Made(shown)))))).ValueUnsafe();
+                return Dialogs.ShowColorDialog(StockDialog.Parent(owner), ref held, AllowAlpha, Palette.ValueUnsafe(), preview)
+                    ? Some(color.Made(held))
+                    : None;
+            }),
             ValueKind<T>.Text text => Edited(text, owner, box),
             ValueKind<T>.Choice { Items: var items } => Listed(items),
-            ValueKind<T>.List list => Checked(list),
+            ValueKind<T>.List list =>
+                from held in IO.lift(() => Initial.Map(list.Held).IfNone(() => list.Names.Map(static _ => false)).Strict())
+                from valid in IO.lift(() => Fault.Unless(held.Count == list.Names.Count, RhinoReason.Mismatched, (held.Count, list.Names.Count)))
+                from picks in Form.Exists(static form => form == ControlForm.Check) || list.Names.Distinct().Count != list.Names.Count
+                    ? StockDialog.Answered(() => Optional(Dialogs.ShowCheckListBox(Title.Local, Said, list.Names.ToArray(), [.. held]))).Map(static states => toSeq(states))
+                    : StockDialog.Answered(() => Optional(Dialogs.ShowMultiListBox(Title.Local, Said,
+                        [.. list.Names], [.. list.Names.Zip(held).Filter(static pair => pair.Second).Map(static pair => pair.First)])))
+                        .Map(picked => list.Names.Map(toHashSet(picked).Contains))
+                select list.Made(picks),
             ValueKind<T>.Number { Scale: var scale } => Numbered(scale),
             ValueKind<T>.Fields { Properties: var fields } => Properties(fields),
             ValueKind<T>.State => IO.lift(() => Initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
@@ -76,35 +90,21 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind)
     private IO<T> Listed(Seq<T> items)
         => StockDialog.Answered(() => {
             Seq<Picked<T>> rows = items.Map(static item => new Picked<T>(item, Item.Named(unit, item).Name)).Strict();
-            string[] names = rows.Map(static row => row.Name).ToArray();
-            return Form.Exists(static form => form == ControlForm.Menu) && names.Distinct(StringComparer.Ordinal).Count() == names.Length
+            string[] names = [.. rows.Map(static row => row.Name)];
+            return Form.Exists(static form => form == ControlForm.Menu) && names.ToHashSet(StringComparer.Ordinal).Count == names.Length
                 ? Optional(Dialogs.ShowComboListBox(Title.Local, Said, names) as string)
                     .Bind(name => rows.Find(row => StringComparer.Ordinal.Equals(row.Name, name)))
                     .Map(static row => row.Value)
                 : Optional(Dialogs.ShowListBox(Title.Local, Said, rows.ToArray(),
-                    Initial.Bind(value => rows.Find(row => EqualityComparer<T>.Default.Equals(row.Value, value))).ValueUnsafe()) as Picked<T>)
+                    Initial.Bind(value => rows.Find(row => System.Collections.Generic.EqualityComparer<T>.Default.Equals(row.Value, value))).ValueUnsafe()) as Picked<T>)
                     .Map(static row => row.Value);
         });
 
-    private IO<T> Checked(ValueKind<T>.List list)
-        => from held in IO.lift(() => Initial.Map(list.Held).IfNone(() => list.Names.Map(static _ => false)).Strict())
-           from valid in IO.lift(() => Fault.Unless(held.Count == list.Names.Count, RhinoReason.Mismatched, (held.Count, list.Names.Count)))
-           from picks in Form.Exists(static form => form == ControlForm.Check) || list.Names.Distinct().Count != list.Names.Count
-               ? StockDialog.Answered(() => Optional(Dialogs.ShowCheckListBox(Title.Local, Said, list.Names.ToArray(), [.. held]))).Map(static states => toSeq(states))
-               : StockDialog.Answered(() => Optional(Dialogs.ShowMultiListBox(Title.Local, Said, [.. list.Names], [.. list.Names.Zip(held).Filter(static pair => pair.Second).Map(static pair => pair.First)])))
-                   .Map(picked => {
-                       HashSet<string> names = toHashSet(picked);
-                       return list.Names.Map(names.Contains);
-                   })
-           select list.Made(picks);
-
     private IO<T> Numbered(Scale scale)
-        => from accepted in StockDialog.Answered(() => {
+        => StockDialog.Answered(() => {
             double start = Initial.Bind(static value => Domain.Number(value)).IfNone(() => double.Clamp(0d, scale.Low, scale.High));
             return Dialogs.ShowNumberBox(Title.Local, Said, ref start, scale.Low, scale.High) ? Some(start) : None;
-        })
-           from value in IO.lift(() => Domain.Numbered(Initial, accepted).IfNone(() => Fault.Of(RhinoReason.Mismatched, typeof(T))))
-           select value;
+        }).Bind(accepted => IO.lift(() => Domain.Numbered(Initial, accepted).IfNone(() => Fault.Of(RhinoReason.Mismatched, typeof(T)))));
 
     private IO<T> Ranged(ValueKind<T>.Range range, Option<RhinoDoc> owner)
         => from doc in IO.lift(() => owner.ToFin(Fault.Of(RhinoReason.Missing, typeof(RhinoDoc))))
@@ -118,14 +118,14 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind)
     private IO<T> Properties(Seq<Property<T, string>> fields)
         => from initial in IO.lift(() => Initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
            from values in StockDialog.Answered(() => Optional(Dialogs.ShowPropertyListBox(Title.Local, Said,
-               fields.Map(field => KeyValuePair.Create(field.Name, Conversions.Unset(field.Read(initial)))).ToList())))
+               [.. fields.Map(field => System.Collections.Generic.KeyValuePair.Create(field.Name, Conversions.Unset(field.Read(initial))))])))
            from valid in IO.lift(() => Fault.Unless(values.Length == fields.Count, RhinoReason.Mismatched, (values.Length, fields.Count)))
            from written in fields.Zip(toSeq(values)).FoldM(initial, static IO<T> (T state, (Property<T, string> First, string Second) pair) =>
                IO.lift(() => pair.First.Written(state, pair.Second)))
            select written;
 
     private IO<T> Edited(ValueKind<T>.Text text, Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => from valid in IO.lift(() => Fault.Unless(!text.Rules.Secret || text.Rules.Lines == 1, RhinoReason.Unsupported, text.Rules.Lines))
+        => from valid in IO.lift(() => Fault.Unless(!text.Rules.Secret || text.Rules.Lines is 1, RhinoReason.Unsupported, text.Rules.Lines))
            let initial = Conversions.Unset(Initial.Map(text.Read))
            from typed in text.Rules.Secret
                ? Password(initial, text.Rules.Length, owner, box)
@@ -150,34 +150,22 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind)
                     Some: doc => dialog.ShowSemiModal(doc, StockDialog.Parent(owner)),
                     None: () => dialog.ShowModal(StockDialog.Parent(owner))).ToFin(Title.Local))
             select field.Text).Bracket();
-
-    private IO<T> Colored(ValueKind<T>.Color color, Option<RhinoDoc> owner)
-        => StockDialog.Answered(() => {
-            Color4f held = Initial.Map(color.Read).IfNone(Color4f.White);
-            Dialogs.OnColorChangedEvent? preview = Preview.Map(write =>
-                new Dialogs.OnColorChangedEvent(shown => ignore(Session.Run(write(color.Made(shown)))))).ValueUnsafe();
-            return Dialogs.ShowColorDialog(StockDialog.Parent(owner), ref held, AllowAlpha, Palette.ValueUnsafe(), preview)
-                ? Some(color.Made(held))
-                : None;
-        });
-
 }
 
 public sealed record StateDialog<TState>(Question<TState> Question, TimeProvider Clock) : StockDialog<TState>(LocalText.Of(Question.Title)) where TState : notnull {
     public Option<Func<TState, IO<Unit>>> Preview { get; init; }
 
     internal override IO<TState> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => from source in IO.lift(() => StateSource.Held(Question.Initial))
-           from shown in Windows.Commanded(
-               owner,
-               HostedView.Stacked([Question.Groups.In(Clock, _ => source)], new RowScope(typeof(TState), owner, new CommitMode.Immediate()))
-                   .Map(mounted => mounted with { Listen = mounted.Listen >> Previewing(source) }),
-               content => new CommandDialog { Title = Title.Local, Content = content, SavePosition = false, Buttons = CommandDialog.ShowButtons.OKCancel },
-               shown => IO.lift(() => box.Iter(held => shown.ButtonOptions = held)),
-               unitIO,
-               unitIO)
-           from answer in source.Read.Bind(static held => IO.lift(() => held.Head.ToFin(Errors.Cancelled)))
-           select answer;
+        => IO.lift(() => StateSource.Held(Question.Initial)).Bind(source =>
+            Views.Windows.Commanded(
+                owner,
+                HostedView.Stacked([Question.Groups.In(Clock, _ => source)], new RowScope(typeof(TState), owner, new CommitMode.Immediate()))
+                    .Map(mounted => mounted with { Listen = mounted.Listen >> Previewing(source) }),
+                content => new CommandDialog { Title = Title.Local, Content = content, SavePosition = false, Buttons = CommandDialog.ShowButtons.OKCancel },
+                shown => IO.lift(() => box.Iter(held => shown.ButtonOptions = held)),
+                unitIO,
+                unitIO)
+            >> source.Read.Bind(static held => IO.lift(() => held.Head.ToFin(Errors.Cancelled))));
 
     private IO<Unit> Previewing(StateSource<TState> source)
         => Preview.Traverse(preview => HostEvent.Of(source.Changed).Within(_ => source.Read.Bind(held => held.Head.Traverse(preview).As()).Map(static _ => unit))).As().Map(static _ => unit);
@@ -186,10 +174,10 @@ public sealed record StateDialog<TState>(Question<TState> Question, TimeProvider
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ValueKind {
-    public static ValueKind<FilePath> File(FileRules rules)
-        => new ValueKind<FilePath>.File(rules, static path => Some(path), static paths => paths.Head.ToFin(Errors.Cancelled));
+    public static ValueKind<FilePath> File(FileRules rules) => new ValueKind<FilePath>.File(rules, static path => Some(path), static paths => paths.Head.ToFin(Errors.Cancelled));
 
-    public static ValueKind<Seq<FilePath>> Files(FileRules rules) => new ValueKind<Seq<FilePath>>.File(rules, static paths => paths.Head, static paths => paths) { MultiSelect = true };
+    public static ValueKind<Seq<FilePath>> Files(FileRules rules)
+        => new ValueKind<Seq<FilePath>>.File(rules, static paths => paths.Head, static paths => paths) { MultiSelect = true };
 
     public static ValueKind<string> Path(FileRules rules)
         => new ValueKind<string>.File(rules, static text => FilePath.From(text).ToOption(), static paths => paths.Head.Map(static path => path.To()).ToFin(Errors.Cancelled));
@@ -247,12 +235,13 @@ public static class FileBrowse {
             let parent = StockDialog.Parent(owner)
             let initial = Conversions.Unset(current.Map(static path => path.To()))
             from chosen in rules.Choice.Switch(
-                open: () => Filtered(kinds, () => new Eto.Forms.OpenFileDialog { Title = title.Local, MultiSelect = many, FileName = initial })
-                    .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(parent) is Eto.Forms.DialogResult.Ok ? Some(toSeq(dialog.Filenames).Strict()) : None)),
-                save: () => Filtered(kinds, () => new Eto.Forms.SaveFileDialog { Title = title.Local, FileName = initial })
-                    .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(parent) is Eto.Forms.DialogResult.Ok ? Optional(dialog.FileName).Map(static filename => Seq(filename)) : None)),
-                folder: () => use(() => new Eto.Forms.SelectFolderDialog { Title = title.Local, Directory = initial })
-                    .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(parent) is Eto.Forms.DialogResult.Ok ? Optional(dialog.Directory).Map(static filename => Seq(filename)) : None)))
+                (kinds, parent, initial, Title: title.Local, many),
+                open: static state => Filtered(state.kinds, () => new Eto.Forms.OpenFileDialog { Title = state.Title, MultiSelect = state.many, FileName = state.initial })
+                    .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(state.parent) is Eto.Forms.DialogResult.Ok ? Some(toSeq(dialog.Filenames).Strict()) : None)),
+                save: static state => Filtered(state.kinds, () => new Eto.Forms.SaveFileDialog { Title = state.Title, FileName = state.initial })
+                    .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(state.parent) is Eto.Forms.DialogResult.Ok ? Optional(dialog.FileName).Map(static filename => Seq(filename)) : None)),
+                folder: static state => use(() => new Eto.Forms.SelectFolderDialog { Title = state.Title, Directory = state.initial })
+                    .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(state.parent) is Eto.Forms.DialogResult.Ok ? Optional(dialog.Directory).Map(static filename => Seq(filename)) : None)))
             from paths in IO.lift(() => chosen.Traverse(FilePath.From).As())
             from accepted in IO.lift(() => paths.Traverse(path => Fault.Unless(
                 rules.Choice == FileChoice.Folder || kinds.IsEmpty || kinds.Exists(kind => kind.Accepts(path)), RhinoReason.Mismatched, path.To()).Map(_ => path)).As())

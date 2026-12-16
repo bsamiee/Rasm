@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Commands;
@@ -15,6 +16,7 @@ using Rasm.UI.Interfaces;
 using Rhino;
 using Rhino.Input;
 using Rhino.Input.Custom;
+using Rhino.Runtime;
 using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Input;
@@ -92,9 +94,7 @@ internal sealed record Asked<T>(string Text, Option<PromptOptions<T>> Options, A
             None: () => answer);
 
     private IO<GetResult> Waiting<TGetter>(TGetter getter, PromptWake wake, Func<TGetter, PromptWake, IO<GetResult>> get)
-        => (from watched in Accepts.Changed.Traverse(changed => changed.Signal.Within(_ => wake.Changed)).As()
-            from result in get(getter, wake)
-            select result).Bracket();
+        => Accepts.Changed.Traverse(changed => changed.Signal.Within(_ => wake.Changed)).As().Bind(_ => get(getter, wake)).Bracket();
 
     private Seq<(Route<T> Route, IO<Unit> Enable)> Routes(GetBaseClass getter, RhinoDoc doc, PromptWake wake, Seq<AcceptedValue<T>> values)
         => Seq(
@@ -111,14 +111,21 @@ internal sealed record Asked<T>(string Text, Option<PromptOptions<T>> Options, A
 
     private IO<T> Routed<TGetter>(TGetter getter, GetResult result, PromptWake wake, Func<TGetter, Seq<Route<T>>> own, Seq<Route<T>> accepted, Seq<PromptOption<T>> options)
         where TGetter : GetBaseClass
-        => wake.Failure.Match(Some: IO.fail<T>, None: () => result switch {
-            GetResult.Cancel => IO.fail<T>(Errors.Cancelled),
-            GetResult.ExitRhino => IO.fail<T>(Fault.Of(RhinoReason.Exited, Text)),
-            GetResult.Option => Refused(Chosen(getter, options)),
-            _ => (own(getter).Find(route => route.Result == result) || accepted.Find(route => route.Result == result)).Match(
-                Some: route => result is GetResult.CustomMessage or GetResult.Timeout ? route.Then : Refused(route.Then),
-                None: () => result is GetResult.Nothing ? Nothing : IO.fail<T>(Fault.Of(RhinoReason.Declined, (Text, result)))),
-        });
+        => (wake.Failure.Case, result) switch {
+            (Error error, _) => IO.fail<T>(error),
+            (_, GetResult.Cancel) => IO.fail<T>(Errors.Cancelled),
+            (_, GetResult.ExitRhino) => IO.fail<T>(Fault.Of(RhinoReason.Exited, Text)),
+            (_, GetResult.Option) => Refused(Chosen(getter, options)),
+            _ => Routed(result, own(getter).Find(route => route.Result == result) || accepted.Find(route => route.Result == result)),
+        };
+
+    private IO<T> Routed(GetResult result, Option<Route<T>> route)
+        => (result, route.Case) switch {
+            (GetResult.CustomMessage or GetResult.Timeout, Route<T> found) => found.Then,
+            (_, Route<T> found) => Refused(found.Then),
+            (GetResult.Nothing, _) => Nothing,
+            _ => IO.fail<T>(Fault.Of(RhinoReason.Declined, (Text, result))),
+        };
 
     private static IO<T> Chosen(GetBaseClass getter, Seq<PromptOption<T>> options)
         => from chosen in IO.lift(() => Conversions.Required(getter.Option()))
@@ -143,7 +150,8 @@ internal sealed class PromptWake {
     public IO<T> Answer<T>(GetBaseClass getter, Accepts<T> accepts)
         => Calls.Of(getter.CustomMessage).Bind(message => message switch {
             Error error => IO.fail<T>(error),
-            var other when ReferenceEquals(other, this) => accepts.Changed.Map(static changed => changed.Then).IfNone(() => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, typeof(PromptWake)))),
+            var other when ReferenceEquals(other, this) => accepts.Changed.Map(static changed => changed.Then)
+                .IfNone(() => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, typeof(PromptWake)))),
             var other => accepts.Message.Map(then => then(other)).IfNone(() => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, other.GetType()))),
         });
 }
@@ -155,8 +163,10 @@ public static class Prompt {
 
     public static Prompt<TAnswer, T> Of<TAnswer, T>(string text, Request<TAnswer> request, Func<TAnswer, IO<T>> answered) => new(text, request, answered);
 
+    internal static nint Pointer(GetBaseClass getter) => getter is GetPoint point ? Interop.NativeNonConstPointer(point) : BorrowedPointer(getter);
+
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "NonConstPointer")]
-    internal static extern nint Pointer(GetBaseClass getter);
+    private static extern nint BorrowedPointer(GetBaseClass getter);
 }
 
 public static class PromptOptions {
@@ -231,11 +241,10 @@ public static class PromptOptions {
 
     private static IO<T> Committed<TState, TValue, T>(Property<TState, TValue> property, TState state, TValue value, RhinoDoc doc, Func<Commit<TState>, IO<T>> changed)
         where TState : notnull where TValue : notnull
-        => from next in IO.lift(() => property.Written(state, value)
+        => IO.lift(() => property.Written(state, value)
                 .BindFail(error => property.Domain(state).Admitted(value, RhinoQuantities.Of(doc)).Match<Fin<TState>>(Succ: _ => error, Fail: static refusal => refusal)))
-           from answer in changed(new Commit<TState>(property.Said(next, RhinoQuantities.Of(doc)),
-               target => EqualityComparer<TState>.Default.Equals(target, state) ? next : property.Written(target, value)))
-           select answer;
+            .Bind(next => changed(new Commit<TState>(property.Said(next, RhinoQuantities.Of(doc)),
+                target => EqualityComparer<TState>.Default.Equals(target, state) ? next : property.Written(target, value))));
 
     // --- [HOLDERS]
 
@@ -254,26 +263,27 @@ public static class PromptOptions {
             .Map(index => new PromptOption<T>(index, option => chosen(option.CurrentListOptionIndex)));
 
     internal static IO<PromptOption<T>> Plain<T>(GetBaseClass getter, LocalizeStringPair name, Option<string> shown, bool hidden, Func<IO<T>> chosen)
-        => IO.lift(() => Indexed(getter.AddOption(name, shown.Filter(CommandLineOption.IsValidOptionValueName).Map(static text => new LocalizeStringPair(text, text)).ValueUnsafe(), hidden)))
+        => IO.lift(() => Indexed(getter.AddOption(name, shown.Filter(CommandLineOption.IsValidOptionValueName)
+            .Map(static text => new LocalizeStringPair(text, text)).ValueUnsafe(), hidden)))
             .Map(index => new PromptOption<T>(index, _ => chosen()));
 
     private static IO<PromptOption<T>> Numbered<TValue, T>(
         GetBaseClass getter, LocalizeStringPair name, Scale scale, Option<TValue> current, LengthUnit length, Func<double, IO<T>> chosen) where TValue : notnull {
-        double seed = scale.Dimension.Shown(current.Bind(Domain.Number).IfNone(0d), length);
+        double seed = scale.Notation.Shown(current.Bind(Domain.Number).IfNone(0d), length);
         Option<double> low = Bounded(scale, scale.Low, length);
         Option<double> high = Bounded(scale, scale.High, length);
-        return (Native.Available, scale.Dimension.Format, FitsInteger<TValue>(scale)) switch {
+        return (Native.Available, scale.Notation.Format, FitsInteger<TValue>(scale)) switch {
             (true, not rhino_number_format.general, false) => Measured(getter, name, scale, seed, low, high, length, chosen),
             (_, _, true) => use(() => new OptionInteger(
                     int.CreateSaturating(double.Round(seed, MidpointRounding.ToEven)),
                     low.Map(static lower => int.CreateSaturating(double.Ceiling(lower))).IfNone(int.MinValue),
                     high.Map(static upper => int.CreateSaturating(double.Floor(upper))).IfNone(int.MaxValue)))
                 .Bind(holder => IO.lift(() => Indexed(getter.AddOptionInteger(name, ref holder)))
-                    .Map(index => new PromptOption<T>(index, _ => IO.lift(() => scale.Dimension.Based(holder.CurrentValue, length)).Bind(chosen)))),
+                    .Map(index => new PromptOption<T>(index, _ => IO.lift(() => scale.Notation.Based(holder.CurrentValue, length)).Bind(chosen)))),
             _ => use(() => new OptionDouble(seed, Conversions.Unset(low), Conversions.Unset(high)))
                 .Bind(holder => IO.lift(() => Indexed(getter.AddOptionDouble(
-                        name, ref holder, scale.Dimension.Symbol(length).Map(symbol => string.Create(LocalText.Culture, $"{name.Local} ({symbol})")).ValueUnsafe())))
-                    .Map(index => new PromptOption<T>(index, _ => IO.lift(() => scale.Dimension.Based(holder.CurrentValue, length)).Bind(chosen)))),
+                        name, ref holder, scale.Notation.Symbol(length).Map(symbol => string.Create(LocalText.Culture, $"{name.Local} ({symbol})")).ValueUnsafe())))
+                    .Map(index => new PromptOption<T>(index, _ => IO.lift(() => scale.Notation.Based(holder.CurrentValue, length)).Bind(chosen)))),
         };
     }
 
@@ -287,23 +297,22 @@ public static class PromptOptions {
                    localized = localized,
                    value = (double*)Marshal.UnsafeAddrOfPinnedArrayElement(value, 0),
                    range = new Interval(Conversions.Unset(low), Conversions.Unset(high)),
-                   format = scale.Dimension.Format,
+                   format = scale.Notation.Format,
                };
                return HostNative.rhino_number_option_add((void*)Prompt.Pointer(getter), &option, added);
            })), getter, value))
-           select new PromptOption<T>(index, _ => IO.lift(() => scale.Dimension.Based(value[0], length)).Bind(chosen));
+           select new PromptOption<T>(index, _ => IO.lift(() => scale.Notation.Based(value[0], length)).Bind(chosen));
 
-    internal static bool Integral<TValue>()
-        => !typeof(TValue).IsEnum && Type.GetTypeCode(typeof(TValue)) is >= TypeCode.SByte and <= TypeCode.UInt64;
+    internal static bool Integral<TValue>() => !typeof(TValue).IsEnum && Type.GetTypeCode(typeof(TValue)) is >= TypeCode.SByte and <= TypeCode.UInt64;
 
     internal static bool FitsInteger<TValue>(Scale scale)
-        => scale.Dimension is Rasm.UI.Editing.Quantities.Dimension.Number
+        => scale.Notation is Notation.Number
            && !typeof(TValue).IsEnum && Type.GetTypeCode(typeof(TValue)) is TypeCode.SByte or TypeCode.Byte or TypeCode.Int16 or TypeCode.UInt16 or TypeCode.Int32;
 
     internal static Option<double> Bounded(Scale scale, Limit end, LengthUnit length)
         => Conversions.Present(end.At)
             .Filter(_ => end.Refusal.IsNone && !scale.Signed && scale.Curve is not ScaleCurve.Periodic)
-            .Bind(value => Conversions.Present(scale.Dimension.Shown(value, length)));
+            .Bind(value => Conversions.Present(scale.Notation.Shown(value, length)));
 
     // --- [WORDS]
 

@@ -27,15 +27,14 @@ public closed record CameraSource {
         => new HostEvent<CameraView>(nameof(Live), deliver =>
             Viewports.Changed(doc).PerTurn.Within(_ =>
                 new Port(target).Read(doc).Bind(view => IO.lift(() => deliver(view)))
-                    | @catch(static error => error is Fault<RhinoReason> fault && fault.Reason == Some(RhinoReason.Missing), static _ => unitIO)))
+                    | @catch(static error => error.Only(RhinoReason.Missing), static _ => unitIO)))
             .Distinct(static _ => unit, static view => view);
 
     public IO<CameraView> Read(RhinoDoc doc)
         => (this switch {
             Port { Target: var target } => Viewports.With(doc, target, row =>
-                from view in use(() => new ViewInfo(row.Viewport))
-                from camera in IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view))))
-                select camera),
+                use(() => new ViewInfo(row.Viewport)).Bind(view =>
+                    IO.lift(Viewed(view.Viewport, row.Viewport.Size, Viewports.Units(doc, Some(row.Viewport)), Some(FocalBlur.Of(view)))))),
             Stored { View: var view } => IO.lift(() => Viewed(view, doc.ModelUnits)),
             Projected { Projection: var projection, Pixels: var pixels } => IO.lift(() => Viewed(projection, pixels, doc.ModelUnits, None)),
             Named { View: var name } => NamedViews.Read(doc, name, view => IO.lift(Viewed(view, doc.ModelUnits))),
@@ -58,26 +57,28 @@ public closed record CameraSource {
            select new CameraView(pose, window, pixels, unit) { Blur = blur };
 }
 
+public readonly union CameraFitBounds(BoundingBox, Sphere);
+
+public readonly union CameraOrientation(DefinedViewportProjection, IsometricCamera);
+
+public readonly union CameraFitContents(Seq<GeometryBase>, BoundingBox);
+
 public closed record CameraFit {
-    public readonly union Volume(BoundingBox, Sphere);
+    public sealed record Dolly(CameraFitContents Shown, double Border) : CameraFit;
 
-    public readonly union Projection(DefinedViewportProjection, IsometricCamera);
+    public sealed record Extents(CameraFitBounds Bounds, Option<double> HalfAngle = default) : CameraFit;
 
-    public readonly union Contents(Seq<GeometryBase>, BoundingBox);
-
-    public sealed record Dolly(Contents Shown, double Border) : CameraFit;
-
-    public sealed record Extents(Volume Bounds, Option<double> HalfAngle = default) : CameraFit;
-
-    public sealed record Standard(Projection Direction) : CameraFit;
+    public sealed record Standard(CameraOrientation Direction) : CameraFit;
 
     public sealed record Window(Rectangle Area) : CameraFit;
 
     public sealed record Photograph(Seq<(Point3d World, System.Drawing.Point Screen)> Pairs) : CameraFit;
 
     public IO<CameraPose> Pose(RhinoDoc doc, ViewportTarget target)
-        => Viewports.With(doc, target, row => (
-            this switch {
+        => Viewports.With(doc, target, row => Fit(row).Bind(static camera => IO.lift(CameraPose.Of(camera)))).OnMainThread;
+
+    private IO<ViewportInfo> Fit(ViewportRef row)
+        => this switch {
                 Dolly { Border: not (>= 0d and < double.PositiveInfinity) and var border } => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, border)),
                 Dolly dolly => Fitted(row.Viewport, camera => dolly.Shown switch {
                     Seq<GeometryBase> geometry => camera.DollyExtents(geometry, dolly.Border),
@@ -102,7 +103,7 @@ public closed record CameraFit {
                     select camera,
                 Photograph { Pairs.Count: < 6 and var count } => IO.fail<ViewportInfo>(Fault.Of(RhinoReason.OutOfRange, count)),
                 Photograph { Pairs: var pairs } => Matched(row.View, pairs),
-            }).Bind(static camera => IO.lift(CameraPose.Of(camera)))).OnMainThread;
+        };
 
     private IO<ViewportInfo> Fitted(RhinoViewport viewport, Func<ViewportInfo, bool> fit)
         => use(() => new ViewportInfo(viewport)).Bind(camera => IO.lift(Fault.Unless(fit(camera), RhinoReason.Declined, this).Map(_ => camera)));

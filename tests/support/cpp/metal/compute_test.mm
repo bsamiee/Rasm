@@ -2,7 +2,6 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
-#include <catch2/catch_template_test_macros.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_adapters.hpp>
@@ -32,9 +31,7 @@ namespace test::metal {
 
 TEST_CASE("Offset bindings write the multiplication table across partial groups without touching either guard", "[gpu]") {
     @autoreleasepool {
-        const auto [width, group] = GENERATE(table<NSUInteger, std::optional<MTLSize>>({
-            {31U, std::nullopt}, {32U, MTLSizeMake(8U, 2U, 1U)}, {33U, MTLSizeMake(8U, 2U, 1U)}
-        }));
+        const auto [width, group] = GENERATE(table<NSUInteger, std::optional<MTLSize>>({{31U, std::nullopt}, {32U, MTLSizeMake(8U, 2U, 1U)}, {33U, MTLSizeMake(8U, 2U, 1U)}}));
         const auto bias = GENERATE(take(3, random(-256, 256)));
         CAPTURE(width, bias);
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
@@ -98,8 +95,9 @@ TEST_CASE("A texture bound to the wrong direction is refused before encoding", "
             .entry = "texture_probe",
             .grid = grid,
             .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::array{1.0F}))}},
-            .textures = {{.index = 0U, .texture = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, wrong))},
-                {.index = 1U, .texture = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, wrong))}}
+            .textures = {
+                {.index = 0U, .texture = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, wrong))}, {.index = 1U, .texture = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, wrong))}
+            }
         };
         const auto result = harness.compile(std::array<Step, 1>{pass});
         REQUIRE_FALSE(result.has_value());
@@ -158,33 +156,37 @@ TEST_CASE("An array whose total byte count wraps cannot upload a single slice", 
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         constexpr std::array pixel{1.0F};
-        const auto result = harness.texture(MTLSizeMake(1, 1, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixel}),
-            {.slices = std::numeric_limits<NSUInteger>::max() / sizeof(float) + 1U});
+        const auto result = harness.texture(
+            MTLSizeMake(1, 1, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{pixel}), {.slices = std::numeric_limits<NSUInteger>::max() / sizeof(float) + 1U});
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().kind == Compute_failure::texture);
     }
 }
 
-TEMPLATE_TEST_CASE("GPU readback excludes bit proxies, immutable elements and owning strings at compile time", "[gpu]", bool, const float, std::string) {
-    STATIC_REQUIRE_FALSE(requires(const Compute_harness& gpu) { gpu.read<TestType>(nil); });
-    STATIC_REQUIRE_FALSE(requires(const Compute_harness& gpu) { gpu.read_texture<TestType>(nil); });
+TEST_CASE("GPU readback excludes bit proxies, immutable elements and owning strings at compile time", "[gpu]") {
+    []<typename... Elements>() static {
+        STATIC_REQUIRE_FALSE((requires(const Compute_harness& gpu) { gpu.read<Elements>(nil); } || ...));
+        STATIC_REQUIRE_FALSE((requires(const Compute_harness& gpu) { gpu.read_texture<Elements>(nil); } || ...));
+    }.operator()<bool, const float, std::string>();
 }
 
-TEMPLATE_TEST_CASE("Float texels cannot be read as integers or with a different channel count", "[gpu]", (std::array<std::uint32_t, 4>), (std::array<float, 2>)) {
+TEST_CASE("Float texels cannot be read as integers or with a different channel count", "[gpu]") {
     @autoreleasepool {
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         const auto texture = checked(harness.texture(MTLSizeMake(1, 1, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderWrite));
-        const auto result = harness.read_texture<TestType>(texture);
-        REQUIRE_FALSE(result.has_value());
-        CHECK(result.error().kind == Compute_failure::readback);
+        const auto integers = harness.read_texture<std::array<std::uint32_t, 4>>(texture);
+        const auto pair = harness.read_texture<std::array<float, 2>>(texture);
+        REQUIRE_FALSE(integers.has_value());
+        CHECK(integers.error().kind == Compute_failure::readback);
+        REQUIRE_FALSE(pair.has_value());
+        CHECK(pair.error().kind == Compute_failure::readback);
     }
 }
 
 TEST_CASE("Readback requires shared storage containing a whole number of elements", "[gpu]") {
     @autoreleasepool {
-        const auto [storage, size] = GENERATE(table<MTLResourceOptions, NSUInteger>({
-            {MTLResourceStorageModePrivate, sizeof(std::uint32_t)}, {MTLResourceStorageModeShared, sizeof(std::uint32_t) + 1U}
-        }));
+        const auto [storage, size] =
+            GENERATE(table<MTLResourceOptions, NSUInteger>({{MTLResourceStorageModePrivate, sizeof(std::uint32_t)}, {MTLResourceStorageModeShared, sizeof(std::uint32_t) + 1U}}));
         CAPTURE(storage, size);
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         const id<MTLBuffer> buffer = [harness.device() newBufferWithLength:size options:storage];

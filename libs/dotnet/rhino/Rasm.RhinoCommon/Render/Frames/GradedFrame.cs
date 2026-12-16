@@ -73,6 +73,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private readonly HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Seq<Guid>> _owners;
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly Microsoft.VisualStudio.Threading.AsyncSemaphore _gate = new(1);
+    private readonly Conduit<Unit, Unit> _changes = Conduit.make(Buffer<Unit>.Newest(1));
+    private UInt128 _digest;
     private GradedFrame? _proxy;
     private int _disposed;
 
@@ -84,11 +86,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         _guides = guides.Map(static guide => (guide.Role, guide.Frame, Range: new Lazy<(float Least, float Most)>(() => RangeOf(guide.Frame)))).Strict();
         _planes = textures.ToFrozenDictionary(static row => row.Key, row => row.Value.Reading(encoder.Queue));
         _digests = guides.ToFrozenDictionary(static row => row.Role, static row => TexturePool.Digest(row.Frame));
+        _digest = TexturePool.Digest(light);
     }
 
     public Option<DocumentStamp> Stamp { get; }
     public CameraView Camera { get; }
     public PixelExtent Extent { get; }
+    public Gamut Working => _run.Working;
+    public Source<Unit> Changed => _changes.Source;
     public Seq<RenderChannel> Channels => s_rgba.Cons(_guides.Map<RenderChannel>(static guide => guide.Role.Channel));
 
     public Option<TextureLease> GuideTexture(GuideRole role) => _textures.TryGetValue(role, out TextureLease? held) ? held.Retain() : None;
@@ -105,14 +110,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [OPENING]
 
-    public static IO<GradedFrame> Open(StackRun run, RenderSession session, CameraView camera)
+    public static IO<GradedFrame> Open(StackRun run, RenderSession session, CameraView camera, Option<DocumentStamp> stamp = default)
         => from size in session.Frame.Size
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from channels in session.Frame.Channels
            from light in session.Frame.Read(s_rgba.Channel).Map(read => FrameLayers.Framed(read, FrameLayers.Light(run.Working), extent, extent))
            from guides in toSeq(GuideRole.Items).Filter(role => channels.Holds(role.Channel)).MapM(role =>
                session.Frame.Read(role.Channel.Channel).Map(read => (role, FrameLayers.Framed(read, new PixelContent.Values(), extent, extent))))
-           from graded in Scopes.Transfer(Made(run, camera, session.DataWindow, light, guides, None), frame =>
+           from graded in Scopes.Transfer(Made(run, camera, session.DataWindow, light, guides, stamp), frame =>
                session.Events.Of<RenderWindowEvent.ChannelChanged>().Within(_ => frame.Reread(session.Frame), Delivery.Posted)
                    .Scoped(Some(frame._scope)).Map(_ => frame))
            select graded;
@@ -124,10 +129,11 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                    Field<Rectangle>(metadata, nameof(RenderSession.DataWindow), layers))
                .Apply(static (camera, held, window) => (Camera: camera, Held: held, Window: window)).As())
            from stamp in IO.lift(metadata.Fields.Find(nameof(DocumentStamp)).Traverse(static text => Decoded<DocumentStamp>(text)).As())
+           from previous in IO.lift(metadata.Fields.Find(nameof(StackRun.PreviousCamera)).Traverse(static text => Decoded<CameraView>(text)).As())
            from light in Rasm.Imaging.Files.ImageFile.Read(layers, Some(Named(s_rgba)))
            from working in IO.lift(light.Content.Encoding.Map(static encoding => encoding.Gamut).ToFin(Fault.Of(RhinoReason.Missing, (layers, nameof(StackRun.Working)))))
            from guides in kept.Held.MapM(role => Rasm.Imaging.Files.ImageFile.Read(layers, Some(Named(role.Channel))).Map(frame => (role, frame)))
-           from graded in Made(run with { Working = working }, kept.Camera, kept.Window, light, guides, stamp)
+           from graded in Made(run with { Working = working, PreviousCamera = run.PreviousCamera || previous }, kept.Camera, kept.Window, light, guides, stamp)
            select graded;
 
     private static IO<GradedFrame> Made(StackRun run, CameraView camera, Rectangle window, PixelFrame light, Seq<(GuideRole Role, PixelFrame Frame)> guides,
@@ -152,15 +158,12 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             .Select(static matches => (matches.Key, toSeq(matches.Distinct()).Strict())));
     }
 
-    private static (float Least, float Most) RangeOf(PixelFrame frame) {
-        float least = float.PositiveInfinity;
-        float most = float.NegativeInfinity;
-        foreach (Vector4 pixel in MemoryMarshal.Cast<float, Vector4>(frame.Block)) {
-            least = float.MinNumber(least, pixel.X);
-            most = float.MaxNumber(most, pixel.X);
-        }
-        return (least, most);
-    }
+    private static (float Least, float Most) RangeOf(PixelFrame frame)
+        => Enumerable.Range(0, frame.Size.Width * frame.Size.Height)
+            .Aggregate((Least: float.PositiveInfinity, Most: float.NegativeInfinity), (range, pixel) => {
+                float sample = frame.View.Span[pixel / frame.Size.Width, pixel % frame.Size.Width].X;
+                return (float.MinNumber(range.Least, sample), float.MaxNumber(range.Most, sample));
+            });
 
     private IO<T> Serialized<T>(IO<T> work)
         => (from scope in IO.env
@@ -174,7 +177,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                       let light = FrameLayers.Framed(read, FrameLayers.Light(_run.Working), Extent, Extent)
                       from written in IO.lift(() => TexturePool.Written(_rgba.Texture, light))
                       from replaced in _light.SwapIO(_ => light)
-                      from cleared in IO.lift(() => Interlocked.Exchange(ref _proxy, null)?.Dispose())
+                      from digested in IO.lift(() => _digest = TexturePool.Digest(light))
+                      from cleared in IO.lift(() => Interlocked.Exchange(ref _proxy, value: null)?.Dispose())
+                      from announced in _changes.Post(unit)
                       select unit);
 
     // --- [PICTURES]
@@ -184,11 +189,17 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default)
         => Targeted(Pictured(stack, crop.IsSome ? Extent : size), size, measurements, format, crop);
 
-    public IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Run(
-        Func<PixelPass, EffectContext, PixelPass> build, EffectChain stack, PixelExtent size, Seq<PixelPass.Measured> measurements = default,
-        MTLPixelFormat format = MTLPixelFormat.RGBA16Float)
-        => Targeted((_run with { Stack = stack }).Graph(Extent, size, Held, ForegroundMask.Read(_light.Value))
-            .Map(graph => build(graph.Root, graph.Context)), size, measurements, format, None);
+    public IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured, T Value)> Run<T>(
+        Func<EffectGraph, Fin<(PixelPass Output, Seq<PixelPass.Measured> Readings, T Value)>> choose, EffectChain stack, PixelExtent size,
+        MTLPixelFormat format = MTLPixelFormat.RGBA16Float, Option<Rectangle> crop = default, EffectNeeds? needs = null, Option<Rectangle> window = default)
+        => Serialized(from extent in IO.lift(window.Match(
+                          Some: area => Fault.Unless(RenderRegion.Fits(area, new Size(Extent.Width, Extent.Height)), RhinoReason.OutOfRange, (area, Extent))
+                              .Bind(_ => PixelExtent.Validated(area.Width, area.Height)),
+                          None: () => crop.IsSome ? Extent : size))
+                      from graph in (_run with { Stack = stack }).Graph(Extent, extent, Held, ForegroundMask.Read(_light.Value), needs, window)
+                      from chosen in IO.lift(choose(graph))
+                      from encoded in Targeted(chosen.Output, extent, size, chosen.Readings, format, crop)
+                      select (encoded.Picture, encoded.Measured, chosen.Value));
 
     public IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Run(
         EffectChain stack, PixelExtent size, FrameKey key, Option<FramePicture> under, Seq<PixelPass.Measured> measurements = default,
@@ -202,10 +213,12 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                    MaskOperation.Multiply,
                    new MaskKey.Luminance(_run.Working, new LevelRange(Metering.MiddleGray * float.Exp2(stops), float.PositiveInfinity)),
                    Some(StackRun.Scaled(new PixelPass.Frame(), Extent, size, Sampling.Lanczos)), Inverted: false),
-               FrameKey.Distance { Within: var within } => Held.Find(static role => role == GuideRole.Depth).ToFin(Fault.Of(RhinoReason.Missing, GuideRole.Depth)).Map(role => new Mask(
+               FrameKey.Distance { Within: var within } => Held.Find(static role => role == GuideRole.Depth)
+                   .ToFin(Fault.Of(RhinoReason.Missing, GuideRole.Depth)).Map(role => new Mask(
                    MaskOperation.Multiply,
                    new MaskKey.Luminance(_run.Working, new LevelRange(0f, (float)within.Meters)),
-                   Some(StackRun.Scaled(role.Measured(new PixelPass.Guide(role), Extent, Some((float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))), Extent, size, StackRun.Sampled(role))),
+                   Some(StackRun.Scaled(role.Measured(new PixelPass.Guide(role), Extent, Some((float)LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))),
+                       Extent, size, StackRun.Sampled(role))),
                    Inverted: false)),
                FrameKey.Line { Across: var across } => new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some<PixelPass>(Halved(across, size)), Inverted: false),
            })
@@ -217,11 +230,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     public IO<TextureLease> Shown(RenderChannel channel, PixelExtent size, MTLPixelFormat format = MTLPixelFormat.RGBA16Float)
         => Targeted(Pictured(channel, size), size, [], format, None).Map(static run => run.Picture);
 
-    public IO<PixelFrame> Rendered(StackRun run)
+    public IO<PixelFrame> Rendered(StackRun run) => run.Rendered(this);
+
+    internal IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(StackRun run, Option<PixelExtent> size)
         => from light in _light.ValueIO
-           from graph in (run with { Working = _run.Working, Camera = run.Camera || Some(Camera) }).Graph(Extent, Extent, Held, ForegroundMask.Read(light))
-           from pixels in PassEncoder.Rendered(graph.Root, new FramePixels(Extent) { Frame = light, Guides = toHashMap(_guides.Map(static guide => (guide.Role, guide.Frame))) })
-           select pixels;
+           let target = size.Map(Extent.Fitted).IfNone(Extent)
+           from graph in (run with { Working = _run.Working, Camera = run.Camera || Some(Camera), PreviousCamera = run.PreviousCamera || _run.PreviousCamera })
+               .Graph(Extent, target, Held, ForegroundMask.Read(light))
+           select (graph, new FramePixels(target) { Frame = light, Guides = toHashMap(_guides.Map(static guide => (guide.Role, guide.Frame))) });
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
         => IO.lift(() =>
@@ -251,7 +267,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            from complete in IO.lift(Fault.Unless(channels.Holds(s_rgba) && Held.ForAll(role => channels.Holds(role.Channel)),
                RhinoReason.Missing, Channels.Filter(channel => !channels.Holds(channel))))
            from extent in IO.lift(PixelExtent.Validated(region.Width, region.Height))
-           let mask = feather == 0 ? Option<Mask>.None : Some(Feathered(extent, feather))
+           let mask = feather is 0 ? Option<Mask>.None : Some(Feathered(extent, feather))
            from light in patch.Read(s_rgba.Channel, source)
            from blended in Spliced(_light.Value, light, region, extent, mask)
            from planes in _guides.MapM(guide => patch.Read(guide.Role.Channel.Channel, source)
@@ -261,8 +277,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            select result;
 
     private static Mask Feathered(PixelExtent size, int feather) {
-        float[] weights = Enumerable.Range(0, int.Min(feather, size.ShortSide / 2) + 1)
-            .Select(distance => 0.5f * (1f - float.CosPi((float)distance / feather))).ToArray();
+        float[] weights = [.. Enumerable.Range(0, int.Min(feather, size.ShortSide / 2) + 1).Select(distance => 0.5f * (1f - float.CosPi((float)distance / feather)))];
         PixelFrame matte = new(default, size, size, new PixelContent.Values(), pixels => {
             Span2D<Vector4> plane = MemoryMarshal.Cast<float, Vector4>(pixels).AsSpan2D(size.Height, size.Width);
             for (int row = 0; row < plane.Height; ++row) {
@@ -270,8 +285,11 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 int inset = int.Min(feather, int.Min(row, plane.Height - row - 1));
                 int edge = int.Min(inset, line.Length / 2);
                 line[edge..(line.Length - edge)].Fill(new Vector4(weights[edge]));
-                for (int column = 0; column < edge; ++column)
-                    line[column] = line[^(column + 1)] = new Vector4(weights[column]);
+                for (int column = 0; column < edge; ++column) {
+                    Vector4 value = new(weights[column]);
+                    line[column] = value;
+                    line[^(column + 1)] = value;
+                }
             }
         });
         return new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(PixelPass.Of(matte)), Inverted: false);
@@ -292,22 +310,26 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [PROXIES]
 
-    public IO<GradedFrame> Proxy(int longSide)
+    public IO<GradedFrame> Proxy(int longSide) => Proxy(longSide, IO.pure);
+
+    public IO<T> Proxy<T>(int longSide, Func<GradedFrame, IO<T>> read)
         => Serialized(from bound in IO.lift(PixelExtent.Validated(longSide, longSide))
                       let size = Extent.Fitted(bound)
-                      from held in IO.lift(() => Optional(_proxy).Filter(frame => frame._disposed == 0 && frame.Extent.Equals(size)))
+                      from held in IO.lift(() => Optional(_proxy).Filter(frame => frame._disposed is 0 && frame.Extent.Equals(size)))
                       from result in held.Map(static held => IO.pure(held)).IfNone(() => Reduced(size).Map(next => {
                           Interlocked.Exchange(ref _proxy, next)?.Dispose();
                           return next;
                       }))
-                      select result);
+                      from readied in read(result)
+                      select readied);
 
     private IO<GradedFrame> Reduced(PixelExtent size)
         => from light in Scaled(_light.Value, size, Sampling.Lanczos)
            from planes in _guides.MapM(guide => Scaled(guide.Frame, size, StackRun.Sampled(guide.Role)).Map(frame => (guide.Role, frame)))
            let low = size.Point(new Vector2(_window.Left, _window.Top) / new Vector2(Extent.Width, Extent.Height))
            let high = size.Point(new Vector2(_window.Right, _window.Bottom) / new Vector2(Extent.Width, Extent.Height))
-           let window = Rectangle.FromLTRB((int)float.Round(low.X), (int)float.Round(low.Y), (int)float.Round(high.X), (int)float.Round(high.Y))
+           let window = Rectangle.FromLTRB((int)float.Round(low.X, MidpointRounding.ToEven), (int)float.Round(low.Y, MidpointRounding.ToEven),
+               (int)float.Round(high.X, MidpointRounding.ToEven), (int)float.Round(high.Y, MidpointRounding.ToEven))
            from reduced in Made(_run, Camera, window, light, planes, Stamp, Some(_owners))
            select reduced;
 
@@ -315,23 +337,27 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => frame.Size.Equals(size) ? IO.pure(frame) : PassEncoder.Rendered(StackRun.Scaled(PixelPass.Of(frame), frame.Size, size, sampling), size);
 
     public IO<Unit> Keep(TimeProvider clock, FilePath layers, int longSide, Option<DocumentStamp> stamp = default)
-        => from frame in Proxy(longSide)
+        => from pixels in Proxy(longSide, static frame => IO.lift(() => (Window: frame._window, Light: frame._light.Value, Guides: frame._guides)))
            from software in IO.lift(static () => Session.PlugIn.Map(static plugIn => plugIn.Name))
            from density in _run.Document.Map(static doc => RenderSettingsSource.Read(doc, static scope => IO.lift(() => scope.Settings.ImageDpi)))
                .IfNone(static () => use(static () => new RenderSettings()).Map(static settings => settings.ImageDpi).Bracket())
-           from fields in IO.lift((Field(Camera), Field(Held), Field(frame._window))
+           from fields in IO.lift((Field(Camera), Field(Held), Field(pixels.Window))
                .Apply(static (camera, held, window) => Map((nameof(CameraView), camera), (nameof(GuideRole), held), (nameof(RenderSession.DataWindow), window))).As())
            from stored in IO.lift((stamp || Stamp).Traverse(static value => Field(value)).As())
-           let metadata = new FileMetadata(software, clock.GetUtcNow(), density, stored.Fold(fields, static (entries, value) => entries.Add(nameof(DocumentStamp), value)))
-           let planes = frame._guides.Map(static guide => new ExrLayer<PixelFrame>(Named(guide.Role.Channel), guide.Frame, ExrChannels.Rgba))
-           let file = new Imaging.Files.ImageFile.Exr(new ExrLayer<PixelFrame>(Named(s_rgba), frame._light.Value, ExrChannels.Rgba).Cons(planes), OutputDepth.Float32, ExrCompression.Zip, Multipart: false)
+           from previous in IO.lift(_run.PreviousCamera.Traverse(static value => Field(value)).As())
+           let metadata = new FileMetadata(software, clock.GetUtcNow(), density, previous.Fold(
+               stored.Fold(fields, static (entries, value) => entries.Add(nameof(DocumentStamp), value)),
+               static (entries, value) => entries.Add(nameof(StackRun.PreviousCamera), value)))
+           let planes = pixels.Guides.Map(static guide => new ExrLayer<PixelFrame>(Named(guide.Role.Channel), guide.Frame, ExrChannels.Rgba))
+           let file = new Imaging.Files.ImageFile.Exr(new ExrLayer<PixelFrame>(Named(s_rgba), pixels.Light, ExrChannels.Rgba).Cons(planes),
+               OutputDepth.Float32, ExrCompression.Zip, Multipart: false)
            from written in FilePublication.Write(layers, stream => file.Write(metadata, stream))
            select unit;
 
     // --- [SAMPLES]
 
     public Option<FrameSample> At(UnitPoint point) {
-        if (Volatile.Read(ref _disposed) != 0) return None;
+        if (Volatile.Read(ref _disposed) is not 0) return None;
 
         Seq<Guid> Candidates(GuideRole role)
             => Guided(role, point).Bind(texel => _owners.Find((role.Channel.Channel, ushort.CreateSaturating(texel.X))))
@@ -339,8 +365,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
         Seq<Guid> objects = Candidates(GuideRole.ObjectId);
         Seq<Guid> materials = Candidates(GuideRole.MaterialId);
-        Option<Guid> item = objects.Count == 1 ? objects.Head : None;
-        Option<Guid> material = materials.Count == 1 ? materials.Head : None;
+        Option<Guid> item = objects.Count is 1 ? objects.Head : None;
+        Option<Guid> material = materials.Count is 1 ? materials.Head : None;
         Option<(Guid Object, Option<Guid> Material)> picked = item.IsSome && material.IsSome
             ? None
             : _run.Document.Bind(doc => Session.Run(Picked(doc, point, objects, materials)).ToOption().Bind(identity));
@@ -361,7 +387,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                 ? Picks.Find(doc, new PickRequest(new PickRegion.At(client)) {
                     Viewport = target,
                     PickMode = Some(Rhino.Input.Custom.PickMode.Shaded),
-                    SubObjectSelectionEnabled = Some(true),
+                    SubObjectSelectionEnabled = Some(value: true),
                 })
                 : IO.pure(Seq<PickCapture>())
             select toSeq(hits.Filter(hit => objects.IsEmpty || objects.Exists(id => id == hit.ObjectId))
@@ -389,22 +415,24 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     private IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Targeted(
         IO<PixelPass> graph, PixelExtent size, Seq<PixelPass.Measured> measurements, MTLPixelFormat format, Option<Rectangle> crop)
-        => Serialized(from root in graph
-                      from pass in crop.Match(
-                          Some: area => IO.lift(Fault.Unless(RenderRegion.Fits(area, new Size(Extent.Width, Extent.Height)), RhinoReason.OutOfRange, (area, Extent))
-                              .Bind(_ => PixelExtent.Validated(area.Width, area.Height))
-                              .Map(extent => StackRun.Scaled(new PixelPass.Filtered(root, new ImageFilter.Crop(area)), extent, size, Sampling.Lanczos))),
-                          None: () => IO.pure(root))
-                      from result in Scopes.Transfer(
-                          IO.lift(() => _encoder.Textures.Leased(new TextureShape(size, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget))),
-                          target => Encoded(pass, target, measurements).Map(measured => (Picture: target, Measured: measured)))
-                      select result);
+        => Serialized(graph.Bind(root => Targeted(root, crop.IsSome ? Extent : size, size, measurements, format, crop)));
+
+    private IO<(TextureLease Picture, HashMap<PixelPass.Measured, MeasuredValue> Measured)> Targeted(
+        PixelPass root, PixelExtent source, PixelExtent size, Seq<PixelPass.Measured> measurements, MTLPixelFormat format, Option<Rectangle> crop)
+        => crop.Match(
+                Some: area => IO.lift(Fault.Unless(RenderRegion.Fits(area, new Size(source.Width, source.Height)), RhinoReason.OutOfRange, (area, source))
+                    .Bind(_ => PixelExtent.Validated(area.Width, area.Height))
+                    .Map(extent => StackRun.Scaled(new PixelPass.Filtered(root, new ImageFilter.Crop(area)), extent, size, Sampling.Lanczos))),
+                None: () => IO.pure(StackRun.Scaled(root, source, size, Sampling.Lanczos)))
+            .Bind(pass => Scopes.Transfer(
+                IO.lift(() => _encoder.Textures.Leased(new TextureShape(size, format, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget))),
+                target => Encoded(pass, target, measurements).Map(measured => (Picture: target, Measured: measured))));
 
     private IO<HashMap<PixelPass.Measured, MeasuredValue>> Encoded(PixelPass pass, TextureLease target, Seq<PixelPass.Measured> measurements)
         => (from rgba in use(IO.lift(() => _rgba.Retain().ToFin(Errors.Cancelled)))
             from guides in toSeq(_textures.Values).MapM(static lease => use(IO.lift(() => lease.Retain().ToFin(Errors.Cancelled))))
             from buffer in use(_encoder.Encode(pass, new FrameTextures(rgba.Reading(_encoder.Queue), target.Reading(_encoder.Queue), _planes) {
-                Content = Some(TexturePool.Digest(_light.Value)),
+                Content = Some(_digest),
                 GuideContents = _digests,
             }, readings: measurements))
             from completed in PassEncoder.Completed(buffer)
@@ -420,23 +448,24 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             RenderChannel channel => IO.lift(Plane(channel)).Map(source => StackRun.Scaled(source.Pass, Extent, size, source.Sampling)),
         };
 
-    private static PixelPass.Generated Halved(UnitLine line, PixelExtent size) {
+    private static PixelPass Halved(UnitLine line, PixelExtent size) {
         Vector2 start = DistanceField.Point(size, line.From);
         Vector2 along = DistanceField.Point(size, line.To) - start;
-        Matrix3x2 frame = FieldPlacement.Default.Frame(size);
-        return new PixelPass.Generated(size, new ProceduralField.ShapeLayer(
-            new PixelPass.Generated(size, new ProceduralField.Distance(DistanceField.HalfPlane(size, start, UnitsNet.Angle.FromRadians(double.Atan2(-along.X, along.Y))), frame)),
-            frame, s_matte, Some(s_matte), ColorEncoding.Srgb, 1f / size.ShortSide, 0f, 0f, 0f, Inverted: false, HashSeed.Of(NoiseSequence.Shapes, 0)));
+        DistanceField boundary = DistanceField.HalfPlane(size, start, UnitsNet.Angle.FromRadians(double.Atan2(-along.X, along.Y)));
+        ShapeStyle matte = ShapeStyle.Default with { Outline = s_matte, Fill = s_matte };
+        return matte.Drawn(boundary, new EffectContext(size, ColorEncoding.Srgb.Gamut, DisplayDevice.Srgb) { Signal = ColorEncoding.Srgb.Transfer }, seed: 0);
     }
 
     private Fin<(PixelPass Pass, Sampling Sampling)> Plane(RenderChannel channel)
         => channel == s_rgba
             ? (new PixelPass.Frame(), Sampling.Lanczos)
-            : _guides.Find(guide => guide.Role.Channel == channel).ToFin(Fault.Of(RhinoReason.Missing, channel)).Map(guide => (guide.Role == GuideRole.Albedo, guide.Range.Value.Most - guide.Range.Value.Least) switch {
-                (false, > 0f) => ((PixelPass)new PixelPass.Point(new PixelPass.Guide(guide.Role), new ColorTransform.Range(Some((guide.Range.Value.Least, 0f)), Some((guide.Range.Value.Most, 1f)))),
-                    StackRun.Sampled(guide.Role)),
-                _ => (new PixelPass.Guide(guide.Role), StackRun.Sampled(guide.Role)),
-            });
+            : _guides.Find(guide => guide.Role.Channel == channel).ToFin(Fault.Of(RhinoReason.Missing, channel))
+                .Map(guide => (guide.Role == GuideRole.Albedo, guide.Range.Value.Most - guide.Range.Value.Least) switch {
+                    (false, > 0f) => ((PixelPass)new PixelPass.Point(new PixelPass.Guide(guide.Role),
+                        new ColorTransform.Range(Some((guide.Range.Value.Least, 0f)), Some((guide.Range.Value.Most, 1f)))),
+                        StackRun.Sampled(guide.Role)),
+                    _ => (new PixelPass.Guide(guide.Role), StackRun.Sampled(guide.Role)),
+                });
 
     private Option<Vector4> Guided(GuideRole role, UnitPoint point) => _guides.Find(guide => guide.Role == role).Map(guide => Texel(guide.Frame, point));
 
@@ -449,8 +478,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => metadata.Fields.Find(key).ToFin(Fault.Of(RhinoReason.Missing, (layers, key)))
             .Bind(static text => Decoded<T>(text));
 
-    private static Fin<T> Decoded<T>(string text)
-        => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)));
+    private static Fin<T> Decoded<T>(string text) => new StoreCodec<T>.Json(DictionaryCodec.Info<T>()).Decode(new EncodedBytes(CodecKind.Json, Encoding.UTF8.GetBytes(text)));
 
     private static Memory2D<float> Copied(PixelFrame frame, Rectangle window) {
         float[] samples = GC.AllocateUninitializedArray<float>(checked(window.Width * window.Height * 4));
@@ -466,9 +494,10 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     // --- [RELEASE]
 
     public void Dispose() {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        if (Interlocked.Exchange(ref _disposed, 1) is not 0) return;
         _scope.Source.Cancel();
-        Interlocked.Exchange(ref _proxy, null)?.Dispose();
+        ignore(_changes.Complete().RunSafe());
+        Interlocked.Exchange(ref _proxy, value: null)?.Dispose();
         _gate.Dispose();
         _scope.Dispose();
         toSeq(_textures.Values).Iter(static lease => lease.Dispose());

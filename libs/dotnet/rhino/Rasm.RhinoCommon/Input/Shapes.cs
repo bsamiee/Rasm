@@ -20,6 +20,7 @@ public enum CurvePointKind { Control, Interpolated }
 public enum SpiralKind { Spiral, Helix }
 
 public enum ArcMode {
+    Default = (int)rhino_arc_mode.@default,
     CenterStartEnd = (int)rhino_arc_mode.center_start_end,
     CenterStartAngle = (int)rhino_arc_mode.center_start_angle,
     StartMidEnd = (int)rhino_arc_mode.start_mid_end,
@@ -35,6 +36,7 @@ public enum ArcMode {
 }
 
 public enum CircleMode {
+    Default = (int)rhino_circle_mode.@default,
     Center = (int)rhino_circle_mode.center,
     TwoPoint = (int)rhino_circle_mode.two_point,
     ThreePoint = (int)rhino_circle_mode.three_point,
@@ -58,9 +60,10 @@ public closed record Solid<TShape, TDensity> {
 }
 
 public abstract record ShapeRequest<TShape> : Request<TShape> {
-    internal sealed override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TShape, IO<T>> answered) => asked.Closed(Got(doc, asked.Shown), answered);
+    internal sealed override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<TShape, IO<T>> answered)
+        => asked.Closed(Got(doc, asked.Shown), shape => IO.lift(Conversions.Required(Optional(shape), subject: asked.Text)).Bind(answered));
 
-    private protected abstract IO<(Result Result, TShape Shape)> Got(RhinoDoc doc, string prompt);
+    private protected abstract IO<(Result Result, TShape? Shape)> Got(RhinoDoc doc, string prompt);
 }
 
 public sealed record LineRequest : ShapeRequest<Line> {
@@ -77,16 +80,11 @@ public sealed record LineRequest : ShapeRequest<Line> {
         => IO.lift(() => {
             using GetLine getter = new() { FirstPointPrompt = prompt };
             Mode.Iter(mode => getter.GetLineMode = mode);
-            switch (Variations) {
-                case LineVariations.All:
-                    getter.EnableAllVariations(true);
-                    break;
-                default:
-                    getter.EnableAllVariations(false);
-                    getter.EnableFromBothSidesOption(Variations.HasFlag(LineVariations.BothSides));
-                    getter.EnableFromMidPointOption(Variations.HasFlag(LineVariations.MidPoint));
-                    break;
-            }
+            getter.EnableAllVariations(Variations is LineVariations.All);
+            Conversions.Present(Variations is not LineVariations.All, Variations).Iter(variations => {
+                getter.EnableFromBothSidesOption(variations.HasFlag(LineVariations.BothSides));
+                getter.EnableFromMidPointOption(variations.HasFlag(LineVariations.MidPoint));
+            });
             Start.Iter(getter.SetFirstPoint);
             FixedLength.Iter(length => getter.FixedLength = length);
             FeedbackColor.Iter(color => getter.FeedbackColor = color);
@@ -103,8 +101,8 @@ public sealed record PolylineRequest : ShapeRequest<Polyline> {
     public Option<int> MaximumPoints { get; init; }
     public Seq<string> Prompts { get; init; }
 
-    private protected override IO<(Result Result, Polyline Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => {
+    private protected override IO<(Result Result, Polyline? Shape)> Got(RhinoDoc doc, string prompt)
+        => IO.lift<(Result, Polyline?)>(() => {
             using GetPolyline getter = new() { FirstPointPrompt = prompt };
             Start.Iter(getter.SetFirstPoint);
             MinimumPoints.Iter(count => getter.MinPointCount = count);
@@ -147,8 +145,8 @@ public sealed record CurveRequest(CurvePointKind Kind) : ShapeRequest<(NurbsCurv
 }
 
 public sealed record SpiralRequest(SpiralKind Kind) : ShapeRequest<NurbsCurve> {
-    private protected override IO<(Result Result, NurbsCurve Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(() => Kind switch {
+    private protected override IO<(Result Result, NurbsCurve? Shape)> Got(RhinoDoc doc, string prompt)
+        => IO.lift<(Result, NurbsCurve?)>(() => Kind switch {
             SpiralKind.Spiral => (RhinoGet.GetSpiral(out NurbsCurve spiral), spiral),
             SpiralKind.Helix => (RhinoGet.GetHelix(out NurbsCurve helix), helix),
         });
@@ -194,10 +192,10 @@ public abstract record RadialRequest<TShape> : ShapeRequest<(TShape Shape, Optio
         double size = DefaultSize.IfNone(0d);
         int degree = Degree.IfNone(0);
         int count = PointCount.IfNone(0);
-        bool allow = AllowDeformable.IfNone(false);
-        bool deformable = Deformable.IfNone(false);
-        bool linetype = UseActiveLayerLinetype.IfNone(false);
-        string prompt = NativeShape.Text(RadiusPrompt);
+        bool allow = AllowDeformable.IfNone(noneValue: false);
+        bool deformable = Deformable.IfNone(noneValue: false);
+        bool linetype = UseActiveLayerLinetype.IfNone(noneValue: false);
+        string? prompt = NativeShape.Text(RadiusPrompt);
         fixed (char* text = prompt) {
             return acquire(new rhino_radial_request {
                 first = First.IsSome ? &first : null,
@@ -209,7 +207,7 @@ public abstract record RadialRequest<TShape> : ShapeRequest<(TShape Shape, Optio
                 allow_deformable = AllowDeformable.IsSome ? &allow : null,
                 deformable = Deformable.IsSome ? &deformable : null,
                 use_active_layer_linetype = UseActiveLayerLinetype.IsSome ? &linetype : null,
-                radius_prompt = NativeShape.Pinned(text, prompt.Length),
+                radius_prompt = NativeShape.Pinned(text, prompt),
             });
         }
     }
@@ -235,22 +233,22 @@ public sealed record ArcRequest : RadialRequest<Arc> {
     private protected override unsafe Fin<rhino_shape_answer> Acquire(RhinoDoc doc, string prompt, rhino_radial_request radial) {
         Vector3d normal = Normal.IfNone(default(Vector3d));
         double angle = Angle.IfNone(0d);
-        bool number = AcceptNumber.IfNone(false);
-        string center = NativeShape.Text(CenterPrompt);
-        string end = NativeShape.Text(EndPrompt);
-        string endAngle = NativeShape.Text(EndAnglePrompt);
-        string pointOnArc = NativeShape.Text(PointOnArcPrompt);
-        string direction = NativeShape.Text(DirectionPrompt);
+        bool number = AcceptNumber.IfNone(noneValue: false);
+        string? center = NativeShape.Text(CenterPrompt);
+        string? end = NativeShape.Text(EndPrompt);
+        string? endAngle = NativeShape.Text(EndAnglePrompt);
+        string? pointOnArc = NativeShape.Text(PointOnArcPrompt);
+        string? direction = NativeShape.Text(DirectionPrompt);
         fixed (char* centerText = center, endText = end, angleText = endAngle, pointText = pointOnArc, directionText = direction) {
             return NativeShape.Acquire(doc, prompt, new rhino_shape_request {
                 kind = rhino_shape_getter_kind.arc,
                 data = new() { arc = new() {
                     radial = radial,
-                    center_prompt = NativeShape.Pinned(centerText, center.Length),
-                    end_prompt = NativeShape.Pinned(endText, end.Length),
-                    end_angle_prompt = NativeShape.Pinned(angleText, endAngle.Length),
-                    point_on_arc_prompt = NativeShape.Pinned(pointText, pointOnArc.Length),
-                    direction_prompt = NativeShape.Pinned(directionText, direction.Length),
+                    center_prompt = NativeShape.Pinned(centerText, center),
+                    end_prompt = NativeShape.Pinned(endText, end),
+                    end_angle_prompt = NativeShape.Pinned(angleText, endAngle),
+                    point_on_arc_prompt = NativeShape.Pinned(pointText, pointOnArc),
+                    direction_prompt = NativeShape.Pinned(directionText, direction),
                     normal = Normal.IsSome ? &normal : null,
                     angle = Angle.IsSome ? &angle : null,
                     accept_number = AcceptNumber.IsSome ? &number : null,
@@ -280,21 +278,21 @@ public sealed record CircleRequest : RadialRequest<Circle> {
 
     private protected override unsafe Fin<rhino_shape_answer> Acquire(RhinoDoc doc, string prompt, rhino_radial_request radial) {
         Plane plane = Plane.IfNone(default(Plane));
-        bool diameterMode = UseDiameter.IfNone(false);
-        bool size = UseDefaultSize.IfNone(false);
-        bool vertical = VerticalCircle.IfNone(false);
-        bool verticalOption = EnableVerticalCircle.IfNone(false);
-        string second = NativeShape.Text(SecondPrompt);
-        string third = NativeShape.Text(ThirdPrompt);
-        string diameter = NativeShape.Text(DiameterPrompt);
+        bool diameterMode = UseDiameter.IfNone(noneValue: false);
+        bool size = UseDefaultSize.IfNone(noneValue: false);
+        bool vertical = VerticalCircle.IfNone(noneValue: false);
+        bool verticalOption = EnableVerticalCircle.IfNone(noneValue: false);
+        string? second = NativeShape.Text(SecondPrompt);
+        string? third = NativeShape.Text(ThirdPrompt);
+        string? diameter = NativeShape.Text(DiameterPrompt);
         fixed (char* secondText = second, thirdText = third, diameterText = diameter) {
             return NativeShape.Acquire(doc, prompt, new rhino_shape_request {
                 kind = rhino_shape_getter_kind.circle,
                 data = new() { circle = new() {
                     radial = radial,
-                    second_prompt = NativeShape.Pinned(secondText, second.Length),
-                    third_prompt = NativeShape.Pinned(thirdText, third.Length),
-                    diameter_prompt = NativeShape.Pinned(diameterText, diameter.Length),
+                    second_prompt = NativeShape.Pinned(secondText, second),
+                    third_prompt = NativeShape.Pinned(thirdText, third),
+                    diameter_prompt = NativeShape.Pinned(diameterText, diameter),
                     plane = Plane.IsSome ? &plane : null,
                     use_diameter = UseDiameter.IsSome ? &diameterMode : null,
                     use_default_size = UseDefaultSize.IsSome ? &size : null,
@@ -339,10 +337,9 @@ public sealed record RectangleRequest : ShapeRequest<(Seq<Point3d> Corners, Opti
     private protected override IO<(Result Result, (Seq<Point3d> Corners, Option<(int X, int Y, Option<bool> SubDCorners)> Counts) Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => Counts.Match(
             Some: counts => {
-                (int x, int y, bool corner) = (counts.X.Count, counts.Y.Count, counts.SubDCorners.IfNone(false));
-                Point3d[] outline;
+                (int x, int y, bool corner) = (counts.X.Count, counts.Y.Count, counts.SubDCorners.IfNone(noneValue: false));
                 Result result = counts.SubDCorners.IsSome
-                    ? RhinoGet.GetRectangleWithCounts(counts.X.Minimum, ref x, counts.Y.Minimum, ref y, ref corner, out outline)
+                    ? RhinoGet.GetRectangleWithCounts(counts.X.Minimum, ref x, counts.Y.Minimum, ref y, ref corner, out Point3d[] outline)
                     : RhinoGet.GetRectangleWithCounts(counts.X.Minimum, ref x, counts.Y.Minimum, ref y, out outline);
                 return (result, (toSeq(outline ?? []), Some((x, y, Conversions.Present(counts.SubDCorners.IsSome, corner)))));
             },
@@ -375,13 +372,13 @@ public sealed record SphereRequest : ShapeRequest<Solid<Sphere, (GetSphere.MeshS
     public Option<bool> InDiameterMode { get; init; }
     public Option<(GetSphere.MeshSphereStyle Style, int Vertical, int Around, int TriangleSubdivisions, int QuadSubdivisions)> Mesh { get; init; }
 
-    private protected override IO<(Result Result, Solid<Sphere, (GetSphere.MeshSphereStyle Style, int Vertical, int Around, int TriangleSubdivisions, int QuadSubdivisions)> Shape)> Got(RhinoDoc doc, string prompt)
+    private protected override IO<(Result Result, Solid<Sphere, (GetSphere.MeshSphereStyle Style, int Vertical, int Around, int TriangleSubdivisions, int QuadSubdivisions)>? Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => {
             using GetSphere getter = new();
             DefaultSize.Iter(size => getter.DefaultSize = size);
             InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
             return Mesh.Match(
-                Some: (Result, Solid<Sphere, (GetSphere.MeshSphereStyle, int, int, int, int)>) (density) => {
+                Some: (Result, Solid<Sphere, (GetSphere.MeshSphereStyle, int, int, int, int)>?) (density) => {
                     (GetSphere.MeshSphereStyle style, int vertical, int around, int triangles, int quads) = density;
                     Result result = getter.GetMesh(ref style, ref vertical, ref around, ref triangles, ref quads, out Sphere sphere);
                     return (result, new Solid<Sphere, (GetSphere.MeshSphereStyle, int, int, int, int)>.Meshed(Left<Sphere, Mesh>(sphere), (style, vertical, around, triangles, quads)));
@@ -393,38 +390,42 @@ public sealed record SphereRequest : ShapeRequest<Solid<Sphere, (GetSphere.MeshS
 public abstract record MeshedRequest<TShape> : ShapeRequest<Solid<TShape, MeshDensity>> {
     public Option<MeshDensity> Mesh { get; init; }
 
-    private protected delegate Result ExactGetter(out TShape shape);
+    private protected delegate Result ExactGetter(out TShape? shape);
     private protected delegate Result MeshGetter<T>(ref int vertical, ref int around, out T shape);
     private protected delegate Result CappedMeshGetter<T>(ref int vertical, ref int around, ref int cap, out T shape);
 
-    private protected (Result, Solid<TShape, MeshDensity>) Acquired<TMesh>(
+    private protected (Result, Solid<TShape, MeshDensity>?) Acquired<TMesh>(
         ExactGetter exact, MeshGetter<TMesh> meshed, Func<TMesh, Either<TShape, Mesh>> geometry, CappedMeshGetter<TMesh>? capped = null)
         => Mesh.Match(
-            Some: (Result, Solid<TShape, MeshDensity>) (density) => {
+            Some: (Result, Solid<TShape, MeshDensity>?) (density) => {
                 (int vertical, int around, int cap) = (density.Vertical, density.Around, density.CapStyle.IfNone(0));
-                TMesh shape;
                 Result result = capped is not null && density.CapStyle.IsSome
-                    ? capped(ref vertical, ref around, ref cap, out shape)
+                    ? capped(ref vertical, ref around, ref cap, out TMesh shape)
                     : meshed(ref vertical, ref around, out shape);
-                return (result, new Solid<TShape, MeshDensity>.Meshed(result is Result.Success ? geometry(shape) : default, density with {
-                    Vertical = vertical, Around = around, CapStyle = density.CapStyle.Map(_ => cap),
-                }));
+                return (result, result is Result.Success && shape is { } held
+                    ? new Solid<TShape, MeshDensity>.Meshed(geometry(held), density with {
+                        Vertical = vertical, Around = around, CapStyle = density.CapStyle.Map(_ => cap),
+                    })
+                    : null);
             },
-            None: () => (exact(out TShape shape), new Solid<TShape, MeshDensity>.Exact(shape)));
+            None: () => {
+                Result result = exact(out TShape? shape);
+                return (result, result is Result.Success && shape is { } held ? new Solid<TShape, MeshDensity>.Exact(held) : null);
+            });
 }
 
 public sealed record EllipsoidRequest : MeshedRequest<NurbsSurface> {
     public Option<bool> MarksFoci { get; init; }
     public Option<bool> QuadCaps { get; init; }
 
-    private protected override IO<(Result Result, Solid<NurbsSurface, MeshDensity> Shape)> Got(RhinoDoc doc, string prompt)
+    private protected override IO<(Result Result, Solid<NurbsSurface, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => {
             using GetEllipsoid getter = new();
             MarksFoci.Iter(marks => getter.MarkFoci = marks);
-            return Acquired<Mesh>(getter.Get, (ref int vertical, ref int around, out Mesh shape) => {
-                bool quads = QuadCaps.IfNone(false);
+            return Acquired<Mesh>(getter.Get, (ref vertical, ref around, out shape) => {
+                bool quads = QuadCaps.IfNone(noneValue: false);
                 return QuadCaps.IsSome ? getter.GetMesh(ref vertical, ref around, ref quads, out shape) : getter.GetMesh(ref vertical, ref around, out shape);
-            }, static mesh => Right<NurbsSurface, Mesh>(mesh));
+            }, Right<NurbsSurface, Mesh>);
         });
 }
 
@@ -435,7 +436,7 @@ public sealed record TorusRequest : MeshedRequest<Torus> {
     public Option<bool> InSecondDiameterMode { get; init; }
     public Option<bool> FixesInnerRadius { get; init; }
 
-    private protected override IO<(Result Result, Solid<Torus, MeshDensity> Shape)> Got(RhinoDoc doc, string prompt)
+    private protected override IO<(Result Result, Solid<Torus, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => {
             using GetTorus getter = new();
             DefaultSize.Iter(size => getter.DefaultSize = size);
@@ -461,7 +462,7 @@ public sealed record ConeRequest : RoundRequest<Cone> {
     public Option<bool> AllowInputAngle { get; init; }
     public Option<(double Apex, double Base)> Degrees { get; init; }
 
-    private protected override IO<(Result Result, Solid<Cone, MeshDensity> Shape)> Got(RhinoDoc doc, string prompt)
+    private protected override IO<(Result Result, Solid<Cone, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => {
             using GetCone getter = new();
             DefaultSize.Iter(size => getter.DefaultSize = size);
@@ -481,7 +482,7 @@ public sealed record TruncatedConeRequest : RoundRequest<Brep> {
     public Option<CylinderConstraint> Constraint { get; init; }
     public Option<double> SecondRadius { get; init; }
 
-    private protected override IO<(Result Result, Solid<Brep, MeshDensity> Shape)> Got(RhinoDoc doc, string prompt)
+    private protected override IO<(Result Result, Solid<Brep, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
         => IO.lift(() => {
             using GetTruncatedCone getter = new();
             DefaultSize.Iter(size => getter.DefaultSize = size);
@@ -500,9 +501,8 @@ public sealed record CylinderRequest : RoundRequest<Either<Cylinder, Extrusion>>
     public Option<bool> BothSides { get; init; }
     public bool AsExtrusion { get; init; }
 
-    private protected override IO<(Result Result, Solid<Either<Cylinder, Extrusion>, MeshDensity> Shape)> Got(RhinoDoc doc, string prompt)
-        => from compatible in IO.lift(Fault.Unless(!AsExtrusion || Mesh.IsNone, RhinoReason.Mismatched, (AsExtrusion, Mesh)))
-           from shown in IO.lift(() => {
+    private protected override IO<(Result Result, Solid<Either<Cylinder, Extrusion>, MeshDensity>? Shape)> Got(RhinoDoc doc, string prompt)
+        => IO.lift(Fault.Unless(!AsExtrusion || Mesh.IsNone, RhinoReason.Mismatched, (AsExtrusion, Mesh))).Bind(_ => IO.lift(() => {
                using GetCylinder getter = new();
                DefaultSize.Iter(size => getter.DefaultSize = size);
                InDiameterMode.Iter(diameter => getter.InDiameterMode = diameter);
@@ -511,18 +511,17 @@ public sealed record CylinderRequest : RoundRequest<Either<Cylinder, Extrusion>>
                Mesh.Bind(static density => density.Minimum).Iter(least => (getter.VerticalDirectionMinimumCount, getter.AroundDirectionMinimumCount) = least);
                Constraint.Iter(constraint => getter.CylinderConstraint = constraint);
                BothSides.Iter(both => getter.BothSidesOption = both);
-               return Acquired<Cylinder>((out Either<Cylinder, Extrusion> shape) => {
-                   (Result result, Either<Cylinder, Extrusion> picked) = AsExtrusion
+               return Acquired<Cylinder>((out shape) => {
+                   (Result result, Either<Cylinder, Extrusion>? picked) = AsExtrusion
                        ? getter.Get(out Extrusion extrusion) switch {
                            Result.Success => (Result.Success, Right<Cylinder, Extrusion>(extrusion)),
-                           var ended => (ended, default),
+                           var ended => (ended, null),
                        }
                        : (getter.Get(out Cylinder cylinder), Left<Cylinder, Extrusion>(cylinder));
                    shape = picked;
                    return result;
                }, getter.GetMesh, static shape => Left<Either<Cylinder, Extrusion>, Mesh>(Left<Cylinder, Extrusion>(shape)), getter.GetMesh);
-           })
-           select shown;
+           }));
 }
 
 public sealed record PlaneRequest : ShapeRequest<Plane> {
@@ -533,12 +532,11 @@ public sealed record FrameRequest(ObjectRequest Objects) : Request<Plane> {
     public Option<string> ObjectPrompt { get; init; }
 
     internal override IO<T> Ask<T>(RhinoDoc doc, Asked<T> asked, Func<Plane, IO<T>> answered)
-        => IO.lift(static () => Native.Available).Bind(available => available
-            ? Objects.Ask(doc, asked with { Text = ObjectPrompt.IfNone(asked.Text) }, picked => picked switch {
+        => IO.lift(() => Conversions.Present(Native.Available, unit).ToFin(Native.Unavailable))
+            .Bind(_ => Objects.Ask(doc, asked with { Text = ObjectPrompt.IfNone(asked.Text) }, picked => picked switch {
                 [var reference] => asked.Closed(Acquired(doc, asked, reference), answered),
                 _ => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, picked.Count)),
-            })
-            : IO.fail<T>(Native.Unavailable));
+            }));
 
     private static unsafe IO<(Result Result, Plane Shape)> Acquired<T>(RhinoDoc doc, Asked<T> asked, ObjRef reference)
         => from geometry in Scopes.Acquired(Calls.Of<GeometryBase>(() => (GeometryBase?)reference.Face() ?? reference.Geometry()))
@@ -563,14 +561,14 @@ public sealed record DirectionRequest(Option<Point3d> Base = default) : Request<
     private unsafe Fin<rhino_shape_answer> Acquired<T>(RhinoDoc doc, Asked<T> asked) {
         Point3d start = Base.IfNone(default(Point3d));
         Vector3d initial = Default.IfNone(default(Vector3d));
-        string second = NativeShape.Text(SecondPrompt);
+        string? second = NativeShape.Text(SecondPrompt);
         fixed (char* text = second) {
             return NativeShape.Acquire(doc, asked.Shown, new rhino_shape_request {
                 kind = rhino_shape_getter_kind.direction,
                 data = new() { direction = new() {
                     @base = Base.IsSome ? &start : null,
                     initial = Default.IsSome ? &initial : null,
-                    second_prompt = NativeShape.Pinned(text, second.Length),
+                    second_prompt = NativeShape.Pinned(text, second),
                     accept_nothing = asked.Accepts.Nothing.IsSome,
                     transparent_commands = asked.TransparentCommands,
                 } },
@@ -587,20 +585,20 @@ public sealed record MeshPointRequest(MeshObject Mesh) : ShapeRequest<Point3d> {
 }
 
 public sealed record DimensionRequest : ShapeRequest<LinearDimension> {
-    private protected override IO<(Result Result, LinearDimension Shape)> Got(RhinoDoc doc, string prompt)
-        => IO.lift(static () => (RhinoGet.GetLinearDimension(out LinearDimension dimension), dimension));
+    private protected override IO<(Result Result, LinearDimension? Shape)> Got(RhinoDoc doc, string prompt)
+        => IO.lift<(Result, LinearDimension?)>(static () => (RhinoGet.GetLinearDimension(out LinearDimension dimension), dimension));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class NativeShape {
-    internal static string Text(Option<string> prompt) => prompt.Map(static text => LocalText.Of(text).Local).IfNone(string.Empty);
+    internal static string? Text(Option<string> prompt) => prompt.Match<string?>(static text => LocalText.Of(text).Local, static () => null);
 
-    internal static unsafe rhino_text Pinned(char* text, int count) => new() { units = (ushort*)text, count = (nuint)count };
+    internal static unsafe rhino_text Pinned(char* text, string? value) => new() { units = (ushort*)text, count = (nuint)(value?.Length ?? 0) };
 
     internal static unsafe Fin<rhino_shape_answer> Acquire(RhinoDoc doc, string prompt, rhino_shape_request request, params ReadOnlySpan<object?> owners) {
         fixed (char* text = prompt) {
-            request.prompt = Pinned(text, prompt.Length);
+            request.prompt = Pinned(text, prompt);
             request.document = doc.RuntimeSerialNumber;
             return Native.Value<rhino_shape_answer>(request.kind, answer => {
                 rhino_shape_request sent = request;

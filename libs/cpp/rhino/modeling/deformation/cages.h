@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
 
 #ifdef __cplusplus
 extern "C" {

@@ -26,22 +26,47 @@ using Rhino.UI.Controls.DataSource;
 
 namespace Rasm.RhinoCommon.Render.Effects;
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+public interface IEffectRegistration {
+    public static abstract IO<Unit> Prepare();
+}
+
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public abstract class DefinedEffect<TSelf, TState> : PostEffect
-    where TSelf : DefinedEffect<TSelf, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull {
+public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistration
+    where TSelf : DefinedEffect<TSelf, TState>, IDefinesEffect<TState>, new() where TState : notnull {
 
     // --- [STATE]
 
     private static readonly RenderChannel s_rgba = new RenderChannel.Standard(RenderWindow.StandardChannels.RGBA);
 
-    private readonly Atom<TState> _held = Atom(TSelf.Definition.Default);
+    private static readonly Atom<Option<EffectDefinition<TState>>> s_prepared = Atom(Option<EffectDefinition<TState>>.None);
 
-    protected DefinedEffect()
-        => EffectList.Held(this, text => EffectList.Decoded(text, TSelf.Definition.Codec).Map(stored => Standing(_held.Value, stored)).IfFail(EffectStanding.Refused));
+    private readonly EffectDefinition<TState> _definition;
+    private readonly Atom<TState> _held;
 
-    private static EffectStanding Standing(TState held, TState stored)
-        => (EqualityComparer<TState>.Default.Equals(stored, held), TSelf.Definition.CanSynchronize(held) && TSelf.Definition.CanSynchronize(stored)) switch {
+    protected DefinedEffect() {
+        _definition = s_prepared.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(TSelf))).ThrowIfFail();
+        _held = Atom(_definition.Default);
+        EffectList.Held(this, text => EffectList.Decoded(text, _definition.Codec).Map(stored => Standing(_held.Value, stored)).IfFail(EffectStanding.Refused));
+    }
+
+    static IO<Unit> IEffectRegistration.Prepare() => Prepare();
+
+    protected static IO<Unit> Prepare() => IO.lift(PreparedDefinition).Map(unit);
+
+    internal static Fin<EffectDefinition<TState>> PreparedDefinition() => s_prepared.Value.Match(Some: Fin.Succ, None: ValidateDefinition);
+
+    private static Fin<EffectDefinition<TState>> ValidateDefinition()
+        => from declared in Try.lift(TSelf.DefineEffect).Run()
+           from built in Try.lift(() => declared with { Codec = declared.Codec }).Run()
+           from written in Try.lift(() => EffectList.Encoded(built.Default, built.Codec)).Run()
+           from read in EffectList.Decoded(written, built.Codec)
+           select s_prepared.Swap(prior => prior || Some(built)).IfNone(built);
+
+    private EffectStanding Standing(TState held, TState stored)
+        => (EqualityComparer<TState>.Default.Equals(stored, held), _definition.CanSynchronize(held) && _definition.CanSynchronize(stored)) switch {
             (true, _) => EffectStanding.Current,
             (false, true) => EffectStanding.Behind,
             (false, false) => EffectStanding.Refused,
@@ -53,11 +78,11 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     private static readonly LanguageExt.Ref<Seq<Guid>> s_refused = Ref(Seq<Guid>());
 
-    public sealed override Guid[] RequiredChannels => [.. s_rgba.Id.Cons(TSelf.Definition.Needs(_held.Value).Map(static channel => channel.Id)).Distinct()];
+    public sealed override Guid[] RequiredChannels => [.. s_rgba.Id.Cons(_definition.Needs(_held.Value).Map(static channel => channel.Id)).Distinct()];
 
     public sealed override bool CanExecute(PostEffectPipeline pipeline)
-        => base.CanExecute(pipeline) && TSelf.Definition.Runs(_held.Value)
-        && ((OperatingSystem.IsMacOS() && pipeline.GPUAllowed && TSelf.Definition.Gpu.IsSome) || TSelf.Definition.Cpu.IsSome
+        => base.CanExecute(pipeline) && _definition.Runs(_held.Value)
+        && ((OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSome) || _definition.Cpu.IsSome
             || Refused(pipeline.GPUAllowed, pipeline.RenderingId));
 
     private static bool Refused(bool gpuAllowed, Guid rendering)
@@ -65,22 +90,21 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
                 .Bind(prior => IO.lift(Fault.Unless(prior.Exists(id => id == rendering), RhinoReason.Unsupported, (typeof(TSelf), gpuAllowed, rendering)).Map(static _ => false))))
             .IfFail(alternative: false);
 
-    public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect)
-        => Session.Run(Processed(pipeline, rect, _held.Value)).IsSucc;
+    public sealed override bool Execute(PostEffectPipeline pipeline, Rectangle rect) => Session.Run(Processed(pipeline, rect, _held.Value)).IsSucc;
 
-    private static IO<Unit> Processed(PostEffectPipeline pipeline, Rectangle rect, TState state) {
-        Seq<RenderChannel> needs = TSelf.Definition.Needs(state).Distinct().Strict();
+    private IO<Unit> Processed(PostEffectPipeline pipeline, Rectangle rect, TState state) {
+        Seq<RenderChannel> needs = _definition.Needs(state).Distinct().Strict();
         Seq<RenderChannel.Standard> standards = needs.Choose(static channel =>
             channel is RenderChannel.Standard standard && standard.Id != s_rgba.Id ? Some(standard) : None);
         Seq<RenderChannel.Custom> customs = needs.Choose(static channel => channel is RenderChannel.Custom custom ? Some(custom) : None);
-        Seq<RenderChannel.Custom> writes = TSelf.Definition.Writes(state).Distinct().Strict();
+        Seq<RenderChannel.Custom> writes = _definition.Writes(state).Distinct().Strict();
         Atom<bool> open = Atom(value: true);
         return (from read in use(Calls.Of(() => pipeline.GetChannelForRead(s_rgba.Id)))
                 from write in use(Calls.Of(() => pipeline.GetChannelForWrite(s_rgba.Id)))
                 from custom in Guides(pipeline, customs, (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
                 let fills = toHashMap(writes.Map(channel => (channel.Id, new Memory2D<byte>(
                     new byte[checked(rect.Height * rect.Width * channel.PixelSize)], rect.Height, checked(rect.Width * channel.PixelSize)))))
-                from ran in OperatingSystem.IsMacOS() && pipeline.GPUAllowed && TSelf.Definition.Gpu.IsSome
+                from ran in OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSome
                     ? Gpu(read, write, custom, fills)
                     : Cpu(read, write, custom, fills)
                 from filled in writes.MapM(channel => Filled(channel, fills[channel.Id]))
@@ -89,7 +113,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
         [SupportedOSPlatform("macos")]
         IO<Unit> Gpu(PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
-            => from gpu in IO.lift(TSelf.Definition.Gpu.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TSelf))))
+            => from gpu in IO.lift(_definition.Gpu.ToFin(Fault.Of(RhinoReason.Unsupported, typeof(TSelf))))
                from source in use(IO.lift(() => Pipelines.Texture(read)))
                from target in use(IO.lift(() => Pipelines.Texture(write)))
                from writable in IO.lift(() => Fault.Unless(target.Usage.HasFlag(MTLTextureUsage.ShaderWrite), RhinoReason.Unsupported, (write.Id, target.Usage)))
@@ -100,7 +124,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
                select unit;
 
         IO<Unit> Cpu(PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
-            => from cpu in IO.lift(TSelf.Definition.Cpu.ToFin(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed))))
+            => from cpu in IO.lift(_definition.Cpu.ToFin(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed))))
                from source in use(Calls.Of(read.CPU))
                from target in use(Calls.Of(write.CPU))
                from samples in IO.lift(RenderChannel.Samples(source, rect))
@@ -159,29 +183,29 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
 
     public sealed override bool GetParam(string param, ref object v) {
         bool found = string.Equals(param, EffectList.StateParameter, StringComparison.Ordinal);
-        v = found ? EffectList.Encoded(_held.Value, TSelf.Definition.Codec) : v;
+        v = found ? EffectList.Encoded(_held.Value, _definition.Codec) : v;
         return found;
     }
 
     public sealed override bool SetParam(string param, object v)
         => v is string text && string.Equals(param, EffectList.StateParameter, StringComparison.Ordinal)
-        && Session.Run(Changing(IO.lift(() => EffectList.Decoded(text, TSelf.Definition.Codec)))).IsSucc;
+        && Session.Run(Changing(IO.lift(() => EffectList.Decoded(text, _definition.Codec)))).IsSucc;
 
     // --- [PERSISTENCE]
 
     public sealed override bool ReadState(PostEffectState state)
         => Session.Run(Conversions.Present(state.TryGetValue(EffectList.StateParameter, out string text), text)
-                .Map(static stored => IO.lift(() => EffectList.Decoded(stored, TSelf.Definition.Codec)))
-                .IfNone(static () => TSelf.Definition.Saved.Map(static saved => saved.Read).IfNone(static () => IO.pure(TSelf.Definition.Default)))
+                .Map(stored => IO.lift(() => EffectList.Decoded(stored, _definition.Codec)))
+                .IfNone(() => _definition.Saved.Map(static saved => saved.Read).IfNone(() => IO.pure(_definition.Default)))
                 .Bind(read => writeIO(_held, read)))
             .IsSucc;
 
     public sealed override bool WriteState(ref PostEffectState state) {
         PostEffectState target = state;
-        return Session.Run(Calls.Accepted(() => target.SetValue(EffectList.StateParameter, EffectList.Encoded(_held.Value, TSelf.Definition.Codec)))).IsSucc;
+        return Session.Run(Calls.Accepted(() => target.SetValue(EffectList.StateParameter, EffectList.Encoded(_held.Value, _definition.Codec)))).IsSucc;
     }
 
-    public sealed override void ResetToFactoryDefaults() => ignore(Session.Run(Changing(IO.pure(TSelf.Definition.Default))));
+    public sealed override void ResetToFactoryDefaults() => ignore(Session.Run(Changing(IO.pure(_definition.Default))));
 
     private IO<Unit> Changing(IO<TState> next)
         => (from changing in Scopes.Acquired(IO.lift(() => BeginChange(RenderContent.ChangeContexts.Program)).Map(_ => this), static held => IO.lift(held.EndChange).Map(static _ => unit))
@@ -193,10 +217,10 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect
     // --- [INTERFACE]
 
     public sealed override void AddUISections(PostEffectUI ui)
-        => ignore(Session.Run(TSelf.Definition.Sections.MapM(build => IO.lift(() => ui.AddSection(new EffectSection<TState>(this, TSelf.Definition.Codec, build))))));
+        => ignore(Session.Run(_definition.Sections.MapM(build => IO.lift(() => ui.AddSection(new EffectSection<TState>(this, _definition.Codec, build))))));
 
     public sealed override bool DisplayHelp()
-        => Session.Run(TSelf.Definition.Help.Map(static topic => topic.Show.Map(static _ => true)).IfNone(IO.pure(value: false))).IfFail(alternative: false);
+        => Session.Run(_definition.Help.Map(static topic => topic.Show.Map(static _ => true)).IfNone(IO.pure(value: false))).IfFail(alternative: false);
 
     // --- [RELEASE]
 

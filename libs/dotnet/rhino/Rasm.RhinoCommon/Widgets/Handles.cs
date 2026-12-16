@@ -41,7 +41,7 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
         => this with { Samples = state => new Widget {
             Samples = [((Member.Key, state, samples, show), () => {
                 Domain<T> domain = Member.Domain(state);
-                var steps = samples.Map(domain.Nearest).Strict();
+                Seq<(T At, Option<Error> Refusal)> steps = samples.Map(domain.Nearest).Strict();
                 return Preview(steps.Choose(step => Member.Written(state, step.At).ToOption()), show, steps.Last.Bind(static step => step.Refusal));
             })],
         } };
@@ -146,13 +146,13 @@ public sealed record Handle(WidgetPart Grip) {
 
     private Widget Railed
         => Grip.Input switch {
-            PartInput.Hold { Drag: var drag } => Ruled(drag, drag.Motions
+            PartInput.Hold { Drag: var drag } => Ruled(drag.Motions
                 .Map((motion, index) => (Motion: motion, Outer: Grip.Motions.Filter(held => !drag.Motions.Exists(moved => ReferenceEquals(moved, held))).Strict() + drag.Motions.Take(index)))
                 .Choose(row => Handles.Traced(Grip, row.Motion, row.Outer, Graduations))),
             PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => Grip,
         };
 
-    private Widget Ruled(Drag drag, Seq<Track> tracks)
+    private Widget Ruled(Seq<Track> tracks)
         => new([
             Grip with {
                 Primitives = Grip.Primitives.Map(Colored).Strict(),
@@ -160,7 +160,7 @@ public sealed record Handle(WidgetPart Grip) {
                     .Combine(Appearance is HandlePaint.Directed { Axis.IsNone: true } ? WidgetStyle.Empty : Painted(Grip.Style.Reveal | Some(WidgetReveal.Always))),
                 Readout = Grip.Readout.Map(readout => readout + tracks.Last.Map(static track => track.Refusals).IfNone(new Readout()) + (Follows.Runs.IsEmpty ? Follows : "\n" + Follows)),
             },
-            .. tracks.Bind(track => Guided(track)),
+            .. tracks.Bind(Guided),
         ]);
 
     private Seq<WidgetPart> Guided(Track track)
@@ -260,7 +260,7 @@ internal sealed record Track(WidgetPart Grip, Motion Motion, ComponentRow Row, S
     public Option<Primitive> Outside => Whole.IsNone && Row.Scale.Low > 0d && double.IsFinite(Row.Scale.Low) ? Some(Span(0d, Side * Row.Scale.Low.At)) : None;
 
     public Seq<(Scalar At, Scalar Reached)> Stops
-        => Seq((At: Row.Scale.Low.At, Reached: (Scalar)1d), (At: Row.Scale.High.At, Reached: Whole.IsSome ? 1d : Reach >= Row.Scale.High.At))
+        => Seq((Row.Scale.Low.At, Reached: (Scalar)1d), (Row.Scale.High.At, Reached: Whole.IsSome ? 1d : Reach >= Row.Scale.High.At))
             .Filter(end => double.IsFinite(end.At) && !(Row.Scale.Signed && end.At <= 0d))
             .Map(end => (Side * end.At, end.Reached));
 
@@ -313,7 +313,7 @@ public static class Handles {
             Frame = new PartFrame.Model(drag.Motions.Head.Map(static motion => motion.Frame).IfNone(Plane.WorldXY)),
             Motions = drag.Motions,
             Input = new PartInput.Hold(drag),
-            Readout = drag.Motions.Last.Map(static motion => ((Readout)motion.By).Weighted(Font.FontWeight.Semibold) + $" {motion.By.Name.ToLowerInvariant()}"),
+            Readout = drag.Motions.Last.Map(static motion => ((Readout)motion.By).Weighted(Font.FontWeight.Semibold) + $" {motion.By.Name}"),
         });
 
     public static Handle Point(Bound<Point3d> at, Option<Plane> on = default)
@@ -368,7 +368,7 @@ public static class Handles {
 
     public static Seq<Handle> InSight(Seq<Handle> places) {
         Seq<WidgetPart> middles = places.Map(static place => new WidgetPart { Frame = new PartFrame.Facing(place.Middle.IfNone(() => ScalarPoint.Of(place.Grip))) }).Strict();
-        Seq<Scalar> covered = middles.Map(static middle => 1d - (Scalar)new Scalar.Seen(middle)).Strict();
+        Seq<Scalar> covered = middles.Map(static middle => 1d - new Scalar.Seen(middle)).Strict();
         Scalar held = places.Fold((Scalar)0d, static (any, place) => any.Max(place.Grip.In(WidgetStyleState.Pressed)));
         Scalar none = covered.Fold((Scalar)1d, static (all, behind) => all * behind);
         return places.Map((place, index) => (place with { Beside = index is 0 ? place.Beside + middles : place.Beside }).While(
@@ -467,21 +467,19 @@ public static class Handles {
     // --- [TRACKS]
 
     internal static Option<Track> Traced(WidgetPart grip, Motion motion, Seq<Motion> outer, Seq<Graduation> graduations)
-        => from row in motion.By.Rows.ToOption().Bind(static rows => rows.Head)
-           from track in motion switch {
-               { Ruled: false } => None,
-               Motion.Translate { Plane: var plane, Axes: var axes } when uint.IsPow2(axes.Mask)
-                   => Some(Straight(grip, motion, row, outer, graduations, at => ScalarPoint.On(Across(plane, axes), 0d, 0d, motion.Mapped(row, at)))),
-               Motion.Outward outward
-                   => Some(Straight(grip, motion, row, outer.Add(outward with { Spans = [(0d, 0d)], FollowsTangent = true }), graduations, at => new ScalarPoint(0d, 0d, motion.Mapped(row, at)))),
-               Motion.Rotate { Plane: var plane, Axes: var axes } when uint.IsPow2(axes.Mask)
-                   => Some(Turned(grip, motion, row, outer, Across(plane, axes), motion.Origin.IfNone(plane.Origin))),
-               Motion.Scale { Plane: var plane }
-                   => Some(Straight(grip, motion, row, outer, graduations, at => ((ScalarPoint)plane.Origin).Toward(ScalarPoint.Of(grip), motion.Mapped(row, at) / motion.Mapped(row, motion.By.Number())))),
-               Motion.Along { Rail: var rail } => Some(Railed(grip, motion, row, outer, graduations, rail)),
-               Motion.Translate or Motion.Rotate => None,
-           }
-           select track;
+        => motion.By.Rows.ToOption().Bind(static rows => rows.Head).Bind(row => motion switch {
+            { Ruled: false } => None,
+            Motion.Translate { Plane: var plane, Axes: var axes } when uint.IsPow2(axes.Mask)
+                => Some(Straight(grip, motion, row, outer, graduations, at => ScalarPoint.On(Across(plane, axes), 0d, 0d, motion.Mapped(row, at)))),
+            Motion.Outward outward
+                => Some(Straight(grip, motion, row, outer.Add(outward with { Spans = [(0d, 0d)], FollowsTangent = true }), graduations, at => new ScalarPoint(0d, 0d, motion.Mapped(row, at)))),
+            Motion.Rotate { Plane: var plane, Axes: var axes } when uint.IsPow2(axes.Mask)
+                => Some(Turned(grip, motion, row, outer, Across(plane, axes), motion.Origin.IfNone(plane.Origin))),
+            Motion.Scale { Plane: var plane }
+                => Some(Straight(grip, motion, row, outer, graduations, at => ((ScalarPoint)plane.Origin).Toward(ScalarPoint.Of(grip), motion.Mapped(row, at) / motion.Mapped(row, motion.By.Number())))),
+            Motion.Along { Rail: var rail } => Some(Railed(grip, motion, row, outer, graduations, rail)),
+            Motion.Translate or Motion.Rotate => None,
+        });
 
     private static Track Straight(WidgetPart grip, Motion motion, ComponentRow row, Seq<Motion> outer, Seq<Graduation> graduations, Func<Scalar, ScalarPoint> place) {
         Track track = new(grip, motion, row, outer) {
@@ -513,8 +511,8 @@ public static class Handles {
         };
     }
 
-    private static Primitive Barred(Rail rail, ComponentRow row, Scalar at, double half)
-        => new Primitive.Ruler(rail, [new Graduation(1d, row.Format) { Marks = [at] }]) { Drawn = Some((at, at)), Labeled = false, Side = RulerSide.Both, Major = half };
+    private static Primitive.Ruler Barred(Rail rail, ComponentRow row, Scalar at, double half)
+        => new(rail, [new Graduation(1d, row.Format) { Marks = [at] }]) { Drawn = Some((at, at)), Labeled = false, Side = RulerSide.Both, Major = half };
 
     internal static Seq<Graduation> Graded(ComponentRow row, Seq<Graduation> graduations)
         => graduations.IsEmpty ? Graduation.Number(row.Scale.Step > 0d ? (int)-double.Floor(double.Log10(row.Scale.Step)) : 6, row.Format) : graduations;

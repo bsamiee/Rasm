@@ -139,8 +139,7 @@ public static class AppSettings {
 
     // --- [HOSTS]
 
-    private static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull
-        => Of(IO.lift(read), value => IO.lift(() => write(value)));
+    private static Preference<T> Setting<T>(Func<T> read, Action<T> write) where T : notnull => Of(IO.lift(read), value => IO.lift(() => write(value)));
 
     private static Preference<T> Of<T>(IO<T> read, Func<T, IO<Unit>> write) where T : notnull
         => Preference.Of(read.OnMainThread, value => write(value).OnMainThread, Some(Changed));

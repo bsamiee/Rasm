@@ -38,11 +38,9 @@ public static class GumballFrames {
             GumballSource.Objects objects => IO.lift(() => Read(objects)).OnMainThread,
         };
 
-    internal static GumballFrame Raised(rhino_gumball_frame frame)
-        => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
+    internal static GumballFrame Raised(rhino_gumball_frame frame) => new() { Plane = frame.plane, ScaleGripDistance = frame.scale_grip_distance, ScaleMode = frame.scale_mode };
 
-    internal static rhino_gumball_frame Lowered(GumballFrame frame)
-        => new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode };
+    internal static rhino_gumball_frame Lowered(GumballFrame frame) => new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode };
 
     private static unsafe Fin<GumballFrame> Read(GumballSource.Objects objects)
         => Native.Available

@@ -20,8 +20,8 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/values/decoding.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/enumerations.hpp"
 
 namespace rhino::interactive::gestures {
 
@@ -330,7 +330,8 @@ auto invert(const scene::Reader& reader, const Drag& drag, const Sample& sample,
         const auto found = increments.find(component);
         return found == increments.end() ? 0.0 : found->second;
     };
-    Carry carry{.pointer = drag.into, .start = drag.into};
+    const ON_Xform into = placement_of(reader, drag.outer, currents).Inverse();
+    Carry carry{.pointer = into, .start = into};
     std::ranges::for_each(std::views::indices(motions.size()), [&](std::size_t index) {
         const rhino_motion& motion = motions[index];
         const Solving solving{

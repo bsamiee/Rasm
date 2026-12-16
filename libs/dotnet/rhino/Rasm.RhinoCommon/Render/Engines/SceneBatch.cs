@@ -23,7 +23,7 @@ public sealed record SceneBatch {
     public HashMap<uint, Transform> Transforms { get; init; }
     public HashMap<Guid, Light> DynamicLights { get; init; }
     public Option<RenderSettings> Settings { get; init; }
-    public HashMap<RenderEnvironment.Usage, Option<uint>> Environments { get; init; }
+    public HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments { get; init; }
     public Option<SceneSkylight> Skylight { get; init; }
     public Option<Light> Sun { get; init; }
     public HashMap<Guid, SceneChange<(Light Light, Option<uint> MaterialId)>> Lights { get; init; }
@@ -69,6 +69,9 @@ public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Trans
 }
 
 public sealed record SceneAncestor(Guid ReferenceId, Guid DefinitionId, Option<ObjectAttributes> ReferenceAttributes, Transform Transform);
+
+/// <summary>An environment as seen by the change queue. The original instance ID resolves the content and the render hash detects edits to it.</summary>
+public readonly record struct SceneEnvironment(Guid Id, uint RenderHash);
 
 public sealed record SceneGround(bool Enabled, double Altitude, bool IsShadowOnly, bool ShowUnderside, Option<uint> MaterialId, Vector2d TextureScale, Vector2d TextureOffset, double TextureRotation);
 

@@ -38,7 +38,7 @@ public sealed record TablePicker<T>(Bound<Picked<ComponentRef<T>>> Value, TimePr
         }.Ask(Some(doc))
            from chosen in IO.lift(answer.ToFin(Errors.Cancelled))
            from address in IO.lift(() => chosen.Layers.Head.ToFin(Errors.Cancelled))
-           from layer in Layers.Table.Find(doc, address)
+           from layer in address.Find(doc.Layers)
            select (layer.Id, layer.Index, layer.FullPath);
 
     private IO<(Guid Id, int Index, string Name)> ChooseLinetype(RhinoDoc doc)
@@ -108,7 +108,17 @@ public static class TablePicker {
 public static class ItemPictures {
     extension(ItemPicture) {
         public static ItemPicture Strokes(Seq<Seq<Vector2>> lines, SKSize extent, Unicolour ink)
-            => ItemPicture.Live.Of((lines, extent, ink), size => Picture(size, canvas => Stroke(canvas, size, extent, lines, ink)));
+            => ItemPicture.Live.Of((lines, extent, ink), size => Picture(size, canvas =>
+                from valid in IO.lift(() => Fault.Unless(
+                    float.IsFinite(extent.Width) && float.IsFinite(extent.Height) && extent.Width > 0 && extent.Height > 0, RhinoReason.Mismatched, extent))
+                from paint in use(() => new SKPaint { ColorF = Inked(ink), IsAntialias = true, IsStroke = true })
+                from builder in use(static () => new SKPathBuilder())
+                from built in IO.lift(() => lines.Iter(line => builder.AddPoly(line.Map(static point => new SKPoint(point.X, point.Y)).AsSpan(), close: false)))
+                from path in use(() => builder.Detach())
+                let target = SKRect.Create(size.Width, size.Height).AspectFit(extent)
+                from placed in IO.lift(() => path.Transform(SKMatrix.CreateScaleTranslation(target.Width / extent.Width, target.Height / extent.Height, target.Left, target.Top)))
+                from drawn in IO.lift(() => canvas.DrawPath(path, paint))
+                select unit));
 
         public static ItemPicture Solid(Unicolour ink) => ItemPicture.Live.Of(ink, size => Picture(size, canvas => IO.lift(() => canvas.Clear(Inked(ink)))));
     }
@@ -117,17 +127,6 @@ public static class ItemPictures {
         => (from surface in use(Calls.Of(() => SKSurface.Create(new SKImageInfo(size.Width, size.Height))))
             from drawn in draw(surface.Canvas)
             select surface.Snapshot()).Bracket();
-
-    private static IO<Unit> Stroke(SKCanvas canvas, SKSizeI size, SKSize extent, Seq<Seq<Vector2>> lines, Unicolour ink)
-        => from valid in IO.lift(() => Fault.Unless(float.IsFinite(extent.Width) && float.IsFinite(extent.Height) && extent.Width > 0 && extent.Height > 0, RhinoReason.Mismatched, extent))
-           from paint in use(() => new SKPaint { ColorF = Inked(ink), IsAntialias = true, IsStroke = true })
-           from builder in use(static () => new SKPathBuilder())
-           from built in IO.lift(() => lines.Iter(line => builder.AddPoly(line.Map(static point => new SKPoint(point.X, point.Y)).AsSpan(), close: false)))
-           from path in use(() => builder.Detach())
-           let target = SKRect.Create(size.Width, size.Height).AspectFit(extent)
-           from placed in IO.lift(() => path.Transform(SKMatrix.CreateScaleTranslation(target.Width / extent.Width, target.Height / extent.Height, target.Left, target.Top)))
-           from drawn in IO.lift(() => canvas.DrawPath(path, paint))
-           select unit;
 
     private static SKColorF Inked(Unicolour ink) => new((float)ink.Rgb.R, (float)ink.Rgb.G, (float)ink.Rgb.B, (float)ink.Alpha.A);
 }

@@ -53,34 +53,27 @@ internal sealed class StyleEnvironment(Func<ThemeKey, Fin<Unicolour>> palette, U
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(double Blur, double Alpha, Option<uint> Color, Corners Corners, double Scale), Lazy<DisplayImage.Pixels>> s_shadows = [];
 
-    internal static IO<StyleEnvironment> Of(Option<Rasm.UI.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior)
-        => prior.Filter(held => held.Choices == Chosen(theme) && held.Culture.Equals(Cultured(theme))).Match(Some: static held => IO.pure(held), None: () => Read(theme));
-
-    private static IO<StyleEnvironment> Read(Option<Rasm.UI.Styling.SolvedTheme> theme)
-        => RhinoTheme.HostPalette.Bind(palette => IO.lift(() => palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)).Map(view => new StyleEnvironment(
-            key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)),
-            view,
-            s_grounds(!ColorModifier.IsDark(view)),
-            Chosen(theme),
-            ModelAidSettings.MousePickboxRadius,
-            AppearanceSettings.DefaultFontFaceName,
-            Cultured(theme)))));
-
-    private static LanguageExt.HashSet<DisplayChoice> Chosen(Option<Rasm.UI.Styling.SolvedTheme> theme) => theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>());
-
-    private static CultureInfo Cultured(Option<Rasm.UI.Styling.SolvedTheme> theme)
-        => theme.Map(static held => held.Host.Format.Culture).IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier));
+    internal static IO<StyleEnvironment> Of(Option<Rasm.UI.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior) {
+        LanguageExt.HashSet<DisplayChoice> choices = theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>());
+        return IO.lift(() => theme.Map(static held => held.Host.Format.Culture)
+            .IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier))).Bind(culture =>
+                prior.Filter(held => held.Choices == choices && held.Culture.Equals(culture)).Match(
+                    Some: static held => IO.pure(held),
+                    None: () => from palette in RhinoTheme.HostPalette
+                                from view in IO.lift(palette.Find(RhinoTheme.ViewportBackground).ToFin(Fault.Of(RhinoReason.Missing, RhinoTheme.ViewportBackground)))
+                                select new StyleEnvironment(key => palette.Find(key).ToFin(Fault.Of(RhinoReason.Missing, key)), view,
+                                    s_grounds(!ColorModifier.IsDark(view)), choices, ModelAidSettings.MousePickboxRadius, AppearanceSettings.DefaultFontFaceName, culture)));
+    }
 
     internal static IO<Seq<((double Blur, double Alpha, Option<uint> Color, Corners Corners) Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles, StyleEnvironment environment)
-        => toSeq(styles.AsEnumerable().SelectMany(static style => style.Shadow.Map(cast => (cast.Blur, cast.Alpha, Color: environment.ShadowColor(cast), Corners: style.Corners.IfNone(default(Corners)))).AsEnumerable()).Distinct().ToArray()) switch {
+        => toSeq(styles.AsEnumerable().SelectMany(style => style.Shadow.Map(cast => (cast.Blur, cast.Alpha, Color: environment.ShadowColor(cast), Corners: style.Corners.IfNone(default(Corners)))).AsEnumerable()).Distinct().ToArray()) switch {
             { IsEmpty: true } => IO.pure(Seq<((double, double, Option<uint>, Corners), DisplayImage)>()),
             _ when environment.Choices.Contains(DisplayChoice.LessTransparency) => IO.pure(Seq<((double, double, Option<uint>, Corners), DisplayImage)>()),
             var cast => from scale in IO.lift(static () => (double)NSScreen.Screens.Max(static screen => screen.BackingScaleFactor))
                         select cast.Map(key => (key, (DisplayImage)s_shadows.GetOrAdd((key.Blur, key.Alpha, key.Color, key.Corners, scale), static held => new Lazy<DisplayImage.Pixels>(() => Blurred(held.Blur, held.Alpha, held.Color, held.Corners, held.Scale))).Value)),
         };
 
-    internal Option<uint> ShadowColor(WidgetShadow cast)
-        => cast.Color.Map(binding => Color(binding, view, 0d, opaque: false).ThrowIfFail().argb);
+    internal Option<uint> ShadowColor(WidgetShadow cast) => cast.Color.Map(binding => Color(binding, view, 0d, opaque: false).ThrowIfFail().argb);
 
     private static DisplayImage.Pixels Blurred(double blur, double alpha, Option<uint> color, Corners corners, double scale) {
         double corner = double.Max(double.Max(corners.TopLeft, corners.TopRight), double.Max(corners.BottomRight, corners.BottomLeft));
@@ -109,5 +102,4 @@ internal sealed class StyleEnvironment(Func<ThemeKey, Fin<Unicolour>> palette, U
         });
         return new DisplayImage.Pixels(pixels, new System.Drawing.Size(side, side));
     }
-
 }

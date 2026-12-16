@@ -4,6 +4,7 @@
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 #include <opennurbs_plus_meshbooleans_impl.h>
+#include <rhinoSdkMeshUtilities.h>
 
 #include <algorithm>
 #include <bit>
@@ -18,13 +19,16 @@
 #include <utility>
 #include <vector>
 
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/buffers.h"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
+#include "rhino/values/geometry.h"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/pixels.h"
 
 namespace rhino::modeling {
 
@@ -74,6 +78,18 @@ auto perform_edit(const ON_Mesh& mesh, const rhino_mesh_edit& edit) -> std::expe
                         .and_then([&] { return values::simple_array_of(edges); })
                         .and_then([&](const ON_SimpleArray<int>& welded) { return values::adopt(std::unique_ptr<ON_Geometry>{RhinoWeldMeshEdges(mesh, welded)}); });
                 });
+            },
+            [&](magic_enum::enum_constant<rhino_mesh_edit_kind_unweld_vertices>) {
+                const auto& unweld = data.unweld;
+                return values::elements_of(unweld.vertices, unweld.count)
+                    .and_then([&](std::span<const std::int32_t> vertices) {
+                        return values::require(!vertices.empty(), values::Rhino_error::declined)
+                            .and_then([&] {
+                                return values::require(std::ranges::all_of(vertices, std::bind_back(inside, mesh.Topology().TopVertexCount())), values::Rhino_error::out_of_range);
+                            })
+                            .and_then([&] { return values::simple_array_of(vertices); });
+                    })
+                    .and_then([&](ON_SimpleArray<int> vertices) { return values::adopt(std::unique_ptr<ON_Geometry>{RhinoUnWeldMeshVertexes(mesh, std::move(vertices), unweld.modifies_normals)}); });
             },
             [&](magic_enum::enum_constant<rhino_mesh_edit_kind_fill_attributes>) {
                 const auto& fill = data.fill;

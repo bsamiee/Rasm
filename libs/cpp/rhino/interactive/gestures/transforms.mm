@@ -31,13 +31,14 @@
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/callbacks.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/geometry.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
-#include "rhino/values/retirement.hpp"
+#include "rhino/values/identities.h"
 
 namespace rhino::interactive::gestures {
 
@@ -150,8 +151,16 @@ auto Defined_drag::run(Subject& subject, std::uint32_t document, std::optional<c
     });
 }
 
+constinit thread_local const Defined_drag* Defined_drag::active_{};
+
+auto Defined_drag::elevator_of(const CRhinoGetPoint& getter) -> std::optional<ON_Line> {
+    ON_Line line;
+    return active_ == &getter && active_->InElevatorMode(line) && line.IsValid() ? std::optional{line} : std::nullopt;
+}
+
 auto Defined_drag::get() -> std::expected<Drag_result, values::Rhino_error> {
     const values::Protected_region region;
+    const boost::scope::scope_exit restore{[prior = std::exchange(active_, this)] noexcept { active_ = prior; }};
     const bool feedback = ObjectList().DisplayFeedbackEnabled();
     show_feedback(true);
     const boost::scope::scope_exit stopped{[this, feedback] noexcept {

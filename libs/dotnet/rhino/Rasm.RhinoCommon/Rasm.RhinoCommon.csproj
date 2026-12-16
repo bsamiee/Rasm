@@ -17,8 +17,9 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Compiler">
-        <PackageReference Include="Krafs.Publicizer" PrivateAssets="all" />
+        <PackageReference Include="Krafs.Publicizer" PrivateAssets="all" ExcludeAssets="contentFiles" />
         <PackageReference Include="PolySharp" PrivateAssets="all" />
+        <PackageReference Include="UltimateOrb.Private.IgnoresAccessChecksTo" PrivateAssets="compile" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK">

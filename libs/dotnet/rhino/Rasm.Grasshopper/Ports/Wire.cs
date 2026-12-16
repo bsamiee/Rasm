@@ -50,8 +50,7 @@ public abstract record Wire {
             .Find(row => string.Equals(Keyed(row.Parameter), name, StringComparison.Ordinal));
     }
 
-    internal static bool Repeats(Name candidate, Name key)
-        => candidate.IsIndexed && string.Equals(candidate.Label, key.Label, StringComparison.Ordinal);
+    internal static bool Repeats(Name candidate, Name key) => candidate.IsIndexed && string.Equals(candidate.Label, key.Label, StringComparison.Ordinal);
 }
 
 public sealed record Wire<T> : Wire where T : notnull {
@@ -78,11 +77,13 @@ public sealed record Wire<T> : Wire where T : notnull {
         => (Source.Map(source => Try.lift(() => source(port)).Run())
             || Carrier.Map(carrier => carrier.Create(port))
             || TypeDefinition.Constructed<T>(port.Nomen, port.Access))
-            .IfNone(() =>
-                from type in Conversions.Required(GrasshopperIO.IO.ResolveType(ObjectProxies.StandardParameterIoId(typeof(T))), subject: typeof(T))
-                from made in Try.lift(() => Activator.CreateInstance(type, port.Nomen, port.Access)).Run()
-                from parameter in Conversions.Cast<AbstractParameter>(made, type)
-                select parameter)
+            .IfNone(() => Try.lift(() => ObjectProxies.TryEmit<AbstractParameter>(ObjectProxies.StandardParameterIoId(typeof(T)))).Run()
+                .Bind(held => Conversions.Required(held, subject: typeof(T)))
+                .Map(parameter => {
+                    parameter.ModifyNameAndInfo(port.Nomen.Name, port.Nomen.Info);
+                    parameter.OverrideAccess(port.Access);
+                    return parameter;
+                }))
             .Map(parameter => {
                 Optional(parameter as IParameter<T>).Iter(typed => {
                     Presets.Iter(preset => typed.Presets.Add(preset));
@@ -96,14 +97,12 @@ public sealed record Wire<T> : Wire where T : notnull {
     internal override Fin<object?> Read(Solving at, int index, Port port)
         => port.Access switch {
             Access.Item when at.Access.GetIPear(index, out IPear pear) && pear is not null =>
-                Decode(at, pear.Item).Map(object? (item) => Garden.Pear(item, pear.Meta)),
-            Access.Item when port.Requirement is Requirement.MayBeMissing => Fin.Succ<object?>(null),
+                Decoded(at, pear).Map(static object? (item) => item),
+            Access.Item when port.Requirement is Requirement.MayBeMissing => Fin.Succ<object?>(value: null),
             Access.Item => Fault.Of(RhinoReason.Missing, at.Access.NameIn(index)),
             Access.Twig when at.Access.GetITwig(index, out ITwig twig) && twig is not null =>
                 twig is Twig<T> native && Carrier.IsNone ? native : toSeq(twig.Pears)
-                    .Traverse(held => held is null
-                        ? Fin.Succ<Pear<T>?>(null)
-                        : Decode(at, held.Item).Map(item => (Pear<T>?)Garden.Pear(item, held.Meta)))
+                    .Traverse(held => Decoded(at, held))
                     .As().Map(static object? (pears) => Garden.TwigFromPears(pears)),
             Access.Twig => Garden.TwigEmpty<T>(),
             Access.Tree when at.Access.GetITree(index, out ITree tree) && tree is not null =>
@@ -111,6 +110,9 @@ public sealed record Wire<T> : Wire where T : notnull {
                     item => Decode(at, item).ThrowIfFail(), nullReplacement: null, at.Token)).Run(),
             Access.Tree => Garden.TreeEmpty<T>(),
         };
+
+    private Fin<Pear<T>?> Decoded(Solving at, IPear? pear)
+        => pear is null ? Fin.Succ<Pear<T>?>(value: null) : Decode(at, pear.Item).Map(Pear<T>? (item) => Garden.Pear(item, pear.Meta));
 
     internal override Fin<Unit> Write(Solving at, int index, Port port, object? value)
         => value switch {
@@ -130,7 +132,7 @@ public sealed record Wire<T> : Wire where T : notnull {
 
     private Fin<Unit> Twigs(Solving at, int index, Seq<Pear<T>?> pears)
         => pears.Traverse(pear => pear is null
-                ? Fin.Succ<IPear?>(null)
+                ? Fin.Succ<IPear?>(value: null)
                 : Encode(at, pear.Item).Map(item => (IPear?)Garden.IPear(item, pear.Meta)))
             .As().Map(items => fun(() => at.Access.SetTwig(index, Garden.ITwigFromPears(items)))());
 }

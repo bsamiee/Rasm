@@ -16,9 +16,10 @@
 #include <vector>
 
 #include "catch2/string_makers.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -55,8 +56,7 @@ TEST_CASE("A refused element stops ordered decoding before any later side effect
     std::vector<int> seen;
     const auto decoded = rhino::values::traverse(std::views::indices(stop + 2), [&](int index) -> std::expected<int, rhino::values::Rhino_error> {
         seen.push_back(index);
-        return index < stop ? std::expected<int, rhino::values::Rhino_error>{index}
-                            : std::unexpected{index == stop ? rhino::values::Rhino_error::missing : rhino::values::Rhino_error::invalid};
+        return index < stop ? std::expected<int, rhino::values::Rhino_error>{index} : std::unexpected{index == stop ? rhino::values::Rhino_error::missing : rhino::values::Rhino_error::invalid};
     });
     CHECK(decoded == std::unexpected{rhino::values::Rhino_error::missing});
     CHECK_THAT(seen, Catch::Matchers::RangeEquals(std::views::indices(stop + 1)));

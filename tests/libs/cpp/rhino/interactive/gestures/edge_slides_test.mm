@@ -16,7 +16,7 @@
 #include "catch2/tolerance.hpp"
 #include "rhino/interactive/gestures/inputs.h"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
 
 namespace {
 

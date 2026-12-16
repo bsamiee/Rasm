@@ -50,25 +50,25 @@ public sealed record ObjectResponses<TState> where TState : notnull {
     public Option<Func<TState, Fidelity, IO<RhinoObject>>> Replaced { get; init; }
 }
 
-public closed record Residence {
-    public sealed record Overlay : Residence {
+public closed record WidgetHost {
+    public sealed record Overlay : WidgetHost {
         public Option<RhinoDoc> Document { get; init; }
         public ViewScope View { get; init; } = new ViewScope.Every();
         public Option<Guid> Owner { get; init; }
         public Option<Func<RhinoView, bool>> Viewports { get; init; }
     }
 
-    public sealed record DocumentObject(RhinoDoc Document, ObjectName Name) : Residence {
+    public sealed record DocumentObject(RhinoDoc Document, ObjectName Name) : WidgetHost {
         public Seq<Guid> Associated { get; init; }
         public bool MovesWithAssociated { get; init; }
         public Option<ObjectAttributes> Attributes { get; init; }
     }
 
-    public sealed record Unselectable(RhinoDoc Document, ObjectName Name) : Residence;
+    public sealed record Unselectable(RhinoDoc Document, ObjectName Name) : WidgetHost;
 
-    public sealed record Grips(RhinoDoc Document, Guid Object) : Residence;
+    public sealed record Grips(RhinoDoc Document, Guid Object) : WidgetHost;
 
-    public sealed record Drawn(RhinoDoc Document) : Residence;
+    public sealed record Drawn(RhinoDoc Document) : WidgetHost;
 
     // --- [DOCUMENTS]
 

@@ -26,7 +26,6 @@
 #include "rhino/interactive/scene/formats.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/screens.hpp"
-#include "rhino/values/records.h"
 #include "rhino/values/registrations.hpp"
 
 namespace rhino::interactive::scene {

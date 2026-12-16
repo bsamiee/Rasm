@@ -6,17 +6,17 @@ project(rasm-rhino-values-tests LANGUAGES CXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_executable(rasm-rhino-status-tests decoding_test.cpp)
+add_executable(rasm-rhino-status-tests arguments_test.cpp)
 target_link_libraries(rasm-rhino-status-tests PRIVATE rasm-rhino-abi magic_enum::magic_enum)
 catch2_suite(rasm-rhino-status-tests)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     enable_language(OBJCXX)
-    add_executable(rasm-rhino-boundary-tests boundary_test.mm retirement_test.mm)
+    add_executable(rasm-rhino-boundary-tests boundary_test.mm callbacks_test.mm)
     if(TARGET rasm-rhino-values)
         target_sources(rasm-rhino-boundary-tests PRIVATE $<TARGET_OBJECTS:rasm-rhino-values>)
     else()
-        target_sources(rasm-rhino-boundary-tests PRIVATE "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/values/retirement.mm")
+        target_sources(rasm-rhino-boundary-tests PRIVATE "${CMAKE_SOURCE_DIR}/libs/cpp/rhino/values/callbacks.mm")
     endif()
     set_target_properties(rasm-rhino-boundary-tests PROPERTIES LINKER_LANGUAGE OBJCXX)
     target_link_libraries(rasm-rhino-boundary-tests PRIVATE rasm-rhino-abi magic_enum::magic_enum)

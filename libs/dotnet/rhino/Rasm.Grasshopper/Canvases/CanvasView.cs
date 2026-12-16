@@ -51,29 +51,29 @@ public closed record CanvasView {
            from document in IO.lift(() => Conversions.Required(owner.Document, subject: owner.Nomen.Name))
            from matched in IO.lift(Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity))
            from shown in IO.lift(() => {
-               (T Value, Option<Applied> Applied, T Beneath) last = (current, None, current);
+               Atom<(T Value, Option<Applied> Applied, T Beneath)> state = Atom((current, Option<Applied>.None, current));
                Pear<T> initial = Garden.Pear(current);
-               IO<Applied> Apply(T value) => IO.lift(() => edits(value)).Bind(changes => DocumentEdit.Apply(document, ("Edit", owner.Nomen.Name), changes));
-               IO<Unit> Change(T value) =>
-                   from attached in IO.lift(() => Fault.Unless(ReferenceEquals(document, owner.Document), RhinoReason.Mismatched, owner.InstanceId))
-                   let held = last
-                   from withdrawn in held.Applied.Map(static applied => applied.Withdraw).IfNone(IO.pure(value: false))
-                   let prior = withdrawn ? held.Beneath : held.Value
-                   from reset in when(withdrawn, IO.lift(() => last = (prior, None, prior)).Map(unit)).As()
-                   from applied in (assistant.Same(prior, value)
-                       ? IO.pure(Option<Applied>.None)
-                       : Apply(value).Map(static record => Some(record))
-                           .Catch(IO<Option<Applied>> (Error error) => when(withdrawn, Apply(held.Value)
-                               .Bind(restored => IO.lift(() => last = (held.Value, Some(restored), prior))).Map(unit)).As()
-                               .MapFail(failed => Error.Many(error, failed))
-                               .Bind(_ => IO.fail<Option<Applied>>(error))).As())
-                   from kept in IO.lift(() => last = (value, applied, prior))
-                   select unit;
+               IO<Option<Applied>> Record(T value, T basis)
+                   => assistant.Same(basis, value) ? IO.pure(Option<Applied>.None)
+                       : IO.lift(() => edits(value)).Bind(changes => DocumentEdit.Apply(document, ("Edit", owner.Nomen.Name), changes)).Map(static applied => Some(applied));
+               IO<Unit> Change(T value)
+                   => from attached in IO.lift(() => Fault.Unless(ReferenceEquals(document, owner.Document), RhinoReason.Mismatched, owner.InstanceId))
+                      from held in state.ValueIO
+                      from withdrawn in held.Applied.Map(static applied => applied.Withdraw).IfNone(IO.pure(value: false))
+                      let basis = withdrawn ? held.Beneath : held.Value
+                      from changed in Record(value, basis).Try().runFin.As()
+                      from restored in (withdrawn && changed.IsFail ? Record(held.Value, basis) : IO.pure(held.Applied)).Try().runFin.As()
+                      let next = changed.Match(
+                          Succ: applied => (value, applied, basis),
+                          Fail: _ => restored.Match(Succ: applied => (held.Value, applied, held.Beneath), Fail: _ => (basis, Option<Applied>.None, basis)))
+                      from kept in state.SwapIO(_ => next)
+                      from result in IO.lift((changed, restored).Apply(static (_, _) => unit).As())
+                      select unit;
                IResult Accept(string text)
                    => Session.Run(
                        from active in IO.lift(() => Fault.Unless(ReferenceEquals(document, canvas.Document), RhinoReason.Mismatched, document.Identity))
                        from parsed in IO.lift(() => assistant.Parse(null, text, initial))
-                       from updated in (parsed.Success && !assistant.Same(parsed.Value, last.Value) ? Change(parsed.Value) : unitIO)
+                       from updated in parsed.Success && !assistant.Same(parsed.Value, state.Value.Value) ? Change(parsed.Value) : unitIO
                        select parsed).IfFail(error => Result<T>.Fail(error.Message, text));
                canvas.ShowInlineEditor(frame, assistant.Format(current), Accept, () => ignore(Session.Run(Change(current))));
            })

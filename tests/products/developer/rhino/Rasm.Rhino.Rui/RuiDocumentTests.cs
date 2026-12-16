@@ -53,8 +53,8 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
     // --- [PUBLICATION]
 
     [Fact]
-    public async Task ARefusedOrUnloadablePlugInLeavesThePreviousToolbarIntact()
-        => await Assert.AllAsync(Seq<(string Assembly, RuiReason Reason)>(("PlotMaC.dll", RuiReason.Ignored), ("Plot.dll", RuiReason.Unloadable)), async row => {
+    public Task ARefusedOrUnloadablePlugInLeavesThePreviousToolbarIntact()
+        => Assert.AllAsync(Seq<(string Assembly, RuiReason Reason)>(("PlotMaC.dll", RuiReason.Ignored), ("Plot.dll", RuiReason.Unloadable)), async row => {
             DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
             string path = Path.Join(folder.FullName, "Plot.rui");
             const string Published = "<RhinoUI><tool_bars/></RhinoUI>";
@@ -75,7 +75,8 @@ public sealed class RuiDocumentTests(Fixtures fixtures) {
         await File.WriteAllTextAsync(obsolete, "<RhinoUI/>", TestContext.Current.CancellationToken);
         await File.WriteAllTextAsync(neighbor, "<RhinoUI/>", TestContext.Current.CancellationToken);
 
-        await RuiDocument.Write(FilePath.From(typeof(Fixtures).Assembly.Location).ThrowIfFail(), FilePath.From(obsolete).ThrowIfFail()).RunAsync(TestContext.Current.CancellationToken);
+        await RuiDocument.Write(FilePath.From(typeof(Fixtures).Assembly.Location).ThrowIfFail(), FilePath.From(obsolete).ThrowIfFail())
+            .RunAsync(TestContext.Current.CancellationToken);
 
         Assert.Equal(neighbor, Assert.Single(Directory.EnumerateFiles(folder.FullName)));
     }

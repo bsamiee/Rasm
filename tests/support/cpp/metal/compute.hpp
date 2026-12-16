@@ -177,7 +177,6 @@ struct Commit_timing {
 };
 
 struct Residency_metrics {
-    double residency_ns;
     NSUInteger residency_bytes;
     NSUInteger resource_bytes;
     NSUInteger allocation_count;
@@ -210,19 +209,24 @@ auto collected(Outcomes outcomes) -> std::expected<std::vector<typename Outcome:
 
 template <typename Scalar>
 consteval auto scalar_type() -> MTLDataType {
-    constexpr std::array scalars{
-        std::pair{std::same_as<Scalar, bool>, MTLDataTypeBool},
-        std::pair{std::same_as<Scalar, std::int8_t>, MTLDataTypeChar},
-        std::pair{std::same_as<Scalar, std::uint8_t>, MTLDataTypeUChar},
-        std::pair{std::same_as<Scalar, std::int16_t>, MTLDataTypeShort},
-        std::pair{std::same_as<Scalar, std::uint16_t>, MTLDataTypeUShort},
-        std::pair{std::same_as<Scalar, std::int32_t>, MTLDataTypeInt},
-        std::pair{std::same_as<Scalar, std::uint32_t>, MTLDataTypeUInt},
-        std::pair{std::same_as<Scalar, _Float16>, MTLDataTypeHalf},
-        std::pair{std::same_as<Scalar, float>, MTLDataTypeFloat}
+    struct Scalar_row {
+        bool match;
+        MTLDataType type;
     };
-    const auto match = std::ranges::find(scalars, true, [](const auto& entry) { return entry.first; });
-    return match != scalars.end() ? match->second : MTLDataTypeNone;
+
+    constexpr std::array scalars{
+        Scalar_row{.match = std::same_as<Scalar, bool>, .type = MTLDataTypeBool},
+        Scalar_row{.match = std::same_as<Scalar, std::int8_t>, .type = MTLDataTypeChar},
+        Scalar_row{.match = std::same_as<Scalar, std::uint8_t>, .type = MTLDataTypeUChar},
+        Scalar_row{.match = std::same_as<Scalar, std::int16_t>, .type = MTLDataTypeShort},
+        Scalar_row{.match = std::same_as<Scalar, std::uint16_t>, .type = MTLDataTypeUShort},
+        Scalar_row{.match = std::same_as<Scalar, std::int32_t>, .type = MTLDataTypeInt},
+        Scalar_row{.match = std::same_as<Scalar, std::uint32_t>, .type = MTLDataTypeUInt},
+        Scalar_row{.match = std::same_as<Scalar, _Float16>, .type = MTLDataTypeHalf},
+        Scalar_row{.match = std::same_as<Scalar, float>, .type = MTLDataTypeFloat}
+    };
+    const auto match = std::ranges::find(scalars, true, &Scalar_row::match);
+    return match != scalars.end() ? match->type : MTLDataTypeNone;
 }
 
 auto ns_string(std::string_view text) -> NSString* _Nonnull;
@@ -319,9 +323,7 @@ public:
     auto buffer(NSUInteger length) const -> std::expected<id<MTLBuffer>, Compute_error>;
     auto texture(MTLSize extent, MTLPixelFormat format, MTLTextureUsage usage, std::span<const std::byte> initial = {}, Texture_layout layout = {}) const
         -> std::expected<id<MTLTexture>, Compute_error>;
-    auto residency_scope(std::span<const std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>> frames,
-        const std::function<std::chrono::steady_clock::time_point()>& clock = std::chrono::steady_clock::now) const
-        -> std::expected<Residency_scope, Compute_error>;
+    auto residency_scope(std::span<const std::vector<std::variant<Kernel, Fill, Copy, Compiled_render>>> frames) const -> std::expected<Residency_scope, Compute_error>;
 
     // --- [SUBMISSION]
 
@@ -369,7 +371,6 @@ private:
     struct State;
 
     auto library() const noexcept -> id<MTLLibrary> _Nonnull;
-    auto library_path() const noexcept -> const std::filesystem::path&;
 
     struct Footprint {
         NSUInteger row_bytes;

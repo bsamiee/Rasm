@@ -18,7 +18,7 @@ namespace Rasm.Grasshopper.Documents;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum Isolation { None = 0, Pins = 1, Inputs = 2, Outputs = 4 }
+public enum Isolation { None = 0, Pins = 1, Inputs = 1 << 1, Outputs = 1 << 2 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -95,10 +95,14 @@ public closed record ObjectChange {
         return this switch {
             Removed => Fault.Unless(methods.DeleteObjects([.. objects], wires: null, actions) == objects.Count, RhinoReason.Declined, objects),
             Cleared => ignore(methods.DeleteObjectData([.. objects], actions)),
-            Activity { Value: ObjectActivity.Enabled } => ignore(methods.EnableObjects([.. objects], actions)),
-            Activity { Value: ObjectActivity.Disabled } => ignore(methods.DisableObjects([.. objects], actions)),
-            Display { Value: ObjectDisplay.Visible } => ignore(methods.ShowObjects([.. objects], actions)),
-            Display { Value: ObjectDisplay.Hidden } => ignore(methods.HideObjects([.. objects], actions)),
+            Activity { Value: var activity } => activity switch {
+                ObjectActivity.Enabled => ignore(methods.EnableObjects([.. objects], actions)),
+                ObjectActivity.Disabled => ignore(methods.DisableObjects([.. objects], actions)),
+            },
+            Display { Value: var display } => display switch {
+                ObjectDisplay.Visible => ignore(methods.ShowObjects([.. objects], actions)),
+                ObjectDisplay.Hidden => ignore(methods.HideObjects([.. objects], actions)),
+            },
             Toggled => ignore(methods.ToggleDisplayObjects([.. objects], actions)),
             Isolated { Connections: var links } => Isolate(methods, objects, links, actions),
             Coloured { Value: var colour } => ignore(methods.SetColourOverrideObjects([.. objects], colour.ValueUnsafe(), actions)),
@@ -158,7 +162,8 @@ internal sealed class GestureAction : ObjectAction {
         writer.Storable(nameof(Inner), Inner);
     }
 
-    public override bool Extends(Grasshopper2.Undo.Action action) => action is GestureAction { Gesture: var gesture, Inner: var inner } && gesture == Gesture && Inner.Extends(inner);
+    public override bool Extends(Grasshopper2.Undo.Action action)
+        => action is GestureAction { Gesture: var gesture, Inner: var inner } && gesture == Gesture && Inner.Extends(inner);
 
     protected override void PrepareUndoInternal(Document doc, IDocumentObject obj) => _ = Inner.PrepareUndo(doc) ? unit : throw UndoException.CannotUndo;
 

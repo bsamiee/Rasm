@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Data.Files;
@@ -50,6 +49,8 @@ public sealed record EffectRun(Rectangle Region, Guid Showing, RenderChannel Out
     public PostEffectHistograms Histograms { get; init; }
     public bool Rendering { get; init; }
 }
+
+public sealed record FrameAdjustment(float Gamma, Dithering.Methods Dither);
 
 public closed record FrameSave {
     public sealed record Image(FileExtension Extension, bool Alpha = false, Option<Guid> Renderer = default) : FrameSave;
@@ -125,36 +126,34 @@ public sealed class RenderFrame : IRenderedFrame {
             .Bind(static row => row.Document.Map(static doc => IO.pure(doc)).IfNone(() => RenderSession.Find(row.SessionId)
                 .Bind(found => IO.lift(found.Bind(static held => held.Document).ToFin(Fault.Of(RhinoReason.Unavailable, row.SessionId))))));
 
-    [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
-    private static extern RenderWindow.ImageAdjust AdjustmentOf(float gamma, Dithering.Methods dither);
-
-    public IO<RenderWindow.ImageAdjust> Adjustment
+    public IO<FrameAdjustment> Adjustment
         => Document.Bind(static doc => RenderSettingsSource.Read(doc, static scope =>
             from workflow in use(() => scope.Settings.LinearWorkflow)
             from dithering in use(() => scope.Settings.Dithering)
             select Current(workflow, dithering))).OnMainThread;
 
-    public IO<Unit> Adjust(params Seq<Step<RenderWindow.ImageAdjust>> steps) {
+    public IO<Unit> Adjust(params Seq<Step<FrameAdjustment>> steps) {
         return Document.Bind(doc => RenderSettingsSource.Edit(doc, Step.Write<RenderSettings>(Apply))).OnMainThread;
 
         IO<Unit> Apply(RenderSettings settings)
             => (from workflow in use(() => settings.LinearWorkflow)
                 from dithering in use(() => settings.Dithering)
-                from next in EditStage.InPlace<RenderWindow.ImageAdjust>().Apply(Current(workflow, dithering), steps)
+                from next in EditStage.InPlace<FrameAdjustment>().Apply(Current(workflow, dithering), steps)
                 from valid in IO.lift(Fault.Unless(next.Gamma is > 0f and < float.PositiveInfinity && Enum.IsDefined(next.Dither), RhinoReason.OutOfRange, next))
                 from written in IO.lift(() => {
                     if (workflow.PostProcessGamma != next.Gamma) {
                         workflow.PostProcessGamma = next.Gamma;
                         workflow.PostProcessGammaOn = true;
                     }
-                    dithering.Enabled = next.Dither != Dithering.Methods.None;
+
+                    dithering.Enabled = next.Dither is not Dithering.Methods.None;
                     if (dithering.Enabled) dithering.Method = next.Dither;
                 })
                 select unit).Bracket();
     }
 
-    private static RenderWindow.ImageAdjust Current(LinearWorkflow workflow, Dithering dithering)
-        => AdjustmentOf(workflow.PostProcessGamma, dithering.Enabled ? dithering.Method : Dithering.Methods.None);
+    private static FrameAdjustment Current(LinearWorkflow workflow, Dithering dithering)
+        => new(workflow.PostProcessGamma, dithering.Enabled ? dithering.Method : Dithering.Methods.None);
 
     public IO<Unit> Rendering(bool on) => Use((window, _) => Try.lift(fun(() => window.SetIsRendering(on))).Run());
 
@@ -172,7 +171,7 @@ public sealed class RenderFrame : IRenderedFrame {
             from added in Calls.Each(missing.Filter(channel => wired.IsNone || !IsWire(channel)), (channel, index) => Added(window, channel, index))
             select unit).OnMainThread;
 
-    public unsafe IO<Unit> Show(RenderChannel channel)
+    public IO<Unit> Show(RenderChannel channel)
         => Use((window, _) => Native.Value<byte>(channel, _ => HostNative.rhino_render_window_channel_show(window.SessionId, channel.Id), window).Map(static _ => unit))
             .OnMainThread;
 
@@ -253,7 +252,7 @@ public sealed class RenderFrame : IRenderedFrame {
         return answer;
     }
 
-    private static unsafe Fin<Unit> Added(RenderWindow window, RenderChannel channel, int index)
+    private static Fin<Unit> Added(RenderWindow window, RenderChannel channel, int index)
         => channel switch {
             RenderChannel.Standard { Channel: var standard } => Fault.Unless(window.AddChannel(standard), RhinoReason.Declined, channel, index),
             RenderChannel.Custom custom => Fault.Unless(custom.PixelSize > 0, RhinoReason.OutOfRange, custom, index)
@@ -287,11 +286,11 @@ public sealed class RenderFrame : IRenderedFrame {
         return (least, most);
     }
 
-    private static unsafe rhino_channel_source Source(RenderWindow window, RenderChannel.Custom channel)
+    private static rhino_channel_source Source(RenderWindow window, RenderChannel.Custom channel)
         => new() { session = window.SessionId, channel = channel.Id, kind = rhino_channel_source_kind.window };
 
-    private static unsafe IO<Unit> Destroy(Guid session)
-        => IO.lift(() => Native.Value<byte>(session, _ => HostNative.rhino_render_window_destroy(session)).Map(static _ => unit));
+    private static IO<Unit> Destroy(Guid session)
+        => unitIO.Bind(_ => Native.Available ? IO.lift(() => HostNative.rhino_render_window_destroy(session)) : IO.fail<Unit>(Native.Unavailable));
 
     private static unsafe rhino_status Created(RhinoDoc doc, ViewInfo view, Size pixels, Guid* session) {
         rhino_render_view held = Viewed(view);

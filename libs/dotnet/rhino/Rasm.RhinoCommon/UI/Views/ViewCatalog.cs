@@ -30,15 +30,15 @@ public sealed record ViewCatalog(PlugInDefinition Definition, Seq<HostView> Rows
     public static IO<Unit> ResetMessageBoxes
         => Loaded<HostView.Dialog>().Bind(static dialogs => dialogs.Choose(static dialog => dialog.Suppression).MapM(static shows => shows.Write(value: true))).Map(static _ => unit);
 
-    private Seq<T> Listed<T>() where T : HostView
-        => toSeq(Rows.OfType<T>()).Filter(static view => view.Presentation.Platforms.IsCurrent).Strict();
+    private Seq<T> Listed<T>() where T : HostView => toSeq(Rows.OfType<T>()).Filter(static view => view.Presentation.Platforms.IsCurrent).Strict();
 
     private static IO<Seq<T>> Loaded<T>() where T : HostView => IO.lift(static () => Current.Map(static catalog => catalog.Listed<T>()));
 
     private static Seq<HostView> Tree(HostView view)
         => view switch {
             HostView.Page page => Seq(view) + page.SubPages.Bind(Tree),
-            _ => [view],
+            HostView.Panel or HostView.Window or HostView.Dialog or HostView.Popover or HostView.Section
+                or HostView.PropertiesPage or HostView.Tab or HostView.Pane or HostView.ContentSection => [view],
         };
 
     private IO<Unit> Registered

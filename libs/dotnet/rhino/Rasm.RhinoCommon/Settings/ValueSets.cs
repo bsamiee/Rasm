@@ -33,8 +33,7 @@ public sealed record ValueSet(HashMap<EntryKey, string> Entries) {
     public static ValueSet Fields<T>(string owner, T record, Seq<string> prefix = default)
         => Keyed(owner.Cons(prefix), JsonSerializer.SerializeToNode(record, DictionaryCodec.Options));
 
-    public Fin<T> Recalled<T>(string owner, T current, Seq<string> prefix = default)
-        => Overlay<T>(owner, prefix).Bind(recall => recall(current));
+    public Fin<T> Recalled<T>(string owner, T current, Seq<string> prefix = default) => Overlay<T>(owner, prefix).Bind(recall => recall(current));
 
     internal Fin<Func<T, Fin<T>>> Overlay<T>(string owner, Seq<string> prefix = default) {
         Seq<(Seq<string> Path, string Text)> rows = toSeq(Entries.AsIterable())
@@ -189,7 +188,7 @@ public sealed record ValueBinding(ValueSet Defaults, IO<ValueSet> Capture, Func<
             => pairs.Find(pair => ReferenceEquals(value, pair.First)).Map(static pair => pair.Second).Match(
                 Some: static Fin<T> (prior) => prior,
                 None: () => pairs.Filter(pair => Same(value, pair.First)).Map(static pair => pair.Second).Distinct() switch {
-                    [var prior] => Fin.Succ(prior),
+                    [var prior] => prior,
                     _ => Fault.Of(RhinoReason.Mismatched, owner),
                 });
     }

@@ -21,7 +21,7 @@ public closed record ReadoutRun {
 }
 
 public sealed record Readout(params Seq<ReadoutRun> Runs) {
-    private static readonly ReadoutFormat s_length = Scale.Length.Dimension;
+    private static readonly ReadoutFormat s_length = Scale.Length.Notation;
 
     public static Readout Of(ReadoutText text) => new(text.Runs);
 
@@ -40,7 +40,7 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
 
 [InterpolatedStringHandler]
 public ref struct ReadoutText {
-    private static readonly ReadoutFormat s_plain = Scale.Free.Dimension;
+    private static readonly ReadoutFormat s_plain = Scale.Free.Notation;
     private static readonly ReadoutRun s_comma = new ReadoutRun.Text(", ");
 
     public ReadoutText(int _, int __) : this() { }
@@ -70,15 +70,16 @@ public ref struct ReadoutText {
 }
 
 public closed record ReadoutFormat {
-    public sealed record Measured(Rasm.UI.Editing.Quantities.Dimension Dimension) : ReadoutFormat;
+    public sealed record Measured(Notation Notation) : ReadoutFormat;
 
     public sealed record Split(params Seq<SplitPiece> Pieces) : ReadoutFormat;
 
     public sealed record Named(Seq<string> Labels) : ReadoutFormat;
 
-    public static implicit operator ReadoutFormat(Rasm.UI.Editing.Quantities.Dimension dimension) => new Measured(dimension);
+    public static implicit operator ReadoutFormat(Notation notation) => new Measured(notation);
 
-    internal static Seq<SplitPiece> Clock { get; } = [new SplitPiece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"), new SplitPiece(NodaTime.Duration.FromHours(1).TotalMinutes, ":")];
+    internal static Seq<SplitPiece> Clock { get; } = [new SplitPiece(NodaTime.Duration.FromMinutes(1).TotalSeconds, ":"),
+        new SplitPiece(NodaTime.Duration.FromHours(1).TotalMinutes, ":")];
 }
 
 public sealed record SplitPiece {

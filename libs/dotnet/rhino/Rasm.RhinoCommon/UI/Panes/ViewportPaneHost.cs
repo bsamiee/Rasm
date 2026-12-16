@@ -6,7 +6,6 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Depth;
-using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Eto;
 using Rasm.UI.Eto.Panes;
@@ -87,7 +86,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     [SupportedOSPlatform("macos")]
     private static bool Accepts(rhino_input_state_flags state, NSEventModifierMask modifiers, char key) {
-        bool plain = (modifiers & ~NSEventModifierMask.ShiftKeyMask) == 0 && !char.IsControl(key) && key < (char)NSFunctionKey.UpArrow;
+        bool plain = modifiers is default(NSEventModifierMask) or NSEventModifierMask.ShiftKeyMask && !char.IsControl(key) && key < (char)NSFunctionKey.UpArrow;
         bool entry = char.IsDigit(key) || key is '-' or '+' or '.' or '(' or '\t' or '\u0019' or '\r' or '\u0003'
             || (NSFunctionKey)key is NSFunctionKey.UpArrow or NSFunctionKey.DownArrow or NSFunctionKey.LeftArrow or NSFunctionKey.RightArrow;
         return !state.HasFlag(rhino_input_state_flags.overlay_entering)

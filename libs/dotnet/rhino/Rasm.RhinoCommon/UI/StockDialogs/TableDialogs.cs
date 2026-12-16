@@ -16,28 +16,25 @@ public sealed record LayerDialog(LocalizeStringPair Title, RhinoDoc Document) : 
     public bool OffersNewLayer { get; init; } = true;
     public Option<bool> SetsCurrent { get; init; }
 
-    internal override IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => Several ? Multiple() : Single();
+    internal override IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box) => Several ? Multiple() : Single();
 
     private IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Multiple()
-        => from indices in Initial.MapM(layer => Layers.Table.Find(Document, layer).Map(static found => found.Index))
-           from picked in StockDialog.Answered(() => Dialogs.ShowSelectMultipleLayersDialog(indices, Title.Local, OffersNewLayer, out int[] selected)
-               ? Some((toSeq(selected).Map<ComponentRef<Layer>>(static index => new ComponentRef<Layer>.ByIndex(index)).Strict(), false))
-               : None)
-           select picked;
+        => Initial.MapM(layer => Layers.Table.Find(Document, layer).Map(static found => found.Index)).Bind(indices =>
+            StockDialog.Answered(() => Dialogs.ShowSelectMultipleLayersDialog(indices, Title.Local, OffersNewLayer, out int[] selected)
+                ? Some((toSeq(selected).Map<ComponentRef<Layer>>(static index => new ComponentRef<Layer>.ByIndex(index)).Strict(), false))
+                : None));
 
     private IO<(Seq<ComponentRef<Layer>> Layers, bool MadeCurrent)> Single()
-        => from start in Initial.Head.Match(
+        => Initial.Head.Match(
                Some: layer => Layers.Table.Find(Document, layer).Map(static found => found.Index),
                None: () => IO.lift(() => Document.Layers.CurrentLayerIndex))
-           from picked in StockDialog.Answered(() => {
+           .Bind(start => StockDialog.Answered(() => {
                int index = start;
                bool current = SetsCurrent.IfNone(noneValue: false);
                return Dialogs.ShowSelectLayerDialog(ref index, Title.Local, OffersNewLayer, SetsCurrent.IsSome, ref current)
                    ? Some((Seq<ComponentRef<Layer>>(new ComponentRef<Layer>.ByIndex(index)), current))
                    : None;
-           })
-           select picked;
+           }));
 }
 
 public sealed record LayerMaterialDialog(LocalizeStringPair Title, RhinoDoc Document, Seq<ComponentRef<Layer>> Targets) : StockDialog<Unit>(Title) {
@@ -53,9 +50,8 @@ public sealed record LinetypeDialog(LocalizeStringPair Title, RhinoDoc Document)
     public bool OffersByLayer { get; init; } = true;
 
     internal override IO<LinetypeRef> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => from start in Initial.Match(Some: linetype => linetype.Resolve(Document), None: () => IO.lift(() => Document.Linetypes.CurrentLinetypeIndex))
-           from picked in Message.Match(Some: message => Listed(message.Local, start), None: () => Selected(start))
-           select picked;
+        => Initial.Match(Some: linetype => linetype.Resolve(Document), None: () => IO.lift(() => Document.Linetypes.CurrentLinetypeIndex))
+            .Bind(start => Message.Match(Some: message => Listed(message.Local, start), None: () => Selected(start)));
 
     private IO<LinetypeRef> Listed(string message, int start)
         => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowLineTypes(
@@ -83,7 +79,7 @@ public sealed record PaletteDialog(LocalizeStringPair Title, ColorList Palette) 
     public bool Alpha { get; init; }
 
     internal override IO<ColorListEntry> Shown(Option<RhinoDoc> owner, Option<Eto.Forms.CheckBox> box)
-        => (from dialog in use(() => new ColorListDialog { ColorList = Palette, Color = Initial.IfNone(Eto.Drawing.Colors.White), AllowAlpha = Alpha })
-            from chosen in StockDialog.Answered(() => dialog.ShowDialog(StockDialog.Parent(owner)) is Eto.Forms.DialogResult.Ok ? Optional(dialog.SelectedEntry) : None)
-            select chosen).Bracket();
+        => use(() => new ColorListDialog { ColorList = Palette, Color = Initial.IfNone(Eto.Drawing.Colors.White), AllowAlpha = Alpha })
+            .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(StockDialog.Parent(owner)) is Eto.Forms.DialogResult.Ok ? Optional(dialog.SelectedEntry) : None))
+            .Bracket();
 }

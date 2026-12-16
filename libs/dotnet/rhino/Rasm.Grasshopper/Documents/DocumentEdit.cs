@@ -15,7 +15,7 @@ using Rasm.Data.Files;
 using Rasm.Grasshopper.Canvases;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Traversals;
+using static Rasm.Traversals.Effects;
 
 namespace Rasm.Grasshopper.Documents;
 
@@ -40,13 +40,14 @@ public closed record DropPoint {
 
     public static implicit operator DropPoint(PointF point) => new Given(point);
 
-    internal Fin<PointF> On(Document document)
+    internal IO<PointF> On(Document document)
         => this switch {
-            Given { Point: var point } => point,
-            Cursor => Optional(Editor.Instance?.Canvas)
+            Given { Point: var point } => IO.pure(point),
+            Cursor => IO.lift(() => Optional(Editor.Instance?.Canvas)
                 .Filter(canvas => ReferenceEquals(canvas.Document, document))
                 .ToFin(Fault.Of(RhinoReason.Unavailable, (nameof(Cursor), document.Identity)))
-                .Map(static canvas => canvas.Map(Eto.Forms.Mouse.Position, Grasshopper2.UI.Flex.CoordinateSystem.Screen, Grasshopper2.UI.Flex.CoordinateSystem.Content)),
+                .Map(static canvas => canvas.Map(Eto.Forms.Mouse.Position, Grasshopper2.UI.Flex.CoordinateSystem.Screen, Grasshopper2.UI.Flex.CoordinateSystem.Content)))
+                .OnMainThread,
         };
 }
 
@@ -78,9 +79,9 @@ public closed record DocumentEdit {
     // --- [TRANSACTIONS]
 
     public static IO<Applied> Apply(Document document, VerbNoun name, params Seq<DocumentEdit> edits)
-        => IO.liftVAsync(environment => (
+        => (from environment in IO.env
             from actions in IO.lift(static () => ActionList.Empty)
-            from edited in edits.MapM(edit => IO.lift(() => edit.Perform(document, actions)).Bind(static work => work).OnMainThread)
+            from edited in edits.MapM(edit => IO.lift(() => edit.Perform(document, actions)).Flatten().OnMainThread)
                 .Scoped(Some(environment))
                 .Catch(IO<Seq<Unit>> (Error error) => Calls.Each(toSeq(actions.Actions.Reverse()).Map(action => IO.lift(() => (
                         Fault.Unless(action.PrepareUndo(document), RhinoReason.Unfinished, (nameof(action.PrepareUndo), action)),
@@ -91,8 +92,8 @@ public closed record DocumentEdit {
                 .As()
             from applied in IO.lift(() => Optional(actions.ToRecord(name))
                 .Map(record => Publish(document, record, actions))
-                .IfNone(() => Fin.Succ(new Applied([], None)))).OnMainThread
-            select applied).RunAsync(CancellationToken.None));
+                .IfNone(() => new Applied([], None))).OnMainThread
+            select applied).Uninterrupted;
 
     private static Fin<Applied> Publish(Document document, Record record, ActionList actions) {
         History history = document.Undo;
@@ -142,7 +143,7 @@ public closed record DocumentEdit {
 
     private IO<Unit> Perform(Document document, ActionList actions)
         => this switch {
-            Place place => IO.lift(() => place.At.On(document)).Bind(point => place.Source switch {
+            Place place => place.At.On(document).Bind(point => place.Source switch {
                 ObjectSource.Instance { Object: var member } => IO.lift(() => PlaceObject(document, member, point, actions)),
                 ObjectSource.Type type => IO.lift(() => Optional(ObjectProxies.FindById(type.IoId)?.Emit(type.Init.ValueUnsafe()))
                     .ToFin(Fault.Of(RhinoReason.Declined, type.IoId))
@@ -154,10 +155,10 @@ public closed record DocumentEdit {
                         return PlaceObject(document, parameter, point, actions);
                     })),
                 ObjectSource.Stored { Snippet: var snippet } => IO.lift(() => FilePath.From(snippet.File))
-                    .Bind(path => new Merge(new GrasshopperSource.File(path), point).Perform(document, actions)),
+                    .Bind(path => new Merge(new GrasshopperSource.OnDisk(path), point).Perform(document, actions)),
             }),
             Merge merge => (
-                from point in IO.lift(() => merge.At.On(document))
+                from point in merge.At.On(document)
                 from merged in merge.Source.Open(new Opening())
                 from placed in IO.lift(() => {
                     ObjectList source = merged.Objects;
@@ -167,8 +168,8 @@ public closed record DocumentEdit {
                         member.SetCreationInfo();
                         member.Attributes.Layout(Shape.Default);
                     });
-                    SizeF offset = point - source.AttributeBounds.Center;
-                    toSeq(source.Attributes).Iter(attributes => attributes.Move(offset.Width, offset.Height));
+                    PointF offset = point - source.AttributeBounds.Center;
+                    toSeq(source.Attributes).Iter(attributes => attributes.Move(offset.X, offset.Y));
                     return Fault.Unless(count > 0 && document.Objects.Absorb(source, merge.Connections.HasFlag(PasteBehaviour.ReinstateInputs),
                         merge.Connections.HasFlag(PasteBehaviour.ReinstateOutputs), actions) == count, RhinoReason.Declined, merge.Source);
                 }).OnMainThread
@@ -198,7 +199,7 @@ public closed record DocumentEdit {
 
     internal static Fin<Unit> PlaceObject(Document document, IDocumentObject member, PointF at, ActionList actions)
         => Try.lift<Unit>(() => member switch {
-            _ when member.Document is not null => Fin.Fail<Unit>(Fault.Of(RhinoReason.Declined, member.InstanceId)),
+            _ when member.Document is not null => Fault.Of(RhinoReason.Declined, member.InstanceId),
             JumpObject jump when jump.Family == Guid.Empty => Fault.Unless(document.Methods.DropObject(jump, at, actions), RhinoReason.Declined, jump.Nomen.Name),
             _ => Fault.Unless(document.Objects.Add(member, at), RhinoReason.Declined, member.Nomen.Name).Map(_ => {
                 actions.Add(new CreateObjectAction(member));
@@ -229,10 +230,10 @@ public closed record WireEdit {
     internal Fin<Unit> Apply(Document document, ActionList actions) {
         Seq<IParameter> Ends(Connections links) => Conversions.Rows(links.Forwards.Select(document.Objects.FindParameter));
 
-        Fin<Unit> Floating(IParameter parameter) => DocumentEdit.Member(document, parameter)
-            .Bind(_ => Fault.Unless(parameter.Kind is Kind.Floating, RhinoReason.Invalid, (parameter.InstanceId, parameter.Kind)));
+        Fin<Unit> Floating(IParameter parameter)
+            => DocumentEdit.Member(document, parameter).Bind(_ => Fault.Unless(parameter.Kind is Kind.Floating, RhinoReason.Invalid, (parameter.InstanceId, parameter.Kind)));
 
-        Fin<Unit> Delete(IParameter parameter) => Fault.Unless(document.Methods.DeleteObjects([parameter], wires: null, actions) == 1, RhinoReason.Declined, parameter.InstanceId);
+        Fin<Unit> Delete(IParameter parameter) => Fault.Unless(document.Methods.DeleteObjects([parameter], wires: null, actions) is 1, RhinoReason.Declined, parameter.InstanceId);
 
         Fin<Unit> Link(IParameter source, IParameter target, int atSource, int atTarget) {
             int Position(int requested, int current, int count)
@@ -271,13 +272,14 @@ public closed record WireEdit {
                 from located in DocumentEdit.Member(document, insert.Parameter)
                 from ends in Conversions.Required(insert.Parameter.Attributes as IParameterAttributes, subject: insert.Parameter.Nomen.Name)
                 from free in Fault.Unless(insert.Inserted.Document is null, RhinoReason.Invalid, insert.Inserted.InstanceId)
-                from placed in Inserted(document, insert, ends, actions)
+                from placed in InsertBetween(document, insert, ends, actions)
                 select unit,
             Splice { Middle: var middle } =>
                 from located in Floating(middle)
                 let sources = Ends(middle.Inputs)
                 let targets = Ends(middle.Outputs)
-                from paired in Fault.Unless(!sources.IsEmpty && !targets.IsEmpty && !sources.Exists(source => targets.Contains(source)), RhinoReason.Invalid, middle.InstanceId)
+                from paired in Fault.Unless(!sources.IsEmpty && !targets.IsEmpty
+                    && !sources.Exists(source => targets.Exists(target => source.InstanceId == target.InstanceId)), RhinoReason.Invalid, middle.InstanceId)
                 from wired in (sources.Count, targets.Count) switch {
                     (1, 1) when sources[0].Outputs.IndexOf(targets[0].InstanceId) < 0 =>
                         Fault.Unless(Connections.CutOutMiddleMan(sources[0], middle, targets[0], actions), RhinoReason.Declined, middle.InstanceId),
@@ -315,7 +317,7 @@ public closed record WireEdit {
         };
     }
 
-    private static Fin<Unit> Inserted(Document document, Insert insert, IParameterAttributes ends, ActionList actions) {
+    private static Fin<Unit> InsertBetween(Document document, Insert insert, IParameterAttributes ends, ActionList actions) {
         IParameter added = insert.Inserted;
         added.Attributes.Layout(Shape.Default);
         SizeF offset = new(SnappingSettings.Current.HorizontalGapSize + added.Attributes.Bounds.Width / 2f, 0f);

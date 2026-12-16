@@ -16,10 +16,11 @@ namespace Rasm.RhinoCommon.UI.Views;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum NodeDropTarget {
-    Object = (int)ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.Object,
-    View = (int)ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.View,
-    Application = (int)ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.Application,
-    Node = (int)ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.Node,
+    None,
+    Object = ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.Object,
+    View = ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.View,
+    Application = ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.Application,
+    Node = ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets.Node,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -102,7 +103,8 @@ internal sealed class HostedExtension(ObjectManagerDefinition definition, Guid p
         => _nodes.FindOrAdd(node.Key, () => new Lazy<HostedNode>(() => new HostedNode(this, node, owner))).Value.Restated(node, owner);
 
     protected override void Dispose(bool disposing) {
-        Conversions.Present(disposing, _nodes.Values).Iter(static nodes => toSeq(nodes).Filter(static node => node.IsValueCreated).Iter(static node => node.Value.Dispose()));
+        Conversions.Present(disposing, _nodes.Values).Iter(static nodes => toSeq(nodes)
+            .Choose(static node => node.IsValueCreated ? Some(node.Value) : None).Iter(static node => node.Dispose()));
         base.Dispose(disposing);
     }
 }
@@ -129,7 +131,7 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
 
     public override string LocalizedName => Definition.Presentation.Text;
 
-    public override string ToolTip => Definition.Presentation.Help.IfNone("");
+    public override string? ToolTip => Definition.Presentation.Help.ValueUnsafe();
 
     public override bool IsEqual(ObjectManagerNode node) => node.TypeId == TypeId && string.Equals(node.Id, Id, StringComparison.Ordinal);
 
@@ -212,8 +214,10 @@ internal sealed class HostedNode(HostedExtension extension, NodeDefinition defin
         => ignore(Definition.Highlight.Map(draw => Session.Run(draw(displayPipeline, channel, pen))));
 
     protected override void Dispose(bool disposing) {
-        Conversions.Present(disposing, _commands.Values).Iter(static commands => toSeq(commands).Filter(static command => command.IsValueCreated).Iter(static command => command.Value.Dispose()));
-        Conversions.Present(disposing, _parameters.Values).Iter(static parameters => toSeq(parameters).Filter(static parameter => parameter.IsValueCreated).Iter(static parameter => parameter.Value.Dispose()));
+        (disposing
+            ? toSeq(_commands.Values).Choose(static command => command.IsValueCreated ? Some<IDisposable>(command.Value) : None)
+              + toSeq(_parameters.Values).Choose(static parameter => parameter.IsValueCreated ? Some<IDisposable>(parameter.Value) : None)
+            : Seq<IDisposable>()).Iter(static held => held.Dispose());
         base.Dispose(disposing);
     }
 }
@@ -226,8 +230,7 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
 
     private MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> Entry => _held.Value.Entry;
 
-    internal HostedCommand Restated(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> next, int position)
-        => ignore(_held.Swap(_ => (next, position))).Return(this);
+    internal HostedCommand Restated(MenuEntry<Func<Seq<NodeKey>, IO<Unit>>> next, int position) => ignore(_held.Swap(_ => (next, position))).Return(this);
 
     private static IO<Option<RhinoDoc>> Document
         => new DocumentSource.Modeless().Use(static doc => IO.pure(Some(doc))) | @catch(static error => error.IsExpected, static _ => IO.pure(Option<RhinoDoc>.None));
@@ -239,16 +242,16 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
             MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Separator => None,
         };
 
-    private bool Holds(Option<ItemRule> rule, bool absent)
+    private static bool Holds(Option<ItemRule> rule, bool absent)
         => Session.Run(Document.Bind(doc => rule.Map(held => held.Holds(doc)).IfNone(IO.pure(absent)))).IfFail(alternative: false);
 
     // --- [IDENTITY]
 
     public override Guid Id => Entry.Id;
 
-    public override string EnglishName => Presentation.Map(static held => held.Caption).IfNone("");
+    public override string? EnglishName => Presentation.Map(static held => held.Caption).ValueUnsafe();
 
-    public override string LocalizedName => Presentation.Map(static held => held.Text).IfNone("");
+    public override string? LocalizedName => Presentation.Map(static held => held.Text).ValueUnsafe();
 
     public override int MenuOrder => _held.Value.Order;
 

@@ -18,14 +18,15 @@
 #include <vector>
 
 #include "rhino/events/events.h"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/callbacks.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.h"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 #include "rhino/values/registrations.hpp"
-#include "rhino/values/retirement.hpp"
 
 namespace rhino::events {
 
@@ -234,29 +235,27 @@ auto Watcher::deliver_to(const std::shared_ptr<const Listeners>& listeners, rhin
 
 auto Watcher::vote(std::span<const std::int32_t> layers, const Event& event) -> std::optional<std::vector<std::int32_t>> {
     const values::Protected_region region;
-    constexpr auto kind = rhino_event_kind_delete_layer_check;
-    const auto held = values::on_main_thread() ? receiving(kind) : nullptr;
+    const auto held = values::on_main_thread() ? receiving(rhino_event_kind_delete_layer_check) : nullptr;
     const auto watcher = held ? weak_from_this().lock() : nullptr;
     return values::borrowed(watcher ? held.get() : nullptr).and_then([&](const Listeners& listeners) {
         const auto origin = origin_of(event.document);
         return Queue::synchronous([&] {
-            std::vector<std::int32_t> kept{std::from_range, layers};
+            std::optional<std::vector<std::int32_t>> kept;
             std::vector<std::int32_t> ballot(layers.size());
-            const auto offered = event.encode(kind, ballot);
-            bool answered{};
-            std::ranges::for_each(recipients(listeners, kind, origin, Delivery::inline_only), [&](const auto& row) {
+            const auto offered = event.encode(rhino_event_kind_delete_layer_check, ballot);
+            std::ranges::for_each(recipients(listeners, rhino_event_kind_delete_layer_check, origin, Delivery::inline_only), [&](const auto& row) {
                 std::ranges::copy(layers, ballot.begin());
                 const auto apply = [&] {
-                    answered = true;
-                    std::ranges::transform(std::views::zip(layers, ballot, kept), kept.begin(), [](const auto& positions) static {
-                        const auto [original, vote, retained] = positions;
-                        return vote == original ? retained : -1;
+                    auto& retained = kept ? *kept : kept.emplace(std::from_range, layers);
+                    std::ranges::transform(std::views::zip(layers, ballot, retained), retained.begin(), [](const auto& positions) static {
+                        const auto [original, vote, prior] = positions;
+                        return vote == original ? prior : -1;
                     });
                 };
                 constexpr auto skip = [] static noexcept {};
                 row->answer(offered) ? apply() : skip();
             });
-            return answered ? std::optional{std::move(kept)} : std::nullopt;
+            return kept;
         });
     });
 }
@@ -295,18 +294,11 @@ private:
 
 Watchers::Watchers(const ON_UUID& product, std::uint32_t first_pool)
     : open_{std::make_shared<std::atomic<bool>>(true)}, subscriptions_{first_pool}, loops_{first_pool + 1U} {
-    [[clang::no_destroy]] static constinit std::weak_ptr<Watcher> application{};
-    const auto add = [this](std::shared_ptr<Watcher> watcher) {
-        const auto keep = [&] { sources_.push_back(std::move(watcher)); };
-        constexpr auto drop = [] static noexcept {};
-        watcher->attach() ? keep() : drop();
-    };
-    const auto shared = application.lock();
-    const auto installed = shared ? sources_.emplace_back(shared) : [&] {
-        auto watcher = application_watcher();
-        return watcher->attach() ? sources_.emplace_back(std::move(watcher)) : std::shared_ptr<Watcher>{};
-    }();
-    application = installed;
+    const auto keep = [this](std::shared_ptr<Watcher> watcher) { sources_.push_back(std::move(watcher)); };
+    constexpr auto drop = [] static noexcept {};
+    const auto add = [&](std::shared_ptr<Watcher> watcher) { watcher->attach() ? keep(std::move(watcher)) : drop(); };
+    auto shared = application();
+    shared ? keep(std::move(shared)) : drop();
     add(rendering_watcher());
     std::ranges::for_each(notification_watchers(product), add);
 }

@@ -18,9 +18,10 @@
 
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/arguments.hpp"
+#include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
-#include "rhino/values/records.h"
+#include "rhino/values/identities.h"
 
 namespace rhino::interactive::scene {
 
@@ -284,7 +285,8 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
     rows.ranked = every | std::views::filter([&rows](std::uint32_t part) { return rows.parts[part].rank != 0U; }) | std::ranges::to<std::vector>();
     rows.defined = {.frames = std::move(order), .presences = every, .primitives = built};
     rows.tracks_pointer = std::ranges::any_of(rows.primitives, [](const Primitive& primitive) {
-        return as<rhino_field>(primitive).has_value() || as<rhino_ruler>(primitive).transform([](const rhino_ruler& ruler) { return ruler.reach > 0.0; }).value_or(false);
+        return as<rhino_field>(primitive).has_value() || as<rhino_inset>(primitive).has_value()
+               || as<rhino_ruler>(primitive).transform([](const rhino_ruler& ruler) { return ruler.reach > 0.0; }).value_or(false);
     });
     rows.rulers = primitives_where(
         rows, {.first = 0U, .count = static_cast<std::uint32_t>(rows.primitives.size())}, values::Overloaded{[](const rhino_ruler&) static { return true; }, [](const auto&) static { return false; }});

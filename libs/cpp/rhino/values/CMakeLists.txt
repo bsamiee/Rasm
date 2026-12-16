@@ -47,12 +47,12 @@ find_package(unordered_dense CONFIG REQUIRED GLOBAL)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-rhino-values OBJECT retirement.mm)
+add_library(rasm-rhino-values OBJECT callbacks.mm)
 set_target_properties(rasm-rhino-values PROPERTIES POSITION_INDEPENDENT_CODE ON)
 target_sources(
     rasm-rhino-values
-    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES errors.h records.h
-    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES boundary.hpp decoding.hpp geometry.hpp host.hpp registrations.hpp retirement.hpp
+    PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES buffers.h errors.h geometry.h identities.h pixels.h
+    PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES arguments.hpp boundary.hpp callbacks.hpp enumerations.hpp geometry.hpp host.hpp registrations.hpp
 )
 target_link_libraries(rasm-rhino-values PUBLIC rasm-rhino-abi rhino_sdk_cpp::RhCore magic_enum::magic_enum unordered_dense::unordered_dense)
 foreach(header IN LISTS rhino_sdk_cpp_PRECOMPILE_HEADERS)

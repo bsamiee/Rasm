@@ -21,14 +21,17 @@ namespace Rasm.RhinoCommon.Commands;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record CommandDefinition(string EnglishName, CommandInput Input) {
-    public Presentation Presentation { get; init; } = EnglishName;
+    public Presentation Presentation {
+        get => field ?? new(EnglishName);
+        init;
+    }
+
     public Option<HistoryReplay> History { get; init; }
     public Option<HelpTopic> Help { get; init; }
     public Option<Func<Command>> Shell { get; init; }
     public CommandItem<Macro>.Run Item => new(Presentation, Macro.Of(this));
 
-    public Fin<Unit> Accepts(MacroStep.Assign step)
-        => Input.Properties.ToFin(Fault.Of(RhinoReason.Missing, step.Option)).Bind(properties => properties.Accepts(step));
+    public Fin<Unit> Accepts(MacroStep.Assign step) => Input.Properties.ToFin(Fault.Of(RhinoReason.Missing, step.Option)).Bind(properties => properties.Accepts(step));
 
     internal Fin<Command> Realized()
         => from named in Fault.Unless(Command.IsValidCommandName(EnglishName), RhinoReason.Invalid, EnglishName)
@@ -41,7 +44,7 @@ public sealed record CommandDefinition(string EnglishName, CommandInput Input) {
            from fitted in (Input, command) switch {
                (CommandInput.Document, DocumentHost) or (CommandInput.Selection, SelectionHost) or (CommandInput.Transformation, TransformationHost)
                    => Fin.Succ(unit),
-               (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => Fin.Fail<Unit>(Mismatch(command)),
+               (CommandInput.Document or CommandInput.Selection or CommandInput.Transformation, _) => Mismatch(command),
            }
            select command;
 
@@ -70,7 +73,7 @@ public sealed class CommandProperties {
     public Fin<Unit> Accepts(MacroStep.Assign step)
         => !_byWord.TryGetValue(step.Option, out ImmutableArray<Func<ScriptValue, Fin<Unit>>> admits)
             ? Fault.Of(RhinoReason.Missing, step.Option)
-            : admits.Length == 1 ? admits[0](step.Value) : Fault.Of(RhinoReason.Repeated, step.Option);
+            : admits is [var admit] ? admit(step.Value) : Fault.Of(RhinoReason.Repeated, step.Option);
 
     public static CommandProperties Of<TState>(Option<TState> start, params Seq<Property<TState>> properties) where TState : notnull
         => new(properties.Choose(property => property.Open(new Reader<TState>(start, property))).Strict());
@@ -82,8 +85,9 @@ public sealed class CommandProperties {
                where typed.Write.IsSome
                let word = ScriptValue.OptionName(typed)
                let domain = Start.Map(typed.Domain).IfNone(static () => StateShape.Of<T>() switch {
-                   StateShape.Value { Dimension.IsSome: true } => new Domain<T>.Measured(Scale.Free),
-                   StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => new Domain<T>.Any(),
+                   StateShape.Value { Notation.IsSome: true } => new Domain<T>.Measured(Scale.Free),
+                   StateShape.Value or StateShape.Choice or StateShape.Record or StateShape.Cases
+                       or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => new Domain<T>.Any(),
                })
                select (word, Admission(domain, word));
     }
@@ -113,18 +117,20 @@ public closed record CommandInput {
         return new Document(run => run.Mode switch {
             RunMode.Scripted => panel.Floated(run.Document, None)
                 >> IO.lift(() => view.State(run.Document)).Bind(source => Edited(run, panel.Presentation.Text, _ => properties, source)),
-            _ => view.Show(run.Document, expand: true).Map(unit),
+            RunMode.Interactive => view.Show(run.Document, expand: true).Map(unit),
         }) { Properties = CommandProperties.Of(Option<TState>.None, properties) };
     }
 
     public static CommandInput Editing<TState>(
-        string prompt, Seq<Handle<TState>> handles, Func<CommandRun, IO<StateSource<TState>>> source, Func<CommandRun, StateSource<TState>, Seq<Command<TState>>> commands) where TState : notnull
+        string prompt, Seq<Handle<TState>> handles, Func<CommandRun, IO<StateSource<TState>>> source,
+            Func<CommandRun, StateSource<TState>, Seq<Command<TState>>> commands) where TState : notnull
         => new Document(run => source(run).Bind(held => Edited(
             run, prompt, state => handles.Filter(handle => handle.Offered(state)).Map(static handle => handle.Value).Strict(), held, commands(run, held)))) {
             Properties = CommandProperties.Of(Option<TState>.None, handles.Map(static handle => handle.Value)),
         };
 
-    private static IO<Unit> Edited<TState>(CommandRun run, string prompt, Func<TState, Seq<Property<TState>>> properties, StateSource<TState> source, Seq<Command<TState>> commands = default) where TState : notnull {
+    private static IO<Unit> Edited<TState>(CommandRun run, string prompt, Func<TState, Seq<Property<TState>>> properties,
+        StateSource<TState> source, Seq<Command<TState>> commands = default) where TState : notnull {
         IO<StageStep<TState, Unit>> done = IO.pure<StageStep<TState, Unit>>(new StageStep<TState, Unit>.Done(unit));
         IO<TState> read = source.Read.Bind(static targets => IO.lift(Conversions.Required(targets.Head, subject: typeof(TState))));
         return read.Bind(first => new Stages<TState, Unit>(first, _ =>
@@ -133,7 +139,7 @@ public closed record CommandInput {
             }) {
             PropertiesAt = Some(properties),
             Commands = commands,
-            Changed = (_, commit) => run.Commit(commit.Name, source.Write(commit)) >> run.Tell(commit.Name) >>
+            Changed = (_, commit) => run.Commit(commit.Name, source.Write(commit)) >> CommandRun.Tell(commit.Name) >>
                 read.Map(static StageStep<TState, Unit> (next) => new StageStep<TState, Unit>.Next(next) { Undoable = false }),
         }.Ask(run.Document));
     }
@@ -175,5 +181,5 @@ public sealed record CommandRun(RhinoDoc Document, RunMode Mode, Command Command
             from named in when(Document.UndoRecordingIsActive, UndoRecords.Describe(Document, name)).As()
             select committed.Value).OnMainThread;
 
-    public IO<Unit> Tell(string said) => IO.lift(() => RhinoApp.WriteLine(LocalText.Of(said).Local)).OnMainThread;
+    public static IO<Unit> Tell(string said) => IO.lift(() => RhinoApp.WriteLine(LocalText.Of(said).Local)).OnMainThread;
 }

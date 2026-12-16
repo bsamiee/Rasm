@@ -26,12 +26,12 @@
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
+#include "rhino/values/arguments.hpp"
 #include "rhino/values/boundary.hpp"
-#include "rhino/values/decoding.hpp"
+#include "rhino/values/callbacks.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/host.hpp"
-#include "rhino/values/records.h"
-#include "rhino/values/retirement.hpp"
+#include "rhino/values/identities.h"
 
 namespace rhino::interactive::hosts {
 
@@ -236,8 +236,9 @@ public:
             id,
             std::nullopt,
             [](gestures::Hold held, scene::Clock::time_point at) {
-                void* replacement = nullptr;
-                return gestures::drop(std::move(held), at, replacement) ? std::unique_ptr<CRhinoObject>{static_cast<CRhinoObject*>(replacement)} : nullptr;
+                std::unique_ptr<CRhinoObject> replacement;
+                const auto accepted = gestures::drop(std::move(held), at, *std::out_ptr<void*>(replacement));
+                return accepted ? std::move(replacement) : nullptr;
             },
             now,
             owner.grips,
@@ -292,12 +293,12 @@ public:
                 })
                 .transform([&](const scene::List_access& shown) {
                     const auto parts = deleted | std::views::transform([&](int index) { return grips_[static_cast<std::size_t>(index)].part(); }) | std::ranges::to<std::vector>();
-                    void* replacement = nullptr;
+                    std::unique_ptr<CRhinoObject> replacement;
                     const auto accepted = !parts.empty() && m_owner_object != nullptr
                                           && shown.list->registration.ask(rhino_display_event{
                                               .values = nullptr,
                                               .text = {},
-                                              .replacement = &replacement,
+                                              .replacement = std::out_ptr<void*>(replacement),
                                               .value_count = 0U,
                                               .xform = {},
                                               .point = {},
@@ -310,7 +311,7 @@ public:
                                               .part_count = parts.size(),
                                               .scrubbed = nullptr
                                           });
-                    return std::unique_ptr<CRhinoObject>{accepted ? static_cast<CRhinoObject*>(replacement) : nullptr};
+                    return accepted ? std::move(replacement) : nullptr;
                 })
                 .value_or(nullptr);
         }).release();

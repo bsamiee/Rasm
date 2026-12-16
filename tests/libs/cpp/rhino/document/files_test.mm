@@ -9,9 +9,9 @@
 #include <system_error>
 #include <vector>
 
-#include "rhino/headless_document.hpp"
 #include "rhino/document/files.h"
-#include "rhino/values/decoding.hpp"
+#include "rhino/headless_document.hpp"
+#include "rhino/values/arguments.hpp"
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -24,6 +24,8 @@ TEST_CASE_METHOD(test::Headless_document, "Exporting a selection saves only its 
     REQUIRE(document->AddPointObject(ON_3dPoint::Origin) != nullptr);
     REQUIRE(selected->Select(true) != 0);
     document->SetModifiedFlag(true);
+    const auto source_path = document->GetPathName();
+    const bool was_modified = document->IsModified() != 0;
 
     ON_String name;
     const auto directory = std::filesystem::temp_directory_path() / ON_UuidToString(ON_CreateId(), name);
@@ -36,21 +38,28 @@ TEST_CASE_METHOD(test::Headless_document, "Exporting a selection saves only its 
     const std::vector<std::uint16_t> path{std::from_range, file.u16string()};
     CRhinoFileWriteOptions options;
     REQUIRE(options.SetUseBatchMode(true));
+    REQUIRE(options.SetUpdateDocumentPath(true));
     REQUIRE(options.SetSelectedObjectFilter(true));
     const rhino_write_request request{
-        .options = &options, .target = {.units = path.data(), .count = path.size()}, .stated = rhino_write_flags_temporary_file,
-        .values = rhino_write_flags_temporary_file, .document = ownership.get(), .reserved = 0U
+        .options = &options,
+        .target = {.units = path.data(), .count = path.size()},
+        .stated = rhino_write_flags_temporary_file,
+        .values = rhino_write_flags_temporary_file,
+        .document = ownership.get(),
+        .reserved = 0U
     };
     std::vector<bool> receipts;
     const rhino_rows writes{.context = &receipts, .receive = [](void* context, const void* rows, std::size_t count) {
-        const auto batch = rhino::values::elements_of(static_cast<const rhino_file_write*>(rows), count).value();
-        static_cast<std::vector<bool>*>(context)->append_range(batch | std::views::transform([](const rhino_file_write& write) static {
-            return write.accepted && write.facts.selected && write.facts.destination == rhino_write_destination_export && write.facts.state == rhino_write_state_succeeded;
-        }));
-    }};
+                                const auto batch = rhino::values::elements_of(static_cast<const rhino_file_write*>(rows), count).value();
+                                static_cast<std::vector<bool>*>(context)->append_range(batch | std::views::transform([](const rhino_file_write& write) static {
+                                    return write.accepted && write.facts.selected && write.facts.destination == rhino_write_destination_export && write.facts.state == rhino_write_state_succeeded;
+                                }));
+                            }};
     REQUIRE(rhino_document_file_write(&request, writes) == rhino_status_done);
     CHECK(receipts == std::vector{true});
+    CAPTURE(was_modified);
     CHECK(document->IsModified() != 0);
+    CHECK(document->GetPathName().EqualOrdinal(source_path, false));
 
     ONX_Model reopened;
     REQUIRE(reopened.Read(file.c_str()));

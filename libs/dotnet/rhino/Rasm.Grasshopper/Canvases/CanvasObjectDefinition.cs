@@ -22,12 +22,10 @@ public sealed record CanvasObjectDefinition<TState>(Guid Id, TState Initial, Fun
 }
 
 public sealed record CanvasObjectScope<TState>(IDocumentObject Owner, Preference<TState> State) where TState : notnull {
-    internal static Name Key { get; } = new(nameof(IStateHost.State));
-
     public IO<Unit> Update(VerbNoun name, Func<TState, TState> change, Guid gesture)
         => from prior in State.Read
            let next = change(prior)
-           from stored in unless(Conversions.Same(prior, next), ObjectValue.Written(Owner, Key, next, name, gesture)).As()
+           from stored in unless(Conversions.Same(prior, next), ObjectValue.Written(Owner, new Name(nameof(IStateHost.State)), next, name, gesture)).As()
            select unit;
 }
 
@@ -49,7 +47,7 @@ public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomI
 
     Fin<StateSource<T>> IStateHost.State<T>() => Conversions.Cast<StateSource<T>>(Scope.State.State, typeof(T));
 
-    private CanvasObjectScope<TState> Scope => field ??= new(this, ObjectValue.Of(this, CanvasObjectScope<TState>.Key, s_definition.Initial, Nomen));
+    private CanvasObjectScope<TState> Scope => field ??= new(this, ObjectValue.Of(this, new Name(nameof(IStateHost.State)), s_definition.Initial, Nomen));
 
     // --- [HOST]
 
