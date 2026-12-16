@@ -26,7 +26,7 @@
             "inherits": "tree",
             "cacheVariables": {
                 "VCPKG_INSTALLED_DIR": "${sourceDir}/.artifacts/cmake/llvm/vcpkg_installed",
-                "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum",
+                "VCPKG_MANIFEST_FEATURES": "benchmark;boost-scope;catch2;magic-enum;sqlite-vec",
                 "VCPKG_TARGET_TRIPLET": "llvm",
                 "VCPKG_HOST_TRIPLET": "llvm",
                 "VCPKG_CHAINLOAD_TOOLCHAIN_FILE": "${sourceDir}/.config/cmake/toolchains/llvm.cmake"

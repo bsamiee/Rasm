@@ -556,6 +556,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">
+        <PackageVersion Include="AWSSDK.Core"                                             Version="4.1.4" />                             <!-- Credentials, signing, retries, and checksum settings of AWS clients -->
         <PackageVersion Include="AWSSDK.Extensions.NETCore.Setup"                         Version="4.1.0.8" />                           <!-- Registers AWS clients from configuration -->
         <PackageVersion Include="AWSSDK.KeyManagementService"                             Version="4.1.1.6" />                           <!-- AWS KMS keys for envelope encryption and signing -->
         <PackageVersion Include="AWSSDK.S3"                                               Version="4.1.4.4" />                           <!-- S3 client for AWS, Cloudflare R2, SeaweedFS, and RustFS, with multipart and presigned uploads -->
@@ -572,15 +573,15 @@
         <PackageVersion Include="Google.Cloud.Kms.V1"                                     Version="3.28.0" />                            <!-- Google Cloud KMS keys for envelope encryption and signing -->
         <PackageVersion Include="Google.Cloud.Storage.V1"                                 Version="5.1.0" />                             <!-- Google Cloud Storage uploads, downloads, and signed URLs -->
         <PackageVersion Include="HiraokaHyperTools.sqlite-vec"                            Version="0.1.10-alpha.4" />                    <!-- `vec0` vector tables for SQLite, loaded by `SqliteConnection.LoadExtension`, the embedded counterpart of pgvector -->
+        <PackageVersion Include="JasperFx"                                                Version="3.28.0" />                            <!-- Schema creation policy and telemetry levels Marten and Weasel read -->
+        <PackageVersion Include="JasperFx.Events"                                         Version="3.28.0" />                            <!-- Event, tag, projection, and daemon contracts under Marten's event store -->
         <PackageVersion Include="linq2db"                                                 Version="6.6.0" />                             <!-- Typed queries, bulk copy, merge, and schema reads over one mapping -->
         <PackageVersion Include="linq2db.EntityFrameworkCore"                             Version="11.0.0" />                            <!-- MERGE, bulk copy, CTEs, and window functions over an EF Core model -->
-        <PackageVersion Include="Marten"                                                  Version="10.2.0" />                            <!-- JSON documents and event sourcing on PostgreSQL, in place of a document database -->
-        <PackageVersion Include="Marten.EntityFrameworkCore"                              Version="10.2.0" />                            <!-- Projects Marten events into EF Core entities -->
-        <PackageVersion Include="Marten.NodaTime"                                         Version="10.2.0" />                            <!-- NodaTime values in Marten documents and events -->
-        <PackageVersion Include="Microsoft.Data.Sqlite"                                   Version="$(DotNetRuntimeVersion)" />           <!-- SQLite driver for embedded and per-user databases -->
+        <PackageVersion Include="Marten"                                                  Version="10.3.0" />                            <!-- JSON documents and event sourcing on PostgreSQL, in place of a document database -->
+        <PackageVersion Include="Marten.EntityFrameworkCore"                              Version="10.3.0" />                            <!-- Projects Marten events into EF Core entities -->
+        <PackageVersion Include="Marten.NodaTime"                                         Version="10.3.0" />                            <!-- NodaTime values in Marten documents and events -->
+        <PackageVersion Include="Microsoft.Data.Sqlite.Core"                              Version="$(DotNetRuntimeVersion)" />           <!-- SQLite driver over a native library the caller selects -->
         <PackageVersion Include="Microsoft.EntityFrameworkCore.Design"                    Version="$(DotNetRuntimeVersion)" />           <!-- Compiled models and precompiled queries for fast startup and AOT, schema changes going through Weasel -->
-        <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite"                    Version="$(DotNetRuntimeVersion)" />           <!-- EF Core on SQLite -->
-        <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite.NetTopologySuite"   Version="$(DotNetRuntimeVersion)" />           <!-- Geometry columns in SQLite through SpatiaLite -->
         <PackageVersion Include="Microsoft.Extensions.Caching.StackExchangeRedis"         Version="$(DotNetRuntimeVersion)" />           <!-- Valkey as the distributed tier under FusionCache -->
         <PackageVersion Include="Npgsql"                                                  Version="11.0.0" />                            <!-- PostgreSQL driver with binary COPY, batching, pipelining, and LISTEN -->
         <PackageVersion Include="Npgsql.DependencyInjection"                              Version="10.0.4" />                            <!-- Registers PostgreSQL data sources -->
@@ -592,13 +593,14 @@
         <PackageVersion Include="Npgsql.OpenTelemetry"                                    Version="11.0.0" />                            <!-- Spans and metrics of PostgreSQL commands and pools -->
         <PackageVersion Include="Pgvector"                                                Version="0.3.2" />                             <!-- `vector`, `halfvec`, and `sparsevec` values for PostgreSQL's pgvector extension -->
         <PackageVersion Include="Pgvector.EntityFrameworkCore"                            Version="0.3.0" />                             <!-- pgvector columns, distances, and HNSW indexes in EF Core -->
-        <PackageVersion Include="SQLitePCLRaw.bundle_e_sqlite3"                           Version="3.0.5" />                             <!-- SQLite native library for every platform, so no OS copy decides the version -->
+        <PackageVersion Include="SQLite"                                                  Version="3.55.0" />                            <!-- SQLite native library for every platform, with FTS5, JSONB, and extension loading -->
         <PackageVersion Include="SQLitePCLRaw.core"                                       Version="3.0.5" />                             <!-- SQLite C API for extension loading, backup, and database images in memory -->
+        <PackageVersion Include="SQLitePCLRaw.provider.dynamic_cdecl"                     Version="3.0.5" />                             <!-- SQLite C API over a native library loaded by path, so no OS or host copy decides the version -->
         <PackageVersion Include="StackExchange.Redis"                                     Version="4.0.196-alpha" />                     <!-- Valkey client for caching, pub/sub, locks, and rate limits -->
         <PackageVersion Include="VaultSharp"                                              Version="2.0.4.1-beta2" />                     <!-- HashiCorp Vault and OpenBao secrets, transit encryption, and PKI -->
+        <PackageVersion Include="Weasel.Core"                                             Version="10.2.0" />                            <!-- Schema objects, deltas, and migrations every Weasel database shares -->
         <PackageVersion Include="Weasel.EntityFrameworkCore"                              Version="10.1.0" />                            <!-- Reconciles a live database to an EF Core model with no migration files -->
-        <PackageVersion Include="Weasel.Postgresql"                                       Version="10.1.0" />                            <!-- Reconciles live PostgreSQL tables, functions, and indexes to their declared form -->
-        <PackageVersion Include="Weasel.Sqlite"                                           Version="10.1.0" />                            <!-- Reconciles live SQLite tables and indexes to their declared form -->
+        <PackageVersion Include="Weasel.Postgresql"                                       Version="10.2.0" />                            <!-- Reconciles live PostgreSQL tables, functions, and indexes to their declared form -->
     </ItemGroup>
 
     <ItemGroup Label="BIM Interchange">
@@ -742,6 +744,7 @@
         <PackageVersion Include="Wasmtime"                                                Version="50.0.1" />                            <!-- Runs untrusted WebAssembly plug-ins in process with limits -->
         <PackageVersion Include="ZiggyCreatures.FusionCache"                              Version="2.10.0" />                            <!-- Memory and Valkey cache tiers with fail-safe, soft timeouts, and stampede protection, usable as HybridCache -->
         <PackageVersion Include="ZiggyCreatures.FusionCache.Backplane.StackExchangeRedis" Version="2.10.0" />                            <!-- Clears other nodes' memory tier through Valkey pub/sub -->
+        <PackageVersion Include="ZiggyCreatures.FusionCache.Locking.Distributed.Redis"    Version="2.10.0" />                            <!-- Runs one cache factory per key across nodes through a Valkey lock -->
         <PackageVersion Include="ZiggyCreatures.FusionCache.OpenTelemetry"                Version="2.10.0" />                            <!-- Spans and metrics of cache reads and refreshes -->
         <PackageVersion Include="ZiggyCreatures.FusionCache.Serialization.SystemTextJson" Version="2.10.0" />                            <!-- JSON encoding of entries in the distributed tier -->
     </ItemGroup>
@@ -879,8 +882,6 @@
         <PackageVersion Update="linq2db.EntityFrameworkCore"                              Version="[10.8.0, 11)" />
         <PackageVersion Update="Microsoft.AspNetCore.Authentication.JwtBearer"            Version="$(DotNetRuntimeLine)" />
         <PackageVersion Update="Microsoft.EntityFrameworkCore.Design"                     Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.EntityFrameworkCore.Sqlite"                     Version="$(DotNetRuntimeLine)" />
-        <PackageVersion Update="Microsoft.EntityFrameworkCore.Sqlite.NetTopologySuite"    Version="$(DotNetRuntimeLine)" />
         <PackageVersion Update="Microsoft.Extensions.Caching.Abstractions"                Version="$(DotNetRuntimeLine)" />
         <PackageVersion Update="Microsoft.Extensions.Caching.Memory"                      Version="$(DotNetRuntimeLine)" />
         <PackageVersion Update="Microsoft.Extensions.Configuration"                       Version="$(DotNetRuntimeLine)" />

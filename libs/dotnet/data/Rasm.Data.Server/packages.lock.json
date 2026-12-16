@@ -21,9 +21,9 @@
       },
       "JasperFx": {
         "type": "Direct",
-        "requested": "[3.27.0, )",
-        "resolved": "3.27.0",
-        "contentHash": "HAbDI/5d3TiuApusmtPf+WHkazyIlRmsgDJshIvYVLOPHHJ6pnr4zavlKFpLiZKIGb5YwxZUo8vxRXsWquv2fA==",
+        "requested": "[3.28.0, )",
+        "resolved": "3.28.0",
+        "contentHash": "3VfPZzU4ycoohbFKhkSg8LTIAuixKzKkrwVBa0brl/CEIxqVi/SbJMmaqQPXLReXm+ClWCtAYCMkTvI1v7Rm+Q==",
         "dependencies": {
           "FastExpressionCompiler": "6.0.0",
           "ImTools": "4.0.0",
@@ -37,11 +37,11 @@
       },
       "JasperFx.Events": {
         "type": "Direct",
-        "requested": "[3.27.0, )",
-        "resolved": "3.27.0",
-        "contentHash": "Pt6a8jWlP0KL/WTveK+miymXzeO0w14ou21t2IdYZ6R3kTvLLhBfiJMyllcQOD9RlZlSWrVZSVpziL6i4ec35Q==",
+        "requested": "[3.28.0, )",
+        "resolved": "3.28.0",
+        "contentHash": "xB9eCE6XsQU/OBCasNaqobUHZJk0+paowDe4esdBKCBC0QYuxnbB7HTsA6bZyKzwH/3nOTHPzCPYW8vxdg5DnQ==",
         "dependencies": {
-          "JasperFx": "3.27.0"
+          "JasperFx": "3.28.0"
         }
       },
       "LanguageExt.Core": {
@@ -70,15 +70,15 @@
       },
       "Marten": {
         "type": "Direct",
-        "requested": "[10.2.0, )",
-        "resolved": "10.2.0",
-        "contentHash": "/YSu8TXRakuUuohx+KzLTyHBUq0z9GcwisU9iuBhBGrAoi+IzFg2Gq8NysKZiUbPvFcDTiaGH6w4skd9yt84Nw==",
+        "requested": "[10.3.0, )",
+        "resolved": "10.3.0",
+        "contentHash": "OqKM5o2Q6MHwii7dWW/0T+lwkYzMffAPA+4I3YR3gmk9g4mJQn4Aaxen5uQPxauxSV5q+VDI7RRDuejHpMDjXw==",
         "dependencies": {
-          "JasperFx": "3.25.0",
-          "JasperFx.Events": "3.25.0",
+          "JasperFx": "3.27.0",
+          "JasperFx.Events": "3.27.0",
           "Microsoft.IO.RecyclableMemoryStream": "3.0.1",
-          "Weasel.Postgresql": "10.1.0",
-          "Weasel.Storage": "10.1.0"
+          "Weasel.Postgresql": "10.2.0",
+          "Weasel.Storage": "10.2.0"
         }
       },
       "Meziantou.Analyzer": {
@@ -407,11 +407,11 @@
       },
       "Weasel.Storage": {
         "type": "Transitive",
-        "resolved": "10.1.0",
-        "contentHash": "b/3KQhlYEe+dJTGBvGeTY1ZZ8ZHk8yTZOQTT/4exuddl+1R/0Jai5M/uyvlF4Ht0zQGdTpBCLHGOVho0btxX+w==",
+        "resolved": "10.2.0",
+        "contentHash": "9/1k3Yu+8tmPO/O8KxRw+RlwlgKh28NiE6jlaKu1IYuoR5HBawNpoChQzXklCmTfNbOhc6D3uAP5RmxkiQ/3bQ==",
         "dependencies": {
           "JasperFx.Events": "3.20.1",
-          "Weasel.Core": "10.1.0"
+          "Weasel.Core": "10.2.0"
         }
       },
       "rasm.data": {

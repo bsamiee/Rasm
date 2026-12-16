@@ -9,6 +9,9 @@
         <Project Path="libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/data/">
+        <Project Path="libs/dotnet/data/Rasm.Data.S3/Rasm.Data.S3.csproj" />
+        <Project Path="libs/dotnet/data/Rasm.Data.Server/Rasm.Data.Server.csproj" />
+        <Project Path="libs/dotnet/data/Rasm.Data.Sqlite/Rasm.Data.Sqlite.csproj" />
         <Project Path="libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
     </Folder>
     <Folder Name="/libs/dotnet/drawing/">
@@ -101,6 +104,9 @@
     </Folder>
     <Folder Name="/tests/libs/" />
     <Folder Name="/tests/libs/dotnet/" />
+    <Folder Name="/tests/libs/dotnet/data/">
+        <Project Path="tests/libs/dotnet/data/Rasm.Data/Rasm.Data.Tests.csproj" />
+    </Folder>
     <Folder Name="/tests/libs/dotnet/drawing/">
         <Project Path="tests/libs/dotnet/drawing/Rasm.Drafting/Rasm.Drafting.Tests.csproj" />
     </Folder>

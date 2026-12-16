@@ -1,0 +1,18 @@
+{
+  "name": "sqlite-vec",
+  "version-semver": "0.1.10-alpha.4",
+  "description": "Vector search extension for SQLite, built as the loadable vec0 module",
+  "homepage": "https://github.com/asg017/sqlite-vec",
+  "license": "MIT OR Apache-2.0",
+  "supports": "windows & arm64",
+  "dependencies": [
+    {
+      "name": "sqlite3",
+      "default-features": false
+    },
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    }
+  ]
+}

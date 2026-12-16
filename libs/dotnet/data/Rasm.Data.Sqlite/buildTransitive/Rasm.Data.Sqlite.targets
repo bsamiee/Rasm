@@ -1,0 +1,26 @@
+<Project>
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="SQLite Natives">
+        <_RasmDataSqliteTargetsImported>true</_RasmDataSqliteTargetsImported>
+    </PropertyGroup>
+
+    <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
+
+    <Target Name="RenameSqliteNative" AfterTargets="ResolvePackageAssets" BeforeTargets="SelectPlugInNatives;GenerateBuildDependencyFile" Condition="'$(CopyLocalLockFileAssemblies)' == 'true'">
+        <ItemGroup>
+            <_SqliteRuntimeTarget Include="@(RuntimeTargetsCopyLocalItems)" Condition="'%(NuGetPackageId)' == 'SQLite' and '%(Filename)%(Extension)' == 'e_sqlite3.dll'" Renamed="$(IntermediateOutputPath)sqlite/%(RuntimeIdentifier)/rasm_sqlite3.dll" />
+            <_SqliteNativeAsset Include="@(NativeCopyLocalItems)" Condition="'%(NuGetPackageId)' == 'SQLite' and '%(Filename)%(Extension)' == 'e_sqlite3.dll'" Renamed="$(IntermediateOutputPath)sqlite/rasm_sqlite3.dll" />
+            <_SqliteRenamed Include="@(_SqliteRuntimeTarget);@(_SqliteNativeAsset)" />
+        </ItemGroup>
+        <Copy SourceFiles="@(_SqliteRenamed)" DestinationFiles="@(_SqliteRenamed->'%(Renamed)')" SkipUnchangedFiles="true"> <!-- Windows keys loaded modules by base name, so a host holding another e_sqlite3.dll would answer a load of this one -->
+            <Output TaskParameter="DestinationFiles" ItemName="FileWrites" />
+        </Copy>
+        <ItemGroup>
+            <RuntimeTargetsCopyLocalItems Remove="@(_SqliteRuntimeTarget)" />
+            <RuntimeTargetsCopyLocalItems Include="@(_SqliteRuntimeTarget->'%(Renamed)')" PathInPackage="$([MSBuild]::ValueOrDefault('%(PathInPackage)', '').Replace('e_sqlite3.dll', 'rasm_sqlite3.dll'))" RemoveMetadata="Renamed" />
+            <NativeCopyLocalItems Remove="@(_SqliteNativeAsset)" />
+            <NativeCopyLocalItems Include="@(_SqliteNativeAsset->'%(Renamed)')" PathInPackage="$([MSBuild]::ValueOrDefault('%(PathInPackage)', '').Replace('e_sqlite3.dll', 'rasm_sqlite3.dll'))" RemoveMetadata="Renamed" />
+        </ItemGroup>
+    </Target>
+</Project>

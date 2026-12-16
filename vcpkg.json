@@ -83,6 +83,15 @@
         }
       ]
     },
+    "sqlite-vec": {
+      "description": "Vector tables for SQLite on win-arm64, which the vec0 package omits",
+      "dependencies": [
+        {
+          "name": "sqlite-vec",
+          "platform": "windows & arm64"
+        }
+      ]
+    },
     "unordered-dense": {
       "description": "Contiguous vector-backed open-addressing hash maps and sets with bulk extraction",
       "dependencies": [
