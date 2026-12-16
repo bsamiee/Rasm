@@ -114,8 +114,6 @@
                   UV_CACHE_DIR = "@root@/.cache/uv/cache";
                   BUILDX_EXPERIMENTAL = "1";
                   CF_QUIET = "1";
-                  CTX7_TELEMETRY_DISABLED = "1";
-                  NX_DB_NAME = projectName;
                   NX_ISOLATE_PLUGINS = "false";
                   NX_PARALLEL = "75%";
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
@@ -434,7 +432,6 @@
                 ];
                 packages = lib.optional isDarwin pkgs.local.sparkle-tools;
               };
-              # Hosted release runners lack the rclone that Forge profiles wrap with their remotes
               publish.packages = [ pkgs.local.rclone ];
             };
 
