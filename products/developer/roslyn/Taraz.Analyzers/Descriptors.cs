@@ -495,7 +495,7 @@ internal static class Descriptors {
         "TRZ3104", Categories.CSharp,
         "Callback value passed out through a captured write, return it in the result",
         "`{0}` passes a value out of a callback through a write outside its result, return that value from the callback",
-        "Return callback values in the call's result instead of assigning captured locals or mutating captured collections and reading them afterward outside that callback. A field another member reads, or one another assembly can read, holds state that outlives the call and stays. An `Atom` or `Ref` that a failure or cleanup path reads (`Catch`, `@catch`, `MapFail`, `IfFail`, `Finally`, a `use` release, or a member `taraz.release_members` names) carries what a failed effect wrote, which no result holds.");
+        "Return callback values in the call's result instead of assigning captured locals or mutating captured collections and reading them afterward outside that callback. A field another member reads, or one another assembly can read, holds state that outlives the call and stays. An `Atom` or `Ref` that a failure or cleanup path reads (`Catch`, `@catch`, `MapFail`, `IfFail`, `Finally`, a `use` release, or a member `taraz.release_members` names) carries what a failed effect wrote, which no result holds. A local `Atom` or `Ref` that another member of the same returned value reads is that value's state and stays.");
 
     internal static readonly DiagnosticDescriptor s_nullForgiving = Rule(
         "TRZ3105", Categories.CSharp,

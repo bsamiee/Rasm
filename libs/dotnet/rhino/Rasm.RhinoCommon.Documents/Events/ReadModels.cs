@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rhino;
 
@@ -59,7 +60,7 @@ public sealed class LiveModel<TState> where TState : notnull {
             from watched in when(shown.Shown is 1, Products.Replace(_watch, marks.IfNone(HostEvent.Empty<Unit>).PerTurn.Within(_ => Refresh(read))).Scoped()).As()
             from hidden in Products.Released(_state.SwapIO(static held => held with { Shown = held.Shown - 1, Stale = held.Stale || held.Shown is 1, Published = false })
                 .Bind(held => when(held.Shown is 0, Products.Clear(_watch)).As()))
-            select shown).Uninterruptible()
+            select shown).Uninterrupted
             .Bind(shown => when(shown.Stale, Publish(read, shown.Mark)).As());
 
     internal IO<Unit> Refresh(IO<TState> read)

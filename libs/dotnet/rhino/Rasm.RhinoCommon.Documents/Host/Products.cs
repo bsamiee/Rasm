@@ -21,7 +21,7 @@ public sealed class Owned<T> {
 
     public EnvIO Scope { get; }
 
-    public IO<Unit> Release => IO.liftVAsync(environment => _owner.Release(this).RunAsync(environment)).Uninterruptible();
+    public IO<Unit> Release => IO.liftVAsync(environment => _owner.Release(this).RunAsync(environment)).Uninterrupted;
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -145,7 +145,7 @@ public static class Products {
         => IO.env.Bind(environment => acquire.Scoped(Some(environment)).Bind(value =>
             !ReferenceEquals(value, live) && value is IDisposable owned and not CommonObject { IsDocumentControlled: true }
                 ? Acquired(IO.pure(value), _ => IO.lift(owned.Dispose))
-                : IO.pure(value)).Uninterruptible());
+                : IO.pure(value)).Uninterrupted);
 
     // --- [CELLS]
 
@@ -161,7 +161,7 @@ public static class Products {
         => IO.env.Bind(environment => {
             Func<T, IO<Unit>>? remaining = release;
             return use(acquire.Scoped(Some(environment)), value => IO.lift(() => Interlocked.Exchange(ref remaining, value: null))
-                .Bind(close => close is null ? unitIO : close(value).Blocking)).Uninterruptible();
+                .Bind(close => close is null ? unitIO : close(value).Blocking)).Uninterrupted;
         });
 
     public static IO<Option<T>> Acquired<T>(IO<Option<T>> acquire) where T : IDisposable => Acquired(acquire.Map(static found => found.ToSeq())).Map(static held => held.Head);
@@ -171,7 +171,7 @@ public static class Products {
             (from rows in acquire.Scoped(Some(environment))
              from registered in Released(Each(toSeq(rows.DistinctBy(static row => row, ReferenceEqualityComparer.Instance))
                  .Map(static row => IO.lift(row.Dispose))).Map(unit))
-             select rows).Uninterruptible());
+             select rows).Uninterrupted);
 
     public static IO<Owned<T>> Owned<T>(IO<T> body)
         => IO.env.Bind(parent => Acquired(
@@ -187,8 +187,8 @@ public static class Products {
                     Each(Seq(
                             IO.liftAsync(() => run.Scope.Source.CancelAsync().ToUnit()),
                             run.Worker.Await.Map(unit) | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))))
-                        .Map(unit).Ensuring(IO.lift(run.Scope.Dispose)).Uninterruptible()))
-            .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterruptible())).Uninterruptible());
+                        .Map(unit).Ensuring(IO.lift(run.Scope.Dispose)).Uninterrupted))
+            .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterrupted)).Uninterrupted);
 
     public static IO<T> Serialized<T>(Func<Func<IO<Unit>, IO<Unit>>, IO<(T Value, IO<Unit> Close)>> open)
         => Acquired(Transfer(static () => new AsyncSemaphore(1), gate =>
@@ -206,8 +206,8 @@ public static class Products {
                     .Ensuring(IO.lift(held.Scope.Dispose))
                     .Ensuring(IO.lift(held.Gate.Dispose))
                     .Ensuring(IO.lift(held.Closing.Dispose))
-                    .Uninterruptible())
-            .Map(static held => held.Value).Uninterruptible();
+                    .Uninterrupted)
+            .Map(static held => held.Value).Uninterrupted;
 
     public static IO<TOut> Transfer<T, TOut>(Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable
         => Transfer(IO.lift(() => Conversions.Required(make(), member: member, line: line)), to);
@@ -230,17 +230,17 @@ public static class Products {
     public static IO<T> Replace<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key, IO<T> body)
         => Replaced(body, owned => slots.Exchange(held => held.AddOrUpdate(key, owned)).Map(held => held.Find(key)));
 
-    public static IO<Unit> Clear<T>(Ref<Option<Owned<T>>> slot) => slot.Exchange(static _ => None).Bind(Release).Uninterruptible();
+    public static IO<Unit> Clear<T>(Ref<Option<Owned<T>>> slot) => slot.Exchange(static _ => None).Bind(Release).Uninterrupted;
 
     public static IO<Unit> Clear<TKey, T>(Ref<HashMap<TKey, Owned<T>>> slots, TKey key)
-        => slots.Exchange(held => held.Remove(key)).Map(held => held.Find(key)).Bind(Release).Uninterruptible();
+        => slots.Exchange(held => held.Remove(key)).Map(held => held.Find(key)).Bind(Release).Uninterrupted;
 
     private static IO<T> Replaced<T>(IO<T> body, Func<Owned<T>, IO<Option<Owned<T>>>> exchange)
         => IO.env.Bind(environment =>
             (from fresh in Owned(body).Scoped(Some(environment))
              from prior in exchange(fresh)
              from released in Release(prior)
-             select fresh.Value).Uninterruptible());
+             select fresh.Value).Uninterrupted);
 
     private static IO<Unit> Release<T>(Option<Owned<T>> prior) => prior.Traverse(static owned => owned.Release).As().Map(unit);
 }

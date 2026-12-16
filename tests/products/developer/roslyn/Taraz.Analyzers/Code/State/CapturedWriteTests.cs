@@ -230,4 +230,38 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
                 taraz.release_members = M:Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})
                 """,
         });
+
+    [Fact]
+    public Task KeepsACellSiblingMembersOfAReturnedRecordShare()
+        => VerifyAnalyzerAsync(
+            """
+            using System;
+            using LanguageExt;
+            using static LanguageExt.Prelude;
+
+            internal sealed record Settlement(IO<Unit> Accept, IO<Unit> Discard);
+
+            internal sealed record Source(IO<Seq<int>> Read, Func<int, IO<Unit>> Write) {
+                internal Settlement Settlement { get; init; } = new(unitIO, unitIO);
+            }
+
+            internal static class Sources {
+                internal static Source Deferred(Source source) {
+                    Atom<Seq<int>> pending = Atom(Seq<int>());
+                    IO<Seq<int>> read =
+                        from targets in source.Read
+                        from held in pending.ValueIO
+                        select targets + held;
+                    Settlement settlement = new(
+                        pending.ValueIO.Bind(held => held.Traverse(value => source.Write(value).Bind(_ => pending.SwapIO(static rest => rest.Tail))).As()).Map(static _ => unit),
+                        pending.SwapIO(static _ => Seq<int>()).Map(static _ => unit));
+                    return new(
+                        read,
+                        value =>
+                            from shown in read
+                            from added in pending.SwapIO(held => held.Add(value))
+                            select unit) { Settlement = settlement };
+                }
+            }
+            """);
 }

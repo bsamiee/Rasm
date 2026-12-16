@@ -142,7 +142,7 @@ internal sealed record ModeStore(
                             select added)
                 .Catch(error => Products.Accepted(() => DisplayModeDescription.DeleteDisplayMode(added))
                     .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<Guid>(error))
-            select placed).OnMainThread.Uninterruptible();
+            select placed).OnMainThread.Uninterrupted;
 
     private static IO<Unit> NativeRestore(Guid id)
         => DisplayModes.With(id, static staged =>
@@ -183,7 +183,7 @@ internal sealed record ModeStore(
              from result in saved.Exists(prior => prior == staged)
                  ? IO.pure(staged)
                  : FileApplied(id, file, staged, table, keys, package).Catch(error =>
-                     Restored(id, backup, saved).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error)).As().Uninterruptible()
+                     Restored(id, backup, saved).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error)).As().Uninterrupted
              select result).Bracket());
 
     private static IO<ModeTable> FileApplied(Guid id, FilePath file, ModeTable staged, ModeTable table, HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package)

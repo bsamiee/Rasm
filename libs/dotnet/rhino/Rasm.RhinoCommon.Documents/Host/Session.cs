@@ -64,7 +64,7 @@ public static class Session {
     public static IO<Unit> Close
         => (from state in s_state.SwapIO(static state => (None, state.Current))
             from closed in state.Closing.Traverse(Release).As()
-            select unit).Uninterruptible();
+            select unit).Uninterrupted;
 
     private static IO<Unit> Release(Bound bound)
         => (Products.Each(Seq(
@@ -76,7 +76,7 @@ public static class Session {
                 IO.lift(bound.Activities.Dispose))).Map(unit)
             | @catch(error => IO.lift(() => bound.Logger.Failed(error, nameof(Close))) >> IO.fail<Unit>(error)))
         .Ensuring(IO.lift(() => Optional(bound.Logger as IDisposable).Iter(static held => held.Dispose())))
-        .Uninterruptible();
+        .Uninterrupted;
 
     // --- [EXECUTION]
 

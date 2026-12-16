@@ -90,6 +90,7 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                from callback in Bodies(argument, call, analysis)
                from written in Writes(callback).GroupBy(static row => row.Held, SymbolEqualityComparer.Default).Select(static rows => rows.First())
                where Read(written, callback, call, analysis) && !Journaled(written, call, analysis.CancellationToken) && !Stateful(written.Held, call, analysis.CancellationToken)
+                   && !Membered(written.Held, callback, call, analysis)
                select (written.Write, written.Held);
 
         private IEnumerable<IOperation> Bodies(IArgumentOperation argument, IInvocationOperation call, OperationAnalysisContext analysis)
@@ -149,6 +150,32 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                         && declared.DescendantNodes().OfType<IdentifierNameSyntax>().Any(name => string.Equals(name.Identifier.ValueText, field.Name, StringComparison.Ordinal)
                             && !(name.SyntaxTree == writer.SyntaxTree && writer.Span.Contains(name.Span))
                             && Same(read.GetSymbolInfo(name, token).Symbol, field)))));
+
+        private bool Membered(ISymbol held, IOperation callback, IInvocationOperation call, OperationAnalysisContext analysis)
+            => held is ILocalSymbol { Type: INamedTypeSymbol { OriginalDefinition: var cell } } && Among(cell, _package.Atoms)
+            && Root(call).Descendants().OfType<IReturnOperation>().Any(exit => Parts(exit.ReturnedValue).Select(part => Reach(part, analysis)).ToImmutableArray() is var reaches
+                && reaches.Any(reach => Covers(reach, callback))
+                && Root(call).Descendants().Any(read => Same(Holder(read), held) && !callback.Syntax.Span.Contains(read.Syntax.Span)
+                    && reaches.Any(reach => Covers(reach, read) && !Covers(reach, callback))));
+
+        private ImmutableArray<SyntaxNode> Reach(IOperation part, OperationAnalysisContext analysis)
+            => [.. Reached([part], held => held.DescendantsAndSelf().OfType<ILocalReferenceOperation>()
+                    .SelectMany(local => Host.Flow(local, analysis.GetControlFlowGraph()).Origins(local)))
+                .Select(static held => held.Syntax)];
+
+        private static IEnumerable<IOperation> Parts(IOperation? returned)
+            => (returned is null ? null : Stripped(returned)) switch {
+                IObjectCreationOperation made => [.. made.Arguments.Select(static argument => argument.Value), .. Assignments(made.Initializer?.Initializers ?? [])],
+                IWithOperation copied => Assignments(copied.Initializer.Initializers),
+                IAnonymousObjectCreationOperation made => Assignments(made.Initializers),
+                _ => [],
+            };
+
+        private static IEnumerable<IOperation> Assignments(ImmutableArray<IOperation> initializers)
+            => initializers.Select(static member => member is IAssignmentOperation { Value: var value } ? value : member);
+
+        private static bool Covers(ImmutableArray<SyntaxNode> reach, IOperation held)
+            => reach.Any(node => node.SyntaxTree == held.Syntax.SyntaxTree && node.Span.Contains(held.Syntax.Span));
 
         private static IEnumerable<IInvocationOperation> Callers(IMethodSymbol method, SemanticModel model, CancellationToken token)
             => (from reference in method.ContainingType.DeclaringSyntaxReferences

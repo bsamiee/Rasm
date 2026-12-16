@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 
@@ -62,7 +63,7 @@ public closed record DocumentSource {
                 select doc,
         }).OnMainThread.Bind(body).Bracket();
 
-    private static IO<RhinoDoc> Owned(IO<RhinoDoc> open) => use(open, static held => IO.lift(held.Dispose).OnMainThread).Uninterruptible();
+    private static IO<RhinoDoc> Owned(IO<RhinoDoc> open) => use(open, static held => IO.lift(held.Dispose).OnMainThread).Uninterrupted;
 
     private static IO<RhinoDoc> Created(Option<FilePath> template)
         => IO.lift(() => Conversions.Required(RhinoDoc.CreateHeadless(Conversions.Unset(template.Map(static path => path.To())))))

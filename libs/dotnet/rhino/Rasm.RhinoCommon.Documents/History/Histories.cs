@@ -50,7 +50,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
                 Fault.Unless(geometry.IsValid, RhinoReason.Invalid, geometry.ObjectType, index).Bind(_ => Replacement(geometry, index))))
             from record in use(() => new HistoryRecord(command, Version) { CopyOnReplaceObject = CopyOnReplace })
             from written in Inputs.Write(doc, record, inputs)
-            from placed in ObjectEdits.Add(doc, built.Map(geometry => new GeometryPair(geometry, attributes)), Some(record)).Uninterruptible()
+            from placed in ObjectEdits.Add(doc, built.Map(geometry => new GeometryPair(geometry, attributes)), Some(record)).Uninterrupted
             select placed).Bracket().OnMainThread;
 
     // --- [REPLAY]

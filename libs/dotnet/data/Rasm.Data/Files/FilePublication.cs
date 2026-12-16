@@ -48,7 +48,7 @@ public static class FilePublication {
                     .Bind(backup => Claimed(file.Staged, file.Target, mode, Some(backup)))
                     .Map(claim => held.Add(claim))
                     .IfFail(error => held.Rev().MapM(static claim => claim.Undo).Bind(_ => IO.fail<Seq<(IO<Unit> Undo, IO<Unit> Clear)>>(error))))
-                .Uninterruptible()
+                .Uninterrupted
             from cleared in claims.MapM(static claim => claim.Clear)
             from flushed in files.Map(static file => file.Target.Folder).Distinct().MapM(folder => Flushed(folder, durability))
             select unit);

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Documents.Editing;
@@ -44,7 +45,7 @@ public static class UndoRecords {
                              from open in IO.lift(() => Conversions.Present(doc.CurrentUndoRecordSerialNumber))
                              from closed in open.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
                              select unit).RepeatUntil(_ => through.ForAll(serial => !Pending(pending, serial)))
-            select unit).Uninterruptible();
+            select unit).Uninterrupted;
 
     private static bool Pending(Func<UndoRecordEntry[]> pending, uint serial) => toSeq(pending()).Exists(entry => entry.SerialNumber == serial);
 

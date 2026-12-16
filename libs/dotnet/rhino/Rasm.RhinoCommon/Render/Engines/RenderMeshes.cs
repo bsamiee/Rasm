@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -48,7 +49,7 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
             (true, _) => IO.lift(() => read.Value?.Dispose()).Bind(static _ => IO.fail<Option<RenderMeshes>>(Errors.Cancelled)),
             (false, true) => IO.lift(() => read.Value?.Dispose()).Map(static _ => Option<RenderMeshes>.None),
             (false, false) => IO.lift(() => Conversions.Required(read.Value, subject: rhinoObject.Id).Map(Some)),
-        }).Uninterruptible();
+        }).Uninterrupted;
 
     private (RenderMeshes? Value, RenderMeshProvider.Flags Out) Read(RhinoObject rhinoObject, Seq<InstanceObject> ancestry) {
         RenderMeshProvider.Flags flags = Flags;

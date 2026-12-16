@@ -303,8 +303,7 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
 
         internal static class Edits {
             internal static IO<Unit> Owned(RenderContent content, IO<Unit> work)
-                => use(IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(content.EndChange))
-                    .Uninterruptible().Bind(_ => work).Bracket();
+                => use(IO.lift(() => content.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(content.EndChange)).Bind(_ => work).Bracket();
 
             internal static IO<Unit> Recorded(RhinoDoc doc, string name, IO<Unit> work)
                 => use(() => doc.BeginUndoRecord(name), serial => doc.EndUndoRecord(serial)).Bind(_ => work).Bracket();

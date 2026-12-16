@@ -80,7 +80,7 @@ public sealed class MotionHandle {
             Phase.Running => state with { Phase = new Phase.Paused(), Last = None },
             Phase.Paused or Phase.Stopped => state,
         })
-            .Bind(static moved => Released(moved.Prior.Phase)).Uninterruptible();
+            .Bind(static moved => Released(moved.Prior.Phase)).Uninterrupted;
 
     public IO<Unit> Resume()
         => from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
@@ -162,7 +162,7 @@ public sealed class MotionHandle {
             .Bind(moved => unless(moved.Prior.Phase is Phase.Stopped,
                 Released(moved.Prior.Phase).Ensuring(Finished(moved.Next).Ensuring(IO.lift(() => ignore(_ended.TrySetResult(outcome)))))).As())
             .OnMainThread
-            .Uninterruptible();
+            .Uninterrupted;
 
     private IO<Unit> Finished(MotionState state)
         => state.Viewports.Filter(static leg => leg.Row.Pending.IsSome) switch {

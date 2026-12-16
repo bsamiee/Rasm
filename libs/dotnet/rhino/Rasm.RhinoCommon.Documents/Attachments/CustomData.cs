@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino.Collections;
 using Rhino.DocObjects.Custom;
 using Rhino.FileIO;
@@ -117,7 +118,7 @@ public static class AttachedData {
            from found in Find<TData>(target)
            from stored in found.Match(
                Some: held => held.Assign(state),
-               None: () => Products.Transfer(static () => new TData(), data => data.Assign(state) >> Products.Accepted(() => target.UserData.Add(data))).Uninterruptible())
+               None: () => Products.Transfer(static () => new TData(), data => data.Assign(state) >> Products.Accepted(() => target.UserData.Add(data))).Uninterrupted)
            select stored;
 
     public static IO<Unit> Remove<TData>(CommonObject target) where TData : UserData
@@ -128,5 +129,5 @@ public static class AttachedData {
     public static IO<Unit> Move(CommonObject source, CommonObject destination, bool append)
         => IO.lift(() => UserData.MoveUserDataFrom(source)).Bind(id =>
             IO.lift(() => UserData.MoveUserDataTo(destination, id, append))
-                .Catch(error => IO.lift(() => UserData.MoveUserDataTo(source, id, append: true)) >> IO.fail<Unit>(error))).Uninterruptible();
+                .Catch(error => IO.lift(() => UserData.MoveUserDataTo(source, id, append: true)) >> IO.fail<Unit>(error))).Uninterrupted;
 }

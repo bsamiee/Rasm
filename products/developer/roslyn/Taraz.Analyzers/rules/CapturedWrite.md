@@ -29,4 +29,9 @@ IO<Seq<Change>> Applied(Seq<Change> changes)
        from applied in changes.TraverseM(change => change.Run.Bind(_ => journal.SwapIO(held => held.Add(change)))).As()
            .Catch(error => Undone(journal.Value) >> IO.fail<Seq<Change>>(error)).As()
        select applied;
+
+Source Deferred(Source source) {
+    Atom<Seq<int>> pending = Atom(Seq<int>());
+    return new(pending.ValueIO, value => source.Read.Bind(_ => pending.SwapIO(held => held.Add(value))).Map(static _ => unit));
+}
 ```

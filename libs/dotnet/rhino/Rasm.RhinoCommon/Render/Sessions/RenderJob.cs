@@ -166,7 +166,8 @@ public sealed unsafe record RenderJob {
                                Renderer.Current => Launched(doc, Guid.Empty),
                                Renderer.Installed { PlugIn: var plugIn } => Launched(doc, plugIn),
                            }
-                           from ended in Followed(watch, turns, started) | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, turns, started))
+                           from ended in IO.env.Bind(scope => (Followed(watch, turns, started).Scoped(Some(scope))
+                               | @catch(static error => error.Is(Errors.Cancelled), _ => Stopped(watch, turns, started))).Uninterrupted)
                            select ended)
                 .Ensuring(s_running.SwapIO(jobs => jobs.Remove(doc.RuntimeSerialNumber)).Map(static _ => unit))
             from session in RenderSession.Find(ended).Bind(found => IO.lift(found.ToFin(Fault.Of(RhinoReason.Missing, ended))))
@@ -194,7 +195,7 @@ public sealed unsafe record RenderJob {
             from ended in Followed(watch, turns, session)
             from last in RenderSession.Find(ended)
             from closed in last.Traverse(static held => held.Close).As()
-            select unit).Uninterruptible() >> IO.fail<Guid>(Errors.Cancelled);
+            select unit) >> IO.fail<Guid>(Errors.Cancelled);
 
     // --- [STARTS]
 
