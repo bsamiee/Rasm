@@ -38,19 +38,19 @@ internal static class RenderPicture {
     // --- [TILES]
 
     public static IO<SKImage> Of(DarkroomState room, Fin<EffectChain> stack, SKSizeI size)
-        => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
-           from chain in IO.lift(stack)
-           from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-           from texture in frame.Run(chain, extent)
-           from image in Read(texture.Texture, size)
-           select image;
+        => (from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
+            from chain in IO.lift(stack)
+            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+            from texture in use(frame.Run(chain, extent))
+            from image in Read(texture.Texture, size)
+            select image).Bracket();
 
     public static IO<SKImage> Of(DarkroomState room, QueuedRender entry, SKSizeI size)
         => (from found in KeptFrames.Find(room.Document, entry.Id)
             from image in found.Match(
                 Some: kept => from frame in use(() => kept)
                               from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
-                              from texture in frame.Run(room.Stack, extent)
+                              from texture in use(frame.Run(room.Stack, extent))
                               from read in Read(texture.Texture, size)
                               select read,
                 None: () => Viewports.With(room.Document, entry.View.Target, row =>

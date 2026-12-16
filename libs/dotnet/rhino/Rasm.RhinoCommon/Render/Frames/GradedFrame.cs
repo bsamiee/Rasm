@@ -63,9 +63,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private readonly Seq<(GuideRole Role, PixelFrame Frame, IMTLTexture Texture, (float Least, float Most) Range)> _guides;
     private readonly HashMap<(RenderWindow.StandardChannels Channel, ushort Id), Guid> _owners;
     private readonly Atom<HashMap<Measurement, MeasuredValue>> _measured = Atom(HashMap<Measurement, MeasuredValue>());
-    private readonly Atom<HashMap<(PixelExtent Size, Option<Guid> Shown), IMTLTexture>> _targets = Atom(HashMap<(PixelExtent Size, Option<Guid> Shown), IMTLTexture>());
-    private readonly Atom<HashMap<(PixelExtent Size, Option<Guid> Shown), CancellationTokenSource>> _runs = Atom(HashMap<(PixelExtent Size, Option<Guid> Shown), CancellationTokenSource>());
-    private readonly Lock _gate = new();
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
 
     private GradedFrame(
@@ -139,7 +136,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     // --- [PICTURES]
 
     public IO<PictureTexture> Run(EffectChain stack, PixelExtent size)
-        => Latest(size, None, target =>
+        => Targeted(size, target =>
             from root in Pictured(stack, size)
             from asked in IO.lift(() => Asked.Value)
             from measured in Encoded(root, target, asked)
@@ -147,7 +144,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             select unit);
 
     public IO<PictureTexture> Run(EffectChain stack, PixelExtent size, FrameKey key, Option<FramePicture> under)
-        => Latest(size, None, target =>
+        => Targeted(size, target =>
             from root in Pictured(stack, size)
             from mask in IO.lift(Masked(key, size))
             from backdrop in under.Traverse(picture => Pictured(picture, size)).As()
@@ -160,7 +157,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             select unit);
 
     public IO<PictureTexture> Shown(RenderChannel channel, PixelExtent size)
-        => Latest(size, Some(channel.Id), target => Pictured(channel, size).Bind(pass => Encoded(pass, target, [])).Map(static _ => unit));
+        => Targeted(size, target => Pictured(channel, size).Bind(pass => Encoded(pass, target, [])).Map(static _ => unit));
 
     public IO<PixelFrame> Rendered(StackRun run)
         => from graph in (run with { Working = _run.Working, Camera = run.Camera || Some(Camera) }).Graph(Extent, Extent, Held)
@@ -219,31 +216,14 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [ENCODING]
 
-    private IO<PictureTexture> Latest(PixelExtent size, Option<Guid> shown, Func<IMTLTexture, IO<Unit>> encode)
+    private IO<PictureTexture> Targeted(PixelExtent size, Func<IMTLTexture, IO<Unit>> encode)
         => (from environment in IO.env
-            from running in use(() => Superseding((size, shown), CancellationTokenSource.CreateLinkedTokenSource(environment.Token)), running => Released((size, shown), running))
+            from running in use(() => CancellationTokenSource.CreateLinkedTokenSource(environment.Token, _scope.Token))
             from scope in use(() => EnvIO.New(token: running.Token))
-            from target in IO.lift(() => Target(size, shown))
-            from encoded in encode(target).Scoped(Some(scope))
-            select (PictureTexture)new PictureTexture.Borrowed(target)).Bracket();
-
-    private CancellationTokenSource Superseding((PixelExtent Size, Option<Guid> Shown) key, CancellationTokenSource running) {
-        lock (_gate) {
-            _runs.Value.Find(key).Iter(static older => older.Cancel());
-            _runs.Swap(held => held.AddOrUpdate(key, running));
-        }
-        return running;
-    }
-
-    private void Released((PixelExtent Size, Option<Guid> Shown) key, CancellationTokenSource running) {
-        lock (_gate) {
-            _runs.Swap(held => held.Find(key).Exists(current => ReferenceEquals(current, running)) switch {
-                true => held.Remove(key),
-                false => held,
-            });
-            running.Dispose();
-        }
-    }
+            from texture in Products.Transfer(
+                IO.lift(() => Created(_encoder.Device, size, MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget)),
+                target => encode(target).Scoped(Some(scope)).Map(_ => (PictureTexture)new PictureTexture.Owned(target)))
+            select texture).Bracket();
 
     private IO<HashMap<Measurement, MeasuredValue>> Encoded(PixelPass pass, IMTLTexture target, Seq<Measurement> asked)
         => (from buffer in use(_encoder.Encode(
@@ -253,17 +233,6 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
             from completed in IO.lift(() => StackRun.Completed(buffer, typeof(GradedFrame)))
             from measured in IO.lift(() => PassEncoder.Measured(buffer))
             select measured).Bracket();
-
-    private Fin<IMTLTexture> Target(PixelExtent size, Option<Guid> shown) {
-        lock (_gate)
-            return _targets.Value.Find((size, shown)).Map(static held => Fin.Succ(held)).IfNone(() => Allocated(size, shown));
-    }
-
-    private Fin<IMTLTexture> Allocated(PixelExtent size, Option<Guid> shown) {
-        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA32Float, (nuint)size.Width, (nuint)size.Height, mipmapped: false);
-        descriptor.Usage = MTLTextureUsage.ShaderRead | MTLTextureUsage.ShaderWrite | MTLTextureUsage.RenderTarget;
-        return Optional(_encoder.Device.CreateTexture(descriptor)).ToFin(Fault.Of(RhinoReason.Declined, size)).Map(made => _targets.Swap(held => held.Add((size, shown), made))[(size, shown)]);
-    }
 
     // --- [PLANES]
 
@@ -339,10 +308,12 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [TEXTURES]
 
-    private static Fin<IMTLTexture> Uploaded(IMTLDevice device, PixelFrame frame) {
-        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA32Float, (nuint)frame.Size.Width, (nuint)frame.Size.Height, mipmapped: false);
-        descriptor.Usage = MTLTextureUsage.ShaderRead;
-        return Optional(device.CreateTexture(descriptor)).ToFin(Fault.Of(RhinoReason.Declined, frame.Size)).Map(texture => Replaced(texture, frame));
+    private static Fin<IMTLTexture> Uploaded(IMTLDevice device, PixelFrame frame) => Created(device, frame.Size, MTLTextureUsage.ShaderRead).Map(texture => Replaced(texture, frame));
+
+    private static Fin<IMTLTexture> Created(IMTLDevice device, PixelExtent size, MTLTextureUsage usage) {
+        using MTLTextureDescriptor descriptor = MTLTextureDescriptor.CreateTexture2DDescriptor(MTLPixelFormat.RGBA32Float, (nuint)size.Width, (nuint)size.Height, mipmapped: false);
+        descriptor.Usage = usage;
+        return Optional(device.CreateTexture(descriptor)).ToFin(Fault.Of(RhinoReason.Declined, size));
     }
 
     private static unsafe IMTLTexture Replaced(IMTLTexture texture, PixelFrame frame) {
@@ -354,10 +325,8 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     // --- [RELEASE]
 
     public void Dispose() {
-        lock (_gate)
-            _runs.Value.Values.Iter(static running => running.Cancel());
+        _scope.Source.Cancel();
         _scope.Dispose();
-        _targets.Value.Values.Iter(static texture => texture.Dispose());
         _guides.Iter(static guide => guide.Texture.Dispose());
         _rgba.Dispose();
     }

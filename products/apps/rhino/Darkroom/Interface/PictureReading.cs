@@ -140,7 +140,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from values in measured.ValueIO
             from sheets in IO.lift(() => frame.Map(graded => Sheeted(doc, graded.Camera.Sheet)).IfNone(HashMap<Key, Transform>()))
             from still in (shown.Loupe, frame) switch {
-                (true, { IsSome: true } graded) => graded.Traverse(picture => picture.Run(stack, picture.Extent).Bind(texture => RenderPicture.Read(texture.Texture, new SKSizeI(picture.Extent.Width, picture.Extent.Height))))
+                (true, { IsSome: true } graded) => graded.Traverse(picture => use(picture.Run(stack, picture.Extent)).Bind(texture => RenderPicture.Read(texture.Texture, new SKSizeI(picture.Extent.Width, picture.Extent.Height))).Bracket())
                     .As()
                     .Map(static image => image.Match(Some: static picture => (Content<Rasm.UI.Media.ImageSource>)new Content<Rasm.UI.Media.ImageSource>.Ready(new Rasm.UI.Media.ImageSource.Still(picture)), None: static () => new Content<Rasm.UI.Media.ImageSource>.Pending()))
                     .Catch(static _ => true, static error => IO.pure<Content<Rasm.UI.Media.ImageSource>>(new Content<Rasm.UI.Media.ImageSource>.Failed(error))),

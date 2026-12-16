@@ -58,7 +58,7 @@ internal static class DarkroomModel {
                 .IfNone(Widget.Empty);
 
     private static Widget Pictured(WidgetState<DarkroomState> room, GradedFrame frame)
-        => new WidgetPart(new CameraPicture(frame.Camera, (frame, room.Value.Stack, room.Value.Shown), RenderPicture.Shown(room.Value, frame, room.Value.Shown)))
+        => new WidgetPart(new CameraPicture(frame.Camera, nameof(Pictured), (frame, room.Value.Stack, room.Value.Shown), RenderPicture.Shown(room.Value, frame, room.Value.Shown)))
             + room.Value.View.Held<PictureTool.Compare>()
                 .Map(compare => compare.By switch {
                     FrameKey.Line => frame.Camera.Sheet.Line(Keyed<FrameKey.Line>(room).Of(static held => held.Across)),
@@ -93,9 +93,9 @@ internal static class DarkroomModel {
         })
             .Choose(static band => band.Stack.ToOption().Map(stack => (band.Name, Stack: stack)))
             .Strict();
-        return listed.Map((band, index) => (band.Name, band.Stack, Edge: Fraction.Clamped((index + 1f) / listed.Count)))
+        return listed.Map((band, index) => (band.Name, band.Stack, Index: index, Edge: Fraction.Clamped((index + 1f) / listed.Count)))
             .Rev()
-            .Fold(Widget.Empty, (widget, band) => widget + new WidgetPart(new CameraPicture(frame.Camera, (frame, band.Stack, band.Name), RenderPicture.Shown(room.Value with { Stack = band.Stack }, frame, new PictureKind.Graded())) {
+            .Fold(Widget.Empty, (widget, band) => widget + new WidgetPart(new CameraPicture(frame.Camera, (nameof(Banded), band.Index), (frame, band.Stack), RenderPicture.Shown(room.Value with { Stack = band.Stack }, frame, new PictureKind.Graded())) {
                 Side = new UnitLine(new UnitPoint(band.Edge, Fraction.MaxValue), new UnitPoint(band.Edge, Fraction.MinValue)),
             }) {
                 Input = new PartInput.Press(room.Press(state => state.Tooled(None) with { Stack = band.Stack })),
