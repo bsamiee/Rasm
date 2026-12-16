@@ -238,8 +238,11 @@ const plugin = Plugin({
                             Effect.map((report) => ({ report, missing: Option.none<string>() })),
                             Effect.catchIf(Cause.isNoSuchElementError, ({ message }) => Effect.succeed({ report: idleReport, missing: Option.some(`no Xcode target from ${containerFiles.join(', ')}: ${message}`) })),
                         );
-                  const xcconfigOverride = Option.toArray(context.env('XCODE_XCCONFIG_FILE')).map((at) => relativize(resolve(workspaceRoot, at)));
-                  const xcodeCacheable = xcconfigOverride.every(NxWorkspace.isWorkspacePath);
+                  const [xcconfigOverride, xcconfigInstalled] = Array.partition(
+                      Option.toArray(context.env('XCODE_XCCONFIG_FILE')).map((at) => resolve(workspaceRoot, at)),
+                      (at) => Result.liftPredicate(relativize(at), NxWorkspace.isWorkspacePath, () => at),
+                  );
+                  const xcodeCacheable = Array.isReadonlyArrayEmpty(xcconfigInstalled);
                   const analyzedContainers = xcodeReport.report.containers.map((container) => {
                       const { path, schemes } = container;
                       const isWs = extname(path) === '.xcworkspace';
@@ -1004,14 +1007,14 @@ const plugin = Plugin({
                               ] as const,
                       ),
                   );
-                  const entryOf = (file: string, { available, cacheable, edges, globs, packages }: { readonly available: boolean; readonly cacheable: boolean; readonly edges: readonly RawProjectGraphDependency[]; readonly globs: readonly string[]; readonly packages: readonly DescribedPackage[] }) =>
+                  const entryOf = (file: string, { available, edges, globs, packages }: { readonly available: boolean; readonly edges: readonly RawProjectGraphDependency[]; readonly globs: readonly string[]; readonly packages: readonly DescribedPackage[] }) =>
                       available
                           ? {
                                 projects: projectsByOwnerFile.get(file) ?? {},
                                 edges,
-                                sources: cacheable && !packages.some((pkg) => pkg.targets.some(({ at }) => nativeRootOf(at) !== at)) ? Array.dedupe([...globs, ...packages.flatMap(Struct.get('sources')), ...linked.sources]) : [],
+                                sources: packages.some((pkg) => pkg.targets.some(({ at }) => nativeRootOf(at) !== at)) ? [] : Array.dedupe([...globs, ...packages.flatMap(Struct.get('sources')), ...linked.sources]),
                                 listings: Array.dedupe([...linked.listings, ...packages.flatMap(Struct.get('listings'))]),
-                                installed: reader.installed,
+                                installed: [...reader.installed, ...xcconfigInstalled],
                                 environment: [...GRAPH_ENVIRONMENT],
                                 warnings: warningsFor(file),
                             }
@@ -1026,13 +1029,7 @@ const plugin = Plugin({
                           ...(container === undefined ? [] : [posix.join(escapeGlob(container.path), 'xcshareddata', 'xcschemes', '*.xcscheme'), ...container.inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob)]),
                           ...subProjects.flatMap((sub) => [escapeGlob(sub.file), posix.join(escapeGlob(sub.path), 'xcshareddata', 'xcschemes', '*.xcscheme'), ...sub.inputs.filter(NxWorkspace.isWorkspacePath).map(escapeGlob)]),
                       ]);
-                      return entryOf(file, {
-                          available: Option.isNone(xcodeReport.missing),
-                          cacheable: xcodeCacheable,
-                          edges: containerEdgesByFile.get(file) ?? [],
-                          globs: containerGlobs,
-                          packages: packageClosure([...referred, ...(container?.projects ?? []), ...subProjects.flatMap(Struct.get('projects'))].flatMap(packageAt)),
-                      });
+                      return entryOf(file, { available: Option.isNone(xcodeReport.missing), edges: containerEdgesByFile.get(file) ?? [], globs: containerGlobs, packages: packageClosure([...referred, ...(container?.projects ?? []), ...subProjects.flatMap(Struct.get('projects'))].flatMap(packageAt)) });
                   };
                   return (file: string) =>
                       UndefinedOr.match(failures.get(file), {
@@ -1042,7 +1039,6 @@ const plugin = Plugin({
                                   Match.when('Package.swift', () =>
                                       entryOf(file, {
                                           available: Array.isReadonlyArrayNonEmpty(reader.installed),
-                                          cacheable: xcodeCacheable,
                                           edges: [...(edgesByFile.get(file) ?? []), ...hostedEdges(file)],
                                           globs: [...['**/Package.swift', '**/{Info.plist,*.entitlements}'].map((p) => join(escapeGlob(dirname(file)), p)), WORKSPACE_SCHEME_GLOB, ...xcconfigOverride.map(escapeGlob)],
                                           packages: packageClosure(packageAt(dirname(file))),

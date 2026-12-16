@@ -5,7 +5,6 @@ import { join } from 'node:path';
 import { execPath } from 'node:process';
 import { install } from '@rasm/nx-swift/executors/install/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
 const { it } = Workspace;
@@ -16,13 +15,7 @@ const VIEWER = { nodes: { Viewer: { name: 'Viewer', type: 'app', data: { root: '
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const archiving = (INSTALL_PATH: string) => [
-    'sh',
-    '-c',
-    'if [ "$2" = -showBuildSettings ]; then printf %s "$0"; else bundle="$3/Products$1/Viewer.app/Contents/MacOS"; mkdir -p "$bundle" && printf new > "$bundle/Viewer"; fi',
-    Formatter.formatJson([{ action: 'archive', buildSettings: { PRODUCT_TYPE: 'com.apple.product-type.application', TARGET_BUILD_DIR: 'build', FULL_PRODUCT_NAME: 'Viewer.app', INSTALL_PATH } }]),
-    INSTALL_PATH,
-];
+const installing = (applications: string) => ({ run: ['sh', '-c', 'for setting; do case $setting in DSTROOT=*) bundle="${setting#DSTROOT=}$0/Viewer.app/Contents/MacOS";; esac; done; mkdir -p "$bundle" && printf new > "$bundle/Viewer"', applications], folder: 'installation' });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -42,7 +35,7 @@ describe('install executor', () => {
         });
         await once(child, 'spawn');
 
-        const { success } = await install({ runs: [archiving(installed)] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }));
+        const { success } = await install({ runs: [installing(installed)] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }));
 
         expect({ success, notices: log.mock.calls.map((call) => String(call.at(-1))) }).toStrictEqual({ success: true, notices });
     });
@@ -58,7 +51,7 @@ describe('install executor', () => {
             writeFileSync(join(contents, 'Viewer'), written);
         });
 
-        const [{ status }] = await Promise.allSettled([install({ runs: [archiving(join(workspace.root, 'Applications')), ...(failing ? [['false']] : [])] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }))]);
+        const [{ status }] = await Promise.allSettled([install({ runs: [installing(join(workspace.root, 'Applications')), ...(failing ? [{ run: ['false'], folder: 'installation' }] : [])] }, workspace.context({ graph: VIEWER, project: 'Viewer', target: 'install' }))]);
 
         expect({ status, executable: readFileSync(join(contents, 'Viewer'), 'utf-8') }).toStrictEqual({ status: failing ? 'rejected' : 'fulfilled', executable });
     });

@@ -117,7 +117,7 @@ describe('Swift benchmark package inference and gate configurations', () => {
             releaseBuild: true,
             countedBuild: true,
             suiteRoot: `${PACKAGE}/Benchmarks/CoreBenchmarks`,
-            tags: [],
+            tags: ['bench:headless'],
             host: undefined,
             executor: '@rasm/nx-swift:bench',
             cache: undefined,

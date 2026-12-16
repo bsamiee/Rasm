@@ -8,7 +8,7 @@ import { run } from '@rasm/nx-swift/executors/run/executor';
 import { executor } from '@rasm/nx/executor';
 import { upgrade } from '@rasm/nx/executors/upgrade/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Array, Effect, Formatter, Option, Order, Predicate, Record, Schema } from 'effect';
+import { Array, Effect, Formatter, Option, Order, Predicate, Record, Result, Schema } from 'effect';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { collectEnabledTaskSyncGeneratorsFromTaskGraph } from 'nx/src/utils/sync-generators';
 import { describe, expect, vi } from 'vitest';
@@ -139,9 +139,11 @@ describe('Xcode projects and their shared schemes', () => {
         expect(runs.map(([tool, ...words]) => [tool, ...words.filter((word) => word === 'clean' || word === 'analyze')])).toStrictEqual([['xcodebuild', 'clean', 'analyze']]);
     });
 
-    test('hashes each Info.plist and entitlements file xcodebuild resolves for the target in every configuration', ({ fixture: { root, graph, workspace } }) => {
-        const located = ['Debug', 'Release']
-            .flatMap((configuration) => settings(workspace, ['-project', 'apps/Viewer/Viewer.xcodeproj', '-derivedDataPath', join(root, '.cache', 'xcode', 'DerivedData'), '-configuration', configuration]))
+    test('hashes each Info.plist and entitlements file xcodebuild resolves for the target in every configuration of its build', async ({ fixture: { root, graph, workspace } }) => {
+        const { runs } = await Workspace.targetOptions(run.options, { graph, project: 'Viewer', target: 'build' });
+        const located = runs
+            .filter(([tool]) => tool === 'xcodebuild')
+            .flatMap(([, ...words]) => ['Debug', 'Release'].flatMap((configuration) => settings(workspace, words.with(words.indexOf('-configuration') + 1, configuration))))
             .flatMap(({ buildSettings: { SRCROOT, INFOPLIST_FILE, CODE_SIGN_ENTITLEMENTS } }) => [resolve(SRCROOT, INFOPLIST_FILE), resolve(SRCROOT, CODE_SIGN_ENTITLEMENTS)])
             .map((at) => join('{workspaceRoot}', relative(root, realpathSync(at))));
         const hashed = graph.nodes['Viewer']?.data.targets?.['build']?.inputs?.filter(Predicate.isString) ?? [];
@@ -251,15 +253,10 @@ describe('a package a workspace scheme lists', () => {
     });
 
     test('merges the SwiftPM and Xcode upgrade steps on Fixture-Package without self-dependence, then cleans the package and the workspace once, as Viewer resolves through Fixture-Package', async ({ fixture: { graph } }) => {
-        const { commands, cacheCommands = [] } = await Workspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' });
+        const [{ commands, cacheCommands = [] }, viewer] = await Promise.all([Workspace.targetOptions(upgrade.options, { graph, project: 'Fixture-Package', target: 'upgrade' }), Workspace.targetOptions(upgrade.options, { graph, project: 'Viewer', target: 'upgrade' })]);
 
-        expect({
-            viewer: Record.has(graph.nodes['Viewer']?.data.targets ?? {}, 'upgrade'),
-            dependsOn: graph.nodes['Fixture-Package']?.data.targets?.['upgrade']?.dependsOn ?? [],
-            commands,
-            cleans: decodeEntries(cacheCommands).map((entry) => ('command' in entry ? entry.command.slice(0, 2) : [entry.executor])),
-        }).toMatchObject({
-            viewer: false,
+        expect({ viewer: viewer.commands, dependsOn: graph.nodes['Fixture-Package']?.data.targets?.['upgrade']?.dependsOn ?? [], commands, cleans: decodeEntries(cacheCommands).map((entry) => ('command' in entry ? entry.command.slice(0, 2) : [entry.executor])) }).toMatchObject({
+            viewer: [{ executor: '@rasm/nx-swift:upgrade', options: { packages: ['apps/Viewer'], requirements: [] } }],
             dependsOn: [],
             commands: [
                 { executor: '@rasm/nx-swift:upgrade', options: { packages: ['.'], requirements: [] } },
@@ -414,15 +411,19 @@ describe('ClangTarget, MetalShaderPlugin host tests, and standalone SwiftPM chec
         });
 
         const graph = await workspace.graph(swiftPlugin, { targetInputs: { 'libs/cpp/graphics/vector': ['tools/interface.cmake'] } });
-        const suiteBuildInputs = graph.nodes['MetalSuite-Package']?.data.targets?.['build']?.inputs ?? [];
+        const [hashed, negated] = Array.partition(
+            (graph.nodes['MetalSuite-Package']?.data.targets?.['build']?.inputs ?? []).filter(Predicate.isString).map((input) => input.replace('{workspaceRoot}/', '')),
+            (input) => (input.startsWith('!') ? Result.fail(input.slice(1)) : Result.succeed(input)),
+        );
+        const covered = (file: string) => hashed.some((input) => matchesGlob(file, input)) && !negated.some((input) => matchesGlob(file, input));
         const effectsTests = graph.nodes['EffectsTests']?.data;
 
         expect({
             interfaceOwners: Record.keys(Record.filter(graph.nodes, ({ data }) => data.targets?.['build']?.inputs?.includes('{workspaceRoot}/tools/interface.cmake') === true)),
-            hasMetalGlob: suiteBuildInputs.includes('{workspaceRoot}/libs/swift/ui/Effects/Metal/**/*'),
-            excludesMetalMd: suiteBuildInputs.includes('!{workspaceRoot}/libs/swift/ui/Effects/Metal/**/*.md'),
+            hashesExcludedShader: covered('libs/swift/ui/Effects/Metal/demo.metal'),
+            hashesShaderNotes: covered('libs/swift/ui/Effects/Metal/README.md'),
             hasTestHost: 'test-host' in (effectsTests?.targets ?? {}),
-        }).toStrictEqual({ interfaceOwners: ['MetalSuite-Package'], hasMetalGlob: true, excludesMetalMd: true, hasTestHost: true });
+        }).toStrictEqual({ interfaceOwners: ['MetalSuite-Package'], hashesExcludedShader: true, hashesShaderNotes: false, hasTestHost: true });
         expect(effectsTests?.metadata).toMatchObject({ host: 'metal' });
     });
 });

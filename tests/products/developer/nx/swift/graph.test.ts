@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { join } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
@@ -192,7 +193,8 @@ describe('hosts lacking a tool the plugin reads', () => {
         expect({ projects: Record.keys(graph.nodes), warnings: warned.mock.calls }).toStrictEqual({ projects: [], warnings: [['no project from other/Package.swift, proj/Package.swift: no Swift toolchain']] });
     });
 
-    test('keeps the Swift targets of each project and warns once where xcodebuild is absent', async ({ workspace, warned }) => {
+    test('keeps the Swift targets of each project and warns once where xcodebuild is absent', async ({ workspace, warned, scratch }) => {
+        Workspace.prependPath(scratch('swift-'), { swift: `export DEVELOPER_DIR='${execFileSync('xcode-select', ['--print-path'], { encoding: 'utf-8' }).trim()}'\nPATH="\${PATH#*:}"\nexec swift "$@"` });
         vi.stubEnv('NX_SWIFT_REQUIRE_PROJECT_GRAPH', undefined);
         vi.stubEnv('DEVELOPER_DIR', join(workspace.root, 'Developer'));
         workspace.write({ ...APPS, 'version.plist': '<plist/>', 'Developer/usr/bin/marker': '' });

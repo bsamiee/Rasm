@@ -20,7 +20,9 @@ const test = it.extend('graph', { scope: 'file' }, ({ fileWorkspace }) =>
 
 describe('live SwiftPM build and workspace scheme test execution', () => {
     test('writes each declared output of build where swift build puts the product, checking a pure Swift package by that build', async ({ graph, fileWorkspace }) => {
-        const sources = () => fileWorkspace.files('tmp', '.cache/swiftpm/packages/signer');
+        const { runs } = await Workspace.targetOptions(run.options, { graph, project: 'Signer', target: 'build' });
+        const written = runs.flat().filter((_, index, words) => ['--scratch-path', '--build-cache-path'].includes(words[index - 1] ?? ''));
+        const sources = () => fileWorkspace.files('tmp', ...written);
         const before = sources();
 
         const { success } = await fileWorkspace.execute(run, { graph, project: 'Signer', target: 'build' });
