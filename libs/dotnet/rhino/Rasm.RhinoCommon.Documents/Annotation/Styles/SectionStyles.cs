@@ -28,7 +28,8 @@ public sealed class SectionStyles : Table<SectionStyle> {
 
     protected override int Insert(RhinoDoc doc, SectionStyle row) => doc.SectionStyles.Add(row);
 
-    protected override Option<Func<RhinoDoc, SectionStyle, int>> Reference => Some<Func<RhinoDoc, SectionStyle, int>>(static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row));
+    protected override Option<Func<RhinoDoc, SectionStyle, int>> Reference
+        => Some<Func<RhinoDoc, SectionStyle, int>>(static (doc, row) => doc.SectionStyles.AddReferenceSectionStyle(row));
 
     protected override bool Write(RhinoDoc doc, SectionStyle row, int index) => doc.SectionStyles.Modify(row, index, quiet: true);
 
@@ -39,8 +40,10 @@ public sealed class SectionStyles : Table<SectionStyle> {
         return ((detached.HatchIndex, detached.BoundaryLinetypeIndex) == (row.HatchIndex, row.BoundaryLinetypeIndex) || Write(doc, detached, row.Index)) && base.Delete(doc, row);
     }
 
-    internal static Func<T, bool> Uses<T>(RhinoDoc doc, Func<SectionStyle, int> reference) where T : ModelComponent
-        => map(toHashSet(Table.Live(doc).Map(reference)), referenced => (T row) => referenced.Contains(row.Index));
+    internal static Func<T, bool> Uses<T>(RhinoDoc doc, Func<SectionStyle, int> reference) where T : ModelComponent {
+        HashSet<int> referenced = toHashSet(Table.Live(doc).Map(reference));
+        return row => referenced.Contains(row.Index);
+    }
 
     // --- [EDITS]
 

@@ -78,7 +78,7 @@ public closed record DocumentSource {
 
     private static IO<(RhinoDoc Document, bool Reused)> Shown(Window window)
         => from ready in IO.lift(static () => (Serials: Atom(HashSet<uint>()), Signal: new AsyncAutoResetEvent()))
-           from watched in DocumentEvents.ViewsReady.Within(args => IO.lift(() => ready.Serials.Swap(held => held.TryAdd(args.DocumentSerialNumber))) >> IO.lift(ready.Signal.Set))
+           from watched in DocumentEvents.ViewsReady.Within(args => IO.lift(() => ready.Serials.Swap(held => held.TryAdd(args.DocumentSerialNumber))).Bind(_ => IO.lift(ready.Signal.Set)))
            from opened in window.Interactive
                ? Products.Of(() => (RhinoDoc.OpenInteractive(window.Path, out bool reused), reused))
                : Products.Of(() => (RhinoDoc.Open(window.Path, out bool reused), reused))

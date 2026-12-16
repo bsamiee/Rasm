@@ -60,24 +60,24 @@ public sealed record Selection(
     // --- [WRITES]
 
     public IO<Unit> Select(RhinoDoc doc, SelectionChange change)
-        => (from cleared in when(change.Clears, IO.lift(doc.Objects.UnselectAll)).As()
+        => (from cleared in when(change.Clears, IO.lift(doc.Objects.UnselectAll).Map(static _ => unit)).As()
             let parts = change.Applied(ObjectSelection.Persistent)
             let wanted = toHashSet(Grips)
-            from objects in IO.lift(() => toSeq(Objects.GroupBy(row => change.Applied(row.State), static row => row.Id)).Iter(group => doc.Objects.Select(
-                group, group.Key.On, syncHighlight: true, group.Key.PersistentSelect, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)))
+            from objects in IO.lift(() => toSeq(Objects.GroupBy(row => change.Applied(row.State), static row => row.Id)).Iter(batch => doc.Objects.Select(
+                batch, batch.Key.On, syncHighlight: true, batch.Key.PersistentSelect, ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)))
             from grips in IO.lift(() => doc.Objects.SelectGrips(
                 Grips.Map(static row => row.OwnerId).Distinct().Bind(owner => Conversions.Rows(doc.Objects.FindId(owner)?.GetGrips())).Filter(grip => wanted.Contains((grip.OwnerId, grip.Index))),
                 parts.On, syncHighlight: true, parts.PersistentSelect))
-            from components in IO.lift(() => Products.Each(SubObjects, (row, index) =>
+            from components in IO.lift(() => Products.Each(SubObjects, Fin<Unit> ((Guid ObjectId, ComponentIndex Component) row, int index) =>
                 from owner in Conversions.Required(doc.Objects.FindId(row.ObjectId), index, subject: row.ObjectId)
                 let answer = owner.SelectSubObject(row.Component, parts.On, syncHighlight: true, parts.PersistentSelect)
                 from applied in Fault.Unless(answer == parts.Key, RhinoReason.Declined, (row.Component, answer), index)
                 select unit))
             select unit).OnMainThread;
 
-    public static IO<Unit> Highlight(RhinoDoc doc, Seq<(Guid ObjectId, ComponentIndex Component)> parts, bool on)
+    public static IO<Unit> Highlight(RhinoDoc doc, Seq<(Guid ObjectId, ComponentIndex Component)> parts, bool active)
         => IO.lift(() => Products.Each(parts, (part, index) =>
             from owner in Conversions.Required(doc.Objects.FindId(part.ObjectId), index, subject: part.ObjectId)
-            from highlighted in Fault.Unless(owner.HighlightSubObject(part.Component, on) == on, RhinoReason.Declined, part.Component, index)
+            from highlighted in Fault.Unless(owner.HighlightSubObject(part.Component, active) == active, RhinoReason.Declined, part.Component, index)
             select unit)).Map(static _ => unit).OnMainThread;
 }

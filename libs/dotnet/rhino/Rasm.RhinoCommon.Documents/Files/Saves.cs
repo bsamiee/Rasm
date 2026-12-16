@@ -8,11 +8,11 @@ namespace Rasm.RhinoCommon.Documents.Files;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum WriteState : uint {
-    Idle = (uint)rasm_rhino_write_state.idle,
-    Writing = (uint)rasm_rhino_write_state.writing,
-    Succeeded = (uint)rasm_rhino_write_state.succeeded,
-    Failed = (uint)rasm_rhino_write_state.failed,
+public enum WriteState {
+    Idle = (int)rasm_rhino_write_state.idle,
+    Writing = (int)rasm_rhino_write_state.writing,
+    Succeeded = (int)rasm_rhino_write_state.succeeded,
+    Failed = (int)rasm_rhino_write_state.failed,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------

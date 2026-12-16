@@ -63,7 +63,7 @@ public closed partial record Stem : IConvertible<string> {
 
     public string ToValue()
         => this switch {
-            DocumentName => string.Empty,
+            DocumentName => "",
             Literal { Value: var part } => part.To(),
         };
 

@@ -76,7 +76,7 @@ public static class Products {
     private static Error Discarded<T>(Seq<T> products, Error refusal) => Disposed(products).Return(refusal);
 
     internal static Unit Disposed<T>(Seq<T> products)
-        => toSeq(products.OfType<IDisposable>().Distinct(ReferenceEqualityComparer.Instance))
+        => toSeq(products.OfType<IDisposable>().Distinct<IDisposable>(ReferenceEqualityComparer.Instance))
             .Filter(static product => product is not CommonObject { IsDocumentControlled: true })
             .Iter(static product => product.Dispose());
 
@@ -130,7 +130,7 @@ public static class Products {
         };
 
     public static IO<Seq<T>> Each<T>(Seq<IO<T>> effects)
-        => effects.MapM(static effect => effect.Match(static value => Fin.Succ(value), static error => Fin.Fail<T>(error)))
+        => effects.MapM(static effect => effect.Match(static value => Fin.Succ(value), static error => error))
             .Bind(static outcomes => IO.lift(Each(outcomes, static (outcome, _) => outcome)));
 
     // --- [RELEASES]
@@ -139,8 +139,7 @@ public static class Products {
 
     public static IO<Unit> Released(IO<Unit> release) => Acquired(IO.lift(static () => new object()), _ => release).Map(unit);
 
-    public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value)
-        => IO.lift(read).Bind(prior => Released(() => write(prior)) >> IO.lift(() => write(value)));
+    public static IO<Unit> Changed<T>(Func<T> read, Action<T> write, T value) => IO.lift(read).Bind(prior => Released(() => write(prior)) >> IO.lift(() => write(value)));
 
     public static IO<T> Retained<T>(T live, IO<T> acquire) where T : class
         => IO.env.Bind(environment => acquire.Scoped(Some(environment)).Bind(value =>
@@ -151,8 +150,7 @@ public static class Products {
     // --- [CELLS]
 
     extension<T>(Ref<T> cell) {
-        public IO<T> Exchange(Func<T, T> next)
-            => atomicIO(() => (Held: cell.Value, Next: cell.Swap(next)).Held);
+        public IO<T> Exchange(Func<T, T> next) => atomicIO(() => (Held: cell.Value, Next: cell.Swap(next)).Held);
     }
 
     // --- [OWNERSHIP]
@@ -189,7 +187,7 @@ public static class Products {
                     Each(Seq(
                             IO.liftAsync(() => run.Scope.Source.CancelAsync().ToUnit()),
                             run.Worker.Await.Map(unit) | @catch(static error => error.Is(Errors.Cancelled), static _ => IO.pure(unit))))
-                        .Map(unit).Finally(IO.lift(run.Scope.Dispose)).Uninterruptible()))
+                        .Map(unit).Ensuring(IO.lift(run.Scope.Dispose)).Uninterruptible()))
             .Map(static held => new ForkIO<T>(held.Release, held.Value.Worker.Await.Uninterruptible())).Uninterruptible());
 
     public static IO<T> Serialized<T>(Func<Func<IO<Unit>, IO<Unit>>, IO<(T Value, IO<Unit> Close)>> open)
@@ -199,13 +197,13 @@ public static class Products {
                         from token in IO.lift(() => closing.Token)
                         from opened in open(body => Acquired(IO.liftAsync(() => gate.EnterAsync(token))).Bind(_ => body.Scoped(scope.Resources)).Bracket()).Scoped(Some(scope))
                         select (opened.Value, opened.Close, Scope: scope, Gate: gate, Closing: closing)))),
-                static held => IO.liftAsync(() => held.Closing.CancelAsync().ToUnit()).Finally(
+                static held => IO.liftAsync(() => held.Closing.CancelAsync().ToUnit()).Ensuring(
                     (from entered in Acquired(IO.liftAsync(() => held.Gate.EnterAsync(CancellationToken.None)))
                      from closed in held.Close.Scoped(Some(held.Scope))
                      select unit).Bracket()
-                        .Finally(IO.lift(held.Scope.Dispose))
-                        .Finally(IO.lift(held.Gate.Dispose))
-                        .Finally(IO.lift(held.Closing.Dispose))).Uninterruptible())
+                        .Ensuring(IO.lift(held.Scope.Dispose))
+                        .Ensuring(IO.lift(held.Gate.Dispose))
+                        .Ensuring(IO.lift(held.Closing.Dispose))).Uninterruptible())
             .Map(static held => held.Value).Uninterruptible();
 
     public static IO<TOut> Transfer<T, TOut>(Func<T?> make, Func<T, IO<TOut>> to, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0) where T : class, IDisposable
@@ -221,7 +219,7 @@ public static class Products {
     public static IO<Seq<Seq<T>>> Transfer<T>(Seq<IO<Seq<T>>> products) where T : IDisposable => Transferred(products, static rows => rows);
 
     private static IO<Seq<TProduct>> Transferred<TProduct, T>(Seq<IO<TProduct>> products, Func<TProduct, Seq<T>> owned) where T : IDisposable
-        => products.MapM(static product => product.Match(static made => Fin.Succ(made), static error => Fin.Fail<TProduct>(error)))
+        => products.MapM(static product => product.Match(static made => Fin.Succ(made), static error => error))
             .Bind(outcomes => IO.lift(Each(outcomes, static (outcome, _) => outcome).MapFail(error => Disposed(outcomes.Choose(static outcome => outcome.ToOption()).Bind(owned)).Return(error))));
 
     public static IO<T> Replace<T>(Ref<Option<Owned<T>>> slot, IO<T> body) => Replaced(body, owned => slot.Exchange(_ => Some(owned)));

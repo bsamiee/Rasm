@@ -100,7 +100,8 @@ public static class Definitions {
     // --- [FACTS]
 
     extension(InstanceDefinitionArchiveFileStatus status) {
-        public bool Outdated => status is InstanceDefinitionArchiveFileStatus.LinkedFileIsNewer or InstanceDefinitionArchiveFileStatus.LinkedFileIsOlder or InstanceDefinitionArchiveFileStatus.LinkedFileIsDifferent;
+        public bool Outdated
+            => status is InstanceDefinitionArchiveFileStatus.LinkedFileIsNewer or InstanceDefinitionArchiveFileStatus.LinkedFileIsOlder or InstanceDefinitionArchiveFileStatus.LinkedFileIsDifferent;
     }
 
     extension(InstanceDefinition definition) {

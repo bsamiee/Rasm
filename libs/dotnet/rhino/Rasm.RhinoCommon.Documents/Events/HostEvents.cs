@@ -11,20 +11,22 @@ namespace Rasm.RhinoCommon.Documents.Events;
 public enum Delivery { Raised, Posted, Started }
 
 [Flags]
-public enum HeadlessSources : uint {
-    None = (uint)rasm_rhino_headless_flags.none,
-    Documents = (uint)rasm_rhino_headless_flags.documents,
-    Application = (uint)rasm_rhino_headless_flags.application,
+public enum HeadlessSources {
+    None = (int)rasm_rhino_headless_flags.none,
+    Documents = (int)rasm_rhino_headless_flags.documents,
+    Application = (int)rasm_rhino_headless_flags.application,
     All = Documents | Application,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subscribe) : Monoid<HostEvent<TArgs>>, IObservable<TArgs> {
+public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subscribe) : Monoid<HostEvent<TArgs>> {
 
     // --- [COMBINATION]
 
-    public static HostEvent<TArgs> Empty { get; } = new(string.Empty, static _ => unitIO);
+    static HostEvent<TArgs> Monoid<HostEvent<TArgs>>.Empty => Empty;
+
+    protected static HostEvent<TArgs> Empty => HostEvent.Empty<TArgs>();
 
     public HostEvent<TArgs> Combine(HostEvent<TArgs> other)
         => new(string.Join(" | ", Seq(Label, other.Label).Filter(static label => label.Length > 0)), deliver => Subscribe(deliver).Bind(_ => other.Subscribe(deliver)));
@@ -34,8 +36,8 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
     // --- [REACTIONS]
 
     public IO<Unit> Within(Func<TArgs, IO<Unit>> react, Delivery delivery = Delivery.Raised)
-        => from live in IO.lift(static () => Atom(true))
-           from subscribed in Subscribe(args => Reacted(live.ValueIO.Bind(on => when(on, react(args)).As()), delivery).Run())
+        => from live in IO.lift(static () => Atom(value: true))
+           from subscribed in Subscribe(args => Reacted(live.ValueIO.Bind(active => when(active, react(args)).As()), delivery).Run())
            from released in Products.Released(() => live.Swap(static _ => false))
            select unit;
 
@@ -43,7 +45,7 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
         => (delivery, RhinoApp.InvokeRequired) switch {
             (Delivery.Raised, false) => IO.lift(() => ignore(Session.Run(reaction, Label))),
             (Delivery.Raised, true) or (Delivery.Posted, _) => MainLoop.Post(IO.lift(() => ignore(Session.Run(reaction, Label)))),
-            (Delivery.Started, _) => MainLoop.Post(IO.lift(() => ignore(Session.Start(reaction, Label)))),
+            (Delivery.Started, _) => MainLoop.Post(IO.lift(() => ignore(Session.StartAsync(reaction, Label)))),
         };
 
     // --- [FILTERS]
@@ -66,13 +68,15 @@ public record HostEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subsc
 
     public DocumentEvent<TArgs> Documented(Func<TArgs, Option<uint>> document) => new(Label, Subscribe, document);
 
-    public Source<TArgs> Source => LanguageExt.Source.lift<TArgs>(this);
+    public Source<TArgs> Feed => Source.lift<TArgs>(new Observed(this));
 
-    IDisposable IObservable<TArgs>.Subscribe(IObserver<TArgs> observer)
-        => (from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
-            from subscribed in Subscribe(observer.OnNext).Scoped(scope)
-                | @catch(error => IO.lift(scope.Dispose) >> IO.lift(() => observer.OnError(error.ToException())))
-            select scope).Run();
+    private sealed class Observed(HostEvent<TArgs> source) : IObservable<TArgs> {
+        public IDisposable Subscribe(IObserver<TArgs> observer)
+            => (from scope in IO.lift(static () => EnvIO.New(token: CancellationToken.None))
+                from subscribed in source.Subscribe(observer.OnNext).Scoped(scope)
+                    | @catch(error => IO.lift(scope.Dispose) >> IO.lift(() => observer.OnError(error.ToException())))
+                select scope).Run();
+    }
 }
 
 public record DocumentEvent<TArgs>(string Label, Func<Action<TArgs>, IO<Unit>> Subscribe, Func<TArgs, Option<uint>> Document)
@@ -124,6 +128,10 @@ public sealed record NamedCallback(string Name) {
 
 public static class HostEvent {
 
+    // --- [EMPTY]
+
+    public static HostEvent<TArgs> Empty<TArgs>() => new("", static _ => unitIO);
+
     // --- [HANDLERS]
 
     public static HostEvent<TArgs> Of<TArgs>(
@@ -132,11 +140,8 @@ public static class HostEvent {
 
     public static HostEvent<TArgs> Of<THandler, TArgs>(Action<THandler> add, Action<THandler> remove, Func<Action<TArgs>, THandler> adapt,
         [CallerArgumentExpression(nameof(add))] string label = "") where THandler : Delegate
-        => new(label, deliver => IO.lift(() => adapt(Guarded(deliver, label)))
+        => new(label, deliver => IO.lift(() => adapt(args => ignore(Try.lift(() => deliver(args)).Run().IfFail(error => Session.Failed(error, label)))))
             .Bind(handler => Products.Acquired(IO.lift(() => add(handler)), _ => IO.lift(() => remove(handler)))));
-
-    private static Action<TArgs> Guarded<TArgs>(Action<TArgs> deliver, string label)
-        => args => Try.lift(() => deliver(args)).Run().IfFail(error => Session.Failed(error, label));
 
     // --- [CELLS]
 

@@ -49,7 +49,7 @@ public static class RhinoResults {
                 Result.Nothing => Fault.Of(RhinoReason.Nothing, subject),
                 Result.ExitRhino => Fault.Of(RhinoReason.Exited, subject),
                 Result.UnknownCommand => Fault.Of(RhinoReason.Unknown, subject),
-                _ => Fault.Of(RhinoReason.Declined, subject),
+                Result.Failure => Fault.Of(RhinoReason.Declined, subject),
             };
     }
 

@@ -68,11 +68,11 @@ public static class Instances {
 
     private static IO<Seq<(InstanceObject Instance, Seq<ExplodedPiece> Pieces)>> Exploded(RhinoDoc doc, ObjectTarget instances, bool nested, Option<PieceVisibility> visibility)
         => from shown in IO.lift(() => visibility.Match(
-               None: static () => Fin.Succ((SkipHidden: false, Viewport: Guid.Empty)),
                Some: static held => held switch {
-                   PieceVisibility.Shown => Fin.Succ((SkipHidden: true, Viewport: Guid.Empty)),
+                   PieceVisibility.Shown => (SkipHidden: true, Viewport: Guid.Empty),
                    PieceVisibility.InViewport { Viewport: var id } => Optional(RhinoViewport.FromId(id)).ToFin(Fault.Of(RhinoReason.Missing, id)).Map(static found => (SkipHidden: true, Viewport: found.Id)),
-               }))
+               },
+               None: static () => (SkipHidden: false, Viewport: Guid.Empty)))
            from found in instances.In(doc)
            from typed in IO.lift(Products.Each<RhinoObject, InstanceObject>(found, static (item, index) => item is InstanceObject instance ? instance : Fault.Of(RhinoReason.Mismatched, item.Id, index)))
            from rows in typed.MapM(instance =>

@@ -60,13 +60,12 @@ public static class UndoRecords {
                 .Map(static result => new UndoPurged(result.records_removed, Some(result.remaining_bytes))),
         };
 
-    private static IO<UndoPurged> Cleared(Func<int> count, Action clear)
-        => IO.lift(count).Bind(held => IO.lift(clear).Map(_ => new UndoPurged(held - count(), None)));
+    private static IO<UndoPurged> Cleared(Func<int> count, Action clear) => IO.lift(count).Bind(held => IO.lift(clear).Map(_ => new UndoPurged(held - count(), None)));
 
     // --- [CUSTOM]
 
     public static IO<Unit> Register(RhinoDoc doc, string description, IO<Unit> undo, IO<Unit> redo)
-        => Products.Accepted(() => doc.AddCustomUndoEvent(description, (_, args) => ignore(Session.Run((undo >> Register(args.Document, description, redo, undo)).As()))));
+        => Products.Accepted(() => doc.AddCustomUndoEvent(description, (_, args) => ignore(Session.Run(undo >> Register(args.Document, description, redo, undo)))));
 
     public static IO<Unit> Write<T>(RhinoDoc doc, string description, IO<T> read, Func<T, IO<Unit>> write, T next)
         => from prior in read

@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
 
@@ -32,13 +33,10 @@ public static class Commits {
             (true, true) => redraw.Match(Some: drawn => Drawn(doc, drawn, edit), None: () => edit).Map(static value => new Committed<T>(value, None)),
             (true, false) => Drawn(doc, redraw.IfNone(static () => new Redraw.AllViews()), IO.liftVAsync(environment =>
                 (from begun in IO.lift(() => Conversions.Present(doc.BeginUndoRecord(name)))
-                 from value in edit.Scoped(Some(environment)).Catch(error => Reverted(doc, begun).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
+                 from value in edit.Scoped(Some(environment)).Catch(IO<T> (Error error) => Ended(doc, begun).Bind(IO<Unit> (Option<uint> kept) => when(kept.IsSome, UndoRecords.Undo(doc) >> IO.lift(doc.ClearRedoRecords)).As()).MapFail(Error (Error failed) => Error.Many(Seq(error, failed))) >> IO.fail<T>(error))
                  from record in Ended(doc, begun)
                  select new Committed<T>(value, record)).RunAsync(CancellationToken.None))),
         });
-
-    private static IO<Unit> Reverted(RhinoDoc doc, Option<uint> begun)
-        => Ended(doc, begun).Bind(kept => when(kept.IsSome, UndoRecords.Undo(doc) >> IO.lift(doc.ClearRedoRecords)).As());
 
     private static IO<Option<uint>> Ended(RhinoDoc doc, Option<uint> begun)
         => begun.Traverse(serial => Products.Accepted(() => doc.EndUndoRecord(serial))).As()
@@ -52,12 +50,12 @@ public static class Commits {
     private static IO<T> Redrawn<T>(RhinoDoc doc, Redraw redraw, IO<T> scoped)
         => redraw switch {
             Redraw.Silent => scoped,
-            Redraw.View view => scoped.Finally(IO.lift(view.Target.Redraw)),
-            Redraw.AllViews all => scoped.Finally(IO.lift(() => doc.Views.Redraw(all.Deferred))),
-            Redraw.Overlays overlays => scoped.Finally(IO.lift(() =>
+            Redraw.View view => scoped.Ensuring(IO.lift(view.Target.Redraw)),
+            Redraw.AllViews all => scoped.Ensuring(IO.lift(() => doc.Views.Redraw(all.Deferred))),
+            Redraw.Overlays overlays => scoped.Ensuring(IO.lift(() =>
                 overlays.Target.Match(Some: static view => Seq(view), None: () => toSeq(doc.Views.GetViewList(ViewTypeFilter.All))).Iter(static view => view.RedrawOverlays()))),
             Redraw.Suppressed suppressed => IO.lift(() => doc.Views.RedrawEnabled).Bind(prior =>
-                (IO.lift(() => doc.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false)) >> scoped).As().Finally(Products.Each(Seq(
+                (IO.lift(() => doc.Views.EnableRedraw(enable: false, redrawDocument: false, redrawLayers: false)) >> scoped).Ensuring(Products.Each(Seq(
                     IO.lift(() => doc.Views.EnableRedraw(prior, redrawDocument: false, suppressed.RepaintLayers)),
                     when(prior, IO.lift(() => doc.Views.Redraw(suppressed.Deferred))).As())))),
         };

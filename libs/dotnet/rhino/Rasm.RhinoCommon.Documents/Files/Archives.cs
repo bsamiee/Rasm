@@ -10,6 +10,7 @@ using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
@@ -50,7 +51,7 @@ public sealed record ArchiveRead(File3dm Model, Option<string> Log);
 public sealed record ArchiveHeader(FilePath Path) {
     public IO<int> Version => Read<int>(static path => File3dm.ReadArchiveVersion(path));
 
-    public IO<string> Notes => Read<string>(static path => Conversions.Present(File3dm.ReadNotes(path)).IfNone(string.Empty));
+    public IO<Option<string>> Notes => Read<Option<string>>(static path => Conversions.Present(File3dm.ReadNotes(path)));
 
     public IO<(string Name, string Url, string Details)> Application
         => Read<(string Name, string Url, string Details)>(static path => {
@@ -87,8 +88,6 @@ public sealed record ArchiveHeader(FilePath Path) {
 
 public sealed record ObjectFinding(Guid Id, Option<string> Log);
 
-public sealed record ArchiveAudit(bool Sound, int Repaired, string Errors, Seq<int> Warnings);
-
 public sealed record ArchiveAddress(FilePath Path) : StoreAddress {
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => IO.lift(() => File.Exists(Path) ? new ArchiveSource.Located(Path) : (ArchiveSource)new ArchiveSource.Blank())
@@ -105,7 +104,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
 
     private readonly FilePath _path;
     private readonly File3dm _model;
-    private readonly Atom<bool> _changed = Atom(false);
+    private readonly Atom<bool> _changed = Atom(value: false);
 
     internal ArchiveInterpreter(IO<Instant> now, FilePath path, File3dm model) : base(now, model, None) => (_path, _model) = (path, model);
 
@@ -128,7 +127,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
                         from written in Written(Some(section), HashMap<EqStringOrdinalIgnoreCase, string, Option<string>>((key, Some(new JsonObject([
                             .. version.Map(static schema => KeyValuePair.Create<string, JsonNode?>(SchemaKey, schema)).ToSeq(),
                             KeyValuePair.Create<string, JsonNode?>(AtKey, at.ToUnixTimeTicks()),
-                            KeyValuePair.Create(ContentKey, node),
+                            KeyValuePair.Create<string, JsonNode?>(ContentKey, node),
                         ]).ToJsonString()))))
                         select IO.pure(revision)),
         };
@@ -146,7 +145,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
     // --- [LIFECYCLE]
 
     public override async ValueTask DisposeAsync() {
-        await when(_changed.Value, Archives.Write(_model, _path)).As().Finally(IO.lift(_model.Dispose)).RunAsync().ConfigureAwait(false);
+        await when(_changed.Value, Archives.Write(_model, _path)).As().Ensuring(IO.lift(_model.Dispose)).RunAsync().ConfigureAwait(false);
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -157,7 +156,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
 
     private static Seq<(string Key, string Value)> Listed(HashMap<EqStringOrdinalIgnoreCase, string, string> held, Option<string> prefix, Option<int> limit)
         => limit.Fold(
-            toSeq(toSeq(held).Filter(row => prefix.ForAll(start => row.Key.StartsWith(start, StringComparison.OrdinalIgnoreCase))).OrderBy(static row => row.Key, StringComparer.Ordinal)),
+            toSeq(held.AsEnumerable<(string Key, string Value)>().Where(row => prefix.ForAll(start => row.Key.StartsWith(start, StringComparison.OrdinalIgnoreCase))).OrderBy(static row => row.Key, StringComparer.Ordinal)),
             static (rows, count) => rows.Take(count));
 
     private static byte[] Canonical(JsonNode? content) => Encoding.UTF8.GetBytes(content?.ToJsonString() ?? "null");
@@ -181,8 +180,7 @@ public static class Archives {
 
     // --- [SCOPES]
 
-    public static IO<T> Use<T>(ArchiveSource source, Func<ArchiveRead, IO<T>> body)
-        => use(source.Opened, static read => IO.lift(read.Model.Dispose)).Bind(body).Bracket();
+    public static IO<T> Use<T>(ArchiveSource source, Func<ArchiveRead, IO<T>> body) => use(source.Opened, static read => IO.lift(read.Model.Dispose)).Bind(body).Bracket();
 
     public static IO<T> Edit<T>(FilePath path, Func<File3dm, IO<T>> edit, Option<File3dmWriteOptions> options = default)
         => Use(path, read => edit(read.Model).Bind(value => Write(read.Model, path, options).Map(_ => value)));
@@ -197,7 +195,7 @@ public static class Archives {
                    : Fault.Of(RhinoReason.Unwritable, path, inner: Error.New(log)))
                .Bind(_ => use(() => File.OpenHandle(staged, FileMode.Open, FileAccess.Write)).Bind(handle => IO.lift(() => RandomAccess.FlushToDisk(handle))).Bracket())
                .Bind(_ => FilePublication.Publish(staged, path))
-               .Finally(IO.lift(() => File.Delete(staged)))
+               .Ensuring(IO.lift(() => File.Delete(staged)))
            select published;
 
     public static IO<ReadOnlyMemory<byte>> Bytes(File3dm model, Option<File3dmWriteOptions> options = default)
@@ -223,9 +221,6 @@ public static class Archives {
             null => Some(new ObjectFinding(item.Id, None)),
             var geometry => geometry.IsValidWithLog(out string log) ? None : Some(new ObjectFinding(item.Id, Some(log))),
         }).Strict());
-
-    public static IO<ArchiveAudit> Audit(File3dm model, bool repair = false)
-        => IO.lift(() => new ArchiveAudit(model.Audit(repair, out int repaired, out string errors, out int[] warnings) is 0, repaired, errors, toSeq(warnings)));
 
     public static IO<Transform> Scaling(File3dm model, RhinoDoc doc)
         => IO.lift(() => Conversions.Present(LengthUnit.Scale(model.Settings.ModelUnits, doc.ModelUnits))

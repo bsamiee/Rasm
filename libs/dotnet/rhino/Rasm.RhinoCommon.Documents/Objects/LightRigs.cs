@@ -84,13 +84,13 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
         Point3d at = facing * new Point3d(0d, 0d, reach);
         Vector3d across = side * (facing * Vector3d.XAxis);
         Vector3d rise = side * (facing * Vector3d.YAxis);
-        (LightShape shape, double scale) = light.Emitter switch {
+        (LightShape Shape, double Scale) emitted = light.Emitter switch {
             RigEmitter.PointLight => (new LightShape.PointLight(at, side / 2d, CameraRelative: false), gain),
             RigEmitter.SpotLight spot => (new LightShape.SpotLight(at, target.Focus - at, spot.Angle, spot.HotSpot, side / 2d, CameraRelative: false), gain),
             RigEmitter.DirectionalLight => (new LightShape.DirectionalLight(at, target.Focus - at, light.Size, CameraRelative: false), 1d),
-            RigEmitter.RectangularLight => (new LightShape.RectangularLight(at - (across / 2d) - (rise / 2d), across, rise, target.Focus - at), gain),
+            RigEmitter.RectangularLight => (new LightShape.RectangularLight(at - across / 2d - rise / 2d, across, rise, target.Focus - at), gain),
         };
-        return new(Some(light.Name), Enabled: true, shape, light.Color, Level * double.Exp2(light.Stops) * scale, light.Power, light.ShadowIntensity, light.Falloff);
+        return new(Some(light.Name), Enabled: true, emitted.Shape, light.Color, Level * double.Exp2(light.Stops) * emitted.Scale, light.Power, light.ShadowIntensity, light.Falloff);
     }
 
     // --- [RECONCILIATION]
@@ -104,21 +104,24 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
 
     private IO<RowChanges> Reconciled(RhinoDoc doc, (RigTarget.Fixed Target, Plane Basis) located)
         => from changes in Objects.Lights.Reconcile(doc, Name, Placed(located.Target, located.Basis, LengthUnit.Scale(doc.ModelUnits, in LengthUnit.Meters)))
-           from grouped in unless(changes.Created.IsEmpty, Grouped(doc)).As()
+           from grouped in unless(changes.Created.IsEmpty, (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
+                                                            from lights in use(static () => new LightArray())
+                                                            from found in Objects.Lights.Slotted(doc, Name)
+                                                            from appended in IO.lift(() => found.Iter(row => lights.Append(row.Light.LightGeometry)))
+                                                            from joined in IO.lift(() => client.GroupLights(lights))
+                                                            select unit).Bracket()).As()
            select changes;
-
-    private IO<Unit> Grouped(RhinoDoc doc)
-        => (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
-            from lights in use(static () => new LightArray())
-            from found in Objects.Lights.Slotted(doc, Name)
-            from appended in IO.lift(() => found.Iter(row => lights.Append(row.Light.LightGeometry)))
-            from joined in IO.lift(() => client.GroupLights(lights))
-            select unit).Bracket();
 
     // --- [FOLLOWING]
 
     public IO<Unit> Follow(RhinoDoc doc, string name, Option<Redraw> redraw = default)
-        => toHashSet(Followed) switch {
+        => toHashSet(Target switch {
+            RigTarget.Subjects subjects => toSeq(subjects.Ids),
+            RigTarget.Fixed => Seq<Guid>(),
+        } + Basis switch {
+            RigBasis.Frame frame => Seq(frame.Object),
+            RigBasis.World or RigBasis.View => Seq<Guid>(),
+        }) switch {
             { IsEmpty: true } => IO.pure(unit),
             var followed =>
                 from initial in Located(doc)
@@ -129,15 +132,6 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
                     from committed in when(moved, Commits.Commit(doc, name, Reconciled(doc, located), redraw).Map(static _ => unit)).As()
                     select unit)
                 select unit,
-        };
-
-    private Seq<Guid> Followed
-        => Target switch {
-            RigTarget.Subjects subjects => toSeq(subjects.Ids),
-            RigTarget.Fixed => Seq<Guid>(),
-        } + Basis switch {
-            RigBasis.Frame frame => Seq(frame.Object),
-            RigBasis.World or RigBasis.View => Seq<Guid>(),
         };
 
     private static HostEvent<Unit> Touched(RhinoDoc doc, HashSet<Guid> ids)

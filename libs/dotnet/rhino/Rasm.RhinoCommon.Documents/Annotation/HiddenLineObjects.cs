@@ -16,8 +16,8 @@ public sealed record HiddenLine(
     Seq<HiddenLineDrawingSegment.SideFill> Sides) {
     public Option<LineRole> Role
         => (Visibility, Kind) switch {
-            (HiddenLineDrawingSegment.Visibility.Visible, var kind) when (kind & SilhouetteType.SectionCut) != 0 => LineRole.Cut,
-            (HiddenLineDrawingSegment.Visibility.Visible, var kind) when (kind & (SilhouetteType.Tangent | SilhouetteType.TangentProjects | SilhouetteType.NonSilhouetteTangent)) != 0
+            (HiddenLineDrawingSegment.Visibility.Visible, var kind) when kind.HasFlag(SilhouetteType.SectionCut) => LineRole.Cut,
+            (HiddenLineDrawingSegment.Visibility.Visible, var kind) when (kind & (SilhouetteType.Tangent | SilhouetteType.TangentProjects | SilhouetteType.NonSilhouetteTangent)) is not SilhouetteType.None
                 => LineRole.Tangent,
             (HiddenLineDrawingSegment.Visibility.Visible, _) => LineRole.Outline,
             (HiddenLineDrawingSegment.Visibility.Hidden, _) => LineRole.Hidden,
@@ -32,9 +32,9 @@ public static class HiddenLineObjects {
     // --- [DRAWING]
 
     public static IO<Seq<Guid>> Draw(
-        RhinoDoc doc, Seq<(Curve Curve, HiddenLine Line)> lines, LineGroup group, Transform placement, ObjectAttributes attributes,
+        RhinoDoc doc, Seq<(Curve Curve, HiddenLine Line)> lines, LineGroup lineGroup, Transform placement, ObjectAttributes attributes,
         Seq<RhinoObject> subjects = default, Seq<ClippingPlaneObject> clippers = default)
-        => (from styles in toSeq(LineRole.Items).MapM(role => Styled(doc, group, role, attributes).Map(style => (Role: role, Style: style))).Map(static held => toHashMap(held))
+        => (from styles in toSeq(LineRole.Items).MapM(role => Styled(doc, lineGroup, role, attributes).Map(style => (Role: role, Style: style))).Map(static held => toHashMap(held))
             from tolerances in Tolerances.Read(doc)
             from strokes in lines.Choose(line => line.Line.Role.Map(role => (line.Curve, Style: styles[role]))).MapM(stroke =>
                 Placed(stroke.Curve, placement).Bind(curve => Added(doc, curve, stroke.Style)).Bracket())
@@ -44,15 +44,15 @@ public static class HiddenLineObjects {
                         from clip in line.Line.Clip
                         from source in subjects.At(subject)
                         where line.Line is { Visibility: HiddenLineDrawingSegment.Visibility.Visible or HiddenLineDrawingSegment.Visibility.Duplicate }
-                            && (line.Line.Kind & SilhouetteType.SectionCut) != 0
-                        select(Source: source, Clip: clip, line.Curve))
+                            && line.Line.Kind.HasFlag(SilhouetteType.SectionCut)
+                        select (Source: source, Clip: clip, line.Curve))
                     .GroupBy(static cut => (cut.Source, cut.Clip)))
                 .MapM(cut => Sectioned(doc, tolerances, cut.Key.Source, clippers.At(cut.Key.Clip), toSeq(cut).Map(static held => held.Curve).Strict(), placement, attributes))
-            select strokes +hatches.Flatten()).Bracket();
+            select strokes + hatches.Flatten()).Bracket();
 
-    private static IO<ObjectAttributes> Styled(RhinoDoc doc, LineGroup group, LineRole role, ObjectAttributes attributes)
+    private static IO<ObjectAttributes> Styled(RhinoDoc doc, LineGroup lineGroup, LineRole role, ObjectAttributes attributes)
         => from held in use(attributes.Duplicate)
-           let width = group.Width(role.Weight)
+           let width = lineGroup.Width(role.Weight)
            from linetype in (role.Type == LineType.Continuous
                ? (LinetypeRef)new LinetypeRef.Continuous()
                : new LinetypeRef.Row(new ComponentRef<Linetype>.ByName(Linetypes.Name(role.Type, width)))).Resolve(doc)

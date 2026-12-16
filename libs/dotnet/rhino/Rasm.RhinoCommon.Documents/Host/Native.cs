@@ -10,11 +10,11 @@ namespace Rasm.RhinoCommon.Documents.Host;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public unsafe delegate rasm_rhino_status NativeEntry<T>(T* value) where T : unmanaged;
+public delegate rasm_rhino_status NativeEntry<T>(T* value) where T : unmanaged;
 
-public unsafe delegate rasm_rhino_status SessionEntry<T>(rasm_rhino_session* session, T* value) where T : unmanaged;
+public delegate rasm_rhino_status SessionEntry<T>(rasm_rhino_session* session, T* value) where T : unmanaged;
 
-public unsafe delegate rasm_rhino_status NativeRegistration(rasm_rhino_session* session, void* context, rasm_rhino_handle* handle);
+public delegate rasm_rhino_status NativeRegistration(rasm_rhino_session* session, void* context, rasm_rhino_handle* handle);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -24,16 +24,15 @@ internal sealed unsafe class NativeSession() : SafeHandleZeroOrMinusOneIsInvalid
 
     public static Fin<NativeSession> Open(Guid product)
         => OperatingSystem.IsMacOSVersionAtLeast(27)
-            ? Try.lift(() => Opened(product)).Run()
+            ? use(static () => new NativeSession()).Bind(held => IO.lift(() => Adopted(held, product))).BracketFail().RunSafe()
                 .MapFail(error => error.HasException<TypeInitializationException>() ? Fault.Of(RhinoReason.Unavailable, product, inner: error) : error)
             : Fault.Of(RhinoReason.Unavailable, product);
 
-    private static Fin<NativeSession> Opened(Guid product) {
-        NativeSession held = new();
+    private static Fin<NativeSession> Adopted(NativeSession held, Guid product) {
         rasm_rhino_session* opened = null;
         rasm_rhino_status status = DocumentNative.rasm_rhino_open(product, &opened);
         held.SetHandle((nint)opened);
-        return status.ToFin(product, held).MapFail(refusal => fun(held.Dispose)().Return(refusal));
+        return status.ToFin(product, held);
     }
 
     protected override bool ReleaseHandle() {
@@ -70,15 +69,18 @@ public static unsafe class Native {
 
     public static rasm_rhino_color Argb(Color color) => new() { argb = unchecked((uint)color.ToArgb()) };
 
+    public static Color Argb(rasm_rhino_color color) => Color.FromArgb(unchecked((int)color.argb));
+
     public static string Text(rasm_rhino_text text) => text.count is 0 ? "" : new((char*)text.units, 0, checked((int)text.count));
 
+    public static T Sent<T>(Option<string> text, Func<rasm_rhino_text, T> call) => text.Match(Some: held => Sent(held, call), None: () => call(default));
+
     public static T Sent<T>(string text, Func<rasm_rhino_text, T> call) {
-        fixed (char* units = text) {
+        fixed (char* units = text)
             return call(new() { units = (ushort*)units, count = (nuint)text.Length });
-        }
     }
 
-    public static T Cancelable<T>(CancellationToken cancellation, Func<rasm_rhino_cancellation, T> call) {
+    public static T Cancelable<T>(Func<rasm_rhino_cancellation, T> call, CancellationToken cancellation) {
         using GCHandle<object> pinned = new(cancellation);
         return call(new() { context = (void*)GCHandle<object>.ToIntPtr(pinned), requested = &Requested });
     }
@@ -110,8 +112,7 @@ public static unsafe class Native {
     }
 
     extension<T>(Fin<T> outcome) {
-        public Fin<Option<T>> Found
-            => outcome.Map(static value => Some(value)).BindFail(static error => Holds(error, RhinoReason.Declined) ? Fin.Succ(Option<T>.None) : Fin.Fail<Option<T>>(error));
+        public Fin<Option<T>> Found => outcome.Map(static value => Some(value)).BindFail(static error => Holds(error, RhinoReason.Declined) ? Option<T>.None : error);
     }
 
     private static bool Holds(Error error, RhinoReason reason)
@@ -119,8 +120,7 @@ public static unsafe class Native {
 
     // --- [CALLS]
 
-    public static Fin<T> Value<T>(object subject, NativeEntry<T> entry, params ReadOnlySpan<object?> held) where T : unmanaged
-        => Called(subject, entry, default, held);
+    public static Fin<T> Value<T>(object subject, NativeEntry<T> entry, params ReadOnlySpan<object?> held) where T : unmanaged => Called(subject, entry, default, held);
 
     public static Fin<T> Geometry<T>(object subject, NativeEntry<nint> entry, params ReadOnlySpan<object?> held) where T : GeometryBase
         => Called(subject, entry, default, held).Bind(made => Products.Checked<T>(Interop.CreateFromNativePointer(made), subject));
@@ -139,8 +139,8 @@ public static unsafe class Native {
     public static IO<rasm_rhino_handle> Acquire(object subject, SessionEntry<rasm_rhino_handle> add)
         => IO.lift(static () => Session.Native).Bind(session => Products.Acquired(
             IO.lift(() => session.Invoke<rasm_rhino_handle>(subject, (native, handle) => Added(native, handle, add))).OnMainThread,
-            handle => (IO.lift(() => session.Invoke<byte>(subject, (native, _) => DocumentNative.rasm_rhino_release(native, handle))).Map(unit).OnMainThread
-                | @catch(static error => Holds(error, RhinoReason.Missing), static _ => IO.pure(unit))).As()));
+            handle => IO.lift(() => session.Invoke<byte>(subject, (native, _) => DocumentNative.rasm_rhino_release(native, handle))).Map(unit).OnMainThread
+                | @catch(static error => Holds(error, RhinoReason.Missing), static _ => IO.pure(unit))));
 
     public static IO<rasm_rhino_handle> Register<TContext>(object subject, TContext context, NativeRegistration register) where TContext : class
         => Acquire(subject, (session, handle) => {

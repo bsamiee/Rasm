@@ -19,7 +19,7 @@ public closed record ObjectTarget {
 
     public sealed record All(params Seq<ObjectEnumeratorSettings> Settings) : ObjectTarget {
         public static All Every(ObjectType types, Option<int> layer = default)
-            => new(Seq(false, true).Map(definition => new ObjectEnumeratorSettings {
+            => new(Seq(a: false, b: true).Map(definition => new ObjectEnumeratorSettings {
                 ObjectTypeFilter = types,
                 ReferenceObjects = true,
                 IncludeLights = types.HasFlag(ObjectType.Light),
@@ -74,7 +74,7 @@ public closed record ObjectTarget {
                     >> IO.lift(() => Conversions.Rows(window.Crossing
                         ? doc.Objects.FindByCrossingWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter)
                         : doc.Objects.FindByWindowRegion(window.Viewport, window.Region, window.Inside, window.Filter))))
-                .Finally(held.Select(doc, SelectionChange.Replaced))),
+                .Ensuring(held.Select(doc, SelectionChange.Replaced))),
             Named named => IO.lift(() => named.Entry.Table.Members.ToFin(Fault.Of(RhinoReason.Unsupported, named.Entry.Table.GetType())))
                 .Bind(members => members(doc, named.Entry))
                 .Bind(ids => IO.lift(() => Located(ids, doc.Objects.FindId))),

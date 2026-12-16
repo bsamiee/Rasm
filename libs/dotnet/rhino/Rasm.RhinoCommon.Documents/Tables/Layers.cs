@@ -54,7 +54,10 @@ public closed record LinetypeRef {
             Row { Address: var address } => address.Find(doc.Linetypes).Map(static found => found.Index),
         };
 
-    private static int Indexed(Func<Linetype> builtIn) => map(builtIn(), static held => map(held.Index, index => fun(held.Dispose)().Return(index)));
+    private static int Indexed(Func<Linetype> builtIn) {
+        using Linetype held = builtIn();
+        return held.Index;
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -97,7 +100,11 @@ public sealed class Layers : CurrentTable<Layer> {
 
     protected override Layer Fresh() => Layer.GetDefaultLayerProperties();
 
-    protected override Layer Copy(Layer live) => map(new Layer(), staged => fun(() => staged.CopyAttributesFrom(live))().Return(staged));
+    protected override Layer Copy(Layer live) {
+        Layer staged = new();
+        staged.CopyAttributesFrom(live);
+        return staged;
+    }
 
     protected override string FreeName(RhinoDoc doc) => doc.Layers.GetUnusedLayerName();
 
@@ -119,17 +126,17 @@ public sealed class Layers : CurrentTable<Layer> {
             .Map(static names => names.Choose(Conversions.Present).ToLookup(Layer.GetParentName, StringComparer.OrdinalIgnoreCase))
             .Map(static children => toSeq(SuperEnumerable.TraverseDepthFirst("", parent => children[parent]).Skip(1)));
 
-    private static Seq<string> Lineage(string key)
-        => toSeq(LanguageExt.List.unfold(key, static path => path.Length is 0 ? None : Some((path, Layer.GetParentName(path))))).Rev();
+    private static Seq<string> Lineage(string key) => toSeq(LanguageExt.List.unfold(key, static path => path.Length is 0 ? None : Some((path, Layer.GetParentName(path))))).Rev();
 
-    protected override Fin<Seq<Step<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key)
-        => map(Layer.GetLeafName(key), leaf =>
-            from named in Fault.Unless(ModelComponent.IsValidComponentName(leaf), RhinoReason.Unqualified, leaf)
-            from above in Conversions.Present(Layer.GetParentName(key)).Traverse(path => Found(doc, path)).As()
-            from acyclic in Fault.Unless(!above.Exists(held => live.Exists(row => Holds(row, held))), RhinoReason.Invalid, key)
-            select Seq(
-                Step.Set<Layer, string>(static row => row.Name, static (row, name) => row.Name = name, leaf),
-                Under(Conversions.Unset(above.Map(static held => held.Id)))));
+    protected override Fin<Seq<Step<Layer>>> Placed(RhinoDoc doc, Option<Layer> live, string key) {
+        string leaf = Layer.GetLeafName(key);
+        return from named in Fault.Unless(ModelComponent.IsValidComponentName(leaf), RhinoReason.Unqualified, leaf)
+               from above in Conversions.Present(Layer.GetParentName(key)).Traverse(path => Found(doc, path)).As()
+               from acyclic in Fault.Unless(!above.Exists(held => live.Exists(row => Holds(row, held))), RhinoReason.Invalid, key)
+               select Seq(
+                   Step.Set<Layer, string>(static row => row.Name, static (row, name) => row.Name = name, leaf),
+                   Under(Conversions.Unset(above.Map(static held => held.Id))));
+    }
 
     private static Step<Layer> Under(Guid parent) => Step.Set<Layer, Guid>(static row => row.ParentLayerId, static (row, id) => row.ParentLayerId = id, parent);
 

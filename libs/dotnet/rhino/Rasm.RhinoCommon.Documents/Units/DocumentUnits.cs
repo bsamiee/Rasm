@@ -96,6 +96,5 @@ public static class Quantities {
 
     public static UnitsNet.Length From(QuantityValue value, LengthUnit spaceUnit) => UnitsNet.Length.FromMeters(value * LengthUnit.Scale(in spaceUnit, in LengthUnit.Meters));
 
-    public static double As(UnitsNet.Length length, LengthUnit spaceUnit)
-        => (length.Meters * LengthUnit.Scale(in LengthUnit.Meters, in spaceUnit)).ToDouble();
+    public static double As(UnitsNet.Length length, LengthUnit spaceUnit) => (length.Meters * LengthUnit.Scale(in LengthUnit.Meters, in spaceUnit)).ToDouble();
 }

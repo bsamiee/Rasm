@@ -80,7 +80,7 @@ public closed record LightShape {
         };
 }
 
-public union LightColor(Color, UnitsNet.Temperature, ColorFilter) {
+public readonly union LightColor(Color, UnitsNet.Temperature, ColorFilter) {
     internal (Color Diffuse, double Gain) Emitted(float gamma)
         => this switch {
             Color diffuse => (diffuse, 1d),
@@ -89,7 +89,7 @@ public union LightColor(Color, UnitsNet.Temperature, ColorFilter) {
         };
 }
 
-public union LightPower(Power, LuminousFlux, LuminousIntensity) {
+public readonly union LightPower(Power, LuminousFlux, LuminousIntensity) {
     internal Action<Light> Writer
         => this switch {
             Power stated => light => light.PowerWatts = stated.Watts.ToDouble(),
@@ -97,7 +97,7 @@ public union LightPower(Power, LuminousFlux, LuminousIntensity) {
             LuminousIntensity intensity => light => light.PowerCandela = intensity.Candela.ToDouble(),
         };
 
-    internal string Key
+    internal readonly string Key
         => this switch {
             Power => nameof(Light.PowerWatts),
             LuminousFlux => nameof(Light.PowerLumens),
@@ -127,7 +127,7 @@ public sealed record LightSpec(
         };
 
     private Light Write(Light light, float gamma) {
-        var (diffuse, gain) = Color.Emitted(gamma);
+        (Color diffuse, double gain) = Color.Emitted(gamma);
         (light.Diffuse, light.LightStyle, light.Name, light.IsEnabled, light.Intensity, light.ShadowIntensity, light.AttenuationVector, light.PowerWatts) =
             (diffuse, Shape.Style, Conversions.Unset(Name), Enabled, Intensity * gain, ShadowIntensity, AttenuationVector, 0d);
         Shape.Writer(light);
@@ -175,11 +175,12 @@ public static class Lights {
     // --- [READS]
 
     public static IO<Seq<LightState>> Read(RhinoDoc doc)
-        => (from client in use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
-            from rows in IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
+        => use(() => new LightManagerSupportClient(doc.RuntimeSerialNumber))
+            .Bind(client => IO.lift(() => Conversions.Rows(doc.Lights).Filter(static row => !row.IsDeleted)
                 .Choose(row => LightSpec.Of(row.LightGeometry).Map(spec => new LightState(row.Id, spec, client.GetLightSolo(row.LightGeometry), client.LightDescription(row.LightGeometry))))
-                .Strict())
-            select rows).Bracket().OnMainThread;
+                .Strict()))
+            .Bracket()
+            .OnMainThread;
 
     public static IO<Seq<(string Slot, LightObject Light)>> Slotted(RhinoDoc doc, KeyName owner)
         => IO.lift(() => SlotKey(owner))

@@ -66,7 +66,7 @@ public static class UserText {
         };
 
     private static IO<Unit> Written(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section)
-        => IO.lift(() => Stored(owner, section)).Bind(held => map(Changed(held, edits), changed => owner switch {
+        => IO.lift(() => Stored(owner, section).Map(held => Changed(held, edits))).Bind(changed => owner switch {
             RhinoDoc doc => IO.lift(() => Keyed(changed, section, doc.Strings.SetString, doc.Strings.Delete)),
             File3dm file => IO.lift(() => Keyed(changed, section, file.Strings.SetString, file.Strings.Delete)),
             RhinoObject held => ObjectEdits.Attributes(
@@ -74,7 +74,7 @@ public static class UserText {
                 .Map(static _ => unit),
             RhinoViewport held => when(
                     !changed.IsEmpty,
-                    Products.Accepted(() => held.SetUserStrings(changed.Map(static edit => KeyValuePair.Create(edit.Key, edit.Value.ValueUnsafe())), false)))
+                    Products.Accepted(() => held.SetUserStrings(changed.Map(static edit => KeyValuePair.Create(edit.Key, edit.Value.ValueUnsafe())), replace: false)))
                 .As(),
             ObjectAttributes held => IO.lift(() => Instanced(changed, held.SetUserString)),
             GeometryBase held => IO.lift(() => Instanced(changed, held.SetUserString)),
@@ -85,18 +85,18 @@ public static class UserText {
             HatchPattern held => IO.lift(() => Instanced(changed, held.SetUserString)),
             Linetype held => IO.lift(() => Instanced(changed, held.SetUserString)),
             Material held => IO.lift(() => Instanced(changed, held.SetUserString)),
-        }));
+        });
 
     // --- [HOSTS]
 
     private static Fin<HashMap<EqStringOrdinalIgnoreCase, string, string>> Stored(TextOwner owner, Option<KeyName> section)
         => owner switch {
-            RhinoDoc doc => Fin.Succ(section.Match(
+            RhinoDoc doc => section.Match(
                 Some: name => Sectioned(doc.Strings.GetEntryNames(name), entry => doc.Strings.GetValue(name, entry)),
-                None: () => Unsectioned(doc.Strings.Count, doc.Strings.GetKey, doc.Strings.GetValue))),
-            File3dm file => Fin.Succ(section.Match(
+                None: () => Unsectioned(doc.Strings.Count, doc.Strings.GetKey, doc.Strings.GetValue)),
+            File3dm file => section.Match(
                 Some: name => Sectioned(file.Strings.GetEntryNames(name), entry => file.Strings.GetValue(name, entry)),
-                None: () => Unsectioned(file.Strings.Count, file.Strings.GetKey, file.Strings.GetValue))),
+                None: () => Unsectioned(file.Strings.Count, file.Strings.GetKey, file.Strings.GetValue)),
             RhinoObject held => Bagged(owner, section, held.Attributes.GetUserStrings),
             ObjectAttributes held => Bagged(owner, section, held.GetUserStrings),
             GeometryBase held => Bagged(owner, section, held.GetUserStrings),
@@ -128,10 +128,10 @@ public static class UserText {
     private static Unit Keyed(Seq<(string Key, Option<string> Value)> changed, Option<KeyName> section, Func<string, string, string> set, Action<string> delete)
         => changed
             .Map(edit => (Key: section.Map(name => $"{name}{KeyName.Separator}{edit.Key}").IfNone(edit.Key), edit.Value))
-            .Iter(edit => edit.Value.Match(Some: value => ignore(set(edit.Key, value)), None: () => fun(delete)(edit.Key)));
+            .Iter(edit => ignore(edit.Value.Match(Some: value => ignore(set(edit.Key, value)), None: () => fun(delete)(edit.Key))));
 
     private static Fin<Unit> Instanced(Seq<(string Key, Option<string> Value)> changed, Func<string, string?, bool> set)
-        => Products.Each(changed, (edit, index) => Fault.Unless(set(edit.Key, edit.Value.ValueUnsafe()), RhinoReason.Declined, edit.Key, index)).Map(unit);
+        => Products.Each(changed, (edit, index) => Fault.Unless(set(edit.Key, edit.Value.ValueUnsafe()), RhinoReason.Declined, edit.Key, index)).Map(static _ => unit);
 
     private static IO<T> Hosted<T>(TextOwner owner, IO<T> work) => owner is File3dm ? work : work.OnMainThread;
 }

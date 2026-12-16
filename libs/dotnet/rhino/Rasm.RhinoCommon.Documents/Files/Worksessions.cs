@@ -26,8 +26,7 @@ public static class Worksessions {
 
     // --- [SESSIONS]
 
-    public static IO<Seq<WorksessionModel>> Models(RhinoDoc doc, bool checkUpdates = true)
-        => IO.lift(() => Conversions.Rows(doc.Worksession.GetModels(checkUpdates))).OnMainThread;
+    public static IO<Seq<WorksessionModel>> Models(RhinoDoc doc, bool checkUpdates = true) => IO.lift(() => Conversions.Rows(doc.Worksession.GetModels(checkUpdates))).OnMainThread;
 
     public static IO<RhinoDoc> Change(RhinoDoc doc, WorksessionChange change)
         => (change switch {

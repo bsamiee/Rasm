@@ -39,7 +39,7 @@ public sealed record CustomObjectDefinition<T>(
     public StateSource<T> Selected(RhinoDoc doc)
         => new(
             Owners(doc).Bind(owners => IO.lift(() => owners.Map(static owner => owner.Stored).Traverse(Decoded).As())),
-            (DocumentEvents.SelectionChanged.In(doc).Signal + DocumentEvents.ObjectReplaced.In(doc).Signal).PerTurn.Signal.Source,
+            (DocumentEvents.SelectionChanged.In(doc).Signal + DocumentEvents.ObjectReplaced.In(doc).Signal).PerTurn.Signal.Feed,
             commit => Commits.Commit(
                     doc, commit.Name, Owners(doc).Bind(owners => owners.MapM(held => Edit(doc, held.Owner, commit.Change))), Some<Redraw>(new Redraw.AllViews(Deferred: true)))
                 .Map(static _ => unit));
@@ -85,7 +85,7 @@ public sealed record CustomObjectDefinition<T>(
     public IO<RhinoObject> Construct(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
         => from tolerances in Tolerances.Read(doc, Space.Model)
            from built in Build(fidelity.Fold(new Conditions(tolerances), static (conditions, held) => conditions with { Fidelity = held }), state)
-           from shell in use(() => built).Bind(geometry => IO.lift(() => Write(geometry, state).Bind(_ => Shell(geometry)))).Bracket()
+           from shell in use(() => built).Bind(IO<RhinoObject> (GeometryBase geometry) => IO.lift(Fin<RhinoObject> () => Write(geometry, state).Bind(Fin<RhinoObject> (Unit _) => Shell(geometry)))).Bracket()
            select shell;
 
     // --- [CALLBACKS]
@@ -94,7 +94,7 @@ public sealed record CustomObjectDefinition<T>(
         => change.Match(
                 Left: transform => Some(State(owner).Bind(state => Transformed(state, transform))),
                 Right: morph => Morphed.Map(move => State(owner).Bind(state => move(state, morph))))
-            .Iter(moved => moved.Bind(state => Write(owner.Geometry, state)).IfFail(static error => Session.Failed(error)));
+            .Iter(moved => ignore(moved.Bind(state => Write(owner.Geometry, state)).IfFail(static error => Session.Failed(error))));
 
     internal string Named(bool plural, Func<string> fallback) => Description.Match(Some: names => plural ? names.Plural : names.Singular, None: fallback);
 
@@ -105,8 +105,7 @@ public sealed record CustomObjectDefinition<T>(
         => Picked.Bind(pick => Session.Run(IO.lift(() => State(owner)).Bind(state => pick(state, context))).ToOption())
             .Match(Some: static found => found.AsEnumerable(), None: picked);
 
-    internal Unit Duplicated(RhinoObject owner, RhinoObject source)
-        => State(source).Bind(state => Write(owner.Geometry, state)).IfFail(static error => Session.Failed(error));
+    internal Unit Duplicated(RhinoObject owner, RhinoObject source) => State(source).Bind(state => Write(owner.Geometry, state)).IfFail(static error => Session.Failed(error));
 }
 
 public sealed record FrameChange(Plane Frame, Vector3d Scale) {
@@ -116,7 +115,7 @@ public sealed record FrameChange(Plane Frame, Vector3d Scale) {
         => Moved(
             frame,
             morph.MorphPoint(frame.Origin),
-            axis => (morph.MorphPoint(frame.Origin + (axis * tolerance)) - morph.MorphPoint(frame.Origin - (axis * tolerance))) / (2d * tolerance));
+            axis => (morph.MorphPoint(frame.Origin + axis * tolerance) - morph.MorphPoint(frame.Origin - axis * tolerance)) / (2d * tolerance));
 
     private static Fin<FrameChange> Moved(Plane frame, Point3d origin, Func<Vector3d, Vector3d> move)
         => Seq(frame.XAxis, frame.YAxis, frame.ZAxis).Map(move).Strict() switch {

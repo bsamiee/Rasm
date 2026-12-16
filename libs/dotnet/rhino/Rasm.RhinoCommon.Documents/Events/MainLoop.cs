@@ -35,7 +35,7 @@ public static class MainLoop {
 
     public static IO<Func<TKey, TValue, IO<Unit>>> Mailbox<TKey, TValue>(
         Func<HashMap<TKey, TValue>, IO<Unit>> drain, [CallerArgumentExpression(nameof(drain))] string label = "") where TKey : notnull
-        => Gathered(HashMap<TKey, TValue>(), static (HashMap<TKey, TValue> rows, (TKey Key, TValue Value) row) => rows.AddOrUpdate(row.Key, row.Value), rows => IO.lift(() => ignore(Session.Start(drain(rows), label))))
+        => Gathered(HashMap<TKey, TValue>(), static (HashMap<TKey, TValue> rows, (TKey Key, TValue Value) row) => rows.AddOrUpdate(row.Key, row.Value), rows => IO.lift(() => ignore(Session.StartAsync(drain(rows), label))))
             .Map(static post => fun((TKey key, TValue value) => post((key, value))));
 
     internal static IO<Func<TValue, IO<Unit>>> Gathered<TBatch, TValue>(TBatch empty, Func<TBatch, TValue, TBatch> add, Func<TBatch, IO<Unit>> drain) where TBatch : IEquatable<TBatch>
@@ -48,7 +48,7 @@ public static class MainLoop {
 
     // --- [HOLDS]
 
-    public static IO<T> Continuous<T>(IO<T> body) => unitIO.Bind(_ => Native.Available ? (Native.Acquire(nameof(Continuous), Held) >> body).Bracket() : body);
+    public static unsafe IO<T> Continuous<T>(IO<T> body) => unitIO.Bind(_ => Native.Available ? (Native.Acquire(nameof(Continuous), Held) >> body).Bracket() : body);
 
     [SupportedOSPlatform("macos")]
     private static unsafe rasm_rhino_status Held(rasm_rhino_session* session, rasm_rhino_handle* handle) {

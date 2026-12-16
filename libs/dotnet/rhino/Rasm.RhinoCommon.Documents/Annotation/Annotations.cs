@@ -64,7 +64,7 @@ public static class Annotations {
         => IO.lift(() => Native.Value<Guid>(doc.RuntimeSerialNumber, layer => DocumentNative.rasm_rhino_dimension_layer_read(doc.RuntimeSerialNumber, layer)))
             .Map(Conversions.Present).OnMainThread;
 
-    public static unsafe IO<Unit> DimensionLayer(RhinoDoc doc, Option<Guid> layer)
+    public static IO<Unit> DimensionLayer(RhinoDoc doc, Option<Guid> layer)
         => IO.lift(() => Native.Value<byte>(doc.RuntimeSerialNumber, _ => DocumentNative.rasm_rhino_dimension_layer_set(doc.RuntimeSerialNumber, Conversions.Unset(layer))))
             .Map(static _ => unit).OnMainThread;
 }

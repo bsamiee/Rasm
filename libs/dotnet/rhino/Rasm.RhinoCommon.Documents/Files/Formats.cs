@@ -152,11 +152,11 @@ public readonly union ReadFormat(
         => from reading in IO.pure(Reading)
            from present in path.Existing
            from accepted in FileTypeRow.Accepts([ModelFormat.Extension], path)
-               ? IO.pure(true)
+               ? IO.pure(value: true)
                : Exchange.FileTypes(PlugInType.FileImport).Map(rows => rows.Exists(row => row.Accepts(path)))
            from opened in (reading, accepted) switch {
                (Reading.Document { Options: var options }, true) => IO.lift(() => Optional(RhinoDoc.OpenHeadless(path, options)).ToFin(Fault.Of(RhinoReason.Unreadable, path))),
-               (Reading.Direct { Read: var read }, true) => IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(null)))
+               (Reading.Direct { Read: var read }, true) => IO.lift(static () => Conversions.Required(RhinoDoc.CreateHeadless(file3dmTemplatePath: null)))
                    .Bind(doc => IO.lift(() => read(doc, path)).Map(_ => doc) | @catch(error => IO.lift(doc.Dispose) >> IO.fail<RhinoDoc>(error))),
                (Reading.Prompted, _) or (_, false) => IO.fail<RhinoDoc>(Fault.Of(RhinoReason.Unsupported, (Path: path, Format: reading))),
            }

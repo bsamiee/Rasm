@@ -17,9 +17,10 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
     // --- [APPLICATION]
 
     public IO<T> Apply(T live, Seq<Step<T>> steps)
-        => IO.lift(() => EditStage.Held(live, steps)).Bind(held => held
-            ? IO.pure(live)
-            : (this with { Unchanged = (prior, staged) => steps.ForAll(step => step.Holds.ForAll(holds => holds(prior))) && Unchanged(prior, staged) })
+        => iff(
+                IO.lift(() => EditStage.Held(live, steps)),
+                IO.pure(live),
+                (this with { Unchanged = (prior, staged) => steps.ForAll(step => step.Holds.ForAll(holds => holds(prior))) && Unchanged(prior, staged) })
                 .Staged(live, staged => steps.Map(static (step, index) => (Step: step, Index: index))
                     .FoldM((Current: staged, Versions: Seq(staged)), (edit, entry) =>
                         Products.OnGeometry(edit.Current is GeometryBase geometry ? [geometry] : [],
@@ -28,7 +29,8 @@ public sealed record EditStage<T>(Func<T, IO<T>> Copy, Func<T, T, bool> Unchange
                         | @catch(error => Dropped(live, edit.Versions)
                             >> IO.fail<(T Current, Seq<T> Versions)>(error.Is(Errors.Cancelled) ? error : Indexed(error, entry.Step.Subject, entry.Index))))
                     .Map(static edited => (edited.Current, edited.Versions, unit)))
-                .Map(static edited => edited.Value));
+                .Map(static edited => edited.Value))
+            .As();
 
     public IO<(T Value, TResult Result)> Apply<TResult>(T live, Func<T, IO<TResult>> edit)
         => Staged(live, staged => edit(staged).Map(result => (staged, Seq(staged), result))
@@ -87,14 +89,12 @@ public static class Step {
                 SubD subdivision => subdivision.IsSolid,
                 _ => false,
             }
-            from oriented in (from moved in Products.Accepted(() => shape.Transform(xform))
-                              from flipped in shape switch {
-                                  Brep brep when reversed && brep.SolidOrientation is BrepSolidOrientation.Inward => IO.lift(brep.Flip),
-                                  Mesh mesh when reversed => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true)),
-                                  SubD subdivision when reversed => Products.Accepted(subdivision.Flip),
-                                  _ => IO.pure(unit),
-                              }
-                              select flipped)
+            from oriented in Products.Accepted(() => shape.Transform(xform)).Bind(_ => shape switch {
+                Brep brep when reversed && brep.SolidOrientation is BrepSolidOrientation.Inward => IO.lift(brep.Flip),
+                Mesh mesh when reversed => IO.lift(() => mesh.Flip(vertexNormals: true, faceNormals: true, faceOrientation: true)),
+                SubD subdivision when reversed => Products.Accepted(subdivision.Flip),
+                _ => IO.pure(unit),
+            })
                 | @catch(error => IO.lift(() => Products.Disposed(Seq(shape).Filter(made => !ReferenceEquals(made, copy)))) >> IO.fail<Unit>(error))
             select shape, xform);
 

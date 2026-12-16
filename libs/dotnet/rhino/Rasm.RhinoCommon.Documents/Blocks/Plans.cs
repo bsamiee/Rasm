@@ -156,7 +156,7 @@ public static class Plans {
             PlannedDefinition.Embedded embedded =>
                 from comparable in IO.lift(() => !live.IsLinkedType && live.ObjectCount == embedded.Members.Count)
                 from pairs in IO.lift(() => comparable ? embedded.Members.Zip(Conversions.Rows(live.GetObjects())) : [])
-                from same in pairs.FoldM(comparable, (held, pair) => held ? Same(table, pair.First, embedded.BasePoint, pair.Second) : IO.pure(false))
+                from same in pairs.FoldM(comparable, (held, pair) => held ? Same(table, pair.First, embedded.BasePoint, pair.Second) : IO.pure(value: false))
                 select same,
             PlannedDefinition.FromFile source => IO.lift(() =>
                 live.UpdateType == source.Update
@@ -175,8 +175,8 @@ public static class Plans {
                      from placed in basePoint == Point3d.Origin ? IO.pure(geometry) : use(() => geometry.DuplicateShallow())
                      from moved in unless(ReferenceEquals(placed, geometry), Products.Accepted(() => placed.Translate(Point3d.Origin - basePoint))).As()
                      select GeometryBase.GeometryEquals(placed, stored.Geometry)).Bracket(),
-                Fail: static _ => IO.pure(false))
-            : IO.pure(false);
+                Fail: static _ => IO.pure(value: false))
+            : IO.pure(value: false);
 
     // --- [MEMBERS]
 

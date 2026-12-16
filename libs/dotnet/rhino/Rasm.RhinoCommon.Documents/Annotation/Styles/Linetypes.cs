@@ -49,9 +49,10 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     protected override Option<Func<RhinoDoc, int>> Unused => Some<Func<RhinoDoc, int>>(static doc => doc.Linetypes.PurgeUnused());
 
-    protected override Func<Linetype, bool> InUse(RhinoDoc doc)
-        => map(SectionStyles.Uses<Linetype>(doc, static style => style.BoundaryLinetypeIndex), styled =>
-            (Linetype row) => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || styled(row));
+    protected override Func<Linetype, bool> InUse(RhinoDoc doc) {
+        Func<Linetype, bool> styled = SectionStyles.Uses<Linetype>(doc, static style => style.BoundaryLinetypeIndex);
+        return row => row.InUse || row.Index == doc.Linetypes.CurrentLinetypeIndex || styled(row);
+    }
 
     // --- [PATTERN]
 
@@ -90,8 +91,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     // --- [STANDARD]
 
-    public static string Name(LineType type, LineWidth width)
-        => StyleSets.Sized($"ISO 128 {type.Key}", width);
+    public static string Name(LineType type, LineWidth width) => StyleSets.Sized($"ISO 128 {type.Key}", width);
 
     public static RowSpec<Linetype> Standard(LineType type, LineWidth width, LineCap cap)
         => new(Name(type, width), [SetPattern(toSeq(type.Pattern(width, cap))), Step.Write<Linetype>(row => IO.lift(() => {

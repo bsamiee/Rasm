@@ -20,7 +20,26 @@ public static class Fonts {
 
     // --- [MISSING]
 
-    public static IO<MissingFontReading> Missing(RhinoDoc doc) => iff(Native.Available, Counted(doc), Census(doc)).As().OnMainThread;
+    public static IO<MissingFontReading> Missing(RhinoDoc doc)
+        => iff(
+                Native.Available,
+                Counted(doc),
+                from objects in ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.TextDot).In(doc)
+                from styles in IO.lift(() => Conversions.Rows(doc.DimStyles).Filter(static style => !style.IsDeleted).Map(static style => style.Font).Strict())
+                let geometry = objects.Choose(static item => Optional(item.Geometry)).Strict()
+                let dots = toSeq(geometry.OfType<TextDot>().Select(static dot => dot.FontFace)).Filter(static face => !string.IsNullOrEmpty(face)).Strict()
+                select new MissingFontReading(None, toSeq(
+                        (styles + toSeq(geometry.OfType<AnnotationBase>()).Bind(static annotation => Seq(annotation.Font, annotation.FirstCharFont)))
+                        .Filter(static font => font is { IsInstalled: false })
+                        .Map(static font => Conversions.Present(font.PostScriptName).IfNone(font.FamilyName))
+                        .Concat(dots.IsEmpty ? [] : dots.Except(Font.InstalledFonts().SelectMany(static font => new[] {
+                            font.FamilyName, font.EnglishFamilyName, font.LogfontName, font.PostScriptName, font.FamilyPlusFaceName,
+                        }), StringComparer.OrdinalIgnoreCase))
+                        .Where(static name => !string.IsNullOrEmpty(name))
+                        .Distinct(StringComparer.OrdinalIgnoreCase))
+                    .Strict()))
+            .As()
+            .OnMainThread;
 
     private static unsafe IO<MissingFontReading> Counted(RhinoDoc doc)
         => from count in atomIO(0u)
@@ -32,22 +51,6 @@ public static class Fonts {
                return status;
            }))
            select new MissingFontReading(Some(count.Value), names);
-
-    private static IO<MissingFontReading> Census(RhinoDoc doc)
-        => from objects in ObjectTarget.All.Every(ObjectType.Annotation | ObjectType.TextDot).In(doc)
-           from styles in IO.lift(() => Conversions.Rows(doc.DimStyles).Filter(static style => !style.IsDeleted).Map(static style => style.Font).Strict())
-           let geometry = objects.Choose(static item => Optional(item.Geometry)).Strict()
-           let dots = toSeq(geometry.OfType<TextDot>().Select(static dot => dot.FontFace)).Filter(static face => !string.IsNullOrEmpty(face)).Strict()
-           select new MissingFontReading(None, toSeq(
-                   (styles + toSeq(geometry.OfType<AnnotationBase>()).Bind(static annotation => Seq(annotation.Font, annotation.FirstCharFont)))
-                   .Filter(static font => font is { IsInstalled: false })
-                   .Map(static font => Conversions.Present(font.PostScriptName).IfNone(font.FamilyName))
-                   .Concat(dots.IsEmpty ? [] : dots.Except(Font.InstalledFonts().SelectMany(static font => new[] {
-                       font.FamilyName, font.EnglishFamilyName, font.LogfontName, font.PostScriptName, font.FamilyPlusFaceName,
-                   }), StringComparer.OrdinalIgnoreCase))
-                   .Where(static name => !string.IsNullOrEmpty(name))
-                   .Distinct(StringComparer.OrdinalIgnoreCase))
-               .Strict());
 
     // --- [MESHES]
 

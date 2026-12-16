@@ -164,7 +164,7 @@ public static unsafe class Histories {
                 rasm_rhino_hold hold = new() { kind = rasm_rhino_hold_kind.history_recording, data = new() { document = held.Document } };
                 return DocumentNative.rasm_rhino_hold_add(session, &hold, handle);
             }).Bind(_ => held.Body).Bracket(),
-            replay: static held => Products.Changed(static () => HistorySettings.UpdateEnabled, static enabled => HistorySettings.UpdateEnabled = enabled, false)
+            replay: static held => Products.Changed(static () => HistorySettings.UpdateEnabled, static enabled => HistorySettings.UpdateEnabled = enabled, value: false)
                 .Bind(_ => held.Body)
                 .Bracket());
 

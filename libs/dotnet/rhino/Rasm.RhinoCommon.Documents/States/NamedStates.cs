@@ -117,10 +117,10 @@ public sealed record NamedChange {
     // --- [PLANNING]
 
     public static Fin<Seq<NamedChange>> Plan(Seq<NamedEntry> held, Seq<NamedState> desired, Seq<NamedTable> prune)
-        => map((Entries: held.ToLookup(static entry => entry.Table), States: desired.ToLookup(static state => state.Table)), groups =>
-            toSeq(groups.States.Select(static group => group.Key).Union(groups.Entries.Select(static group => group.Key)))
+        => map((held.ToLookup(static entry => entry.Table), desired.ToLookup(static state => state.Table)), (entries, states) =>
+            toSeq(states.Select(static rows => rows.Key).Union(entries.Select(static rows => rows.Key)))
                 .Traverse(table => RowPlan.Of(
-                    toSeq(groups.Entries[table]), toSeq(groups.States[table]), static entry => entry.Name, static state => (string)state.Name, table.Comparer,
+                    toSeq(entries[table]), toSeq(states[table]), static entry => entry.Name, static state => (string)state.Name, table.Comparer,
                     Conversions.Present(prune.Exists(pruned => pruned == table), Prune.Delete)))
                 .As()
                 .Map(static plans => plans.Flatten().Choose(static step => step switch {
@@ -219,7 +219,7 @@ public abstract class NamedTable(IEqualityComparer<string> comparer) {
         => Archives.Use(new ArchiveSource.Located(path) { Filter = Some((File3dm.TableTypeFilter.Settings, File3dm.ObjectTypeFilter.None)) }, read =>
             from stored in IO.lift(() => Conversions.Rows(rows(read.Model)))
             let named = stored.ToLookup(entry, Comparer)
-            from chosen in IO.lift(names.Match(Some: wanted => wanted.Traverse(held => toSeq(named[held]).Head.ToFin(Missing(held))).As(), None: () => Fin.Succ(stored)))
+            from chosen in IO.lift(names.Match(Some: wanted => wanted.Traverse(held => toSeq(named[held]).Head.ToFin(Missing(held))).As(), None: () => stored))
             from scaling in Archives.Scaling(read.Model, doc)
             from written in chosen.MapM(row => write(row, scaling))
             select NamedWrite.All(written));
@@ -256,16 +256,18 @@ public static class NamedStates {
 
     // --- [CHANGES]
 
-    public static IO<Seq<Committed<Seq<NamedEvent>>>> Apply(TableSource source, Seq<NamedChange> changes)
-        => map(changes.Map(static change => change.Table).Distinct().Strict(), tables => source switch {
-            RhinoDoc doc => Applied(doc, tables, changes).Finally(s_applied.SwapIO(held => (doc.RuntimeSerialNumber, held.Run + 1)).Map(unit)).OnMainThread,
+    public static IO<Seq<Committed<Seq<NamedEvent>>>> Apply(TableSource source, Seq<NamedChange> changes) {
+        Seq<NamedTable> tables = changes.Map(static change => change.Table).Distinct().Strict();
+        return source switch {
+            RhinoDoc doc => Applied(doc, tables, changes).Ensuring(s_applied.SwapIO(held => (doc.RuntimeSerialNumber, held.Run + 1)).Map(unit)).OnMainThread,
             File3dm file => from before in Read(file, tables)
                             from valid in IO.lift(changes.Fold(Fin.Succ(before), static (entries, change) => entries.Bind(change.Projected)))
                             from writes in IO.lift(changes.Traverse(static change => change.Filed.ToFin(Fault.Of(RhinoReason.Unsupported, (change.Label, Source: typeof(File3dm))))).As())
                             from written in writes.MapM(write => write(file))
                             from after in Read(file, tables)
                             select Seq(new Committed<Seq<NamedEvent>>(NamedEvent.Between(before, after), None)),
-        });
+        };
+    }
 
     private static IO<Seq<Committed<Seq<NamedEvent>>>> Applied(RhinoDoc doc, Seq<NamedTable> tables, Seq<NamedChange> changes)
         => from held in Read(doc, tables)
@@ -275,7 +277,8 @@ public static class NamedStates {
                .FoldM((Held: held, Committed: Seq<Committed<Seq<NamedEvent>>>()), (state, segment) =>
                    Segmented(doc, tables, toSeq(segment), journal, state.Held).Map(step => (step.After, state.Committed.Add(step.Committed))))
                .Catch(error => Reverted(doc, journal) >> IO.fail<(Seq<NamedEntry> Held, Seq<Committed<Seq<NamedEvent>>> Committed)>(error))
-               .Finally(IO.lift(() => NamedWrite.All(journal.Value.Writes)).Bind(static writes => writes.Release))
+               .As()
+               .Ensuring(IO.lift(() => NamedWrite.All(journal.Value.Writes)).Bind(static IO<Unit> (NamedWrite writes) => writes.Release))
            select applied.Committed;
 
     private static IO<(Seq<NamedEntry> After, Committed<Seq<NamedEvent>> Committed)> Segmented(
@@ -310,7 +313,7 @@ public static class NamedStates {
 
     public static IO<T> Held<T>(RhinoDoc doc, Seq<NamedTable> tables, IO<T> body, Option<Guid> viewport = default)
         => tables.FoldM(NamedWrite.Undoable, (held, table) => held.OrUndo(table.Hold(doc, viewport)).Map(write => NamedWrite.All([held, write])))
-            .Bind(held => body.Finally(held.Undone))
+            .Bind(held => body.Ensuring(held.Undone))
             .Bracket()
             .OnMainThread;
 

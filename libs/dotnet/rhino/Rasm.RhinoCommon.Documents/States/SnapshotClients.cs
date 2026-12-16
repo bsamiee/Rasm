@@ -25,14 +25,15 @@ public sealed record SnapshotRecord<TSubject, TState>(uint TypeCode, DictionaryC
 
     public Option<Func<TSubject, TState, TState>> Transformed { get; init; }
 
-    internal IO<Unit> Save(TSubject subject, BinaryArchiveWriter archive) => IO.lift(() => Read(subject)).Flatten().Bind(state => AttachedData.Write(archive, TypeCode, Codec, state));
+    internal IO<Unit> Save(TSubject subject, BinaryArchiveWriter archive)
+        => IO.lift(() => Read(subject)).Flatten().Bind(state => AttachedData.Write(archive, TypeCode, Codec, state));
 
     internal IO<Unit> Restore(TSubject subject, BinaryArchiveReader archive) => Placed(subject, Decoded(archive));
 
     internal IO<bool> InAny(BinaryArchiveReader current, SimpleArrayBinaryArchiveReader stored)
-        => Decoded(current).Bind(now => toSeq(Enumerable.Range(0, stored.Count)).FoldM(false, (found, index) => iff(
+        => Decoded(current).Bind(now => toSeq(Enumerable.Range(0, stored.Count)).FoldM(initial: false, (found, index) => iff(
                 found,
-                IO.pure(true),
+                IO.pure(value: true),
                 Stored(stored.Get(index)).Map(held => held.Exists(state => EqualityComparer<TState>.Default.Equals(state, now))))
             .As()));
 
@@ -96,13 +97,14 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
     public override void SnapshotRestored(RhinoDoc doc) => ignore(Session.Run(definition.Restored.Traverse(restored => IO.lift(() => restored(doc)).Flatten()).As()));
 
     public override bool IsCurrentModelStateInAnySnapshot(RhinoDoc doc, BinaryArchiveReader archive, SimpleArrayBinaryArchiveReader archive_array, TextLog? text_log = null)
-        => Session.Run(definition.Document.Map(state => state.InAny(archive, archive_array)).IfNone(IO.pure(true))).IfFail(false);
+        => Session.Run(definition.Document.Map(state => state.InAny(archive, archive_array)).IfNone(IO.pure(value: true))).IfFail(alternative: false);
 
     // --- [OBJECTS]
 
     public override bool SupportsObjects() => definition.Objects.IsSome;
 
-    public override bool SupportsObject(RhinoObject doc_object) => Session.Run(IO.lift(() => definition.Objects.Exists(objects => objects.Supports(doc_object)))).IfFail(false);
+    public override bool SupportsObject(RhinoObject doc_object)
+        => Session.Run(IO.lift(() => definition.Objects.Exists(objects => objects.Supports(doc_object)))).IfFail(alternative: false);
 
     public override bool SaveObject(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveWriter archive)
         => Succeeded(definition.Objects, new SnapshotObject(doc, doc_object, transform), (objects, subject) => objects.Record.Save(subject, archive));
@@ -114,11 +116,12 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
 
     public override bool IsCurrentModelStateInAnySnapshot(
         RhinoDoc doc, RhinoObject doc_object, BinaryArchiveReader archive, SimpleArrayBinaryArchiveReader archive_array, TextLog? text_log = null)
-        => Session.Run(definition.Objects.Map(objects => objects.Record.InAny(archive, archive_array)).IfNone(IO.pure(true))).IfFail(false);
+        => Session.Run(definition.Objects.Map(objects => objects.Record.InAny(archive, archive_array)).IfNone(IO.pure(value: true))).IfFail(alternative: false);
 
     // --- [ANIMATION]
 
-    public override bool SupportsAnimation() => definition.Document.Exists(static state => state.Tween.IsSome) || definition.Objects.Exists(static objects => objects.Record.Tween.IsSome);
+    public override bool SupportsAnimation()
+        => definition.Document.Exists(static state => state.Tween.IsSome) || definition.Objects.Exists(static objects => objects.Record.Tween.IsSome);
 
     public override void AnimationStart(RhinoDoc doc, int iFrames) { }
 
@@ -147,8 +150,8 @@ internal sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefiniti
                 from document in writeIO(_documentFrames, None)
                 from objects in IO.lift(_objectFrames.Clear)
                 select true)
-            .IfFail(false);
+            .IfFail(alternative: false);
 
     private static bool Succeeded<THeld, TSubject, T>(Option<THeld> held, TSubject subject, Func<THeld, TSubject, IO<T>> effect, [CallerMemberName] string member = "")
-        => Session.Run(held.Traverse(present => effect(present, subject)).As().Map(static ran => ran.IsSome), member).IfFail(false);
+        => Session.Run(held.Traverse(present => effect(present, subject)).As().Map(static ran => ran.IsSome), member).IfFail(alternative: false);
 }

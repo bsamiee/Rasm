@@ -55,7 +55,7 @@ public sealed record DecalState(uint Crc, Guid Texture, bool Visible, Interval H
         decal.HorzSweep(out double horizontalStart, out double horizontalEnd);
         decal.VertSweep(out double verticalStart, out double verticalEnd);
         decal.GetUVBounds(out double minU, out double minV, out double maxU, out double maxV);
-        return new(decal.CRC, decal.TextureInstanceId, decal.IsVisible, new(horizontalStart, horizontalEnd), new(verticalStart, verticalEnd), (new(minU, maxU), new(minV, maxV)));
+        return new(unchecked((uint)decal.CRC), decal.TextureInstanceId, decal.IsVisible, new(horizontalStart, horizontalEnd), new(verticalStart, verticalEnd), (new(minU, maxU), new(minV, maxV)));
     }
 }
 
@@ -68,9 +68,9 @@ public static class AttributeSteps {
     public static Step<ObjectAttributes> DisplayMode(Option<Guid> mode, Option<Guid> viewport = default)
         => Step.Then<ObjectAttributes>(staged => ((mode.IsSome, viewport.IsSome) switch {
             (true, _) => IO.lift(() => Conversions.Required(DisplayModeDescription.GetDisplayMode(Conversions.Unset(mode)), subject: mode))
-                .Bind(description => Products.Accepted(() => viewport.Match(
-                    Some: held => staged.SetDisplayModeOverride(description, held),
-                    None: () => staged.SetDisplayModeOverride(description)))),
+                .Bind(description => IO.lift(() => viewport.Match(
+                    Some: held => { staged.SetDisplayModeOverride(description, held); },
+                    None: () => { staged.SetDisplayModeOverride(description); }))),
             (false, true) => IO.lift(() => staged.RemoveDisplayModeOverride(Conversions.Unset(viewport))),
             (false, false) => IO.lift(() => DefaultRemoved(staged)).OnMainThread,
         }).Map(_ => staged)) with {
@@ -96,13 +96,13 @@ public static class AttributeSteps {
             .Bind(created => IO.lift(() => staged.MaterialRefs.Add(material.PlugInId, created)))
             .Bracket());
 
-    public static unsafe Step<ObjectAttributes> Decal(DecalEdit edit)
+    public static unsafe Step<ObjectAttributes> Decals(DecalEdit edit)
         => Step.Then<ObjectAttributes>(staged => (edit switch {
             DecalEdit.Add add => use(Products.Of(() => Rhino.Render.Decal.Create(add.Value)))
                 .Bind(created => Products.Accepted(() => staged.Decals.Add(created) is not 0u))
                 .Bracket(),
             DecalEdit.Remove remove => Products.Acquired(IO.lift(() => toSeq(staged.Decals).Strict()))
-                .Bind(decals => IO.lift(() => Conversions.Required(decals.Find(decal => decal.CRC == remove.Crc), subject: remove.Crc)))
+                .Bind(decals => IO.lift(() => Conversions.Required(decals.Find(decal => unchecked((uint)decal.CRC) == remove.Crc), subject: remove.Crc)))
                 .Bind(found => Products.Accepted(() => staged.Decals.Remove(found)))
                 .Bracket(),
             DecalEdit.Update update => Edited(staged, edit, new() {

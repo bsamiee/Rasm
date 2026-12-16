@@ -35,9 +35,10 @@ public static class Groups {
     public static IO<Seq<Guid>> Members(RhinoDoc doc, ComponentRef<Group> address)
         => Find(doc, address).Map(group => Conversions.Rows(doc.Groups.GroupMembers(group.Index)).Map(static found => found.Id).Strict()).OnMainThread;
 
-    public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act) => Find(doc, address).Bind(group => IO.lift(() => act.Run(doc.Groups, group.Index))).OnMainThread;
+    public static IO<int> Act(RhinoDoc doc, ComponentRef<Group> address, GroupAct act)
+        => Find(doc, address).Bind(group => IO.lift(() => act.Run(doc.Groups, group.Index))).OnMainThread;
 
-    public static IO<int> PurgeUnused(RhinoDoc doc) => IO.lift(() => doc.Groups.PurgeUnused()).OnMainThread;
+    public static IO<int> PurgeUnused(RhinoDoc doc) => IO.lift(doc.Groups.PurgeUnused).OnMainThread;
 
     // --- [WRITES]
 
@@ -57,35 +58,33 @@ public static class Groups {
         => IO.lift(() => Conversions.Present(doc.Groups.Add(name, members)).ToFin(Fault.Of(RhinoReason.Taken, name))).Bind(index => Find(doc, new ComponentRef<Group>.ByIndex(index)));
 
     private static IO<Group> Changed(RhinoDoc doc, ComponentRef<Group> address, string name, Seq<Guid> members)
-        => from group in Find(doc, address)
-           from renamed in when(!string.Equals(group.Name, name, StringComparison.Ordinal), Products.Accepted(() => doc.Groups.ChangeGroupName(group.Index, name))).As()
-           from held in IO.lift(() => toHashSet(Conversions.Rows(doc.Groups.GroupMembers(group.Index)).Map(static found => found.Id)))
+        => from current in Find(doc, address)
+           from renamed in when(!string.Equals(current.Name, name, StringComparison.Ordinal), Products.Accepted(() => doc.Groups.ChangeGroupName(current.Index, name))).As()
+           from held in IO.lift(() => toHashSet(Conversions.Rows(doc.Groups.GroupMembers(current.Index)).Map(static found => found.Id)))
            let missing = toSeq(toHashSet(members) - held)
            let extras = toSeq(held - toHashSet(members))
-           from added in when(!missing.IsEmpty, Products.Accepted(() => doc.Groups.AddToGroup(group.Index, missing))).As()
+           from added in when(!missing.IsEmpty, Products.Accepted(() => doc.Groups.AddToGroup(current.Index, missing))).As()
            from dropped in when(!extras.IsEmpty, ObjectEdits.Attributes(
                    doc,
                    new ObjectTarget.Ids(extras),
-                   _ => [Step.Set<ObjectAttributes, bool>(attributes => attributes.IsInGroup(group.Index), (attributes, _) => attributes.RemoveFromGroup(group.Index), false)],
+                   _ => [Step.Set<ObjectAttributes, bool>(attributes => attributes.IsInGroup(current.Index), (attributes, _) => attributes.RemoveFromGroup(current.Index), value: false)],
                    Some(ObjectModes.Ignored))
                .Map(static _ => unit)).As()
-           from read in Find(doc, new ComponentRef<Group>.ById(group.Id))
+           from read in Find(doc, new ComponentRef<Group>.ById(current.Id))
            select read;
 
     // --- [PLANS]
 
     public static IO<Seq<RowPlan<Group, GroupSpec>>> Plan(RhinoDoc doc, Seq<GroupSpec> groups, Option<Prune> prune = default)
         => IO.lift(() =>
-                from purged in Fault.Unless(!prune.Exists(static held => held == Prune.Purge), RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(Group)))
-                from planned in RowPlan.Of(
-                    Conversions.Rows(doc.Groups).Filter(static group => !group.IsDeleted).Strict(), groups, static group => group.Name, static spec => spec.Name, ComponentRef<Group>.Names, prune)
-                select planned)
+                Fault.Unless(!prune.Exists(static held => held == Prune.Purge), RhinoReason.Unsupported, (nameof(Prune.Purge), typeof(Group))).Bind(_ => RowPlan.Of(
+                    Conversions.Rows(doc.Groups).Filter(static row => !row.IsDeleted).Strict(), groups, static row => row.Name, static spec => spec.Name, ComponentRef.Names<Group>(), prune)))
             .Bind(planned => planned.MapM(step => step switch {
-        RowPlan<Group, GroupSpec>.Change { Row: var row, Spec: var spec } => spec.Members.In(doc).Map(found =>
-            Conversions.Present(
-                !string.Equals(row.Name, spec.Name, StringComparison.Ordinal)
-                || toHashSet(found.Map(static held => held.Id)) != toHashSet(Conversions.Rows(doc.Groups.GroupMembers(row.Index)).Map(static held => held.Id)),
-                step)),
+                RowPlan<Group, GroupSpec>.Change { Row: var row, Spec: var spec } => spec.Members.In(doc).Map(found =>
+                    Conversions.Present(
+                        !string.Equals(row.Name, spec.Name, StringComparison.Ordinal)
+                        || toHashSet(found.Map(static held => held.Id)) != toHashSet(Conversions.Rows(doc.Groups.GroupMembers(row.Index)).Map(static held => held.Id)),
+                        step)),
                 RowPlan<Group, GroupSpec>.Create or RowPlan<Group, GroupSpec>.Remove or RowPlan<Group, GroupSpec>.Order => IO.pure(Some(step)),
             }))
             .Map(static steps => steps.Somes().Strict())
@@ -116,7 +115,11 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
 
     protected override PageViewGroup Fresh() => new();
 
-    protected override PageViewGroup Copy(PageViewGroup live) => map(new PageViewGroup(), staged => fun(() => staged.CopyAttributesFrom(live))().Return(staged));
+    protected override PageViewGroup Copy(PageViewGroup live) {
+        PageViewGroup staged = new();
+        staged.CopyAttributesFrom(live);
+        return staged;
+    }
 
     protected override string FreeName(RhinoDoc doc) => doc.PageViewGroups.GetUnusedName();
 
@@ -132,14 +135,14 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
         => Table.Find(doc, address).Map(static group => Conversions.Rows(group.GetMembers())).OnMainThread;
 
     public static IO<Unit> Assign(RhinoDoc doc, ComponentRef<PageViewGroup> address, Seq<RhinoPageView> pages)
-        => (from group in Table.Find(doc, address)
-            from held in IO.lift(() => Conversions.Rows(group.GetMembers()))
+        => (from pageGroup in Table.Find(doc, address)
+            from held in IO.lift(() => Conversions.Rows(pageGroup.GetMembers()))
             from removed in held.Filter(page => !pages.Exists(kept => kept.RuntimeSerialNumber == page.RuntimeSerialNumber))
-                .MapM(page => IO.lift(() => page.RemoveFromPageViewGroup(group.Index)))
+                .MapM(page => IO.lift(() => page.RemoveFromPageViewGroup(pageGroup.Index)))
             from added in pages.Filter(page => !held.Exists(kept => kept.RuntimeSerialNumber == page.RuntimeSerialNumber))
-                .MapM(page => IO.lift(() => page.AddToPageViewGroup(group.Index)))
+                .MapM(page => IO.lift(() => page.AddToPageViewGroup(pageGroup.Index)))
             from ordered in pages.Map(static (page, position) => (Page: page, Position: position))
-                .MapM(row => IO.lift(() => row.Page.SetPageViewGroupSortIndex(group.Index, row.Position)))
+                .MapM(row => IO.lift(() => row.Page.SetPageViewGroupSortIndex(pageGroup.Index, row.Position)))
             select unit).OnMainThread;
 }
 

@@ -10,10 +10,10 @@ namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum RenderMeshChange : uint {
-    SingleObject = (uint)rasm_rhino_render_mesh_change.single_object,
-    WholeDocument = (uint)rasm_rhino_render_mesh_change.whole_document,
-    DocumentRenderMeshes = (uint)rasm_rhino_render_mesh_change.document_render_meshes,
+public enum RenderMeshChange {
+    SingleObject = (int)rasm_rhino_render_mesh_change.single_object,
+    WholeDocument = (int)rasm_rhino_render_mesh_change.whole_document,
+    DocumentRenderMeshes = (int)rasm_rhino_render_mesh_change.document_render_meshes,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -43,25 +43,25 @@ public closed record ObjectEvent {
             TextureMappingChanged { Document: var document } => Conversions.Serial(document),
             DecalChanged { Owner: var owner } => Conversions.Serial(owner.Document),
         },
-        EventRow<ObjectEvent>.Of<MeshUpdated>(rasm_rhino_event_kind.update_object_mesh,
+        EventRow.Of<ObjectEvent, MeshUpdated>(rasm_rhino_event_kind.update_object_mesh,
             static raised => from owner in raised.Object select new MeshUpdated(owner, (MeshType)raised.Value)),
-        EventRow<ObjectEvent>.Of<Replaced>(rasm_rhino_event_kind.object_replaced,
+        EventRow.Of<ObjectEvent, Replaced>(rasm_rhino_event_kind.object_replaced,
             static raised => from added in raised.Object select new Replaced(RaisedEvent.Found(raised.Previous), added)),
-        EventRow<ObjectEvent>.Of<SelectionChanged>(rasm_rhino_event_kind.change_object_select_state,
+        EventRow.Of<ObjectEvent, SelectionChanged>(rasm_rhino_event_kind.change_object_select_state,
             static raised => from document in raised.Document
                              let selected = raised.Numbers.Take(raised.Split).Choose(RaisedEvent.Found).Strict()
                              let deselected = raised.Numbers.Skip(raised.Split).Choose(RaisedEvent.Found).Strict()
                              where !(selected.IsEmpty && deselected.IsEmpty)
                              select new SelectionChanged(document, selected, deselected, Cleared: false)),
-        EventRow<ObjectEvent>.Of<UserDataTransformed>(rasm_rhino_event_kind.user_data_transformed,
+        EventRow.Of<ObjectEvent, UserDataTransformed>(rasm_rhino_event_kind.user_data_transformed,
             static raised => from owner in raised.Object select new UserDataTransformed(owner)),
-        EventRow<ObjectEvent>.Of<CustomRenderMeshesChanged>(rasm_rhino_event_kind.custom_render_meshes_changed,
+        EventRow.Of<ObjectEvent, CustomRenderMeshesChanged>(rasm_rhino_event_kind.custom_render_meshes_changed,
             static raised => from document in raised.Document select new CustomRenderMeshesChanged(document, raised.Object, (RenderMeshChange)raised.Value)),
-        EventRow<ObjectEvent>.Of<TextureMappingChanged>(rasm_rhino_event_kind.object_texture_mapping_changed,
+        EventRow.Of<ObjectEvent, TextureMappingChanged>(rasm_rhino_event_kind.object_texture_mapping_changed,
             static raised => from document in raised.Document select new TextureMappingChanged(document, raised.Id, raised.Object)),
-        EventRow<ObjectEvent>.Of<DecalChanged>(rasm_rhino_event_kind.decal_changed,
+        EventRow.Of<ObjectEvent, DecalChanged>(rasm_rhino_event_kind.decal_changed,
             static raised => from owner in raised.Object select new DecalChanged(owner, Conversions.Present(raised.Value), Conversions.Present(raised.Previous))),
-        EventRow<ObjectEvent>.Of(
+        EventRow.Of<ObjectEvent, SelectionChanged>(
             (HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.SelectObjects += h, static h => RhinoDoc.SelectObjects -= h)
                 + HostEvent.Of<RhinoObjectSelectionEventArgs>(static h => RhinoDoc.DeselectObjects += h, static h => RhinoDoc.DeselectObjects -= h))
                 .Choose(static args => Optional(args.Document).Map(document => (args.Selected, Objects: Conversions.Rows(args.RhinoObjects)) switch {

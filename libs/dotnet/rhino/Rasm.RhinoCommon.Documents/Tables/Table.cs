@@ -15,7 +15,7 @@ public abstract class Table<T> where T : ModelComponent {
 
     // --- [ROWS]
 
-    public virtual IEqualityComparer<string> Names => ComponentRef<T>.Names;
+    public virtual IEqualityComparer<string> Names { get; } = ComponentRef.Names<T>();
 
     protected abstract RhinoDocCommonTable<T> Host(RhinoDoc doc);
 
@@ -133,8 +133,9 @@ public abstract class Table<T> where T : ModelComponent {
                 + Sort.Filter(_ => !order.SequenceEqual(keys, Names)).Map<RowPlan<T, RowSpec<T>>>(_ => new RowPlan<T, RowSpec<T>>.Order(order)).ToSeq()).Strict())
             .OnMainThread;
 
-    public IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<T, RowSpec<T>>> plan)
-        => map(new Lazy<Func<T, bool>>(() => InUse(doc)), used => plan.MapM(step => step switch {
+    public IO<RowChanges> Apply(RhinoDoc doc, Seq<RowPlan<T, RowSpec<T>>> plan) {
+        Lazy<Func<T, bool>> used = new(() => InUse(doc));
+        return plan.MapM(step => step switch {
             RowPlan<T, RowSpec<T>>.Create { Spec: var spec } => Added(doc, Some(spec.Key), spec.Edits, reference: false)
                 .Map(static row => new RowChanges { Created = [ComponentIdentity.Of(row)] }),
             RowPlan<T, RowSpec<T>>.Change { Row: var row, Spec: var spec } =>
@@ -147,18 +148,21 @@ public abstract class Table<T> where T : ModelComponent {
                     Removed(doc, row, prune).Map(static removed => new RowChanges { Removed = [removed] }))
                 .As(),
             RowPlan<T, RowSpec<T>>.Order { Keys: var keys } => Sorted(doc, keys).Map(static _ => new RowChanges()),
-        }))
+        })
             .Map(RowChanges.All).Bracket().OnMainThread;
+    }
 
     public IO<RowChanges> Reconcile(RhinoDoc doc, Seq<RowSpec<T>> rows, Option<Prune> prune = default) => Plan(doc, rows, prune).Bind(plan => Apply(doc, plan));
 
-    private Seq<T> Nested(Seq<T> rows)
-        => map(toHashSet(rows.Map(static row => row.Id)), ids => map(rows.ToLookup(row => Parent(row).Filter(ids.Contains)), children =>
-            toSeq(children[None].SelectMany(root => SuperEnumerable.TraverseDepthFirst(root, row => children[Some(row.Id)])).Reverse())));
+    private Seq<T> Nested(Seq<T> rows) {
+        LanguageExt.HashSet<Guid> ids = toHashSet(rows.Map(static row => row.Id));
+        ILookup<Option<Guid>, T> children = rows.ToLookup(row => Parent(row).Filter(ids.Contains));
+        return toSeq(children[None].SelectMany(root => SuperEnumerable.TraverseDepthFirst(root, row => children[Some(row.Id)])).Reverse());
+    }
 
     private IO<Unit> Sorted(RhinoDoc doc, Seq<string> keys)
-        => IO.lift(() => Live(doc)).Bind(rows => IO.lift(() => map(rows.Filter(static row => !row.IsReference).ToLookup(Key, Names), owned =>
-            Sort.Iter(sort => sort(doc, toSeq(keys.Bind(key => toSeq(owned[key])).UnionBy(rows, static row => row.Id)).Map(static row => row.Index).Strict())))));
+        => IO.lift(() => Live(doc)).Map(rows => (Rows: rows, Owned: rows.Filter(static row => !row.IsReference).ToLookup(Key, Names)))
+            .Bind(held => IO.lift(() => Sort.Iter(sort => sort(doc, toSeq(keys.Bind(key => toSeq(held.Owned[key])).UnionBy(held.Rows, static row => row.Id)).Map(static row => row.Index).Strict()))));
 }
 
 public abstract class CurrentTable<T> : Table<T> where T : ModelComponent {

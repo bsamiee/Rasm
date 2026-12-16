@@ -10,13 +10,13 @@ namespace Rasm.RhinoCommon.Documents.Events;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum AliasChange : uint {
-    Added = (uint)rasm_rhino_alias_event.added,
-    Deleted = (uint)rasm_rhino_alias_event.deleted,
-    Undeleted = (uint)rasm_rhino_alias_event.undeleted,
-    Modified = (uint)rasm_rhino_alias_event.modified,
-    Sorted = (uint)rasm_rhino_alias_event.sorted,
-    Current = (uint)rasm_rhino_alias_event.current,
+public enum AliasChange {
+    Added = (int)rasm_rhino_alias_event.added,
+    Deleted = (int)rasm_rhino_alias_event.deleted,
+    Undeleted = (int)rasm_rhino_alias_event.undeleted,
+    Modified = (int)rasm_rhino_alias_event.modified,
+    Sorted = (int)rasm_rhino_alias_event.sorted,
+    Current = (int)rasm_rhino_alias_event.current,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -38,13 +38,15 @@ public closed record EventRow<TEvent>(Type Case) where TEvent : class {
 
     public sealed record Hosted(Type Case, HostEvent<TEvent> Source) : EventRow<TEvent>(Case);
 
-    public static EventRow<TEvent> Of<TCase>(rasm_rhino_event_kind kind, Func<RaisedEvent, Option<TCase>> read) where TCase : class, TEvent
-        => new Watched(typeof(TCase), kind, raised => read(raised).Map<TEvent>(static found => found));
-
-    public static EventRow<TEvent> Of<TCase>(HostEvent<TCase> source) where TCase : class, TEvent
-        => new Hosted(typeof(TCase), source.Choose(static found => Some<TEvent>(found)));
-
     internal bool Serves(Type wanted) => wanted.IsAssignableFrom(Case) || Case.IsAssignableFrom(wanted);
+}
+
+public static class EventRow {
+    public static EventRow<TEvent> Of<TEvent, TCase>(rasm_rhino_event_kind kind, Func<RaisedEvent, Option<TCase>> read) where TEvent : class where TCase : class, TEvent
+        => new EventRow<TEvent>.Watched(typeof(TCase), kind, raised => read(raised).Map<TEvent>(static found => found));
+
+    public static EventRow<TEvent> Of<TEvent, TCase>(HostEvent<TCase> source) where TEvent : class where TCase : class, TEvent
+        => new EventRow<TEvent>.Hosted(typeof(TCase), source.Choose(static found => Some<TEvent>(found)));
 }
 
 public sealed record EventFamily<TEvent>(string Label, Func<TEvent, Option<uint>> Document, params Seq<EventRow<TEvent>> Rows) where TEvent : class {
@@ -90,11 +92,11 @@ public closed record ApplicationEvent {
     public sealed record AliasesChanged(AliasChange Change, int Index, Option<CommandAlias> Previous) : ApplicationEvent;
 
     public static EventFamily<ApplicationEvent> Events { get; } = new(nameof(ApplicationEvent), static _ => Option<uint>.None,
-        EventRow<ApplicationEvent>.Of<LazyTimer>(rasm_rhino_event_kind.lazy_timer, static _ => Some(new LazyTimer())),
-        EventRow<ApplicationEvent>.Of<ModelessDocumentChanged>(rasm_rhino_event_kind.modeless_user_interface_doc_changed,
+        EventRow.Of<ApplicationEvent, LazyTimer>(rasm_rhino_event_kind.lazy_timer, static _ => Some(new LazyTimer())),
+        EventRow.Of<ApplicationEvent, ModelessDocumentChanged>(rasm_rhino_event_kind.modeless_user_interface_doc_changed,
             static raised => Some(new ModelessDocumentChanged(raised.Document))),
-        EventRow<ApplicationEvent>.Of<TargetDocumentChanged>(rasm_rhino_event_kind.target_doc_changed, static raised => Some(new TargetDocumentChanged(raised.Document))),
-        EventRow<ApplicationEvent>.Of<AliasesChanged>(rasm_rhino_event_kind.alias_table, static raised => Some(new AliasesChanged(
+        EventRow.Of<ApplicationEvent, TargetDocumentChanged>(rasm_rhino_event_kind.target_doc_changed, static raised => Some(new TargetDocumentChanged(raised.Document))),
+        EventRow.Of<ApplicationEvent, AliasesChanged>(rasm_rhino_event_kind.alias_table, static raised => Some(new AliasesChanged(
             (AliasChange)raised.Value, raised.Index,
             Conversions.Present(raised.Previous is not 0, raised.Texts).Map(texts => new CommandAlias(texts.First, texts.Second, raised.Flag))))));
 }

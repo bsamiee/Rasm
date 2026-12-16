@@ -109,7 +109,7 @@ public static unsafe class HistoryKey {
         = Many<rasm_rhino_color, Color>(
             rasm_rhino_history_value_kind.colors,
             static (id, _, record, values) => Products.Accepted(() => record.SetColors(id, values)),
-            static row => System.Drawing.Color.FromArgb(unchecked((int)row.argb)));
+            Native.Argb);
 
     public static HistoryKey<Seq<string>> Strings { get; }
         = Many<rasm_rhino_text, string>(rasm_rhino_history_value_kind.strings, static (id, _, record, values) => Products.Accepted(() => record.SetStrings(id, values)), Native.Text);
@@ -182,15 +182,13 @@ public static unsafe class HistoryKey {
             .OnMainThread;
 
     private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<Transform> values) {
-        fixed (Transform* held = values.ToArray()) {
+        fixed (Transform* held = values.ToArray())
             return Written(record, slot, rasm_rhino_history_value_kind.transforms, held, values.Count);
-        }
     }
 
     private static Fin<Unit> Pinned(HistoryRecord record, int slot, Seq<GeometryBase> values) {
-        fixed (nint* held = values.Map(Interop.NativeGeometryConstPointer).ToArray()) {
+        fixed (nint* held = values.Map(Interop.NativeGeometryConstPointer).ToArray())
             return Written(record, slot, rasm_rhino_history_value_kind.geometries, held, values.Count, values);
-        }
     }
 
     private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<PolyEdge> edges) {
@@ -206,18 +204,17 @@ public static unsafe class HistoryKey {
         double[] parameters = [.. edges.Bind(static edge => edge.Parameters)];
         fixed (rasm_rhino_curve_proxy* segment = segments)
         fixed (double* parameter = parameters) {
-            (nint Segments, nint Parameters) start = ((nint)segment, (nint)parameter);
+            (nint segmentBase, nint parameterBase) = ((nint)segment, (nint)parameter);
             rasm_rhino_poly_edge[] rows = [.. edges.Zip(edges.Scan((Segment: 0, Parameter: 0), static (at, edge) => (at.Segment + edge.Segments.Count, at.Parameter + edge.Parameters.Count)),
                 (edge, at) => new rasm_rhino_poly_edge {
-                    segments = (rasm_rhino_curve_proxy*)start.Segments + at.Segment,
-                    parameters = (double*)start.Parameters + at.Parameter,
+                    segments = (rasm_rhino_curve_proxy*)segmentBase + at.Segment,
+                    parameters = (double*)parameterBase + at.Parameter,
                     segment_count = (nuint)edge.Segments.Count,
                     parameter_count = (nuint)edge.Parameters.Count,
                     evaluation_mode = edge.EvaluationMode,
                 })];
-            fixed (rasm_rhino_poly_edge* row = rows) {
+            fixed (rasm_rhino_poly_edge* row = rows)
                 return Written(record, slot, rasm_rhino_history_value_kind.poly_edges, row, rows.Length);
-            }
         }
     }
 
@@ -230,9 +227,8 @@ public static unsafe class HistoryKey {
                 edges = (int*)start + at,
                 count = (nuint)chain.Edges.Count,
             })];
-            fixed (rasm_rhino_subd_edge_chain* row = rows) {
+            fixed (rasm_rhino_subd_edge_chain* row = rows)
                 return Written(record, slot, rasm_rhino_history_value_kind.subd_edge_chains, row, rows.Length);
-            }
         }
     }
 
@@ -246,6 +242,5 @@ public static unsafe class HistoryKey {
     private static IO<Unit> Referenced(RhinoDoc doc, PickCapture target, Func<ObjRef, IO<Unit>> write)
         => use(() => new ObjRef(doc, target.ObjectId, Conversions.Unset(target.GeometryComponentIndex))).Bind(write).Bracket();
 
-    private static IO<PickCapture> Captured(ReplayHistoryData data, int slot)
-        => use(Products.Of(() => data.GetRhinoObjRef(slot))).Bind(PickCapture.Of).Bracket();
+    private static IO<PickCapture> Captured(ReplayHistoryData data, int slot) => use(Products.Of(() => data.GetRhinoObjRef(slot))).Bind(PickCapture.Of).Bracket();
 }

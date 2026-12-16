@@ -73,15 +73,13 @@ public static unsafe class Controls {
 
     // --- [CAPTIVES]
 
-    public static IO<Option<CaptiveSet>> Of(RhinoDoc doc, Guid id)
-        => IO.lift(() => Captives(doc, id)).OnMainThread;
+    public static IO<Option<CaptiveSet>> Of(RhinoDoc doc, Guid id) => IO.lift(() => Captives(doc, id)).OnMainThread;
 
     private static Fin<Option<CaptiveSet>> Captives(RhinoDoc doc, Guid id) {
         StrongBox<Guid> control = new();
         return Native.Rows<Guid, Guid>(id, static captive => captive, rows => {
-            fixed (Guid* found = &control.Value) {
+            fixed (Guid* found = &control.Value)
                 return DocumentNative.rasm_rhino_captives_read(new rasm_rhino_object { document = doc.RuntimeSerialNumber, id = id }, found, *rows);
-            }
         })
             .Map(captives => new CaptiveSet(control.Value, captives))
             .Found;
@@ -107,9 +105,8 @@ public static unsafe class Grips {
 
     public static IO<Seq<Guid>> Commit(RhinoDoc doc, ObjectTarget owners, GripCommit commit)
         => owners.In(doc).Bind(found => IO.lift(() => Native.Rows<Guid, Guid>(commit, static id => id, rows => {
-            fixed (Guid* objects = found.Map(static owner => owner.Id).ToArray()) {
+            fixed (Guid* objects = found.Map(static owner => owner.Id).ToArray())
                 return DocumentNative.rasm_rhino_grips_commit(doc.RuntimeSerialNumber, objects, (nuint)found.Count, commit.AsCopies, commit.Regroups, *rows);
-            }
         }))).OnMainThread;
 
     public static IO<Seq<Guid>> Show(RhinoDoc doc, ObjectTarget owners, GripSet set)

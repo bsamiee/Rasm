@@ -60,7 +60,7 @@ public static class UnitText {
                 AngleUnitSystem.None or AngleUnitSystem.Radians or AngleUnitSystem.Unset => Radian,
             }
             from read in unit is Radian ? stated : Turned(text, parsing, written)
-            select UnitsNet.Angle.From(Quantities.Exact(read.Value), unit)));
+            select new Angle(Quantities.Exact(read.Value), unit)));
 
     private static Fin<(double Value, AngleUnitSystem Written)> Turned(string text, StringParserSettings settings, AngleUnitSystem wanted) {
         StringParserSettings? results = null;

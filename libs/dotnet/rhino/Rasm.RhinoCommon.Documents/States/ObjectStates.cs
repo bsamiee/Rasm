@@ -86,7 +86,7 @@ public sealed record MarkupState(StateName Name, RhinoView Source, Seq<GeometryP
                 from cleared in IO.lift(() => Fault.Unless(doc.Objects.Delete(stale, quiet: true) == stale.Count, RhinoReason.Declined, (string)Name))
                 from drawn in ObjectEdits.Add(doc, Geometry)
                 from stored in Products.Accepted(doc.Markups.Save)
-                select stored).Finally(held.Undone)
+                select stored).Ensuring(held.Undone)
             select saved).Bracket();
 }
 
@@ -109,11 +109,15 @@ public sealed class NamedPositions : NamedTable {
     public static NamedPositions Table { get; } = new();
 
     public static IO<Seq<NamedPosition>> Read(RhinoDoc doc)
-        => IO.lift(() => Products.Each(Conversions.Rows(doc.NamedPositions.Ids), (id, _) => map(Conversions.Rows(doc.NamedPositions.Objects(id)), members =>
-                Products.Each(members, (found, index) => map(Transform.Unset, xform =>
-                        Fault.Unless(doc.NamedPositions.ObjectXform(id, found, ref xform), RhinoReason.Missing, found.Id, index).Map(_ => (ObjectId: found.Id, Xform: xform))))
-                    .Map(objects => new NamedPosition(
-                        id, doc.NamedPositions.Name(id), objects, members.Filter(static found => found.HasHistoryRecord()).Map(static found => found.Id).Strict())))))
+        => IO.lift(() => Products.Each(Conversions.Rows(doc.NamedPositions.Ids), (id, _) => {
+            Seq<RhinoObject> members = Conversions.Rows(doc.NamedPositions.Objects(id));
+            return Products.Each(members, (found, index) => {
+                Transform xform = Transform.Unset;
+                return Fault.Unless(doc.NamedPositions.ObjectXform(id, found, ref xform), RhinoReason.Missing, found.Id, index).Map(_ => (ObjectId: found.Id, Xform: xform));
+            })
+                .Map(objects => new NamedPosition(
+                    id, doc.NamedPositions.Name(id), objects, members.Filter(static found => found.HasHistoryRecord()).Map(static found => found.Id).Strict()));
+        }))
             .OnMainThread;
 
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
@@ -164,10 +168,10 @@ public sealed class NamedSelections : NamedTable {
 
     public static NamedSelections Table { get; } = new();
 
-    public override HostEvent<uint> Marks => HostEvent<uint>.Empty;
+    public override HostEvent<uint> Marks => HostEvent.Empty<uint>();
 
     public static IO<Seq<NamedSelection>> Read(RhinoDoc doc)
-        => IO.lift(() => Conversions.Rows(doc.NamedSelections.Names)).Bind(names => names.MapM(name => Members(doc, name).Map(members => new NamedSelection(name, members)))).OnMainThread;
+        => IO.lift(() => Conversions.Rows(doc.NamedSelections.Names)).Bind(names => names.MapM(name => Recorded(doc, name).Map(members => new NamedSelection(name, members)))).OnMainThread;
 
     public override IO<Seq<NamedEntry>> Entries(RhinoDoc doc)
         => IO.lift(() => Conversions.Rows(doc.NamedSelections.Names).Map(static name => new NamedEntry(Table, name, None)).Strict()).OnMainThread;
@@ -181,7 +185,8 @@ public sealed class NamedSelections : NamedTable {
            from deleted in Products.Accepted(() => doc.NamedSelections.Delete(entry.Name))
            select new NamedWrite(Written(doc, entry.Name, held.Objects.Map(static row => row.Id).Strict(), held.SubObjects, doc.NamedSelections.Save));
 
-    protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport) => Selection.Read(doc).Map(held => new NamedWrite(held.Select(doc, SelectionChange.Replaced)));
+    protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport)
+        => Selection.Read(doc).Map(held => new NamedWrite(held.Select(doc, SelectionChange.Replaced)));
 
     protected internal override Fin<Unit> Accepted(StateName entry) => Fault.Unless(!((string)entry).Contains("::", StringComparison.Ordinal), RhinoReason.Invalid, (string)entry);
 
@@ -193,13 +198,13 @@ public sealed class NamedSelections : NamedTable {
     internal static IO<Option<Selection>> Prior(RhinoDoc doc, string name)
         => iff(
                 IO.lift(() => Conversions.Rows(doc.NamedSelections.Names).Exists(held => Table.Comparer.Equals(held, name))),
-                Members(doc, name).Map(Some),
+                Recorded(doc, name).Map(Some),
                 IO.pure(Option<Selection>.None))
             .As();
 
     internal static IO<Selection> Found(RhinoDoc doc, string name) => Prior(doc, name).Bind(found => IO.lift(found.ToFin(Table.Missing(name))));
 
-    private static IO<Selection> Members(RhinoDoc doc, string name)
+    private static IO<Selection> Recorded(RhinoDoc doc, string name)
         => Products.Acquired(IO.lift(() => Conversions.Rows(doc.NamedSelections.Objects(name))))
             .Map(static held => held.Map(static row => (Row: row, Grip: Optional(row.Object() as GripObject), Component: Conversions.Present(row.GeometryComponentIndex))).Strict())
             .Map(static rows => new Selection(
@@ -220,7 +225,7 @@ public sealed class MarkupStates : NamedTable {
 
     // --- [ROWS]
 
-    private MarkupStates() : base(ComponentRef<Markup>.Names) { }
+    private MarkupStates() : base(Markups.Table.Names) { }
 
     public static MarkupStates Table { get; } = new();
 
@@ -255,7 +260,7 @@ public sealed class MarkupStates : NamedTable {
         => from view in Products.Of(() => doc.Views.ActiveView)
            from held in IO.lift(() => new ViewInfo(view.ActiveViewport))
            select new NamedWrite(
-               Commits.Drawn(doc, new Redraw.View(view), (Ended(doc) >> Products.Accepted(() => view.ActiveViewport.PushViewInfo(held, includeTraceImage: true))).As()),
+               Commits.Drawn(doc, new Redraw.View(view), Ended(doc) >> Products.Accepted(() => view.ActiveViewport.PushViewInfo(held, includeTraceImage: true))),
                IO.lift(held.Dispose));
 
     // --- [HOSTS]
@@ -265,5 +270,5 @@ public sealed class MarkupStates : NamedTable {
     internal static IO<Markup> Named(RhinoDoc doc, int index, StateName name)
         => Markups.Table.Put(doc, Some<ComponentRef<Markup>>(new ComponentRef<Markup>.ByIndex(index)), [Step.Set<Markup, string>(static row => row.Name, static (row, held) => row.Name = held, name)]);
 
-    internal static IO<Unit> Ended(RhinoDoc doc) => when(IO.lift(() => doc.MarkupMode is not MarkupMode.None), Products.Accepted(() => doc.Markups.Cancel())).As();
+    internal static IO<Unit> Ended(RhinoDoc doc) => when(IO.lift(() => doc.MarkupMode is not MarkupMode.None), Products.Accepted(doc.Markups.Cancel)).As();
 }

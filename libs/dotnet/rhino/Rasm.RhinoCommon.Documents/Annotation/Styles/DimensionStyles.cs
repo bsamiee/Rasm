@@ -38,7 +38,8 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     protected override int Insert(RhinoDoc doc, DimensionStyle row) => doc.DimStyles.Add(row, reference: false);
 
-    protected override Option<Func<RhinoDoc, DimensionStyle, int>> Reference => Some<Func<RhinoDoc, DimensionStyle, int>>(static (doc, row) => doc.DimStyles.Add(row, reference: true));
+    protected override Option<Func<RhinoDoc, DimensionStyle, int>> Reference
+        => Some<Func<RhinoDoc, DimensionStyle, int>>(static (doc, row) => doc.DimStyles.Add(row, reference: true));
 
     protected override bool Write(RhinoDoc doc, DimensionStyle row, int index) => doc.DimStyles.Modify(row, index, quiet: true);
 
@@ -65,7 +66,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     // --- [SOURCES]
 
     internal static IO<Seq<RowSpec<DimensionStyle>>> Ordered(RhinoDoc doc, Seq<DimensionStyleSpec> specs)
-        => from declared in IO.lift(() => specs.ToLookup(static spec => spec.Name, ComponentRef<DimensionStyle>.Names))
+        => from declared in IO.lift(() => specs.ToLookup(static spec => spec.Name, Table.Names))
            from edges in specs.MapM(spec => Source(doc, declared, spec))
            let dependents = edges.Somes().ToLookup(static edge => edge.Source)
            from order in IO.lift(specs.ToBidirectionalGraph(spec => dependents[spec], allowParallelEdges: false).SourceFirst(static cycle => Fault.Of(RhinoReason.Repeated, cycle)))
@@ -103,7 +104,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
 
     public static Step<DimensionStyle> SetBuiltIn(RhinoDoc doc, string name)
         => Copied(Products.Acquired(Products.Many(() => doc.DimStyles.BuiltInStyles))
-            .Bind(styles => IO.lift(styles.Find(row => ComponentRef<DimensionStyle>.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))));
+            .Bind(styles => IO.lift(styles.Find(row => Table.Names.Equals(row.Name, name)).ToFin(Fault.Of(RhinoReason.Missing, name)))));
 
     public static Step<DimensionStyle> SetLettering(RhinoDoc doc, StyleMetrics metrics)
         => Step.Write<DimensionStyle>(staged =>

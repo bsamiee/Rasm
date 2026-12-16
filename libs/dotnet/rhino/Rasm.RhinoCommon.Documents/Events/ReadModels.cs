@@ -12,7 +12,7 @@ public sealed record Transition<TState>(TState Before, TState After);
 internal sealed record LiveState<TState>(TState Before, TState After, int Shown, bool Stale, bool Published, long Mark);
 
 public sealed record ReadModel<TState>(HostEvent<uint> Marks, Func<RhinoDoc, IO<TState>> Read) where TState : notnull {
-    public HostEvent<Unit> AllDocuments { get; init; } = HostEvent<Unit>.Empty;
+    public HostEvent<Unit> AllDocuments { get; init; } = HostEvent.Empty<Unit>();
 
     public IO<LiveModel<TState>> In(RhinoDoc doc)
         => (from found in IO.lift(() => Optional(doc.RuntimeData.TryGetValue<LiveModel<TState>>(this)))
@@ -22,10 +22,10 @@ public sealed record ReadModel<TState>(HostEvent<uint> Marks, Func<RhinoDoc, IO<
 
     public HostEvent<Transition<TState>> Changed(RhinoDoc doc) => new(Marks.Label, deliver => In(doc).Bind(live => live.Changed.Subscribe(deliver)));
 
-    public StateReading<TState> State(RhinoDoc doc) => new(In(doc).Map(static live => live.Value).Bracket(), Changed(doc).Signal.Source);
+    public StateReading<TState> State(RhinoDoc doc) => new(In(doc).Map(static live => live.Value).Bracket(), Changed(doc).Signal.Feed);
 
     private IO<LiveModel<TState>> Added(RhinoDoc doc)
-        => (from marked in atomIO(false)
+        => (from marked in atomIO(value: false)
             from watched in Triggers(doc).Within(_ => marked.SwapIO(static _ => true).Map(static _ => unit))
             from initial in Read(doc)
             from live in IO.lift(() => doc.RuntimeData.GetValue(this, _ => new LiveModel<TState>(initial)))
@@ -49,13 +49,14 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     public TState Value => _state.Value.After;
 
-    public HostEvent<Transition<TState>> Changed => HostEvent.Of(_state).Choose(static held => Conversions.Present(held.Published, new Transition<TState>(held.Before, held.After)));
+    public HostEvent<Transition<TState>> Changed
+        => HostEvent.Of(_state).Choose(static held => Conversions.Present(held.Published, new Transition<TState>(held.Before, held.After)));
 
     // --- [VISIBILITY]
 
     internal IO<Unit> Show(IO<TState> read, Option<HostEvent<Unit>> marks = default)
         => (from shown in _state.SwapIO(static held => held with { Shown = held.Shown + 1, Published = false })
-            from watched in when(shown.Shown is 1, Products.Replace(_watch, marks.IfNone(HostEvent<Unit>.Empty).PerTurn.Within(_ => Refresh(read))).Scoped()).As()
+            from watched in when(shown.Shown is 1, Products.Replace(_watch, marks.IfNone(HostEvent.Empty<Unit>).PerTurn.Within(_ => Refresh(read))).Scoped()).As()
             from hidden in Products.Released(_state.SwapIO(static held => held with { Shown = held.Shown - 1, Stale = held.Stale || held.Shown is 1, Published = false })
                 .Bind(held => when(held.Shown is 0, Products.Clear(_watch)).As()))
             select shown).Uninterruptible()

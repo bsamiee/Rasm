@@ -25,7 +25,7 @@ public abstract class DefinedUserData<TState> : UserData where TState : notnull 
     internal IO<Unit> Assign(TState state)
         => from writable in IO.lift(() => _stored.Value switch {
             StoredRecord<TState>.Decoded or StoredRecord<TState>.Absent => Fin.Succ(unit),
-            StoredRecord<TState>.Newer { Raw: var raw } => Fin.Fail<Unit>(_codec.Refusal(raw)),
+            StoredRecord<TState>.Newer { Raw: var raw } => _codec.Refusal(raw),
         })
            from assigned in _stored.SwapIO(_ => new StoredRecord<TState>.Decoded(state))
            select unit;
@@ -45,20 +45,20 @@ public abstract class DefinedUserData<TState> : UserData where TState : notnull 
                 from dictionary in IO.lift(() => _codec.ToDictionary(_stored.Value))
                 from written in dictionary.Traverse(held => AttachedData.Write(archive, _typeCode, held)).As()
                 select written.IsSome)
-            .IfFail(false);
+            .IfFail(alternative: false);
 
     protected sealed override bool Read(BinaryArchiveReader archive)
         => Session.Run(
                 from read in AttachedData.Read(archive, _typeCode, _codec)
                 from held in _stored.SwapIO(_ => read)
                 select true)
-            .IfFail(false);
+            .IfFail(alternative: false);
 
     protected sealed override void OnTransform(Transform transform)
-        => ignore(Session.Run((IO.lift(() => base.OnTransform(transform)) >> (from move in _transformed from state in State select move(state, transform))
+        => ignore(Session.Run(IO.lift(() => base.OnTransform(transform)) >> (from move in _transformed from state in State select move(state, transform))
             .Traverse(moved => IO.lift(moved).Bind(state => _stored.SwapIO(_ => new StoredRecord<TState>.Decoded(state))))
             .As()
-            .Map(unit)).As()));
+            .Map(unit)));
 
     protected sealed override void OnDuplicate(UserData source) => ignore(Optional(source as DefinedUserData<TState>).Map(held => _stored.Swap(_ => held._stored.Value)));
 }
@@ -72,9 +72,11 @@ public abstract class AttachedDocuments : UserData {
 
     public sealed override bool ShouldWrite => Documents.Count > 0;
 
-    protected sealed override bool Write(BinaryArchiveWriter archive) => Session.Run(IO.lift(fun(() => archive.WriteDictionary(Documents)))).Map(static _ => true).IfFail(false);
+    protected sealed override bool Write(BinaryArchiveWriter archive)
+        => Session.Run(IO.lift(fun(() => archive.WriteDictionary(Documents)))).Map(static _ => true).IfFail(alternative: false);
 
-    protected sealed override bool Read(BinaryArchiveReader archive) => Session.Run(IO.lift(() => Documents.ReplaceContentsWith(archive.ReadDictionary()))).IfFail(false);
+    protected sealed override bool Read(BinaryArchiveReader archive)
+        => Session.Run(IO.lift(() => Documents.ReplaceContentsWith(archive.ReadDictionary()))).IfFail(alternative: false);
 
     protected sealed override void OnDuplicate(UserData source) => ignore(source is AttachedDocuments held && Documents.ReplaceContentsWith(held.Documents.Clone()));
 }
@@ -89,20 +91,20 @@ public static class AttachedData {
         => IO.lift(() => codec.ToDictionary(value)).Bind(dictionary => Write(writer, typeCode, dictionary));
 
     public static IO<Unit> Write(BinaryArchiveWriter writer, uint typeCode, ArchivableDictionary dictionary)
-        => use(Products.Accepted(() => writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0)), _ => Products.Accepted(writer.EndWrite3dmChunk))
+        => use(IO.lift(() => Fault.Unless(writer.BeginWrite3dmChunk(typeCode, majorVersion: 1, minorVersion: 0), RhinoReason.Declined, typeCode)), _ => Products.Accepted(writer.EndWrite3dmChunk))
             .Bind(_ => IO.lift(() => writer.WriteDictionary(dictionary)))
             .Bracket();
 
     public static IO<StoredRecord<T>> Read<T>(BinaryArchiveReader reader, uint typeCode, DictionaryCodec<T> codec)
-        => from begun in Products.Accepted(() => reader.BeginRead3dmChunk(typeCode, out _, out _))
-           from dictionary in IO.lift(reader.ReadDictionary).Finally(Products.Accepted(() => reader.EndRead3dmChunk(suppressPartiallyReadChunkWarning: true)))
-           from stored in IO.lift(codec.FromDictionary(dictionary))
-           select stored;
+        => use(IO.lift(() => Fault.Unless(reader.BeginRead3dmChunk(typeCode, out _, out _), RhinoReason.Declined, typeCode)), _ => Products.Accepted(() => reader.EndRead3dmChunk(suppressPartiallyReadChunkWarning: true)))
+            .Bind(_ => IO.lift(reader.ReadDictionary))
+            .Bind(dictionary => IO.lift(codec.FromDictionary(dictionary)))
+            .Bracket();
 
     public static IO<Option<T>> Read<T>(File3dm archive, Guid plugIn, Func<BinaryArchiveReader, IO<T>> read)
         => IO.lift(() => Conversions.Rows(archive.PlugInData).Find(data => data.PlugInId == plugIn))
             .Bind(found => found.Traverse(data => Products.Captured<BinaryArchiveReader, T>(
-                answer => ignore(archive.PlugInData.TryRead(data, (_, reader) => fun(answer)(reader).Return(true))), read)).As());
+                answer => ignore(archive.PlugInData.TryRead(data, (_, reader) => fun(answer)(reader).Return(anything: true))), read)).As());
 
     // --- [USER_DATA]
 
@@ -115,7 +117,7 @@ public static class AttachedData {
            from found in Find<TData>(target)
            from stored in found.Match(
                Some: held => held.Assign(state),
-               None: () => Products.Transfer(static () => new TData(), data => (data.Assign(state) >> Products.Accepted(() => target.UserData.Add(data))).As()).Uninterruptible())
+               None: () => Products.Transfer(static () => new TData(), data => data.Assign(state) >> Products.Accepted(() => target.UserData.Add(data))).Uninterruptible())
            select stored;
 
     public static IO<Unit> Remove<TData>(CommonObject target) where TData : UserData
