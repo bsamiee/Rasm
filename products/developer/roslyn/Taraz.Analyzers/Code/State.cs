@@ -473,7 +473,9 @@ public sealed class RetriedEffectRule() : RuleSource(Descriptors.s_retriedEffect
                 },
                 IExpressionStatementOperation { Operation: IAssignmentOperation { Target: var target } } => Kept(found, [target]),
                 IExpressionStatementOperation { Operation: IIncrementOrDecrementOperation { Target: var target } } => Kept(found, [target]),
-                IAssignmentOperation { Parent: not (IExpressionStatementOperation or IObjectOrCollectionInitializerOperation), Target: var target } => Kept(found, [target]),
+                IAssignmentOperation {
+                    Parent: not (IExpressionStatementOperation or IObjectOrCollectionInitializerOperation or IAnonymousObjectCreationOperation), Target: var target,
+                } => Kept(found, [target]),
                 IVariableDeclaratorOperation { Initializer.Value: var value, Symbol: var declared }
                     when Stripped(value) is IInvocationOperation or IAwaitOperation && (declared.Name is "_" || Same(declared.Type, _unit)) => Effect.Always(found),
                 _ => null,

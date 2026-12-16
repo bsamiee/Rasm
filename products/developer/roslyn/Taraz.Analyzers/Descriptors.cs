@@ -622,6 +622,16 @@ internal static class Descriptors {
         "CA1034",
         "A nested case that derives from a closed base or implements a closed interface is part of the enclosing hierarchy.");
 
+    internal static readonly SuppressionDescriptor s_unionArm = new(
+        "TRZS1508",
+        "CA1508",
+        "A switch over a union tests the value the union holds, and dataflow analysis reads each of its arms as one that always matches.");
+
+    internal static readonly SuppressionDescriptor s_foreignNull = new(
+        "TRZS0191",
+        "MA0191",
+        "A delegate type another assembly declares states a result that is never null where its own contract asks for null, and `null!` is the one form that returns it.");
+
     internal static readonly SuppressionDescriptor s_staticContract = new(
         "TRZS1033",
         "CA1033",

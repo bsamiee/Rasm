@@ -24,6 +24,10 @@ public sealed class QueryKeywordNameTests : CSharpAnalyzerVerifier<QueryKeywordN
                 return [.. from value in values where value > {|TRZ3049:@by|} select value];
             }
 
+            internal static int[] Named(int[] values) => [.. from value in values select Math.Clamp(value, min: Raised(@by: 2), max: 9)];
+
+            private static int Raised(int @by) => @by + 1;
+
             internal static Func<int[], int[]> Lifted() => @from => [.. from value in {|TRZ3049:@from|} select value];
         }
         """);

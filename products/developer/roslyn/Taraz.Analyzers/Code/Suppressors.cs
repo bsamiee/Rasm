@@ -39,6 +39,26 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.s_n
         };
 }
 
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class UnionArmSuppressor() : RuleSuppressor(Descriptors.s_unionArm) {
+    private protected override bool Suppresses(SuppressionDescriptor rule, Diagnostic diagnostic, Host host, SuppressionAnalysisContext context)
+        => Site(diagnostic, context.CancellationToken)?.AncestorsAndSelf().OfType<SwitchExpressionArmSyntax>().FirstOrDefault() is { Parent: SwitchExpressionSyntax selection } arm
+        && arm.Span == diagnostic.Location.SourceSpan
+        && context.GetSemanticModel(arm.SyntaxTree).GetTypeInfo(selection.GoverningExpression, context.CancellationToken).Type is { } governed
+        && (governed.IsUnion || (governed is INamedTypeSymbol { IsTupleType: true, TupleElements: var elements } && elements.Any(static element => element.Type.IsUnion)));
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class ForeignNullSuppressor() : RuleSuppressor(Descriptors.s_foreignNull) {
+    private protected override bool Suppresses(SuppressionDescriptor rule, Diagnostic diagnostic, Host host, SuppressionAnalysisContext context)
+        => Site(diagnostic, context.CancellationToken)?.AncestorsAndSelf().OfType<PostfixUnaryExpressionSyntax>().FirstOrDefault()
+            is { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression, Operand.RawKind: (int)SyntaxKind.NullLiteralExpression } forgiven
+        && forgiven.Ancestors().OfType<AnonymousFunctionExpressionSyntax>().FirstOrDefault() is { } handler
+        && context.GetSemanticModel(handler.SyntaxTree).GetTypeInfo(handler, context.CancellationToken).ConvertedType
+            is INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod.ReturnType: { IsReferenceType: true, NullableAnnotation: NullableAnnotation.NotAnnotated } } declared
+        && !SymbolEqualityComparer.Default.Equals(declared.ContainingAssembly, context.Compilation.Assembly);
+}
+
 public sealed class SuppressionRule() : RuleSource(Descriptors.s_suppression) {
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         ImmutableArray<ISymbol> attributes = host.Members(

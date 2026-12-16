@@ -70,12 +70,16 @@ public sealed class RetriedEffectTests : CSharpAnalyzerVerifier<RetriedEffectRul
     public Task SeparatesFactoryLocalDeconstructionFromWritesOutsideTheFactory() => VerifyAnalyzerAsync(
         """
         using System.Collections.Concurrent;
+        using System.Linq;
 
         internal static class Cached {
             private static int observed;
 
             internal static string Formatted(ConcurrentDictionary<int, string> entries, int key) =>
                 entries.GetOrAdd(key, static value => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"order:{value}"));
+
+            internal static int Named(ConcurrentDictionary<int, int> entries, int key) =>
+                entries.GetOrAdd(key, static value => (from step in Enumerable.Range(0, value) let doubled = step * 2 select doubled).Sum());
 
             internal static int Local(ConcurrentDictionary<int, int> entries, int key) =>
                 entries.GetOrAdd(key, static value => {

@@ -84,7 +84,7 @@ public sealed class QueryKeywordNameRule() : RuleSource(Descriptors.s_queryKeywo
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
         => [new Rule.Syntax([SyntaxKind.QueryExpression], static (node, analysis) => {
             foreach (IdentifierNameSyntax name in node.DescendantNodes(child => child == node || child is not QueryExpressionSyntax).OfType<IdentifierNameSyntax>()
-                .Where(held => SyntaxFacts.IsQueryContextualKeyword(SyntaxFacts.GetContextualKeywordKind(held.Identifier.ValueText))
+                .Where(held => held.Parent is not NameColonSyntax && SyntaxFacts.IsQueryContextualKeyword(SyntaxFacts.GetContextualKeywordKind(held.Identifier.ValueText))
                     && analysis.SemanticModel.GetSymbolInfo(held, analysis.CancellationToken).Symbol is ILocalSymbol or IParameterSymbol))
                 analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_queryKeywordName, name.GetLocation(), name.Identifier.ValueText));
         })];
