@@ -288,7 +288,7 @@ roslynator_use_collection_expression = true
 
 # --- [TARAZ_ANALYZERS] ------------------------------------------------------------------
 
-taraz.release_members = O:Rasm.Traversals.IOTraversals.Ensuring
+taraz.release_members = O:Rasm.Traversals.IOTraversals.Ensuring|M:Rasm.RhinoCommon.Documents.Host.Products.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})|O:Rasm.RhinoCommon.Documents.Host.Products.Released
 
 # --- [VS_THREADING_ANALYZERS] -----------------------------------------------------------
 

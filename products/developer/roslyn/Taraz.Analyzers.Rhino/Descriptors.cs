@@ -69,7 +69,7 @@ internal static class Descriptors {
         "TRZ2020", Categories.RhinoCommon,
         "Host state opened and left open, close it on every path",
         "`{0}` opens host state that `{1}` closes, and a path out of its member skips `{1}`, close it in a `finally`, `use`, or `Bracket`",
-        "`Push*` and `Pop*`, `BeginChange` and `EndChange`, `BeginUndoRecord` and `EndUndoRecord`, archive chunk `Begin*` and `End*`, display effect setters, and `SolutionServer.EnableSolutions` pair an open with a close. Rhino keeps such state open past a member that returns or fails between them, and a serial dropped from `BeginUndoRecord` closes nothing.");
+        "`Push*` and `Pop*`, `BeginChange` and `EndChange`, `BeginUndoRecord` and `EndUndoRecord`, archive chunk `Begin*` and `End*`, display effect setters, and `SolutionServer.EnableSolutions` pair an open with a close. Rhino keeps such state open past a member that returns or fails between them, and a serial dropped from `BeginUndoRecord` closes nothing. An open inside a delegate argument closes where a sibling delegate argument of the same call holds its close.");
 
     internal static readonly DiagnosticDescriptor s_unsetSentinel = Rule(
         "TRZ2021", Categories.RhinoCommon,
@@ -176,7 +176,7 @@ internal static class Descriptors {
         "TRZ2039", Categories.RhinoCommon,
         "Private RhinoCommon name bound where a public member exists, call the public member",
         "`{0}` binds a private RhinoCommon name that any build can change, call `{1}`",
-        "`[UnsafeAccessor]`, `[UnsafeAccessorType]`, and imports of `rhcommon_c` bind names RhinoCommon keeps private and renames between builds. `Rhino.Runtime.Interop` returns native pointers, and public members return what most private fields hold.");
+        "`[UnsafeAccessor]`, `[UnsafeAccessorType]`, and imports of `rhcommon_c` bind names RhinoCommon keeps private and renames between builds. `Rhino.Runtime.Interop` returns native pointers, and a public member named for a private member, prefix and underscores aside, returns what it holds.");
 
     internal static readonly DiagnosticDescriptor s_vectorAngle = Rule(
         "TRZ2040", Categories.RhinoCommon,

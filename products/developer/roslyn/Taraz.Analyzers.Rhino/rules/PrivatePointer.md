@@ -14,4 +14,7 @@ private static extern nint ConstPointer(GeometryBase geometry);
 ```csharp
 [UnsafeAccessor(UnsafeAccessorKind.Method)]
 private static extern nint ConstPointer(DisplayModeDescription mode);
+
+[UnsafeAccessor(UnsafeAccessorKind.Field)]
+private static extern ref int RuntimeSerialNumber(RenderContent content);
 ```

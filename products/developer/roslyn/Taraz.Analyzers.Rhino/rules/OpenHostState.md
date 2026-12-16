@@ -25,4 +25,7 @@ static void Draw(DisplayPipeline display, Transform frame, Mesh mesh, bool hidde
         display.PopModelTransform();
     }
 }
+
+static Action<DisplayPipeline, Action> Tested(bool enabled)
+    => Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting());
 ```

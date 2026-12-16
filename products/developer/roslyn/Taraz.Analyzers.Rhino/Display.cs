@@ -85,10 +85,14 @@ public sealed class OpenHostStateRule() : RuleSource(Descriptors.s_openHostState
                 .Where(release => Among(release.TargetMethod, effects.Releases) && release.Arguments is [.., var last] && Lifted(flow, last.Value).Any(lifted => Same(lifted, close)))
                 .Concat<IOperation>(Sequenced(sequence.LeftOperand) && Lifted(flow, sequence.RightOperand).Any(lifted => Same(lifted, close)) ? [sequence.RightOperand] : []);
 
+        bool Closes(IOperation value, ImmutableArray<ISymbol> closes) => value.DescendantsAndSelf().Any(step => Among(Target(step), closes));
+
         bool Deferred(IOperation found, ImmutableArray<ISymbol> closes)
             => Ancestor<IInvocationOperation>(found, held => Among(held.TargetMethod, effects.Lifts)
                 || (Among(held.TargetMethod, effects.Uses) && held.Arguments is [var acquire, var release] && acquire.Syntax.Span.Contains(found.Syntax.Span)
-                    && release.Value.DescendantsAndSelf().Any(step => Among(Target(step), closes)))) is not null;
+                    && Closes(release.Value, closes))
+                || (held.Arguments.FirstOrDefault(argument => !argument.IsImplicit && argument.Value.Syntax.Span.Contains(found.Syntax.Span)) is { } opening && Stripped(opening.Value) is IDelegateCreationOperation
+                    && held.Arguments.Any(sibling => sibling != opening && Stripped(sibling.Value) is IDelegateCreationOperation && Closes(sibling.Value, closes)))) is not null;
 
         IOperation? Opening(Flow flow, IOperation found)
             => found switch {

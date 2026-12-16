@@ -22,4 +22,10 @@ internal sealed class Panel {
 
     internal static long Width(int size) => Wide(size) * 2;
 }
+
+internal static unsafe class Addresses {
+    private static int Read(int source, int offset) => *&source + offset;
+
+    internal static Func<int, int> Offsets(int source) => offset => Read(source, offset);
+}
 ```

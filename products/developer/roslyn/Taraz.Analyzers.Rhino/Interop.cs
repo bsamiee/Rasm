@@ -80,7 +80,7 @@ public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePoint
                 && (Carried(carrier) ?? carrier.Type) is var target && Shipped(target, sdk.Document)
                 && (mark.NamedArguments.FirstOrDefault(static named => named.Key is "Name").Value.Value as string ?? accessor.Name) is var name
                 && Private(target, name)
-                && (accessor.ReturnType.SpecialType is SpecialType.System_IntPtr ? Pointer(target, name, sdk) : Public(target, accessor.ReturnType, Kind(kind, _statics))) is { } counterpart
+                && (accessor.ReturnType.SpecialType is SpecialType.System_IntPtr ? Pointer(target, name, sdk) : Public(target, name, accessor.ReturnType, Kind(kind, _statics))) is { } counterpart
                 ? new(accessor, name, counterpart)
                 : null;
 
@@ -113,12 +113,14 @@ public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePoint
                 .OfType<IMethodSymbol>().Where(static member => member is { Parameters.Length: 1 } && member.Name.Contains("Pointer"))
                 .OrderBy(member => Constness(member.Name) == Constness(name) ? 0 : 1).FirstOrDefault();
 
-        private static ISymbol? Public(ITypeSymbol target, ITypeSymbol result, bool statics)
+        private static ISymbol? Public(ITypeSymbol target, string name, ITypeSymbol result, bool statics)
             => result.SpecialType is SpecialType.System_Void ? null
                 : Bases(target).TakeWhile(static owner => owner.SpecialType is not SpecialType.System_Object).SelectMany(static owner => owner.GetMembers())
                     .Where(member => member.DeclaredAccessibility is Accessibility.Public && member.IsStatic == statics
-                        && SymbolEqualityComparer.Default.Equals(Result(member), result))
+                        && string.Equals(Stem(member.Name), Stem(name), StringComparison.OrdinalIgnoreCase) && SymbolEqualityComparer.Default.Equals(Result(member), result))
                     .Take(2).ToImmutableArray() is [var only] ? only : null;
+
+        private static string Stem(string name) => string.Concat(name.Split('_').SkipWhile(static part => part is "" or "m" or "s" or "g" or "get"));
 
         private static ITypeSymbol? Result(ISymbol member)
             => member switch {

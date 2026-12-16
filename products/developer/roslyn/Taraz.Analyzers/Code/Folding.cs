@@ -292,6 +292,17 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
             || (passed.Syntax is IdentifierNameSyntax && Variable(passed) is { } held and not IParameterSymbol { RefKind: not RefKind.None } && !References(passed, held).Any(Mutated))
             || (used[parameter].Take(2).ToImmutableArray() is [var use] && !Deferred(use.Syntax, value.Syntax) && Inert(passed) && Inert(value)));
 
+    private static bool Addressed(IOperation use)
+        => Chain(use, static held => held.Parent is IFieldReferenceOperation { Instance: var receiver } field && receiver == held ? field : null).Last().Parent is IAddressOfOperation;
+
+    private static bool Fixed(IOperation passed)
+        => Variable(passed) is (ILocalSymbol { RefKind: RefKind.None } or IParameterSymbol { RefKind: RefKind.None }) and { } held
+        && References(passed, held).All(reference => Ancestor<IOperation>(reference, static scope => scope is IAnonymousFunctionOperation or ILocalFunctionOperation) switch {
+            IAnonymousFunctionOperation function => Same(function.Symbol, held.ContainingSymbol),
+            ILocalFunctionOperation function => Same(function.Symbol, held.ContainingSymbol),
+            _ => true,
+        });
+
     private static bool Once(IOperation read)
         => !Inside<IAnonymousFunctionOperation>(read) && Ancestor<ISymbolInitializerOperation>(read, static _ => true) switch {
             IFieldInitializerOperation initializer => initializer.InitializedFields.All(static field => field.IsStatic),
@@ -544,7 +555,7 @@ public sealed class SingleReaderRule() : RuleSource(Descriptors.s_singleReader, 
             && (arguments.All(static argument => argument.Value.Syntax is IdentifierNameSyntax name && string.Equals(name.Identifier.ValueText, argument.Parameter?.Name, StringComparison.Ordinal))
                 || !Captures(value))
             && arguments.All(argument => argument is { ArgumentKind: ArgumentKind.Explicit, Parameter: { } parameter, Value: var passed } && passed is not IConversionOperation { IsImplicit: true }
-                && Unchanged(used, value, passed, parameter.OriginalDefinition));
+                && Unchanged(used, value, passed, parameter.OriginalDefinition) && (!used[parameter.OriginalDefinition].Any(Addressed) || Fixed(passed)));
 
         private bool Captures(IOperation value)
             => (from call in value.DescendantsAndSelf().OfType<IInvocationOperation>()

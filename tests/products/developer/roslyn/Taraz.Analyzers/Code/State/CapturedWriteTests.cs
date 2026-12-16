@@ -186,4 +186,48 @@ public sealed class CapturedWriteTests : CSharpAnalyzerVerifier<CapturedWriteRul
                 public static implicit operator List<int>(CopyOnConversion source) => new(source.Values);
             }
             """);
+
+    [Fact]
+    public Task KeepsAFieldAnotherMemberOrAStatedReleaseReads() => VerifyAsync(
+        new() {
+            TestCode = """
+            using System;
+            using System.Collections.Generic;
+            using LanguageExt;
+            using static LanguageExt.Prelude;
+
+            internal static class Scopes {
+                internal static IO<T> Acquired<T>(IO<T> acquire, Func<T, IO<Unit>> release) => acquire;
+            }
+
+            internal sealed class Registry {
+                private readonly List<int> _rows = new();
+                private readonly List<int> _scratch = new();
+                private readonly Atom<Seq<int>> _layers = Atom(Seq<int>());
+
+                internal int Count => _rows.Count;
+
+                internal List<int> Registered(Seq<int> values) {
+                    values.Iter(value => _rows.Add(value));
+                    return _rows;
+                }
+
+                internal List<int> Collected(Seq<int> values) {
+                    values.Iter(value => {|TRZ3104:_scratch.Add(value)|});
+                    return _scratch;
+                }
+
+                internal IO<int> Held(IO<int> read)
+                    => Scopes.Acquired(
+                        from value in read
+                        from layered in _layers.SwapIO(held => held.Add(value))
+                        select value,
+                        _ => IO.lift(() => ignore(_layers.Value)));
+            }
+            """,
+            GlobalConfig = """
+                is_global = true
+                taraz.release_members = M:Scopes.Acquired``1(LanguageExt.IO{``0},System.Func{``0,LanguageExt.IO{LanguageExt.Unit}})
+                """,
+        });
 }

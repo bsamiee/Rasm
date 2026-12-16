@@ -310,4 +310,26 @@ public sealed class OpenHostStateTests : CSharpAnalyzerVerifier<OpenHostStateRul
                 => use(() => doc.BeginUndoRecord(name), serial => doc.EndUndoRecord(serial)).Bind(_ => work).Bracket();
         }
         """);
+
+    [Fact]
+    public Task KeepsAPushWhosePopASiblingDelegateArgumentHolds() => VerifyAnalyzerAsync(
+        """
+        using System;
+        using Rhino.Display;
+
+        internal static class Lowered {
+            internal static Action<DisplayPipeline, Action> Tested(bool enabled)
+                => Pushed(pipeline => pipeline.PushDepthTesting(enabled), static pipeline => pipeline.PopDepthTesting());
+
+            private static Action<DisplayPipeline, Action> Pushed(Action<DisplayPipeline> push, Action<DisplayPipeline> pop)
+                => (pipeline, draw) => {
+                    push(pipeline);
+                    try {
+                        draw();
+                    } finally {
+                        pop(pipeline);
+                    }
+                };
+        }
+        """);
 }

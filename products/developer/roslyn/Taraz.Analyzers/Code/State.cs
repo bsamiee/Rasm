@@ -89,7 +89,7 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                where argument.Parameter?.Type.TypeKind is TypeKind.Delegate
                from callback in Bodies(argument, call, analysis)
                from written in Writes(callback).GroupBy(static row => row.Held, SymbolEqualityComparer.Default).Select(static rows => rows.First())
-               where Read(written, callback, call, analysis) && !Journaled(written, call, analysis.CancellationToken)
+               where Read(written, callback, call, analysis) && !Journaled(written, call, analysis.CancellationToken) && !Stateful(written.Held, call, analysis.CancellationToken)
                select (written.Write, written.Held);
 
         private IEnumerable<IOperation> Bodies(IArgumentOperation argument, IInvocationOperation call, OperationAnalysisContext analysis)
@@ -126,7 +126,7 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                 && Follows(held, call, analysis) && (written.Receiver is not { } receiver || Shared(receiver, held, analysis)));
 
         private bool Journaled((IOperation Write, ISymbol Held, IOperation? Receiver) written, IInvocationOperation call, CancellationToken token)
-            => written.Receiver is { } receiver && Stripped(receiver).Type is INamedTypeSymbol { OriginalDefinition: var cell } && Among(cell, _package.Atoms)
+            => (written.Receiver is { } receiver ? Stripped(receiver).Type : Typed(written.Held)) is INamedTypeSymbol { OriginalDefinition: var cell } && Among(cell, _package.Atoms)
             && (Recovering(Root(call), written.Held)
                 || (written.Held is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary } method } parameter
                     && call.SemanticModel is { } model && Callers(method, model, token).Any(caller => caller.Arguments.FirstOrDefault(argument => Same(argument.Parameter, parameter)) is { } given
@@ -140,6 +140,15 @@ public sealed class CapturedWriteRule() : RuleSource(Descriptors.s_capturedWrite
                 && (Among(call.TargetMethod, Recoveries)
                     || (Among(call.TargetMethod, _package.Uses) && argument.Parameter?.Ordinal is 1)
                     || (Among(call.TargetMethod, Host.Releases) && call.Arguments is [.., var last] && last == argument)));
+
+        private static bool Stateful(ISymbol held, IOperation call, CancellationToken token)
+            => held is IFieldSymbol field && (field.DeclaredAccessibility is not Accessibility.Private
+                || (call.SemanticModel is { } model && call.Syntax.FirstAncestorOrSelf<MemberDeclarationSyntax>() is { } writer
+                    && field.ContainingType.DeclaringSyntaxReferences.Any(reference => reference.GetSyntax(token) is var declared
+                        && (declared.SyntaxTree == model.SyntaxTree ? model : model.Compilation.GetSemanticModel(declared.SyntaxTree)) is var read
+                        && declared.DescendantNodes().OfType<IdentifierNameSyntax>().Any(name => string.Equals(name.Identifier.ValueText, field.Name, StringComparison.Ordinal)
+                            && !(name.SyntaxTree == writer.SyntaxTree && writer.Span.Contains(name.Span))
+                            && Same(read.GetSymbolInfo(name, token).Symbol, field)))));
 
         private static IEnumerable<IInvocationOperation> Callers(IMethodSymbol method, SemanticModel model, CancellationToken token)
             => (from reference in method.ContainingType.DeclaringSyntaxReferences

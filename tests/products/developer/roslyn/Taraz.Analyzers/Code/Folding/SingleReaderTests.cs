@@ -190,6 +190,18 @@ public sealed class SingleReaderTests : CSharpCodeFixVerifier<SingleReaderRule> 
         Diagnostic("TRZ3001").WithLocation(0).WithArguments("First", "Copied"),
         Diagnostic("TRZ3001").WithLocation(1).WithArguments("Outer", "Read"));
 
+    [Fact]
+    public Task KeepsAMemberTakingTheAddressOfAParameterItsReaderWouldCapture() => VerifyAnalyzerAsync(
+        """
+        using System;
+
+        internal static unsafe class Addresses {
+            internal static Func<int, int> Offsets(int source) => offset => Read(source, offset);
+
+            private static int Read(int source, int offset) => *&source + offset;
+        }
+        """);
+
     // --- [BUDGET]
 
     [Fact]

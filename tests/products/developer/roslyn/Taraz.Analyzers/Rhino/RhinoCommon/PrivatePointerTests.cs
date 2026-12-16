@@ -48,4 +48,18 @@ public sealed class PrivatePointerTests : CSharpAnalyzerVerifier<PrivatePointerR
             internal static void Release(RhinoObject made) => Owned(made) = 0;
         }
         """);
+
+    [Fact]
+    public Task KeepsAFieldNoSameNamedPublicMemberReturns() => VerifyAnalyzerAsync(
+        """
+        using System.Runtime.CompilerServices;
+        using Rhino.Render;
+
+        internal static class Native {
+            [UnsafeAccessor(UnsafeAccessorKind.Field)]
+            private static extern ref int RuntimeSerialNumber(RenderContent content);
+
+            internal static bool Live(RenderContent content) => RuntimeSerialNumber(content) > 0;
+        }
+        """);
 }
