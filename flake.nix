@@ -486,6 +486,7 @@
               windows-toolchain = {
                 inherit (versions)
                   cmake
+                  dotnet
                   llvm
                   node
                   pnpm
@@ -494,7 +495,6 @@
                   uv
                   ;
                 clangsharp = versions.ClangSharpPInvokeGenerator;
-                dotnet = lib.tail versions.dotnet;
               };
               windows-ci = {
                 inherit (versions) dotnet-dump;
