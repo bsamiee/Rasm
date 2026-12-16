@@ -107,7 +107,8 @@ class DockerHost extends Data.Class<{ readonly domain: string; readonly provider
                     'TRAEFIK_PROVIDERS_DOCKER=true',
                     'TRAEFIK_PROVIDERS_DOCKER_EXPOSEDBYDEFAULT=false',
                 ],
-                ports: Record.values(ENTRYPOINTS).map((port) => ({ internal: port, external: port })),
+                // The public proxy and Tailscale Serve own these ports on the other host addresses.
+                ports: Record.values(ENTRYPOINTS).map((port) => ({ ip: '127.0.0.1', internal: port, external: port })),
                 mounts: [
                     { type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock', readOnly: true },
                     { type: 'volume', source: dockerHost.createVolume('traefik'), target: '/var/lib/traefik' },
@@ -115,7 +116,7 @@ class DockerHost extends Data.Class<{ readonly domain: string; readonly provider
             });
             const afterProxy = { dependsOn: [proxy] };
             const authRoute = dockerHost.route(authService, 9091, {
-                [`traefik.http.middlewares.${authService}-check.forwardauthRoute.hostname`]: `http://${authService}:9091/api/authz/forward-auth`,
+                [`traefik.http.middlewares.${authService}-check.forwardauth.address`]: `http://${authService}:9091/api/authz/forward-auth`,
                 [`traefik.http.middlewares.${authService}-check.forwardauth.authResponseHeaders`]: Record.values(authResponseHeaders).join(','),
                 ...Record.mapEntries(authResponseHeaders, (header) => [`traefik.http.middlewares.${authService}-strip.headers.customrequestheaders.${header}`, '']),
                 [`traefik.http.middlewares.${authService}.chain.middlewares`]: `${authService}-strip,${authService}-check`,
