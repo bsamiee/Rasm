@@ -7,6 +7,8 @@ public sealed partial class DataReason : IFaultReason {
     public static readonly DataReason NotFound = new(nameof(NotFound), "not found");
     public static readonly DataReason Taken = new(nameof(Taken), "already exists");
     public static readonly DataReason Conflict = new(nameof(Conflict), "version conflict");
+    public static readonly DataReason Contended = new(nameof(Contended), "lost to a concurrent transaction");
+    public static readonly DataReason TimedOut = new(nameof(TimedOut), "ended by a server time limit");
     public static readonly DataReason PreconditionFailed = new(nameof(PreconditionFailed), "precondition failed");
     public static readonly DataReason Fenced = new(nameof(Fenced), "stale delivery fence");
     public static readonly DataReason AccessDenied = new(nameof(AccessDenied), "access denied");

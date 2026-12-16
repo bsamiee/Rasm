@@ -1,24 +1,23 @@
 using System.Data;
 using System.Globalization;
 using System.Runtime.CompilerServices;
-using System.Security.Cryptography;
 using System.Text;
-using System.Text.Json;
-using System.Threading.Channels;
 using JasperFx.Events;
+using JasperFx.Events.Daemon;
+using JasperFx.Events.Projections;
 using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
-using LinqToDB.DataProvider;
 using LinqToDB.DataProvider.PostgreSQL;
+using LinqToDB.Linq;
 using LinqToDB.Mapping;
 using Marten;
-using Marten.Events.Daemon.Coordination;
+using Marten.Events;
 using Marten.Exceptions;
 using Marten.Services;
 using NodaTime;
 using Npgsql;
-using Pgvector;
+using NpgsqlTypes;
 using Rasm.Data.Documents;
 using Rasm.Data.Records;
 using Rasm.Traversals;
@@ -27,179 +26,15 @@ using Weasel.Postgresql;
 
 namespace Rasm.Data.Server.Postgres;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal enum PostgresRole {
-    Pooled,
-    Read,
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record DocumentRow(string Collection, string Key, long Revision, int? SchemaVersion, string Codec, string? Json, byte[]? Bytes, Instant UpdatedAt) {
-    internal Fin<Stored<EncodedBytes>> Decoded
-        => (CodecKind.TryGet(Codec, out CodecKind? kind) ? Some(kind) : None)
-            .Bind(held => (held == CodecKind.Json ? Optional(Json).Map(Encoding.UTF8.GetBytes) : Optional(Bytes)).Map(content => new Stored<EncodedBytes>(
-                Key,
-                new EncodedBytes(held, content),
-                PostgresInterpreter.Stamped(Revision),
-                UpdatedAt,
-                content.LongLength,
-                Optional(SchemaVersion))))
-            .ToFin(Fault.Of(DataReason.Corrupt, (Collection, Key, Codec)));
-
-    internal static DocumentRow Of(string collection, string key, EncodedBytes content, Option<int> version, Instant at)
-        => new(
-            collection,
-            key,
-            1,
-            version.ToNullable(),
-            content.Kind.Key,
-            content.Kind == CodecKind.Json ? Encoding.UTF8.GetString(content.Bytes.Span) : null,
-            content.Kind == CodecKind.Json ? null : content.Bytes.ToArray(),
-            at);
+internal sealed record PostgresLease(NpgsqlConnection Connection, Option<NpgsqlTransaction> Transaction, DataConnection Rows, Instant At) {
+    internal ITable<TRow> Table<TRow>([CallerMemberName] string operation = "") where TRow : class => Rows.GetTable<TRow>().TagQuery(operation);
 }
-
-internal sealed record ValueRow(string Keyspace, string Key, string Codec, byte[] Value, Instant? ExpiresAt) {
-    internal Fin<EncodedBytes> Decoded
-        => CodecKind.TryGet(Codec, out CodecKind? kind) ? new EncodedBytes(kind, Value) : Fault.Of(DataReason.Corrupt, (Keyspace, Key, Codec));
-}
-
-internal sealed record WorkRow(Guid Id, string Queue, string Partition, short Status, int Priority, byte[] Data, string DataCodec, byte[]? Checkpoint, string? CheckpointCodec, int Attempts,
-    int MaxAttempts, Instant VisibleAt, long Fence, Guid? Token, Instant? LeaseUntil, string? OwnerHost, int? OwnerPid, Instant? OwnerStart, Instant? HeartbeatAt, string? DedupeKey,
-    bool CancelRequested, string? Detail) {
-    internal Fin<Lease<EncodedBytes, EncodedBytes>> Leased
-        => (Decoded(DataCodec, Data),
-                Optional(Checkpoint).Traverse(state => Decoded(CheckpointCodec, state)).As(),
-                (from token in Optional(Token)
-                 from until in Optional(LeaseUntil)
-                 select (Token: token, Until: until)).ToFin(Fault.Of(DataReason.Corrupt, (Queue, Id))))
-            .Apply((data, resume, held) => new Lease<EncodedBytes, EncodedBytes>(Queue, WorkId.Create(Id), Partition, new DeliveryToken(Fence, held.Token), data, resume, Attempts, held.Until))
-            .As();
-
-    internal Fin<WorkItem<EncodedBytes, EncodedBytes>> Item
-        => (Decoded(DataCodec, Data), Optional(Checkpoint).Traverse(state => Decoded(CheckpointCodec, state)).As())
-            .Apply((data, checkpoint) => new WorkItem<EncodedBytes, EncodedBytes>(
-                WorkId.Create(Id),
-                Partition,
-                (WorkStatus)Status,
-                data,
-                checkpoint,
-                from host in Optional(OwnerHost)
-                from process in Optional(OwnerPid)
-                from start in Optional(OwnerStart)
-                select new WorkerId(host, process, start),
-                Optional(HeartbeatAt),
-                Attempts,
-                MaxAttempts))
-            .As();
-
-    private Fin<EncodedBytes> Decoded(string? codec, byte[] bytes)
-        => CodecKind.TryGet(codec, out CodecKind? kind) ? new EncodedBytes(kind, bytes) : Fault.Of(DataReason.Corrupt, (Queue, Id, Codec: codec));
-}
-
-file sealed record Enqueued(Guid Id, bool Created);
-
-internal sealed record PostgresSources(PostgresAddress Address, NpgsqlDataSource Pooled, NpgsqlDataSource Direct, NpgsqlDataSource Read, Seq<NpgsqlDataSource> Owned, DataOptions Rows,
-    MappingSchema Mapping, DocumentStore Events, Option<ProjectionCoordinator> Daemon) {
-    internal static readonly IDataProvider Provider = PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v19);
-    internal static readonly Seq<(Type Row, string Table, Seq<string> Keys, string Channel)> Library = [
-        (typeof(DocumentRow), "documents", [nameof(DocumentRow.Collection), nameof(DocumentRow.Key)], nameof(DocumentRow.Collection)),
-        (typeof(ValueRow), "key_values", [nameof(ValueRow.Keyspace), nameof(ValueRow.Key)], nameof(ValueRow.Keyspace)),
-        (typeof(WorkRow), "work", [nameof(WorkRow.Id)], nameof(WorkRow.Queue)),
-    ];
-
-    internal static IO<PostgresSources> Open(PostgresAddress address, IO<Instant> now)
-        => from endpoint in IO.lift(() => address.Endpoint switch {
-            PostgresEndpoint.Connections connections => Dialed(connections, address.JsonOptions),
-            PostgresEndpoint.DataSources { Pooled: var pooled, Direct: var direct, Read: var read } => (Pooled: pooled, Direct: direct, Read: read, Owned: Seq<NpgsqlDataSource>()),
-        })
-           let direct = endpoint.Direct.IfNone(endpoint.Pooled)
-           let mapping = new MappingSchema(address.Schema.IfNone(StoreSchema.Empty).Mapping, Mapped(address.DatabaseSchema))
-           from marten in PostgresMarten.Open(address, direct, now)
-               .IfFail(error => endpoint.Owned.MapM(static owned => IO.liftVAsync(() => owned.DisposeAsync().ToUnit())).Bind(_ => IO.fail<(DocumentStore Store, Option<ProjectionCoordinator> Daemon)>(error)))
-           select new PostgresSources(
-               address,
-               endpoint.Pooled,
-               direct,
-               endpoint.Read.IfNone(() => endpoint.Pooled is NpgsqlMultiHostDataSource hosts ? hosts.WithTargetSession(TargetSessionAttributes.PreferStandby) : endpoint.Pooled),
-               endpoint.Owned,
-               new DataOptions().UseConnectionFactory(Provider, _ => endpoint.Pooled.CreateConnection()).UseMappingSchema(mapping),
-               mapping,
-               marten.Store,
-               marten.Daemon);
-
-    internal static string Quote(string name) => SchemaUtils.QuoteName(name, SchemaUtils.IdentifierUsage.General);
-
-    internal static string Channeled(string channel)
-        => Encoding.UTF8.GetByteCount(channel) switch {
-            < 64 => channel,
-            _ => Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(channel))),
-        };
-
-    internal static string SchemaOf(EntityDescriptor entity) => Optional(entity.SchemaName).IfNone("public");
-
-    internal static string Qualified(EntityDescriptor entity) => $"{Quote(SchemaOf(entity))}.{Quote(entity.TableName)}";
-
-    internal string Quoted<TRow>() where TRow : class => Qualified(Mapping.GetEntityDescriptor(typeof(TRow)));
-
-    private static (NpgsqlDataSource Pooled, Option<NpgsqlDataSource> Direct, Option<NpgsqlDataSource> Read, Seq<NpgsqlDataSource> Owned) Dialed(
-        PostgresEndpoint.Connections connections, Option<JsonSerializerOptions> json) {
-        HashMap<string, NpgsqlDataSource> built = toHashMap(Seq(connections.Pooled).Concat(connections.Direct.ToSeq()).Concat(connections.Read.ToSeq()).Distinct().Map(text => (text, Built(text, json))));
-        return (built[connections.Pooled], connections.Direct.Map(text => built[text]), connections.Read.Map(text => built[text]), toSeq(built.Values));
-    }
-
-    private static NpgsqlDataSource Built(string connection, Option<JsonSerializerOptions> json) {
-        NpgsqlDataSourceBuilder builder = new(connection);
-        _ = builder.UseNodaTime().UseVector();
-        return json.Fold(builder, static (held, options) => held.ConfigureJsonOptions(options)).Build();
-    }
-
-    private static MappingSchema Mapped(string schema) {
-        MappingSchema mapping = new();
-        mapping.AddScalarType(typeof(Instant), DataType.DateTimeOffset);
-        mapping.AddScalarType(typeof(Vector), DataType.Undefined);
-        mapping.AddScalarType(typeof(HalfVector), DataType.Undefined);
-        return Library
-            .Fold(new FluentMappingBuilder(mapping), (fluent, table) => toSeq(table.Row.GetProperties()).Fold(
-                fluent.HasAttribute(table.Row, new TableAttribute(table.Table) { Schema = schema }),
-                (held, member) => held.HasAttribute(member, new ColumnAttribute(JsonNamingPolicy.SnakeCaseLower.ConvertName(member.Name)) {
-                    IsPrimaryKey = table.Keys.Exists(key => key == member.Name),
-                    PrimaryKeyOrder = table.Keys.TakeWhile(key => key != member.Name).Count,
-                    DataType = member.Name is nameof(DocumentRow.Json) ? DataType.BinaryJson : DataType.Undefined,
-                })))
-            .Build()
-            .MappingSchema;
-    }
-}
-
-internal sealed record PostgresLease(NpgsqlConnection Connection, NpgsqlTransaction Transaction, DataConnection Rows, IDocumentSession Events, Instant At);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sources, Option<PostgresLease> lease) : StoreInterpreter(now) {
-    private static readonly HashMap<string, DataReason> s_states = HashMap(
-        (PostgresErrorCodes.UniqueViolation, DataReason.Taken),
-        (PostgresErrorCodes.NotNullViolation, DataReason.PreconditionFailed),
-        (PostgresErrorCodes.ForeignKeyViolation, DataReason.PreconditionFailed),
-        (PostgresErrorCodes.CheckViolation, DataReason.PreconditionFailed),
-        (PostgresErrorCodes.ExclusionViolation, DataReason.PreconditionFailed),
-        (PostgresErrorCodes.SerializationFailure, DataReason.Conflict),
-        (PostgresErrorCodes.DeadlockDetected, DataReason.Conflict),
-        (PostgresErrorCodes.UndefinedTable, DataReason.SchemaBlocked),
-        (PostgresErrorCodes.UndefinedObject, DataReason.SchemaBlocked),
-        (PostgresErrorCodes.InvalidCatalogName, DataReason.SchemaBlocked),
-        (PostgresErrorCodes.InsufficientPrivilege, DataReason.AccessDenied),
-        (PostgresErrorCodes.InvalidAuthorizationSpecification, DataReason.AccessDenied),
-        (PostgresErrorCodes.InvalidPassword, DataReason.AccessDenied),
-        (PostgresErrorCodes.TooManyConnections, DataReason.Unavailable),
-        (PostgresErrorCodes.LockNotAvailable, DataReason.Unavailable),
-        (PostgresErrorCodes.QueryCanceled, DataReason.Unavailable),
-        (PostgresErrorCodes.AdminShutdown, DataReason.Unavailable),
-        (PostgresErrorCodes.CannotConnectNow, DataReason.Unavailable),
-        (PostgresErrorCodes.FeatureNotSupported, DataReason.Unsupported));
-    private const string Scoped = "queue = @queue AND (@partition::text IS NULL OR partition = @partition)";
-    private const string Released = "token = NULL, lease_until = NULL, owner_host = NULL, owner_pid = NULL, owner_start = NULL";
+internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sources, Option<(PostgresLease Lease, Scope Scope)> ambient) : StoreInterpreter(now) {
 
     // --- [LIFECYCLE]
 
@@ -207,500 +42,538 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     protected override MappingSchema Mapping => Sources.Mapping;
 
-    public override ValueTask DisposeAsync()
-        => new(PostgresMarten.Close(Sources)
-            .Finally(Sources.Owned.MapM(static owned => IO.liftVAsync(() => owned.DisposeAsync().ToUnit())))
-            .Bind(_ => IO.liftVAsync(() => base.DisposeAsync().ToUnit()))
-            .RunAsync()
-            .AsTask());
+    public override async ValueTask DisposeAsync() {
+        await Sources.DisposeAsync().ConfigureAwait(false);
+        await base.DisposeAsync().ConfigureAwait(false);
+    }
 
     // --- [SCOPES]
 
-    protected override Fin<Unit> Accepts(Scope scope)
-        => scope switch {
-            Scope.ReadTransaction or Scope.WriteTransaction => unit,
-            Scope.Batch => base.Accepts(scope),
-        };
+    internal static Fin<Unit> Admitted(PostgresRole role, Option<Scope> scope)
+        => Fault.Unless(
+            role switch {
+                PostgresRole.Direct => scope.IsNone,
+                PostgresRole.Pooled => !scope.Exists(static held => held is Scope.ReadTransaction),
+                PostgresRole.Read => true,
+            },
+            DataReason.Unsupported,
+            (Role: role, Scope: scope));
+
+    protected override Fin<Unit> Accepts(Scope scope) => Access(scope).Map(static _ => unit);
 
     protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
+        => IO.lift(Access(scope)).Bind(access => Held(
+            access.Role,
+            Some(access.Isolation),
+            held => IO.lift(() => plan(new PostgresInterpreter(Now, Sources, Some((held, scope))))).Flatten().Flatten()));
+
+    private static Fin<(PostgresRole Role, IsolationLevel Isolation)> Access(Scope scope)
         => scope switch {
-            Scope.ReadTransaction { Isolation: var isolation } => Held(PostgresRole.Read, isolation, held => IO.lift(() => plan(new PostgresInterpreter(Now, Sources, Some(held)))).Flatten()),
-            Scope.WriteTransaction { Isolation: var isolation } => Held(PostgresRole.Pooled, isolation, held => IO.lift(() => plan(new PostgresInterpreter(Now, Sources, Some(held)))).Flatten()),
-            Scope.Batch => IO.fail<TResult>(Fault.Of(DataReason.Unsupported, (Engine: GetType(), Scope: scope))),
+            Scope.ReadTransaction { Isolation: var isolation } => (PostgresRole.Read, isolation),
+            Scope.WriteTransaction { Isolation: var isolation } => (PostgresRole.Pooled, isolation),
+            Scope.Batch => Fault.Of(DataReason.Unsupported, (Engine: typeof(PostgresInterpreter), Scope: scope)),
         };
 
-    internal Fin<IO<IO<T>>> Leased<TStaged, T>(PostgresRole role, Func<PostgresLease, IO<TStaged>> stage, Func<TStaged, IO<T>> read)
-        => lease.Match<IO<IO<T>>>(
-            Some: held => stage(held).MapFail(Faulted).Map(staged => read(staged).MapFail(Faulted)),
-            None: () => Held(role, IsolationLevel.ReadCommitted, held => stage(held).Map(read)).Map(static value => IO.pure(value)));
+    internal Fin<IO<IO<T>>> Statement<T>(PostgresRole role, Func<PostgresLease, IO<T>> run) => Leased(role, None, run);
 
-    internal Fin<IO<IO<T>>> Leased<T>(PostgresRole role, Func<PostgresLease, IO<T>> run) => Leased(role, run, static held => IO.pure(held));
+    internal Fin<IO<IO<T>>> Transacted<T>(PostgresRole role, Func<PostgresLease, IO<T>> run) => Leased(role, Some(IsolationLevel.ReadCommitted), run);
 
-    internal Fin<IO<IO<T>>> Direct<T>(Func<NpgsqlConnection, IO<T>> run)
-        => Fault.Unless(lease.IsNone, DataReason.Unsupported, (Engine: GetType(), Scope: typeof(Scope)))
-            .Map(_ => useAsync(IO.liftVAsync(env => Sources.Direct.OpenConnectionAsync(env.Token))).Bind(run).Bracket().MapFail(Faulted).Map(static value => IO.pure(value)));
+    internal Fin<IO<IO<T>>> Evented<T>(PostgresRole role, Func<PostgresLease, IDocumentSession, IO<T>> run)
+        => Transacted(role, held => useAsync(IO.lift(() => Sources.Events.LightweightSession(held.Transaction.Match(
+                Some: static open => SessionOptions.ForTransaction(open),
+                None: () => SessionOptions.ForConnection(held.Connection)))))
+            .Bind(session => run(held, session))
+            .Bracket());
 
-    internal static IO<int> Executed(NpgsqlConnection connection, string statement)
-        => useAsync(IO.lift(() => new NpgsqlCommand(statement, connection))).Bind(static command => IO.liftAsync(env => command.ExecuteNonQueryAsync(env.Token))).Bracket();
+    internal Fin<IO<IO<T>>> Locked<T>(Func<PostgresLease, IO<T>> run)
+        => Statement(PostgresRole.Direct, held =>
+            from bounded in Executed(held.Connection, $"SET lock_timeout = '{Milliseconds(Sources.Address.Limits.Lock)}'; SET statement_timeout = 0; SET transaction_timeout = 0")
+            let key = unchecked((int)(uint)(ContentKeys.Of("schema", hash => hash.Text(Sources.Address.DatabaseSchema)) & uint.MaxValue))
+            from locked in IO.liftAsync(env => held.Connection.GetGlobalLock(key, env.Token).ToUnit())
+            from value in run(held).Ensuring(IO.liftAsync(() => held.Connection.ReleaseGlobalLock(key).ToUnit()))
+            select value);
 
-    private IO<T> Held<T>(PostgresRole role, IsolationLevel isolation, Func<PostgresLease, IO<IO<T>>> stage)
+    private Fin<IO<IO<T>>> Leased<T>(PostgresRole role, Option<IsolationLevel> isolation, Func<PostgresLease, IO<T>> run)
+        => Admitted(role, ambient.Map(static held => held.Scope))
+            .Map(_ => ambient.Match(Some: held => run(held.Lease).MapFail(Faulted), None: () => Held(role, isolation, run)).Staged());
+
+    private IO<T> Held<T>(PostgresRole role, Option<IsolationLevel> isolation, Func<PostgresLease, IO<T>> run)
         => (from connection in useAsync(IO.liftVAsync(env => (role switch {
+            PostgresRole.Direct => Sources.Direct,
             PostgresRole.Pooled => Sources.Pooled,
             PostgresRole.Read => Sources.Read,
         }).OpenConnectionAsync(env.Token)))
-            from transaction in useAsync(IO.liftVAsync(env => connection.BeginTransactionAsync(
-                isolation,
-                role switch {
-                    PostgresRole.Pooled => NpgsqlTransactionOptions.None,
-                    PostgresRole.Read => NpgsqlTransactionOptions.ReadOnly,
-                },
-                env.Token)))
-            from rows in useAsync(IO.lift(() => new DataConnection(Sources.Rows.UseTransaction(PostgresSources.Provider, transaction))))
-            from events in useAsync(IO.lift(() => Sources.Events.LightweightSession(SessionOptions.ForTransaction(transaction))))
+            from caught in when(
+                role is PostgresRole.Read && Sources.Replicated && Sources.Written.Value > default(NpgsqlLogSequenceNumber),
+                IO.lift(() => Sources.Written.Value).Bind(lsn => Reached(connection, lsn, Sources.Address.Limits.Statement, ["success", "not in recovery"])))
+            from transaction in isolation
+                .Traverse(level => useAsync(IO.liftVAsync(env => connection.BeginTransactionAsync(
+                    level,
+                    role is PostgresRole.Read ? NpgsqlTransactionOptions.ReadOnly : NpgsqlTransactionOptions.None,
+                    env.Token))))
+                .As()
+            let options = new DataOptions().UseMappingSchema(Mapping)
+            from rows in useAsync(IO.lift(() => new DataConnection(transaction.Match(
+                Some: open => options.UseTransaction(PostgresSources.Provider, open),
+                None: () => options.UseConnection(PostgresSources.Provider, connection, disposeConnection: false)))))
             from at in Now
-            from read in stage(new PostgresLease(connection, transaction, rows, events, at))
-            from saved in IO.liftAsync(env => events.SaveChangesAsync(env.Token).ToUnit())
-            from value in read
-            from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
+            from value in run(new PostgresLease(connection, transaction, rows, at))
+            from committed in transaction.Traverse(static open => IO.liftAsync(env => open.CommitAsync(env.Token).ToUnit())).As()
+            from noted in when(role is PostgresRole.Pooled, Noted(connection))
             select value)
             .Bracket()
             .MapFail(Faulted);
 
-    // --- [DOCUMENTS]
+    // --- [POSITIONS]
 
-    internal static Revision Stamped(long revision) => Revision.Create(revision.ToString(CultureInfo.InvariantCulture));
+    internal static IO<NpgsqlLogSequenceNumber> Position(NpgsqlConnection connection) => Scalar<NpgsqlLogSequenceNumber>(connection, "SELECT pg_current_wal_insert_lsn()");
 
-    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key)
-        => Leased(PostgresRole.Read, held => IO.liftAsync(env => held.Rows.GetTable<DocumentRow>().Where(row => row.Collection == collection && row.Key == key).ToArrayAsync(env.Token))
-            .Bind(static rows => IO.lift(() => toSeq(rows).Head.Traverse(static row => row.Decoded).As())));
+    internal IO<Unit> Noted(NpgsqlConnection connection)
+        => when(Sources.Replicated, Position(connection).Bind(lsn => Sources.Written.SwapIO(held => held > lsn ? held : lsn)).Map(static _ => unit)).As();
+
+    internal static IO<Unit> Reached(NpgsqlConnection connection, NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout, Seq<string> accepted)
+        => Scalar<string>(connection, $"WAIT FOR LSN '{lsn}' WITH (TIMEOUT '{Milliseconds(timeout)}', NO_THROW)")
+            .Bind(status => accepted.Exists(held => held == status) ? IO.pure(unit) : IO.fail<Unit>(Fault.Of(DataReason.Unavailable, (Lsn: lsn, Status: status))));
+
+    // --- [STATEMENTS]
+
+    internal static string Milliseconds(NodaTime.Duration span) => string.Create(CultureInfo.InvariantCulture, $"{(long)span.TotalMilliseconds}ms");
+
+    internal static IO<int> Executed(NpgsqlConnection connection, string statement)
+        => useAsync(IO.lift(() => new NpgsqlCommand(statement, connection))).Bind(static command => IO.liftAsync(env => command.ExecuteNonQueryAsync(env.Token))).Bracket();
+
+    internal static IO<T> Scalar<T>(NpgsqlConnection connection, string statement)
+        => useAsync(IO.lift(() => new NpgsqlCommand(statement, connection))).Bind(static command => IO.liftAsync(env => command.ExecuteScalarAsync(env.Token))).Bracket()
+            .Map(static value => (T)value!);
+
+    // --- [CELLS]
+
+    protected override Fin<IO<IO<Option<Stored<EncodedBytes>>>>> GetDocument(string collection, string key) => Got<Stored<EncodedBytes>>(collection, key, identity);
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => Revised(when, (Collection: collection, Key: key)).Bind(expected => Leased(PostgresRole.Pooled, held =>
-            from written in Put(held, DocumentRow.Of(collection, key, content, version, held.At), when, expected)
-            from revision in written.Head.Match(Some: static revision => IO.pure(Stamped(revision)), None: () => Unmet<Revision>(held, collection, key, when))
-            select revision));
+        => Put<Stored<EncodedBytes>, Revision>(collection, key, content, version, None, when, Stamped);
 
-    protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => (Fault.Unless(!when.Exists(static held => held is Precondition.Absent), DataReason.Invalid, (Collection: collection, Key: key, When: when)), Revised(when, (Collection: collection, Key: key)))
-            .Apply(static (_, expected) => expected)
-            .As()
-            .Bind(expected => Leased(PostgresRole.Pooled, held =>
-                from deleted in IO.liftVAsync(env => expected
-                    .Fold(held.Rows.GetTable<DocumentRow>().Where(row => row.Collection == collection && row.Key == key), static (rows, revision) => rows.Where(row => row.Revision == revision))
-                    .DeleteWithOutputAsync(static row => row.Revision)
-                    .ToArrayAsync(env.Token))
-                from removed in (deleted, when.IsNone) switch {
-                    ([], false) => Unmet<bool>(held, collection, key, when),
-                    (var rows, _) => IO.pure(rows.Length > 0),
-                }
-                select removed));
+    protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when) => Drop<Stored<EncodedBytes>>(collection, key, when);
 
     protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Option<string> prefix, Option<int> limit)
-        => Leased(PostgresRole.Read, held => IO.liftAsync(env => limit
-                .Fold(
-                    prefix
-                        .Fold(held.Rows.GetTable<DocumentRow>().Where(row => row.Collection == collection), static (rows, stated) => rows.Where(row => PostgresSql.Prefixed(row.Key, stated)))
-                        .OrderBy(static row => row.Key)
-                        .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, ByteCount = PostgresSql.ByteCount(row.Json, row.Bytes) }),
-                    static (rows, count) => rows.Take(count))
+        => Statement(PostgresRole.Read, held => IO
+            .liftAsync(env => Paged<Stored<EncodedBytes>>(held, collection, prefix, limit)
+                .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, ByteCount = PostgresSql.ByteCount(row.Json, row.Bytes) })
                 .ToArrayAsync(env.Token))
             .Map(static rows => toSeq(rows).Map(static row => new Stored<Unit>(row.Key, unit, Stamped(row.Revision), row.UpdatedAt, row.ByteCount, Optional(row.SchemaVersion)))));
 
-    private static Fin<Option<long>> Revised(Option<Precondition> when, object subject)
-        => when
-            .Traverse(held => held switch {
-                Precondition.Matching { Revision: var revision } => long.TryParse(revision.To(), NumberStyles.None, CultureInfo.InvariantCulture, out long parsed)
-                    ? Fin.Succ(Some(parsed))
-                    : Fault.Of(DataReason.Invalid, (Subject: subject, Revision: revision)),
-                Precondition.AtVersion { Version: var stated } => Fin.Succ(Some(stated)),
-                Precondition.Absent or Precondition.Exists => Fin.Succ(Option<long>.None),
-            })
-            .As()
-            .Map(static held => held.Flatten());
+    protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key) => Got<EncodedBytes>(keyspace, key, static stored => stored.Value);
 
-    private IO<Seq<long>> Put(PostgresLease held, DocumentRow row, Option<Precondition> when, Option<long> expected)
-        => when.Match(
-            None: () => Inserted(held, row, "DO UPDATE SET revision = stored.revision + 1, schema_version = EXCLUDED.schema_version, codec = EXCLUDED.codec, json = EXCLUDED.json, bytes = EXCLUDED.bytes, updated_at = EXCLUDED.updated_at"),
-            Some: stated => stated switch {
-                Precondition.Absent => Inserted(held, row, "DO NOTHING"),
-                Precondition.Exists or Precondition.Matching or Precondition.AtVersion => IO.liftVAsync(env => expected
-                        .Fold(held.Rows.GetTable<DocumentRow>().Where(stored => stored.Collection == row.Collection && stored.Key == row.Key), static (rows, revision) => rows.Where(stored => stored.Revision == revision))
+    protected override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
+        => Put<EncodedBytes, Unit>(keyspace, key, value, None, expiry, when, static _ => unit);
+
+    protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when) => Drop<EncodedBytes>(keyspace, key, when);
+
+    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
+        => Statement(PostgresRole.Read, held => IO
+            .liftAsync(env => Paged<EncodedBytes>(held, keyspace, prefix, limit).Select(static row => row.Key).ToArrayAsync(env.Token))
+            .Map(static keys => toSeq(keys)));
+
+    private Fin<IO<IO<Option<T>>>> Got<T>(string scope, string key, Func<Stored<EncodedBytes>, T> read)
+        => Statement(PostgresRole.Read, held => IO
+            .liftAsync(env => Cells<T>(held, scope).Where(row => row.Key == key).ToArrayAsync(env.Token))
+            .Map(found => toSeq(found).Head
+                .Map(static row => (Row: row, Content: row.Json is { } json ? Encoding.UTF8.GetBytes(json) : row.Bytes ?? []))
+                .Map(cell => read(new Stored<EncodedBytes>(
+                    key,
+                    new EncodedBytes(cell.Row.Codec, cell.Content),
+                    Stamped(cell.Row.Revision),
+                    cell.Row.UpdatedAt,
+                    cell.Content.LongLength,
+                    Optional(cell.Row.SchemaVersion))))));
+
+    private Fin<IO<IO<T>>> Put<TCell, T>(string scope, string key, EncodedBytes content, Option<int> version, Option<NodaTime.Duration> expiry, Option<Precondition> when,
+        Func<long, T> written)
+        => Revised(when, (scope, key)).Bind(expected => Statement(PostgresRole.Pooled, held => {
+            string? json = content.Kind == CodecKind.Json ? Encoding.UTF8.GetString(content.Bytes.Span) : null;
+            CellRow<TCell> row = new(scope, key, 1, version.ToNullable(), content.Kind, json, json is null ? content.Bytes.ToArray() : null, held.At,
+                expiry.Map(span => held.At + span).ToNullable());
+            return (when.Exists(static stated => stated is not Precondition.Absent)
+                    ? IO.liftVAsync(env => Cells<TCell>(held, scope, expected)
+                        .Where(stored => stored.Key == key)
                         .Set(static stored => stored.Revision, static stored => stored.Revision + 1)
                         .Set(static stored => stored.SchemaVersion, row.SchemaVersion)
                         .Set(static stored => stored.Codec, row.Codec)
                         .Set(static stored => stored.Json, row.Json)
                         .Set(static stored => stored.Bytes, row.Bytes)
                         .Set(static stored => stored.UpdatedAt, row.UpdatedAt)
-                        .UpdateWithOutputAsync(static (deleted, inserted) => inserted.Revision)
-                        .ToArrayAsync(env.Token))
-                    .Map(static revisions => toSeq(revisions)),
-            });
-
-    private IO<Seq<long>> Inserted(PostgresLease held, DocumentRow row, string conflict)
-        => IO.liftAsync(env => held.Rows.QueryToArrayAsync<long>(
-                $"""
-                INSERT INTO {Sources.Quoted<DocumentRow>()} AS stored (collection, key, revision, schema_version, codec, json, bytes, updated_at)
-                VALUES (@collection, @key, 1, @version, @codec, @json, @bytes, @at)
-                ON CONFLICT (collection, key) {conflict}
-                RETURNING revision
-                """,
-                env.Token,
-                new DataParameter("collection", row.Collection),
-                new DataParameter("key", row.Key),
-                new DataParameter("version", row.SchemaVersion, DataType.Int32),
-                new DataParameter("codec", row.Codec),
-                new DataParameter("json", row.Json, DataType.BinaryJson),
-                new DataParameter("bytes", row.Bytes, DataType.VarBinary),
-                new DataParameter("at", row.UpdatedAt, DataType.DateTimeOffset)))
-            .Map(static revisions => toSeq(revisions));
-
-    private static IO<T> Unmet<T>(PostgresLease held, string collection, string key, Option<Precondition> when)
-        => when.Exists(static stated => stated is Precondition.Absent)
-            ? IO.fail<T>(Fault.Of(DataReason.Taken, (Collection: collection, Key: key)))
-            : IO.liftAsync(env => held.Rows.GetTable<DocumentRow>().AnyAsync(row => row.Collection == collection && row.Key == key, env.Token))
-                .Bind(present => IO.fail<T>(Fault.Of(present ? DataReason.Conflict : DataReason.NotFound, (Collection: collection, Key: key))));
-
-    // --- [VALUES]
-
-    protected override Fin<IO<IO<Option<EncodedBytes>>>> GetValue(string keyspace, string key)
-        => Leased(PostgresRole.Read, held => IO.liftAsync(env => Live(held).Where(row => row.Keyspace == keyspace && row.Key == key).ToArrayAsync(env.Token))
-            .Bind(static rows => IO.lift(() => toSeq(rows).Head.Traverse(static row => row.Decoded).As())));
-
-    protected override Fin<IO<IO<Unit>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => Versionless(when, (Keyspace: keyspace, Key: key)).Bind(_ => Leased(PostgresRole.Pooled, held => Written(
-            held,
-            new ValueRow(keyspace, key, value.Kind.Key, value.Bytes.ToArray(), expiry.Map(span => held.At + span).ToNullable()),
-            when)));
-
-    protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
-        => (Fault.Unless(!when.Exists(static held => held is Precondition.Absent), DataReason.Invalid, (Keyspace: keyspace, Key: key, When: when)), Versionless(when, (Keyspace: keyspace, Key: key)))
-            .Apply(static (_, _) => unit)
-            .As()
-            .Bind(_ => Leased(PostgresRole.Pooled, held => IO.liftAsync(env => Live(held).Where(row => row.Keyspace == keyspace && row.Key == key).DeleteAsync(env.Token))
-                .Bind(count => (count, when.IsNone) switch {
-                    (0, false) => IO.fail<bool>(Fault.Of(DataReason.NotFound, (Keyspace: keyspace, Key: key))),
-                    _ => IO.pure(count > 0),
-                })));
-
-    protected override Fin<IO<IO<Seq<string>>>> ScanValues(string keyspace, Option<string> prefix, Option<int> limit)
-        => Leased(PostgresRole.Read, held => IO.liftAsync(env => limit
-                .Fold(
-                    prefix.Fold(Live(held).Where(row => row.Keyspace == keyspace), static (rows, stated) => rows.Where(row => PostgresSql.Prefixed(row.Key, stated)))
-                        .OrderBy(static row => row.Key)
-                        .Select(static row => row.Key),
-                    static (rows, count) => rows.Take(count))
-                .ToArrayAsync(env.Token))
-            .Map(static keys => toSeq(keys)));
-
-    private static IQueryable<ValueRow> Live(PostgresLease held) => held.Rows.GetTable<ValueRow>().Where(row => row.ExpiresAt == null || row.ExpiresAt > held.At);
-
-    private IO<Unit> Written(PostgresLease held, ValueRow row, Option<Precondition> when)
-        => when.Match(
-                None: () => Upserted(held, row, string.Empty),
-                Some: stated => stated switch {
-                    Precondition.Absent => Upserted(held, row, "WHERE stored.expires_at <= @at"),
-                    Precondition.Exists or Precondition.Matching or Precondition.AtVersion => IO.liftAsync(env => Live(held)
-                        .Where(stored => stored.Keyspace == row.Keyspace && stored.Key == row.Key)
-                        .Set(static stored => stored.Codec, row.Codec)
-                        .Set(static stored => stored.Value, row.Value)
                         .Set(static stored => stored.ExpiresAt, row.ExpiresAt)
-                        .UpdateAsync(env.Token)),
-                })
-            .Bind(count => count > 0
-                ? IO.pure(unit)
-                : IO.fail<Unit>(Fault.Of(when.Exists(static stated => stated is Precondition.Absent) ? DataReason.Taken : DataReason.NotFound, (row.Keyspace, row.Key))));
+                        .UpdateWithOutputAsync(static (_, stored) => stored.Revision)
+                        .ToArrayAsync(env.Token))
+                    : Inserted<CellRow<TCell>, long>(
+                        held,
+                        row,
+                        [nameof(row.Scope), nameof(row.Key)],
+                        columns => $"{PostgresSources.Overwriting(columns.Filter(static column => column.MemberName is not nameof(row.Revision)))}, revision = stored.revision + 1"
+                            + (when.IsSome ? " WHERE stored.expires_at <= EXCLUDED.updated_at" : ""),
+                        "revision"))
+                .Bind(revisions => Met<TCell, T>(held, toSeq(revisions).Head.Map(written), when, scope, key));
+        }));
 
-    private IO<int> Upserted(PostgresLease held, ValueRow row, string condition)
-        => IO.liftAsync(env => held.Rows.ExecuteAsync(
-            $"""
-            INSERT INTO {Sources.Quoted<ValueRow>()} AS stored (keyspace, key, codec, value, expires_at)
-            VALUES (@keyspace, @key, @codec, @value, @expires)
-            ON CONFLICT (keyspace, key) DO UPDATE SET codec = EXCLUDED.codec, value = EXCLUDED.value, expires_at = EXCLUDED.expires_at {condition}
-            """,
-            env.Token,
-            new DataParameter("keyspace", row.Keyspace),
-            new DataParameter("key", row.Key),
-            new DataParameter("codec", row.Codec),
-            new DataParameter("value", row.Value, DataType.VarBinary),
-            new DataParameter("expires", row.ExpiresAt, DataType.DateTimeOffset),
-            new DataParameter("at", held.At, DataType.DateTimeOffset)));
+    private Fin<IO<IO<bool>>> Drop<TCell>(string scope, string key, Option<Precondition> when)
+        => (Fault.Unless(!when.Exists(static held => held is Precondition.Absent), DataReason.Invalid, (Scope: scope, Key: key, When: when)), Revised(when, (scope, key)))
+            .Apply(static (_, expected) => expected)
+            .As()
+            .Bind(expected => Statement(PostgresRole.Pooled, held => IO
+                .liftAsync(env => Cells<TCell>(held, scope, expected).Where(row => row.Key == key).DeleteAsync(env.Token))
+                .Bind(count => Met<TCell, bool>(held, Some(count > 0).Filter(dropped => dropped || when.IsNone), when, scope, key))));
 
-    private Fin<Unit> Versionless(Option<Precondition> when, object subject)
-        => Fault.Unless(!when.Exists(static held => held is Precondition.Matching or Precondition.AtVersion), DataReason.Unsupported, (Engine: GetType(), Subject: subject, When: when));
+    private static IO<T> Met<TCell, T>(PostgresLease held, Option<T> written, Option<Precondition> when, string scope, string key)
+        => written.Match(
+            Some: static value => IO.pure(value),
+            None: () => when.Exists(static stated => stated is Precondition.Absent)
+                ? IO.fail<T>(Fault.Of(DataReason.Taken, (Scope: scope, Key: key)))
+                : IO.liftAsync(env => Cells<TCell>(held, scope).Where(row => row.Key == key).Select(static row => row.Revision).ToArrayAsync(env.Token))
+                    .Bind(found => IO.fail<T>(Fault.Of(found is [] ? DataReason.NotFound : DataReason.Conflict, (Scope: scope, Key: key)))));
+
+    private static Fin<Option<long>> Revised<TKey>(Option<Precondition> when, TKey key)
+        => when
+            .Traverse(held => held switch {
+                Precondition.Matching { Revision: var revision } => parseLong(revision.To()).Map(Some).ToFin(Fault.Of(DataReason.Invalid, (Key: key, Revision: revision))),
+                Precondition.AtVersion { Version: var stated } => Fin.Succ(Some(stated)),
+                Precondition.Absent or Precondition.Exists => Fin.Succ(Option<long>.None),
+            })
+            .As()
+            .Map(static held => held.Flatten());
+
+    private static IQueryable<CellRow<TCell>> Cells<TCell>(PostgresLease held, string scope, Option<long> revision = default, [CallerMemberName] string operation = "")
+        => revision.Fold(
+            held.Table<CellRow<TCell>>(operation).Where(row => row.Scope == scope && (row.ExpiresAt == null || row.ExpiresAt > held.At)),
+            static (rows, expected) => rows.Where(row => row.Revision == expected));
+
+    private static IQueryable<CellRow<TCell>> Paged<TCell>(PostgresLease held, string scope, Option<string> prefix, Option<int> limit)
+        => limit.Fold(
+            prefix.Fold(Cells<TCell>(held, scope), static (rows, stated) => rows.Where(row => PostgresSql.Prefixed(row.Key, stated))).OrderBy(static row => row.Key).AsQueryable(),
+            static (rows, count) => rows.Take(count));
+
+    private static Revision Stamped(long revision) => Revision.Create(revision.ToString(CultureInfo.InvariantCulture));
+
+    private IO<T[]> Inserted<TRow, T>(PostgresLease held, TRow row, Seq<string> keys, Func<Seq<ColumnDescriptor>, string> action, string output,
+        [CallerMemberName] string operation = "") where TRow : class {
+        EntityDescriptor entity = Mapping.GetEntityDescriptor(typeof(TRow));
+        (string sql, DataParameter[] cells) = PostgresSources.Upserts(entity, Seq(row), keys.Choose(key => Optional(entity[key])), action)[0];
+        return IO.liftAsync(env => held.Rows.QueryToArrayAsync<T>($"/* {operation} */ {sql} RETURNING {output}", env.Token, cells));
+    }
 
     // --- [ROWS]
 
     protected override Fin<IO<DataConnection>> Connection(Option<Scope> scope)
-        => lease.Match(Some: static held => IO.pure(held.Rows), None: () => IO.lift(() => new DataConnection(Sources.Rows)));
+        => ambient.Match(
+            Some: static held => IO.pure(held.Lease.Rows),
+            None: () => IO.lift(() => new DataConnection(new DataOptions()
+                .UseConnectionFactory(PostgresSources.Provider, _ => Sources.Pooled.CreateConnection())
+                .UseMappingSchema(Mapping))));
 
-    protected override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit, Option<Scope> scope)
-        => SelectOn(Mapping, where, order, limit).Bind(body => Leased(PostgresRole.Read, held => body(held.Rows)));
+    protected override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
+        Option<Scope> scope)
+        => SelectOn(Mapping, where, order, limit).Bind(body => Statement(PostgresRole.Read, held => body(held.Rows)));
 
     protected override Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
-        => WriteOn(mode, rows).Bind(body => Leased(PostgresRole.Pooled, held => body(held.Rows)));
+        => mode switch {
+            WriteMode.Upsert =>
+                from entity in Fin.Succ(Mapping.GetEntityDescriptor(typeof(TRow)))
+                let keys = PostgresSources.Keys(entity)
+                from keyed in Fault.Unless(!keys.IsEmpty, DataReason.Invalid, (Row: typeof(TRow), Mode: mode))
+                from plan in Transacted(PostgresRole.Pooled, held => PostgresSources.Upserts(entity, rows, keys, PostgresSources.Overwriting)
+                    .MapM(statement => IO.liftAsync(env => held.Rows.ExecuteAsync(statement.Sql, env.Token, statement.Cells)))
+                    .Map(static counts => counts.Sum(static count => (long)count)))
+                select plan,
+            WriteMode.Insert or WriteMode.BulkCopy or WriteMode.Update or WriteMode.Merge or WriteMode.Delete => WriteOn(mode, rows).Bind(body => Transacted(
+                PostgresRole.Pooled,
+                held => body(held.Rows))),
+        };
 
     protected override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
-        => UpdateOn(Mapping, where, updates).Bind(body => Leased(PostgresRole.Pooled, held => body(held.Rows)));
+        => UpdateOn(Mapping, where, updates).Bind(body => Statement(PostgresRole.Pooled, held => body(held.Rows)));
 
     protected override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
-        => DeleteOn(Mapping, where).Bind(body => Leased(PostgresRole.Pooled, held => body(held.Rows)));
+        => DeleteOn(Mapping, where).Bind(body => Statement(PostgresRole.Pooled, held => body(held.Rows)));
 
-    protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => PostgresSchema.Apply(this, mode);
+    protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode) => PostgresSchema.Reconcile(Sources, mode).Bind(Locked);
 
     // --- [EVENTS]
 
-    protected override Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when, Seq<(string Kind, string Value)> tags)
-        => PostgresMarten.Append(this, stream, events, when, tags);
+    internal static IEvent[] Built<TEvent>(IDocumentSession session, Seq<TEvent> stated, Seq<(string Kind, string Value)> tags) where TEvent : class
+        => [.. stated.Map(data => tags.Map(TextTag.Of).Fold(session.Events.BuildEvent(data), static (built, tag) => fun(() => built.AddTag(tag))().Return(() => built)))];
 
-    protected override Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence, Option<int> limit)
-        => PostgresMarten.Read<TEvent>(this, stream, tags, fromSequence, limit);
+    internal static StreamReceipt Receipt(IEvent last) => new(Streamed(last), last.Version, last.Sequence);
+
+    protected override Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when, Seq<(string Kind, string Value)> tags)
+        => (Fault.Unless(!events.IsEmpty, DataReason.Invalid, (Stream: stream, Events: typeof(TEvent))),
+                Fault.Unless(!tags.Exists(static tag => tag.Kind.Contains(TextTag.Separator)), DataReason.Invalid, (Stream: stream, Tags: tags)),
+                Sources.Address.Identified(stream))
+            .Apply(static (_, _, _) => unit)
+            .As()
+            .Bind(_ => Evented(PostgresRole.Pooled, (_, session) =>
+                from built in IO.lift(() => Built(session, events, tags))
+                let append = IO.lift(() => stream.Switch(guid: id => session.Events.Append(id, built), @string: text => session.Events.Append(text, built)))
+                from appended in when.Fold(append, (next, stated) => stated switch {
+                    Precondition.Absent => IO.lift(() => stream.Switch(
+                        guid: id => session.Events.StartStream(id, built),
+                        @string: text => session.Events.StartStream(text, built))),
+                    Precondition.Exists => IO
+                        .liftAsync(env => stream.Switch(
+                            guid: id => session.Events.FetchStreamStateAsync(id, env.Token),
+                            @string: text => session.Events.FetchStreamStateAsync(text, env.Token)))
+                        .Bind(state => state is null ? IO.fail<StreamAction>(Fault.Of(DataReason.NotFound, stream)) : next),
+                    Precondition.AtVersion { Version: var version } => next.Map(action => fun(() => action.ExpectedVersionOnServer = version)().Return(() => action)),
+                    Precondition.Matching => IO.fail<StreamAction>(Fault.Of(DataReason.Unsupported, (Stream: stream, When: stated))),
+                })
+                from saved in IO.liftAsync(env => session.SaveChangesAsync(env.Token).ToUnit())
+                select Receipt(built[^1])));
+
+    protected override Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
+        Option<int> limit)
+        => (stream.Traverse(Sources.Address.Identified).As(),
+                Fault.Unless(
+                    stream.IsSome || (Sources.Address.Daemon.Exists(static mode => mode is not DaemonMode.Disabled) && !Sources.Address.AsyncProjections.IsEmpty),
+                    DataReason.Unsupported,
+                    (Log: typeof(TEvent), Sources.Address.Daemon)))
+            .Apply(static (_, _) => unit)
+            .As()
+            .Bind(_ => Evented(PostgresRole.Read, (held, session) =>
+                from mark in stream.IsSome
+                    ? IO.pure(long.MaxValue)
+                    : Scalar<long>(held.Connection, $"SELECT COALESCE(max(last_seq_id), 0) FROM {Kept("mt_event_progression")} WHERE name = '{ShardState.HighWaterMark}'")
+                let types = (Type[])[
+                    .. Sources.Events.Options.Events.AllKnownEventTypes().Select(static known => known.EventType)
+                        .Append(typeof(TEvent))
+                        .Where(static type => type is { IsAbstract: false, IsInterface: false } && type.IsAssignableTo(typeof(TEvent)))
+                        .Distinct(),
+                ]
+                let within = session.Events.QueryAllRawEvents().Where(recorded => recorded.Sequence > fromSequence && recorded.Sequence <= mark)
+                let keyed = stream.Fold(
+                    typeof(TEvent) == typeof(object) ? within : within.Where(recorded => recorded.EventTypesAre(types)),
+                    static (rows, key) => key.Switch(
+                        rows,
+                        guid: static (log, id) => log.Where(recorded => recorded.StreamId == id),
+                        @string: static (log, text) => log.Where(recorded => recorded.StreamKey == text)))
+                let ordered = tags.Map(TextTag.Of).Fold(keyed, static (rows, tag) => rows.Where(recorded => recorded.HasTag(tag))).OrderBy(static recorded => recorded.Sequence)
+                from found in IO.liftAsync(env => Marten.QueryableExtensions.ToListAsync(
+                    limit.Fold(ordered.AsQueryable(), static (rows, count) => rows.Take(count)),
+                    env.Token))
+                from marked in IO.liftAsync(env => held.Rows.QueryToArrayAsync(
+                    static row => (Sequence: row.GetInt64(0), Tag: new TextTag(row.GetString(1))),
+                    $"SELECT seq_id, value FROM {Kept($"mt_event_tag_{TextTag.Suffix}")} WHERE seq_id = ANY(@sequences)",
+                    env.Token,
+                    new DataParameter("sequences", found.Select(static recorded => recorded.Sequence).ToArray())))
+                let tagged = marked.ToLookup(static row => row.Sequence, static row => row.Tag.Pair)
+                select toSeq(found).Choose(recorded => recorded.Data is TEvent data
+                    ? Some(new RecordedEvent<TEvent>(
+                        Streamed(recorded),
+                        recorded.Version,
+                        recorded.Sequence,
+                        Instant.FromDateTimeOffset(recorded.Timestamp),
+                        data,
+                        toSeq(tagged[recorded.Sequence]).Somes()))
+                    : None)));
+
+    private static StreamKey Streamed(IEvent recorded) => recorded.StreamKey is { } text ? new StreamKey(text) : new StreamKey(recorded.StreamId);
+
+    private string Kept(string table) => $"{PostgresSources.Quote(Sources.Address.DatabaseSchema)}.{table}";
 
     // --- [QUEUES]
 
     protected override Fin<IO<IO<WriteOutcome<WorkId>>>> Enqueue(string queue, string partition, EncodedBytes data, int priority, int maxAttempts,
         Option<NodaTime.Duration> delay, Option<string> dedupeKey)
-        => Leased(PostgresRole.Pooled, held => IO.liftAsync(env => held.Rows.QueryToArrayAsync<Enqueued>(
-                $"""
-                INSERT INTO {Sources.Quoted<WorkRow>()} (queue, partition, status, priority, data, data_codec, attempts, max_attempts, visible_at, fence, dedupe_key, cancel_requested)
-                VALUES (@queue, @partition, {WorkStatus.Ready:D}, @priority, @data, @codec, 0, @max, @visible, 0, @dedupe, false)
-                ON CONFLICT (queue, partition, dedupe_key) WHERE dedupe_key IS NOT NULL AND status IN ({WorkStatus.Ready:D}, {WorkStatus.Leased:D})
-                DO SELECT RETURNING WITH (OLD AS o) id AS "{nameof(Enqueued.Id)}", (o.id IS NULL) AS "{nameof(Enqueued.Created)}"
-                """,
-                env.Token,
-                new DataParameter(nameof(queue), queue),
-                new DataParameter(nameof(partition), partition),
-                new DataParameter(nameof(priority), priority),
-                new DataParameter(nameof(data), data.Bytes.ToArray()),
-                new DataParameter("codec", data.Kind.Key),
-                new DataParameter("max", maxAttempts),
-                new DataParameter("visible", held.At + delay.IfNone(NodaTime.Duration.Zero), DataType.DateTimeOffset),
-                new DataParameter("dedupe", dedupeKey.ValueUnsafe(), DataType.NVarChar)))
-            .Bind(static rows => IO.lift(() => toSeq(rows).Head
-                .Map(static row => new WriteOutcome<WorkId>(WorkId.Create(row.Id), !row.Created))
-                .ToFin(Fault.Of(DataReason.Unavailable, typeof(WorkRow))))));
+        => Statement(PostgresRole.Pooled, held =>
+            from id in IO.lift(() => WorkId.From(Guid.CreateVersion7(held.At.ToDateTimeOffset())))
+            from queued in Inserted<WorkRow, Guid>(
+                held,
+                new WorkRow(id, queue, partition, WorkStatus.Ready, priority, data.Bytes.ToArray(), data.Kind, maxAttempts,
+                    held.At + delay.IfNone(NodaTime.Duration.Zero), dedupeKey.ValueUnsafe()),
+                [nameof(WorkRow.Queue), nameof(WorkRow.Partition), nameof(WorkRow.DedupeKey)],
+                static _ => $"WHERE {PostgresSchema.Deduplicated} DO SELECT",
+                "id")
+            from outcome in IO.lift(WorkId.From(queued[0]).Map(found => new WriteOutcome<WorkId>(found, Deduplicated: found != id)))
+            select outcome);
 
     protected override Fin<IO<IO<Option<Lease<EncodedBytes, EncodedBytes>>>>> Lease(string queue, WorkerId worker, NodaTime.Duration lease, Option<string> partition)
-        => Leased(PostgresRole.Pooled, held => IO.liftAsync(env => held.Rows.QueryToArrayAsync<WorkRow>(
-                $"""
-                WITH spent AS (
-                    UPDATE {Sources.Quoted<WorkRow>()} SET status = {WorkStatus.DeadLettered:D}, fence = fence + 1, {Released}
-                    WHERE id IN (
-                        SELECT id FROM {Sources.Quoted<WorkRow>()}
-                        WHERE {Scoped} AND status = {WorkStatus.Leased:D} AND lease_until <= @now AND attempts >= max_attempts
-                        FOR UPDATE SKIP LOCKED)),
-                ready AS (
-                    SELECT id, priority, visible_at AS since FROM {Sources.Quoted<WorkRow>()}
-                    WHERE {Scoped} AND status = {WorkStatus.Ready:D} AND visible_at <= @now
-                    ORDER BY priority DESC, visible_at, id
-                    LIMIT 1 FOR UPDATE SKIP LOCKED),
-                lapsed AS (
-                    SELECT id, priority, lease_until AS since FROM {Sources.Quoted<WorkRow>()}
-                    WHERE {Scoped} AND status = {WorkStatus.Leased:D} AND lease_until <= @now AND attempts < max_attempts
-                    ORDER BY lease_until, id
-                    LIMIT 1 FOR UPDATE SKIP LOCKED),
-                picked AS (SELECT id FROM (SELECT * FROM ready UNION ALL SELECT * FROM lapsed) AS candidate ORDER BY priority DESC, since, id LIMIT 1)
-                UPDATE {Sources.Quoted<WorkRow>()} AS held SET
-                    status = {WorkStatus.Leased:D},
-                    attempts = held.attempts + 1,
-                    fence = held.fence + 1,
-                    token = uuidv7(),
-                    lease_until = @until,
-                    owner_host = @host,
-                    owner_pid = @process,
-                    owner_start = @start,
-                    heartbeat_at = @now
-                FROM picked WHERE held.id = picked.id
-                RETURNING held.*
-                """,
-                env.Token,
-                new DataParameter(nameof(queue), queue),
-                new DataParameter(nameof(partition), partition.ValueUnsafe(), DataType.NVarChar),
-                new DataParameter("now", held.At, DataType.DateTimeOffset),
-                new DataParameter("until", held.At + lease, DataType.DateTimeOffset),
-                new DataParameter("host", worker.Host),
-                new DataParameter("process", worker.ProcessId),
-                new DataParameter("start", worker.ProcessStart, DataType.DateTimeOffset)))
-            .Bind(static rows => IO.lift(() => toSeq(rows).Head.Traverse(static row => row.Leased).As())));
+        => Statement(PostgresRole.Pooled, held =>
+            from token in IO.lift(Guid () => Guid.CreateVersion7(held.At.ToDateTimeOffset()))
+            let due = partition.Fold(Work(held, queue).Where(row => row.VisibleAt <= held.At), static (rows, stated) => rows.Where(row => row.Partition == stated))
+            from lapsed in IO.liftAsync(env => Reopened(Unlocked(held, due.Where(static row => row.Status == WorkStatus.Leased)), held.At).UpdateAsync(env.Token))
+            let next = due
+                .Where(static row => row.Status == WorkStatus.Ready)
+                .OrderByDescending(static row => row.Priority)
+                .ThenBy(static row => row.VisibleAt)
+                .ThenBy(static row => row.Id)
+                .Take(1)
+            from leased in IO.liftVAsync(env => Unlocked(held, next)
+                .Set(static row => row.Status, WorkStatus.Leased)
+                .Set(static row => row.Attempts, static row => row.Attempts + 1)
+                .Set(static row => row.Fence, static row => row.Fence + 1)
+                .Set(static row => row.Holder, new WorkHolder(token, worker))
+                .Set(static row => row.VisibleAt, held.At + lease)
+                .Set(static row => row.HeartbeatAt, held.At)
+                .UpdateWithOutputAsync(static (_, row) => row)
+                .ToArrayAsync(env.Token))
+            select toSeq(leased).Head.Map(row => new Lease<EncodedBytes, EncodedBytes>(row.Queue, row.Id, row.Partition, new DeliveryToken(row.Fence, token),
+                new EncodedBytes(row.DataCodec, row.Data), row.Resume, row.Attempts, row.VisibleAt)));
 
     protected override Fin<IO<IO<LeaseOutcome>>> UpdateLease(string queue, WorkId id, DeliveryToken token, LeaseAction action)
-        => Leased(PostgresRole.Pooled, held => {
-            (short? Status, Instant? Until, Instant? Visible, byte[]? State, string? Codec, string? Detail) lowered = Lowered(action, held.At);
+        => Statement(PostgresRole.Pooled, held => {
+            (WorkStatus? status, Instant? visible, EncodedBytes? state, string? detail) = action switch {
+                LeaseAction.Renew { Extension: var extension } => (default(WorkStatus?), held.At + extension, default(EncodedBytes), default(string)),
+                LeaseAction.Checkpoint { State: var stated } => (null, default(Instant?), stated, null),
+                LeaseAction.Finish { Outcome: WorkOutcome.Complete } => (WorkStatus.Completed, null, null, null),
+                LeaseAction.Finish { Outcome: WorkOutcome.Retry { Delay: var delay, Detail: var why } } => (WorkStatus.Ready, held.At + delay, null, why.ValueUnsafe()),
+                LeaseAction.Finish { Outcome: WorkOutcome.DeadLetter { Detail: var why } } => (WorkStatus.DeadLettered, null, null, why),
+                LeaseAction.Finish { Outcome: WorkOutcome.Cancel } => (WorkStatus.Cancelled, null, null, null),
+            };
+            string work = $"{PostgresSources.Named(Mapping.GetEntityDescriptor(typeof(WorkRow)))}";
             return IO.liftAsync(env => held.Rows.ExecuteAsync<int>(
-                $"""
-                WITH held AS (SELECT * FROM {Sources.Quoted<WorkRow>()} WHERE queue = @queue AND id = @id FOR UPDATE SKIP LOCKED),
-                judged AS (
-                    SELECT CASE
-                        WHEN NOT EXISTS (SELECT 1 FROM {Sources.Quoted<WorkRow>()} WHERE queue = @queue AND id = @id) THEN {LeaseOutcome.Lost:D}
-                        WHEN held.id IS NULL THEN {LeaseOutcome.Busy:D}
-                        WHEN held.status = {WorkStatus.Cancelled:D} OR held.cancel_requested THEN {LeaseOutcome.Cancelled:D}
-                        WHEN held.status <> {WorkStatus.Leased:D} OR held.fence <> @fence OR held.token <> @token OR held.lease_until <= @now THEN {LeaseOutcome.Lost:D}
-                        ELSE {LeaseOutcome.Applied:D} END AS outcome
-                    FROM (SELECT 1) AS one LEFT JOIN held ON true),
-                verdict AS (SELECT outcome, (outcome = {LeaseOutcome.Cancelled:D} OR @status::smallint IS NOT NULL) AS released FROM judged),
-                applied AS (
-                    UPDATE {Sources.Quoted<WorkRow>()} AS work SET
-                        status = CASE
-                            WHEN verdict.outcome = {LeaseOutcome.Cancelled:D} THEN {WorkStatus.Cancelled:D}
-                            WHEN @status::smallint = {WorkStatus.Ready:D} AND work.attempts >= work.max_attempts THEN {WorkStatus.DeadLettered:D}
-                            ELSE COALESCE(@status::smallint, work.status) END,
-                        visible_at = COALESCE(@visible::timestamptz, work.visible_at),
-                        lease_until = CASE WHEN verdict.released THEN NULL ELSE COALESCE(@until::timestamptz, work.lease_until) END,
-                        token = CASE WHEN verdict.released THEN NULL ELSE work.token END,
-                        owner_host = CASE WHEN verdict.released THEN NULL ELSE work.owner_host END,
-                        owner_pid = CASE WHEN verdict.released THEN NULL ELSE work.owner_pid END,
-                        owner_start = CASE WHEN verdict.released THEN NULL ELSE work.owner_start END,
-                        heartbeat_at = @now,
-                        checkpoint = COALESCE(@state::bytea, work.checkpoint),
-                        checkpoint_codec = COALESCE(@codec::text, work.checkpoint_codec),
-                        detail = COALESCE(@detail::text, work.detail)
-                    FROM verdict
-                    WHERE work.queue = @queue AND work.id = @id AND verdict.outcome IN ({LeaseOutcome.Applied:D}, {LeaseOutcome.Cancelled:D}))
-                SELECT outcome FROM verdict
-                """,
-                env.Token,
-                new DataParameter(nameof(queue), queue),
-                new DataParameter(nameof(id), id.To()),
-                new DataParameter("fence", token.Fence),
-                new DataParameter(nameof(token), token.Token),
-                new DataParameter("now", held.At, DataType.DateTimeOffset),
-                new DataParameter("status", lowered.Status, DataType.Int16),
-                new DataParameter("until", lowered.Until, DataType.DateTimeOffset),
-                new DataParameter("visible", lowered.Visible, DataType.DateTimeOffset),
-                new DataParameter("state", lowered.State, DataType.VarBinary),
-                new DataParameter("codec", lowered.Codec, DataType.NVarChar),
-                new DataParameter("detail", lowered.Detail, DataType.NVarChar)))
+                    $"""
+                    /* {nameof(UpdateLease)} */
+                    WITH held AS (SELECT * FROM {work} WHERE queue = @queue AND id = @id FOR UPDATE SKIP LOCKED),
+                    judged AS (
+                        SELECT CASE
+                            WHEN held.id IS NULL AND EXISTS (SELECT 1 FROM {work} WHERE queue = @queue AND id = @id) THEN {LeaseOutcome.Busy:D}
+                            WHEN held.id IS NULL OR held.fence <> @fence THEN {LeaseOutcome.Lost:D}
+                            WHEN held.status = {WorkStatus.Cancelled:D} THEN {LeaseOutcome.Cancelled:D}
+                            WHEN held.status <> {WorkStatus.Leased:D} OR (held.holder ->> '{nameof(WorkHolder.Token)}')::uuid <> @token THEN {LeaseOutcome.Lost:D}
+                            WHEN held.cancel_requested THEN {LeaseOutcome.Cancelled:D}
+                            WHEN held.visible_at <= @now THEN {LeaseOutcome.Lost:D}
+                            ELSE {LeaseOutcome.Applied:D} END AS outcome
+                        FROM (SELECT 1) AS one LEFT JOIN held ON true),
+                    applied AS (
+                        UPDATE {work} AS work SET
+                            status = CASE
+                                WHEN outcome = {LeaseOutcome.Cancelled:D} THEN {WorkStatus.Cancelled:D}
+                                WHEN @status = {WorkStatus.Ready:D} AND attempts >= max_attempts THEN {WorkStatus.DeadLettered:D}
+                                ELSE COALESCE(@status, status) END,
+                            holder = CASE WHEN outcome = {LeaseOutcome.Applied:D} AND @status IS NULL THEN holder END,
+                            visible_at = COALESCE(@visible, visible_at),
+                            heartbeat_at = @now,
+                            checkpoint = COALESCE(@state, checkpoint),
+                            checkpoint_codec = COALESCE(@codec, checkpoint_codec),
+                            detail = COALESCE(@detail, detail)
+                        FROM judged
+                        WHERE queue = @queue AND id = @id AND status = {WorkStatus.Leased:D} AND outcome IN ({LeaseOutcome.Applied:D}, {LeaseOutcome.Cancelled:D}))
+                    SELECT outcome FROM judged
+                    """,
+                    new {
+                        queue,
+                        id = id.To(),
+                        token.Fence,
+                        token.Token,
+                        now = held.At,
+                        status = (int?)status,
+                        visible,
+                        state = state?.Bytes.ToArray(),
+                        codec = state?.Kind.Key,
+                        detail,
+                    },
+                    env.Token))
                 .Map(static outcome => (LeaseOutcome)outcome);
         });
 
     protected override Fin<IO<IO<bool>>> Release(string queue, WorkId id, ReleaseAction action)
-        => Leased(PostgresRole.Pooled, held => IO.liftAsync(env => held.Rows.QueryToArrayAsync<Guid>(
-                action switch {
-                    ReleaseAction.Cancel => $"""
-                        UPDATE {Sources.Quoted<WorkRow>()}
-                        SET status = CASE status WHEN {WorkStatus.Ready:D} THEN {WorkStatus.Cancelled:D} ELSE status END, cancel_requested = cancel_requested OR status = {WorkStatus.Leased:D}
-                        WHERE queue = @queue AND id = @id AND status IN ({WorkStatus.Ready:D}, {WorkStatus.Leased:D})
-                        RETURNING id
-                        """,
-                    ReleaseAction.Requeue => $"""
-                        UPDATE {Sources.Quoted<WorkRow>()}
-                        SET status = {WorkStatus.Ready:D}, attempts = 0, visible_at = @at, cancel_requested = false
-                        WHERE queue = @queue AND id = @id AND status IN ({WorkStatus.Completed:D}, {WorkStatus.DeadLettered:D}, {WorkStatus.Cancelled:D})
-                        RETURNING id
-                        """,
-                    ReleaseAction.Reclaim => $"""
-                        UPDATE {Sources.Quoted<WorkRow>()}
-                        SET status = {WorkStatus.Ready:D}, fence = fence + 1, {Released}, visible_at = @now
-                        WHERE queue = @queue AND id = @id AND status = {WorkStatus.Leased:D} AND (@at::timestamptz IS NULL OR lease_until <= @now OR heartbeat_at <= @at)
-                        RETURNING id
-                        """,
-                },
-                env.Token,
-                new DataParameter(nameof(queue), queue),
-                new DataParameter(nameof(id), id.To()),
-                new DataParameter("now", held.At, DataType.DateTimeOffset),
-                new DataParameter(
-                    "at",
-                    action switch {
-                        ReleaseAction.Cancel => default(Instant?),
-                        ReleaseAction.Requeue { Delay: var delay } => held.At + delay.IfNone(NodaTime.Duration.Zero),
-                        ReleaseAction.Reclaim { StaleAfter: var staleAfter } => staleAfter.Map(span => held.At - span).ToNullable(),
-                    },
-                    DataType.DateTimeOffset)))
-            .Map(static changed => changed.Length > 0));
+        => Statement(PostgresRole.Pooled, held => IO
+            .liftAsync(env => (action switch {
+                ReleaseAction.Cancel => Work(held, queue, Some(id))
+                    .Where(static row => row.Status == WorkStatus.Ready || row.Status == WorkStatus.Leased)
+                    .Set(static row => row.CancelRequested, static row => row.Status == WorkStatus.Leased)
+                    .Set(static row => row.Status, static row => row.Status == WorkStatus.Ready ? WorkStatus.Cancelled : row.Status),
+                ReleaseAction.Requeue { Delay: var delay } => Work(held, queue, Some(id))
+                    .Where(static row => row.Status != WorkStatus.Ready && row.Status != WorkStatus.Leased)
+                    .Set(static row => row.CancelRequested, value: false)
+                    .Set(static row => row.Status, WorkStatus.Ready)
+                    .Set(static row => row.Attempts, 0)
+                    .Set(static row => row.VisibleAt, held.At + delay.IfNone(NodaTime.Duration.Zero)),
+                ReleaseAction.Reclaim { StaleAfter: var staleAfter } => Reopened(
+                    staleAfter.Map(span => held.At - span).Fold(
+                        Work(held, queue, Some(id)).Where(static row => row.Status == WorkStatus.Leased),
+                        (rows, silent) => rows.Where(row => row.VisibleAt <= held.At || row.HeartbeatAt <= silent)),
+                    held.At),
+            }).UpdateAsync(env.Token))
+            .Map(static count => count > 0));
 
     protected override Fin<IO<IO<Seq<WorkItem<EncodedBytes, EncodedBytes>>>>> Inspect(string queue, Option<WorkId> id, Option<WorkStatus> status,
         Option<NodaTime.Duration> staleAfter)
-        => Leased(PostgresRole.Read, held => IO.liftAsync(env => staleAfter
+        => Statement(PostgresRole.Read, held => IO
+            .liftAsync(env => staleAfter
+                .Map(span => held.At - span)
                 .Fold(
-                    status.Fold(
-                        id.Fold(held.Rows.GetTable<WorkRow>().Where(row => row.Queue == queue), static (rows, stated) => rows.Where(row => row.Id == stated.To())),
-                        static (rows, stated) => rows.Where(row => row.Status == (short)stated)),
-                    (rows, span) => rows.Where(row => row.HeartbeatAt <= held.At - span))
+                    status.Fold(Work(held, queue, id), static (rows, stated) => rows.Where(row => row.Status == stated)),
+                    static (rows, silent) => rows.Where(row => row.HeartbeatAt <= silent))
                 .OrderBy(static row => row.Id)
                 .ToArrayAsync(env.Token))
-            .Bind(static rows => IO.lift(() => toSeq(rows).Traverse(static row => row.Item).As())));
+            .Map(static rows => toSeq(rows).Map(static row => new WorkItem<EncodedBytes, EncodedBytes>(row.Id, row.Partition, row.Status, new EncodedBytes(row.DataCodec, row.Data),
+                row.Resume, Optional(row.Holder).Map(static holder => holder.Worker), Optional(row.HeartbeatAt), row.Attempts, row.MaxAttempts))));
 
-    private static (short? Status, Instant? Until, Instant? Visible, byte[]? State, string? Codec, string? Detail) Lowered(LeaseAction action, Instant at)
-        => action switch {
-            LeaseAction.Renew { Extension: var extension } => (null, at + extension, null, null, null, null),
-            LeaseAction.Checkpoint { State: var state } => (null, null, null, state.Bytes.ToArray(), state.Kind.Key, null),
-            LeaseAction.Finish { Outcome: WorkOutcome.Complete } => ((short)WorkStatus.Completed, null, null, null, null, null),
-            LeaseAction.Finish { Outcome: WorkOutcome.Retry { Delay: var delay, Detail: var detail } } => ((short)WorkStatus.Ready, null, at + delay, null, null, detail.ValueUnsafe()),
-            LeaseAction.Finish { Outcome: WorkOutcome.DeadLetter { Detail: var detail } } => ((short)WorkStatus.DeadLettered, null, null, null, null, detail),
-            LeaseAction.Finish { Outcome: WorkOutcome.Cancel } => ((short)WorkStatus.Cancelled, null, null, null, null, null),
-        };
+    private static IUpdatable<WorkRow> Reopened(IQueryable<WorkRow> leased, Instant at)
+        => leased
+            .Set(static row => row.Status, static row => row.CancelRequested ? WorkStatus.Cancelled : row.Attempts < row.MaxAttempts ? WorkStatus.Ready : WorkStatus.DeadLettered)
+            .Set(static row => row.Holder, default(WorkHolder))
+            .Set(static row => row.VisibleAt, at)
+            .Set(static row => row.Fence, static row => row.Fence + 1);
+
+    private static IQueryable<WorkRow> Unlocked(PostgresLease held, IQueryable<WorkRow> rows) {
+        IQueryable<WorkId> free = rows.AsPostgreSQL().ForUpdateSkipLockedHint().Select(static row => row.Id).AsCte();
+        return held.Table<WorkRow>(nameof(Lease)).Where(row => free.Contains(row.Id));
+    }
+
+    private static IQueryable<WorkRow> Work(PostgresLease held, string queue, Option<WorkId> id = default, [CallerMemberName] string operation = "")
+        => id.Fold(held.Table<WorkRow>(operation).Where(row => row.Queue == queue), static (rows, stated) => rows.Where(row => row.Id == stated));
 
     // --- [SEARCH]
 
-    protected override Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit) => PostgresSearch.Query(this, mode, filter, limit);
+    protected override Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
+        => PostgresSearch.Query(Sources, mode, filter, limit).Bind(body => Transacted(PostgresRole.Read, held => body(held.Rows)));
 
-    protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>() => PostgresSearch.Rebuild<TRow>(this);
+    protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>() => PostgresSearch.Rebuild<TRow>(Sources).Bind(Locked);
 
     // --- [NOTICES]
 
     protected override Fin<IO<IO<Source<ChangeNotice>>>> Watch(string channel, Option<string> prefix)
-        => Fault.Unless(lease.IsNone, DataReason.Unsupported, (Engine: GetType(), Channel: channel)).Map(_ => IO.pure(IO.pure(Source.lift(NoticesAsync(channel, prefix)))));
+        => Admitted(PostgresRole.Direct, ambient.Map(static held => held.Scope)).Map(_ => IO.pure(IO.pure(Sources.Notices.Heard(channel, prefix))));
 
     protected override Fin<IO<IO<Option<long>>>> Publish(string channel, string message)
-        => Leased(PostgresRole.Pooled, held => IO
-            .liftAsync(env => held.Rows.ExecuteAsync("SELECT pg_notify(@channel, @message)", env.Token, new DataParameter(nameof(channel), PostgresSources.Channeled(channel)), new DataParameter(nameof(message), message)))
+        => Statement(PostgresRole.Pooled, held => IO
+            .liftAsync(env => held.Rows.ExecuteAsync(
+                "SELECT pg_notify(@channel, @payload)",
+                new { channel = PostgresSources.Published(Sources.Address), payload = PostgresListener.Written(channel, message) },
+                env.Token))
             .Map(static _ => Option<long>.None));
-
-    private async IAsyncEnumerable<ChangeNotice> NoticesAsync(string channel, Option<string> prefix, [EnumeratorCancellation] CancellationToken token = default) {
-        Channel<ChangeNotice> notices = Channel.CreateUnbounded<ChangeNotice>();
-        using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token);
-        using EnvIO env = EnvIO.New(token: stop.Token);
-        Task listening = Listening(channel, notices.Writer).RunAsync(env).AsTask();
-        try {
-            await foreach (ChangeNotice notice in notices.Reader.ReadAllAsync(token).ConfigureAwait(false)) {
-                if (NoticePayload.Passes(notice, prefix)) {
-                    yield return notice;
-                }
-            }
-        } finally {
-            await stop.CancelAsync().ConfigureAwait(false);
-            await listening.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-        }
-    }
-
-    private IO<Unit> Listening(string channel, ChannelWriter<ChangeNotice> notices)
-        => (from connection in useAsync(IO.liftVAsync(env => Sources.Direct.OpenConnectionAsync(env.Token)))
-            from heard in IO.lift(() => {
-                connection.Notification += (_, notice) => notices.TryWrite(NoticePayload.Decoded(channel, notice.Payload, Now.Run()));
-                return unit;
-            })
-            from listened in Executed(connection, $"LISTEN {PostgresSources.Quote(PostgresSources.Channeled(channel))}")
-            from waited in IO.liftAsync(env => connection.WaitAsync(env.Token).ToUnit()).Repeat(Schedule.Forever)
-            select unit)
-            .Bracket()
-            .IfFail(error => IO
-                .lift(() => error.Is(Errors.Cancelled) || notices.TryWrite(new ChangeNotice(channel, string.Empty, ChangeKind.Invalidated, None, Now.Run())))
-                .Bind(_ => IO.fail<Unit>(Faulted(error))))
-            .RetryWhile(Schedule.exponential(TimeSpan.FromMilliseconds(100)) | Schedule.maxDelay(TimeSpan.FromSeconds(30)), static error => !error.Is(Errors.Cancelled));
 
     // --- [FAULTS]
 
+    private static readonly HashMap<string, DataReason> s_states = toHashMap(Seq<(DataReason Reason, Seq<string> States)>(
+            (DataReason.Taken, [PostgresErrorCodes.UniqueViolation]),
+            (DataReason.PreconditionFailed, [PostgresErrorCodes.NotNullViolation, PostgresErrorCodes.RestrictViolation, PostgresErrorCodes.ForeignKeyViolation,
+                PostgresErrorCodes.CheckViolation, PostgresErrorCodes.ExclusionViolation]),
+            (DataReason.Contended, [PostgresErrorCodes.SerializationFailure, PostgresErrorCodes.DeadlockDetected]),
+            (DataReason.TimedOut, [PostgresErrorCodes.QueryCanceled, "25P03", "25P04"]),
+            (DataReason.Unavailable, [PostgresErrorCodes.ReadOnlySqlTransaction]),
+            (DataReason.SchemaBlocked, [PostgresErrorCodes.UndefinedTable, PostgresErrorCodes.UndefinedObject, PostgresErrorCodes.InvalidCatalogName]),
+            (DataReason.AccessDenied, [PostgresErrorCodes.InsufficientPrivilege, PostgresErrorCodes.InvalidAuthorizationSpecification, PostgresErrorCodes.InvalidPassword]),
+            (DataReason.Unsupported, [PostgresErrorCodes.FeatureNotSupported]))
+        .Bind(static row => row.States.Map(state => (state, row.Reason))));
+
     internal static Error Faulted(Error error)
-        => error.Exception
-            .Map(static thrown => thrown is MartenCommandException { InnerException: { } inner } ? inner : thrown)
-            .Bind(thrown => (thrown switch {
-                PostgresException postgres => Some(s_states.Find(postgres.SqlState).IfNone(DataReason.Invalid)),
-                ExistingStreamIdCollisionException => Some(DataReason.Taken),
-                EventStreamUnexpectedMaxEventIdException or DcbConcurrencyException or ConcurrentUpdateException or StreamLockedException => Some(DataReason.Conflict),
-                EventDeserializationFailureException or UnknownEventTypeException => Some(DataReason.Unreadable),
-                NonExistentStreamException => Some(DataReason.NotFound),
-                SchemaMigrationException => Some(DataReason.SchemaBlocked),
-                NpgsqlException { IsTransient: true } or TimeoutException => Some(DataReason.Unavailable),
-                LinqToDBException => Some(DataReason.Invalid),
-                _ => Option<DataReason>.None,
-            }).Map(Error (reason) => Fault.Of(
-                reason,
-                thrown switch {
-                    PostgresException postgres => (postgres.TableName, postgres.ConstraintName),
-                    _ => thrown.GetType(),
-                },
-                inner: error)))
-            .IfNone(error);
+        => error.Is(Errors.TimedOut)
+            ? Fault.Of(DataReason.Unavailable, typeof(PostgresAddress), inner: error)
+            : error.Exception
+                .Map(static thrown => thrown is MartenCommandException { InnerException: { } inner } ? inner : thrown)
+                .Bind(thrown => (thrown switch {
+                    PostgresException server => Some(s_states.Find(server.SqlState).IfNone(server.IsTransient ? DataReason.Unavailable : DataReason.Invalid)),
+                    ExistingStreamIdCollisionException => Some(DataReason.Taken),
+                    EventStreamUnexpectedMaxEventIdException or DcbConcurrencyException or ConcurrentUpdateException or StreamLockedException => Some(DataReason.Conflict),
+                    EventDeserializationFailureException or UnknownEventTypeException => Some(DataReason.Unreadable),
+                    NonExistentStreamException => Some(DataReason.NotFound),
+                    SchemaMigrationException => Some(DataReason.SchemaBlocked),
+                    NpgsqlException { IsTransient: true } => Some(DataReason.Unavailable),
+                    LinqToDBConvertException => Some(DataReason.Corrupt),
+                    LinqToDBException => Some(DataReason.Invalid),
+                    _ => Option<DataReason>.None,
+                }).Map(Error (reason) => Fault.Of(reason, thrown is PostgresException held ? (held.TableName, held.ConstraintName) : thrown.GetType(), inner: error)))
+                .IfNone(error);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
