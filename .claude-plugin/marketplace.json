@@ -15,7 +15,7 @@
         { "name": "dotnet", "source": "./plugins/shared/dotnet" },
         {
             "name": "dreamweave",
-            "source": { "source": "archive", "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.2.0/dreamweave.zip" },
+            "source": { "source": "archive", "url": "https://github.com/bsamiee/Rasm/releases/download/%40rasm/dreamweave%400.2.1/dreamweave.zip" },
             "description": "Claude Code auto-memory: a memory skill, a MEMORY.md index generated with git history, and whole skill text after compaction",
             "author": { "name": "Bardia Samiee" }
         },
