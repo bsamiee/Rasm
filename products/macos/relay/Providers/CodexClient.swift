@@ -26,7 +26,7 @@ actor CodexClient: ProviderClient {
 
     nonisolated static let provider: Provider = .openAI
     private static let signInLimit: Duration = .seconds(300)
-    private static let daemonRestartLimit: Duration = .seconds(330)
+    private static let daemonLimit: Duration = .seconds(330)
 
     var remembered: CodexLogin?
     private nonisolated let activeHome: URL
@@ -102,11 +102,18 @@ actor CodexClient: ProviderClient {
 
     func switchConditionChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [FileEvent.contentChanges(of: activeHome.appending(path: "config.toml"))] }
 
-    func restartServices() async throws(AccountError) {
+    func pausingServices<Value: Sendable>(_ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
         let executable = try await resolveExecutable()
         switch await Result(catching: { () async throws(AccountError) in try await daemon("version", executable: executable, within: .seconds(15)) }) {
-        case .success: try await daemon("restart", executable: executable, within: Self.daemonRestartLimit)
-        case .failure: break
+        case .success:
+            try await daemon("stop", executable: executable, within: Self.daemonLimit)
+            let outcome = await Result { () async throws(AccountError) in try await work() }
+            let started = await withTaskCancellationShield { await Result { () async throws(AccountError) in try await self.daemon("start", executable: executable, within: Self.daemonLimit) } }
+            return switch outcome {
+            case .success(let value): try started.map { _ in value }.get()
+            case .failure(let error): throw error.releasing(started)
+            }
+        case .failure: return try await work()
         }
     }
 
@@ -204,10 +211,9 @@ actor CodexClient: ProviderClient {
     }
 
     private nonisolated func invocation(_ arguments: Arguments, executable: FilePath, home: URL) -> Configuration {
-        let excluded: Set<Environment.Key> = ["OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_ORG_ID", "OPENAI_PROJECT_ID"]
-        return Configuration(
+        Configuration(
             executable: .path(executable), arguments: arguments,
-            environment: .custom(environment.filter { key, _ in !key.rawValue.hasPrefix("CODEX_") && !excluded.contains(key) }).updating(["CODEX_HOME": home.filePath.string]),
+            environment: .custom(environment.filter { key, _ in !["CODEX_", "OPENAI_"].contains(where: key.rawValue.hasPrefix) }).updating(["CODEX_HOME": home.filePath.string]),
             platformOptions: .session(shutDownWithin: .seconds(2)))
     }
 

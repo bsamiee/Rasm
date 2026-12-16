@@ -161,23 +161,6 @@ actor AntigravityClient: ProviderClient {
         ]
     }
 
-    // --- [SWITCHES]
-
-    func desktopClosed(using account: Account) async throws(AccountError) {
-        switch try await read(.active).login {
-        case let current? where current.belongs(to: account): break
-        case .some, nil:
-            try AccountError.catching { try Task.checkCancellation() }
-            let saved = LoginStore.saved(account.id)
-            let entering: AntigravityLogin =
-                switch remembered {
-                case let login? where login.belongs(to: account): login
-                case .some, nil: try await read(saved).login(of: account, in: saved)
-                }
-            try await write(entering, to: .active)
-        }
-    }
-
     // --- [SIGN_IN]
 
     private enum ACPMethod: String, Sendable {

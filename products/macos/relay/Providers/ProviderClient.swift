@@ -100,8 +100,7 @@ protocol ProviderClient: Actor {
 
     func checkSwitch() async throws(AccountError)
     func switchConditionChanges() async -> [any AsyncSequence<Void, any Error> & Sendable]
-    func restartServices() async throws(AccountError)
-    func desktopClosed(using account: Account) async throws(AccountError)
+    func pausingServices<Value: Sendable>(_ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value
     func shutdown() async
 }
 
@@ -115,8 +114,7 @@ extension ProviderClient {
     func reconcile(_: [Account], movedFrom _: URL?) -> Bool { true }
     func checkSwitch() throws(AccountError) {}
     func switchConditionChanges() -> [any AsyncSequence<Void, any Error> & Sendable] { [] }
-    func restartServices() throws(AccountError) {}
-    func desktopClosed(using _: Account) throws(AccountError) {}
+    func pausingServices<Value: Sendable>(_ work: @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value { try await work() }
     func shutdown() {}
 
     // --- [ACTIVE_ACCOUNT]
@@ -180,11 +178,8 @@ extension ProviderClient {
         return login.identity
     }
 
-    func relaunchApplications(using account: Account) async throws(AccountError) -> [RunningApplication] {
-        async let services = Result { () async throws(AccountError) in try await self.restartServices() }
-        let reopened = await Result { () async throws(AccountError) in try await Self.provider.relaunchDesktop { () async throws(AccountError) in try await self.desktopClosed(using: account) } }
-        try await services.get()
-        return try reopened.get()
+    func relaunchApplications<Value: Sendable>(around work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> (value: Value, reopened: [RunningApplication]) {
+        try await Self.provider.relaunchDesktop { () async throws(AccountError) in try await self.pausingServices(work) }
     }
 
     // --- [SIGN_IN]
@@ -218,16 +213,17 @@ extension ProviderClient {
 }
 
 nonisolated extension Provider {
-    func relaunchDesktop(within limit: Duration = .seconds(10), whileClosed work: () async throws(AccountError) -> Void) async throws(AccountError) -> [RunningApplication] {
+    func relaunchDesktop<Value>(
+        within limit: Duration = .seconds(10), whileClosed work: () async throws(AccountError) -> Value
+    ) async throws(AccountError) -> (value: Value, reopened: [RunningApplication]) {
         switch desktopBundleIdentifier {
-        case nil: return []
+        case nil: return (try await work(), [])
         case let identifier?:
-            let closed = await Result { () async throws(ApplicationError) -> (value: Result<Void, AccountError>, reopened: [RunningApplication]) in
+            let closed = await Result { () async throws(ApplicationError) -> (value: Result<Value, AccountError>, reopened: [RunningApplication]) in
                 try await RunningApplication.relaunching(bundleIdentifier: identifier, within: limit) { await Result { () async throws(AccountError) in try await work() } }
             }
             let (outcome, reopened) = try closed.mapError { (error: ApplicationError) -> AccountError in AccountError(error.reason == .refused ? .desktopRunning(self) : .application(error)) }.get()
-            try outcome.get()
-            return reopened
+            return (try outcome.get(), reopened)
         }
     }
 }

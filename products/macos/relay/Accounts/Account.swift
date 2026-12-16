@@ -220,7 +220,7 @@ struct AuthenticationPresentation: Sendable {
             case .unmanagedActiveLogin: "Switch Codex to ChatGPT sign-in first"
             case .keyringStorage: "Set cli_auth_credentials_store = \"file\" to switch accounts"
             case .forcedWorkspace: "Unset forced_chatgpt_workspace_id to switch accounts"
-            case .desktopRunning(let provider): "Quit and reopen the \(provider.tool) app to use this account there"
+            case .desktopRunning(let provider): "Quit the \(provider.tool) app and try again"
             case .cleanup(let operation, _): operation.recoverySuggestion
             default: nil
             }

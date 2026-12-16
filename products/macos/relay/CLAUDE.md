@@ -15,10 +15,12 @@ One store owns every trigger and account state change, views call it and provide
 - Switches, removals, and finished sign-ins cancel their provider's running usage reads before taking a turn and start them again after it
 - Usage reads run outside their provider's turn, so a switch never waits for a canceled read, and a removal waits for its own account's read
 - Active accounts follow each provider's active store, and a switch selects its account once the store holds the login
-- Switches quit and reopen the provider's running desktop app after the store changed, and leave a closed app closed
-- Desktop apps reopen with their restored state, and an app refusing to quit shows as a failure on its card
+- Switches first read the incoming account's usage from its private store, and a read marking it for sign-in stops the switch before any store changes
+- Switches and sign-ins write the active store while the provider's desktop app and daemon are stopped, then start both again
+- Desktop apps closed before a switch stay closed
+- Desktop apps reopen with their restored state, and an app refusing to quit stops the write and shows as a failure on its card
 - Apps that were behind other windows and take the foreground while reopening hand it back to the app in front
-- Switches started during a relaunch cancel it and relaunch once for the last account
+- Switches started during a relaunch cancel it, so the canceled switch reopens the app it closed and the last switch closes it again
 - Account identity is account id with organization id, every identity check compares both
 - Failures needing a new sign-in mark the account for sign-in and its reading stale, every other failure logs and leaves its card connected
 - Accounts marked for sign-in read no usage until their own store holds a matching login that has not expired
@@ -90,7 +92,8 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 - Switches save the active `auth.json` into the outgoing home, then write the incoming file byte for byte
 - Codex refreshes tokens by compare-and-swap on `auth.json`, so a running session keeps its account and never overwrites a switch
 - Running sessions keep their account until they restart: CLI sessions on their next start, IDE extensions on a window reload
-- Shared `codex app-server` daemons restart after a switch only while `daemon version` answers, since `restart` starts an absent one
+- Shared `codex app-server` daemons stop and start around a write only while `daemon version` answers, since `start` starts an absent one
+- Codex refreshes outside its file locks, so a refresh running across a switch would spend the outgoing login's saved refresh token
 - `codex login` and a sign-out revoke the login their home holds at OpenAI, ending every saved copy, so accounts are added and renewed through Relay
 - Usage reads refused with an internal error ask `account/read` to refresh, and no account beside `requiresOpenaiAuth` marks the login as ended
 - Servers restart when their home's `auth.json` changes, as a running server keeps the login it started with
@@ -116,7 +119,7 @@ Relay drives `agy` through one-shot commands, each inactive account under its ow
 - `agy usage` exits 1 with one message both offline and signed out, so `invalid_grant` in `cli.log` alone marks a login as ended
 - `disabled` buckets show no meter, and an epoch reset timestamp means no reset is scheduled
 - Each model group shows one meter: its weekly window, or its five-hour window while that one is exhausted
-- Antigravity's desktop app rewrites the shared login while it runs, so a switch writes the login again between its quit and reopen
+- Antigravity's desktop app rewrites the shared login while it runs, so the switch reads and writes it only after the app quits
 - Removing the active account runs `agy logout`, and an inactive account's removal deletes its home alone
 - Relay sends no request to Google and calls no Antigravity endpoint
 

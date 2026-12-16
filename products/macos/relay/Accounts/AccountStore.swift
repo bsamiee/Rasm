@@ -208,26 +208,26 @@ internal import os
     func activate(_ id: UUID) {
         switch accounts[id: id] {
         case let model? where canActivate(model):
-            let superseded = models(model.provider).compactMap { other in other !== model && other.running?.kind == .activate ? other.running?.task : nil }
-            superseded.forEach { $0.cancel() }
-            launch(.activate, id: id, provider: model.provider, model: model) { [self] _ in
-                let switched = await withUrgentTurn(model.provider, for: model) { turn -> AccountModel? in
-                    do throws(AccountError) {
-                        do throws(AccountError) { try await switchLocked(to: model, turn: turn) } catch where error.cause.reason.is(\.activeAccountChanged) {
-                            await readActiveLocked(turn)
-                            try await switchLocked(to: model, turn: turn)
+            models(model.provider).filter { other in other !== model && other.running?.kind == .activate }.forEach { other in other.running?.task.cancel() }
+            launch(.activate, id: id, provider: model.provider, model: model) { [self] token in
+                await readUsage(model, token: token)
+                switch model.signIn {
+                case nil where !Task.isCancelled:
+                    await withUrgentTurn(model.provider, for: model) { turn in
+                        do throws(AccountError) {
+                            try AccountError.catching { try Task.checkCancellation() }
+                            try await relaunching(turn) { () async throws(AccountError) in
+                                do throws(AccountError) { try await self.switchLocked(to: model, turn: turn) } catch where error.cause.reason.is(\.activeAccountChanged) {
+                                    await self.readActiveLocked(turn)
+                                    try await self.switchLocked(to: model, turn: turn)
+                                }
+                            }
+                        } catch {
+                            record(error, of: .activate, for: model)
+                            await withTaskCancellationShield { await readActiveLocked(turn) }
                         }
-                        return model
-                    } catch {
-                        record(error, of: .activate, for: model)
-                        await withTaskCancellationShield { await readActiveLocked(turn) }
-                        return nil
                     }
-                }.flatMap(\.self)
-                await superseded.async.forEach { task in await task.value }
-                switch switched {
-                case let model? where !Task.isCancelled: await relaunchApplications(using: model)
-                default: break
+                case .some, nil: break
                 }
             }
         default: break
@@ -243,12 +243,12 @@ internal import os
         logger.notice("switched account", metadata: model.account.metadata())
     }
 
-    private func relaunchApplications(using model: AccountModel) async {
-        do throws(AccountError) {
-            try await client(for: model.provider).relaunchApplications(using: model.account).forEach { application in
-                logger.notice("reopened application", metadata: model.account.metadata(["application": "\(application.bundleIdentifier ?? "", privacy: .public)"]))
-            }
-        } catch { record(error, of: .activate, for: model) }
+    @discardableResult private func relaunching<Value: Sendable>(_ turn: ProviderTurn, _ work: @escaping @Sendable () async throws(AccountError) -> Value) async throws(AccountError) -> Value {
+        let (value, reopened) = try await turn.client.relaunchApplications(around: work)
+        reopened.forEach { application in
+            logger.notice("reopened application", metadata: ["provider": "\(turn.provider.name, privacy: .public)", "application": "\(application.bundleIdentifier ?? "", privacy: .public)"])
+        }
+        return value
     }
 
     func remove(_ id: UUID) {
@@ -318,7 +318,15 @@ internal import os
                 let identity = try await client(for: provider).signIn(id: storeID, as: existing?.identity)
                 let connected = await withUrgentTurn(provider, for: existing) { turn in
                     await readActiveLocked(turn)
-                    return await Result { () async throws(AccountError) in try await connectLocked(identity, id: storeID, existing: existing, turn: turn) }
+                    let connect = { @Sendable () async throws(AccountError) -> AccountModel? in try await self.connectLocked(identity, id: storeID, existing: existing, turn: turn) }
+                    let entersActive =
+                        active(provider) == nil || (existing ?? matching(identity, provider: provider)).map { target in target.isActive && target.identity.isSameAccount(as: identity) } == true
+                    return await Result { () async throws(AccountError) in
+                        switch entersActive {
+                        case true: try await relaunching(turn, connect)
+                        case false: try await connect()
+                        }
+                    }
                 }
                 switch connected {
                 case let connected?: return try connected.get()
@@ -332,10 +340,6 @@ internal import os
                 switch existing {
                 case nil: launchUsage(model)
                 case .some: break
-                }
-                switch active(provider) {
-                case let current? where current === model: await relaunchApplications(using: model)
-                default: break
                 }
             case .success(nil): break
             case .failure(let error) where error.isCancellation || Task.isCancelled:
