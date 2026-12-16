@@ -135,6 +135,21 @@ extension ApplicationSession {
         }
     }
 
+    func requireReachable(control: Int?, window: CGWindowID?) throws(AutomationError) {
+        let containers = open
+        let holder: Container? = control.flatMap { ref in handleStore.controls[ref]?.container }.flatMap { ref in containers[ref] }
+        let lineage: Set<Int> = holder.map { start in Set(Swift.sequence(first: start.ref) { ref in containers[ref]?.parent.flatMap { parent in parent == ref ? nil : parent } }) } ?? []
+        let aimed: CGWindowID? = window ?? holder?.window
+        let blocking: Container? = containers.values.first { held in
+            holder?.kind != .menu && held.modal && !held.closed && !lineage.contains(held.ref) && held.window != aimed
+                && (held.parent.flatMap { parent in containers[parent]?.window }.map { owner in owner == aimed } ?? true)
+        }
+        switch blocking {
+        case let modal?: throw .init(.covered(by: modal.title ?? modal.kind.rawValue))
+        case nil: ()
+        }
+    }
+
     func placements() -> [Int: CGWindowID] { Dictionary(uniqueKeysWithValues: open.compactMapValues(\.window).map { ref, window in (ref, window) }) }
 
     func pictured(_ control: Int?, in window: CGWindowID?) -> Int? {

@@ -5,7 +5,7 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { Array, Config, Context, Effect, Function, HashMap, HashSet, Match, Number, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple, UndefinedOr } from 'effect';
+import { Array, Config, Context, Effect, Function, HashMap, HashSet, Match, Number, Option, Predicate, Record, Result, Struct, SubscriptionRef, Tuple, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 import { AutomationToolsError } from '#/errors';
@@ -20,7 +20,6 @@ const NUMBERS = new Intl.ListFormat('en');
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Side = GlobalFlag.Setting('longest-side')({ flag: Flag.Int('longest-side').pipe(Flag.withSchema(Capture.LongestSide), Flag.withFallbackConfig(Config.schema(Capture.LongestSide, ['longest', 'side'])), Flag.withDefault(1568), Flag.withDescription('Longest side in pixels of each image a view returns')) });
-const isWatched = Schema.is(Instance.Watched);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -90,12 +89,11 @@ const emitFrames = Effect.fnUntraced(function* ({ instance, state, before }: Pic
     yield* handle.update(FrameStore, HashMap.setMany(placement));
     yield* Effect.forEach(taken, ({ png }) => add(McpSchema.ImageContent.make({ data: png, mimeType: 'image/png' })), { discard: true });
 });
-const isSparseContainer = (held: typeof Element.cases.container.Type) => held.opaque || (held.kind !== 'menuBar' && held.kind !== 'statusItem' && !held.children.some(Element.isAnyOf(['container'])) && Array.countBy(held.children, Element.isAnyOf(['control'])) <= 2);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const View = {
-    run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, annotations = false, text, duration, frames, into }: Tool.Parameters<typeof Tools.viewWithObject>) {
+    run: Effect.fnUntraced(function* ({ of = 'front', id, in: within, annotations = false, text = false, duration, frames, into }: Tool.Parameters<typeof Tools.viewWithObject>) {
         const target = yield* Effect.cached(Target.current);
         const read = yield* target.pipe(Effect.flatMap(InterfaceIndex.read), Effect.cached);
         const labels = Option.toArray(yield* annotations && of !== 'document' && of !== 'object' ? Effect.asSome(read) : Effect.succeedNone)
@@ -105,29 +103,9 @@ const View = {
         const take = Effect.fnUntraced(function* (snapshot: Instance, source: Capture['source']) {
             const [server, side] = yield* Effect.all([AutomationClient, Side]);
             const { instance } = snapshot;
-            const index = yield* InterfaceIndex.lastOf(instance);
-            const hasSparse = (numbers: ReadonlySet<number | undefined>) => Option.exists(index, (held) => InterfaceIndex.list(held).some(({ element }) => element._tag === 'container' && numbers.has(element.window) && isSparseContainer(element)));
-            const needsText = (covers: Predicate.Predicate<ReturnType<typeof windows>[number]>, isSparse: typeof hasSparse = hasSparse) => {
-                const targeted = windows(snapshot.state).filter(covers);
-                return ((isWatched(snapshot) || Option.isSome(index)) && targeted.some(({ container }) => container === undefined)) || isSparse(new Set(targeted.map(Struct.get('number'))));
-            };
             const mode = UndefinedOr.match(duration, {
                 onDefined: (lasting): Capture['mode'] => ({ _tag: 'recording', keyFrameLimit: frames, duration: lasting, ...UndefinedOr.map(into, (movie) => ({ movie })) }),
-                onUndefined: (): Capture['mode'] => ({
-                    _tag: 'still',
-                    annotations: labels,
-                    text:
-                        text ??
-                        Capture.fields.source.match(source, {
-                            windows: ({ numbers }) => needsText(({ number }) => numbers.includes(number)),
-                            region: ({ frame: [[x2, y2], [w2, h2]] }) => needsText(({ presented, frame: [[x1, y1], [w1, h1]] }) => presented && x1 < x2 + w2 && x2 < x1 + w1 && y1 < y2 + h2 && y2 < y1 + h1),
-                            element: ({ ref }) => {
-                                const owner = Option.flatMap(index, (held) => InterfaceIndex.get(held, ref)).pipe(Option.map(({ containers }) => Array.lastNonEmpty(containers)));
-                                const at = Option.flatMapNullishOr(owner, Struct.get('window'));
-                                return needsText(({ number, presented }) => Option.match(at, { onNone: () => presented, onSome: (window) => window === number }), Function.constant(Option.exists(owner, isSparseContainer)));
-                            },
-                        }),
-                }),
+                onUndefined: (): Capture['mode'] => ({ _tag: 'still', annotations: labels, text }),
             });
             const { frames: taken, ...outcome } = yield* server.capture({ instance, source, longestSide: Option.some(side), mode });
             const { state } = Option.getOrElse(Record.get(Instance.byInstance(yield* SubscriptionRef.get(server.running)), instance), () => snapshot);
@@ -148,7 +126,7 @@ const View = {
                 Effect.fnUntraced(function* () {
                     const { held } = yield* Server.Handle.use((handle) => handle.get(Target)).pipe(
                         Effect.filterOrFail(
-                            (found) => Option.isSome(found.held) || (duration === undefined && text !== true),
+                            (found) => Option.isSome(found.held) || (duration === undefined && !text),
                             () => McpSchema.InvalidParams.make({ message: 'of:"all" without a target takes no duration or text' }),
                         ),
                     );

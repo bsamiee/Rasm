@@ -36,8 +36,8 @@ extension ActionStep {
         let frame = under?.frame
         let named = numbers.isEmpty || !Set(numbers).isDisjoint(with: [drawing, under?.drawingWindowID, presenting].compactMap(\.self))
         let shown =
-            (named ? drawing : nil).flatMap { drawing in
-                InstanceState.Window.described(drawing, in: connection).map { row in (number: drawing, owner: row.owner, element: under, host: presenting, frame: frame) }
+            (named ? drawing : nil).flatMap { drawing in InstanceState.Window.described(drawing, in: connection) }.flatMap { row in
+                row.onScreen ? (number: row.number, owner: row.owner, element: under, host: presenting, frame: frame) : nil
             }
             ?? InstanceState.Window.listed(in: connection, of: process, where: { row in row.onScreen && (numbers.isEmpty || numbers.contains(row.number)) && row.frame.contains(point) }).first.map {
                 row in (number: row.number, owner: process, element: under, host: Optional(row.number), frame: frame)

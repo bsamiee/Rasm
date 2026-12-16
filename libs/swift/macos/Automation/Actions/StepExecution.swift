@@ -292,15 +292,20 @@ extension ActionStep {
                 let found = try await session.next(
                     { (change: InstanceEvent.Change) async -> StepOutcome.Evidence? in await session.evidence(of: change, target: target) }, in: events, clock: clock,
                     within: clock.now.duration(to: deadline))
+                let unseen: StepOutcome.Proof =
+                    switch await arrival {
+                    case .success(true): .delivered
+                    case .success(false), .failure: .unanswered
+                    }
                 return switch (found, shot) {
                 case (let evidence?, _): StepOutcome(proof: .change, evidence: evidence)
                 case (nil, let shot?):
                     switch await Result(catching: { () async throws(AutomationError) in try await drawn(shot) }) {
                     case .success(let evidence?): StepOutcome(proof: .change, evidence: evidence)
-                    case .success(nil): StepOutcome(proof: .unanswered)
-                    case .failure(let failure): StepOutcome(proof: .unanswered, tried: [StepOutcome.Attempt(route: kind, failure: failure)])
+                    case .success(nil): StepOutcome(proof: unseen)
+                    case .failure(let failure): StepOutcome(proof: unseen, tried: [StepOutcome.Attempt(route: kind, failure: failure)])
                     }
-                case (nil, nil): StepOutcome(proof: .unanswered)
+                case (nil, nil): StepOutcome(proof: unseen)
                 }
             case .value(let attribute, let before, let after, let masked):
                 let read = { @Sendable () async throws(AutomationError) -> AttributeValue.Scalar? in
@@ -437,6 +442,7 @@ extension ActionStep {
     }
 
     private func targeting(_ ref: Int, on session: ApplicationSession, environment: InputEnvironment<some Clock<Duration>>) async throws(AutomationError) -> ReadyStep {
+        try await session.requireReachable(control: ref, window: nil)
         let pending = await Result { () async throws(AutomationError) in try await session.plan(self, on: ref, presented: false, policy: environment.policy) }
         let (through, opening): ([Int], NSAccessibility.Action?) =
             switch pending {
@@ -484,7 +490,8 @@ extension ActionStep {
             }
         ).map { reached throws(AutomationError) in try reached.get() }
         let samples = reached.map(\.sample)
-        let numbers = windows + reached.compactMap(\.window)
+        let shown = { (number: CGWindowID) -> Bool in InstanceState.Window.described(number, in: session.connection)?.onScreen == true }
+        let numbers = (windows + reached.compactMap(\.window)).filter(shown)
         let landing = try samples.first.flatMap { start throws(AutomationError) in
             try Self.window(holding: start, of: process, among: numbers, windowRecords: windowRecords, connection: session.connection, policy: policy)
         }
@@ -501,7 +508,7 @@ extension ActionStep {
             case .key, .text, .modifiers:
                 switch Result(catching: { () throws(AutomationError) in
                     let application = AXUIElementCreateApplication(process)
-                    return try (application.elements(.focusedWindow).first?.drawingWindowID, application.elements(.focusedUIElement).first?.actualProcess)
+                    return try (application.elements(.focusedWindow).first?.drawingWindowID.flatMap { number in shown(number) ? number : nil }, application.elements(.focusedUIElement).first?.actualProcess)
                 }) {
                 case .success(let focus): focus
                 case .failure(let failure) where failure.reason.is(\.unanswered) || failure.reason.is(\.unansweredMayHaveRun): (nil, nil)
@@ -511,6 +518,10 @@ extension ActionStep {
             }
         let window = scrolled.window ?? landing?.number ?? numbers.first ?? focus?.window
         let route = focus.map { focus in InputRoute.process(receiver: focus.receiver) } ?? window.map(InputRoute.window(number:))
+        switch contact {
+        case .button, .wheel: try await session.requireReachable(control: aimed, window: window)
+        case .hover, .key, .text, .modifiers: ()
+        }
         let fronted = try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess)
         let served = landing.map { landing in landing.owner != process && landing.element != nil } ?? false
         let plain =

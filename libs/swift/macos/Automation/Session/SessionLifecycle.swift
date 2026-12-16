@@ -330,7 +330,7 @@ extension ApplicationSession {
                 }
                 revealing = revealing && !now.hidden && !now.active
                 activation = now
-                switch marked.values.first(where: { names in names.contains(.titleChanged) }) {
+                switch marked.values.first(where: { names in !names.isDisjoint(with: windowNamingNotifications.union(passiveSessionNotifications)) }) {
                 case .some: windowUpdates.continuation.yield()
                 case nil: ()
                 }

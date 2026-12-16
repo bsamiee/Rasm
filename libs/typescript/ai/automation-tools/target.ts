@@ -280,7 +280,7 @@ const Target = Object.assign(Key, {
         const live = isWatched(aimed.seen)
             ? aimed.seen
             : yield* Option.match(yield* Effect.serviceOption(Watches), {
-                  onSome: (watched) => watched(aimed.seen.instance),
+                  onSome: (watched) => Effect.map(watched(aimed.seen.instance), (reply) => ({ ...reply, state: aimed.seen.state })),
                   onNone: () =>
                       SubscriptionRef.changes(running).pipe(
                           Stream.map((latest) => Record.get(Instance.running(latest), aimed.seen.instance)),

@@ -232,10 +232,11 @@ it.effect('parses structured diagnostic lines and preserves invalid JSON or inva
 );
 
 it.effect.each([
-    { count: 2, opaque: false, expected: true },
-    { count: 3, opaque: false, expected: false },
-    { count: 3, opaque: true, expected: true },
-])('automatically reads visible text only in opaque or sparse windows ($count controls, opaque=$opaque)', ({ count, opaque, expected }) =>
+    { count: 2, opaque: false, asked: false },
+    { count: 3, opaque: true, asked: false },
+    { count: 3, opaque: false, asked: true },
+    { count: 2, opaque: true, asked: true },
+])('reads visible text only when asked, in sparse and opaque windows alike ($count controls, opaque=$opaque, asked=$asked)', ({ count, opaque, asked }) =>
     Effect.gen(function* () {
         const captures = yield* Ref.make<readonly Capture['mode'][]>([]);
         const controls = Array.from({ length: count }, (_, index) => control(2 + index, `brush-${index}`, { text: `Brush ${index}` }));
@@ -245,8 +246,8 @@ it.effect.each([
         });
         yield* run(Target.set({ row, instance: live.instance }));
         yield* run(InterfaceIndex.read(target));
-        const { value } = yield* run(View.run({ frames: 6 }));
-        assert.deepStrictEqual(yield* Ref.get(captures), [{ _tag: 'still', annotations: [], text: expected }]);
+        const { value } = yield* run(View.run({ frames: 6, ...(asked && { text: true }) }));
+        assert.deepStrictEqual(yield* Ref.get(captures), [{ _tag: 'still', annotations: [], text: asked }]);
         assert.deepStrictEqual(
             value.captures.map(({ instance, frames }) => [instance, frames.map(Result.map(({ width, height }) => [width, height]))]),
             [[live.instance, [Result.succeed([120, 80])]]],

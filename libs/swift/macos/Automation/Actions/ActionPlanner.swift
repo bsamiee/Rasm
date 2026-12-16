@@ -79,10 +79,10 @@ extension ActionStep {
                 case .source, .process, .window, .focused, .system: nil
                 }
             return switch written {
-            case .success: Planned(window: located, plan: keyed, tried: tried, focusRef: step.action.ref)
+            case .success: Planned(window: located, plan: keyed, tried: tried, focusRef: remote ? nil : step.action.ref)
             case .attributeUnsupported, .notImplemented, nil:
                 switch try click() {
-                case .posting(let route, let clicked, _): Planned(window: located, plan: .posting(route: route, inputs: clicked + typed, readBack: readBack), tried: tried, focusRef: step.action.ref)
+                case .posting(let route, let clicked, _): Planned(window: located, plan: .posting(route: route, inputs: clicked + typed, readBack: readBack), tried: tried, focusRef: remote ? nil : step.action.ref)
                 case .proven, .answered, .opening: throw .init(.refused)
                 }
             case let refused?: throw .init(refused, process: element.process, call: .action)

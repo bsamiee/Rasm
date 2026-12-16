@@ -26,6 +26,7 @@ type Node = ReturnType<typeof trace> & { readonly token: Option.Option<string>; 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const APPLICATION = Element.ReadScope.cases.application.make({});
+const WORD = /[\p{L}\p{Nd}]/v;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -65,18 +66,27 @@ class InterfaceIndex extends Data.Class<{
     static readonly find = (read: InterfaceIndex, { query, kind, among }: { readonly query: string; readonly kind: Option.Option<(typeof Element.cases.control.Type)['kind']>; readonly among: Option.Option<readonly Node[]> }) => {
         const { last, descends } = split(query);
         const kept = Option.getOrElse(among, () => [...walk(read).nodes, ...remember(read).nodes]).filter((each) => descends(each.above) && (Option.isNone(kind) || (each.element._tag === 'control' && Option.contains(kind, each.element.kind))));
-        const ranked = Query.default
-            .index(kept, (each) => [
-                ...Option.toArray(each.name),
-                ...Option.toArray(each.value).flatMap((value) => [value, Predicate.hasProperty(value, 'value') && value.value].filter(Predicate.isString)),
-                ...Match.value(each).pipe(
-                    Match.when({ live: true }, ({ element }) => [...Array.fromNullishOr(element.help), ...Element.matchOrElse(element, { control: ({ labels = [] }) => labels }, Array.empty<string>)]),
-                    Match.when({ element: { _tag: 'control' } }, ({ element }) => [...Option.toArray(element.help), ...Option.getOrElse(element.labels, Array.empty<string>)]),
-                    Match.orElse(Array.empty<string>),
-                ),
-            ])
-            .rank(last);
-        return Array.sortWith(ranked, ({ live }) => live, Order.flip(Order.Boolean));
+        const texts = (each: Node) => [
+            ...Option.toArray(each.name),
+            ...Option.toArray(each.value).flatMap((value) => [value, Predicate.hasProperty(value, 'value') && value.value].filter(Predicate.isString)),
+            ...Match.value(each).pipe(
+                Match.when({ live: true }, ({ element }) => [...Array.fromNullishOr(element.help), ...Element.matchOrElse(element, { control: ({ labels = [] }) => labels }, Array.empty<string>)]),
+                Match.when({ element: { _tag: 'control' } }, ({ element }) => [...Option.toArray(element.help), ...Option.getOrElse(element.labels, Array.empty<string>)]),
+                Match.orElse(Array.empty<string>),
+            ),
+        ];
+        const index = Query.default.index(kept, texts);
+        const ranked = index.rank(last);
+        const folded = last.toLocaleLowerCase();
+        const anchored = new Set(
+            index
+                .matches(last)
+                .filter(({ name, ranges }) => Option.exists(name, (text) => ranges.some(([start]) => !WORD.test(text[start - 1] ?? ''))))
+                .map(Struct.get('item')),
+        );
+        const tiers = [Query.default.containsWords(last), (text: string) => text.toLocaleLowerCase().includes(folded)].map((test) => ranked.filter((each) => texts(each).some(test)));
+        const chosen = Option.getOrElse(Array.findFirst(tiers, Array.isReadonlyArrayNonEmpty), () => ranked.filter((each) => anchored.has(each)));
+        return Array.sortWith(chosen, ({ live }) => live, Order.flip(Order.Boolean));
     };
     static readonly open = (read: InterfaceIndex, wanted: Node): Result.Result<readonly Node[], AutomationError | SearchError> => {
         const links = Array.reverse(

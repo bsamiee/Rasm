@@ -32,7 +32,7 @@ flowchart LR
 
 Startup:
 1. Opening the app from Applications registers launch agent `<bundle identifier>.server` on the port its plugin `.mcp.json` URL names
-2. `launchd` holds the port and starts `Contents/Helpers/server`, the Node server built from the product's `server/main.ts`
+2. `launchd` holds the port and starts `Contents/Helpers/<product> Server`, the Node server built from the product's `server/main.ts`
 3. Node server starts the app executable as a child process with piped stdin
 4. Executable sees a pipe or socket on stdin and serves requests (`AutomationServer.main`) in place of registering the agent again
 
@@ -141,7 +141,7 @@ Claims decide which server drives an application:
 ## [06]-[HANDLES]
 
 Handles keep each agent's state apart:
-- First call without a `handle` gets a new one, and later calls pass it back
+- First call without a `handle` gets a new one, each successful result names it, and later calls pass it back
 - Handles hold the target, the attached applications, interface reads, and waiting notices
 - Server restarts keep the target, the attached applications, and waiting notices, and drop interface reads
 - Attached instances that exit while the server restarts report their exit once it is back

@@ -20,6 +20,7 @@ extension ApplicationSession {
         let container: Container?
         let activation: ActivationState?
         let keeping: Bool
+        let raised: Bool
     }
 
     private enum Move: Sendable {
@@ -94,6 +95,10 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         let process: pid_t = instance.process.pid
         let front: RunningApplication? = try refs.isEmpty ? nil : RunningApplication.front
+        let presentedWindows = { [connection] () -> Set<CGWindowID> in
+            Set(InstanceState.Window.listed(in: connection, of: process) { row in row.onScreen && row.layer < CGWindowLevelForKey(.popUpMenuWindow) }.map(\.number))
+        }
+        let before: Set<CGWindowID>? = front.map { _ in presentedWindows() }
         let (levels, reached) = await reach(refs, by: opening, keeping: keeping, clock: clock)
         let containers: [Container] = levels.compactMap(\.container)
         let value: Result<Value, AutomationError> = await Result { () async throws(AutomationError) -> Value in
@@ -101,9 +106,10 @@ extension ApplicationSession {
             return try await body(containers)
         }
         let kept: Bool = value.is(\.success) && levels.contains(where: \.keeping)
-        let standing: Bool = kept || containers.contains { container in container.kind != .menu }
+        let appeared: Bool = before.map { held in !presentedWindows().isSubset(of: held) } ?? false
+        let standing: Bool = kept || appeared || containers.contains { container in container.kind != .menu }
         let opened: Int? = kept && levels.last?.container?.kind == .menu ? nil : levels.first { level in level.container?.kind == .menu && level.activation != nil }?.container?.ref
-        let back: RunningApplication? = front.flatMap { front in standing || front.process.pid == process ? nil : front }
+        let back: RunningApplication? = front.flatMap { front in standing || front.process.pid == process || !levels.contains(where: \.raised) ? nil : front }
         let closed: Result<Int?, AutomationError> = await withTaskCancellationShield { await Result { () async throws(AutomationError) -> Int? in try await self.cancel(opened, clock: clock) } }
         let restoring: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
             await Result { () async throws(AutomationError) -> ActivationState? in
@@ -153,7 +159,7 @@ extension ApplicationSession {
 
     private func advance(_ move: Move, by opening: NSAccessibility.Action?, keeping: Bool, clock: some Clock<Duration>) async throws(AutomationError) -> [Level] {
         switch move {
-        case .held(let held): [Level(container: held, activation: nil, keeping: true)]
+        case .held(let held): [Level(container: held, activation: nil, keeping: true, raised: false)]
         case .unreachable(let failure): throw failure
         case .step(let ref, let index):
             switch opener(along: handleStore.locators[ref].steps, at: index, by: opening).map({ opener in
@@ -165,7 +171,7 @@ extension ApplicationSession {
                 case .some: []
                 case nil: throw AutomationError(.unansweredMayHaveRun)
                 }
-            case (_, let standing?)?: [Level(container: standing, activation: nil, keeping: false)]
+            case (_, let standing?)?: [Level(container: standing, activation: nil, keeping: false, raised: false)]
             case (let opener, nil)?: [try await popUp(opener.control, by: opener.action, terminal: opener.terminal, keeping: keeping, clock: clock)]
             }
         }
@@ -238,7 +244,7 @@ extension ApplicationSession {
                     }
                 }.get()
             }
-        return Level(container: container, activation: activation, keeping: keeping && terminal && container != nil)
+        return Level(container: container, activation: activation, keeping: keeping && terminal && container != nil, raised: activating != nil)
     }
 
     private func presented(by opener: Control, collapsed: Bool) throws(AutomationError) -> [Container] {

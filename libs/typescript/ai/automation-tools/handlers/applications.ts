@@ -70,13 +70,13 @@ const Applications = {
                 const read = yield* InterfaceIndex.read({ row, live }).pipe(Effect.mapError(AutomationError.normalize), Effect.result);
                 return {
                     target: live.instance,
-                    instances: [live],
+                    instances: [Struct.omit(live, ['usage', 'powerAssertions'])],
                     launched: {
                         ...Option.match(opened.launched, { onNone: () => ({ created: false, failed: [] }), onSome: (launched) => ({ ...Struct.pick(launched, ['created', 'replacedOnDisk', 'failed']), ...Option.match(launched.opened, { onNone: () => ({}), onSome: (reply) => ({ reply }) }) }) }),
                         otherAgents: Option.match(targets, { onNone: () => 0, onSome: (held) => Math.max(0, Array.countBy(held, (each) => each.targets(live.instance)) - 1) }),
                     },
                     ...Option.match(front, { onNone: () => ({}), onSome: (activation) => ({ activation }) }),
-                    ...Result.match(read, { onFailure: (failure) => ({ unread: [failure] }), onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.filter((element) => element._tag === 'container' && element.kind !== 'menuBar' && element.kind !== 'menu') } }) }),
+                    ...Result.match(read, { onFailure: (failure) => ({ unread: [failure] }), onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.flatMap((element) => (element._tag === 'container' && element.kind !== 'menuBar' && element.kind !== 'menu' ? [{ ...element, children: [] }] : [])) } }) }),
                     ...(yield* Target.condition([live.instance])),
                 } satisfies Listed;
             }, Effect.scoped),

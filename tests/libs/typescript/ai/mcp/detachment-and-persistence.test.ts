@@ -124,7 +124,7 @@ describe('detached calls', () => {
                 assert.isDefined(detached, 'the configured deadline passed while the handler remained blocked');
                 const early = yield* yield* Effect.fromNullishOr(detached);
                 const notices = yield* Schema.decodeEffect(Schema.Json.pipe(Schema.fromJsonString, Schema.Array))(Fixtures.lines(early));
-                assert.deepStrictEqual([early.isError === true, notices], [false, [{ early: { call: 2, tool: 'work' } }]]);
+                assert.deepStrictEqual([early.isError === true, notices], [false, [{ early: { call: 2, tool: 'work' }, handle }]]);
                 yield* Deferred.succeed(job.done, 'done');
             }).pipe(Effect.scoped, Effect.withSupervisor(diagnostics));
             assert.deepStrictEqual(yield* FiberDiagnostics.snapshot(diagnostics), []);

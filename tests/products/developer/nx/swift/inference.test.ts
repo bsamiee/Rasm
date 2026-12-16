@@ -349,8 +349,8 @@ describe('ClangTarget, MetalShaderPlugin host tests, and standalone SwiftPM chec
             cmakeCheck: graph.nodes['actual-native']?.data.targets?.['check'],
             bridgeBuildInputs: graph.nodes['Bridge']?.data.targets?.['build']?.inputs?.filter((entry) => entry === '{workspaceRoot}/native/layout/**/*'),
             headers: headerOptions.checks,
-            cppStandards: cppOptions.checks.map((argv) => argv.filter((word) => word.startsWith('-std='))),
-            checks: checkOptions.checks.map((argv) => argv.filter((word) => !word.startsWith('--header-filter='))),
+            cppStandards: (cppOptions.checks ?? []).map((argv) => argv.filter((word) => word.startsWith('-std='))),
+            checks: (checkOptions.checks ?? []).map((argv) => argv.filter((word) => !word.startsWith('--header-filter='))),
             dryRunHasSysroot: logged.length === 4 && logged.every((line) => line.includes(`-isysroot ${sdkPath}`)),
             dryRunHasResourceDir: logged.length === 4 && logged.every((line) => line.includes(`-resource-dir ${resourceDir}`)),
         }).toStrictEqual({

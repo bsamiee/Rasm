@@ -152,7 +152,14 @@ extension Input {
                     0, [], 0, keyRepeat?.interval ?? .zero,
                     try AutomationError.catching(as: AutomationError.Reason.init) { () throws(KeyboardError) in try KeyChord(key, modifiers).strokes(on: layout) }, .zero
                 )
-            case .text(let text): (0, [], 0, keyRepeat?.interval ?? .zero, Stroke.typing(text), timing.textStrokeSpacing)
+            case .text(let text):
+                (
+                    0, [], 0, keyRepeat?.interval ?? .zero,
+                    try Array(
+                        text.map { character throws(AutomationError) -> [Stroke] in
+                            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(KeyboardError) in try KeyChord(.character(character), []).strokes(on: layout) }
+                        }.joined()), timing.textStrokeSpacing
+                )
             case .modifiers: (0, [], 0, pacing, [], .zero)
             }
         let refresh = try framed.map(frame).max() ?? .zero
