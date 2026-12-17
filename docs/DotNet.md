@@ -315,6 +315,7 @@ Rhino host harness:
 
 Other hosts and benchmarks:
 - Metal suite sets `TestHost` `metal` and Eto suite `appkit`, each importing `MacOSHost.props`
+- Eto suite sets `wpf` on Windows, where `WpfHost` runs the Eto WPF application on its own STA thread
 - `MacOSHost.props` builds an app on `osx-arm64` SDK hosts and a lock-free library elsewhere
 - `MacOSTestHost` runs xunit in-process on a worker thread while the main thread pumps the run loop, and fixtures reach AppKit through the main queue
 - `MacOSHost.targets` drops the xunit check for a .NET app host, which Apple SDKs replace with the bundle launcher

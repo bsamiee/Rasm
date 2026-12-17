@@ -13,8 +13,6 @@ namespace Rasm.UI.Eto.Tests;
 
 public sealed class WpfHost : IAsyncLifetime {
 
-    // --- [LIFETIME]
-
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Thread _dispatcher;
 

@@ -16,8 +16,6 @@ namespace Rasm.UI.Eto.Tests.Panes;
 
 public sealed class WpfDialogTests {
 
-    // --- [BROWSING]
-
     public static TheoryData<FileChoice> Choices => [FileChoice.Open, FileChoice.Save, FileChoice.Folder];
 
     [Theory(Timeout = 30000, DisableDiscoveryEnumeration = true)]
