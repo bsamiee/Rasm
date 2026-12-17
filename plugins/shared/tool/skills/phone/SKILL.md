@@ -12,12 +12,13 @@ Mac reads the phone over CoreDevice on the same Wi-Fi or a cable, with nothing i
 Every task opens with one listing and one lock read, and later calls name the phone by the UDID it prints:
 
 ```bash
-devicectl list devices --filter "Reality = 'physical'" -q -j - | jq -c '.result.devices[] | {name: .deviceProperties.name, udid: .hardwareProperties.udid, tunnel: .connectionProperties.tunnelState}'
+devicectl list devices --filter "Platform = 'iOS'" -q -j - | jq -c '.result.devices[] | select(.hardwareProperties.reality == "physical") | {name: .deviceProperties.name, udid: .hardwareProperties.udid, tunnel: .connectionProperties.tunnelState}'
 devicectl device info lockState -d <udid> -q -j - | jq -c .result
 devicectl device info displays -d <udid> -q -j - | jq -c '.result.displays[0] | {bounds, pointScale}'
 ```
 
 - `-q -j -` prints the versioned JSON result alone on stdout, `-j <f>` writes it to a file, human output is unstable across releases
+- `--filter` reads device fields like `Platform` and refuses `Reality`, so `jq` selects physical phones from the JSON
 - `passcodeRequired: true` means locked: taps, typing, app launches, and URL opens wait for the owner to unlock, asked once with the reason
 - Auto-Lock locks the phone again after its set idle time
 - Locked phones still answer state reads, screenshots, lock screen captions, pasteboard, files, logs, and metrics
@@ -84,7 +85,7 @@ Mirror cases:
 
 ### [03.1]-[HID_FALLBACK]
 
-HID input runs only when Device Hub cannot act: the Mac's screen is locked, or the mirror keeps erroring after `Close` and `View Screen`. `HID` stands for `pymobiledevice3 developer core-device universal-hid-service`, and coordinates run 0 to 65535, `x = round(px * 65535 / W)` and `y = round(py * 65535 / H)`, where `W` and `H` are the size of the image `px` and `py` were read from:
+HID input takes over at once when Device Hub cannot act: the Mac's screen is locked, the mirror keeps erroring after `Close` and `View Screen`, or an `act` on the mirror answers `unanswered` with `sessionTapReceipt` false while Device Hub reads `active: false`, which no retry or `activate: true` open changes. `HID` stands for `pymobiledevice3 developer core-device universal-hid-service`, and coordinates run 0 to 65535, `x = round(px * 65535 / W)` and `y = round(py * 65535 / H)`, where `W` and `H` are the size of the image `px` and `py` were read from:
 
 | [INDEX] | [JOB]         | [COMMAND]                                                                                        |
 | :-----: | :------------ | :----------------------------------------------------------------------------------------------- |
@@ -96,6 +97,8 @@ HID input runs only when Device Hub cannot act: the Mac's screen is locked, or t
 - `HID drag` scrolls, `HID swipe` moves a pointer with no contact and scrolls nothing
 - `HID session` opens one input stream for a whole batch, where back-to-back single calls each open their own
 - `HID type` sends printable ASCII alone, turns a newline into Return, and drops or doubles a character in some composers (ChatGPT)
+- Long strings lose characters in one `HID type`, so text goes in `HID type` calls of at most 7 characters, 0.4 s apart
+- One-use codes typed over HID get compared with a screenshot of their field before submit, as a wrong character spends the code
 
 ## [04]-[CHANGES]
 
