@@ -9,7 +9,7 @@ type CauseSchema = Schema.Codec<CauseValue, unknown>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ACTIONABLE = { NotOpen: 'Info', Absent: 'Info', Undelivered: 'Warn', NoChangeSeen: 'Info', UnansweredMayHaveRun: 'Warn', NoBackingStore: 'Warn', FrontElsewhere: 'Warn', AlreadyRunning: 'Info', Cancelled: 'Info', Ended: 'Error' } as const satisfies Record<string, LogLevel.Severity>;
+const ACTIONABLE = { NotOpen: 'Info', Absent: 'Info', Undelivered: 'Warn', NoChangeSeen: 'Info', Unanswered: 'Warn', UnansweredMayHaveRun: 'Warn', NoBackingStore: 'Warn', FrontElsewhere: 'Warn', AlreadyRunning: 'Info', Cancelled: 'Info', Ended: 'Error' } as const satisfies Record<string, LogLevel.Severity>;
 const ACTIONABLE_BY_REASON: Record<string, keyof typeof ACTIONABLE> = Record.mapEntries(ACTIONABLE, (_, tag) => [String.uncapitalize(tag), tag]);
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -106,6 +106,11 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
             { success: value },
         );
 
+    static readonly refuses =
+        (tag: AutomationError['reason']['_tag']) =>
+        (failure: unknown): failure is AutomationError =>
+            isAutomationError(failure) && failure.reason._tag === tag;
+
     // --- [REPORTING]
 
     override get [ErrorReporter.severity](): LogLevel.Severity {
@@ -123,6 +128,7 @@ class AutomationError extends Schema.TaggedError<AutomationError, { readonly bra
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const isAutomationError = Schema.is(AutomationError);
 const isErrorEnvelope = (input: unknown): input is { readonly $error: unknown } => Predicate.isObject(input) && Record.keys(input).length === 1 && Record.has(input, '$error');
 
 // --- [EXPORTS] -------------------------------------------------------------------------

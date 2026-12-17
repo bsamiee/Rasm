@@ -133,17 +133,11 @@ class Upstream<P = unknown> extends Data.Class<
         );
         const liveStream = Effect.gen(function* () {
             const [connection, stale, services] = yield* Effect.all([RcRef.make({ acquire: connect, idleTimeToLive: Duration.infinity }), Queue.dropping<void>(1), Effect.context<never>()]);
-            const once = <A>(use: (session: Parameters<typeof list>[0]) => Effect.Effect<A, McpClientError.McpClientError>) =>
+            const run = <A>(use: (session: Parameters<typeof list>[0]) => Effect.Effect<A, McpClientError.McpClientError>) =>
                 RcRef.get(connection).pipe(
                     Effect.flatMap((session) => Effect.tapError(use(session), ({ reason }) => connection.pipe(RcRef.invalidate, Effect.when(reason.pipe(isDisconnected, Effect.succeed))))),
                     Effect.scoped,
-                );
-            const run = <A>(use: (session: Parameters<typeof list>[0]) => Effect.Effect<A, McpClientError.McpClientError>) =>
-                once(use).pipe(
-                    Effect.catchIf(
-                        (error) => McpClientError.isMcpClientError(error) && isSessionExpired(error.reason),
-                        () => once(use),
-                    ),
+                    Effect.retry({ times: 1, while: (error) => McpClientError.isMcpClientError(error) && isSessionExpired(error.reason) }),
                     Effect.updateContext((requestContext: Context.Context<never>) => Context.merge(services, requestContext)),
                 );
             return Stream.merge(Stream.fromQueue(stale), Stream.tick(refresh)).pipe(
@@ -318,7 +312,6 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
                 Effect.filterOrFail(Array.isArrayNonEmpty),
                 Effect.flatMap((visible) => select(route, name, visible, given)),
                 Effect.flatMap((source) => source.call(name, given)),
-                Effect.catchTag('InternalError', ({ message }) => Effect.succeed(McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: message })] }))),
             ),
     });
     const reconcilers = yield* Effect.all([

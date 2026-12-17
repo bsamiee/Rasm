@@ -26,18 +26,15 @@ const track = Effect.fnUntraced(function* <A, R>({ schema, changes, uri, ...desc
     const encode = flow(Schema.encodeEffect(body.codec), Effect.orDie);
     const notify = (at: string) => server.notifications['notifications/resources/updated']({ uri: at });
     const provide = <X, E>(effect: Effect.Effect<X, E, R>) => Effect.updateContext(effect, (request: Context.Context<never>) => Context.merge(services, request));
+    const settle = (at: string, next: Option.Option<{ readonly read: Effect.Effect<A, Error>; readonly value: A }>) =>
+        Ref.modify(store, (entries) => [
+            HashMap.get(entries, at).pipe(Option.exists((held) => !Option.exists(next, ({ value }) => Equal.equals(held.value, value)))),
+            Option.match(next, { onNone: () => HashMap.remove(entries, at), onSome: (entry) => HashMap.set(entries, at, entry) }),
+        ]).pipe(Effect.flatMap((changed) => (changed ? notify(at) : Effect.void)));
     const record = <E extends Error>(at: string, read: Effect.Effect<A, E>) =>
         read.pipe(
-            Effect.tap((value) =>
-                Ref.modify(store, (entries) => [
-                    entries.pipe(
-                        HashMap.get(at),
-                        Option.exists((held) => !Equal.equals(held.value, value)),
-                    ),
-                    HashMap.set(entries, at, { read, value }),
-                ]).pipe(Effect.flatMap((changed) => (changed ? notify(at) : Effect.void))),
-            ),
-            Effect.tapError((error) => (Cause.isNoSuchElementError(error) ? Ref.modify(store, (entries) => [HashMap.has(entries, at), HashMap.remove(entries, at)]).pipe(Effect.flatMap((removed) => (removed ? notify(at) : Effect.void))) : Effect.void)),
+            Effect.tap((value) => settle(at, Option.some({ read, value }))),
+            Effect.tapError((error) => (Cause.isNoSuchElementError(error) ? settle(at, Option.none()) : Effect.void)),
         );
     yield* changes.pipe(
         Stream.mapEffect(() => Ref.get(store)),

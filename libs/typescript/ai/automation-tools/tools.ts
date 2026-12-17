@@ -16,16 +16,14 @@ import { Tool } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type ShownElement =
-    | (Omit<typeof Element.cases.container.Type, 'locator' | 'children'> & { readonly children: readonly ShownElement[] })
-    | (Omit<typeof Element.cases.control.Type, 'locator' | 'positional' | 'children'> & { readonly children: readonly ShownElement[] })
-    | (Omit<typeof Element.cases.option.Type, 'children'> & { readonly children: readonly ShownElement[] });
+type ShownElement = { readonly [Tag in keyof typeof HIDDEN]: Omit<(typeof Element.cases)[Tag]['Type'], (typeof HIDDEN)[Tag][number] | 'children'> & { readonly children: readonly ShownElement[] } }[keyof typeof HIDDEN];
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const frames = 6;
 const rows = 20;
 const EITHER = new Intl.ListFormat('en', { type: 'disjunction' });
+const HIDDEN = { container: ['locator'], control: ['locator', 'positional'], option: [] } as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -95,12 +93,15 @@ const Step = Schema.Union([
     Action.Step.cases.hold.mapFields((fields) => ({ _tag: Schema.tagDefaultOmit(fields._tag.schema.literal), modifiers: HoldModifiers, hold: timing.hold.schema })),
 ]);
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
+const isIdentified = Schema.is(Shown.pick(['document', 'object']));
+const isObject = Schema.is(Shown.pick(['object']));
+const IDENTIFIED_BY = { document: 'Document URL a result prints', object: 'object specifier' } as const;
 const Frame = Capture.Frame.mapFields(Struct.omit(['png']));
 const shownChildren = omitDefault.list(Schema.suspend((): Schema.Codec<ShownElement, Schema.Json> => ShownElement));
 const ShownElement = Schema.TaggedUnion({
-    container: { ...Struct.omit(Element.cases.container.fields, ['_tag', 'locator', 'children']), children: shownChildren },
-    control: { ...Struct.omit(Element.cases.control.fields, ['_tag', 'locator', 'positional', 'children']), children: shownChildren },
-    option: { ...Struct.omit(Element.cases.option.fields, ['_tag', 'children']), children: shownChildren },
+    container: { ...Struct.omit(Element.cases.container.fields, ['_tag', 'children', ...HIDDEN.container]), children: shownChildren },
+    control: { ...Struct.omit(Element.cases.control.fields, ['_tag', 'children', ...HIDDEN.control]), children: shownChildren },
+    option: { ...Struct.omit(Element.cases.option.fields, ['_tag', 'children', ...HIDDEN.option]), children: shownChildren },
 });
 const ShownTree = Element.InterfaceTree.mapFields(Struct.assign({ elements: shownChildren }));
 const Pasteboard = Action.Pasteboard.mapFields(Struct.omit(['locator']));
@@ -109,18 +110,9 @@ const item = Schema.revealCodec(ShownElement);
 const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const Remembered = Schema.Struct({ path: Schema.String, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), value: Schema.optionalKey(Schema.Union([Element.AttributeValue, Element.Value])) });
 const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.JsonObject) });
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const presentElement = (element: Element): ShownElement =>
-    Element.match(element, {
-        container: (held) => ({ ...Struct.omit(held, ['locator']), children: held.children.map(presentElement) }),
-        control: (held) => ({ ...Struct.omit(held, ['locator', 'positional']), children: held.children.map(presentElement) }),
-        option: (held) => ({ ...held, children: held.children.map(presentElement) }),
-    });
 const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
-    const objects = shown.literals.includes('object');
-    const named = objects ? ['document', 'object'] : ['document'];
+    const named = shown.literals.filter(isIdentified);
+    const objects = named.some(isObject);
     return Schema.Struct({
         of: Schema.optionalKey(
             Schema.Union([shown, At, Schema.Tuple([Schema.Finite, Schema.Finite, Schema.Finite, Schema.Finite]).check(Schema.makeFilter(({ 2: wide, 3: high }: readonly [number, number, number, number]) => wide > 0 && high > 0, { expected: 'rectangle [x, y, width, height] with positive size' }))]).annotate({
@@ -128,7 +120,7 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
             }),
         ),
         in: Schema.optionalKey(At.annotate({ description: 'Window number, reference, or label path of the window holding the rectangle, among several viewed' })),
-        id: Schema.optionalKey(Schema.String.annotate({ description: objects ? 'Document URL a result prints, or object specifier' : 'Document URL a result prints' })),
+        id: Schema.optionalKey(Schema.String.annotate({ description: named.map((each) => IDENTIFIED_BY[each]).join(', or ') })),
         annotations: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Draws the frame and reference of each control' })),
         text: Schema.optionalKey(Schema.Boolean.annotate({ description: 'Reads on-screen text with clickable coordinates' })),
         duration: Schema.optionalKey(Capture.fields.mode.cases.recording.fields.duration.pipe(Schema.annotateEncoded({ description: 'Milliseconds of recording, returned as key frames' }))),
@@ -136,9 +128,9 @@ const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Sho
         into: Schema.optionalKey(ApplicationCatalog.Location.check(Schema.makeFilter((url: URL) => url.protocol === 'file:', { expected: 'absolute file path or file URL' })).pipe(Schema.annotateEncoded({ description: 'Path the recording is also written to, .mov or .mp4' }))),
     }).check(
         Schema.makeFilter(({ of, id, annotations = false, text = false, duration, into }: { readonly of?: unknown; readonly id?: string; readonly annotations?: boolean; readonly text?: boolean; readonly duration?: unknown; readonly into?: URL }) => [
-            ...(duration !== undefined && (annotations || text || of === 'object') ? [{ path: ['duration'], issue: `not taken with ${EITHER.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}` }] : []),
+            ...(duration !== undefined && (annotations || text || isObject(of)) ? [{ path: ['duration'], issue: `not taken with ${EITHER.format(['annotations', 'text', ...(objects ? ['of:"object"'] : [])])}` }] : []),
             ...(into !== undefined && duration === undefined ? [{ path: ['into'], issue: 'takes duration' }] : []),
-            ...(id === undefined && (of === 'document' || of === 'object') ? [{ path: ['id'], issue: `required with ${EITHER.format(named.map((each) => `of:"${each}"`))}` }] : []),
+            ...(id === undefined && isIdentified(of) ? [{ path: ['id'], issue: `required with ${EITHER.format(named.map((each) => `of:"${each}"`))}` }] : []),
         ]),
     );
 };
@@ -159,17 +151,17 @@ const applications = Tool.make('applications', {
     }),
     success: Schema.Struct({
         target: Schema.optionalKey(Instance.fields.instance),
-        applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Schema.Array(ListedInstance.mapFields(Struct.omit(['url', 'name']))), opens: Schema.URL.pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.Array, Schema.optionalKey),
+        applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Schema.Array(ListedInstance.mapFields(Struct.omit(['url', 'name']))), opens: omitDefault.optional(Schema.Array(Schema.URL), []) }).pipe(Schema.Array, Schema.optionalKey),
         installed: Schema.optionalKey(Schema.Union([Schema.Natural, Schema.Array(Schema.String)])),
         installation: Schema.optionalKey(ApplicationCatalog.Application),
         opening: Schema.optionalKey(Installation.Dictionary.fields.command.value.fields.parameters),
-        maps: Schema.optionalKey(Schema.Record(Schema.String, InterfaceMap.Coverage)),
+        maps: omitDefault.optional(Schema.Record(Schema.String, InterfaceMap.Coverage), {}),
         instances: ListedInstance.pipe(Schema.Array, Schema.optionalKey),
-        launched: Schema.optionalKey(Schema.Struct({ created: omitDefault(Schema.Boolean, false), replacedOnDisk: omitDefault(Schema.Boolean, false), reply: Schema.optionalKey(Schema.Json), failed: omitDefault.list(AutomationError.Stated), otherAgents: omitDefault(Schema.Natural, 0) })),
+        launched: omitDefault.optional(Schema.Struct({ created: omitDefault(Schema.Boolean, false), replacedOnDisk: omitDefault(Schema.Boolean, false), reply: Schema.optionalKey(Schema.Json), failed: omitDefault.list(AutomationError.Stated), otherAgents: omitDefault(Schema.Natural, 0) }), {}),
         activation: Schema.optionalKey(AutomationError.Result(Instance.ActivationState)),
         tree,
         quit: Schema.Struct({ instance: ListedInstance, outcome: AutomationError.Result(Schema.Struct({ released: Schema.optionalKey(AutomationError.Stated) })) }).pipe(Schema.Array, Schema.optionalKey),
-        unread: AutomationError.Thrown.pipe(Schema.Array, Schema.optionalKey),
+        unread: omitDefault.optional(Schema.Array(AutomationError.Thrown), []),
         ...condition,
     }),
     failure: Schema.ErrorInstance(),
@@ -182,7 +174,7 @@ const view = Tool.make('view', {
     parameters: parameters(Shown.pick(['front', 'all', 'document'])),
     success: Schema.Struct({
         captures: omitDefault.list(Capture.Outcome.mapFields(Struct.assign({ instance: Schema.optionalKey(Instance.fields.instance), frames: Schema.Array(AutomationError.Result(Frame)), movie: Schema.optionalKey(Schema.URL) }))),
-        elements: item.pipe(Schema.Array, Schema.optionalKey),
+        elements: omitDefault.optional(Schema.Array(item), []),
         object: Schema.optionalKey(Schema.Struct({ title: Schema.String, ...Struct.pick(Frame.fields, ['width', 'height']) })),
         ...condition,
     }),
@@ -204,8 +196,8 @@ const inspect = Tool.make('inspect', {
         items: Schema.Union([item, Remembered]).pipe(Schema.Array, Schema.optionalKey),
         next: Schema.optionalKey(Schema.Struct({ in: Element.Ref, from: Element.ReadScope.cases.rows.fields.from })),
         event: Schema.optionalKey(Event.InstanceEvent),
-        unread: Schema.Struct({ ref: Element.Ref, total: Schema.Natural, read: AutomationError.Result(Schema.Natural) }).pipe(Schema.Array, Schema.optionalKey),
-        cursorTools: Schema.String.pipe(Schema.Array, Schema.optionalKey),
+        unread: omitDefault.optional(Schema.Array(Schema.Struct({ ref: Element.Ref, total: Schema.Natural, read: AutomationError.Result(Schema.Natural) })), []),
+        cursorTools: omitDefault.optional(Schema.Array(Schema.String), []),
         ...condition,
     }),
     failure: Schema.ErrorInstance(),
@@ -261,7 +253,7 @@ const Tools = {
     execute_script: Tool.make('execute_script', {
         description: 'Runs code in the target and returns its result, or returns early at a prompt, hang, or exit',
         parameters: Schema.Struct({ code: Schema.String }),
-        success: Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json), written: Schema.optionalKey(Action.Written), released: Schema.optionalKey(AutomationError.Thrown) }),
+        success: Schema.Struct({ result: Schema.OptionFromOptionalKey(Schema.Json), written: omitDefault.optional(Action.Written, []), released: Schema.optionalKey(AutomationError.Thrown) }),
         failure: Schema.ErrorInstance(),
         dependencies: [Server.Handle],
     }).annotate(Tool.OpenWorld, false),
@@ -282,8 +274,6 @@ const Tools = {
     LogRecord,
     frames,
     rows,
-    presentElement,
-    presentTree: (held: typeof Element.InterfaceTree.Type): typeof ShownTree.Type => ({ ...held, elements: held.elements.map(presentElement) }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

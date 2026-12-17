@@ -7,7 +7,7 @@ import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Server } from '@rasm/mcp/server';
 import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { Array, Context, Data, DateTime, Effect, Filter, flow, Function, HashMap, HashSet, Match, Number, Option, Order, pipe, Predicate, Record, Result, String, Struct, UndefinedOr } from 'effect';
+import { Array, Context, Data, DateTime, Effect, Filter, flow, Function, HashMap, HashSet, Match, Number, Option, Order, pipe, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import type { Rpc, RpcGroup } from 'effect/rpc';
 import { AutomationToolsError } from '#/errors';
 import type { Target } from '#/target';
@@ -18,6 +18,7 @@ type Current = Effect.Success<typeof Target.current>;
 type Container = typeof Element.cases.container.Type;
 type Stored = typeof InterfaceMap.Entry.Type;
 type Remembered = { readonly locator: typeof Element.Locator.Type } & (({ readonly _tag: 'container' } & Stored['container']) | ({ readonly _tag: 'control' } & Stored['controls'][string]));
+type Aimed = Data.TaggedEnum<{ Found: { readonly node: Node }; Unread: { readonly ref: typeof Element.Ref.Type } }>;
 type Node = ReturnType<typeof trace> & { readonly token: Option.Option<string>; readonly value: Option.Option<typeof Element.AttributeValue.Type | typeof Element.Value.Type> } & (
         | { readonly live: true; readonly element: Element; readonly containers: Array.NonEmptyReadonlyArray<Container> }
         | { readonly live: false; readonly element: Remembered; readonly containers: Array.NonEmptyReadonlyArray<Extract<Remembered, { readonly _tag: 'container' }>> }
@@ -26,6 +27,7 @@ type Node = ReturnType<typeof trace> & { readonly token: Option.Option<string>; 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const APPLICATION = Element.ReadScope.cases.application.make({});
+const ContainerKind = Element.cases.container.fields.kind;
 const WORD = /[\p{L}\p{Nd}]/v;
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -42,6 +44,7 @@ const Source = Context.Reference<
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+const Aimed = Data.taggedEnum<Aimed>();
 class InterfaceIndex extends Data.Class<{
     readonly instance: Instance['instance'];
     readonly tree: typeof Element.InterfaceTree.Type;
@@ -53,8 +56,10 @@ class InterfaceIndex extends Data.Class<{
 }> {
     static readonly Last = Last;
     static readonly Source = Source;
+    static readonly Kinds = { menu: Schema.is(ContainerKind.pick(['menu'])), menus: Schema.is(ContainerKind.pick(['menuBar', 'menu'])), transient: Schema.is(ContainerKind.pick(['menuBar', 'menu', 'statusItem'])), statusItem: Schema.is(ContainerKind.pick(['statusItem'])) };
     static readonly isMenuOpener = (node: Node): node is Extract<Node, { readonly live: true }> & { readonly element: Extract<Element, { readonly _tag: 'control' }> } =>
-        node.live && node.element._tag === 'control' && ((node.element.kind !== 'choice' && node.element.opens !== undefined) || (node.element.opensPopup === true && (Array.lastNonEmpty(node.containers).kind === 'menuBar' || Array.lastNonEmpty(node.containers).kind === 'menu')));
+        node.live && node.element._tag === 'control' && ((node.element.kind !== 'choice' && node.element.opens !== undefined) || (node.element.opensPopup === true && InterfaceIndex.Kinds.menus(Array.lastNonEmpty(node.containers).kind)));
+    static readonly isOpen = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => Option.exists(InterfaceIndex.get(read, ref), ({ element }) => element.ref === ref);
     static readonly get = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => HashMap.get(walk(read).byRef, ref);
     static readonly locate = (read: InterfaceIndex, locator: string): readonly Node[] => Option.getOrElse(Record.get(walk(read).located, locator), () => Option.toArray(Record.get(remember(read).located, locator)));
     static readonly list = (read: InterfaceIndex) => walk(read).nodes;
@@ -162,7 +167,7 @@ class InterfaceIndex extends Data.Class<{
     });
     static readonly expand = (target: Current, read: InterfaceIndex, at: string) =>
         Effect.reduce(
-            Array.dropRight(String.split(at, '>').map(String.trim).filter(String.isNonEmpty), 1),
+            Array.dropRight(split(at).segments, 1),
             () => ({ index: read, above: Array.empty<string>() }),
             ({ index, above }, segment) => {
                 const openers = walk(index)
@@ -178,7 +183,7 @@ class InterfaceIndex extends Data.Class<{
                     ),
                     Option.filter(Predicate.isTupleOf(1)),
                     Option.map(Array.headNonEmpty),
-                    Option.filter((opener) => !Option.exists(Option.fromUndefinedOr(opener.element.opens), (opened) => Option.exists(InterfaceIndex.get(index, opened), ({ element }) => element.ref === opened && element._tag === 'container'))),
+                    Option.filter((opener) => !Option.exists(Option.fromUndefinedOr(opener.element.opens), (opened) => InterfaceIndex.isOpen(index, opened))),
                     Option.match({
                         onNone: () => Effect.succeed({ index, above: [...above, segment] }),
                         onSome: (opener) =>
@@ -202,19 +207,24 @@ class InterfaceIndex extends Data.Class<{
                     ),
             }),
         );
-        const initial = yield* Option.flatMap(held, (last) => Result.getSuccess(InterfaceIndex.resolve(last, at)).pipe(Option.filter(({ live }) => live))).pipe(
-            Option.match({ onSome: (found) => Effect.succeed({ index: Option.getOrUndefined(held), resolved: Result.succeed(found) }), onNone: () => Effect.map(again, (now) => ({ index: now, resolved: InterfaceIndex.resolve(now, at) })) }),
-        );
+        const initial = yield* Option.flatMap(held, (last) =>
+            Result.getSuccess(InterfaceIndex.resolve(last, at)).pipe(
+                Option.filter(({ live }) => live),
+                Option.map((found): { readonly index: InterfaceIndex; readonly resolved: ReturnType<typeof seek> } => ({ index: last, resolved: Result.succeed(found) })),
+            ),
+        ).pipe(Option.match({ onSome: Effect.succeed, onNone: () => Effect.map(again, (now) => ({ index: now, resolved: InterfaceIndex.resolve(now, at) })) }));
+        const path = Predicate.isString(at);
         const expanded =
-            Predicate.isString(at) && initial.index !== undefined && (Result.isFailure(initial.resolved) || (!initial.resolved.success.live && menu(initial.resolved.success)))
-                ? yield* Effect.map(InterfaceIndex.expand(target, initial.index, at), (now) => {
-                      const next = InterfaceIndex.resolve(now, at);
-                      return Result.isSuccess(next) ? next : initial.resolved;
-                  })
+            path && Result.match(initial.resolved, { onFailure: Function.constTrue, onSuccess: (node) => !node.live && menu(node) })
+                ? yield* Effect.map(InterfaceIndex.expand(target, initial.index, at), (now) => Result.orElse(InterfaceIndex.resolve(now, at), () => initial.resolved))
                 : initial.resolved;
-        const pages = yield* Result.isFailure(expanded) && Predicate.isString(at) ? Effect.asSome(InterfaceIndex.fill(target)) : Effect.succeedNone;
+        const pages = yield* path && Result.isFailure(expanded) ? Effect.asSome(InterfaceIndex.fill(target)) : Effect.succeedNone;
         return yield* Effect.fromResult(Option.exists(pages, Array.isReadonlyArrayNonEmpty) ? Option.match(yield* Server.Handle.use((handle) => handle.get(Last)), { onNone: () => expanded, onSome: (now) => InterfaceIndex.resolve(now, at) }) : expanded);
     });
+    static readonly aim = (target: Current, at: number | string) => {
+        const found = Effect.map(InterfaceIndex.reach(target, at), (node): Aimed => Aimed.Found({ node }));
+        return Predicate.isNumber(at) ? Effect.catchIf(found, AutomationError.refuses('Absent'), () => Effect.succeed(Aimed.Unread({ ref: at }))) : found;
+    };
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -231,7 +241,7 @@ const dedupeMenuContainers = (matched: readonly Node[]) => {
               (each) =>
                   !each.live ||
                   each.element._tag !== 'container' ||
-                  each.element.kind !== 'menu' ||
+                  !InterfaceIndex.Kinds.menu(each.element.kind) ||
                   !openers.some(
                       (opener) =>
                           opener.element.opens === each.element.ref ||
@@ -245,7 +255,7 @@ const under = (segments: readonly string[]) => {
 };
 const split = (at: string) => {
     const segments = String.split(at, '>').map(String.trim).filter(String.isNonEmpty);
-    return { last: Option.getOrElse(Array.last(segments), () => ''), descends: under(Array.dropRight(segments, 1)) };
+    return { segments, last: Option.getOrElse(Array.last(segments), () => ''), descends: under(Array.dropRight(segments, 1)) };
 };
 const flatten = (elements: readonly Element[], above: readonly string[], containers: readonly Container[]): readonly Extract<Node, { readonly live: true }>[] =>
     elements.flatMap((element) => {
@@ -379,7 +389,7 @@ const seek = (read: InterfaceIndex, at: number | string, recalled: Option.Option
     });
 };
 const holder = (node: Node) => Option.liftPredicate(node, (each) => !each.live).pipe(Option.map(({ containers }) => Array.lastNonEmpty(containers)));
-const menu = ({ containers }: Node) => Array.lastNonEmpty<Pick<Container, 'kind'>>(containers).kind === 'menu';
+const menu = ({ containers }: Node) => InterfaceIndex.Kinds.menu(Array.lastNonEmpty<Pick<Container, 'kind'>>(containers).kind);
 const reconcile = (
     before: InterfaceIndex,
     { stated, cause, map, routes }: { readonly stated: typeof Element.InterfaceTree.Type; readonly cause: typeof Element.ReadScope.Type | { readonly _tag: 'closed'; readonly ref: typeof Element.Ref.Type; readonly facts: readonly string[] }; readonly map: InterfaceMap; readonly routes: InterfaceIndex['routes'] },

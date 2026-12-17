@@ -1,5 +1,5 @@
 import { Action } from '@rasm/macos-automation/action';
-import type { Event } from '@rasm/macos-automation/application/event';
+import { Event } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import type { Capture } from '@rasm/macos-automation/capture';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
@@ -44,6 +44,8 @@ const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'e
 const isPointerOperation = Schema.is(InterfaceDescription.Operation.cases.pointer);
 const isValue = Schema.is(Element.Value);
 const isFrom = Schema.is(Action.Step.cases.press.fields.from.schema);
+const { guards: changed, isAnyOf: isChange } = Event.InstanceEvent.fields.change;
+const isOpening = isChange(['opened', 'prompting']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -86,22 +88,17 @@ const Act = {
                                     const plain = { index, opener: false, proving: Option.none<Omit<Parameters<InterfaceMap['prove']>[0], 'outcome'>>(), operation: Option.none<typeof InterfaceDescription.Operation.Type>() };
                                     const entry = (sent: typeof Action.Step.Type, stated: Partial<typeof plain> = {}) => ({ ...plain, ...stated, step: sent });
                                     const prepareTarget = Effect.fnUntraced(function* (at: number | string) {
-                                        const resolve = Effect.fnUntraced(function* (node: Effect.Success<ReturnType<typeof InterfaceIndex.reach>>) {
-                                            const held = yield* read(target);
-                                            const openers = yield* Effect.fromResult(InterfaceIndex.open(held, node));
-                                            const [ref, ...refs] = yield* Effect.forEach(Array.prepend(openers, node), (each) => InterfaceIndex.intern(instance, each), { concurrency: 'unbounded' });
-                                            const opening = Array.zipWith(openers, refs, (opener, from) => entry(Action.Step.cases.press.make({ at: from }), { opener: true, proving: Option.map(locate(opener), (found) => ({ at: found, from: 'accessibility' as const })) }));
-                                            return { node: Option.some(node), held, ref, opening };
+                                        const aimed = yield* InterfaceIndex.aim(target, at);
+                                        const held = yield* read(target);
+                                        return yield* Match.valueTags(aimed, {
+                                            Unread: ({ ref }) => Effect.succeed({ node: Option.none<Effect.Success<ReturnType<typeof InterfaceIndex.reach>>>(), held, ref, opening: Array.empty<ReturnType<typeof entry>>() }),
+                                            Found: Effect.fnUntraced(function* ({ node }) {
+                                                const openers = yield* Effect.fromResult(InterfaceIndex.open(held, node));
+                                                const [ref, ...refs] = yield* Effect.forEach(Array.prepend(openers, node), (each) => InterfaceIndex.intern(instance, each), { concurrency: 'unbounded' });
+                                                const opening = Array.zipWith(openers, refs, (opener, from) => entry(Action.Step.cases.press.make({ at: from }), { opener: true, proving: Option.map(locate(opener), (found) => ({ at: found, from: 'accessibility' as const })) }));
+                                                return { node: Option.some(node), held, ref, opening };
+                                            }),
                                         });
-                                        return yield* Predicate.isNumber(at)
-                                            ? InterfaceIndex.reach(target, at).pipe(
-                                                  Effect.flatMap(resolve),
-                                                  Effect.catchIf(
-                                                      (failure) => Schema.is(AutomationError)(failure) && failure.reason._tag === 'Absent',
-                                                      () => Effect.map(read(target), (held) => ({ node: Option.none<Effect.Success<ReturnType<typeof InterfaceIndex.reach>>>(), held, ref: at, opening: Array.empty<ReturnType<typeof entry>>() })),
-                                                  ),
-                                              )
-                                            : Effect.flatMap(InterfaceIndex.reach(target, at), resolve);
                                     });
                                     return yield* Match.valueTags(step, {
                                         hold: (held) => Effect.succeed([entry(held)]),
@@ -213,7 +210,7 @@ const Act = {
         const acted = Array.filterMap(runs, (run) => Result.fromOption(run.acted, Function.constVoid));
         const state = Option.match(Array.last(acted), { onNone: () => live.state, onSome: Struct.get('state') });
         const observed = Chunk.toReadonlyArray(yield* Ref.get(seen));
-        const closed = observed.flatMap(({ sequence, change }) => (change._tag === 'closed' ? [{ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }] : []));
+        const closed = observed.flatMap(({ sequence, change }) => (changed.closed(change) ? [{ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }] : []));
         const closedRefs = new Set(closed.map(Struct.get('ref')));
         yield* Array.isReadonlyArrayNonEmpty(closed)
             ? Server.Handle.use((handle) =>
@@ -223,7 +220,7 @@ const Act = {
                   ),
               )
             : Effect.void;
-        const openedRefs = Array.dedupe(observed.flatMap(({ change }) => ((change._tag === 'opened' || change._tag === 'prompting') && !closedRefs.has(change.container) ? [change.container] : [])));
+        const openedRefs = Array.dedupe(observed.flatMap(({ change }) => (isOpening(change) && !closedRefs.has(change.container) ? [change.container] : [])));
         const succeeded = ran.filter(({ outcome }) => Result.isSuccess(outcome));
         const last = yield* InterfaceIndex.lastOf(live.instance);
         const touched = Option.flatMap(last, (held) =>
@@ -232,7 +229,7 @@ const Act = {
                     targetRef(step).pipe(
                         Option.flatMap((ref) => InterfaceIndex.get(held, ref)),
                         Option.map(({ containers }) => Array.lastNonEmpty(containers)),
-                        Option.filter(({ kind }) => kind !== 'menu' && kind !== 'menuBar' && kind !== 'statusItem'),
+                        Option.filter(({ kind }) => !InterfaceIndex.Kinds.transient(kind)),
                         Option.map(Struct.get('ref')),
                     ),
                 ),
@@ -240,15 +237,7 @@ const Act = {
         );
         const refreshTargets = Option.match(touched, {
             onSome: (refs) => Option.some(Array.dedupe([...openedRefs, ...refs.filter((ref) => !closedRefs.has(ref))])),
-            onNone: () =>
-                Array.match(openedRefs, {
-                    onNonEmpty: Option.some,
-                    onEmpty: () =>
-                        Option.as(
-                            Option.liftPredicate(closedRefs.size, (count) => count > 0),
-                            Array.empty<number>(),
-                        ),
-                }),
+            onNone: () => (Array.isReadonlyArrayNonEmpty(openedRefs) || closedRefs.size > 0 ? Option.some(openedRefs) : Option.none()),
         });
         yield* responding(state) && Array.isReadonlyArrayNonEmpty(succeeded)
             ? Option.match(refreshTargets, { onNone: () => Effect.ignore(InterfaceIndex.read(target)), onSome: (refs) => Effect.forEach(refs, (ref) => Effect.ignore(InterfaceIndex.read(target, { _tag: 'container', ref })), { concurrency: 'unbounded', discard: true }) })
@@ -269,7 +258,7 @@ const Act = {
             ),
             ...Option.match(
                 Array.findLast(acted, ({ pasteboard, pasteboardChange }) => pasteboard !== undefined || pasteboardChange !== undefined),
-                { onNone: () => ({}), onSome: ({ pasteboard, pasteboardChange }) => ({ ...(pasteboard !== undefined && { pasteboard: Result.map(pasteboard, Struct.omit(['locator'])) }), ...(pasteboardChange !== undefined && { pasteboardChange }) }) },
+                { onNone: () => ({}), onSome: Struct.pick(['pasteboard', 'pasteboardChange']) },
             ),
             ...Array.match(written, { onEmpty: () => ({}), onNonEmpty: (urls) => ({ written: Result.map(Result.all(urls), Array.flatten) }) }),
             released: acted.flatMap(Struct.get('released')),

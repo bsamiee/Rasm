@@ -2,7 +2,7 @@ import { Catalog } from '@rasm/database/catalog';
 import { SqliteNode } from '@rasm/database/dialects/sqlite/node';
 import { Column } from '@rasm/database/schema/column';
 import { Table } from '@rasm/database/schema/table';
-import { Array, Context, Effect, type FileSystem, Layer, Option, Path, Record, Redacted, Ref, Schema, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
+import { Array, Context, Effect, type FileSystem, Function, Layer, Option, Path, Record, Redacted, Ref, Schema, Stream, Struct, TxRef, TxSubscriptionRef } from 'effect';
 import type { SecureRandom } from 'effect/crypto';
 import { Jwk } from 'effect/jose';
 import { SqlClient } from 'effect/sql';
@@ -53,11 +53,11 @@ const HandleStore = {
                             return Effect.gen(function* () {
                                 const baseline = yield* Ref.make((yield* snapshot).slots);
                                 const flush = Effect.fnUntraced(
-                                    function* (whole: boolean) {
+                                    function* (keep: (before: Slot | undefined, slot: Slot) => boolean) {
                                         const [{ at, slots }, before] = yield* Effect.all([snapshot, Ref.get(baseline)]);
                                         const encoded = yield* Effect.all(
                                             Record.map(
-                                                Record.filter(slots, (slot, handle) => whole || !unchanged(before[handle], slot)),
+                                                Record.filter(slots, (slot, handle) => keep(before[handle], slot)),
                                                 encode,
                                             ),
                                         );
@@ -73,7 +73,7 @@ const HandleStore = {
                                     Effect.provideContext(context),
                                     Effect.catchCause((cause) => Effect.logWarning('handle store flush failed', cause)),
                                 );
-                                yield* Effect.addFinalizer(() => flush(true));
+                                yield* Effect.addFinalizer(() => flush(Function.constTrue));
                                 yield* live.pipe(
                                     TxSubscriptionRef.changesStream,
                                     Stream.switchMap((rows) =>
@@ -85,7 +85,7 @@ const HandleStore = {
                                             ),
                                         ),
                                     ),
-                                    Stream.runForEach(() => flush(false)),
+                                    Stream.runForEach(() => flush((before, slot) => !unchanged(before, slot))),
                                     Effect.forkScoped,
                                 );
                             });

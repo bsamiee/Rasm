@@ -22,6 +22,7 @@ import { Server } from '#/server';
 
 const Called = Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) });
 const isCalled = Schema.is(Called);
+const isListen = Schema.is(Schema.Struct({ 'mcp-method': Schema.Literal('subscriptions/listen') }));
 const isTextResource = Schema.is(McpSchema.TextResourceContents);
 const callProtocol = Option.getOrThrow(Array.findFirst(Server.protocols, (adapter): adapter is Extract<typeof adapter, { readonly runtime: McpProtocol.StatelessRuntimeDescriptor }> => adapter.runtime._tag === 'Stateless'));
 const option = <const Name extends string, A>(name: Name, build: (flag: Name, path: readonly string[]) => Flag.Flag<A>, description: string) => GlobalFlag.Setting(name)({ flag: build(name, String.split(name, '-')).pipe(Flag.withDescription(description)) });
@@ -250,7 +251,7 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(
     const handleRequest = Effect.gen(function* () {
         const request = yield* HttpServerRequest.HttpServerRequest;
         const response = yield* yield* Deferred.await(handler);
-        return response.body._tag === 'Stream' && request.headers['mcp-method'] === 'subscriptions/listen' ? HttpServerResponse.setBody(response, HttpBody.stream(Stream.interruptWhen(response.body.stream, Deferred.await(draining)), response.body.contentType, response.body.contentLength)) : response;
+        return response.body._tag === 'Stream' && isListen(request.headers) ? HttpServerResponse.setBody(response, HttpBody.stream(Stream.interruptWhen(response.body.stream, Deferred.await(draining)), response.body.contentType, response.body.contentLength)) : response;
     });
     yield* Effect.forEach(
         servers,

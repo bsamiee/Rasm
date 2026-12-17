@@ -43,6 +43,9 @@ class State extends Data.Class<{
     readonly holds: readonly Hold[];
     readonly opened: HashSet.HashSet<Instance['instance']>;
 }> {
+    get known() {
+        return HashMap.union(this.seen, HashMap.fromIterable(Option.toArray(this.held).map(({ instance, bundle }) => [instance, bundle] as const)));
+    }
     get holding() {
         return HashSet.fromIterable([...Option.toArray(this.held), ...this.holds].map(({ instance }) => instance));
     }
@@ -56,30 +59,19 @@ class State extends Data.Class<{
         return this.holds.some(Equal.equals(Hold.Quitting({ instance })));
     }
     bundleOf(given: string) {
-        return Option.flatMap(decodeInstance(given), (instance) =>
-            Option.firstSomeOf([
-                this.held.pipe(
-                    Option.filter((held) => held.instance === instance),
-                    Option.map(Struct.get('bundle')),
-                ),
-                HashMap.get(this.seen, instance),
-                HashMap.get(this.departed, instance),
-            ]),
-        );
+        return Option.flatMap(decodeInstance(given), (instance) => Option.firstSomeOf([HashMap.get(this.known, instance), HashMap.get(this.departed, instance)]));
+    }
+    settle(seen: HashMap.HashMap<Instance['instance'], string>) {
+        return { seen, departed: HashMap.union(this.departed, this.known).pipe(HashMap.filter((_, instance) => !HashMap.has(seen, instance))) };
     }
     withSeen(rows: readonly Instance[]) {
-        const seen = HashMap.fromIterable(
-            Record.values(Instance.running(rows))
-                .filter((row) => this.attaches(row))
-                .map((row) => [row.instance, row.url.href] as const),
-        );
-        return {
-            seen,
-            departed: this.departed.pipe(
-                HashMap.union(HashMap.filter(this.seen, (_, instance) => !HashMap.has(seen, instance))),
-                HashMap.filter((_, instance) => !HashMap.has(seen, instance)),
+        return this.settle(
+            HashMap.fromIterable(
+                Record.values(Instance.running(rows))
+                    .filter((row) => this.attaches(row))
+                    .map((row) => [row.instance, row.url.href] as const),
             ),
-        };
+        );
     }
     matching(rows: readonly Instance[]) {
         return Instance.forApplication(rows, (each) => this.attaches(each));
@@ -91,14 +83,7 @@ class State extends Data.Class<{
             held: Option.isSome(ended) ? Option.none() : this.held,
             named: Option.firstSomeOf([Option.map(ended, Struct.get('bundle')), this.named]),
             attached: this.attached,
-            seen: HashMap.removeMany(this.seen, left),
-            departed: HashMap.union(
-                this.departed,
-                this.seen.pipe(
-                    HashMap.union(HashMap.fromIterable(Option.toArray(this.held).map(({ instance, bundle }) => [instance, bundle] as const))),
-                    HashMap.filter((_, instance) => HashSet.has(left, instance)),
-                ),
-            ),
+            ...this.settle(HashMap.removeMany(this.seen, left)),
             holds: this.holds.filter(({ instance }) => !HashSet.has(left, instance)),
             opened: HashSet.difference(this.opened, left),
         });
@@ -183,13 +168,13 @@ const Target = Object.assign(Key, {
         const [restored, rows, bundles] = yield* Effect.all([Stream.runHead(served.states(Key)), SubscriptionRef.get(server.running), catalog.byBundle]);
         const running = Instance.running(rows);
         const gone = Option.getOrElse(restored, Array.empty<State>)
-            .flatMap(({ held, seen }) => [...Option.toArray(held).map(({ instance, bundle }) => [instance, bundle] as const), ...seen])
+            .flatMap(({ known }) => Array.fromIterable(known))
             .filter(([instance]) => !Record.has(running, instance));
         yield* served.events({
             stream: Stream.make(HashMap.fromIterable(gone)),
             route: (left, state) => {
                 const target = Context.get(state, Key);
-                const lost = HashMap.union(target.seen, HashMap.fromIterable(Option.toArray(target.held).map(({ instance, bundle }) => [instance, bundle] as const))).pipe(HashMap.filter((_, instance) => HashMap.has(left, instance)));
+                const lost = HashMap.filter(target.known, (_, instance) => HashMap.has(left, instance));
                 const events = Array.fromIterable(lost).map(([instance, bundle]) => ({ application: Option.match(Record.get(bundles, bundle), { onNone: () => bundle, onSome: Struct.get('name') }), instance, change: { _tag: 'gone' } }));
                 return Array.isReadonlyArrayEmpty(events) ? Option.none() : Option.some({ notice: { event: events }, state: Context.add(state, Key, target.without(HashMap.keys(lost))) });
             },
@@ -212,13 +197,7 @@ const Target = Object.assign(Key, {
             ),
             route: ({ appeared, disappeared }, state) => {
                 const target = Context.get(state, Key);
-                const added = HashMap.fromIterable(appeared.filter((row) => target.attaches(row)).map((row) => [row.instance, row.url.href] as const));
-                const moved = HashMap.filter(target.seen, (_, instance) => HashSet.has(disappeared, instance));
-                const seen = target.seen.pipe(HashMap.removeMany(disappeared), HashMap.union(added));
-                const departed = target.departed.pipe(
-                    HashMap.union(moved),
-                    HashMap.filter((_, instance) => !HashMap.has(added, instance)),
-                );
+                const { seen, departed } = target.settle(target.seen.pipe(HashMap.removeMany(disappeared), HashMap.union(HashMap.fromIterable(appeared.filter((row) => target.attaches(row)).map((row) => [row.instance, row.url.href] as const)))));
                 return Equal.equals(seen, target.seen) && Equal.equals(departed, target.departed) ? Option.none() : Option.some({ state: Context.add(state, Key, new State({ ...target, seen, departed })) });
             },
         });
@@ -344,13 +323,12 @@ const Target = Object.assign(Key, {
     set: Effect.fnUntraced(function* ({ row, instance }: { readonly row: Listed; readonly instance: Instance['instance'] }) {
         const [server, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
         const before = yield* handle.get(Key);
-        yield* retarget(({ attached, seen, departed, opened }) => ({
+        yield* retarget((target) => ({
             held: Option.some({ bundle: row.url.href, instance }),
             named: Option.some(row.url.href),
-            attached: HashSet.add(attached, row.url.href),
-            seen: HashMap.set(seen, instance, row.url.href),
-            departed: HashMap.remove(departed, instance),
-            opened: HashSet.add(opened, instance),
+            attached: HashSet.add(target.attached, row.url.href),
+            ...target.settle(HashMap.set(target.seen, instance, row.url.href)),
+            opened: HashSet.add(target.opened, instance),
         }));
         return yield* Effect.onError(server.watch({ instance, mode: 'active' }), () => retarget(() => Struct.pick(before, ['held', 'named', 'attached', 'seen', 'departed', 'opened'])));
     }),

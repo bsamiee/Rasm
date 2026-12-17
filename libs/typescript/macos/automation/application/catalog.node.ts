@@ -2,9 +2,9 @@ import { isAbsolute, parse } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { SearchError } from '@rasm/search/errors';
 import { Query } from '@rasm/search/query';
-import { Array, Cause, Context, Effect, Equivalence, Function, HashSet, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
+import { Array, Cause, Context, Effect, Equivalence, Function, HashMap, HashSet, Option, Predicate, Record, Result, Schema, SchemaGetter, SchemaIssue, Stream, Struct, SubscriptionRef, Tuple } from 'effect';
 import { Installation } from '#/application/installation';
-import { Instance } from '#/application/instance';
+import type { Instance } from '#/application/instance';
 import { AutomationClient } from '#/client.node';
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -102,10 +102,15 @@ const make = Effect.fnUntraced(function* <E extends Error = never, R = never>(
         Stream.runForEach((failure) => Effect.logWarning('application bundle left out of listing', Cause.fail(failure))),
         Effect.forkScoped,
     );
+    const departed = yield* SubscriptionRef.make(HashMap.empty<string, URL>());
+    yield* SubscriptionRef.changes(server.running).pipe(
+        Stream.runForEach((rows) => SubscriptionRef.update(departed, HashMap.setMany(rows.map(({ instance, url }): readonly [string, URL] => [instance, url])))),
+        Effect.forkScoped,
+    );
     const remember = (row: typeof Application.Type) => SubscriptionRef.updateSome(state, ({ listed, kept, byBundle }) => (Record.has(byBundle, row.url.href) ? Option.none() : Option.some(snapshot(listed, [...kept, row])))).pipe(Effect.as(row));
     const find = Effect.fnUntraced(function* (given: string, prefer: HashSet.HashSet<string> = HashSet.empty()) {
-        const [{ entries, byBundle }, installed, instances] = yield* Effect.all([SubscriptionRef.get(state), installations, SubscriptionRef.get(server.running)]);
-        const located = Array.findFirst(instances, (each) => each.instance === given && Instance.isAlive(each)).pipe(Option.match({ onNone: () => given, onSome: ({ url }) => url.href }));
+        const [{ entries, byBundle }, installed, instances, seen] = yield* Effect.all([SubscriptionRef.get(state), installations, SubscriptionRef.get(server.running), SubscriptionRef.get(departed)]);
+        const located = Option.firstSomeOf([Array.findFirst(instances, (each) => each.instance === given).pipe(Option.map(Struct.get('url'))), HashMap.get(seen, given)]).pipe(Option.match({ onNone: () => given, onSome: ({ href }) => href }));
         return yield* decodeLocation(located).pipe(
             Option.filter(({ protocol }) => protocol === 'file:'),
             Option.match({

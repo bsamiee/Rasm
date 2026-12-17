@@ -5,13 +5,13 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { Array, Config, Context, Effect, Function, HashMap, HashSet, Match, Number, Option, Predicate, Record, Result, Schema, Struct, SubscriptionRef, Tuple, UndefinedOr } from 'effect';
+import { Array, Config, Context, Effect, Function, HashMap, HashSet, Match, Number, Option, Predicate, Record, Result, Struct, SubscriptionRef, Tuple, UndefinedOr } from 'effect';
 import { McpSchema, type Tool } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
 import { Target } from '#/target';
-import { Tools } from '#/tools';
+import type { Tools } from '#/tools';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -172,40 +172,37 @@ const View = {
                         Array.findFirst(windows(state), ({ number }) => number === at),
                         {
                             onSome: ({ number }) => Effect.map(take(aim.live, whole(number)), (capture) => ({ captures: [capture] })),
-                            onNone: Effect.fnUntraced(function* () {
-                                const captureNode = Effect.fnUntraced(function* (node: Effect.Success<ReturnType<typeof InterfaceIndex.reach>>) {
-                                    const path = Option.getOrElse(Option.firstSomeOf([node.token, node.path]), () => `${at}`);
-                                    const refuse = () => AutomationError.of({ _tag: 'NotOpen' }, path);
-                                    const { element, containers } = yield* Option.liftPredicate(node, (each) => each.live).pipe(Effect.fromOption(refuse));
-                                    const container = Array.lastNonEmpty(containers);
-                                    const frame = Element.matchOrElse(element, { option: Function.constUndefined }, (each) => each.frame);
-                                    const held = yield* InterfaceIndex.lastOf(aim.live.instance);
-                                    const routed = Option.flatMap(held, (index) => InterfaceIndex.route(index, element.ref));
-                                    const source = yield* (
-                                        element._tag !== 'control' || frame !== undefined || container.frame === undefined
-                                            ? Array.findFirst(windows(state), (each) => each.container === element.ref).pipe(
-                                                  Option.map(({ number }) => whole(number)),
-                                                  Option.orElse(() => (container.kind !== 'statusItem' && Option.isNone(routed) ? Option.some(cases.element.make({ ref: element.ref })) : Option.none())),
-                                                  Option.orElse(() => Option.map(Option.fromUndefinedOr(frame), (region) => cases.region.make({ frame: region }))),
-                                                  Option.orElse(() => Option.map(Option.firstSomeOf([Option.fromUndefinedOr(container.window), front(state)]), whole)),
-                                              )
-                                            : Option.none()
-                                    ).pipe(Effect.fromOption(refuse));
-                                    const captures = [yield* take(aim.live, source)];
-                                    const opened = yield* element._tag === 'control' && element.opens !== undefined && container.kind !== 'statusItem' ? Effect.asSome(InterfaceIndex.read(aim, { _tag: 'menu', ref: element.ref })) : Effect.succeedNone;
-                                    const elements = [...containers.filter(({ kind }) => kind === 'menu'), ...Option.toArray(opened).flatMap(({ tree }) => Array.take(tree.elements, 1))].map(Tools.presentElement);
-                                    return { captures, ...(Array.isReadonlyArrayNonEmpty(elements) && { elements }) };
-                                });
-                                return yield* Predicate.isNumber(at)
-                                    ? InterfaceIndex.reach(aim, at).pipe(
-                                          Effect.flatMap(captureNode),
-                                          Effect.catchIf(
-                                              (failure) => Schema.is(AutomationError)(failure) && failure.reason._tag === 'Absent',
-                                              () => Effect.map(take(aim.live, cases.element.make({ ref: at })), (capture) => ({ captures: [capture] })),
-                                          ),
-                                      )
-                                    : Effect.flatMap(InterfaceIndex.reach(aim, at), captureNode);
-                            }),
+                            onNone: () =>
+                                InterfaceIndex.aim(aim, at).pipe(
+                                    Effect.flatMap((aimed) =>
+                                        Match.valueTags(aimed, {
+                                            Unread: ({ ref }) => Effect.map(take(aim.live, cases.element.make({ ref })), (capture) => ({ captures: [capture] })),
+                                            Found: Effect.fnUntraced(function* ({ node }) {
+                                                const path = Option.getOrElse(Option.firstSomeOf([node.token, node.path]), () => `${at}`);
+                                                const refuse = () => AutomationError.of({ _tag: 'NotOpen' }, path);
+                                                const { element, containers } = yield* Option.liftPredicate(node, (each) => each.live).pipe(Effect.fromOption(refuse));
+                                                const container = Array.lastNonEmpty(containers);
+                                                const frame = Element.matchOrElse(element, { option: Function.constUndefined }, (each) => each.frame);
+                                                const held = yield* InterfaceIndex.lastOf(aim.live.instance);
+                                                const routed = Option.flatMap(held, (index) => InterfaceIndex.route(index, element.ref));
+                                                const status = InterfaceIndex.Kinds.statusItem(container.kind);
+                                                const source = yield* (
+                                                    element._tag !== 'control' || frame !== undefined || container.frame === undefined
+                                                        ? Array.findFirst(windows(state), (each) => each.container === element.ref).pipe(
+                                                              Option.map(({ number }) => whole(number)),
+                                                              Option.orElse(() => (!status && Option.isNone(routed) ? Option.some(cases.element.make({ ref: element.ref })) : Option.none())),
+                                                              Option.orElse(() => Option.map(Option.fromUndefinedOr(frame), (region) => cases.region.make({ frame: region }))),
+                                                              Option.orElse(() => Option.map(Option.firstSomeOf([Option.fromUndefinedOr(container.window), front(state)]), whole)),
+                                                          )
+                                                        : Option.none()
+                                                ).pipe(Effect.fromOption(refuse));
+                                                const captures = [yield* take(aim.live, source)];
+                                                const opened = yield* element._tag === 'control' && element.opens !== undefined && !status ? Effect.asSome(InterfaceIndex.read(aim, { _tag: 'menu', ref: element.ref })) : Effect.succeedNone;
+                                                return { captures, elements: [...containers.filter(({ kind }) => InterfaceIndex.Kinds.menu(kind)), ...Option.toArray(opened).flatMap(({ tree }) => Array.take(tree.elements, 1))] };
+                                            }),
+                                        }),
+                                    ),
+                                ),
                         },
                     );
                 }),

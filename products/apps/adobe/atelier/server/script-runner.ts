@@ -15,7 +15,7 @@ import { SearchError } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Match, Option, Order, Path, pipe, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Match, Option, Order, Path, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { Base64 } from 'effect/encoding';
 import type { RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
@@ -96,7 +96,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
         const execute = Effect.fnUntraced(function* (given: Record.ReadonlyRecord<string, Schema.Json>) {
             const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: given });
             const completion = yield* Effect.mapError(decodeCompletion(reply), ObjectModelError.refused(`${row.name} script reply`));
-            return { ...(yield* Completion.decode(ResultJson, label)(completion)), ...((!Result.isSuccess(written) || Array.isReadonlyArrayNonEmpty(written.success)) && { written }), ...(released !== undefined && { released }) };
+            return { ...(yield* Completion.decode(ResultJson, label)(completion)), written, ...(released !== undefined && { released }) };
         });
         const evaluate = (peer: EvaluationPeer) => peer.client.evaluate({ code: `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(map)}`, label });
         const exited = SubscriptionRef.changes(server.running).pipe(

@@ -167,8 +167,7 @@ it.effect('interns a returned synthetic clipboard reference against the target p
         const { run } = yield* fixture({ client: { pasteboard: () => Effect.succeed(payload), intern: (given) => Ref.update(requests, (held) => [...held, given]).pipe(Effect.as([44])) } });
         yield* run(Target.set({ row, instance: live.instance }));
         const { value } = yield* run(Inspect.clipboard());
-        assert.deepStrictEqual(value.clipboard, { types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'ultramarine' }, detectedPatterns: [], ref: 44 });
-        assert.strictEqual('locator' in value.clipboard, false);
+        assert.deepStrictEqual(value.clipboard, { locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'ultramarine' }, detectedPatterns: [], ref: 44 });
         assert.deepStrictEqual(yield* Ref.get(requests), [{ instance: live.instance, locators: ['clipboard'] }]);
     }),
 );
@@ -338,11 +337,9 @@ it.effect('strips internal locator and positional fields across inspect, view, a
             client: { capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }), act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'accepted' }))], state: live.state, pasteboard: Result.succeed(pasteboard), released: [] }) },
         });
         const opened = yield* run(Applications.run({ action: 'open', application: live.instance }));
-        assert.strictEqual('launched' in opened.value, false);
         const inspected = yield* run(Inspect.run({}));
         const searched = yield* run(Inspect.run({ find: 'Fill' }));
         const viewed = yield* run(View.run({ of: 2, frames: 6 }));
-        assert.strictEqual('elements' in viewed.value, false);
         const acted = yield* run(Act.run(yield* decodeAct({ steps: [{ at: 2 }], observe: ['pasteboardText'] })));
         const encoded = yield* Effect.all([
             Schema.encodeEffect(Schema.fromJsonString(Tools.applications.successSchema))(opened.value),
@@ -355,6 +352,7 @@ it.effect('strips internal locator and positional fields across inspect, view, a
             encoded.map((serialized) => [serialized.includes('"locator"'), serialized.includes('"positional"')]),
             encoded.map(() => [false, false]),
         );
+        assert.deepStrictEqual([encoded[0]?.includes('"launched"'), encoded[3]?.includes('"elements"')], [false, false]);
     }),
 );
 
@@ -400,7 +398,7 @@ it.effect('inspect with wait keeps waiting through unanswered launch reads until
                     ? attempts.pipe(
                           Ref.updateAndGet(Number.increment),
                           Effect.tap(() => Deferred.succeed(entered, undefined)),
-                          Effect.flatMap((attempt) => (attempt < 3 ? Effect.fail(AutomationError.of({ _tag: 'Reported', code: 'unanswered' }, 'interface')) : Effect.succeed(tree(4, [container(1, 'main', { title: 'Canvas', children: [control(2, 'done', { text: 'Done' })] })])))),
+                          Effect.flatMap((attempt) => (attempt < 3 ? Effect.fail(AutomationError.of({ _tag: 'Unanswered' }, 'interface')) : Effect.succeed(tree(4, [container(1, 'main', { title: 'Canvas', children: [control(2, 'done', { text: 'Done' })] })])))),
                       )
                     : Effect.succeed(tree(0, [])),
         });

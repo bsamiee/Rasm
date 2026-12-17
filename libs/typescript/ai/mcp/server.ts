@@ -13,7 +13,6 @@ import {
     Deferred,
     Duration,
     Effect,
-    Equal,
     Exit,
     Fiber,
     FiberSet,
@@ -30,7 +29,6 @@ import {
     Ref,
     Result,
     Schema,
-    SchemaGetter,
     type Scope,
     Stream,
     Struct,
@@ -69,12 +67,18 @@ type ServerState = Effect.Success<ReturnType<typeof openServerState>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const Default = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Encoded'] & S['~type.make.in']) =>
-    schema.pipe(Schema.toEncoded, Schema.optionalKey, Schema.decodeTo(schema, { decode: SchemaGetter.withDefault(Effect.succeed(value)), encode: SchemaGetter.transformOptional(Option.filter((held) => !Equal.equals(held, value))) }), Schema.withConstructorDefault(Effect.succeed(value)));
 const RunningEntry = Schema.Struct({ call: Schema.Natural, tool: Schema.String });
 const RunningList = Schema.Array(RunningEntry);
 class Notice extends Schema.Opaque<Notice>()(Schema.Struct({ sequence: Schema.Natural, event: Schema.Json, key: Schema.OptionFromOptionalKey(Schema.String) })) {}
-class HandleRecord extends Schema.Opaque<HandleRecord>()(Schema.Struct({ state: Default(Schema.JsonObject, {}), dropped: Default(Schema.Natural, 0), notices: Default(Schema.Array(Notice), []), calls: Default(Schema.Natural, 0), running: Default(RunningList, []) })) {}
+class HandleRecord extends Schema.Opaque<HandleRecord>()(
+    Schema.Struct({
+        state: Schema.JsonObject.pipe(Schema.withDecodingDefaultKey(Effect.succeed({}))),
+        dropped: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+        notices: Schema.Array(Notice).pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+        calls: Schema.Natural.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
+        running: RunningList.pipe(Schema.withDecodingDefaultKey(Effect.succeed([]))),
+    }),
+) {}
 const EMPTY_HANDLE: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], blocks: [], calls: 0, inProgress: 0, running: [] };
 const STORED_FIELDS = [...Struct.keys(HandleRecord.fields), 'pending'] as const;
 const COPIED_FIELDS = Struct.keys(Struct.omit(HandleRecord.fields, ['state', 'running']));
@@ -185,7 +189,7 @@ const rankCompletions =
 // --- [STATE_TRANSITIONS]
 
 const textBlock = (text: string) => McpSchema.TextContent.make({ text });
-const invalidParamsResult = ({ message }: McpSchema.InvalidParams) => Effect.succeed(McpSchema.CallToolResult.make({ isError: true, content: [textBlock(message)] }));
+const errorResult = ({ message }: { readonly message: string }) => Effect.succeed(McpSchema.CallToolResult.make({ isError: true, content: [textBlock(message)] }));
 const applyRoute =
     ({ limit, sequence, routed }: { readonly limit: number; readonly sequence: number; readonly routed: Routed }) =>
     (slot: HandleState): HandleState =>
@@ -208,21 +212,13 @@ const recordCompletion =
             onSuccess: (outcome) =>
                 Match.value(outcome).pipe(
                     Match.when(isInputRequired, () => ({ fields: { inputRequired: true }, blocks: [] })),
-                    Match.orElse(({ content, isError, structuredContent }) => ({
-                        fields: {
-                            ...(isError === true && { isError: true }),
-                            ...(isJsonObject(structuredContent)
-                                ? { result: structuredContent }
-                                : Option.match(
-                                      Option.liftPredicate(
-                                          Array.filterMap(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.failVoid)),
-                                          Array.isReadonlyArrayNonEmpty,
-                                      ),
-                                      { onNone: () => ({}), onSome: (text) => ({ text }) },
-                                  )),
-                        },
-                        blocks: content.filter((block) => block.type !== 'text'),
-                    })),
+                    Match.orElse(({ content, isError, structuredContent }) => {
+                        const [text, blocks] = Array.partition(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.fail(block)));
+                        return {
+                            fields: { ...(isError === true && { isError: true }), ...(isJsonObject(structuredContent) ? { result: structuredContent } : Record.getSomes({ text: Option.liftPredicate(text, Array.isReadonlyArrayNonEmpty) })) },
+                            blocks,
+                        };
+                    }),
                 ),
             onFailure: (cause) => ({ fields: Cause.hasInterruptsOnly(cause) ? { interrupted: true } : { isError: true, text: Cause.prettyErrors(cause).map((error) => Formatter.format(error)) }, blocks: [] }),
         });
@@ -438,21 +434,23 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         const started: RunningCall = { call, tool, fiber, ends };
         const detach = endCall(state, { row, callEnd }, { detached: Option.some(started) });
         yield* Effect.addFinalizer((exit) => Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(state.draining)))).pipe(Effect.when(exit.pipe(Exit.hasInterrupts, Effect.succeed)), Effect.asVoid));
-        const wait = Fiber.await(fiber).pipe(Effect.as(Option.none<Option.Option<Schema.Json>>()), Effect.raceFirst(Stream.runHead(ends).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })), Effect.timeoutOption(state.within), Effect.asSome)));
-        const returned = yield* Option.match(token, {
-            onNone: () => wait,
+        const keepAlive = Option.match(token, {
+            onNone: () => Effect.never,
             onSome: () =>
-                Effect.raceFirst(
-                    wait,
-                    pace.pipe(
-                        SubscriptionRef.changes,
-                        Stream.debounce(Duration.minutes(1)),
-                        Stream.mapEffect(() => SubscriptionRef.updateAndGet(pace, Struct.evolve({ last: Number.increment, offset: Number.increment })).pipe(Effect.flatMap(({ last }) => notify({ progress: last })))),
-                        Stream.runDrain,
-                        Effect.andThen(Effect.never),
-                    ),
+                pace.pipe(
+                    SubscriptionRef.changes,
+                    Stream.debounce(Duration.minutes(1)),
+                    Stream.mapEffect(() => SubscriptionRef.updateAndGet(pace, Struct.evolve({ last: Number.increment, offset: Number.increment })).pipe(Effect.flatMap(({ last }) => notify({ progress: last })))),
+                    Stream.runDrain,
+                    Effect.andThen(Effect.never),
                 ),
-        }).pipe(Effect.interruptible);
+        });
+        const returned = yield* Fiber.await(fiber).pipe(
+            Effect.as(Option.none<Option.Option<Schema.Json>>()),
+            Effect.raceFirst(Stream.runHead(ends).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })), Effect.timeoutOption(state.within), Effect.asSome)),
+            Effect.raceFirst(keepAlive),
+            Effect.interruptible,
+        );
         yield* returned.pipe(Option.as(detach), Effect.transposeOption);
         const outcome = yield* Option.match(returned, {
             onNone: () => Fiber.join(fiber).pipe(Effect.tapError((error) => (Cause.isNoSuchElementError(error) ? wanted.pipe(Option.match({ onNone: () => RcMap.invalidate(state.handles, id), onSome: () => TxSubscriptionRef.update(row, (slot) => ({ ...slot, calls: Math.max(slot.calls - 1, 0) })) })) : Effect.void))),
@@ -500,7 +498,7 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
                 ),
             ),
         );
-    }).pipe(Effect.catchIf(isInvalidParams, invalidParamsResult), Effect.uninterruptible, Effect.scoped);
+    }).pipe(Effect.catchIf(isInvalidParams, errorResult), Effect.uninterruptible, Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -586,7 +584,7 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
                     state.server.addTool({
                         ...options,
                         tool: exposeTool(state)(options.tool),
-                        handle: (payload: Record.ReadonlyRecord<string, unknown>) => runToolCall(state, { tool: options.tool.name, payload, relayed: false, invoke: (args) => Effect.catchTag(options.handle(args), 'InvalidParams', invalidParamsResult) }),
+                        handle: (payload: Record.ReadonlyRecord<string, unknown>) => runToolCall(state, { tool: options.tool.name, payload, relayed: false, invoke: (args) => Effect.catchTag(options.handle(args), 'InvalidParams', errorResult) }),
                         services,
                     }),
                 ),
@@ -597,7 +595,7 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
             state.server.addToolSource({
                 ...options,
                 list: Effect.flatMap(options.list, (tools) => Effect.map(Effect.filter(tools, admitTool(state)), Array.map(exposeTool(state)))),
-                call: (name, payload) => runToolCall(state, { tool: name, payload, relayed: true, invoke: (args) => Effect.catchTag(options.call(name, args), 'InvalidParams', invalidParamsResult) }),
+                call: (name, payload) => runToolCall(state, { tool: name, payload, relayed: true, invoke: (args) => Effect.catchTags(options.call(name, args), { InvalidParams: errorResult, InternalError: errorResult }) }),
             }),
         addResource: (options) => Effect.flatMap(visibilityServices(state, targets.resource(options.resource.uri), options), (services) => state.server.addResource({ ...options, services })),
         addResourceTemplate: (options) => Effect.flatMap(visibilityServices(state, targets.resource(options.template.uriTemplate), options), (services) => state.server.addResourceTemplate({ ...options, services, completions: Record.map(options.completions, rankCompletions) })),

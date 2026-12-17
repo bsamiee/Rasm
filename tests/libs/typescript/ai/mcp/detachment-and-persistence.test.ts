@@ -266,17 +266,6 @@ describe('persistent handles', () => {
         }, Effect.provide(layer)),
     );
 
-    it.effect(
-        'omits freshly allocated default fields when encoding a HandleRecord and restores them on decode',
-        Effect.fnUntraced(function* () {
-            const codec = Schema.fromJsonString(Server.HandleStore.Record);
-            const idle = { state: {}, dropped: 0, notices: [], calls: 1, running: [] };
-            const encoded = yield* Schema.encodeEffect(codec)(idle);
-            assert.strictEqual(encoded, '{"calls":1}');
-            assert.deepStrictEqual(yield* Schema.decodeEffect(codec)(encoded), idle);
-        }),
-    );
-
     it.live(
         'serves a JSON-RPC internal error and a 503 status for a failed application startup',
         Effect.fnUntraced(

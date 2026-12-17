@@ -1,7 +1,7 @@
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Context, Effect, Option, Result, Struct } from 'effect';
+import { Context, Effect, Option, Struct } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Target } from '#/target';
 import type { Tools } from '#/tools';
@@ -16,7 +16,7 @@ const Script = Context.Reference<{ readonly description: string; readonly run: (
             const { script, command } = yield* server.dictionary({ url: row.url });
             yield* Effect.fromOption(script, () => SearchError.of({ subject: `script command in the dictionary of ${row.name}`, candidates: command.map(Struct.get('name')) }));
             const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: { direct: code } });
-            return { result: Option.some(reply), ...((!Result.isSuccess(written) || Array.isReadonlyArrayNonEmpty(written.success)) && { written }), ...(released !== undefined && { released }) };
+            return { result: Option.some(reply), written, ...(released !== undefined && { released }) };
         }),
     }),
 });

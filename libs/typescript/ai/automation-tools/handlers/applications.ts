@@ -12,7 +12,7 @@ import { McpSchema, type Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
 import { InterfaceIndex } from '#/handle/interface-index';
 import { Target } from '#/target';
-import { Tools } from '#/tools';
+import type { Tools } from '#/tools';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -53,7 +53,8 @@ const Applications = {
                 });
                 const row = yield* Effect.flatMap(UndefinedOr.match(application, { onUndefined: () => preferred, onDefined: Effect.succeed }), Target.resolve);
                 yield* handle.set(Opens, { latest: call });
-                const claim = (instance: Instance['instance']) => Effect.flatMap(handle.get(Opens), ({ latest }) => (latest === call ? Effect.asSome(Target.set({ row, instance })) : Effect.succeedNone));
+                const current = handle.get(Opens).pipe(Effect.filterOrFail(({ latest }) => latest === call, () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name)));
+                const claim = (instance: Instance['instance']) => Effect.andThen(current, Target.set({ row, instance }));
                 const starting = Struct.pick(given, ['arguments', 'environment', 'new', 'opening']);
                 const request = { url: row.url, documents, ...starting };
                 const named = Array.findFirst(yield* SubscriptionRef.get(server.running), (each) => each.instance === application && Instance.isAlive(each) && Array.isReadonlyArrayEmpty(documents) && Array.isReadonlyArrayEmpty(Struct.keys(starting)));
@@ -64,17 +65,12 @@ const Applications = {
                             .launch(request, ({ instance }) => Effect.andThen(Target.hold([Target.Hold.Launching({ instance, name: row.name })]), Effect.ignore(claim(instance), { log: 'Warn', message: 'target not taken at launch' })))
                             .pipe(Effect.map((launched) => ({ instance: launched.instance, launched: Option.some(launched) }))),
                 });
-                yield* handle.get(Opens).pipe(
-                    Effect.filterOrFail(
-                        ({ latest }) => latest === call,
-                        () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name),
-                    ),
-                );
+                yield* current;
                 const front = yield* activate ? Effect.asSome(server.activate({ instance: opened.instance }).pipe(Effect.mapError(AutomationError.normalize), Effect.result)) : Effect.succeedNone;
-                const live = yield* Effect.fromOption(yield* claim(opened.instance), () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name));
+                const live = yield* claim(opened.instance);
                 const targets = yield* Server.use(({ states }) => Stream.runHead(states(Target)));
                 const read = yield* InterfaceIndex.read({ row, live }).pipe(Effect.mapError(AutomationError.normalize), Effect.result);
-                const launched: NonNullable<Listed['launched']> = {
+                const launched = {
                     ...Option.match(opened.launched, {
                         onNone: () => ({ created: false, replacedOnDisk: false, failed: [] }),
                         onSome: (begun) => ({ ...Struct.pick(begun, ['created', 'failed']), replacedOnDisk: begun.replacedOnDisk ?? false, ...Option.match(begun.opened, { onNone: () => ({}), onSome: (reply) => ({ reply }) }) }),
@@ -83,12 +79,12 @@ const Applications = {
                 };
                 return {
                     target: live.instance,
-                    instances: [Struct.omit(live, ['usage', 'powerAssertions'])],
-                    ...((launched.created || launched.replacedOnDisk || launched.reply !== undefined || Array.isReadonlyArrayNonEmpty(launched.failed) || launched.otherAgents > 0) && { launched }),
+                    instances: [live],
+                    launched,
                     ...Option.match(front, { onNone: () => ({}), onSome: (activation) => ({ activation }) }),
                     ...Result.match(read, {
                         onFailure: (failure) => ({ unread: [failure] }),
-                        onSuccess: ({ tree }) => ({ tree: Tools.presentTree({ ...tree, elements: tree.elements.flatMap((element) => (element._tag === 'container' && element.kind !== 'menuBar' && element.kind !== 'menu' ? [{ ...element, children: [] }] : [])) }) }),
+                        onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.flatMap((element) => (element._tag === 'container' && !InterfaceIndex.Kinds.menus(element.kind) ? [{ ...element, children: [] }] : [])) } }),
                     }),
                     ...(yield* Target.condition([live.instance])),
                 } satisfies Listed;
@@ -123,7 +119,7 @@ const Applications = {
                         const after = Instance.byInstance(Option.getOrElse(listed, Array.empty<Instance>));
                         return {
                             quit: Array.zipWith(closing, outcomes, (each, outcome) => ({
-                                instance: { ...Struct.omit(each, ['usage', 'powerAssertions']), state: Result.match(outcome, { onSuccess: Struct.get('state'), onFailure: () => Option.match(Record.get(after, each.instance), { onNone: () => each.state, onSome: Struct.get('state') }) }) },
+                                instance: { ...each, state: Result.match(outcome, { onSuccess: Struct.get('state'), onFailure: () => Option.match(Record.get(after, each.instance), { onNone: () => each.state, onSome: Struct.get('state') }) }) },
                                 outcome: Result.map(outcome, Struct.pick(['released'])),
                             })),
                         } satisfies Listed;
@@ -147,11 +143,9 @@ const Applications = {
                             ...aimed(target, instances),
                             installation: row,
                             ...Option.match(opening, { onNone: () => ({}), onSome: ({ parameters }) => ({ opening: parameters }) }),
-                            ...(!Record.isEmptyRecord(coverage) && { maps: coverage }),
-                            instances: target
-                                .matching(instances)(row)
-                                .matched.map(Struct.omit(['usage', 'powerAssertions'])),
-                            ...(Array.isReadonlyArrayNonEmpty(unread) && { unread }),
+                            maps: coverage,
+                            instances: target.matching(instances)(row).matched,
+                            unread,
                         } satisfies Listed;
                     }),
                     onUndefined: Effect.fnUntraced(function* () {
@@ -172,7 +166,7 @@ const Applications = {
                         const top = entries.filter(({ url }) => !Array.unfold(new URL('..', url), (at) => (at.pathname === '/' ? Option.none() : Option.some([at.href, new URL('..', at)] as const))).some((href) => Record.has(bundles, href)));
                         return {
                             ...aimed(target, instances),
-                            applications: shown.map(({ row, opens, matched }) => ({ name: row.name, url: row.url, instances: matched.map(Struct.omit(['url', 'name', 'usage', 'powerAssertions'])), drivenBy: row.drivenBy, ...(Array.isReadonlyArrayNonEmpty(opens) && { opens }) })),
+                            applications: shown.map(({ row, opens, matched }) => ({ name: row.name, url: row.url, instances: matched, drivenBy: row.drivenBy, opens })),
                             ...(Array.isReadonlyArrayEmpty(documents) && {
                                 installed: installed
                                     ? top
