@@ -58,7 +58,8 @@ Deploy applies cloud stacks from `main` on pushes, dispatches, and the Doppler c
 Release versions and delivers projects tagged `release`.
 
 - Dispatch from `main` with `specifier` and `projects`, which runs as a dry run by default
-- Version records the release commit and tags. Reruns of the same dispatch recover that commit, and publish jobs check it out by SHA
+- Version commits onto the newest `main` at push and tags it, stopping when released sources changed since dispatch or version files conflict
+- Reruns of the same dispatch recover that commit, and publish jobs check it out by SHA
 - Job `browser` publishes Chrome extensions from Linux, `packages` publishes packages and app archives, and `unreal` builds per engine
 - Job `packages` runs on macOS when a project needs Xcode or CMake, else on Linux
 - Chrome Web Store, NuGet, crates.io, npm, and PyPI use OIDC. Yak, Blender Extensions, and Sparkle R2 use release credentials

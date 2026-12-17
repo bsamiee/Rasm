@@ -69,8 +69,8 @@ const version = Effect.fnUntraced(function* () {
 });
 
 const recover = Effect.fnUntraced(function* (commit: string, { GITHUB_SHA, GITHUB_RUN_ID }: Dispatch) {
-    const [parent, runId, listed, ...extra] = (yield* git('show', '-s', '--format=%P%n%(trailers:key=Actions-Run,valueonly,separator=%00)%n%(trailers:key=Actions-Tags,valueonly,separator=%00)', commit)).split('\n');
-    assert.ok(parent === GITHUB_SHA && runId === GITHUB_RUN_ID && listed && extra.length === 0, 'Release commit does not match this dispatch');
+    const [base, [runId, listed, ...extra]] = yield* Effect.all([git('merge-base', GITHUB_SHA, commit), git('show', '-s', '--format=%(trailers:key=Actions-Run,valueonly,separator=%00)%n%(trailers:key=Actions-Tags,valueonly,separator=%00)', commit).pipe(Effect.map((text) => text.split('\n')))]);
+    assert.ok(base === GITHUB_SHA && runId === GITHUB_RUN_ID && listed && extra.length === 0, 'Release commit does not match this dispatch');
     const tags = listed.split(' ');
     assert.ok(tags.every((tag) => tag.length > 0 && !tag.includes('\0')) && new Set(tags).size === tags.length, 'Invalid or duplicate tags in the release commit');
     const notes = (yield* git('for-each-ref', '--format=%(refname:strip=2)%00%(*objectname)%00%(contents:subject)', ...tags.map((tag) => `refs/tags/${tag}`))).split('\n').map((line) => {
@@ -85,15 +85,28 @@ const recover = Effect.fnUntraced(function* (commit: string, { GITHUB_SHA, GITHU
     return notes;
 });
 
-const tagRelease = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<Note>, { GITHUB_REF, GITHUB_SHA, GITHUB_RUN_ID }: Dispatch) {
+const closure = (graph: ProjectGraph, pending: readonly string[], held: ReadonlySet<string>): ReadonlySet<string> =>
+    Array.match(Array.dedupe(pending.filter((project) => !held.has(project) && project in graph.nodes)), {
+        onEmpty: () => held,
+        onNonEmpty: (fresh) => closure(graph, fresh.flatMap((project) => (graph.dependencies[project] ?? []).map(Struct.get('target'))), new Set([...held, ...fresh])),
+    });
+
+const tagRelease = Effect.fnUntraced(function* (graph: ProjectGraph, notes: Array.NonEmptyReadonlyArray<Note>, { GITHUB_REF, GITHUB_SHA, GITHUB_RUN_ID }: Dispatch) {
     const tags = notes.map(Struct.get('tag'));
     const commitMessage = readNxJsonFromDisk().release?.git?.commitMessage;
     assert.ok(Predicate.isString(commitMessage) && commitMessage.length > 0, 'Nx release must declare a commit message');
     yield* git('commit', '-m', commitMessage, '-m', `Actions-Run: ${GITHUB_RUN_ID}\nActions-Tags: ${tags.join(' ')}`);
-    yield* Effect.forEach(notes, (note) => command('git', ['tag', '--annotate', '--cleanup=verbatim', '--file=-', '--', note.tag], writeNote(note)), { discard: true });
     yield* command('gh', ['auth', 'setup-git']);
-    yield* git('push', '--atomic', `--force-with-lease=${GITHUB_REF}:${GITHUB_SHA}`, 'origin', `HEAD:${GITHUB_REF}`, ...tags.map((tag) => `refs/tags/${tag}`));
-    return yield* git('rev-parse', 'HEAD');
+    yield* git('fetch', '--no-tags', 'origin', GITHUB_REF);
+    const head = yield* git('rev-parse', 'FETCH_HEAD');
+    const roots = [...closure(graph, notes.map(Struct.get('project')), new Set())].flatMap((project) => Array.fromNullishOr(graph.nodes[project]?.data.root));
+    const moved = yield* git('diff', '--name-only', GITHUB_SHA, head, '--', ...roots);
+    assert.equal(moved, '', `Release sources changed on ${GITHUB_REF} after ${GITHUB_SHA}`);
+    const [tree, message] = yield* Effect.all([git('merge-tree', '--write-tree', head, 'HEAD'), git('show', '-s', '--format=%B', 'HEAD')]);
+    const commit = yield* command('git', ['commit-tree', tree, '-p', head, '-F', '-'], message);
+    yield* Effect.forEach(notes, (note) => command('git', ['tag', '--annotate', '--cleanup=verbatim', '--file=-', '--', note.tag, commit], writeNote(note)), { discard: true });
+    yield* git('push', '--atomic', `--force-with-lease=${GITHUB_REF}:${head}`, 'origin', `${commit}:${GITHUB_REF}`, ...tags.map((tag) => `refs/tags/${tag}`));
+    return commit;
 });
 
 const ensureDraft = Effect.fnUntraced(function* ({ tag, prerelease, contents }: Note) {
@@ -190,7 +203,7 @@ const selectJobs = (graph: ProjectGraph, notes: readonly Note[]) => {
 const loadGraph = () => Effect.promise(() => createProjectGraphAsync());
 const prepare = Effect.fnUntraced(function* (notes: Array.NonEmptyReadonlyArray<Note>, dispatch: Dispatch, resumed: Option.Option<string>) {
     const graph = yield* resumed.pipe(Option.match({ onSome: loadGraph, onNone: () => Result.try(readCachedProjectGraph).pipe(Result.match({ onSuccess: Effect.succeed, onFailure: loadGraph })) }));
-    const commit = yield* resumed.pipe(Option.match({ onSome: Effect.succeed, onNone: () => Effect.sync(() => selectJobs(graph, notes)).pipe(Effect.andThen(tagRelease(notes, dispatch))) }));
+    const commit = yield* resumed.pipe(Option.match({ onSome: Effect.succeed, onNone: () => Effect.sync(() => selectJobs(graph, notes)).pipe(Effect.andThen(tagRelease(graph, notes, dispatch))) }));
     const pending = yield* Effect.filter(notes, ensureDraft, { concurrency: 4 });
     yield* output(dispatch.GITHUB_OUTPUT, { commit, ...selectJobs(graph, pending) });
 });
