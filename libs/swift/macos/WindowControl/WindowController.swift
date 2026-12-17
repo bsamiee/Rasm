@@ -96,10 +96,7 @@ extension DesktopSnapshot {
         let members = Dictionary(grouping: windows, by: { window in state.workspaceKey(for: window) })
         let workspaces = state.workspaceKeys.sorted { lhs, rhs in
             (lhs.surface.displayUUID.uuidString, lhs.surface.spaceID, lhs.slot) < (rhs.surface.displayUUID.uuidString, rhs.surface.spaceID, rhs.slot)
-        }.map { key in
-            WorkspaceSnapshot(
-                id: key, mode: state.layoutMode(for: key), windowIDs: members[key, default: []].map(\.id), isVisible: state.isWorkspaceVisible(key))
-        }
+        }.map { key in WorkspaceSnapshot(id: key, mode: state.layoutMode(for: key), windowIDs: members[key, default: []].map(\.id), isVisible: state.isWorkspaceVisible(key)) }
         self.init(
             displays: state.displays, activeDisplayID: state.activeDisplayID, activeSpaceID: state.activeSpaceID, windows: windows, focusedWindowID: state.focusedWindowID, zones: state.zones,
             stashed: state.stash.entries.values.sorted { lhs, rhs in lhs.windowID < rhs.windowID }, workspaces: workspaces,

@@ -161,8 +161,7 @@ struct MultitouchAndStreamTests {
         expectNoDifference(lockedOut, nil)
 
         _ = await probe.send(MultitouchFrame(deviceID: 1, contacts: [], timestamp: .seconds(1.2)))
-        _ = await probe.send(
-            MultitouchFrame(deviceID: 1, contacts: makeTouches(positions: [(0.35, 0.5), (0.45, 0.5)], state: .makeTouch), timestamp: .seconds(1.25), cursorDistanceFromWindowTop: 24))
+        _ = await probe.send(MultitouchFrame(deviceID: 1, contacts: makeTouches(positions: [(0.35, 0.5), (0.45, 0.5)], state: .makeTouch), timestamp: .seconds(1.25), cursorDistanceFromWindowTop: 24))
         let resumed = await probe.send(MultitouchFrame(deviceID: 1, contacts: makeTouches(positions: [(0.45, 0.5), (0.55, 0.5)]), timestamp: .seconds(1.3)))
         expectNoDifference(resumed?.phase, .began)
         expectNoDifference(resumed?.kind, .swipe(direction: .right, fingerCount: 2))

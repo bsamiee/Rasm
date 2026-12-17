@@ -155,9 +155,9 @@ public struct FindQuery: Hashable, Sendable {
                     ?? Result { () throws(InterfaceError) in
                         let body = input.options.contains(.regularExpression) ? input.pattern : NSRegularExpression.escapedPattern(for: input.pattern)
                         let bounded = input.options.contains(.wholeWord) ? #"\b(?:\#(body))\b"# : body
-                        return try InterfaceError.catching(as: { failure in .invalidPattern(bounded, failure as NSError) }, { () throws(any Error) in
+                        return try InterfaceError.catching(as: { failure in .invalidPattern(bounded, failure as NSError) }) {
                             try NSRegularExpression(pattern: bounded, options: input.options.contains(.caseSensitive) ? [] : [.caseInsensitive])
-                        })
+                        }
                     }
                 let matches = compiled[case: \.success].map { regex in scan(regex, in: input, cancellable: cancellable, transform: \.range) } ?? []
                 return Search(input: input, expression: compiled[case: \.success], matches: matches, error: compiled[case: \.failure])
@@ -285,7 +285,10 @@ public struct FindReplacePanel: View {
             }
         }.padding(metrics.contentPadding ?? theme.spacing.sm).surface(.panel, in: theme.surfaceShape(.panel)).onExitCommand { (fieldHasMarkedText ? nil : onDismiss)?() }.task(id: input) {
             let result = await query.search(input)
-            (searchInput == input && !Task.isCancelled ? { query.publish(result) } : nil)?()
+            switch (searchInput == input, Task.isCancelled) {
+            case (true, false): query.publish(result)
+            case (false, _), (_, true): ()
+            }
         }.motionAnimation(.snappy, value: isReplaceExpanded)
     }
 

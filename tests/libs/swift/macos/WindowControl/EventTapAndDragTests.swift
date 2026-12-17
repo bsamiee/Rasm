@@ -60,7 +60,7 @@ private func keyboard(_ kind: CGEventType, code: CGKeyCode = Key.unmappedCode, f
     return event
 }
 
-private func mouse(_ kind: CGEventType, button: CGMouseButton = .left, at location: CGPoint, flags: CGEventFlags = []) throws -> CGEvent {
+private func mouse(_ kind: CGEventType, at location: CGPoint, button: CGMouseButton = .left, flags: CGEventFlags = []) throws -> CGEvent {
     let event = try #require(CGEvent(mouseEventSource: nil, mouseType: kind, mouseCursorPosition: location, mouseButton: button))
     event.flags = flags
     event.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1_000_000_000)
@@ -115,9 +115,10 @@ struct EventTapAndDragTests {
         double.secureInput.withLock { secure in secure = false }
         let origin = CGPoint(x: 500, y: 500)
         let end = CGPoint(x: 515, y: 500)
-        let clicked = try [mouse(.otherMouseDown, button: .center, at: origin), mouse(.otherMouseDragged, button: .center, at: end), mouse(.otherMouseUp, button: .center, at: end)].map {
-            event in double.deliver(event)
-        }
+        let clicked = try [
+            double.deliver(mouse(.otherMouseDown, at: origin, button: .center)), double.deliver(mouse(.otherMouseDragged, at: end, button: .center)),
+            double.deliver(mouse(.otherMouseUp, at: end, button: .center))
+        ]
         expectNoDifference(held + [secured] + clicked, [false, true, false, false, false, true, true, true])
 
         let delivered = await Array(stream.prefix(8))
