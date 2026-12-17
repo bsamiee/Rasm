@@ -6,6 +6,11 @@
         <Description>LanguageExt failures as typed faults, log records, and span status, for libraries that emit through ILogger and ActivitySource</Description>
     </PropertyGroup>
 
+    <PropertyGroup Label="Target Framework">
+        <TargetFramework />
+        <TargetFrameworks>$(RepoTargetFramework);$(ToolTargetFramework)</TargetFrameworks>
+    </PropertyGroup>
+
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">
