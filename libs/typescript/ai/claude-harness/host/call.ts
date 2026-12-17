@@ -29,7 +29,7 @@ const HostCall = {
             request,
             (cause) => {
                 const description = Error.isError(cause) && cause.message !== '' ? cause.message : Formatter.format(cause);
-                return PlatformError.isPlatformError(cause) ? cause : systemError({ ...splitEvent(event), pathOrDescriptor: subject, description, cause, code: / failed(?: to start)?: (?<code>E[0-9A-Z]+)$/v.exec(description)?.groups?.['code'] });
+                return PlatformError.isPlatformError(cause) ? cause : systemError({ ...splitEvent(event), pathOrDescriptor: subject, description, cause, code: / failed(?: to start)?: (?<code>E[0-9A-Z]+)(?::|$)/v.exec(description)?.groups?.['code'] });
             },
             (detail, answer) => PlatformError.systemError({ _tag: 'Unknown', ...splitEvent(event), pathOrDescriptor: subject, description: detail === '' ? Formatter.format(answer) : detail, cause: answer }),
         ),
