@@ -400,9 +400,13 @@ auto rule_ticks(const Ruler_context& context, const Ranking& ranking, Marks& mar
         const auto& [tick, across] = entry;
         std::ranges::for_each(across, [&](const Ruler_frame& crossing) {
             const double along = along_drawn(tick.value);
-            std::ranges::for_each(std::array{1.0, -1.0} | std::views::filter([&ruler](double side) { return ticks_on(ruler, side); }), [&](double side) {
-                marks.lines.emplace_back(crossing.point, reach_of(context.view, crossing, side, length_of(context, crossing, tick.length)));
+            const bool grid = magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_grid);
+            const auto sides = std::array{1.0, -1.0};
+            std::ranges::for_each(sides | std::views::filter([&](double side) { return grid ? side > 0.0 : ticks_on(ruler, side); }), [&](double side) {
+                marks.lines.push_back(grid ? ON_Line{crossing.point + ruler.across.t0 * crossing.facing, crossing.point + ruler.across.t1 * crossing.facing}
+                                           : ON_Line{crossing.point, reach_of(context.view, crossing, side, length_of(context, crossing, tick.length))});
                 marks.line_positions.push_back(along);
+                marks.major.push_back(tick.fixed);
             });
             marks.values.push_back(tick.value);
         });
@@ -444,6 +448,7 @@ auto rule(const Reader& reader, const rhino_ruler& ruler, const CRhinoDisplayPip
     marks.cells.clear();
     marks.lines.clear();
     marks.line_positions.clear();
+    marks.major.clear();
     marks.labels.clear();
     marks.values.clear();
     std::ranges::for_each(sighted, [&](const Ruler_context& context) {

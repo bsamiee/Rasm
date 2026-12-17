@@ -45,6 +45,8 @@ struct Word {
     rhino_range field{};
     std::uint32_t format{};
     bool refused{};
+    bool accent{};
+    double size{};
 };
 
 struct Line {
@@ -56,6 +58,8 @@ struct Line {
     rhino_range field;
     std::uint32_t format;
     bool refused;
+    bool accent;
+    double height;
 };
 
 struct Run {

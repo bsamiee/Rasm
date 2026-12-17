@@ -1,5 +1,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Display.Conduits;
+using Rasm.RhinoCommon.Documents;
 using Rasm.UI.Editing.Values;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -21,7 +22,13 @@ public sealed class Detail {
     public static Fin<Widget> Draw(RhinoViewport viewport, Point3d source, double radius, Color paper, Readout title,
         (double Length, Readout Caption) scale, Seq<Point3d> avoid, Seq<Vector2d> sites, Action<Detail> draw) {
         double dpi = viewport.ParentView.DisplayPipeline.DpiScale;
-        int side = checked((int)double.Ceiling(2d * radius * dpi));
+        double diameter = double.Ceiling(2d * radius * dpi);
+        if (diameter is not (> 0d and <= int.MaxValue) || scale.Length is not (> 0d and < double.PositiveInfinity))
+            return Fault.Of(RhinoReason.OutOfRange, (radius, scale.Length));
+        if (sites.IsEmpty)
+            return Fault.Of(RhinoReason.Missing, nameof(sites));
+
+        int side = (int)diameter;
         using SKSurface surface = SKSurface.Create(new SKImageInfo(side, side));
         using SKTypeface face = SKTypeface.FromFamilyName(AppearanceSettings.DefaultFontFaceName, SKFontStyleWeight.Medium, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright);
         SKCanvas canvas = surface.Canvas;
@@ -57,8 +64,8 @@ public sealed class Detail {
         Seq<Point2d> points = avoid.Map(Relative).Strict();
         double left = radius - origin.X / dpi;
         double right = (viewport.Size.Width - origin.X) / dpi - radius;
-        double top = origin.Y / dpi - radius;
-        double bottom = (origin.Y - viewport.Size.Height) / dpi + radius;
+        double top = origin.Y / dpi - radius - 24d;
+        double bottom = (origin.Y - viewport.Size.Height) / dpi + radius + 24d;
         double Cost(Vector2d shift) {
             Point2d at = Point2d.Origin + shift;
             return shift.Length + points.Sum(point => double.Max(0d, radius - point.DistanceTo(at)));
@@ -105,7 +112,7 @@ public sealed class Detail {
         double height = double.Abs(offset * normal) + size * 0.63d;
         double factor = double.Min(1d, Radius / double.Hypot(width, height));
         using SKAutoCanvasRestore saved = new(_canvas);
-        _canvas.Translate(Pixel(center));
+        _canvas.Translate(Pixel(Point2d.Origin + offset * factor));
         _canvas.RotateRadians((float)(along.X < 0d ? double.Pi - radians : -radians));
         _canvas.Scale((float)factor);
         float baseline = -(font.Metrics.Ascent + font.Metrics.Descent) / 2f;

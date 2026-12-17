@@ -79,6 +79,7 @@ internal sealed record ArchRing(double Crown, double Depth) {
 
 internal sealed class RingSection {
     private readonly Lazy<Option<(double Inner, double Outer)>> _crownCut;
+    private readonly Lazy<Seq<Joint>> _sections;
 
     public RingSection(ArchShape shape, ArchRing ring) {
         (Shape, Profile, Aim) = (shape, shape.Profile, shape.Type.Focus.Map(focus => focus(ring.Slope)));
@@ -106,6 +107,7 @@ internal sealed class RingSection {
             : identity;
 
         _crownCut = new(ResolveCrownCut);
+        _sections = new(() => toSeq(Generate.LinearSpacedMap(145, 0d, 2d, Across)).Strict());
     }
 
     public ArchShape Shape { get; }
@@ -125,6 +127,10 @@ internal sealed class RingSection {
     public double KeystoneLimit { get; }
 
     public Seq<double> Beds { get; }
+
+    public Seq<Joint> Sections => _sections.Value;
+
+    public Joint Across(double along) => new(Inner(along), Outer(along));
 
     public Seq<(double From, double To)> Stones { get; }
 
@@ -255,7 +261,7 @@ internal sealed class RingSection {
         }).Add(end).Map(point).Strict();
     }
 
-    private (Seq<Complex> Inner, Seq<Complex> Outer) StoneOutline(int stone) {
+    public (Seq<Complex> Inner, Seq<Complex> Outer) StoneOutline(int stone) {
         (double from, double to, double start, double end) = Limits(stone);
         return (Profile.Line.Sampled(from, to), ExtradosBetween(start, end, Raised(stone)));
     }
@@ -291,7 +297,7 @@ internal sealed class RingSection {
                 from stone in Load.Region(outline.Inner + outline.Outer.Rev(), 1d)
                 from fill in spandrel.Bind(height => Wall(outline.Outer, height)).Traverse(identity).As()
                 select (stone with { Force = gravity * stone.Force }).Cons(fill.ToSeq())).As()
-            .Bind(blocks => MasonryRing.Validated(Beds.Map(along => new Joint(Inner(along), Outer(along))).Strict(), blocks, ArchProfile.Tolerance));
+            .Bind(blocks => MasonryRing.Validated(Beds.Map(Across).Strict(), blocks, ArchProfile.Tolerance));
     }
 
     private static Option<Fin<Load>> Wall(Seq<Complex> outer, double top) {

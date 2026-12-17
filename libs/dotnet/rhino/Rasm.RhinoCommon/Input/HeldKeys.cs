@@ -2,7 +2,6 @@ using Eto.Forms;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
-using Rhino.UI;
 
 namespace Rasm.RhinoCommon.Input;
 
@@ -24,7 +23,9 @@ public enum HeldKey {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class HeldKeys {
-    private static readonly Seq<(Keys Key, HeldKey Held)> s_modifiers = [(Keys.Shift, HeldKey.Shift), (Keys.Application, HeldKey.Command), (Keys.Alt, HeldKey.Option), (Keys.Control, HeldKey.Control)];
+    private static readonly Seq<(Keys Key, HeldKey Held)> s_modifiers = [
+        (Keys.Shift, HeldKey.Shift), (Keys.Application, HeldKey.Command), (Keys.Alt, HeldKey.Option), (Keys.Control, HeldKey.Control),
+    ];
 
     private static readonly Seq<(MouseButtons Button, HeldKey Held)> s_buttons = [
         (MouseButtons.Primary, HeldKey.LeftButton), (MouseButtons.Alternate, HeldKey.RightButton), (MouseButtons.Middle, HeldKey.MiddleButton),
@@ -43,10 +44,10 @@ public static class HeldKeys {
         static deliver => HostEvent.Of<EventArgs>(static handler => Keyboard.ModifiersChanged += handler, static handler => Keyboard.ModifiersChanged -= handler)
             .Within(_ => Read.Bind(keys => IO.lift(() => deliver(keys)))));
 
-    public static HostEvent<KeyboardKey> Pressed { get; } =
+    public static HostEvent<ConsoleKey> Pressed { get; } =
         HostEvent.Of<RhinoApp.KeyboardHookEvent, int>(static handler => RhinoApp.KeyboardEvent += handler, static handler => RhinoApp.KeyboardEvent -= handler,
                 static deliver => new RhinoApp.KeyboardHookEvent(deliver))
-            .Choose(static key => Conversions.Present(Enum.IsDefined((KeyboardKey)key), (KeyboardKey)key));
+            .Choose(static key => Conversions.Present(Enum.IsDefined((ConsoleKey)key), (ConsoleKey)key));
 
     public static HostEvent<Unit> Escaped { get; } =
         HostEvent.Of<EventHandler, EventArgs>(static handler => RhinoApp.EscapeKeyPressed += handler, static handler => RhinoApp.EscapeKeyPressed -= handler,

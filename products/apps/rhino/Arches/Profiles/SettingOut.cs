@@ -2,6 +2,7 @@ using System.Numerics;
 using Arches.Masonry;
 using MathNet.Numerics;
 using Rasm.Geometry;
+using Rasm.UI.Editing.Quantities;
 
 namespace Arches.Profiles;
 
@@ -11,7 +12,6 @@ internal closed record Mark {
     public static (double On, double Off) Drawn { get; } = (5d, 4d);
     public static (double On, double Off) RunOn { get; } = (2d, 4d);
 
-    public Option<int> Tone { get; init; }
     public Option<string> Caption { get; init; }
     public Option<(double On, double Off)> Dash { get; init; }
     public double Width { get; init; } = 1.1d;
@@ -48,7 +48,7 @@ internal static class SettingOut {
 
     public static Mark Opening(CircularArc arc) {
         (double middle, double half) = ((arc.End - arc.Center).Phase, double.Abs(arc.Sweep));
-        return new Mark.Angle(arc.Center, middle - half, middle + half) { Tone = 0, Whole = true };
+        return new Mark.Angle(arc.Center, middle - half, middle + half) { Whole = true };
     }
 
     // --- [HORSESHOES]
@@ -96,8 +96,8 @@ internal static class SettingOut {
     public static Seq<Mark> TurnedOver(ArchProfile profile)
         => profile.Arcs is [var haunch, var crown, ..] ? [
             new Mark.Trace(Strokes.Foot, crown.End) { Dash = Mark.Drawn },
-            new Mark.Point(haunch.End) { Tone = 1, Caption = "Turns over" },
-            new Mark.Angle(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase) { Tone = 0 },
+            new Mark.Point(haunch.End) { Caption = "Turns over" },
+            new Mark.Angle(haunch.Center, double.Pi, (haunch.End - haunch.Center).Phase),
             new Mark.Trace(crown.Center, crown.End) { Dash = Mark.RunOn },
         ] : [];
 
@@ -127,29 +127,56 @@ internal static class SettingOut {
 
     public static Seq<Mark> Chain(ArchProfile profile)
         => [new Mark.Trace(profile.Line.Sampled().Map(Complex.Conjugate).Strict())
-            { Tone = 0, Dash = (0.1d, 4.5d), Width = 2.4d, Caption = "Chain", Length = 2d * profile.Line.Length, Whole = true }];
+            { Dash = (0.1d, 4.5d), Width = 2.4d, Caption = "Chain", Length = 2d * profile.Line.Length, Whole = true }];
 
     public static Seq<Mark> Strings(ArchProfile profile) {
         Complex tip = new(0d, 2d * profile.Rise);
         return toSeq(Range(1, 3)).Map<Mark>(quarter => new Mark.Trace(
-            Strokes.Foot + (tip - Strokes.Foot) * (quarter / 4d), tip + (-Strokes.Foot - tip) * (quarter / 4d)) { Tone = 0, Opacity = 0.34d, Whole = true })
+            Strokes.Foot + (tip - Strokes.Foot) * (quarter / 4d), tip + (-Strokes.Foot - tip) * (quarter / 4d)) { Opacity = 0.34d, Whole = true })
             + Seq<Mark>(
-                new Mark.Trace(Strokes.Foot, tip) { Tone = 0, Dash = Mark.Drawn },
+                new Mark.Trace(Strokes.Foot, tip) { Dash = Mark.Drawn },
                 new Mark.Point(tip) { Caption = "Twice the rise", Whole = true },
-                new Mark.Point(new(0d, profile.Rise - 1d / (16d * profile.Rise))) { Tone = 1, Caption = "Focus", Whole = true });
+                new Mark.Point(Focus(profile.Rise)) { Caption = "Focus", Whole = true });
     }
 
     public static Seq<Mark> Pins(ArchProfile profile) {
-        Complex pin = Complex.Sqrt(0.25 - profile.Rise * profile.Rise);
+        Complex pin = Pin(profile.Rise);
         Complex held = profile.Line.At(0.4);
         return [
-            new Mark.Trace(-pin, held) { Tone = 0, Width = 1.4d, Whole = true },
-            new Mark.Trace(held, pin) { Tone = 0, Width = 1.4d, Caption = "String", Length = 2d * double.Max(0.5, profile.Rise), Whole = true },
-            new Mark.Point(-pin) { Tone = 0, Caption = "Pin", Whole = true },
-            new Mark.Point(pin) { Tone = 0, Caption = "Pin", Whole = true },
-            new Mark.Point(held) { Tone = 0, Whole = true },
+            new Mark.Trace(-pin, held) { Width = 1.4d, Whole = true },
+            new Mark.Trace(held, pin) { Width = 1.4d, Caption = "String", Length = 2d * double.Max(0.5, profile.Rise), Whole = true },
+            new Mark.Point(-pin) { Caption = "Pin", Whole = true },
+            new Mark.Point(pin) { Caption = "Pin", Whole = true },
+            new Mark.Point(held) { Whole = true },
         ];
     }
+
+    // --- [LOCI]
+
+    public static Seq<(double Rise, Complex Center)> Centers(ArchShape shape, Scale range) {
+        ArchType type = shape.Type;
+        double rise = double.Abs(shape.Rise);
+        double half = -Strokes.Foot.Real;
+        int index = type == ArchType.Tudor || type.Family == ArchFamily.Ogee ? 1 : 0;
+        Complex Center(double at)
+            => type == ArchType.Catenary ? new Complex(0d, -at)
+                : type == ArchType.Parabolic ? Focus(at)
+                : type == ArchType.Elliptical ? Pin(at)
+                : type == ArchType.ReverseOgee ? new Complex(Strokes.Foot.Real / 2d, at / 2d)
+                : shape.Risen(at).Profile.Arcs[index].Center;
+        double low = type == ArchType.Elliptical && rise >= half ? half : type == ArchType.Tudor ? range.Low.At + 1e-5 : range.Low.At;
+        double high = type == ArchType.Elliptical && rise < half ? half : double.Min(range.High.At, double.Max(2d, rise + 1d));
+        return low < high && rise >= low && rise <= high && !shape.Profile.Foiled && type.Focus.IsNone
+            ?
+            toSeq(Generate.LinearSpaced(81, low, high).Append(rise).Concat(range.Landmarks.Map(static mark => mark.At))
+                .Where(value => value >= low && value <= high).Distinct().Order())
+                .Map(value => (Rise: value, Center: Center(value))).Filter(static sample => sample.Center.Magnitude < 1.36).Strict()
+            : [];
+    }
+
+    private static Complex Focus(double rise) => new(0d, rise - 1d / (16d * rise));
+
+    private static Complex Pin(double rise) => Complex.Sqrt(0.25 - rise * rise);
 
     // --- [GUIDES]
 
@@ -160,16 +187,16 @@ internal static class SettingOut {
         RingSection section = arch.Section.IfNone(() => new RingSection(arch.Shape, ArchRing.Shares(arch.Shape) with { Count = 1 }));
         return section.Aim.Map(aim =>
             section.Beds.Map<Mark>((along, joint) => new Mark.Trace(section.Inner(along), aim) {
-                Tone = 0, Opacity = joint > 0 && joint < section.Ring.Count ? Some(0.34d) : None, Whole = true,
+                Opacity = joint > 0 && joint < section.Ring.Count ? Some(0.34d) : None, Whole = true,
             })
             + Seq<Mark>(
-                new Mark.Point(aim) { Tone = 0, Caption = "Every joint aims here", Whole = true },
+                new Mark.Point(aim) { Caption = "Every joint aims here", Whole = true },
                 new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = Mark.Drawn, Whole = true },
-                new Mark.Angle(-Strokes.Foot, double.Pi, double.Pi + section.Ring.Slope) { Tone = 0, Whole = true })).IfNone([]);
+                new Mark.Angle(-Strokes.Foot, double.Pi, double.Pi + section.Ring.Slope) { Whole = true })).IfNone([]);
     }
 
     public static (
-        Seq<(CircularArc Arc, int Tone, bool Enclosing, Seq<Complex> FrontEnds, Seq<Complex> BackEnds)> Arcs,
+        Seq<(CircularArc Arc, bool Enclosing, Seq<Complex> FrontEnds, Seq<Complex> BackEnds)> Arcs,
         Option<(Complex From, Complex To)> Crown,
         bool Traced) Compass(Arch arch) {
         if (arch.Shape.Type.Focus.IsSome)
@@ -179,9 +206,9 @@ internal static class SettingOut {
         return (profile switch {
             { Arcs: [] } => [],
             { Foiled: true } =>
-                profile.Line.Arcs.Map(static (arc, index) => (arc, 0, false, index is 0 ? Seq(arc.Start) : [], Seq<Complex>())).Strict()
-                + profile.Arcs.Map(static arc => (arc, 1, true, Seq<Complex>(), Seq<Complex>())).Strict(),
-            _ => profile.Arcs.Map((arc, index) => (arc, index, false, Seq(arc.End, arc.Start),
+                profile.Line.Arcs.Map(static (arc, index) => (arc, false, index is 0 ? Seq(arc.Start) : [], Seq<Complex>())).Strict()
+                + profile.Arcs.Map(static arc => (arc, true, Seq<Complex>(), Seq<Complex>())).Strict(),
+            _ => profile.Arcs.Map((arc, index) => (arc, false, Seq(arc.End, arc.Start),
                 (Axis(arc.Center) && index == profile.Arcs.Count - 1, profile.Arcs.Count) switch {
                     (true, 1) => Seq<Complex>(),
                     (true, _) => Seq(arc.Start),
@@ -196,14 +223,14 @@ internal static class SettingOut {
 
     public static Seq<(Complex Inner, Complex Outer)> Beds(RingSection section) => section.Beds.Tail.Init.Map(along => (section.Inner(along), section.Outer(along))).Strict();
 
-    public static Seq<(Complex At, int Tone, Complex Foot)> JointCenters(Arch arch, RingSection section) {
+    public static Seq<(Complex At, Complex Foot)> JointCenters(Arch arch, RingSection section) {
         ArchProfile profile = arch.Shape.Profile;
         return section.Beds.Tail.Init.Choose(along =>
-            (section.Aim.Map(static aim => (At: aim, Tone: 0))
+            (section.Aim
             || section.Center(along)
                 .Filter(center => Near(profile.Arcs[center.Arc].Radius) && !(profile.Pointed && double.Abs(along - 1d) <= ArchProfile.Tolerance))
-                .Map(static center => (center.At, Tone: center.Arc)))
-            .Map(aim => (aim.At, aim.Tone, section.Inner(along)))).Strict();
+                .Map(static center => center.At))
+            .Map(aim => (aim, section.Inner(along)))).Strict();
     }
 
     public static Option<(Line Front, Line Back)> Footprint(Arch arch)

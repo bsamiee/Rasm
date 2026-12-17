@@ -1,5 +1,7 @@
 #pragma once
 
+#include <magic_enum/magic_enum_flags.hpp>
+
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -185,6 +187,8 @@ struct Hold final : std::unique_ptr<Holding, Cancel_hold> {
 
 auto measured(std::optional<Caption>& held [[clang::lifetimebound]], const Caption_key& caption) -> const scene::Run&;
 
+auto notify(const scene::List& list, const Event& event) -> void;
+
 template <std::invocable<scene::Interaction&> Change>
 auto interact(scene::List& list, scene::Clock::time_point now, Change change) -> void {
     const auto changed = [&] -> std::optional<scene::Interaction> {
@@ -193,7 +197,10 @@ auto interact(scene::List& list, scene::Clock::time_point now, Change change) ->
         return next == list.interaction ? std::nullopt : std::optional{next};
     };
     std::ranges::for_each(changed(), [&](const scene::Interaction& next) {
+        const bool pointed = list.interaction.hovered != next.hovered && magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_observe);
         scene::enter(list, next, now);
+        const auto hover = pointed ? std::optional{Event{.kind = rhino_display_event_kind_hovered}} : std::nullopt;
+        std::ranges::for_each(hover, [&](const Event& event) { notify(list, event); });
         scene::redraw(list);
     });
 }
@@ -228,14 +235,16 @@ inline auto carriers_of(const scene::Rows& rows [[clang::lifetimebound]], std::u
 }
 
 inline auto rulers_of(const scene::Rows& rows [[clang::lifetimebound]], std::optional<std::uint32_t> part, std::uint32_t component) {
-    return scene::drag_slice(rows, part, rows.motions, &rhino_drag::motions) | std::views::filter([component](const rhino_motion& motion) {
-        return motion.kind == rhino_motion_kind_along && scene::contains(motion.components, component);
-    }) | std::views::transform([&rows](const rhino_motion& motion) {
-        return rows.rulers | std::views::transform([&rows](std::uint32_t primitive) {
-            const auto ruler = scene::as<rhino_ruler>(rows.primitives[primitive]);
-            return Located_ruler{.primitive = primitive, .row = std::cref(*ruler)};
-        }) | std::views::filter([rail = motion.rail](const Located_ruler& ruler) { return ruler.row.get().rail == rail; });
-    }) | std::views::join;
+    const auto motions = scene::drag_slice(rows, part, rows.motions, &rhino_drag::motions);
+    return rows.rulers | std::views::transform([&rows](std::uint32_t primitive) {
+        const auto ruler = scene::as<rhino_ruler>(rows.primitives[primitive]);
+        return Located_ruler{.primitive = primitive, .row = std::cref(*ruler)};
+    }) | std::views::filter([motions, component](const Located_ruler& located) {
+        const rhino_ruler& ruler = located.row;
+        return scene::contains(ruler.component, component) || std::ranges::any_of(motions, [&](const rhino_motion& motion) {
+            return motion.kind == rhino_motion_kind_along && scene::contains(motion.components, component) && ruler.rail == motion.rail;
+        });
+    });
 }
 
 auto tick_of(const scene::Reader& reader, std::uint32_t component) -> std::optional<double>;
@@ -284,8 +293,6 @@ auto gear_of(std::uint32_t modifiers) -> double;
 auto raise(const scene::List& list, const Event& event) -> std::expected<void, values::Rhino_error>;
 
 auto scrub(const scene::List& list, std::uint32_t part, double initial, const ON_2dVector& delta, const ON_2dVector& axis) -> std::expected<double, values::Rhino_error>;
-
-auto notify(const scene::List& list, const Event& event) -> void;
 
 auto result_of(const std::expected<void, values::Rhino_error>& outcome) noexcept -> CRhinoCommand::result;
 

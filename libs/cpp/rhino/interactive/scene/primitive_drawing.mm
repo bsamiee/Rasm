@@ -297,7 +297,9 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
         });
     });
     const Layer base{.spread = 0.0F, .stroke = base_stroke, .accent = painted(look.ink, look.opacity)};
-    const auto ruler_marks = as<rhino_ruler>(reader.rows().primitives[primitive]) ? std::optional<const Marks&>{marks_of(reader, primitive, view, pipeline)} : std::nullopt;
+    const auto ruler = as<rhino_ruler>(reader.rows().primitives[primitive]);
+    const bool grid = ruler && magic_enum::enum_flags_test(ruler->flags, rhino_ruler_flags_grid);
+    const auto ruler_marks = ruler ? std::optional<const Marks&>{marks_of(reader, primitive, view, pipeline)} : std::nullopt;
     const auto ruler_ticks = ruler_marks.and_then([](const Marks& held) -> std::optional<const Marks&> { return !held.lines.empty() ? std::optional<const Marks&>{held} : std::nullopt; });
     const bool additive = magic_enum::enum_flags_test(look.row.get().flags, rhino_style_flags_add);
     const bool tapered = magic_enum::enum_flags_test(look.row.get().flags, rhino_style_flags_taper);
@@ -330,10 +332,28 @@ auto draw_cache(Scene& state, const Reader& reader, std::uint32_t primitive, con
                 const auto draw_solid_ticks = [&] {
                     std::ranges::for_each(layer.stroke, [&](const ON_Color& color) { engine.DrawLinesNoClip(static_cast<int>(held.lines.size()), held.lines.data(), color, thickness); });
                 };
-                layer.spread == 0.0F && gradient ? draw_gradient_ticks(*gradient) : draw_solid_ticks();
+                const auto draw_grid = [&] {
+                    const ON_Xform screen = view.device * pipeline.ModelTransform();
+                    const auto pointer = reader.list().interaction.pointer;
+                    std::ranges::for_each(std::views::zip(held.lines, held.major), [&](const auto& tick) {
+                        const auto& [line, major] = tick;
+                        const double radius = (major ? ruler->major_reach : ruler->minor_reach) * look.dpi;
+                        const float width = major ? thickness : static_cast<float>(ruler->minor_width * look.dpi) + layer.spread;
+                        const double length = ON_2dPoint{screen * line.from}.DistanceTo(ON_2dPoint{screen * line.to});
+                        const auto segments = static_cast<int>(std::clamp(std::ceil(length / (ruler->tick_spacing * look.dpi)), 1.0, 64.0));
+                        std::ranges::for_each(major ? layer.stroke : layer.accent, [&](const ON_Color& color) {
+                            std::ranges::for_each(std::views::indices(segments), [&](int i) {
+                                const ON_Line piece{line.PointAt(static_cast<double>(i) / segments), line.PointAt(static_cast<double>(i + 1) / segments)};
+                                const double distance = pointer.transform([&](const ON_2dPoint& at) { return at.DistanceTo(ON_2dPoint{screen * piece.PointAt(0.5)}) / radius; }).value_or(0.0);
+                                std::ranges::for_each(painted(color, std::exp(-distance * distance)), [&](const ON_Color& tint) { engine.DrawLinesNoClip(1, &piece, tint, width); });
+                            });
+                        });
+                    });
+                };
+                grid ? draw_grid() : layer.spread == 0.0F && gradient ? draw_gradient_ticks(*gradient) : draw_solid_ticks();
             });
         });
-        std::ranges::for_each(std::views::zip(built.strokes, stroke_heads), [&](auto&& entry) {
+        std::ranges::for_each(std::views::zip(built.strokes, stroke_heads) | std::views::take(grid ? 0UZ : built.strokes.size()), [&](auto&& entry) {
             auto&& [stroke, heads] = entry;
             std::ranges::for_each(inks[stroke.inked ? 1U : 0U], [&](const Ink& ink) { outline(stroke, heads, ink); });
         });

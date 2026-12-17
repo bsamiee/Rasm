@@ -66,6 +66,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                 static owner => Arch.Definition.State(owner).IsSucc,
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
                     Presence = IO.pure(WidgetPresence.Shown with { Waits = true }),
+                    InspectionKey = Some(Eto.Forms.Keys.D),
                     Drafted = Some<Func<Option<ArchState>, IO<Unit>>>(held => HideSelected(doc, held)),
                 })).Map(unit),
             new Rasm.RhinoCommon.Display.Conduits.Conduit { Looks = Some(s_looks) }.Enable(new Redraw.AllViews(Deferred: true)),

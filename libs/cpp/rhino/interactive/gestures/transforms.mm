@@ -118,16 +118,22 @@ Resolver::Resolver(const Settings& settings, std::uint32_t document)
 
 Resolver::~Resolver() { previews_.EnableDisplayFeedback(false); }
 
-auto Resolver::at(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
+auto Resolver::at(const CRhinoMouseEventArgs& mouse, ON_2dVector offset, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error> {
     return configured_.and_then([&] { return values::present(mouse.View(), values::Rhino_error::missing); }).and_then([&](CRhinoView& view) {
         return values::require(view.DocumentRuntimeSerialNumber() == getter_.DocumentRuntimeSerialNumber() && mouse.Viewport() == &view.ActiveViewport(), values::Rhino_error::mismatched)
             .and_then([&] {
-                const ON_2dPoint screen{mouse.MousePositionDP()};
+                const ON_2dPoint screen = ON_2dPoint{mouse.MousePositionDP()} + offset;
                 const ON_3dPoint device{screen.x, screen.y, 0.0};
-                const ON_Line ray = mouse.MouseFrustumLine();
+                ON_Line ray;
                 return values::filled(ON_3dPoint{}, values::Rhino_error::declined, [&](ON_3dPoint& world) {
-                    return screen.IsValid() && ray.IsValid() && getter_.GetView3dPoint(1U, view, modifiers(), device, ray, world) && world.IsValid() && exclusions_.allows(getter_);
-                }).transform([&](const ON_3dPoint& world) { return pointer_of(mouse, world, now, getter_); });
+                    return screen.IsValid() && view.ActiveViewport().VP().GetFrustumLine(screen.x, screen.y, ray) && ray.IsValid() && getter_.GetView3dPoint(1U, view, modifiers(), device, ray, world)
+                           && world.IsValid() && exclusions_.allows(getter_);
+                }).transform([&](const ON_3dPoint& world) {
+                    Pointer pointer = pointer_of(mouse, world, now, getter_);
+                    pointer.screen = screen;
+                    pointer.ray = ray;
+                    return pointer;
+                });
             });
     });
 }

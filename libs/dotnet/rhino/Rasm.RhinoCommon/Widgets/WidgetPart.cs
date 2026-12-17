@@ -83,9 +83,11 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
         });
 
     internal Point3d Anchor(ScalarScope scope)
-        => Placed(scope).Map(moved => moved * Primitives.Filter(static primitive => primitive is not Primitive.Geometry).Bind(static primitive => primitive.Positions).Head.Map(place => place.Value(scope)).IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
+        => Placed(scope).Map(moved => moved * Primitives.Filter(static primitive => primitive is not Primitive.Geometry)
+            .Bind(static primitive => primitive.Positions).Head.Map(place => place.Value(scope)).IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
 
-    internal Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default)
+    internal Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment,
+        Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default)
         => Input switch {
             PartInput.Hold { Drag: var drag } => drag.Requested(doc, scope, Anchor(scope), moment, together, theme),
             PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => None,

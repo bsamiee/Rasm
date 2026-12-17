@@ -484,7 +484,7 @@ struct Scalar_walk {
         (*this)(motion.origin, motion.spans, slice(rows.get().rails, rides(motion) ? rhino_range{.first = motion.rail, .count = 1U} : rhino_range{}));
     }
 
-    auto operator()(const rhino_readout_run& run) const -> void { (*this)(run.value, run.unless); }
+    auto operator()(const rhino_readout_run& run) const -> void { (*this)(run.value, run.unless, run.refused, run.accent, run.size); }
 
     auto operator()(const rhino_graduation& graduation) const -> void { (*this)(graduation.marks); }
 

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <flat_map>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -223,7 +224,20 @@ auto Entry::OnKeyDown(unsigned int key, unsigned int flags) -> bool {
             const std::size_t count = fields_of(owner, target_).size();
             const auto adjacent = index_.and_then(
                 [&](std::size_t at) -> std::optional<std::size_t> { return backward ? (at > 0U ? std::optional{at - 1U} : std::nullopt) : (at + 1U < count ? std::optional{at + 1U} : std::nullopt); });
-            const auto next = adjacent ? std::optional{target_} : next_of(stops_of(owner), std::optional{target_}, backward ? Direction::backward : Direction::forward);
+            const auto distinct = [&] {
+                const auto& rows = *held_->list->rows;
+                const auto step = [&](Part part) { return rows.parts[part.part].step; };
+                const auto editable = [&](Part part) { return part.list == target_.list && step(part).count != 0U && !scene::is_locked(rows, step(part).first); };
+                const auto values = stops_of(owner) | std::views::filter(editable) | std::views::transform([&](Part part) {
+                    return std::pair{step(part).first, part};
+                }) | std::ranges::to<std::flat_map<std::uint32_t, Part>>();
+                const auto keys = std::views::keys(values);
+                const Direction direction = backward ? Direction::backward : Direction::forward;
+                return next_of(keys, step(target_).first, direction).or_else([&] { return next_of(keys, std::nullopt, direction); }).transform([&](std::uint32_t component) {
+                    return values.at(component);
+                });
+            };
+            const auto next = adjacent ? std::optional{target_} : held_ ? distinct() : std::nullopt;
             const bool accepted = accept(owner, now);
             const auto close = [&owner] { end_entry(owner); };
             accepted ? close() : skip();
@@ -308,8 +322,8 @@ auto parse_value(const scene::List& list, std::uint32_t component, std::uint32_t
         const double initial = list.values[component].initial;
         const ON_Interval range = scale.side_of(initial);
         const double fraction = percent / 100.0;
-        return range.Min() < range.Max() && std::isfinite(range.Min()) && std::isfinite(range.Max()) ? std::lerp(range.Min(), range.Max(), fraction)
-                                                                                                     : fraction * (stated.whole != 0.0 ? stated.whole : initial);
+        const bool bounded = range.Min() < range.Max() && std::isfinite(range.Min()) && std::isfinite(range.Max());
+        return stated.whole != 0.0 ? fraction * stated.whole : bounded ? std::lerp(range.Min(), range.Max(), fraction) : fraction * initial;
     };
     constexpr rhino_format plain_number{
         .factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = 0, .dimension = 0, .kind = rhino_format_kind_number, .angle = {}, .reserved = {}

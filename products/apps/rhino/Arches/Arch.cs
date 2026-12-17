@@ -326,6 +326,7 @@ internal sealed record ArchDraft(ArchSpan Span, Func<Arch, Arch> Dressed, Option
 internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arch Placed) {
     public ArchState(Arch arch, Seq<Arch> beside, double metres) : this(arch, beside, metres, arch) { }
 
+    public Guid Owner { get; private init; }
     public bool Touched { get; init; } = true;
     public Option<ArchDraft> Draft { get; init; }
 
@@ -386,22 +387,28 @@ internal sealed record ArchState(Arch Arch, Seq<Arch> Beside, double Metres, Arc
 
     // --- [DOCUMENTS]
 
-    private static readonly Atom<bool> s_thrust = Atom(value: false);
+    private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashSet<Guid>>> s_pinned = [];
 
-    private static readonly StateSource<bool> s_pinned = new(
-        s_thrust.ValueIO.Map(static shown => Seq(shown)),
-        HostEvent.Of(s_thrust).Signal.Feed,
-        static commit => s_thrust.SwapIO(shown => commit.Change(shown).IfFail(shown)).Map(static _ => unit));
-
-    public static StateSource<ArchState> Selected(RhinoDoc doc, Option<Guid> touched = default)
-        => StateSource.Join(
-            StateSource.Join(Arch.Definition.Owned(doc, touched), s_pinned, StateSource.Held(Option<ArchFamily>.None),
-                static (owned, thrust, relatives) => (Owned: owned, Thrust: thrust, Relatives: relatives), static held => held),
+    public static StateSource<ArchState> Selected(RhinoDoc doc, Option<Guid> touched = default) {
+        Atom<HashSet<Guid>> pinned = s_pinned.GetValue(doc, static _ => Atom(HashSet<Guid>()));
+        StateSource<(Guid Owner, Arch State)> arches = Arch.Definition.Owned(doc, touched);
+        IO<Seq<Guid>> scope = touched.Match(Some: static id => IO.pure(Seq(id)), None: () => arches.Read.Map(static rows => rows.Map(static row => row.Owner)));
+        StateSource<bool> thrust = new(
+            scope.Map(ids => Seq(ids.Exists(pinned.Value.Contains))),
+            HostEvent.Of(pinned).Signal.Feed,
+            commit => from ids in scope
+                      from visible in IO.lift(commit.Change(ids.Exists(pinned.Value.Contains)))
+                      from changed in pinned.SwapIO(current => visible ? current.AddRange(ids) : current.RemoveRange(ids))
+                      select unit);
+        return StateSource.Join(
+            StateSource.Join(arches, thrust, StateSource.Held(Option<ArchFamily>.None),
+                static (owned, shown, relatives) => (Owned: owned, Thrust: shown, Relatives: relatives), static held => held),
             new StateReading<(Seq<Arch> All, double Metres)>(Read(doc), Source.empty<Unit>()),
             (one, read) => new ArchState(one.Owned.State, Nearest(one.Owned.State, read.All), read.Metres) {
-                Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Relatives = one.Relatives,
+                Owner = one.Owned.Owner, Touched = touched.ForAll(one.Owned.Owner.Equals), Thrust = one.Thrust, Relatives = one.Relatives,
             },
-            static state => ((default(Guid), state.Arch), state.Thrust, state.Relatives));
+            static state => ((state.Owner, state.Arch), state.Thrust, state.Relatives));
+    }
 
     public static Seq<Arch> Nearest(Arch arch, Seq<Arch> all) => toSeq(all.OrderBy(other => other.Span.Frame.Origin.DistanceTo(arch.Span.Frame.Origin)).Take(4)).Strict();
 

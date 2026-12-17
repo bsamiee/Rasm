@@ -99,6 +99,7 @@ struct Waiting : std::variant<Dragging, Committing, Raising> {
 
 struct Pressing {
     Part part;
+    gestures::Pointer down;
     std::uint64_t defined{};
 };
 
@@ -109,6 +110,7 @@ struct Solving {
     std::unique_ptr<gestures::Resolver> solver;
     ON_2dPoint start{};
     std::optional<ON_2dVector> axis{};
+    ON_2dVector offset{ON_2dVector::ZeroVector};
     bool moved{};
 };
 
@@ -140,6 +142,7 @@ struct Activate {};
 
 struct Adjust {
     double steps;
+    Direction direction;
 };
 
 struct Key : std::variant<Cancel, Traverse, Activate, Adjust> {

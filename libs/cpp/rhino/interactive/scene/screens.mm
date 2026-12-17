@@ -86,11 +86,6 @@ auto draw_plates(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Lo
 auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& row, double size, double dpi, rhino_range rail) -> Run {
     const double height = size * dpi;
     const double tracking = row.tracking * dpi;
-    const double scale = height / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
-    const ON_FontMetrics metrics = rows.fonts[row.font].face.get().FontMetrics();
-    const double leading = scale * metrics.LineSpace();
-    const double ascent = scale * metrics.Ascent();
-    const double descent = scale * metrics.Descent();
     const bool uppercase = magic_enum::enum_flags_test(row.flags, rhino_style_flags_uppercase);
     const auto joined = [](wchar_t left, wchar_t right) static { return !ends_line(left) || ON_FontGlyph::IsCarriageReturnAndLineFeed(static_cast<ON__UINT32>(left), static_cast<ON__UINT32>(right)); };
 
@@ -98,9 +93,16 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
         Run run;
         double along;
         double baseline;
+        double spacing{};
     };
 
     const auto set = [&](Setting begun, const Word& word) {
+        const double extent = word.size > 0.0 ? word.size * dpi : height;
+        const double scale = extent / static_cast<double>(ON_Font::Constants::AnnotationFontCellHeight);
+        const ON_FontMetrics metrics = rows.fonts[word.font].face.get().FontMetrics();
+        const double leading = scale * metrics.LineSpace();
+        const double ascent = scale * metrics.Ascent();
+        const double descent = scale * metrics.Descent();
         const ON_wString cased = uppercase ? word.text.MapString(ON_Locale::CurrentCulture, ON_StringMapType::UpperCase) : word.text;
         const std::wstring_view terminated{cased.Array(), cased.IsEmpty() ? 0U : cased.UnsignedLength() + 1U};
         const auto add = [&, &font = rows.fonts[word.font]](Setting held, const auto& chunk) {
@@ -142,10 +144,13 @@ auto measure(std::span<const Word> words, const Rows& rows, const rhino_style& r
                 .box = ON_BoundingBox{ON_3dPoint{held.along, descent - held.baseline, 0.0}, ON_3dPoint{held.along + advance, ascent - held.baseline, 0.0}},
                 .field = word.field,
                 .format = word.format,
-                .refused = word.refused
+                .refused = word.refused,
+                .accent = word.accent,
+                .height = extent
             });
             const bool broken = end != std::ranges::end(chunk) && *end != L'\0';
-            return Setting{.run = std::move(held.run), .along = broken ? 0.0 : held.along + advance, .baseline = held.baseline + (broken ? leading : 0.0)};
+            const double spacing = std::max(held.spacing, leading);
+            return Setting{.run = std::move(held.run), .along = broken ? 0.0 : held.along + advance, .baseline = held.baseline + (broken ? spacing : 0.0), .spacing = broken ? 0.0 : spacing};
         };
         return std::ranges::fold_left(terminated | std::views::chunk_by(joined), std::move(begun), add);
     };
@@ -170,11 +175,19 @@ auto pixels_of(const ON_4fRect& rectangle) -> ON_4iRect {
 
 auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look) -> void {
     const auto written = [&, xform = text_xform_of(anchor.at, anchor.angle)](const ON_Color& ink, CRhinoDisplayEngine& engine) {
+        const ON_Color accent = painted(look.stroke, look.opacity).value_or(ink);
         auto next = anchor.glyphs.begin();
         const auto draw_text = [&](const Line& line, const wchar_t* characters, const ON_2dPoint& position, bool kerned) {
             const Placed_glyph glyph = next == anchor.glyphs.end() ? Placed_glyph{.at = ON_2dPoint{xform * position}, .angle = anchor.angle} : *next++;
-            engine.DrawString(
-                characters, ink, glyph.at, glyph.angle, ON::TextHorizontalAlignment::Left, ON::TextVerticalAlignment::BottomOfTop, static_cast<float>(run.height), &line.font.get(), kerned);
+            engine.DrawString(characters,
+                line.accent ? accent : ink,
+                glyph.at,
+                glyph.angle,
+                ON::TextHorizontalAlignment::Left,
+                ON::TextVerticalAlignment::BottomOfTop,
+                static_cast<float>(line.height),
+                &line.font.get(),
+                kerned);
         };
         const auto spread = [&](const Line& line) {
             std::ranges::for_each(std::views::zip(values::view_of(line.text), line.positions), [&](const auto& glyph) {
@@ -185,10 +198,10 @@ auto write(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
         std::ranges::for_each(run.lines, [&](const Line& line) {
             line.positions.empty() ? draw_text(line, line.text.Array(), ON_2dPoint{line.origin}, true) : spread(line);
             std::ranges::for_each(std::span{&line, 1U}.first(line.refused ? 1UZ : 0UZ), [&](const Line& struck) {
-                const double center = struck.box.Center().y;
-                const ON_2fPoint start{xform * ON_2dPoint{struck.box.m_min.x, center}};
-                const ON_2fPoint end{xform * ON_2dPoint{struck.box.m_max.x, center}};
-                pipeline.Draw2dLine(start.x, start.y, end.x, end.y, ink, static_cast<float>(look.dpi), RhinoDashStyle::Solid, false);
+                const double below = struck.box.m_min.y - look.dpi;
+                const ON_2fPoint start{xform * ON_2dPoint{struck.box.m_min.x, below}};
+                const ON_2fPoint end{xform * ON_2dPoint{struck.box.m_max.x, below}};
+                pipeline.Draw2dLine(start.x, start.y, end.x, end.y, accent, static_cast<float>(2.0 * look.dpi), RhinoDashStyle::Solid, false);
             });
         });
     };

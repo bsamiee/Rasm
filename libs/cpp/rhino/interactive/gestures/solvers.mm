@@ -458,7 +458,10 @@ auto apply_move(Holding& held, std::uint32_t component, double value, scene::Clo
 namespace {
 
 auto encode(const scene::List& list, const Event& event, std::span<const double> values) -> rhino_display_event {
-    const auto pressed = list.interaction.held().transform([&list](std::uint32_t part) { return list.rows->parts[part].step; }).value_or(rhino_range{});
+    const auto active = event.kind == rhino_display_event_kind_hovered ? list.interaction.hovered : list.interaction.held();
+    const auto pressed = active.transform([&list](std::uint32_t part) { return list.rows->parts[part].step; }).value_or(rhino_range{});
+    const auto editing = event.kind == rhino_display_event_kind_moved ? list.editing.lock() : nullptr;
+    const bool single = editing && editing->parts.empty() && editing->components.size() == 1U;
     return {
         .values = values.data(),
         .text = {.units = event.text.data(), .count = event.text.size()},
@@ -470,7 +473,9 @@ auto encode(const scene::List& list, const Event& event, std::span<const double>
         .component = event.component,
         .edit = event.edit,
         .kind = event.kind,
-        .held = pressed.count == 0U ? std::numeric_limits<std::uint32_t>::max() : pressed.first,
+        .held = single                ? *editing->components.begin()
+                : pressed.count == 0U ? std::numeric_limits<std::uint32_t>::max()
+                                      : pressed.first,
         .parts = nullptr,
         .part_count = 0U,
         .scrubbed = nullptr

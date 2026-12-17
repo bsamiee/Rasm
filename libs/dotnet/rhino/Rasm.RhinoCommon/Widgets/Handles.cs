@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Input.Gumballs;
+using Rasm.RhinoCommon.Settings;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
@@ -94,6 +95,8 @@ public sealed record Handle<TState, T>(Property<TState, T> Member, Func<Bound<T>
 public sealed record StripRow(double Height, double Gap, Seq<(double Width, Func<WidgetPart, Vector2d, Handle> Place)> Items);
 
 public closed record HandlePaint {
+    public (ColorBinding Captured, ColorBinding Refused) Feedback { get; init; } = (WidgetStyleSheet.Captured, WidgetStyleSheet.Refused);
+
     public sealed record Directed(Option<Axes> Axis = default) : HandlePaint;
     public sealed record Paint(WidgetPaint Color) : HandlePaint;
     public sealed record Ramp(Seq<GradientStop> Stops) : HandlePaint;
@@ -233,14 +236,18 @@ public sealed record Handle(WidgetPart Grip) {
             Reveal = reveal || Some(WidgetReveal.Engaged),
         };
 
-    private WidgetStyle Loud(Track track)
-        => Appearance is HandlePaint.Directed directed
-            ? new WidgetStyle {
-                Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(track.Caught + 2d * track.Refused, [
-                    new GradientStop(0d, WidgetStyleSheet.Directed(directed.Axis)), new GradientStop(1d, WidgetStyleSheet.Captured), new GradientStop(2d, WidgetStyleSheet.Refused),
-                ])),
-            }
-            : Painted(WidgetReveal.Held);
+    private WidgetStyle Loud(Track track) {
+        WidgetStyle style = Painted(WidgetReveal.Held);
+        return style.Stroke.Bind<GradientStop>(paint => paint switch {
+            WidgetPaint.Fixed { Color: var color } => new GradientStop(0d, color),
+            WidgetPaint.Hsv hsv => new GradientStop(0d, hsv),
+            WidgetPaint.Ramp or WidgetPaint.Shifted => Option<GradientStop>.None,
+        }).Map(start => style with {
+            Stroke = Some<WidgetPaint>(new WidgetPaint.Ramp(track.Caught.Max(2d * track.Refused), [
+                start, new GradientStop(1d, Appearance.Feedback.Captured), new GradientStop(2d, Appearance.Feedback.Refused),
+            ])),
+        }).IfNone(style);
+    }
 }
 
 // --- [TRACKS] --------------------------------------------------------------------------
@@ -301,9 +308,12 @@ internal sealed record Track(WidgetPart Grip, Motion Motion, ComponentRow Row, S
 
     public Readout Reading(Readout value, Readout follows) {
         Scalar refused = Refused;
-        Readout heading = new(value.Runs.Map(run => run is ReadoutRun.Value ? run with { Refused = refused.Max(run.Refused) } : run));
+        Scalar caughtValue = Caught * (1d - refused);
+        Readout heading = new(value.Runs.Map(run =>
+            (run is ReadoutRun.Value { Of: Scalar.Read { Of: var bound } } && bound.Key == Motion.By.Key) || (run is ReadoutRun.Field field && field.Of.Key == Motion.By.Key)
+                ? run with { Refused = refused.Max(run.Refused), Accent = caughtValue.Max(run.Accent) } : run));
         Readout limits = Passed.Fold(new Readout(), (held, end) => held + new Readout(
-            new ReadoutRun.Text($"\n{end.Limit.Refusal.Map(static error => error.Message).IfNone(Motion.By.Name)}") { Accent = 1d },
+            new ReadoutRun.Text($"\n{end.Limit.Refusal.Map(static error => error.Message).IfNone("Outside the allowed range")}") { Accent = 1d },
             new ReadoutRun.Text("\nLimit  "), new ReadoutRun.Value(end.Limit.At * Side, Row.Format)).Shown(end.When));
         Seq<Landmark> named = toSeq(Landmarks.Filter(static mark => mark.Name.Length > 0).DistinctBy(static mark => mark.At));
         Readout caught = named.Fold(new Readout(), (held, mark) => held + ((Readout)$"\n{mark.Title}").Shown(Stands(mark)));
@@ -423,12 +433,13 @@ public static class Handles {
     public static StripRow Row<T>(Seq<T> items, double height, double gap, Func<T, double> width, Func<T, WidgetPart, Vector2d, Handle> place)
         => new(height, gap, items.Map(item => (width(item), fun((WidgetPart plate, Vector2d center) => place(item, plate, center)))).Strict());
 
-    public static Seq<Handle> Strip(RhinoViewport viewport, Point3d at, Readout resting, Vector2d extent, Vector2d padding, double clearance, params Seq<StripRow> rows) {
+    public static Widget Strip(RhinoViewport viewport, Point3d at, Readout resting, Vector2d extent, Vector2d padding, double clearance,
+        WidgetStyle style, StateEdit dismiss, params Seq<StripRow> rows) {
         double dpi = viewport.ParentView.DisplayPipeline.DpiScale;
         double width = double.Min(extent.X, viewport.Size.Width / dpi - 2d * padding.X);
         double inside = width - 2d * padding.X;
         if (inside <= 0d)
-            return [];
+            return Widget.Empty;
 
         Seq<(StripRow Row, double Width)> lines = rows.Bind(row => {
             Seq<double> widths = row.Items.Map(item => double.Min(inside, item.Width)).Strict();
@@ -458,11 +469,11 @@ public static class Handles {
                 return item.Place(Plate(at, position, new Vector2d(widths[column], row.Height)), position);
             });
         }).Flatten().Strict();
-        return [
-            new Handle(Plate(at, new Vector2d(center.X, center.Y - height / 2d), new Vector2d(width, height))),
-            .. tiles,
-            new Handle(Caption(tiles, resting, at, new Vector2d(center.X, center.Y - tops[^1] - extent.Y / 2d))),
-        ];
+        WidgetPart background = Plate(at, new Vector2d(center.X, center.Y - height / 2d), new Vector2d(width, height));
+        System.Drawing.RectangleF bounds = new((float)(left * dpi), (float)(top * dpi), (float)(width * dpi), (float)(height * dpi));
+        return new Widget(background with { Style = background.Style.Combine(style) }) { Menus = [(viewport.Id, bounds, dismiss)] }
+            + Monoid.combine(tiles.Map(static tile => (Widget)tile))
+            + Caption(tiles, resting, at, new Vector2d(center.X, center.Y - tops[^1] - extent.Y / 2d));
     }
 
     public static Handle Tile(WidgetPart plate, PartInput input, string help, WidgetStyle style, Seq<Primitive> content, Widget preview) {
@@ -483,8 +494,9 @@ public static class Handles {
         };
 
     private static WidgetPart Caption(Seq<Handle> tiles, Readout resting, ScalarPoint at, Vector2d middle) {
-        Seq<(Readout Name, Scalar When)> named = tiles.Choose(static tile => tile.Grip.Tooltip.Map(name =>
-            (((Readout)name).Weighted(Font.FontWeight.Semibold), tile.Grip.In(WidgetStyleState.Hover).Max(tile.Grip.In(WidgetStyleState.Focused))))).Strict();
+        Scalar over = tiles.Fold((Scalar)0d, static (any, tile) => any.Max(tile.Grip.In(WidgetStyleState.Hover)));
+        Seq<(Readout Name, Scalar When)> named = tiles.Choose(tile => tile.Grip.Tooltip.Map(name =>
+            (((Readout)name).Weighted(Font.FontWeight.Semibold), tile.Grip.In(WidgetStyleState.Hover).Max((1d - over) * tile.Grip.In(WidgetStyleState.Focused))))).Strict();
         return new WidgetPart(new Primitive.Label(
             named.Fold(resting.Shown(named.Fold((Scalar)1d, static (rest, row) => rest - row.When)), static (said, row) => said + row.Name.Shown(row.When)),
             new Point3d(middle.X, middle.Y, 0d))) {

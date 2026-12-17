@@ -111,7 +111,8 @@ auto reads_in(const Rows& rows, const auto&... nodes) -> Reads {
                                parts.append_range(named(program, operand(Operand::placed)));
                                components.append_range(named(program, operand(Operand::component)));
                                sighted.append_range(named(program, kind(rhino_operation_kind_seen)));
-                               measures = measures || std::ranges::any_of(program, kind(rhino_operation_kind_point_at)) || std::ranges::any_of(program, kind(rhino_operation_kind_screen));
+                               measures = measures || std::ranges::any_of(program, kind(rhino_operation_kind_proximity)) || std::ranges::any_of(program, kind(rhino_operation_kind_point_at))
+                                          || std::ranges::any_of(program, kind(rhino_operation_kind_screen));
                            }};
     (walk(nodes), ...);
     return {
@@ -250,7 +251,8 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
         const std::uint32_t part = rows.owners[primitive];
         const Reads& drawn = drawings[part];
         return (!drawn.parts.empty() && (turns(part) || moving.contains(part))) || std::ranges::any_of(drawn.parts, [&moving](std::uint32_t source) { return moving.contains(source); })
-               || reading(rhino_operation_kind_point_at, rows.primitives[primitive]) || reading(rhino_operation_kind_screen, rows.primitives[primitive]);
+               || reading(rhino_operation_kind_proximity, rows.primitives[primitive]) || reading(rhino_operation_kind_point_at, rows.primitives[primitive])
+               || reading(rhino_operation_kind_screen, rows.primitives[primitive]);
     };
     const auto varies = [&rows](std::uint32_t primitive) {
         std::size_t programmed = 0U;
@@ -284,9 +286,9 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
     rows.sighted = std::flat_set<std::uint32_t>{std::from_range, std::array{presences, drawings} | std::views::join | std::views::transform(&Reads::sighted) | std::views::join}.extract();
     rows.ranked = every | std::views::filter([&rows](std::uint32_t part) { return rows.parts[part].rank != 0U; }) | std::ranges::to<std::vector>();
     rows.defined = {.frames = std::move(order), .presences = every, .primitives = built};
-    rows.tracks_pointer = std::ranges::any_of(rows.primitives, [](const Primitive& primitive) {
+    rows.tracks_pointer = std::ranges::contains(rows.operations, rhino_operation_kind_proximity, &rhino_operation::kind) || std::ranges::any_of(rows.primitives, [](const Primitive& primitive) {
         return as<rhino_field>(primitive).has_value() || as<rhino_inset>(primitive).has_value()
-               || as<rhino_ruler>(primitive).transform([](const rhino_ruler& ruler) { return ruler.reach > 0.0; }).value_or(false);
+               || as<rhino_ruler>(primitive).transform([](const rhino_ruler& ruler) { return ruler.reach > 0.0 || ruler.major_reach > 0.0 || ruler.minor_reach > 0.0; }).value_or(false);
     });
     rows.rulers = primitives_where(
         rows, {.first = 0U, .count = static_cast<std::uint32_t>(rows.primitives.size())}, values::Overloaded{[](const rhino_ruler&) static { return true; }, [](const auto&) static { return false; }});

@@ -15,6 +15,7 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason HaunchSinks = new("Lower and the haunch turns down before it meets the crown");
     public static readonly ArchReason HaunchStraightens = new("Higher and the haunch turns less than 45°");
     public static readonly ArchReason HaunchFolds = new("Higher and the hollow haunch folds under itself");
+    public static readonly ArchReason RadiusMissed = new("No rise gives that radius for this opening");
     public static readonly ArchReason CentersMiss = new("Flatter and its five centers no longer meet");
     public static readonly ArchReason ShortOfEquilateral = new("Lower than the equilateral, take Drop");
     public static readonly ArchReason PastEquilateral = new("Higher than the equilateral, take Lancet");

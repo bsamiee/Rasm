@@ -158,7 +158,7 @@ public:
 
     auto configured() const noexcept -> std::expected<void, values::Rhino_error> { return configured_; }
 
-    auto at(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error>;
+    auto at(const CRhinoMouseEventArgs& mouse, ON_2dVector offset, scene::Clock::time_point now) -> std::expected<Pointer, values::Rhino_error>;
 
     auto preview(const ON_Xform& xform) -> void;
 

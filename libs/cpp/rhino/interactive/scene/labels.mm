@@ -229,13 +229,13 @@ auto widest_margin_of(const Reader& reader, const View& view) -> std::optional<M
         margins, std::optional<Margin>{}, [](const std::optional<Margin>& widest, const Margin& next) { return widest && widest->reach >= next.reach ? widest : std::optional{next}; });
 }
 
-auto options_around(const Reader& reader, ON_2dPoint origin, const ON_2dVector& half) -> std::vector<Option> {
+auto options_around(const Reader& reader, ON_2dPoint origin, const ON_2dVector& half, double gap = 16.0) -> std::vector<Option> {
     const double dpi = reader.evaluation().dpi;
     const ON_2dVector pull = pull_of(reader);
     const ON_2dVector size = (1.0 / dpi) * half;
     constexpr std::array rings{0.0, 14.0, 32.0, 56.0};
     const auto around = [&](double ring) {
-        const double beside = 16.0 + ring + size.x;
+        const double beside = gap + ring + size.x;
         const double beyond = 12.0 + ring;
         const double level = size.y + (0.35 * beyond);
         const std::array centers{
@@ -291,7 +291,11 @@ auto readout_of(const Reader& reader, const Run& run, const View& view) -> std::
         return std::optional{fixed(ON_2dPoint{right + half.x <= std::max(port.left, port.right) ? right : box.m_min.x - clearance - half.x, box.Center().y})};
     };
     const auto around_grip = [&] {
-        return drag_of(reader.rows(), reader.part()) ? std::optional{options_around(reader, ON_2dPoint{view.device * reader.placement().frame.origin}, half)} : std::nullopt;
+        const auto& interaction = reader.list().interaction;
+        const bool pointing = interaction.hovered == reader.part() && !interaction.held();
+        const ON_2dPoint grip{view.device * reader.placement().frame.origin};
+        const ON_2dPoint origin = pointing ? interaction.pointer.value_or(grip) : grip;
+        return drag_of(reader.rows(), reader.part()) || reader.row().input.kind == rhino_input_kind_choose ? std::optional{options_around(reader, origin, half, style.gap)} : std::nullopt;
     };
     const auto within_port = [&](const Option& option) {
         const ON_BoundingBox room = room_of(view, dpi);

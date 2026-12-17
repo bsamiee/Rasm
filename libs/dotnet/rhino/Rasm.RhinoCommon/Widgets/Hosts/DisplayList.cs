@@ -330,7 +330,10 @@ internal sealed unsafe class DisplayList {
 
     private void Write(Widget widget, WidgetPresence presence, WidgetHost host,
         rhino_presence_flags stated, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
-        _parts.Add(toSeq(_laid), laid => Lowered(laid, environment, image));
+        _parts.Add(toSeq(_laid), laid => Lowered(laid, environment, image) with {
+            flags = (laid.Part.Enabled ? rhino_part_flags.none : rhino_part_flags.disabled)
+                | (!widget.Menus.IsEmpty && laid.Part.Role == WidgetRole.Tile ? rhino_part_flags.menu : rhino_part_flags.none),
+        });
         (rhino_style Shown, rhino_style Alternate)[] styles = [.. _requests.Values.Select(request => Style(request, environment))];
         _styles.Add(System.Array.ConvertAll(styles, static style => style.Shown));
         uint alternated = System.Array.TrueForAll(styles, static style => Pool.Equal(in style.Shown, in style.Alternate)) ? 0u
@@ -471,7 +474,6 @@ internal sealed unsafe class DisplayList {
             style = laid.Style,
             readout_style = laid.Readout,
             rank = laid.Part.Rank.Map(static rank => (uint)rank + 1u).IfNone(0u),
-            flags = laid.Part.Enabled ? rhino_part_flags.none : rhino_part_flags.disabled,
         };
     }
 

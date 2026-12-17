@@ -113,12 +113,12 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     internal IO<bool> Sent(HostSignal signal) => _answer(signal);
 
-    private IO<Unit> Pressed(Rhino.UI.KeyboardKey key)
+    private IO<Unit> Pressed(ConsoleKey key)
         => from keys in HeldKeys.Read
            let routed = _routed.Value
            from sent in (routed.Focused || toSeq(routed.Opened.Keys).Head)
                .Filter(_ => docked is not PaneHost.Raster { Host.Docked.HasFocus: true })
-               .Traverse(pane => Sent(new HostSignal.Received(pane, new InputEvent.Pressed((ConsoleKey)(int)key) {
+               .Traverse(pane => Sent(new HostSignal.Received(pane, new InputEvent.Pressed(key) {
                    Modifiers = s_modifiers.Filter(row => keys.HasFlag(row.Held)).Fold(KeyModifiers.None, static (held, row) => held | row.Modifiers),
                }))).As()
            select unit;
@@ -157,11 +157,11 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     private IO<Unit> Follow
         => doc.Bind(document => area.Map(covered => Pointer.Events.In(document).Within(mouse => mouse.Kind switch {
-                MouseEventKind.Move or MouseEventKind.Enter or MouseEventKind.Hover =>
-                    covered.Region(mouse.Args.View).Traverse(region => Moved(document, covered, region, mouse.Args)).As().Map(unit),
-                MouseEventKind.Leave => Sent(new HostSignal.Pointed(None)).Map(unit),
-                MouseEventKind.EndMove or MouseEventKind.Down or MouseEventKind.EndDown or MouseEventKind.Up or MouseEventKind.EndUp or MouseEventKind.DoubleClick => unitIO,
-            }))).IfNone(unitIO);
+            MouseEventKind.Move or MouseEventKind.Enter or MouseEventKind.Hover =>
+                covered.Region(mouse.Args.View).Traverse(region => Moved(document, covered, region, mouse.Args)).As().Map(unit),
+            MouseEventKind.Leave => Sent(new HostSignal.Pointed(None)).Map(unit),
+            MouseEventKind.EndMove or MouseEventKind.Down or MouseEventKind.EndDown or MouseEventKind.Up or MouseEventKind.EndUp or MouseEventKind.DoubleClick => unitIO,
+        }))).IfNone(unitIO);
 
     private IO<Unit> Moved(RhinoDoc document, ViewportArea covered, StageRegion region, Rhino.UI.MouseCallbackEventArgs args) {
         System.Drawing.Point client = args.ViewportPoint;
@@ -176,7 +176,8 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
         return from canceled in when(holds, IO.lift(() => ignore(args.Cancel = true))).As()
                from read in PointerDepth && args.View.ClientRectangle.Contains(client)
                    ? DepthReading.Read(document,
-                       new DepthSource.Drawn(new ViewportTarget.Serial(args.View.RuntimeSerialNumber), Region: Some(new System.Drawing.Rectangle(client, new System.Drawing.Size(1, 1)))),
+                       new DepthSource.Drawn(new ViewportTarget.Serial(args.View.RuntimeSerialNumber),
+                           Region: Some(new System.Drawing.Rectangle(client, new System.Drawing.Size(1, 1)))),
                        static reading => reading.Depths.Map(static grid => Some(grid.Span[0, 0])))
                    : IO.pure(Option<double>.None)
                from pointed in Sent(new HostSignal.Pointed(Some(new Spot(new Vector2(at.X, at.Y), relative, region.Key, read))))

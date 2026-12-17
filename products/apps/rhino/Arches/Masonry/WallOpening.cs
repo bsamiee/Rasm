@@ -51,6 +51,17 @@ internal static class WallOpening {
         => Extent(wall, arch) is { Min.Z: var near, Max.Z: var far, Center.Z: var middle } && near <= tolerance && far >= -tolerance
             && wall.IsPointInside(arch.Facing.PointAt(0d, arch.Shape.Profile.Rise * arch.Length / 2d) + arch.Inward * middle, tolerance, strictlyIn: false);
 
+    public static Option<string> Unavailable(RhinoDoc document, Arch arch) {
+        bool Crosses(RhinoObject item) {
+            using Brep? converted = (item.Geometry as Extrusion)?.ToBrep();
+            return (converted ?? item.Geometry) is Brep wall && Holds(wall, arch, document.ModelAbsoluteTolerance);
+        }
+
+        return arch.Wall.IsSome ? "It cuts its wall already"
+            : document.Objects.GetObjectList(Walls).Where(Walled).Any(Crosses) ? None
+            : "No wall passes through this arch";
+    }
+
     // --- [CUTS]
 
     private sealed record Opened((PickCapture Target, Brep Held) Wall, (PickCapture Target, Arch Held) Arch, Tolerances Tolerances) {

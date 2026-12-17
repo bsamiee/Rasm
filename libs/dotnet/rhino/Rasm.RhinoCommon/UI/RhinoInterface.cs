@@ -43,7 +43,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
 
     internal IO<Preference<SessionLayout>> Layout
         => IO.lift(() => SettingsNode.Current.Map(node => Preference.Of(node,
-            new Key.Named(Identity.FullName ?? Identity.Name), new SessionLayout(Interface.Tools.Head.Map(static tool => tool.Key).IfNone(() => new Key.Named(Identity.Name))))));
+            new Key.Named(Identity.FullName ?? Identity.Name), new SessionLayout(Interface.Start.IfNone(() => new Key.Named(Identity.Name))))));
 
     // --- [SESSIONS]
 

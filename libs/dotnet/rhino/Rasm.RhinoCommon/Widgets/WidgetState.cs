@@ -26,15 +26,16 @@ internal sealed class WidgetHistory {
     internal IO<Unit> Watch(RhinoDoc document) {
         IO<Unit> recorded = UndoRecords.Read(document).Bind(records => _undoable.SwapIO(_ => records.Undoable)).Map(static _ => unit);
         return recorded >> DocumentEvents.UndoRedone.In(document).Within(change => change switch {
+            _ when change.IsEndRecording || change.IsEndUndo || change.IsEndRedo => recorded,
             { IsBeginRecording: true } => _before.SwapIO(rows => rows.AddOrUpdate(change.UndoSerialNumber, _current.Value)).Map(static _ => unit),
             { IsPurgeRecord: true } => _before.SwapIO(rows => rows.Remove(change.UndoSerialNumber)).Map(static _ => unit) >> recorded,
-            { IsEndRecording: true } or { IsEndUndo: true } or { IsEndRedo: true } => recorded,
             _ => unitIO,
         });
     }
 
     internal Seq<(object Value, UndoRecordEntry Record, StateEdit Press)> Read(RhinoDoc document, Bound bound, bool held) {
-        _ = held ? _current.Value : _current.Swap(values => bound.Read(new SnapshotOf(bound)).Map(value => values.AddOrUpdate(bound.Key, value)).IfNone(() => values.Remove(bound.Key)));
+        _ = held ? _current.Value : _current.Swap(values => bound.Read(new SnapshotOf(bound))
+            .Map(value => values.AddOrUpdate(bound.Key, value)).IfNone(() => values.Remove(bound.Key)));
         HashMap<uint, HashMap<Key, object>> before = _before.Value;
         return _undoable.Value.Choose(record => before.Find(record.SerialNumber).Bind(values => values.Find(bound.Key))
             .Map(value => (value, record, new StateEdit((_, _) => UndoRecords.Undo(document, record.SerialNumber))))).Strict();
@@ -54,7 +55,8 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     private readonly WidgetHistory _history;
 
-    private WidgetState(Scope scope, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme, Option<Key> hovered, Option<SessionView> session, WidgetHistory history, Atom<bool> seen)
+    private WidgetState(Scope scope, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme, Option<Key> hovered,
+        Option<SessionView> session, WidgetHistory history, Atom<bool> seen)
         => (_scope, Document, Units, Theme, Hovered, Session, _history, _seen) = (scope, document, units, theme, hovered, session, history, seen);
 
     internal WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme,
@@ -62,6 +64,8 @@ public sealed record WidgetState<TState> where TState : notnull {
         : this(new Rooted(snapshot, write), document, units, theme, hovered, session, history, Atom(value: false)) { }
 
     public Option<Key> Hovered { get; }
+
+    public bool Inspecting { get; internal init; }
 
     public Option<SessionView> Session { get; }
 

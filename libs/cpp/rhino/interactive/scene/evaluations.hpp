@@ -127,6 +127,7 @@ struct Marks {
     std::optional<Lettered_majors> majors{};
     std::vector<ON_Line> lines{};
     std::vector<double> line_positions{};
+    std::vector<bool> major{};
     std::vector<Ruler_cell> cells{};
     std::vector<Mark> labels{};
     std::vector<double> values{};

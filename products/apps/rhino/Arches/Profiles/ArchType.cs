@@ -199,7 +199,7 @@ internal sealed partial class ArchType {
         Start = 1d / 3d,
         Construction = static profile => [
             new Mark.Trace(Strokes.Foot, new(0d, profile.Rise)) { Dash = Mark.Drawn },
-            new Mark.Point(new(-0.25, profile.Rise / 2d)) { Tone = 1, Caption = "Turns halfway" },
+            new Mark.Point(new(-0.25, profile.Rise / 2d)) { Caption = "Turns halfway" },
         ],
     };
     public static readonly ArchType Tented = new(nameof(Tented), ArchFamily.Ogee, "Four hollow arcs rising to a point", static (_, _, _) => ArchProfile.Of([
@@ -219,8 +219,8 @@ internal sealed partial class ArchType {
         static (_, _, _) => ArchProfile.Of(Strokes.Haunched(Strokes.Foot / 2d, new(0d, -s_equilateral / 2d)))) {
         Construction = static profile => [
             new Mark.Trace(-0.25, 0.25) { Dash = Mark.Drawn, Whole = true },
-            SettingOut.Opening(profile.Arcs[1]) with { Tone = 1 },
-            new Mark.Angle(-0.25, double.Pi * 2d / 3d, double.Pi) { Tone = 0 },
+            SettingOut.Opening(profile.Arcs[1]),
+            new Mark.Angle(-0.25, double.Pi * 2d / 3d, double.Pi),
         ],
     };
     public static readonly ArchType Depressed = new(nameof(Depressed), ArchFamily.ThreeCentered, "Three arcs at a chosen rise below half the span",
@@ -261,13 +261,13 @@ internal sealed partial class ArchType {
         Construction = static _ => [
             new Mark.Trace(SettingOut.Arc(new(0.5, double.Sqrt(0.5)), -double.Pi / 2d, -double.Pi)) { Dash = Mark.RunOn },
             new Mark.Measure(0.5, s_persian) { Caption = "Half the diagonal of the span" },
-            new Mark.Angle(0.5 - double.Sqrt(0.5), double.Pi * 3d / 4d, double.Pi) { Tone = 0 },
+            new Mark.Angle(0.5 - double.Sqrt(0.5), double.Pi * 3d / 4d, double.Pi),
         ],
     };
     public static readonly ArchType Keel = new(nameof(Keel), ArchFamily.FourCentered, "Flared springing and round arcs meeting in a point", static (_, _, _) => ArchProfile.Of([
         new ArcTurn.To(new(-0.5, 0.25), new(-0.25, 0.25)), new ArcTurn.To(new(0.25, 0.25), Strokes.Apex(new(0.25, 0.25), 0.5))])) {
         Construction = static _ => [
-            new Mark.Trace(new(-0.25, 0.25), new(0.25, 0.25)) { Dash = Mark.Drawn, Whole = true, Tone = 1, Caption = "Equilateral" },
+            new Mark.Trace(new(-0.25, 0.25), new(0.25, 0.25)) { Dash = Mark.Drawn, Whole = true, Caption = "Equilateral" },
             new Mark.Trace(Strokes.Foot, new(-0.5, 0.25)) { Dash = Mark.RunOn },
         ],
     };

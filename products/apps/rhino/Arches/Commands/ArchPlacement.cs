@@ -84,10 +84,12 @@ internal sealed record Placing(ArchShape Shape, ArchRing Ring) {
         return new Placing(shape, ArchRing.Shares(shape));
     }
 
+    public Option<RhinoObject> Wall => Ground.Filter(_ => Plane == ArchPlane.Facing).Bind(static ground => ground.Wall);
+
     // --- [PROPORTIONS]
 
     public (ArchState State, Seq<Error> Refusals) Proportioned(Arch arch) {
-        Option<ArchWall> wall = Ground.Bind(static ground => ground.Wall).Map(picked => WallOpening.Around(picked.Geometry, arch));
+        Option<ArchWall> wall = Wall.Map(picked => WallOpening.Around(picked.Geometry, arch));
         Option<ArchRing> ring = Stones ? Some(Ring.Sized(arch.Length, Metres)) : None;
         ArchState bare = new(arch with { Wall = wall, Ring = ring.Map(stones => wall.Map(held => stones with { Depth = held.Depth }).IfNone(stones)) }, Beside, Metres);
         return Stones
@@ -171,7 +173,7 @@ internal static class ArchPlacement {
             }),
         },
             placing => placing.Stones && offered(placing.Shape)
-                && (member.Key != ArchGuides.Depth.Key || !placing.Ground.Exists(static ground => ground.Wall.IsSome)));
+                && (member.Key != ArchGuides.Depth.Key || placing.Wall.IsNone));
 
     private static (ArchState State, Option<Error> Refusal) Settled<T>(Property<ArchState, T> member, ArchState state, T value) where T : notnull {
         (T at, Option<Error> refusal) = member.Domain(state).Nearest(value);
@@ -216,9 +218,13 @@ internal static class ArchPlacement {
         StoneOption(ArchGuides.Count, static _ => true, new Domain<int>.Measured(Scale.Count)),
         StoneOption(ArchGuides.Joint, static _ => true, s_length),
         StoneOption(ArchGuides.Keystone, static _ => true, new Domain<bool>.Any()),
+        StoneOption(ArchGuides.KeyProjection, static _ => true, s_length),
+        StoneOption(ArchGuides.KeyWidth, static _ => true, new Domain<double>.Measured(Scale.Free)),
+        StoneOption(ArchParts.Left.Member, static _ => true, new Domain<double>.Measured(Scale.Angle)),
+        StoneOption(ArchParts.Right.Member, static _ => true, new Domain<double>.Measured(Scale.Angle)),
         StoneOption(ArchGuides.Slope, static shape => shape.Type.Focus.IsSome, ArchGuides.Skewback),
         StoneOption(ArchGuides.Corner, static shape => shape.Type.Focus.IsNone && shape.Profile.Pointed, ArchGuides.Corners),
-        (Property.Of(static (Placing placing) => placing.Opening), static placing => placing.Ground.Exists(static ground => ground.Wall.IsSome)),
+        (Property.Of(static (Placing placing) => placing.Opening), static placing => placing.Wall.IsSome),
     ];
 
     private static readonly Seq<Property<Placing>> s_remembered = [
@@ -227,6 +233,8 @@ internal static class ArchPlacement {
         Property.Of(static (Placing placing) => placing.Ring.Depth),
         Property.Of(static (Placing placing) => placing.Ring.Count), Property.Of(static (Placing placing) => placing.Ring.Joint),
         Property.Of(static (Placing placing) => placing.Ring.Keystone),
+        Property.Of(static (Placing placing) => placing.Ring.Projection), Property.Of(static (Placing placing) => placing.Ring.KeyWidth),
+        Property.Of(static (Placing placing) => placing.Ring.LeftJamb), Property.Of(static (Placing placing) => placing.Ring.RightJamb),
         Property.Of(static (Placing placing) => placing.Ring.Slope), Property.Of(static (Placing placing) => placing.Ring.Corner),
         Property.Of(static (Placing placing) => placing.Ring.Deepest),
     ];
@@ -237,7 +245,7 @@ internal static class ArchPlacement {
         => stage.Rising.Match(
             Some: rising => Held("Crown of arch or rise", ArchGuides.Rise, rising, state => new StageStep<Placing, Placing>.Done(stage.Reached(state))),
             None: () => stage.Begun.Match(
-                Succ: begun => Held("End of span", stage.BothSides ? ArchGuides.BothFeet : ArchGuides.Span, begun, state => state.Type.Own.IsSome
+                Succ: begun => Held("End of span", stage.BothSides ? ArchGuides.BothFeet : ArchGuides.Span, begun, state => state.Reach.IsSome
                     ? new StageStep<Placing, Placing>.Next(stage.Reached(state))
                     : new StageStep<Placing, Placing>.Done(stage.Reached(state))),
                 Fail: _ => Started(stage, stage.BothSides ? "Middle of span" : "Start of span")));
@@ -281,7 +289,7 @@ internal static class ArchPlacement {
            let final = placed.Proportioned(state.Arch with { Span = state.Draft.Map(static draft => draft.Span).IfNone(state.Arch.Span) })
            from added in run.Commit($"{family.Title} arch",
                from id in Arch.Definition.Add(run.Document, final.State.Arch)
-               from opened in placed.Ground.Bind(static ground => ground.Wall).Filter(_ => placed.Opening).Map(wall => WallOpening.Open(run, wall.Id, [id])).IfNone(unitIO)
+               from opened in placed.Wall.Filter(_ => placed.Opening).Map(wall => WallOpening.Open(run, wall.Id, [id])).IfNone(unitIO)
                from selected in (Selection.Empty with { Objects = [(id, ObjectSelection.Persistent)] }).Select(run.Document, SelectionChange.Replaced)
                select unit)
            from told in final.Refusals.MapM(static refusal => CommandRun.Tell(refusal.Message))

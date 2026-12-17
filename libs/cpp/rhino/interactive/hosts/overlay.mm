@@ -402,14 +402,26 @@ auto Canvas::on_key(Key_delivery delivery, unsigned int key, unsigned int flags,
                             stage_of(shown.gesture) == Stage::commanded || (stage_of(shown.gesture) == Stage::idle && (document.InGet() != nullptr || (document.InCommand() > 0 && !navigated)));
                         const auto typed = [&] {
                             const bool plain = (stroke.modifiers & ~static_cast<std::uint32_t>(NSEventModifierFlagShift)) == 0U;
-                            const bool opens =
-                                delivery == Key_delivery::character && plain && (std::iswdigit(static_cast<wint_t>(key)) != 0 || std::wstring_view{L"-+.(="}.contains(static_cast<wchar_t>(key)));
+                            const bool numeric = std::iswdigit(static_cast<wint_t>(key)) != 0 || std::wstring_view{L"-+.(="}.contains(static_cast<wchar_t>(key));
                             const auto target = shown.gesture.visit(values::Overloaded{
                                 [&](const values::One_of<Pressing, Solving, Stepping> auto&) { return held_of(shown.gesture); },
-                                [&](const std::monostate&) { return shown.focus; },
+                                [&](const std::monostate&) { return shown.focus.or_else([&] { return hit(shown, *mouse); }); },
                                 [](const values::One_of<Waiting, Running> auto&) -> std::optional<Part> { return std::nullopt; }
                             });
-                            return opens && target.transform([&](Part part) { return enter_value(shown, document, part, static_cast<wchar_t>(key), now); }).value_or(false);
+                            const auto open = [&](Part part) {
+                                const auto choose = [&](const Held_row<rhino_part>& row) {
+                                    const auto runs = scene::slice(row.rows->readout_runs, row.row.get().readout);
+                                    const auto found = std::ranges::find(runs, std::towupper(static_cast<wint_t>(key)), &rhino_readout_run::accelerator);
+                                    const auto select = [&] {
+                                        const auto fields = fields_of(shown, part);
+                                        const auto at = std::ranges::find(fields, found->field.first, &scene::Field::component);
+                                        return at != fields.end() && enter_value(shown, document, part, std::nullopt, now, static_cast<std::size_t>(at - fields.begin()));
+                                    };
+                                    return found != runs.end() && found->field.count != 0U && select();
+                                };
+                                return numeric ? enter_value(shown, document, part, static_cast<wchar_t>(key), now) : shown.part_of(part).transform(choose).value_or(false);
+                            };
+                            return delivery == Key_delivery::character && plain && key != 0U && target.transform(open).value_or(false);
                         };
                         return !blocked && (handle_key(shown, document, *mouse, stroke, now) || typed());
                     })

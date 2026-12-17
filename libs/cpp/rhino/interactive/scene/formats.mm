@@ -348,7 +348,18 @@ auto format(const Rows& rows, const rhino_format& format, double value, std::opt
 auto parse(const Rows& rows, const rhino_format& format, const ON_wString& text, std::optional<const CRhinoDoc&> document) -> std::expected<double, Parse_error> {
     const ON_ParseSettings settings{units_of(document).m_unit_system, angle_unit_of(format), RhinoApp().AppSettings().AppearanceSettings().m_language_identifier};
     const Stated stated{.rows = rows, .format = format, .document = document, .digits = format.digits};
-    return kinds[format.kind].read(stated, without(text, text_of(rows, format.suffix)), settings).and_then([](double value) {
+    const ON_wString expression = without(text, text_of(rows, format.suffix));
+    const std::wstring_view input{expression};
+    const auto mixed = [&](std::size_t space) {
+        const auto fraction = input.substr(space + 1U);
+        const auto bar = std::ranges::find_if(fraction, [&](wchar_t c) { return settings.IsRationalNumberFractionBar(static_cast<ON__UINT32>(c)); });
+        const auto digit = [&](wchar_t c) { return settings.IsDigit(static_cast<ON__UINT32>(c)) != 0; };
+        return space != 0U && digit(input[space - 1U]) && bar != fraction.end() && bar != fraction.begin() && std::ranges::all_of(fraction.begin(), bar, digit);
+    };
+    const auto space = input.find(L' ');
+    const bool fraction = (format.kind == rhino_format_kind_length || format.kind == rhino_format_kind_number) && space != std::wstring_view::npos && mixed(space);
+    const auto normalized = fraction ? expression.Left(static_cast<int>(space)) + L"-" + expression.Mid(static_cast<int>(space + 1U)) : expression;
+    return kinds[format.kind].read(stated, normalized, settings).and_then([](double value) {
         return ON_IsValid(value) ? std::expected<double, Parse_error>{value} : std::unexpected{Parse_error::invalid};
     });
 }
@@ -403,7 +414,15 @@ auto readout_words_of(const Reader& reader, rhino_range readout, std::uint32_t f
         __builtin_verbose_trap("scene", "readout kind outside rhino_readout_kind");
     };
     return slice(rows.readout_runs, readout) | std::views::filter(stated) | std::views::transform([&](const rhino_readout_run& run) {
-        return Word{.text = written(run), .font = run.font.count == 0U ? font : run.font.first, .field = run.field, .format = run.format, .refused = run.refused != 0U};
+        return Word{
+            .text = written(run),
+            .font = run.font.count == 0U ? font : run.font.first,
+            .field = run.field,
+            .format = run.format,
+            .refused = evaluate(reader, run.refused) > 0.0,
+            .accent = evaluate(reader, run.accent) > 0.0,
+            .size = evaluate(reader, run.size)
+        };
     }) | std::ranges::to<std::vector>();
 }
 

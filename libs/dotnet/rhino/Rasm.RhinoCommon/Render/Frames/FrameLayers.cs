@@ -121,7 +121,7 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
             .Strict() switch {
                 { IsEmpty: true } => Seq<ExrLayer<PixelPass>>(),
                 var named => (Name: channel.ToString(), Colors: toMap(identities.Map(static owner => (owner.Id, owner.Color)))).Cons(named)
-                    .Traverse(matte => Rasm.Imaging.Files.ImageFile.Matte(plane, matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba)))
+                    .Traverse(matte => PositionalOperation.Matte.Of(plane, matte.Colors).Map(pixels => new ExrLayer<PixelPass>(matte.Name, pixels, ExrChannels.Rgba)))
                     .As(),
             };
 

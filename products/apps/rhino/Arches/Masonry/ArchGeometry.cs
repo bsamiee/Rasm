@@ -43,7 +43,8 @@ internal static class ArchGeometry {
                  .Map(static row => row.Second).Strict()
              let depth = arch.Ring.Map(static ring => ring.Depth).IfNone(0d)
              let blocks = outlines.Map(outline => Solid(conditions, arch, at => Placed(outline.DuplicateCurve, arch.Deep(at)), 0d, depth))
-             let legs = Legs(arch, section).Map(leg => Solid(conditions, arch, at => Placed(() => leg(at), arch.Deep(at)), 0d, depth))
+             let legs = Legs(arch, section).Map(leg => Solid(conditions, arch, at => Placed(() =>
+                 arch.Drawn(leg.Map(p => p.Imaginary > 0d ? p : new Complex(p.Real, p.Imaginary / arch.Widened(at))).Strict()), arch.Deep(at)), 0d, depth))
              from stones in Scopes.Transfer(blocks + legs)
              select stones).Bracket());
 
@@ -72,7 +73,9 @@ internal static class ArchGeometry {
                 select outlines.Values).Bracket();
     }
 
-    private static Seq<Func<double, Curve>> Legs(Arch arch, RingSection section) {
+    public static Seq<Seq<Complex>> Faces(Arch arch, RingSection section) => toSeq(Range(0, section.Ring.Count)).Map(section.Face) + Legs(arch, section);
+
+    private static Seq<Seq<Complex>> Legs(Arch arch, RingSection section) {
         (double floor, Complex haunch, double gap) = (-arch.Stilt / arch.Length, section.Haunch, section.Ring.Joint / 2d);
         int rows = int.Max(1, (int)double.Round(-floor / Complex.Abs(section.Outer(section.Stones[0].To) - section.Outer(0d)), MidpointRounding.ToEven));
         return (from row in arch.Stilt > 0d ? toSeq(Range(0, rows)) : []
@@ -81,8 +84,7 @@ internal static class ArchGeometry {
                 from side in Seq(1d, -1d)
                 let corners = Seq<Complex>(new(side * Strokes.Foot.Real, low), new(side * Strokes.Foot.Real, high),
                     new(side * haunch.Real, row == rows - 1 ? haunch.Imaginary - gap : high), new(side * haunch.Real, low))
-                select new Func<double, Curve>(depth => arch.Drawn(corners.Add(corners[0])
-                    .Map(at => new Complex(at.Real, at.Imaginary > 0d ? at.Imaginary : at.Imaginary / arch.Widened(depth))).Strict()))).Strict();
+                select corners.Add(corners[0])).Strict();
     }
 
     // --- [EDGES]

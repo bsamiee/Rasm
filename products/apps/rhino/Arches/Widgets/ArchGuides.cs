@@ -2,6 +2,7 @@ using System.Linq.Expressions;
 using Arches.Masonry;
 using Arches.Profiles;
 using MathNet.Numerics;
+using MathNet.Numerics.RootFinding;
 using Rasm.Geometry;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -47,7 +48,7 @@ internal static class ArchGuides {
         return rises with {
             High = double.IsPositiveInfinity(rises.High) && state.Arch.Shape.Profile.Foiled ? s_maximumDistance : rises.High,
             Landmarks = rises.Landmarks + (state.Arch.Plumb && state.Type.Focus.IsNone
-                ? Shared(state, "crown", other => other.Plumb ? (other.Top - state.Arch.Facing.Origin) * state.Arch.Up : 0d)
+                ? Shared(state, "crown", other => other.Plumb ? (other.Top - state.Arch.Facing.Origin) * state.Arch.Up / CrownRay(state.Arch).Factor : 0d)
                 : []),
         };
     }
@@ -55,6 +56,45 @@ internal static class ArchGuides {
     public static Property<ArchState, double> Rise { get; } = Length(
         Property.Of(static (ArchState state) => state.Rise, static (state, rise) => state.Risen(rise)),
         Rises);
+
+    public static Option<Property<ArchState, double>> Radius(ArchState state, Scale rises, int index) {
+        ArchShape shape = state.Arch.Shape;
+        double span = state.Span;
+        double At(double height) {
+            ArchProfile profile = shape.Risen(height / span).Profile;
+            return profile.Arcs.At(index).IfNone(() => profile.Arcs[^1]).Radius * span;
+        }
+
+        bool tangent = state.Type == ArchType.Tudor && index > 0;
+        Limit low = rises.Low with { At = tangent ? double.PositiveInfinity : At(rises.Low.At) };
+        Limit high = double.IsFinite(rises.High) ? rises.High with { At = At(rises.High.At) } : rises.High;
+        if (low.At == high.At || low.At.AlmostEqualRelative(high.At, ArchProfile.Tolerance))
+            return None;
+
+        Scale radii = Scale.Length.Within(low.At < high.At ? low : high, low.At < high.At ? high : low) with {
+            Landmarks = rises.Landmarks.Filter(mark => mark.At > 0d && mark.At >= rises.Low && mark.At <= rises.High && !(tangent && mark.At == rises.Low.At))
+                .Map(mark => mark with { At = At(mark.At) }).Strict(),
+        };
+        Fin<ArchState> Risen(ArchState held, double radius) {
+            if (tangent) {
+                double quarter = -Strokes.Foot.Real / 2d;
+                double distance = radius / span - quarter;
+                double depth = double.Sqrt(double.Max(0d, distance * distance - 4d * quarter * quarter));
+                double heightAtCrown = (2d * quarter * distance + 4d * quarter * quarter) / (double.Sqrt(distance * (distance + 2d * quarter)) + depth);
+                return held.Risen(double.CopySign(heightAtCrown * span, held.Rise));
+            }
+
+            double to = double.IsFinite(rises.High) ? rises.High.At : double.Max(span, 2d * radius + span);
+            return Brent.TryFindRoot(height => At(height) - radius, rises.Low.At, to, ArchProfile.Tolerance * span, 100, out double height)
+                ? held.Risen(double.CopySign(height, held.Rise))
+                : Fault.Of(ArchReason.RadiusMissed, radius);
+        }
+
+        return Own(Length(new Property<ArchState, double>(new Key.Ordinal((uint)index).Under(Rise.Key), "Radius",
+            held => held.Arch.Shape.Profile.Arcs.At(index).Map(arc => arc.Radius * held.Span)) {
+            Write = Some<Func<ArchState, double, Fin<ArchState>>>(Risen),
+        }, _ => radii));
+    }
 
     public static Property<ArchState, ArchType> Type { get; } =
         Property.Of(static (ArchState state) => state.Type, static (state, type) =>
@@ -95,7 +135,7 @@ internal static class ArchGuides {
 
     public static Property<ArchState, double> BothFeet { get; } = Spanned(0.5);
 
-    private static readonly Seq<(Property<ArchState, double> Span, Property<ArchState, double> Heading)> s_feet =
+    public static Seq<(Property<ArchState, double> Span, Property<ArchState, double> Heading)> Feet { get; } =
         [(Span, Headed(0d)), (BothFeet, Headed(0.5)), (Spanned(1d), Headed(1d))];
 
     public static Property<ArchState, double> Stilt { get; } = Length(
@@ -242,7 +282,7 @@ internal static class ArchGuides {
 
     public static (Property<ArchState, double> Span, Property<ArchState, double> Heading, Plane Plan, Ray3d WallRay, double Share) FootPlace(
         ArchState state, double still, double side) {
-        (Property<ArchState, double> span, Property<ArchState, double> heading) = s_feet[(int)(2d * (state.Turned ? 1d - still : still))];
+        (Property<ArchState, double> span, Property<ArchState, double> heading) = Feet[(int)(2d * (state.Turned ? 1d - still : still))];
         ArchSpan springings = state.Draft.Map(static draft => draft.Span).IfNone(state.Arch.Span);
         Plane plan = springings.Plan(still);
         return (span, heading, new Plane(plan.Origin, side * plan.XAxis, side * plan.YAxis), new Ray3d(plan.Origin, side * springings.Frame.XAxis), side > 0d ? 1d - still : still);
@@ -267,9 +307,9 @@ internal static class ArchGuides {
         return (radial, bedding, silhouette, outward);
     }
 
-    public static Ray3d FootRay(Arch arch, RingSection section) {
-        Point3d foot = arch.At(section.Bed(2d).At);
-        return new Ray3d(foot, arch.At(section.Outer(2d)) - foot);
+    public static Ray3d FootRay(Arch arch, RingSection section, double station) {
+        Point3d foot = arch.At(section.Bed(station).At);
+        return new Ray3d(foot, arch.At(section.Outer(station)) - foot);
     }
 
     public static (Plane Plane, Point3d End) SlopeGuide(Arch arch, RingSection section)
@@ -292,10 +332,10 @@ internal static class ArchGuides {
         return (new Plane(front, arch.Inward, away), front + arch.Inward * depth + away * (depth * double.Tan(angle)));
     }
 
-    public static (Seq<Point3d> Centerline, Seq<(Interval Reach, double From, double To, bool Reverse, Line Bed)> Stations) JointGuides(
+    public static (Seq<Point3d> Centerline, Seq<(int Index, Interval Reach, double From, double To, bool Reverse, Line Bed)> Stations) JointGuides(
         Arch arch, RingSection section, Scale scale) {
-        Seq<Point3d> centerline = toSeq(Generate.LinearSpacedMap(145, 0d, 2d, along => arch.At((section.Inner(along) + section.Outer(along)) / 2d))).Strict();
-        Seq<(Interval Reach, double From, double To, bool Reverse, Line Bed)> stations = section.Beds.Map(static (along, joint) => (Along: along, Joint: joint))
+        Seq<Point3d> centerline = section.Sections.Map(bed => arch.At(bed.Middle)).Strict();
+        Seq<(int Index, Interval Reach, double From, double To, bool Reverse, Line Bed)> stations = section.Beds.Map(static (along, joint) => (Along: along, Joint: joint))
             .Filter(row => row.Joint > 0 && row.Joint < section.Ring.Count
                 && !(section.Ring.Keystone && section.Middle.Exists(stone => row.Joint == stone || row.Joint == stone + 1)))
             .Map(row => {
@@ -303,13 +343,21 @@ internal static class ArchGuides {
                 bool left = row.Along <= 1d;
                 (double near, double far) = (2d * stones / scale.High, double.Min(2d, 2d * stones / scale.Low));
                 Interval reach = left ? new(near / 2d, far / 2d) : new(1d - far / 2d, 1d - near / 2d);
-                return (reach, 2d * stones / near, 2d * stones / far, !left, new Line(arch.At(section.Inner(row.Along)), arch.At(section.Outer(row.Along))));
+                return (row.Joint, reach, 2d * stones / near, 2d * stones / far, !left, new Line(arch.At(section.Inner(row.Along)), arch.At(section.Outer(row.Along))));
             }).Strict();
         return (centerline, stations);
     }
 
-    public static (Ray3d Ray, Seq<Point3d> Face) KeystoneGuide(Arch arch, RingSection section, int middle)
-        => (new Ray3d(arch.At(section.Outer(1d)), arch.Up), section.Face(middle).Map(arch.At).Strict());
+    public static (Plane Plane, double Scale) StoneGuide(Arch arch, RingSection section, int stone) {
+        (double from, double to) = section.Stones[stone];
+        double station = (from + to) / 2d;
+        (System.Numerics.Complex at, System.Numerics.Complex outward) = section.Bed(station);
+        Point3d inside = arch.At(at);
+        Point3d outside = arch.At(section.Outer(station, section.Raised(stone)));
+        Vector3d radial = arch.At(at + outward) - inside;
+        Vector3d along = Vector3d.CrossProduct(radial, arch.Facing.ZAxis);
+        return (new Plane((inside + outside) / 2d, radial, along), inside.DistanceTo(outside) / (section.Ring.Crown * arch.Length));
+    }
 
     public static Seq<(Point3d Start, double StartWeight, Point3d End, double EndWeight, double Low, double High, Line Bed)> KeySideGuides(
         Arch arch, RingSection section, int middle) {

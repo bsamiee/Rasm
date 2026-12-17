@@ -126,6 +126,13 @@ auto fold(const Reader&, std::span<double> stack, std::size_t top, const rhino_o
 
 auto point_at(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double { return reader.evaluation().placements[operation.component].frame.point; }
 
+auto proximity(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
+    const auto& evaluation = reader.evaluation();
+    const auto& pointer = reader.list().interaction.pointer;
+    const auto at = std::bit_cast<std::array<double, coordinates>>(evaluation.placements[operation.component].frame.origin);
+    return pointer ? std::hypot(along(evaluation.screen, at, 0U) - pointer->x / evaluation.dpi, along(evaluation.screen, at, 1U) - pointer->y / evaluation.dpi) : std::numeric_limits<double>::max();
+}
+
 auto placed_axis(const Reader& reader, const rhino_operation& operation) noexcept [[clang::nonallocating]] -> double {
     return along(reader.placement().frame.inverse, std::bit_cast<std::array<double, coordinates>>(reader.evaluation().placements[operation.component].frame.origin), operation.axis);
 }
@@ -184,7 +191,8 @@ constexpr std::array steps{
     Step{.kind = rhino_operation_kind_cosine, .operand = Operand::binary, .run = &fold<[](double left, double right) static noexcept { return left * std::cos(right); }>},
     Step{.kind = rhino_operation_kind_sine, .operand = Operand::binary, .run = &fold<[](double left, double right) static noexcept { return left * std::sin(right); }>},
     Step{.kind = rhino_operation_kind_arctangent, .operand = Operand::binary, .run = &fold<[](double left, double right) static noexcept { return std::atan2(left, right); }>},
-    Step{.kind = rhino_operation_kind_screen, .operand = Operand::leaf, .run = &push<screen_axis>}
+    Step{.kind = rhino_operation_kind_screen, .operand = Operand::leaf, .run = &push<screen_axis>},
+    Step{.kind = rhino_operation_kind_proximity, .operand = Operand::placed, .run = &push<proximity>}
 };
 static_assert(indexed(steps, &Step::kind));
 
@@ -827,7 +835,10 @@ auto look_with(const Reader& reader, std::uint32_t style, rhino_style_state stat
 
 auto readout_look_of(const Reader& reader, Clock::time_point now) -> Look {
     const rhino_style_state state = reader.placement().state;
-    return look_with(reader, reader.row().readout_style, reader.list().interaction.focused == reader.part() && state == rhino_style_state_idle ? rhino_style_state_focused : state, now);
+    const auto refused = [&](const rhino_readout_run& run) { return evaluate(reader, run.refused) > 0.0 && evaluate(reader, run.unless) <= 0.0; };
+    const bool fault = std::ranges::any_of(slice(reader.rows().readout_runs, reader.row().readout), refused);
+    const bool focused = reader.list().interaction.focused == reader.part() && state == rhino_style_state_idle;
+    return look_with(reader, reader.row().readout_style, fault ? rhino_style_state_faulted : focused ? rhino_style_state_focused : state, now);
 }
 
 auto fade(Look look, double opacity) -> Look {

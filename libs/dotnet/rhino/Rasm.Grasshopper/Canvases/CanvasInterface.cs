@@ -55,7 +55,7 @@ public sealed record CanvasInterface<TState>(Interface<TState> Interface, Func<C
 
     private IO<StateSource<SessionLayout>> Layout
         => from node in IO.lift(static () => SettingsNode.Current)
-           let fallback = new SessionLayout(Interface.Tools.Head.Map(static tool => tool.Key).IfNone(() => new Key.Named(typeof(TState).Name)))
+           let fallback = new SessionLayout(Interface.Start.IfNone(() => new Key.Named(typeof(TState).Name)))
            select Preference.Stored<SessionLayout>(node, new Key.Named(typeof(TState).FullName ?? typeof(TState).Name))
                .Map(stored => Pinned(stored.IfNone(fallback)), static layout => Some(Pinned(layout)))
                .State;

@@ -253,6 +253,12 @@ auto check(const Rows& rows, const rhino_path& path) -> std::expected<void, valu
 auto check(const Rows& rows, const rhino_ruler& ruler) -> std::expected<void, values::Rhino_error> {
     return values::all(
         magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) ? values::plane_of(ruler.plane).transform([](const ON_Plane&) {}) : std::expected<void, values::Rhino_error>{},
+        either(rows.components.size(), ruler.component, 1U),
+        values::require(
+            !magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_grid)
+                || (magic_enum::enum_flags_test(ruler.flags, rhino_ruler_flags_faces_plane) && ON_Interval{ruler.across.t0, ruler.across.t1}.IsIncreasing() && std::isfinite(ruler.minor_width)
+                    && ruler.minor_width > 0.0 && std::isfinite(ruler.major_reach) && ruler.major_reach > 0.0 && std::isfinite(ruler.minor_reach) && ruler.minor_reach > 0.0),
+            values::Rhino_error::invalid),
         within(rows.graduations.size(), ruler.graduations),
         within(rows.rails.size(), ruler.rail),
         check_style(rows, ruler.label_style),
@@ -329,6 +335,9 @@ auto check(const Rows& rows, const rhino_part& part) -> std::expected<void, valu
         either(rows.components.size(), part.scroll, 1U),
         values::require(part.secondary.count <= 1U && part.click.count <= 1U, values::Rhino_error::invalid),
         within(rows.parts.size(), part.group),
+        within(rows.parts.size(), part.negative_y),
+        within(rows.parts.size(), part.positive_y),
+        values::require(std::isfinite(part.threshold) && part.threshold >= 0.0, values::Rhino_error::invalid),
         check_style(rows, part.style),
         check_style(rows, part.readout_style),
         values::plane_of(part.frame),
