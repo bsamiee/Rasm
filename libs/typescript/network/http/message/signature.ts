@@ -1,4 +1,4 @@
-import { Array, Cause, Data, DateTime, Duration, Effect, Equivalence, Exit, Function, Iterable, Match, Option, Order, Predicate, Record, Redacted, RegExp, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Data, DateTime, Duration, Effect, Equivalence, Exit, Function, Iterable, Match, Option, Order, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
 import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Headers, type HttpClientError, HttpClientRequest, type HttpClientResponse, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { component, componentIdentity, createSignature, isSignatureError, type MessageDescriptor, type RequestDescriptor, type SignatureError, type SignatureFields, type VerifiedSignature, verifySignature } from 'http-message-sig';
@@ -20,6 +20,7 @@ const isDigestAlgorithm = (value: keyof typeof digestAlgorithms | false): value 
 const encoder = new TextEncoder();
 const asymmetricAlgorithms = { ed25519: Signature.ed25519, 'ecdsa-p256-sha256': Signature.ecdsaP256, 'ecdsa-p384-sha384': Signature.ecdsaP384, 'ml-dsa-44': Signature.mlDsa44, 'rsa-pss-sha512': Signature.rsaPssSha512, 'rsa-v1_5-sha256': Signature.rsaPkcs1v15Sha256 } as const;
 const digestAlgorithms = { 'sha-256': Digest.sha256, 'sha-512': Digest.sha512 } as const;
+const labelSuffix = /^(?:_[1-9]\d*)?$/v;
 const pemLabel = /-----BEGIN (?<label>[^\n\r\-]+)-----/v;
 const pemDecoders: Record.ReadonlyRecord<string, (spec: Signature.Algorithm, text: string) => Effect.Effect<Signature.PrivateKey | Signature.PublicKey, CryptoError.CryptoError>> = {
     'PUBLIC KEY': (spec, text) => KeyFormat.decodePublic(KeyFormat.pem(KeyFormat.spki), spec, text),
@@ -45,8 +46,6 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
     // --- [CONSTRUCTORS]
 
     readonly #covered = Array.dedupeWith([...this.components, ...(this.contentDigest === false || this.components.map(componentIdentity).includes(componentIdentity(component('content-digest', { key: this.contentDigest }))) ? [] : ['content-digest'])], Equivalence.mapInput(Equivalence.String, componentIdentity));
-
-    readonly #labels = this.label === undefined ? undefined : new RegExp.RegExp(`^${RegExp.escape(this.label)}(?:_[1-9]\\d*)?$`, 'u');
 
     // --- [KEYS]
 
@@ -166,7 +165,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
             const nowSeconds = DateTime.toEpochSeconds(yield* DateTime.now);
             const descriptor: MessageDescriptor = HttpServerRequest.TypeId in message ? requestOf(message) : { kind: 'response', status: message.status, fields: fieldsOf(message.headers), request: requestOf(message.request) };
             const candidates = yield* dictionaryOf(message.headers, 'signature-input').pipe(
-                Effect.map((dictionary) => Array.fromIterable(Iterable.filter(dictionary.entries(), ([label]) => this.#labels?.test(label) ?? true))),
+                Effect.map((dictionary) => Array.fromIterable(Iterable.filter(dictionary.entries(), ([label]) => this.label === undefined || (label.startsWith(this.label) && labelSuffix.test(label.slice(this.label.length)))))),
                 Effect.filterOrFail(Array.isArrayNonEmpty, () => unsigned('signature')),
             );
             const verified = yield* Effect.forEach(candidates, ([label, member]) =>

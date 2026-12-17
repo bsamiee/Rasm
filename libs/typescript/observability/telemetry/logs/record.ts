@@ -1,12 +1,12 @@
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
-import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Function, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, RegExp, Schema, type Scope, String, Struct, Tracer, Tuple } from 'effect';
+import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Function, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, Schema, type Scope, String, Struct, Tracer, Tuple } from 'effect';
 import type { OtlpResource } from 'effect/observability';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STACK_FRAME = /(?<=\(|at (?:async )?)(?!async )(?<file>[^\n\r\(\)]+?):(?<line>\d+):(?<column>\d+)(?=\)|\r?$)/gmv;
 const NEEDS_QUOTING = /[\s\p{Cc}"=]/v;
-const INVALID_KEY_CHAR = new RegExp.RegExp(NEEDS_QUOTING.source, 'gv');
+const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gv');
 const VALID_TRACE_ID = /^(?!0{32}$)[\da-f]{32}$/iv;
 const VALID_SPAN_ID = /^(?!0{16}$)[\da-f]{16}$/iv;
 const SEVERITY_NUMBERS: Record.ReadonlyRecord<LogLevel.LogLevel, number> = { All: 0, Trace: 1, Debug: 5, Info: 9, Warn: 13, Error: 17, Fatal: 21, None: 0 };
@@ -117,13 +117,7 @@ const LogRecord = {
     ) =>
         Effect.gen(function* () {
             const floor = level ?? (yield* References.MinimumLogLevel);
-            const pattern = new RegExp.RegExp(
-                `^(${Record.keys(filter)
-                    .toSorted(Order.flip(Order.mapInput(Order.Number, String.length)))
-                    .map(RegExp.escape)
-                    .join('|')})(?=\\.|$)`,
-                'u',
-            );
+            const scopes = Record.keys(filter).toSorted(Order.flip(Order.mapInput(Order.Number, String.length)));
             const loggers = yield* Logger.CurrentLoggers;
             return Layer.merge(
                 Layer.succeed(References.MinimumLogLevel, Array.min([floor, ...Record.values(filter)], LogLevel.Order)),
@@ -144,7 +138,7 @@ const LogRecord = {
                                                 ),
                                             ),
                                         ],
-                                        (name) => Option.fromNullishOr(pattern.exec(name)?.[1]),
+                                        (name) => Array.findFirst(scopes, (scope) => name === scope || name.startsWith(`${scope}.`)),
                                     ),
                                 ),
                                 Option.flatMap((key) => Record.get(filter, key)),
