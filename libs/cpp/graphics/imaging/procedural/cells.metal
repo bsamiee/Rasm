@@ -25,11 +25,6 @@ struct Mosaic_ranked {
     Mosaic_hit second;
 };
 
-struct Mosaic_sum {
-    float4 color;
-    float weight;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 inline auto mosaic_origin(const float2 pixels, const float pitch, const float2 center) -> int2 { return int2(metal::floor(-0.5F * pixels / pitch - center)) - 1; }
@@ -121,23 +116,16 @@ inline auto glyph_sampled(metal::texture2d<float, metal::access::read> atlas, co
         const float4 stored = bilinear(fine, uv * fine_size, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
         return stored.a <= 0.0F ? float4(0.0F) : stored.a < 1.0F ? stored : premultiply(stored);
     };
-    const auto sample_at = [&](const uint2 tap) -> Mosaic_sum {
+    const auto sample_at = [&](const auto& self, const uint index, const float4 color, const uint count) -> float4 {
+        const uint2 tap = uint2(index % samples, index / samples);
         const float2 query = site + ((float2(tap) + 0.5F) * step - 0.5F * span);
         const float2 uv = (query + center) * parameters.pitch / pixels + 0.5F;
         const bool inside = metal::all(uv >= 0.0F && uv <= 1.0F) && metal::all(mosaic_ranked(query, voronoi.exponent, voronoi.randomness, field).first.cell == cell);
-        return inside ? Mosaic_sum{read_fine(query), 1.0F} : Mosaic_sum{float4(0.0F), 0.0F};
+        const float4 next = inside ? color + read_fine(query) : color;
+        const uint weight = count + uint(inside);
+        return index + 1U < samples * samples ? self(self, index + 1U, next, weight) : weight > 0U ? next / float(weight) : read_fine(site);
     };
-    const auto sweep_x = [&](const auto& self, const Mosaic_sum held, const uint2 tap) -> Mosaic_sum {
-        const Mosaic_sum added = sample_at(tap);
-        const Mosaic_sum next{held.color + added.color, held.weight + added.weight};
-        return tap.x + 1U < samples ? self(self, next, tap + uint2(1U, 0U)) : next;
-    };
-    const auto sweep_y = [&](const auto& self, const Mosaic_sum held, const uint y) -> Mosaic_sum {
-        const Mosaic_sum next = sweep_x(sweep_x, held, uint2(0U, y));
-        return y + 1U < samples ? self(self, next, y + 1U) : next;
-    };
-    const Mosaic_sum summed = sweep_y(sweep_y, Mosaic_sum{float4(0.0F), 0.0F}, 0U);
-    output.write(summed.weight > 0.0F ? summed.color / summed.weight : read_fine(site), position);
+    output.write(sample_at(sample_at, 0U, float4(0.0F), 0U), position);
 }
 
 [[kernel]] void mosaic_sites(metal::texture2d<float, metal::access::write> output [[texture(0)]],

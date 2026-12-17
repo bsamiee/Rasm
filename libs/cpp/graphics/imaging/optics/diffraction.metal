@@ -3,6 +3,7 @@
 #include "graphics/imaging/optics/diffraction.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/sampling.h"
 
 #pragma METAL fp math_mode(relaxed)
 
@@ -100,4 +101,21 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
     const float2 frequency = float2(metal::select(at, at - size, at > size / 2)) / float2(size);
     const float ratio = metal::length_squared(float3(frequency, parameters.knee)) / metal::length_squared(float2(1.0F / float(metal::max(size.x, size.y)), parameters.knee));
     output.write(float4(metal::all(at == 0) ? 0.0F : metal::fast::powr(ratio, -parameters.exponent / 4.0F), parameters.coverage, 0.0F, 0.0F), position);
+}
+
+[[kernel]] void spread_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> full_input [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> coarse_input [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> coarse_convolved [[texture(3)]],
+    metal::texture2d<float, metal::access::read> spread [[texture(4)]],
+    metal::texture2d<float, metal::access::read> mean [[texture(5)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    const uint2 spread_size(spread.get_width(), spread.get_height());
+    const float4 center = spread.read((spread_size - 1U) / 2U);
+    const float area = float(spread_size.x) * float(spread_size.y);
+    const float4 total = mean.read(uint2(0U, 0U)) * area;
+    const float4 impulse = metal::clamp(safe_div(center, total), float4(0.0F), float4(1.0F));
+    const float2 uv = (float2(position) + 0.5F) / float2(output.get_width(), output.get_height());
+    const float4 tail = cubic_bspline(coarse_convolved, uv) - impulse * cubic_bspline(coarse_input, uv);
+    output.write(impulse * full_input.read(position) + tail, position);
 }

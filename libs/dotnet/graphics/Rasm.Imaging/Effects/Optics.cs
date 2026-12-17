@@ -178,7 +178,13 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
 
     public sealed record Uniform : Defocus;
 
-    public sealed record Depth : Defocus;
+    public sealed record Depth : Defocus {
+        [Description("Focus distance in meters; leaves camera focus in place when unset")]
+        public Option<UnitsNet.Length> FocusDistance { get; init; }
+
+        [Description("Optical thin-lens override; leaves direct blur radius in place when unset")]
+        public Option<LensFocus> Lens { get; init; }
+    }
 
     public sealed record Curvature(
         [property: Description("Width over height of its sharp area, 0 for a band")][property: Range(0d, double.PositiveInfinity)] float Aspect = 1f) : Defocus {
@@ -194,7 +200,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     }
 
     public static Defocus Default { get; } = new Uniform { Radius = ShortSideLength.Create(0.006f) };
-    public static Defocus Portrait { get; } = new Depth { CatEye = 0.4f, Highlights = 1f };
+    public static Defocus Portrait { get; } = new Depth { Radius = ShortSideLength.Create(0.018f), CatEye = 0.4f, Highlights = 1.5f };
     public static Defocus Miniature { get; } = new Tilt();
     public static Defocus Swirling { get; } = new Curvature { CatEye = 0.55f, Swirl = Angle.FromDegrees(45), Highlights = 2f };
 
@@ -207,15 +213,18 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     [Description("Extra weight of white highlights in stops")]
     [Range(0d, 16d)] public float Highlights { get; init; }
 
-    public EffectNeeds Needs => this is Depth && (float)Radius.Value > 0f ? new() { Guides = [GuideRole.Depth] } : EffectNeeds.None;
+    public EffectNeeds Needs
+        => (float)Radius.Value is 0f
+            ? EffectNeeds.None
+            : (this is Depth ? new EffectNeeds { Guides = [GuideRole.Depth] } : EffectNeeds.None) + Radius.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => (float)Radius.Value is 0f ? Option<EffectResult>.None : context.Varied(input, Radius).Bind(radius => this switch {
             Uniform => Blurred(input, context.Extent, Aperture, Fringe, radius, None, CatEye, (float)Swirl.Radians, Highlights),
-            Depth => from guide in context.Required(GuideRole.Depth)
-                     from camera in context.View
-                     from gathered in Bokeh.Depth(input, guide, Aperture, Fringe, camera, radius, CatEye, (float)Swirl.Radians, Highlights)
-                     select gathered.Map(static EffectResult (pass) => pass),
+            Depth depth => from guide in context.Required(GuideRole.Depth)
+                           from camera in context.View
+                           from gathered in Bokeh.Depth(input, guide, Aperture, Fringe, camera, radius, depth.FocusDistance, depth.Lens, CatEye, (float)Swirl.Radians, Highlights)
+                           select gathered.Map(static EffectResult (pass) => pass),
             Curvature curvature => Focal(input, context.Extent, curvature.Placement, curvature.Extent, curvature.Feather, curvature.Aspect, 2, radius),
             Tilt tilt => Focal(input, context.Extent, tilt.Placement, tilt.Extent, tilt.Feather, 0f, 1, radius),
         });
@@ -223,26 +232,7 @@ public closed record Defocus : IEffect<Defocus>, IDomains<Defocus> {
     internal static Fin<Option<EffectResult>> Blurred(
         PixelPass input, PixelExtent extent, Iris iris, double fringe, VaryingNumber radius, Option<Vector4> channels, float catEye = 0f, float swirl = 0f, float highlights = 0f)
         => iris.Obstruction is 1d ? Option<EffectResult>.None
-            : from valid in Bokeh.Validated(fringe, catEye, swirl, highlights)
-              from pass in radius.Coverage.IsNone && catEye is 0f && swirl is 0f && highlights is 0f
-                  ? new PointSpread.Bokeh(iris, fringe, channels.IfNone(Vector4.One) * radius.Value).Convolved(input, extent, WrapMode.Clamp)
-                  : Gathered(input, extent, iris, fringe, radius, channels, catEye, swirl, highlights)
-              select Some<EffectResult>(pass);
-
-    private static Fin<PixelPass> Gathered(
-        PixelPass input, PixelExtent extent, Iris iris, double fringe, VaryingNumber radius, Option<Vector4> channels, float catEye, float swirl, float highlights) {
-        double cap = Gaussian.Reach(radius);
-        return from span in Gaussian.Taps(cap * iris.Reach)
-               from plane in radius.Coverage.Match(
-                   Some: coverage => {
-                       float minimum = radius.Least * radius.Value;
-                       Matrix4x4 gain = Matrix4x4.CreateScale(radius.Value - minimum) with { Translation = new Vector3(minimum) };
-                       return new PixelPass.Point(coverage.Opaque, new ColorTransform.Affine(gain));
-                   },
-                   None: () => PixelPass.Table([new Vector4(new Vector3(radius.Value), 1f)]))
-               let radii = new PixelPass.Filtered(plane, new ImageFilter.Scale(extent, Sampling.Linear))
-               select (PixelPass)new PixelPass.Filtered(input, new ImageFilter.BokehGather(iris, fringe, radii, 0d, cap, channels, catEye, swirl, highlights));
-    }
+            : Bokeh.Uniform(input, extent, iris, fringe, radius, WrapMode.Clamp, channels, catEye, swirl, highlights).Map(static pass => Some<EffectResult>(pass));
 
     private Fin<Option<EffectResult>> Focal(
         PixelPass input, PixelExtent frame, FieldPlacement placement, ShortSideLength extent, ShortSideLength feather, float aspect, int power, VaryingNumber radius)
@@ -351,12 +341,12 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
     public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : From.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => context.Spread(input, From, Strength, Threshold.Map(float.Exp2).IfNone(0f), Knee, bright =>
+        => context.Spread(input, From, Strength, Threshold.Map(float.Exp2).IfNone(0f), Knee, (bright, size) =>
             from valid in Fault.Unless(Falloff is >= 0f and <= 8f && Core is >= 0f and < float.PositiveInfinity && DirtGain is >= 0f and < float.PositiveInfinity,
                 ImagingReason.Range, (Falloff, Core, DirtGain))
-            let levels = int.Max(0, double.ILogB(double.Max(1d, Size.Pixels(context.Extent))) - 1)
+            let levels = int.Max(0, double.ILogB(double.Max(1d, Size.Pixels(size))) - 1)
             let glow = new PixelPass.Filtered(bright, new ImageFilter.Bloom(levels, Core, Falloff) { Tint = context.Working.Linear(Tint).AsVector3() })
-            select Dirt.Fold<PixelPass>(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(context.Extent), DirtGain)));
+            select Dirt.Fold<PixelPass>(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(size), DirtGain)));
 }
 
 public sealed record VeilingGlare(
@@ -378,9 +368,9 @@ public sealed record VeilingGlare(
     public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : From.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => context.Spread(input, From, Strength, Threshold, Knee, bright =>
-            new PointSpread.Veiling(double.Lerp((double)Widest.Degrees, (double)Narrowest.Degrees, double.Cbrt(Size)) / int.Max(context.Extent.Width, context.Extent.Height))
-                .Convolved(bright, context.Extent, WrapMode.Black));
+        => context.Spread(input, From, Strength, Threshold, Knee, (bright, size) =>
+            new PointSpread.Veiling(double.Lerp((double)Widest.Degrees, (double)Narrowest.Degrees, double.Cbrt(Size)) / int.Max(size.Width, size.Height))
+                .Convolved(bright, size, WrapMode.Black));
 }
 
 public sealed record StarGlare : IEffect<StarGlare>, IDomains<StarGlare> {
@@ -418,10 +408,10 @@ public sealed record StarGlare : IEffect<StarGlare>, IDomains<StarGlare> {
     public EffectNeeds Needs => Dark ? EffectNeeds.None : From.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => Dark ? Option<EffectResult>.None : context.Spread(input, From, Strength, Threshold, Knee, bright =>
+        => Dark ? Option<EffectResult>.None : context.Spread(input, From, Strength, Threshold, Knee, (bright, size) =>
             Fault.Unless(SpectralSpread is >= 0f and <= 1f && float.IsFinite(Recovery), ImagingReason.Range, (SpectralSpread, Recovery))
-                .Bind(_ => new PointSpread.Diffraction(Aperture, Radius.Pixels(context.Extent), context.Working, SpectralSpread)
-                    .Convolved(bright.Exposed(Recovery), context.Extent, WrapMode.Black)));
+                .Bind(_ => new PointSpread.Diffraction(Aperture, Radius.Pixels(size), context.Working, SpectralSpread)
+                    .Convolved(bright.Exposed(Recovery), size, WrapMode.Black)), Radius.Pixels(context.Extent));
 }
 
 public sealed record Ghosts(
@@ -455,9 +445,9 @@ public sealed record Ghosts(
                 ImagingReason.Range, (Threshold, Knee, Modulation, Spread, First, Last, ColorShift))
             from masks in From.Masks(input, context)
             let bright = Glare.Bright(input, Threshold, Knee, masks)
-            let radius = new Vector4((float)Softness.Pixels(context.Extent))
-            from narrow in new PointSpread.Bokeh(Aperture, 0d, radius).Convolved(bright, context.Extent, WrapMode.Black)
-            from wide in Spread is 1f ? narrow : new PointSpread.Bokeh(Aperture, 0d, radius * Spread).Convolved(bright, context.Extent, WrapMode.Black)
+            let radius = (float)Softness.Pixels(context.Extent)
+            from narrow in Bokeh.Uniform(bright, context.Extent, Aperture, 0d, new VaryingNumber(radius), WrapMode.Black)
+            from wide in Spread is 1f ? narrow : Bokeh.Uniform(bright, context.Extent, Aperture, 0d, new VaryingNumber(radius * Spread), WrapMode.Black)
             select Some<EffectResult>(new EffectResult.Light(new PixelPass.Filtered(narrow, new ImageFilter.Ghosts(wide, Copies, First, Last, Modulation, ColorShift))));
 }
 

@@ -1,6 +1,7 @@
 public import CoreGraphics
 internal import EffectsLayout
 internal import Foundation
+internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -153,7 +154,8 @@ public enum ImageTransition: Equatable, Sendable {
     case panelFold(folds: Int = 6, axis: Angle = .zero, depth: CGFloat = 0.35, shade: CGFloat = 0.45)
 
     public static let burnThrough = Self.mapWipe(
-        .coverage(.inverse(.clusters(spacing: 0.14, size: 0.07, share: 0.85)), along: .degrees(32)), softness: 0.012, edge: Edge(width: 0.025, leading: .orange, trailing: .yellow.opacity(0.45)))
+        .coverage(.clouds(scale: 0.16, octaves: 4, seed: 19), along: .degrees(28), influence: 0.55), softness: 0.015,
+        edge: Edge(width: 0.042, leading: Color(red: 1, green: 0.46, blue: 0.06), trailing: Color(red: 0.14, green: 0.04, blue: 0.01)))
     public static let glassWipe = Self.mapWipe(
         .coverage(.clusters(spacing: 0.18, size: 0.09, share: 0.75), influence: 0.18), softness: 0.045, edge: Edge(width: 0.055, leading: .white.opacity(0.25), trailing: .clear, refraction: 9))
 
@@ -431,26 +433,6 @@ extension PixelEncoding {
 
 extension UnitPoint { fileprivate var normalized: SIMD2<Float> { SIMD2(transitionProgress(x), transitionProgress(y)) } }
 
-public struct Aperture: Equatable, Sendable {
-    public let blades: Int
-    public let rotation: Angle
-    public let roundness: CGFloat
-    public let obstruction: CGFloat
-    public let squeeze: CGFloat
-
-    public init(blades: Int = 7, rotation: Angle = .zero, roundness: CGFloat = 0.35, obstruction: CGFloat = 0, squeeze: CGFloat = 1) {
-        self.blades = min(max(3, blades), 64)
-        self.rotation = rotation
-        self.roundness = CGFloat(transitionProgress(roundness))
-        self.obstruction = CGFloat(min(0.99, transitionProgress(obstruction)))
-        self.squeeze = min(max(squeeze, 0.125), 8)
-    }
-
-    internal var record: IrisParameters {
-        IrisParameters(blades: Int32(blades), rotation: Float(rotation.radians), roundness: Float(roundness), obstruction: Float(obstruction), squeeze: Float(squeeze), circumradius: 1)
-    }
-}
-
 public enum RenderedImageTransition: Sendable {
     case bokehDissolve(aperture: Aperture = Aperture(), radius: CGFloat = 33, highlightGain: CGFloat = 0.45, taps: Int = 24, seed: UInt32 = 1)
     case flowMorph(forward: any MTLTexture, backward: any MTLTexture, confidence: (any MTLTexture)? = nil, strength: CGFloat = 1, consistency: CGFloat = 0.015, maximumTravel: CGFloat = 0.4)
@@ -545,5 +527,31 @@ private func filterablePyramid(_ source: any MTLTexture, pixels: PixelEncoding, 
             }
         }
         return (pyramid, linearize ? PixelEncoding() : pixels)
+    }
+}
+
+// --- [COMPOSITION] ---------------------------------------------------------------------
+
+extension ImageTransition: Transition {
+    @MainActor public func body(content: Content, phase: TransitionPhase) -> some View {
+        content.modifier(AnimatedTransition(transition: self, animatableData: phase.isIdentity ? 0 : 1)).environment(\.surfaceEffectColors, authoredColors)
+    }
+}
+
+private nonisolated struct AnimatedTransition: ViewModifier, Animatable {
+    @Environment(\.surfaceEffectContext) private var context
+    var policy = EffectPolicy()
+    let transition: ImageTransition
+    var animatableData: Double
+
+    @MainActor func body(content: Content) -> some View {
+        let progress = transitionProgress(animatableData)
+        let budget = policy.budget
+        let spatial = policy.motion.permitsSpatialMotion && budget.permitsShaders && !budget.prefersTransitionCrossfade
+        let enabled = spatial && progress > 0
+        return content.opacity(spatial ? 1 : 1 - Double(progress)).visualEffect { [transition, context] view, proxy in
+            let pass = enabled ? transition.pass(in: proxy.size, progress: CGFloat(progress), destination: nil, context: context, budget: budget) : .disabled
+            return view.applying(pass, isEnabled: enabled)
+        }
     }
 }

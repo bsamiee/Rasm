@@ -27,8 +27,7 @@
     const metal_focus_parameters parameters = *reinterpret_cast<const device metal_focus_parameters*>(buffer);
     const uint2 position = grid_position(within, origin);
     const Field_sample field = field_sample(step_after<metal_focus_parameters>(buffer), parameters.program, float2(position));
-    const float reach = parameters.feather > 0.0F ? metal::saturate(field.distance / parameters.feather) : float(field.distance > 0.0F);
-    const float blur = reach > 0.0F ? parameters.cap * metal::fast::powr(reach, float(parameters.power)) : 0.0F;
+    const float blur = parameters.cap * defocus_fraction(field.distance, parameters.feather, float(parameters.power));
     output.write(float4(float3(blur), 1.0F), position);
 }
 

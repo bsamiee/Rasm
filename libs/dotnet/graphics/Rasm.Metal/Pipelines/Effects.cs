@@ -1,8 +1,12 @@
 using System.Numerics;
+using Metal;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Warping;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Pipelines;
@@ -20,33 +24,34 @@ internal static partial class ShaderCalls {
             Drafting.SurfaceMarks surface =>
                 from style in Styles(surface.Print)
                 let heading = (float)surface.Print.Angle.Radians
-                from valid in Fault.Unless(surface.Print.Spacing is >= 1f and <= float.MaxValue && float.IsFinite(heading),
-                    ImagingReason.Range, (surface.Print.Spacing, surface.Print.Angle))
+                from valid in Fault.Unless(surface.Spacing is >= 1f and <= float.MaxValue && float.IsFinite(heading),
+                    ImagingReason.Range, (surface.Spacing, surface.Print.Angle))
                 select (Work)Kernel(
                     new PixelKernel<Surface_print>(new Surface_print {
-                        style = new Vector4(surface.Print.Spacing, heading, style.First, style.Second),
+                        style = new Vector4(surface.Spacing, heading, style.First, style.Second),
                         paper = surface.Working.Linear(surface.Print.Paper),
                         ink = surface.Working.Linear(surface.Print.Ink),
                         cross = style.Cross,
                         luminance = surface.Working.Luminance,
                         dots = style.Dots,
-                    }) { Taps = 8L }, [surface.Positions, surface.NormalMap, surface.Light]),
+                        has_normals = surface.NormalMap.IsSome.Flag,
+                    }) { Taps = 12L }, [surface.Positions, surface.NormalMap.IfNone(surface.Positions), surface.Light]),
             Drafting.Bands bands =>
                 from valid in Fault.Unless(bands.Contours is {
-                    Interval: > 0f and < float.PositiveInfinity, IndexEvery: > 0, LineWidth: >= 0f and <= float.MaxValue,
-                    IndexWidth: >= 0f and <= float.MaxValue, BandFill: >= 0f and <= 1f,
-                } && bands.Channel.Key is >= 0 and <= 3 && float.IsFinite(bands.Contours.Origin)
+                    Interval: > 0f and < float.PositiveInfinity, IndexEvery: > 0, BandFill: >= 0f and <= 1f,
+                } && bands.LineWidth is >= 0f and <= float.MaxValue && bands.IndexWidth is >= 0f and <= float.MaxValue
+                    && bands.Channel.Key is >= 0 and <= 3 && float.IsFinite(bands.Contours.Origin)
                     && float.IsFinite(bands.Contours.Range.High - bands.Contours.Range.Low) && bands.Contours.Range is { Low: var low, High: var high } && low < high,
                     ImagingReason.Range, (bands.Contours, bands.Channel))
                 from ramp in PixelTable.Row(bands.Ramp.Samples.AsSpan())
                 select (Work)Kernel(
                     new PixelKernel<Isoline_band>(new Isoline_band {
-                        style = new Vector4(bands.Contours.Interval, bands.Contours.IndexEvery, bands.Contours.LineWidth, bands.Contours.BandFill),
+                        style = new Vector4(bands.Contours.Interval, bands.Contours.IndexEvery, bands.LineWidth, bands.Contours.BandFill),
                         range = new Vector2(bands.Contours.Range.Low, bands.Contours.Range.High),
                         ink = bands.Ink,
                         origin = bands.Contours.Origin,
                         channel = (uint)bands.Channel.Key,
-                        index_width = bands.Contours.IndexWidth,
+                        index_width = bands.IndexWidth,
                     }) { Tables = [ramp], Taps = 7L }, [bands.Scalar, bands.LabelMask.IfNone(s_clear)]),
         };
 
@@ -66,8 +71,6 @@ internal static partial class ShaderCalls {
 
     private static Fin<Work> Encode(Shading field, PixelExtent extent)
         => field switch {
-            Shading.Positions positions =>
-                new Work.Kernel(Parameters.Of(positions.Camera.Parameters).Called(Named(positions)), [positions.Depth]),
             Shading.Occlusion occlusion => Occluded(occlusion, extent),
             Shading.Shadow shadow =>
                 Kernel(new PixelKernel<Render_shadow>(new Render_shadow {
@@ -78,21 +81,27 @@ internal static partial class ShaderCalls {
                         (float)shadow.Settings.Bias.Meters, shadow.Settings.Strength),
                     steps = (uint)shadow.Settings.Steps,
                     samples = (uint)shadow.Settings.Samples,
-                }) { Taps = (long)shadow.Settings.Steps * shadow.Settings.Samples }, [shadow.PositionMap, shadow.NormalMap, shadow.Input]),
+                    has_normals = shadow.NormalMap.IsSome.Flag,
+                }) { Taps = (long)shadow.Settings.Steps * shadow.Settings.Samples },
+                [shadow.PositionMap, shadow.NormalMap.IfNone(shadow.PositionMap), shadow.Input]),
         };
 
     private static Work.Kernel Occluded(Shading.Occlusion pass, PixelExtent extent) {
         AmbientOcclusion settings = pass.Settings;
+        PixelPass normals = pass.NormalMap.IfNone(pass.PositionMap);
         PixelPass measured = new PixelPass.Kernel(new PixelKernel<Render_occlusion>(new Render_occlusion {
             camera = pass.Camera.Parameters,
             style = new Vector4((float)settings.Radius.Meters, (float)settings.Thickness.Meters, settings.Strength, settings.Slices),
             steps = (uint)settings.Steps,
             seed = unchecked((uint)settings.Seed),
-        }) { Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, pass.NormalMap], extent);
+            has_normals = pass.NormalMap.IsSome.Flag,
+        }) { Taps = 2L * settings.Steps * settings.Slices }, [pass.PositionMap, normals], extent);
 
-        return new Work.Kernel(
-            Parameters.Of(new Vector4((float)settings.Smoothing.Meters, settings.NormalPower, settings.FilterStride, 0f)).Called(Named(pass)) with { WorkUnits = 9 },
-            [measured, pass.PositionMap, pass.NormalMap, pass.Input]);
+        return Kernel(new PixelKernel<Filter_occlusion>(new Filter_occlusion {
+            smoothing = (float)settings.Smoothing.Meters,
+            normal_power = settings.NormalPower,
+            stride = (uint)settings.FilterStride,
+        }) { Taps = 13L }, [measured, pass.PositionMap, pass.Input]);
     }
 
     // --- [REPROJECTION]
@@ -103,13 +112,11 @@ internal static partial class ShaderCalls {
             Reprojection.Relight light => Kernel(
                 new PixelKernel<Depth_relight>(new Depth_relight {
                     camera = light.Camera.Parameters,
-                    lighting = new shader_relight {
-                        depth = Depth(light.Discontinuity),
-                        shadow_bias = light.ShadowBias,
-                        roughness = light.Roughness,
-                        prior_illumination = light.PriorIllumination,
-                        lights = (uint)(light.Lights.Texels.Length / light.Lights.Width),
-                    },
+                    discontinuity = light.Discontinuity,
+                    shadow_bias = light.ShadowBias,
+                    roughness = light.Roughness,
+                    prior_illumination = light.PriorIllumination,
+                    lights = (uint)(light.Lights.Texels.Length / light.Lights.Width),
                     has_normals = light.Normal.IsSome.Flag,
                     has_albedo = light.Albedo.IsSome.Flag,
                 }) {
@@ -122,8 +129,8 @@ internal static partial class ShaderCalls {
                     && motion.Shutter is >= 0f and <= 1f && motion.Radius is >= 0f and < float.PositiveInfinity
                     && motion.Discontinuity is > 0f and < float.PositiveInfinity, ImagingReason.Range, motion)
                 from tiles in PixelExtent.Validated((extent.Width - 1) / motion.Tile + 1, (extent.Height - 1) / motion.Tile + 1)
-                let blur = new Camera_blur_settings {
-                    depth = Depth(motion.Discontinuity),
+                let blur = new Camera_blur {
+                    discontinuity = motion.Discontinuity,
                     shutter = motion.Shutter,
                     reach = 2f * float.Min(motion.Radius, int.Max(extent.Width, extent.Height)),
                     taps = (uint)motion.Taps,
@@ -137,14 +144,12 @@ internal static partial class ShaderCalls {
                     }),
                     [motion.Depth], extent)
                 let maxima = new PixelPass.Kernel(
-                    new PixelKernel<Camera_motion_maximum>(new Camera_motion_maximum { blur = blur }) { Taps = (long)motion.Tile * motion.Tile },
+                    new PixelKernel<Camera_blur>(blur) with { Entry = "camera_motion_maximum", Taps = (long)motion.Tile * motion.Tile },
                     [velocity, motion.Depth], tiles)
                 select (Work)Kernel(
-                    new PixelKernel<Camera_motion_blur>(new Camera_motion_blur { blur = blur }) { Taps = 9L + 3L * motion.Taps },
+                    new PixelKernel<Camera_blur>(blur) with { Entry = "camera_motion_blur", Taps = 9L + 3L * motion.Taps },
                     [motion.Picture, velocity, maxima, motion.Depth]),
         };
-
-    private static shader_depth_range Depth(float discontinuity) => new() { discontinuity = discontinuity, direction = 1f, clear = 0f };
 
     // --- [FINISHING]
 
@@ -205,37 +210,50 @@ internal static partial class ShaderCalls {
 
     private static Vector3 Lanes(GainChannels channels, Vector3 values) => channels.Map(rgb: values, luminance: new Vector3(values.X));
 
+    // --- [SKY]
+
+    private static Fin<Work> SkyMatte(ProceduralField.SkyKey sky, PixelExtent frame) {
+        int step = 1 + frame.ShortSide / PixelExtent.Reference.ShortSide;
+        return PixelExtent.Validated(frame.Width / step, frame.Height / step).Bind(extent => {
+            PixelPass source = extent == frame ? sky.Input : new PixelPass.Filtered(sky.Input, new ImageFilter.Scale(extent, Sampling.Linear));
+            return PixelExtent.Validated(int.Max(1, (extent.Width + 3) / 4), int.Max(1, (extent.Height + 3) / 4)).Map<Work>(coarseExtent => {
+                PixelPass key = new PixelPass.Kernel(Unary("sky_key", 5L), [source, sky.Profile], extent);
+                PixelPass coarse = new PixelPass.Kernel(Unary("sky_coarse", 36L), [key], coarseExtent);
+                PixelPass zero = new PixelPass.Point(coarse, new ColorTransform.Affine(Matrix4x4.CreateScale(0f)));
+                PixelPass reached = Seq(2u, 0u, 1u, 3u, 2u, 0u, 1u, 3u).Fold(zero, (held, axis) =>
+                    new PixelPass.Kernel(new PixelKernel<Sky_sweep>(new Sky_sweep { axis = axis }) { Taps = 3L }, [coarse, held], coarseExtent));
+                PixelPass matte = new PixelPass.Kernel(Unary("sky_matte", 56L), [source, key, reached], extent);
+                return Kernel(Unary("sky_refine", 9L), [sky.Input, matte]);
+            });
+        });
+    }
+
     // --- [MATCHING]
+
+    private static readonly PixelExtent s_matchStatistics = PixelExtent.Validated(64, 4).ThrowIfFail();
+    private static readonly PixelExtent s_matchModel = PixelExtent.Validated(64, 3).ThrowIfFail();
 
     private static Fin<Work> Encode(Matching field, PixelExtent extent)
         => field switch {
-            Matching.Fit fit =>
-                from valid in Fault.Unless(
-                   extent.Width is >= 2 and <= 128 && extent.Height == extent.Width * extent.Width
-                   && fit.Rounds is >= 0 and <= byte.MaxValue && fit.Bins is >= 2 and <= 1024
-                   && fit.Samples.Width <= 256 && fit.Samples.Height <= 256,
-                   ImagingReason.Range, (extent, fit.Rounds, fit.Bins, fit.Samples))
-                from rows in PixelExtent.Validated(fit.Bins, fit.Samples.Height)
-                from strip in PixelExtent.Validated(fit.Bins, 1)
-                let identity = new PixelPass.Kernel(Unary("match_identity", 1L), [], extent)
-                let remapped = Range(0, fit.Rounds).Fold(identity, (current, round) => Iterated(fit, extent, rows, strip, current, (uint)round))
-                select (Work)Kernel(Unary("match_smooth", 7L), [remapped]),
+            Matching.Statistics statistics => Fault.Unless(extent == s_matchStatistics, MetalReason.Mismatch, (extent, s_matchStatistics))
+                .Map<Work>(_ => new Work.Kernel(
+                    Parameters.NoArguments.Called("match_statistics") with { Tile = Some(new MTLSize(256, 1, 1)), Block = (extent.Width, extent.Height), WorkUnits = 32768L },
+                    [statistics.Source, statistics.Reference], Extent: Some(extent))),
+            Matching.Model model => Fault.Unless(extent == s_matchModel, MetalReason.Mismatch, (extent, s_matchModel))
+                .Map<Work>(_ => new Work.Kernel(
+                    Parameters.NoArguments.Called("match_solve") with { Tile = Some(new MTLSize(256, 1, 1)), Block = (extent.Width, extent.Height), WorkUnits = 4096L },
+                    [model.Observations], Extent: Some(extent))),
             Matching.Apply apply =>
-                (Fault.Unless(apply.Table.Field is Matching.Fit, ImagingReason.Unsupported, apply.Table.Field),
-                    Fault.Unless(apply.Strength is >= 0f and <= 1f, ImagingReason.Range, apply.Strength))
-                .Apply(Work (_, _) => Kernel(new PixelKernel<Match_strength>(new Match_strength { strength = apply.Strength }) { Taps = 2L },
-                    [apply.Source, new PixelPass.Retained(apply.Table)])).As(),
+                (Fault.Unless(apply.Transfer.Field is Matching.Model, ImagingReason.Unsupported, apply.Transfer.Field),
+                    Fault.Unless(
+                        apply.Strength is >= 0f and <= 1f && apply.Tone is >= 0f and <= 1f && apply.Color is >= 0f and <= 1f
+                        && apply.NeutralProtection is >= 0f and <= 1f && apply.SkinProtection is >= 0f and <= 1f,
+                        ImagingReason.Range, apply))
+                .Apply(Work (_, _) => Kernel(new PixelKernel<Match_apply>(new Match_apply {
+                    strength = apply.Strength, tone = apply.Tone, color = apply.Color,
+                    neutral_protection = apply.NeutralProtection, skin_protection = apply.SkinProtection,
+                }) { Taps = 4L }, [apply.Source, new PixelPass.Retained(apply.Transfer)])).As(),
         };
-
-    private static PixelPass.Kernel Iterated(Matching.Fit fit, PixelExtent lattice, PixelExtent rows, PixelExtent strip, PixelPass table, uint round) {
-        PixelPass observations = new PixelPass.Kernel(new PixelKernel<Match_observations>(new Match_observations {
-            round = round, seed = fit.Seed, bins = (uint)fit.Bins,
-        }) { Taps = 4L }, [fit.Source, fit.Reference, table], fit.Samples);
-        PixelPass prefix = new PixelPass.Kernel(Unary("match_prefix", fit.Samples.Width), [observations], rows);
-        PixelPass cdf = new PixelPass.Kernel(Unary("match_distribution", rows.Height), [prefix], strip);
-        PixelPass curve = new PixelPass.Kernel(Unary("match_curve", BitOperations.Log2((uint)fit.Bins) + 4L), [cdf], strip);
-        return new PixelPass.Kernel(new PixelKernel<Match_iteration>(new Match_iteration { round = round, seed = fit.Seed }) { Taps = 2L }, [table, curve], lattice);
-    }
 
     private static PixelKernel Unary(string entry, long taps) => new(typeof(ShaderCalls).Assembly, entry) { Taps = taps };
 
@@ -255,7 +273,8 @@ internal static partial class ShaderCalls {
                     Left: radius => Fault.Unless(radius >= 0 && radius <= int.Max(extent.Width, extent.Height), ImagingReason.Range, radius)
                         .Map(_ => Dark(haze.Picture, haze.Air, radius, extent)),
                     Right: depth => Fault.Unless(depth.Density is >= 0f and < float.PositiveInfinity, ImagingReason.Range, depth.Density)
-                        .Map(_ => (PixelPass)new PixelPass.Kernel(new PixelKernel<Depth_haze>(new Depth_haze { density = depth.Density }), [depth.Distances], extent)))
+                        .Map(_ => (PixelPass)new PixelPass.Kernel(
+                            new PixelKernel<Depth_haze>(new Depth_haze { air = haze.Air, density = depth.Density }), [depth.Distances, haze.Picture], extent)))
                 let refined = haze.RefinementRadius switch {
                     0 => estimate,
                     var radius => new PixelPass.Filtered(estimate, new ImageFilter.Guided(haze.Picture.Straight, 2 * radius + 1, haze.Epsilon)),
@@ -291,7 +310,7 @@ internal static partial class ShaderCalls {
         int first = int.Min(radius, 1);
         PixelPass channel = new PixelPass.Kernel(new PixelKernel<Dark_channel>(new Dark_channel { air = air, stride = first }) { Taps = first is 0 ? 1 : 9 }, [picture], extent);
         return Window(first).Fold(channel, (prior, stride) =>
-            new PixelPass.Kernel(new PixelKernel<Dark_minimum>(new Dark_minimum { stride = stride }) { Taps = 9 }, [prior], extent));
+            new PixelPass.Kernel(new PixelKernel(typeof(ShaderCalls).Assembly, "dark_minimum", BitConverter.GetBytes(stride)) { Taps = 9 }, [prior], extent));
 
         Seq<int> Window(int covered) {
             int stride = int.Min(2 * covered + 1, radius - covered);

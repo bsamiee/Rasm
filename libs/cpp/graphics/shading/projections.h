@@ -64,7 +64,13 @@ struct Projected {
     float depth;
 };
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
+constexpr constant float depth_background_limit = 1e9F;
+
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto surface_depth(const float distance) -> bool { return distance > 0.0F && distance < depth_background_limit; }
 
 static inline auto extent_of(const metal_projection_parameters lens) -> float2 { return float2(float(lens.width), float(lens.height)); }
 

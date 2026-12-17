@@ -90,8 +90,21 @@ internal static class Fourier {
             from blocks in spread.Colored
             let logical = pass.Spread is PixelPass.Generated generated ? generated.Extent : blocks
             from layers in Slices(spread)
-            from convolved in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
-            select convolved).Bracket();
+            from product in scope.Execute(new PointSpreadProduct(extent, logical, pass.Border), input.Cons(layers), [destination])
+            select product).Bracket();
+
+    internal static IO<Unit> Optical(CommandScope scope, Work.Optical optical, MPSImage source, MPSImage destination)
+        => (from spread in scope.Image(optical.Spread)
+            let size = optical.Size
+            let kernel = optical.Spread.Extent
+            from coarse in scope.Scratch(size)
+            from down in scope.Encode(MPSImageEdgeMode.Clamp, static device => new MPSImageBilinearScale(device), source, coarse)
+            from blurred in scope.Scratch(size)
+            from convolved in scope.Execute(new PointSpreadProduct(size, kernel, optical.Border), [coarse, spread], [blurred])
+            from stats in scope.Scratch(Statistics.Bounds)
+            from averaged in scope.Encode(MPSImageEdgeMode.Zero, static device => new MPSImageStatisticsMeanAndVariance(device), spread, stats)
+            from resolved in scope.Dispatch("spread_resolve", destination, [source, coarse, blurred, spread, stats])
+            select resolved).Bracket();
 
     // --- [SPECTRA]
 
@@ -124,10 +137,11 @@ internal static class Fourier {
                 ? [new Vector4(Vector3.One, (float)scale)]
                 : [.. rows.Map(row => new Vector4(row.Matching / total, (float)(scale / double.Lerp(1d, row.Wavelength / 550d, diffraction.SpectralSpread))))];
             double reach = lines.Max(static line => line.W) * (int.Max(extent.Width, extent.Height) - 1) / 2d;
-            int side = (2 * Length((int.Max(extent.Width, extent.Height) + 1) / 2)) switch {
+            int rawSide = (2 * Length((int.Max(extent.Width, extent.Height) + 1) / 2)) switch {
                 var framed when framed <= TexturePool.MaximumExtent => framed,
                 _ => 2 * Length((int)double.Min(double.Ceiling(reach) + 2d, int.MaxValue / 4)),
             };
+            int side = extent.ShortSide >= 256 ? int.Min(rawSide, 512) : rawSide;
             TextureBinding.Texels matching = new(lines, lines.Length);
             Parameters Lines(Spread_block block) => Parameters.Of(bind => new Diffraction_lines { block = block, matching = bind(matching) });
             return (

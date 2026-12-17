@@ -88,7 +88,7 @@ internal static class ViewTables {
                 owned.ReadExactly(data);
                 return data;
             }).Run().MapFail(error => Fault.Of(ImagingReason.Unreadable, source.Name, inner: error)))
-            .Bind(data => Try.lift<ColorTransform>(() => source.Format.Decode(data)).Run()));
+            .Bind(data => Try.lift(() => source.Format.Decode(data)).Run()));
 
     public static Fin<Lut3D> Lattice(string name)
         => Table((name, LutFormat.Cube)).Bind(table => table.Steps is [ColorTransform.Cube { Lattice: var lattice }] ? Fin.Succ(lattice) : Fault.Of(ImagingReason.Malformed, name));

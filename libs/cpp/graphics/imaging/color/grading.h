@@ -288,7 +288,11 @@ template <typename Channels, typename Master>
 inline auto hue_weight(const float3 hsy, const Hue_weight_parameters parameters) -> float {
     const float3 offset = float3(hsy.x, hsy.y, styled<log_curve_forward>(parameters.style, float3(hsy.z)).x) - float3(parameters.center);
     const float3 outside = metal::abs(offset - float3(metal::rint(offset.x), 0.0F, 0.0F)) - 0.5F * float3(parameters.width);
-    const float3 inside = 1.0F - smooth_edge(float3(0.0F), float3(parameters.softness), outside);
+    const float3 soft = float3(parameters.softness);
+    const float3 inside = float3(
+        soft.x > 0.0F ? 1.0F - smootherstep(0.0F, soft.x, outside.x) : float(outside.x <= 0.0F),
+        soft.y > 0.0F ? 1.0F - smootherstep(0.0F, soft.y, outside.y) : float(outside.y <= 0.0F),
+        soft.z > 0.0F ? 1.0F - smootherstep(0.0F, soft.z, outside.z) : float(outside.z <= 0.0F));
     return inside.x * inside.y * inside.z;
 }
 

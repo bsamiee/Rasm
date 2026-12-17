@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
+using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -222,15 +223,11 @@ internal static partial class ShaderCalls {
         };
 
     private static KernelDispatch Defocused(PositionalOperation.BokehDepth depth) {
-        double focalLength = (double)depth.Focus.FocalLength.Meters;
-        double focusDistance = (double)depth.Focus.FocusDistance.Meters;
-        float rounded = (float)focusDistance;
-        double scale = focalLength / (focusDistance - focalLength) * depth.Lens.Extent.ShortSide / (2d
-            * float.Min(depth.Lens.Window.Size.X, depth.Lens.Window.Size.Y)) / depth.Focus.FNumber;
+        float rounded = (float)depth.FocusDistance;
         return Parameters.Of(bind => new Bokeh_depth_parameters {
             focus_distance = rounded,
-            focus_distance_residual = (float)(focusDistance - rounded),
-            radius_scale = depth.Scale.Parameters(plane => bind(plane)) with { value = (float)(depth.Scale.Value * scale) },
+            focus_distance_residual = (float)(depth.FocusDistance - rounded),
+            radius_scale = depth.Scale.Parameters(plane => bind(plane)),
             cap = (float)depth.Cap,
         }).Called(Named(depth));
     }
@@ -260,7 +257,7 @@ internal static partial class ShaderCalls {
             })
                 .Called(Named(uniform, thresholds)),
             Right: diffusion => Parameters.Of(bind => new Uniform_parameters { max_code = uniform.Levels.MaxCode, amount = uniform.Amount, dither = Diffused(diffusion, bind) })
-                .Called(Named(uniform, diffusion)) with { WorkUnits = diffusion.Weights.Length, Wavefront = diffusion.Weights.Width });
+                .Called(Named(uniform, diffusion)).Diffused(diffusion));
 
     internal static KernelDispatch Posterized(QuantizationScheme.Posterized posterized)
         => Parameters.Of(bind => new Posterized_parameters {
@@ -277,7 +274,7 @@ internal static partial class ShaderCalls {
                     : Some(Parameters.Of(bind => new Palette_parameters { strength = palette.Strength, dither = Thresholded(thresholds, bind) with { period = palette.Period } })
                         .Called(Named(palette, thresholds))),
                 Right: diffusion => Some(Parameters.Of(bind => new Palette_parameters { strength = palette.Strength, dither = Diffused(diffusion, bind) })
-                    .Called(Named(palette, diffusion)) with { WorkUnits = diffusion.Weights.Length, Wavefront = diffusion.Weights.Width }));
+                    .Called(Named(palette, diffusion)).Diffused(diffusion)));
 
     // --- [COMPOSITING]
 
@@ -412,9 +409,30 @@ internal static partial class ShaderCalls {
                         dust = starfield.Dust, dimming = 1f - float.Exp2(starfield.SkyExposure),
                     }) with { Taps = 4L * starfield.Stars.Levels },
                     [Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)]),
-            ProceduralField.SkyLikeness sky => Kernel(
-                new PixelKernel<Sky_key>(new Sky_key { luminance = sky.Working.Luminance, band = 0.08f, below = -1.6f, above = 2.5f }) { Taps = 64L }, [sky.Input]),
-            ProceduralField.SkySweep sweep => Kernel(new PixelKernel<Sky_sweep>(new Sky_sweep { axis = (uint)sweep.Axis }) { Taps = 3L }, [sweep.Mask, sweep.Reached]),
+            ProceduralField.SkyProfile profile => Fault.Unless(profile.Band is > 0f and <= 1f, ImagingReason.Range, profile.Band)
+                .Map<Work>(_ => new Work.Kernel(
+                    Parameters.Of(new Sky_profile { band = profile.Band }).Called("sky_profile") with {
+                        Tile = Some(new MTLSize(256, 1, 1)),
+                        Block = (generated.Extent.Width, generated.Extent.Height),
+                        WorkUnits = 2560L,
+                    },
+                    [profile.Input], Extent: Some(generated.Extent))),
+            ProceduralField.SkyKey sky => SkyMatte(sky, generated.Extent),
+            ProceduralField.LevelKey level => Fault.Unless(level.Softness is >= 0f and < float.PositiveInfinity, ImagingReason.Range, level.Softness)
+                .Map<Work>(_ => Kernel(new PixelKernel<Level_key>(new Level_key {
+                    luminance = level.Channel is EdgeSource.Luma luma ? luma.Working.Luminance : Vector3.Zero,
+                    low = level.Levels.Low, high = level.Levels.High, softness = level.Softness,
+                    channel = level.Channel.Code,
+                }), [level.Input])),
+            ProceduralField.GeometryKey geometry => Fault.Unless(float.IsFinite(geometry.Low) && float.IsFinite(geometry.High), ImagingReason.Range, (geometry.Low, geometry.High))
+                .Map<Work>(_ => Kernel(new PixelKernel<Geometry_key>(new Geometry_key {
+                    axis = geometry.Axis.IfNone(Vector3.Zero), low = geometry.Low, high = geometry.High,
+                    kind = (geometry.Axis.IsSome, geometry.Depth.IsSome) switch {
+                        (false, _) => Geometry_key_code.distance,
+                        (true, true) => Geometry_key_code.elevation,
+                        (true, false) => Geometry_key_code.facing,
+                    },
+                }), [geometry.Guide, geometry.Depth.IfNone(geometry.Guide)])),
             ProceduralField.Peaks peaks => Kernel(
                 new PixelKernel<Peak_key>(new Peak_key { luminance = peaks.Working.Luminance, stops = peaks.Stops, within = peaks.Within }),
                 [peaks.Input, peaks.Finest, peaks.Fine, peaks.Coarse, peaks.Coarsest, peaks.Brightest]),
@@ -434,7 +452,7 @@ internal static partial class ShaderCalls {
                 }),
                 [halftone.Input, Table(halftone.Encoding, [.. halftone.Ink.Cons(halftone.Paper.ToSeq())])]),
             ProceduralField.GlyphTiles tiles =>
-                from aspect in tiles.Aspect.Match<Fin<float>>(
+                from aspect in tiles.Aspect.Match(
                     Some: static ratio => ratio,
                     None: () => GlyphFonts.Open(tiles.Atlas.Font, 1).Map(static font => {
                         using AppKit.NSFont face = font;
@@ -660,14 +678,19 @@ internal static partial class ShaderCalls {
             (extent.Height - 1) / ProceduralField.Particles.Band + 1)
                from lattice in PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan())
                from nodes in PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))])
+               from planes in PixelExtent.Validated(motes.Width, 5 * motes.Height)
+               let field = new PixelPass.Kernel(
+                   Kernel(bind => new Dust_field { particles = Layered(bind), width = (uint)extent.Width, height = (uint)extent.Height }) with {
+                       Taps = lattices.Count,
+                       Tables = [lattice],
+                   }, [], planes)
+               let bounds = new PixelPass.Kernel(Unary("dust_order", 1L), [field], motes)
                select (Work)Kernel(
-                   Kernel(Layered) with { Taps = (long)motes.Width * (nodes.Width + 1), Tables = [lattice, nodes, s_quadrature] },
+                   Kernel(Layered) with { Taps = long.Max(16L, motes.Width / 32L) * (nodes.Width + 1L), Tables = [nodes, s_quadrature] },
                    [
-                       new PixelPass.Sorted(new PixelPass.Kernel(
-                           Kernel(bind => new Dust_field { particles = Layered(bind), width = (uint)extent.Width,
-                               height = (uint)extent.Height }) with { Taps = lattices.Count, Tables = [lattice] }, [],
-                           motes), s_descending),
+                       new PixelPass.Sorted(bounds, s_descending),
                        Table([.. particles.Colors.Samples, .. particles.Coating.Samples, .. particles.Glow.Samples], particles.Encoding.Transfer),
+                       field,
                    ]);
 
         Particle_layer Layered(Func<PixelPass, metal_table_texture> bind)
@@ -748,7 +771,7 @@ internal static partial class ShaderCalls {
             ImageFilter.Gaussian or ImageFilter.Separable or ImageFilter.Convolution or ImageFilter.Box or ImageFilter.Integral or ImageFilter.Laplacian
                 or ImageFilter.AdaptiveSharpen or ImageFilter.Dilate or ImageFilter.Crop or ImageFilter.Scale or ImageFilter.Transpose
                 or ImageFilter.CumulativeSum or ImageFilter.RowMinimum or ImageFilter.NormalScores or ImageFilter.Bloom
-                or ImageFilter.Ghosts or ImageFilter.BokehGather or ImageFilter.LocalTone
+                or ImageFilter.Ghosts or ImageFilter.BokehGather or ImageFilter.LocalTone or ImageFilter.Residual
                     or ImageFilter.KuwaharaQuadrants or ImageFilter.KuwaharaSectors or ImageFilter.EdgeResponse
                 or ImageFilter.Canny or ImageFilter.Guided => [],
         }).Map(Lit);
@@ -829,6 +852,14 @@ internal static partial class ShaderCalls {
                 ThresholdMap.Ordered ordered => bind(Texels(ordered.Thresholds)),
                 ThresholdMap.BlueNoise => bind(ThresholdMap.BlueNoise.Texture),
             },
+        };
+
+    private static KernelDispatch Diffused(this KernelDispatch dispatch, DiffusionKernel diffusion)
+        => dispatch with {
+            Tile = Some(new MTLSize(32, 1, 1)),
+            Block = ((int)Dither_tile.width, (int)Dither_tile.height),
+            ThreadgroupMemory = Some((nuint)(int.Min(diffusion.Weights.Height, (int)Dither_tile.rows) * (int)Dither_tile.span * Unsafe.SizeOf<Vector3>())),
+            WorkUnits = diffusion.Weights.Length,
         };
 
     private static Dither_parameters Diffused(DiffusionKernel diffusion, Func<TextureBinding, metal_table_texture> bind)

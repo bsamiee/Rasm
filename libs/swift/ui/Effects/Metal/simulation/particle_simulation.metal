@@ -115,7 +115,9 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
         const shader_particle_state parent = previous[parent_id];
         return parent.active != 0U && particle_life(parent, uniforms, draw_at(parent_id, parent.seed).x) <= 0.0F;
     };
-    const auto admitted = [&] { return uniforms.birth_probability >= 1.0F || (uniforms.birth_probability > 0.0F && unit_draws(pcg(uint3(id, uniforms.frame_seed, uniforms.seed))).x < uniforms.birth_probability); };
+    const auto admitted = [&] {
+        return uniforms.birth_probability >= 1.0F || (uniforms.birth_probability > 0.0F && unit_draws(pcg(uint3(id, uniforms.frame_seed, uniforms.seed))).x < uniforms.birth_probability);
+    };
     const bool spawned = expired && dt > 0.0F && (child ? subemit() : admitted());
     const uint seed = state.seed + uint(spawned);
     const float4 draw = spawned ? draw_at(id, seed) : float4(0.0F);
@@ -177,7 +179,8 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
     const float2 direction = speed > 0.0F ? velocity / speed : float2(1.0F, 0.0F);
     const float2 stretched = radius * tumbled + direction * (tail * metal::dot(tumbled, direction));
     const float2 pixel = state.position_velocity.xy + stretched;
-    const float area = (state.size / radius) * (state.size / (radius + tail));
+    const float stretch = radius / (radius + tail);
+    const float area = (state.size / radius) * metal::fast::sqrt(stretch);
     const half alpha = half(metal::saturate(life * color.a * style.z * area));
     return {float4((pixel * (2.0F / target_extent) - 1.0F) * float2(1.0F, -1.0F), 0.0F, 1.0F), local, half4(half3(color.rgb) * alpha, alpha), style.w};
 }

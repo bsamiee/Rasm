@@ -266,9 +266,9 @@ static inline auto cell_order(const float4 delta, const int rank, const float ex
     const float4 magnitude = metal::abs(delta);
     const float largest = metal::max(metal::max(magnitude.x, magnitude.y), metal::max(magnitude.z, magnitude.w));
     const auto logarithm = [&]() -> float {
-        const float log_largest = metal::log(largest);
-        const float4 log_ratio = metal::log(metal::select(magnitude, float4(1.0F), magnitude == 0.0F)) - log_largest;
-        const float4 powers = metal::exp(exponent * metal::select(log_ratio, float4(-INFINITY), magnitude == 0.0F));
+        const float log_largest = metal::fast::log(largest);
+        const float4 log_ratio = metal::fast::log(metal::select(magnitude, float4(1.0F), magnitude == 0.0F)) - log_largest;
+        const float4 powers = metal::fast::exp(exponent * metal::select(log_ratio, float4(-INFINITY), magnitude == 0.0F));
         const auto flat = [&]() -> float {
             const float4 loss = powers - 1.0F;
             const float4 divisor = metal::log(metal::select(powers, float4(1.0F), powers == 0.0F));
@@ -279,7 +279,7 @@ static inline auto cell_order(const float4 delta, const int rank, const float ex
             const float ratio = mean_slope * exponent / denominator;
             return mean_slope * (2.0F / denominator) * (metal::abs(ratio) < FLT_MIN ? 1.0F : metal::atanh(ratio) / ratio);
         };
-        const float mean = exponent >= 1.0F ? metal::log((powers.x + powers.y + powers.z + powers.w) / count) / exponent : flat();
+        const float mean = exponent >= 0.125F ? metal::fast::log((powers.x + powers.y + powers.z + powers.w) / count) / exponent : flat();
         return log_largest + mean;
     };
     return exponent == INFINITY ? largest

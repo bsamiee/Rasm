@@ -2,6 +2,7 @@
 
 #include "../../shading/aperture.h"
 #include "../../shading/primitives.h"
+#include "../../shading/sampling.h"
 #include "../../shading/varying.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -22,7 +23,7 @@ typedef struct metal_bokeh_gather_parameters {
     float cat_eye;
     float swirl;
     float highlights;
-    uint32_t reserved;
+    metal_wrap_mode_code border;
     metal_table_texture depth;
 } metal_bokeh_gather_parameters;
 

@@ -21,7 +21,11 @@ typedef struct Composited_parameters {
 } Composited_parameters;
 
 typedef struct Mask_parameters {
+#ifdef __METAL_VERSION__
+    metal::texture2d<float, metal::access::sample> matte;
+#else
     metal_table_texture matte;
+#endif
     Mask_operation_code operation;
     uint32_t inverted;
     Mask_key_code key;

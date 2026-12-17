@@ -80,10 +80,11 @@ public closed record Dehaze : IEffect<Dehaze> {
     public sealed record Depth : Dehaze {
         [Description("Extinction coefficient per meter")]
         [Range(0f, float.MaxValue)]
-        public float Density { get; init; } = 0.025f;
+        public float Density { get; init; } = 0.015f;
     }
 
     public static Dehaze Default { get; } = new DarkChannel();
+    public static Seq<EffectLook<Dehaze>> Looks { get; } = [new(nameof(DarkChannel), Default), new(nameof(Depth), new Depth())];
 
     public Unicolour Air { get; init; } = new(ColourSpace.RgbLinear, 1d);
     [Range(0f, 1f)] public float Strength { get; init; } = 0.65f;

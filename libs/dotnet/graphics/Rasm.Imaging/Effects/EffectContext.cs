@@ -8,6 +8,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
+using Rasm.Imaging.Warping;
 using Rasm.UI.Editing.Values;
 using Wacton.Unicolour;
 
@@ -16,32 +17,32 @@ namespace Rasm.Imaging.Effects;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 public enum NoiseSequence {
-    FilmGrain,
-    SensorNoise,
-    VideoSync,
-    Glitch,
-    Mosaic,
-    GlyphCells,
-    FilmMarks,
-    FilmFlicker,
-    WaveWarp,
-    Turbulence,
-    Glass,
-    CameraShake,
-    NoiseTexture,
-    Fog,
-    Starfield,
-    ParticleField,
-    Shapes,
-    Lightning,
-    Grid,
-    LensFlare,
-    LightRays,
-    StarGlare,
-    FilmWeave,
-    VideoNoise,
-    VideoSnow,
-    Coverage,
+    FilmGrain = (int)metal_seed_stream.film_grain,
+    SensorNoise = (int)metal_seed_stream.sensor_noise,
+    VideoSync = (int)metal_seed_stream.video_sync,
+    Glitch = (int)metal_seed_stream.glitch,
+    Mosaic = (int)metal_seed_stream.mosaic,
+    GlyphCells = (int)metal_seed_stream.glyph_cells,
+    FilmMarks = (int)metal_seed_stream.film_marks,
+    FilmFlicker = (int)metal_seed_stream.film_flicker,
+    WaveWarp = (int)metal_seed_stream.wave_warp,
+    Turbulence = (int)metal_seed_stream.turbulence,
+    Glass = (int)metal_seed_stream.glass,
+    CameraShake = (int)metal_seed_stream.camera_shake,
+    NoiseTexture = (int)metal_seed_stream.noise_texture,
+    Fog = (int)metal_seed_stream.fog,
+    Starfield = (int)metal_seed_stream.starfield,
+    ParticleField = (int)metal_seed_stream.particle_field,
+    Shapes = (int)metal_seed_stream.shapes,
+    Lightning = (int)metal_seed_stream.lightning,
+    Grid = (int)metal_seed_stream.grid,
+    LensFlare = (int)metal_seed_stream.lens_flare,
+    LightRays = (int)metal_seed_stream.light_rays,
+    StarGlare = (int)metal_seed_stream.star_glare,
+    FilmWeave = (int)metal_seed_stream.film_weave,
+    VideoNoise = (int)metal_seed_stream.video_noise,
+    VideoSnow = (int)metal_seed_stream.video_snow,
+    Coverage = (int)metal_seed_stream.coverage,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -124,7 +125,6 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
             ProceduralField.Rays or ProceduralField.Flare or Finishing.Leak
                 or ProceduralField.Starfield { SkyExposure: 0f }
                 or ProceduralField.Particles { Covering: false }
-                or ProceduralField.NoiseLayer { Leaks.IsSome: true }
                 or ProceduralField.NoiseLayer { Glow.IsSome: true, Flame.IsNone: true } => new EffectResult.Light(pass),
             ProceduralField.RampGradient or ProceduralField.CornerColors or ProceduralField.ColorFieldLayer or ProceduralField.Stripes or ProceduralField.Grid
                 or ProceduralField.Starfield or ProceduralField.Particles or ProceduralField.NoiseLayer
@@ -133,7 +133,8 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
                 or Finishing.Debanding or Finishing.Antialiasing or Finishing.EncodeGain or Finishing.DecodeGain or Finishing.Engraving
                 or ProceduralField.Normals or ProceduralField.Tiled or ProceduralField.Spectral or ProceduralField.Distance or ProceduralField.Focus
                 or ProceduralField.ScatterCoverage or ProceduralField.Spread or ProceduralField.Surface or ProceduralField.Glyphs or ProceduralField.Noise
-                or ProceduralField.STMap or ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.SkyLikeness or ProceduralField.SkySweep
+                or ProceduralField.STMap or ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.SkyProfile or ProceduralField.SkyKey
+                or ProceduralField.LevelKey or ProceduralField.GeometryKey
                 or ProceduralField.Peaks or ProceduralField.Fog or ProceduralField.CellMeans or ProceduralField.MosaicCells or ProceduralField.MosaicSites
                 or ProceduralField.Halftone or ProceduralField.GlyphTiles or ProceduralField.ReferenceScene or ProceduralField.ShapeLayer or ProceduralField.ShapeCopies
                 or ProceduralField.Bolt or ProceduralField.GlitchOffsets or ProceduralField.GlitchCorruption or ProceduralField.VideoSync => pass,
@@ -154,22 +155,23 @@ public sealed record EffectContext(PixelExtent Extent, Gamut Working, DisplayDev
         => radius.Fold(layer, (held, reach) => held.Times(new PixelPass.Filtered(input.Straight, new ImageFilter.Gaussian(reach.Pixels(Extent) / 3d, WrapMode.Clamp))));
 
     internal Fin<Option<EffectResult>> Spread(
-        PixelPass input, Coverage source, float strength, float threshold, float knee, Func<PixelPass, Fin<PixelPass>> scatter)
-        => strength switch {
+        PixelPass input, Coverage source, float strength, float threshold, float knee, Func<PixelPass, PixelExtent, Fin<PixelPass>> scatter, double radius = 0d) {
+        int step = source.Layers.IsEmpty ? 1 : int.Clamp(int.CreateSaturating(radius / 2d), 1, int.Max(1, Extent.ShortSide / 2));
+        return strength switch {
             0f => Option<EffectResult>.None,
             _ when strength is not (>= 0f and <= 1f) || threshold is not (>= 0f and < float.PositiveInfinity) || knee is not (>= 0f and < float.PositiveInfinity)
                 => Fault.Of(ImagingReason.Range, (strength, threshold, knee)),
-            _ => from masks in source.Masks(input, this)
-                 let bright = Glare.Bright(input, threshold, knee, masks)
-                 from light in scatter(bright)
-                 let spread = threshold is 0f && knee is 0f
-                     ? Glare.Spread(input, light, masks)
-                     : BlendingMode.Normal.Composite(
-                         BlendingMode.Normal.Composite(input, new PixelPass.Point(bright.Opaque,
-                             new ColorTransform.Affine(Matrix4x4.CreateScale(-1f))), 1f, [], AlphaComposition.Plus),
-                         light, 1f, [], AlphaComposition.Plus).WithAlpha(input)
+            _ => from size in PixelExtent.Validated(Extent.Width / step, Extent.Height / step)
+                 let sampled = step is 1 ? input : new PixelPass.Filtered(input, new ImageFilter.Scale(size, Sampling.Linear))
+                 from masks in source.Masks(sampled, this with { Extent = size })
+                 let bright = Glare.Bright(sampled, threshold, knee, masks)
+                 from light in scatter(bright, size)
+                 let spread = step is 1 && masks.IsEmpty && threshold is 0f && knee is 0f
+                     ? light.WithAlpha(input)
+                     : new PixelPass.Filtered(input, new ImageFilter.Residual(bright, light))
                  select BlendingMode.Normal.Mixed(input, spread, strength, []).Map(static EffectResult (mixed) => mixed),
         };
+    }
 
     public Fin<PixelPass> Table(Seq<Unicolour> colors)
         => PixelPass.Table([.. colors.Map(Working.Linear)]).Map(straight => new PixelPass.Point(straight.Opaque, Signal.Encode).WithAlpha(straight));

@@ -80,8 +80,8 @@ auto preserves_emission(const Pixel_alpha_composition_mode_code alpha) -> bool {
         const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(backdrop));
         const auto merged = [&](const auto& self, const float held, const device uchar* const record, const uint remaining) -> float {
             const Mask_parameters mask = parameters_of<Mask_parameters>(record);
-            const auto sample = [&] { return bilinear(mask.matte, uv * float2(texture_extent(mask.matte)), metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp); };
-            const float level = keyed(mask, metal::is_null_texture(mask.matte) ? under : sample());
+            constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+            const float level = keyed(mask, metal::is_null_texture(mask.matte) ? under : mask.matte.sample(linear, uv));
             const float key = mask.inverted != 0U ? 1.0F - level : level;
             const float base = remaining == parameters.masks ? float(mask.operation != mask_operation_code_add) : held;
             const float weight = combined(mask.operation, base, key);

@@ -13,7 +13,9 @@ namespace Rasm.Imaging.Filtering;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record ImageFilter {
-    public sealed record Gaussian(double Sigma, WrapMode Border) : ImageFilter;
+    public sealed record Gaussian(double SigmaX, double SigmaY, WrapMode Border) : ImageFilter {
+        public Gaussian(double sigma, WrapMode border) : this(sigma, sigma, border) { }
+    }
     public sealed record Separable(ImmutableArray<double> Row, ImmutableArray<double> Column, WrapMode Border) : ImageFilter;
     public sealed record Convolution(int Width, int Height, ImmutableArray<float> Weights, WrapMode Border) : ImageFilter;
     public sealed record Box(int Width, int Height) : ImageFilter;
@@ -23,6 +25,7 @@ public closed record ImageFilter {
     public sealed record Dilate(int Width, int Height, ImmutableArray<float> Probe) : ImageFilter;
     public sealed record Crop(Rectangle Region) : ImageFilter;
     public sealed record Scale(PixelExtent Extent, Sampling Sampling) : ImageFilter;
+    public sealed record Residual(PixelPass Reference, PixelPass Estimate) : ImageFilter;
     public sealed record Transpose : ImageFilter;
     public sealed record CumulativeSum(int Axis, bool Exclusive) : ImageFilter;
     public sealed record RowMinimum : ImageFilter;
@@ -33,7 +36,9 @@ public closed record ImageFilter {
     public sealed record Ghosts(PixelPass Wide, int Count, float First, float Last, float Modulation, float Shift) : ImageFilter;
     public sealed record BokehGather(
         Iris Iris, double Fringe, PixelPass Radius, double Smoothing, double Cap, Option<Vector4> ChannelScale = default,
-        float CatEye = 0f, float Swirl = 0f, float Highlights = 0f, Option<PixelPass> Depth = default) : ImageFilter;
+        float CatEye = 0f, float Swirl = 0f, float Highlights = 0f, Option<PixelPass> Depth = default) : ImageFilter {
+        public WrapMode Border { get; init; } = WrapMode.Clamp;
+    }
     public sealed record LocalTone(float Highlights, float Shadows, float Detail, double Cell, double Surround, Gamut Working, float BaseMix = 0.6f) : ImageFilter;
     public sealed record KuwaharaQuadrants(VaryingNumber Radius, Option<KuwaharaFinish> Finish = default) : ImageFilter;
     public sealed record KuwaharaSectors(VaryingNumber Radius, double Uniformity, float Sharpness, float Eccentricity, Option<KuwaharaFinish> Finish = default) : ImageFilter;
@@ -43,7 +48,7 @@ public closed record ImageFilter {
         float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor, float WidthByStrength = 0f,
         Option<PixelPass> Strength = default) : ImageFilter;
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
-    public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon) : ImageFilter;
+    public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon, Option<PixelPass> Weights = default) : ImageFilter;
 }
 
 public closed record PointSpread {
@@ -76,8 +81,8 @@ public static class Gaussian {
         => (Taps(4d * sigma), Fault.Unless(norm > 0d, ImagingReason.Range, norm)).Apply((taps, _) => {
             double[] weights = taps is 1 ? [1d] : Window.Gauss(taps, 2d * sigma / (taps - 1));
             double magnitude = norm switch {
-                1d => TensorPrimitives.Sum<double>(weights),
-                2d => TensorPrimitives.Norm<double>(weights),
+                1d => TensorPrimitives.Sum(weights),
+                2d => TensorPrimitives.Norm(weights),
                 _ => MathNet.Numerics.LinearAlgebra.Vector<double>.Build.Dense(weights).Norm(norm),
             };
             TensorPrimitives.Divide(weights, magnitude, weights);
@@ -88,15 +93,8 @@ public static class Gaussian {
 public static class Glare {
     public static PixelPass Bright(PixelPass input, float threshold, float knee, Seq<Mask> from) {
         PixelPass light = new PixelPass.Positional(input, new PositionalOperation.BrightPass(threshold, knee));
-        PixelPass opaque = light.Opaque;
-        return from.IsEmpty ? light : BlendingMode.Normal.Composite(opaque, opaque, 1f, from, AlphaComposition.DestIn).WithAlpha(light);
+        return from.IsEmpty ? light : BlendingMode.Normal.Composite(light, light.Opaque, 1f, from, AlphaComposition.DestIn);
     }
-
-    public static PixelPass Spread(PixelPass input, PixelPass light, Seq<Mask> from)
-        => from.IsEmpty
-            ? light.WithAlpha(input)
-            : BlendingMode.Normal.Composite(
-                BlendingMode.Normal.Composite(input, input.Opaque, 1f, from, AlphaComposition.DestOut).Opaque, light, 1f, [], AlphaComposition.Plus).WithAlpha(input);
 
     public static PixelPass Dirt(PixelPass light, PixelPass texture, float gain)
         => BlendingMode.Multiply.Composite(

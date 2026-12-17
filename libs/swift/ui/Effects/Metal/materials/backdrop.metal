@@ -286,9 +286,12 @@ struct Ridges {
             const float ridge = record.horizon - depth * record.rise - record.relief * height;
             const float coverage = field_coverage(ridge - uv.y, band);
             const auto rock = [&]() -> float4 {
-                const float shadow = metal::saturate((uv.y - ridge) * record.sun);
-                const float haze = 1.0F - metal::fast::exp(-depth * record.haze);
-                return perceptual_mix(record.terrain * float4(float3(1.0F - record.shade * shadow), 1.0F), record.sky, haze);
+                const float below = metal::max(uv.y - ridge, 0.0F);
+                const float shadow = metal::saturate(below * record.sun);
+                const float crest = metal::fast::exp(-below / metal::max(0.012F * (1.0F - 0.45F * depth), band * 2.0F)) * (1.0F - 0.5F * depth);
+                const float haze = 1.0F - metal::fast::exp(-depth * record.haze * 0.72F);
+                const float4 lit_rock = record.terrain * float4(float3(1.0F - record.shade * shadow), 1.0F) + float4(record.sky.rgb * (0.22F * crest), 0.0F);
+                return perceptual_mix(lit_rock, record.sky, haze);
             };
             const float4 next = coverage > 0.0F ? gathered + premultiply(rock(), open * coverage) : gathered;
             const float rest = open * (1.0F - coverage);

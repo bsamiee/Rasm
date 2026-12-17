@@ -1,4 +1,4 @@
-internal import EffectsLayout
+public import EffectsLayout
 internal import Encoding
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -67,12 +67,12 @@ public struct ViewportSurfaceStyle: Sendable {
 
     public func isolineBands(
         _ scalar: any MTLTexture, ramp: any MTLTexture, interval: Float, indexEvery: Int, range: ClosedRange<Float>, fillBands: Float, lineWidth: Float, ink: SIMD4<Float>, to target: any MTLTexture,
-        into graph: inout PassGraph, channel: TextureComponent = .red, origin: Float = 0, labelMask: (any MTLTexture)? = nil, indexWidthScale: Float = 1.8
+        into graph: inout PassGraph, channel: TextureChannel = .red, origin: Float = 0, labelMask: (any MTLTexture)? = nil, indexWidthScale: Float = 1.8
     ) throws(RenderingError) {
         let stage = labelMask == nil ? isolines : labeledIsolines
         let controls = SIMD4(max(1e-6, interval), Float(max(1, indexEvery)), max(0, lineWidth), min(max(0, fillBands), 1))
         let levels = SIMD2(range.lowerBound, max(range.lowerBound + 1e-6, range.upperBound))
-        let settings = IsolineBandRecord(style: controls, range: levels, origin: origin, channel: channel.tag, ink: ink, indexWidth: controls.z * max(0, indexWidthScale))
+        let settings = IsolineBandRecord(style: controls, range: levels, origin: origin, channel: channel, ink: ink, indexWidth: controls.z * max(0, indexWidthScale))
         try graph.encode(
             viewportComputePass(stage, to: target, from: [scalar], uniforms: .value(settings), device: graph.commandQueue.device, tables: [ramp], optionalScreen: [labelMask].compactMap(\.self)),
             label: "viewport_isoline_band")

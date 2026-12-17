@@ -393,7 +393,7 @@ public sealed record AnalogVideo(
                luma, new PositionalOperation.Channels(chroma, ChannelSource.InputRed, ChannelSource.SourceGreen, ChannelSource.SourceBlue, ChannelSource.InputAlpha));
 
     private Fin<PixelPass> LumaPlane(PixelPass signal, PixelExtent extent, double sigma)
-        => from band in sigma > 0d ? Rows(signal, Gaussian.Kernel(sigma)) : signal
+        => from band in sigma > 0d ? Gaussian.Taps(4d * sigma).Map(PixelPass (_) => new PixelPass.Filtered(signal, new ImageFilter.Gaussian(sigma, 0d, WrapMode.Clamp))) : signal
            from smeared in Luma.Smear.Filter(_ => Luma.SmearMix is not 0f).Map(smear => smear.Pixels(extent))
                .Map(spread => Rows(band, VideoSignal.Echo(spread, spread, Luma.SmearMix))).IfNone(band)
            from rung in sigma > 0d && Luma.Ringing is not 0f
@@ -409,9 +409,11 @@ public sealed record AnalogVideo(
                    .Map(PixelPass (cells) => new PixelPass.Filtered(cells, new ImageFilter.Scale(extent, Sampling.Linear))))
                .IfNone(signal)
            from sigma in VideoSignal.Bandwidth(Chroma.Bandwidth, Chroma.Cutoff, extent)
-           from across in sigma > 0d ? Rows(coarse, Gaussian.Kernel(sigma)) : coarse
+           from across in sigma > 0d ? Gaussian.Taps(4d * sigma).Map(PixelPass (_) => new PixelPass.Filtered(coarse, new ImageFilter.Gaussian(sigma, 0d, WrapMode.Clamp))) : coarse
            from down in Chroma.Vertical
-               .Map(band => Gaussian.Kernel(band.Pixels(extent)).Map(PixelPass (taps) => new PixelPass.Filtered(across, new ImageFilter.Separable([1d], taps, WrapMode.Clamp))))
+               .Map(Fin<PixelPass> (band) => band.Pixels(extent) is var height && height > 0d
+                   ? Gaussian.Taps(4d * height).Map(PixelPass (_) => new PixelPass.Filtered(across, new ImageFilter.Gaussian(0d, height, WrapMode.Clamp)))
+                   : across)
                .IfNone(across)
            from delayed in Chroma.Delay is 0f ? down : Rows(down, VideoSignal.Echo(0d, (double)Chroma.Delay * extent.ShortSide, 1f))
            from ghosted in Ghosted(delayed, extent)

@@ -153,14 +153,15 @@ public struct FinishingDeband: Equatable, Sendable {
     public let threshold: Float
     public let dither: Float
 
-    public init(radius: Float = 16, threshold: Float = 2 / 255, dither: Float = 1) {
+    public init(radius: Float = 16 / 1080, threshold: Float = 2 / 255, dither: Float = 1) {
         self.radius = radius.isFinite ? max(0, radius) : 0
         self.threshold = threshold.isFinite ? max(0, threshold) : 0
         self.dither = dither.isFinite ? max(0, dither) : 0
     }
 
     fileprivate func draw(in size: CGSize, budget: EffectBudget) -> EffectDraw {
-        let record = DebandRecord(radius: min(radius * Float(budget.sampleScale), Float(max(size.width, size.height))), threshold: threshold, dither: dither)
+        let side = Float(max(1, min(size.width, size.height)))
+        let record = DebandRecord(radius: min(radius * side * Float(budget.sampleScale), Float(max(size.width, size.height))), threshold: threshold, dither: dither)
         return EffectDraw(FinishingFunction.deband, record, reach: CGSize(width: CGFloat(record.radius), height: CGFloat(record.radius)))
     }
 }

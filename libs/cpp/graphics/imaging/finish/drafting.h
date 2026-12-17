@@ -11,6 +11,7 @@ typedef struct Surface_print {
     packed_float2 cross;
     packed_float3 luminance;
     uint32_t dots;
+    uint32_t has_normals;
 } Surface_print;
 
 typedef struct Isoline_band {
@@ -22,5 +23,5 @@ typedef struct Isoline_band {
     float index_width;
 } Isoline_band;
 
-static_assert(sizeof(Surface_print) == 72U && alignof(Surface_print) == 4U);
+static_assert(sizeof(Surface_print) == 76U && alignof(Surface_print) == 4U);
 static_assert(sizeof(Isoline_band) == 52U && alignof(Isoline_band) == 4U);

@@ -119,7 +119,14 @@ public closed record PositionalOperation {
         PixelPass Mask, Gamut Working, SignalLight Outline, float Saturation, float Dim,
         float LineWidth, float OutlineOpacity, Option<IsolationHatch> Hatch = default) : PositionalOperation;
     public sealed record Pull(SignalLight Color, PullField Field, float Highlights) : PositionalOperation;
-    public sealed record Matte(PixelPass Table) : PositionalOperation;
+    public sealed record Matte(PixelPass Table) : PositionalOperation {
+        public static Fin<PixelPass> Of(PixelPass ids, Map<ushort, Vector3> colors)
+            => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(PixelPass (size) => {
+                Vector4[] entries = new Vector4[size.Width * size.Height];
+                foreach ((ushort id, Vector3 color) in colors) entries[id] = new Vector4(color, 1f);
+                return new PixelPass.Positional(ids, new Matte(PixelPass.Of(new PixelFrame(default, size, size, new PixelContent.Values(), entries))));
+            });
+    }
     public sealed record WorldPosition(Camera Camera, Matrix4x4 Axes) : PositionalOperation;
     public sealed record PhotonNoise(float Shot, float Read, Vector4 Mix, Gamut Working, HashSeed Seed, float Size, float Row, PointScatter Hot) : PositionalOperation;
     public sealed record Grain(
@@ -142,7 +149,13 @@ public closed record PositionalOperation {
     public sealed record Unpremultiply : PositionalOperation;
     public sealed record Premultiply : PositionalOperation;
     public sealed record EdgeSource(Filtering.EdgeSource Source) : PositionalOperation;
-    public sealed record BokehDepth(LensFocus Focus, Projection.Rectilinear Lens, double Cap, VaryingNumber Scale) : PositionalOperation;
+    public sealed record BokehDepth(double FocusDistance, double Cap, VaryingNumber Scale) : PositionalOperation {
+        public BokehDepth(LensFocus focus, Projection.Rectilinear lens, double cap, VaryingNumber scale)
+            : this((double)focus.FocusDistance.Meters, cap, scale with {
+                Value = (float)(scale.Value * ((double)focus.FocalLength.Meters / ((double)focus.FocusDistance.Meters - (double)focus.FocalLength.Meters)
+                    * lens.Extent.ShortSide / (2d * float.Min(lens.Window.Size.X, lens.Window.Size.Y)) / focus.FNumber)),
+            }) { }
+    }
     public sealed record Reciprocal : PositionalOperation;
 }
 
@@ -186,7 +199,7 @@ public closed class PixelPass {
             Warped pass => Carried(pass.Input),
             Generated pass => pass.Field is ProceduralField.DepthMeters or ProceduralField.UnitNormals or ProceduralField.STMap
                 or ProceduralField.Normals or ProceduralField.GlitchOffsets or ProceduralField.Surface
-                or Effects.Shading.Positions or Effects.Finishing.EncodeGain ? s_values : s_colors,
+                or Effects.Finishing.EncodeGain ? s_values : s_colors,
             Sorted pass => Carried(pass.Input),
             Denoised pass => Carried(pass.Input),
             Upscaled pass => Carried(pass.Input),

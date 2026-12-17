@@ -85,45 +85,56 @@ struct Lens_flare {
         const float2 extent = at.extent() / at.pixel;
         const float side = metal::min(extent.x, extent.y);
         const float unit = 1.0F / side;
-        const Flare_ramp primary{0U, 1U, 0.0F};
-        const Flare_ramp ghost{1U, 1U, 0.0F};
+        const metal_noise_source_parameters streaks{1.0F, 1.0F, 0.0F, 0.0F, 0.0F, {2.0F, 0.563F, 2.0F}, 0.0F, 3, metal_noise_basis_code_perlin, {metal_fractal_code_fbm, 0.0F, 1.0F}, {}, {}, {}, {}};
         const Flare_layer lens{
             {{}, {}, packed_float2(record.origin * extent), 0U},
-            {},
+            streaks,
             record.iris,
-            {},
-            {as_type<int>(record.seed), 0U, 0U},
-            {{packed_float2(unit, 0.0F), packed_float2(0.0F, unit), packed_float2(-0.5F * extent * unit)}},
-            {primary, primary, primary, primary, ghost},
-            1.0F,
+            {as_type<int>(record.seed), 0U, metal_seed_stream_lens_flare},
+            {as_type<int>(record.seed), 1U, metal_seed_stream_lens_flare},
+            {{packed_float2(unit, 0.0F), packed_float2(0.0F, -unit), packed_float2(-0.5F * extent.x * unit, 0.5F * extent.y * unit)}},
+            {{0U, 1U, 0.0F}, {1U, 1U, 0.0F}, {2U, 1U, 0.0F}, {3U, 1U, 0.0F}, {4U, 1U, 0.0F}},
+            metal::exp2(1.4F),
             record.hotspot_radius,
-            record.hotspot_radius * side,
-            0.0F,
-            0.0F,
-            0.0F,
-            0.0F,
-            0.0F,
+            metal::max(record.hotspot_radius * side / 3.0F, 1.0F),
+            metal::exp2(0.3F),
             0.5F,
+            30.0F,
+            3.0F,
+            0.0F,
+            metal::exp2(-0.3F),
             record.bar_length,
-            record.bar_width / at.pixel,
+            record.bar_width * side,
             packed_float2(0.0F, 1.0F),
-            0.18F,
+            metal::exp2(-3.3F),
             record.ring_radius,
             record.ring_width,
-            record.ring_width * side,
-            1.0F,
-            0.22F,
-            record.ghost_radius,
-            0.3F,
-            -0.44F,
-            0.3F,
+            metal::max(record.ring_width * side, 1.0F),
+            0.0F,
+            metal::exp2(-3.35F),
+            record.ghost_radius * side,
+            0.6F,
+            -1.4F,
+            0.72F,
             record.ghost_softness,
             record.ghosts,
-            0.025F,
+            0.055F,
             record.bar_falloff,
             record.ghost_spacing
         };
-        const auto spectrum = [&](const Flare_ramp ramp, const float) { return unpremultiply(at.linear(at.colors[ramp.first])); };
+        const float4 primary = unpremultiply(at.linear(at.colors[0U]));
+        const float4 ghost_tint = unpremultiply(at.linear(at.colors[1U]));
+        const auto spectrum = [&](const Flare_ramp ramp, const float t) -> float4 {
+            const float share = metal::saturate(t);
+            const float3 coating = ramp.first == 0U   ? metal::mix(float3(1.0F, 0.96F, 0.88F), float3(1.0F, 0.72F, 0.38F), share)
+                                   : ramp.first == 1U ? metal::mix(float3(1.0F, 0.94F, 0.84F), float3(0.78F, 0.88F, 1.0F), share)
+                                   : ramp.first == 2U ? metal::mix(float3(0.58F, 0.86F, 1.0F), float3(0.14F, 0.42F, 1.0F), share)
+                                   : ramp.first == 3U ? float3(0.82F, 0.90F, 1.0F)
+                                   : share < 0.5F     ? metal::mix(float3(0.26F, 0.82F, 0.78F), float3(0.74F, 0.32F, 0.92F), 2.0F * share)
+                                                      : metal::mix(float3(0.74F, 0.32F, 0.92F), float3(1.0F, 0.58F, 0.22F), 2.0F * (share - 0.5F));
+            const float4 tint = ramp.first == 4U ? ghost_tint : primary;
+            return float4(coating * tint.rgb, tint.a);
+        };
         const float3 lit = flare_light(lens, float3(at.uv() * extent, side), spectrum).rgb * record.intensity;
         return at.shown(emitted(at.linear(at.color), lit));
     }
@@ -133,7 +144,10 @@ template <typename Tap>
 static inline auto shaft_light(const shader_god_rays record, const float4 viewport, const Tap tap) -> float3 {
     const float2 start = viewport.xy;
     const float2 origin = metal::mix(start, record.origin * viewport.zw, record.density);
-    const Ray_march ray{{{}, {}, packed_float2(origin), 0U}, {}, metal::length(origin - start), 1.0F, record.weight, record.falloff - metal::fast::log2(record.decay), record.steps};
+    const uint steps = record.steps > 0U ? metal::max(record.steps, 32U) : 0U;
+    const Ray_march ray{
+        {{}, {}, packed_float2(origin), 0U}, {0, 0U, metal_seed_stream_light_rays}, metal::length(origin - start), 0.0F, record.weight, record.falloff - metal::fast::log2(record.decay), steps
+    };
     return ray_light(ray, start, tap).rgb;
 }
 

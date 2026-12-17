@@ -25,7 +25,8 @@
     const float density = metal::max(varied(parameters.density, uv), 0.0F);
     const auto fogged = [&] {
         const Ray sight = ray(parameters.lens, window_of(parameters.lens), pixel);
-        const float distance = depth.read(position).r / view_depth(parameters.lens, sight.direction);
+        const float raw = depth.read(position).r;
+        const float distance = surface_depth(raw) ? raw / view_depth(parameters.lens, sight.direction) : raw >= depth_background_limit || metal::isinf(raw) ? INFINITY : 0.0F;
         const auto attenuated = [&] {
             const float path = fog_path(parameters, sight, distance) * density;
             const auto modulated = [&] {

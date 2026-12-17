@@ -23,12 +23,11 @@ internal enum InterfaceFunction: String, EffectFunction {
     case liquidLevel = "liquid_level"
     case holdFill = "hold_fill"
     case scanReveal = "scan_reveal"
-    case gauge = "radial_gauge"
 
     var usage: Shader.UsageType {
         switch self {
         case .contentMerge, .contrastVeil, .mappedContrastVeil, .layerSpotlight, .pixelLoupe: .layerEffect
-        case .controlMerge, .pointerLight, .spotlight, .selectionAnts, .voiceOrb, .liquidLevel, .holdFill, .scanReveal, .gauge: .colorEffect
+        case .controlMerge, .pointerLight, .spotlight, .selectionAnts, .voiceOrb, .liquidLevel, .holdFill, .scanReveal: .colorEffect
         }
     }
 }

@@ -31,7 +31,7 @@ public enum EffectLibrary: Sendable {
 
     private static let families: [any EffectFunction.Type] = [
         CoverageFunction.self, MediaFunction.self, ColorFunction.self, MaterialFunction.self, BlurFunction.self, OpticsFunction.self, GlassFunction.self, LiquidFunction.self, FinishFunction.self,
-        LightFunction.self, WarpFunction.self, InterfaceFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
+        LightFunction.self, WarpFunction.self, InterfaceFunction.self, InlineFunction.self, BackdropFunction.self, FinishingFunction.self, ProceduralFunction.self
     ]
 
     private static var stitchablePasses: [InlinePass] {
@@ -118,9 +118,7 @@ public enum EffectLibrary: Sendable {
         let labels = try session.resources(of: JumpFlood.self, for: (width, height, count), in: graph) { () throws(RenderingError) in
             try (0..<count).map { index throws(RenderingError) in try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Sint, label: "Effects.JumpFlood.\(index)") }
         }
-        let passes = steps.enumerated().map { index, step in
-            return pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(step)])
-        }
+        let passes = steps.enumerated().map { index, step in pass("field_jump_flood", textures: [labels[(index + 1) % 2], labels[index % 2]], buffers: [.value(step)]) }
         return (labels[0], passes, labels[passes.count % 2])
     }
 

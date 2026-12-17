@@ -2,6 +2,39 @@
 
 #include "primitives.h"
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum metal_seed_stream : uint32_t {
+    metal_seed_stream_film_grain,
+    metal_seed_stream_sensor_noise,
+    metal_seed_stream_video_sync,
+    metal_seed_stream_glitch,
+    metal_seed_stream_mosaic,
+    metal_seed_stream_glyph_cells,
+    metal_seed_stream_film_marks,
+    metal_seed_stream_film_flicker,
+    metal_seed_stream_wave_warp,
+    metal_seed_stream_turbulence,
+    metal_seed_stream_glass,
+    metal_seed_stream_camera_shake,
+    metal_seed_stream_noise_texture,
+    metal_seed_stream_fog,
+    metal_seed_stream_starfield,
+    metal_seed_stream_particle_field,
+    metal_seed_stream_shapes,
+    metal_seed_stream_lightning,
+    metal_seed_stream_grid,
+    metal_seed_stream_lens_flare,
+    metal_seed_stream_light_rays,
+    metal_seed_stream_star_glare,
+    metal_seed_stream_film_weave,
+    metal_seed_stream_video_noise,
+    metal_seed_stream_video_snow,
+    metal_seed_stream_coverage
+} metal_seed_stream;
+
+static_assert(sizeof(metal_seed_stream) == 4U);
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct metal_seed_parameters {

@@ -3,6 +3,7 @@
 #include "graphics/imaging/optics/bokeh.h"
 #include "graphics/shading/aperture.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 #include "graphics/shading/varying.h"
 
@@ -19,17 +20,7 @@ template <typename Profile>
 
 inline auto diopters(const metal_table_texture depth, const int2 at) -> float {
     const float distance = clamped(depth, at).r;
-    return distance > 0.0F ? 1.0F / distance : 0.0F;
-}
-
-inline auto depth_plane(const metal_table_texture depth, const int2 position) -> float3 {
-    const float center = diopters(depth, position);
-    const auto slope = [&](const int2 axis) __attribute__((always_inline)) {
-        const float forward = diopters(depth, position + axis) - center;
-        const float backward = center - diopters(depth, position - axis);
-        return (forward > 0.0F) == (backward > 0.0F) ? metal::copysign(metal::min(metal::abs(forward), metal::abs(backward)), forward) : 0.0F;
-    };
-    return float3(slope(int2(1, 0)), slope(int2(0, 1)), center);
+    return surface_depth(distance) ? 1.0F / distance : 0.0F;
 }
 
 }
@@ -40,7 +31,7 @@ inline auto depth_plane(const metal_table_texture depth, const int2 position) ->
     const Bokeh_depth_parameters parameters = parameters_of<Bokeh_depth_parameters>(step);
     const float2 uv = (float2(position) + 0.5F) / float2(extent);
     const float scale = varied(parameters.radius_scale, uv);
-    const float relative = metal::isinf(color.r) ? 1.0F : ((color.r - parameters.focus_distance) - parameters.focus_distance_residual) / color.r;
+    const float relative = surface_depth(color.r) ? ((color.r - parameters.focus_distance) - parameters.focus_distance_residual) / color.r : color.r >= depth_background_limit ? 1.0F : 0.0F;
     return float4(float3(scale == 0.0F ? 0.0F : metal::clamp(scale * relative, -parameters.cap, parameters.cap)), 1.0F);
 }
 
@@ -93,8 +84,8 @@ inline auto depth_plane(const metal_table_texture depth, const int2 position) ->
         const auto tap = [&](const float2 shape, const float spread) __attribute__((always_inline)) { return weights_at(shape, spread, 1.0F); };
         const float4 core = aperture(iris_tap(parameters.iris, parameters.fringe), float2(0.0F), metal::min(metal::abs(own), parameters.cap) * scale);
         const bool guided = !metal::is_null_texture(parameters.depth);
-        const float3 plane = guided ? depth_plane(parameters.depth, int2(position)) : float3(0.0F);
-        const float front = plane.z - 0.5F * (metal::abs(plane.x) + metal::abs(plane.y));
+        const float center_diopter = guided ? diopters(parameters.depth, int2(position)) : 0.0F;
+        const float own_radius = metal::min(metal::abs(own), parameters.cap);
         const float area = M_PI_F * (1.0F - parameters.iris.obstruction * parameters.iris.obstruction) * stretch;
         const float highlight = metal::exp2(parameters.highlights) - 1.0F;
         const auto done = [&](const metal::float2x4 held) {
@@ -111,29 +102,28 @@ inline auto depth_plane(const metal_table_texture depth, const int2 position) ->
             const bool center = metal::all(at == 0);
             const auto incoming = [&]() __attribute__((always_inline)) {
                 const float sample = center ? own : clamped(radii, tapped).r;
+                const bool behind = guided && !center && diopters(parameters.depth, tapped) < center_diopter * (1.0F - 1e-4F);
+                const bool blocked = behind ? own <= 0.0F && sample >= 0.0F : !guided && !center && own < 0.0F && sample >= 0.0F;
+                const float effective = behind ? metal::min(metal::abs(sample), own_radius) : metal::abs(sample);
                 const auto covered = [&] {
-                    const float4 spreads = metal::min(metal::abs(sample), parameters.cap) * scale;
+                    const float4 spreads = metal::min(effective, parameters.cap) * scale;
                     const float2 offset = swirled ? twist * -float2(at) : -float2(at);
                     const float4 weight = center ? core : aperture(tap, swirled ? outline(offset) : shape, spreads);
                     const float4 clipped = parameters.cat_eye > 0.0F ? weight * vignette(offset, spreads) : weight;
                     return clipped / metal::max(area * spreads * spreads, float4(1.0F));
                 };
-                return guided || center || !(own < 0.0F && sample >= 0.0F) ? covered() : float4(0.0F);
+                return !blocked && (center || effective > 0.0F) ? covered() : float4(0.0F);
             };
             const float4 weights = metal::all(metal::abs(at) <= reach) ? incoming() : float4(0.0F);
-            const auto visible = [&] {
-                const float error = FLT_EPSILON * plane.z * (1.0F + float(metal::abs(at.x) + metal::abs(at.y)));
-                return diopters(parameters.depth, tapped) >= front + metal::dot(plane.xy, float2(at)) - error;
-            };
             const auto accumulate = [&]() __attribute__((always_inline)) {
-                const float4 color = clamped(source, tapped);
+                const float4 color = texel(source, tapped, parameters.border, parameters.border);
                 const float peak = metal::max3(color.r, color.g, color.b);
-                const float gain = highlight == 0.0F ? 1.0F : 1.0F + highlight * metal::saturate(safe_div(peak, color.a));
+                const float gain = highlight == 0.0F ? 1.0F : 1.0F + highlight * metal::smoothstep(0.25F, 1.0F, safe_div(peak, color.a));
                 const float4 weighted = weights * float4(float3(gain), 1.0F);
                 const float4 sum = metal::select(held[0], metal::fma(weighted, color, held[0]), weights > 0.0F);
                 return metal::float2x4(sum, held[1] + weighted);
             };
-            const metal::float2x4 next = metal::any(weights > 0.0F) && (!guided || center || visible()) ? accumulate() : held;
+            const metal::float2x4 next = metal::any(weights > 0.0F) ? accumulate() : held;
             return metal::all(at == bound) ? done(next) : self(self, metal::select(at + int2(1, 0), int2(-bound.x, at.y + 1), bool2(at.x == bound.x)), entry, next);
         };
         return swept(swept, -bound, float2(0.0F), metal::float2x4(0.0F));
@@ -146,4 +136,81 @@ inline auto depth_plane(const metal_table_texture depth, const int2 position) ->
     const int2 offset = int2(position) - int2(texture_extent(output)) / 2;
     const float2 shape = iris_outline(parameters.iris)(float2(offset));
     output.write(aperture(iris_tap(parameters.iris, parameters.fringe), shape, float4(parameters.radii)), position);
+}
+
+namespace {
+
+inline auto bokeh_reduced_weights(const float2 size, const float2 extent, const uint2 position, const metal::texture2d<float, metal::access::read> radius) -> metal::float3x4 {
+    const float2 at = (float2(position) + 0.5F) * size / extent - 0.5F;
+    const int2 base = int2(metal::floor(at));
+    const float2 part = metal::fract(at);
+    const float4 radii(clamped(radius, base).r, clamped(radius, base + int2(1, 0)).r, clamped(radius, base + int2(0, 1)).r, clamped(radius, base + int2(1, 1)).r);
+    const auto sharper = [](const float a, const float b) -> float {
+        const float abs_a = metal::abs(a);
+        const float abs_b = metal::abs(b);
+        return abs_a < abs_b || (abs_a == abs_b && a < b) ? a : b;
+    };
+    const float focus = sharper(sharper(radii.x, radii.y), sharper(radii.z, radii.w));
+    const float4 separation = radii - focus;
+    const float4 area = float4(1.0F - part.x, part.x, 1.0F - part.x, part.x) * float4(1.0F - part.y, 1.0F - part.y, part.y, part.y);
+    const float4 chosen = area / (1.0F + separation * separation);
+    const float4 weights = chosen / metal::dot(chosen, float4(1.0F));
+    return metal::float3x4(weights, radii, float4(float2(base), extent.y / size.y, 0.0F));
+}
+
+}
+
+[[kernel]] void bokeh_reduce(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::write> reduced_radius [[texture(1)]],
+    metal::texture2d<float, metal::access::read> source [[texture(2)]],
+    metal::texture2d<float, metal::access::read> radius [[texture(3)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    const metal::float3x4 state = bokeh_reduced_weights(float2(texture_extent(source)), float2(texture_extent(output)), position, radius);
+    const float4 weights = state[0];
+    const int2 base = int2(state[2].xy);
+    const float4 color =
+        weights.x * clamped(source, base) + weights.y * clamped(source, base + int2(1, 0)) + weights.z * clamped(source, base + int2(0, 1)) + weights.w * clamped(source, base + int2(1, 1));
+    output.write(color, position);
+    reduced_radius.write(float4(metal::dot(state[1], weights) * state[2].z), position);
+}
+
+[[kernel]] void bokeh_reduce_guided(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::write> reduced_radius [[texture(1)]],
+    metal::texture2d<float, metal::access::write> reduced_depth [[texture(2)]],
+    metal::texture2d<float, metal::access::read> source [[texture(3)]],
+    metal::texture2d<float, metal::access::read> radius [[texture(4)]],
+    metal::texture2d<float, metal::access::read> depth [[texture(5)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    const metal::float3x4 state = bokeh_reduced_weights(float2(texture_extent(source)), float2(texture_extent(output)), position, radius);
+    const float4 weights = state[0];
+    const int2 base = int2(state[2].xy);
+    const float4 color =
+        weights.x * clamped(source, base) + weights.y * clamped(source, base + int2(1, 0)) + weights.z * clamped(source, base + int2(0, 1)) + weights.w * clamped(source, base + int2(1, 1));
+    const float4 inverse_depth(diopters(depth, base), diopters(depth, base + int2(1, 0)), diopters(depth, base + int2(0, 1)), diopters(depth, base + int2(1, 1)));
+    const float averaged = metal::dot(inverse_depth, weights);
+    output.write(color, position);
+    reduced_radius.write(float4(metal::dot(state[1], weights) * state[2].z), position);
+    reduced_depth.write(float4(averaged > 0.0F ? 1.0F / averaged : INFINITY), position);
+}
+
+[[kernel]] void bokeh_resolve(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::read> radius [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> fine [[texture(3)]],
+    metal::texture2d<float, metal::access::sample> wide [[texture(4)]],
+    constant float4& channel_scale [[buffer(0)]],
+    const uint2 position [[thread_position_in_grid]]) {
+    const float2 size = float2(texture_extent(output));
+    const float2 uv = (float2(position) + 0.5F) / size;
+    const float4 spread = metal::abs(radius.read(position).r) * channel_scale / size.y;
+    const float4 footprint = spread * float(fine.get_height());
+    const float4 focus = metal::fast::exp2(-4.0F * footprint * footprint);
+    const auto resolved = [&] {
+        const float4 broad = fine.get_height() == wide.get_height() ? float4(1.0F) : metal::smoothstep(float4(1.5F), float4(2.5F), spread * float(wide.get_height()));
+        const float4 fine_sample = metal::any(focus < 1.0F && broad < 1.0F) ? cubic_bspline(fine, uv) : float4(0.0F);
+        const float4 wide_sample = metal::any(focus < 1.0F && broad > 0.0F) ? cubic_bspline(wide, uv) : float4(0.0F);
+        const float4 filtered = metal::mix(fine_sample, wide_sample, broad);
+        return metal::any(focus > 0.0F) ? metal::mix(filtered, source.read(position), focus) : filtered;
+    };
+    output.write(metal::any(focus < 1.0F) ? resolved() : source.read(position), position);
 }

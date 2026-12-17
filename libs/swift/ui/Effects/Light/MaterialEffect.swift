@@ -1,4 +1,4 @@
-internal import EffectsLayout
+public import EffectsLayout
 internal import Foundation
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -59,29 +59,6 @@ public struct MaterialEffect: DrawnEffect {
         case linear
         case circular
         case crossed
-    }
-
-    public enum Output: Equatable, Sendable {
-        case litColor
-        case surfaceProperties
-        case normal
-        case baseColor
-
-        fileprivate var channels: MaterialChannels {
-            switch self {
-            case .litColor: .lit
-            case .surfaceProperties: .properties
-            case .normal: .normal
-            case .baseColor: .base
-            }
-        }
-
-        fileprivate var isColor: Bool {
-            switch self {
-            case .litColor, .baseColor: true
-            case .surfaceProperties, .normal: false
-            }
-        }
     }
 
     public enum Geometry: Equatable, Sendable {
@@ -211,8 +188,9 @@ public struct MaterialEffect: DrawnEffect {
         try encode(.layered, to: destination, context: context, into: &graph, source: source)
     }
 
-    public func encode(to output: any MTLTexture, into graph: inout PassGraph, positions: (any MTLTexture)? = nil, channels: Output = .litColor, context: EffectContext = .idle) throws(RenderingError)
-    {
+    public func encode(
+        to output: any MTLTexture, into graph: inout PassGraph, positions: (any MTLTexture)? = nil, channels: MaterialChannels = .lit, context: EffectContext = .idle
+    ) throws(RenderingError) {
         try RenderingError.require(channels.isColor || !output.pixelFormat.appliesSRGBTransfer, .pixelFormat(output.pixelFormat))
         try RenderingError.require(positions.map { ($0.width, $0.height) == (output.width, output.height) } ?? true, .matchingExtent)
         try encode(positions == nil ? .planar : .projected, to: output, context: context, into: &graph, positions: positions, channels: channels)
@@ -240,15 +218,14 @@ public struct MaterialEffect: DrawnEffect {
 
     private func encode(
         _ placement: MaterialFunction.Placement, to output: any MTLTexture, context: EffectContext, into graph: inout PassGraph, source: (any MTLTexture)? = nil, positions: (any MTLTexture)? = nil,
-        channels: Output = .litColor
+        channels: MaterialChannels = .lit
     ) throws(RenderingError) {
         try output.validateField(inputs: [source, positions].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         let record = draw(layered: placement == .layered, context: context).record
         let tiles = Pass.Grid.threads(MTLSize(width: output.width, height: output.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         let pass = EffectLibrary.pass(
             "\(placement.rawValue)_\(pattern.function.rawValue)", textures: [output, source, positions],
-            buffers: [.value(EffectFrameRecord(context, in: output.pixelFormat, size: record.count)), .bytes(Array(record), accesses: [])], constants: [0: .uint32(channels.channels.rawValue)],
-            grid: tiles)
+            buffers: [.value(EffectFrameRecord(context, in: output.pixelFormat, size: record.count)), .bytes(Array(record), accesses: [])], constants: [0: .uint32(channels.rawValue)], grid: tiles)
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.\(pattern.function.rawValue)")
     }
 
@@ -384,6 +361,15 @@ extension MaterialEffect.Pattern {
         case .thinFilm(_, let base, let angle, let variation):
             let record = ThinFilmRecord(finish: finish, base: color(base ?? .black), cosine: Float(cos(Double(angle))), variation: variation, sourced: sourced(base))
             return EffectDraw(function, record, payload: lights)
+        }
+    }
+}
+
+extension MaterialChannels {
+    fileprivate var isColor: Bool {
+        switch self {
+        case .lit, .base: true
+        case .properties, .normal: false
         }
     }
 }

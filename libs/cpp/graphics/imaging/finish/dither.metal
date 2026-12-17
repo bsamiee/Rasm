@@ -40,14 +40,15 @@ INSTANTIATE_STITCHABLE("uniform_blue_noise", uniform_step, noise_lift<blue_draws
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-[[kernel]] void uniform_diffusion_kernel(metal::texture2d<float, metal::access::read_write> output [[texture(0)]],
+[[kernel, max_total_threads_per_threadgroup(32)]] void uniform_diffusion_kernel(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant Uniform_parameters& parameters [[buffer(0)]],
-    constant metal_step_window& window [[buffer(1)]],
-    const uint2 local [[thread_position_in_threadgroup]],
+    threadgroup metal::packed_float3* const carry [[threadgroup(0)]],
+    const uint2 group [[threadgroup_position_in_grid]],
+    const uint lane [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup float4 weights[64];
     const float max_code = parameters.max_code;
-    const auto weight = cached_table(weights, parameters.dither.weights, local.y * size.x + local.x, size.x * size.y);
-    diffused(output, input, parameters.dither, weight, parameters.amount, [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; }, window, local, size);
+    const auto weight = cached_table(weights, parameters.dither.weights, lane, size.x * size.y);
+    diffused(output, input, parameters.dither, weight, parameters.amount, [=](const float3 value) { return dither_round(max_code * value, max_code) / max_code; }, carry, group, lane, size.x * size.y);
 }

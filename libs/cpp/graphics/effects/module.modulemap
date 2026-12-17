@@ -12,7 +12,6 @@ module EffectsLayout {
     header "finishing.h"
     header "procedural.h"
     header "transitions.h"
-    header "luma.h"
     header "particles.h"
     header "viewport.h"
     header "visualization.h"

@@ -311,6 +311,11 @@ template <ushort... Slot>
 
 // --- [COVERAGE]
 
+static inline auto defocus_fraction(const float distance, const float feather, const float power) -> float {
+    const float reach = feather > 0.0F ? metal::saturate(distance / feather) : float(distance > 0.0F);
+    return reach > 0.0F ? metal::fast::powr(reach, power) : 0.0F;
+}
+
 static inline auto field_coverage(const float distance, const float band) -> float { return band > 0.0F ? metal::saturate(0.5F - distance / band) : float(distance <= 0.0F); }
 
 static inline auto field_coverage(const Field_sample field, const float growth, const float band) -> float {

@@ -63,7 +63,7 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
     const int2 at = int2(position);
     const auto tap = [&](const int2 offset) {
         const float value = clamped(guide, at + offset).r;
-        return parameters.orthographic == 0U ? 1.0F / value : metal::isinf(value) ? 0.0F : value;
+        return surface_depth(value) ? (parameters.orthographic == 0U ? 1.0F / value : value) : 0.0F;
     };
     const auto steep = [&](const auto bend, const float level) { return bend * bend > parameters.step_squared * level * level; };
     const float center = tap(int2(0));

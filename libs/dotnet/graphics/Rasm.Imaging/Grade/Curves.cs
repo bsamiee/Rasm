@@ -23,7 +23,7 @@ public sealed record GradingRgbCurve(ToneCurve Red, ToneCurve Green, ToneCurve B
         HueCurveKind kind = HueCurveKind.LumLum;
         CurveFrame frame = Frame.IfNone(() => kind.Frame(style));
         Seq<ToneCurve> channels = Seq(Red, Green, Blue, Master).Distinct();
-        return channels.ForAll(curve => kind.IsIdentity(curve, frame)) ? None : Some<ColorTransform>(Fitted());
+        return channels.ForAll(curve => kind.IsIdentity(curve, frame)) ? None : Some(Fitted());
 
         ColorTransform Fitted() {
             HashMap<ToneCurve, CurveKnots> curves = toHashMap(channels.Map(curve => (curve, kind.Fit(curve, frame))));

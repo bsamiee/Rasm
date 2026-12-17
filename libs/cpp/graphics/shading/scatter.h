@@ -87,8 +87,10 @@ static inline auto scatter_lattice(const metal_scatter_parameters scatter, const
     return Scatter_lattice{(start - whole) * cell, int2(whole), cell, depth, scatter.flying != 0U ? M_LN2_F : 0.0F, share, layer};
 }
 
-template <typename Read>
-[[gnu::always_inline]] static inline auto scatter_element(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read) -> Scattered {
+template <typename Keep, typename Density, typename Attributes>
+[[gnu::always_inline]] static inline auto scatter_element_evaluated(
+    const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Keep keep, const Density density_at, const Attributes attributes_at)
+    -> Scattered {
     const uint field = branch(seeded(scatter.seed), 1U);
     const int3 key = int3(as_type<int2>(as_type<uint2>(cell) - as_type<uint2>(lattice.shift)), lattice.layer);
     const bool living = scatter.lifetime > 0.0F;
@@ -99,10 +101,10 @@ template <typename Read>
     const float2 site = lattice.origin + lattice.cell * (float2(cell) + 0.5F + (1.0F - scatter.evenness) * (placed.xy - 0.5F));
     const float rank = even_rank(placed.z, float2(key.xy), scatter.evenness);
     const float limit = scatter.density.value * metal::max(1.0F, scatter.density.least);
-    const float excess = rank < limit ? read(scatter.density, site) - rank : 0.0F;
+    const float excess = rank < limit && keep(site) ? density_at(site) - rank : 0.0F;
     const auto standing = [&]() __attribute__((always_inline)) -> Scattered {
         const float magnitude = lattice.depth - 0.5F * metal::fast::log2(1.0F - 0.75F * placed.w);
-        const float2 values = float2(read(scatter.size, site), read(scatter.gain, site));
+        const float2 values = attributes_at(site);
         const float2 drawn = metal::max(values, 0.0F) * metal::fast::exp2(float2(scatter.growth, scatter.rise) * magnitude);
         const float size = metal::max(drawn.x, finest);
         const float kept = size > 0.0F ? drawn.x / size : 0.0F;
@@ -115,28 +117,46 @@ template <typename Read>
     return excess > 0.0F ? standing() : Scattered{};
 }
 
+template <typename Read, typename Keep>
+[[gnu::always_inline]] static inline auto scatter_element_when(
+    const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read, const Keep keep) -> Scattered {
+    const auto density_at = [&](const float2 site) __attribute__((always_inline)) { return read(scatter.density, site); };
+    const auto attributes_at = [&](const float2 site) __attribute__((always_inline)) { return float2(read(scatter.size, site), read(scatter.gain, site)); };
+    return scatter_element_evaluated(scatter, lattice, cell, finest, keep, density_at, attributes_at);
+}
+
+template <typename Read>
+[[gnu::always_inline]] static inline auto scatter_element(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Read read) -> Scattered {
+    return scatter_element_when(scatter, lattice, cell, finest, read, [](const float2) __attribute__((always_inline)) { return true; });
+}
+
 template <typename T, typename Reach, typename Read, typename Paint>
-[[gnu::always_inline]] static inline auto scatter_fold(
-    const metal_scatter_parameters scatter, const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint) -> T {
+[[gnu::always_inline]] static inline auto scatter_cells(
+    const metal_scatter_parameters scatter, const Scatter_lattice lattice, const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint) -> T {
     const float jitter = 1.0F - scatter.evenness;
     const float2 slopes = float2(scatter.growth, scatter.rise);
     const float2 limits = metal::max(float2(scatter.size.value, scatter.gain.value), 0.0F) * metal::max(float2(scatter.size.least, scatter.gain.least), 1.0F);
+    const float2 most = limits * metal::fast::exp2(slopes * lattice.depth + metal::max(slopes, 0.0F));
+    const float spread = reach(metal::max(most.x, finest), most.y, lattice) / lattice.cell + 0.5F * jitter;
+    const float2 point = (at - lattice.origin) / lattice.cell - 0.5F;
+    const int2 first = int2(metal::ceil(point - spread));
+    const int2 last = int2(metal::floor(point + spread));
+    const auto swept = [&](const auto& again, const T sum, const int2 cell) __attribute__((always_inline)) -> T {
+        const Scattered element = scatter_element(scatter, lattice, cell, finest, read);
+        const T next = element.share > 0.0F ? paint(sum, element, at - element.site, lattice) : sum;
+        if (metal::all(cell == last)) {
+            return next;
+        }
+        [[clang::musttail]] return again(again, next, metal::select(cell + int2(1, 0), int2(first.x, cell.y + 1), bool2(cell.x == last.x)));
+    };
+    return metal::all(first <= last) ? swept(swept, initial, first) : initial;
+}
+
+template <typename T, typename Reach, typename Read, typename Paint>
+[[gnu::always_inline]] static inline auto scatter_fold(
+    const metal_scatter_parameters scatter, const float2 at, const Reach reach, const float finest, const Read read, const T initial, const Paint paint) -> T {
     const auto leveled = [&](const auto& self, const T held, const int level) __attribute__((always_inline)) -> T {
-        const Scatter_lattice lattice = scatter_lattice(scatter, level);
-        const float2 most = limits * metal::fast::exp2(slopes * lattice.depth + metal::max(slopes, 0.0F));
-        const float spread = reach(metal::max(most.x, finest), most.y, lattice) / lattice.cell + 0.5F * jitter;
-        const float2 point = (at - lattice.origin) / lattice.cell - 0.5F;
-        const int2 first = int2(metal::ceil(point - spread));
-        const int2 last = int2(metal::floor(point + spread));
-        const auto swept = [&](const auto& again, const T sum, const int2 cell) __attribute__((always_inline)) -> T {
-            const Scattered element = scatter_element(scatter, lattice, cell, finest, read);
-            const T next = element.share > 0.0F ? paint(sum, element, at - element.site, lattice) : sum;
-            if (metal::all(cell == last)) {
-                return next;
-            }
-            [[clang::musttail]] return again(again, next, metal::select(cell + int2(1, 0), int2(first.x, cell.y + 1), bool2(cell.x == last.x)));
-        };
-        const T painted = metal::all(first <= last) ? swept(swept, held, first) : held;
+        const T painted = scatter_cells(scatter, scatter_lattice(scatter, level), at, reach, finest, read, held, paint);
         if (level + 1 == int(scatter.levels)) {
             return painted;
         }

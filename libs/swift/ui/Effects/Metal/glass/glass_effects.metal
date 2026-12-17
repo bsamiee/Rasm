@@ -5,8 +5,11 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static inline auto glass_edged(const Site at, const float4 through, const float edge) -> float4 {
-    return blend_normal_premul(blend_normal_premul(through, at.linear(at.colors[0])), at.linear(at.colors[1]) * edge);
+static inline auto glass_edged(const Site at, const float4 through, const float edge, const float recessed = 0.0F, const float absorption = 0.0F) -> float4 {
+    const float3 dense = through.rgb * metal::mix(float3(1.0F), float3(0.86F, 0.90F, 0.95F), metal::saturate(absorption));
+    const float4 body = blend_normal_premul(float4(dense, through.a), at.linear(at.colors[0]));
+    const float4 shadowed = blend_normal_premul(body, float4(0.0F, 0.0F, 0.0F, metal::saturate(recessed)));
+    return blend_normal_premul(shadowed, at.linear(at.colors[1]) * edge);
 }
 
 static inline auto glass_frost(const Site at, const float2 texel, const float radius) -> float4 {
@@ -24,7 +27,7 @@ static inline auto rib_height(const float phase, const shader_rib_profile profil
     case shader_rib_profile_parabolic:
         return 1.0F - rib * rib;
     case shader_rib_profile_flat:
-        return metal::smoothstep(0.0F, 0.19F, 1.0F - metal::abs(rib));
+        return metal::smoothstep(0.0F, 0.28F, 1.0F - metal::abs(rib));
     }
 }
 
@@ -58,7 +61,13 @@ struct Clear_glass {
                 return pyramid ? glass_frost(site, (source - site.bounds.xy) / site.pixel, record.frost / site.pixel) : (refracted * 4.0F + ring()) * 0.125F;
             };
             const float4 diffuse = record.frost > 0.0F ? metal::mix(refracted, frosted(), metal::saturate(0.32F * record.frost / site.pixel)) : refracted;
-            const float4 edged = glass_edged(site, diffuse, sdf_aa_stroke(distance, record.rim, site.pixel));
+            const float stroke = sdf_aa_stroke(distance, metal::max(record.rim, site.pixel), site.pixel);
+            const float2 light_xy = safe_normalize(record.reflection.xy);
+            const float rim_align = metal::dot(safe_normalize(local), light_xy);
+            const float highlight_edge = stroke * (0.45F + 0.55F * metal::saturate(rim_align));
+            const float shadow_edge = stroke * (0.14F + 0.28F * metal::saturate(-rim_align));
+            const float thickness = 0.12F + 0.52F * rim * rim + (record.frost > 0.0F ? 0.16F : 0.0F);
+            const float4 edged = glass_edged(site, diffuse, highlight_edge, shadow_edge, thickness);
             const float fresnel = dielectric_fresnel(normal.z, index) * record.specular;
             return site.shown(metal::mix(site.linear(base), glass_reflected(edged, normal, record.reflection, site.linear(site.colors[2]).rgb, fresnel), coverage));
         };
@@ -87,7 +96,10 @@ struct Liquid_lens {
             const float edge = sdf_aa_stroke(contour.distance, 1.5F * site.pixel, site.pixel);
             const float glow = optical_diagonal_band(local, lens.half_size, float3(record.band, record.radius));
             const float fresnel = dielectric_fresnel(surface.normal.z, index) * record.fresnel;
-            const float4 edged = glass_edged(site, refracted, metal::saturate(edge * fresnel));
+            const float align = metal::dot(contour.slope, safe_normalize(record.reflection.xy));
+            const float grazing = metal::saturate(1.0F - surface.normal.z);
+            const float4 edged = glass_edged(
+                site, refracted, metal::saturate(edge * (0.4F + 0.6F * fresnel + 0.35F * metal::saturate(align))), edge * (0.16F + 0.34F * metal::saturate(-align)), 0.18F + 0.65F * grazing);
             const float4 band = blend_normal_premul(edged, site.linear(site.colors[1]) * metal::saturate(glow * fresnel));
             const float4 lit = glass_reflected(band, surface.normal, record.reflection, site.linear(site.colors[2]).rgb, fresnel);
             return site.shown(metal::mix(original, lit, coverage));
@@ -105,9 +117,13 @@ struct Glass_bevel {
         const float stroke = sdf_aa_stroke(contour.distance + record.width * 0.5F, record.width, at.site.pixel);
         const half4 base = at.center();
         const auto beveled = [&] {
-            const float2 facing = metal::saturate(float2(metal::dot(contour.slope, record.direction.xy), metal::dot(contour.slope, record.direction.zw)));
+            const float2 dots = float2(metal::dot(contour.slope, record.direction.xy), metal::dot(contour.slope, record.direction.zw));
+            const float lit_bevel = metal::dot(metal::saturate(dots), record.strength);
+            const float dark_bevel = metal::dot(metal::saturate(-dots), record.strength);
+            const float inner = sdf_aa_stroke(contour.distance + record.width, at.site.pixel, at.site.pixel);
             const float4 glass = blend_normal_premul(at.site.linear(base), at.site.linear(at.site.colors[0]) * fill);
-            return at.site.shown(blend_normal_premul(glass, at.site.linear(at.site.colors[1]) * metal::saturate(stroke * metal::dot(facing, record.strength))));
+            const float4 shaded = blend_normal_premul(glass, float4(0.0F, 0.0F, 0.0F, metal::saturate(stroke * dark_bevel * 0.42F + inner * 0.12F)));
+            return at.site.shown(blend_normal_premul(shaded, at.site.linear(at.site.colors[1]) * metal::saturate(stroke * lit_bevel)));
         };
         return fill > 0.0F ? beveled() : base;
     }
@@ -123,13 +139,19 @@ struct Glass_relief {
             return record.from_alpha != 0U ? float(color().a) : covered(record.field, place, color);
         };
         const float2 position = at.site.position;
-        const float2 slope = relief_slope(height, position, record.smoothness) * (record.depth / (8.0F * record.smoothness));
+        const float2 slope = relief_slope(height, position, record.smoothness) * (record.depth * 0.65F);
         const float3 normal = safe_normalize(float3(-slope, 1.0F));
         const Optical_refraction optics{packed_float3(normal), record.depth, record.index, record.dispersion, metal_optical_material_crown};
         const float4 refracted = spectral_refraction(glass_sampler(at), position, optics);
-        const float facing = metal::saturate(metal::dot(normal, safe_normalize(float3(bearing(record.bearing), 0.7F))));
-        const float shade = metal::fast::powr(facing, 6.0F) * height(position) * metal::saturate(metal::length(slope));
-        return at.site.shown(blend_normal_premul(refracted, at.site.linear(at.site.colors[0]) * shade));
+        const float3 light_dir = safe_normalize(float3(bearing(record.bearing), 0.72F));
+        const float3 half_vec = safe_normalize(light_dir + float3(0.0F, 0.0F, 1.0F));
+        const float specular = metal::fast::powr(metal::saturate(metal::dot(normal, half_vec)), 18.0F);
+        const float slope_mag = metal::saturate(metal::length(slope) * 1.4F);
+        const float fresnel = dielectric_fresnel(normal.z, record.index);
+        const float shade = (specular * 0.85F + fresnel * 0.35F) * slope_mag;
+        const float trough = metal::saturate(-metal::dot(normal.xy, light_dir.xy)) * slope_mag * 0.14F;
+        const float4 sculpted = float4(refracted.rgb * (1.0F - trough), refracted.a);
+        return at.site.shown(blend_normal_premul(sculpted, at.site.linear(at.site.colors[0]) * shade));
     }
 };
 
@@ -146,6 +168,7 @@ struct Fluted_glass {
         const float resolved = 1.0F - metal::smoothstep(1.0F / 3.0F, 1.0F / 2.0F, footprint);
         const auto tap = glass_sampler(at);
         const auto refracted = [&] {
+            const float rib_h = rib_height(phase, record.profile);
             const float slope = (rib_height(phase + footprint * 0.5F, record.profile) - rib_height(phase - footprint * 0.5F, record.profile)) / footprint;
             const float3 normal = safe_normalize(float3(-across * slope * resolved * (record.depth / record.pitch), 1.0F));
             const auto lettered = [&] {
@@ -158,9 +181,13 @@ struct Fluted_glass {
             const Optical_refraction optics{packed_float3(normal), record.depth * legibility, record.index, 0.0F, metal_optical_material_crown};
             const float2 displaced = optical_refraction_position(position, optics, record.index);
             const float2 smear = along * record.diffusion * legibility;
-            const float4 blurred = record.diffusion > 0.0F ? (2.0F * tap(displaced) + tap(displaced + smear) + tap(displaced - smear)) * 0.25F : tap(displaced);
-            const float reflectance = record.rim * dielectric_fresnel(normal.z, record.index);
-            return glass_reflected(blurred, normal, record.reflection, at.site.linear(at.site.colors[0]).rgb, reflectance);
+            const float2 cross = across * (record.diffusion * 0.25F * legibility);
+            const float4 blurred =
+                record.diffusion > 0.0F ? (2.0F * tap(displaced) + tap(displaced + smear) + tap(displaced - smear) + 0.5F * (tap(displaced + cross) + tap(displaced - cross))) * 0.2F : tap(displaced);
+            const float valley = metal::mix(0.86F, 1.0F, rib_h);
+            const float4 shaded = float4(blurred.rgb * valley, blurred.a);
+            const float reflectance = record.rim * (0.28F + 1.45F * dielectric_fresnel(normal.z, record.index));
+            return glass_reflected(shaded, normal, record.reflection, at.site.linear(at.site.colors[0]).rgb, reflectance);
         };
         const half4 base = at.center();
         const auto glass = [&] {

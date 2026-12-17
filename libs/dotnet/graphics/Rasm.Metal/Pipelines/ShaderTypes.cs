@@ -232,6 +232,18 @@ public static class ShaderTypes {
             };
     }
 
+    extension(EdgeSource value) {
+        internal Level_channel_code Code
+            => value switch {
+                EdgeSource.Luma => Level_channel_code.luma,
+                EdgeSource.Color => Level_channel_code.color,
+                EdgeSource.Hue => Level_channel_code.hue,
+                EdgeSource.Saturation => Level_channel_code.saturation,
+                EdgeSource.Value => Level_channel_code.value,
+                EdgeSource.Alpha => Level_channel_code.alpha,
+            };
+    }
+
     // --- [RECORDS]
 
     extension(HashSeed seed) {

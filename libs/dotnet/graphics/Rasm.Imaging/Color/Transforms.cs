@@ -153,6 +153,7 @@ public sealed partial class FrameStatistic {
     public const float Floor = 1e-5f;
 
     public static readonly FrameStatistic White = new(quantile: Some(0.99995f), logarithmic: false, perChannel: false);
+    public static readonly FrameStatistic Maximum = new(quantile: Some(1f), logarithmic: false, perChannel: false);
     public static readonly FrameStatistic LogMean = new(quantile: None, logarithmic: true, perChannel: false);
     public static readonly FrameStatistic LogMaximum = new(quantile: Some(1f), logarithmic: true, perChannel: false);
     public static readonly FrameStatistic LogMinimum = new(quantile: Some(0f), logarithmic: true, perChannel: false);

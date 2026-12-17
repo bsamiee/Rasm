@@ -20,7 +20,9 @@ public enum UpscaleColorMode {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record DenoiseFilter {
-    public sealed record Beauty(Option<DenoiseGuides> Guides) : DenoiseFilter;
+    public sealed record Beauty(Option<DenoiseGuides> Guides) : DenoiseFilter {
+        public float InputScale { get; init; }
+    }
     public sealed record Lightmap(bool Directional) : DenoiseFilter;
     public sealed record Albedo : DenoiseFilter;
     public sealed record Normal : DenoiseFilter;

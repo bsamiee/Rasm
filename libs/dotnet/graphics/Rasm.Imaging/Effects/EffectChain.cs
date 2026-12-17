@@ -133,7 +133,7 @@ public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, Pix
         Seq<Effect> all = All;
         return IndexOf(all, held => held.Id == effect).ToFin(Fault.Of(ImagingReason.Missing, effect)).Bind(index => {
             Seq<Effect> remaining = (all.Take(index) + all.Skip(index + 1)).Strict();
-            return IndexOf(Steps, step => step.Effect.Id == effect).Match<Fin<EffectGraph>>(
+            return IndexOf(Steps, step => step.Effect.Id == effect).Match(
                 Some: at => Stepped(Prefix(Steps.Take(at).Strict(), remaining), all.Skip(index + 1)),
                 None: () => this with { Chain = remaining });
         });

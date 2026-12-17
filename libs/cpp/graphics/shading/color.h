@@ -86,6 +86,12 @@ static inline auto soft_knee(const float level, const float threshold, const flo
     return metal::max(level - threshold, 0.0F) + (knee > 0.0F ? 0.25F * rise * (rise / knee) : 0.0F);
 }
 
+static inline auto bright_light(const float3 color, const float threshold, const float knee) -> float3 {
+    const float peak = metal::max3(color.r, color.g, color.b);
+    const float passed = soft_knee(peak, threshold, metal::min(knee, threshold));
+    return peak > 0.0F && passed > 0.0F ? color * (metal::isinf(peak) ? 1.0F : passed / peak) : float3(0.0F);
+}
+
 // --- [TRANSFER]
 
 static inline auto srgb_encoded(const float3 linear) -> float3 {

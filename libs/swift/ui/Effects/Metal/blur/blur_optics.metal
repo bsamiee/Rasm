@@ -225,21 +225,21 @@ struct Diffraction {
     auto operator()(const Layer_site at) const -> half4 {
         const auto sample = linear_taps(at, shader_blur_edge_transparent);
         const device float4* const profile = at.site.items<float4>();
+        const float4 center = sample(at.site.position, 1.0F)[0];
+        const float3 direct = bright_light(center.rgb, record.threshold * center.a, 0.0F);
         const auto gather = [=](const auto& self, const uint ray, const uint index, const float3 sum) -> float3 {
             const float4 energy = profile[index];
             const float2 axis = profile[record.taps + ray].xy;
             const float4 light = sample(at.site.position + energy.w * axis, 1.0F)[0];
-            const float level = rec709_luma(light.rgb);
-            const float3 exposed = light.rgb * safe_div(metal::max(level - record.threshold * light.a, 0.0F), level, 0.0F);
-            const float3 next = metal::fma(exposed, energy.rgb, sum);
+            const float3 exposed = bright_light(light.rgb, record.threshold * light.a, 0.0F);
+            const float3 next = metal::fma(exposed - direct, energy.rgb, sum);
             const uint tap = index + 1U;
             const uint spoke = ray + uint(tap == record.taps);
             return spoke < record.rays ? self(self, spoke, tap == record.taps ? 0U : tap, next) : next;
         };
         const auto starred = [&] {
-            const float4 center = sample(at.site.position, 1.0F)[0];
             const float3 halo = gather(gather, 0U, 0U, float3(0.0F));
-            return displayed(at, float4(center.rgb + halo * center.a, center.a));
+            return displayed(at, float4(center.a > 0.0F ? center.rgb + halo : float3(0.0F), center.a));
         };
         return record.taps > 0U ? starred() : at.center();
     }

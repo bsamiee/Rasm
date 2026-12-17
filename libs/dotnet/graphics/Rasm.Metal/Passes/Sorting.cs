@@ -1,4 +1,6 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using Metal;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging;
@@ -145,19 +147,34 @@ internal sealed record OccupiedMeans(int Count) : GraphPass {
 
 internal static class Sorting {
     internal static IO<Unit> Sorted(CommandScope scope, SortOrder order, MPSImage input, MPSImage destination)
-        => input.Colored.Bind(extent => order switch {
-            SortOrder.Spans spans => (
-                from keys in scope.Scratch(extent)
-                from _ in scope.Dispatch(
-                    Parameters.Of(new Spans_parameters {
-                        axis = spans.Metric.Axis, style = spans.Style.Parameters, luminance = spans.Working.Luminance,
-                        low = spans.Low, high = spans.High, @descending = spans.Direction.Descending.Flag,
-                        jitter = spans.Jitter, seed = new metal_seed_parameters { seed = spans.Seed },
-                    }).Called(ShaderCalls.Named(spans)),
-                    keys, [input])
-                from sorted in scope.Execute(new SpanSort(extent), [input, keys], [destination])
-                select sorted).Bracket(),
-            SortOrder.Keyed keyed => scope.Execute(new ChannelSort(extent, keyed.Channel, keyed.Descending), [input], [destination]),
+        => input.Colored.Bind(extent => {
+            int count = int.Max(2, (int)BitOperations.RoundUpToPowerOf2((uint)extent.Width));
+            nuint storage = (nuint)(count * Unsafe.SizeOf<ulong>());
+            IMTLDevice device = scope.Encoder.Device;
+            IO<Unit> Rows(int channel, MPSImage keys, GraphPass graph, Seq<MPSImage> feeds)
+                => storage <= device.MaxThreadgroupMemoryLength
+                    ? scope.Dispatch(Parameters.Of(channel).Called("sort_rows") with {
+                        Tile = Some(new MTLSize(nint.Min(device.MaxThreadsPerThreadgroup.Width, count / 2), 1, 1)),
+                        Block = (extent.Width, 1),
+                        ThreadgroupMemory = Some(storage),
+                    }, destination, [input, keys])
+                    : scope.Execute(graph, feeds, [destination]);
+
+            return order switch {
+                SortOrder.Spans spans => (
+                    from keys in scope.Scratch(extent)
+                    from _ in scope.Dispatch(
+                        Parameters.Of(new Spans_parameters {
+                            axis = spans.Metric.Axis, style = spans.Style.Parameters, luminance = spans.Working.Luminance,
+                            low = spans.Low, high = spans.High, @descending = spans.Direction.Descending.Flag,
+                            jitter = spans.Jitter, seed = new metal_seed_parameters { seed = spans.Seed },
+                        }).Called(ShaderCalls.Named(spans)),
+                        keys, [input])
+                    from sorted in Rows(0, keys, new SpanSort(extent), [input, keys])
+                    select sorted).Bracket(),
+                SortOrder.Keyed keyed => Rows(keyed.Descending ? -1 - keyed.Channel : 1 + keyed.Channel,
+                    input, new ChannelSort(extent, keyed.Channel, keyed.Descending), [input]),
+            };
         });
 
     internal static IO<Unit> Ranked(CommandScope scope, Seq<float> ranks, PixelExtent extent, MPSImage levels, MPSImage destination)

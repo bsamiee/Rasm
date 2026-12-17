@@ -138,10 +138,12 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void warped(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> input [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> input [[texture(1)]],
     const device uchar* const buffer [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]],
     const uint2 within [[thread_position_in_grid]]) {
+    constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+    constexpr metal::sampler linear_mirror(metal::coord::normalized, metal::filter::linear, metal::address::mirrored_repeat);
     const Warped_parameters parameters = *reinterpret_cast<const device Warped_parameters*>(buffer);
     const uint2 position = grid_position(within, origin);
     const float2 pixel = float2(position) + 0.5F;
@@ -152,21 +154,27 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
         const float4 gains = float4(parameters_of<Warp_sample_parameters>(record).gains);
         const device uchar* const first = payload_after<Warp_sample_parameters>(record);
         const auto covered = [&](const float3 at, const Map_parameters map, const device uchar* const last) -> float4 {
+            const bool linear = map.sampling == metal_sampling_code_linear && map.across == map.down;
+            const auto read_input = [&](const float2 point) __attribute__((always_inline)) {
+                const bool hardware = linear && metal::all(metal::isfinite(point));
+                return hardware && map.across == metal_wrap_mode_code_clamp    ? input.sample(linear_clamp, point)
+                       : hardware && map.across == metal_wrap_mode_code_mirror ? input.sample(linear_mirror, point / source)
+                                                                               : sampled_associated(input, point, map.sampling, map.reach, map.across, map.down);
+            };
             const auto read = [&](const metal_table_texture texture, const float2 point)
                                   __attribute__((always_inline)) { return sampled_associated(texture, point, map.sampling, map.reach, map.across, map.down); };
-            const auto sample = [&] { return at.z > 0.0F ? at.z * read(input, at.xy) : float4(0.0F); };
+            const auto sample = [&] { return at.z > 0.0F ? at.z * read_input(at.xy) : float4(0.0F); };
             const auto polar = [&] {
                 const Polar_map_parameters projection = parameters_of<Polar_map_parameters>(last);
-                const auto tap = [&](const float2 point) __attribute__((always_inline)) { return read(input, point); };
-                return projection.inverse != 0U && share > 0.0F && at.z > 0.0F ? at.z * polar_sample(at.xy, source.x, projection.feather * share, tap) : sample();
+                return projection.inverse != 0U && share > 0.0F && at.z > 0.0F ? at.z * polar_sample(at.xy, source.x, projection.feather * share, read_input) : sample();
             };
             const auto glass = [&] {
                 const Gradient_map_parameters surface = parameters_of<Gradient_map_parameters>(last);
                 const float2 still = pixel * (source / destination);
-                const auto clear = [&] { return metal::all(source == destination) ? input.read(position) : read(input, still); };
+                const auto clear = [&] { return metal::all(source == destination) ? input.read(position) : read_input(still); };
                 const auto refracted = [&](const float2 point) __attribute__((always_inline)) {
                     const float4 light = read(surface.light, point);
-                    return share >= 1.0F ? light : metal::mix(read(input, point), light, metal::saturate(share));
+                    return share >= 1.0F ? light : metal::mix(read_input(point), light, metal::saturate(share));
                 };
                 const auto dispersed = [&] {
                     const float4 green = refracted(at.xy);
@@ -190,7 +198,18 @@ inline auto mapped(const device uchar* const first, const device uchar* const en
                 return sample();
             }
         };
-        const auto contribution = [&] { return mapped(first, next_record(record), pixel, destination, source, share, covered); };
+        const auto contribution = [&] {
+            const device uchar* const end = next_record(record);
+            const auto planar = [&] {
+                const float3 point = planar_point(transform(parameters_of<Planar_map_parameters>(first).homography), pixel);
+                return point.z > 0.0F && present(point) ? input.sample(linear_mirror, point.xy / source) : float4(0.0F);
+            };
+            const auto mirrored = [&] {
+                const Map_parameters map = parameters_of<Map_parameters>(first);
+                return map.kind == coordinate_map_code_planar && map.sampling == metal_sampling_code_linear && map.across == metal_wrap_mode_code_mirror && map.down == map.across;
+            };
+            return share == 1.0F && first < end && next_record(first) == end && mirrored() ? planar() : mapped(first, end, pixel, destination, source, share, covered);
+        };
         return metal::float2x4(metal::any(gains != 0.0F) ? metal::select(float4(0.0F), gains * contribution(), gains != 0.0F) : float4(0.0F), gains);
     };
     const auto gathered = [&](const auto& self, const metal::float2x4 sums, const device uchar* const record, const uint index) -> float4 {

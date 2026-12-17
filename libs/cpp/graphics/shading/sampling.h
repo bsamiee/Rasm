@@ -24,6 +24,27 @@ static inline auto texture_extent(const Texture texture) -> uint2 {
 
 static inline auto coordinate_remainder(const float point, const float period) -> float { return metal::abs(point) < period ? point : metal::fmod(point, period); }
 
+static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sample> image, const float2 uv) -> float4 {
+    constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+    const float2 extent = float2(texture_extent(image));
+    const float2 grid = uv * extent - 0.5F;
+    const float2 whole = metal::floor(grid);
+    const float2 share = grid - whole;
+    const float2 rest = 1.0F - share;
+    const float2 a = rest * rest * rest;
+    const float2 b = 4.0F + share * share * (3.0F * share - 6.0F);
+    const float2 c = 4.0F + rest * rest * (3.0F * rest - 6.0F);
+    const float2 d = share * share * share;
+    const float2 near = a + b;
+    const float2 far = c + d;
+    const float2 first = whole - 0.5F + b / near;
+    const float2 last = whole + 1.5F + d / far;
+    const float2 g0 = near * (1.0F / 6.0F);
+    const float2 g1 = far * (1.0F / 6.0F);
+    return g0.y * (g0.x * image.sample(linear, first) + g1.x * image.sample(linear, float2(last.x, first.y)))
+           + g1.y * (g0.x * image.sample(linear, float2(first.x, last.y)) + g1.x * image.sample(linear, last));
+}
+
 static inline auto folded(const metal_wrap_mode_code wrap, const float point, const float size, const float offset) -> float2 {
 #pragma METAL fp math_mode(safe)
     const auto cycled = [&](const bool mirror) {

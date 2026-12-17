@@ -212,7 +212,9 @@ public sealed record GlyphCells(
     ];
 
     public static GlyphCells Default { get; } =
-        new(" .:-=+*#%@", ShortSideLength.Create(1f / 29f), GlyphColoring.Input, Css.White, new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.65d), 1f, 0f, 0);
+        new(" .:-=+*#%@", ShortSideLength.Create(1f / 29f), GlyphColoring.Input, Css.White, new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.65d), 1f, 0f, 0) {
+            Aspect = Some(Factor.Unit),
+        };
 
     [Description("PostScript name of an installed font face. Leave unset for the host's monospaced font")]
     public Option<string> Font { get; init; }

@@ -5,6 +5,7 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Warping;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
@@ -19,19 +20,32 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
     public DenoisePasses Guides { get; init; } = DenoisePasses.AlbedoNormal;
     public GuidePrefilter Prefilter { get; init; } = GuidePrefilter.Accurate;
 
-    public static Denoise Default { get; } = new();
+    [Description("Largest image to filter before restoring fine detail. Leave unset to denoise at native resolution")]
+    public Option<PixelExtent> Resolution { get; init; }
+
+    public static Denoise Default { get; } = new(DenoiseQuality.Fast) {
+        Prefilter = GuidePrefilter.Fast,
+        Resolution = PixelExtent.Validated(PixelExtent.Reference.Width / 6, PixelExtent.Reference.Height / 6).ThrowIfFail(),
+    };
 
     public EffectNeeds Needs => new() { Guides = Guides.Roles };
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => (context.Rendering, context.Guides.Intersect(Guides.Roles)) switch {
-            (true, _) => Option<EffectResult>.None,
-            (false, var found) => Some<EffectResult>(new PixelPass.Denoised(
-                input,
-                new DenoiseFilter.Beauty(found.Find(GuideRole.Albedo)
-                    .Map(albedo => Prefilter.Cleaned(new DenoiseGuides(albedo, found.Find(GuideRole.Normal), Clean: false), Quality))),
-                Quality)),
-        };
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+        PixelExtent size = Resolution.Map(context.Extent.Fitted).IfNone(context.Extent);
+        PixelPass Scaled(PixelPass plane) => size == context.Extent ? plane : new PixelPass.Filtered(plane, new ImageFilter.Scale(size, Sampling.Linear));
+        PixelPass Filtered() {
+            PixelPass source = Scaled(input);
+            HashMap<GuideRole, PixelPass> found = context.Guides.Intersect(Guides.Roles);
+            Option<DenoiseGuides> guides = found.Find(GuideRole.Albedo).Map(albedo =>
+                Prefilter.Cleaned(new DenoiseGuides(Scaled(albedo), found.Find(GuideRole.Normal).Map(Scaled), Clean: false), Quality));
+            PixelPass filtered = new PixelPass.Denoised(source, new DenoiseFilter.Beauty(guides) {
+                InputScale = size == context.Extent ? 0f : float.Exp2((float)-context.Exposure),
+            }, Quality);
+            return size == context.Extent ? filtered : new PixelPass.Filtered(input, new ImageFilter.Residual(source, filtered));
+        }
+
+        return context.Rendering ? Option<EffectResult>.None : Some<EffectResult>(Filtered());
+    }
 }
 
 [SmartEnum<string>]
@@ -99,16 +113,16 @@ public sealed record Sharpen(float Sharpness = 0.5f) : IEffect<Sharpen>, IDomain
 
 public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
     public static Seq<DomainRule<Painterly>> Domains { get; } = [
-        DomainRule.Of(static (Painterly state) => state.Size.Value, static _ => Scale.Free with { Usual = Some((0.002d, 0.025d)) }),
+        DomainRule.Of(static (Painterly state) => state.Size.Value, static _ => Scale.Free with { Usual = Some((0.004d, 0.035d)) }),
     ];
 
     public sealed record Classic : Painterly;
 
     public sealed record Anisotropic(float Sharpness = 8f, float Eccentricity = 1f) : Painterly {
-        public ShortSideLength Uniformity { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
+        public ShortSideLength Uniformity { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(10d));
     }
 
-    public Varying<ShortSideLength> Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(6d));
+    public Varying<ShortSideLength> Size { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(14d));
 
     [Description("Share of the original edge kept between strokes")]
     [Range(0d, 1d)]
@@ -121,9 +135,15 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
     [Range(0d, 1d)]
     public float CanvasRelief { get; init; }
 
-    public ShortSideLength CanvasPitch { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(4d));
+    public ShortSideLength CanvasPitch { get; init; } = ShortSideLength.Create(PixelExtent.Reference.Share(8d));
 
     public static Painterly Default { get; } = new Anisotropic();
+
+    public static Seq<EffectLook<Painterly>> Looks { get; } = [
+        new(nameof(Anisotropic), Default),
+        new(nameof(Classic), new Classic()),
+        new("Canvas", Default with { StrokeHold = 0.25f, CanvasRelief = 0.12f }),
+    ];
 
     public EffectNeeds Needs => (float)Size.Value is 0f ? EffectNeeds.None : Size.Needs;
 
@@ -215,7 +235,7 @@ public sealed record GeometryOutline(float Step = 0.05f, float Alignment = 0f) :
 
     public Angle CreaseAngle { get; init; } = Angle.FromDegrees(45.6m);
     public ContourStroke Outer { get; init; } = ContourStroke.Default;
-    public ContourStroke Inner { get; init; } = ContourStroke.Default with { Width = ShortSideLength.Create(PixelExtent.Reference.Share(1.5d)) };
+    public ContourStroke Inner { get; init; } = ContourStroke.Default with { Width = ShortSideLength.Create(PixelExtent.Reference.Share(1.8d)) };
     public Option<LineClass> Silhouette { get; init; } = LineClass.Outer;
     public Option<LineClass> Crease { get; init; } = LineClass.Inner;
     public Option<LineClass> Object { get; init; } = LineClass.Outer;

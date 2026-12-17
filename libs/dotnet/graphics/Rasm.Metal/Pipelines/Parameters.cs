@@ -5,6 +5,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Metal;
+using MetalPerformanceShaders;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using TinyEXR;
@@ -13,7 +14,7 @@ namespace Rasm.Metal.Pipelines;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly union TextureBinding(PixelPass, TextureBinding.Texels, Lut3D, Lut1D) {
+internal readonly union TextureBinding(PixelPass, MPSImage, TextureBinding.Texels, Lut3D, Lut1D) {
     public sealed record Texels(ImmutableArray<Vector4> Values, int Width);
 }
 
@@ -75,15 +76,19 @@ internal sealed record Parameters(ImmutableArray<byte> Bytes, Seq<Binding> Bindi
     private static Seq<(Seq<FieldInfo> Path, int Shift)> Within(Type type)
         => type switch {
             _ when type == typeof(metal_table_texture) => [([], 0)], { IsPrimitive: true } or { IsEnum: true } => [],
-            _ when type.GetCustomAttribute<InlineArrayAttribute>() is { Length: var length } && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is [var element] =>
-                toSeq(Range(0, length)).Bind(index => Within(element.FieldType).Map(slot => (element.Cons(slot.Path), slot.Shift + index * RuntimeHelpers.SizeOf(element.FieldType.TypeHandle)))),
-            _ => toSeq(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)).Bind(static field => Within(field.FieldType).Map(slot => (field.Cons(slot.Path), slot.Shift))),
+            _ when type.GetCustomAttribute<InlineArrayAttribute>() is { Length: var length }
+                && type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic) is [var element] =>
+                toSeq(Range(0, length)).Bind(index => Within(element.FieldType).Map(slot => (element.Cons(slot.Path),
+                    slot.Shift + index * RuntimeHelpers.SizeOf(element.FieldType.TypeHandle)))),
+            _ => toSeq(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)).Bind(static field => Within(field.FieldType)
+                .Map(slot => (field.Cons(slot.Path), slot.Shift))),
         };
 }
 
 internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
     internal long WorkUnits { get; init; } = 1L;
     internal Option<MTLSize> Tile { get; init; }
-    internal Option<int> Wavefront { get; init; }
+    internal Option<nuint> ThreadgroupMemory { get; init; }
+    internal (int Width, int Height) Block { get; init; } = (1, 1);
     internal bool Vertical { get; init; }
 }

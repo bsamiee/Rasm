@@ -25,7 +25,7 @@ public sealed partial class MapReading {
         Gamut working, float exposure, Sampling sampling, WrapMode wrap) {
         PixelPass plane = map.Match(Some: image => {
             PixelPass pixels = this == Offsets ? PixelPass.Of(image) : PixelPass.Of(image, new ColorEncoding(working, new Transfer.Linear()));
-            return tile.Filter(static length => (float)length > 0f).Match<PixelPass>(
+            return tile.Filter(static length => (float)length > 0f).Match(
                 Some: length => new PixelPass.Generated(extent, new ProceduralField.Tiled(
                     pixels, Matrix3x2.CreateScale((float)(image.Extent.Height / length.Pixels(extent))), None)),
                 None: () => image.Extent == extent ? pixels : new PixelPass.Filtered(pixels, new ImageFilter.Scale(extent, Sampling.Linear)));

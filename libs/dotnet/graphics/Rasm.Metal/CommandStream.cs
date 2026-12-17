@@ -209,19 +209,6 @@ internal sealed class CommandStream : MPSCommandBuffer {
                 MTLRegion.Create2D(column * wide, row * tall, nint.Min(wide, (nint)width - column * wide), nint.Min(tall, (nint)height - row * tall))));
     }
 
-    internal static Fin<Seq<(metal_step_window Steps, long WorkUnits)>> Windows(nuint width, nuint height, int lag, long workUnits) {
-        (long wide, long tall) = ((long)width, (long)height);
-        long step = long.Min(tall, (wide + lag - 1) / lag) * long.Max(workUnits, 1L);
-        long span = (WatchdogBudget - wide * tall) / step;
-        long steps = wide + lag * (tall - 1);
-        return span < 1L
-            ? Fault.Of(MetalReason.Timeout, (workUnits, lag, wide, tall))
-            : toSeq(Range(0, (int)((steps + span - 1) / span))).Map(window => {
-                (long start, long end) = (window * span, long.Min(steps, (window + 1) * span));
-                return (new metal_step_window { start = (uint)start, end = (uint)end }, step * (end - start) + (start is 0L ? wide * tall : 0L));
-            });
-    }
-
     internal IO<Unit> Joined()
         => _committed.Count is 0 && _completions.Count is 0 ? IO.pure(unit)
             : IO.liftAsync(() => Task.WhenAll(_committed.Select(static segment => segment.CompletionAsync())))

@@ -24,14 +24,34 @@ static inline auto veiled(const half4 base, const float3 color, const float opac
 
 // --- [BACKDROPS]
 
+constexpr constant float starfield_coverage_margin = 0.125F;
+
+template <bool Sampled>
 struct Starfield {
     shader_starfield record;
+
+    template <typename Tint>
+    auto sample_sky(const Layer_site at, const metal_star_parameters stars, const float2 point, const float side, const Tint tint, const metal::false_type) const -> float4 {
+        const Site site = at.site;
+        const auto read = scatter_reader(record.stars, at.place(), [&](const float2 position) { return at.clamped(position); });
+        const float3 light = star_light(stars, point, site.pixel / side, read, tint);
+        const float density_cover = record.nebula > 0.0F || record.dust > 0.0F ? covered(record.stars.density, at.place(), [&] { return at.center(); }) : 0.0F;
+        return float4(light, density_cover);
+    }
+
+    template <typename Tint>
+    auto sample_sky(const Layer_site at, const metal_star_parameters stars, const float2 point, const float side, const Tint tint, const metal::true_type) const -> float4 {
+        const Site site = at.site;
+        const Sampled_scatter_reader cached{site.image, site.extent(), side, starfield_coverage_margin};
+        const float3 light = star_light(stars, point, site.pixel / side, cached, tint);
+        const float density_cover = record.nebula > 0.0F || record.dust > 0.0F ? cached.sample(point).x : 0.0F;
+        return float4(light, density_cover);
+    }
 
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at.site;
         const float side = metal::min(site.extent().x, site.extent().y);
         const float2 point = site.centered() / side;
-        const auto read = scatter_reader(record.stars, at.place(), [&](const float2 position) { return at.clamped(position); });
         const metal_star_parameters stars{record.stars.elements, packed_float2(record.streak), record.flight, record.halo, record.spikes, record.points, record.twinkle, record.rate};
         const float3 cool = site.linear(site.colors[0U]).rgb;
         const float3 warm = site.linear(site.colors[1U]).rgb;
@@ -39,63 +59,108 @@ struct Starfield {
             const float share = draw < record.warm ? 0.5F * (1.0F + safe_div(draw, record.warm)) : 0.5F * safe_div(draw - record.warm, 1.0F - record.warm);
             return metal::mix(cool, warm, share);
         };
-        const float3 light = star_light(stars, point, site.pixel / side, read, tint);
+        const float4 sampled = sample_sky(at, stars, point, side, tint, metal::bool_constant<Sampled>{});
         const auto sky = [&] {
             const auto cloud = [&](const uint lane) { return noise_sample(record.clouds, float4(point, 0.0F, 0.0F), branch(seeded(stars.elements.seed), lane)).value; };
-            const float body = varied(1.0F, stars.elements.density.least, covered(record.stars.density, at.place(), [&] { return at.center(); }));
+            const float body = varied(1.0F, stars.elements.density.least, sampled.w);
             const float glow = record.nebula > 0.0F && record.density > 0.0F ? smootherstep(1.0F - record.density, 1.0F, cloud(3U)) * record.nebula * body * body : 0.0F;
             const float depth = record.dust > 0.0F ? record.dust * body * metal::smoothstep(0.42F, 0.68F, cloud(4U)) : 0.0F;
-            return (light + site.linear(site.colors[2U]).rgb * glow) * metal::fast::exp(-depth * float3(0.8F, 1.0F, 1.3F));
+            return (sampled.rgb + site.linear(site.colors[2U]).rgb * glow) * metal::fast::exp(-depth * float3(0.8F, 1.0F, 1.3F));
         };
         const float4 source = site.linear(at.center());
-        return site.shown(float4(source.rgb + source.a * (record.nebula > 0.0F || record.dust > 0.0F ? sky() : light), source.a));
+        return site.shown(float4(source.rgb + source.a * (record.nebula > 0.0F || record.dust > 0.0F ? sky() : sampled.rgb), source.a));
     }
 };
 
-constant bool sampled_noise [[function_constant(0)]];
+[[kernel]] void starfield_coverage(metal::texture2d<half, metal::access::write> output [[texture(0)]],
+    metal::texture2d<half, metal::access::read> source [[texture(1)]],
+    constant shader_effect_frame& frame [[buffer(0)]],
+    constant shader_starfield& record [[buffer(1)]],
+    const uint2 pixel [[thread_position_in_grid]]) {
+    const float2 out_extent(output.get_width(), output.get_height());
+    const float2 src_extent(source.get_width(), source.get_height());
+    const float2 map_uv = (float2(pixel) + 0.5F) / out_extent;
+    const float2 uv = map_uv * (1.0F + 2.0F * starfield_coverage_margin) - starfield_coverage_margin;
+    const float4 bounds(0.0F, 0.0F, src_extent * frame.pixel);
+    const Coverage_place place{bounds, uv * bounds.zw, frame.pixel, frame.encoding, {}};
+    const auto color = [&] {
+        const uint2 texel = uint2(metal::clamp(metal::floor(uv * src_extent), float2(0.0F), src_extent - 1.0F));
+        return source.read(texel);
+    };
+    const float density = record.stars.elements.density.least == 1.0F ? 1.0F : covered(record.stars.density, place, color);
+    const float size = record.stars.elements.size.least == 1.0F ? 1.0F : covered(record.stars.size, place, color);
+    const float gain = record.stars.elements.gain.least == 1.0F ? 1.0F : covered(record.stars.gain, place, color);
+    output.write(half4(half(density), half(size), half(gain), 1.0H), pixel);
+}
 
+template <bool Sampled>
 struct Noise_field {
     shader_noise_field record;
 
-    auto point(const float2 uv, const float2 extent) const -> float2 { return (uv - record.center) * extent / metal::min(extent.x, extent.y); }
+    auto point(const float2 uv, const float2 extent) const -> float2 { return (uv - record.center) * extent / metal::min(extent.x, extent.y) * float2(1.0F, -1.0F); }
 
     template <typename Ramp>
     auto light(const float2 position, const float2 extent, const Ramp ramp) const -> float4 {
         const float2 orthogonal(-record.axis.y, record.axis.x);
+        const bool mist = record.depth > 0.0F;
+        const auto noise = record.source;
         const Noise_layer field{
-            .noise = record.source,
+            .noise = noise,
+            .warp_basis =
+                {.scale_x = noise.scale_x,
+                    .scale_y = noise.scale_y,
+                    .drift_x = noise.drift_x,
+                    .drift_y = noise.drift_y,
+                    .evolution = noise.evolution,
+                    .octaves = {2.0F, 0.5F, 2.0F},
+                    .dimensions = noise.dimensions,
+                    .basis = noise.basis,
+                    .perlin = noise.perlin},
             .frame = {{packed_float2(record.axis.x, orthogonal.x), packed_float2(record.axis.y, orthogonal.y), packed_float2(0.0F)}},
             .seed = record.seed,
-            .has_extinction = uint(record.depth > 0.0F),
+            .warp = mist ? 0.05F : 0.0F,
+            .has_extinction = uint(mist),
             .extinction = record.depth,
-            .contrast = record.contrast
+            .contrast = record.contrast,
+            .lighting = packed_float2(-noise.scale_x, noise.scale_y) * metal::rsqrt(2.0F),
+            .shadow = mist ? 0.32F : 0.0F,
+            .bank = mist ? 0.62F : 0.0F
         };
         const auto glow = [](const float4 color) { return color.rgb; };
         const auto read = [](const metal_varying_parameters number, const float2) { return number.value; };
         return noise_light(field, position, extent, ramp, glow, read);
     }
 
-    auto operator()(const Site at) const -> half4 {
+    template <typename Ramp>
+    auto shade(const Site at, const float2 position, const Ramp ramp, const metal::false_type) const -> float4 {
+        return light(position, at.extent(), ramp);
+    }
+
+    template <typename Ramp>
+    auto shade(const Site at, const float2, const Ramp ramp, const metal::true_type) const -> float4 {
         constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        return premultiply(ramp(float(at.image.sample(linear, at.uv()).x)));
+    }
+
+    auto operator()(const Site at) const -> half4 {
         const float2 position = point(at.uv(), at.extent());
         const float region = covered(record.coverage, at.place(), [&] { return at.center(); });
         const float focus = record.falloff > 0.0F ? metal::fast::exp(-record.falloff * metal::length_squared(position)) : 1.0F;
         const auto ramp = [&](const float value) {
             const float level = metal::saturate(value);
             const float stop = level * focus * float(record.colors - 1U);
-            const float4 low = at.linear(at.colors[uint(stop)]);
-            const float4 high = at.linear(at.colors[uint(metal::ceil(stop))]);
-            const float4 color = record.depth > 0.0F ? low * level : metal::mix(low, high, metal::fract(stop));
-            return unpremultiply(color * region);
+            const float4 low = unpremultiply(at.linear(at.colors[uint(stop)]));
+            const float4 high = unpremultiply(at.linear(at.colors[uint(metal::ceil(stop))]));
+            const float4 color = record.depth > 0.0F ? float4(low.rgb, low.a * metal::smoothstep(0.28F, 0.88F, level)) : metal::mix(low, high, metal::fract(stop));
+            return float4(color.rgb, color.a * region);
         };
-        const bool sampled = is_function_constant_defined(sampled_noise) && sampled_noise;
-        const float4 layer = sampled ? premultiply(ramp(float(at.image.sample(linear, at.uv()).x))) : light(position, at.extent(), ramp);
+        const float4 layer = shade(at, position, ramp, metal::bool_constant<Sampled>{});
         return record.opacity > 0.0F && layer.a > 0.0F ? at.shown(blend_normal_premul(at.linear(at.color), layer * record.opacity)) : at.color;
     }
 };
 
 [[kernel]] void noise_exposure(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_noise_field& record [[buffer(0)]], const uint2 pixel [[thread_position_in_grid]]) {
-    const Noise_field field{record};
+    const Noise_field<false> field{record};
     const float2 extent(output.get_width(), output.get_height());
     const float2 position = field.point((float2(pixel) + 0.5F) / extent, extent);
     output.write(field.light(position, extent, [](const float signal) { return float4(signal, 0.0F, 0.0F, 1.0F); }), pixel);
@@ -168,32 +233,32 @@ struct Lightning {
     auto field(const float2 point, const float pixel) const -> Field_sample {
         const Bolt_path path = record.path;
         const float length = 2.0F * path.length;
-        constexpr int channel = 1 << bolt_limit_levels;
-        constexpr int fork = 1 << bolt_limit_forks;
         const float support = record.support + 0.5F * pixel;
         const Field_sample trunk = segments<bolt_limit_levels>(
-            point, float2(0.0F, path.length), float2(0.0F, -1.0F), length, support, [&](const int index) { return bolt_channel(path, index); }, [&](const int) { return 0.5F * path.thickness; });
+            point,
+            float2(0.0F, path.length),
+            float2(0.0F, -1.0F),
+            length,
+            support,
+            [&](const int index) { return bolt_channel(path, index); },
+            [&](const int index) { return bolt_trunk_radius(path, index); });
         const auto forked = [&](const int index) {
-            const Bolt_fork branch = bolt_fork(path, index);
-            const float start_y = path.length - float(branch.anchor) * length / float(channel);
+            const Bolt_subfork branch = bolt_subfork(path, index);
             const auto trace = [&] {
-                const float2 start = bolt_channel(path, branch.anchor);
                 return segments<bolt_limit_forks>(
                     point,
-                    start,
+                    branch.start,
                     branch.direction,
                     branch.reach,
                     support,
-                    [&](const int node) { return bolt_vertex<bolt_limit_forks>(path, int2(node, index), start, branch.direction, branch.reach); },
-                    [&](const int node) { return 0.5F * path.taper * path.thickness * (1.0F - float(node) / float(fork)); });
+                    [&](const int node) { return bolt_vertex<bolt_limit_forks>(path, int2(node, index), branch.start, branch.direction, branch.reach); },
+                    [&](const int node) { return bolt_branch_radius(path, branch.scale, node); });
             };
             const float sway = path.displacement * float(metal::min(int(bolt_limit_forks), path.depth));
-            return metal::abs(point.y - start_y) <= branch.reach * (1.0F + sway) + support ? trace() : field_empty();
+            return branch.active && metal::abs(point.y - branch.start.y) <= branch.reach * (1.0F + sway) + support ? trace() : field_empty();
         };
-        const uint seed = seeded(path.seed);
         const auto branches = [&](const auto& self, const uint index, const Field_sample held) __attribute__((always_inline)) -> float2 {
-            const auto joined = [&]() __attribute__((always_inline)) { return unit_draws(int4(int(index), 0, 0, 3), seed).x < path.chance ? field_union(held, forked(int(index)), 0.0F) : held; };
-            return index <= record.branches ? self(self, index + 1U, joined()) : float2(held.distance, held.width);
+            return index <= record.branches ? self(self, index + 1U, field_union(held, forked(int(index)), 0.0F)) : float2(held.distance, held.width);
         };
         const float2 result = path.taper > 0.0F && path.chance > 0.0F && length > 0.0F ? branches(branches, 1U, trunk) : float2(trunk.distance, trunk.width);
         return {result.x, result.y};
@@ -205,8 +270,10 @@ struct Lightning {
             return edge * bolt_halo(found.distance, found.width, record.glow_reach, record.glow_gain, record.falloff);
         };
         const float glow = record.glow_reach > 0.0F && found.width > 0.0F && found.distance < record.support ? halo() : 0.0F;
+        const float sheath =
+            record.glow_reach > 0.0F && found.width > 0.0F && found.distance < record.support ? bolt_sheath(found.distance, found.width, record.glow_reach, record.glow_gain, record.falloff) : 0.0F;
         const float channel = metal::min(metal::saturate(found.width / pixel), field_coverage(found.distance, pixel));
-        const float3 light = record.radiance * (core.rgb * channel + corona.rgb * glow);
+        const float3 light = record.radiance * (core.rgb * metal::max(channel, sheath) + corona.rgb * glow);
         return float4(base.rgb * record.flash + light, metal::max(base.a, metal::saturate(metal::max3(light.r, light.g, light.b))));
     }
 
@@ -227,34 +294,62 @@ struct Bokeh_field {
         const float pixel = site.pixel / side;
         const float2 point = site.centered() / side;
         const auto read = scatter_reader(record.lights, at.place(), [&](const float2 position) { return at.clamped(position); });
-        const auto reach = [&](const float size, const float, const Scatter_lattice) {
-            return (size + 0.5F * metal::max(pixel, size * record.softness)) / metal::min(1.0F, record.iris.squeeze) + record.turbulence;
-        };
-        const float3 near = site.linear(site.colors[0U]).rgb;
-        const float3 far = site.linear(site.colors[1U]).rgb;
+        const auto elements = record.lights.elements;
+        const float3 warm = site.linear(site.colors[0U]).rgb;
+        const float3 cool = site.linear(site.colors[1U]).rgb;
         const auto outline = iris_outline(record.iris);
-        const auto weights = iris_weights(record.iris, 0.0F);
-        const auto emit = [&](const float3 sum, const Scattered light, const float2 offset, const Scatter_lattice) {
-            const auto swayed = [&] {
-                const float2 position = light.site / record.eddy;
-                const auto wind = [&](const uint lane) { return gradient_noise(float3(position, record.evolution), branch(seeded(record.lights.elements.seed), lane)); };
-                return offset - record.turbulence * metal::clamp(float2(wind(0U), wind(1U)), -1.0F, 1.0F);
-            };
-            const float2 delta = record.turbulence > 0.0F ? swayed() : offset;
-            const float2 oblique = 2.0F * side * light.site / site.extent() * (record.clipping * light.size);
-            const float width = metal::max(light.size * record.softness, pixel);
-            const float2 edge = outline(delta);
-            const auto opening = [&](const float size, const float band) {
-                const float front = weights(edge, size, band).x;
-                return record.clipping > 0.0F && front > 0.0F ? metal::min(front, weights(outline(delta - oblique), size, band).x) : front;
-            };
-            const float disc = opening(light.size, width);
-            const float rim = record.rim > 0.0F && disc > 0.0F ? metal::max(0.0F, disc - opening(light.size * 0.78F, metal::max(light.size * metal::max(record.softness, 0.34F), pixel))) : 0.0F;
-            return sum + metal::mix(far, near, light.draw.x) * (light.gain * light.share * (disc + record.rim * rim));
-        };
-        const float3 light = scatter_fold(record.lights.elements, point, reach, pixel, read, float3(0.0F), emit);
+        const auto weights = iris_weights(record.iris, record.fringe);
         const float4 source = site.linear(at.center());
-        return site.shown(float4(source.rgb + source.a * light, source.a));
+        const auto layer = [&](const float4 background, const Scatter_lattice lattice, const float depth, const float range) {
+            const float nearest = metal::fast::powr(record.depth, -depth);
+            const float farthest = metal::fast::powr(record.depth, -depth - range);
+            const auto reach = [&](const float size, const float, const Scatter_lattice) {
+                const float blur = record.defocus * metal::max(metal::abs(nearest - record.focus), metal::abs(farthest - record.focus));
+                const float radius = size * nearest + blur;
+                return (radius * record.iris.circumradius + 0.5F * metal::max(pixel, radius * record.softness)) / metal::min(1.0F, record.iris.squeeze) + record.turbulence;
+            };
+            const auto emit = [&](const float4 held, const Scattered light, const float2 offset, const Scatter_lattice) {
+                const auto swayed = [&] {
+                    const float2 position = light.site / record.eddy;
+                    const auto wind = [&](const uint lane) { return gradient_noise(float3(position, record.evolution), branch(seeded(elements.seed), lane)); };
+                    return offset - record.turbulence * metal::clamp(float2(wind(0U), wind(1U)), -1.0F, 1.0F);
+                };
+                const float2 delta = record.turbulence > 0.0F ? swayed() : offset;
+                const float scale = range > 0.0F ? metal::fast::powr(record.depth, -depth - range * light.draw.y) : nearest;
+                const float core = light.size * scale;
+                const float radius = core + record.defocus * metal::abs(scale - record.focus);
+                const float2 oblique = 2.0F * side * light.site / site.extent() * (record.clipping * radius);
+                const float2 edge = outline(delta);
+                const auto opening = [&](const float size, const float softness) {
+                    const float band = metal::max(size * softness, pixel);
+                    const float3 front = weights(edge, size, band).rgb;
+                    return record.clipping > 0.0F && metal::any(front > 0.0F) ? metal::min(front, weights(outline(delta - oblique), size, band).rgb) : front;
+                };
+                const float3 disc = opening(radius, record.softness);
+                const float3 rim = record.rim > 0.0F ? metal::max(0.0F, disc - opening(radius * 0.78F, metal::max(record.softness, 0.34F))) : float3(0.0F);
+                const float t = light.draw.x;
+                const float3 color = metal::mix(warm, cool, t);
+                const float share = light.share * safe_div(core * core, radius * radius);
+                const float3 flux = color * light.gain * share * (disc + record.rim * rim);
+                const float alpha = record.strata > 0U ? metal::saturate(metal::dot(disc, float3(1.0F / 3.0F)) * share * 0.4F) : 0.0F;
+                return float4(metal::mix(held.rgb, color * held.a * 0.04F, alpha) + held.a * flux, held.a);
+            };
+            return scatter_cells(elements, lattice, point, reach, record.strata > 0U ? 0.0F : pixel, read, background, emit);
+        };
+        const int count = int(metal::max(1U, record.strata));
+        const auto painted = [&](const auto& self, const int index, const float4 held) -> float4 {
+            const int level = index / count;
+            const float middle = (float(level) + 0.5F) / float(elements.levels);
+            const float span = record.variation / float(elements.levels);
+            const float depth = middle - span * 0.5F + float(index % count) * span / float(count);
+            const float cell = elements.spacing * metal::fast::powr(record.depth, -middle) * metal::fast::sqrt(float(count));
+            const float2 travel = float2(elements.travel) * metal::fast::powr(record.depth, -depth);
+            const float2 shift = metal::floor(travel / cell);
+            const Scatter_lattice lattice = record.strata == 0U ? scatter_lattice(elements, level) : Scatter_lattice{travel - shift * cell, int2(shift), cell, 0.0F, 0.0F, 1.0F, index};
+            const float4 next = layer(held, lattice, depth, count == 1 ? span : 0.0F);
+            return index > 0 ? self(self, index - 1, next) : next;
+        };
+        return site.shown(elements.levels > 0U ? painted(painted, int(elements.levels) * count - 1, source) : source);
     }
 };
 
@@ -272,7 +367,7 @@ struct Pattern_grid {
             {}, record.seed, record.pattern, spacing, spacing * record.aspect, record.offset, record.offset_frequency, record.squash, record.squash_frequency, width, at.pixel, record.color_spread
         };
         const auto ink = [&](const uint index) { return unpremultiply(at.linear(at.colors[index])); };
-        const float4 layer = grid_shade(grid, ink(0U), ink(1U), ink(2U), at.position - at.bounds.xy);
+        const float4 layer = grid_shade(grid, ink(0U), ink(1U), ink(2U), at.centered() * float2(1.0F, -1.0F));
         return at.shown(blend_normal_premul(at.linear(at.color), layer));
     }
 };
@@ -288,7 +383,7 @@ struct Shape_composer {
         const float2 point = at.centered() / side;
         const float4 near = unpremultiply(at.linear(at.colors[0U]));
         const float4 far = unpremultiply(at.linear(at.colors[1U]));
-        const metal_seed_parameters seed{as_type<int>(record.edge_seed), 0U, 0U};
+        const metal_seed_parameters seed{as_type<int>(record.edge_seed), 0U, metal_seed_stream_shapes};
         const Shape_layer style{{}, record.grain, seed, pixel, -0.5F * record.rim, record.rim, record.roughness, 0U, record.frequency};
         const auto paint = [&](const Field_sample field, const float2 place, const float4 tint, const uint key, const Shape_layer brush) {
             const float2 cover = shape_coverages(brush, field, place, key);
@@ -363,8 +458,8 @@ struct Alpha_outline {
 
 // --- [VIEWS]
 
-INSTANTIATE_EFFECT("warp_starfield_nebula", layer_effect, Starfield);
-INSTANTIATE_EFFECT("multi_basis_noise_field", color_effect, Noise_field);
+INSTANTIATE_EFFECT("warp_starfield_nebula", layer_effect, Starfield<false>);
+INSTANTIATE_EFFECT("multi_basis_noise_field", color_effect, Noise_field<false>);
 INSTANTIATE_EFFECT("plasma_bands", color_effect, Plasma_bands);
 INSTANTIATE_EFFECT("plasma_energy_field", color_effect, Plasma_field);
 INSTANTIATE_EFFECT("procedural_lightning_bolt", color_effect, Lightning);
@@ -375,8 +470,24 @@ INSTANTIATE_EFFECT("alpha_outline", layer_effect, Alpha_outline);
 
 // --- [TEXTURES]
 
-INSTANTIATE_KERNEL("image_warp_starfield_nebula", image_effect, Starfield);
-INSTANTIATE_KERNEL("image_multi_basis_noise_field", image_effect, Noise_field);
+constant bool sampled_field [[function_constant(0)]];
+
+template <template <bool> class Effect>
+[[kernel]] void image_sampled_effect(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
+    const metal::texture2d<half> source [[texture(1)]],
+    const metal::texture2d<half> image [[texture(2)]],
+    constant shader_effect_frame& frame [[buffer(0)]],
+    const device Effect<false>* const record [[buffer(1)]],
+    const device half4* const colors [[buffer(2)]],
+    const device shader_limit* const limit [[buffer(3)]],
+    const uint2 pixel [[thread_position_in_grid]]) {
+    const Layer_site at = texture_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, payload_of<Effect<false>>(record));
+    const bool sampled = is_function_constant_defined(sampled_field) && sampled_field;
+    output.write(sampled ? applied<Effect<true>>(at, record, frame.size, limit, int(sizeof(shader_limit))) : applied<Effect<false>>(at, record, frame.size, limit, int(sizeof(shader_limit))), pixel);
+}
+
+INSTANTIATE_KERNEL("image_warp_starfield_nebula", image_sampled_effect, Starfield);
+INSTANTIATE_KERNEL("image_multi_basis_noise_field", image_sampled_effect, Noise_field);
 INSTANTIATE_KERNEL("image_plasma_bands", image_effect, Plasma_bands);
 INSTANTIATE_KERNEL("image_plasma_energy_field", image_effect, Plasma_field);
 INSTANTIATE_KERNEL("image_procedural_lightning_bolt", image_effect, Lightning);

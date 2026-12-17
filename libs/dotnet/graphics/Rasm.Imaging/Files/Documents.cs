@@ -68,7 +68,7 @@ internal static class Documents {
                 .Map(static layer => layer.Name)).Strict()).Bracket();
 
     internal static IO<ImageFile.Document> Read(string path)
-        => ImageFile.Opened<ImageFile.Document>(
+        => ImageFile.Opened(
             path,
             _ => IO.fail<ImageFile.Document>(Fault.Of(ImagingReason.Unsupported, path)),
             static (stream, name) => (

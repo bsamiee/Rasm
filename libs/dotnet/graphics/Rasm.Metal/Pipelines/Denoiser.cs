@@ -118,8 +118,9 @@ internal static unsafe class Denoiser {
     internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination)
         => pass.Filter switch {
             DenoiseFilter.Beauty beauty => Guided(scope, beauty, pass.Quality, color, destination),
-            DenoiseFilter.Lightmap lightmap =>
-                Filtered(scope, metal_denoise_kind.lightmap, lightmap.Directional ? metal_denoise_flags.directional : metal_denoise_flags.none, pass.Quality, color, None, None, destination),
+            DenoiseFilter.Lightmap lightmap => Filtered(
+                scope, metal_denoise_kind.lightmap, lightmap.Directional ? metal_denoise_flags.directional : metal_denoise_flags.none,
+                pass.Quality, color, None, None, destination),
             DenoiseFilter.Albedo => Filtered(scope, metal_denoise_kind.albedo, metal_denoise_flags.none, pass.Quality, color, None, None, destination),
             DenoiseFilter.Normal => Filtered(scope, metal_denoise_kind.normal, metal_denoise_flags.none, pass.Quality, color, None, None, destination),
         };
@@ -128,11 +129,12 @@ internal static unsafe class Denoiser {
         => from albedo in beauty.Guides.TraverseM(guides => scope.Image(guides.Albedo)).As()
            from normal in beauty.Guides.Bind(static guides => guides.Normal).TraverseM(scope.Image).As()
            let flags = beauty.Guides.Exists(static guides => guides.Clean) ? metal_denoise_flags.clean_aux : metal_denoise_flags.none
-           from filtered in Filtered(scope, metal_denoise_kind.beauty, flags, quality, color, albedo, normal, destination)
+           from filtered in Filtered(scope, metal_denoise_kind.beauty, flags, quality, color, albedo, normal, destination, beauty.InputScale)
            select filtered;
 
     private static IO<Unit> Filtered(
-        CommandScope scope, metal_denoise_kind kind, metal_denoise_flags flags, DenoiseQuality quality, MPSImage source, Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination)
+        CommandScope scope, metal_denoise_kind kind, metal_denoise_flags flags, DenoiseQuality quality, MPSImage source,
+        Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination, float inputScale = 0f)
         => (from extent in Plane(source)
             from written in Plane(destination)
             from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
@@ -155,7 +157,7 @@ internal static unsafe class Denoiser {
                     normal_buffer = (void*)Address(normalGuide),
                     width = (uint)extent.Width,
                     height = (uint)extent.Height,
-                    input_scale = 0f,
+                    input_scale = inputScale,
                     format = metal_pixel_format.float4,
                     kind = kind,
                     quality = quality.Code(),

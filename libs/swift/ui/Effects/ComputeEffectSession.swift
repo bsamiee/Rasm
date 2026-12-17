@@ -94,11 +94,12 @@ public final class ComputeEffectSession: Sendable {
     }
 
     internal func makeTexture(
-        width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
+        width: Int, height: Int, pixelFormat: MTLPixelFormat, label: String, depth: Int? = nil, slices: Int? = nil, levels: Int = 1, usage: MTLTextureUsage = [.shaderRead, .shaderWrite]
     ) throws(RenderingError) -> any MTLTexture {
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: pixelFormat, width: width, height: height, mipmapped: false)
-        descriptor.textureType = depth == nil ? .type2D : .type3D
+        descriptor.textureType = depth != nil ? .type3D : slices != nil ? .type2DArray : .type2D
         descriptor.depth = depth ?? 1
+        descriptor.arrayLength = slices ?? 1
         descriptor.mipmapLevelCount = levels
         descriptor.usage = usage
         descriptor.storageMode = .private

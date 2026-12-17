@@ -27,11 +27,8 @@ typedef struct Dark_channel {
     int32_t stride;
 } Dark_channel;
 
-typedef struct Dark_minimum {
-    int32_t stride;
-} Dark_minimum;
-
 typedef struct Depth_haze {
+    packed_float3 air;
     float density;
 } Depth_haze;
 
@@ -58,8 +55,7 @@ static_assert(sizeof(Guided_moments) == 20U && alignof(Guided_moments) == 4U);
 static_assert(sizeof(Guided_average) == 16U && alignof(Guided_average) == 4U);
 static_assert(sizeof(Guided_reconstruction) == 16U && alignof(Guided_reconstruction) == 4U);
 static_assert(sizeof(Dark_channel) == 16U && alignof(Dark_channel) == 4U);
-static_assert(sizeof(Dark_minimum) == 4U && alignof(Dark_minimum) == 4U);
-static_assert(sizeof(Depth_haze) == 4U && alignof(Depth_haze) == 4U);
+static_assert(sizeof(Depth_haze) == 16U && alignof(Depth_haze) == 4U);
 static_assert(sizeof(Remove_haze) == 20U && alignof(Remove_haze) == 4U);
 static_assert(sizeof(Detail_pyramid) == 28U && alignof(Detail_pyramid) == 4U);
 static_assert(sizeof(Detail_level) == 16U && alignof(Detail_level) == 8U);

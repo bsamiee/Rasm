@@ -1,6 +1,6 @@
 public import CoreGraphics
 internal import Darwin
-internal import EffectsLayout
+public import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 public import ShadingLayout
@@ -40,15 +40,15 @@ public indirect enum Coverage: DrawnEffect {
         public let texture: any MTLTexture
         public let pixelExtent: CGRect
         public let fit: ImageFit
-        public let channel: TextureComponent
+        public let channel: TextureChannel
         public let values: Values
 
-        public init(_ texture: any MTLTexture, pixelExtent: CGRect, fit: ImageFit = .stretch, channel: TextureComponent? = nil, values: Values = .coverage) {
+        public init(_ texture: any MTLTexture, pixelExtent: CGRect, fit: ImageFit = .stretch, channel: TextureChannel? = nil, values: Values = .coverage) {
             self.texture = texture
             self.pixelExtent = pixelExtent
             self.fit = fit
             self.values = values
-            let defaultChannel: TextureComponent =
+            let defaultChannel: TextureChannel =
                 switch values {
                 case .signedDistance: .red
                 case .coverage: texture.pixelFormat.defaultCoverageChannel
@@ -68,6 +68,7 @@ public indirect enum Coverage: DrawnEffect {
     case constant(Float)
     case linear(start: UnitPoint, end: UnitPoint)
     case roundedRectangle(center: UnitPoint, halfExtent: CGSize, radius: CGFloat, feather: CGFloat)
+    case focal(center: UnitPoint = .center, extent: CGFloat = 0.15, aspect: CGFloat = 1, feather: CGFloat = 0.25, power: CGFloat = 2)
     case clouds(scale: CGFloat = 0.3, octaves: Int = 3, drift: CGVector = .zero, seed: UInt32 = 0)
     case clusters(spacing: CGFloat = 0.34, size: CGFloat = 0.075, share: CGFloat = 0.6, seed: UInt32 = 0)
     case light(ClosedRange<Float>, softness: Float = 0.1)
@@ -84,7 +85,7 @@ public indirect enum Coverage: DrawnEffect {
         switch self {
         case .clouds(_, _, let drift, _) where drift != .zero: .clock
         case .inverse(let coverage): coverage.drivers
-        case .constant, .linear, .roundedRectangle, .clouds, .clusters, .light, .image: []
+        case .constant, .linear, .focal, .roundedRectangle, .clouds, .clusters, .light, .image: []
         }
     }
 
@@ -100,13 +101,11 @@ public indirect enum Coverage: DrawnEffect {
         switch self {
         case .image(let image, let fit): (image, fit)
         case .inverse(let coverage): coverage.picture
-        case .constant, .linear, .roundedRectangle, .clouds, .clusters, .light: nil
+        case .constant, .linear, .focal, .roundedRectangle, .clouds, .clusters, .light: nil
         }
     }
 
-    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        EffectDraw(CoverageFunction.coverage, record(at: context.time), image: picture?.image)
-    }
+    public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw { EffectDraw(CoverageFunction.coverage, record(at: context.time), image: picture?.image) }
 
     internal func record(at time: Double) -> CoverageRecord {
         func shaped(_ kind: CoverageKind, _ shape: SIMD4<Float> = .zero, radius: CGFloat = 0, feather: CGFloat = 0, seed: UInt32 = 0) -> CoverageRecord {
@@ -115,6 +114,8 @@ public indirect enum Coverage: DrawnEffect {
         switch self {
         case .constant(let share): return shaped(.constant, SIMD4(share, 0, 0, 0))
         case .linear(let start, let end): return shaped(.linear, SIMD4(Float(start.x), Float(start.y), Float(end.x), Float(end.y)))
+        case .focal(let center, let extent, let aspect, let feather, let power):
+            return shaped(.focal, SIMD4(Float(center.x), Float(center.y), Float(max(0, aspect)), Float(max(1, power))), radius: extent, feather: feather)
         case .roundedRectangle(let center, let extent, let radius, let feather):
             return shaped(.rounded, SIMD4(Float(center.x), Float(center.y), Float(max(extent.width, 0)), Float(max(extent.height, 0))), radius: radius, feather: feather)
         case .clouds(let scale, let octaves, let drift, let seed):
@@ -172,8 +173,8 @@ public struct Scatter: Equatable, Sendable {
     public var seed: UInt32
 
     public init(
-        spacing: Double, size: Varying, density: Varying = 0.35, brightness: Varying = 0, evenness: Double = 0, levels: Int = 1, growth: Double = 0, rise: Double = 0,
-        life: Double = 0, onset: Double = 0.5, parallax: Double = 0, seed: UInt32 = 0
+        spacing: Double, size: Varying, density: Varying = 0.35, brightness: Varying = 0, evenness: Double = 0, levels: Int = 1, growth: Double = 0, rise: Double = 0, life: Double = 0,
+        onset: Double = 0.5, parallax: Double = 0, seed: UInt32 = 0
     ) {
         self.spacing = spacing
         self.size = size
@@ -194,23 +195,21 @@ public struct Scatter: Equatable, Sendable {
     internal var needsLight: Bool { coverages.contains(where: \.needsLight) }
     internal var picture: Image? { coverages.lazy.compactMap { $0.picture?.image }.first }
 
-    public var drivers: EffectDriver { coverages.reduce(life > 0 ? .clock : []) { $0.union($1.drivers) } }
+    public var drivers: EffectDriver { coverages.reduce(life > 0 ? .clock : []) { drivers, coverage in drivers.union(coverage.drivers) } }
 
-    internal func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil) -> ScatterRecord {
+    internal func record(at time: Double, travel: SIMD2<Float> = .zero, zoom: Double? = nil, stream: SeedStream = .coverage) -> ScatterRecord {
         let levels = min(max(levels, 1), 32)
         let cell = max(spacing, Double(Float.ulpOfOne))
         let density = Varying(min(max(self.density.value, 0), 1), follows: self.density.follows, least: self.density.least).record(at: time)
         let largest = 2 * cell * exp2(-max(0, growth) - max(0, growth - 1) * Double(levels - 1))
         let radius = Varying(min(max(size.value, 0), largest), follows: size.follows, least: size.least).record(at: time)
         let gain = Varying(exp2(brightness.value), follows: brightness.follows, least: brightness.least).record(at: time)
-        func number(_ value: VaryingRecord) -> VaryingParameters {
-            VaryingParameters(coverage: .init(), value: value.value, least: value.coverage.kind == .constant ? 1 : value.least)
-        }
+        func number(_ value: VaryingRecord) -> VaryingParameters { VaryingParameters(coverage: .init(), value: value.value, least: value.coverage.kind == .constant ? 1 : value.least) }
         let elements = ScatterParameters(
-            density: number(density), size: number(radius), gain: number(gain), seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: 0),
-            spacing: Float(cell), evenness: Float(min(max(evenness, 0), 1)), growth: Float(growth), rise: Float(rise), lifetime: Float(max(0, life)), onset: Float(min(max(onset, 0), 1)),
-            time: Float(time), zoom: Float(zoom ?? 0), parallax: Float(parallax), fade: self.density.follows?.drivers.contains(.clock) == true ? 0.1 : 0, levels: UInt32(levels),
-            flying: zoom == nil ? 0 : 1, travel: travel)
+            density: number(density), size: number(radius), gain: number(gain), seed: SeedParameters(seed: Int32(bitPattern: seed), period: 0, stream: stream.rawValue), spacing: Float(cell),
+            evenness: Float(min(max(evenness, 0), 1)), growth: Float(growth), rise: Float(rise), lifetime: Float(max(0, life)), onset: Float(min(max(onset, 0), 1)), time: Float(time),
+            zoom: Float(zoom ?? 0), parallax: Float(parallax), fade: self.density.follows?.drivers.contains(.clock) == true ? 0.1 : 0, levels: UInt32(levels), flying: zoom == nil ? 0 : 1,
+            travel: travel)
         return ScatterRecord(density: density.coverage, size: radius.coverage, gain: gain.coverage, elements: elements)
     }
 }
@@ -249,9 +248,7 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
 
     public func inlinePass(in size: CGSize, context: EffectContext, budget: EffectBudget) -> InlinePass { draw(in: size, context: context, budget: budget).inline }
 
-    private func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
-        base.draw(in: size, context: context, budget: budget).limited(by: limit, at: context.time)
-    }
+    private func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw { base.draw(in: size, context: context, budget: budget).limited(by: limit, at: context.time) }
 
     // --- [TEXTURES]
 
@@ -265,24 +262,33 @@ public struct Limited<Base: DrawnEffect>: InlineSurfaceEffect, ComputeEffect, Fi
         let covers = limit.coverage.picture != nil
         try RenderingError.require(!covers || image != nil, .requiredInput)
         let draw = draw(in: context.size(of: destination), context: context, budget: budget)
-        switch draw.function.moves {
-        case true: try draw.encode(source: source, destination: destination, context: context, into: &graph, image: image)
-        case false:
-            let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
-            let picture = try session.resources(of: Self.self, for: (destination.width, destination.height, format), in: graph) { () throws(RenderingError) in
-                try session.makeTexture(width: destination.width, height: destination.height, pixelFormat: format, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
+        _ =
+            switch draw.function.moves {
+            case true: try draw.encode(source: source, destination: destination, context: context, into: &graph, image: image)
+            case false: try encodeComposite(source: source, image: image, destination: destination, covers: covers, context: context, budget: budget, session: session, into: &graph)
             }
-            let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
+        return
+    }
+
+    private func encodeComposite(
+        source: any MTLTexture, image: (any MTLTexture)?, destination: any MTLTexture, covers: Bool, context: EffectContext, budget: EffectBudget, session: ComputeEffectSession,
+        into graph: inout PassGraph
+    ) throws(RenderingError) {
+        let format: MTLPixelFormat = destination.pixelFormat == .rgba32Float ? .rgba32Float : .rgba16Float
+        let picture = try session.resources(of: Self.self, for: (destination.width, destination.height, format), in: graph) { () throws(RenderingError) in
+            try session.makeTexture(width: destination.width, height: destination.height, pixelFormat: format, label: "Effects.Limited", usage: [.shaderRead, .shaderWrite, .renderTarget])
+        }
+        let working = context.withTime(context.time, destination: context.destination.stored(in: destination.pixelFormat))
+        _ =
             switch image {
             case let image? where !covers: try base.encode(source: source, image: image, destination: picture, context: working, budget: budget, into: &graph)
             case .some, nil: try base.encode(source: source, destination: picture, context: working, budget: budget, session: session, into: &graph)
             }
-            try destination.validateWrite(inputs: [source, picture], device: graph.commandQueue.device)
-            let pass = EffectLibrary.pass(
-                "limited_image", textures: [destination, source, covers ? image : nil, picture],
-                buffers: [.value(EffectFrameRecord(context, in: destination.pixelFormat, size: 0)), .value(limit.record(at: context.time))])
-            try EffectLibrary.encode([pass], into: &graph, label: "Effects.Limited")
-        }
+        try destination.validateWrite(inputs: [source, picture], device: graph.commandQueue.device)
+        let pass = EffectLibrary.pass(
+            "limited_image", textures: [destination, source, covers ? image : nil, picture],
+            buffers: [.value(EffectFrameRecord(context, in: destination.pixelFormat, size: 0)), .value(limit.record(at: context.time))])
+        try EffectLibrary.encode([pass], into: &graph, label: "Effects.Limited")
     }
 }
 
@@ -295,7 +301,7 @@ extension DrawnEffect {
 }
 
 extension MTLPixelFormat {
-    internal var defaultCoverageChannel: TextureComponent {
+    internal var defaultCoverageChannel: TextureChannel {
         switch self {
         case .r8Unorm, .r8Unorm_srgb, .r8Snorm, .r16Unorm, .r16Snorm, .r16Float, .r32Float, .rg8Unorm, .rg8Unorm_srgb, .rg8Snorm, .rg16Unorm, .rg16Snorm, .rg16Float, .rg32Float: .red
         default: .alpha

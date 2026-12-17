@@ -4,6 +4,14 @@ internal import EffectsLayout
 public import SwiftUI
 internal import simd
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+internal enum InlineFunction: String, EffectFunction {
+    case gauge = "radial_gauge"
+
+    var usage: Shader.UsageType { .colorEffect }
+}
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 public struct GlyphRevealEffect: InlineSurfaceEffect, TextRenderer {
@@ -204,7 +212,7 @@ public struct RadialGaugeEffect: DrawnEffect {
         let geometry = simd_float4x4(
             SIMD4(progress, halfWidth, turn, glowOpacity), SIMD4(Float(tickCount), tickLength, glowRadius, Float(ramp.count)), SIMD4(outer, inner, trackOpacity, glowFalloff),
             SIMD4(cos(begin), sin(begin), cos(end), sin(end)))
-        return EffectDraw(InterfaceFunction.gauge, geometry, colors: ([track, tickColor] + ramp).map(context.resolveRGBA))
+        return EffectDraw(InlineFunction.gauge, geometry, colors: ([track, tickColor] + ramp).map(context.resolveRGBA))
     }
 }
 

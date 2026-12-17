@@ -39,8 +39,8 @@ public closed record RelightSource : IDomains<RelightSource> {
     [Range(0f, 1f)] public float Rim { get; init; }
 
     public sealed record Headlight : RelightSource {
-        public Angle Azimuth { get; init; } = Angle.FromDegrees(-18);
-        public Angle Elevation { get; init; } = Angle.FromDegrees(12);
+        public Angle Azimuth { get; init; } = Angle.FromDegrees(38);
+        public Angle Elevation { get; init; } = Angle.FromDegrees(28);
     }
 
     public sealed record Directional(Vector3 Toward) : RelightSource;
@@ -92,7 +92,7 @@ public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight
 
     public static DepthRelight Default { get; } = new();
 
-    public RelightSource Light { get; init; } = new RelightSource.Headlight();
+    public RelightSource Light { get; init; } = new RelightSource.Headlight { Intensity = 1.8f, ShadowDistance = UnitsNet.Length.FromMeters(3) };
     public Seq<RelightSource> AdditionalLights { get; init; }
 
     [Range(0f, 1f)] public float Roughness { get; init; } = 0.5f;
@@ -137,7 +137,7 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
     [Range(1, 64)] public int Tile { get; init; } = 8;
 
     [Description("Camera pan used when the render has no previous camera")]
-    public Angle Pan { get; init; } = Angle.FromDegrees(1);
+    public Angle Pan { get; init; } = Angle.FromDegrees(1.5);
 
     [Description("Camera tilt used when the render has no previous camera")]
     public Angle Tilt { get; init; } = Angle.Zero;

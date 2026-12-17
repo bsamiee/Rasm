@@ -7,10 +7,10 @@
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Atmosphere {
+    float3 ground;
     float ground_radius;
     float ceiling_radius;
     float turbidity;
-    float3 ground;
     uint samples;
 };
 
@@ -149,25 +149,34 @@ struct Cloud_field {
 
 static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Cloud_field field) -> float4 {
     constexpr metal::sampler interpolate(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    constexpr float earth_radius = 6360.0F;
     const shader_clouds clouds = field.clouds;
     const float2 size(field.shading.get_width(), field.shading.get_height());
     const Cloud_grid grid = Cloud_grid::covering(clouds, size.x);
-    const bool horizontal = metal::abs(ray.y) < 1e-5F;
-    const bool inside = clouds.altitude > clouds.base.x && clouds.altitude < clouds.base.y;
-    const float2 bounds = !horizontal ? (clouds.base - clouds.altitude) / ray.y : float2(0.0F, inside ? clouds.reach : 0.0F);
-    const float entry = metal::max(0.0F, metal::min(bounds.x, bounds.y));
-    const float exit = metal::min(clouds.reach, metal::max(bounds.x, bounds.y));
+    const float3 origin(0.0F, earth_radius + clouds.altitude, 0.0F);
+    const float ground_hit = sphere_distance(origin, ray, earth_radius).x;
+    const float far_limit = ground_hit > 0.0F ? metal::min(clouds.reach, ground_hit) : clouds.reach;
+    const float2 low_hits = sphere_distance(origin, ray, earth_radius + clouds.base.x);
+    const float2 high_hits = sphere_distance(origin, ray, earth_radius + clouds.base.y);
+    const bool below = clouds.altitude < clouds.base.x;
+    const bool above = clouds.altitude > clouds.base.y;
+    const float raw_entry = below ? low_hits.y : above ? (metal::isfinite(high_hits.x) ? metal::max(0.0F, high_hits.x) : far_limit) : 0.0F;
+    const float raw_exit = below ? high_hits.y : above ? (low_hits.x > 0.0F ? low_hits.x : high_hits.y) : (low_hits.x > 0.0F ? low_hits.x : high_hits.y);
+    const float entry = metal::isfinite(raw_entry) ? metal::max(0.0F, raw_entry) : far_limit;
+    const float exit = metal::isfinite(raw_exit) ? metal::min(far_limit, raw_exit) : 0.0F;
     const float3 sun = safe_normalize(clouds.sun);
     const float facing = metal::dot(ray, sun);
-    const float phase = 0.78F * anisotropic_phase(facing, 0.61F) + 0.22F * anisotropic_phase(facing, -0.27F);
-    const float3 sunlight = float3(1.0F, 0.87F, 0.67F) * (clouds.sunlight * phase);
+    const float phase = 0.55F * anisotropic_phase(facing, 0.50F) + 0.30F * anisotropic_phase(facing, 0.18F) + 0.15F * anisotropic_phase(facing, -0.25F);
+    const float3 sunlight = float3(1.0F, 0.90F, 0.74F) * (clouds.sunlight * phase);
     const float jitter = metal::fract(clouds.jitter + ign_dither(pixel + float2(float(clouds.seed & 0xFFFFU), float(clouds.seed >> 16U))));
     const float step = (exit - entry) / float(clouds.steps);
-    const float3 start = float3(0.0F, clouds.altitude, 0.0F) + ray * (entry + step * jitter);
     const float band = clouds.turbulence / (4.0F * 2.07F * 2.07F * metal::max3(clouds.profile.z, 0.6F, clouds.profile.w));
     const float resolved = metal::max(band, step);
     const auto march = [&](const auto& self, const float4 result, const uint index) __attribute__((always_inline)) -> float4 {
-        const float3 point = start + ray * (float(index) * step);
+        const float distance = entry + (float(index) + jitter) * step;
+        const float3 world = origin + ray * distance;
+        const float altitude = metal::fast::length(world) - earth_radius;
+        const float3 point(world.x, altitude, world.z);
         const float2 sample = field.shading.sample(interpolate, grid.coordinate(point)).xy;
         const auto relief = [&](const float3 place) __attribute__((always_inline)) {
             const float detail = metal::smoothstep(resolved, 2.0F * resolved, grid.spacing(point, size));
@@ -175,8 +184,10 @@ static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Clo
         };
         const auto incident = [&](const float density) __attribute__((always_inline)) {
             const float transmission = metal::fast::exp(-density * step);
-            const float powder = 1.0F - transmission * transmission;
-            const float3 scattered = float3(0.34F, 0.44F, 0.62F) * 0.37F + sunlight * (sample.y * (0.65F + 0.35F * powder));
+            const float powder = 1.0F - metal::fast::exp(-2.0F * density * step);
+            const float height_share = metal::saturate((altitude - clouds.base.x) / metal::max(clouds.base.y - clouds.base.x, 1e-4F));
+            const float3 ambient = metal::mix(float3(0.24F, 0.31F, 0.44F), float3(0.44F, 0.56F, 0.76F), height_share) * 0.42F;
+            const float3 scattered = ambient + sunlight * (sample.y * (0.58F + 0.42F * powder));
             return float4(result.rgb + result.a * scattered * (1.0F - transmission), result.a * transmission);
         };
         const float density = cloud_density(float4(point, step), clouds, relief);
@@ -185,13 +196,15 @@ static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Clo
     };
     const float4 clear(0.0F, 0.0F, 0.0F, 1.0F);
     const float4 result = exit > entry && clouds.density > 0.0F ? march(march, clear, 0U) : clear;
-    return float4(result.rgb, 1.0F - result.a);
+    const float horizon = (1.0F - metal::smoothstep(0.55F * clouds.reach, clouds.reach, entry)) * metal::fast::exp(-entry / metal::max(clouds.reach * 0.85F, 1.0F));
+    const float alpha = (1.0F - result.a) * horizon;
+    return float4(result.rgb * horizon, alpha);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void clear_sky_scattering(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant shader_sky_air& air [[buffer(0)]], const uint2 pixel [[thread_position_in_grid]]) {
-    const Atmosphere atmosphere{6360.0F, 6460.0F, air.turbidity, air.ground, air.samples};
+    const Atmosphere atmosphere{air.ground, 6360.0F, 6460.0F, air.turbidity, air.samples};
     const float2 uv = (float2(pixel) + 0.5F) / float2(output.get_width(), output.get_height());
     const float altitude = 2.0F * uv.y - 1.0F;
     const float vertical = metal::copysign(altitude * altitude, altitude);

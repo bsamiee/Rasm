@@ -72,7 +72,10 @@
             const uint index = indices[slot];
             return vector_reaches(primitives[index], point) ? layered(backdrop, index, gid, point, 1.0F) : backdrop;
         };
-        return slot < end ? self(self, next(), slot + 1U) : backdrop;
+        if (slot >= end) {
+            return backdrop;
+        }
+        [[clang::musttail]] return self(self, next(), slot + 1U);
     };
     output.write(resolve(resolve, premultiply(half4(uniforms.background_color)), bin.offset), gid);
 }

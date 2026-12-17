@@ -110,9 +110,13 @@ public closed record ProceduralField {
 
     public sealed record UnitNormals(PixelPass Sums) : ProceduralField;
 
-    public sealed record SkyLikeness(PixelPass Input, Gamut Working) : ProceduralField;
+    public sealed record SkyProfile(PixelPass Input, float Band = 0.14f) : ProceduralField;
 
-    public sealed record SkySweep(PixelPass Mask, PixelPass Reached, int Axis) : ProceduralField;
+    public sealed record SkyKey(PixelPass Input, PixelPass Profile) : ProceduralField;
+
+    public sealed record LevelKey(PixelPass Input, EdgeSource Channel, LevelRange Levels, float Softness) : ProceduralField;
+
+    public sealed record GeometryKey(PixelPass Guide, float Low, float High, Option<Vector3> Axis = default, Option<PixelPass> Depth = default) : ProceduralField;
 
     public sealed record Peaks(
         PixelPass Input, PixelPass Finest, PixelPass Fine, PixelPass Coarse, PixelPass Coarsest, PixelPass Brightest, float Stops, float Within, Gamut Working) : ProceduralField;
@@ -225,8 +229,9 @@ public closed record ProceduralField {
                 double side = extent.ShortSide;
                 (double nearest, double farthest) = (double.Pow(Depth, -low), double.Pow(Depth, -(low + span)));
                 double radius = Elements.Largest(0) * double.Max(1d, DropRange);
+                double halo = Incandescence > 0f && Radiance.IsSome ? 2.6d : 1d;
                 double support = Aperture.Reach * (1d + Softness / (2d * Aperture.Circumradius))
-                    * (radius * nearest + Defocus * double.Abs(double.MaxMagnitude(nearest - Focal, farthest - Focal))) + Turbulence * nearest;
+                    * (radius * nearest + Defocus * double.Abs(double.MaxMagnitude(nearest - Focal, farthest - Focal))) * halo + Turbulence * nearest;
                 ((double Shift, double Offset, double Low, double High) across, (double Shift, double Offset, double Low, double High) down) =
                     (Travel(Velocity.X, 0d), Travel(Velocity.Y, Gravity));
                 double left = Start(-extent.Width / 2d / side - support - across.Offset - across.High);

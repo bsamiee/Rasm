@@ -76,9 +76,13 @@ Tags:
 - {Name: Pull_illumination_parameters, SwiftName: PullIlluminationParameters}
 - {Name: Pull_coverage_parameters, SwiftName: PullCoverageParameters}
 - {Name: World_position_parameters, SwiftName: WorldPositionParameters}
-- {Name: Sky_key, SwiftName: SkyKey}
+- {Name: Level_channel_code, SwiftName: LevelChannel, EnumKind: CFClosedEnum}
+- {Name: Geometry_key_code, SwiftName: GeometryKeyKind, EnumKind: CFClosedEnum}
+- {Name: Sky_profile, SwiftName: SkyProfile}
 - {Name: Sky_sweep, SwiftName: SkySweep}
 - {Name: Peak_key, SwiftName: PeakKey}
+- {Name: Level_key, SwiftName: LevelKey}
+- {Name: Geometry_key, SwiftName: GeometryKey}
 
 # --- [COMPOSITING_AND_COLOR] ------------------------------------------------------------
 - {Name: Mask_operation_code, SwiftName: MaskOperation, EnumKind: CFClosedEnum}
@@ -286,6 +290,11 @@ Tags:
   - {Name: post_filter, SwiftName: postFilter}
   - {Name: midtone_saturation, SwiftName: midtoneSaturation}
   - {Name: midtone_window, SwiftName: midtoneWindow}
+- Name: Match_apply
+  SwiftName: ColorMatchParameters
+  Fields:
+  - {Name: neutral_protection, SwiftName: neutralProtection}
+  - {Name: skin_protection, SwiftName: skinProtection}
 - {Name: Dither_parameters, SwiftName: DitherParameters}
 - Name: Uniform_parameters
   SwiftName: UniformQuantizationParameters
@@ -516,6 +525,16 @@ Enumerators:
 - {Name: grid_pattern_code_triangle, SwiftName: triangle}
 - {Name: bolt_limit_forks, SwiftName: forks}
 - {Name: bolt_limit_levels, SwiftName: levels}
+
+- {Name: level_channel_code_luma, SwiftName: luma}
+- {Name: level_channel_code_color, SwiftName: color}
+- {Name: level_channel_code_hue, SwiftName: hue}
+- {Name: level_channel_code_saturation, SwiftName: saturation}
+- {Name: level_channel_code_value, SwiftName: value}
+- {Name: level_channel_code_alpha, SwiftName: alpha}
+- {Name: geometry_key_code_distance, SwiftName: distance}
+- {Name: geometry_key_code_elevation, SwiftName: elevation}
+- {Name: geometry_key_code_facing, SwiftName: facing}
 
 - {Name: mask_operation_code_add, SwiftName: add}
 - {Name: mask_operation_code_subtract, SwiftName: subtract}

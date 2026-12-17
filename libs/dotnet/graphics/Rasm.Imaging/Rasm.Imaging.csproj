@@ -80,7 +80,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Bindings">
-        <BindingHeader Include="$(MetalIncludeRoot)graphics/imaging/procedural/bolt_limit.h;$(MetalIncludeRoot)graphics/shading/gradient_noise.h" MethodClassName="ProceduralNative" Namespace="$(RootNamespace).Procedural" />
+        <BindingHeader Include="$(MetalIncludeRoot)graphics/imaging/procedural/shapes.h;$(MetalIncludeRoot)graphics/shading/fields.h;$(MetalIncludeRoot)graphics/shading/gradient_noise.h;$(MetalIncludeRoot)graphics/shading/hash.h;$(MetalIncludeRoot)graphics/shading/noise.h;$(MetalIncludeRoot)graphics/shading/primitives.h;$(MetalIncludeRoot)graphics/shading/scatter.h;$(MetalIncludeRoot)graphics/shading/varying.h" MethodClassName="ProceduralNative" Namespace="$(RootNamespace).Procedural" IncludeDirectory="$(MetalIncludeRoot)" />
     </ItemGroup>
 
     <ItemGroup Label="Tables">

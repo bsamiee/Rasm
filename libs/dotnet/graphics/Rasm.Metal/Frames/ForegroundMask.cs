@@ -9,7 +9,9 @@ using Foundation;
 using ImageIO;
 using Metal;
 using Rasm.Imaging;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Passes;
 using Vision;
 
 namespace Rasm.Metal.Frames;
@@ -25,15 +27,19 @@ public static class ForegroundMask {
             .Bind(held => held.Match(Some: static mask => IO.pure(mask), None: () => Pictured(picture).Map(mask => s_masks.GetValue(picture, _ => mask))));
 
     public static IO<PixelFrame> Read(IMTLTexture picture)
-        => (from held in use(IO.lift(() => Optional(CIImage.FromMetalTexture(picture, options: null)).ToFin(Fault.Of(ImagingReason.Unreadable, nameof(CIImage.FromMetalTexture)))))
+        => (from tags in IO.lift(CoreImageRendering.s_tags.Value)
+            from held in use(IO.lift(() => Optional(CIImage.FromMetalTexture(picture, tags)).ToFin(Fault.Of(ImagingReason.Unreadable, nameof(CIImage.FromMetalTexture)))))
             from upright in use(() => held.CreateByApplyingOrientation(CGImagePropertyOrientation.DownMirrored))
             from mask in Masked(upright)
             select mask).Bracket();
 
     private static IO<PixelFrame> Pictured(PixelFrame picture)
-        => (from light in IO.lift(ImageDecoding.s_light.Value)
+        => (from space in IO.lift(picture.Content.Encoding.Exists(static encoding => encoding.Transfer is not Transfer.Linear)
+                ? ImageDecoding.s_space.Value
+                : ImageDecoding.s_light.Value)
             from data in use(() => Bytes(picture))
-            from image in use(() => CIImage.FromData(data, picture.Size.Width * Unsafe.SizeOf<Vector4>(), new CGSize(picture.Size.Width, picture.Size.Height), CIFormat.Rgbaf, light))
+            from image in use(() => CIImage.FromData(data, picture.Size.Width * Unsafe.SizeOf<Vector4>(), new CGSize(picture.Size.Width, picture.Size.Height),
+                CIFormat.Rgbaf, space))
             from mask in Masked(image)
             select mask).Bracket();
 
@@ -57,7 +63,8 @@ public static class ForegroundMask {
     }
 
     private static Fault<ImagingReason> Refused(NSError? error)
-        => Fault.Of(ImagingReason.Unreadable, nameof(VNGenerateForegroundInstanceMaskRequest), inner: Optional(error).Map(static failed => Error.New(new NSErrorException(failed))));
+        => Fault.Of(ImagingReason.Unreadable, nameof(VNGenerateForegroundInstanceMaskRequest), inner: Optional(error).Map(static failed =>
+            Error.New(new NSErrorException(failed))));
 
     private static unsafe void Copied(CVPixelBuffer mask, PixelExtent extent, Span<float> block) {
         using SpanOwner<float> shares = SpanOwner<float>.Allocate(extent.Width * extent.Height);

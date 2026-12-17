@@ -12,18 +12,67 @@
 
 template <typename Read>
 [[gnu::always_inline]] static inline auto precipitation(const shader_weather weather, const float2 at, const float2 motion, const float pixel, const Read read) -> float {
+    const metal_scatter_parameters scatter = weather.scatter.elements;
     const float length = metal::fast::length(motion);
-    const auto reach = [&](const float radius, const float, const Scatter_lattice lattice) { return metal::min(2.0F * lattice.cell, radius + pixel + length); };
+    const float2 dir = length > 1e-6F ? motion / length : float2(0.0F, 1.0F);
+    const float jitter = 1.0F - scatter.evenness;
+    const float2 slopes = float2(scatter.growth, scatter.rise);
+    const float2 limits = metal::max(float2(scatter.size.value, scatter.gain.value), 0.0F) * metal::max(float2(scatter.size.least, scatter.gain.least), 1.0F);
     const auto opacity = [&](const float held, const Scattered drop, const float2 offset, const Scatter_lattice lattice) __attribute__((always_inline)) {
-        const float2 streak = motion * metal::min(1.0F, lattice.cell / metal::max(FLT_EPSILON, length));
-        const float2 delta = segment_offset(offset, -streak, streak);
-        const float distance = metal::fast::length(delta);
+        const float streak_len = metal::min(length, lattice.cell);
         const float width = metal::max(pixel, drop.size);
         const float resolved = metal::saturate(drop.size / width);
-        const float coverage = (1.0F - metal::smoothstep(0.2F * width, width, distance)) * resolved * metal::mix(resolved, 1.0F, metal::saturate(length / width));
+        const float along = metal::dot(offset, dir);
+        const float clamped = metal::clamp(along, -streak_len, streak_len);
+        const float2 delta = offset - dir * clamped;
+        const float distance = metal::fast::length(delta);
+        const float head = streak_len > 1e-5F ? metal::saturate(0.5F + 0.5F * clamped / streak_len) : 1.0F;
+        const float tapered_width = streak_len > width ? width * metal::mix(0.42F, 1.0F, head) : width;
+        const float radial = distance / metal::max(tapered_width, FLT_MIN);
+        const float profile = (1.0F - metal::smoothstep(0.35F, 1.0F, radial)) * metal::fast::exp(-1.2F * radial * radial);
+        const float streak_fade = streak_len > width ? metal::mix(0.18F, 0.92F, metal::fast::powr(head, 1.25F)) : 1.0F;
+        const float coverage = profile * streak_fade * resolved * metal::mix(resolved, 0.82F, metal::saturate(length / width));
         return held + (1.0F - held) * metal::saturate(drop.gain * drop.share * coverage);
     };
-    return scatter_fold(weather.scatter.elements, at, reach, 0.0F, read, 0.0F, opacity);
+    const auto leveled = [&](const auto& self, const float held, const int level) __attribute__((always_inline)) -> float {
+        const Scatter_lattice lattice = scatter_lattice(scatter, level);
+        const float2 most = limits * metal::fast::exp2(slopes * lattice.depth + metal::max(slopes, 0.0F));
+        const float max_width = metal::max(most.x, pixel);
+        const float streak_len = metal::min(length, lattice.cell);
+        const float bound = 2.0F * lattice.cell;
+        const float half_cell = 0.5F * jitter * lattice.cell;
+        const float2 extent_reach = metal::min(metal::abs(dir) * streak_len + max_width, float2(bound));
+        const float2 point = (at - lattice.origin) / lattice.cell - 0.5F;
+        const float2 margin = extent_reach / lattice.cell + 0.5F * jitter;
+        const int2 first = int2(metal::ceil(point - margin));
+        const int2 last = int2(metal::floor(point + margin));
+        const float box_pad = half_cell * (metal::abs(dir.x) + metal::abs(dir.y));
+        const float perp_limit = max_width + box_pad;
+        const float along_limit = streak_len + max_width + box_pad;
+        const bool cull_oriented = streak_len > max_width;
+        const auto swept = [&](const auto& again, const float sum, const int2 cell) __attribute__((always_inline)) -> float {
+            const float2 center_delta = lattice.origin + lattice.cell * (float2(cell) + 0.5F) - at;
+            const float perp = metal::abs(center_delta.x * dir.y - center_delta.y * dir.x);
+            const float along = metal::abs(metal::dot(center_delta, dir));
+            const bool inside = !cull_oriented || (perp <= perp_limit && along <= along_limit);
+            const auto tested = [&]() __attribute__((always_inline)) {
+                const Scattered element = scatter_element(scatter, lattice, cell, 0.0F, read);
+                return element.share > 0.0F ? opacity(sum, element, at - element.site, lattice) : sum;
+            };
+            const float next = inside ? tested() : sum;
+            if (metal::all(cell == last)) {
+                return next;
+            }
+            [[clang::musttail]] return again(again, next, metal::select(cell + int2(1, 0), int2(first.x, cell.y + 1), bool2(cell.x == last.x)));
+        };
+        const float painted = metal::all(first <= last) ? swept(swept, held, first) : held;
+        if (level + 1 == int(scatter.levels)) {
+            return painted;
+        }
+        [[clang::musttail]] return self(self, painted, level + 1);
+    };
+    const int start = scatter.flying != 0U && metal::fract(scatter.zoom) > 0.0F ? -1 : 0;
+    return scatter.levels == 0U || scatter.spacing <= 0.0F || scatter.density.value <= 0.0F ? 0.0F : leveled(leveled, 0.0F, start);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -102,17 +151,29 @@ template <typename Read>
     const uint2 at [[thread_position_in_grid]]) {
     const float4 point = positions.read(at);
     const float sky = metal::saturate(exposure.read(at).r);
+    const float3 normal = safe_normalize(normals.read(at).xyz);
+    const float coarse = point.w > 0.0F ? gradient_noise(point.xyz * snow.grain, snow.seed) : 0.0F;
+    const float erosion = point.w > 0.0F ? gradient_noise(point.xyz * (3.0F * snow.grain), branch(snow.seed, 1U)) : 0.0F;
     const auto settled = [&] {
-        const float up = safe_normalize(normals.read(at).xyz).y;
-        const float coarse = gradient_noise(point.xyz * snow.grain, snow.seed);
-        const float erosion = gradient_noise(point.xyz * (3.0F * snow.grain), branch(snow.seed, 1U));
+        const float up = normal.y;
         const float rim = (0.7F * coarse + 0.3F * erosion) * snow.erosion;
         const float elevation = metal::smoothstep(-snow.feather, snow.feather, point.y - snow.height + rim * snow.feather);
         const float slope = metal::smoothstep(snow.slope.x, snow.slope.y, up + rim);
         return elevation * slope * metal::saturate(up / snow.slope.x);
     };
-    const float opacity = point.w > 0.0F && sky > 0.0F ? sky * snow.tint.a * snow.amount * settled() : 0.0F;
+    const float settle = point.w > 0.0F && sky > 0.0F ? settled() : 0.0F;
+    const float opacity = sky * snow.tint.a * snow.amount * settle;
     const float4 base = source.read(at);
-    const float dim = metal::mix(1.0F - snow.shade, 1.0F, sky);
-    output.write(float4(metal::mix(base.rgb, snow.tint.rgb * (base.a * dim), opacity), base.a), at);
+    const float3 sun_dir = safe_normalize(float3(0.45F, 0.78F, 0.42F));
+    const float3 perturbed = safe_normalize(normal + float3(0.18F * coarse, 0.0F, 0.18F * erosion));
+    const float diffuse = metal::saturate(metal::dot(perturbed, sun_dir));
+    const float shadow_mix = metal::saturate(sky * (0.35F + 0.65F * diffuse));
+    const float3 cool_shadow = float3(0.74F, 0.83F, 0.96F) * (1.0F - 0.55F * snow.shade);
+    const float3 warm_sun = float3(1.04F, 1.01F, 0.96F);
+    const float3 lighting = metal::mix(cool_shadow, warm_sun, shadow_mix);
+    const float sparkle_noise = unit_draws(int4(int3(metal::floor(point.xyz * (snow.grain * 24.0F))), 0), branch(snow.seed, 2U)).x;
+    const float sparkle = metal::smoothstep(0.985F, 1.0F, sparkle_noise) * diffuse * sky * 0.55F;
+    const float lip_ao = 1.0F - 0.18F * metal::smoothstep(0.0F, 0.45F, settle) * (1.0F - metal::smoothstep(0.45F, 0.92F, settle));
+    const float3 snow_rgb = (snow.tint.rgb * lighting + float3(sparkle)) * (base.a * lip_ao);
+    output.write(float4(metal::mix(base.rgb * lip_ao, snow_rgb, opacity), base.a), at);
 }

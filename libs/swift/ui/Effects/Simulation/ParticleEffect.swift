@@ -5,6 +5,7 @@ internal import EffectsLayout
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
+internal import ShadingLayout
 public import SwiftUI
 internal import simd
 
@@ -68,9 +69,9 @@ public enum ParticleEffect: DrawnEffect {
 
         public init(
             emitter: Emitter = .box, region: CGRect = CGRect(x: 0, y: 0, width: 1, height: 1), emissionRate: Float? = nil, lifetime: ClosedRange<Float> = 1...3,
-            launchSpeed: ClosedRange<Float> = 0...0.02, launchAngle: Angle = .degrees(-90), spread: Angle = .degrees(360), boundary: Boundary = .open,
-            radius: ClosedRange<Float>? = nil, opacity: Float = 0.75, softness: Float = 0.8, children: UInt32 = 0, curlStrength: Float = 0, curlScale: Float? = nil,
-            vortex: Float = 0, flocking: Flocking? = nil, velocityStretch: Float = 0, tumble: Float = 0
+            launchSpeed: ClosedRange<Float> = 0...0.02, launchAngle: Angle = .degrees(-90), spread: Angle = .degrees(360), boundary: Boundary = .open, radius: ClosedRange<Float>? = nil,
+            opacity: Float = 0.75, softness: Float = 0.8, children: UInt32 = 0, curlStrength: Float = 0, curlScale: Float? = nil, vortex: Float = 0, flocking: Flocking? = nil,
+            velocityStretch: Float = 0, tumble: Float = 0
         ) {
             self.emitter = emitter
             self.region = region
@@ -107,20 +108,20 @@ public enum ParticleEffect: DrawnEffect {
             let angle = SIMD2(Float(launchAngle.radians), Float(spread.radians))
             let drag = damping
             try RenderingError.require(
-                (coordinates + [lifetime.lowerBound, lifetime.upperBound, launchSpeed.lowerBound, launchSpeed.upperBound, size.lowerBound, size.upperBound, angle.x, angle.y,
-                    drag, gravity.x, gravity.y, curlStrength, curlScale ?? 0, vortex, opacity, softness, velocityStretch, tumble]).allSatisfy(\.isFinite)
-                    && lifetime.lowerBound > 0 && launchSpeed.lowerBound >= 0 && size.lowerBound > 0 && rate >= 0 && angle.y >= 0 && drag >= 0 && (curlScale ?? 1) > 0,
+                (coordinates + [
+                    lifetime.lowerBound, lifetime.upperBound, launchSpeed.lowerBound, launchSpeed.upperBound, size.lowerBound, size.upperBound, angle.x, angle.y, drag, gravity.x, gravity.y,
+                    curlStrength, curlScale ?? 0, vortex, opacity, softness, velocityStretch, tumble
+                ]).allSatisfy(\.isFinite) && lifetime.lowerBound > 0 && launchSpeed.lowerBound >= 0 && size.lowerBound > 0 && rate >= 0 && angle.y >= 0 && drag >= 0 && (curlScale ?? 1) > 0,
                 .parameters)
             let interval = budget.isPaused ? 0 : Float(context.frameTiming?.elapsed ?? 1.0 / 60.0)
             let slots = (count - 1) / (1 + min(children, count - 1)) + 1
             let probability = interval > 0 ? -expm1(-interval * rate / Float(slots)) : 0
             let clock = context.time.bitPattern
             return ParticleUniforms(
-                bounds: SIMD4(lowHalf: extent / 2, highHalf: extent),
-                emitter: SIMD4(coordinates[0], coordinates[1], coordinates[2], coordinates[3]) * SIMD4(lowHalf: extent, highHalf: extent / 2),
+                bounds: SIMD4(lowHalf: extent / 2, highHalf: extent), emitter: SIMD4(coordinates[0], coordinates[1], coordinates[2], coordinates[3]) * SIMD4(lowHalf: extent, highHalf: extent / 2),
                 launch: SIMD4(lifetime.lowerBound, lifetime.upperBound, launchSpeed.lowerBound * side, launchSpeed.upperBound * side), reflection: boundary.reflection,
-                gravity: gravity * SIMD2(side, -side), deltaTime: interval, damping: exp(-drag * interval), radius: side * SIMD2(size.lowerBound, size.upperBound),
-                direction: angle, birthProbability: probability, frameSeed: UInt32(truncatingIfNeeded: clock ^ (clock >> 32)), seed: seed)
+                gravity: gravity * SIMD2(side, -side), deltaTime: interval, damping: exp(-drag * interval), radius: side * SIMD2(size.lowerBound, size.upperBound), direction: angle,
+                birthProbability: probability, frameSeed: UInt32(truncatingIfNeeded: clock ^ (clock >> 32)), seed: seed)
         }
     }
 
@@ -159,19 +160,21 @@ public enum ParticleEffect: DrawnEffect {
             case .confetti: return Dynamics(emitter: .ellipse, launchSpeed: 0.14...0.62, spread: .degrees(145), softness: 0.25, curlStrength: 0.018, tumble: 9)
             case .fire:
                 return Dynamics(emitter: .ellipse, region: fire, emissionRate: 110, lifetime: 0.5...1.4, launchSpeed: 0.08...0.35, spread: .degrees(60), curlStrength: 0.028, velocityStretch: 0.003)
-            case .fireworks:
-                return Dynamics(emitter: .ring, region: fire, emissionRate: 24, launchSpeed: 0.24...0.75, spread: .degrees(24), children: 3, velocityStretch: 0.008)
+            case .fireworks: return Dynamics(emitter: .ring, region: fire, emissionRate: 24, launchSpeed: 0.24...0.75, spread: .degrees(24), children: 3, velocityStretch: 0.008)
             case .magic: return Dynamics(emitter: .ring, children: 1, curlStrength: 0.030, vortex: 0.9)
             case .rain:
-                return Dynamics(region: weather, emissionRate: 100, lifetime: 1.7...3.4, launchSpeed: 0.42...0.92, launchAngle: .degrees(82), spread: .degrees(12), opacity: 0.24, softness: 0.6,
+                return Dynamics(
+                    region: weather, emissionRate: 100, lifetime: 1.7...3.4, launchSpeed: 0.42...0.92, launchAngle: .degrees(82), spread: .degrees(12), opacity: 0.24, softness: 0.6,
                     curlStrength: 0.026, curlScale: 0.22, velocityStretch: 0.026)
             case .smoke: return Dynamics(emitter: .ellipse, region: fire, emissionRate: 76, opacity: 0.22, curlStrength: 0.014, curlScale: 0.048, tumble: 0.6)
             case .snow:
-                return Dynamics(region: weather, emissionRate: 58, lifetime: 5...11, launchSpeed: 0.07...0.22, launchAngle: .degrees(90), spread: .degrees(35), opacity: 0.57,
-                    curlStrength: 0.028, curlScale: 0.072, tumble: 1.5)
+                return Dynamics(
+                    region: weather, emissionRate: 58, lifetime: 5...11, launchSpeed: 0.07...0.22, launchAngle: .degrees(90), spread: .degrees(35), opacity: 0.57, curlStrength: 0.028,
+                    curlScale: 0.072, tumble: 1.5)
             case .spark:
-                return Dynamics(emitter: .ellipse, region: CGRect(x: 0.47, y: 0.46, width: 0.06, height: 0.08), emissionRate: 120, launchSpeed: 0.12...0.52, spread: .degrees(125),
-                    children: 1, velocityStretch: 0.036)
+                return Dynamics(
+                    emitter: .ellipse, region: CGRect(x: 0.47, y: 0.46, width: 0.06, height: 0.08), emissionRate: 120, launchSpeed: 0.12...0.52, spread: .degrees(125), children: 1,
+                    velocityStretch: 0.036)
             case .vortex: return Dynamics(emitter: .ring, curlStrength: 0.012, vortex: 3.2, velocityStretch: 0.002)
             }
         }
@@ -227,12 +230,13 @@ public enum ParticleEffect: DrawnEffect {
         preset: Preset = .ambient, particleCount: UInt32? = nil, gravity: SIMD2<Float>? = nil, damping: CGFloat? = nil, colorMode: ColorMode = .single(nil), seed: UInt32 = 1, dynamics: Dynamics? = nil
     )
     case fluidDust(
-        motes: Scatter = Scatter(spacing: 0.034, size: 0.002, brightness: -2.6, levels: 3, growth: 0.45, rise: 0.8, parallax: 0.4, seed: 17),
-        speed: Double = 0.02, direction: Angle = .degrees(40), eddy: Double = 0.2, turbulence: Double = 0.01, tint: Color = Color(red: 1, green: 0.87, blue: 0.7))
+        motes: Scatter = Scatter(spacing: 0.034, size: 0.002, brightness: -2.6, levels: 3, growth: 0.45, rise: 0.8, parallax: 0.4, seed: 17), speed: Double = 0.02, direction: Angle = .degrees(40),
+        eddy: Double = 0.2, turbulence: Double = 0.01, tint: Color = Color(red: 1, green: 0.87, blue: 0.7))
     case bokehParticles(
-        lights: Scatter = Scatter(spacing: 0.1, size: 0.055, brightness: -2.4, evenness: 0.4, seed: 23),
-        speed: Double = 0.02, direction: Angle = .degrees(-33), aperture: Aperture = Aperture(roundness: 1), rim: Double = 0.8, softness: Double = 0.08, catEye: Double = 0.4,
-        primaryColor: Color = Color(red: 1, green: 0.75, blue: 0.46), secondaryColor: Color = Color(red: 0.62, green: 0.83, blue: 1))
+        lights: Scatter = Scatter(spacing: 0.21, size: 0.033, density: 0.32, brightness: -1.05, evenness: 0.4, levels: 3, growth: 1.15, rise: 0.25), speed: Double = 0.007,
+        direction: Angle = .degrees(-40), aperture: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 1), rim: Double = 0.55, softness: Double = 0.25, catEye: Double = 0.45,
+        primaryColor: Color = Color(.sRGBLinear, red: 1, green: 0.46, blue: 0.09), secondaryColor: Color = Color(.sRGBLinear, red: 0.16, green: 0.52, blue: 1), depth: Double = 2.6,
+        variation: Double = 0.85, focus: Double = 1, defocus: Double = 0.018, fringe: Double = 0.05)
 
     // --- [SURFACE]
 
@@ -244,7 +248,7 @@ public enum ParticleEffect: DrawnEffect {
     public var drivers: EffectDriver {
         switch self {
         case .simulation: []
-        case .fluidDust(let motes, let speed, _, _, _, _), .bokehParticles(let motes, let speed, _, _, _, _, _, _, _): motes.drivers.union(speed == 0 ? [] : .clock)
+        case .fluidDust(let motes, let speed, _, _, _, _), .bokehParticles(let motes, let speed, _, _, _, _, _, _, _, _, _, _, _, _): motes.drivers.union(speed == 0 ? [] : .clock)
         }
     }
 
@@ -252,7 +256,7 @@ public enum ParticleEffect: DrawnEffect {
         switch self {
         case .simulation(let preset, _, _, _, let mode, _, _): Set(preset.ramp(mode).ramps.joined())
         case .fluidDust(_, _, _, _, _, let tint): [tint]
-        case .bokehParticles(_, _, _, _, _, _, _, let primary, let secondary): [primary, secondary]
+        case .bokehParticles(_, _, _, _, _, _, _, let primary, let secondary, _, _, _, _, _): [primary, secondary]
         }
     }
 
@@ -281,14 +285,17 @@ public enum ParticleEffect: DrawnEffect {
             let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(context.time * speed)
             let color = context.resolveRGBA(tint)
             let record = BokehFieldRecord(
-                lights: motes.record(at: context.time, travel: travel), iris: Aperture(roundness: 1).record, rim: 0, softness: 1, clipping: 0,
-                eddy: Float(max(0.001, eddy)), turbulence: Float(min(max(turbulence, 0), motes.spacing)), evolution: Float(context.time * speed / max(0.001, eddy)))
+                lights: motes.record(at: context.time, travel: travel, stream: .particleField), iris: Aperture(roundness: 1).record, rim: 0, softness: 1, clipping: 0, eddy: Float(max(0.001, eddy)),
+                turbulence: Float(min(max(turbulence, 0), motes.spacing)), evolution: Float(context.time * speed / max(0.001, eddy)), depth: 1, variation: 0, focus: 1, defocus: 0, fringe: 0, strata: 0
+            )
             return EffectDraw(ProceduralFunction.bokehField, record, colors: [color, color], image: motes.picture, reach: motes.needsLight ? size : .zero)
-        case .bokehParticles(let lights, let speed, let direction, let aperture, let rim, let softness, let catEye, let primary, let secondary):
+        case .bokehParticles(
+            let lights, let speed, let direction, let aperture, let rim, let softness, let catEye, let primary, let secondary, let depth, let variation, let focus, let defocus, let fringe):
             let travel = SIMD2<Float>(Float(cos(direction.radians)), Float(sin(direction.radians))) * Float(context.time * speed)
             let record = BokehFieldRecord(
-                lights: lights.record(at: context.time, travel: travel), iris: aperture.record, rim: Float(max(0, rim)), softness: Float(min(max(0, softness), 1)),
-                clipping: Float(min(max(catEye, 0), 1)), eddy: 0, turbulence: 0, evolution: 0)
+                lights: lights.record(at: context.time, travel: travel, stream: .particleField), iris: aperture.record, rim: Float(max(0, rim)), softness: Float(min(max(0, softness), 1)),
+                clipping: Float(min(max(catEye, 0), 1)), eddy: 0, turbulence: 0, evolution: 0, depth: Float(max(1, depth)), variation: Float(max(0, variation)),
+                focus: Float(pow(max(1, depth), -focus)), defocus: Float(max(0, defocus)), fringe: Float(fringe), strata: speed == 0 || variation <= 0 || depth <= 1 ? 1 : 4)
             return EffectDraw(
                 ProceduralFunction.bokehField, record, colors: [context.resolveRGBA(primary), context.resolveRGBA(secondary)], image: lights.picture, reach: lights.needsLight ? size : .zero)
         }
@@ -320,16 +327,14 @@ public enum ParticleEffect: DrawnEffect {
         let renderPipeline = try EffectLibrary.additivePipeline(vertex: Self.renderFunctions.vertex, fragment: Self.renderFunctions.fragment, pixelFormat: destination.pixelFormat, device: device)
         let extent = SIMD2(Float(destination.width), Float(destination.height))
         let uniforms = try behavior.uniforms(
-            extent: extent, gravity: gravity ?? presetParameters.gravity, damping: Float(damping ?? CGFloat(presetParameters.damping)), count: UInt32(countValue),
-            radius: preset.radius, seed: seed, context: context, budget: budget)
+            extent: extent, gravity: gravity ?? presetParameters.gravity, damping: Float(damping ?? CGFloat(presetParameters.damping)), count: UInt32(countValue), radius: preset.radius, seed: seed,
+            context: context, budget: budget)
         let palette = preset.ramp(colorMode).colors(in: context)
         let stops = palette.flatMap(\.self).map { EffectContext.convertLinearDisplayP3($0, to: context.destination) }
         try RenderingError.require(UInt32(exactly: stops.count) != nil, .capacity(stops.count, limit: Int(UInt32.max)))
         let offsets = palette.map(\.count).reductions(0, +)
         let ranges = zip(offsets, palette).map { offset, values in SIMD2(UInt32(offset), UInt32(values.count)) }
-        let state = try session.resources(
-            of: Self.self, for: (countValue, destination.width, destination.height, preset, seed, behavior.children), in: graph
-        ) { () throws(RenderingError) in
+        let state = try session.resources(of: Self.self, for: (countValue, destination.width, destination.height, preset, seed, behavior.children), in: graph) { () throws(RenderingError) in
             let current = try device.buffer(of: ParticleState.self, count: countValue, options: .storageModeShared, label: "Effects.ParticleState")
             let initial = (0..<countValue).lazy.map { index in ParticleState(positionVelocity: .zero, life: 0, size: 0, active: 0, seed: seed &+ UInt32(index)) }
             let particles = unsafe current.contents().bindMemory(to: ParticleState.self, capacity: countValue)
@@ -355,16 +360,14 @@ public enum ParticleEffect: DrawnEffect {
         let rendering = SIMD4(max(behavior.velocityStretch, 0), behavior.tumble, min(max(behavior.opacity, 0), 1), min(max(behavior.softness, 0), 1))
         let bindings = Pass.bindings(
             buffers: [
-                .buffer(state.current), .value(uniforms), .buffer(state.liveIndices), .buffer(indirect.buffer, offset: indirect.offset),
-                .value(SIMD2(behavior.emitter.rawValue, behavior.children)), .value(SIMD4(behavior.curlStrength * side, curlScale, behavior.vortex, 0))
+                .buffer(state.current), .value(uniforms), .buffer(state.liveIndices), .buffer(indirect.buffer, offset: indirect.offset), .value(SIMD2(behavior.emitter.rawValue, behavior.children)),
+                .value(SIMD4(behavior.curlStrength * side, curlScale, behavior.vortex, 0))
             ] + [state.previous.map { Pass.Argument.buffer($0) }].compactMap(\.self))
         let flockBindings = Dictionary(uniqueKeysWithValues: company.enumerated().map { (Pass.Binding.buffer($0.offset + 7), $0.element) })
-        let step = Pass(
-            Self.stepFunction, bindings: bindings.merging(flockBindings) { _, value in value }, library: .bundle(EffectLibrary.bundle), constants: behavior.constants, grid: particles)
+        let step = Pass(Self.stepFunction, bindings: bindings.merging(flockBindings) { _, value in value }, library: .bundle(EffectLibrary.bundle), constants: behavior.constants, grid: particles)
         try EffectLibrary.encode([step], into: &graph, label: "Effects.ParticleStep")
         let renderTable = try graph.argumentTable(buffers: [
-            .buffer(state.current), targetExtent.binding, .buffer(state.liveIndices), paletteColors.binding, paletteRanges.binding, paletteCount.binding,
-            try graph.scratch.allocate(rendering).binding
+            .buffer(state.current), targetExtent.binding, .buffer(state.liveIndices), paletteColors.binding, paletteRanges.binding, paletteCount.binding, try graph.scratch.allocate(rendering).binding
         ])
         let intermediate =
             try destination.usage.contains(.renderTarget)

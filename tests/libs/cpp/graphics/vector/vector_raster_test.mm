@@ -211,6 +211,24 @@ TEST_CASE("Painter order decides which color covers the overlap while multiply a
     CHECK_THAT(actual, Catch::Matchers::RangeEquals(std::views::repeat(expected, 64)));
 }
 
+TEST_CASE("A tile bin holding every primitive of the scene composites each layer in painter order", "[gpu][vector]") {
+    @autoreleasepool {
+        constexpr std::uint32_t side = 8;
+        constexpr std::uint32_t layers = 1U << 16U;
+        constexpr simd_float4 bounds{0, 0, side, side};
+        const auto primitives = std::views::indices(layers) | std::views::transform([&](std::uint32_t layer) {
+            auto primitive = filled(bounds, 4, vector_fill_rule_non_zero);
+            primitive.fill_color = layer % 2U == 0U ? simd_float4{1, 0, 0, 0.5F} : simd_float4{0, 1, 0, 0.5F};
+            return primitive;
+        }) | std::ranges::to<std::vector>();
+        const vector_tile_uniforms uniforms{.background_color = {0, 0, 1, 1}, .viewport_width = side, .viewport_height = side, .tile_size = side, .primitive_count = layers};
+        const auto harness = checked(Compute_harness::open(TEST_METALLIB));
+        const auto pixels = resolve(harness, uniforms, primitives, rectangle(bounds));
+        const std::array<float, 4> settled{1.0F / 3.0F, 2.0F / 3.0F, 0.0F, 1.0F};
+        CHECK_THAT(pixels | std::views::join, Catch::Matchers::RangeEquals(std::views::repeat(settled, side * side) | std::views::join, test::Tolerance{0.002}));
+    }
+}
+
 TEST_CASE("A doubled loop cancels only under even-odd fill and leaves a disconnected contour intact", "[gpu][vector]") {
     @autoreleasepool {
         const auto rule = GENERATE(vector_fill_rule_non_zero, vector_fill_rule_even_odd);

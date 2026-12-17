@@ -21,18 +21,11 @@ public struct FlowTrails: Sendable {
     public var lifetime: ClosedRange<Float> { emission.lifetime.x...emission.lifetime.y }
 
     public static func start(
-        device: any MTLDevice, size: SIMD2<UInt16>, count: Int, lifetime: ClosedRange<Float>, seed: UInt32, starts: Scatter? = nil,
-        picture: (texture: any MTLTexture, space: PixelColorSpace)? = nil
+        device: any MTLDevice, size: SIMD2<UInt16>, count: Int, lifetime: ClosedRange<Float>, seed: UInt32, starts: Scatter? = nil, picture: (texture: any MTLTexture, space: PixelColorSpace)? = nil
     ) throws(RenderingError) -> (state: Self, passes: [Pass]) {
-        try RenderingError.require(
-            size.x > 0 && size.y > 0 && count > 0 && count <= Int(UInt32.max) && lifetime.lowerBound > 0 && lifetime.upperBound.isFinite, .parameters)
+        try RenderingError.require(size.x > 0 && size.y > 0 && count > 0 && count <= Int(UInt32.max) && lifetime.lowerBound > 0 && lifetime.upperBound.isFinite, .parameters)
         let scatter = starts?.record(at: 0) ?? ScatterRecord()
-        let needsPicture = [scatter.density, scatter.size, scatter.gain].contains { coverage in
-            switch coverage.kind {
-            case .light, .stretched, .contained, .covering: true
-            case .constant, .linear, .rounded, .clouds, .clusters: false
-            }
-        }
+        let needsPicture = starts.map { $0.needsLight || $0.picture != nil } ?? false
         try RenderingError.require(!needsPicture || picture != nil, .effectCase)
         let extent = SIMD2<Float>(size)
         let smallestCell = 0.5 / Double(min(size.x, size.y))
@@ -46,17 +39,17 @@ public struct FlowTrails: Sendable {
         let particles = try device.buffer(of: FlowParticleRecord.self, count: count, label: "FlowParticles")
         let updating = try device.buffer(of: FlowParticleRecord.self, count: count, label: "FlowParticles")
         let emission = FlowEmissionRecord(
-            extent: extent, lifetime: SIMD2(lifetime.lowerBound, lifetime.upperBound), seed: seed,
-            encoding: picture.map { $0.space.stored(in: $0.texture.pixelFormat).displayEncoding } ?? .linearSRGB)
+            extent: extent, lifetime: SIMD2(lifetime.lowerBound, lifetime.upperBound), seed: seed, encoding: picture.map { $0.space.stored(in: $0.texture.pixelFormat).displayEncoding } ?? .linearSRGB)
         let spawn = EffectLibrary.pass(
             "flow_trails_seed", textures: [picture?.texture], buffers: [.buffer(particles), .value(emission), .value(scatter)], grid: .threads(RasterVisualization.grid(count)))
         let clear = Pass.render(descriptor: .color(first, load: .clear), label: "FlowTrails.Clear", [])
-        return (Self(texture: first, count: count, starts: starts, writing: second, particles: (particles, updating), emission: emission, picture: picture?.texture, frame: 0, elapsed: 0), [spawn, clear])
+        return (
+            Self(texture: first, count: count, starts: starts, writing: second, particles: (particles, updating), emission: emission, picture: picture?.texture, frame: 0, elapsed: 0), [spawn, clear]
+        )
     }
 
     public func advance(
-        with velocity: any MTLTexture, deltaTime: Float, speed: Float, fadeHalfLife: Float, radius: Float? = nil, colorReferenceSpeed: Float, ramp: VisualizationRamp,
-        depositsPerSecond: Float = 60
+        with velocity: any MTLTexture, deltaTime: Float, speed: Float, fadeHalfLife: Float, radius: Float? = nil, colorReferenceSpeed: Float, ramp: VisualizationRamp, depositsPerSecond: Float = 60
     ) throws(RenderingError) -> (next: Self, passes: [Pass]) {
         try writing.validateWrite(inputs: [velocity, texture], matchingSize: false, usage: .renderTarget)
         try RenderingError.require(!StorageIdentity.overlaps(velocity, texture), .disjointStorage)
@@ -88,7 +81,8 @@ public struct FlowTrails: Sendable {
                 ]), fragmentBindings: [.buffer(0): .value(deposits)])
             let paint = Pass.render(descriptor: .color(writing, load: .dontCare), label: "FlowTrails", deposits > 0 ? [fade, trails] : [fade])
             let next = Self(
-                texture: writing, count: count, starts: starts, writing: texture, particles: (particles.writing, particles.reading), emission: emission, picture: picture, frame: tick, elapsed: elapsed)
+                texture: writing, count: count, starts: starts, writing: texture, particles: (particles.writing, particles.reading), emission: emission, picture: picture, frame: tick, elapsed: elapsed
+            )
             return (next, [step, paint])
         }
     }

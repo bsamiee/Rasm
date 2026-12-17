@@ -45,7 +45,9 @@ public sealed record EffectLook<T>(string Name, T State) where T : class, IEffec
 public closed record EffectResult {
     public sealed record Picture(PixelPass Pass) : EffectResult;
 
-    public sealed record Layer(PixelPass Pass) : EffectResult;
+    public sealed record Layer(PixelPass Pass) : EffectResult {
+        public Option<PixelPass> Backdrop { get; init; }
+    }
 
     public sealed record Light(PixelPass Pass) : EffectResult;
 
@@ -60,9 +62,11 @@ public closed record EffectResult {
         => transform.Map(EffectResult (grade) => new Picture(new PixelPass.Point(input, grade)));
 
     internal Fin<PixelPass> Joined(PixelPass input, Effect effect, EffectContext context)
-        => effect.Where.Masks(input, context).Bind<PixelPass>(masks => this switch {
+        => effect.Where.Masks(input, context).Bind(masks => this switch {
             Picture { Pass: var pass } => effect.Blend.Mixed(input, pass.Exposed(effect.Exposure), effect.Mixed, masks).IfNone(input),
-            Layer { Pass: var pass } => effect.Blend.Layered(input, pass.Exposed(effect.Exposure), effect.Mixed, masks),
+            Layer { Pass: var pass, Backdrop: var backdrop } => effect.Blend.Radiated(
+                backdrop.Bind(ground => BlendingMode.Normal.Mixed(input, ground, effect.Mixed, masks)).IfNone(input),
+                pass.Exposed(effect.Exposure), effect.Mixed, masks),
             Light { Pass: var pass } => effect.Blend == BlendingMode.Normal || effect.Blend == BlendingMode.Add
                 ? BlendingMode.Normal.Composite(input, pass.Exposed(effect.Exposure).Opaque, effect.Mixed, masks, AlphaComposition.Plus).WithAlpha(input)
                 : effect.Blend.Composite(input, pass.Exposed(effect.Exposure).Opaque, effect.Mixed, masks, AlphaComposition.SrcAtop),

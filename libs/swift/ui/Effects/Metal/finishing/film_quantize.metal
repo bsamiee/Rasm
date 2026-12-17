@@ -57,7 +57,7 @@ struct Phosphor {
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
         const float2 centered = site.uv() * 2.0F - 1.0F;
-        const float2 uv = 0.5F + 0.5F * centered * (1.0F + record.curvature * (centered * centered).yx);
+        const float2 uv = 0.5F + 0.5F * centered * (1.0F + record.curvature * metal::length_squared(centered));
         const auto lit = [&] {
             const uint2 extent = media_extent(site);
             const float4 color = site.linear(at.clamped(site.bounds.xy + uv * site.bounds.zw));
@@ -78,7 +78,7 @@ struct Tape_static {
         const float jitter = 2.0F * unit_draws(int4(0, int(row), 0, 0), seeded(record.snow.seed)).x - 1.0F;
         const float bottom = 1.0F - site.uv().y;
         const float head = record.head_switch > 0.0F ? metal::saturate(1.0F - bottom / record.head_switch) : 0.0F;
-        const float shift = record.weave + record.tracking * (jitter + head * record.head_switch * float(record.snow.lines));
+        const float shift = record.weave + record.tracking * jitter + head * record.head_switch * metal::min(site.extent().x, site.extent().y);
         const auto tap = [&](const float x) { return unpremultiply(float4(at.clamped(site.position + float2(shift + x, 0.0F)))); };
         const float4 center = tap(0.0F);
         const float3 blurred = record.bleed > 0.0F ? 0.5F * center.rgb + 0.25F * (tap(-record.bleed).rgb + tap(record.bleed).rgb) : center.rgb;

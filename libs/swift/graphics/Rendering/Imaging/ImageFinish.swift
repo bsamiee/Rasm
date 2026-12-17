@@ -57,6 +57,41 @@ public enum ImageFinish: Sendable {
     }
 }
 
+public struct ImageColorMatch: Sendable {
+    public var settings: ColorMatchParameters
+
+    public init(strength: Float = 0.65, tone: Float = 1, color: Float = 1, neutralProtection: Float = 0.75, skinProtection: Float = 0.75) {
+        self.settings = ColorMatchParameters(strength: strength, tone: tone, color: color, neutralProtection: neutralProtection, skinProtection: skinProtection)
+    }
+
+    public init(_ settings: ColorMatchParameters) { self.settings = settings }
+
+    public static func fit(source: any MTLTexture, reference: any MTLTexture, into model: any MTLTexture) throws(RenderingError) -> [Pass] {
+        try ImageGPU.requireDisjoint([source, reference], from: model)
+        try RenderingError.require(source.textureType == .type2D && reference.textureType == .type2D && model.textureType == .type2D, .textureType(.type2D))
+        try RenderingError.require(source.device === model.device && reference.device === model.device, .sameDevice)
+        try RenderingError.require(model.width == 64 && model.height == 3, .parameters)
+        let stats = try ImageGPU.surface(model, width: 64, height: 4, format: .rgba32Float)
+        let group = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
+        return [ImageGPU.kernel("match_statistics", into: stats, reading: [source, reference], grid: group), ImageGPU.kernel("match_solve", into: model, reading: [stats], grid: group)]
+    }
+
+    public func pass(from source: any MTLTexture, model: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
+        try ImageGPU.match([source], target)
+        try ImageGPU.requireDisjoint([model], from: target)
+        try RenderingError.require(model.width == 64 && model.height == 3, .parameters)
+        try RenderingError.require(
+            (0...1).contains(settings.strength) && (0...1).contains(settings.tone) && (0...1).contains(settings.color) && (0...1).contains(settings.neutralProtection)
+                && (0...1).contains(settings.skinProtection), .parameters)
+        return ImageGPU.kernel("match_apply", into: target, reading: [source, model], buffers: [.value(settings), ImageGPU.origin])
+    }
+
+    public func passes(from source: any MTLTexture, reference: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> [Pass] {
+        let model = try ImageGPU.surface(target, width: 64, height: 3, format: .rgba32Float)
+        return try Self.fit(source: source, reference: reference, into: model) + [pass(from: source, model: model, into: target)]
+    }
+}
+
 public enum ImageQuantization: Sendable {
     public struct Diffusion: Sendable {
         let weights: ImageColorTable
@@ -90,14 +125,14 @@ public enum ImageQuantization: Sendable {
             let settings = ImageGPU.attach(
                 UniformQuantizationParameters(maxCode: Float(levels - 1), amount: strength, dither: .init(thresholds: .init(), weights: .init(), offset: diffusion.offset, period: 0)),
                 [(\.dither.weights, diffusion.weights.texture)])
-            return try Self.wavefront("uniform_diffusion_kernel", from: [source], into: target, record: .value(settings), diffusion: diffusion, comparisons: 1)
+            return try Self.wavefront("uniform_diffusion_kernel", from: [source], into: target, record: .value(settings), diffusion: diffusion)
         case .palette(let entries, let strength, let method, let period):
             try RenderingError.require((0...1).contains(strength) && entries.count == entries.texture.width * entries.texture.height, .parameters)
             switch method {
             case .diffusion(let diffusion):
                 let settings = ImageGPU.attach(
                     PaletteParameters(strength: strength, dither: .init(thresholds: .init(), weights: .init(), offset: diffusion.offset, period: 0)), [(\.dither.weights, diffusion.weights.texture)])
-                return try Self.wavefront("palette_diffusion_kernel", from: [source, entries.texture], into: target, record: .value(settings), diffusion: diffusion, comparisons: entries.count)
+                return try Self.wavefront("palette_diffusion_kernel", from: [source, entries.texture], into: target, record: .value(settings), diffusion: diffusion)
             case .ordered(let thresholds): return [try Self.ditheredPalette("palette_ordered", source, target, entries.texture, strength, thresholds, period)]
             case .whiteNoise: return [try Self.ditheredPalette("palette_white_noise", source, target, entries.texture, strength, nil, period)]
             case .blueNoise(let thresholds): return [try Self.ditheredPalette("palette_blue_noise", source, target, entries.texture, strength, thresholds, period)]
@@ -114,20 +149,17 @@ public enum ImageQuantization: Sendable {
         return ImageGPU.kernel(function, into: target, reading: [source, entries], buffers: [.value(settings), ImageGPU.origin], indirectReads: reads)
     }
 
-    private static func wavefront(
-        _ function: String, from inputs: [any MTLTexture], into target: any MTLTexture, record: Pass.Argument, diffusion: Diffusion, comparisons: Int
-    ) throws(RenderingError) -> [Pass] {
+    private static func wavefront(_ function: String, from inputs: [any MTLTexture], into target: any MTLTexture, record: Pass.Argument, diffusion: Diffusion) throws(RenderingError) -> [Pass] {
         try RenderingError.require(target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float, .pixelFormat(.rgba16Float))
-        let kernel = diffusion.weights.texture
-        let steps = target.width + kernel.width * (target.height - 1)
-        let active = min(target.height, (target.width + kernel.width - 1) / kernel.width)
-        let stepWork = active * (diffusion.weights.count + comparisons)
-        let span = ((1 << 30) - target.width * target.height) / stepWork
-        try RenderingError.require(span > 0, .capacity(target.width * target.height + stepWork, limit: 1 << 30))
-        let groups = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 4, depth: 1))
-        return stride(from: 0, to: steps, by: span).map { start in
-            let window = ImageStepWindow(start: UInt32(start), end: UInt32(min(steps, start + span)))
-            return ImageGPU.kernel(function, into: target, reading: inputs, buffers: [record, .value(window)], grid: groups, indirectReads: [kernel])
-        }
+        let tileWidth = Int(dither_tile_width.rawValue)
+        let tileHeight = Int(dither_tile_height.rawValue)
+        let groups = Pass.Grid.threadgroups(
+            MTLSize(width: (target.width + tileWidth - 1) / tileWidth, height: (target.height + tileHeight - 1) / tileHeight, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1))
+        let weights = diffusion.weights.texture
+        let rows = min(Int(dither_tile_rows.rawValue), weights.height)
+        let bytes = rows * Int(dither_tile_span.rawValue) * 3 * MemoryLayout<Float>.stride
+        let argument = record.declaringAccesses([PassResourceUsage(resource: weights, access: .read(stages: .dispatch))])
+        let bindings = Pass.bindings([target] + inputs, buffers: [argument]).merging([.threadgroupMemory(0): .threadgroupMemory(bytes)]) { _, length in length }
+        return [Pass(function, bindings: bindings, library: .rendering, grid: groups)]
     }
 }

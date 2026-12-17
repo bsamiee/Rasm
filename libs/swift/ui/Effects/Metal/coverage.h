@@ -43,8 +43,8 @@ static inline auto covered(const shader_coverage field, const Coverage_place at,
         return safe_div(metal::dot(uv - field.shape.xy, axis), metal::length_squared(axis), 0.0F);
     };
     const auto rounded = [&] {
-        const float distance = sdf_continuous_squircle(local - field.shape.xy * at.bounds.zw, field.shape.zw * at.bounds.zw, field.radius);
-        return 1.0F - metal::smoothstep(-0.5F, 0.5F, distance / metal::max(field.feather, 1e-4F));
+        const float distance = sdf_continuous_squircle(local - field.shape.xy * at.bounds.zw, field.shape.zw * at.bounds.zw, field.radius * side);
+        return 1.0F - metal::smoothstep(-0.5F, 0.5F, distance / metal::max(field.feather * side, 1e-4F));
     };
     const auto clouded = [&] { return metal::smoothstep(-0.16F, 0.16F, fbm((point - field.shape.zw) / field.shape.x, {field.shape.y - 1.0F, 0.5F, 2.0F}, field.seed)); };
     const auto clustered = [&] {
@@ -86,6 +86,11 @@ static inline auto covered(const shader_coverage field, const Coverage_place at,
             return field.shape.x;
         case shader_coverage_kind_linear:
             return ramped();
+        case shader_coverage_kind_focal: {
+            const float2 offset = (local - field.shape.xy * at.bounds.zw) / side;
+            const float distance = field.shape.z > 0.0F && field.radius > 0.0F ? superellipse(offset, float2(field.radius / field.shape.z, field.radius), 2.0F) : metal::abs(offset.y) - field.radius;
+            return defocus_fraction(distance, field.feather, field.shape.w);
+        }
         case shader_coverage_kind_rounded:
             return rounded();
         case shader_coverage_kind_clouds:
@@ -128,18 +133,56 @@ static inline auto scatter_reader(const shader_scatter placement, const Coverage
     return {placement, frame, color};
 }
 
+struct Sampled_scatter_reader {
+    metal::texture2d<half> coverage;
+    float2 extent;
+    float side;
+    float margin;
+
+    [[gnu::always_inline]] auto sample(const float2 site) const -> float3 {
+        constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+        const float2 uv = 0.5F + site * (side / metal::max(extent, float2(1e-4F)));
+        const float2 mapped = (uv + margin) / (1.0F + 2.0F * margin);
+        return float3(coverage.sample(linear, mapped).xyz);
+    }
+};
+
+template <typename Color, typename Keep>
+[[gnu::always_inline]] static inline auto scatter_element_when(
+    const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Scatter_reader<Color> read, const Keep keep) -> Scattered {
+    const auto density_at = [&](const float2 site) __attribute__((always_inline)) { return read.at(read.placement.density, scatter.density, site); };
+    const auto attributes_at = [&](const float2 site)
+                                   __attribute__((always_inline)) { return float2(read.at(read.placement.size, scatter.size, site), read.at(read.placement.gain, scatter.gain, site)); };
+    return scatter_element_evaluated(scatter, lattice, cell, finest, keep, density_at, attributes_at);
+}
+
 template <typename Color>
 [[gnu::always_inline]] static inline auto scatter_element(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Scatter_reader<Color> read)
     -> Scattered {
-    const auto plain = [](const metal_varying_parameters number, const float2) { return number.value; };
-    const Scattered candidate = scatter_element(scatter, lattice, cell, finest, plain);
-    const auto placed = [&]() __attribute__((always_inline)) {
-        metal_scatter_parameters local = scatter;
-        local.density.value = read.at(read.placement.density, scatter.density, candidate.site);
-        local.size.value = read.at(read.placement.size, scatter.size, candidate.site);
-        local.gain.value = read.at(read.placement.gain, scatter.gain, candidate.site);
-        return scatter_element(local, lattice, cell, finest, plain);
-    };
+    return scatter_element_when(scatter, lattice, cell, finest, read, [](const float2) __attribute__((always_inline)) { return true; });
+}
+
+template <typename Keep>
+[[gnu::always_inline]] static inline auto scatter_element_when(
+    const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Sampled_scatter_reader read, const Keep keep) -> Scattered {
     const bool fixed = scatter.density.least == 1.0F && scatter.size.least == 1.0F && scatter.gain.least == 1.0F;
-    return fixed || candidate.share == 0.0F ? candidate : placed();
+    const auto plain = [](const metal_varying_parameters number, const float2) __attribute__((always_inline)) { return number.value; };
+    const auto sampled = [&]() __attribute__((always_inline)) {
+        const auto density_at = [&](const float2 site) __attribute__((always_inline)) {
+            return scatter.density.least == 1.0F ? scatter.density.value : varied(scatter.density.value, scatter.density.least, read.sample(site).x);
+        };
+        const auto attributes_at = [&](const float2 site) __attribute__((always_inline)) {
+            const bool reads_attrs = scatter.size.least != 1.0F || scatter.gain.least != 1.0F;
+            const float3 values = reads_attrs ? read.sample(site) : float3(1.0F);
+            return float2(scatter.size.least == 1.0F ? scatter.size.value : varied(scatter.size.value, scatter.size.least, values.y),
+                scatter.gain.least == 1.0F ? scatter.gain.value : varied(scatter.gain.value, scatter.gain.least, values.z));
+        };
+        return scatter_element_evaluated(scatter, lattice, cell, finest, keep, density_at, attributes_at);
+    };
+    return fixed ? scatter_element_when(scatter, lattice, cell, finest, plain, keep) : sampled();
+}
+
+[[gnu::always_inline]] static inline auto scatter_element(const metal_scatter_parameters scatter, const Scatter_lattice lattice, const int2 cell, const float finest, const Sampled_scatter_reader read)
+    -> Scattered {
+    return scatter_element_when(scatter, lattice, cell, finest, read, [](const float2) __attribute__((always_inline)) { return true; });
 }

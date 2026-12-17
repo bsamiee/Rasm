@@ -293,7 +293,7 @@ extension Coverage.Raster {
             case .signedDistance(let width) where width.isFinite && width > 0: width
             case .signedDistance: throw .init(.unmet(.parameters))
             }
-        return BlurRasterRecord(extent: try geometry(), fit: (override ?? fit).kind, channel: channel.tag, feather: feather)
+        return BlurRasterRecord(extent: try geometry(), fit: (override ?? fit).kind, channel: channel, feather: feather)
     }
 }
 

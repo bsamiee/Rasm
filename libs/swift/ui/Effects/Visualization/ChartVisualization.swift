@@ -1,4 +1,4 @@
-internal import EffectsLayout
+public import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 internal import simd
@@ -90,30 +90,14 @@ public enum ChartVisualization: Sendable {
     }
 
     public struct ScatterMark: Sendable {
-        public enum Shape: Sendable {
-            case disk
-            case square
-            case triangle
-            case diamond
-
-            fileprivate var tag: ScatterShape {
-                switch self {
-                case .disk: .disk
-                case .square: .square
-                case .triangle: .triangle
-                case .diamond: .diamond
-                }
-            }
-        }
-
         public let location: SIMD2<Float>
         public let radius: Float
         public let category: UInt32
-        public let shape: Shape
+        public let shape: ScatterShape
         public let opacity: Float
         public let corner: Float
 
-        public init(at location: SIMD2<Float>, radius: Float, category: UInt32, shape: Shape = .disk, opacity: Float = 1, corner: Float = 0.12) {
+        public init(at location: SIMD2<Float>, radius: Float, category: UInt32, shape: ScatterShape = .disk, opacity: Float = 1, corner: Float = 0.12) {
             self.location = location
             self.radius = radius
             self.category = category
@@ -123,7 +107,7 @@ public enum ChartVisualization: Sendable {
         }
 
         fileprivate var packed: ScatterMarkRecord {
-            ScatterMarkRecord(location: location, radius: radius, shape: shape.tag, category: category, opacity: RasterVisualization.unit(opacity), corner: corner, reserved: 0)
+            ScatterMarkRecord(location: location, radius: radius, shape: shape, category: category, opacity: RasterVisualization.unit(opacity), corner: corner, reserved: 0)
         }
     }
 

@@ -17,9 +17,7 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
 
 [[stitchable]] auto bright_pass(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
     const Bright_pass_parameters parameters = parameters_of<Bright_pass_parameters>(step);
-    const float peak = metal::max3(color.r, color.g, color.b);
-    const float passed = soft_knee(peak, parameters.threshold, metal::min(parameters.knee, parameters.threshold));
-    return peak > 0.0F && passed > 0.0F ? float4(color.rgb * (metal::isinf(peak) ? 1.0F : passed / peak), 0.0F) : float4(0.0F);
+    return float4(bright_light(color.rgb, parameters.threshold, parameters.knee), 0.0F);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

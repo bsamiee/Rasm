@@ -484,6 +484,7 @@ Enumerators:
 - {Name: shader_coverage_kind_constant, SwiftName: constant}
 - {Name: shader_coverage_kind_linear, SwiftName: linear}
 - {Name: shader_coverage_kind_rounded, SwiftName: rounded}
+- {Name: shader_coverage_kind_focal, SwiftName: focal}
 - {Name: shader_coverage_kind_clouds, SwiftName: clouds}
 - {Name: shader_coverage_kind_clusters, SwiftName: clusters}
 - {Name: shader_coverage_kind_light, SwiftName: light}

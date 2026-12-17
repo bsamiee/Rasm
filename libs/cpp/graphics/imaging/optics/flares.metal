@@ -35,7 +35,8 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
     const float2 pixel = metal::floor(source.xy - parameters.radius) + float2(position);
     const bool reached = metal::fast::distance(pixel + 0.5F, source.xy) <= parameters.radius || metal::all(pixel == metal::floor(source.xy));
     const bool inside = reached && metal::all(pixel >= 0.0F && pixel < float2(texture_extent(depth)));
-    const bool clear = inside && !(depth.read(uint2(pixel)).r < source.z);
+    const float sample = inside ? depth.read(uint2(pixel)).r : INFINITY;
+    const bool clear = inside && !(surface_depth(sample) && sample < source.z);
     output.write(float4(float(clear), 0.0F, 0.0F, float(inside)), position);
 }
 
@@ -45,7 +46,8 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
     constant Ray_occlusion& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
     const float3 source = anchor_point(parameters.anchor);
-    const bool hidden = metal::all(position < texture_extent(depth)) && depth.read(position).r < source.z;
+    const float sample = metal::all(position < texture_extent(depth)) ? depth.read(position).r : INFINITY;
+    const bool hidden = surface_depth(sample) && sample < source.z;
     output.write(hidden ? float4(0.0F) : light.read(position), position);
 }
 

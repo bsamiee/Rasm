@@ -7,9 +7,7 @@
 #include <stdint.h>
 #endif
 
-#include "coverage.h"
 #include "../shading/aperture.h"
-
 #include "coverage.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------

@@ -7,6 +7,16 @@
 #include "../../shading/sampling.h"
 #endif
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+typedef enum Dither_tile {
+    dither_tile_width = 48U,
+    dither_tile_apron = 8U,
+    dither_tile_height = 32U - dither_tile_apron,
+    dither_tile_span = dither_tile_width + 2U * dither_tile_apron,
+    dither_tile_rows = dither_tile_height + dither_tile_apron
+} Dither_tile;
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Dither_parameters {
@@ -35,6 +45,7 @@ typedef struct Palette_parameters {
     Dither_parameters dither;
 } Palette_parameters;
 
+static_assert(sizeof(Dither_tile) == 4U && alignof(Dither_tile) == 4U);
 static_assert(sizeof(Dither_parameters) == 24U && alignof(Dither_parameters) == 8U);
 static_assert(sizeof(Uniform_parameters) == 32U && alignof(Uniform_parameters) == 8U);
 static_assert(sizeof(Posterized_parameters) == 24U && alignof(Posterized_parameters) == 8U);
@@ -103,50 +114,55 @@ template <typename Entry>
 // --- [DIFFUSION]
 
 template <typename Weight, typename Quantize>
-[[gnu::always_inline]] inline void diffused(metal::texture2d<float, metal::access::read_write> output,
+[[gnu::always_inline]] inline void diffused(metal::texture2d<float, metal::access::write> output,
     const metal::texture2d<float, metal::access::read> input,
     const Dither_parameters dither,
     const Weight weight,
     const float strength,
     const Quantize quantize,
-    const metal_step_window window,
-    const uint2 local,
-    const uint2 size) {
+    threadgroup metal::packed_float3* const carry,
+    const uint2 group,
+    const uint lane,
+    const uint lanes) {
     const uint2 extent = texture_extent(output);
     const uint2 reach = texture_extent(dither.weights);
     const uint before = uint(dither.offset);
-    const uint lanes = size.x * size.y;
-    const uint lane = local.y * size.x + local.x;
-    const auto settled = [&] {
-        output.fence();
-        metal::threadgroup_barrier(metal::mem_flags::mem_texture);
-    };
-    const auto placed = [&](const uint2 at) {
-        const float4 value = output.read(at);
-        const bool covered = value.a != 0.0F;
-        const float3 entry = covered ? quantize(value.rgb) : value.rgb;
-        const float3 error = (value.rgb - entry) * strength;
-        output.write(covered ? premultiply_translucent(float4(entry, value.a)) : value, at);
-        each(0U, covered ? metal::min(reach.y, extent.y - at.y) : 0U, 1U, [&](const uint row) {
-            const uint first = row == 0U ? before + 1U : before - metal::min(before, at.x);
-            each(first, metal::min(reach.x, extent.x + before - at.x), 1U, [&](const uint column) {
+    const uint2 out_start = group * uint2(dither_tile_width, dither_tile_height);
+    const uint2 out_end = metal::min(out_start + uint2(dither_tile_width, dither_tile_height), extent);
+    const uint2 work_start(out_start.x > dither_tile_apron ? out_start.x - dither_tile_apron : 0U, out_start.y > dither_tile_apron ? out_start.y - dither_tile_apron : 0U);
+    const uint2 work_end = metal::min(uint2(out_end.x + dither_tile_apron, out_end.y), extent);
+    const uint2 work_size = work_end - work_start;
+    const uint rows = metal::min(reach.y, uint(dither_tile_rows));
+    each(lane, rows * dither_tile_span, lanes, [&](const uint slot) { carry[slot] = metal::packed_float3(0.0F); });
+    metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
+    const auto placed = [&](const uint2 local_at) {
+        const uint2 at = work_start + local_at;
+        const uint slot = (local_at.y % rows) * dither_tile_span + local_at.x;
+        const float3 incoming = float3(carry[slot]);
+        carry[slot] = metal::packed_float3(0.0F);
+        const float4 raw = unpremultiply_translucent(input.read(at));
+        const bool covered = raw.a != 0.0F;
+        const float3 value = covered ? metal::saturate(raw.rgb + incoming) : raw.rgb;
+        const float3 entry = covered ? quantize(value) : value;
+        const float3 error = (value - entry) * strength;
+        each(0U, uint(metal::all(at >= out_start && at < out_end)), 1U, [&](const uint) { output.write(covered ? premultiply_translucent(float4(entry, raw.a)) : raw, at); });
+        each(0U, covered ? metal::min(reach.y, work_size.y - local_at.y) : 0U, 1U, [&](const uint row) {
+            const uint first = row == 0U ? before + 1U : before - metal::min(before, local_at.x);
+            each(first, metal::min(reach.x, work_size.x + before - local_at.x), 1U, [&](const uint column) {
                 const float share = weight(row * reach.x + column).x;
                 each(0U, uint(share != 0.0F), 1U, [&](const uint) {
-                    const uint2 target(at.x + column - before, at.y + row);
-                    const float4 held = output.read(target);
-                    output.write(metal::select(held, float4(metal::saturate(held.rgb + error * share), held.a), bool4(held.a > 0.0F)), target);
+                    const uint target_slot = ((local_at.y + row) % rows) * dither_tile_span + (local_at.x + column - before);
+                    carry[target_slot] = metal::packed_float3(float3(carry[target_slot]) + error * share);
                 });
             });
         });
     };
-    each(local.y, window.start == 0U ? extent.y : 0U, size.y, [&](const uint row) {
-        each(local.x, extent.x, size.x, [&](const uint column) { output.write(unpremultiply_translucent(input.read(uint2(column, row))), uint2(column, row)); });
-    });
-    settled();
-    each(window.start, window.end, 1U, [&](const uint step) {
-        const uint first = step < extent.x ? 0U : (step - extent.x) / reach.x + 1U;
-        each(first + lane, metal::min(extent.y, step / reach.x + 1U), lanes, [&](const uint row) { placed(uint2(step - reach.x * row, row)); });
-        settled();
+    const uint lag = metal::max(reach.x, 3U);
+    const uint steps = work_size.x > 0U && work_size.y > 0U ? work_size.x + lag * (work_size.y - 1U) : 0U;
+    each(0U, steps, 1U, [&](const uint step) {
+        const uint first = step < work_size.x ? 0U : (step - work_size.x) / lag + 1U;
+        each(first + lane, metal::min(work_size.y, step / lag + 1U), lanes, [&](const uint row) { placed(uint2(step - lag * row, row)); });
+        metal::simdgroup_barrier(metal::mem_flags::mem_threadgroup);
     });
 }
 #endif

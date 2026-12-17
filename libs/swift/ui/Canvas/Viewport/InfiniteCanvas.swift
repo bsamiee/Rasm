@@ -526,13 +526,26 @@ public struct CanvasDotGrid: View {
             let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
             let inverseRotation = CGAffineTransform(rotationAngle: -viewport.rotation.radians)
             let unrotated = CGRect(origin: .zero, size: proxy.size).applying(inverseRotation).size
-            let period = pattern == .checker ? step * 2 : step
+            let repeatSize: CGSize =
+                switch pattern {
+                case .grid, .dots: CGSize(width: step, height: step)
+                case .checker: CGSize(width: 2 * step, height: 2 * step)
+                case .brick: CGSize(width: step, height: 2 * step)
+                case .hexagon: CGSize(width: 3 * step, height: sqrt(3) * step)
+                case .triangle: CGSize(width: step, height: sqrt(3) * step)
+                }
             let original = viewport.offset
             let anchor = CGPoint(x: original.x - center.x, y: original.y - center.y).applying(inverseRotation)
-            let phaseX = (anchor.x + unrotated.width / 2 - step / 2).truncatingRemainder(dividingBy: period)
-            let phaseY = (anchor.y + unrotated.height / 2 - step / 2).truncatingRemainder(dividingBy: period)
-            Color.clear.frame(width: unrotated.width + 2 * period, height: unrotated.height + 2 * period).surfaceEffect(
-                FieldEffect.patternGrid(pattern: pattern, spacing: step, strokeWidth: activePolicy.strokeWidth, dotRadius: radius, color: color, opacity: activePolicy.opacity)
+            let offset = pattern == .grid ? 0 : step / 2
+            let phaseX = (anchor.x - offset).truncatingRemainder(dividingBy: repeatSize.width)
+            let phaseY = (anchor.y + offset).truncatingRemainder(dividingBy: repeatSize.height)
+            let width = unrotated.width + 2 * repeatSize.width
+            let height = unrotated.height + 2 * repeatSize.height
+            let side = min(width, height)
+            Color.clear.frame(width: width, height: height).surfaceEffect(
+                FieldEffect.patternGrid(
+                    pattern: pattern, spacing: step / side, strokeWidth: activePolicy.strokeWidth / side, dotRadius: radius / side, color: color, opacity: activePolicy.opacity, cellColor: nil,
+                    alternateColor: nil)
             ).offset(x: phaseX, y: phaseY).rotationEffect(viewport.rotation).position(center)
         }.clipped().allowsHitTesting(false).accessibilityHidden(true)
     }

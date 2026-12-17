@@ -88,13 +88,25 @@ public sealed partial class BlendingMode {
             _ => Mixed(input, layer, opacity, masks.Add(new Mask(MaskOperation.Multiply, new MaskKey.Alpha(), Some(layer), Inverted: false))).IfNone(input),
         };
 
+    public PixelPass Radiated(PixelPass input, PixelPass layer, float opacity, Seq<Mask> masks) {
+        Seq<Mask> keyed = opacity is not 0f && this == Normal ? Keyed(input, masks) : masks;
+        return (opacity, this == Normal, this == Add) switch {
+            (0f, _, _) => input,
+            (_, true, _) => Composite(Composite(input, layer, opacity, keyed, AlphaComposition.DestOut), layer, opacity, keyed, AlphaComposition.Plus),
+            (_, _, true) => Composite(input, layer.Opaque, opacity, masks, AlphaComposition.Plus).WithAlpha(input),
+            _ => Layered(input, layer, opacity, masks),
+        };
+    }
+
     public Option<PixelPass> Mixed(PixelPass input, PixelPass stage, float mix, Seq<Mask> masks)
         => (mix, this == Normal, masks.IsEmpty) switch {
             (0f, _, _) => None,
             (1f, true, true) => stage,
-            var (_, normal, _) => masks.Map(mask => mask.Matte.IsSome ? mask : mask with { Matte = Some(input) }).Strict() switch {
+            var (_, normal, _) => Keyed(input, masks) switch {
                 var keyed when normal => Composite(Composite(input, input.Opaque, mix, keyed, AlphaComposition.DestOut), stage, mix, keyed, AlphaComposition.Plus),
                 var keyed => input.Recolored(Composite(input.Straight, stage.Straight, mix, keyed)),
             },
         };
+
+    private static Seq<Mask> Keyed(PixelPass input, Seq<Mask> masks) => masks.Map(mask => mask.Matte.IsSome ? mask : mask with { Matte = Some(input) }).Strict();
 }

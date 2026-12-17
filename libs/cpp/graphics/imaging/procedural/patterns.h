@@ -86,7 +86,7 @@ static inline auto color_field_shade(const float2 uv, const float2 aspect, const
         const float opacity = weight.y * polar.w;
         const float4 moments = accumulated * weight.x + float4(opacity * polar.x, opacity * polar.y, opacity, weight.y);
         const float2 direction = previous * weight.x + opacity * polar.y * bearing(polar.z);
-        const auto painted = [=] {
+        const auto painted = [&] {
             const float2 average = moments.xy / moments.z;
             const float angle = hue + (metal::any(direction != 0.0F) ? metal::precise::atan2(direction.y, direction.x) : 0.0F);
             return float4(metal::max(oklab_to_rgb(float3(average.x, average.y * bearing(angle))) + grain, 0.0F), moments.z / moments.w);

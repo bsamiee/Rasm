@@ -10,7 +10,7 @@ struct Glass_vertex {
 
 struct Glass_layers {
     half4 colors [[raster_order_group(0)]][4];
-    float depths [[raster_order_group(0)]][4];
+    ushort depths [[raster_order_group(0)]][4];
     uint radiance [[raster_order_group(0)]];
     half2 density [[raster_order_group(0)]];
 };
@@ -21,7 +21,7 @@ struct Glass_store {
 
 struct Glass_layer {
     float4 color;
-    float depth;
+    ushort depth;
 };
 
 struct Glass_insertion {
@@ -30,6 +30,10 @@ struct Glass_insertion {
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+constexpr constant ushort glass_empty_depth = 65535U;
+
+static inline auto pack_glass_depth(const float depth) -> ushort { return ushort(metal::rint(metal::saturate(depth) * 65534.0F)); }
 
 static inline auto unpack_radiance(const uint value) -> float3 {
     const float4 rgbe = metal::unpack_unorm4x8_to_float(value);
@@ -54,7 +58,9 @@ static inline auto insert(const Glass_layer incoming, const Glass_layers layers,
     return {settings.camera.projection * float4(geometry[index * 3U].xyz, 1.0F), geometry[index * 3U + 2U]};
 }
 
-[[fragment]] Glass_store viewport_glass_initialize() { return {{{half4(0.0H), half4(0.0H), half4(0.0H), half4(0.0H)}, {INFINITY, INFINITY, INFINITY, INFINITY}, 0U, half2(0.0H)}}; }
+[[fragment]] Glass_store viewport_glass_initialize() {
+    return {{{half4(0.0H), half4(0.0H), half4(0.0H), half4(0.0H)}, {glass_empty_depth, glass_empty_depth, glass_empty_depth, glass_empty_depth}, 0U, half2(0.0H)}};
+}
 
 [[fragment]] Glass_store viewport_glass_accumulate(const Glass_vertex in [[stage_in]],
     const Glass_layers previous [[imageblock_data]],
@@ -64,13 +70,14 @@ static inline auto insert(const Glass_layer incoming, const Glass_layers layers,
     const float4 color = metal::clamp(in.color * settings.tint, float4(0.0F), float4(FLT_MAX, FLT_MAX, FLT_MAX, 1.0F));
     const bool visible = color.a > 0.0F && in.position.z <= nearest + settings.bias.x;
     const auto accumulate = [&]() -> Glass_store {
-        const Glass_layer incoming = {premultiply(color), in.position.z};
+        const Glass_layer incoming = {premultiply(color), pack_glass_depth(in.position.z)};
         const Glass_insertion a = insert(incoming, previous, 0U);
         const Glass_insertion b = insert(a.below, previous, 1U);
         const Glass_insertion c = insert(b.below, previous, 2U);
         const Glass_insertion d = insert(c.below, previous, 3U);
         const float4 tail = d.below.color;
-        const float weight = 1.0F / (1.0F + 4.0F * metal::min(1.0F, d.below.depth));
+        const float tail_depth = float(metal::min(d.below.depth, ushort(65534U))) / 65534.0F;
+        const float weight = 1.0F / (1.0F + 4.0F * tail_depth);
         const float optical = -metal::fast::log2(metal::max(1.0F - tail.a, 0x1p-16F));
         const uint radiance = tail.a > 0.0F ? pack_radiance(unpack_radiance(previous.radiance) + tail.rgb * weight) : previous.radiance;
         const float2 bounds(float(metal::numeric_limits<half>::max()), 32.0F);

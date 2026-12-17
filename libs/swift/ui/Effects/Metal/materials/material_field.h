@@ -154,9 +154,11 @@ struct Concrete {
         const float2 flow = bearing(record.stain_angle);
         const float2 streak = float2(metal::dot(at.point.xy, flow), metal::dot(at.point.xy, float2(-flow.y, flow.x))) / record.board_width;
         const float stain = metal::saturate(0.5F + 1.25F * fbm(streak * float2(0.12F, 2.2F), {2.0F, 0.57F, 2.11F}, branch(field.finish.seed, 8U)));
-        const float mark = metal::max3(tie, joint, 0.4F * porosity + 0.22F * boardline);
-        const float4 color = metal::mix(metal::mix(record.base, record.stain, stain * record.stain_strength), record.recess, mark);
-        const float height = -0.42F * record.tie_radius * tie - record.joint_width * (joint + 0.24F * boardline) - record.pore_pitch * 0.11F * porosity;
+        const float aggregate = gradient_noise(at.point.xy / metal::max(record.pore_pitch * 0.45F, band), branch(field.finish.seed, 9U)) * 0.06F;
+        const float mark = metal::max3(0.62F * tie, 0.52F * joint, 0.35F * porosity + 0.18F * boardline);
+        const float4 base_tone = metal::mix(record.base, record.stain, stain * record.stain_strength) * float4(float3(1.0F + aggregate), 1.0F);
+        const float4 color = metal::mix(base_tone, record.recess, mark);
+        const float height = -0.35F * record.tie_radius * tie - record.joint_width * (0.7F * joint + 0.22F * boardline) - record.pore_pitch * (0.09F * porosity - 0.04F * aggregate);
         return field.built(color, height, flow, field.finish.roughness);
     }
 };
@@ -258,15 +260,16 @@ struct Liquid_metal {
         const uint seed = field.finish.seed;
         const float shape = masked ? -record.radius : field_box(at.point.xy - record.center, record.half_extent, record.radius).distance;
         const float phase = field.finish.time * record.speed;
-        const float bend = gradient_noise(float3(at.point.xy / record.flow_scale, 0.11F * phase), seed);
-        const float distortion = record.displacement * fbm(float3((at.point.xy + float2(phase, 0.2F * phase)) / record.flow_scale, 0.17F * phase), {1.0F, 0.47F, 2.0F}, branch(seed, 2U));
-        const float round = metal::smoothstep(0.0F, record.radius, -shape);
+        const float2 p = at.point.xy / record.flow_scale;
+        const float2 warp(gradient_noise(float3(p * 1.1F, 0.11F * phase), seed), gradient_noise(float3(p * 1.1F + 4.7F, -0.09F * phase), branch(seed, 1U)));
+        const float ripple = fbm(float3(p * 1.85F + 0.65F * warp + float2(phase * 0.35F, 0.2F * phase), 0.17F * phase), {2.0F, 0.52F, 2.1F}, branch(seed, 2U));
+        const float span = metal::max(metal::min(record.half_extent.x, record.half_extent.y), record.radius);
+        const float cushion = metal::saturate(-shape / metal::max(span, 1e-4F));
+        const float dome = metal::fast::sqrt(metal::saturate(1.0F - (1.0F - cushion) * (1.0F - cushion)));
         const float coverage = field_coverage(shape, metal::max(at.footprint(), 1e-6F));
-        const float height = record.radius * round + round * (distortion + 0.25F * bend * record.displacement);
-        return field.built(record.tint * float4(1.0F, 1.0F, 1.0F, coverage),
-            masked ? height * metal::smoothstep(0.02F, 0.92F, source.a) : height,
-            float2(1.0F, 0.0F),
-            field.finish.roughness + (1.0F - round) * 0.28F);
+        const float height = record.displacement * (1.8F * dome + (0.35F + 0.65F * dome) * (2.6F * ripple + 0.75F * warp.x));
+        return field.built(
+            record.tint * float4(1.0F, 1.0F, 1.0F, coverage), masked ? height * metal::smoothstep(0.02F, 0.92F, source.a) : height, float2(1.0F, 0.0F), field.finish.roughness + (1.0F - dome) * 0.14F);
     }
 };
 
@@ -274,31 +277,39 @@ struct Metal_flake {
     shader_metal_flake record;
 
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
-        const float footprint = metal::max(at.footprint() / record.pitch, 0.001F);
-        const float2 p = at.point.xy / record.pitch;
+        const float fine_pitch = record.pitch * 0.42F;
+        const float footprint = metal::max(at.footprint() / fine_pitch, 0.001F);
+        const float2 p = at.point.xy / fine_pitch;
         const auto flakes = [&](const float level) {
             const float tile_size = metal::exp2(level);
             const float2 q = p / tile_size;
-            const float4 draw = field.drawn(metal::floor(q), uint(level) + 11U);
+            const float2 cell = metal::floor(q);
+            const float4 draw = field.drawn(cell, uint(level) + 11U);
             const float resolved = footprint / tile_size;
             const float area = resolved * resolved;
             const float expected = record.density * area;
             const float count = metal::max(0.0F, metal::round(expected + metal::sqrt(expected) * normal_quantile(draw.x)));
-            const float offset = metal::fast::length(metal::fract(q) - metal::mix(float2(0.22F), float2(0.78F), draw.yz));
-            const float cover = field_coverage(offset - record.flake_radius, metal::max(resolved, 0.002F)) * float(draw.x < record.density);
-            const float average = metal::saturate(count / metal::max(1.0F, area)) * record.flake_radius * record.flake_radius * M_PI_F;
-            return metal::mix(cover, average, metal::smoothstep(0.45F, 1.4F, resolved));
+            const float2 delta = metal::fract(q) - metal::mix(float2(0.18F), float2(0.82F), draw.yz);
+            const float radius = record.flake_radius * (0.65F + 0.55F * draw.w);
+            const float cover = field_coverage(metal::fast::length(delta) - radius, metal::max(resolved, 0.002F)) * float(draw.x < record.density);
+            const float average = metal::saturate(count / metal::max(1.0F, area)) * radius * radius * M_PI_F;
+            const float mask = metal::mix(cover, average, metal::smoothstep(0.45F, 1.4F, resolved));
+            const float2 facet = bearing(math_tau * draw.w) * (0.45F + 0.55F * draw.z);
+            const float tilt_height = metal::dot(delta, facet) * cover * tile_size;
+            return float2(mask, tilt_height);
         };
         const float detent = metal::clamp(metal::log2(metal::max(footprint, 1.0F)), 0.0F, 5.0F);
         const float level = metal::floor(detent);
         const float blend = detent - level;
-        const float fine = flakes(level);
-        const float peak = blend > 0.0F ? metal::mix(fine, flakes(level + 1.0F), blend) : fine;
+        const float2 base_layer = flakes(level);
+        const float2 sample = blend > 0.0F ? metal::mix(base_layer, flakes(level + 1.0F), blend) : base_layer;
         const float4 direction = field.drawn(metal::floor(p), 2U);
-        return field.built(metal::mix(record.binder, metal::mix(record.light, record.dark, direction.z), peak),
-            0.2F * record.pitch * peak,
+        const float glint_tone = 0.42F + 0.58F * direction.z;
+        const float4 flake_color = metal::mix(record.dark, record.light, glint_tone);
+        return field.built(metal::mix(record.binder, flake_color, sample.x * 0.72F),
+            fine_pitch * (0.12F * sample.x + 0.42F * sample.y),
             bearing(2.0F * M_PI_F * direction.y),
-            metal::mix(field.finish.roughness, record.flake_roughness, peak));
+            metal::mix(field.finish.roughness, record.flake_roughness * 0.65F, sample.x));
     }
 };
 

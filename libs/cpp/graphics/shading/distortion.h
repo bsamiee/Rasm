@@ -102,7 +102,7 @@ static inline auto distorted(const metal_lens_distortion_parameters lens, const 
         const float middle = metal::mix(narrowed.x, narrowed.y, 0.5F);
         const float newton = rate > 0.0F ? radius - excess / rate : middle;
         const float next = newton >= narrowed.x && newton <= narrowed.y ? newton : middle;
-        return excess == 0.0F ? radius : left > 0U && metal::abs(next - radius) > FLT_EPSILON * radius ? self(self, next, narrowed, left - 1U) : next;
+        return metal::abs(excess) <= tolerance ? radius : left > 0U && metal::abs(next - radius) > FLT_EPSILON * radius ? self(self, next, narrowed, left - 1U) : next;
     };
     const auto solved = [&](const auto& self, const float2 guess, const uint left) -> float3 {
         const float squared = metal::length_squared(guess);

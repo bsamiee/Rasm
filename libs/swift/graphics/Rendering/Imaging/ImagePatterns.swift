@@ -138,7 +138,7 @@ public enum ImageMosaic: Sendable {
 }
 
 public struct ImageHalftone: Sendable {
-    public struct Plate: Sendable {
+    public struct Plate: Equatable, Sendable {
         public var radians: Float
         public var phase: SIMD2<Float>
 
@@ -147,13 +147,13 @@ public struct ImageHalftone: Sendable {
             self.phase = phase
         }
 
-        fileprivate func frame(pitch: Float) -> PackedFloat3x2 {
+        public func frame(pitch: Float) -> PackedFloat3x2 {
             let rotation = SIMD2<Float>(cos(radians), sin(radians)) / pitch
             return .init(rows: (SIMD2(rotation.x, -rotation.y), SIMD2(rotation.y, rotation.x), phase))
         }
     }
 
-    public enum Separation: Sendable {
+    public enum Separation: Equatable, Sendable {
         case monochrome(Plate)
         case process(cyan: Plate, magenta: Plate, yellow: Plate, key: Plate)
 

@@ -10,9 +10,9 @@
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Flow_emitter {
-    shader_flow_emission spray;
     shader_scatter placement;
     metal::texture2d<half> picture;
+    shader_flow_emission spray;
 
     auto particle(const uint index, const uint generation) const -> shader_flow_particle {
         const int4 key(as_type<int>(index), as_type<int>(generation), 0, 0);
@@ -55,7 +55,7 @@ struct Trail_vertex {
     const constant shader_scatter& placement [[buffer(2)]],
     const metal::texture2d<half> picture [[texture(0)]],
     const uint index [[thread_position_in_grid]]) -> void {
-    particles[index] = Flow_emitter{spray, placement, picture}.particle(index, 0U);
+    particles[index] = Flow_emitter{placement, picture, spray}.particle(index, 0U);
 }
 
 [[kernel]] auto flow_trails_step(const device shader_flow_particle* const previous [[buffer(0)]],
@@ -74,8 +74,8 @@ struct Trail_vertex {
     };
     const float2 position = state.gain > 0.0F && age < state.lifetime ? particle_flow_step(state.position, step.x, velocity) : state.position;
     const bool alive = age < state.lifetime && (state.gain <= 0.0F || (metal::all(position >= 0.0F) && metal::all(position <= 1.0F)));
-    next[index] = alive ? shader_flow_particle{position, age, state.lifetime, state.radius, state.gain, state.generation, 0U}
-                        : Flow_emitter{spray, placement, picture}.particle(index, state.generation + 1U);
+    next[index] =
+        alive ? shader_flow_particle{position, age, state.lifetime, state.radius, state.gain, state.generation, 0U} : Flow_emitter{placement, picture, spray}.particle(index, state.generation + 1U);
 }
 
 [[vertex]] auto flow_trails_screen(const uint index [[vertex_id]]) -> Visualization_vertex {

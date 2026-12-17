@@ -28,7 +28,8 @@ typedef enum shader_coverage_kind : uint32_t {
     shader_coverage_kind_light = 5U,
     shader_coverage_kind_stretched = 6U,
     shader_coverage_kind_contained = 7U,
-    shader_coverage_kind_covering = 8U
+    shader_coverage_kind_covering = 8U,
+    shader_coverage_kind_focal = 9U
 } shader_coverage_kind;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -67,6 +68,21 @@ typedef struct shader_limit {
     Blending_mode_code mode;
 } shader_limit;
 
+typedef struct shader_luma_sampling {
+    simd_uint2 grid;
+    metal_pixel_encoding pixels;
+} shader_luma_sampling;
+
+typedef struct shader_luma_reduce_result {
+#ifdef __METAL_VERSION__
+    metal::atomic_float sum_luma;
+    metal::atomic_float sum_weight;
+#else
+    float sum_luma;
+    float sum_weight;
+#endif
+} shader_luma_reduce_result;
+
 static_assert(sizeof(shader_texture_channel) == 4U && alignof(shader_texture_channel) == 4U);
 static_assert(sizeof(shader_coverage_kind) == 4U && alignof(shader_coverage_kind) == 4U);
 static_assert(sizeof(shader_effect_frame) == 12U && alignof(shader_effect_frame) == 4U);
@@ -74,3 +90,5 @@ static_assert(sizeof(shader_coverage) == 48U && alignof(shader_coverage) == 16U)
 static_assert(sizeof(shader_varying) == 64U && alignof(shader_varying) == 16U);
 static_assert(sizeof(shader_scatter) == 272U && alignof(shader_scatter) == 16U);
 static_assert(sizeof(shader_limit) == 64U && alignof(shader_limit) == 16U);
+static_assert(sizeof(shader_luma_sampling) == 16U && alignof(shader_luma_sampling) == 8U);
+static_assert(sizeof(shader_luma_reduce_result) == 8U && alignof(shader_luma_reduce_result) == 4U);

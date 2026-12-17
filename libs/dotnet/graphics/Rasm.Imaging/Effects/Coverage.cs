@@ -4,7 +4,6 @@ using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using Rasm.Imaging.Color;
-using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
@@ -174,7 +173,8 @@ public sealed record CoverageLayer(CoverageSource Source) {
 }
 
 public closed record CoverageSource {
-    private const int Turns = 8;
+    private static readonly ColorEncoding s_linearSrgb = new(Gamut.StandardRgb, new Transfer.Linear());
+    private static readonly PixelExtent s_skyProfile = PixelExtent.Validated(4, 1).ThrowIfFail();
 
     // --- [PLACES]
 
@@ -211,27 +211,30 @@ public closed record CoverageSource {
     public sealed record Light(
         EdgeChannel Channel,
         LevelRange Levels,
-        [property: Description("Width coverage rises over, as a share of the level it rises at")][property: Range(0d, 2d)] float Softness = 1f) : CoverageSource {
+        [property: Description("Softness of the coverage transition around each bound")][property: Range(0d, 2d)] float Softness = 1f) : CoverageSource {
         public static Light Default { get; } = new(EdgeChannel.Luma, new LevelRange(Metering.MiddleGray, float.PositiveInfinity));
     }
 
     public sealed record Color(HueRange Range) : CoverageSource {
         public static Color Default { get; } = new(HueRange.Open);
 
-        public static Color GreenScreen { get; } = new(HueRange.Create(new(0.5f, 1f, 0f), new(0.22f, 1.98f, float.PositiveInfinity), new(0.12f, 0f, 0f)));
+        public static Color GreenScreen { get; } = Screen(Vector3.UnitY).ThrowIfFail();
+
+        public static Fin<Color> Screen(Vector3 light, float tolerance = 0.18f, float softness = 0.12f)
+            => HueRange.Screen(light, tolerance, softness).Map(static range => new Color(range));
     }
 
     public sealed record Peaks(
         [property: Description("Radius of the largest peak")] ShortSideLength Size,
         [property: Description("Stops a peak stands above the ring around it at its own size")][property: Range(0d, 10d)] float Stops,
         [property: Description("Stops below the brightest light of the picture where peaks end")][property: Range(0d, 10d)] float Within) : CoverageSource {
-        public static Peaks Default { get; } = new(ShortSideLength.Create(0.01f), 1f, 0.25f);
+        public static Peaks Default { get; } = new(ShortSideLength.Create(0.01f), 1f, 1.5f);
     }
 
     // --- [SCENE]
 
     public sealed record Sky(
-        [property: Description("Distance where the sky begins. Where depth is unknown the sky is keyed from the picture, grown from its top edge through light like the sky's")]
+        [property: Description("Distance where the sky begins. Where depth is unknown the sky is keyed perceptually from the picture and refined at edges")]
         UnitsNet.Length Beyond) : CoverageSource {
         public static Sky Default { get; } = new(UnitsNet.Length.FromKilometers(1));
     }
@@ -292,36 +295,45 @@ public closed record CoverageSource {
             Image { Path: var path } => path.Traverse(context.Image).As().Map(found => found.Map(frame => Leveled(
                 new PixelPass.Filtered(PixelPass.Of(frame.As(new PixelContent.Values())), new ImageFilter.Scale(context.Extent, Sampling.Linear)),
                 context.Working.Luminance, 0f, 1f))),
-            Light { Channel: var channel, Levels: var levels, Softness: var softness } => Windowed(
-                new PixelPass.Positional(
-                    new PixelPass.Positional(input, new PositionalOperation.Unpremultiply()), new PositionalOperation.EdgeSource(channel.Plane(context.Working))).Opaque,
-                levels, softness),
+            Light { Channel: var channel, Levels: var levels, Softness: var softness } =>
+                !float.IsFinite(levels.Low) && !float.IsFinite(levels.High)
+                    ? Option<PixelPass>.None
+                    : Some(context.Field(new ProceduralField.LevelKey(Linear(input, context), channel.Plane(context.Working), levels, softness))),
             Color { Range: var range } => Some(new PixelPass.Point(
                 input.Straight, ColorTransform.Of([context.Signal.Decode, range.Weight(GradingStyle.Linear, context.Working)])).Opaque),
             Peaks { Size: var size, Stops: var stops, Within: var within } =>
                 Some<PixelPass>(Peaked(input, size.Pixels(context.Extent) / (4d * double.Sqrt(2d)), stops, within, context)),
             Sky { Beyond: var beyond } => context.Guide(GuideRole.Depth)
-                .Match<Fin<PixelPass>>(Some: depth => Leveled(depth, new Vector3(1f / 3f), (float)beyond.Meters / 2f, (float)beyond.Meters), None: () => Keyed(input, context))
-                .Map(plane => Some(Leveled(
-                    new PixelPass.Filtered(plane, new ImageFilter.Guided(input.Straight, 4 * int.Max(2, context.Extent.ShortSide / 360) + 1, 1e-3f)),
-                    Vector3.UnitX, 0.15f, 0.85f))),
+                .Match<Fin<PixelPass>>(
+                    Some: depth => context.Field(new ProceduralField.GeometryKey(depth, (float)beyond.Meters / 2f, (float)beyond.Meters)),
+                    None: () => KeyedSky(input, context))
+                .Map(static plane => Some(plane)),
             Distance { Near: var near, Far: var far } => context.Required(GuideRole.Depth)
-                .Map(depth => Some(Leveled(depth, new Vector3(1f / 3f), (float)near.Meters, (float)far.Meters))),
+                .Map(depth => Some(context.Field(new ProceduralField.GeometryKey(depth, (float)near.Meters, (float)far.Meters)))),
             Elevation { Low: var low, High: var high } =>
                 from depth in context.Required(GuideRole.Depth)
                 from camera in context.View
-                select Some(Leveled(
-                    new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)), Vector3.UnitZ, (float)low.Meters, (float)high.Meters)),
+                select Some(context.Field(new ProceduralField.GeometryKey(
+                    new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity)),
+                    (float)low.Meters, (float)high.Meters, Axis: Some(Vector3.UnitZ), Depth: Some(depth)))),
             Facing { Toward: var toward, Within: var within } =>
+                from valid in Fault.Unless(
+                    float.IsFinite(toward.X) && float.IsFinite(toward.Y) && float.IsFinite(toward.Z) && toward.LengthSquared() > 0f,
+                    ImagingReason.Range, toward)
                 from normal in context.Required(GuideRole.Normal)
                 let edge = float.Cos((float)within.Radians)
-                select Some(Leveled(normal, Vector3.Normalize(toward), edge, float.Lerp(edge, 1f, 0.5f))),
+                select Some(context.Field(new ProceduralField.GeometryKey(normal, edge, float.Lerp(edge, 1f, 0.5f), Axis: Some(Vector3.Normalize(toward))))),
             Objects { Ids: var ids } => Owned(GuideRole.ObjectId, ids, context),
             Materials { Ids: var ids } => Owned(GuideRole.MaterialId, ids, context),
             Subject => context.Subject.ToFin(Fault.Of(ImagingReason.Missing, nameof(context.Subject))).Map(static plane => Some(plane)),
         };
 
     // --- [PLANES]
+
+    private static PixelPass Linear(PixelPass input, EffectContext context) => context.Formed ? new PixelPass.Point(input, context.Signal.Decode) : input;
+
+    private static PixelPass LinearSrgb(PixelPass input, EffectContext context)
+        => context.Encoding == s_linearSrgb ? input : new PixelPass.Point(input, context.Encoding.To(s_linearSrgb));
 
     private static Fin<PixelPass> Coarse(EffectContext context, Func<Matrix3x2, ProceduralField> field)
         => PixelExtent.Validated((context.Extent.Width + 3) / 4, (context.Extent.Height + 3) / 4).Map(PixelPass (extent) => new PixelPass.Generated(extent, field(
@@ -346,46 +358,26 @@ public closed record CoverageSource {
             new ColorTransform.Range(Some((low, 0f)), Some((high, 1f))),
         ])).Opaque;
 
-    private static Fin<PixelPass> Keyed(PixelPass input, EffectContext context) {
-        int cell = int.Max(4, context.Extent.ShortSide / 48);
-        PixelPass like = context.Field(new ProceduralField.SkyLikeness(input.Straight, context.Working));
-        return from coarse in PixelExtent.Validated((context.Extent.Width + cell - 1) / cell, (context.Extent.Height + cell - 1) / cell)
-               let blocks = new PixelPass.Filtered(Eroded(like, 2 * cell + 1), new ImageFilter.Scale(coarse, Sampling.Nearest))
-               let open = Swept(blocks, new PixelPass.Point(blocks, new ColorTransform.Affine(Matrix4x4.CreateScale(0f))), coarse)
-               let seeded = new PixelPass.Filtered(open, new ImageFilter.Scale(context.Extent, Sampling.Linear))
-               let sky = Swept(Eroded(like, 3), seeded, context.Extent)
-               select (PixelPass)BlendingMode.Multiply.Composite(like, Dilated(sky, 3), 1f, []);
+    private static PixelPass KeyedSky(PixelPass input, EffectContext context) {
+        PixelPass linear = LinearSrgb(input.Straight, context);
+        PixelPass profile = new PixelPass.Generated(s_skyProfile, new ProceduralField.SkyProfile(linear));
+        return context.Field(new ProceduralField.SkyKey(linear, profile));
     }
 
-    private static PixelPass Swept(PixelPass mask, PixelPass reached, PixelExtent extent)
-        => Enumerable.Range(0, 2 * Turns).Aggregate(reached, (held, turn) => new PixelPass.Generated(extent, new ProceduralField.SkySweep(mask, held, 1 - turn % 2)));
-
-    private static PixelPass Peaked(PixelPass input, double sigma, float stops, float within, EffectContext context) {
-        PixelPass light = input.Straight;
+    private static PixelPass.Generated Peaked(PixelPass input, double sigma, float stops, float within, EffectContext context) {
+        int step = int.Clamp(int.CreateSaturating(double.Round(sigma, MidpointRounding.AwayFromZero)), 1, context.Extent.ShortSide);
+        PixelExtent extent = step is 1 ? context.Extent : PixelExtent.Validated(context.Extent.Width / step, context.Extent.Height / step).ThrowIfFail();
+        PixelPass scaled = step is 1 ? input : new PixelPass.Filtered(input, new ImageFilter.Scale(extent, Sampling.Linear));
+        PixelPass light = Linear(scaled.Straight, context);
+        double scale = sigma * extent.ShortSide / context.Extent.ShortSide;
         PixelPass Blurred(double width) => new PixelPass.Filtered(light, new ImageFilter.Gaussian(width, WrapMode.Clamp));
-        return context.Field(new ProceduralField.Peaks(
-            light, Blurred(sigma), Blurred(2d * sigma), Blurred(4d * sigma), Blurred(8d * sigma),
-            new PixelPass.Measured(light, new Measurement.Luminance(FrameStatistic.White, context.Working)), stops, within, context.Working));
+        return new PixelPass.Generated(extent, new ProceduralField.Peaks(
+            light, Blurred(scale), Blurred(2d * scale), Blurred(4d * scale), Blurred(8d * scale),
+            new PixelPass.Measured(light, new Measurement.Luminance(FrameStatistic.Maximum, context.Working)), stops, within, context.Working));
     }
-
-    private static PixelPass.Filtered Dilated(PixelPass plane, int width) {
-        ImmutableArray<float> probe = [.. Enumerable.Repeat(0f, width)];
-        return new PixelPass.Filtered(new PixelPass.Filtered(plane, new ImageFilter.Dilate(width, 1, probe)), new ImageFilter.Dilate(1, width, probe));
-    }
-
-    private static PixelPass.Point Eroded(PixelPass plane, int width) => Inverted(Dilated(Inverted(plane), width));
-
-    private static PixelPass.Point Inverted(PixelPass plane) => new(plane, new ColorTransform.Range(Some((0f, 1f)), Some((1f, 0f))));
-
-    private static Option<PixelPass> Windowed(PixelPass plane, LevelRange levels, float softness)
-        => Seq((Level: levels.Low, Side: -1f), (Level: levels.High, Side: 1f))
-            .Filter(static end => float.IsFinite(end.Level))
-            .Map(end => (end.Level, Reach: end.Side * float.Max(float.Abs(end.Level) * softness / 2f, 1e-6f)))
-            .Map(end => (PixelPass)new PixelPass.Point(plane, new ColorTransform.Range(Some((end.Level + end.Reach, 0f)), Some((end.Level - end.Reach, 1f)))))
-            .Fold(Option<PixelPass>.None, static (held, next) => Some(held.Map(PixelPass (other) => BlendingMode.Multiply.Composite(other, next, 1f, [])).IfNone(next)));
 
     private static Fin<Option<PixelPass>> Owned(GuideRole role, Seq<Guid> ids, EffectContext context)
         => from guide in context.Required(role)
-           from matte in ImageFile.Matte(guide, toMap(ids.Choose(context.Owners.Find).Distinct().Map(static index => (index, Vector3.One))))
+           from matte in PositionalOperation.Matte.Of(guide, toMap(ids.Choose(context.Owners.Find).Distinct().Map(static index => (index, Vector3.One))))
            select Some(matte.Opaque);
 }

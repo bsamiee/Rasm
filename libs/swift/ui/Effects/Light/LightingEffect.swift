@@ -1,5 +1,5 @@
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Foundation
 internal import Interface
 @unsafe @preconcurrency public import Metal
@@ -56,17 +56,11 @@ public enum LightingEffect: DrawnEffect {
         }
 
         public struct Stroke: Equatable, Sendable {
-            public enum Position: Equatable, Sendable {
-                case inside
-                case center
-                case outside
-            }
-
             public var width: CGFloat
-            public var position: Position
+            public var position: StrokePosition
             public var color: Color?
 
-            public init(width: CGFloat, position: Position = .center, color: Color? = nil) {
+            public init(width: CGFloat, position: StrokePosition = .center, color: Color? = nil) {
                 self.width = width
                 self.position = position
                 self.color = color
@@ -135,18 +129,12 @@ public enum LightingEffect: DrawnEffect {
                 shadow == nil ? [] : .dropShadow, inset == nil || insetMode == .satin ? [] : .innerShadow, inset == nil || insetMode == .shadow ? [] : .satin, outerGlow == nil ? [] : .outerGlow,
                 innerGlow == nil ? [] : .innerGlow, stroke == nil ? [] : .stroke, bevel == nil ? [] : .bevel
             ]
-            let strokePosition: StrokePosition =
-                switch stroke?.position {
-                case .inside: .inside
-                case .outside: .outside
-                case .center, nil: .center
-                }
             let radius: (CGFloat?) -> Float = { value in Float(max(0, value ?? 0) * scale) }
             let vector: (CGSize?) -> SIMD2<Float> = { value in SIMD2(Float((value?.width ?? 0) * scale), Float((value?.height ?? 0) * scale)) }
             return LayerStylesRecord(
                 dropShadowOffset: vector(shadow?.offset), innerShadowOffset: vector(inset?.offset), facing: Self.facing(lighting), dropShadowRadius: radius(shadow?.blur.radius),
                 innerShadowRadius: radius(inset?.blur.radius), outerGlowRadius: radius(outerGlow?.radius), innerGlowRadius: radius(innerGlow?.radius), strokeWidth: radius(stroke?.width),
-                bevelDepth: radius(bevel?.depth), strokePosition: strokePosition, flags: flags)
+                bevelDepth: radius(bevel?.depth), strokePosition: stroke?.position ?? .center, flags: flags)
         }
 
         fileprivate static func facing(_ lighting: MaterialLighting) -> SIMD2<Float> {
@@ -184,16 +172,16 @@ public enum LightingEffect: DrawnEffect {
     }
 
     case bloom(
-        thresholdStops: CGFloat? = nil, intensity: CGFloat = 0.12, radius: CGFloat = 16, knee: CGFloat = 0.25, tint: Color? = .white, falloff: CGFloat = 0.25, core: CGFloat = 1,
-        from: Coverage = .whole)
+        thresholdStops: CGFloat? = nil, intensity: CGFloat = 0.12, radius: CGFloat = 0.5, knee: CGFloat = 0, tint: Color? = .white, falloff: CGFloat = 0.25, core: CGFloat = 1, from: Coverage = .whole)
     case halation(
-        radius: CGFloat = 12.8, strength: CGFloat = 0.24, threshold: Float = 0.65, knee: Float = 0.15, layers: SIMD3<Float> = SIMD3(1, 0.35, 0), tint: Color = .white, from: Coverage = .whole)
+        radius: CGFloat = 12.8 / 1080, strength: CGFloat = 0.24, threshold: Float = 0.65, knee: Float = 0.15, layers: SIMD3<Float> = SIMD3(1, 0.35, 0), tint: Color = .white, from: Coverage = .whole)
     case lensFlare(
-        lightOrigin: UnitPoint = UnitPoint(x: 0.25, y: 0.2), intensity: CGFloat = 0.32, streakScale: CGFloat = 1, primaryTint: Color? = nil, ghostTint: Color? = nil, ringWidth: CGFloat = 0.0625,
-        barFalloff: CGFloat = 3.5, ghostSpacing: CGFloat = 1, hotspotRadius: CGFloat = 0.054, barWidth: CGFloat = 3, ringRadius: CGFloat = 0.32, ghostRadius: CGFloat = 0.11,
-        ghostSoftness: CGFloat = 0.8, ghosts: Int = 4, iris: Aperture = .init(roundness: 0.45), seed: UInt32 = 0)
+        lightOrigin: UnitPoint = UnitPoint(x: 0.3, y: 0.4), intensity: CGFloat = 1, streakScale: CGFloat = 0.486 * 16 / 9, primaryTint: Color? = nil, ghostTint: Color? = nil,
+        ringWidth: CGFloat = 0.02 * 16 / 9, barFalloff: CGFloat = 2, ghostSpacing: CGFloat = 1.45, hotspotRadius: CGFloat = 0.03 * 16 / 9, barWidth: CGFloat = 0.004 * 16 / 9,
+        ringRadius: CGFloat = 1 / 2.1, ghostRadius: CGFloat = 0.03 * 16 / 9, ghostSoftness: CGFloat = 0.55, ghosts: Int = 7, iris: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 0),
+        seed: UInt32 = 0)
     case godRays(
-        lightOrigin: UnitPoint = .top, density: CGFloat = 0.75, decay: CGFloat = 0.94, weight: CGFloat = 0.12, tint: Color? = .white, thresholdStops: CGFloat = -0.65, falloff: CGFloat = 2,
+        lightOrigin: UnitPoint = .center, density: CGFloat = 1, decay: CGFloat = 1, weight: CGFloat = 0.55, tint: Color? = .white, thresholdStops: CGFloat = CGFloat(log2(0.6)), falloff: CGFloat = 2,
         from: Coverage = .whole)
     case rimLight(width: CGFloat = 4, angle: Angle = .degrees(-45), intensity: CGFloat = 0.85, color: Color? = nil)
     case layerStylesSDF(LayerStyles = .glowing)
@@ -234,17 +222,18 @@ public enum LightingEffect: DrawnEffect {
 
     public func draw(in size: CGSize, context: EffectContext, budget: EffectBudget) -> EffectDraw {
         let scale = Float(budget.sampleScale)
+        let shortSide = Float(max(1, min(size.width, size.height)))
         let square: (Float) -> CGSize = { side in CGSize(width: CGFloat(side), height: CGFloat(side)) }
         switch self {
         case .bloom(let threshold, let intensity, let radius, let knee, let tint, let falloff, let core, let coverage):
             let record = BloomRecord(
-                source: Self.source(threshold.map { Float(exp2($0)) } ?? 0, knee: Float(knee), coverage: coverage, context: context), radius: max(Float(radius) * scale, 0),
+                source: Self.source(threshold.map { Float(exp2($0)) } ?? 0, knee: Float(knee), coverage: coverage, context: context), radius: max(Float(radius) * shortSide * scale, 0),
                 intensity: Float(max(0, intensity)), taps: Float(min(16, budget.maxBlurTaps + 4)), falloff: Float(min(max(0, falloff), 8)), core: Float(max(core, 0)))
             return EffectDraw(LightFunction.bloom, record, colors: [context.resolveColor(tint, fallback: \.primaryInk)], image: coverage.picture?.image, reach: square(record.radius))
         case .halation(let radius, let strength, let threshold, let knee, let layers, let tint, let coverage):
             let shares = pointwiseMin(pointwiseMax(layers, .zero), SIMD3(repeating: 1))
             let record = HalationRecord(
-                source: Self.source(threshold, knee: knee, coverage: coverage, context: context), layers: SIMD4(shares.x, shares.y, shares.z, 0), radius: max(Float(radius) * scale, 0),
+                source: Self.source(threshold, knee: knee, coverage: coverage, context: context), layers: SIMD4(shares.x, shares.y, shares.z, 0), radius: max(Float(radius) * shortSide * scale, 0),
                 strength: Float(max(0, strength)), taps: Float(min(16, budget.maxBlurTaps + 4)))
             return EffectDraw(LightFunction.halation, record, colors: [context.resolveRGBA(tint)], image: coverage.picture?.image, reach: square(record.radius * max(shares.x, shares.y, shares.z)))
         case .lensFlare(
@@ -255,7 +244,7 @@ public enum LightingEffect: DrawnEffect {
                 iris: iris.record, origin: SIMD2(Float(origin.x), Float(origin.y)), intensity: Float(max(0, intensity)), hotspotRadius: Float(max(0, hotspot)), barLength: Float(max(0, streakScale)),
                 barWidth: Float(max(0, barWidth)), barFalloff: Float(max(0, barFalloff)), ringRadius: Float(max(0, ringRadius)), ringWidth: Float(max(0, ringWidth)),
                 ghostSpacing: Float(max(0.01, ghostSpacing)), ghostRadius: Float(max(0, ghostRadius)), ghostSoftness: Float(max(0, ghostSoftness)), ghosts: Int32(min(max(0, ghosts), 64)), seed: seed)
-            return EffectDraw(LightFunction.lensFlare, record, colors: [context.resolveRGBA(primaryTint ?? .white), context.resolveColor(ghostTint, fallback: \.accent)])
+            return EffectDraw(LightFunction.lensFlare, record, colors: [context.resolveRGBA(primaryTint ?? .white), ghostTint.map(context.resolveRGBA) ?? SIMD4(1, 1, 1, 1)])
         case .godRays(let origin, let density, let decay, let weight, let tint, let threshold, let falloff, let coverage):
             let record = Self.shafts(origin: origin, density: density, decay: decay, weight: weight, threshold: threshold, falloff: falloff, coverage: coverage, context: context, budget: budget)
             let span = CGFloat(record.density)
@@ -313,7 +302,7 @@ public enum LightingEffect: DrawnEffect {
             let styles = LayerStyles(bevel: .init(depth: width, highlight: color, shade: .clear, opacity: intensity), lighting: .init(lights: [.init(direction: direction, intensity: 1)]))
             try styles.encode(source: source, destination: destination, scale: budget.sampleScale / Double(context.pixelLength), context: context, session: session, into: &graph)
         case .bloom(let threshold, let intensity, let radius, let knee, let tint, let falloff, let core, let coverage):
-            let support = Double(radius) * budget.sampleScale / Double(context.pixelLength)
+            let support = Double(radius) * Double(min(source.width, source.height)) * budget.sampleScale
             let extent = Double(max(source.width, source.height))
             let levels = support.isFinite ? max(0, max(1, min(support, extent)).exponent - 1) : 0
             let selected = Self.source(threshold.map { Float(exp2($0)) } ?? 0, knee: Float(knee), coverage: coverage, context: context)
@@ -345,8 +334,9 @@ public enum LightingEffect: DrawnEffect {
                 let additional = try session.resources(of: HalationRecord.self, for: (source.width, source.height, unique.count), in: graph) { () throws(RenderingError) in
                     try unique.dropFirst().map { _ throws(RenderingError) in try session.makeTexture(width: source.width, height: source.height, pixelFormat: .rgba16Float, label: "Halation.Layer") }
                 }
+                let shortSide = CGFloat(min(source.width, source.height)) * context.pixelLength
                 let layers = try zip(unique, [output] + additional).map { share, target throws(RenderingError) in
-                    let radius = max(0, radius) * CGFloat(share)
+                    let radius = max(0, radius) * shortSide * CGFloat(share)
                     let sigma = Double(radius) * budget.sampleScale / (3 * Double(context.pixelLength))
                     let window = ceil(4 * sigma)
                     switch window {
@@ -409,7 +399,7 @@ public enum LightingEffect: DrawnEffect {
         origin: UnitPoint, density: CGFloat, decay: CGFloat, weight: CGFloat, threshold: CGFloat, falloff: CGFloat, coverage: Coverage, context: EffectContext, budget: EffectBudget
     ) -> GodRaysRecord {
         GodRaysRecord(
-            source: source(Float(exp2(threshold)), knee: 0.25, coverage: coverage, context: context), origin: SIMD2(Float(origin.x), Float(origin.y)), density: Float(min(max(density, 0), 1.5)),
+            source: source(Float(exp2(threshold)), knee: 0.1, coverage: coverage, context: context), origin: SIMD2(Float(origin.x), Float(origin.y)), density: Float(min(max(density, 0), 1.5)),
             decay: Float(min(max(decay, 0.001), 1)), weight: Float(max(weight, 0)), falloff: Float(max(falloff, 0)), steps: UInt32(budget.maxBlurTaps + 4))
     }
 

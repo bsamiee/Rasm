@@ -11,9 +11,9 @@ constant bool shard_manual_filtering [[function_constant(0)]];
 
 struct Shard_varying {
     float4 position [[position]];
+    float4 wear [[flat]];
     float2 uv;
     float crack [[center_no_perspective]];
-    float2 wear [[flat]];
     uint exterior [[flat]];
 };
 
@@ -59,20 +59,24 @@ static inline auto shard_clip_position(const float2 uv, const float depth) -> fl
     const float2 extent = broken.extent;
     const auto exterior = [&] {
         const float2 uv = shard_exterior_uv(index);
-        return Shard_varying{shard_clip_position(uv, 0.99F), uv, 0.0F, float2(0.0F), 1U};
+        return Shard_varying{shard_clip_position(uv, 0.99F), float4(0.0F), uv, 0.0F, 1U};
     };
     const auto shard = [&] {
         const shader_transition_shard tile = triangles[index - 3U];
         const float p = metal::saturate((broken.frame.progress - tile.delay) / (1.0F - tile.delay));
         const float2 arm = (tile.point - tile.pivot) * extent;
         const float turn = tile.spin * broken.spin * p;
-        const float2 swung = rotation(turn) * float2(arm.x * metal::fast::cos(0.7F * turn), arm.y);
+        const float tilt = metal::fast::cos(0.7F * turn);
+        const float2 swung = rotation(turn) * float2(arm.x * tilt, arm.y);
         const float2 fall = p * tile.velocity * broken.spread + float2(0.0F, broken.gravity * p * p);
         const float2 uv = tile.pivot + (swung + fall) / extent;
         const float2 edge = (tile.edge - tile.opening) * extent;
         const float crack = wedge((tile.point - tile.opening) * extent, edge) / metal::max(1e-5F, metal::length(edge));
-        const float2 wear(1.0F - metal::smoothstep(0.65F, 1.0F, p), metal::smoothstep(0.0F, 0.08F, p) * broken.edge.a);
-        return Shard_varying{shard_clip_position(uv, 0.25F), tile.point, crack, wear, 0U};
+        const float fade = 1.0F - metal::smoothstep(0.65F, 1.0F, p);
+        const float rim = metal::smoothstep(0.0F, 0.08F, p) * broken.edge.a;
+        const float shade = 0.65F + 0.35F * metal::abs(tilt);
+        const float glint = metal::fast::powr(metal::saturate(metal::abs(metal::fast::sin(0.7F * turn))), 4.0F) * 0.28F * metal::smoothstep(0.02F, 0.2F, p);
+        return Shard_varying{shard_clip_position(uv, 0.25F), float4(fade, rim, shade, glint), tile.point, crack, 0U};
     };
     return index < 3U ? exterior() : shard();
 }
@@ -83,7 +87,8 @@ static inline auto shard_clip_position(const float2 uv, const float depth) -> fl
     const auto surface = [&] {
         const float rim = (1.0F - metal::smoothstep(0.0F, 1.75F, metal::abs(pixel.crack))) * pixel.wear.y;
         const float4 image = pair_texture_sample(from, pixel.uv, broken.frame.source, manual);
-        return float4(metal::mix(image.rgb, broken.edge.rgb * image.a, rim), image.a) * pixel.wear.x;
+        const float3 lit = image.rgb * pixel.wear.z + float3(pixel.wear.w * image.a);
+        return float4(metal::mix(lit, broken.edge.rgb * image.a, rim), image.a) * pixel.wear.x;
     };
     return {pixel.exterior == 1U ? pair_texture_sample(to, pixel.uv, broken.frame.destination, manual) : surface()};
 }

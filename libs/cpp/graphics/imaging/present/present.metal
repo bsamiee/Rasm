@@ -28,9 +28,13 @@ auto oriented(const float2 corner, constant Uniforms& uniforms) -> float2 {
 }
 
 [[stitchable]] auto world_position(const float4 color, const uint2 position, const uint2, const device uchar* const step) -> float4 {
-    const auto [camera, axes] = parameters_of<World_position_parameters>(step);
-    const float3 point = world_point(camera, float2(position) + 0.5F, color.r);
-    return float4((transform(axes) * float4(point, 1.0F)).xyz, 1.0F);
+    const World_position_parameters parameters = parameters_of<World_position_parameters>(step);
+    const auto placed = [&] {
+        const float3 point = world_point(parameters.camera, float2(position) + 0.5F, color.r);
+        const float3 transformed = (transform(parameters.axes) * float4(point, 1.0F)).xyz;
+        return metal::all(metal::isfinite(transformed)) ? float4(transformed, 1.0F) : float4(0.0F);
+    };
+    return surface_depth(color.r) ? placed() : float4(0.0F);
 }
 
 [[stitchable]] auto reciprocal(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return float4(float3(1.0F / color.r), 1.0F); }
@@ -66,7 +70,7 @@ auto oriented(const float2 corner, constant Uniforms& uniforms) -> float2 {
         const float2 low = metal::min(depths.xy, depths.zw);
         const float2 high = metal::max(depths.xy, depths.zw);
         const float jump = metal::max(high.x, high.y) - metal::min(low.x, low.y);
-        return present(depths[index], present(depths) && metal::all(depths > 0.0F) && jump <= uniforms.silhouette_threshold);
+        return present(depths[index], metal::all(depths > 0.0F && depths < depth_background_limit) && jump <= uniforms.silhouette_threshold);
     };
     const float distance = uniforms.worn != 0U ? sampled() : uniforms.sheet_depth;
     const auto projected = [&] {
@@ -99,7 +103,7 @@ template [[host_name("present_projected_fragment")]] [[fragment]] decltype(prese
     constant Depth_meters& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
     const float distance = distances.read(position).r;
-    output.write(float4(float3(distance < 1e10F ? distance * parameters.meters : INFINITY), 1.0F), position);
+    output.write(float4(float3(surface_depth(distance) ? distance * parameters.meters : INFINITY), 1.0F), position);
 }
 
 [[kernel]] void unit_normals(

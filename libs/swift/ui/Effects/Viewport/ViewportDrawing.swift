@@ -1,4 +1,4 @@
-internal import EffectsLayout
+public import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
 
@@ -6,26 +6,13 @@ public import Rendering
 
 public struct ViewportDrawing: Sendable {
     public struct Stroke: Sendable {
-        public enum Cap: Sendable {
-            case round
-            case butt
-            case square
-
-            fileprivate var tag: DraftCap {
-                switch self {
-                case .round: .round
-                case .butt: .butt
-                case .square: .square
-                }
-            }
-        }
         public let width: Float
         public let color: SIMD4<Float>
         public let dash: [Float]
         public let phase: Float
-        public let cap: Cap
+        public let cap: DraftCap
 
-        public init(width: Float, color: SIMD4<Float>, dash: [Float] = [], phase: Float = 0, cap: Cap = .round) {
+        public init(width: Float, color: SIMD4<Float>, dash: [Float] = [], phase: Float = 0, cap: DraftCap = .round) {
             self.width = width
             self.color = color
             self.dash = dash
@@ -38,7 +25,7 @@ public struct ViewportDrawing: Sendable {
             let lengths = pattern + Array(repeating: 0, count: 8 - pattern.count)
             let first = SIMD4(lengths[0], lengths[1], lengths[2], lengths[3])
             let second = SIMD4(lengths[4], lengths[5], lengths[6], lengths[7])
-            return DraftStrokeRecord(color: color, first: first, second: second, width: max(0, width), phase: phase, cap: cap.tag)
+            return DraftStrokeRecord(color: color, first: first, second: second, width: max(0, width), phase: phase, cap: cap)
         }
     }
 
@@ -116,7 +103,6 @@ public struct ViewportDrawing: Sendable {
     private let glassResolve: any MTLRenderPipelineState
 
     public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(RenderingError) -> Self {
-        let glass = transparencyFormat(for: format)
         let drafting = try await library.renderPipeline(
             vertexFunction: "viewport_draft_vertex", fragmentFunction: "viewport_draft_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha],
             functionConstants: [0: .bool(false), 1: .bool(false)])
@@ -139,10 +125,10 @@ public struct ViewportDrawing: Sendable {
             xrayResolve: library.renderPipeline(
                 vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_xray_resolve", colorPixelFormats: [format, .rgba32Float], blendModes: [.premultipliedAlpha, .additive],
                 writeMasks: [.all, []]),
-            glassInitialize: library.renderPipeline(vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_glass_initialize", colorPixelFormats: [glass], writeMasks: [[]]),
-            glassAccumulate: library.renderPipeline(vertexFunction: "viewport_glass_vertex", fragmentFunction: "viewport_glass_accumulate", colorPixelFormats: [glass], writeMasks: [[]]),
+            glassInitialize: library.renderPipeline(vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_glass_initialize", colorPixelFormats: [format], writeMasks: [[]]),
+            glassAccumulate: library.renderPipeline(vertexFunction: "viewport_glass_vertex", fragmentFunction: "viewport_glass_accumulate", colorPixelFormats: [format], writeMasks: [[]]),
             glassResolve: library.renderPipeline(
-                vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_glass_resolve", colorPixelFormats: [glass], blendModes: [.premultipliedAlpha]))
+                vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_glass_resolve", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]))
     }
 
     public func draftingLines(
@@ -225,9 +211,7 @@ public struct ViewportDrawing: Sendable {
         try validate(target, inputs: [opaquePositions], device: graph.commandQueue.device, geometry: mesh)
         let settings = GlassLayersRecord(camera: camera.uniforms, tint: tint, bias: SIMD4(max(0, depthBias), 0, 0, 0))
         let arguments = try renderArguments(settings, into: &graph, geometry: mesh.buffer, inputs: [opaquePositions])
-        let glass = Self.transparencyFormat(for: format)
-        let resolve = glass == format ? nil : try viewportRenderTexture(target, format: glass)
-        let descriptor = MTL4RenderPassDescriptor.color(resolve ?? target, load: resolve == nil ? load : .clear)
+        let descriptor = MTL4RenderPassDescriptor.color(target, load: load)
         descriptor.imageblockSampleLength = max(glassInitialize.imageblockSampleLength, glassAccumulate.imageblockSampleLength, glassResolve.imageblockSampleLength)
         try graph.renderPass(descriptor: descriptor, label: "Viewport.Transparency", usages: arguments.usages) { scope in
             scope.setRenderPipelineState(glassInitialize)
@@ -238,13 +222,7 @@ public struct ViewportDrawing: Sendable {
             scope.setRenderPipelineState(glassResolve)
             scope.drawPrimitives(primitiveType: .triangle, vertexStart: 0, vertexCount: 3)
         }
-        switch resolve {
-        case let source?: try graph.encode(ImagePresentation().pass(source, into: target, load: load))
-        case nil: break
-        }
     }
-
-    private static func transparencyFormat(for format: MTLPixelFormat) -> MTLPixelFormat { format == .rgba32Float ? .rgba16Float : format }
 
     private func validate(_ target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, geometry: ViewportGeometryBuffer<ViewportMeshVertex>) throws(RenderingError) {
         try validateViewportRender(target, inputs: inputs, device: device, pipelineDevice: drafting.device, buffers: [geometry.buffer], format: format)

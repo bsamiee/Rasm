@@ -216,15 +216,6 @@ public closed record ImageFile {
         public override IO<Unit> Write(FileMetadata metadata, Stream stream) => Documents.Written(this, metadata, stream);
     }
 
-    // --- [MATTES]
-
-    public static Fin<PixelPass> Matte(PixelPass ids, Map<ushort, Vector3> colors)
-        => PixelExtent.Validated(1 << 8, colors.Max.Map(static last => last.Key >> 8).IfNone(0) + 1).Map(PixelPass (size) => {
-            Vector4[] entries = new Vector4[size.Width * size.Height];
-            foreach ((ushort id, Vector3 color) in colors) entries[id] = new Vector4(color, 1f);
-            return new PixelPass.Positional(ids, new PositionalOperation.Matte(PixelPass.Of(new PixelFrame(default, size, size, new PixelContent.Values(), entries))));
-        });
-
     // --- [READING]
 
     private static readonly TiffImageFormatDetector s_tiff = new();

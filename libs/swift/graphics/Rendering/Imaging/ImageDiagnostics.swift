@@ -19,21 +19,30 @@ public enum ImageSampling: Sendable {
     case lightingLevels(LightingLevels)
     case lightingGradients(LightingGradients, across: any MTLTexture, down: any MTLTexture)
     case lightingBand(LightingBand, levels: any MTLTexture, ranks: any MTLTexture)
-    case skyKey(SkyKey)
+    case skyProfile(SkyProfile)
+    case skyKey(profile: any MTLTexture)
+    case skyCoarse
     case skySweep(SkySweep, reached: any MTLTexture)
+    case skyMatte(key: any MTLTexture, reached: any MTLTexture)
+    case skyRefine(matte: any MTLTexture)
     case peakKey(PeakKey, finest: any MTLTexture, fine: any MTLTexture, coarse: any MTLTexture, coarsest: any MTLTexture, brightest: any MTLTexture)
+    case levelKey(LevelKey)
+    case geometryKey(GeometryKey, depth: (any MTLTexture)? = nil)
     case chart(ChartPatchParameters)
     case sortKeys(SpanParameters)
 
     public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         let matches: [any MTLTexture] =
             switch self {
-            case .statistic, .chart, .tileTones: []
+            case .statistic, .chart, .tileTones, .skyProfile, .skyCoarse: []
             case .reach(_, let reference): [source, reference]
             case .lightingGradients(_, let across, let down): [source, across, down]
             case .lightingBand(_, let levels, _): [source, levels]
             case .skySweep(_, let reached): [source, reached]
+            case .skyMatte(let key, _): [source, key]
+            case .skyRefine(let matte): [source, matte]
             case .peakKey(_, let finest, let fine, let coarse, let coarsest, _): [source, finest, fine, coarse, coarsest]
+            case .geometryKey(_, let depth): depth.map { [source, $0] } ?? [source]
             default: [source]
             }
         try ImageGPU.match(matches, target)
@@ -74,16 +83,43 @@ public enum ImageSampling: Sendable {
             try ImageGPU.requireDisjoint([ranks], from: target)
             try RenderingError.require(record.low >= 0 && record.high >= record.low && Int(record.high) < ranks.width, .parameters)
             return ImageGPU.kernel("lighting_band", into: target, reading: [source, levels, ranks], buffers: [.value(record)])
-        case .skyKey(let record):
-            try RenderingError.require(record.band.isFinite && (0...1).contains(record.band) && record.below.isFinite && record.above.isFinite, .parameters)
-            return ImageGPU.kernel("sky_key", into: target, reading: [source], buffers: [.value(record)])
+        case .skyProfile(let record):
+            try ImageGPU.requireDisjoint([source], from: target)
+            try RenderingError.require(source.textureType == .type2D && target.textureType == .type2D, .textureType(.type2D))
+            try RenderingError.require(source.device === target.device, .sameDevice)
+            try RenderingError.require(target.width == 4 && target.height == 1 && record.band.isFinite && record.band > 0 && record.band <= 1, .parameters)
+            let grid = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
+            return ImageGPU.kernel("sky_profile", into: target, reading: [source], buffers: [.value(record)], grid: grid)
+        case .skyKey(let profile):
+            try ImageGPU.requireDisjoint([profile], from: target)
+            try RenderingError.require(profile.width >= 4 && profile.height >= 1, .parameters)
+            return Pass("sky_key", bindings: [.texture(0): .texture(target), .texture(1): .texture(source), .texture(2): .texture(profile), .buffer(1): ImageGPU.origin], library: .rendering)
+        case .skyCoarse:
+            try ImageGPU.requireDisjoint([source], from: target)
+            try RenderingError.require(source.textureType == .type2D && target.textureType == .type2D, .textureType(.type2D))
+            try RenderingError.require(source.device === target.device, .sameDevice)
+            return Pass("sky_coarse", bindings: [.texture(0): .texture(target), .texture(1): .texture(source), .buffer(1): ImageGPU.origin], library: .rendering)
         case .skySweep(let record, let reached):
-            let extent = record.axis == 0 ? MTLSize(width: 1, height: target.height, depth: 1) : MTLSize(width: target.width, height: 1, depth: 1)
+            try RenderingError.require(record.axis < 4, .parameters)
+            let extent = record.axis < 2 ? MTLSize(width: 1, height: target.height, depth: 1) : MTLSize(width: target.width, height: 1, depth: 1)
             return ImageGPU.kernel("sky_sweep", into: target, reading: [source, reached], buffers: [.value(record), ImageGPU.origin], grid: .threads(extent))
+        case .skyMatte(let key, let reached):
+            try ImageGPU.requireDisjoint([reached], from: target)
+            return Pass(
+                "sky_matte", bindings: [.texture(0): .texture(target), .texture(1): .texture(source), .texture(2): .texture(key), .texture(3): .texture(reached), .buffer(1): ImageGPU.origin],
+                library: .rendering)
+        case .skyRefine(let matte):
+            return Pass("sky_refine", bindings: [.texture(0): .texture(target), .texture(1): .texture(source), .texture(2): .texture(matte), .buffer(1): ImageGPU.origin], library: .rendering)
         case .peakKey(let record, let finest, let fine, let coarse, let coarsest, let brightest):
             try ImageGPU.requireDisjoint([brightest], from: target)
             try RenderingError.require(record.stops.isFinite && record.within.isFinite && record.within >= 0, .parameters)
-            return ImageGPU.kernel("peak_key", into: target, reading: [source, finest, fine, coarse, coarsest, brightest], buffers: [.value(record)])
+            return ImageGPU.kernel("peak_key", into: target, reading: [source, finest, fine, coarse, coarsest, brightest], buffers: [.value(record), ImageGPU.origin])
+        case .levelKey(let record):
+            try RenderingError.require(record.softness.isFinite && record.softness >= 0, .parameters)
+            return ImageGPU.kernel("level_key", into: target, reading: [source], buffers: [.value(record), ImageGPU.origin])
+        case .geometryKey(let record, let depth):
+            try RenderingError.require(record.low.isFinite && record.high.isFinite, .parameters)
+            return ImageGPU.kernel("geometry_key", into: target, reading: [source, depth ?? source], buffers: [.value(record), ImageGPU.origin])
         case .chart(let record):
             try ImageGPU.requireDisjoint([source], from: target)
             try RenderingError.require(

@@ -92,6 +92,12 @@ typedef struct shader_bokeh_field {
     float eddy;
     float turbulence;
     float evolution;
+    float depth;
+    float variation;
+    float focus;
+    float defocus;
+    float fringe;
+    uint32_t strata;
 } shader_bokeh_field;
 
 typedef struct shader_pattern_grid {
@@ -138,7 +144,7 @@ static_assert(sizeof(shader_noise_field) == 208U && alignof(shader_noise_field) 
 static_assert(sizeof(shader_plasma_bands) == 40U && alignof(shader_plasma_bands) == 8U);
 static_assert(sizeof(shader_plasma_field) == 32U && alignof(shader_plasma_field) == 16U);
 static_assert(sizeof(shader_lightning) == 108U && alignof(shader_lightning) == 4U);
-static_assert(sizeof(shader_bokeh_field) == 320U && alignof(shader_bokeh_field) == 16U);
+static_assert(sizeof(shader_bokeh_field) == 352U && alignof(shader_bokeh_field) == 16U);
 static_assert(sizeof(shader_pattern_grid) == 52U && alignof(shader_pattern_grid) == 4U);
 static_assert(sizeof(shader_shape_composer) == 432U && alignof(shader_shape_composer) == 16U);
 static_assert(sizeof(shader_alpha_outline) == 80U && alignof(shader_alpha_outline) == 16U);

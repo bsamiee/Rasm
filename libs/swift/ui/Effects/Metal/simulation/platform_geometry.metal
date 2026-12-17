@@ -54,7 +54,7 @@ struct Cover_vertex {
     output.write(valid ? shade_ray() : float4(0.0F), gid);
 }
 
-[[mesh, max_total_threads_per_threadgroup(32)]] void ground_cover(metal::mesh<Cover_vertex, void, 128U, 64U, metal::topology::triangle> shape,
+[[mesh, max_total_threads_per_threadgroup(32)]] void ground_cover(metal::mesh<Cover_vertex, void, 224U, 160U, metal::topology::triangle> shape,
     metal::texture2d<float> terrain [[texture(0)]],
     metal::texture2d<float> density [[texture(1)]],
     constant shader_ground_cover& cover [[buffer(0)]],
@@ -67,11 +67,10 @@ struct Cover_vertex {
     const uint2 extent = cover.patches * columns;
     const auto place = [&] {
         const metal_varying_parameters whole{{}, 1.0F, 1.0F};
-        const metal_scatter_parameters scatter{whole, whole, whole, {as_type<int>(cover.seed), 0U, 0U}, 1.0F,
-            0.0F, 0.0F, 0.0F, 0.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.0F, 1U, 0U, packed_float2(0.0F)};
+        const metal_scatter_parameters scatter{whole, whole, whole, {as_type<int>(cover.seed), 0U, 0U}, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.0F, 1U, 0U, packed_float2(0.0F)};
         const int2 cell = int2(patch * columns + uint2(lane % columns.x, lane / columns.x));
-        return scatter_element(scatter, Scatter_lattice{float2(0.0F), int2(0), 1.0F, 0.0F, 0.0F, 1.0F, 0}, cell, 0.0F,
-            [](const metal_varying_parameters number, const float2) { return number.value; });
+        return scatter_element(
+            scatter, Scatter_lattice{float2(0.0F), int2(0), 1.0F, 0.0F, 0.0F, 1.0F, 0}, cell, 0.0F, [](const metal_varying_parameters number, const float2) { return number.value; });
     };
     const Scattered plant = lane < cover.blades ? place() : Scattered{};
     const float2 uv = plant.site / float2(extent);
@@ -87,31 +86,48 @@ struct Cover_vertex {
     };
     const uint kept = uint(plant.share > 0.0F && present());
     const uint index = metal::simd_prefix_exclusive_sum(kept);
-    shape.set_primitive_count(2U * metal::simd_sum(kept));
+    shape.set_primitive_count(5U * metal::simd_sum(kept));
     const auto blade = [&] {
         const float4 bounds = species[kind];
         const float height = metal::mix(bounds.x, bounds.y, plant.draw.z);
-        const float2 across = bearing(math_tau * plant.draw.y) * (bounds.z * metal::mix(1.0F, 2.5F, lod));
+        const float2 facing = bearing(math_tau * plant.draw.y);
+        const float2 across = facing * (bounds.z * metal::mix(1.0F, 2.2F, lod));
+        const float2 lean_dir = float2(-facing.y, facing.x);
         const float2 air = (plane - cover.wind.xz * cover.wind.w) / metal::max(height, cover.clump);
         const float gust = 0.5F + 0.5F * gradient_noise(air, branch(cover.seed, 2U));
         const float sway = metal::mix(cover.sway, 1.0F, gust);
-        const float3 growth = height * (float3(0.0F, 1.0F, 0.0F) + sway * bounds.w * cover.wind.xyz);
+        const float3 bend = height * (sway * bounds.w * cover.wind.xyz + float3(lean_dir.x, 0.0F, lean_dir.y) * (0.26F * (0.4F + 0.6F * plant.draw.x)));
+        const float droop = metal::min(height * 0.28F, 0.32F * metal::length(bend.xz));
         const float4 base = cover.clip * float4(root, 1.0F);
         const float4 breadth = cover.clip * float4(across.x, 0.0F, across.y, 0.0F);
-        const float4 tip = base + cover.clip * float4(growth, 0.0F);
-        const half3 ink = half3(tints[kind].rgb);
-        const uint first = 4U * index;
-        const auto vertices = [&](const auto... side) {
-            (shape.set_vertex(first + uint(side > 0.0F), Cover_vertex{base + side * breadth, ink * 0.55H}), ...);
-            (shape.set_vertex(first + 2U + uint(side > 0.0F), Cover_vertex{tip + side * 0.12F * breadth, ink}), ...);
+        const auto spine = [&](const float t) {
+            const float3 offset = float3(0.0F, height * t - droop * t * t * t, 0.0F) + bend * (t * t);
+            return base + cover.clip * float4(offset, 0.0F);
         };
-        const auto indices = [&](const auto... corner) { (shape.set_index(6U * index + corner, metal::uchar(first + ((0xDA4U >> (2U * corner)) & 3U))), ...); };
-        vertices(-1.0F, 1.0F);
-        indices(0U, 1U, 2U, 3U, 4U, 5U);
+        const float hue_shift = 0.84F + 0.32F * plant.draw.x;
+        const half3 tint = half3(tints[kind].rgb * hue_shift);
+        const half3 root_ink = tint * half3(0.32H, 0.36H, 0.28H);
+        const half3 mid_low_ink = tint * half3(0.64H, 0.68H, 0.58H);
+        const half3 mid_high_ink = tint * half3(0.94H, 0.96H, 0.84H);
+        const half3 tip_ink = tint * half3(1.18H, 1.14H, 0.78H);
+        const float4 p1 = spine(0.36F);
+        const float4 p2 = spine(0.72F);
+        const float4 p3 = spine(1.0F);
+        const uint first = 7U * index;
+        const auto pair = [&](const uint offset, const float4 center, const float width, const half3 color) {
+            shape.set_vertex(first + offset, Cover_vertex{center - width * breadth, color});
+            shape.set_vertex(first + offset + 1U, Cover_vertex{center + width * breadth, color});
+        };
+        pair(0U, base, 1.0F, root_ink);
+        pair(2U, p1, 0.76F, mid_low_ink);
+        pair(4U, p2, 0.40F, mid_high_ink);
+        shape.set_vertex(first + 6U, Cover_vertex{p3, tip_ink});
+        constexpr metal::uchar tris[15] = {0U, 1U, 2U, 2U, 1U, 3U, 2U, 3U, 4U, 4U, 3U, 5U, 4U, 5U, 6U};
+        const auto emit = [&](const auto... k) { (shape.set_index(15U * index + k, metal::uchar(first + tris[k])), ...); };
+        emit(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U, 9U, 10U, 11U, 12U, 13U, 14U);
+        return 0;
     };
-    if (kept != 0U) {
-        blade();
-    }
+    static_cast<void>(kept != 0U ? blade() : 0);
 }
 
 [[fragment]] auto ground_cover_ink(const Cover_vertex in [[stage_in]]) -> half4 { return half4(in.ink, 1.0H); }

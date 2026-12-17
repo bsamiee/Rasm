@@ -38,10 +38,10 @@ struct Series_extent {
 
 struct Scatter_vertex {
     float4 position [[position]];
-    float2 local;
     float4 fill [[flat]];
     float4 outline [[flat]];
     float3 size [[flat]];
+    float2 local;
     uint shape [[flat]];
 };
 
@@ -225,9 +225,16 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
                 const float inradius = sqrt_three * 0.5F;
                 const float projection = metal::max(p.x, metal::dot(p, float2(0.5F, inradius)));
                 const float radius = inradius * metal::mix(1.0F, metal::fast::sqrt(metal::saturate(level)), style.z);
-                return sdf_aa_fill((projection - radius) * grid.z + style.y * 0.5F, metal::max(metal::length(pixel), FLT_MIN));
+                return sdf_aa_fill((projection - radius + style.y * 0.5F) * grid.z, metal::max(metal::length(pixel), FLT_MIN));
             };
-            return premultiply(visualization_ramp(ramp, counts.z, level), hexagonal ? hex_coverage() : 1.0F);
+            const auto rect_coverage = [&]() {
+                const float2 p = metal::abs(local - (cell + 0.5F));
+                const float half_side = 0.5F * metal::mix(1.0F, metal::fast::sqrt(metal::saturate(level)), style.z);
+                const float2 size = metal::max(float2(half_side - style.y * 0.5F), float2(0.0F));
+                const float radius = style.y > 0.0F || style.z > 0.0F ? metal::min(size.x, size.y) * 0.14F : 0.0F;
+                return style.y > 0.0F || style.z > 0.0F ? sdf_aa_fill(sdf_rounded_box(p, size, radius) * grid.z, metal::max(metal::length(pixel), FLT_MIN)) : 1.0F;
+            };
+            return premultiply(visualization_ramp(ramp, counts.z, level), hexagonal ? hex_coverage() : rect_coverage());
         };
         return intensity > 0.0F ? shade() : float4(0.0F);
     };
@@ -251,7 +258,14 @@ static inline auto heat_index(const float2 cell, const uint2 extent) -> uint {
     const float radius = metal::max(mark.radius, 0.5F);
     const float2 local = (strip_corner(corner) * 2.0F - 1.0F) * (radius + style.z + 1.0F);
     const float2 at = (mark.location - view.xy) / view.zw * style.xy;
-    return {visualization_clip(at + local, style.xy), local, premultiply(palette[mark.category]) * strength, premultiply(config.outline) * strength, float3(radius, style.z, radius * mark.corner), mark.shape};
+    return {
+        visualization_clip(at + local, style.xy),
+        premultiply(palette[mark.category]) * strength,
+        premultiply(config.outline) * strength,
+        float3(radius, style.z, radius * mark.corner),
+        local,
+        mark.shape
+    };
 }
 
 [[fragment]] auto scatter_marks(const Scatter_vertex input [[stage_in]]) -> float4 {

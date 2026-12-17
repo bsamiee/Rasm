@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/optics/convolution.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 #include "graphics/shading/sampling.h"
 
@@ -24,10 +25,17 @@ inline auto gathered(const metal::texture2d<float, metal::access::read> input, c
 template <typename Read, typename Sum, typename Add>
 inline auto swept(const Read read, const uint2 extent, const Sum initial, const Add add) -> Sum {
     const auto rows = [&](const auto& self, const Sum held, const uint y) -> Sum {
-        const auto row = [&, line = read(y), start = y * extent.x](const auto& next, const Sum sum, const uint x)
-                             __attribute__((always_inline)) -> Sum { return x < extent.x ? next(next, add(sum, line(x), start + x), x + 1U) : sum; };
+        const auto row = [&, line = read(y), start = y * extent.x](const auto& next, const Sum sum, const uint x) -> Sum {
+            if (x == extent.x) {
+                return sum;
+            }
+            [[clang::musttail]] return next(next, add(sum, line(x), start + x), x + 1U);
+        };
         const Sum total = row(row, held, 0U);
-        return y + 1U < extent.y ? self(self, total, y + 1U) : total;
+        if (y + 1U == extent.y) {
+            return total;
+        }
+        [[clang::musttail]] return self(self, total, y + 1U);
     };
     return rows(rows, initial, 0U);
 }
@@ -42,11 +50,16 @@ inline auto convolved_rgb(const Read read, const uint2 extent, const device floa
     return swept(read, extent, float3(0.0F), [&](const float3 sum, const float4 sample, const uint tap) { return metal::fma(sample.rgb, float3(weights[tap]), sum); });
 }
 
-template <typename Read>
-inline auto convolved_pair(const Read read, const uint2 extent, const device float* const weights) -> metal::float2x3 {
-    return swept(read, extent, metal::float2x3(0.0F), [&, area = extent.x * extent.y](const metal::float2x3 sum, const float4 sample, const uint tap) {
-        return metal::float2x3(metal::fma(sample.rgb, float3(weights[tap]), sum[0]), metal::fma(sample.rgb, float3(weights[tap + area]), sum[1]));
-    });
+template <typename Read, typename Finish>
+inline auto convolved_pair(const Read read, const uint2 extent, const device float* const weights, const Finish finish) {
+    const uint area = extent.x * extent.y;
+    const auto fold = [&](const auto& self, const uint tap, const float3 x, const float3 y) -> decltype(finish(x, y)) {
+        const float3 color = read(tap / extent.x)(tap % extent.x).rgb;
+        const float3 across = metal::fma(color, float3(weights[tap]), x);
+        const float3 down = metal::fma(color, float3(weights[tap + area]), y);
+        return tap + 1U < area ? self(self, tap + 1U, across, down) : finish(across, down);
+    };
+    return fold(fold, 0U, float3(0.0F), float3(0.0F));
 }
 
 template <typename Evaluate>
@@ -108,8 +121,7 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
     threadgroup float4 tile[convolution_tile_capacity];
     const uint2 position = grid_position(within, origin);
     const auto tensor = [&](const auto read, const uint2 extent) {
-        const metal::float2x3 slopes = convolved_pair(read, extent, weights);
-        return float4(metal::dot(slopes[0], slopes[0]), metal::dot(slopes[0], slopes[1]), metal::dot(slopes[1], slopes[1]), 0.0F);
+        return convolved_pair(read, extent, weights, [](const float3 x, const float3 y) { return float4(metal::dot(x, x), metal::dot(x, y), metal::dot(y, y), 0.0F); });
     };
     output.write(convolve_tiled(input, parameters, position, local, size, tile, tensor), position);
 }
@@ -128,8 +140,7 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
         const auto folded = [&](const float3 held, const uint index) {
             const device float* const kernel_weights = weights + ulong(index) * (extent.x * extent.y);
             const auto paired = [&] {
-                const metal::float2x3 pair = convolved_pair(read, extent, kernel_weights);
-                return edge_folded(edge_folded(held, pair[0], parameters.response), pair[1], parameters.response);
+                return convolved_pair(read, extent, kernel_weights, [&](const float3 x, const float3 y) { return edge_folded(edge_folded(held, x, parameters.response), y, parameters.response); });
             };
             return index + 1U < parameters.count ? paired() : edge_folded(held, convolved_rgb(read, extent, kernel_weights), parameters.response);
         };
@@ -148,4 +159,61 @@ inline auto convolve_tiled(const metal::texture2d<float, metal::access::read> in
     const uint2 position = grid_position(within, origin);
     const uint2 extent = uint2(parameters.width, parameters.height);
     output.write(gathered(input, parameters, int2(position) + int2(parameters.origin_x, parameters.origin_y), extent, [&](const auto read) { return convolved(read, extent, weights); }), position);
+}
+
+template <int Stride>
+[[kernel]] void reconstruct(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> source [[texture(1)]],
+    metal::texture2d<float, metal::access::sample> reference [[texture(2)]],
+    metal::texture2d<float, metal::access::sample> estimate [[texture(3)]],
+    constant metal_grid_origin& origin [[buffer(1)]],
+    const uint2 within [[thread_position_in_grid]]) {
+    const uint2 position = grid_position(within, origin);
+    const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
+    const float4 pixel = source.read(position);
+    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    const float3 base = reference.sample(linear, uv).rgb;
+    const float3 clean = estimate.sample(linear, uv).rgb;
+    const float3 detail = pixel.rgb - base;
+    const auto filtered = [&] {
+        const auto residual = [&](const int x, const int y) { return clamped(source, int2(position) + int2(x, y) * Stride).rgb - base; };
+        const float3 horizontal = residual(-1, 0) + residual(1, 0);
+        const float3 vertical = residual(0, -1) + residual(0, 1);
+        const float3 mean = (horizontal + vertical) * 0.25F;
+        const float noise = metal::length_squared(detail - mean);
+        const float signal = metal::max(0.0F, metal::dot(detail, mean));
+        return pixel.a > 0.0F ? clean + metal::mix(mean, detail, safe_div(signal, signal + noise)) : pixel.rgb;
+    };
+    output.write(float4(Stride == 0 ? clean + detail : filtered(), pixel.a), position);
+}
+
+INSTANTIATE_KERNEL("apply_residual", reconstruct, 0);
+INSTANTIATE_KERNEL("denoise_residual", reconstruct, 1);
+
+[[kernel]] void cubic_upsample(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::sample> input [[texture(1)]], const uint2 position [[thread_position_in_grid]]) {
+    constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+    const uint2 source = texture_extent(input);
+    const uint2 target = texture_extent(output);
+    const auto axis = [](const uint at, const uint from, const uint into) -> float4 {
+        const float point = (float(at) + 0.5F) * (float(from) / float(into)) - 0.5F;
+        const float whole = metal::floor(point);
+        const float share = point - whole;
+        const float rest = 1.0F - share;
+        const float a = rest * rest * rest;
+        const float b = 4.0F + share * share * (3.0F * share - 6.0F);
+        const float c = 4.0F + rest * rest * (3.0F * rest - 6.0F);
+        const float d = share * share * share;
+        const float near = a + b;
+        const float far = c + d;
+        return from == into ? float4(float(at) + 0.5F, float(at) + 0.5F, 1.0F, 0.0F) : float4(whole - 0.5F + b / near, whole + 1.5F + d / far, near * (1.0F / 6.0F), far * (1.0F / 6.0F));
+    };
+    const float4 across = axis(position.x, source.x, target.x);
+    const float4 down = axis(position.y, source.y, target.y);
+    const auto row = [&](const float y) __attribute__((always_inline)) {
+        const float4 first = input.sample(linear, float2(across.x, y));
+        return across.w > 0.0F ? across.z * first + across.w * input.sample(linear, float2(across.y, y)) : first;
+    };
+    const float4 upper = row(down.x);
+    output.write(down.w > 0.0F ? down.z * upper + down.w * row(down.y) : upper, position);
 }

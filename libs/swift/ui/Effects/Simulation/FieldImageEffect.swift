@@ -1,5 +1,5 @@
 public import CoreGraphics
-internal import EffectsLayout
+public import EffectsLayout
 internal import Foundation
 internal import Interface
 @unsafe @preconcurrency public import Metal
@@ -39,7 +39,7 @@ public enum FieldImageEffect: ComputeEffect {
     ) throws(RenderingError) -> (labels: any MTLTexture, passes: [Pass]) {
         try RenderingError.require(mask.width <= Int(Int16.max) && mask.height <= Int(Int16.max), .parameters)
         let (seedTarget, flood, field) = try EffectLibrary.jumpFlood(width: mask.width, height: mask.height, reach: reach, session: session, in: graph)
-        let seed = EffectLibrary.pass("field_jump_flood_seed", textures: [seedTarget, mask], buffers: [.value(threshold), .value(mask.pixelFormat.defaultCoverageChannel.tag)])
+        let seed = EffectLibrary.pass("field_jump_flood_seed", textures: [seedTarget, mask], buffers: [.value(threshold), .value(mask.pixelFormat.defaultCoverageChannel)])
         return (field, [seed] + flood)
     }
 
@@ -106,11 +106,11 @@ public struct AlphaOutline: ComputeEffect, Equatable {
 
     public let width: Varying
     public let maxDistance: CGFloat
-    public let position: LightingEffect.LayerStyles.Stroke.Position
+    public let position: StrokePosition
     public let alphaThreshold: Float
     public let color: Color?
 
-    public init(width: Varying = 2, maxDistance: CGFloat = 8, position: LightingEffect.LayerStyles.Stroke.Position = .outside, alphaThreshold: Float = 0.5, color: Color? = nil) {
+    public init(width: Varying = 2, maxDistance: CGFloat = 8, position: StrokePosition = .outside, alphaThreshold: Float = 0.5, color: Color? = nil) {
         self.width = width
         self.maxDistance = maxDistance
         self.position = position

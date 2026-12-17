@@ -64,8 +64,15 @@ static inline auto merged_control(const Site at, const shader_control_merge reco
         const float4 color = field.material / field.weight;
         const float2 gradient = field.gradient / field.weight;
         const float distance = field.nearest - record.radius * metal::fast::log(field.weight);
-        const float3 shaded = color.rgb * (1.0F + record.shading * metal::dot(gradient, record.light));
-        return over(premultiply(record.rim_color, sdf_aa_stroke(distance, record.rim, at.pixel)), float4(shaded, color.a) * sdf_aa_fill(distance, at.pixel));
+        const float shoulder = metal::smoothstep(-metal::max(record.radius * 0.85F, 4.0F * at.pixel), 0.0F, distance);
+        const float directional = metal::dot(gradient, record.light);
+        const float bevel = record.shading * directional * (0.45F + 0.55F * shoulder);
+        const float glint = metal::fast::powr(metal::saturate(directional), 4.0F) * shoulder * record.shading * 0.65F;
+        const float3 shaded = color.rgb * (1.0F + bevel) + float3(glint * color.a);
+        const float fill = sdf_aa_fill(distance, at.pixel);
+        const float stroke = sdf_aa_stroke(distance, record.rim, at.pixel);
+        const float4 rim_lit = premultiply(record.rim_color, stroke * (0.65F + 0.35F * metal::saturate(directional)));
+        return over(rim_lit, float4(shaded, color.a) * fill);
     };
     return regions_folded(
         record.regions,
@@ -219,22 +226,36 @@ struct Voice_orb {
         const float radius = metal::max(1.0F, metal::min(at.bounds.z, at.bounds.w) * 0.5F - record.rim);
         const float2 position = at.centered() / radius;
         const float sq = metal::dot(position, position);
-        const float distance = (metal::sqrt(sq) - 1.0F) * radius;
+        const float dist_unit = metal::sqrt(sq);
+        const float distance = (dist_unit - 1.0F) * radius;
         const float coverage = sdf_aa_fill(distance, at.pixel);
-        const float halo = sdf_analytic_shadow(metal::max(0.0F, distance), record.rim) * (1.0F - coverage) * (0.3F + 0.7F * record.level);
+        const float halo = sdf_analytic_shadow(metal::max(0.0F, distance), metal::max(record.rim * 1.15F, at.pixel)) * (1.0F - coverage) * (0.38F + 0.62F * record.level);
         const auto lit = [&] {
             const float facing = metal::sqrt(metal::max(0.0F, 1.0F - sq));
             const float3 normal = float3(position, facing);
             const float turn = 2.0F * record.phase;
-            const float3 drift(0.0F, metal::cospi(turn), metal::sinpi(turn));
-            const float3 sample = normal * (record.frequency * (1.0F + 1.5F * record.agitation)) + drift;
-            const float turbulence =
-                record.turbulence > 0.0F ? record.turbulence * (0.68F * gradient_noise(sample, record.seed) + 0.32F * gradient_noise(sample * 2.1F, branch(record.seed, 1U))) : 0.0F;
-            const float ripples = metal::sinpi(3.0F * normal.y + turn + turbulence) * (record.bands.y + 0.25F * record.bands.x);
-            const float bloom = 0.45F + 0.48F * record.level + 0.22F * turbulence + 0.18F * ripples;
-            const float rim = fresnel_schlick(facing, 0.04F) * (0.24F + 0.45F * record.level + 0.20F * record.bands.z);
-            const float3 radiance = metal::max(record.color.rgb * (bloom + rim) + float3(rim * 0.25F), 0.0F);
-            return composited(at, premultiply(float4(radiance * record.emission, record.color.a), coverage + halo));
+            const float swirl_angle = turn * (1.0F + 2.2F * record.agitation) + (1.0F - facing) * (1.4F + 2.4F * record.agitation);
+            const float2 spun = rotation(swirl_angle) * position;
+            const float3 sample_a = float3(spun, facing) * (record.frequency * (1.15F + 1.4F * record.agitation)) + float3(0.0F, metal::cospi(turn), metal::sinpi(turn));
+            const float3 sample_b = float3(position.yx, facing) * (record.frequency * 2.1F) - float3(metal::sinpi(turn), 0.0F, metal::cospi(turn));
+            const float n1 = record.turbulence > 0.0F ? gradient_noise(sample_a, record.seed) : 0.0F;
+            const float n2 = record.turbulence > 0.0F ? gradient_noise(sample_b, branch(record.seed, 1U)) : 0.0F;
+            const float ribbon_a = metal::fast::powr(0.5F + 0.5F * metal::sinpi(2.4F * spun.y + turn + 1.6F * record.turbulence * n1), 2.5F);
+            const float ribbon_b = metal::fast::powr(0.5F + 0.5F * metal::cospi(3.2F * (spun.x - spun.y) - 1.4F * turn + 1.4F * record.turbulence * n2), 3.0F);
+            const float speaking_wave = metal::saturate(0.5F + 0.5F * metal::sinpi(5.0F * dist_unit - 2.0F * turn + n1)) * (record.bands.x * 0.45F + record.bands.y * 0.55F + record.bands.z * 0.35F);
+            const float fresnel = fresnel_schlick(facing, 0.06F);
+            const float3 accent = record.color.rgb;
+            const float3 deep = accent * (0.14F + 0.24F * facing);
+            const float energy = (0.35F + 0.65F * record.level) * (0.55F * ribbon_a + 0.45F * ribbon_b + 0.65F * speaking_wave);
+            const float3 plasma = accent * (energy * 1.15F) + float3(0.75F, 0.90F, 1.0F) * (ribbon_a * ribbon_b * (0.45F + 0.55F * record.level));
+            const float3 key_half = safe_normalize(float3(-0.48F, -0.56F, 1.0F));
+            const float specular = metal::fast::powr(metal::saturate(metal::dot(normal, key_half)), 28.0F) * 0.85F;
+            const float edge_glow = fresnel * (0.55F + 0.65F * record.level + 0.35F * record.bands.z);
+            const float3 sphere_rgb = metal::max((deep + plasma) * record.emission + accent * edge_glow + float3(specular + 0.35F * edge_glow), 0.0F);
+            const float sphere_alpha = metal::saturate(metal::mix(0.68F, 0.96F, metal::saturate(fresnel + 0.45F * energy))) * record.color.a;
+            const float4 interior = premultiply(float4(sphere_rgb, sphere_alpha), coverage);
+            const float4 outer = float4(accent * (halo * (0.75F + 0.5F * record.emission)), halo * 0.55F * record.color.a);
+            return composited(at, over(interior, outer));
         };
         return coverage + halo > 0.001F ? lit() : at.color;
     }
@@ -280,13 +301,20 @@ struct Liquid_level {
                 const float3 site(uv.x * metal::max(record.waves.x, record.waves.y), metal::cospi(traveled), metal::sinpi(traveled));
                 const float noise = record.noise > 0.0F && record.amplitude > 0.0F ? record.noise * gradient_noise(site, record.seed) : 0.0F;
                 const float2 ripple = metal::sinpi(2.0F * (record.waves * uv.x + record.phase + noise));
+                const float2 back_ripple = metal::sinpi(2.0F * (record.waves * float2(1.18F, 0.85F) * uv.x - record.phase * 0.72F + float2(0.37F, 0.61F) - noise * 0.7F));
                 const float tilt = (uv.x - 0.5F) * record.tilt;
                 const float wave = metal::dot(ripple, float2(0.67F, 0.33F)) * record.amplitude;
+                const float back_wave = metal::dot(back_ripple, float2(0.62F, 0.38F)) * (record.amplitude * 0.85F);
                 const float wall = metal::min(uv.x, 1.0F - uv.x) * extent.x;
                 const float rise = record.meniscus * metal::fast::exp(-wall / metal::max(2.0F * at.pixel, 0.5F));
                 const float attenuation = 4.0F * amount * (1.0F - amount);
                 const float wet = (1.0F - amount - uv.y) * extent.y + attenuation * (tilt + wave - rise);
-                return over(premultiply(record.rim, sdf_aa_stroke(wet, at.pixel, at.pixel)), premultiply(fill, sdf_aa_fill(wet, at.pixel)));
+                const float back_wet = (1.0F - amount - uv.y) * extent.y + attenuation * (tilt * 0.85F + back_wave - rise * 0.6F) - record.amplitude * 0.35F * attenuation;
+                const float4 back_layer = premultiply(float4(record.top.rgb * 0.82F, record.top.a * 0.42F), sdf_aa_fill(back_wet, at.pixel));
+                const float crest_glow = metal::fast::exp(-metal::max(-wet, 0.0F) / metal::max(record.amplitude * 2.4F, 4.0F * at.pixel)) * 0.22F;
+                const float4 body_color = float4(fill.rgb + record.rim.rgb * crest_glow, fill.a);
+                const float4 front_layer = over(premultiply(record.rim, sdf_aa_stroke(wet, metal::max(1.35F * at.pixel, 1.0F), at.pixel)), premultiply(body_color, sdf_aa_fill(wet, at.pixel)));
+                return over(front_layer, back_layer);
             };
             return composited(at, (amount < 1.0F ? meniscus() : premultiply(fill)) * mask);
         };
@@ -303,8 +331,11 @@ struct Hold_fill {
         const float radial = metal::length(local - record.press) - record.radius;
         const float mask = sdf_aa_fill(distance, at.pixel);
         const float fill = record.progress <= 0.0F ? 0.0F : record.progress >= 1.0F ? mask : sdf_aa_fill(metal::max(distance, radial), at.pixel);
-        const float rim = float(record.progress > 0.0F && record.progress < 1.0F) * sdf_aa_stroke(radial, record.edge, at.pixel) * mask;
-        return composited(at, over(premultiply(record.rim, rim), premultiply(record.fill, fill)));
+        const float active = float(record.progress > 0.0F && record.progress < 1.0F);
+        const float rim = active * sdf_aa_stroke(radial, record.edge, at.pixel) * mask;
+        const float wake = active * metal::fast::exp(-metal::max(-radial, 0.0F) / metal::max(record.edge * 5.0F, 6.0F * at.pixel)) * fill;
+        const float4 body = float4(record.fill.rgb + record.rim.rgb * (0.28F * wake), record.fill.a);
+        return composited(at, over(premultiply(record.rim, rim), premultiply(body, fill)));
     }
 };
 

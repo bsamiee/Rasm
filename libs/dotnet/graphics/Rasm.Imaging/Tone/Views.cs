@@ -174,7 +174,7 @@ public sealed record FilmStock(
                float.IsNormal(LogRange.Y - LogRange.X) && float.IsNormal(Shoulder.X - Toe.X) && float.IsNormal(Vector3.Sum(Weights))
                && float.IsNormal(MidtoneWindow.Y) && Vector3.AllWhereAllBitsSet(Vector3.IsFinite(Vector3.One / Scale) & Vector3.IsFinite(Scale)),
                ImagingReason.Degenerate, (LogRange, Toe, Shoulder, Weights, MidtoneWindow, Scale))
-           from valid in Fault.Unless(TensorPrimitives.IsFiniteAll<float>([
+           from valid in Fault.Unless(TensorPrimitives.IsFiniteAll([
                PreExposure, NegativeExposure, NegativeDensity, PrintExposure, PrintDensity, MidtoneSaturation, MidtoneWindow.X, BlackPoint.IfNone(0f), Toe.Y, Shoulder.Y,
                PreFilter.X, PreFilter.Y, PreFilter.Z, Rotation.X, Rotation.Y, Rotation.Z, Multiplier.X, Multiplier.Y, Multiplier.Z,
                Backlight.X, Backlight.Y, Backlight.Z, PostFilter.X, PostFilter.Y, PostFilter.Z,

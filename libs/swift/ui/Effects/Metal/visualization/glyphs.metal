@@ -230,13 +230,17 @@ inline auto glyph_extrude(const Glyph_surface surface) -> float4 {
             const float gap = surface.field.sample(surface.at - optics.xy * travel);
             return gap <= 0.0F || travel >= depth || step == 0U ? travel : self(self, metal::min(depth, travel + metal::max(pixel * 0.25F, gap * 0.8F)), step - 1U);
         };
-        const float2 hit = surface.at - optics.xy * walk(walk, 0.0F, uint(metal::max(surface.style.geometry.z, 1.0F)));
+        const float travel = walk(walk, 0.0F, uint(metal::max(surface.style.geometry.z, 1.0F)));
+        const float2 hit = surface.at - optics.xy * travel;
         const float directional = metal::dot(surface.slope(hit), surface.style.light.xy) * optics.w;
         const float4 face = surface.style.face;
         const float4 wall = surface.style.outline;
-        const float lift = 1.0F + directional * metal::saturate(1.0F + surface.distance / metal::max(optics.z, pixel));
-        return blend_normal_premul(
-            premultiply(float4(wall.rgb * metal::max(0.0F, 1.0F + directional), wall.a), sdf_aa_fill(surface.field.sample(hit), pixel)), premultiply(float4(face.rgb * lift, face.a), surface.fill()));
+        const float ao = metal::mix(0.62F, 1.0F, 1.0F - metal::saturate(travel / metal::max(depth, pixel)));
+        const float bevel = metal::saturate(1.0F + surface.distance / metal::max(optics.z, pixel));
+        const float lift = 1.0F + directional * bevel;
+        const float spec = metal::fast::powr(metal::saturate(directional), 3.0F) * bevel * 0.25F;
+        return blend_normal_premul(premultiply(float4(wall.rgb * metal::max(0.0F, 1.0F + directional) * ao, wall.a), sdf_aa_fill(surface.field.sample(hit), pixel)),
+            premultiply(float4(face.rgb * lift + float3(spec), face.a), surface.fill()));
     };
     return surface.distance > depth + pixel ? float4(0.0F) : solid();
 }
@@ -268,10 +272,15 @@ inline auto glyph_neon(const Glyph_surface surface) -> float4 {
     const float2 radii(optics.z, geometry.z);
     const float2 reach = float2(tube, geometry.z > 0.0F ? metal::abs(surface.field.sample(surface.at - optics.xy)) : 0.0F) / metal::max(radii, pixel);
     const float2 glows = metal::select(float2(0.0F), metal::fast::exp2(-light.y * reach) * (1.0F - metal::smoothstep(0.8F, 1.0F, reach)), radii > 0.0F);
-    const auto emission = [=](const float4 tint, const float amount) { return float4(tint.rgb * tint.a * amount * power, tint.a * metal::saturate(amount * power)); };
-    const float4 wall_light = emission(surface.style.shadow, glows.y * light.z);
-    const float4 halo = emission(surface.style.glow, glows.x * metal::mix(0.55F, 1.0F, open) * 0.4F);
-    return blend_normal_premul(blend_normal_premul(blend_normal_premul(wall_light, halo), emission(surface.style.outline, gas)), emission(surface.style.face, core));
+    const auto emit = [=](const float4 tint, const float amount) { return tint.rgb * (tint.a * amount * power); };
+    const float3 wall_rgb = emit(surface.style.shadow, glows.y * light.z * 0.85F);
+    const float3 halo_rgb = emit(surface.style.glow, glows.x * metal::mix(0.55F, 1.0F, open) * 0.72F);
+    const float3 gas_rgb = emit(surface.style.outline, gas * 1.15F);
+    const float3 core_rgb = emit(surface.style.face, core * 1.35F);
+    const float3 total_rgb = wall_rgb + halo_rgb + gas_rgb + core_rgb;
+    const float peak = metal::max3(total_rgb.r, total_rgb.g, total_rgb.b);
+    const float opacity = metal::max(metal::saturate(core + gas * 0.85F), metal::saturate(1.0F - metal::fast::exp(-peak * 1.15F)));
+    return float4(total_rgb, opacity);
 }
 
 inline auto glyph_ink(const Glyph_surface surface) -> float4 {

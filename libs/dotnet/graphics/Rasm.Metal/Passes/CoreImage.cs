@@ -28,7 +28,7 @@ public static class GlyphFonts {
     }
 
     internal static Fin<NSFont> Open(Option<string> font, NFloat size)
-        => font.Match<Fin<NSFont>>(
+        => font.Match(
             Some: name => Optional(NSFont.FromFontName(name, size)).ToFin(Fault.Of(MetalReason.Missing, name)),
             None: () => Optional(NSFont.MonospacedSystemFont(size, NSFontWeight.Regular)).ToFin(Fault.Of(MetalReason.Missing, nameof(NSFont.MonospacedSystemFont))));
 }
@@ -85,15 +85,32 @@ internal static class CoreImageRendering {
            from means in scope.Scratch(strip)
            from covered in scope.Dispatch(new Color_samples { region = region, stored = stored.Flag }, colors, [input])
            from picked in scope.Execute(new LevelPicks(extent, count), [colors], [seeds])
-           from clustered in Cluster(scope, colors, extent, seeds, count, means)
+           from clustered in stored && count <= 32 && (long)extent.Width * extent.Height <= 256L * count + extent.Width + extent.Height
+               ? scope.Dispatch(Parameters.Of((uint)ClusterPasses).Called("palette_centroids") with {
+                   Tile = Some(new MTLSize(256, 1, 1)),
+                   Block = (count, 1),
+               }, means, [colors, seeds])
+               : Cluster(scope, colors, extent, seeds, count, means)
            select ((MPSImage)colors, (MPSImage)means);
 
-    private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count)
-        => from strip in IO.lift(PixelExtent.Validated(count, 1))
-           from clustered in ClusterMeans(scope, input, extent, Statistics.Region(extent), count, stored: true)
-           from entries in scope.Scratch(strip)
-           from occupied in scope.Execute(new OccupiedMeans(count), [clustered.Means], [entries])
-           select (MPSImage)entries;
+    private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count) {
+        long samples = (long)count * 64;
+        long pixels = (long)extent.Width * extent.Height;
+        return from strip in IO.lift(PixelExtent.Validated(count, 1))
+               from sampled in pixels <= samples
+                   ? IO.pure((Image: input, Extent: extent))
+                   : (from factor in IO.pure(double.Sqrt((double)samples / pixels))
+                      from coarseExtent in IO.lift(PixelExtent.Validated(
+                          int.Max(1, (int)double.Round(extent.Width * factor, MidpointRounding.ToEven)),
+                          int.Max(1, (int)double.Round(extent.Height * factor, MidpointRounding.ToEven))))
+                      from coarse in scope.Scratch(coarseExtent)
+                      from scaled in scope.Encode(MPSImageEdgeMode.Clamp, static d => new MPSImageBilinearScale(d), input, coarse)
+                      select (Image: (MPSImage)coarse, Extent: coarseExtent))
+               from clustered in ClusterMeans(scope, sampled.Image, sampled.Extent, Statistics.Region(sampled.Extent), count, stored: true)
+               from entries in scope.Scratch(strip)
+               from occupied in scope.Execute(new OccupiedMeans(count), [clustered.Means], [entries])
+               select (MPSImage)entries;
+    }
 
     private static IO<Unit> Nearest(CommandScope scope, MPSImage input, MPSImage entries, MPSImage destination)
         => from image in Textured(input)
@@ -157,7 +174,7 @@ internal static class CoreImageRendering {
 
     // --- [RENDERING]
 
-    private static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => ImageDecoding.s_light.Value.Map(static space => {
+    internal static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => ImageDecoding.s_light.Value.Map(static space => {
         using NSDictionary tags = new CIImageInitializationOptions { ColorSpace = space }.Dictionary;
         return NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count);
     }));

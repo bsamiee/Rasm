@@ -41,9 +41,9 @@ public sealed partial class TelevisionSystem {
 
     public Fin<PixelPass> CrossColor(PixelPass signal, int width, int lines, long count, float amount)
         => Fault.Unless(width > 0 && lines > 0 && float.IsFinite(amount), ImagingReason.Range, (width, lines, amount))
-            .Bind(_ => amount is 0f ? signal : Gaussian.Kernel(width / (6d * Subcarrier)).Map(PixelPass (taps) => new PixelPass.Positional(
+            .Bind(_ => amount is 0f ? signal : Gaussian.Taps(4d * width / (6d * Subcarrier)).Map(PixelPass (_) => new PixelPass.Positional(
                 signal,
-                new PositionalOperation.CrossColor(new PixelPass.Filtered(signal, new ImageFilter.Separable(taps, [1d], WrapMode.Clamp)), this, lines, count, amount))));
+                new PositionalOperation.CrossColor(new PixelPass.Filtered(signal, new ImageFilter.Gaussian(width / (6d * Subcarrier), 0d, WrapMode.Clamp)), this, lines, count, amount))));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -59,7 +59,7 @@ public static class VideoSignal {
                     sigma is 0d ? double.Max(1d - distance, 0d)
                     : distance == nearest ? 1d
                     : double.Exp(-0.5d * ((distance - nearest) / sigma) * ((distance + nearest) / sigma)))];
-                TensorPrimitives.Multiply(weights, share / TensorPrimitives.Sum<double>(weights), weights);
+                TensorPrimitives.Multiply(weights, share / TensorPrimitives.Sum(weights), weights);
                 weights[center] += 1d - share;
                 return ImmutableCollectionsMarshal.AsImmutableArray(weights);
             });
@@ -74,13 +74,15 @@ public static class VideoSignal {
 
     public static Fin<PixelPass> Halation(PixelPass input, Seq<(Vector2 Sigma, float Weight)> lobes)
         => from _ in Fault.Unless(!lobes.IsEmpty, ImagingReason.NoSamples, lobes)
-           from valid in lobes.Map(static (lobe, index) => Fault.Unless(float.IsFinite(lobe.Weight), ImagingReason.Range, lobe.Weight, index)).Traverse(identity).As()
-           from widths in lobes.Bind(static lobe => Seq(lobe.Sigma.X, lobe.Sigma.Y)).Distinct()
-               .Traverse(static width => Gaussian.Kernel(width).Map(kernel => (width, kernel))).As()
-           let kernels = toHashMap(widths)
+           from valid in lobes.Map(static (lobe, index) =>
+               Fault.Unless(float.IsFinite(lobe.Weight), ImagingReason.Range, lobe.Weight, index)
+                   .Bind(_ => Gaussian.Taps(4d * lobe.Sigma.X))
+                   .Bind(_ => Gaussian.Taps(4d * lobe.Sigma.Y))).Traverse(identity).As()
            let light = input.Straight
-           let blurred = lobes.Map(lobe => (PixelPass)new PixelPass.Filtered(light, new ImageFilter.Separable(
-               lobe.Weight is 1f ? kernels[lobe.Sigma.X] : [.. kernels[lobe.Sigma.X].Select(tap => tap * lobe.Weight)], kernels[lobe.Sigma.Y], WrapMode.Clamp)))
+           let blurred = lobes.Map(lobe => {
+               PixelPass spread = new PixelPass.Filtered(light, new ImageFilter.Gaussian(lobe.Sigma.X, lobe.Sigma.Y, WrapMode.Clamp));
+               return lobe.Weight is 1f ? spread : new PixelPass.Point(spread, new ColorTransform.Affine(Matrix4x4.CreateScale(lobe.Weight)));
+           })
            select input.Recolored(blurred.AsEnumerable().Aggregate(static (sum, lobe) => BlendingMode.Normal.Composite(sum, lobe, 1f, [], AlphaComposition.Plus)));
 
     public static Fin<double> Bandwidth(Option<ShortSideLength> length, Option<Frequency> cutoff, PixelExtent extent)
