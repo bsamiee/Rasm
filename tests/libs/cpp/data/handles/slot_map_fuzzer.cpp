@@ -8,7 +8,6 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
-#include <exception>
 #include <expected>
 #include <format>
 #include <functional>
@@ -65,8 +64,8 @@ struct Resource {
     std::shared_ptr<Handle<std::uint8_t>> owner;
     std::optional<Handle<std::uint8_t>> key;
 
-    explicit Resource(Model& state);
-    Resource(Model& state, Handle<std::uint8_t> handle);
+    explicit Resource(Model& state [[clang::lifetimebound]]);
+    Resource(Model& state [[clang::lifetimebound]], Handle<std::uint8_t> handle);
     ~Resource();
     Resource(Resource&& source) noexcept;
     auto operator=(Resource&&) -> Resource& = delete;
@@ -104,7 +103,7 @@ struct Model {
     auto hidden(Handle<std::uint8_t> key) const noexcept -> void {
         check(slots.find(key) == std::unexpected{Failure::missing}, key);
         check(slots.find({.index = key.index, .pool = key.pool}) == std::unexpected{Failure::missing}, key);
-        check(std::ranges::none_of(slots.entries() | std::views::keys, [key](auto listed) static noexcept { return listed.index == key.index; }), key);
+        check(std::ranges::none_of(slots.entries() | std::views::keys, [key](auto listed) noexcept { return listed.index == key.index; }), key);
     }
 
     auto owns(Handle<std::uint8_t> key, const Resource& resource) const noexcept -> bool {
@@ -153,7 +152,7 @@ struct Model {
         const auto factory = [&](Handle<std::uint8_t>&& key) -> std::expected<Resource, Failure> {
             check(room != 0UZ && !reserved && key.pool == slots.serial() && key.generation != 0U, key);
             check(slots.size() == live.size() && slots.empty() == live.empty(), key);
-            check(std::ranges::none_of(live | std::views::keys, [key](auto held) static noexcept { return held.index == key.index; }), key);
+            check(std::ranges::none_of(live | std::views::keys, [key](auto held) noexcept { return held.index == key.index; }), key);
             reserved = key;
             --available;
             Resource resource{*this, key};
@@ -162,14 +161,14 @@ struct Model {
             check(slots.remove(key) == std::unexpected{Failure::missing}, key);
             key = {};
             std::ranges::for_each(std::views::indices(nested), [&](std::size_t) { issue(Outcome::accept, 0UZ); });
-            const auto throw_alloc = [] [[noreturn]] () -> std::expected<Resource, Failure> { std::rethrow_exception(std::make_exception_ptr(std::bad_alloc{})); };
+            const auto throw_alloc = [] [[noreturn]] () -> std::expected<Resource, Failure> { throw std::bad_alloc{}; };
             switch (outcome) {
             case Outcome::accept:
                 return resource;
             case Outcome::decline:
                 return std::unexpected{Failure::declined};
             case Outcome::fail:
-                return throw_alloc();
+                return std::invoke(throw_alloc);
             }
         };
         const auto result = contain([&] { return slots.add(factory); });
@@ -193,7 +192,7 @@ struct Model {
         const auto result = std::invoke(std::forward<Insert>(insert));
         const auto published = result.transform([&](Handle<std::uint8_t> key) {
             check(room != 0UZ && key.pool == slots.serial() && key.generation != 0U, key);
-            check(std::ranges::none_of(live | std::views::keys, [key](auto held) static noexcept { return held.index == key.index; }), key);
+            check(std::ranges::none_of(live | std::views::keys, [key](auto held) noexcept { return held.index == key.index; }), key);
             --available;
             const auto found = slots.find(key);
             check(found.has_value(), key);
@@ -311,7 +310,7 @@ auto violation(std::span<const std::uint8_t> bytes) -> std::optional<std::string
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length);
 
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t length) {
-    std::ranges::for_each(data::handles::violation({bytes, length}), [](const std::string& failure) static {
+    std::ranges::for_each(data::handles::violation(std::views::counted(bytes, static_cast<std::ptrdiff_t>(length))), [](const std::string& failure) static {
         std::println(stderr, "Slot map oracle failed: {}", failure);
         std::abort();
     });

@@ -41,7 +41,8 @@ TEST_CASE_METHOD(test::Headless_document, "An exhausted undo budget protects the
         std::ranges::for_each(ids | std::views::reverse | std::views::take(floor), [&](const ON_UUID& id) {
             REQUIRE(document->Undo());
             const auto active = document->CurrentUndoRecordSerialNumber();
-            REQUIRE(active == 0U || document->EndUndoRecord(active));
+            CAPTURE(active);
+            REQUIRE((active == 0U || document->EndUndoRecord(active)));
             CHECK(CRhinoObject::FromId(serial, id) == nullptr);
         });
         CHECK(std::ranges::all_of(std::span{ids}.first(ids.size() - floor), [serial](const ON_UUID& id) { return CRhinoObject::FromId(serial, id) != nullptr; }));

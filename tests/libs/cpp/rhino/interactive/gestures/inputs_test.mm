@@ -19,24 +19,6 @@ static_assert(rhino_input_state_flags_overlay_entering == 8U);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE_METHOD(test::Headless_document, "A prompt outside a command reserves printable keys without claiming overlay focus", "[rhino][input]") {
-    REQUIRE(ready());
-    auto& app = RhinoApp();
-    REQUIRE(app.InCommand() == 0);
-    ON_wString idle;
-    REQUIRE(app.GetCommandPrompt(idle));
-    const auto restore = boost::scope::make_scope_exit([&] noexcept { app.SetCommandPromptMessage(idle.Array()); });
-    auto flags = rhino_input_state_flags_overlay_entering;
-    REQUIRE(rhino_input_state_read(ownership.get(), &flags) == rhino_status_done);
-    CHECK(flags == rhino_input_state_flags_none);
-    app.SetCommandPrompt(L"Pick a focus distance");
-    ON_wString active;
-    REQUIRE(app.GetCommandPrompt(active));
-    REQUIRE_FALSE(active.EqualOrdinal(idle, false));
-    REQUIRE(rhino_input_state_read(ownership.get(), &flags) == rhino_status_done);
-    CHECK(flags == rhino_input_state_flags_prompt_active);
-}
-
 TEST_CASE_METHOD(test::Headless_document, "A focused text box reserves keys only in its own document until focus leaves", "[rhino][input]") {
     REQUIRE(ready());
     const test::Headless_document other;

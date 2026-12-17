@@ -80,6 +80,7 @@ typedef struct rhino_shape_request {
             const double* _Nullable angle;
             const bool* _Nullable accept_number;
             rhino_arc_mode mode;
+            uint32_t reserved;
         } arc;
 
         struct {
@@ -93,12 +94,14 @@ typedef struct rhino_shape_request {
             const bool* _Nullable vertical_circle;
             const bool* _Nullable enable_vertical_circle;
             rhino_circle_mode mode;
+            uint32_t reserved;
         } circle;
 
         struct {
             const void* _Nullable geometry;
             bool accept_nothing;
             bool transparent_commands;
+            uint8_t reserved[6];
         } frame;
 
         struct {
@@ -107,6 +110,7 @@ typedef struct rhino_shape_request {
             const rhino_vector* _Nullable initial;
             bool accept_nothing;
             bool transparent_commands;
+            uint8_t reserved[6];
         } direction;
     } data;
 } rhino_shape_request;

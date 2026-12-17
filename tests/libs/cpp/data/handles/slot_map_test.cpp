@@ -116,6 +116,15 @@ concept Valid_handle = requires { typename Handle<Word>; };
 template <typename Value, typename Key = Handle<>>
 concept Valid_map = requires { typename Slot_map<Value, Key>; };
 
+template <typename Value>
+concept Extractable = requires(Slot_map<Value>& map, Handle<> key) { map.take(key); };
+
+template <typename Value, typename Factory>
+concept Accepts_factory = requires(Slot_map<Value>& map, Factory&& factory) { map.add(std::forward<Factory>(factory)); };
+
+template <typename Value>
+concept Borrows_temporary = requires(Handle<> key) { Slot_map<Value>{1U}.find(key); } || requires { Slot_map<Value>{1U}.entries(); };
+
 static_assert(Valid_handle<std::uint8_t>);
 static_assert(Valid_handle<std::uint16_t>);
 static_assert(Valid_handle<std::uint32_t>);
@@ -143,21 +152,18 @@ static_assert(requires(Slot_map<Pinned>& map, Handle<> key) {
     map.size();
     map.empty();
 });
-static_assert(!requires(Slot_map<Pinned>& map, Handle<> key) { map.take(key); });
-static_assert(!requires(Slot_map<Pinned>& map) { map.add([](Handle<>) static { return Pinned{1}; }); });
+static_assert(!Extractable<Pinned>);
+static_assert(!Accepts_factory<Pinned, decltype([](Handle<>) static { return Pinned{1}; })>);
 static_assert(requires(Slot_map<Copy_only>& map, Handle<> key) {
     map.emplace(1, false);
     map.add([](Handle<>) static { return Copy_only{1, false}; });
     map.remove(key);
 });
-static_assert(!requires(Slot_map<Copy_only>& map, Handle<> key) { map.take(key); });
-static_assert(!requires(Handle<> key) { Slot_map<int>{1U}.find(key); });
-static_assert(!requires { Slot_map<int>{1U}.entries(); });
-static_assert(!requires(Slot_map<int>& map, Once_key& factory) { map.add(factory); });
-static_assert(requires(Slot_map<int>& map) {
-    map.add(Once_key{1});
-    map.add(Once_zero{2});
-});
+static_assert(!Extractable<Copy_only>);
+static_assert(!Borrows_temporary<int>);
+static_assert(!Accepts_factory<int, Once_key&>);
+static_assert(Accepts_factory<int, Once_key>);
+static_assert(Accepts_factory<int, Once_zero>);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

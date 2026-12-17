@@ -466,6 +466,11 @@ TEST_CASE_METHOD(Display, "Only a plane-facing ruler needs a valid plane", "[rhi
             .strength = 0.0,
             .rail = 0U,
             .label_style = 0U,
+            .across = {},
+            .minor_width = 0.0,
+            .major_reach = 0.0,
+            .minor_reach = 0.0,
+            .component = {},
             .flags = flags,
             .reserved = 0U
         };
@@ -513,11 +518,15 @@ TEST_CASE_METHOD(Display, "A rail with explicit places requires at least two com
 
 TEST_CASE_METHOD(Display, "Only numeric readouts require a format index", "[rhino][lists]") {
     const auto [kind, format, want] = GENERATE(table<rhino_readout_kind, std::uint32_t, rhino_status>(
-        {{rhino_readout_kind_text, max_index, rhino_status_done}, {rhino_readout_kind_value, 1U, rhino_status_out_of_range}, {std::bit_cast<rhino_readout_kind>(99U), 0U, rhino_status_invalid}}));
+        {{rhino_readout_kind_text, max_index, rhino_status_done},
+            {rhino_readout_kind_value, 1U, rhino_status_out_of_range},
+            {std::bit_cast<rhino_readout_kind>(std::uint16_t{99}), 0U, rhino_status_invalid}}));
     CAPTURE(std::to_underlying(kind), format);
     const Scene scene{};
     auto list = scene.list();
-    const std::array runs{rhino_readout_run{.value = {}, .unless = {}, .text = {.first = 0U, .count = 3U}, .font = {}, .field = {}, .refused = 0U, .format = format, .kind = kind, .reserved = 0U}};
+    const std::array runs{rhino_readout_run{
+        .value = {}, .unless = {}, .text = {.first = 0U, .count = 3U}, .font = {}, .field = {}, .refused = {}, .accent = {}, .size = {}, .format = format, .kind = kind, .accelerator = 0U
+    }};
     populate(list, rhino_display_pool_readout_runs, runs);
     REQUIRE(rhino_display_list_refusal_read(owner.get(), &list, &refusal) == rhino_status_done);
     CHECK(refusal.status == want);
