@@ -163,8 +163,8 @@ Rasm's `infra/tailnet.ts` owns the policy, global DNS, HTTPS and device keys. Pu
 - Personal devices enroll through native login and stay untagged. The Forge installer supplies server tags. Pulumi disables key expiry on the owner's devices and declared server tags, excluding shared devices.
 - Both groups reach each other and can use the tagged servers as peer relays. Exit routes are auto-approved for the server tags. Clients select an exit node only when they need one.
 - On Linux the daemon reads `/etc/tailscale/tailscaled.json` and `/etc/tailscale/syspolicy.json`. `tailscale syspolicy list` shows incoming connections, DNS and posture preferences.
-- When migrating to OpenSSH, provision the login keys with `nix run .#identity -- <name>` before switching clients. Keep the top-level `ssh` rule and `sshTests` while any server still handles Tailscale SSH. Removing the rule early cuts off deploys.
-- `network.py tailscale --api` reports `devices.tailscale_ssh`, `incoming_blocked`, `exit_nodes` and `pending_routes`. A device with `sshEnabled=false` may still run OpenSSH. Confirm a fresh login with `ssh -S none <name> id` on each server before retiring the transitional rule and SSH tests. Keep the IP grant for TCP 22.
+- Every server answers OpenSSH on TCP 22. Forge sets `RunSSHServer = false`, and the policy holds no `ssh` rule or `sshTests`. The IP grant for TCP 22 carries the logins. A new host gets its login keys from `nix run .#identity -- <name>`.
+- `network.py tailscale --api` reports `devices.tailscale_ssh`, `incoming_blocked`, `exit_nodes` and `pending_routes`. Any node in `devices.tailscale_ssh` has drifted from Forge.
 
 Read the current state and preview proposed policy changes with the following commands.
 
@@ -189,7 +189,7 @@ Finding codes from `network.py tailscale`, `diagnose`, and `audit`:
 |  [02]   | `tailscale_hard_nat_no_ipv6`  | Symmetric NAT with no IPv6 bypass        | Enable IPv6, static UDP `41641`, or Peer Relay   |
 |  [03]   | `tailscale_derp_relay`        | Active or probed peer stuck on DERP      | Run `tailscale ping`, fix UDP path or Peer Relay |
 |  [04]   | `tailscale_funnel_exposed`    | Local service published to internet      | Confirm exposure or run `tailscale funnel reset` |
-|  [05]   | `tailscale_ssh_enabled`       | Tailscale SSH handles port 22            | Keep the SSH rule through the OpenSSH switch    |
+|  [05]   | `tailscale_ssh_enabled`       | A node runs Tailscale SSH again          | Redeploy it from Forge to restore OpenSSH       |
 |  [06]   | `tailscale_health_warning`    | Daemon reports active health warnings    | Read `tailscale status`, fix UDP buffers or NAT  |
 |  [07]   | `tailscale_packet_drops`      | Inbound drops or outbound send errors    | Check `tailscale metrics print`, buffers, MSS    |
 |  [08]   | `tailscale_key_expiring`      | Node key expired or near expiry          | Renew the login and reconcile with Pulumi       |

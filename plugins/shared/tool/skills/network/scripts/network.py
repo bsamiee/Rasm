@@ -111,7 +111,7 @@ _FINDINGS: frozendict[str, tuple[str, _Sev, str, str]] = frozendict({
     "tailscale_hard_nat_no_ipv6": ("tailscale", "medium", "Symmetric NAT without IPv6 blocks direct UDP", "Enable IPv6, forward UDP 41641, or use Peer Relay; see `references/tailscale.md`."),
     "tailscale_derp_relay": ("tailscale", "medium", "Active or probed Tailscale peers remain on DERP", "Verify UDP 41641 and IPv6 or use Peer Relay; see `references/tailscale.md`."),
     "tailscale_funnel_exposed": ("tailscale", "high", "Tailscale Funnel exposes local services publicly", "Confirm exposure or run `tailscale funnel reset`; see `references/tailscale.md`."),
-    "tailscale_ssh_enabled": ("tailscale", "info", "Tailscale SSH handles port 22", "Keep the SSH rule until the servers switch to OpenSSH. See `references/tailscale.md`."),
+    "tailscale_ssh_enabled": ("tailscale", "medium", "A node runs Tailscale SSH despite Forge's OpenSSH setup", "Redeploy the node from Forge; the policy has no `ssh` rule. See `references/tailscale.md`."),
     "tailscale_health_warning": ("tailscale", "medium", "Tailscale daemon reported active health warnings", "Inspect `tailscale status` warnings and NAT path; see `references/tailscale.md`."),
     "tailscale_packet_drops": ("tailscale", "medium", "Tailscale metrics report drops or send errors", "Inspect `tailscale metrics print`, buffers, and MSS; see `references/tailscale.md`."),
     "tailscale_key_expiring": ("tailscale", "medium", "Tailscale node keys expired or expire in 30 days", "Renew expired logins and reconcile device keys through Pulumi. See `references/tailscale.md`."),
