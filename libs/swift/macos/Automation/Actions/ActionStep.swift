@@ -424,7 +424,7 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
     }
 
     struct Planned {
-        let window: CGWindowID?
+        var window: CGWindowID?
         let plan: ExecutionPlan
         var tried: [StepOutcome.Attempt] = []
         var focusRef: Int?
@@ -432,6 +432,11 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         var fallback: ExecutionPlan?
         var frame: CGRect?
         var restored: AutomationError?
+
+        consuming func with(_ edit: (inout Self) -> Void) -> Self {
+            edit(&self)
+            return self
+        }
 
         func reading(_ readBack: ReadBack, after earlier: [StepOutcome.Attempt]) -> Self? {
             switch plan {

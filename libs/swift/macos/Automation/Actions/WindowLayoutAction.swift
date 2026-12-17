@@ -76,7 +76,7 @@ extension ApplicationSession {
         let workAreas = await Display.workAreas()
         let id = open[ref].flatMap { _ in handleStore.located[ref] }
         let element = try window(ref, held: id)
-        let read = element.attributes([.role, .enabled, .position, .size])
+        let read = element.attributeBatch([.role, .enabled, .position, .size])
         let (number, before, display): (CGWindowID, CGRect, DisplayFrame) =
             switch (
                 element.process == instance.process.pid ? element.drawingWindow(using: connection.windows()) : nil, read.answer, read.values[.role]?.text.map(NSAccessibility.Role.init(rawValue:)),
@@ -124,7 +124,7 @@ extension ApplicationSession {
             case (.failure(let failure), let held):
                 (
                     (try? held.get()).flatMap { held -> CGRect? in
-                        let actual = held.attributes([.position, .size])
+                        let actual = held.attributeBatch([.position, .size])
                         return actual.answer == .success ? actual.values.frame : nil
                     }, failure, nil
                 )

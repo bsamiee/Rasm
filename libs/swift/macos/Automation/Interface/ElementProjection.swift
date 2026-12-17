@@ -100,7 +100,7 @@ extension ApplicationSession {
             case (.protected, _): throw .init(.secureField)
             case (.refused(let raw), _):
                 switch AXError(rawValue: raw) ?? .failure {
-                case .noValue, .attributeUnsupported: false
+                case let absent where absent.isAbsent: false
                 case let failure: throw .init(failure, process: process)
                 }
             case (_, _): false
@@ -108,8 +108,9 @@ extension ApplicationSession {
         }
         let reached: Void? = try await Task.withDeadline(clockStart.advanced(by: deadline), clock: clock) { () async throws(AutomationError) in
             try await Task.race { () async throws(AutomationError) in
-                let opening = await worker.access(source) { element in observing.addNotification(notice, for: element) }
-                let status = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try opening.get() }
+                let status = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+                    try await worker.access(source) { element in observing.addNotification(notice, for: element) }
+                }
                 switch (try await read(), status) {
                 case (true, _): ()
                 case (false, .success), (false, .notificationAlreadyRegistered):
@@ -142,7 +143,7 @@ extension ApplicationSession {
                 return switch (role.answer, role.value?.text) {
                 case (.success, let subrole?) where subrole == NSAccessibility.Subrole.secureTextField.rawValue: .failure(.init(.secureField))
                 case (.success, nil): .failure(.init(.absent))
-                case (.success, .some), (.noValue, _), (.attributeUnsupported, _):
+                case (let answer, _) where answer == .success || answer.isAbsent:
                     Result { () throws(AutomationError) in
                         let shown = projection.read(element)
                         return try element.answered(shown.answer, shown.value)

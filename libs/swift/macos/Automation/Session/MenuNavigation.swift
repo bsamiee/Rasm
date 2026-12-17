@@ -44,8 +44,12 @@ extension ApplicationSession {
     }
 
     func track(_ menu: AXUIElement, openedBy control: Control? = nil) async throws(AutomationError) -> InterfaceTree? {
-        let head = await read(menu, requesting: .menu)
-        let root: AccessibilityElement? = try menu.answered(head.answer, head.element).flatMap { (element: AccessibilityElement) -> AccessibilityElement? in element.role == .menu ? element : nil }
+        let root: AccessibilityElement? =
+            switch await read(menu, requesting: .menu) {
+            case .success(let element): element.role == .menu ? element : nil
+            case .failure(let failure) where failure.reason.isAbsent: nil
+            case .failure(let failure): throw AutomationError(failure)
+            }
         switch root {
         case nil: return nil
         case let root?:
@@ -70,10 +74,9 @@ extension ApplicationSession {
                     documents: Array(openCommandDocuments), regular: instance.activationPolicy == .regular, focused: nil, truncated: truncated, bars: [:], full: [root.id],
                     anchors: opener.map { entry in
                         [
-                            root.id: (
+                            root.id: AccessibilitySnapshot.Anchor(
                                 locator: entry.control.opens.map { ref in handleStore.locators[ref] } ?? entry.control.locator.appending(Locator.Step(role: .element(.menu), key: .sole)),
-                                parent: entry.container, window: nil, title: entry.control.label?.text
-                            )
+                                parent: entry.container, window: nil, title: entry.control.label?.text)
                         ]
                     } ?? [:]), sequence: sequence, windowFrameTolerance: policy.windowFrameMatchTolerance, ref: intern)
             locate(tree)
@@ -119,18 +122,9 @@ extension ApplicationSession {
         case let back?:
             activation.active = true
             let activations = messages()
-            let backWindow = InstanceState.Window.listed(in: connection, of: back.process.pid).first { row in
-                row.onScreen && row.kind != .menu && connection.window(id: row.number, reading: [])?.isTransientSurface != true
-            }?.number
+            let backWindow = InstanceState.Window.front(among: InstanceState.Window.listed(in: connection, of: back.process.pid), in: connection)
             let restored: Bool =
-                switch ProcessSerial.of(back.process.pid).map({ target in
-                    Result { () throws(WindowServerError) in
-                        switch backWindow {
-                        case let windowID?: try target.focusKeyWindow(windowID)
-                        case nil: try target.setFront()
-                        }
-                    }
-                }) {
+                switch ProcessSerial.of(back.process.pid).map({ target in Result { () throws(WindowServerError) in try target.bringForward(showing: backWindow) } }) {
                 case .success?: true
                 case .failure?, nil: back.application.activate()
                 }
@@ -156,16 +150,10 @@ extension ApplicationSession {
     ) async throws(AutomationError) -> (value: Value, activation: ActivationState?, restored: AutomationError?) {
         let process: pid_t = instance.process.pid
         let previous: RunningApplication? = try RunningApplication.front.flatMap { front in front.process.pid == process ? nil : front }
-        let presentedTransientWindows = { [connection] () -> Set<CGWindowID> in
-            Set(
-                connection.windows(reading: []).filter { record in
-                    record.ownerPID == process && record.isVisible && record.isTransientSurface && record.level != CGWindowLevelForKey(.mainMenuWindow) && !record.tags.contains(.mergesWithMenuBar)
-                }.map(\.id))
-        }
-        let before: Set<CGWindowID>? = previous.map { _ in presentedTransientWindows() }
+        let before: Set<CGWindowID>? = previous.map { _ in connection.transientWindows(of: process) }
         let (levels, reached) = await reach(refs, by: opening, keeping: keeping, validating: validating, clock: clock)
         let containers: [Container] = levels.compactMap(\.container)
-        let menuTransient: Set<CGWindowID> = before != nil && !containers.contains(where: { container in container.kind != .menu }) ? presentedTransientWindows() : []
+        let menuTransient: Set<CGWindowID> = before != nil && !containers.contains(where: { container in container.kind != .menu }) ? connection.transientWindows(of: process) : []
         let value: Result<Value, AutomationError> = await Result { () async throws(AutomationError) -> Value in
             try reached.get()
             return try await body(containers)
@@ -174,7 +162,7 @@ extension ApplicationSession {
         let opened: Int? = kept && levels.last?.container?.kind == .menu ? nil : levels.first { level in level.container?.kind == .menu && level.activation != nil }?.container?.ref
         let closed: Result<Int?, AutomationError> = await withTaskCancellationShield { await Result { () async throws(AutomationError) -> Int? in try await self.cancel(opened, clock: clock) } }
         let menuWindows: Set<CGWindowID> = Set(containers.filter { container in container.kind == .menu }.compactMap(\.window))
-        let appeared: Bool = before.map { held in !presentedTransientWindows().isSubset(of: held.union(menuTransient).union(menuWindows)) } ?? false
+        let appeared: Bool = before.map { held in !connection.transientWindows(of: process).isSubset(of: held.union(menuTransient).union(menuWindows)) } ?? false
         let transientOpen: Bool = await hasTransientSurface
         let standing: Bool = kept || appeared || transientOpen || containers.contains { container in container.kind != .menu }
         let restoring: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
@@ -269,11 +257,7 @@ extension ApplicationSession {
             }
         case nil: ()
         }
-        let shown: AccessibilityElement =
-            switch await read(element) {
-            case (.success, let shown): shown
-            case (let answer, _): throw element.failure(answer)
-            }
+        let shown: AccessibilityElement = try await read(element).mapError(AutomationError.init).get()
         let action: NSAccessibility.Action = terminal ? requested : [requested, .showMenu, .press].first { candidate in shown.actions.contains(candidate) } ?? requested
         let process: pid_t = instance.process.pid
         let activating: Bool = try barKind == .menuBar ? ProcessSerial.frontPID != process : false
@@ -311,20 +295,19 @@ extension ApplicationSession {
             }
             return await (readback, pressed)
         }
-        let (readback, pressed): ([Container]?, Result<AXError, AutomationError>)
-        switch bypassHold
-            ? nil : try await foregroundGrant.holding(excluding: { application in application.processIdentifier == process }, { () async throws(AutomationError) in try await pressAndWait() })
-        {
-        case nil: (readback, pressed) = try await pressAndWait()
-        case let hold?:
-            (readback, pressed) =
+        let (readback, pressed): ([Container]?, Result<AXError, AutomationError>) =
+            switch bypassHold
+                ? nil : try await foregroundGrant.holding(excluding: { application in application.processIdentifier == process }, { () async throws(AutomationError) in try await pressAndWait() })
+            {
+            case nil: try await pressAndWait()
+            case let hold?:
                 switch (hold.released, hold.value) {
                 case (let released?, _): throw released
                 case (nil, .failure(let failure)): throw failure
                 case (nil, .success(let held)): held
                 }
-        }
-        let activation: ActivationState = ProcessSerial.currentFrontPID == process ? .foreground : .background
+            }
+        let activation: ActivationState = try ProcessSerial.frontPID == process ? .foreground : .background
         let reached: [Container]? =
             switch readback {
             case let now?: now
@@ -349,9 +332,9 @@ extension ApplicationSession {
             switch handleStore.element(opener.ref) {
             case let element?:
                 switch await read(element) {
-                case (.apiDisabled, _): throw element.failure(.apiDisabled)
-                case (.success, let held): held
-                case (_, _): nil
+                case .success(let held): held
+                case .failure(let failure) where failure.reason == .notOpen || failure.reason.isAbsent || failure.reason.isUnanswered: nil
+                case .failure(let failure): throw AutomationError(failure)
                 }
             case nil: nil
             }

@@ -44,15 +44,22 @@ extension ActionStep {
 
         // --- [FOCUS]
 
-        func click() throws(AutomationError) -> ExecutionPlan {
+        var clicking: ExecutionPlan? {
             switch (sample, located ?? element.drawingWindow(using: session.connection.windows())) {
             case (let sample?, let number?): .posting(route: .window(number: number), inputs: [Input(.button(.left), at: [sample])], readBack: .change)
-            case (.some, nil), (nil, _): throw .init(.absent)
+            case (.some, nil), (nil, _): nil
+            }
+        }
+
+        func click() throws(AutomationError) -> ExecutionPlan {
+            switch clicking {
+            case let plan?: plan
+            case nil: throw .init(.absent)
             }
         }
 
         func raised(then write: () -> AXError) throws(AutomationError) -> AXError {
-            switch try window.map({ window throws(AutomationError) in try window.settable(.main) ? window.writeAttribute(.main, value: true as NSNumber) : .success }) ?? .success {
+            switch try window.map({ window throws(AutomationError) in try window.becomeMain() }) ?? .success {
             case .success: write()
             case let refused: refused
             }
@@ -71,7 +78,7 @@ extension ActionStep {
             let selection = read.values[.selectedTextRange]?.range.flatMap { range in AXValue.encode(CFRange(location: range.location, length: range.length)) }
             let written: AXError? =
                 switch from {
-                case _ where try element.acceptsKeyboardFocus(within: session.policy.messagingTimeout): .success
+                case _ where try element.acceptsKeyboardFocus(): .success
                 case .accessibility:
                     try raised {
                         remote
@@ -150,21 +157,19 @@ extension ActionStep {
         func perform(_ action: NSAccessibility.Action) throws(AutomationError) -> Planned {
             let answer = read.actions.contains(action) ? element.performAction(action) : .actionUnsupported
             return switch (answer, action) {
-            case (.success, _):
-                {
-                    let afterMark: (answer: AXError, value: AttributeValue?) = action == .press && read.role == .menuItem ? element.value(.menuItemMarkChar) : (.attributeUnsupported, nil)
-                    let markChanged: Bool =
-                        (afterMark.answer == .success || afterMark.answer == .noValue) && afterMark.value?.text.flatMap { text in text.isEmpty ? nil : text } != read.text(.menuItemMarkChar)
-                    let afterValue: (answer: AXError, value: AttributeValue?) = action == .press && read.values[.value] != nil ? element.value(.value) : (.attributeUnsupported, nil)
-                    let valueChanged: Bool = afterValue.answer == .success && afterValue.value?.scalar != read.values[.value]?.scalar
-                    return Planned(
-                        window: located, plan: .proven(markChanged || valueChanged ? .value : .accepted),
-                        fallback: action == .press && read.subrole == .closeButton ? Result(catching: click)[case: \.success] : nil)
-                }()
+            case (.success, _): Planned(window: located, plan: .proven(changed(by: action) ? .value : .accepted), fallback: action == .press && read.subrole == .closeButton ? clicking : nil)
             case (.actionUnsupported, .press): planned(try click(), [.accessibility(.init(answer, process: element.process, call: .action))])
             case (.actionUnsupported, _): try namedAction(after: action)
             case (let refused, _): throw .init(refused, process: element.process, call: .action)
             }
+        }
+
+        private func changed(by action: NSAccessibility.Action) -> Bool {
+            let mark: (answer: AXError, value: AttributeValue?)? = action == .press && read.role == .menuItem ? element.value(.menuItemMarkChar) : nil
+            let shown: (answer: AXError, value: AttributeValue?)? = action == .press && read.values[.value] != nil ? element.value(.value) : nil
+            let marked = mark.map { mark in (mark.answer == .success || mark.answer == .noValue) && mark.value?.text.flatMap { text in text.isEmpty ? nil : text } != read.text(.menuItemMarkChar) }
+            let valued = shown.map { shown in shown.answer == .success && shown.value?.scalar != read.values[.value]?.scalar }
+            return marked == true || valued == true
         }
 
         private func namedAction(after requested: NSAccessibility.Action) throws(AutomationError) -> Planned {
@@ -234,17 +239,7 @@ extension ActionStep {
             let after = try answer == .success ? element.value(attribute)?.scalar : nil
             let tokenized: Bool =
                 switch (answer, after, value) {
-                case (.success, .text(let shown)?, .text(let goal)) where !goal.isEmpty && shown.contains("\u{FFFC}"):
-                    try { () throws(AutomationError) -> Bool in
-                        let children: [AXUIElement] = try element.elements(.children)
-                        let nested: [AXUIElement] = Array(try children.map { child throws(AutomationError) -> [AXUIElement] in try child.elements(.children) }.joined())
-                        return (children + nested).contains { token in
-                            let read = token.attributes([.title, .value, .description])
-                            return [read.values[.title]?.text, read.values[.value]?.text, read.values[.description]?.text].compactMap(\.self).contains { text in
-                                text.localizedCaseInsensitiveContains(goal)
-                            }
-                        }
-                    }()
+                case (.success, .text(let shown)?, .text(let goal)) where !goal.isEmpty && shown.contains("\u{FFFC}"): try tokens().contains { token in token.localizedCaseInsensitiveContains(goal) }
                 default: false
                 }
             return switch (answer, after, tokenized) {
@@ -252,6 +247,15 @@ extension ActionStep {
             case (.success, let after, false) where after.states(value, within: increment, masked: masked, emptyAllowsNewline: emptyAllowsNewline): nil
             case (.success, _, false): .init(.readBack(after))
             case (let refused, _, _): .init(refused, process: element.process, call: .action)
+            }
+        }
+
+        private func tokens() throws(AutomationError) -> [String] {
+            let children: [AXUIElement] = try element.elements(.children)
+            let nested: [AXUIElement] = Array(try children.map { child throws(AutomationError) -> [AXUIElement] in try child.elements(.children) }.joined())
+            return (children + nested).flatMap { token in
+                let values = token.attributeBatch([.title, .value, .description]).values
+                return [values[.title]?.text, values[.value]?.text, values[.description]?.text].compactMap(\.self)
             }
         }
 
@@ -388,7 +392,7 @@ extension ActionStep {
                 try element.parameterized(.textMarkerForIndex, offset as NSNumber)
             }.compactMap { raw in raw.flatMap(AXTextMarker.decode) }
             let marking: (range: AXTextMarkerRange, origin: Int)? = origin.flatMap { origin in ends.count == 2 ? (AXTextMarkerRangeCreate(nil, ends[0], ends[1]), origin) : nil }
-            let hasFocus = try element.isRemoteWebContent ? true : element.acceptsKeyboardFocus(within: session.policy.messagingTimeout)
+            let hasFocus = try element.isRemoteWebContent ? true : element.acceptsKeyboardFocus()
             let selected: AXError =
                 switch (try raised(then: { hasFocus ? .success : element.writeAttribute(.focused, value: true as NSNumber) }), marking) {
                 case (.success, let marking?): element.writeAttribute(.selectedTextMarkerRange, value: marking.range)
@@ -467,9 +471,9 @@ extension ActionStep {
         let drawn: (number: CGWindowID, host: pid_t?)? =
             switch (named, element.process, sample) {
             case (nil, let process?, let sample?):
-                try Self.window(
-                    holding: sample, of: process, among: [], windowRecords: session.connection.windows(), connection: session.connection, policy: policy, timeout: session.policy.messagingTimeout
-                ).map { found in (number: found.number, host: found.owner == process ? nil : found.owner) }
+                try Self.window(holding: sample, of: process, among: [], windowRecords: session.connection.windows(), connection: session.connection, policy: policy).map { found in
+                    (number: found.number, host: found.owner == process ? nil : found.owner)
+                }
             case (.some, _, _), (nil, nil, _), (nil, .some, nil): nil
             }
         let planner = Planner(
@@ -558,10 +562,13 @@ extension AttributeValue.Scalar {
         return switch (self, asked, numericPair) {
         case (.text(let shown), .text(let goal), _) where masked: shown.utf16.count == goal.utf16.count
         case (.text(let shown), .text(""), _) where emptyAllowsNewline: shown.trimmingCharacters(in: .newlines).isEmpty
-        case (.text(let shown), .text(let goal), _) where shown != goal && (goal.hasPrefix("https://") || goal.hasPrefix("http://")):
-            goal.range(of: "://").map { (range: Range<String.Index>) -> Bool in
-                let stripped: Substring = goal[range.upperBound...]
-                return shown == stripped || (stripped.hasSuffix("/") && shown == stripped.dropLast())
+        case (.text(let shown), .text(let goal), _) where shown != goal && URL(string: goal)?.scheme.map(["http", "https"].contains) == true:
+            URL(string: goal).flatMap { (written: URL) -> Bool? in
+                URL(string: "\(written.scheme ?? "")://\(shown)").map { (displayed: URL) -> Bool in
+                    let paths: [[String]] = [written, displayed].map { url in url.pathComponents.filter { component in component != "/" } }
+                    let parts: [[String?]] = [written, displayed].map { url in [url.host(), url.query(), url.fragment()] }
+                    return paths[0] == paths[1] && parts[0] == parts[1]
+                }
             } == true
         case (.number(let shown), .bool(let flag), _): (shown != 0) == flag
         case (_, _, (let shown, let goal)?): step.map { step in abs(shown - goal) < step } ?? (Float(shown) == Float(goal))
@@ -586,13 +593,8 @@ extension AccessibilityElement {
 }
 
 extension AXUIElement {
-    func acceptsKeyboardFocus(within timeout: Duration = AXWorkerPolicy.default.messagingTimeout) throws(AutomationError) -> Bool {
-        let holders: [AXUIElement] =
-            try process.map { process throws(AutomationError) in
-                let app = AXUIElementCreateApplication(process)
-                _ = AXUIElementSetMessagingTimeout(app, Float(timeout / .seconds(1)))
-                return try app.elements(.focusedUIElement)
-            } ?? []
+    func acceptsKeyboardFocus() throws(AutomationError) -> Bool {
+        let holders: [AXUIElement] = try process.map { process throws(AutomationError) in try AXUIElementCreateApplication(process).elements(.focusedUIElement) } ?? []
         let windowRef: [AXUIElement] = try drawingWindowID == nil ? elements(.window) : []
         let ownWindow = drawingWindowID ?? windowRef.first?.drawingWindowID
         return switch holders.contains(where: { holder in holder.ancestors.contains(self) }) {
@@ -628,7 +630,7 @@ extension AXUIElement {
 extension [AXUIElement] {
     fileprivate func items() throws(AutomationError) -> [(element: AXUIElement, label: String?)] {
         try map { container throws(AutomationError) in try container.elements(.children) }.joined().map { entry throws(AutomationError) -> (element: AXUIElement, label: String?) in
-            let read = entry.attributes([.title, .description, .value])
+            let read = entry.attributeBatch([.title, .description, .value])
             return switch (read.answer, [read.values[.title]?.text, read.values[.description]?.text].compactMap(\.self).first(where: { text in !text.isEmpty })) {
             case (.success, let titled?): (entry, titled)
             case (.success, .none): (entry, try entry.elements(.titleUIElement).first?.value(.value)?.text ?? read.values[.value]?.text)

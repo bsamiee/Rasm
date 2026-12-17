@@ -193,6 +193,10 @@ extension InstanceState.Window {
 
     var statusBar: Bool { onScreen && layer == CGWindowLevelForKey(.mainMenuWindow) }
 
+    static func front(among rows: [Self], in connection: ServerConnection) -> CGWindowID? {
+        rows.first { row in row.onScreen && row.kind != .menu && connection.window(id: row.number, reading: [])?.isTransientSurface != true }?.number
+    }
+
     static func described(_ number: CGWindowID, in connection: ServerConnection) -> Self? {
         projected(connection.window(id: number, reading: [.spaces, .title]).map { record in [record] } ?? [], in: connection).first
     }
@@ -260,44 +264,25 @@ extension InstanceState.Window {
 
 extension InstanceState.Activity {
     static func statusItems(using workers: ProcessAXWorkerPool) async throws(AutomationError) -> [pid_t: Int] {
-        let perHost: [[pid_t: Int]] = try await ServerConnection.statusItemHosts.concurrentMap { entry async throws(AutomationError) -> [pid_t: Int] in
-            let (host, bars) = (entry.key, entry.value)
-            let read: @Sendable (AXError, [AXUIElement]?) throws(WindowServerError) -> [AXUIElement] = { answer, elements throws(WindowServerError) in
-                switch answer {
-                case .success: elements ?? []
-                case .noValue, .attributeUnsupported: []
-                default: throw WindowServerError(answer, process: host)
-                }
-            }
-            let counts = await Result { () async throws(AutomationError) -> [pid_t: Int] in
-                try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> [pid_t: Int] in
-                    let worker = try workers.worker(for: host)
-                    let windows: [AXElementHandle] = try await worker.access(AXUIElementCreateApplication(host)) { target throws(WindowServerError) in
-                        let listed: (answer: AXError, elements: [AXUIElement]?) = target.elements(.windows)
-                        return try read(listed.answer, listed.elements).filter { window in window.drawingWindowID.map(bars.contains) == true }.map(AXElementHandle.init)
-                    }.get()
-                    let items: [AXElementHandle] = try await windows.concurrentMap { window async throws(WindowServerError) -> [AXElementHandle] in
-                        try await worker.access(window.element) { target throws(WindowServerError) in
-                            let listed: (answer: AXError, elements: [AXUIElement]?) = target.elements(.children)
-                            return try read(listed.answer, listed.elements).map(AXElementHandle.init)
-                        }.get()
-                    }.flatMap(\.self)
-                    let owners: [pid_t?] = try await items.concurrentMap { item async throws(WindowServerError) -> pid_t? in
-                        try await worker.access(item.element) { target throws(WindowServerError) in
-                            let page = target.elementPage(.children, limit: 1)
-                            return (try read(page.answer, page.elements).first ?? target).process
-                        }.get()
+        let hosts = Array(await workers.statusItems())
+        let perHost: [[pid_t: Int]] = try await hosts.concurrentMap { entry async throws(AutomationError) -> [pid_t: Int] in
+            let counted = await Result { () async throws(WindowServerError) -> [pid_t: Int] in
+                let worker = try workers.worker(for: entry.key)
+                let owners: [pid_t?] = try await entry.value.get().concurrentMap { item async throws(WindowServerError) -> pid_t? in
+                    try await worker.access(item.element) { target throws(WindowServerError) in
+                        let page = target.elementPage(.children, limit: 1)
+                        return (try page.answer.answered(page.elements, process: entry.key)?.first ?? target).process
                     }
-                    return Dictionary(grouping: owners.compactMap(\.self), by: \.self).mapValues(\.count)
                 }
+                return Dictionary(grouping: owners.compactMap(\.self), by: \.self).mapValues(\.count)
             }
-            return switch counts {
+            return switch counted {
             case .success(let counts): counts
-            case .failure(let error) where error.reason.is(\.notOpen) || error.reason == .system(.noSuchProcess): [:]
-            case .failure(let error): throw error
+            case .failure(let failure) where failure.reason == .notOpen || failure.reason == .noSuchProcess: [:]
+            case .failure(let failure): throw AutomationError(failure)
             }
         }
-        return perHost.reduce(into: [:]) { merged, counts in merged.merge(counts, uniquingKeysWith: max) }
+        return Dictionary(perHost.joined().map { owner, count in (owner, count) }, uniquingKeysWith: max)
     }
 }
 

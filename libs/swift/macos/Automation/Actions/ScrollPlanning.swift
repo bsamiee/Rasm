@@ -25,15 +25,12 @@ extension ActionStep {
     // --- [HIT_TESTING]
 
     static func window(
-        holding sample: ActionStep.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: [WindowRecord], connection: ServerConnection, policy: ActionPolicy,
-        timeout: Duration = AXWorkerPolicy.default.messagingTimeout
+        holding sample: ActionStep.Sample, of process: pid_t, among numbers: [CGWindowID], windowRecords: [WindowRecord], connection: ServerConnection, policy: ActionPolicy
     ) throws(AutomationError) -> (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)? {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
-        let first = try hit(at: sample, in: AXUIElementCreateApplication(process), timeout: timeout)
-        let start = try first.map { first throws(AutomationError) in
-            try first.actualProcess == process ? first : hit(at: sample, in: first.actualProcess.map(AXUIElementCreateApplication), timeout: timeout) ?? first
-        }
-        let under = try start.map { start throws(AutomationError) in try descend(from: start, at: sample, depth: policy.hostDepth, seen: [start], timeout: timeout) }
+        let first = try hit(at: sample, in: AXUIElementCreateApplication(process))
+        let start = try first.map { first throws(AutomationError) in try first.actualProcess == process ? first : hit(at: sample, in: first.actualProcess.map(AXUIElementCreateApplication)) ?? first }
+        let under = try start.map { start throws(AutomationError) in try descend(from: start, at: sample, depth: policy.hostDepth, seen: [start]) }
         let drawing = under?.drawingWindow(using: windowRecords)
         let presenting = first?.drawingWindowID
         let frame = under?.frame
@@ -49,30 +46,27 @@ extension ActionStep {
         case let shown?: shown
         case nil:
             try InstanceState.Window.listed(in: connection) { bar in bar.statusBar && bar.owner != process && bar.frame.contains(point) }.first.flatMap { bar throws(AutomationError) in
-                try hit(at: sample, in: AXUIElementCreateSystemWide(), timeout: timeout)?.actualProcess == process ? (bar.number, bar.owner, nil, nil, nil) : nil
+                try hit(at: sample, in: AXUIElementCreateSystemWide())?.actualProcess == process ? (bar.number, bar.owner, nil, nil, nil) : nil
             }
         }
     }
 
-    private static func hit(at sample: ActionStep.Sample, in root: AXUIElement?, timeout: Duration) throws(AutomationError) -> AXUIElement? {
+    private static func hit(at sample: ActionStep.Sample, in root: AXUIElement?) throws(AutomationError) -> AXUIElement? {
         try root.flatMap { root throws(AutomationError) -> AXUIElement? in
-            _ = AXUIElementSetMessagingTimeout(root, Float(timeout / .seconds(1)))
-            var found: AXUIElement?
-            return switch unsafe AXUIElementCopyElementAtPosition(root, Float(sample.at.x), Float(sample.at.y), &found) {
-            case .success: found
-            case .noValue, .notImplemented, .cannotComplete: nil
-            case let error: throw root.failure(error)
+            let found = root.element(at: CGPoint(x: sample.at.x, y: sample.at.y))
+            return switch found.answer {
+            case .cannotComplete: nil
+            default: try root.answered(found.answer, found.element)
             }
         }
     }
 
-    private static func descend(from host: AXUIElement, at sample: ActionStep.Sample, depth: Int, seen: Set<AXUIElement>, timeout: Duration) throws(AutomationError) -> AXUIElement {
+    private static func descend(from host: AXUIElement, at sample: ActionStep.Sample, depth: Int, seen: Set<AXUIElement>) throws(AutomationError) -> AXUIElement {
         let point = CGPoint(x: sample.at.x, y: sample.at.y)
         let served = try (depth > 0 ? host.elements(.children) : []).first { child in child.actualProcess != host.actualProcess && child.frame?.contains(point) == true }
-        let deeper = try served.flatMap { child throws(AutomationError) in try hit(at: sample, in: child.actualProcess.map(AXUIElementCreateApplication), timeout: timeout) }
+        let deeper = try served.flatMap { child throws(AutomationError) in try hit(at: sample, in: child.actualProcess.map(AXUIElementCreateApplication)) }
         return switch deeper {
-        case let deeper? where deeper.actualProcess != host.actualProcess && !seen.contains(deeper):
-            try descend(from: deeper, at: sample, depth: depth - 1, seen: seen.union([deeper]), timeout: timeout)
+        case let deeper? where deeper.actualProcess != host.actualProcess && !seen.contains(deeper): try descend(from: deeper, at: sample, depth: depth - 1, seen: seen.union([deeper]))
         case let deeper?: deeper
         case nil: host
         }
@@ -92,7 +86,7 @@ extension ActionStep {
                 aimed throws(AutomationError) -> (window: CGWindowID?, host: CGWindowID?, position: [Double], proof: StepOutcome.Proof?, scrolled: StepOutcome.Scrolled?) in
                 let scrolling = unit == .line && mode == .writing ? .reading : mode
                 let reached = try path.first?[case: \.point].flatMap { sample throws(AutomationError) in
-                    try Self.window(holding: sample, of: process, among: [], windowRecords: windowRecords, connection: session.connection, policy: policy, timeout: session.policy.messagingTimeout)
+                    try Self.window(holding: sample, of: process, among: [], windowRecords: windowRecords, connection: session.connection, policy: policy)
                 }
                 let under = (reached?.owner == process ? nil : reached?.element) ?? aimed ?? reached?.element
                 let window = under?.drawingWindow(using: windowRecords)
@@ -184,10 +178,11 @@ extension ActionStep {
                 return (tried: tried, scrolled: moved.contains { value in value != nil } ? StepOutcome.Scrolled(horizontal: moved[0], vertical: moved[1], rows: nil, showing: []) : nil)
             }
         }
+        let read = element.attributeBatch([.activationPoint, .position, .size])
         let values =
-            switch element.attributes([.activationPoint, .position, .size]) {
-            case (.success, let values): values
-            case (let answer, _): throw element.failure(answer)
+            switch read.answer {
+            case .success: read.values
+            case let answer: throw element.failure(answer)
             }
         let point =
             switch (values.frame, values[.activationPoint]?.point) {
@@ -212,11 +207,11 @@ extension ActionStep {
     }
 
     private static func geometry(of element: AXUIElement) throws(AutomationError) -> (frame: CGRect?, span: SIMD2<Double>?)? {
-        switch element.role == .scrollArea ? element.attributes([.position, .size, .contentSize]) : nil {
+        switch element.role == .scrollArea ? element.attributeBatch([.position, .size, .contentSize]) : nil {
         case .none: nil
-        case .some((.success, let values)):
-            (values.frame, values[.contentSize]?.size.flatMap { content in values.frame.map { frame in SIMD2<Double>(content.width - frame.width, content.height - frame.height) } })
-        case .some((let answer, _)): throw element.failure(answer)
+        case .some(let read) where read.answer == .success:
+            (read.values.frame, read.values[.contentSize]?.size.flatMap { content in read.values.frame.map { frame in SIMD2<Double>(content.width - frame.width, content.height - frame.height) } })
+        case .some(let read): throw element.failure(read.answer)
         }
     }
 

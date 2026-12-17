@@ -1,6 +1,7 @@
 package import AppKit
 @unsafe @preconcurrency package import ApplicationServices.HIServices
 internal import Concurrency
+internal import Containers
 @unsafe @preconcurrency package import CoreFoundation
 internal import CoreGraphics
 internal import Dispatch
@@ -140,13 +141,11 @@ package final class AXObserverSession: Sendable {
             switch pending {
             case .answer(let answer): return answer
             case .add(let held):
+                let register = { [observer] in unsafe AXObserverAddNotification(observer, target.element, target.name.rawValue as CFString, held.context.context) }
                 let answer: AXError =
-                    switch unsafe AXObserverAddNotification(observer, target.element, target.name.rawValue as CFString, held.context.context) {
-                    case .notificationAlreadyRegistered:
-                        {
-                            _ = AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)
-                            return unsafe AXObserverAddNotification(observer, target.element, target.name.rawValue as CFString, held.context.context)
-                        }()
+                    switch register() {
+                    case .notificationAlreadyRegistered where [.success, .notificationNotRegistered].contains(AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)):
+                        register()
                     case let status: status
                     }
                 let (result, orphan): (AXError, UUID?) = delivery.state.withLock { current in
@@ -309,50 +308,23 @@ package final class AXObserverSession: Sendable {
 final class AXWindowIdentityCache: Sendable {
     // --- [STATE]
 
-    private enum Observation: Sendable {
-        case tracking(AXObserverSession)
-        case unavailable(until: ContinuousClock.Instant)
-
-        var session: AXObserverSession? {
-            switch self {
-            case .tracking(let session): session
-            case .unavailable: nil
-            }
-        }
-    }
-
     private struct State: Sendable {
-        var observer: Observation?
-        var windows: OrderedDictionary<CGWindowID, AXUIElement> = [:]
+        var observer: AXObserverSession?
+        var windows: BoundedCache<CGWindowID, AXUIElement>
         var ids: [AXUIElement: CGWindowID] = [:]
-        var destroyed: OrderedDictionary<AXUIElement, CGWindowID> = [:]
+        var destroyed: BoundedCache<AXUIElement, CGWindowID>
 
-        mutating func store(
-            _ element: AXUIElement, for id: CGWindowID, capacity: Int, retryAfter: Duration, observing observe: @autoclosure () -> Result<AXObserverSession, WindowServerError>
-        ) -> (session: AXObserverSession?, evicted: [AXUIElement]) {
-            let now = ContinuousClock.now
-            observer =
-                switch observer {
-                case .tracking(let session): .tracking(session)
-                case .unavailable(let until) where until > now: .unavailable(until: until)
-                case .unavailable, nil:
-                    switch observe() {
-                    case .success(let session): .tracking(session)
-                    case .failure: .unavailable(until: now + retryAfter)
-                    }
-                }
+        mutating func store(_ element: AXUIElement, for id: CGWindowID) -> [AXUIElement] {
             let replaced = [ids[element], id].compactMap(\.self).compactMap { stale in remove(stale) }
             destroyed[element] = nil
-            windows[id] = element
             ids[element] = id
-            let overflow = Array(windows.keys.dropLast(capacity)).compactMap { oldest in remove(oldest) }
-            return (observer?.session, (replaced + overflow).filter { evicted in evicted != element })
+            let overflow = windows.insert(element, forKey: id).compactMap { evicted in ids.removeValue(forKey: evicted.value).map { _ in evicted.value } }
+            return (replaced + overflow).filter { evicted in evicted != element }
         }
 
-        mutating func retire(_ element: AXUIElement, capacity: Int) -> CGWindowID? {
+        mutating func retire(_ element: AXUIElement) -> CGWindowID? {
             let id = destroyed[element] ?? ids[element].flatMap { id in remove(id).map { _ in id } }
             destroyed[element] = id
-            destroyed.removeFirst(max(0, destroyed.count - capacity))
             return id
         }
 
@@ -360,34 +332,33 @@ final class AXWindowIdentityCache: Sendable {
     }
 
     private let pid: pid_t
-    private let policy: AXWorkerPolicy
-    private let state = Mutex<State?>(State())
+    private let state: Mutex<State?>
 
     // --- [INITIALIZATION]
 
-    init(pid: pid_t, policy: AXWorkerPolicy) { (self.pid, self.policy) = (pid, policy) }
+    init(pid: pid_t, policy: AXWorkerPolicy) {
+        self.pid = pid
+        state = Mutex(State(windows: BoundedCache(capacity: policy.windowCacheCapacity), destroyed: BoundedCache(capacity: policy.windowCacheCapacity)))
+    }
 
     deinit { invalidate() }
 
     // --- [OPERATIONS]
 
-    func element(for id: CGWindowID) -> AXUIElement? {
-        state.withLock { current in
-            let element = current?.windows.removeValue(forKey: id)
-            current?.windows[id] = element
-            return element
-        }
-    }
+    func element(for id: CGWindowID) -> AXUIElement? { state.withLock { current in current?.windows.touch(id) } }
 
     func id(of element: AXUIElement) -> CGWindowID? { state.withLock { $0?.ids[element] } }
 
-    func store(_ element: AXUIElement, for id: CGWindowID) {
-        let session = state.withLock { current in
-            let stored = current?.store(
-                element, for: id, capacity: policy.windowCacheCapacity, retryAfter: policy.circuitBreakerCooldown,
-                observing: Result { () throws(WindowServerError) in try AXObserverSession(pid: pid) { [weak self] element, _, _ in self?.remove(element) } })
-            stored?.evicted.forEach { evicted in stored?.session?.retireNotification(.uiElementDestroyed, for: evicted) }
-            return stored?.session
+    @discardableResult func store(_ element: AXUIElement, for id: CGWindowID) throws(WindowServerError) -> CGWindowID {
+        let session = try state.withLock { current throws(WindowServerError) -> AXObserverSession? in
+            let observer: AXObserverSession =
+                switch current?.observer {
+                case let held?: held
+                case nil: try AXObserverSession(pid: pid) { [weak self] element, _, _ in self?.remove(element) }
+                }
+            current?.observer = observer
+            current?.store(element, for: id).forEach { evicted in observer.retireNotification(.uiElementDestroyed, for: evicted) }
+            return current.map { _ in observer }
         }
         let tracked = session?.addNotification(.uiElementDestroyed, for: element)
         state.withLock { current in
@@ -400,12 +371,13 @@ final class AXWindowIdentityCache: Sendable {
             case (.some, _): ()
             }
         }
+        return id
     }
 
     func remove(_ id: CGWindowID) {
         state.withLock { current in
             switch current?.remove(id) {
-            case let element?: current?.observer?.session?.retireNotification(.uiElementDestroyed, for: element)
+            case let element?: current?.observer?.retireNotification(.uiElementDestroyed, for: element)
             case nil: ()
             }
         }
@@ -413,11 +385,11 @@ final class AXWindowIdentityCache: Sendable {
 
     @discardableResult func remove(_ element: AXUIElement) -> CGWindowID? {
         state.withLock { current in
-            let id = current?.retire(element, capacity: policy.windowCacheCapacity)
-            current?.observer?.session?.retireNotification(.uiElementDestroyed, for: element)
+            let id = current?.retire(element)
+            current?.observer?.retireNotification(.uiElementDestroyed, for: element)
             return id
         }
     }
 
-    func invalidate() { state.withLock { current in current.take() }?.observer?.session?.invalidate() }
+    func invalidate() { state.withLock { current in current.take() }?.observer?.invalidate() }
 }

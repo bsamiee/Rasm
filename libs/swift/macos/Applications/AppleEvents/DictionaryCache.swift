@@ -67,8 +67,6 @@ package actor DictionaryCache {
         bundles = BoundedCache(capacity: configuration.bundleCapacity)
     }
 
-    package init(cacheDirectory: URL? = nil, capacity: Int = Configuration.defaultCapacity) { self.init(configuration: Configuration(cacheDirectory: cacheDirectory, bundleCapacity: capacity)) }
-
     // --- [READING]
 
     package func dictionary(

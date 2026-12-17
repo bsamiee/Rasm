@@ -202,7 +202,7 @@ struct ScopedQueryElement: Sendable {
             let value = try operation(worker.timed(element))
             try validate(in: scope)
             return value
-        }.get()
+        }
     }
 }
 
@@ -281,13 +281,9 @@ extension InterfaceQuery {
             let batch: [(element: AXUIElement, depth: Int)] =
                 switch order {
                 case .depthFirst: next.pending.popLast().map { node in [node] } ?? []
-                case .breadthFirst, .native:
-                    {
-                        let slice = Array(next.pending[next.cursor..<(next.cursor + waveSize)])
-                        next.cursor += waveSize
-                        return slice
-                    }()
+                case .breadthFirst, .native: Array(next.pending[next.cursor..<(next.cursor + waveSize)])
                 }
+            next.cursor += order == .depthFirst ? 0 : waveSize
             let queuedAfterBatch = order == .depthFirst ? next.pending.count : next.pending.count - next.cursor
             let planned = batch.enumerated().map {
                 offsetInWave, node -> (node: (handle: AXElementHandle, depth: Int), target: ScopedQueryElement?, remaining: Int, childLimit: Int?, projecting: Bool) in
@@ -347,7 +343,7 @@ extension InterfaceQuery {
                         let excess = order == .depthFirst ? max(0, acc.state.pending.count - capacity) : 0
                         acc.state.pending.removeFirst(excess)
                         let cut: Results.Limit? = page.truncated || excess > 0 ? entry.remaining == 0 ? .depth : .nodes : nil
-                        let unavailable: Results.Limit? = [.success, .noValue, .attributeUnsupported].contains(page.answer) ? nil : .unavailable
+                        let unavailable: Results.Limit? = page.answer == .success || page.answer.isAbsent ? nil : .unavailable
                         acc.state.limits.formUnion([cut, unavailable].compactMap(\.self))
                     case nil: ()
                     }
@@ -421,13 +417,9 @@ extension ApplicationSession {
         let read = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
             try await target.read(in: instance.process, via: axWorkers) { element throws(WindowServerError) -> [InterfaceAction] in
                 let offered = element.actions()
-                switch offered.answer {
-                case .success:
-                    let descriptions = element.actionDescriptions(for: offered.actions)
-                    return offered.actions.map { action in InterfaceAction(identifier: action.rawValue, label: descriptions[action]) }
-                case .actionUnsupported, .noValue: return []
-                default: throw .init(offered.answer, process: element.process)
-                }
+                let actions = try offered.answer.answered(offered.actions, process: element.process) ?? []
+                let descriptions = element.actionDescriptions(for: actions)
+                return actions.map { action in InterfaceAction(identifier: action.rawValue, label: descriptions[action]) }
             }
         }
         try requireOpen()
@@ -497,21 +489,12 @@ extension ApplicationSession {
                     switch root {
                     case .focused:
                         let read = target.rawAttribute(.focusedUIElement)
-                        return switch read.answer {
-                        case .success: read.value.flatMap(AXUIElement.decode)
-                        case .noValue, .attributeUnsupported: nil
-                        case let refused: throw .init(refused, process: target.process)
-                        }
+                        return try read.answer.answered(read.value, process: target.process).flatMap(AXUIElement.decode)
                     case .point(let point):
                         switch (Float(point.x).isFinite, Float(point.y).isFinite) {
                         case (true, true):
-                            var hit: AXUIElement?
-                            let answer = unsafe AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit)
-                            switch answer {
-                            case .success: return hit
-                            case .noValue: return nil
-                            default: throw .init(answer, process: target.process)
-                            }
+                            let hit = AXUIElementCreateSystemWide().element(at: point)
+                            return try hit.answer.answered(hit.element, process: target.process)
                         case (_, _): throw .init(.absent)
                         }
                     case .application, .element, .window: return nil
@@ -540,7 +523,7 @@ extension ApplicationSession {
             try await app.read(in: scope, via: axWorkers) { target throws(WindowServerError) in
                 let page = target.elementPage(.windows, limit: budget)
                 return switch page.answer {
-                case .success, .noValue, .attributeUnsupported: page
+                case let answer where answer == .success || answer.isAbsent: page
                 case let refused: throw .init(refused, process: row.ownerPID)
                 }
             }
@@ -549,28 +532,25 @@ extension ApplicationSession {
         let windows = page.answer == .success ? page.elements : []
         let candidatesInScope = windows.prefix(while: { _ in !Task.isCancelled }).compactMap { ScopedQueryElement($0, in: scope) }
         let fallback = !page.truncated && uniqueSignature
-        let probe: @Sendable (ScopedQueryElement) async -> (target: ScopedQueryElement, direct: Bool)? = { candidate in
-            switch Task.isCancelled {
-            case true: return nil
-            case false:
-                let result: Result<(target: ScopedQueryElement, direct: Bool)?, WindowServerError> = await Result { () async throws(WindowServerError) in
-                    try await candidate.read(in: scope, via: workers) { element -> (target: ScopedQueryElement, direct: Bool)? in
-                        switch element.drawingWindowID {
-                        case let direct? where direct == number: return (candidate, true)
-                        case nil where fallback:
-                            let values = element.attributes([.position, .size, .title]).values
-                            return values.frame == row.bounds && values[.title]?.text == row.title ? (candidate, false) : nil
-                        case .some, nil: return nil
-                        }
+        let probe: @Sendable (ScopedQueryElement) async throws(AutomationError) -> (target: ScopedQueryElement, direct: Bool)? = { candidate async throws(AutomationError) in
+            let result: Result<(target: ScopedQueryElement, direct: Bool)?, WindowServerError> = await Result { () async throws(WindowServerError) in
+                try await candidate.read(in: scope, via: workers) { element -> (target: ScopedQueryElement, direct: Bool)? in
+                    switch element.drawingWindowID {
+                    case let direct? where direct == number: return (candidate, true)
+                    case nil where fallback:
+                        let values = element.attributeBatch([.position, .size, .title]).values
+                        return values.frame == row.bounds && values[.title]?.text == row.title ? (candidate, false) : nil
+                    case .some, nil: return nil
                     }
                 }
-                return switch result {
-                case .success(let matched): matched
-                case .failure: nil
-                }
+            }
+            return switch result {
+            case .success(let matched): matched
+            case .failure(let failure) where failure.reason == .notOpen || failure.reason == .noSuchProcess || failure.reason.isAbsent: nil
+            case .failure(let failure): throw AutomationError(failure)
             }
         }
-        let matches: [(target: ScopedQueryElement, direct: Bool)] = await candidatesInScope.concurrentMap(probe).compactMap(\.self)
+        let matches: [(target: ScopedQueryElement, direct: Bool)] = try await candidatesInScope.concurrentMap(probe).compactMap(\.self)
         try requireOpen()
         let direct = matches.filter(\.direct)
         let candidates = direct.isEmpty ? matches : direct

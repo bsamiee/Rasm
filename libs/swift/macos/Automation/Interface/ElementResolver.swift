@@ -5,6 +5,7 @@ internal import CasePathsCore
 @unsafe @preconcurrency internal import CoreFoundation
 internal import CoreGraphics
 internal import Foundation
+internal import OrderedCollections
 internal import Processes
 internal import System
 internal import Tagged
@@ -40,12 +41,8 @@ extension AXUIElement {
     // --- [READS]
 
     func element(requesting request: AXElementRequest = .standard) throws(AutomationError) -> (element: AccessibilityElement, handles: [AXUIElement]) {
-        var handles: [AXUIElement] = [self]
-        let read = element(0, requesting: request) { handle in
-            handles.append(handle)
-            return AccessibilityElement.ID(rawValue: handles.count - 1)
-        }
-        return (try answered(read.answer, read.element) ?? read.element, handles)
+        let read = snapshot(requesting: request)
+        return (try answered(read.answer, read.element) ?? read.element, read.handles)
     }
 
     func value(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> AttributeValue? {
@@ -101,16 +98,14 @@ extension AXUIElement {
 
     func settable(_ attribute: NSAccessibility.Attribute) throws(AutomationError) -> Bool {
         let status = isSettable(attribute)
-        return switch status.answer {
-        case .success: status.settable
-        case .noValue, .attributeUnsupported: false
-        case let error: throw failure(error)
-        }
+        return try answered(status.answer, status.settable) ?? false
     }
+
+    func becomeMain() throws(AutomationError) -> AXError { try settable(.main) ? writeAttribute(.main, value: true as NSNumber) : .success }
 
     // --- [TEXT]
 
-    func runs(of read: AccessibilityElement, interning intern: (AXUIElement) -> AccessibilityElement.ID) throws(AutomationError) -> [Control.Run] {
+    func runs(of read: AccessibilityElement) throws(AutomationError) -> (runs: [Control.Run], handles: [AXUIElement]) {
         let offered: Set<NSAccessibility.ParameterizedAttribute> = try read.subrole == .secureTextField ? [] : readParameterizedAttributes()
         let visible: CFRange? = read.values[.visibleCharacterRange]?.range.flatMap { range in
             range.length > 0 && offered.contains(.attributedStringForRange) ? CFRange(location: range.location, length: range.length) : nil
@@ -128,7 +123,7 @@ extension AXUIElement {
                 )
             }
         let styled: NSAttributedString? = source.styled.flatMap { styled in styled.length > 0 ? styled : nil }
-        return try styled.map { (styled: NSAttributedString) throws(AutomationError) -> [Control.Run] in
+        return try styled.map { (styled: NSAttributedString) throws(AutomationError) -> (runs: [Control.Run], handles: [AXUIElement]) in
             let end = source.start.addingReportingOverflow(styled.length)
             let bounds = try (end.overflow ? Result<Range<Int>, AutomationError>.failure(failure(.illegalArgument)) : .success(source.start..<end.partialValue)).get()
             let ends = source.indexed.isSuperset(of: [.lineForIndex, .rangeForLine]) ? [bounds.lowerBound, bounds.upperBound - 1] : []
@@ -148,20 +143,23 @@ extension AXUIElement {
                     return (effective, attributes)
                 }
             }
+            let handles = OrderedSet(segments.flatMap { segment in segment.attributes.values.flatMap { value in AXUIElement.referenced(in: value as CFTypeRef) } })
+            let intern = { (element: AXUIElement) in handles.firstIndex(of: element).map(AccessibilityElement.ID.init(rawValue:)) }
             let pieces: [(range: NSRange, attributes: [String: AttributeValue])] = segments.flatMap { segment in
                 let attributes: [String: AttributeValue] = Dictionary(
                     uniqueKeysWithValues: segment.attributes.compactMap { key, value in AttributeValue.decode(value as CFTypeRef, interning: intern).map { decoded in (key.rawValue, decoded) } })
                 let cuts: [Int] = [segment.range.location] + breaks.filter { cut in segment.range.location < cut && cut < NSMaxRange(segment.range) } + [NSMaxRange(segment.range)]
                 return cuts.adjacentPairs().map { lower, upper in (range: NSRange(location: lower, length: upper - lower), attributes: attributes) }
             }
-            return try pieces.map { piece throws(AutomationError) -> Control.Run in
+            let runs = try pieces.map { piece throws(AutomationError) -> Control.Run in
                 let bounds = (source.start + piece.range.location)..<(source.start + NSMaxRange(piece.range))
                 let frame = try source.indexed.contains(.boundsForRange) ? parameterized(AXParameterizedAttribute<Range<Int>, CGRect>.boundsForRange, bounds) : nil
                 return Control.Run(
                     range: Control.TextRange(location: bounds.lowerBound, length: bounds.count), text: styled.attributedSubstring(from: piece.range).string, attributes: piece.attributes,
                     frame: frame.flatMap { rect in rect.isEmpty ? nil : rect })
             }
-        } ?? []
+            return (runs, handles.elements)
+        } ?? ([], [])
     }
 
     // --- [WRITES]
@@ -180,11 +178,8 @@ extension AXUIElement {
     func answered<Value>(_ answer: AXError, _ value: Value?) throws(AutomationError) -> Value? {
         switch answer {
         case .success: value
-        case .attributeUnsupported, .noValue, .parameterizedAttributeUnsupported, .notImplemented: nil
-        case .failure, .illegalArgument, .invalidUIElement, .invalidUIElementObserver, .actionUnsupported, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered,
-            .cannotComplete, .apiDisabled, .notEnoughPrecision:
-            throw failure(answer)
-        @unknown default: throw failure(answer)
+        case let absent where absent.isAbsent: nil
+        case let refused: throw failure(refused)
         }
     }
 

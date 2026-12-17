@@ -42,7 +42,8 @@ public struct ApplicationIdentity: Codable, Hashable, Sendable {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 struct ScriptingDictionaries: Sendable {
-    private let cache = DictionaryCache(cacheDirectory: Bundle.main.bundleIdentifier.map { identifier in URL.cachesDirectory.appending(component: identifier, directoryHint: .isDirectory) })
+    private let cache = DictionaryCache(
+        configuration: .init(cacheDirectory: Bundle.main.bundleIdentifier.map { identifier in URL.cachesDirectory.appending(component: identifier, directoryHint: .isDirectory) }))
     let cachedDefinition: @Sendable (Installation) -> URL?
 
     func dictionary(of installation: Installation) async throws(AutomationError) -> ScriptingDictionary {
@@ -215,7 +216,12 @@ public actor SessionRegistry {
                 }.forEach(FileManager.default.removeItem(at:))
             }
         }
-        let recovered: [AutomationError] = [stale, grant.recover()].compactMap(\.error)
+        let recovered: [AutomationError] = [stale, grant.recover()].compactMap { outcome in
+            switch outcome {
+            case .success: nil
+            case .failure(let failure): failure
+            }
+        }
         let logger = Logger(label: String(reflecting: SessionRegistry.self))
         missing.forEach { failure in logger.notice("missing permission", error: failure) }
         recovered.forEach { failure in logger.error("session state recovery failed", error: failure) }

@@ -93,11 +93,14 @@ extension RunningApplication {
         }
         _ = unhide && application.isHidden ? application.unhide() : nil
         let yielding = NSRunningApplication.current.isActive && !application.isEqual(NSRunningApplication.current)
-        let yield: (@MainActor @Sendable () -> Void)? = yielding ? { @MainActor in _ = NSApp?.yieldActivation(to: application) } : nil
-        await yield?()
-        let activated = yielding ? application.activate(from: .current, options: options) : application.activate(options: options)
-        let failed: (() throws(ApplicationError) -> Void)? = activated ? nil : { () throws(ApplicationError) in throw .init(isAlive ? .refused : .notRunning) }
-        try failed?()
+        switch yielding ? application : nil {
+        case let target?: await MainActor.run { _ = NSApp?.yieldActivation(to: target) }
+        case nil: ()
+        }
+        switch yielding ? application.activate(from: .current, options: options) : application.activate(options: options) {
+        case true: ()
+        case false: throw .init(isAlive ? .refused : .notRunning)
+        }
     }
 
     public func quit(within limit: Duration) async throws(ApplicationError) {

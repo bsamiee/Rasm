@@ -15,6 +15,13 @@ struct AccessibilitySnapshot: Sendable {
         let rows: [AccessibilityElement.ID]
     }
 
+    struct Anchor: Sendable {
+        let locator: Locator
+        let parent: Int?
+        let window: CGWindowID?
+        let title: String?
+    }
+
     // --- [CONSTANTS]
 
     private static let hostRoles: Set<NSAccessibility.Role> = [.window, .sheet, .popover, .drawer, .menu]
@@ -34,9 +41,14 @@ struct AccessibilitySnapshot: Sendable {
     var recognized: [CGWindowID: [RecognizedText]] = [:]
     var runs: [AccessibilityElement.ID: [Control.Run]] = [:]
     var page: Page?
-    var anchors: [AccessibilityElement.ID: (locator: Locator, parent: Int?, window: CGWindowID?, title: String?)] = [:]
+    var anchors: [AccessibilityElement.ID: Anchor] = [:]
 
-    var coverage: (described: Set<CGWindowID>, hosts: [CGWindowID: AccessibilityElement.ID], drawn: [(window: InstanceState.Window, popUp: Bool)]) {
+    consuming func with(_ edit: (inout Self) -> Void) -> Self {
+        edit(&self)
+        return self
+    }
+
+    func coverage(within tolerance: CGFloat) -> (described: Set<CGWindowID>, hosts: [CGWindowID: AccessibilityElement.ID], drawn: [(window: InstanceState.Window, popUp: Bool)]) {
         let read = Set(elements.map(\.id))
         let cut = Set(truncated)
         let windowOf = { (element: AccessibilityElement) -> CGWindowID? in
@@ -44,8 +56,8 @@ struct AccessibilitySnapshot: Sendable {
                 ?? (element.role.map(Self.hostRoles.contains) == true
                     ? element.frame.flatMap { frame in
                         windows.first { row in
-                            row.onScreen && abs(row.frame.minX - frame.minX) <= 2 && abs(row.frame.minY - frame.minY) <= 2 && abs(row.frame.width - frame.width) <= 2
-                                && abs(row.frame.height - frame.height) <= 2
+                            row.onScreen && abs(row.frame.minX - frame.minX) <= tolerance && abs(row.frame.minY - frame.minY) <= tolerance && abs(row.frame.width - frame.width) <= tolerance
+                                && abs(row.frame.height - frame.height) <= tolerance
                         }?.number
                     } : nil)
         }

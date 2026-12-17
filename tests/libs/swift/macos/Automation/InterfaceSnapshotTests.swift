@@ -4,11 +4,30 @@ internal import CustomDump
 internal import Encoding
 internal import Foundation
 internal import OrderedCollections
+internal import Synchronization
 internal import Tagged
 internal import Testing
 internal import WindowServer
 
 @testable internal import Automation
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+private final class LocatorTable: Sendable {
+    private let held = Mutex<OrderedSet<Locator>>([])
+
+    func intern(_ locator: Locator) -> Int { held.withLock { held in held.append(locator).index } }
+}
+
+private struct RenderedTree: Decodable {
+    struct Node: Decodable {
+        let locator: String?
+        let positional: Bool?
+        let children: [Node]?
+    }
+
+    let elements: [Node]
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -32,11 +51,7 @@ struct InterfaceSnapshotTests {
             line("26C", at: CGRect(x: 170, y: 30, width: 30, height: 18), enabled: true, trailing: true), line("Paste Style", at: CGRect(x: 10, y: 55, width: 90, height: 18), enabled: false)
         ]
         let snapshot = AccessibilitySnapshot(elements: [], roots: [], windows: [menu], documents: [], regular: true, focused: nil, truncated: [], bars: [:], recognized: [menu.number: lines])
-        var interned: [Locator] = []
-        let tree = InterfaceTree(snapshot, sequence: 0) { locator in
-            interned.append(locator)
-            return interned.count - 1
-        }
+        let tree = InterfaceTree(snapshot, sequence: 0, ref: LocatorTable().intern)
         let items: [Control] = tree.containers.flatMap(\.controls).filter { control in control.kind == .item }
         expectNoDifference(
             items.map(\.label), [Control.Label(text: "Edit", source: .recognized), Control.Label(text: "Copy", source: .recognized), Control.Label(text: "Paste Style", source: .recognized)])
@@ -54,11 +69,7 @@ struct InterfaceSnapshotTests {
                 .value: .text(value: "secret-123"), .enabled: .bool(value: true)
             ], actions: [], window: 9, descriptions: [:], settable: nil, rows: nil)
         let snapshot = AccessibilitySnapshot(elements: [window, secureField], roots: [window.id], windows: [], documents: [], regular: true, focused: nil, truncated: [], bars: [:])
-        var interned: [Locator] = []
-        let tree = InterfaceTree(snapshot, sequence: 0) { locator in
-            interned.append(locator)
-            return interned.count - 1
-        }
+        let tree = InterfaceTree(snapshot, sequence: 0, ref: LocatorTable().intern)
         let control = tree.containers.flatMap(\.controls).first
         expectNoDifference(control?.kind, .text)
         expectNoDifference(control?.value, nil)
@@ -79,11 +90,7 @@ struct InterfaceSnapshotTests {
             id: 3, values: [.role: .text(value: NSAccessibility.Role.button.rawValue), .parent: .element(id: 2), .title: .text(value: "Delete")], actions: [.press], window: 101, descriptions: [:],
             settable: nil, rows: nil)
         let snapshot = AccessibilitySnapshot(elements: [window, sheet, button], roots: [window.id], windows: [], documents: [], regular: true, focused: nil, truncated: [], bars: [:], full: [sheet.id])
-        var interned: [Locator] = []
-        let tree = InterfaceTree(snapshot, sequence: 1) { locator in
-            interned.append(locator)
-            return interned.count - 1
-        }
+        let tree = InterfaceTree(snapshot, sequence: 1, ref: LocatorTable().intern)
         let projectedSheet = try #require(tree.containers.first { container in container.kind == .sheet })
         expectNoDifference(projectedSheet.modal, true)
         expectNoDifference(projectedSheet.prompting, true)
@@ -91,42 +98,13 @@ struct InterfaceSnapshotTests {
         let expectedButtonLocator =
             #"[{"key":{"identifier":{"value":"main"}},"role":"AXWindow"},{"key":{"label":{"value":"confirm"}},"role":"AXSheet"},{"key":{"label":{"value":"delete"}},"role":"AXButton"}]"#
         expectNoDifference(try projectedSheet.controls.first?.locator.text(), expectedButtonLocator)
-        let encoded = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(tree))
-        let rootWindow: [String: JSONValue]? =
-            switch encoded {
-            case .object(let fields):
-                switch fields["elements"] {
-                case .array(let items):
-                    switch items.first {
-                    case .object(let first): first
-                    default: nil
-                    }
-                default: nil
-                }
-            default: nil
-            }
-        let rootObject = try #require(rootWindow)
-        let leafControl: [String: JSONValue]? =
-            switch rootObject["children"] {
-            case .array(let children):
-                switch children.first {
-                case .object(let sheetObject):
-                    switch sheetObject["children"] {
-                    case .array(let sheetChildren):
-                        switch sheetChildren.first {
-                        case .object(let control): control
-                        default: nil
-                        }
-                    default: nil
-                    }
-                default: nil
-                }
-            default: nil
-            }
-        let buttonObject = try #require(leafControl)
-        expectNoDifference(buttonObject["positional"], nil)
-        expectNoDifference(buttonObject["children"], nil)
-        expectNoDifference(buttonObject["locator"], .string(expectedButtonLocator))
+        let rendered = try JSONDecoder().decode(RenderedTree.self, from: JSONEncoder(outputFormatting: [.sortedKeys, .withoutEscapingSlashes]).encode(tree))
+        let windowNode: RenderedTree.Node = try #require(rendered.elements.first)
+        let sheetNode: RenderedTree.Node = try #require(windowNode.children?.first)
+        let leaf: RenderedTree.Node = try #require(sheetNode.children?.first)
+        expectNoDifference(leaf.positional, nil)
+        expectNoDifference(leaf.children == nil, true)
+        expectNoDifference(leaf.locator, expectedButtonLocator)
     }
 
     @Test func stabilizesSwiftUISheetLocatorViaWindowAttributeAndAvoidsDuplicateTruncatedWindow() throws {
@@ -140,14 +118,7 @@ struct InterfaceSnapshotTests {
         let drawn = InstanceState.Window(owner: 501, number: 500, frame: CGRect(x: 0, y: 0, width: 900, height: 600), layer: 0, onScreen: true, presented: true)
         let snapshot = AccessibilitySnapshot(
             elements: [application, window, sheet], roots: [window.id, sheet.id], windows: [drawn], documents: [], regular: true, focused: nil, truncated: [window.id], bars: [:])
-        var interned: [Locator] = []
-        let intern: (Locator) -> Int = { locator in
-            interned.firstIndex(of: locator)
-                ?? {
-                    interned.append(locator)
-                    return interned.count - 1
-                }()
-        }
+        let intern = LocatorTable().intern
         let walk1 = InterfaceTree(
             AccessibilitySnapshot(elements: [application, window, sheet], roots: [sheet.id], windows: [drawn], documents: [], regular: true, focused: nil, truncated: [], bars: [:]), sequence: 1,
             ref: intern)
@@ -204,11 +175,7 @@ struct InterfaceSnapshotTests {
         let snapshot = AccessibilitySnapshot(
             elements: [frameWindow, scrollBar, scrollArrow, list, columnRow, rowField, webArea, chromeLink, linkText, webProse], roots: [frameWindow.id], windows: [drawn], documents: [],
             regular: true, focused: nil, truncated: [], bars: [:])
-        var interned: [Locator] = []
-        let tree = InterfaceTree(snapshot, sequence: 4) { locator in
-            interned.append(locator)
-            return interned.count - 1
-        }
+        let tree = InterfaceTree(snapshot, sequence: 4, ref: LocatorTable().intern)
         expectNoDifference(tree.containers.count { container in container.kind == .window }, 1)
         let main = try #require(tree.containers.first { container in container.kind == .window })
         expectNoDifference(main.controls.map(\.kind), [.collection, .row])
@@ -254,11 +221,7 @@ struct InterfaceSnapshotTests {
             id: 7, values: [.role: .text(value: NSAccessibility.Role.row.rawValue), .filename: .text(value: "finder-test.txt")], actions: [], window: 10, descriptions: [:], settable: nil, rows: nil)
         let snapshot = AccessibilitySnapshot(
             elements: [window, cancel, done, search, textLabel, emptyLabel, row], roots: [window.id], windows: [], documents: [], regular: true, focused: nil, truncated: [], bars: [:])
-        var interned: [Locator] = []
-        let tree = InterfaceTree(snapshot, sequence: 3) { locator in
-            interned.append(locator)
-            return interned.count - 1
-        }
+        let tree = InterfaceTree(snapshot, sequence: 3, ref: LocatorTable().intern)
         let controls: [Control] = tree.containers.flatMap(\.controls)
         expectNoDifference(controls.map(\.kind), [.action, .action, .text, .label, .row])
         expectNoDifference(controls.map { control in control.label?.text }, ["Cancel", "Done", "Search", "Connected", "finder-test.txt"])
@@ -270,14 +233,7 @@ struct InterfaceSnapshotTests {
     }
 
     @Test func anchorsOpenContainersWithoutCollisionSuppressesWebRowLabelsAndKeepsUnscrolledText() throws {
-        var interned: [Locator] = []
-        let intern: (Locator) -> Int = { locator in
-            interned.firstIndex(of: locator)
-                ?? {
-                    interned.append(locator)
-                    return interned.count - 1
-                }()
-        }
+        let intern = LocatorTable().intern
         let firstWindow = AccessibilityElement(
             id: 1, values: [.role: .text(value: NSAccessibility.Role.window.rawValue), .title: .text(value: "New Tab"), .children: .list(values: [.element(id: 2)])], actions: [], window: 700,
             descriptions: [:], settable: nil, rows: nil)
@@ -334,8 +290,8 @@ struct InterfaceSnapshotTests {
                 elements: [renamedWindow, scrollArea, webArea, table, row, rowLabel, link, secondWindow, shortText], roots: [renamedWindow.id, secondWindow.id], windows: [], documents: [],
                 regular: true, focused: nil, truncated: [], bars: [:],
                 anchors: [
-                    renamedWindow.id: (locator: initialWindow.locator, parent: nil, window: initialWindow.window, title: initialWindow.title),
-                    webArea.id: (locator: initialWeb.locator, parent: initialWindow.ref, window: initialWindow.window, title: initialWeb.title)
+                    renamedWindow.id: AccessibilitySnapshot.Anchor(locator: initialWindow.locator, parent: nil, window: initialWindow.window, title: initialWindow.title),
+                    webArea.id: AccessibilitySnapshot.Anchor(locator: initialWeb.locator, parent: initialWindow.ref, window: initialWindow.window, title: initialWeb.title)
                 ]), sequence: 2, ref: intern)
         let windows = anchored.containers.filter { container in container.kind == .window }
         expectNoDifference(windows.count, 2)

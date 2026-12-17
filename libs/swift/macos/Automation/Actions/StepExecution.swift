@@ -20,7 +20,7 @@ extension ActionStep {
     // --- [STEPS]
 
     private struct ReadyStep {
-        let planned: Planned
+        var planned: Planned
         var activation: ApplicationSession.ActivationState?
         var openedContainer: Int?
         var landing: (number: CGWindowID, owner: pid_t, element: AXUIElement?, host: CGWindowID?, frame: CGRect?)?
@@ -28,6 +28,11 @@ extension ActionStep {
         var revealed: StepOutcome.Scrolled?
         var unrestored: AutomationError?
         var aimed: Int?
+
+        consuming func with(_ edit: (inout Self) -> Void) -> Self {
+            edit(&self)
+            return self
+        }
     }
 
     private struct TextState: Equatable, Sendable {
@@ -119,9 +124,9 @@ extension ActionStep {
             let barred = foreign && InstanceState.Window.listed(in: session.connection, where: \.statusBar).contains { bar in bar.number == prepared.planned.window }
             let target = prepared.planned.window
             let process = session.instance.process.pid
+            let front = try ProcessSerial.frontPID
             let promotes =
-                !foreign && allowed.contains(.focused) && ProcessSerial.currentFrontPID != process
-                && inputs.contains { input in input.contact.is(\.button) || input.contact.is(\.key) || input.contact.is(\.text) }
+                !foreign && allowed.contains(.focused) && front != process && inputs.contains { input in input.contact.is(\.button) || input.contact.is(\.key) || input.contact.is(\.text) }
                 && (target.flatMap { number in windowRecords.first { row in row.id == number } ?? session.connection.window(id: number, reading: []) }?.isTransientSurface != true)
             let candidates: [InputRoute] =
                 switch (lifted, step.from ?? .accessibility, entry, target) {
@@ -173,9 +178,7 @@ extension ActionStep {
             let pointed = pressing ? inputs.first?.path.first : nil
             let under = try pointed.flatMap { pointed throws(AutomationError) in
                 try prepared.landing.flatMap { landing throws(AutomationError) in
-                    try ActionStep.window(
-                        holding: pointed, of: process, among: [landing.number], windowRecords: windowRecords, connection: session.connection, policy: environment.policy,
-                        timeout: session.policy.messagingTimeout)
+                    try ActionStep.window(holding: pointed, of: process, among: [landing.number], windowRecords: windowRecords, connection: session.connection, policy: environment.policy)
                 }
             }
             let corners = { (frame: CGRect?) -> [Double] in frame.map { frame in [frame.minX, frame.minY, frame.maxX, frame.maxY] } ?? [] }
@@ -221,12 +224,7 @@ extension ActionStep {
                                 let aimed: AXUIElement? =
                                     switch resolved {
                                     case let resolved?: resolved
-                                    case nil:
-                                        try { () throws(AutomationError) -> AXUIElement? in
-                                            let app = AXUIElementCreateApplication(process)
-                                            _ = AXUIElementSetMessagingTimeout(app, Float(session.policy.messagingTimeout / .seconds(1)))
-                                            return try app.elements(.focusedUIElement).first
-                                        }()
+                                    case nil: try AXUIElementCreateApplication(process).elements(.focusedUIElement).first
                                     }
                                 return try aimed.map { element throws(AutomationError) in
                                     let value = try element.value(.value)?.scalar
@@ -329,8 +327,11 @@ extension ActionStep {
         private func requireKeyboardFocus(_ ref: Int, seeing events: AsyncStream<ApplicationSession.Message>, notices: AsyncStream<Void>, retryFocus: Bool) async throws(AutomationError) {
             let focused = { @Sendable (writing: Bool) async throws(AutomationError) -> Bool in
                 try await session.perform(on: ref) { element throws(AutomationError) in
-                    _ = writing ? element?.writeAttribute(.focused, value: true as NSNumber) : nil
-                    return try element?.acceptsKeyboardFocus(within: session.policy.messagingTimeout) == true
+                    switch (writing, element) {
+                    case (true, let element?): _ = element.writeAttribute(.focused, value: true as NSNumber)
+                    case (false, _), (_, nil): ()
+                    }
+                    return try element?.acceptsKeyboardFocus() == true
                 }
             }
             let ready: Bool =
@@ -597,31 +598,26 @@ extension ActionStep {
         let policy = environment.policy
         let process = session.instance.process.pid
         let shown = { (number: CGWindowID) -> Bool in InstanceState.Window.described(number, in: session.connection)?.onScreen == true }
-        switch (
-            contact, (from ?? .accessibility) == .accessibility, modifiers.contains(.command),
-            path.isEmpty && edges == Self.everyEdge && schedule.count == 1 && hold == .zero && ProcessSerial.currentFrontPID != process
-        ) {
+        let front = try ProcessSerial.frontPID
+        switch (contact, (from ?? .accessibility) == .accessibility, modifiers.contains(.command), path.isEmpty && edges == Self.everyEdge && schedule.count == 1 && hold == .zero && front != process)
+        {
         case (.key(let key), true, true, true):
             let prompted = await session.hasPromptingContainer
-            switch prompted ? nil : await session.menuItem(matching: KeyChord(key, modifiers)) {
+            switch prompted ? nil : try await session.menuItem(matching: KeyChord(key, modifiers)) {
             case let menuRef?:
                 let ready = try await ActionStep(action: .press(ref: menuRef, action: .press), from: from).targeting(menuRef, on: session, environment: environment)
-                let fallbackWindow: CGWindowID? =
-                    windows.first(where: shown) ?? ready.planned.window
-                    ?? windowRecords.first { row in
-                        row.ownerPID == process && row.isVisible && !row.isTransientSurface && row.level >= CGWindowLevelForKey(.normalWindow) && row.level != CGWindowLevelForKey(.mainMenuWindow)
-                            && shown(row.id)
-                    }?.id
+                let fallbackWindow: CGWindowID? = windows.first(where: shown) ?? ready.planned.window ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
                 let fallback: ExecutionPlan? =
                     ready.planned.fallback
                     ?? fallbackWindow.map { number in
                         .posting(route: .focused(number: number), inputs: [Input(contact: contact, path: [], hold: hold, modifiers: modifiers, schedule: schedule, edges: edges)], readBack: .change)
                     }
-                return ReadyStep(
-                    planned: Planned(
-                        window: fallbackWindow, plan: ready.planned.plan, tried: ready.planned.tried, focusRef: ready.planned.focusRef, focusClick: ready.planned.focusClick, fallback: fallback,
-                        frame: ready.planned.frame, restored: ready.planned.restored), activation: ready.activation, openedContainer: ready.openedContainer, landing: ready.landing,
-                    resolution: ready.resolution, revealed: ready.revealed, unrestored: ready.unrestored, aimed: ready.aimed)
+                return ready.with { step in
+                    step.planned = ready.planned.with { planned in
+                        planned.window = fallbackWindow
+                        planned.fallback = fallback
+                    }
+                }
             case nil: ()
             }
         default: ()
@@ -643,7 +639,7 @@ extension ActionStep {
         let samples = reached.map(\.sample)
         let numbers = (windows + reached.compactMap(\.window)).filter(shown)
         let landing = try samples.first.flatMap { start throws(AutomationError) in
-            try Self.window(holding: start, of: process, among: numbers, windowRecords: windowRecords, connection: session.connection, policy: policy, timeout: session.policy.messagingTimeout)
+            try Self.window(holding: start, of: process, among: numbers, windowRecords: windowRecords, connection: session.connection, policy: policy)
         }
         let pointedRef: Int? = samples.count == 1 ? path.first?.binding : nil
         let aimed: Int? =
@@ -664,7 +660,6 @@ extension ActionStep {
             case .key, .text, .modifiers:
                 switch Result(catching: { () throws(AutomationError) in
                     let application = AXUIElementCreateApplication(process)
-                    _ = AXUIElementSetMessagingTimeout(application, Float(session.policy.messagingTimeout / .seconds(1)))
                     let held = try application.elements(.focusedUIElement).first
                     let heldWindows = try held.map { element throws(AutomationError) in try [element] + element.elements(.window) } ?? []
                     let serving = held?.actualProcess.flatMap { actual in
@@ -676,10 +671,7 @@ extension ActionStep {
                     }
                     let focusWindow =
                         try (application.elements(.focusedWindow) + application.elements(.mainWindow) + heldWindows).lazy.compactMap(\.drawingWindowID).first(where: shown)
-                        ?? windowRecords.first { row in
-                            row.ownerPID == process && row.isVisible && !row.isTransientSurface && row.level >= CGWindowLevelForKey(.normalWindow) && row.level != CGWindowLevelForKey(.mainMenuWindow)
-                                && shown(row.id)
-                        }?.id
+                        ?? windowRecords.first { row in row.isDocumentWindow(of: process) && shown(row.id) }?.id
                     return (remotePrompt?.window ?? focusWindow, serving ?? remotePrompt?.receiver)
                 }) {
                 case .success(let focus): focus
@@ -734,7 +726,12 @@ extension ActionStep {
         let planned: Planned =
             switch (pressed, route) {
             case (let pressed?, _) where !pressed.plan.is(\.opening):
-                Planned(window: pressed.window ?? window, plan: pressed.plan, tried: tried + pressed.tried, focusRef: pressed.focusRef, focusClick: pressed.focusClick, fallback: pressed.fallback)
+                pressed.with { planned in
+                    planned.window = pressed.window ?? window
+                    planned.tried = tried + pressed.tried
+                    planned.frame = nil
+                    planned.restored = nil
+                }
             case (_, let route?):
                 Planned(
                     window: window,

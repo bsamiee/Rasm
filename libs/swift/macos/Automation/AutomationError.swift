@@ -146,7 +146,7 @@ extension AutomationError.Reason {
             case .rendering(let cause): Self(cause)
             case .absent: .absent
             case .invalidValue(let value): .invalidValue(value)
-            case .unanswered, .unresponsive: .unanswered
+            case .unanswered, .unresponsive, .circuitOpen: .unanswered
             case .unansweredMayHaveRun: .unansweredMayHaveRun
             case .notOpen: .notOpen(nearest: nil)
             case .refused: .refused
@@ -220,13 +220,4 @@ extension AutomationError {
     }
 
     static func checkCancellation() throws(Self) { try catching(as: { (_: any Error) in .cancelled }, Task.checkCancellation) }
-}
-
-extension Result {
-    var error: Failure? {
-        switch self {
-        case .success: nil
-        case .failure(let error): error
-        }
-    }
 }

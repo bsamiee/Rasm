@@ -26,9 +26,10 @@ extension Installation {
         configuration.allowsRunningApplicationSubstitution = false
         let existing = try RunningApplication.all(matching: runs)
         let reusesInstance = !configuration.createsNewApplicationInstance && !existing.isEmpty
-        let conflict: (() throws(ApplicationError) -> Void)? =
-            reusesInstance && (!configuration.arguments.isEmpty || !configuration.environment.isEmpty) ? { () throws(ApplicationError) in throw .init(.alreadyRunning) } : nil
-        try conflict?()
+        switch reusesInstance && (!configuration.arguments.isEmpty || !configuration.environment.isEmpty) ? ApplicationError(.alreadyRunning) : nil {
+        case let conflict?: throw conflict
+        case nil: ()
+        }
         let restoration: OSType? =
             switch !reusesInstance && documents.isEmpty && configuration.appleEvent == nil ? stateRestoration : .system {
             case .system: nil
@@ -40,15 +41,12 @@ extension Installation {
             ?? restoration.map { option in
                 .event(class: AEEventClass(kCoreEventClass), id: AEEventID(kAEOpenApplication), target: nil, parameters: [(AEKeyword(keyAERestoreAppState), NSAppleEventDescriptor(enumCode: option))])
             }
-        let yieldActivation: (@MainActor @Sendable () -> Void)? = (configuration.activates && !configuration.hides && NSRunningApplication.current.isActive ? NSRunningApplication.current : nil)
-            .flatMap { current -> (@MainActor @Sendable () -> Void)? in
-                switch existing.first(where: { running in !running.application.isEqual(current) }) {
-                case let running?: { _ = NSApp?.yieldActivation(to: running.application) }
-                case nil where current.bundleIdentifier != identifier: { _ = NSApp?.yieldActivation(toApplicationWithBundleIdentifier: identifier) }
-                case nil: nil
-                }
-            }
-        await yieldActivation?()
+        switch (configuration.activates && !configuration.hides && NSRunningApplication.current.isActive, existing.first { running in !running.application.isEqual(NSRunningApplication.current) }) {
+        case (true, let running?): await MainActor.run { _ = NSApp?.yieldActivation(to: running.application) }
+        case (true, nil) where NSRunningApplication.current.bundleIdentifier != identifier:
+            await MainActor.run { [identifier] in _ = NSApp?.yieldActivation(toApplicationWithBundleIdentifier: identifier) }
+        case (true, nil), (false, _): ()
+        }
         let opened = try await ApplicationError.catching {
             try await documents.isEmpty
                 ? NSWorkspace.shared.openApplication(at: url, configuration: configuration) : NSWorkspace.shared.open(documents, withApplicationAt: url, configuration: configuration)

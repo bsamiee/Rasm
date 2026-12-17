@@ -186,15 +186,19 @@ actor ForegroundGrant {
                         }
                     }.forEach { launch in self.join(launch) }
                 })
-        case let refusal?: throw AutomationError.joined([refusal, journal.close().error]) ?? refusal
+        case let refusal?: throw AutomationError.joined([refusal, Self.failure(of: journal.close())]) ?? refusal
         }
     }
 
     private func release(_ hold: UUID) -> AutomationError? {
         held?.holds[hold] = nil
         return switch held?.holds {
-        case .some(let holds) where holds.isEmpty: held.take()?.end().error
-        case .some: Result(catching: { () throws(AutomationError) in try held?.sync() }).error
+        case .some(let holds) where holds.isEmpty:
+            switch held.take()?.end() {
+            case .failure(let failure)?: failure
+            case .success?, nil: nil
+            }
+        case .some: Self.failure(of: Result(catching: { () throws(AutomationError) in try held?.sync() }))
         case nil: nil
         }
     }
@@ -209,9 +213,16 @@ actor ForegroundGrant {
             case .failure(let error): (serial, .failure(AutomationError(error)))
             }
         }
-        let failed = attempts.compactMap { attempt in attempt.outcome.error != nil ? attempt.serial : nil }
+        let failed = attempts.compactMap { attempt in failure(of: attempt.outcome).map { _ in attempt.serial } }
         return (failed, outcome(attempts.map(\.outcome)))
     }
 
-    private static func outcome(_ outcomes: [Result<Void, AutomationError>]) -> Result<Void, AutomationError> { AutomationError.joined(outcomes.map(\.error)).map(Result.failure) ?? .success(()) }
+    private static func failure(of outcome: Result<Void, AutomationError>) -> AutomationError? {
+        switch outcome {
+        case .success: nil
+        case .failure(let failure): failure
+        }
+    }
+
+    private static func outcome(_ outcomes: [Result<Void, AutomationError>]) -> Result<Void, AutomationError> { AutomationError.joined(outcomes.map(failure(of:))).map(Result.failure) ?? .success(()) }
 }

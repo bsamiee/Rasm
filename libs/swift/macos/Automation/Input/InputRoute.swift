@@ -132,7 +132,12 @@ extension InputRoute {
             }
             let last = sent.last { terminal in terminal.failure == nil }?.id
             let restored: AutomationError? = last.flatMap { _ in
-                point.flatMap { point in Result(catching: { () throws(WindowServerError) in try cursor?.warp(to: point) }).error.map(AutomationError.init) }
+                point.flatMap { point in
+                    switch Result(catching: { () throws(WindowServerError) in try cursor?.warp(to: point) }) {
+                    case .success: nil
+                    case .failure(let failure): AutomationError(failure)
+                    }
+                }
             }
             return (last, sent.compactMap(\.failure) + [restored].compactMap(\.self))
         }
@@ -206,23 +211,28 @@ extension InputRoute {
         let opened: (serial: ProcessSerial, window: CGWindowID)? = try target?.activation.flatMap { activation throws(AutomationError) in
             (try ProcessSerial.frontPID.map { front in front == receiver } ?? (NSRunningApplication(processIdentifier: receiver)?.isActive == true)) ? nil : activation
         }
-        let transientWindows = { @Sendable [connection] () -> Set<CGWindowID> in
-            Set(connection.windows(reading: []).filter { record in record.ownerPID == receiver && record.isVisible && record.isTransientSurface }.map(\.id))
-        }
         let activateWindow = { @Sendable (activation: (serial: ProcessSerial, window: CGWindowID), active: Bool) -> AutomationError? in
-            Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: active) }).error.map(
-                AutomationError.init)
+            switch Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: active) }) {
+            case .success: nil
+            case .failure(let failure): AutomationError(failure)
+            }
         }
-        let beforeTransient: Set<CGWindowID>? = opened.map { _ in transientWindows() }
+        let beforeTransient: Set<CGWindowID>? = opened.map { _ in connection.transientWindows(of: receiver) }
         let cancelled = failure(.cancelled)
         try AutomationError.checkCancellation()
+        let promoted: AutomationError? = opened.flatMap { activation in
+            switch Result(catching: { () throws(AutomationError) -> AXError? in
+                try AXUIElementCreateApplication(receiver).elements(.windows).first { window in window.drawingWindowID == activation.window }.map { window throws(AutomationError) in
+                    try window.becomeMain()
+                }
+            }) {
+            case .success(let answer?) where answer != .success && !answer.isAbsent: AutomationError(answer, process: receiver, call: .action)
+            case .success: nil
+            case .failure(let failure): failure
+            }
+        }
         switch opened {
         case let activation?:
-            _ = Result { () throws(AutomationError) -> AXError? in
-                try AXUIElementCreateApplication(receiver).elements(.windows).first { window in window.drawingWindowID == activation.window }.flatMap { window throws(AutomationError) in
-                    try window.settable(.main) ? window.writeAttribute(.main, value: true as NSNumber) : nil
-                }
-            }
             switch activateWindow(activation, true) {
             case let error?: throw .init(.attempts([failure(.unansweredMayHaveRun), error] + [activateWindow(activation, false)].compactMap(\.self)))
             case nil: ()
@@ -291,7 +301,11 @@ extension InputRoute {
         let (sent, led, stopped, pending) = (delivery.sent, delivery.led, delivery.stopped, delivery.pending)
         let closing = { @Sendable () -> AutomationError? in
             opened.flatMap { activation in
-                ProcessSerial.currentFrontPID == receiver || beforeTransient.map { before in !transientWindows().isSubset(of: before) } == true ? nil : activateWindow(activation, false)
+                switch Result(catching: { () throws(AutomationError) in try ProcessSerial.frontPID }) {
+                case .failure(let failure): failure
+                case .success(receiver?): nil
+                case .success: beforeTransient.map { before in !connection.transientWindows(of: receiver).isSubset(of: before) } == true ? nil : activateWindow(activation, false)
+                }
             }
         }
         let last = sent > 0 ? id(sent - 1) : nil
@@ -337,10 +351,20 @@ extension InputRoute {
         }
         let posted = sent + (led ? 1 : 0)
         let warped: AutomationError? =
-            posted > 0 ? pointer.flatMap { point in Result(catching: { () throws(WindowServerError) in try controller.warp(to: point) }).error.map(AutomationError.init) } : nil
-        let settlementFailure: AutomationError? = settlement?.error
+            posted > 0
+            ? pointer.flatMap { point in
+                switch Result(catching: { () throws(WindowServerError) in try controller.warp(to: point) }) {
+                case .success: nil
+                case .failure(let failure): AutomationError(failure)
+                }
+            } : nil
+        let settlementFailure: AutomationError? =
+            switch settlement {
+            case .failure(let failure)?: failure
+            case .success?, nil: nil
+            }
         let released = incomplete + (restoredInput?.errors ?? [])
-        let restored = AutomationError.joined([closed, settlementFailure, warped] + released.map(Optional.some))
+        let restored = AutomationError.joined([promoted, closed, settlementFailure, warped] + released.map(Optional.some))
         switch (posted, closed, proof) {
         case (0, nil, .failure(let failure)): throw AutomationError.joined([failure, restored]) ?? failure
         default: return (proof, posted, settlementFailure == nil && settlement != nil, restored)
@@ -459,11 +483,29 @@ extension InputRoute {
 extension ProcessSerial {
     static var frontPID: pid_t? { get throws(AutomationError) { try AutomationError.catching(as: AutomationError.Reason.init, frontProcess) } }
 
-    static var currentFrontPID: pid_t? { Result(catching: frontProcess)[case: \.success].flatMap(\.self) }
+    func bringForward(showing window: CGWindowID?) throws(WindowServerError) {
+        switch window {
+        case let id?: try focusKeyWindow(id)
+        case nil: try setFront()
+        }
+    }
+}
+
+extension ServerConnection {
+    func transientWindows(of process: pid_t) -> Set<CGWindowID> {
+        Set(
+            windows(reading: []).filter { record in
+                record.ownerPID == process && record.isVisible && record.isTransientSurface && record.level != CGWindowLevelForKey(.mainMenuWindow) && !record.tags.contains(.mergesWithMenuBar)
+            }.map(\.id))
+    }
 }
 
 extension WindowRecord {
     var isVisible: Bool { isOrderedIn && alpha > 0 && !bounds.isEmpty && tags.isDisjoint(with: [.hidden, .minimized, .desktopPicture]) }
+
+    func isDocumentWindow(of process: pid_t) -> Bool {
+        ownerPID == process && isVisible && !isTransientSurface && level >= CGWindowLevelForKey(.normalWindow) && level != CGWindowLevelForKey(.mainMenuWindow)
+    }
 
     var isTransientSurface: Bool {
         !tags.isDisjoint(with: [.hideOnDeactivate, .attachesToMenuBar]) || level >= CGWindowLevelForKey(.popUpMenuWindow)

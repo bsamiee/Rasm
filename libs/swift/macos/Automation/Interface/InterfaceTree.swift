@@ -126,7 +126,7 @@ public struct InterfaceTree: Encodable, Sendable {
 extension InterfaceTree {
     init(_ snapshot: AccessibilitySnapshot, sequence: Int, locale: Locale = .autoupdatingCurrent, pointer: Pointer? = nil, windowFrameTolerance: CGFloat = 2, ref intern: (Locator) -> Int) {
         let read: [AccessibilityElement.ID: AccessibilityElement] = Dictionary(snapshot.elements.map { element in (element.id, element) }) { first, _ in first }
-        let (_, hosts, uncovered) = snapshot.coverage
+        let (_, hosts, uncovered) = snapshot.coverage(within: windowFrameTolerance)
         let slot = { (window: CGWindowID, offset: Int) in AccessibilityElement.ID(rawValue: ~((Int(window) << (Int.bitWidth - CGWindowID.bitWidth - 1)) + offset)) }
         let placed = { (frame: CGRect, values: [NSAccessibility.Attribute: AttributeValue?]) -> [NSAccessibility.Attribute: AttributeValue] in
             values.compactMapValues(\.self).merging([.position: .point(value: frame.origin), .size: .size(value: frame.size)]) { stated, _ in stated }
@@ -281,11 +281,8 @@ extension InterfaceTree {
                 case .label: element.labelled(.value) ?? named(element)
                 case .row: element.rowLabel(over: (beneath[element.id] ?? []).map(\.element), in: held)
                 case .action, .toggle, .item:
-                    { () -> Control.Label? in
-                        let direct: Control.Label? = named(element) ?? element.caption(in: held)
-                        let childText: Control.Label? = (inside[element.id] ?? []).firstNonNil { child in child.element.labelled(.value) }
-                        return direct ?? childText ?? element.labelled(.value) ?? element.labelled(.roleDescription)
-                    }()
+                    (named(element) ?? element.caption(in: held)) ?? ((inside[element.id] ?? []).firstNonNil { child in child.element.labelled(.value) } as Control.Label?)
+                        ?? (element.labelled(.value) ?? element.labelled(.roleDescription))
                 case .choice, .collection, .number, .measure, .text, .color, .date, .region:
                     named(element) ?? element.caption(in: held) ?? element.labelled(element.role == .staticText ? .value : .roleDescription)
                 }

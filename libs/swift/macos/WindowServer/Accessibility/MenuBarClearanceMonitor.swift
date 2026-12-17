@@ -1,6 +1,7 @@
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import AsyncAlgorithms
+internal import CasePathsCore
 internal import Concurrency
 package import CoreGraphics
 package import Desktop
@@ -75,31 +76,21 @@ package final class MenuBarClearanceMonitor: Sendable {
 
     private func occupancy(owner: pid_t?) async -> (menus: [CGRect], statusItems: [CGRect]) {
         let readMenus: @Sendable () async -> [CGRect] = { [self] in
-            let handles: [AXElementHandle] =
-                switch owner.flatMap({ pid in Result { () throws(WindowServerError) in try workers.worker(for: pid) } }) {
-                case .success(let worker)?:
-                    await worker.perform(priority: .low) {
-                        let items = worker.application.rawAttribute(.menuBar).value.flatMap(AXUIElement.decode).map(worker.timed)?.elements(.children).elements ?? []
-                        return items.map(AXElementHandle.init)
-                    }.value ?? []
-                case .failure?, nil: []
-                }
-            return await frames(of: handles.map(\.element))
-        }
-        let readStatusItems: @Sendable () async -> [CGRect] = { [self] in
-            let groups: [[AXElementHandle]] = await ServerConnection.statusItemHosts.concurrentMap { [workers] entry -> [AXElementHandle] in
-                let (host, bars) = (entry.key, entry.value)
-                return switch Result(catching: { () throws(WindowServerError) in try workers.worker(for: host) }) {
-                case .success(let worker):
-                    await worker.perform(priority: .low) {
-                        let windows = worker.application.elements(.windows).elements ?? []
-                        let matched = windows.filter { window in window.drawingWindowID.map(bars.contains) == true }
-                        return matched.flatMap { window in worker.timed(window).elements(.children).elements ?? [] }.map(AXElementHandle.init)
-                    }.value ?? []
-                case .failure: []
+            let handles = await Result { () async throws(WindowServerError) -> [AXElementHandle] in
+                switch owner {
+                case let pid?:
+                    let worker = try workers.worker(for: pid)
+                    return try await worker.perform(priority: .low) { () throws(WindowServerError) -> [AXElementHandle] in
+                        let bar = worker.application.rawAttribute(.menuBar)
+                        let items = try bar.answer.answered(bar.value, process: pid).flatMap(AXUIElement.decode).map { menu in worker.timed(menu).elements(.children) }
+                        return try (items.flatMap { read throws(WindowServerError) in try read.answer.answered(read.elements, process: pid) } ?? []).map(AXElementHandle.init)
+                    }
+                case nil: return []
                 }
             }
-            return await frames(of: groups.joined().map(\.element))
+            return await frames(of: (handles[case: \.success] ?? []).map(\.element))
+        }
+        let readStatusItems: @Sendable () async -> [CGRect] = { [self] in await frames(of: workers.statusItems(priority: .low).values.flatMap { items in items[case: \.success] ?? [] }.map(\.element))
         }
         async let menus = readMenus()
         async let statusItems = readStatusItems()
@@ -107,7 +98,7 @@ package final class MenuBarClearanceMonitor: Sendable {
     }
 
     private func frames(of elements: [AXUIElement]) async -> [CGRect] {
-        await workers.readAttributes(of: elements, attributes: [.position, .size], priority: .low).compactMap { outcome in outcome.value?.values.frame }
+        await workers.readAttributes(of: elements, attributes: [.position, .size], priority: .low).compactMap { outcome in outcome[case: \.success]?.values.frame }
     }
 
     private func clearance(in area: Geometry, occupied: (menus: [CGRect], statusItems: [CGRect])) -> MenuBarClearance {

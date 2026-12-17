@@ -177,7 +177,7 @@ public import Tagged
                 range.location >= 0 && range.location != NSNotFound && range.length >= 0 && !range.location.addingReportingOverflow(range.length).overflow
                     ? .range(location: range.location, length: range.length) : nil
             }
-        case .axError: boxed.decode(AXError.success).flatMap { error in [AXError.noValue, .attributeUnsupported].contains(error) ? nil : .refused(error: .known(error)) }
+        case .axError: boxed.decode(AXError.success).flatMap { error in error.isAbsent ? nil : .refused(error: .known(error)) }
         case .illegal: nil
         @unknown default: nil
         }

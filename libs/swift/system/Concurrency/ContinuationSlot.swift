@@ -2,7 +2,7 @@ private import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal final class ContinuationSlot<Value: Sendable, Failure: Error>: Sendable {
+package final class ContinuationSlot<Value: Sendable, Failure: Error>: Sendable {
     private enum State: ~Copyable {
         case pending(Continuation<Value, Failure>?)
         case ready(Result<Value, Failure>)
@@ -11,7 +11,20 @@ internal final class ContinuationSlot<Value: Sendable, Failure: Error>: Sendable
 
     private let state = Mutex<State>(.pending(nil))
 
-    func wait(start: () -> Void = {}) async throws(Failure) -> Value {
+    package init() {}
+
+    package var isWaiting: Bool {
+        state.withLock { held in
+            switch held {
+            case .pending(.some): true
+            case .pending(nil): false
+            case .ready: false
+            case .finished: false
+            }
+        }
+    }
+
+    package func wait(start: () -> Void = {}) async throws(Failure) -> Value {
         try await withContinuation(of: Value.self, throwing: Failure.self) { continuation in
             var incoming = Optional.some(continuation)
             let outcome = state.withLock { held -> Result<Value, Failure>? in
@@ -31,7 +44,7 @@ internal final class ContinuationSlot<Value: Sendable, Failure: Error>: Sendable
         }
     }
 
-    func resolve(_ result: Result<Value, Failure>) {
+    package func resolve(_ result: Result<Value, Failure>) {
         let continuation = state.withLock { held -> Continuation<Value, Failure>? in
             switch exchange(&held, with: .finished) {
             case .pending(nil):

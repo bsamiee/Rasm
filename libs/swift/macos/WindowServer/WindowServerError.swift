@@ -59,7 +59,8 @@ public enum AccessibilityCall: Sendable {
         case readBack(AttributeValue.Scalar?)
         case attempts([WindowServerError])
         case noSuchProcess
-        case unresponsive
+        case unresponsive(stall: Duration)
+        case circuitOpen(retryAfter: Duration)
         case noBackingStore
         case cancelled
 
@@ -68,7 +69,7 @@ public enum AccessibilityCall: Sendable {
             case .privacy(let error): error.recoverySuggestion
             case .rendering(let error): error.recoverySuggestion
             case .accessibility, .windowServer, .system, .foundation, .absent, .invalidValue, .unanswered, .unansweredMayHaveRun, .notOpen, .refused, .readBack, .attempts, .noSuchProcess,
-                .unresponsive, .noBackingStore, .cancelled:
+                .unresponsive, .circuitOpen, .noBackingStore, .cancelled:
                 nil
             }
         }
@@ -112,4 +113,16 @@ extension WindowServerError {
         case let failure: throw Self(failure)
         }
     }
+}
+
+extension WindowServerError.Reason {
+    package var isUnanswered: Bool {
+        switch self {
+        case .unanswered, .unansweredMayHaveRun, .unresponsive, .circuitOpen: true
+        case .privacy, .accessibility, .windowServer, .system, .foundation, .rendering, .absent, .invalidValue, .notOpen, .refused, .readBack, .attempts, .noSuchProcess, .noBackingStore, .cancelled:
+            false
+        }
+    }
+
+    package var isAbsent: Bool { self[case: \.accessibility]?.code.isAbsent == true }
 }

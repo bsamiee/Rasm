@@ -194,8 +194,12 @@ extension ApplicationSession {
             axWorkers.resetCircuit(for: instance.process.pid)
             rejected = rejected.filter { _, answer in answer == .cannotComplete }
             supported = nil
-            let spoken = await axWorkers.readAttributes(of: [applicationElement], attributes: [.preferredLanguage]).first?.value?.values[.preferredLanguage]?.text
-            language = spoken.flatMap { spoken in spoken.isEmpty ? nil : Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) } ?? language
+            switch await axWorkers.readAttributes(of: [applicationElement], attributes: [.preferredLanguage])[0] {
+            case .success(let read):
+                language = read.values[.preferredLanguage]?.text.flatMap { spoken in spoken.isEmpty ? nil : Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) } ?? language
+            case .failure(let failure) where failure.reason.isAbsent: ()
+            case .failure(let failure): send(.failure(AutomationError(failure)))
+            }
         case (_, _): ()
         }
         registrationReady = ready
@@ -208,9 +212,13 @@ extension ApplicationSession {
         let session = observer?[case: \.success]
         let tracking: ObservationMode = steps > 0 ? .active : mode
         let target = applicationElement
-        let read: AXAttributeBatch? =
-            tracking == .active && supported == nil && session != nil ? await axWorkers.readAttributes(of: [target], attributes: Array(processedSessionNotifications.keys)).first?.value : nil
-        supported = read.flatMap { read in read.answer == .success ? Set(processedSessionNotifications.filter { attribute, _ in read.values[attribute]?.bool == true }.values) : nil } ?? supported
+        let read: Result<AXAttributeBatch, WindowServerError>? =
+            tracking == .active && supported == nil && session != nil ? await axWorkers.readAttributes(of: [target], attributes: Array(processedSessionNotifications.keys))[0] : nil
+        switch read {
+        case .failure(let failure)? where !failure.reason.isAbsent: send(.failure(AutomationError(failure)))
+        case .success?, .failure?, nil: ()
+        }
+        supported = read?[case: \.success].map { read in Set(processedSessionNotifications.filter { attribute, _ in read.values[attribute]?.bool == true }.values) } ?? supported
         let wanted: Set<NSAccessibility.Notification> =
             switch tracking {
             case .active:
@@ -392,7 +400,7 @@ extension ApplicationSession {
                     case .failure(let error): throw error
                     }
                 reconciliation.deferredNotifications = deferred
-                (again ? { _ = self.updates.continuation.yield() } : nil)?()
+                _ = again ? updates.continuation.yield() : nil
                 let stalled = pending.map { age in asked.map { elapsed in elapsed < age } ?? true || state.running?.status.is(\.unresponsive) == true } ?? false
                 let usage: Result<ResourceUsage.Interval, Errno>? =
                     stalled
@@ -454,24 +462,23 @@ extension ApplicationSession {
 
     private func isManuallyAccessibleSettable() async throws(AutomationError) -> Bool {
         let worker = try worker(for: applicationElement)
-        let read = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
-            try await worker.access(applicationElement) { target in target.isSettable(.manualAccessibility) }.get()
-        }
-        return switch read.answer {
-        case .success: read.settable
-        case .noValue, .attributeUnsupported: false
-        case let refused: throw applicationElement.failure(refused)
+        return try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+            try await worker.access(applicationElement) { [pid = instance.process.pid] target throws(WindowServerError) in
+                let status = target.isSettable(.manualAccessibility)
+                return try status.answer.answered(status.settable, process: pid) ?? false
+            }
         }
     }
 
     private func manuallyAccessible(_ enabled: Bool) async -> Result<Assistance, AutomationError> {
         switch Result(catching: { () throws(AutomationError) in try worker(for: applicationElement) }) {
         case .success(let worker):
-            switch await worker.access(applicationElement, { target in target.writeAttribute(.manualAccessibility, value: enabled as CFBoolean) }) {
-            case .success(.success), .success(.attributeUnsupported), .success(.notImplemented): .success(enabled ? .manual : .undecided)
+            switch await Result(catching: { () async throws(WindowServerError) in
+                try await worker.access(applicationElement) { target in target.writeAttribute(.manualAccessibility, value: enabled as CFBoolean) }
+            }) {
+            case .success(let answer) where answer == .success || answer.isAbsent: .success(enabled ? .manual : .undecided)
             case .success(let answer): .failure(AutomationError(answer, process: instance.process))
-            case .failed(let failure): .failure(AutomationError(failure))
-            case .unresponsive, .circuitOpen: .failure(AutomationError(.unanswered))
+            case .failure(let failure): .failure(AutomationError(failure))
             }
         case .failure(let failure): .failure(failure)
         }
@@ -487,8 +494,12 @@ extension ApplicationSession {
     }
 
     func shifted() async -> Bool {
-        let read = await axWorkers.readAttributes(of: [applicationElement], attributes: [.enhancedUserInterface, .manualAccessibility]).first?.value
-        let assisted: Bool? = read.flatMap { read in read.answer == .success ? read.values.values.contains { value in value.bool == true } : nil }
+        let read = await axWorkers.readAttributes(of: [applicationElement], attributes: [.enhancedUserInterface, .manualAccessibility])[0]
+        switch read {
+        case .failure(let failure) where !failure.reason.isAbsent: send(.failure(AutomationError(failure)))
+        case .success, .failure: ()
+        }
+        let assisted: Bool? = read[case: \.success].map { read in read.values.values.contains { value in value.bool == true } }
         let changed: Bool = assisted.map { assisted in assisted != (assistance == .manual) } ?? false
         assistance = assisted == true ? .manual : assistance
         return changed

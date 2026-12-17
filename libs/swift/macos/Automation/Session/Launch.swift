@@ -69,15 +69,17 @@ extension SessionRegistry {
                         }
                     }
                     let created = !before.contains(instance.process)
-                    let session = try await Result { () async throws(AutomationError) -> ApplicationSession in
+                    let attached = await Result { () async throws(AutomationError) -> ApplicationSession in
                         try AutomationError.checkCancellation()
                         let replacedOnDisk: Bool = !created && Result { () throws(ApplicationError) in try CodeSignature.runsInstalledCode(instance.process) }[case: \.success] == false
                         emit(.launched(instance: ApplicationIdentity(instance.process), identifier: installation.identifier, created: created, replacedOnDisk: replacedOnDisk))
                         return try await self.session(for: instance)
-                    }.mapError { failure in
-                        _ = (created && instance.isHidden ? instance : nil)?.application.unhide()
-                        return failure
-                    }.get()
+                    }
+                    switch (attached, created && instance.isHidden) {
+                    case (.failure, true): _ = instance.application.unhide()
+                    case (.success, _), (.failure, false): ()
+                    }
+                    let session = try attached.get()
                     await session.addOpenCommandDocuments(documents)
                     let unsettled: (state: InstanceState?, done: Bool) = (nil, false)
                     let states = chain(
@@ -100,22 +102,22 @@ extension SessionRegistry {
                         step = (element.state ?? step.state, element.done)
                     }.first(where: \.done)?.state
                     let requested: Bool? = await !activate && created ? session.reveal() : nil
-                    let unhiding: AutomationError.Reason? = requested.map { (requested: Bool) -> AutomationError.Reason in requested ? .readBack(.bool(true)) : .refused }
-                    let refusal: AutomationError.Reason? = await [unhiding].async.compacted().first { _ in await !instance.wait(for: \.isHidden, equals: false) }
+                    let refusal: AutomationError.Reason? =
+                        switch requested {
+                        case let requested?: await instance.wait(for: \.isHidden, equals: false) ? nil : requested ? .readBack(.bool(true)) : .refused
+                        case nil: nil
+                        }
                     switch (Task.isCancelled, refusal) {
                     case (true, _): throw .init(.cancelled)
                     case (false, let reason?): emit(.failed(failure: AutomationError(reason)))
                     case (false, nil): ()
                     }
-                    let activateTarget: (() async -> Void)? =
-                        activate && settled?.running != nil
-                        ? {
-                            switch await Result(catching: { () async throws(AutomationError) in try await session.activate() }) {
-                            case .success: ()
-                            case .failure(let failure): emit(.failed(failure: failure))
-                            }
-                        } : nil
-                    await activateTarget?()
+                    let activated: Result<ApplicationSession.ActivationState, AutomationError>? =
+                        await (activate && settled?.running != nil ? Result(catching: { () async throws(AutomationError) in try await session.activate() }) : nil)
+                    switch activated {
+                    case .failure(let failure)?: emit(.failed(failure: failure))
+                    case .success?, nil: ()
+                    }
                     let final: InstanceState? = await created || activate ? session.update() : settled
                     switch final != settled ? final : nil {
                     case let refreshed?: emit(.state(state: refreshed))
@@ -129,7 +131,10 @@ extension SessionRegistry {
                 switch held {
                 case nil: return try await start()
                 case let hold?:
-                    _ = hold.released.map { released in emit(.failed(failure: released)) }
+                    switch hold.released {
+                    case let released?: emit(.failed(failure: released))
+                    case nil: ()
+                    }
                     return try hold.value.get()
                 }
             }

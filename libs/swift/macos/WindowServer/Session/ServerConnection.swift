@@ -451,20 +451,6 @@ private final class ServerTransaction: Sendable {
     func snapshot() -> (operations: [WindowTransactionOperation], synchronous: Bool) { state.withLock { held in (held.operations, held.synchronous) } }
 }
 
-private struct WindowServerEvents: AsyncSequence, Sendable {
-    struct Iterator: AsyncIteratorProtocol {
-        var arrivals: AsyncStream<Result<WindowServerEvent, WindowServerError>>.Iterator
-
-        mutating func next() async throws(WindowServerError) -> WindowServerEvent? { try await next(isolation: #isolation) }
-
-        mutating func next(isolation actor: isolated (any Actor)?) async throws(WindowServerError) -> WindowServerEvent? { try (await arrivals.next(isolation: actor))?.get() }
-    }
-
-    let arrivals: AsyncStream<Result<WindowServerEvent, WindowServerError>>
-
-    func makeAsyncIterator() -> Iterator { Iterator(arrivals: arrivals.makeAsyncIterator()) }
-}
-
 public final class ServerConnection: Sendable {
     // --- [STATE]
 
@@ -583,7 +569,7 @@ public final class ServerConnection: Sendable {
             continuation.onTermination = { [weak self] _ in self?.eventThread.runLoop.perform { [weak self] in self?.state.withLock { held in held.subscribers.removeValue(forKey: id) }?.stop() } }
             return stream
         }
-        return WindowServerEvents(arrivals: stream)
+        return ResultStream(stream)
     }
 
     private func observe(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) {

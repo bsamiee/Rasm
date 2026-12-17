@@ -203,7 +203,7 @@ package struct AXElementRead: Sendable {
     package let handles: [AXUIElement]
 }
 
-struct AXElementFacts: Sendable {
+package struct AXElementFacts: Sendable {
     let actions: [NSAccessibility.Action]
     let descriptions: [NSAccessibility.Action: String]
     let window: CGWindowID?
@@ -226,7 +226,8 @@ package struct AXAttributeBatch: Sendable {
         var projected: AttributeValue? {
             switch self {
             case .value(let value): value
-            case .refused(.noValue), .refused(.attributeUnsupported), .unanswered, .malformed: nil
+            case .refused(let answer) where answer.isAbsent: nil
+            case .unanswered, .malformed: nil
             case .refused(let answer): .refused(error: .known(answer))
             }
         }
@@ -239,6 +240,7 @@ package struct AXAttributeBatch: Sendable {
 
     package let answer: AXError
     package let slots: [Slot]
+    package let handles: [AXUIElement]
 
     package var values: [NSAccessibility.Attribute: AttributeValue] {
         Dictionary(slots.compactMap { slot in slot.observation.projected.map { value in (slot.attribute, value) } }) { first, _ in first }
@@ -299,6 +301,23 @@ extension [NSAccessibility.Attribute: AttributeValue] {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+extension AXError {
+    package var isAbsent: Bool {
+        switch self {
+        case .noValue, .attributeUnsupported, .parameterizedAttributeUnsupported, .actionUnsupported, .notImplemented: true
+        default: false
+        }
+    }
+
+    package func answered<Value>(_ value: Value?, process: pid_t?, call: AccessibilityCall = .read) throws(WindowServerError) -> Value? {
+        switch self {
+        case .success: value
+        case let absent where absent.isAbsent: nil
+        case let refused: throw WindowServerError(refused, process: process, call: call)
+        }
+    }
+}
 
 func written<Value, Status>(_ initial: Value, by call: (inout Value) -> Status) -> (Status, Value) {
     var value = initial
@@ -366,7 +385,7 @@ extension AXUIElement {
             let first = slice(requested)
             return switch first.answer {
             case .success: first
-            case .noValue, .attributeUnsupported: (first.answer, [])
+            case let absent where absent.isAbsent: (first.answer, [])
             case .illegalArgument:
                 switch valueCount(attribute) {
                 case (.success, let count) where requested.lowerBound >= count: (.success, [])
@@ -384,7 +403,7 @@ extension AXUIElement {
         case 0:
             return switch valueCount(attribute) {
             case (.success, let count): (.success, [], count > 0)
-            case (.noValue, _), (.attributeUnsupported, _): (.success, [], false)
+            case (let absent, _) where absent.isAbsent: (.success, [], false)
             case (let refused, _): (refused, [], false)
             }
         default:
@@ -397,7 +416,7 @@ extension AXUIElement {
         }
     }
 
-    package func attributeBatch(_ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> AccessibilityElement.ID? = { _ in nil }) -> AXAttributeBatch {
+    package func attributeBatch(_ requested: [NSAccessibility.Attribute]) -> AXAttributeBatch {
         let unique = Array(OrderedSet(requested))
         let copy = { (attributes: [NSAccessibility.Attribute]) -> (answer: AXError, raw: CFArray?) in
             attributes.isEmpty
@@ -420,25 +439,33 @@ extension AXUIElement {
                 return (narrowed.answer, supported, narrowed.raw)
             } ?? (initial.answer, unique, initial.raw)
         let returned: [AnyObject] = resolved.answer == .success ? (resolved.raw as? [AnyObject]) ?? [] : []
+        let handles = OrderedSet([self] + returned.flatMap(Self.referenced(in:)))
         let observations = Dictionary(
             uniqueKeysWithValues: resolved.fetched.enumerated().map { index, attribute in
                 let observation: AXAttributeBatch.Observation =
                     switch (resolved.answer, returned.indices.contains(index) ? returned[index] : nil) {
-                    case (.success, let raw?): AttributeValue.observe(raw, interning: intern)
+                    case (.success, let raw?): AttributeValue.observe(raw) { element in handles.firstIndex(of: element).map(AccessibilityElement.ID.init(rawValue:)) }
                     case (.success, nil), (.cannotComplete, _): .unanswered
                     case (let refused, _): .refused(refused)
                     }
                 return (attribute, observation)
             })
         return AXAttributeBatch(
-            answer: resolved.answer, slots: unique.map { attribute in AXAttributeBatch.Slot(attribute: attribute, observation: observations[attribute] ?? .refused(.attributeUnsupported)) })
+            answer: resolved.answer, slots: unique.map { attribute in AXAttributeBatch.Slot(attribute: attribute, observation: observations[attribute] ?? .refused(.attributeUnsupported)) },
+            handles: handles.elements)
     }
 
-    package func attributes(
-        _ requested: [NSAccessibility.Attribute], interning intern: (AXUIElement) -> AccessibilityElement.ID? = { _ in nil }
-    ) -> (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue]) {
-        let batch = attributeBatch(requested, interning: intern)
-        return (batch.answer, batch.values)
+    package static func referenced(in value: CFTypeRef) -> [AXUIElement] {
+        switch CFGetTypeID(value) {
+        case typeID: [unsafe unsafeDowncast(value, to: AXUIElement.self)]
+        case CFArrayGetTypeID(): ((value as? [AnyObject]) ?? []).flatMap(referenced(in:))
+        case CFDictionaryGetTypeID(): ((value as? [String: AnyObject]) ?? [:]).values.flatMap(referenced(in:))
+        default: []
+        }
+    }
+
+    package func element(at point: CGPoint) -> (answer: AXError, element: AXUIElement?) {
+        written(nil) { found in unsafe AXUIElementCopyElementAtPosition(self, Float(point.x), Float(point.y), &found) }
     }
 
     package func valueCount(_ attribute: NSAccessibility.Attribute) -> (answer: AXError, count: Int) {
@@ -483,7 +510,7 @@ extension AXUIElement {
 
     package var role: NSAccessibility.Role? { value(.role).value?.text.map(NSAccessibility.Role.init(rawValue:)) }
 
-    package var frame: CGRect? { attributes([.position, .size]).values.frame }
+    package var frame: CGRect? { attributeBatch([.position, .size]).values.frame }
 
     // --- [WRITES]
 
@@ -511,7 +538,7 @@ extension AXUIElement {
     // --- [SNAPSHOTS]
 
     package var diagnosticName: String {
-        let values = attributes([.roleDescription, .role, .title, .description, .attributedDescription]).values
+        let values = attributeBatch([.roleDescription, .role, .title, .description, .attributedDescription]).values
         let role = values[.roleDescription]?.text.flatMap { text in text.isEmpty ? nil : text } ?? values[.role]?.text ?? NSAccessibility.Role.unknown.rawValue
         let label = [values[.title], values[.description], values[.attributedDescription]].lazy.compactMap { value in value?.text }.first { text in !text.isEmpty }
         return label.map { label in "\(role) \(String(reflecting: label))" } ?? role
@@ -522,17 +549,11 @@ extension AXUIElement {
     private static let valueEditableRoles: Set<NSAccessibility.Role> = [.textField, .textArea, .comboBox, .slider, .dateField, .timeField, .dateTimeAreaRole, .incrementor, .colorWell]
     private static let contentEditableRoles: Set<NSAccessibility.Role> = [.group, .webAreaRole, .unknown]
 
-    package func element(
-        _ id: AccessibilityElement.ID, requesting request: AXElementRequest = .standard, interning intern: (AXUIElement) -> AccessibilityElement.ID
-    ) -> (answer: AXError, element: AccessibilityElement) {
-        let (answer, read, _) = element(id, requesting: request, known: nil, interning: intern)
-        return (answer, read)
-    }
-
-    func element(
-        _ id: AccessibilityElement.ID, requesting request: AXElementRequest = .standard, known: AXElementFacts? = nil, interning intern: (AXUIElement) -> AccessibilityElement.ID
-    ) -> (answer: AXError, element: AccessibilityElement, facts: AXElementFacts?) {
-        let read = attributeBatch(request.attributes, interning: intern)
+    package func snapshot(
+        requesting request: AXElementRequest = .standard, known: AXElementFacts? = nil
+    ) -> (answer: AXError, element: AccessibilityElement, handles: [AXUIElement], facts: AXElementFacts?) {
+        let id = AccessibilityElement.ID(rawValue: 0)
+        let read = attributeBatch(request.attributes)
         let values = read.values
         let role = values[.role]?.text.map(NSAccessibility.Role.init(rawValue:))
         let subrole = values[.subrole]?.text.map(NSAccessibility.Subrole.init(rawValue:))
@@ -566,7 +587,8 @@ extension AXUIElement {
             read.answer,
             AccessibilityElement(
                 id: id, values: values, actions: performable.actions, window: window.window, descriptions: described,
-                settable: writable.flatMap { writable in writable.answer == .success ? writable.settable : nil }, rows: rows.flatMap { rows in rows.answer == .success ? rows.count : nil }), facts
+                settable: writable.flatMap { writable in writable.answer == .success ? writable.settable : nil }, rows: rows.flatMap { rows in rows.answer == .success ? rows.count : nil }),
+            read.handles, facts
         )
     }
 }

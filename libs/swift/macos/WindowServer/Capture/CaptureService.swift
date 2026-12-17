@@ -1,5 +1,5 @@
 internal import CasePathsCore
-internal import Concurrency
+package import Concurrency
 package import CoreGraphics
 @unsafe @preconcurrency package import CoreImage
 internal import CoreImage.CIFilterBuiltins
@@ -200,20 +200,6 @@ package struct StreamedWindowFrame: Sendable {
     }
 }
 
-package struct WindowFrames: AsyncSequence, Sendable {
-    package struct Iterator: AsyncIteratorProtocol {
-        fileprivate var arrivals: AsyncStream<Result<StreamedWindowFrame, WindowServerError>>.Iterator
-
-        package mutating func next() async throws(WindowServerError) -> StreamedWindowFrame? { try await next(isolation: nil) }
-
-        package mutating func next(isolation actor: isolated (any Actor)?) async throws(WindowServerError) -> StreamedWindowFrame? { try (await arrivals.next(isolation: actor))?.get() }
-    }
-
-    fileprivate let arrivals: AsyncStream<Result<StreamedWindowFrame, WindowServerError>>
-
-    package func makeAsyncIterator() -> Iterator { Iterator(arrivals: arrivals.makeAsyncIterator()) }
-}
-
 extension WindowServerError.Reason {
     package var canRetryBackingStore: Bool {
         switch self {
@@ -395,7 +381,7 @@ private final class StreamOutput: NSObject, SCStreamOutput, SCStreamDelegate, Se
     private let sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?
     private let output = AsyncStream<Result<StreamedWindowFrame, WindowServerError>>.makeStream(bufferingPolicy: .bufferingNewest(1))
 
-    var frames: WindowFrames { WindowFrames(arrivals: output.stream) }
+    var frames: ResultStream<StreamedWindowFrame, WindowServerError> { ResultStream(output.stream) }
 
     init(scope: StreamedWindowFrame.Scope, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)?) {
         receiver = StreamedWindowFrame.Receiver(scope: scope)
@@ -589,7 +575,7 @@ package struct CaptureService: Sendable {
 
     package func streamWindow<Value: Sendable>(
         _ windowID: CGWindowID, configuration configured: SCStreamConfiguration? = nil, sound: (@Sendable (CMSampleBuffer, SCStreamOutputType) -> Void)? = nil,
-        consume: (WindowFrames) async throws(WindowServerError) -> Value
+        consume: (ResultStream<StreamedWindowFrame, WindowServerError>) async throws(WindowServerError) -> Value
     ) async throws(WindowServerError) -> Value {
         let content = try await Shot.shareable()
         let window: SCWindow =

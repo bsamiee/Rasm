@@ -147,7 +147,7 @@ struct WindowServerSession: Sendable {
             case let allowance?: try proceeds(worker.bounded(application, within: allowance)) ? focused() : nil
             case nil: try focused()
             }
-        }.get()
+        }
     }
 
     private func revealWindow(_ windowID: CGWindowID, of pid: pid_t) async throws(WindowServerError) {
@@ -232,7 +232,7 @@ struct WindowServerSession: Sendable {
                         }
                     }
                     return Dictionary(rows) { first, _ in first }
-                }.get()
+                }
             }) {
             case .success(let batch): reads = batch
             case .failure(let error):
