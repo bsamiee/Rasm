@@ -69,7 +69,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
                     InspectionKey = Some(Eto.Forms.Keys.D),
                     Drafted = Some<Func<Option<ArchState>, IO<Unit>>>(held => HideSelected(doc, held)),
                 })).Map(unit),
-            new Rasm.RhinoCommon.Display.Conduits.Conduit { Looks = Some(s_looks) }.Enable(new Redraw.AllViews(Deferred: true)),
+            new ViewConduit { Looks = Some(s_looks) }.Enable(new Redraw.AllViews(Deferred: true)),
         ],
         Toolbars = new RuiFile {
             Containers = [new ToolbarContainer(s_title, IterableNE.create(new ToolbarTab(new ToolbarDefinition(s_title, [

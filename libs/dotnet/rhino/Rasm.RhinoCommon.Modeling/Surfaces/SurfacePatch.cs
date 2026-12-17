@@ -38,21 +38,21 @@ public closed record BlendCenter {
     public sealed record Oriented(Point3d Point, Vector3d Normal) : BlendCenter;
 }
 
-public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
+public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
 
     // --- [CASES]
 
-    public sealed record Planar : Patch;
+    public sealed record Planar : SurfacePatch;
 
-    public sealed record Edges : Patch;
+    public sealed record Edges : SurfacePatch;
 
-    public sealed record Network : Patch {
+    public sealed record Network : SurfacePatch {
         public NetworkContinuity Continuity { get; init; } = NetworkContinuity.Curvature;
         public Option<NetworkCrossing> Crossing { get; init; }
         public Option<double> Interior { get; init; }
     }
 
-    public sealed record Fitted : Patch {
+    public sealed record Fitted : SurfacePatch {
         public (int U, int V) Spans { get; init; } = (10, 10);
         public bool Trim { get; init; } = true;
         public bool Tangent { get; init; }
@@ -62,7 +62,7 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
         public Seq<IsoStatus> FixedSides { get; init; }
     }
 
-    public sealed record Variational : Patch {
+    public sealed record Variational : SurfacePatch {
         public Map<int, Continuity> EdgeContinuity { get; init; }
         public Seq<(Curve Curve, Continuity Continuity)> Inner { get; init; }
         public Seq<Point3d> Points { get; init; }
@@ -79,7 +79,7 @@ public closed record Patch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
         public bool PreserveEdges { get; init; }
     }
 
-    public sealed record Blend : Patch {
+    public sealed record Blend : SurfacePatch {
         public int Spans { get; init; } = 1;
         public BlendContinuity Continuity { get; init; } = BlendContinuity.Tangency;
         public BlendCenter Center { get; init; } = new BlendCenter.Automatic();

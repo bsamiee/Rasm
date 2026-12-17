@@ -553,7 +553,7 @@ auto handle_mouse_down(Overlay& overlay, CRhinoDoc& document, const CRhinoViewpo
             case rhino_input_kind_choose:
                 return press();
             case rhino_input_kind_hold:
-                return part.threshold > 0.0 ? press() : axis ? solve() : away() ? enter() : document.InGet() != nullptr ? solve() : drag();
+                return magic_enum::enum_flags_test(part.flags, rhino_part_flags_transverse) ? press() : axis ? solve() : away() ? enter() : document.InGet() != nullptr ? solve() : drag();
             case rhino_input_kind_enclose:
             case rhino_input_kind_carry:
                 return drag();
@@ -584,7 +584,8 @@ auto handle_mouse_move(Overlay& overlay, std::optional<Part>& hovered, const CRh
         const auto* viewport = mouse.Viewport();
         const auto frame = viewport && mouse.Document() && list && list->current(held.defined) ? list->evaluation(viewport->RuntimeSerialNumber()) : std::nullopt;
         const ON_2dVector travel = ON_2dPoint{mouse.MousePositionDP()} - held.down.screen;
-        const auto threshold = frame.transform([&](const scene::Evaluation& view) { return list->rows->parts[held.part.part].threshold * view.dpi; }).value_or(0.0);
+        const bool transverse = frame && magic_enum::enum_flags_test(list->rows->parts[held.part.part].flags, rhino_part_flags_transverse);
+        const double threshold = frame.transform([](const scene::Evaluation& view) { return RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol * view.dpi; }).value_or(0.0);
         const auto begin = [&]() -> std::optional<Solving> {
             const rhino_part& row = list->rows->parts[held.part.part];
             const ON_Xform model = frame->screen * frame->placements[held.part.part].frame.sized;
@@ -602,7 +603,7 @@ auto handle_mouse_move(Overlay& overlay, std::optional<Part>& hovered, const CRh
             });
             return chosen ? std::optional{std::move(*chosen)} : std::nullopt;
         };
-        return threshold > 0.0 && travel.Length() >= threshold ? begin() : std::nullopt;
+        return transverse && travel.Length() > threshold ? begin() : std::nullopt;
     };
     std::ranges::for_each(held_as<Pressing>(overlay.gesture).and_then(directed), [&](Solving& held) { overlay.gesture = std::move(held); });
     return overlay.gesture.visit<std::optional<Hover>>(values::Overloaded{

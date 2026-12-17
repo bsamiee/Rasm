@@ -68,7 +68,8 @@ typedef enum rhino_operation_kind : uint32_t {
     rhino_operation_kind_sine,
     rhino_operation_kind_arctangent,
     rhino_operation_kind_screen,
-    rhino_operation_kind_proximity
+    rhino_operation_kind_proximity,
+    rhino_operation_kind_taken
 } rhino_operation_kind;
 
 typedef enum __attribute__((flag_enum)) rhino_component_flags : uint32_t {
@@ -245,7 +246,12 @@ typedef enum __attribute__((flag_enum)) rhino_path_flags : uint32_t { rhino_path
 
 typedef enum rhino_frame_kind : uint32_t { rhino_frame_kind_model, rhino_frame_kind_sized, rhino_frame_kind_facing } rhino_frame_kind;
 
-typedef enum __attribute__((flag_enum)) rhino_part_flags : uint32_t { rhino_part_flags_none = 0U, rhino_part_flags_disabled = 1U << 0U, rhino_part_flags_menu = 1U << 1U } rhino_part_flags;
+typedef enum __attribute__((flag_enum)) rhino_part_flags : uint32_t {
+    rhino_part_flags_none = 0U,
+    rhino_part_flags_disabled = 1U << 0U,
+    rhino_part_flags_menu = 1U << 1U,
+    rhino_part_flags_transverse = 1U << 2U
+} rhino_part_flags;
 
 typedef enum __attribute__((flag_enum)) rhino_presence_flags : uint32_t {
     rhino_presence_flags_none = 0U,
@@ -313,7 +319,7 @@ typedef struct rhino_operation {
     uint32_t component;
     uint32_t axis;
     rhino_operation_kind kind;
-    uint32_t reserved;
+    uint32_t second;
 } rhino_operation;
 
 typedef struct rhino_scalar {
@@ -750,7 +756,6 @@ typedef struct rhino_part {
     rhino_range scroll;
     rhino_range secondary;
     rhino_range click;
-    double threshold;
     uint32_t negative_y;
     uint32_t positive_y;
     uint32_t group;

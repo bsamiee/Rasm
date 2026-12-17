@@ -1,10 +1,11 @@
 using System.Globalization;
-using Arches.Profiles;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing.Quantities;
+using Rasm.UI.Interfaces;
+using Rasm.UI.Styling;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -36,60 +37,63 @@ internal static class ArchMotion {
 
     // --- [CHANGES]
 
-    public static Widget Echo(ArchState before, ArchState after) {
-        Arch a = before.Arch;
-        Arch b = after.Arch;
-        if (a == b)
-            return Widget.Empty;
+    public static TimingCurve Leaving { get; } = new TimingCurve.Eased(NodaTime.Duration.FromMilliseconds(1150d), Easing.Validated(0.5d, 0d, 0.75d, 0d).ThrowIfFail());
 
+    public static Widget Echo(ArchState before, ArchState after)
+        => Changes(before, after).Find(row => after.Relatives.IsNone && row.When(before, after))
+            .Map(row => Echoed(before, after, row.Name, row.Value, row.At)).IfNone(Widget.Empty);
+
+    private static Seq<(Func<ArchState, ArchState, bool> When, string Name, Func<ArchState, Readout> Value, Func<ArchState, Point3d> At)> Changes(
+        ArchState before, ArchState after) {
+        static Point3d Top(ArchState state) => state.Arch.Top;
         static Point3d Edge(ArchState state) => state.Arch.Section.Map(section => state.Arch.At(section.Outer(1d, section.Ring.KeyProjection))).IfNone(state.Arch.Top);
         static Point3d End(ArchState state) => state.Arch.Stood[^1].Span.End;
         static Point3d Back(ArchState state) => state.Arch.Deep(state.Depth) * state.Arch.Span.End;
         static Point3d Arm(ArchState state) => state.Arch.Span.At(0.95d);
-        Widget Change(string name, Func<ArchState, Readout> value, Func<ArchState, Point3d>? at = null) {
-            Point3d from = at?.Invoke(before) ?? a.Top;
-            Point3d to = at?.Invoke(after) ?? b.Top;
-            Readout lead = Readout.Of($"{name}   {value(before)}   →   ");
-            Readout result = new(value(after).Runs.Map(static run => run with { Weight = Font.FontWeight.Semibold, Accent = 1d }));
-            WidgetPart anchor = WidgetPart.Anchored(to);
-            Scalar longEnough = from.DistanceTo(to) >= 7d * new Scalar.PointAt(anchor);
-            return anchor + Note(to, lead + result)
-                + (Line(new Primitive.Path(a.Contour.Map(static point => (ScalarPoint)point)), s_trace) with { Shown = Some(longEnough) })
-                + (Line(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active) with { Shown = Some(longEnough) })
-                + (Line(new Primitive.Path(from), s_ink with { Extent = Some<Scalar>(7d) }) with { Shown = Some(longEnough) });
-        }
+        static bool Apart(double from, double to) => double.Abs(from - to) > RhinoMath.ZeroTolerance;
+        bool left = before.Arch.Span.Start.DistanceTo(after.Arch.Span.Start) > before.Arch.Span.End.DistanceTo(after.Arch.Span.End);
+        Point3d origin = before.Arch.Span.Frame.Origin;
+        return [
+            (static (a, b) => a.Arch.Wall != b.Arch.Wall, "Opening", static state => state.Arch.Wall.IsSome ? "Cut" : "Uncut", Back),
+            (static (a, b) => Apart(a.Span, b.Span), "Span", static state => Readout.Length(state.Span), state => left ? state.Arch.Span.Start : state.Arch.Span.End),
+            (static (a, b) => (a.Arch.Span.Frame.XAxis - b.Arch.Span.Frame.XAxis).Length > RhinoMath.SqrtEpsilon, "Turn", static state => Angle(state.Heading), Arm),
+            (static (a, b) => Apart(a.Arch.Span.Frame.Origin.DistanceTo(b.Arch.Span.Frame.Origin), 0d), "Move",
+                state => Readout.Length(origin.DistanceTo(state.Arch.Span.Frame.Origin)), static state => state.Arch.Span.Frame.Origin),
+            (static (a, b) => a.Tilt != b.Tilt, "Tilt", static state => Angle(state.Tilt), Top),
+            (static (a, b) => a.Type != b.Type, "Profile", static state => Readout.Of($"{state.Type.Title}  {Readout.Length(state.Rise)}"), Top),
+            (static (a, b) => a.Lobes != b.Lobes, "Lobes", static state => state.Lobes.ToString(CultureInfo.CurrentCulture), Top),
+            (static (a, b) => a.Crown != b.Crown, "Crown", static state => Item.Named(unit, state.Crown).Name, Top),
+            (static (a, b) => a.Rise != b.Rise, "Rise", static state => Readout.Length(state.Rise), Top),
+            (static (a, b) => a.Arch.Stilt != b.Arch.Stilt, "Stilt", static state => Readout.Length(state.Arch.Stilt),
+                static state => state.Arch.Facing.PointAt(-state.Span / 2d, 0d)),
+            (static (a, b) => a.Ring != b.Ring, "Ring", static state => state.Arch.Ring.IsNone ? "Line" : Readout.Length(state.Ring), Edge),
+            (static (a, b) => a.Stone.Foot != b.Stone.Foot, "Foot", static state => Readout.Length(state.Stone.Foot),
+                static state => state.Arch.Facing.PointAt(state.Span / 2d + state.Stone.Foot, 0d)),
+            (static (a, b) => a.Bays != b.Bays, "Bays", static state => state.Bays.ToString(CultureInfo.CurrentCulture), End),
+            (static (a, b) => a.Pier != b.Pier, "Pier", static state => Readout.Length(state.Pier), End),
+            (static (a, b) => a.Depth != b.Depth, "Depth", static state => Readout.Length(state.Depth), Back),
+            (static (a, b) => a.Stone.LeftJamb != b.Stone.LeftJamb, "Splay", static state => Angle(state.Stone.LeftJamb),
+                static state => state.Arch.Deep(state.Depth) * state.Arch.Span.Start),
+            (static (a, b) => a.Stone.RightJamb != b.Stone.RightJamb, "Splay", static state => Angle(state.Stone.RightJamb), Back),
+            (static (a, b) => a.Stone.Slope != b.Stone.Slope, "Abutment", static state => Angle(state.Stone.Slope), Arm),
+            (static (a, b) => a.Stone.Keystone != b.Stone.Keystone || a.Stone.KeyProjection != b.Stone.KeyProjection, "Keystone",
+                static state => state.Stone.Keystone ? Readout.Length(state.Stone.KeyProjection) : "Off", Edge),
+            (static (a, b) => a.Stone.KeyWidth != b.Stone.KeyWidth, "Key width", static state => string.Create(CultureInfo.CurrentCulture, $"{state.Stone.KeyWidth:0.##} ×"), Edge),
+            (static (a, b) => a.Stone.Count != b.Stone.Count, "Stones", static state => state.Stone.Count.ToString(CultureInfo.CurrentCulture), Edge),
+            (static (a, b) => a.Stone.Joint != b.Stone.Joint, "Joint", static state => Readout.Length(state.Stone.Joint), Edge),
+        ];
+    }
 
-        bool left = a.Span.Start.DistanceTo(b.Span.Start) > a.Span.End.DistanceTo(b.Span.End);
-        return (before.Stone, after.Stone) switch {
-            _ when a.Wall != b.Wall => Change("Opening", static s => s.Arch.Wall.IsSome ? "Cut" : "Uncut", Back),
-            _ when double.Abs(before.Span - after.Span) > RhinoMath.ZeroTolerance
-                => Change("Span", static s => Readout.Length(s.Span), s => left ? s.Arch.Span.Start : s.Arch.Span.End),
-            _ when (a.Span.Frame.XAxis - b.Span.Frame.XAxis).Length > RhinoMath.SqrtEpsilon => Change("Turn", static s => Angle(s.Heading), Arm),
-            _ when a.Span.Frame.Origin.DistanceTo(b.Span.Frame.Origin) > RhinoMath.ZeroTolerance =>
-                Change("Move", s => Readout.Length(a.Span.Frame.Origin.DistanceTo(s.Arch.Span.Frame.Origin)), static s => s.Arch.Span.Frame.Origin),
-            _ when before.Tilt != after.Tilt => Change("Tilt", static s => Angle(s.Tilt)),
-            _ when before.Type != after.Type => Change("Profile", static s => Readout.Of($"{s.Type.Title}  {Readout.Length(s.Rise)}")),
-            _ when before.Lobes != after.Lobes => Change("Lobes", static s => s.Lobes.ToString(CultureInfo.CurrentCulture)),
-            _ when before.Crown != after.Crown => Change("Crown", static s => s.Crown == ArchCrown.Pointed ? "Pointed" : "Round"),
-            _ when before.Rise != after.Rise => Change("Rise", static s => Readout.Length(s.Rise)),
-            _ when a.Stilt != b.Stilt => Change("Stilt", static s => Readout.Length(s.Arch.Stilt), static s => s.Arch.Facing.PointAt(-s.Span / 2d, 0d)),
-            _ when before.Ring != after.Ring => Change("Ring", static s => s.Arch.Ring.IsNone ? "Line" : Readout.Length(s.Ring), Edge),
-            (var old, var next) when old.Foot != next.Foot
-                => Change("Foot", static s => Readout.Length(s.Stone.Foot), static s => s.Arch.Facing.PointAt(s.Span / 2d + s.Stone.Foot, 0d)),
-            _ when before.Bays != after.Bays => Change("Bays", static s => s.Bays.ToString(CultureInfo.CurrentCulture), End),
-            _ when before.Pier != after.Pier => Change("Pier", static s => Readout.Length(s.Pier), End),
-            _ when before.Depth != after.Depth => Change("Depth", static s => Readout.Length(s.Depth), Back),
-            (var old, var next) when old.LeftJamb != next.LeftJamb => Change("Splay", static s => Angle(s.Stone.LeftJamb), static s => s.Arch.Deep(s.Depth) * s.Arch.Span.Start),
-            (var old, var next) when old.RightJamb != next.RightJamb => Change("Splay", static s => Angle(s.Stone.RightJamb), Back),
-            (var old, var next) when old.Slope != next.Slope => Change("Abutment", static s => Angle(s.Stone.Slope), Arm),
-            (var old, var next) when old.Keystone != next.Keystone || old.KeyProjection != next.KeyProjection =>
-                Change("Keystone", static s => s.Stone.Keystone ? Readout.Length(s.Stone.KeyProjection) : "Off", Edge),
-            (var old, var next) when old.KeyWidth != next.KeyWidth
-                => Change("Key width", static s => string.Create(CultureInfo.CurrentCulture, $"{s.Stone.KeyWidth:0.##} ×"), Edge),
-            (var old, var next) when old.Count != next.Count => Change("Stones", static s => s.Stone.Count.ToString(CultureInfo.CurrentCulture), Edge),
-            (var old, var next) when old.Joint != next.Joint => Change("Joint", static s => Readout.Length(s.Stone.Joint), Edge),
-            _ => Widget.Empty,
-        };
+    private static Widget Echoed(ArchState before, ArchState after, string name, Func<ArchState, Readout> value, Func<ArchState, Point3d> at) {
+        (Point3d from, Point3d to) = (at(before), at(after));
+        WidgetPart anchor = WidgetPart.Anchored(to);
+        Scalar apart = from.DistanceTo(to) >= 7d * new Scalar.PointAt(anchor);
+        return anchor
+            + Note(to, Readout.Of($"{name}   {value(before)}   →   ")
+                + new Readout(value(after).Runs.Map(static run => run with { Weight = Font.FontWeight.Semibold, Accent = 1d }).Strict()))
+            + (Line(new Primitive.Path(before.Arch.Contour.Map(static point => (ScalarPoint)point)), s_trace) with { Shown = Some(apart) })
+            + (Line(new Primitive.Path(from, to) { End = DimensionStyle.ArrowType.SolidTriangle }, s_active) with { Shown = Some(apart) })
+            + (Line(new Primitive.Path(from), s_ink with { Extent = Some<Scalar>(7d) }) with { Shown = Some(apart) });
     }
 
     // --- [GROUND]

@@ -38,10 +38,10 @@ constexpr auto since = Clock::time_point{std::chrono::seconds{10}};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr auto literal = [](double value) { return rhino_operation{.constant = value, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = rhino_operation_kind_constant, .reserved = 0U}; };
+constexpr auto literal = [](double value) { return rhino_operation{.constant = value, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = rhino_operation_kind_constant, .second = 0U}; };
 
-constexpr auto opcode = [](rhino_operation_kind kind, std::uint32_t component = 0U, std::uint32_t axis = 0U) {
-    return rhino_operation{.constant = 0.0, .ordinate = 0.0, .component = component, .axis = axis, .kind = kind, .reserved = 0U};
+constexpr auto opcode = [](rhino_operation_kind kind, std::uint32_t component = 0U, std::uint32_t axis = 0U, std::uint32_t second = 0U) {
+    return rhino_operation{.constant = 0.0, .ordinate = 0.0, .component = component, .axis = axis, .kind = kind, .second = second};
 };
 
 constexpr auto scalar = [](std::uint32_t count) { return rhino_scalar{.constant = 0.0, .program = {.first = 0U, .count = count}}; };
@@ -328,6 +328,60 @@ TEST_CASE("A drag retains its authored rows and press-time values across live re
     CHECK_THAT(evaluate(Reader{list, evaluation, 0U}, program), Catch::Matchers::WithinAbs(21.0, 0.0));
     const auto source = GENERATE(Source::current, Source::initial);
     CHECK_THAT(evaluate(press.at(source), program), Catch::Matchers::WithinAbs(4.0 * 2.0, 0.0));
+}
+
+TEST_CASE("A place whose first anchor leaves the view takes the second, and one that fits both keeps the first", "[rhino][evaluation]") {
+    const auto [first, second, expected] = GENERATE(table<double, double, bool>({{130.0, 20.0, true}, {80.0, 20.0, false}, {130.0, -40.0, false}}));
+    CAPTURE(first, second);
+    Rows rows{};
+    rows.parts.resize(3U);
+    rows.styles.resize(1U);
+    rows.operations = {opcode(rhino_operation_kind_taken, 0U, 0U, 1U)};
+    rows.parts[2].shown = scalar(1U);
+    rows.scale = 1.0;
+    auto prepared = prepare_list_parts(std::move(rows));
+    REQUIRE(prepared.has_value());
+    List list{values::Registration{rhino_display_callbacks{}}, {}, {}, std::make_shared<const Rows>(std::move(*prepared))};
+    Evaluation& evaluation = evaluation_for(list, 0U);
+    evaluation.revision = 1U;
+    View view{};
+    view.device = ON_Xform::IdentityTransformation;
+    view.port = ON_4iRect{0, 0, 100, 100};
+    evaluation.placements[0].frame.origin = ON_3dPoint{first, 50.0, 0.0};
+    evaluation.placements[1].frame.origin = ON_3dPoint{second, 50.0, 0.0};
+    evaluation.placements[0].frame.ahead = true;
+    evaluation.placements[1].frame.ahead = true;
+    take(list, evaluation, view);
+    CHECK((evaluate(Reader{list, evaluation, 2U}, scalar(1U)) > 0.5) == expected);
+}
+
+TEST_CASE("A camera moving slowly across the border and back changes the taken place once", "[rhino][evaluation]") {
+    Rows rows{};
+    rows.parts.resize(3U);
+    rows.styles.resize(1U);
+    rows.operations = {opcode(rhino_operation_kind_taken, 0U, 0U, 1U)};
+    rows.parts[2].shown = scalar(1U);
+    rows.scale = 1.0;
+    auto prepared = prepare_list_parts(std::move(rows));
+    REQUIRE(prepared.has_value());
+    List list{values::Registration{rhino_display_callbacks{}}, {}, {}, std::make_shared<const Rows>(std::move(*prepared))};
+    Evaluation& evaluation = evaluation_for(list, 0U);
+    evaluation.revision = 1U;
+    View view{};
+    view.device = ON_Xform::IdentityTransformation;
+    view.port = ON_4iRect{0, 0, 100, 100};
+    evaluation.placements[0].frame.ahead = true;
+    evaluation.placements[1].frame.ahead = true;
+    const auto shifts = std::views::indices(102) | std::views::transform([](int step) { return step <= 60 ? 0.25 * step : 15.0 - (0.25 * (step - 60)); });
+    const auto taken = shifts | std::views::transform([&](double shift) {
+        evaluation.placements[0].frame.origin = ON_3dPoint{90.0 + shift, 50.0, 0.0};
+        evaluation.placements[1].frame.origin = ON_3dPoint{10.0 + shift, 50.0, 0.0};
+        take(list, evaluation, view);
+        return evaluate(Reader{list, evaluation, 2U}, scalar(1U)) > 0.5;
+    }) | std::ranges::to<std::vector>();
+    CHECK_FALSE(taken.front());
+    CHECK(taken.back());
+    CHECK(std::ranges::count(taken | std::views::adjacent_transform<2>(std::not_equal_to{}), true) == 1);
 }
 
 }

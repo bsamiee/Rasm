@@ -132,7 +132,6 @@ public closed record Primitive {
 
         public Ruler Near(double reach, double length, double strength) => this with { Proximity = (reach, length, strength) };
 
-        public bool Snaps { get; init; }
         public Option<Bound> SnapTo { get; init; }
         public bool AlignedLabels { get; init; }
         public bool Labeled { get; init; } = true;

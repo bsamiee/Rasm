@@ -325,7 +325,8 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             }),
             CullDegenerate => Counted(static mesh => mesh.Faces.CullDegenerateFaces()),
             CullDuplicates => Step.Write<Mesh>(static mesh => IO.lift(() => Optional(mesh.Faces.ExtractDuplicateFaces()).Iter(static extracted => extracted.Dispose()))),
-            DeleteFaces delete => Step.At<Mesh>(ComponentIndexType.MeshFace, toSeq(delete.Faces.Distinct()), (mesh, held) => mesh.Faces.DeleteFaces(held, delete.Compact) == held.Count),
+            DeleteFaces delete
+                => Step.At<Mesh>(ComponentIndexType.MeshFace, toSeq(delete.Faces.Distinct()), (mesh, held) => mesh.Faces.DeleteFaces(held, delete.Compact) == held.Count),
             KeepFaces keep => Step.Then<Mesh>(mesh => IO.lift(() => mesh.Within(ComponentIndexType.MeshFace, keep.Faces))
                 .Bind(held => Calls.Of(() => Mesh.CreateFromFilteredFaceList(mesh, Mask(mesh.Faces.Count, held))))),
             MergeFaces merge => Step.At<Mesh>(ComponentIndexType.MeshTopologyEdge, [merge.Edge], static (mesh, held) => held.ForAll(mesh.Faces.MergeAdjacentFaces)),
@@ -406,7 +407,6 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
 
     // --- [NATIVE]
 
-    // The pinned public RhinoCommon method routes vertex indices to edge unwelding.
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "RHC_RhinoUnWeldMeshVertexes")]
     private static extern bool UnweldOnWindows([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, nint mesh, int count, int[] vertices, bool modifyNormals);
 

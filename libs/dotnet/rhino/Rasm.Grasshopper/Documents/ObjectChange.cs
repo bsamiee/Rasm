@@ -18,7 +18,7 @@ namespace Rasm.Grasshopper.Documents;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum Isolation { None = 0, Pins = 1, Inputs = 1 << 1, Outputs = 1 << 2 }
+public enum IsolatedWires { None = 0, Pins = 1, Inputs = 1 << 1, Outputs = 1 << 2 }
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -33,7 +33,7 @@ public closed record ObjectChange {
 
     public sealed record Toggled : ObjectChange;
 
-    public sealed record Isolated(Isolation Connections) : ObjectChange;
+    public sealed record Isolated(IsolatedWires Connections) : ObjectChange;
 
     public sealed record Coloured(Option<Colour> Value) : ObjectChange;
 
@@ -106,7 +106,8 @@ public closed record ObjectChange {
             Toggled => ignore(methods.ToggleDisplayObjects([.. objects], actions)),
             Isolated { Connections: var links } => Isolate(methods, objects, links, actions),
             Coloured { Value: var colour } => ignore(methods.SetColourOverrideObjects([.. objects], colour.ValueUnsafe(), actions)),
-            Grouped { Name: var name, Colour: var colour } => Conversions.Required(methods.GroupObjects([.. objects], name, colour.ToNullable(), actions), subject: name).Map(static _ => unit),
+            Grouped { Name: var name, Colour: var colour }
+                => Conversions.Required(methods.GroupObjects([.. objects], name, colour.ToNullable(), actions), subject: name).Map(static _ => unit),
             Clustered => methods.CanCreateCluster(objects, out string whyNot)
                 ? Conversions.Required(methods.ClusterObjects([.. objects], actions), subject: objects).Map(static _ => unit)
                 : Fault.Of(RhinoReason.Declined, whyNot),
@@ -127,20 +128,25 @@ public closed record ObjectChange {
                     new ExpressionEnabledAction(parameter)))),
             Pinned { Pin: var id, Index: var index } => Conversions.Cast<IPin>(document.Objects.Find(id), id).Bind(pin => Each(member =>
                 member is IPinCushion cushion && Pins.CanBeAttachedTo(pin, member)
-                    ? Fault.Unless(Pins.Pin(pin, member, index.IfNone(cushion.Pins.AboveCount), actions) || Pins.BothAgree(pin, member), RhinoReason.Declined, (member.InstanceId, id))
+                    ? Fault.Unless(Pins.Pin(pin, member, index.IfNone(cushion.Pins.AboveCount), actions) || Pins.BothAgree(pin, member),
+                        RhinoReason.Declined, (member.InstanceId, id))
                     : Fault.Of(RhinoReason.Mismatched, (member.InstanceId, id)))),
             Unpinned { Pin: var id } => Conversions.Cast<IPin>(document.Objects.Find(id), id).Bind(pin => Each(member =>
-                Pins.BothAgree(pin, member) ? Fault.Unless(Pins.Unpin(pin, actions), RhinoReason.Declined, (member.InstanceId, id)) : Fault.Of(RhinoReason.Mismatched, (member.InstanceId, id)))),
-            Stored stored => Each(member => Record(() => stored.Write(member.CustomValues), new GestureAction(new CustomValueAction(member, stored.Key, stored.Response), stored.Gesture))),
+                Pins.BothAgree(pin, member)
+                    ? Fault.Unless(Pins.Unpin(pin, actions), RhinoReason.Declined, (member.InstanceId, id))
+                    : Fault.Of(RhinoReason.Mismatched, (member.InstanceId, id)))),
+            Stored stored => Each(member => Record(() => stored.Write(member.CustomValues),
+                new GestureAction(new CustomValueAction(member, stored.Key, stored.Response), stored.Gesture))),
             Set set => set.Binding.Bind(binding => Each(member => binding.Owner.IsInstanceOfType(member)
                 ? Record(() => binding.Assign(member), new PropertyAction(member, binding.Property.Name, set.Response, set.AutoExtend))
                 : Fault.Of(RhinoReason.Mismatched, (member.InstanceId, binding.Owner)))),
         };
     }
 
-    private static Unit Isolate(DocumentMethods methods, Seq<IDocumentObject> objects, Isolation links, ActionList actions) {
+    private static Unit Isolate(DocumentMethods methods, Seq<IDocumentObject> objects, IsolatedWires links, ActionList actions) {
         System.Collections.Generic.HashSet<Guid> omit = [.. objects.Map(static member => member.InstanceId)];
-        return objects.Iter(member => methods.IsolateObject(member, links.HasFlag(Isolation.Pins), links.HasFlag(Isolation.Inputs), links.HasFlag(Isolation.Outputs), omit, actions));
+        return objects.Iter(member => methods.IsolateObject(
+            member, links.HasFlag(IsolatedWires.Pins), links.HasFlag(IsolatedWires.Inputs), links.HasFlag(IsolatedWires.Outputs), omit, actions));
     }
 }
 

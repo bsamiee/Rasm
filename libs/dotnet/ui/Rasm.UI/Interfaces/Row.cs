@@ -413,6 +413,7 @@ public closed record Arrangement {
 
     public sealed record List : Arrangement {
         public Sizing Height { get; init; } = Sizing.Content;
+        public Sizing RowHeight { get; init; } = Sizing.Content;
         public bool Compact { get; init; }
         public bool ScrollChosenIntoView { get; init; }
         public bool ExpandSelection { get; init; }

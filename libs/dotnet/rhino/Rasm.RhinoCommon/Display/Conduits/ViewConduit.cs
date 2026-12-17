@@ -21,7 +21,7 @@ public closed record ConduitBinding {
 
 public sealed record ConduitLighting(DisplayPipelineAttributes.LightingSchema Scheme, Seq<Light> Lights);
 
-public sealed record Conduit(params Seq<ConduitChannel> Channels) {
+public sealed record ViewConduit(params Seq<ConduitChannel> Channels) {
     public ConduitBinding Binding { get; init; } = new ConduitBinding.Everywhere();
     public ObjectScope Scope { get; init; } = new();
     public ActiveSpace Space { get; init; } = ActiveSpace.None;
@@ -31,7 +31,7 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
     public Option<Interval> Depth { get; init; }
     public Option<Atom<Seq<ObjectLook>>> Looks { get; init; }
 
-    private Conduit Plain => this with { Lighting = None, Clipping = [], Depth = None };
+    private ViewConduit Plain => this with { Lighting = None, Clipping = [], Depth = None };
 
     // --- [ENABLE]
 
@@ -144,14 +144,14 @@ public sealed record Conduit(params Seq<ConduitChannel> Channels) {
         => IO.lift(() => (Looks: looks.Value.Filter(static look => !look.Effects.IsEmpty).Strict(), Ports: ports.Value))
             .Bind(held => Attached(held.Ports, held.Looks.IsEmpty ? [] : [(None, Plain, held.Looks)]));
 
-    private IO<Seq<rhino_handle>> Attached(Seq<Guid> ports, Seq<(Option<ShownWidget> List, Conduit Settings, Seq<ObjectLook> Looks)> hosts)
+    private IO<Seq<rhino_handle>> Attached(Seq<Guid> ports, Seq<(Option<ShownWidget> List, ViewConduit Settings, Seq<ObjectLook> Looks)> hosts)
         => (hosts.IsEmpty || (Binding is ConduitBinding.Bound && ports.IsEmpty), Native.Available) switch {
             (true, _) => IO.pure(Seq<rhino_handle>()),
             (false, true) => hosts.MapM(host => Attached(host.List, host.Settings, host.Looks, ports)),
-            (false, false) => IO.fail<Seq<rhino_handle>>(Fault.Of(RhinoReason.Unavailable, nameof(Conduit))),
+            (false, false) => IO.fail<Seq<rhino_handle>>(Fault.Of(RhinoReason.Unavailable, nameof(ViewConduit))),
         };
 
-    private static unsafe IO<rhino_handle> Attached(Option<ShownWidget> list, Conduit settings, Seq<ObjectLook> looks, Seq<Guid> ports)
+    private static unsafe IO<rhino_handle> Attached(Option<ShownWidget> list, ViewConduit settings, Seq<ObjectLook> looks, Seq<Guid> ports)
         => Native.Acquire((settings.Binding, ports), (session, attached) => ObjectLook.Rows(looks, rows => {
             (uint document, bool exclusive) = settings.Binding switch {
                 ConduitBinding.Everywhere => (0u, false),

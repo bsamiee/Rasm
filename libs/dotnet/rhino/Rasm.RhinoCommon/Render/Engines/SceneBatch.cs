@@ -70,10 +70,10 @@ public sealed record SceneInstance(Guid MeshId, uint MaterialId, Transform Trans
 
 public sealed record SceneAncestor(Guid ReferenceId, Guid DefinitionId, Option<ObjectAttributes> ReferenceAttributes, Transform Transform);
 
-/// <summary>An environment as seen by the change queue. The original instance ID resolves the content and the render hash detects edits to it.</summary>
 public readonly record struct SceneEnvironment(Guid Id, uint RenderHash);
 
-public sealed record SceneGround(bool Enabled, double Altitude, bool IsShadowOnly, bool ShowUnderside, Option<uint> MaterialId, Vector2d TextureScale, Vector2d TextureOffset, double TextureRotation);
+public sealed record SceneGround(
+    bool Enabled, double Altitude, bool IsShadowOnly, bool ShowUnderside, Option<uint> MaterialId, Vector2d TextureScale, Vector2d TextureOffset, double TextureRotation);
 
 public sealed record SceneSkylight(bool Enabled, bool UsesCustomEnvironment, double ShadowIntensity);
 

@@ -309,12 +309,16 @@ internal sealed record Track(WidgetPart Grip, Motion Motion, ComponentRow Row, S
     public Readout Reading(Readout value, Readout follows) {
         Scalar refused = Refused;
         Scalar caughtValue = Caught * (1d - refused);
-        Readout heading = new(value.Runs.Map(run =>
-            (run is ReadoutRun.Value { Of: Scalar.Read { Of: var bound } } && bound.Key == Motion.By.Key) || (run is ReadoutRun.Field field && field.Of.Key == Motion.By.Key)
-                ? run with { Refused = refused.Max(run.Refused), Accent = caughtValue.Max(run.Accent) } : run));
-        Readout limits = Passed.Fold(new Readout(), (held, end) => held + new Readout(
-            new ReadoutRun.Text($"\n{end.Limit.Refusal.Map(static error => error.Message).IfNone("Outside the allowed range")}") { Accent = 1d },
-            new ReadoutRun.Text("\nLimit  "), new ReadoutRun.Value(end.Limit.At * Side, Row.Format)).Shown(end.When));
+        Readout heading = new(value.Runs.Map(run => run switch {
+            ReadoutRun.Value { Of: Scalar.Read { Of.Key: var key } } => key == Motion.By.Key,
+            ReadoutRun.Field { Of.Key: var key } => key == Motion.By.Key,
+            ReadoutRun.Text or ReadoutRun.Value or ReadoutRun.Displacement => false,
+        }
+            ? run with { Refused = refused.Max(run.Refused), Accent = caughtValue.Max(run.Accent) }
+            : run));
+        Readout limits = Passed.Fold(new Readout(), (held, end) => held + (new Readout(end.Limit.Refusal
+                .Map(static error => (ReadoutRun)new ReadoutRun.Text($"\n{error.Message}") { Accent = 1d }).ToSeq())
+            + new Readout(new ReadoutRun.Text("\nLimit  "), new ReadoutRun.Value(end.Limit.At * Side, Row.Format))).Shown(end.When));
         Seq<Landmark> named = toSeq(Landmarks.Filter(static mark => mark.Name.Length > 0).DistinctBy(static mark => mark.At));
         Readout caught = named.Fold(new Readout(), (held, mark) => held + ((Readout)$"\n{mark.Title}").Shown(Stands(mark)));
         return heading + limits + (caught + follows.Shown(1d - named.Fold((Scalar)0d, (any, mark) => any.Max(Stands(mark))))).Shown(1d - refused);

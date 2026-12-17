@@ -35,6 +35,8 @@ public closed record Scalar {
 
     public sealed record Seen(WidgetPart Of) : Scalar;
 
+    public sealed record Taken(WidgetPart First, WidgetPart Second) : Scalar;
+
     public sealed record Applied : Scalar {
         internal Applied(rhino_operation_kind operation, Scalar left, Scalar right) => (Operation, Left, Right) = (operation, left, right);
 
@@ -115,7 +117,7 @@ public closed record Scalar {
             rhino_operation_kind.sine => left * double.Sin(right),
             rhino_operation_kind.arctangent => double.Atan2(left, right),
             rhino_operation_kind.constant or rhino_operation_kind.component or rhino_operation_kind.initial or rhino_operation_kind.requested
-                or rhino_operation_kind.screen or rhino_operation_kind.placed or rhino_operation_kind.point_at or rhino_operation_kind.proximity
+                or rhino_operation_kind.screen or rhino_operation_kind.placed or rhino_operation_kind.point_at or rhino_operation_kind.proximity or rhino_operation_kind.taken
                     or rhino_operation_kind.state or rhino_operation_kind.seen or rhino_operation_kind.modifier
                 or rhino_operation_kind.point_size => None,
         };
@@ -169,6 +171,7 @@ public closed record Scalar {
             State { Of: var part } => toSeq(WidgetStyleState.Items).Filter(state => scope.In(part, state))
                 .Fold(0d, static (held, state) => double.Max(held, (double)state.Lowered)),
             Seen { Of: var part } => scope.Seen(part),
+            Taken { First: var first, Second: var second } => scope.Taken(first, second),
             Applied { Operation: var operation, Left: var left, Right: var right } => Evaluated(operation, left.Value(scope), right.Value(scope)).IfNone(double.NaN),
             Uniform { Kind: rhino_operation_kind.point_size } => scope.PointSize,
             Uniform { Modifiers: var modifiers } => scope.Held.HasFlag(modifiers) ? 1d : 0d,
@@ -220,6 +223,8 @@ public sealed record ScalarScope(Func<Bound, int, double> Component, Func<Widget
     public Func<WidgetPart, double> PointAt { get; init; } = static _ => 0d;
 
     public Func<WidgetPart, double> Seen { get; init; } = static _ => 1d;
+
+    public Func<WidgetPart, WidgetPart, double> Taken { get; init; } = static (_, _) => 0d;
 
     internal static ScalarScope Still { get; } = Resting(static (_, _) => false, KeyModifiers.None, 1d);
 

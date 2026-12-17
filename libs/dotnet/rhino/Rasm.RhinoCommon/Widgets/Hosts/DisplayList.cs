@@ -256,6 +256,8 @@ internal sealed unsafe class DisplayList {
             Scalar.PointAt { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.point_at, component = Index(part) }),
             Scalar.State { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.state, component = Index(part) }),
             Scalar.Seen { Of: var part } => _operations.Add(new rhino_operation { kind = rhino_operation_kind.seen, component = Index(part) }),
+            Scalar.Taken { First: var first, Second: var second } =>
+                _operations.Add(new rhino_operation { kind = rhino_operation_kind.taken, component = Index(first), second = Index(second) }),
             Scalar.Applied { Operation: var operation, Left: var left, Right: var right } => Emitted(Emit(left), Emit(right), operation),
             Scalar.Uniform { Kind: var kind, Modifiers: var modifiers } => _operations.Add(new rhino_operation { kind = kind, component = Scalar.Masked(modifiers) }),
         };
@@ -332,7 +334,8 @@ internal sealed unsafe class DisplayList {
         rhino_presence_flags stated, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
         _parts.Add(toSeq(_laid), laid => Lowered(laid, environment, image) with {
             flags = (laid.Part.Enabled ? rhino_part_flags.none : rhino_part_flags.disabled)
-                | (!widget.Menus.IsEmpty && laid.Part.Role == WidgetRole.Tile ? rhino_part_flags.menu : rhino_part_flags.none),
+                | (!widget.Menus.IsEmpty && laid.Part.Role == WidgetRole.Tile ? rhino_part_flags.menu : rhino_part_flags.none)
+                | (laid.Part.Input is PartInput.Hold { Transverse.IsSome: true } ? rhino_part_flags.transverse : rhino_part_flags.none),
         });
         (rhino_style Shown, rhino_style Alternate)[] styles = [.. _requests.Values.Select(request => Style(request, environment))];
         _styles.Add(System.Array.ConvertAll(styles, static style => style.Shown));
@@ -436,7 +439,7 @@ internal sealed unsafe class DisplayList {
             ReadoutRun.Displacement => new rhino_readout_run { kind = rhino_readout_kind.displacement },
         }) with {
             unless = Lowered(1d - run.When),
-            size = Lowered(run.Size),
+            size = run.Size.Map(Lowered).IfNone(default(rhino_scalar)),
             accent = Lowered(run.Accent),
             refused = run is ReadoutRun.Field { Of.Refused.IsSome: true } ? s_whole : Lowered(run.Refused),
             font = Indexed(run.Weight, weight => Lettered(style with { Weight = weight }, environment)),
@@ -452,7 +455,7 @@ internal sealed unsafe class DisplayList {
     // --- [PARTS]
 
     private rhino_part Lowered((WidgetPart Part, uint Style, uint Readout, uint Label, uint Candidate) laid, StyleEnvironment environment, Func<DisplayImage, rhino_handle> image) {
-        Option<(WidgetPart NegativeY, WidgetPart PositiveY, double Threshold)> transverse = laid.Part.Input is PartInput.Hold hold ? hold.Transverse : None;
+        Option<(WidgetPart NegativeY, WidgetPart PositiveY)> transverse = laid.Part.Input is PartInput.Hold hold ? hold.Transverse : None;
         return Framed(laid.Part.Frame) with {
             shown = laid.Part.Shown.Map(Lowered).IfNone(s_whole),
             repeat = laid.Part.Repeat.Map(held => Lowered(held.Count)).IfNone(s_whole),
@@ -467,7 +470,6 @@ internal sealed unsafe class DisplayList {
             scroll = Indexed(laid.Part.Scroll | laid.Part.Step | laid.Part.Input.Held, First),
             secondary = Indexed(laid.Part.Secondary, Edited),
             click = Indexed(laid.Part.Click, Edited),
-            threshold = transverse.Map(static path => path.Threshold).IfNone(0d),
             negative_y = transverse.Map(path => Index(path.NegativeY)).IfNone(0u),
             positive_y = transverse.Map(path => Index(path.PositiveY)).IfNone(0u),
             group = Index(laid.Part.Group.IfNone(laid.Part)),
@@ -770,7 +772,7 @@ internal sealed unsafe class DisplayList {
                 | (ruler.Cells ? rhino_ruler_flags.cells : rhino_ruler_flags.none)
                 | (ruler.Labeled ? rhino_ruler_flags.labels : rhino_ruler_flags.none)
                 | (ruler.AlignedLabels ? rhino_ruler_flags.aligned_labels : rhino_ruler_flags.none)
-                | (ruler.Snaps || ruler.SnapTo.IsSome ? rhino_ruler_flags.snaps : rhino_ruler_flags.none)
+                | (ruler.SnapTo.IsSome ? rhino_ruler_flags.snaps : rhino_ruler_flags.none)
                 | (ruler.Ends ? rhino_ruler_flags.none : rhino_ruler_flags.open),
         };
     }

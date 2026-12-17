@@ -144,6 +144,7 @@ struct Rows {
     std::vector<std::uint32_t> rulers{};
     std::vector<std::uint32_t> ranked{};
     std::vector<std::uint32_t> sighted{};
+    std::vector<std::array<std::uint32_t, 2>> places{};
     std::vector<Part_facts> facts;
     Refresh_rows defined{};
     Refresh_rows valued{};

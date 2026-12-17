@@ -192,7 +192,12 @@ constexpr std::array steps{
     Step{.kind = rhino_operation_kind_sine, .operand = Operand::binary, .run = &fold<[](double left, double right) static noexcept { return left * std::sin(right); }>},
     Step{.kind = rhino_operation_kind_arctangent, .operand = Operand::binary, .run = &fold<[](double left, double right) static noexcept { return std::atan2(left, right); }>},
     Step{.kind = rhino_operation_kind_screen, .operand = Operand::leaf, .run = &push<screen_axis>},
-    Step{.kind = rhino_operation_kind_proximity, .operand = Operand::placed, .run = &push<proximity>}
+    Step{.kind = rhino_operation_kind_proximity, .operand = Operand::placed, .run = &push<proximity>},
+    Step{
+        .kind = rhino_operation_kind_taken,
+        .operand = Operand::part,
+        .run = &push<[](const Reader& reader, const rhino_operation& operation) static noexcept { return reader.evaluation().placements[operation.component].second ? 1.0 : 0.0; }>
+    }
 };
 static_assert(indexed(steps, &Step::kind));
 
@@ -718,16 +723,34 @@ auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::tim
     });
 }
 
+auto take(const List_snapshot& list, Evaluation& evaluation, const View& view) -> void {
+    const auto fits = [&](std::uint32_t part) {
+        const Part_frame& frame = evaluation.placements[part].frame;
+        const ON_3dPoint at = view.device * frame.origin;
+        const auto within = [](double value, int from, int to) static { return value >= std::min(from, to) && value <= std::max(from, to); };
+        return frame.ahead && within(at.x, view.port.left, view.port.right) && within(at.y, view.port.top, view.port.bottom);
+    };
+    std::ranges::for_each(list.rows->places, [&](const std::array<std::uint32_t, 2>& place) {
+        const auto [first, second] = place;
+        bool& held = evaluation.placements[first].second;
+        const bool flips = held ? !fits(second) && fits(first) : !fits(first) && fits(second);
+        evaluation.revision += flips ? 1U : 0U;
+        held = held != flips;
+    });
+}
+
 auto sight(const List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void {
     const Rows& rows = *list.rows;
     const Frame& frame = *evaluation.frame;
     const std::uint64_t revision = evaluation.revision;
-    const bool due = !evaluation.complete && std::exchange(evaluation.sighted, frame.serial) != frame.serial;
+    const bool fresh = std::exchange(evaluation.sighted, frame.serial) != frame.serial;
+    const bool due = fresh && !evaluation.complete;
     std::ranges::for_each(std::span{rows.sighted}.first(due ? rows.sighted.size() : 0UZ), [&](std::uint32_t part) {
         Placement& placement = evaluation.placements[part];
         const bool seen = viewport::seen(pipeline, placement.frame.origin);
         evaluation.revision += std::exchange(placement.seen, seen) == seen ? 0U : 1U;
     });
+    std::ranges::for_each(std::span{&frame.view, 1U}.first(fresh ? 1UZ : 0UZ), [&](const View& view) { take(list, evaluation, view); });
     std::ranges::for_each(std::span{&rows.sighting, 1U}.first(evaluation.revision != revision ? 1UZ : 0UZ), [&](const Refresh_rows& step) { resolve(list, evaluation, frame.view, step, frame.at); });
 }
 

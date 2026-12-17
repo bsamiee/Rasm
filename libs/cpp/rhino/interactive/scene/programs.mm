@@ -38,6 +38,7 @@ struct Reads {
     std::flat_set<std::uint32_t> parts;
     std::flat_set<std::uint32_t> components;
     std::flat_set<std::uint32_t> sighted;
+    std::flat_set<std::array<std::uint32_t, 2>> places;
     bool measures;
 };
 
@@ -54,7 +55,8 @@ auto operand_in(const Rows& rows, const rhino_operation& operation) -> std::expe
     return values::require(std::to_underlying(operation.kind) < magic_enum::enum_count<rhino_operation_kind>(), values::Rhino_error::invalid).and_then([&] {
         const Operand operand = operand_of(operation.kind);
         const bool parted = operand == Operand::placed || operand == Operand::part;
-        const bool named = parted ? operation.component < rows.parts.size() : operand != Operand::component || operation.component < rows.components.size();
+        const bool second = operation.kind != rhino_operation_kind_taken || operation.second < rows.parts.size();
+        const bool named = parted ? operation.component < rows.parts.size() && second : operand != Operand::component || operation.component < rows.components.size();
         return values::require((operand != Operand::placed && operation.kind != rhino_operation_kind_screen) || operation.axis < coordinates, values::Rhino_error::invalid)
             .and_then([named] { return values::require(named, values::Rhino_error::out_of_range); })
             .transform([operand] { return operand; });
@@ -102,6 +104,7 @@ auto reads_in(const Rows& rows, const auto&... nodes) -> Reads {
     std::vector<std::uint32_t> parts;
     std::vector<std::uint32_t> components;
     std::vector<std::uint32_t> sighted;
+    std::vector<std::array<std::uint32_t, 2>> places;
     bool measures = false;
     const auto named = [](std::span<const rhino_operation> program, auto test) static { return program | std::views::filter(test) | std::views::transform(&rhino_operation::component); };
     const auto operand = [](Operand held) static { return [held](const rhino_operation& operation) { return operand_of(operation.kind) == held; }; };
@@ -111,6 +114,9 @@ auto reads_in(const Rows& rows, const auto&... nodes) -> Reads {
                                parts.append_range(named(program, operand(Operand::placed)));
                                components.append_range(named(program, operand(Operand::component)));
                                sighted.append_range(named(program, kind(rhino_operation_kind_seen)));
+                               places.append_range(program | std::views::filter(kind(rhino_operation_kind_taken)) | std::views::transform([](const rhino_operation& operation) static {
+                                   return std::array{operation.component, operation.second};
+                               }));
                                measures = measures || std::ranges::any_of(program, kind(rhino_operation_kind_proximity)) || std::ranges::any_of(program, kind(rhino_operation_kind_point_at))
                                           || std::ranges::any_of(program, kind(rhino_operation_kind_screen));
                            }};
@@ -119,6 +125,7 @@ auto reads_in(const Rows& rows, const auto&... nodes) -> Reads {
         .parts = std::flat_set<std::uint32_t>{std::move(parts)},
         .components = std::flat_set<std::uint32_t>{std::move(components)},
         .sighted = std::flat_set<std::uint32_t>{std::move(sighted)},
+        .places = std::flat_set<std::array<std::uint32_t, 2>>{std::move(places)},
         .measures = measures
     };
 }
@@ -260,7 +267,7 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
         walk(rows.primitives[primitive]);
         return programmed != 0U;
     };
-    const auto sights = [presences](std::uint32_t part) { return !presences[part].sighted.empty(); };
+    const auto sights = [presences](std::uint32_t part) { return !presences[part].sighted.empty() || !presences[part].places.empty(); };
     const auto every = indices_of(rows.parts) | std::ranges::to<std::vector>();
     const bool crowding = std::ranges::any_of(every, [&](std::uint32_t part) { return rows.parts[part].rank != 0U && sights(part); });
     const auto built = primitives_where(rows,
@@ -281,9 +288,12 @@ auto with_refreshes(Rows rows, std::span<const Reads> frames, std::span<const Re
     };
     rows.sighting = {
         .presences = every | std::views::filter([&](std::uint32_t part) { return sights(part) || (crowding && crowds(part)); }) | std::ranges::to<std::vector>(),
-        .primitives = varying | std::views::filter([&](std::uint32_t primitive) { return reading(rhino_operation_kind_seen, rows.primitives[primitive]); }) | std::ranges::to<std::vector>()
+        .primitives = varying | std::views::filter([&](std::uint32_t primitive) {
+            return reading(rhino_operation_kind_seen, rows.primitives[primitive]) || reading(rhino_operation_kind_taken, rows.primitives[primitive]);
+        }) | std::ranges::to<std::vector>()
     };
     rows.sighted = std::flat_set<std::uint32_t>{std::from_range, std::array{presences, drawings} | std::views::join | std::views::transform(&Reads::sighted) | std::views::join}.extract();
+    rows.places = std::flat_set<std::array<std::uint32_t, 2>>{std::from_range, std::array{presences, drawings} | std::views::join | std::views::transform(&Reads::places) | std::views::join}.extract();
     rows.ranked = every | std::views::filter([&rows](std::uint32_t part) { return rows.parts[part].rank != 0U; }) | std::ranges::to<std::vector>();
     rows.defined = {.frames = std::move(order), .presences = every, .primitives = built};
     rows.tracks_pointer = std::ranges::contains(rows.operations, rhino_operation_kind_proximity, &rhino_operation::kind) || std::ranges::any_of(rows.primitives, [](const Primitive& primitive) {
@@ -347,7 +357,7 @@ auto order_parts(Rows rows) -> std::expected<Rows, Refusal> {
     const std::vector<Reads> frames = each(frame_reads);
     const std::vector<Reads> presences = each(presence_reads);
     const std::vector<Reads> drawings = each(drawing_reads);
-    const auto sighting = std::ranges::find_if(frames, [](const Reads& frame) static { return !frame.sighted.empty(); });
+    const auto sighting = std::ranges::find_if(frames, [](const Reads& frame) static { return !frame.sighted.empty() || !frame.places.empty(); });
     return values::require(sighting == frames.end(), values::Rhino_error::invalid)
         .transform_error(refused_in(rhino_display_pool_parts, static_cast<std::uint32_t>(std::ranges::distance(frames.begin(), sighting))))
         .and_then([&] { return order_of(frames); })

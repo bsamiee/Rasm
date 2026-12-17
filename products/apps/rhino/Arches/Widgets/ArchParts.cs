@@ -23,7 +23,7 @@ internal static class ArchParts {
         => new(value, (bound, state) => placed(bound, state.Value.Arch, state).Map(static handle => handle.Gripped(static grip => grip with {
             Readout = grip.Readout.Map(readout => {
                 Scalar size = grip.In(WidgetStyleState.Pressed).Max(grip.In(WidgetStyleState.Faulted)).Choose(20d, 17.5d);
-                return new Readout(readout.Runs.Map(run => run is ReadoutRun.Value or ReadoutRun.Field ? run with { Size = size } : run));
+                return new Readout(readout.Runs.Map(run => run is ReadoutRun.Value or ReadoutRun.Field ? run with { Size = Some(size) } : run));
             }),
         }) with { Appearance = handle.Appearance with { Feedback = (GuideDrawing.Caught, GuideDrawing.Fault) } }));
 
@@ -266,17 +266,17 @@ internal static class ArchParts {
         Readout each = Readout.Of($"{Readout.Length(ArchGuides.Around(state.Value) / section.Ring.Count)} each");
         Seq<Handle> faces = toSeq(Range(0, section.Ring.Count)).Map(stone => {
             (int joint, int other) = stone < section.Ring.Count / 2d ? (stone + 1, stone) : (stone, stone + 1);
-            Option<(WidgetPart NegativeY, WidgetPart PositiveY, double Threshold)> transverse =
+            Option<(WidgetPart NegativeY, WidgetPart PositiveY)> transverse =
                 section.Middle == Some(stone) && sides is [var left, var right]
-                    ? Some((left.Grip, right.Grip, 5d))
-                    : (beds.Find(joint) | beds.Find(other)).Map(target => (target, target, 5d));
+                    ? Some((left.Grip, right.Grip))
+                    : (beds.Find(joint) | beds.Find(other)).Map(static target => (target, target));
             return Stone(state, arch, section, stone, transverse);
         }).Strict();
         return Handles.Together(joints.Map(row => row.Handle with { Follows = each }), GuideDrawing.Beds(arch, section).Styled(s_lit)) + sides + faces;
     });
 
     private static Handle Stone(WidgetState<ArchState> state, Arch arch, RingSection section, int stone,
-        Option<(WidgetPart NegativeY, WidgetPart PositiveY, double Threshold)> transverse) {
+        Option<(WidgetPart NegativeY, WidgetPart PositiveY)> transverse) {
         (Plane plane, double scale) = ArchGuides.StoneGuide(arch, section, stone);
         bool middle = section.Middle == Some(stone);
         bool foot = !middle && arch.Shape.Type.Focus.IsNone && (stone is 0 || stone == section.Ring.Count - 1);
@@ -423,7 +423,7 @@ internal static class ArchParts {
 
     public static WidgetDefinition<ArchState> Definition { get; } = Over(All) with {
         Commands = ArchMenu.Keys,
-        Echo = Some<(TimeProvider, TimeSpan, Func<ArchState, ArchState, Widget>)>((TimeProvider.System, TimeSpan.FromMilliseconds(1150d), ArchMotion.Echo)),
+        Echo = Some<(TimingCurve, Func<ArchState, ArchState, Widget>)>((ArchMotion.Leaving, ArchMotion.Echo)),
         Transforming = Some<Func<WidgetState<ArchState>, Transform, RhinoViewport, Widget>>(ArchMotion.Transforming),
     };
 

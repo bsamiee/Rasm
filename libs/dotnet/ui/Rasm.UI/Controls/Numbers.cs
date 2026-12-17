@@ -115,15 +115,11 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
             },
         }.Drawn(PlotPlane.Track.Unit(Along), Behind
             + (Filled ? [] : Seq(new Layers { Style = new(StyleRole.Track) }.Stretched(Along)))
-            + marks.Map(share => (View)new Mark(new Figure.Path([Along.With(Vector2.Zero, share), Along.With(Vector2.One, share)])) {
-                Style = new(StyleRole.Grid),
-            })
             + values.Filter(_ => !scale.Endless).Bind(shown => Spanned(scale, held.Choose(index => shown.At(index)))).ToSeq()
-            + neutral.Map(share => (View)new Mark(new Figure.Path([
-                Along.With(new Vector2(Band.From), share), Along.With(new Vector2(Band.To), share),
-            ])) {
-                Style = new(StyleRole.Needle),
-            }));
+            + (marks.Map(static share => (Share: share, Role: StyleRole.Grid)) + neutral.Map(static share => (Share: share, Role: StyleRole.Needle)))
+                .Map(mark => (View)new Mark(new Figure.Path([Along.With(new Vector2(Band.From), mark.Share), Along.With(new Vector2(Band.To), mark.Share)])) {
+                    Style = new(mark.Role),
+                }));
     }
 
     private Grid Scrubbed(Numbers<T> numbers, Scale scale, View entry) {
@@ -212,8 +208,8 @@ public sealed record Bar<T>(Bound<T> Value) : View.Component where T : notnull {
                 bool accept = commit && held.Confirmed == Some(text) && error.IsSome;
                 Option<string> pending = commit && !accept && error.IsSome ? Some(text) : None;
                 Option<Error> refused = accept ? None : error;
-                Edit<T> next = accept ? accepted : direct;
-                return session.SwapIO(_ => (refused, pending)).Bind(_ => pending.IsSome ? unitIO : Value.Edited(next));
+                Edit<T> next = accept ? accepted : pending.Bind(_ => error).Map(reason => new Edit<T>(EditPhase.Preview, _ => reason)).IfNone(direct);
+                return session.SwapIO(_ => (refused, pending)).Bind(_ => Value.Edited(next));
             });
         }
     }

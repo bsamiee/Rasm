@@ -128,11 +128,12 @@ public static class Contents {
         => (from top in source switch {
             ContentSource.Existing { Id: var id } => IO.lift(() => Conversions.Required(RenderContent.FromId(doc, id), subject: source)),
             ContentSource.Indexed { Index: var index } => IO.lift(() => Conversions.Required(Listed(doc, kinds).At(index), subject: (kinds, source))),
-            ContentSource.Named { Name: var name } => IO.lift(Fin<RenderContent> () => Listed(doc, kinds).Filter(content => string.Equals(content.Name, name, StringComparison.Ordinal)).Take(2) switch {
-                [var only] => only,
-                [] => Fault.Of(RhinoReason.Missing, (kinds, source)),
-                _ => Fault.Of(RhinoReason.Repeated, (kinds, source)),
-            }),
+            ContentSource.Named { Name: var name } => IO.lift(Fin<RenderContent> ()
+                => Listed(doc, kinds).Filter(content => string.Equals(content.Name, name, StringComparison.Ordinal)).Take(2) switch {
+                    [var only] => only,
+                    [] => Fault.Of(RhinoReason.Missing, (kinds, source)),
+                    _ => Fault.Of(RhinoReason.Repeated, (kinds, source)),
+                }),
             ContentSource.Type or ContentSource.Library or ContentSource.Xml or ContentSource.Copy or ContentSource.Instance or ContentSource.Basic or ContentSource.Physical
                 or ContentSource.Image or ContentSource.Raster or ContentSource.Environment or ContentSource.Sky =>
                     Scopes.Acquired(Create(doc, source), content => Discard(content, source is ContentSource.Xml)),
@@ -158,7 +159,8 @@ public static class Contents {
                 .Bracket(),
             ContentSource.Raster { Pixels: var pixels } => Made(source, name, () => RenderTexture.NewBitmapTexture(pixels, doc), IO.pure),
             ContentSource.Environment { Simulation: var simulation } => Made(source, name, () => RenderEnvironment.NewBasicEnvironment(simulation, doc), IO.pure),
-            ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity } => Made(source, name, () => RenderContentType.NewContentFromTypeId(ContentUuids.BasicEnvironmentType, doc), created =>
+            ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity }
+                => Made(source, name, () => RenderContentType.NewContentFromTypeId(ContentUuids.BasicEnvironmentType, doc), created =>
                 from environment in IO.lift(() => Conversions.Cast<RenderEnvironment>(created, source))
                 let slot = environment.TextureChildSlotName
                 from childed in Edit(created, RenderContent.ChangeContexts.Program, Child(new ContentSource.Type(ContentUuids.PhysicalSkyTextureType), slot))
@@ -172,10 +174,10 @@ public static class Contents {
 
     private static IO<Unit> Discard(RenderContent content, bool fromXml)
         => IO.lift(Fin<Unit> () => (content.TopLevel, content.DocumentOwner, fromXml) switch {
-                (true, null, true) when !Custom(content) => DiscardXml(content),
-                (true, null, _) => fun(content.Dispose)(),
-                _ => unit,
-            }).OnMainThread;
+            (true, null, true) when !Custom(content) => DiscardXml(content),
+            (true, null, _) => fun(content.Dispose)(),
+            _ => unit,
+        }).OnMainThread;
 
     private static unsafe Fin<Unit> DiscardXml(RenderContent content)
         => Native.Available
@@ -185,7 +187,6 @@ public static class Contents {
                 content.Dispose();
             })();
 
-    // RhinoCommon does not grant ownership of built-in XML temporaries on hosts without the SDK export.
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
     private static extern void SetXmlOwnership(RenderContent content, bool owned);
 
@@ -223,7 +224,8 @@ public static class Contents {
                (RenderMaterial material, ContentTarget.Ground) =>
                    Surrounded(doc, settings => use(() => settings.GroundPlane).Bind(ground => IO.lift(() => ground.MaterialInstanceId = material.Id)).Map(static _ => unit)),
                (RenderEnvironment environment, ContentTarget.Surroundings { Usage: var usage, Overrides: var overrides }) =>
-                   Surrounded(doc, settings => IO.lift(() => settings.SetRenderEnvironment(usage, environment)) >> IO.lift(() => settings.SetRenderEnvironmentOverride(usage, overrides))),
+                   Surrounded(doc, settings => IO.lift(() => settings.SetRenderEnvironment(usage, environment))
+                       >> IO.lift(() => settings.SetRenderEnvironmentOverride(usage, overrides))),
                (_, ContentTarget.Objects or ContentTarget.Layers or ContentTarget.Ground or ContentTarget.Surroundings) =>
                    IO.fail<Unit>(Fault.Of(RhinoReason.Mismatched, (content.GetType(), target))),
            }
@@ -237,7 +239,8 @@ public static class Contents {
 
     public static IO<Seq<Guid>> Purge(RhinoDoc doc, RenderContentKind kinds)
         => from before in Rows(doc, kinds)
-           from purged in Changing(doc, IO.lift(() => doc.Purge(s_tables.Filter(table => kinds.HasFlag(table.Kind)).Fold(PurgeFilter.None, static (filter, table) => filter | table.Purged), quiet: true)))
+           from purged in Changing(doc, IO.lift(() => doc.Purge(
+               s_tables.Filter(table => kinds.HasFlag(table.Kind)).Fold(PurgeFilter.None, static (filter, table) => filter | table.Purged), quiet: true)))
            from after in Rows(doc, kinds)
            let remaining = toHashSet(after.Map(static content => content.Id))
            select before.Map(static content => content.Id).Filter(id => !remaining.Contains(id)).Strict();

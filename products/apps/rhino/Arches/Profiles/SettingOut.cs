@@ -3,6 +3,7 @@ using Arches.Masonry;
 using MathNet.Numerics;
 using Rasm.Geometry;
 using Rasm.UI.Editing.Quantities;
+using SuperLinq;
 
 namespace Arches.Profiles;
 
@@ -154,29 +155,28 @@ internal static class SettingOut {
     // --- [LOCI]
 
     public static Seq<(double Rise, Complex Center)> Centers(ArchShape shape, Scale range) {
-        ArchType type = shape.Type;
         double rise = double.Abs(shape.Rise);
-        double half = -Strokes.Foot.Real;
-        int index = type == ArchType.Tudor || type.Family == ArchFamily.Ogee ? 1 : 0;
-        Complex Center(double at)
-            => type == ArchType.Catenary ? new Complex(0d, -at)
-                : type == ArchType.Parabolic ? Focus(at)
-                : type == ArchType.Elliptical ? Pin(at)
-                : type == ArchType.ReverseOgee ? new Complex(Strokes.Foot.Real / 2d, at / 2d)
-                : shape.Risen(at).Profile.Arcs[index].Center;
-        double low = type == ArchType.Elliptical && rise >= half ? half : type == ArchType.Tudor ? range.Low.At + 1e-5 : range.Low.At;
-        double high = type == ArchType.Elliptical && rise < half ? half : double.Min(range.High.At, double.Max(2d, rise + 1d));
-        return low < high && rise >= low && rise <= high && !shape.Profile.Foiled && type.Focus.IsNone
-            ?
-            toSeq(Generate.LinearSpaced(81, low, high).Append(rise).Concat(range.Landmarks.Map(static mark => mark.At))
-                .Where(value => value >= low && value <= high).Distinct().Order())
-                .Map(value => (Rise: value, Center: Center(value))).Filter(static sample => sample.Center.Magnitude < 1.36).Strict()
-            : [];
+        double reach = double.Min(range.High.At, double.Max(2d, rise + 1d));
+        Seq<Seq<(double Rise, Complex Center)>> runs = shape.Profile.Foiled || shape.Type.Focus.IsSome
+            ? []
+            : toSeq(toSeq(Generate.LinearSpaced(81, range.Low.At, reach).Append(rise).Concat(range.Landmarks.Map(static mark => mark.At))
+                        .Where(at => at >= range.Low.At && at <= reach).Distinct().Order())
+                    .Map(at => (Rise: at, Shape: shape.Risen(at)))
+                    .Choose(static row => row.Shape.Type.Pin(row.Shape.Profile).Filter(static center => center.Magnitude < 1.36).Map(center => (row.Rise, Center: center)))
+                    .GroupAdjacent(static sample => Axis(sample.Center))
+                    .Select(static run => toSeq(run).Strict()))
+                .Strict();
+        return runs.Map(static (run, index) => (Run: run, Index: index))
+            .Find(row => row.Run.Exists(sample => sample.Rise == rise))
+            .Map(row => Axis(row.Run[0].Center)
+                ? row.Run
+                : (row.Index > 0 ? runs[row.Index - 1].Last.ToSeq() : []) + row.Run + (row.Index + 1 < runs.Count ? runs[row.Index + 1].Head.ToSeq() : []))
+            .IfNone([]);
     }
 
-    private static Complex Focus(double rise) => new(0d, rise - 1d / (16d * rise));
+    public static Complex Focus(double rise) => new(0d, rise - 1d / (16d * rise));
 
-    private static Complex Pin(double rise) => Complex.Sqrt(0.25 - rise * rise);
+    public static Complex Pin(double rise) => Complex.Sqrt(0.25 - rise * rise);
 
     // --- [GUIDES]
 

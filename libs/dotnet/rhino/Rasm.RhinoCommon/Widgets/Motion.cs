@@ -54,6 +54,20 @@ public sealed record Rail(Either<Curve, Primitive.Path> Shape, Scalar From, Scal
 
     public static Rail Around(Circle circle) => new(new ArcCurve(circle), 0d, double.Tau);
 
+    public static Option<Rail> Through(Seq<(double At, Point3d Point)> stations)
+        => stations is [var first, .., var last] && stations.Zip(stations.Tail).ForAll(pair => (pair.Second.At - pair.First.At) * (last.At - first.At) > 0d)
+            ? Some(new Rail(Knotted(stations), first.At, last.At) { ByLength = false })
+            : None;
+
+    private static NurbsCurve Knotted(Seq<(double At, Point3d Point)> stations) {
+        NurbsCurve curve = new(3, rational: false, order: 2, pointCount: stations.Count);
+        stations.ToIterable().Iter((station, index) => {
+            curve.Points[index] = new ControlPoint(station.Point);
+            curve.Knots[index] = (station.At - stations[0].At) / (stations[^1].At - stations[0].At);
+        });
+        return curve;
+    }
+
     // --- [PLACES]
 
     internal Fin<Curve> Shaped(ScalarScope scope)

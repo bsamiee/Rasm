@@ -25,6 +25,7 @@ internal sealed partial class ArchReason : IFaultReason {
     public static readonly ArchReason StonesHang = new("Lower than level the stones hang");
     public static readonly ArchReason CamberPassed = new("More camber and it is a segmental arch");
     public static readonly ArchReason SpanFollows = new("Smaller and the span is no opening");
+    public static readonly ArchReason LobesFew = new("Two lobes is the fewest");
 
     // --- [PLACE]
 

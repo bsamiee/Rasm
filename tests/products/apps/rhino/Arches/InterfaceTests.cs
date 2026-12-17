@@ -266,4 +266,18 @@ public sealed class InterfaceTests(Springings feet) {
                 Assert.Equal(expected, row.Held.Type);
             });
         }, iter: 48);
+
+    [Fact]
+    public void AnEchoNamesTheFirstChangeInTheOrderTheDesignReadsThem() {
+        ArchState plain = new(new Arch(ArchShape.First(ArchType.Semicircular), feet.Span), [], 1d);
+        ArchState before = plain.With(plain.Arch with { Ring = Some(plain.Stone) });
+        ArchState jointed = before.With(before.Arch with { Ring = Some(before.Stone with { Joint = 2d * before.Stone.Joint }) });
+        ArchState both = jointed.With(jointed.Arch with { Span = jointed.Arch.Span.Reaching(1.5d * jointed.Span).ThrowIfFail() });
+        static Option<string> Named(Widget echo)
+            => echo.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Label))
+                .Bind(static label => label.Readout.Runs).Choose(static run => Optional(run as ReadoutRun.Text)).Head.Map(static run => run.Content.Trim());
+        Assert.Equal(Some("Joint"), Named(ArchMotion.Echo(before, jointed)));
+        Assert.Equal(Some("Span"), Named(ArchMotion.Echo(before, both)));
+        Assert.Empty(ArchMotion.Echo(before, before).Parts);
+    }
 }

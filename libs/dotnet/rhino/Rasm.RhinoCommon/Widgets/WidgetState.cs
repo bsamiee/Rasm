@@ -8,9 +8,12 @@ using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Mounting;
 using Rasm.UI.Styling;
+using Rasm.RhinoCommon.UI;
 using Rasm.UI.Typography;
 using Rhino;
+using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
+using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets;
 
@@ -54,14 +57,15 @@ public sealed record WidgetState<TState> where TState : notnull {
     private readonly Atom<bool> _seen;
 
     private readonly WidgetHistory _history;
+    private readonly Shaping _shaping;
 
     private WidgetState(Scope scope, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme, Option<Key> hovered,
-        Option<SessionView> session, WidgetHistory history, Atom<bool> seen)
-        => (_scope, Document, Units, Theme, Hovered, Session, _history, _seen) = (scope, document, units, theme, hovered, session, history, seen);
+        Option<SessionView> session, WidgetHistory history, Shaping shaping, Atom<bool> seen)
+        => (_scope, Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) = (scope, document, units, theme, hovered, session, history, shaping, seen);
 
     internal WidgetState(Snapshot<TState> snapshot, Func<Commit<TState>, IO<Unit>> write, RhinoDoc document, DocumentUnits units, Option<SolvedTheme> theme,
-        Option<Key> hovered, Option<SessionView> session, WidgetHistory history)
-        : this(new Rooted(snapshot, write), document, units, theme, hovered, session, history, Atom(value: false)) { }
+        Option<Key> hovered, Option<SessionView> session, WidgetHistory history, Shaping shaping)
+        : this(new Rooted(snapshot, write), document, units, theme, hovered, session, history, shaping, Atom(value: false)) { }
 
     public Option<Key> Hovered { get; }
 
@@ -84,7 +88,12 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public Option<SolvedTheme> Theme { get; }
 
-    public Option<Shaping> Shaping => Theme.Map(static theme => theme.Host.Shaping);
+    public Shaping Shaping => Theme.Map(static theme => theme.Host.Shaping).IfNone(_shaping);
+
+    public double Width(string text, double size, Font.FontWeight weight)
+        => Shaping.Width(text, AppearanceSettings.DefaultFontFaceName, (float)size,
+            weight is Font.FontWeight.Unset ? SKFontStyleWeight.Normal : (SKFontStyleWeight)(100 * (int)weight),
+            Theme.Map(static theme => theme.Host.Format.Culture).IfNone(LocalText.Culture));
 
     public bool Held => Observing(_scope.Held.IsSome);
 
@@ -149,10 +158,10 @@ public sealed record WidgetState<TState> where TState : notnull {
                 state => read(state).At(index),
                 (state, item) => write(state, read(state).Map((held, at) => at == index ? item : held).Strict()),
                 Some<Key>(new Key.Ordinal((uint)index))),
-            Document, Units, Theme, Hovered, Session, _history, _seen));
+            Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) { Inspecting = Inspecting });
 
     public WidgetState<TInner> Under<TInner>(Func<TState, Option<TInner>> read, Func<TState, TInner, Fin<TState>> write) where TInner : notnull
-        => new(new WidgetState<TInner>.Lifted<TState>(_scope, read, write, None), Document, Units, Theme, Hovered, Session, _history, _seen);
+        => new(new WidgetState<TInner>.Lifted<TState>(_scope, read, write, None), Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) { Inspecting = Inspecting };
 
     // --- [SCOPES]
 

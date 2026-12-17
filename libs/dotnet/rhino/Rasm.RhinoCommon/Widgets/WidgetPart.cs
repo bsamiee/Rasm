@@ -25,7 +25,7 @@ public closed record PartInput {
     public sealed record Choose(Bound Of, double Value) : PartInput;
 
     public sealed record Hold(Drag Drag) : PartInput {
-        public Option<(WidgetPart NegativeY, WidgetPart PositiveY, double Threshold)> Transverse { get; init; }
+        public Option<(WidgetPart NegativeY, WidgetPart PositiveY)> Transverse { get; init; }
     }
 
     public sealed record Enclose(params Seq<(ScalarPoint At, Bound<bool> Flag)> Members) : PartInput;

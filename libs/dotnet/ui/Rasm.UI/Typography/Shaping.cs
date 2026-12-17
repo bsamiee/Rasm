@@ -31,7 +31,8 @@ public sealed class Shaping : IDisposable {
 
     private readonly Lock _gate = new();
     private readonly ConditionalWeakTable<SKTypeface, Instanced> _instances = [];
-    private readonly WeakValueDictionary<(nint Typeface, Seq<SKFontVariationPositionCoordinate> Position, int Palette, Seq<SKFontPaletteOverride> Overrides), SKTypeface> _clones = [];
+    private readonly WeakValueDictionary<(nint Typeface, Seq<SKFontVariationPositionCoordinate> Position, int Palette, Seq<SKFontPaletteOverride> Overrides), SKTypeface> _clones =
+        [];
     private readonly ThreadLocal<(HarfBuzzSharp.Buffer Buffer, Func<CultureInfo, BreakIterator> Breaks)> _scratch =
         new(static () => (new HarfBuzzSharp.Buffer(), memo<CultureInfo, BreakIterator>(BreakIterator.GetLineInstance)), trackAllValues: true);
     private readonly ICache<(string Family, int Weight, SKFontStyleWidth Width, bool Italic, string Tag, int Point), Option<SKTypeface>> _fallbacks =
@@ -95,7 +96,8 @@ public sealed class Shaping : IDisposable {
             Tag tag = (uint)axis.Tag;
             return new SKFontVariationPositionCoordinate {
                 Axis = axis.Tag,
-                Value = float.Clamp((style.Variations.Find(tag) || s_derived.Find(tag).Map(derive => derive(style, axis)) || origin.Position.Find(at => at.Axis == axis.Tag).Map(static at => at.Value)).IfNone(axis.Default), axis.Min, axis.Max),
+                Value = float.Clamp((style.Variations.Find(tag) || s_derived.Find(tag).Map(derive => derive(style, axis))
+                    || origin.Position.Find(at => at.Axis == axis.Tag).Map(static at => at.Value)).IfNone(axis.Default), axis.Min, axis.Max),
             };
         }).Strict();
         int palette = style.Dark ? origin.DarkPalette.Value : 0;
@@ -122,7 +124,8 @@ public sealed class Shaping : IDisposable {
         public override SKTypeface TypefaceFromStyle(IStyle style, bool ignoreFontVariants) {
             TextStyle stated = (TextStyle)style;
             return stated.Fallback.IfNone(() => _mapped.GetOrAdd((stated.FontFamily, stated.FontWeight, stated.FontWidth, stated.FontItalic),
-                static (key, owner) => new Lazy<SKTypeface>(() => owner.Matching(key.Family, (SKFontStyleWeight)key.Weight, key.Width, Slant(key.Italic)).IfNone(() => SKTypeface.Default)),
+                static (key, owner) => new Lazy<SKTypeface>(() =>
+                    owner.Matching(key.Family, (SKFontStyleWeight)key.Weight, key.Width, Slant(key.Italic)).IfNone(() => SKTypeface.Default)),
                 shaping).Value);
         }
     }
@@ -144,7 +147,8 @@ public sealed class Shaping : IDisposable {
                 font.SetVariations([.. Position.Map(static at => new Variation { Tag = (uint)at.Axis, Value = at.Value })]);
                 return font;
             });
-            DarkPalette = new(() => Range(0, _face.Value.PaletteCount).Find(index => _face.Value.GetPaletteFlags(index).HasFlag(OpenTypeColorPaletteFlags.UsableWithDarkBackground)).IfNone(0));
+            DarkPalette = new(() => Range(0, _face.Value.PaletteCount)
+                .Find(index => _face.Value.GetPaletteFlags(index).HasFlag(OpenTypeColorPaletteFlags.UsableWithDarkBackground)).IfNone(0));
         }
 
         internal Seq<SKFontVariationPositionCoordinate> Position { get; }

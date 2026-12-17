@@ -270,6 +270,7 @@ struct Placement {
     bool visible{};
     bool crowded{};
     bool seen{true};
+    bool second{};
 };
 
 struct Projection {
@@ -538,6 +539,8 @@ auto prepare(List& list, const View& view, Clock::time_point now) -> Evaluation&
 auto frame_serial() -> unsigned int;
 
 auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> std::optional<Evaluation&>;
+
+auto take(const List_snapshot& list, Evaluation& evaluation, const View& view) -> void;
 
 auto sight(const List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void;
 

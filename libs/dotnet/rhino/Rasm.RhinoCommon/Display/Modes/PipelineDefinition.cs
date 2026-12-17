@@ -86,7 +86,6 @@ public sealed record PipelineDefinition(Guid Id, string Name) {
                 : Fault.Of(RhinoReason.Mismatched, bit));
     }
 
-    // Native stage and realtime callbacks can supply temporary pipelines. RhinoView.DisplayPipeline returns the pipeline owned by the view.
     [UnsafeAccessor(UnsafeAccessorKind.Constructor)]
     internal static extern DisplayPipeline Wrapped(nint pointer);
 }

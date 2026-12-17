@@ -99,7 +99,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             : pictures.ValueIO.Bind(static held => held.IsEmpty ? unitIO : IO.fail<Unit>(Fault.Of(RhinoReason.Unavailable, typeof(CameraPicture))));
 
     [SupportedOSPlatform("macos")]
-    private sealed class Display(Atom<Seq<CameraPicture>> pictures, RhinoDoc document, Atom<HashMap<uint, ToneField.Grid>> tones, Tolerances tolerances, EnvIO scope) : IDisposable {
+    private sealed class Display(
+        Atom<Seq<CameraPicture>> pictures, RhinoDoc document, Atom<HashMap<uint, ToneField.Grid>> tones, Tolerances tolerances, EnvIO scope) : IDisposable {
         private readonly Ref<HashMap<(uint View, object Id), Owned<(object Content, Size Size, CameraFrame Frame, Option<TextureLease> Depth)>>> _shown =
             Ref(HashMap<(uint, object), Owned<(object, Size, CameraFrame, Option<TextureLease>)>>());
         private readonly Ref<HashMap<(uint View, object Id), Owned<(object Content, Size Size, PictureProjection Projection)>>> _running =
@@ -107,7 +108,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         private readonly Atom<HashMap<nint, Lazy<ViewportPresenter>>> _presenters = Atom(HashMap<nint, Lazy<ViewportPresenter>>());
 
         internal IO<Unit> Enabled
-            => new Rasm.RhinoCommon.Display.Conduits.Conduit(
+            => new ViewConduit(
                 new ConduitChannel.Drawn(FrameStage.Overlay, args => Draw(args, FrameStage.Overlay)),
                 new ConduitChannel.Drawn(FrameStage.AfterObjects, args => Draw(args, FrameStage.AfterObjects)),
                 new ConduitChannel.Drawn(FrameStage.Foreground, args => Draw(args, FrameStage.Foreground))).Enable(new Redraw.Overlays())
@@ -149,15 +150,21 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             => (from encoder in frame.Encoder
                 from device in frame.Device
                 from queue in frame.Queue
-                let presenter = _presenters.Swap(held => held.ContainsKey(device.Handle) ? held : held.Add(device.Handle, new Lazy<ViewportPresenter>(() => new ViewportPresenter(device))))[device.Handle].Value
+                let presenter = _presenters.Swap(held => held.ContainsKey(device.Handle)
+                    ? held
+                    : held.Add(device.Handle, new Lazy<ViewportPresenter>(() => new ViewportPresenter(device))))[device.Handle].Value
                 let target = new PresentTarget(frame.ColorFormats.First, frame.ColorFormats.Second, frame.DepthFormat, frame.StencilFormat, frame.SampleCount, Blend: true)
                 select active.MapM(picture => Placed(args, view, picture, (encoder, queue, presenter, target), frame.RequiresCompleteDraw || FrameStage.Completes(args.Display)))
-                    .Map(grids => view is null || FrameStage.Completes(args.Display) ? unit : Publish(view.RuntimeSerialNumber, stage, grids.Choose(static grid => grid).Last))).IfNone(unitIO);
+                    .Map(grids => view is null || FrameStage.Completes(args.Display)
+                        ? unit
+                        : Publish(view.RuntimeSerialNumber, stage, grids.Choose(static grid => grid).Last))).IfNone(unitIO);
 
         private readonly Atom<HashMap<(uint View, FrameStage Stage), ToneField.Grid>> _grids = Atom(HashMap<(uint, FrameStage), ToneField.Grid>());
 
         private Unit Publish(uint serial, FrameStage stage, Option<ToneField.Grid> grid) {
-            HashMap<(uint View, FrameStage Stage), ToneField.Grid> current = _grids.Swap(held => grid.Match(Some: value => held.AddOrUpdate((serial, stage), value), None: () => held.Remove((serial, stage))));
+            HashMap<(uint View, FrameStage Stage), ToneField.Grid> current = _grids.Swap(held => grid.Match(
+                Some: value => held.AddOrUpdate((serial, stage), value),
+                None: () => held.Remove((serial, stage))));
             Option<ToneField.Grid> top = current.Find((serial, FrameStage.Overlay)) | current.Find((serial, FrameStage.AfterObjects));
             return tones.Value.Find(serial) == top ? unit : ignore(tones.Swap(held => top.Match(
                 Some: value => held.AddOrUpdate(serial, value), None: () => held.Remove(serial))));
@@ -187,7 +194,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
         private IO<Unit> Started((uint View, object Id) key, CameraPicture picture, Size size, RhinoView view, bool complete) {
             (object Content, Size Size, PictureProjection Projection) request = (picture.Content, size, picture.Projection);
-            if (_running.Value.Find(key).Exists(run => run.Value.Equals(request)) && (!complete || _shown.Value.Find(key).Exists(row => row.Value.Content.Equals(picture.Content) && row.Value.Size == size)))
+            if (_running.Value.Find(key).Exists(run => run.Value.Equals(request))
+                && (!complete || _shown.Value.Find(key).Exists(row => row.Value.Content.Equals(picture.Content) && row.Value.Size == size)))
                 return unitIO;
             IO<Unit> draw = Scopes.Replace(_shown, key, picture.Loaded(size)).Scoped(scope.Resources).Map(static _ => unit);
             IO<Unit> redraw = IO.lift(() => {
@@ -221,8 +229,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             pass.Encoder.SetViewport(new MTLViewport(area.X, area.Y, area.Width, area.Height, 0d, 1d));
             try {
                 return pass.Presenter.Draw(pass.Encoder, pass.Target, source, Opacity, halfPlane: Side.Map(static edge => new HalfPlane(edge, LineSide.Left)), clip: Clip);
-            }
-            finally {
+            } finally {
                 pass.Encoder.SetViewport(new MTLViewport(0d, 0d, pixels.Width, pixels.Height, 0d, 1d));
             }
         }
@@ -235,7 +242,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             metal.M23 = 0.5d;
             Matrix4x4 matrix = MemoryMarshal.Cast<float, Matrix4x4>((metal * clip).ToFloatArray(rowDominant: false))[0];
             float distance = (float)(-Camera.Pose.Frame.DistanceTo(Camera.Pose.Target) * scale);
-            (int width, int height, float jump, float fallback) = worn.Map(static held => (held.GridWidth, held.GridHeight, held.JumpThreshold, held.FallbackOpacity)).IfNone((1, 1, 0f, 1f));
+            (int width, int height, float jump, float fallback) = worn
+                .Map(static held => (held.GridWidth, held.GridHeight, held.JumpThreshold, held.FallbackOpacity)).IfNone((1, 1, 0f, 1f));
             return Camera.Imaging.Bind(camera => pass.Presenter.DrawProjected(pass.Encoder, pass.Target, source, depth.Map(lease => lease.Reading(pass.Queue)),
                 new ProjectedFrame(matrix, camera, distance, width, height, jump), Opacity * (depth.IsNone ? fallback : 1f)));
         }

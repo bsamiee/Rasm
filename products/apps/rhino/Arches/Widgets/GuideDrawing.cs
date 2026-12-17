@@ -241,9 +241,11 @@ internal static class GuideDrawing {
             Frame = new PartFrame.Facing(springing), Role = WidgetRole.Line,
             Style = s_ink with { Width = Some<Scalar>(1.65d), Stroke = Some<WidgetPaint>(standing.Stands ? Ink : Fault), Extent = Some<Scalar>(7d) },
         };
-        if (arch.Row.Bays > 1 || joints.Count < 4 || standing.Push is <= 0d or > 0.95d)
-            return push;
+        return push + (arch.Row.Bays > 1 || joints.Count < 4 || standing.Push is <= 0d or > 0.95d ? Widget.Empty : Polygon(standing, arch));
+    }
 
+    private static Widget Polygon(Standing standing, Arch arch) {
+        Seq<JointThrust> joints = standing.Line.Joints;
         Point3d start = arch.Facing.Origin;
         WidgetPart foot = WidgetPart.Anchored(start);
         Scalar rise = start.DistanceTo(arch.Top) / new Scalar.PointAt(foot);
@@ -281,7 +283,7 @@ internal static class GuideDrawing {
         Readout caption = ((Readout)"Half-ring forces").Shown(nearest >= 42d) + joints.Map((joint, index) =>
             new Readout(new ReadoutRun.Text("Offset   "), new ReadoutRun.Value(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation),
                 new ReadoutRun.Text(" of bed")).Shown(hits[index])).Fold(new Readout(), static (held, offset) => held + offset);
-        return push + foot + new Widget(anchors + markers) + rays
+        return foot + new Widget(anchors + markers) + rays
             + new WidgetPart(new Primitive.Path(Edge(0d, 0d), Edge(0d, height)),
                 new Primitive.Label(caption, new ScalarPoint(0d, -height / 2d - 16d, 0d)) { Priority = 45, Most = 12d }) {
                 Frame = frame, Shown = Some(shown), Style = s_ink with { Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.85d), FontSize = Some<Scalar>(11.5d) },

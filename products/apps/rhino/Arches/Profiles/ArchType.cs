@@ -69,6 +69,7 @@ internal sealed partial class ArchFamily {
 [KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 [KeyMemberComparer<ComparerAccessors.StringOrdinal, string>]
 internal sealed partial class ArchCrown {
+    [Display(Name = "Round")]
     public static readonly ArchCrown Rounded = new(nameof(Rounded), 0d, double.Pi / 2d);
     public static readonly ArchCrown Pointed = new(nameof(Pointed), 0.5, double.Pi / 3d);
 
@@ -102,6 +103,8 @@ internal sealed partial class ArchType {
     private static Scale Range(Limit low, Limit high, params Seq<Landmark> places) => Scale.Length.Within(low, high) with { Signed = true, Landmarks = places };
 
     private static readonly Func<double, Complex> s_skewback = static slope => new(0d, -double.Tan(slope) / 2d);
+
+    private static readonly Func<ArchProfile, Option<Complex>> s_crowning = static profile => profile.Arcs.At(1).Map(static arc => arc.Center);
 
     private static double Segment(double degrees) => double.Tan(double.DegreesToRadians(degrees) / 4d) / 2d;
 
@@ -182,14 +185,14 @@ internal sealed partial class ArchType {
     public static readonly ArchType ThreeCenteredOgee = new(nameof(ThreeCenteredOgee), ArchFamily.Ogee, "Half-span haunches turning into hollow arcs that meet in a point",
         static (_, _, rise) => ArchProfile.Of(Strokes.Ogee(rise, 1d / 2d))) {
         Form = "three-centered",
-        Rises = s_ogee, Start = s_equilateral, Construction = SettingOut.TurnedOver,
+        Rises = s_ogee, Start = s_equilateral, Construction = SettingOut.TurnedOver, Pin = s_crowning,
     };
     [Display(Name = "Four-Centered Ogee")]
     public static readonly ArchType FourCenteredOgee = new(nameof(FourCenteredOgee), ArchFamily.Ogee,
         "Haunches of a third of the span turning into hollow arcs that meet in a point",
         static (_, _, rise) => ArchProfile.Of(Strokes.Ogee(rise, 1d / 3d))) {
         Form = "four-centered",
-        Rises = s_ogee, Start = s_equilateral, Construction = SettingOut.TurnedOver,
+        Rises = s_ogee, Start = s_equilateral, Construction = SettingOut.TurnedOver, Pin = s_crowning,
     };
     [Display(Name = "Reverse Ogee")]
     public static readonly ArchType ReverseOgee = new(nameof(ReverseOgee), ArchFamily.Ogee, "Hollow haunches turning into a rounded crown",
@@ -197,9 +200,10 @@ internal sealed partial class ArchType {
         Form = "reverse",
         Rises = Range(Limit.Of(0.04, ArchReason.Sunk), Limit.Of(0.5, ArchReason.HaunchFolds), s_fourth, s_third, new(0.5, "Two quarter circles")),
         Start = 1d / 3d,
+        Pin = static profile => Some(new Complex(Strokes.Foot.Real / 2d, profile.Rise / 2d)),
         Construction = static profile => [
             new Mark.Trace(Strokes.Foot, new(0d, profile.Rise)) { Dash = Mark.Drawn },
-            new Mark.Point(new(-0.25, profile.Rise / 2d)) { Caption = "Turns halfway" },
+            new Mark.Point(new(Strokes.Foot.Real / 2d, profile.Rise / 2d)) { Caption = "Turns halfway" },
         ],
     };
     public static readonly ArchType Tented = new(nameof(Tented), ArchFamily.Ogee, "Four hollow arcs rising to a point", static (_, _, _) => ArchProfile.Of([
@@ -248,6 +252,7 @@ internal sealed partial class ArchType {
         Rises = Range(Limit.Of(0.25, ArchReason.CrownLevel), Limit.Of(s_persianProfile.Rise, ArchReason.PersianPassed),
             new(s_square, "Centers on a square"), new(s_persianProfile.Rise, "Persian")),
         Start = s_square,
+        Pin = s_crowning,
         Construction = static profile => [
             new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = Mark.Drawn, Whole = true },
             .. profile.Arcs.At(1).Map(static arc => arc.Center).Filter(static center => center.Imaginary > -1.7).Map(static center => Seq<Mark>(
@@ -299,15 +304,15 @@ internal sealed partial class ArchType {
 
     public static readonly ArchType Catenary = new(nameof(Catenary), ArchFamily.Catenary, "Curve of a hanging chain, turned over", static (_, _, rise) => Strokes.Catenary(rise)) {
         Rises = Range(s_chained, double.PositiveInfinity, new(Strokes.LightestChain, "Least force at the foot"), s_half, s_whole),
-        Start = 0.5, Construction = SettingOut.Chain,
+        Start = 0.5, Construction = SettingOut.Chain, Pin = static profile => Some(new Complex(0d, -profile.Rise)),
     };
     public static readonly ArchType Parabolic = new(nameof(Parabolic), ArchFamily.Catenary, "Parabola at a chosen rise", static (_, _, rise) => Strokes.Parabola(rise)) {
         Rises = Range(s_chained, double.PositiveInfinity, new(0.25, "Focus on the springing line"), s_half, s_whole),
-        Start = 0.5, Construction = SettingOut.Strings,
+        Start = 0.5, Construction = SettingOut.Strings, Pin = static profile => Some(SettingOut.Focus(profile.Rise)),
     };
     public static readonly ArchType Elliptical = new(nameof(Elliptical), ArchFamily.Catenary, "Half ellipse at a chosen rise", static (_, _, rise) => Strokes.Ellipse(rise)) {
         Rises = Range(s_chained, double.PositiveInfinity, s_fourth, s_third, new(0.5, "Half circle"), s_whole),
-        Start = 1d / 3d, Construction = SettingOut.Pins,
+        Start = 1d / 3d, Construction = SettingOut.Pins, Pin = static profile => Some(SettingOut.Pin(profile.Rise)),
     };
 
     // --- [FLAT]
@@ -341,6 +346,8 @@ internal sealed partial class ArchType {
     public Option<int> Lobes { get; private init; }
     [IgnoreMember]
     public Func<ArchProfile, Seq<Mark>> Construction { get; private init; } = static _ => [];
+    [IgnoreMember]
+    public Func<ArchProfile, Option<Complex>> Pin { get; private init; } = static profile => profile.Arcs.Head.Map(static arc => arc.Center);
 
     [UseDelegateFromConstructor]
     public partial ArchProfile Struck(ArchCrown crown, int lobes, double rise);

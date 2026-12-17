@@ -24,7 +24,8 @@
 #include "rhino/session/library.h"
 #include "rhino/session/session.hpp"
 #include "rhino/values/errors.h"
-#include "rhino/values/records.h"
+#include "rhino/values/geometry.h"
+#include "rhino/values/identities.h"
 
 namespace bench::interactive {
 
@@ -79,10 +80,10 @@ struct Display_list {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 constexpr auto operation(rhino_operation_kind kind, std::uint32_t component = 0U, std::uint32_t axis = 0U) noexcept -> rhino_operation {
-    return {.constant = 0.0, .component = component, .axis = axis, .kind = kind, .reserved = 0U};
+    return {.constant = 0.0, .ordinate = 0.0, .component = component, .axis = axis, .kind = kind, .second = 0U};
 }
 
-constexpr auto constant(double value) noexcept -> rhino_operation { return {.constant = value, .component = 0U, .axis = 0U, .kind = rhino_operation_kind_constant, .reserved = 0U}; }
+constexpr auto constant(double value) noexcept -> rhino_operation { return {.constant = value, .ordinate = 0.0, .component = 0U, .axis = 0U, .kind = rhino_operation_kind_constant, .second = 0U}; }
 
 constexpr auto scalar(double value) noexcept -> rhino_scalar { return {.constant = value, .program = {}}; }
 
@@ -110,6 +111,8 @@ inline auto sector_of(double inner, double outer, double angle, double sweep) no
                         .to = scalar(sweep),
                         .start_arrow = 0,
                         .end_arrow = 0}},
+        .hatch_pitch = 0.0,
+        .hatch_angle = 0.0,
         .fill = {},
         .kind = rhino_primitive_kind_sector,
         .reserved = 0U
@@ -117,7 +120,7 @@ inline auto sector_of(double inner, double outer, double angle, double sweep) no
 }
 
 inline auto marker_of() noexcept -> rhino_primitive {
-    return {.data = {.point = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)}}, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U};
+    return {.data = {.point = {.x = scalar(0.0), .y = scalar(0.0), .z = scalar(0.0)}}, .hatch_pitch = 0.0, .hatch_angle = 0.0, .fill = {}, .kind = rhino_primitive_kind_point, .reserved = 0U};
 }
 
 inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deterministic_lcg& lcg, auto origin_of, auto primitive_of) -> Display_list {
@@ -133,36 +136,37 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
     format.kind = rhino_format_kind_number;
     format.angle = static_cast<rhino_angle_format>(ON_DimStyle::angle_format::DecimalDegrees);
     return Display_list{
-        .parts = std::views::zip_transform(
-                     [&lcg](std::uint32_t index, std::uint32_t first, std::uint32_t length) {
-                         return rhino_part{
-                             .frame = world_plane(0.0),
-                             .origin = {.x = {.constant = 0.0, .program = {.first = first, .count = length}}, .y = scalar(lcg.next_signed_unit() * 40.0), .z = scalar(lcg.next_signed_unit() * 20.0)},
-                             .repeat_offset = {},
-                             .shown = scalar(1.0),
-                             .repeat = scalar(1.0),
-                             .repeat_rotation = {},
-                             .input = {.choice = 0.0, .joins = {}, .places = {}, .drag = 0U, .component = 0U, .edit = 0U, .candidate_style = 0U, .onto = 0U, .kind = rhino_input_kind_hold},
-                             .primitives = {.first = index, .count = 1U},
-                             .motions = {},
-                             .readout = {},
-                             .tooltip = {},
-                             .step = {},
-                             .scroll = {},
-                             .secondary = {},
-                             .click = {},
-                             .group = index,
-                             .style = 0U,
-                             .readout_style = 0U,
-                             .rank = 0U,
-                             .frame_kind = rhino_frame_kind_model,
-                             .flags = rhino_part_flags_none
-                         };
-                     },
-                     std::views::indices(count),
-                     firsts,
-                     lengths)
-                 | std::ranges::to<std::vector>(),
+        .parts =
+            std::views::zip_transform(
+                [&lcg](std::uint32_t index, std::uint32_t first, std::uint32_t length) {
+                    return rhino_part{
+                        .frame = world_plane(0.0),
+                        .origin = {.x = {.constant = 0.0, .program = {.first = first, .count = length}}, .y = scalar(lcg.next_signed_unit() * 40.0), .z = scalar(lcg.next_signed_unit() * 20.0)},
+                        .repeat_offset = {},
+                        .shown = scalar(1.0),
+                        .repeat = scalar(1.0),
+                        .repeat_rotation = {},
+                        .input = {.choice = 0.0, .joins = {}, .places = {}, .drag = 0U, .component = 0U, .edit = 0U, .candidate_style = 0U, .onto = rhino_object_type{}, .kind = rhino_input_kind_hold},
+                        .primitives = {.first = index, .count = 1U},
+                        .motions = {},
+                        .readout = {},
+                        .tooltip = {},
+                        .step = {},
+                        .scroll = {},
+                        .secondary = {},
+                        .click = {},
+                        .group = index,
+                        .style = 0U,
+                        .readout_style = 0U,
+                        .rank = 0U,
+                        .frame_kind = rhino_frame_kind_model,
+                        .flags = rhino_part_flags_none
+                    };
+                },
+                std::views::indices(count),
+                firsts,
+                lengths)
+            | std::ranges::to<std::vector>(),
         .primitives = std::views::indices(count) | std::views::transform([&](std::uint32_t index) { return primitive_of(index); }) | std::ranges::to<std::vector>(),
         .operations = programs | std::views::join | std::ranges::to<std::vector>(),
         .components = std::vector<rhino_component>(components),
@@ -180,13 +184,6 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
         }},
         .styles = {style}
     };
-}
-
-inline auto open_session() -> std::unique_ptr<rhino_session, Releases<rhino_close>> {
-    constexpr rhino_uuid product{.data1 = 0x395173BEU, .data2 = 0xE221U, .data3 = 0x45F3U, .data4 = {0x85U, 0x31U, 0x2AU, 0x0BU, 0x68U, 0xC9U, 0xD1U, 0x04U}};
-    std::unique_ptr<rhino_session, Releases<rhino_close>> session;
-    const bool opened = rhino_interface_verify(RHINO_INTERFACE_DIGEST) == rhino_status_done && rhino_open(product, std::out_ptr(session)) == rhino_status_done;
-    return opened ? std::move(session) : nullptr;
 }
 
 inline auto with_list(benchmark::State& state, const Display_list& fixture, auto work) -> void {

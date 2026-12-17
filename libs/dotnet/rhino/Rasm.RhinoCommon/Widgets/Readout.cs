@@ -10,7 +10,7 @@ namespace Rasm.RhinoCommon.Widgets;
 
 public closed record ReadoutRun {
     public Scalar When { get; init; } = 1d;
-    public Scalar Size { get; init; } = 0d;
+    public Option<Scalar> Size { get; init; }
     public Scalar Accent { get; init; } = 0d;
     public Scalar Refused { get; init; } = 0d;
     public Option<Font.FontWeight> Weight { get; init; }
@@ -40,9 +40,26 @@ public sealed record Readout(params Seq<ReadoutRun> Runs) {
 
     public Readout Shown(Scalar when) => new(Runs.Map(run => run with { When = run.When * when }).Strict());
 
-    public Readout Sized(Scalar points) => new(Runs.Map(run => run with { Size = points }).Strict());
+    public Readout Sized(Scalar points) => new(Runs.Map(run => run with { Size = Some(points) }).Strict());
 
     public Readout Weighted(Font.FontWeight weight) => new(Runs.Map(run => run with { Weight = weight }).Strict());
+
+    internal string Written(QuantityFormat format, ScalarScope scope)
+        => string.Concat(Runs.Filter(run => run.When.Value(scope) > 0d).Choose(run => run switch {
+            ReadoutRun.Text { Content: var content } => Some(content),
+            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Measured { Notation: var notation } } => Some(format.Write(notation, value.Value(scope))),
+            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Named { Labels: var labels } } => labels.At((int)double.Round(value.Value(scope), MidpointRounding.ToEven)),
+            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Split { Pieces: var pieces } } => Some(Pieced(format, value.Value(scope), pieces)),
+            ReadoutRun.Field field => Some(new Readout(new ReadoutRun.Value(field.Of.Number(), field.Format)).Written(format, scope)),
+            ReadoutRun.Displacement => None,
+        }));
+
+    private static string Pieced(QuantityFormat format, double value, Seq<SplitPiece> pieces) {
+        (string text, double remainder) = pieces.Fold((Text: "", Remainder: double.Floor(value)), (held, piece) => (
+            Text: string.Concat(piece.Separator, ((long)(held.Remainder % piece.Radix)).ToString(format.Culture).PadLeft(piece.Padding, '0'), held.Text),
+            Remainder: double.Floor(held.Remainder / piece.Radix)));
+        return string.Concat(((long)remainder).ToString(format.Culture), text);
+    }
 }
 
 [InterpolatedStringHandler]
@@ -72,7 +89,7 @@ public ref struct ReadoutText {
         => scalar switch {
             Scalar.Read { Of: var bound, Component: var component } => BoundComponents.For(bound).ToOption().Bind(codec => codec.Formats(bound).At(component)),
             Scalar.Applied { Left: var left, Right: var right } => FormatOf(left) || FormatOf(right),
-            Scalar.Constant or Scalar.Pane or Scalar.Placed or Scalar.PointAt or Scalar.Proximity or Scalar.State or Scalar.Seen or Scalar.Uniform => None,
+            Scalar.Constant or Scalar.Pane or Scalar.Placed or Scalar.PointAt or Scalar.Proximity or Scalar.State or Scalar.Seen or Scalar.Taken or Scalar.Uniform => None,
         };
 }
 

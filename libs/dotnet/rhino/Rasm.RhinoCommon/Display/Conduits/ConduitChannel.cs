@@ -121,7 +121,6 @@ public closed record ConduitChannel {
         paint?.Invoke(Native.Argb(fill.top_left), Native.Argb(fill.bottom_left), Native.Argb(fill.top_right), Native.Argb(fill.bottom_right));
     }
 
-    // The managed frame initialization event exposes fill setters. The SDK supplies the viewport through the native conduit on macOS.
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pDisplayPipeline")]
     private static extern ref nint ManagedPipeline(InitFrameBufferEventArgs args);
 

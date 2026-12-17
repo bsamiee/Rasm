@@ -17,8 +17,6 @@ namespace Rasm.RhinoCommon.UI.Panes;
 [SupportedOSPlatform("macos")]
 public static class MetalImages {
 
-    /// <summary>Backs a pane image with a completed Metal texture containing premultiplied pixels.</summary>
-    /// <remarks>The image owns an independent lease. The caller can dispose its lease after this call.</remarks>
     public static Fin<ImageSource> Backed(TextureLease lease, SKColorSpace? colorSpace = null)
         => from owner in lease.Retain().ToFin(Fault.Of(RhinoReason.Missing, lease.Shape))
            from info in Try.lift(() => Described(owner, colorSpace)).Run().MapFail(error => {
@@ -81,7 +79,7 @@ public static class MetalImages {
             using IMTLTexture? staging = device.CreateTexture(descriptor);
             using IMTLBlitCommandEncoder? blit = staging is null ? null : commands?.BlitCommandEncoder;
             return (commands, staging, blit) switch {
-                ({ } buffer, { } target, { } encoder) => Read(texture, target, buffer, encoder, info),
+                ( { } buffer, { } target, { } encoder) => Read(texture, target, buffer, encoder, info),
                 _ => Fault.Of(RhinoReason.Declined, reference.Shape),
             };
         }

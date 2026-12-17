@@ -62,33 +62,24 @@ internal static class ArchGuides {
         double span = state.Span;
         double At(double height) {
             ArchProfile profile = shape.Risen(height / span).Profile;
-            return profile.Arcs.At(index).IfNone(() => profile.Arcs[^1]).Radius * span;
+            return profile.Arcs.At(index).Map(static arc => arc.Radius)
+                .IfNone(() => profile.Line is ProfileLine.Struck { TangentEnd.IsSome: true } ? double.PositiveInfinity : profile.Arcs[^1].Radius) * span;
         }
 
-        bool tangent = state.Type == ArchType.Tudor && index > 0;
-        Limit low = rises.Low with { At = tangent ? double.PositiveInfinity : At(rises.Low.At) };
+        Limit low = rises.Low with { At = At(rises.Low.At) };
         Limit high = double.IsFinite(rises.High) ? rises.High with { At = At(rises.High.At) } : rises.High;
         if (low.At == high.At || low.At.AlmostEqualRelative(high.At, ArchProfile.Tolerance))
             return None;
 
         Scale radii = Scale.Length.Within(low.At < high.At ? low : high, low.At < high.At ? high : low) with {
-            Landmarks = rises.Landmarks.Filter(mark => mark.At > 0d && mark.At >= rises.Low && mark.At <= rises.High && !(tangent && mark.At == rises.Low.At))
-                .Map(mark => mark with { At = At(mark.At) }).Strict(),
+            Landmarks = rises.Landmarks.Filter(mark => mark.At > 0d && mark.At >= rises.Low && mark.At <= rises.High)
+                .Map(mark => mark with { At = At(mark.At) }).Filter(static mark => double.IsFinite(mark.At)).Strict(),
         };
-        Fin<ArchState> Risen(ArchState held, double radius) {
-            if (tangent) {
-                double quarter = -Strokes.Foot.Real / 2d;
-                double distance = radius / span - quarter;
-                double depth = double.Sqrt(double.Max(0d, distance * distance - 4d * quarter * quarter));
-                double heightAtCrown = (2d * quarter * distance + 4d * quarter * quarter) / (double.Sqrt(distance * (distance + 2d * quarter)) + depth);
-                return held.Risen(double.CopySign(heightAtCrown * span, held.Rise));
-            }
-
-            double to = double.IsFinite(rises.High) ? rises.High.At : double.Max(span, 2d * radius + span);
-            return Brent.TryFindRoot(height => At(height) - radius, rises.Low.At, to, ArchProfile.Tolerance * span, 100, out double height)
+        Fin<ArchState> Risen(ArchState held, double radius)
+            => Bisection.TryFindRoot(height => At(height) - radius, rises.Low.At,
+                double.IsFinite(rises.High) ? rises.High.At : double.Max(span, 2d * radius + span), ArchProfile.Tolerance * span, 200, out double height)
                 ? held.Risen(double.CopySign(height, held.Rise))
                 : Fault.Of(ArchReason.RadiusMissed, radius);
-        }
 
         return Own(Length(new Property<ArchState, double>(new Key.Ordinal((uint)index).Under(Rise.Key), "Radius",
             held => held.Arch.Shape.Profile.Arcs.At(index).Map(arc => arc.Radius * held.Span)) {
@@ -110,7 +101,7 @@ internal static class ArchGuides {
             Domain = static state => new Domain<ArchCrown>.Offered(state.Type.Crowns),
         };
 
-    public static Domain<int>.Measured LobeCount { get; } = new(Scale.Count.Above(2d));
+    public static Domain<int>.Measured LobeCount { get; } = new(Scale.Count.Above(Limit.Of(2d, ArchReason.LobesFew)));
 
     public static Property<ArchState, int> Lobes { get; } =
         Property.Of(static (ArchState state) => state.Lobes, static (state, lobes) => state.Shaped(state.Arch.Shape.Lobed(lobes))) with {

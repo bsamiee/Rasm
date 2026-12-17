@@ -31,8 +31,6 @@ internal static unsafe class ObjectTracking {
                         }))
             : Fault.Of(RhinoReason.Invalid, made.GetType());
 
-    // Rhino's grip callbacks return the unattached replacement. RhinoCommon combines
-    // wrapper registration and document insertion in its public Add and Replace APIs.
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "AddCustomObjectForTracking")]
     private static extern void Track(ObjectTable objects, uint serial, RhinoObject made, nint native);
 

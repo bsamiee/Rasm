@@ -3,6 +3,7 @@ using Arches.Masonry;
 using Arches.Profiles;
 using Arches.Widgets;
 using CsCheck;
+using Rasm.UI.Editing.Quantities;
 using Rasm.RhinoCommon.Widgets;
 using Xunit;
 
@@ -107,5 +108,36 @@ public sealed class SettingOutTests {
         Assert.Equal(visible, SettingOut.JointCenters(arch, section).DistinctBy(static guide => guide.At).Count());
         Assert.All(Seq(GuideDrawing.SettingOutOf(arch), GuideDrawing.Joints(arch)), drawing =>
             Assert.Equal(visible, drawing.Parts.Count(static part => part.Frame is PartFrame.Facing && part.Role == WidgetRole.Trace)));
+    }
+
+    [Theory]
+    [InlineData(0.3d)]
+    [InlineData(0.8d)]
+    public void ThePinsOfAnEllipseSlideOnOneAxisAndHoldOneStringThroughTheCrownAndTheFoot(double rise) {
+        ArchShape shape = ArchShape.First(ArchType.Elliptical).Risen(rise);
+        Seq<(double Rise, Complex Center)> centers = SettingOut.Centers(shape, shape.Type.Own.ToFin().ThrowIfFail());
+        Assert.Contains(centers, sample => sample.Rise == rise);
+        Assert.True(centers.Count > 2);
+        Assert.All(centers, sample => {
+            Assert.True(rise < 0.5d ? sample.Rise <= 0.5d : sample.Rise >= 0.5d);
+            (Complex crown, Complex foot) = (new Complex(0d, sample.Rise), new Complex(0.5d, 0d));
+            Assert.Equal(Complex.Abs(foot - sample.Center) + Complex.Abs(foot + sample.Center), Complex.Abs(crown - sample.Center) + Complex.Abs(crown + sample.Center), 9);
+        });
+    }
+
+    [Theory]
+    [InlineData(0.6d)]
+    [InlineData(1.2d)]
+    public void TheCenterOfAPointedArchRunsAlongTheSpringingLineFromTheHalfCircleAndStrikesBothFootAndCrown(double rise) {
+        ArchShape shape = ArchShape.First(ArchType.Drop).Risen(rise);
+        Scale family = ArchFamily.Gothic.Range.ToFin().ThrowIfFail();
+        Seq<(double Rise, Complex Center)> centers = SettingOut.Centers(shape, family);
+        Assert.Equal(family.Low.At, centers[0].Rise, 12);
+        Assert.Contains(centers, sample => sample.Rise == rise);
+        Assert.All(centers, sample => {
+            Assert.Equal(0d, sample.Center.Imaginary, 12);
+            (Complex crown, Complex foot) = (new Complex(0d, sample.Rise), new Complex(-0.5d, 0d));
+            Assert.Equal(Complex.Abs(crown - sample.Center), double.Min(Complex.Abs(foot - sample.Center), Complex.Abs(foot + Complex.Conjugate(sample.Center))), 9);
+        });
     }
 }

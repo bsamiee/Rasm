@@ -68,7 +68,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
            from added in host.Added
            from drawn in source.Host is WidgetHost.Drawn
                ? unitIO
-               : new Display.Conduits.Conduit(new ConduitChannel.Drawn(FrameStage.Overlay, args =>
+               : new ViewConduit(new ConduitChannel.Drawn(FrameStage.Overlay, args =>
                    ignore(host.Shows(args.Viewport) ? host.Paint(args.Display) : unit))).Enable(new Redraw.Overlays())
            from removed in Scopes.Released(host.Removed.Bind(_ => host.Disposed))
            select (new ShownWidget(IO.lift(() => host.Bounds), needs) {
@@ -206,9 +206,12 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                     _ => 0d,
                 }).IfFail(0d),
                 Seen = part => Origin(part).Map(place => Sighted(pipeline, place) ? 1d : 0d).IfFail(1d),
+                Taken = (first, second) => Fits(pipeline, first) || !Fits(pipeline, second) ? 0d : 1d,
             });
 
     private Fin<Point3d> Origin(WidgetPart part) => part.Placed(Scope).Map(static moved => moved * Point3d.Origin);
+
+    private bool Fits(DisplayPipeline pipeline, WidgetPart part) => Origin(part).Map(pipeline.IsVisible).IfFail(static _ => false);
 
     private static unsafe bool Sighted(DisplayPipeline pipeline, Point3d place)
         => Native.Available
@@ -277,7 +280,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                 along.From.Value(scope) + (along.To.Value(scope) - along.From.Value(scope)) * value, 0d)), stroke, width)),
             Primitive.Ruler ruler => Ruled(pipeline, moved, ruler, style, stroke, width, scope),
             Primitive.Shape { Form: var form, Unit: var unit, Sweep: var sweep } => Pushed(pipeline, moved * unit, () => Shaped(pipeline, form, sweep, stroke, width)),
-            Primitive.Label { Places: [var place, ..] } label => Lettered(pipeline, Written(label.Readout, scope),
+            Primitive.Label { Places: [var place, ..] } label => Lettered(pipeline, label.Readout.Written(Format, scope),
                 moved * label.At.Value(scope), place.Offset, place.Horizontal, place.Vertical, style, stroke, scope),
             Primitive.Label => unit,
             Primitive.Image image => Imaged(pipeline, moved * image.At.Value(scope), image, scope),
@@ -404,8 +407,8 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             .Iter(mark => ignore(ruler.Rail.At(scope, mark.Value).Map(frame => (At: moved * frame.Origin, Across: Across(pipeline, moved, frame))).Map(tick =>
                 Sided(ruler.Side).Iter(side => fun(() => pipeline.DrawLine(tick.At, tick.At + tick.Across * side * (mark.Major ? ruler.Major : ruler.Minor) * perPoint, stroke))())
                     .Return(mark.Major && ruler.Labeled
-                        ? Lettered(pipeline, Written(new Readout(new ReadoutRun.Value(mark.Value, labels.Map(static label => label.Format).IfNone(graduation.Format))),
-                            scope), tick.At + tick.Across * Sided(ruler.Side).Head.IfNone(1d) * (ruler.Major + style.Gap.IfNone(4d)) * perPoint,
+                        ? Lettered(pipeline, new Readout(new ReadoutRun.Value(mark.Value, labels.Map(static label => label.Format).IfNone(graduation.Format))).Written(
+                            Format, scope), tick.At + tick.Across * Sided(ruler.Side).Head.IfNone(1d) * (ruler.Major + style.Gap.IfNone(4d)) * perPoint,
                             Vector2d.Zero, TextHorizontalAlignment.Center, TextVerticalAlignment.Middle, style, stroke, scope)
                         : unit)).IfFail(unit)));
 
@@ -441,23 +444,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             underline: false,
             strikethrough: false,
             applyKerning: style.Tracking.IsNone))();
-
-    private string Written(Readout readout, ScalarScope scope)
-        => string.Concat(readout.Runs.Filter(run => run.When.Value(scope) > 0d).Choose(run => run switch {
-            ReadoutRun.Text { Content: var content } => Some(content),
-            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Measured { Notation: var notation } } => Some(Format.Write(notation, value.Value(scope))),
-            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Named { Labels: var labels } } => labels.At((int)double.Round(value.Value(scope), MidpointRounding.ToEven)),
-            ReadoutRun.Value { Of: var value, Format: ReadoutFormat.Split { Pieces: var pieces } } => Some(Pieced(value.Value(scope), pieces)),
-            ReadoutRun.Field field => Some(Written(new Readout(new ReadoutRun.Value(field.Of.Number(), field.Format)), scope)),
-            ReadoutRun.Displacement => None,
-        }));
-
-    private string Pieced(double value, Seq<SplitPiece> pieces)
-        => Joined(pieces.Fold((Text: "", Remainder: double.Floor(value)), (held, piece) => (
-            Text: string.Concat(piece.Separator, ((long)(held.Remainder % piece.Radix)).ToString(Format.Culture).PadLeft(piece.Padding, '0'), held.Text),
-            Remainder: double.Floor(held.Remainder / piece.Radix))));
-
-    private string Joined((string Text, double Remainder) held) => string.Concat(((long)held.Remainder).ToString(Format.Culture), held.Text);
 
     // --- [IMAGES]
 

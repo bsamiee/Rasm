@@ -86,8 +86,11 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         Part.Choose choose = Chooser(rows) with { Reveal = list.ScrollChosenIntoView, Toggles = list.ExpandSelection, Highlighted = toHashSet(Hover.ToSeq()) };
         View scroll = choose.Drawn(member => new Scroll(PhysicalAxis.Vertical,
             new Flex(PhysicalAxis.Vertical, Sectioned(rows, section => new Flex(PhysicalAxis.Vertical, section.Map(row =>
-                member(Element(context, row, Held([row.Item.Item]), list.Thumbnail), row.Key))) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal))
-                + Addition.ToSeq()) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal)) {
+                member(Element(context, row, Held([row.Item.Item]), list), row.Key))) {
+                Gap = Gap.Row,
+                BoxSizing = new BoxSizing(Sizing.Fill, list.RowHeight.Stretches ? new Sizing.Grow(Factor.Clamped(section.Count)) : Sizing.Content),
+            })
+                + Addition.ToSeq()) { Gap = Gap.Row, BoxSizing = new BoxSizing(Sizing.Fill, list.RowHeight.Stretches ? Sizing.Fill : Sizing.Content) }) {
             KeepsEnd = Follows,
             BoxSizing = new BoxSizing(Sizing.Fill, list.Height),
             Style = new(StyleRole.Flex) { States = list.Compact ? [StyleState.Compact] : [] },
@@ -113,7 +116,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 BoxSizing = list.BoxSizing,
             }).IfNone(list);
 
-    private Flex Element(Context context, OutlineRow<(T Item, Item<T> Face)> row, Snapshot<T> held, Option<BoxSizing> thumbnail)
+    private Flex Element(Context context, OutlineRow<(T Item, Item<T> Face)> row, Snapshot<T> held, Arrangement.List list)
         => new(PhysicalAxis.Vertical,
             Seq<View>(new Flex(PhysicalAxis.Horizontal,
                 (Children.IsSome, row.Item.Face.Body.IsEmpty) switch {
@@ -121,17 +124,17 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     (false, false) => [Disclosure.Drawn(Opened(row.Key), Toggling(row.Key))],
                     (false, true) => [],
                 }
-                + Faced(context, row.Item.Face, held, thumbnail.Filter(_ => row.Item.Face.Picture.IsSome)).Cons(
+                + Faced(context, row.Item.Face, held, list.Thumbnail.Filter(_ => row.Item.Face.Picture.IsSome)).Cons(
                     (Children.IsSome ? row.Item.Face.Section.Map(static section => (View)new Text(section) { Role = TypeRole.Note }).ToSeq() : [])
                     + Children.Map(children => children(row.Item.Item).Count).Filter(static count => count > 0)
                         .Map(count => (View)new Text(count.ToString(context.Format.Culture)) { Style = new(StyleRole.Badge), VerticalAlignment = Fraction.Half }).ToSeq()
-                    + (row.Item.Face.Presentation.IsSome || (thumbnail.IsSome && row.Item.Face.Picture.IsSome) ? [] : Trailing(row.Item.Face, held))
+                    + (row.Item.Face.Presentation.IsSome || (list.Thumbnail.IsSome && row.Item.Face.Picture.IsSome) ? [] : Trailing(row.Item.Face, held))
                     + Removal(row).ToSeq())) {
                 Align = UnitPoint.Leading,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             })
             + (Opened(row.Key) ? Bodied(row.Item.Face, held, row.Key, Layout, Relaid, Pictures) : [])) {
-            BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) },
+            BoxSizing = new BoxSizing(Sizing.Fill, list.RowHeight) { Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) },
             Style = Look.None with { States = Marks(row.Item.Face) },
             Behavior = Behavior.None with { Menu = Acting(row.Item.Face.Actions, row.Item.Item) },
             Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.ListItem, Label = row.Item.Face.Name, Expanded = row.Open },

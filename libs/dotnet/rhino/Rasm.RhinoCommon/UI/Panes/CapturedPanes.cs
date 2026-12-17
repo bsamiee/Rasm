@@ -17,7 +17,7 @@ namespace Rasm.RhinoCommon.UI.Panes;
 
 internal static class CapturedPanes {
     internal static IO<Unit> Drawn(RhinoDoc doc, Func<RhinoView, bool> viewports, IO<Mount> mounted, ViewportArea area)
-        => new Display.Conduits.Conduit(new ConduitChannel.Drawn(FrameStage.Foreground, args => ignore(Session.Run(Painted(doc, viewports, mounted, area, args))))) {
+        => new ViewConduit(new ConduitChannel.Drawn(FrameStage.Foreground, args => ignore(Session.Run(Painted(doc, viewports, mounted, area, args))))) {
             Binding = new ConduitBinding.Bound(doc, [new ViewportSet.Every(ViewTypeFilter.All, Details: false)]),
         }.Enable(new Redraw.Silent());
 

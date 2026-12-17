@@ -150,7 +150,9 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         };
         bool scrubs = field.Form.Exists(static form => form == ControlForm.Scrub);
         View held = Quieted(scrubs && pinnable is Grid grid ? grid with { Columns = grid.Columns with { Shared = shared } } : pinnable, key);
-        View caption = Quieted(new Text(Filter.Marked(name, culture)) {
+        View caption = Quieted(State.Refused.Find(key).Match(
+            Some: static error => new Text(error.Message) { Style = new(StyleRole.Caption) { States = [StyleState.Refused] } },
+            None: () => new Text(Filter.Marked(name, culture))) with {
             Role = TypeRole.Label,
             MaxLines = 1,
             Behavior = Behavior.None with { Help = (field.Help || field.Property.Help).Map(static help => (View)new Text(help) { Role = TypeRole.Note }) },
@@ -172,7 +174,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
                 Align = UnitPoint.Center,
             }, columns)],
         };
-        Seq<Seq<View>> note = State.Refused.Find(key).Map(error => Seq(Spanned(new Text(error.Message) {
+        Seq<Seq<View>> note = State.Refused.Find(key).Filter(_ => wide && tools.IsEmpty).Map(error => Seq(Spanned(new Text(error.Message) {
             Role = TypeRole.Note,
             Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
         }, columns))).ToSeq();

@@ -337,7 +337,6 @@ auto check(const Rows& rows, const rhino_part& part) -> std::expected<void, valu
         within(rows.parts.size(), part.group),
         within(rows.parts.size(), part.negative_y),
         within(rows.parts.size(), part.positive_y),
-        values::require(std::isfinite(part.threshold) && part.threshold >= 0.0, values::Rhino_error::invalid),
         check_style(rows, part.style),
         check_style(rows, part.readout_style),
         values::plane_of(part.frame),
