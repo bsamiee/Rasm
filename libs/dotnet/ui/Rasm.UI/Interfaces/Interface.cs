@@ -30,6 +30,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     public Seq<Row<TState>> Commands { get; init; }
     public Option<Func<TState, Seq<FileSystemInfo>, Fin<IO<Unit>>>> Dropped { get; init; }
     public Option<Func<SessionView, Tool<TState>, Option<View>, TextField, Form<TState>, View>> Panel { get; init; }
+    public Option<Key> Start { get => field || Tools.Head.Map(static tool => tool.Key); init; }
     public Place ToolsAt { get; init; } = new Place.Panel();
     public Place NoticesAt { get; init; } = new Place.Floating(UnitPoint.Top);
     public Arrangement Switcher { get; init; } = new Arrangement.Icons();

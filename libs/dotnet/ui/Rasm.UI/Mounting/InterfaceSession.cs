@@ -146,7 +146,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
            from context in IO.syncContext
            let session = new InterfaceSession<TState>(host, store.Now, layout, declared, clock, context, new Held(
                Mount.Over(stage, theme, appearance.Shaping),
-               new SessionState(kept.Head.IfNone(() => new SessionLayout(declared.Tools.Head.Map(static tool => tool.Key).IfNone(Key.Slot.Tools)))),
+               new SessionState(kept.Head.IfNone(() => new SessionLayout(declared.Start.IfNone(Key.Slot.Tools)))),
                snapshot))
            from shown in session.Stepped(held => session.Reshown(held, held.State))
            from listened in host.Listen(session.Answered)
