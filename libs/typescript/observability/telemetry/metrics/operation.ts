@@ -43,7 +43,7 @@ class OperationMetrics<Count extends Metric.Counter<number> | undefined = undefi
         return Option.liftPredicate(cause, Cause.hasInterruptsOnly).pipe(
             Option.as('canceled'),
             Option.orElse(() => Option.liftPredicate(value, Predicate.hasProperty('_tag')).pipe(Option.map(Struct.get('_tag')), Option.filter(Predicate.isString), Option.filter(String.isNonEmpty))),
-            Option.orElse(() => Option.liftPredicate(value, Error.isError).pipe(Option.map(Struct.get('name')), Option.filter(String.isNonEmpty))),
+            Option.orElse(() => Option.liftPredicate(value, Predicate.isError).pipe(Option.map(Struct.get('name')), Option.filter(String.isNonEmpty))),
             Option.getOrElse(() => ERROR_TYPE_VALUE_OTHER),
         );
     };

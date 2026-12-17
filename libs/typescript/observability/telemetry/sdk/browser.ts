@@ -3,7 +3,8 @@ import type { Instrumentation, InstrumentationDeps } from '@opentelemetry/browse
 import type { LogsConfig, RootConfig, TracesConfig } from '@opentelemetry/browser-sdk';
 import type { LocationDocumentProviderConfig } from '@opentelemetry/browser-sdk/document';
 import type { SessionIdGenerator, SessionStore } from '@opentelemetry/browser-sdk/session';
-import { Array, Cause, Context, Data, Duration, Effect, Function, Layer, Logger, Match, Metric, MutableRef, Option, Predicate, Record, Semaphore, Stream, String, Struct } from 'effect';
+import { Array, Cause, Context, Data, Duration, Effect, Function, Layer, Logger, Match, Metric, MutableRef, Option, Predicate, Record, Result, Semaphore, Stream, String, Struct } from 'effect';
+import { Url } from 'effect/http';
 import { LogRecord } from '#/logs/record';
 import { OtelRuntime } from '#/sdk/otel-runtime';
 
@@ -39,7 +40,7 @@ const durationIn = (input: Duration.Input | undefined) =>
 
 const parseUrl = (raw: string, base: string, subject: 'baseUrl' | 'signal url') =>
     Option.liftPredicate(raw.trim(), String.isNonEmpty).pipe(
-        Option.flatMapNullishOr((url) => URL.parse(url, base)),
+        Option.flatMap((url) => Result.getSuccess(Url.fromString(url, base))),
         Option.filter(({ protocol }) => protocol === 'http:' || protocol === 'https:'),
         Effect.fromOption,
         Effect.tapError(() => Effect.logWarning(`invalid browser OTLP ${subject}`).pipe(Effect.annotateLogs({ url: raw }))),

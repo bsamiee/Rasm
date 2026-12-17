@@ -1,4 +1,4 @@
-import { Array, Cause, Data, DateTime, Duration, Effect, Equivalence, Exit, Function, Match, Option, Order, Predicate, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Cause, Data, DateTime, Duration, Effect, Equivalence, Exit, Function, Iterable, Match, Option, Order, Predicate, Record, Redacted, RegExp, Schema, Struct, UndefinedOr } from 'effect';
 import { CryptoError, Digest, KeyFormat, Mac, Signature } from 'effect/crypto';
 import { Headers, type HttpClientError, HttpClientRequest, type HttpClientResponse, type HttpServerError, HttpServerRequest, HttpServerResponse } from 'effect/http';
 import { component, componentIdentity, createSignature, isSignatureError, type MessageDescriptor, type RequestDescriptor, type SignatureError, type SignatureFields, type VerifiedSignature, verifySignature } from 'http-message-sig';
@@ -46,7 +46,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
 
     readonly #covered = Array.dedupeWith([...this.components, ...(this.contentDigest === false || this.components.map(componentIdentity).includes(componentIdentity(component('content-digest', { key: this.contentDigest }))) ? [] : ['content-digest'])], Equivalence.mapInput(Equivalence.String, componentIdentity));
 
-    readonly #labels = this.label === undefined ? undefined : new RegExp(`^${RegExp.escape(this.label)}(?:_[1-9]\\d*)?$`, 'u');
+    readonly #labels = this.label === undefined ? undefined : new RegExp.RegExp(`^${RegExp.escape(this.label)}(?:_[1-9]\\d*)?$`, 'u');
 
     // --- [KEYS]
 
@@ -166,12 +166,7 @@ class MessageSignature extends Schema.Class<MessageSignature, { readonly brand: 
             const nowSeconds = DateTime.toEpochSeconds(yield* DateTime.now);
             const descriptor: MessageDescriptor = HttpServerRequest.TypeId in message ? requestOf(message) : { kind: 'response', status: message.status, fields: fieldsOf(message.headers), request: requestOf(message.request) };
             const candidates = yield* dictionaryOf(message.headers, 'signature-input').pipe(
-                Effect.map((dictionary) =>
-                    dictionary
-                        .entries()
-                        .filter(([label]) => this.#labels?.test(label) ?? true)
-                        .toArray(),
-                ),
+                Effect.map((dictionary) => Array.fromIterable(Iterable.filter(dictionary.entries(), ([label]) => this.#labels?.test(label) ?? true))),
                 Effect.filterOrFail(Array.isArrayNonEmpty, () => unsigned('signature')),
             );
             const verified = yield* Effect.forEach(candidates, ([label, member]) =>

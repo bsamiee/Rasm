@@ -135,7 +135,7 @@ const makeTransport = Effect.fnUntraced(function* <Local extends Rpc.Any, Remote
 
     const broadcastClient = (response: RpcMessage.FromServerEncoded): Effect.Effect<void> => {
         const terminalResponse = response._tag === 'Defect' || response._tag === 'ClientProtocolError';
-        return Effect.sync(() => MutableRef.get(activeClientIdsRef).union(new Set(terminalResponse ? requestClientMap.values() : []))).pipe(
+        return Effect.sync(() => new Set([...MutableRef.get(activeClientIdsRef), ...(terminalResponse ? requestClientMap.values() : [])])).pipe(
             Effect.tap(() => (terminalResponse ? Effect.sync(() => requestClientMap.clear()) : Effect.void)),
             Effect.flatMap(Effect.forEach((clientId) => MutableRef.get(deliverResponseRef)(clientId, response), { discard: true })),
             terminalResponse ? Effect.uninterruptible : Function.identity,

@@ -1,6 +1,6 @@
 import UFuzzy from '@leeoniya/ufuzzy';
 import { Digits } from '@rasm/format/digits';
-import { Array, Chunk, Data, Equivalence, Function, Number, Option, Order, type Predicate, Record, String, Struct, UndefinedOr } from 'effect';
+import { Array, Chunk, Data, Equivalence, Function, Iterable, Number, Option, Order, type Predicate, Record, Result, String, Struct, UndefinedOr } from 'effect';
 import { Grammar } from '#/grammar';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -57,10 +57,10 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
     static readonly segments = (text: string, ranges: readonly (readonly [start: number, end: number])[]): readonly { readonly text: string; readonly matched: boolean }[] => {
         const bounds = { minimum: 0, maximum: text.length };
         const cuts = mergeRanges(
-            ranges
-                .values()
-                .map(([start, end]) => [Number.clamp(start, bounds), Number.clamp(end, bounds)] as const)
-                .filter(([from, to]) => from < to),
+            Iterable.filter(
+                Iterable.map(ranges, ([start, end]) => [Number.clamp(start, bounds), Number.clamp(end, bounds)] as const),
+                ([from, to]) => from < to,
+            ),
         ).flat();
         return Array.window([0, ...cuts, text.length], 2).flatMap(([start, end], index) => (start < end ? [{ text: text.slice(start, end), matched: index % 2 === 1 }] : []));
     };
@@ -70,7 +70,7 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
     }
 
     #words(text: string): readonly string[] {
-        return Iterator.from(Query.#engine(this).words.segment(text)).filter(Struct.get('isWordLike')).map(Struct.get('segment')).toArray();
+        return Array.filterMap(Query.#engine(this).words.segment(text), ({ isWordLike, segment }) => (isWordLike === true ? Result.succeed(segment) : Result.failVoid));
     }
 
     containsWords(phrase: string): Predicate.Predicate<string> {
@@ -88,16 +88,14 @@ class Query extends Data.Class<{ readonly locales?: Intl.LocalesArgument; readon
             const permuted = fuzzySearch(fuzzy, haystack, { needle, outOfOrder, scores });
             const { ranked } = outOfOrder > 0 && Array.isReadonlyArrayEmpty(permuted.ranked) && Array.isReadonlyArrayNonEmpty(permuted.filtered) ? fuzzySearch(fuzzy, haystack, { needle, outOfOrder: 0, scores }) : permuted;
             const hits = [...ranked.map(({ index, ranges }) => ({ ...Array.getUnsafe(entries, index), ranges })), ...permuted.filtered.map((index) => ({ ...Array.getUnsafe(entries, index), ranges: Array.empty<number>() }))];
-            return Map.groupBy(hits, Struct.get('owner')).values().flatMap(Array.take(1));
+            return Iterable.flatMap(Map.groupBy(hits, Struct.get('owner')).values(), Array.take(1));
         };
         return {
-            rank: (query: string): readonly A[] => (String.isEmpty(query.trim()) ? candidates : found(query).map(Struct.get('item')).toArray()),
+            rank: (query: string): readonly A[] => (String.isEmpty(query.trim()) ? candidates : Array.fromIterable(Iterable.map(found(query), Struct.get('item')))),
             matches: (query: string) =>
                 String.isEmpty(query.trim())
                     ? candidates.map((item, owner) => ({ item, name: Array.head(Array.getUnsafe(primary, owner)), ranges: Array.empty<readonly [start: number, end: number]>() }))
-                    : found(query)
-                          .map(({ item, name, ranges }) => ({ item, name: Option.some(name), ranges: mergeRanges(mapRanges(graphemes, name, ranges)) }))
-                          .toArray(),
+                    : Array.fromIterable(Iterable.map(found(query), ({ item, name, ranges }) => ({ item, name: Option.some(name), ranges: mergeRanges(mapRanges(graphemes, name, ranges)) }))),
         };
     }
 
@@ -227,13 +225,13 @@ const mergeRanges = (spans: Iterable<readonly [start: number, end: number]>): re
     );
 
 const mapRanges = (graphemes: Intl.Segmenter, text: string, ranges: readonly number[]): readonly (readonly [start: number, end: number])[] => {
-    const units = Iterator.from(graphemes.segment(text))
-        .flatMap((cluster) =>
+    const units = Array.fromIterable(
+        Iterable.flatMap(graphemes.segment(text), (cluster) =>
             fold(cluster.segment)
                 .split('')
                 .map(() => cluster),
-        )
-        .toArray();
+        ),
+    );
     return Array.chunksOf(ranges, 2).flatMap(([from, to = 0]) =>
         Array.get(units, from).pipe(
             Option.zipWith(Array.get(units, to - 1), (first, last) => [first.index, last.index + last.segment.length] as const),

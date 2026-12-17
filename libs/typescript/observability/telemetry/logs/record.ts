@@ -1,12 +1,12 @@
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
-import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Function, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, Schema, type Scope, String, Struct, Tracer, Tuple } from 'effect';
+import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Function, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, RegExp, Schema, type Scope, String, Struct, Tracer, Tuple } from 'effect';
 import type { OtlpResource } from 'effect/observability';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const STACK_FRAME = /(?<=\(|at (?:async )?)(?!async )(?<file>[^\n\r\(\)]+?):(?<line>\d+):(?<column>\d+)(?=\)|\r?$)/gmv;
 const NEEDS_QUOTING = /[\s\p{Cc}"=]/v;
-const INVALID_KEY_CHAR = new RegExp(NEEDS_QUOTING.source, 'gv');
+const INVALID_KEY_CHAR = new RegExp.RegExp(NEEDS_QUOTING.source, 'gv');
 const VALID_TRACE_ID = /^(?!0{32}$)[\da-f]{32}$/iv;
 const VALID_SPAN_ID = /^(?!0{16}$)[\da-f]{16}$/iv;
 const SEVERITY_NUMBERS: Record.ReadonlyRecord<LogLevel.LogLevel, number> = { All: 0, Trace: 1, Debug: 5, Info: 9, Warn: 13, Error: 17, Fatal: 21, None: 0 };
@@ -117,7 +117,7 @@ const LogRecord = {
     ) =>
         Effect.gen(function* () {
             const floor = level ?? (yield* References.MinimumLogLevel);
-            const pattern = new RegExp(
+            const pattern = new RegExp.RegExp(
                 `^(${Record.keys(filter)
                     .toSorted(Order.flip(Order.mapInput(Order.Number, String.length)))
                     .map(RegExp.escape)
@@ -150,7 +150,7 @@ const LogRecord = {
                                 Option.flatMap((key) => Record.get(filter, key)),
                                 Option.getOrElse(() => floor),
                             );
-                            (LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold) ? loggers.values() : Iterator.from([])).forEach((logger) => {
+                            Iterable.forEach(LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold) ? loggers : Iterable.empty(), (logger) => {
                                 logger.log(entry);
                             });
                         }),
@@ -161,7 +161,10 @@ const LogRecord = {
             Layer.unwrap,
             Layer.provideMerge(exporters),
             Layer.provideMerge(
-                Layer.merge(Logger.layer(sinks, { mergeWithExisting: true }).pipe(Layer.provide(Effect.map(Logger.CurrentLoggers, (loggers) => new Set(loggers).difference(new Set([Logger.defaultLogger]))).pipe(Layer.effect(Logger.CurrentLoggers)))), ErrorReporter.layer([reporter], { mergeWithExisting: true })),
+                Layer.merge(
+                    Logger.layer(sinks, { mergeWithExisting: true }).pipe(Layer.provide(Effect.map(Logger.CurrentLoggers, (loggers) => new Set(Iterable.filter(loggers, (logger) => logger !== Logger.defaultLogger))).pipe(Layer.effect(Logger.CurrentLoggers)))),
+                    ErrorReporter.layer([reporter], { mergeWithExisting: true }),
+                ),
             ),
         ),
 } as const;

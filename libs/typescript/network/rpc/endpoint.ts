@@ -40,8 +40,8 @@ const hasRpcError = (node: SchemaAST.AST, seen: ReadonlySet<SchemaAST.AST> = new
     (node._tag === 'Declaration' && node.run === RpcError.ast.run) ||
     (!seen.has(node) &&
         Match.value(node).pipe(
-            Match.when({ _tag: 'Union' }, ({ types }) => types.some((member) => hasRpcError(member, seen.union(new Set([node]))))),
-            Match.when({ _tag: 'Suspend' }, ({ thunk }) => hasRpcError(thunk(), seen.union(new Set([node])))),
+            Match.when({ _tag: 'Union' }, ({ types }) => types.some((member) => hasRpcError(member, new Set([...seen, node])))),
+            Match.when({ _tag: 'Suspend' }, ({ thunk }) => hasRpcError(thunk(), new Set([...seen, node]))),
             Match.orElse(Function.constFalse),
         ));
 

@@ -1,7 +1,7 @@
 import { HttpSecurityError } from '@rasm/http/errors';
 import { Problem } from '@rasm/http/message/problem';
 import type { OriginPolicy } from '@rasm/http/policy/origin';
-import { Array, Cause, Context, Deferred, Duration, Effect, Exit, flow, Function, Latch, Layer, Match, Number, Option, pipe, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, Struct, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, Exit, flow, Function, Iterable, Latch, Layer, Match, Number, Option, pipe, Predicate, Record, Ref, Result, Schedule, Schema, Scope, Stream, Struct, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { Headers, HttpRouter, type HttpServerError, HttpServerRequest, HttpServerRespondable, HttpServerResponse, HttpStatus, Url, UrlParams } from 'effect/http';
 import { NetAddress } from 'effect/net';
 import { type Rpc, RpcClient, type RpcClientError, type RpcGroup, type RpcSerialization, RpcServer } from 'effect/rpc';
@@ -54,7 +54,7 @@ const isRpcError = Schema.is(RpcError);
 const serves =
     <Sub extends Rpc.Any>(group: RpcGroup.RpcGroup<Sub>) =>
     ({ requests }: { readonly requests: ReadonlySet<string> }) =>
-        requests.isSupersetOf(group.requests);
+        !Iterable.some(group.requests.keys(), (tag) => !requests.has(tag));
 
 const runPeerHook = <T, EHook>(name: string, hook: (value: T) => Effect.Effect<void, EHook>, value: T): Effect.Effect<void> => Effect.suspend(() => hook(value)).pipe(Effect.catchCauseIf(Cause.hasInterruptsOnly, Function.constant(Effect.void)), Effect.ignoreCause({ log: 'Unhandled', message: `Peer ${name} failed` }));
 

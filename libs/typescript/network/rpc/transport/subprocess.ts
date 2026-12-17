@@ -68,7 +68,8 @@ const openProcess = Effect.fnUntraced(function* <E, R>(spawn: Effect.Effect<Hand
     const exited = yield* (exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(0))).pipe(
         Effect.matchCauseEffect({
             onSuccess: (code) => (code === 0 ? Effect.succeed(closeError(1000)) : failure(`exit code ${code}`)),
-            onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.failCause(Cause.fromReasons<never>(cause.reasons.filter(Cause.isInterruptReason))) : failure(cause.pipe(Cause.findErrorOption, Option.filter(Error.isError), Option.match({ onNone: () => Cause.pretty(cause), onSome: Struct.get('message') })))),
+            onFailure: (cause) =>
+                Cause.hasInterruptsOnly(cause) ? Effect.failCause(Cause.fromReasons<never>(cause.reasons.filter(Cause.isInterruptReason))) : failure(cause.pipe(Cause.findErrorOption, Option.filter(Predicate.isError), Option.match({ onNone: () => Cause.pretty(cause), onSome: Struct.get('message') }))),
         }),
         Effect.forkScoped({ startImmediately: true }),
     );

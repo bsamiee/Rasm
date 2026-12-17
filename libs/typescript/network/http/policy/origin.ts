@@ -1,5 +1,5 @@
-import { Effect, Option, Record, Schema } from 'effect';
-import { HttpMethod, HttpServerRequest } from 'effect/http';
+import { Effect, Option, Record, Result, Schema } from 'effect';
+import { HttpMethod, HttpServerRequest, Url } from 'effect/http';
 import { HttpSecurityError } from '#/errors';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -49,7 +49,7 @@ class OriginPolicy extends Schema.Class<OriginPolicy, { readonly brand: unique s
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const canonical = (value: string): string =>
-    Option.fromNullOr(URL.parse(value)).pipe(
+    Result.getSuccess(Url.fromString(value)).pipe(
         Option.map(({ origin }) => origin),
         Option.filter((origin) => origin !== 'null'),
         Option.getOrElse(() => value),

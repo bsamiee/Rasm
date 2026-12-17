@@ -1,5 +1,5 @@
 import { DISK_IO_DIRECTION_VALUE_READ, DISK_IO_DIRECTION_VALUE_WRITE, NETWORK_IO_DIRECTION_VALUE_RECEIVE, NETWORK_IO_DIRECTION_VALUE_TRANSMIT } from '@opentelemetry/semantic-conventions/incubating';
-import { Array, ByteSize, Context, Effect, FileSystem, Option, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String } from 'effect';
+import { Array, ByteSize, Context, Effect, FileSystem, Iterable, Option, type PlatformError, Predicate, Record, Schema, SchemaTransformation, String } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -27,9 +27,10 @@ const readProcFields = <A>(files: FileSystem.FileSystem, path: string, schema: S
             Option.flatMap((content) =>
                 decode(
                     Record.fromEntries(
-                        Iterator.from(String.linesIterator(content))
-                            .map((line) => line.trim().split(/:?\s+/v, 2))
-                            .filter(Predicate.isTupleOf(2)),
+                        Iterable.filter(
+                            Iterable.map(String.linesIterator(content), (line) => line.trim().split(/:?\s+/v, 2)),
+                            Predicate.isTupleOf(2),
+                        ),
                     ),
                 ),
             ),
@@ -46,7 +47,7 @@ const make = FileSystem.FileSystem.useSync((files) => ({
                 onNone: Array.empty,
                 onSome: (content) =>
                     Array.getSomes(
-                        Iterator.from(String.linesIterator(content)).map((line) => {
+                        Iterable.map(String.linesIterator(content), (line) => {
                             const columns = line.split(':');
                             return Predicate.isTupleOf(2)(columns)
                                 ? decodeTraffic(columns[1].trim().split(/\s+/v)).pipe(
