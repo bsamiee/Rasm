@@ -128,6 +128,51 @@ struct AccessibilityAndCaptureTests {
         expectNoDifference(recovered, .success(42))
     }
 
+    @Test func circuitBreakerIgnoresFastUnansweredFailuresAndTripsOnTimeouts() async {
+        let clock = ScheduledClock()
+        let policy = AXWorkerPolicy(messagingTimeout: .seconds(1), unresponsiveStallThreshold: .seconds(1), circuitBreakerFailureThreshold: 2, circuitBreakerCooldown: .seconds(5))
+        let stall = Mutex<Duration?>(nil)
+        let worker = ProcessAXWorker(
+            pid: 500, connectionID: 1, policy: policy, responsivenessProbe: { _, _ in stall.withLock { $0 } }, startObserver: { _, _, _ in {} }, currentInstant: { clock.now }, route: .caller)
+        let unanswered = WindowServerError(.unanswered)
+
+        let fastResults = await Array(
+            [1, 2, 3].async.map { _ in
+                await worker.perform { () throws(WindowServerError) -> Int in
+                    clock.advance(by: .milliseconds(1))
+                    throw unanswered
+                }
+            })
+        let afterFast = await worker.perform { 7 }
+        expectNoDifference(fastResults + [afterFast], [.failed(unanswered), .failed(unanswered), .failed(unanswered), .success(7)])
+
+        let slowResults = await Array(
+            [1, 2].async.map { _ in
+                await worker.perform { () throws(WindowServerError) -> Int in
+                    clock.advance(by: policy.messagingTimeout)
+                    throw unanswered
+                }
+            })
+        let blockedAfterTimeouts = await worker.perform { 99 }
+        expectNoDifference(slowResults + [blockedAfterTimeouts], [.failed(unanswered), .failed(unanswered), .circuitOpen(retryAfter: policy.circuitBreakerCooldown)])
+
+        worker.resetCircuit()
+        let cleared = await worker.perform { 99 }
+        expectNoDifference(cleared, .success(99))
+
+        let stalledResults = await Array(
+            [1, 2].async.map { _ -> AXCallOutcome<Int> in
+                let outcome = await worker.perform { () throws(WindowServerError) -> Int in
+                    stall.withLock { value in value = .milliseconds(1500) }
+                    throw unanswered
+                }
+                stall.withLock { value in value = nil }
+                return outcome
+            })
+        let blockedAfterStalled = await worker.perform { 100 }
+        expectNoDifference(stalledResults + [blockedAfterStalled], [.failed(unanswered), .failed(unanswered), .circuitOpen(retryAfter: policy.circuitBreakerCooldown)])
+    }
+
     @Test func tripleSetRestoresEnhancedAccessibilityAndRejectsMissingReadBack() async {
         let double = TestAXWindowState()
         double.state.withLock { current in current.enhancedByPID[99] = true }

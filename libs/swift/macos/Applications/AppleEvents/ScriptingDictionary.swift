@@ -16,6 +16,7 @@ private enum Attribute: String {
     case code
     case type
     case list
+    case optional
     case hidden
     case plural
     case inherits
@@ -107,6 +108,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         public let code: FourCharCode
         var types: Set<TypeName> = []
         var list = false
+        var optional = false
         var members: [Self] = []
         var synonyms: [String] = []
         var codes: [FourCharCode] = []
@@ -292,7 +294,7 @@ public struct ScriptingDictionary: Encodable, Sendable {
         let scripting = commands.filter { command in command.parameters.contains { term in term.isDirect && term.acceptsText } }
         let standardScripts = scripting.filter { command in command.eventID == AEEventID(kAEDoScript) }
         let acceptsTextList = { (command: Command) in command.parameters.contains { term in !term.isDirect && term.list && term.acceptsText } }
-        scripts = [standardScripts.filter(acceptsTextList), standardScripts, scripting.filter(acceptsTextList)]
+        scripts = [standardScripts.filter(acceptsTextList), scripting.filter(acceptsTextList), standardScripts]
         self.declarations = declarations
         self.types = types
         scopes = Dictionary(grouping: typeTerms, by: \.code).mapValues { terms in
@@ -393,7 +395,11 @@ extension ScriptingDictionary {
             }
         let takes = { (command: Command) -> Bool in
             let parameters = Scope(command.parameters)
-            return arguments.allSatisfy(parameters.contains)
+            let required = command.parameters.filter { parameter in !parameter.isDirect && !parameter.optional }
+            let supplied = required.allSatisfy { parameter in
+                arguments.contains(parameter.name) || arguments.contains(parameter.code.codeString) || parameter.synonyms.contains(where: arguments.contains)
+            }
+            return arguments.allSatisfy(parameters.contains) && supplied
         }
         let found: [Command] = named.lazy.map { tier in tier.filter(takes) }.first { taking in !taking.isEmpty } ?? []
         let subject = arguments.isEmpty ? kind : "\(kind) (\(arguments.sorted().joined(separator: ", ")))"
@@ -473,7 +479,7 @@ extension XMLElement {
         return identity.map { identity in
             let plurals: [String] = ([(name: identity.name, plural: self[.plural])] + named).compactMap { entry in entry.plural ?? dictionaryKind?.pluralSuffix.map { suffix in entry.name + suffix } }
             return ScriptingDictionary.Term(
-                name: identity.name, code: identity.code, types: declared.types, list: declared.list, members: members, synonyms: named.map(\.name) + plurals,
+                name: identity.name, code: identity.code, types: declared.types, list: declared.list, optional: self[flag: .optional], members: members, synonyms: named.map(\.name) + plurals,
                 codes: synonyms.compactMap { synonym in synonym.code() }, hidden: self[flag: .hidden], elements: elements(.element).compactMap { element in element[.type] },
                 respondsTo: elements(.respondsTo).filter { command in !command[flag: .hidden] }.compactMap { command in command[.command] ?? command[.name] })
         }

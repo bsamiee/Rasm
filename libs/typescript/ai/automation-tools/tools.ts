@@ -14,6 +14,13 @@ import { Server } from '@rasm/mcp/server';
 import { Array, Context, Effect, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 
+// --- [TYPES] ---------------------------------------------------------------------------
+
+type ShownElement =
+    | (Omit<typeof Element.cases.container.Type, 'locator' | 'children'> & { readonly children: readonly ShownElement[] })
+    | (Omit<typeof Element.cases.control.Type, 'locator' | 'positional' | 'children'> & { readonly children: readonly ShownElement[] })
+    | (Omit<typeof Element.cases.option.Type, 'children'> & { readonly children: readonly ShownElement[] });
+
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const frames = 6;
@@ -89,10 +96,28 @@ const Step = Schema.Union([
 ]);
 const Shown = Schema.Literals(['front', 'all', 'document', 'object']);
 const Frame = Capture.Frame.mapFields(Struct.omit(['png']));
-const item = Schema.revealCodec(Element);
-const tree = Element.InterfaceTree.pipe(Schema.revealCodec, Schema.optionalKey);
+const shownChildren = omitDefault.list(Schema.suspend((): Schema.Codec<ShownElement, Schema.Json> => ShownElement));
+const ShownElement = Schema.TaggedUnion({
+    container: { ...Struct.omit(Element.cases.container.fields, ['_tag', 'locator', 'children']), children: shownChildren },
+    control: { ...Struct.omit(Element.cases.control.fields, ['_tag', 'locator', 'positional', 'children']), children: shownChildren },
+    option: { ...Struct.omit(Element.cases.option.fields, ['_tag', 'children']), children: shownChildren },
+});
+const ShownTree = Element.InterfaceTree.mapFields(Struct.assign({ elements: shownChildren }));
+const Pasteboard = Action.Pasteboard.mapFields(Struct.omit(['locator']));
+const ListedInstance = Instance.mapFields(Struct.omit(['usage', 'powerAssertions']));
+const item = Schema.revealCodec(ShownElement);
+const tree = ShownTree.pipe(Schema.revealCodec, Schema.optionalKey);
 const Remembered = Schema.Struct({ path: Schema.String, kind: Schema.Union([InterfaceMap.Entry.fields.container.fields.kind, InterfaceMap.Entry.fields.controls.value.fields.kind]), value: Schema.optionalKey(Schema.Union([Element.AttributeValue, Element.Value])) });
-const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.Record(Schema.String, Schema.Json)) });
+const LogRecord = Schema.Struct({ timestamp: Schema.DateTimeUtcFromString, severity_text: Schema.String, scope: Schema.optionalKey(Schema.String), body: Schema.String, attributes: Schema.optionalKey(Schema.JsonObject) });
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const presentElement = (element: Element): ShownElement =>
+    Element.match(element, {
+        container: (held) => ({ ...Struct.omit(held, ['locator']), children: held.children.map(presentElement) }),
+        control: (held) => ({ ...Struct.omit(held, ['locator', 'positional']), children: held.children.map(presentElement) }),
+        option: (held) => ({ ...held, children: held.children.map(presentElement) }),
+    });
 const parameters = <Shown extends Schema.Literals<readonly string[]>>(shown: Shown) => {
     const objects = shown.literals.includes('object');
     const named = objects ? ['document', 'object'] : ['document'];
@@ -134,16 +159,16 @@ const applications = Tool.make('applications', {
     }),
     success: Schema.Struct({
         target: Schema.optionalKey(Instance.fields.instance),
-        applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Schema.Array(Instance.mapFields(Struct.omit(['url', 'name']))), opens: Schema.URL.pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.Array, Schema.optionalKey),
+        applications: Schema.Struct({ ...Struct.pick(ApplicationCatalog.Application.fields, ['name', 'url', 'drivenBy']), instances: Schema.Array(ListedInstance.mapFields(Struct.omit(['url', 'name']))), opens: Schema.URL.pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.Array, Schema.optionalKey),
         installed: Schema.optionalKey(Schema.Union([Schema.Natural, Schema.Array(Schema.String)])),
         installation: Schema.optionalKey(ApplicationCatalog.Application),
         opening: Schema.optionalKey(Installation.Dictionary.fields.command.value.fields.parameters),
         maps: Schema.optionalKey(Schema.Record(Schema.String, InterfaceMap.Coverage)),
-        instances: Instance.pipe(Schema.Array, Schema.optionalKey),
-        launched: Schema.optionalKey(Schema.Struct({ created: omitDefault(Schema.Boolean, false), replacedOnDisk: Schema.optionalKey(Schema.Boolean), reply: Schema.optionalKey(Schema.Json), failed: omitDefault.list(AutomationError.Stated), otherAgents: omitDefault(Schema.Natural, 0) })),
+        instances: ListedInstance.pipe(Schema.Array, Schema.optionalKey),
+        launched: Schema.optionalKey(Schema.Struct({ created: omitDefault(Schema.Boolean, false), replacedOnDisk: omitDefault(Schema.Boolean, false), reply: Schema.optionalKey(Schema.Json), failed: omitDefault.list(AutomationError.Stated), otherAgents: omitDefault(Schema.Natural, 0) })),
         activation: Schema.optionalKey(AutomationError.Result(Instance.ActivationState)),
         tree,
-        quit: Schema.Struct({ instance: Instance, outcome: AutomationError.Result(Schema.Struct({ released: Schema.optionalKey(AutomationError.Stated) })) }).pipe(Schema.Array, Schema.optionalKey),
+        quit: Schema.Struct({ instance: ListedInstance, outcome: AutomationError.Result(Schema.Struct({ released: Schema.optionalKey(AutomationError.Stated) })) }).pipe(Schema.Array, Schema.optionalKey),
         unread: AutomationError.Thrown.pipe(Schema.Array, Schema.optionalKey),
         ...condition,
     }),
@@ -156,7 +181,7 @@ const view = Tool.make('view', {
     description: 'Shows windows, elements, documents, or rectangles as images or key frames; rectangles and act points count pixels of the last whole window image, or screen points when none is held',
     parameters: parameters(Shown.pick(['front', 'all', 'document'])),
     success: Schema.Struct({
-        captures: Schema.Array(Capture.Outcome.mapFields(Struct.assign({ instance: Schema.optionalKey(Instance.fields.instance), frames: Schema.Array(AutomationError.Result(Frame)), movie: Schema.optionalKey(Schema.URL) }))),
+        captures: omitDefault.list(Capture.Outcome.mapFields(Struct.assign({ instance: Schema.optionalKey(Instance.fields.instance), frames: Schema.Array(AutomationError.Result(Frame)), movie: Schema.optionalKey(Schema.URL) }))),
         elements: item.pipe(Schema.Array, Schema.optionalKey),
         object: Schema.optionalKey(Schema.Struct({ title: Schema.String, ...Struct.pick(Frame.fields, ['width', 'height']) })),
         ...condition,
@@ -194,7 +219,7 @@ const Tools = {
     inspect,
     clipboard: Tool.make('clipboard', {
         description: 'Reads the clipboard with the reference a press step takes as to, copying its text',
-        success: Schema.Struct({ clipboard: Action.Pasteboard.mapFields(Struct.assign({ ref: Element.Ref })), ...condition }),
+        success: Schema.Struct({ clipboard: Pasteboard.mapFields(Struct.assign({ ref: Element.Ref })), ...condition }),
         failure: Schema.ErrorInstance(),
         dependencies: [Server.Handle],
     }).annotate(Tool.Readonly, true),
@@ -208,7 +233,8 @@ const Tools = {
         success: Schema.Struct({
             steps: Schema.Array(Schema.Struct({ index: Schema.Natural, opener: omitDefault(Schema.Boolean, false), outcome: Action.Outcome.fields.outcomes.value })),
             diagnosis: Action.Outcome.fields.diagnosis.schema.pipe(Schema.revealCodec, Schema.optionalKey),
-            ...Struct.pick(Action.Outcome.fields, ['state', 'written', 'pasteboard', 'pasteboardChange', 'released']),
+            ...Struct.pick(Action.Outcome.fields, ['state', 'written', 'pasteboardChange', 'released']),
+            pasteboard: Schema.optionalKey(AutomationError.Result(Pasteboard)),
             frames: Schema.optionalKey(AutomationError.Result(Schema.Array(Frame))),
             events: omitDefault.list(Event.InstanceEvent),
             ...condition,
@@ -247,13 +273,17 @@ const Tools = {
             limit: AutomationClient.Diagnostics.payloadSchema.fields.limit.annotate({ description: 'Maximum entries of each kind' }).pipe(Schema.withDecodingDefaultKey(Effect.succeed(50))),
             find: AutomationClient.Diagnostics.payloadSchema.fields.find.annotate({ description: 'Text in log lines and entries, ignoring case' }),
         }),
-        success: AutomationClient.Diagnostics.successSchema.mapFields(Struct.evolve({ logs: (logs) => Schema.Array(logs.value.mapFields(({ file }) => ({ file, entry: Schema.Union([LogRecord, Schema.String]) }))) })),
+        success: AutomationClient.Diagnostics.successSchema.mapFields(
+            Struct.evolve({ reports: () => omitDefault.list(Instance.Report), samples: () => omitDefault.list(Schema.URL), logs: (logs) => Schema.Array(logs.value.mapFields(({ file }) => ({ file, entry: Schema.Union([LogRecord, Schema.String]) }))), unreadable: () => omitDefault.list(AutomationError.Stated) }),
+        ),
         failure: Schema.ErrorInstance(),
         dependencies: [Server.Handle],
     }).annotate(Tool.Readonly, true),
     LogRecord,
     frames,
     rows,
+    presentElement,
+    presentTree: (held: typeof Element.InterfaceTree.Type): typeof ShownTree.Type => ({ ...held, elements: held.elements.map(presentElement) }),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

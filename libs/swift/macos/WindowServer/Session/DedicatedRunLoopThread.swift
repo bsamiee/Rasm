@@ -1,7 +1,6 @@
 internal import Concurrency
 @unsafe @preconcurrency package import CoreFoundation
 package import Foundation
-internal import Synchronization
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -56,17 +55,6 @@ package enum RunLoopPool {
     package static let eventTap = DedicatedRunLoopThread(name: "WindowServer.eventtap", qualityOfService: .userInteractive)
     package static let notifications = DedicatedRunLoopThread(name: "WindowServer.notifications", qualityOfService: .userInitiated)
     package static let accessibilityObservers = DedicatedRunLoopThread(name: "WindowServer.ax.observers", qualityOfService: .userInitiated)
-
-    private static let workerLanes = Mutex<[Int: DedicatedRunLoopThread]>([:])
-
-    package static func accessibilityWorker(for pid: pid_t, lanes count: Int) -> DedicatedRunLoopThread {
-        let slot = Int(UInt64(bitPattern: Int64(pid)) % UInt64(max(1, count)))
-        return workerLanes.withLock { lanes in
-            let lane = lanes[slot] ?? DedicatedRunLoopThread(name: "WindowServer.ax.worker.\(slot)", qualityOfService: .userInitiated)
-            lanes[slot] = lane
-            return lane
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

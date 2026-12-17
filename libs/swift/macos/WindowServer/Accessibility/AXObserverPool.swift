@@ -27,7 +27,6 @@ package final class AXObserverSession: Sendable {
         let context: CallbackRegistry<@Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void>.Registration
         var subscribers: Set<UUID>
         var answer: AXError
-        var retryTimeout: Duration?
 
         var installed: Bool { answer == .success || answer == .notificationAlreadyRegistered }
     }
@@ -36,7 +35,6 @@ package final class AXObserverSession: Sendable {
         struct State: Sendable {
             var subscribers: [UUID: @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void] = [:]
             var targets: OrderedDictionary<Target, Registration> = [:]
-            var retryScheduled = false
 
             mutating func unsubscribe(_ id: UUID, from target: Target) -> (orphan: UUID?, answer: AXError) {
                 let removed = targets[target]?.subscribers.remove(id)
@@ -90,10 +88,9 @@ package final class AXObserverSession: Sendable {
     }
 
     private final class Registrations: Sendable {
-        private enum Addition {
+        private enum Addition: Sendable {
             case answer(AXError)
             case add(Registration)
-            case detach(UUID)
         }
 
         let delivery: Delivery
@@ -104,23 +101,34 @@ package final class AXObserverSession: Sendable {
         init(observer: AXObserver, process: ProcessInstance) {
             self.observer = observer
             self.process = process
-            queue = DispatchQueue(label: "Accessibility.registration.\(process.pid)")
+            queue = DispatchQueue(label: "Accessibility.registration.\(process.pid)", qos: .userInitiated)
             delivery = Delivery(pid: process.pid)
         }
 
-        func add(_ target: Target, for id: UUID, by deadline: ContinuousClock.Instant) -> AXError { queue.sync { install(target, for: id, by: deadline) } }
+        func add(_ target: Target, for id: UUID) -> AXError { queue.sync { install(target, for: id) } }
 
-        private func install(_ target: Target, for id: UUID, by deadline: ContinuousClock.Instant) -> AXError {
+        func add(_ targets: [Target], for id: UUID) async -> [NSAccessibility.Notification: AXError] {
+            await withCheckedContinuation { continuation in
+                queue.async { [self] in
+                    let answers = Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, install(target, for: id)) })
+                    continuation.resume(returning: answers)
+                }
+            }
+        }
+
+        private func install(_ target: Target, for id: UUID) -> AXError {
             let pending: Addition =
                 process.hasExited
                 ? .answer(.invalidUIElementObserver)
                 : delivery.state.withLock { current -> Addition in
                     switch (current.subscribers[id], current.targets[target]) {
                     case (nil, _): return .answer(.invalidUIElementObserver)
-                    case (_?, let held?) where held.subscribers.isEmpty: return .detach(held.generation)
+                    case (_?, let held?) where held.installed:
+                        let inserted = current.targets[target]?.subscribers.insert(id).inserted == true
+                        return .answer(inserted ? .success : .notificationAlreadyRegistered)
                     case (_?, let held?):
                         current.targets[target]?.subscribers.insert(id)
-                        return held.installed ? .answer(.notificationAlreadyRegistered) : .add(held)
+                        return .add(held)
                     case (_?, nil):
                         let generation = UUID()
                         let context = AXObserverSession.handlers.register { [weak delivery] element, name, fields in delivery?.emit(for: target, generation: generation, element, name, fields) }
@@ -131,122 +139,97 @@ package final class AXObserverSession: Sendable {
                 }
             switch pending {
             case .answer(let answer): return answer
-            case .detach(let generation):
-                let detached = detach(target, generation: generation, by: deadline)
-                return detached.retry ? detached.answer : install(target, for: id, by: deadline)
             case .add(let held):
-                let answer = unsafe AXObserverAddNotification(observer, target.element, target.name.rawValue as CFString, held.context.context)
-                return delivery.state.withLock { current in
+                let answer: AXError =
+                    switch unsafe AXObserverAddNotification(observer, target.element, target.name.rawValue as CFString, held.context.context) {
+                    case .notificationAlreadyRegistered:
+                        {
+                            _ = AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)
+                            return unsafe AXObserverAddNotification(observer, target.element, target.name.rawValue as CFString, held.context.context)
+                        }()
+                    case let status: status
+                    }
+                let (result, orphan): (AXError, UUID?) = delivery.state.withLock { current in
                     switch answer {
                     case .success, .notificationAlreadyRegistered, .cannotComplete: current.targets[target]?.answer = answer
                     default: current.targets[target] = nil
                     }
-                    return current.subscribers[id] == nil ? .invalidUIElementObserver : answer
+                    let present = current.subscribers[id] != nil
+                    let orphaned = !present && current.targets[target]?.subscribers.isEmpty == true ? current.targets[target]?.generation : nil
+                    return (present ? answer : .invalidUIElementObserver, orphaned)
+                }
+                switch orphan {
+                case let generation?: _ = detach(target, generation: generation)
+                case nil: ()
+                }
+                return result
+            }
+        }
+
+        func remove(_ target: Target, for id: UUID) -> AXError { queue.sync { uninstall(target, for: id) } }
+
+        func remove(_ targets: [Target], for id: UUID) async -> [NSAccessibility.Notification: AXError] {
+            await withCheckedContinuation { continuation in
+                queue.async { [self] in
+                    let answers = Dictionary(uniqueKeysWithValues: targets.map { target in (target.name, uninstall(target, for: id)) })
+                    continuation.resume(returning: answers)
                 }
             }
         }
 
-        func remove(_ target: Target, for id: UUID, within timeout: Duration) -> AXError {
-            let deadline = ContinuousClock.now + timeout
-            return queue.sync {
-                let removed = delivery.state.withLock { current in
-                    let removed = current.unsubscribe(id, from: target)
-                    return (orphan: removed.answer == .cannotComplete ? current.targets[target]?.generation : removed.orphan, answer: removed.answer)
-                }
-                return removed.orphan.map { generation in detach(target, generation: generation, by: deadline, timeout: timeout).answer } ?? removed.answer
+        private func uninstall(_ target: Target, for id: UUID) -> AXError {
+            let removed = delivery.state.withLock { current in
+                let removed = current.unsubscribe(id, from: target)
+                return (orphan: removed.answer == .cannotComplete ? current.targets[target]?.generation : removed.orphan, answer: removed.answer)
             }
+            return removed.orphan.map { generation in detach(target, generation: generation) } ?? removed.answer
         }
 
-        func retire(_ target: Target, for id: UUID, within timeout: Duration) {
-            let deadline = ContinuousClock.now + timeout
+        func retire(_ target: Target, for id: UUID) {
             let orphan = delivery.state.withLock { $0.unsubscribe(id, from: target).orphan }
             switch orphan {
-            case let generation?: queue.async { [weak self] in _ = self?.detach(target, generation: generation, by: deadline, timeout: timeout) }
+            case let generation?: queue.async { [weak self] in _ = self?.detach(target, generation: generation) }
             case nil: ()
             }
         }
 
-        private func scheduleCleanup() {
-            let deadline = delivery.state.withLock { current -> DispatchTime? in
-                switch current.targets.values.first(where: { $0.retryTimeout != nil }) {
-                case .some where !current.retryScheduled:
-                    current.retryScheduled = true
-                    return .now() + AXWorkerPolicy.default.circuitBreakerCooldown / .seconds(1)
-                default: return nil
-                }
-            }
-            switch deadline {
-            case let deadline?: queue.asyncAfter(deadline: deadline) { [weak self] in self?.retryCleanup() }
-            case nil: ()
-            }
-        }
-
-        private func retryCleanup() {
-            let next = delivery.state.withLock { current in
-                current.retryScheduled = false
-                return current.targets.first { $0.value.retryTimeout != nil }
-            }
-            switch next.flatMap({ target, held in held.retryTimeout.map { (target, held.generation, $0) } }) {
-            case (let target, let generation, let timeout)?: _ = detach(target, generation: generation, by: ContinuousClock.now + timeout, timeout: timeout)
-            case nil: ()
-            }
-            scheduleCleanup()
-        }
-
-        private func detach(
-            _ target: Target, generation: UUID, by deadline: ContinuousClock.Instant, timeout: Duration = AXWorkerPolicy.default.observerDetachTimeout
-        ) -> (answer: AXError, retry: Bool) {
+        private func detach(_ target: Target, generation: UUID) -> AXError {
             switch delivery.state.withLock({ $0.targets[target] }) {
             case let held? where held.generation == generation && held.subscribers.isEmpty: ()
-            default: return (.notificationNotRegistered, false)
+            default: return .notificationNotRegistered
             }
-            let remaining = Float(ContinuousClock.now.duration(to: deadline) / .seconds(1))
-            let answer: AXError =
-                switch (process.hasExited, remaining) {
-                case (true, _): .invalidUIElementObserver
-                case (false, ...0): .cannotComplete
-                case (false, _):
-                    switch AXUIElementSetMessagingTimeout(target.element, remaining) {
-                    case .success: AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)
-                    case let refused: refused
-                    }
-                }
+            let answer: AXError = process.hasExited ? .invalidUIElementObserver : AXObserverRemoveNotification(observer, target.element, target.name.rawValue as CFString)
             switch answer {
             case .success, .notificationNotRegistered, .invalidUIElement, .invalidUIElementObserver:
-                delivery.state.withLock { current in current.targets[target] = nil }
-                return (answer, false)
-            default:
                 delivery.state.withLock { current in
-                    var held = current.targets.removeValue(forKey: target)
-                    held?.retryTimeout = timeout > .zero ? timeout : AXWorkerPolicy.default.observerDetachTimeout
-                    current.targets[target] = held
+                    switch current.targets[target] {
+                    case let held? where held.generation == generation && held.subscribers.isEmpty: current.targets[target] = nil
+                    default: ()
+                    }
                 }
-                scheduleCleanup()
-                return (answer, true)
+            default: ()
             }
+            return answer
         }
 
-        func release(_ id: UUID, within timeout: Duration) {
-            let deadline = ContinuousClock.now + timeout
+        func release(_ id: UUID) {
             let orphans = delivery.state.withLock { current in
                 _ = current.subscribers.removeValue(forKey: id)
                 let targets = current.targets.keys
                 return targets.compactMap { target in current.unsubscribe(id, from: target).orphan.map { (target, $0) } }
             }
-            queue.async { [weak self] in orphans.forEach { target, generation in _ = self?.detach(target, generation: generation, by: deadline, timeout: timeout) } }
+            queue.async { [weak self] in orphans.forEach { target, generation in _ = self?.detach(target, generation: generation) } }
         }
     }
 
     private static let pool = Mutex<[ProcessInstance: Pooled]>([:])
     private let shared: Mutex<Shared?>
-    private let detachTimeout: Duration
     private let id = UUID()
 
     // --- [INITIALIZATION]
 
     package init(
-        pid: pid_t, runLoop: CFRunLoop? = nil, detachTimeout: Duration = AXWorkerPolicy.default.observerDetachTimeout,
-        handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
+        pid: pid_t, runLoop: CFRunLoop? = nil, handler: @escaping @Sendable (AXUIElement, NSAccessibility.Notification, [NSAccessibility.NotificationUserInfoKey: Any]) -> Void
     ) throws(WindowServerError) {
         let process = try WindowServerError.catching(as: { _ in .noSuchProcess }, { try ProcessInstance(of: pid) })
         let observer = try process.read(exited: WindowServerError(.noSuchProcess)) { () throws(WindowServerError) in
@@ -256,7 +239,6 @@ package final class AXObserverSession: Sendable {
             }
         }
         shared = Mutex(observer)
-        self.detachTimeout = detachTimeout
         observer.registrations.delivery.state.withLock { current in current.subscribers[id] = handler }
     }
 
@@ -279,21 +261,39 @@ package final class AXObserverSession: Sendable {
     // --- [OPERATIONS]
 
     @discardableResult package func addNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
-        shared.withLock { $0?.registrations }?.add(Target(element: element, name: notification), for: id, by: ContinuousClock.now + detachTimeout) ?? .invalidUIElementObserver
+        shared.withLock { $0?.registrations }?.add(Target(element: element, name: notification), for: id) ?? .invalidUIElementObserver
+    }
+
+    package func addNotifications(_ notifications: [NSAccessibility.Notification], for element: AXUIElement) async -> [NSAccessibility.Notification: AXError] {
+        let unique = Array(OrderedSet(notifications))
+        return switch (unique.isEmpty, shared.withLock { $0?.registrations }) {
+        case (true, _): [:]
+        case (false, nil): Dictionary(uniqueKeysWithValues: unique.map { notification in (notification, .invalidUIElementObserver) })
+        case (false, let registrations?): await registrations.add(unique.map { notification in Target(element: element, name: notification) }, for: id)
+        }
     }
 
     @discardableResult package func removeNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) -> AXError {
-        shared.withLock { $0?.registrations }?.remove(Target(element: element, name: notification), for: id, within: detachTimeout) ?? .invalidUIElementObserver
+        shared.withLock { $0?.registrations }?.remove(Target(element: element, name: notification), for: id) ?? .invalidUIElementObserver
+    }
+
+    package func removeNotifications(_ notifications: [NSAccessibility.Notification], for element: AXUIElement) async -> [NSAccessibility.Notification: AXError] {
+        let unique = Array(OrderedSet(notifications))
+        return switch (unique.isEmpty, shared.withLock { $0?.registrations }) {
+        case (true, _): [:]
+        case (false, nil): Dictionary(uniqueKeysWithValues: unique.map { notification in (notification, .invalidUIElementObserver) })
+        case (false, let registrations?): await registrations.remove(unique.map { notification in Target(element: element, name: notification) }, for: id)
+        }
     }
 
     func retireNotification(_ notification: NSAccessibility.Notification, for element: AXUIElement) {
-        shared.withLock { $0?.registrations }?.retire(Target(element: element, name: notification), for: id, within: detachTimeout)
+        shared.withLock { $0?.registrations }?.retire(Target(element: element, name: notification), for: id)
     }
 
     func register(_ notifications: [NSAccessibility.Notification]) throws(WindowServerError) -> @Sendable () -> Void {
         let registrations = shared.withLock { $0?.registrations }
-        let answers = notifications.lazy.map { [id, detachTimeout] notification in
-            (notification, registrations.map { $0.add(Target(element: $0.delivery.application, name: notification), for: id, by: ContinuousClock.now + detachTimeout) } ?? .invalidUIElementObserver)
+        let answers = notifications.lazy.map { [id] notification in
+            (notification, registrations.map { $0.add(Target(element: $0.delivery.application, name: notification), for: id) } ?? .invalidUIElementObserver)
         }
         switch answers.first(where: { _, answer in answer != .success && answer != .notificationAlreadyRegistered }) {
         case nil: return invalidate
@@ -303,7 +303,7 @@ package final class AXObserverSession: Sendable {
         }
     }
 
-    package func invalidate() { shared.withLock { $0.take() }?.registrations.release(id, within: detachTimeout) }
+    package func invalidate() { shared.withLock { $0.take() }?.registrations.release(id) }
 }
 
 final class AXWindowIdentityCache: Sendable {
@@ -385,8 +385,7 @@ final class AXWindowIdentityCache: Sendable {
         let session = state.withLock { current in
             let stored = current?.store(
                 element, for: id, capacity: policy.windowCacheCapacity, retryAfter: policy.circuitBreakerCooldown,
-                observing: Result { () throws(WindowServerError) in try AXObserverSession(pid: pid, detachTimeout: policy.observerDetachTimeout) { [weak self] element, _, _ in self?.remove(element) }
-                })
+                observing: Result { () throws(WindowServerError) in try AXObserverSession(pid: pid) { [weak self] element, _, _ in self?.remove(element) } })
             stored?.evicted.forEach { evicted in stored?.session?.retireNotification(.uiElementDestroyed, for: evicted) }
             return stored?.session
         }

@@ -52,9 +52,7 @@ extension AXParameterizedAttribute where Parameter == Int {
 extension AXParameterizedAttribute where Parameter == Range<Int> {
     static var boundsForRange: AXParameterizedAttribute<Range<Int>, CGRect> { .init(.boundsForRange, encoding: Self.range, decoding: { raw in AttributeValue.decode(raw)?.rect }) }
 
-    static var stringForRange: AXParameterizedAttribute<Range<Int>, String> {
-        .init(NSAccessibility.ParameterizedAttribute(rawValue: kAXStringForRangeParameterizedAttribute), encoding: Self.range, decoding: { raw in raw as? String })
-    }
+    static var stringForRange: AXParameterizedAttribute<Range<Int>, String> { .init(.stringForRange, encoding: Self.range, decoding: { raw in raw as? String }) }
 
     static var attributedStringForRange: AXParameterizedAttribute<Range<Int>, NSAttributedString> {
         .init(.attributedStringForRange, encoding: Self.range, decoding: { raw in raw as? NSAttributedString })
@@ -161,8 +159,8 @@ extension ApplicationSession {
         try requireOpen()
         let target = try scopedElement(table)
         let cell = AXParameterizedAttribute<(Int, Int), AXUIElement>(
-            NSAccessibility.ParameterizedAttribute(rawValue: kAXCellForColumnAndRowParameterizedAttribute),
-            encoding: { column, row in column >= 0 && row >= 0 && column != NSNotFound && row != NSNotFound ? [column as NSNumber, row as NSNumber] as CFArray : nil }, decoding: AXUIElement.decode)
+            .cellForColumnAndRow, encoding: { column, row in column >= 0 && row >= 0 && column != NSNotFound && row != NSNotFound ? [column as NSNumber, row as NSNumber] as CFArray : nil },
+            decoding: AXUIElement.decode)
         let result = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
             try await target.read(in: instance.process, via: axWorkers) { element -> Result<AXUIElement?, AutomationError> in
                 Result { () throws(AutomationError) -> AXUIElement? in try element.parameterized(cell, (column, row)) }

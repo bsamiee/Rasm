@@ -101,7 +101,15 @@ extension ApplicationSession {
                 [
                     await Result { () async throws(AutomationError) in
                         let placed = try await frame(of: ref)
-                        let row = placed.window.flatMap { number in rows[number] }
+                        let row: InstanceState.Window? = try placed.window.flatMap { number throws(AutomationError) in
+                            switch rows[number] {
+                            case let owned?: owned
+                            case nil:
+                                try InstanceState.Window.described(number, in: connection).flatMap { found throws(AutomationError) in
+                                    try InstanceState.Window.servers(among: [found], for: pid).contains(found.owner) ? found : nil
+                                }
+                            }
+                        }
                         return switch (placed.window, row) {
                         case (.some, nil): throw .init(.absent)
                         default: (row: row, crop: placed.frame)
@@ -120,20 +128,22 @@ extension ApplicationSession {
             entry.flatMap { target in
                 Result { () throws(AutomationError) -> CapturePlan in
                     let shareable: SCShareableContent? = try (target.row?.onScreen == false ? .success(nil) : content).get()
+                    let owner = target.row?.owner ?? pid
                     let listed: [SCWindow] = shareable?.windows ?? []
-                    let named: SCWindow? = target.row.flatMap { row in listed.first { window in window.windowID == row.number && window.owningApplication?.processID == pid } }
+                    let named: SCWindow? = target.row.flatMap { row in listed.first { window in window.windowID == row.number && window.owningApplication?.processID == owner } }
                     let bounds = (named?.frame ?? target.row?.frame ?? .infinite).intersection(target.crop ?? .infinite)
                     let joined: [SCWindow] =
                         named.map { window in
                             listed.filter { other in
-                                other.windowID != window.windowID && other.owningApplication?.processID == pid
+                                other.windowID != window.windowID && other.owningApplication?.processID == owner
                                     && (Swift.sequence(first: other.windowID) { number in parents[number] }.dropFirst().prefix(parents.count).contains(window.windowID)
                                         || menus && other.windowLayer >= max(window.windowLayer, menuLevel))
                             }
                         } ?? []
                     let area = target.crop == nil ? joined.map(\.frame).reduce(bounds) { joint, next in joint.union(next) } : bounds
                     let windows: [SCWindow] =
-                        named.map { window in [window] + joined } ?? (target.row == nil ? listed.filter { window in window.owningApplication?.processID == pid && window.frame.intersects(area) } : [])
+                        named.map { window in [window] + joined }
+                        ?? (target.row == nil ? listed.filter { window in window.owningApplication?.processID == owner && window.frame.intersects(area) } : [])
                     let displays: [SCDisplay] = (shareable?.displays ?? []).filter { display in display.frame.intersects(area) }
                     let (chosen, frame, shown, retry): (CapturePlan.Content, CGRect, [CGWindowID], CGWindowID?) =
                         switch (bounds.isFiniteNonEmpty ? bounds : nil, target.row, named, joined.first, displays.first) {
@@ -148,7 +158,7 @@ extension ApplicationSession {
                             )
                         case (let bounds?, let row?, nil, _, _), (let bounds?, let row?, .some, _, nil): (.backingStore(row.number), bounds, [row.number], row.number)
                         }
-                    return CapturePlan(content: chosen, frame: frame, windows: shown, connection: connection, ownerPID: pid, backingStoreWindow: retry)
+                    return CapturePlan(content: chosen, frame: frame, windows: shown, connection: connection, ownerPID: owner, backingStoreWindow: retry)
                 }
             }
         }

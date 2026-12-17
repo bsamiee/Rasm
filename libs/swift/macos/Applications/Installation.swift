@@ -9,6 +9,14 @@ internal import UniformTypeIdentifiers
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+private struct KeyedValue<Value: Decodable>: DecodableWithConfiguration {
+    let value: Value?
+
+    init(from decoder: any Decoder, configuration key: StringCodingKey) throws(DecodingError) {
+        value = try DecodingError.converting(at: decoder.codingPath) { try decoder.container(keyedBy: StringCodingKey.self).decodeIfPresent(Value.self, forKey: key) }
+    }
+}
+
 private struct Flag: Decodable {
     let value: Bool
 
@@ -184,7 +192,7 @@ extension Installation {
             }
     }
 
-    package func runs(_ instance: NSRunningApplication) -> Bool { instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
+    package func runs(_ instance: NSRunningApplication) -> Bool { !instance.isTerminated && instance.bundleIdentifier == identifier && instance.bundleURL.map(Self.resolvedDirectory) == url }
 
     func matches(_ predicate: NSPredicate) -> Bool { Self.matches(predicate, bundleIdentifier: identifier, displayName: name, bundle: url) }
 
@@ -194,11 +202,7 @@ extension Installation {
     }
 
     package func infoPlistValue<Value: Decodable>(_: Value.Type, forKey key: String) throws(ApplicationError) -> Value? {
-        try ApplicationError.catching {
-            try (unsafe PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any])?[key].map { value in
-                try PropertyListDecoder().decode(Value.self, from: PropertyListSerialization.data(fromPropertyList: value, format: .binary, options: 0))
-            }
-        }
+        try ApplicationError.catching { try PropertyListDecoder().decode(KeyedValue<Value>.self, from: plist, configuration: StringCodingKey(stringValue: key)).value }
     }
 
     static func resolvedBundle(_ url: URL) throws(ApplicationError) -> URL {
@@ -212,14 +216,4 @@ extension Installation {
     static func resolvedDirectory(_ url: URL) -> URL { URL(filePath: url.resolvingSymlinksInPath().standardizedFileURL.path(percentEncoded: false), directoryHint: .isDirectory) }
 
     static func infoPlist(in bundle: URL) -> URL { bundle.appending(components: "Contents", "Info.plist") }
-}
-
-extension URL {
-    func entries(conformingTo type: UTType) throws(ApplicationError) -> [URL] {
-        try ApplicationError.catching {
-            try (ifPresent { try FileManager.default.contentsOfDirectory(at: self, includingPropertiesForKeys: [.contentTypeKey]) } ?? []).filter { (entry: Self) throws(any Error) -> Bool in
-                try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: type) == true
-            }.sorted { (first: Self, second: Self) -> Bool in first.lastPathComponent < second.lastPathComponent }
-        }
-    }
 }

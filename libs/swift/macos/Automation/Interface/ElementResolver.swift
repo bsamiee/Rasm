@@ -39,9 +39,9 @@ extension AXUIElement {
 
     // --- [READS]
 
-    func element() throws(AutomationError) -> (element: AccessibilityElement, handles: [AXUIElement]) {
+    func element(requesting request: AXElementRequest = .standard) throws(AutomationError) -> (element: AccessibilityElement, handles: [AXUIElement]) {
         var handles: [AXUIElement] = [self]
-        let read = element(0) { handle in
+        let read = element(0, requesting: request) { handle in
             handles.append(handle)
             return AccessibilityElement.ID(rawValue: handles.count - 1)
         }
@@ -59,12 +59,8 @@ extension AXUIElement {
     }
 
     func elements(_ attribute: NSAccessibility.Attribute, in window: Range<Int>) throws(AutomationError) -> [AXUIElement] {
-        var values: CFArray?
-        let counted = valueCount(attribute)
-        let shown: CFIndex = try answered(counted.answer, counted.count) ?? 0
-        let page = window.clamped(to: 0..<max(0, shown))
-        let answer: AXError = unsafe page.isEmpty ? .noValue : AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, page.lowerBound, page.count, &values)
-        return Self.listed(try answered(answer, values))
+        let read: (answer: AXError, elements: [AXUIElement]) = elements(attribute, in: window)
+        return try answered(read.answer, read.elements) ?? []
     }
 
     func nativeSearch(_ keys: [NSAccessibilitySearchKey], limit: Int, containing text: String? = nil, visibleOnly: Bool = false) -> (answer: AXError, elements: [AXUIElement]) {

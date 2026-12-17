@@ -76,7 +76,7 @@ extension Installation {
             let refresh: @MainActor @Sendable ([URL: Held], [ApplicationError]) async -> [URL: Held] = { held, failures in
                 let indexed: [Result<URL, ApplicationError>] = (started ? indexedApplications(in: query).map(Result.success) : []) + (await applicationsOnDisk(in: roots))
                 let running: [URL] = NSWorkspace.shared.runningApplications.filter { application in
-                    application.activationPolicy == .regular && application.bundleIdentifier != nil && application.matches(predicate)
+                    !application.isTerminated && application.activationPolicy == .regular && application.bundleIdentifier != nil && application.matches(predicate)
                 }.compactMap(\.bundleURL)
                 let (listing, reads) = await read(indexed.compactMap { $0[case: \.success] } + running, reusing: held)
                 continuation.yield(
@@ -156,11 +156,7 @@ extension Installation {
             bundles.forEach { bundle in
                 group.addTask {
                     let stamp = Result { () throws(ApplicationError) in
-                        try ApplicationError.catching {
-                            try bundle.ifPresent {
-                                try [Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)]
-                            }
-                        }
+                        try ApplicationError.catching { try bundle.ifPresent { try [Duration(bundle.filePath.stat().st_ctim), Duration(infoPlist(in: bundle).filePath.stat().st_mtim)] } }
                     }
                     let held: Held? =
                         switch (stamp, kept[bundle]) {

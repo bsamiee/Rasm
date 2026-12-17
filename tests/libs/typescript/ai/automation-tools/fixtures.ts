@@ -10,12 +10,13 @@ import type { Event } from '@rasm/macos-automation/application/event';
 import type { Installation } from '@rasm/macos-automation/application/installation';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
+import type { AutomationError } from '@rasm/macos-automation/errors';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
 import { Server } from '@rasm/mcp/server';
-import { Array, Cause, Context, Deferred, Duration, Effect, type Exit, HashMap, Layer, Option, PubSub, Queue, Ref, Result, Schema, type Scope, Stream, SubscriptionRef } from 'effect';
+import { Array, Cause, Context, Deferred, Duration, Effect, type Exit, HashMap, Layer, Option, Path, PubSub, Queue, Ref, Result, Schema, type Scope, Stream, SubscriptionRef } from 'effect';
 import { McpProtocol, type McpSchema, McpTest, Tool, Toolkit } from 'effect/ai';
 import { Jwk } from 'effect/jose';
 import { RpcTest, type Rpc, type RpcGroup } from 'effect/rpc';
@@ -23,12 +24,13 @@ import { RpcTest, type Rpc, type RpcGroup } from 'effect/rpc';
 // --- [TYPES] ---------------------------------------------------------------------------
 
 type Handle = Context.Service.Identifier<typeof Server.Handle>;
-type Services = Server | Handle | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Context.Service.Identifier<typeof View.Side>;
+type Services = Server | Handle | AutomationClient | ApplicationCatalog | InterfaceMap | Host | Cli | Path.Path | Context.Service.Identifier<typeof View.Side>;
 type Client = AutomationClient['Service'];
 interface FixtureOptions {
     readonly map?: InterfaceMap;
-    readonly read?: (scope: typeof Element.ReadScope.Type) => Effect.Effect<typeof Element.InterfaceTree.Type>;
+    readonly read?: (scope: typeof Element.ReadScope.Type) => Effect.Effect<typeof Element.InterfaceTree.Type, AutomationError>;
     readonly client?: { readonly [R in Exclude<RpcGroup.Rpcs<typeof AutomationClient.Rpcs>, { readonly _tag: 'launch' | 'subscribe' }> as R['_tag']]?: (payload: Rpc.Payload<R>) => Effect.Effect<Rpc.Success<R>, Rpc.Error<R>> };
+    readonly catalog?: Partial<ApplicationCatalog['Service']>;
     readonly launch?: Client['launch'];
     readonly restored?: { readonly handle: string; readonly body: typeof Server.HandleStore.Record.Type };
 }
@@ -70,7 +72,7 @@ const fixture: (
     },
     Error,
     Scope.Scope
-> = Effect.fnUntraced(function* ({ map = InterfaceMap.empty, read = () => Effect.succeed(tree(0, [])), client = {}, launch = unexpected, restored }: FixtureOptions = {}) {
+> = Effect.fnUntraced(function* ({ map = InterfaceMap.empty, read = () => Effect.succeed(tree(0, [])), client = {}, catalog: overrides = {}, launch = unexpected, restored }: FixtureOptions = {}) {
     const [running, events, watches, stored] = yield* Effect.all([SubscriptionRef.make<readonly Instance[]>([live]), PubSub.unbounded<typeof Event.InstanceEvent.Type>(), SubscriptionRef.make<readonly Parameters<Client['watch']>[0][]>([]), Ref.make(map)]);
     const handlers = AutomationClient.Rpcs.toLayer({
         installations: unexpected,
@@ -107,7 +109,7 @@ const fixture: (
         installed: yield* SubscriptionRef.make<typeof Installation.Listing.Type>({ installations: [row], unreadable: [] }),
     });
     const entries = Effect.succeed([row]);
-    const catalog = ApplicationCatalog.of({ entries, byBundle: Effect.succeed({ [row.url.href]: row }), changes: Stream.succeed([row]), find: () => Effect.succeed(row), resolve: () => Effect.succeed(row) });
+    const catalog = ApplicationCatalog.of({ entries, byBundle: Effect.succeed({ [row.url.href]: row }), changes: Stream.succeed([row]), find: () => Effect.succeed(row), resolve: () => Effect.succeed(row), ...overrides });
     const maps = InterfaceMap.Store.of({
         read: () => Ref.get(stored).pipe(Effect.map((held) => ({ en: held }))),
         use: (_, use) =>
@@ -130,10 +132,12 @@ const fixture: (
         pressureChanges: Stream.empty,
         changes: Stream.empty,
     });
+    const path = yield* Effect.provide(Path.Path, Path.layer);
     const services = Context.make(AutomationClient, automation).pipe(
         Context.add(ApplicationCatalog, catalog),
         Context.add(InterfaceMap.Store, maps),
         Context.add(Host, host),
+        Context.add(Path.Path, path),
         Context.add(View.Side, 640),
         Context.add(Cli, { logs: '/synthetic/logs', state: '/synthetic/state', cache: (owner, kind) => `${owner}/${kind}` }),
     );

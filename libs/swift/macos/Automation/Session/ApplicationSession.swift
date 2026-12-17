@@ -126,7 +126,8 @@ public actor ApplicationSession {
     struct ActionTarget: Sendable {
         let window: CGWindowID?
         let control: Int?
-        let placed: [Int: CGWindowID]
+        let container: Int?
+        let placed: [Int: CGWindowID?]
     }
 
     struct ReconciliationState {
@@ -300,6 +301,7 @@ extension ApplicationSession {
         var drawn: [Int: (window: CGWindowID, frame: CGRect)] = [:]
         var owners: [AccessibilityElement.ID: Int] = [:]
         var controls: [Int: (control: Control, container: Int)] = [:]
+        var optionOwners: [Int: (control: Int, container: Int)] = [:]
         var lists: [Int: Int] = [:]
 
         // --- [LIFECYCLE]

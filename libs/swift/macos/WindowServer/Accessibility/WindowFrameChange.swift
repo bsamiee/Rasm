@@ -36,7 +36,6 @@ public struct WindowFrameChange: Codable, Equatable, Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension ServerConnection {
-    /// Reads movement and resize capability for the current window owner.
     public func frameCapabilities(of window: WindowRecord) async throws(WindowServerError) -> WindowFrameCapabilities {
         let target = try currentWindow(matching: window)
         switch target.ownerPID {
@@ -48,7 +47,6 @@ extension ServerConnection {
         }
     }
 
-    /// Returns the native read-back geometry in Quartz coordinates and any accessibility-state restoration failure.
     public func setFrame(_ requested: CGRect, for window: WindowRecord) async throws(WindowServerError) -> (change: WindowFrameChange, restorationFailure: WindowServerError?) {
         try WindowServerError.catching { try Task.checkCancellation() }
         let target = try currentWindow(matching: window)

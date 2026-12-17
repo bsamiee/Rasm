@@ -1,8 +1,9 @@
-import AppKit
-import Applications
-import CustomDump
-import Foundation
-import Testing
+internal import AppKit
+internal import Applications
+internal import CustomDump
+internal import Foundation
+internal import Processes
+internal import Testing
 
 // --- [TESTS] ---------------------------------------------------------------------------
 

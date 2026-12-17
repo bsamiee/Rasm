@@ -1,6 +1,5 @@
 import 'effect/schema/SchemaJITCompiler/enable';
 import { homedir } from 'node:os';
-import { join, parse } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { runMain } from '@effect/platform-node/NodeRuntime';
@@ -27,8 +26,8 @@ import { Peer } from '@rasm/rpc/transport/peer';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Duration, Effect, Function, Layer, Option, Predicate, Schema } from 'effect';
-import { Digest, SecureRandom } from 'effect/crypto';
+import { Array, Duration, Effect, Function, Layer, Option, Path, Predicate, Schema } from 'effect';
+import { SecureRandom } from 'effect/crypto';
 import { type Rpc, type RpcGroup, RpcSerialization } from 'effect/rpc';
 import { AppServers } from '#/app-servers';
 import { Applications } from '#/applications';
@@ -36,12 +35,14 @@ import { Declarations } from '#/declarations';
 import manifest from '#/package.json' with { type: 'json' };
 import { makeScriptRunner } from '#/script-runner';
 
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const decodeSpecifier = Schema.decodeEffect(Specifier.FromString);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 Effect.gen(function* () {
-    const { identifier, version, executable, address, descriptors, exitTimeout, preferences } = yield* Launchd;
+    const [{ identifier, version, executable, address, descriptors, exitTimeout, preferences }, path] = yield* Effect.all([Launchd, Path.Path]);
     const exitWindow = Option.map(exitTimeout, Duration.divideUnsafe(2));
     const { layer: application, ended } = yield* AutomationClient.fromBundle(executable, exitWindow);
     return yield* Cli.serve({
@@ -65,7 +66,7 @@ Effect.gen(function* () {
                 type Connected = Effect.Success<typeof links.peers>[number];
                 const applications = yield* Applications;
                 yield* Upstream.serve(
-                    [Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), AppServers.upstreams],
+                    [Upstream.fromPeers(links.changes, { label: ({ identity }: Connected) => `${identity.plugin} in ${Predicate.isString(identity.application) ? identity.application : path.parse(fileURLToPath(identity.application)).name}`, events: ({ client }) => client.events() }), AppServers.upstreams],
                     { route: applications.route },
                 );
                 yield* Declarations.resources;
@@ -103,7 +104,7 @@ Effect.gen(function* () {
                     Layer.effect(Declarations),
                     Layer.merge(Layer.effect(Applications, Applications.make)),
                     Layer.provideMerge(Layer.effect(ApplicationCatalog, ApplicationCatalog.make(ProductRegistry.fromInstallations))),
-                    Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, join(homedir(), 'Library', 'Preferences'))]),
+                    Layer.provideMerge([Layer.effect(ProductRegistry, Applications.Registry), Layer.succeed(PreferencesFolder, path.join(homedir(), 'Library', 'Preferences'))]),
                 ),
             ),
             Layer.provide(layerNodeHttpOptions({ keepAlive: true })),
@@ -113,7 +114,7 @@ Effect.gen(function* () {
     });
 }).pipe(
     Effect.provide(
-        Layer.mergeAll(Layer.effect(Launchd, Launchd.make), Layer.effect(Host, Host.make), UnifiedLog, KernelStatistics, Digest.layerWebCrypto).pipe(
+        Layer.mergeAll(Layer.effect(Launchd, Launchd.make), Layer.effect(Host, Host.make), UnifiedLog, KernelStatistics).pipe(
             Layer.provide(Layer.effect(Processes, Processes.make)),
             Layer.provide([Layer.effect(CoreFoundation, CoreFoundation.make), Layer.effect(Notifications, Notifications.make), SecureRandom.layerWebCrypto]),
             Layer.provide(Layer.effect(Ffi, Ffi.make)),

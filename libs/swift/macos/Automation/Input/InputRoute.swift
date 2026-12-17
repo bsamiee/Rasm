@@ -1,6 +1,7 @@
 internal import Algorithms
 internal import AppKit
-internal import Applications
+@unsafe @preconcurrency internal import ApplicationServices.HIServices
+internal import CasePathsCore
 internal import Concurrency
 public import CoreGraphics
 internal import Desktop
@@ -27,7 +28,7 @@ internal import WindowServer
 
         static func allowed(from floor: Self?, through ceiling: Self?) -> ArraySlice<Self> {
             let first = floor ?? .accessibility
-            let last = ceiling ?? (first == .focused || first == .system ? first : .window)
+            let last = ceiling ?? (first == .system ? .system : .focused)
             let routes = allCases
             return switch (routes.firstIndex(of: first), routes.firstIndex(of: last)) {
             case (let lower?, let upper?) where lower <= upper: routes[lower...upper]
@@ -131,12 +132,7 @@ extension InputRoute {
             }
             let last = sent.last { terminal in terminal.failure == nil }?.id
             let restored: AutomationError? = last.flatMap { _ in
-                point.flatMap { point in
-                    switch Result(catching: { () throws(WindowServerError) in try cursor?.warp(to: point) }) {
-                    case .success: nil
-                    case .failure(let error): AutomationError(error)
-                    }
-                }
+                point.flatMap { point in Result(catching: { () throws(WindowServerError) in try cursor?.warp(to: point) }).error.map(AutomationError.init) }
             }
             return (last, sent.compactMap(\.failure) + [restored].compactMap(\.self))
         }
@@ -193,9 +189,9 @@ extension InputRoute {
         let keyboard = timeline.firstIndex { sample in Self.keyed.contains(sample.event.type) }
         let (target, barrier): (Target?, Barrier?) =
             switch self {
-            case .process(let receiver): (try Self.aimed(serving: receiver ?? process, window: nil, focusing: nil, authenticating: keyboard, connection: connection), nil)
-            case .window(let number): (try Self.aimed(serving: process, window: number, focusing: nil, authenticating: keyboard, connection: connection), nil)
-            case .focused(let number): (try Self.aimed(serving: process, window: number, focusing: number, authenticating: keyboard, connection: connection), nil)
+            case .process(let receiver): (try Self.aimed(serving: receiver ?? process, host: process, window: nil, focusing: nil, authenticating: keyboard, connection: connection), nil)
+            case .window(let number): (try Self.aimed(serving: process, host: process, window: number, focusing: nil, authenticating: keyboard, connection: connection), nil)
+            case .focused(let number): (try Self.aimed(serving: process, host: process, window: number, focusing: number, authenticating: keyboard, connection: connection), nil)
             case .system: (nil, try await Self.screened(timeline, pointed: pointed, for: process, connection: connection, stateID: stateID, ids: ids))
             }
         defer { barrier?.tap.invalidate() }
@@ -208,29 +204,28 @@ extension InputRoute {
         let controller = CursorController(connection: connection)
         let pointer = cursor == .restored && pointed != nil ? controller.cursorLocation() : nil
         let opened: (serial: ProcessSerial, window: CGWindowID)? = try target?.activation.flatMap { activation throws(AutomationError) in
-            let fronted: Bool =
-                switch try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess) {
-                case let front?: front == receiver
-                case nil:
-                    try AutomationError.catching(as: AutomationError.Reason.init) { () throws(ApplicationError) in
-                        try RunningApplication.all { application in application.processIdentifier == receiver }.contains(where: \.isActive)
-                    }
-                }
-            return fronted ? nil : activation
+            (try ProcessSerial.frontPID.map { front in front == receiver } ?? (NSRunningApplication(processIdentifier: receiver)?.isActive == true)) ? nil : activation
         }
+        let transientWindows = { @Sendable [connection] () -> Set<CGWindowID> in
+            Set(connection.windows(reading: []).filter { record in record.ownerPID == receiver && record.isVisible && record.isTransientSurface }.map(\.id))
+        }
+        let activateWindow = { @Sendable (activation: (serial: ProcessSerial, window: CGWindowID), active: Bool) -> AutomationError? in
+            Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: active) }).error.map(
+                AutomationError.init)
+        }
+        let beforeTransient: Set<CGWindowID>? = opened.map { _ in transientWindows() }
         let cancelled = failure(.cancelled)
         try AutomationError.checkCancellation()
         switch opened {
         case let activation?:
-            switch Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: true) }) {
-            case .success: ()
-            case .failure(let error):
-                let restored: AutomationError? =
-                    switch Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }) {
-                    case .success: nil
-                    case .failure(let restoreError): AutomationError(restoreError)
-                    }
-                throw .init(.attempts([failure(.unansweredMayHaveRun), AutomationError(error)] + [restored].compactMap(\.self)))
+            _ = Result { () throws(AutomationError) -> AXError? in
+                try AXUIElementCreateApplication(receiver).elements(.windows).first { window in window.drawingWindowID == activation.window }.flatMap { window throws(AutomationError) in
+                    try window.settable(.main) ? window.writeAttribute(.main, value: true as NSNumber) : nil
+                }
+            }
+            switch activateWindow(activation, true) {
+            case let error?: throw .init(.attempts([failure(.unansweredMayHaveRun), error] + [activateWindow(activation, false)].compactMap(\.self)))
+            case nil: ()
             }
         case nil: ()
         }
@@ -239,13 +234,8 @@ extension InputRoute {
             event.setIntegerValueField(.eventSourceUserData, value: stamp)
             switch target {
             case let target? where !receiving.hasExited:
-                switch event.type {
-                case .keyDown, .keyUp, .flagsChanged: ()
-                default:
-                    let point = event.location
-                    let origin = target.window?.origin ?? .zero
-                    ServerConnection.setEventWindowLocation(event, CGPoint(x: point.x - origin.x, y: point.y - origin.y))
-                }
+                let positioned = Self.keyed.contains(event.type) ? nil : CGPoint(x: event.location.x - (target.window?.origin.x ?? 0), y: event.location.y - (target.window?.origin.y ?? 0))
+                _ = positioned.map { location in ServerConnection.setEventWindowLocation(event, location) }
                 target.window?.stamps.forEach { stamp in event.setIntegerValueField(stamp.field, value: stamp.value) }
                 switch target.version {
                 case let version? where !connection.authenticateEvent(event, pid: receiver, version: version): return .failure(failure(.refused))
@@ -301,10 +291,7 @@ extension InputRoute {
         let (sent, led, stopped, pending) = (delivery.sent, delivery.led, delivery.stopped, delivery.pending)
         let closing = { @Sendable () -> AutomationError? in
             opened.flatMap { activation in
-                switch Result(catching: { () throws(WindowServerError) in try activation.serial.postWindowActivation(windowID: activation.window, receiver: receiver, active: false) }) {
-                case .success: nil
-                case .failure(let error): AutomationError(error)
-                }
+                ProcessSerial.currentFrontPID == receiver || beforeTransient.map { before in !transientWindows().isSubset(of: before) } == true ? nil : activateWindow(activation, false)
             }
         }
         let last = sent > 0 ? id(sent - 1) : nil
@@ -350,21 +337,11 @@ extension InputRoute {
         }
         let posted = sent + (led ? 1 : 0)
         let warped: AutomationError? =
-            posted > 0
-            ? pointer.flatMap { point in
-                switch Result(catching: { () throws(WindowServerError) in try controller.warp(to: point) }) {
-                case .success: nil
-                case .failure(let error): AutomationError(error)
-                }
-            } : nil
-        let settlementFailure: AutomationError? =
-            switch settlement {
-            case .failure(let error)?: error
-            case .success?, nil: nil
-            }
+            posted > 0 ? pointer.flatMap { point in Result(catching: { () throws(WindowServerError) in try controller.warp(to: point) }).error.map(AutomationError.init) } : nil
+        let settlementFailure: AutomationError? = settlement?.error
         let released = incomplete + (restoredInput?.errors ?? [])
         let restored = AutomationError.joined([closed, settlementFailure, warped] + released.map(Optional.some))
-        switch (posted, opened, proof) {
+        switch (posted, closed, proof) {
         case (0, nil, .failure(let failure)): throw AutomationError.joined([failure, restored]) ?? failure
         default: return (proof, posted, settlementFailure == nil && settlement != nil, restored)
         }
@@ -381,40 +358,64 @@ extension InputRoute {
         }
     }
 
-    private static func aimed(serving: pid_t, window number: CGWindowID?, focusing: CGWindowID?, authenticating keyboard: Int?, connection: ServerConnection) throws(AutomationError) -> Target {
-        let described: InstanceState.Window? = try number.map { number throws(AutomationError) in
-            switch InstanceState.Window.described(number, in: connection) {
+    private static func aimed(
+        serving: pid_t, host: pid_t, window number: CGWindowID?, focusing: CGWindowID?, authenticating keyboard: Int?, connection: ServerConnection
+    ) throws(AutomationError) -> Target {
+        let described: WindowRecord? = try number.map { number throws(AutomationError) in
+            switch connection.window(id: number, reading: []) {
             case let described?: described
             case nil: throw .init(.absent)
             }
         }
-        let receiver = described?.owner ?? serving
+        let identity = { (pid: pid_t) throws(AutomationError) -> (pid: pid_t, serial: ProcessSerial?, version: UInt32?) in
+            let serial = ProcessSerial.of(pid)
+            let version: UInt32? =
+                switch try AutomationError.catching(as: AutomationError.Reason.init, { () throws(WindowServerError) in try serial?.owner()?.version }) {
+                case let version?: version
+                case nil:
+                    try
+                        (described?.ownerPID == pid && described?.ownerConnection != 0
+                        ? described?.ownerConnection : connection.windows(reading: []).first { row in row.ownerPID == pid && row.ownerConnection != 0 }?.ownerConnection).flatMap {
+                            owner throws(AutomationError) in
+                            try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try connection.connectionIdentity(of: owner)?.version }
+                        }
+                }
+            return (pid, serial, version)
+        }
+        let first = try identity(described?.ownerPID ?? serving)
+        let (receiver, serial, resolvedVersion) =
+            switch (first.serial, first.version) {
+            case (nil, nil):
+                try
+                    ((Result { () throws(Errno) in try ProcessResponsibility.responsible(for: first.pid) }[case: \.success]).flatMap { pid in pid != first.pid ? pid : nil }
+                    ?? (first.pid != host ? host : nil)).map(identity) ?? first
+            case (_, _): first
+            }
         let process = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try ProcessInstance(of: receiver) }
-        let serial = ProcessSerial.of(receiver)
         let unserved = AutomationError(.absent)
         let window: (number: CGWindowID, origin: CGPoint, stamps: [(field: CGEventField, value: Int64)])? = try described.map { described throws(AutomationError) in
             switch CGEventField.windowNumber {
             case let field?:
                 (
-                    described.number, described.frame.origin,
+                    described.id, described.bounds.origin,
                     [
-                        (.eventTargetUnixProcessID, Int64(receiver)), (field, Int64(described.number)), (.mouseEventWindowUnderMousePointer, Int64(described.number)),
-                        (.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, Int64(described.number))
+                        (.eventTargetUnixProcessID, Int64(receiver)), (field, Int64(described.id)), (.mouseEventWindowUnderMousePointer, Int64(described.id)),
+                        (.mouseEventWindowUnderMousePointerThatCanHandleThisEvent, Int64(described.id))
                     ]
                 )
-            case nil: throw .init(.absent)
-            }
-        }
-        let version = try keyboard.map { _ throws(AutomationError) -> UInt32 in
-            switch try AutomationError.catching(as: AutomationError.Reason.init, { () throws(WindowServerError) in try serial?.owner()?.version }) {
-            case let version?: version
             case nil: throw unserved
             }
         }
-        let activation: (serial: ProcessSerial, window: CGWindowID)? = try focusing.map { number throws(AutomationError) in
-            switch serial {
-            case let serial?: (serial, number)
-            case nil: throw unserved
+        let version: UInt32? =
+            switch (keyboard, resolvedVersion) {
+            case (_?, nil): throw unserved
+            case (_, let version): version
+            }
+        let activation: (serial: ProcessSerial, window: CGWindowID)? = try focusing.flatMap { number throws(AutomationError) -> (serial: ProcessSerial, window: CGWindowID)? in
+            switch (described?.isTransientSurface == true, serial ?? ProcessSerial.of(host)) {
+            case (true, _): nil
+            case (false, let serial?): (serial, number)
+            case (false, nil): throw unserved
             }
         }
         return Target(process: process, window: window, version: version, activation: activation)
@@ -436,7 +437,7 @@ extension InputRoute {
         let chords = keys.compactMap { sample, functionHeld in SystemShortcut(event: sample.event, functionHeld: functionHeld) }
         let chord = chords.first { candidate in reserved.contains { shortcut in shortcut.matchesEvent(candidate) } }
         let claimed: KeyChord? = chord.map(\.chord)
-        let front: pid_t? = try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess).flatMap { front in front == process ? nil : front }
+        let front: pid_t? = try ProcessSerial.frontPID.flatMap { front in front == process ? nil : front }
         let focus: pid_t? =
             switch pointed {
             case .some: nil
@@ -452,5 +453,20 @@ extension InputRoute {
         case (nil, nil, nil, nil, let hit?): throw .init(.covered(by: hit.owner.flatMap { owner in connection.processDisplayName(of: owner) }))
         case (nil, nil, nil, nil, nil): try Barrier.watching(Set(timeline.map(\.event.type)), stateID: stateID, ids: ids)
         }
+    }
+}
+
+extension ProcessSerial {
+    static var frontPID: pid_t? { get throws(AutomationError) { try AutomationError.catching(as: AutomationError.Reason.init, frontProcess) } }
+
+    static var currentFrontPID: pid_t? { Result(catching: frontProcess)[case: \.success].flatMap(\.self) }
+}
+
+extension WindowRecord {
+    var isVisible: Bool { isOrderedIn && alpha > 0 && !bounds.isEmpty && tags.isDisjoint(with: [.hidden, .minimized, .desktopPicture]) }
+
+    var isTransientSurface: Bool {
+        !tags.isDisjoint(with: [.hideOnDeactivate, .attachesToMenuBar]) || level >= CGWindowLevelForKey(.popUpMenuWindow)
+            || (level == CGWindowLevelForKey(.statusWindow) && !tags.contains(.mergesWithMenuBar))
     }
 }

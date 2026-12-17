@@ -65,11 +65,14 @@ public struct Locator: Codable, Hashable, Sendable {
             return Self(role: role, key: normalized)
         }
 
-        static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])]) -> [Self] {
+        static func distinguish(_ siblings: [(role: NSAccessibility.Role, keys: [Key])], reserved: Set<Self> = []) -> [Self] {
             let unique: [Int: Self] = Key.allCasePaths.reduce(into: [:]) { (resolved: inout [Int: Self], path: PartialCaseKeyPath<Key>) in
                 let open: [Self: Int?] = Dictionary(
                     siblings.indices.filter { index in resolved[index] == nil }.compactMap { index in
-                        siblings[index].keys.first { key in key.case == path }.map { key in (Self(role: .element(siblings[index].role), key: key), Int?.some(index)) }
+                        siblings[index].keys.first { key in key.case == path }.flatMap { key in
+                            let step = Self(role: .element(siblings[index].role), key: key)
+                            return reserved.contains(step) ? nil : (step, Int?.some(index))
+                        }
                     }
                 ) { _, _ in nil }
                 resolved.merge(open.compactMap { step, index in index.map { index in (index, step) } }) { first, _ in first }
@@ -77,8 +80,14 @@ public struct Locator: Codable, Hashable, Sendable {
             let walks = siblings.indices.reductions((reference: Self?.none, offsets: [NSAccessibility.Role: Int]())) {
                 (walk: (reference: Self?, offsets: [NSAccessibility.Role: Int]), index: Int) -> (reference: Self?, offsets: [NSAccessibility.Role: Int]) in
                 switch unique[index] {
-                case let step?: (step, [:])
-                case nil: (walk.reference, walk.offsets.merging([siblings[index].role: 1], uniquingKeysWith: +))
+                case let step?: return (step, [:])
+                case nil:
+                    let role = siblings[index].role
+                    let next =
+                        sequence(first: walk.offsets[role, default: 0] + 1) { count in count + 1 }.first { count in
+                            !reserved.contains(Self(role: .element(role), key: .offset(from: walk.reference, by: count)))
+                        } ?? (walk.offsets[role, default: 0] + 1)
+                    return (walk.reference, walk.offsets.merging([role: next]) { _, updated in updated })
                 }
             }
             return zip(siblings.indices, walks.dropFirst()).map { index, walk in

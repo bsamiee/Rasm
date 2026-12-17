@@ -8,6 +8,7 @@ import { InterfaceDescription } from '@rasm/macos-automation/interface/descripti
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { ToolCall } from '@rasm/mcp/protocol/tool-call';
+import { Server } from '@rasm/mcp/server';
 import { Array, Chunk, Data, Effect, Equal, Filter, Function, HashSet, Match, Option, Predicate, Ref, Result, Schema, Stream, Struct, Tuple, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { AutomationToolsError } from '#/errors';
@@ -85,12 +86,22 @@ const Act = {
                                     const plain = { index, opener: false, proving: Option.none<Omit<Parameters<InterfaceMap['prove']>[0], 'outcome'>>(), operation: Option.none<typeof InterfaceDescription.Operation.Type>() };
                                     const entry = (sent: typeof Action.Step.Type, stated: Partial<typeof plain> = {}) => ({ ...plain, ...stated, step: sent });
                                     const prepareTarget = Effect.fnUntraced(function* (at: number | string) {
-                                        const node = yield* InterfaceIndex.reach(target, at);
-                                        const held = yield* read(target);
-                                        const openers = yield* Effect.fromResult(InterfaceIndex.open(held, node));
-                                        const [ref, ...refs] = yield* Effect.forEach(Array.prepend(openers, node), (each) => InterfaceIndex.intern(instance, each), { concurrency: 'unbounded' });
-                                        const opening = Array.zipWith(openers, refs, (opener, from) => entry(Action.Step.cases.press.make({ at: from }), { opener: true, proving: Option.map(locate(opener), (found) => ({ at: found, from: 'accessibility' as const })) }));
-                                        return { node, held, ref, opening };
+                                        const resolve = Effect.fnUntraced(function* (node: Effect.Success<ReturnType<typeof InterfaceIndex.reach>>) {
+                                            const held = yield* read(target);
+                                            const openers = yield* Effect.fromResult(InterfaceIndex.open(held, node));
+                                            const [ref, ...refs] = yield* Effect.forEach(Array.prepend(openers, node), (each) => InterfaceIndex.intern(instance, each), { concurrency: 'unbounded' });
+                                            const opening = Array.zipWith(openers, refs, (opener, from) => entry(Action.Step.cases.press.make({ at: from }), { opener: true, proving: Option.map(locate(opener), (found) => ({ at: found, from: 'accessibility' as const })) }));
+                                            return { node: Option.some(node), held, ref, opening };
+                                        });
+                                        return yield* Predicate.isNumber(at)
+                                            ? InterfaceIndex.reach(target, at).pipe(
+                                                  Effect.flatMap(resolve),
+                                                  Effect.catchIf(
+                                                      (failure) => Schema.is(AutomationError)(failure) && failure.reason._tag === 'Absent',
+                                                      () => Effect.map(read(target), (held) => ({ node: Option.none<Effect.Success<ReturnType<typeof InterfaceIndex.reach>>>(), held, ref: at, opening: Array.empty<ReturnType<typeof entry>>() })),
+                                                  ),
+                                              )
+                                            : Effect.flatMap(InterfaceIndex.reach(target, at), resolve);
                                     });
                                     return yield* Match.valueTags(step, {
                                         hold: (held) => Effect.succeed([entry(held)]),
@@ -123,7 +134,7 @@ const Act = {
                                         press: Effect.fnUntraced(function* (pressed) {
                                             const { node, held, ref, opening } = yield* prepareTarget(pressed.at);
                                             const implicit = pressed.action === undefined;
-                                            const learned = implicit ? locate(node) : Option.none();
+                                            const learned = implicit ? Option.flatMap(node, locate) : Option.none();
                                             const passed = Option.flatMap(learned, (at) => Option.filter(held.map.route(at), isFrom));
                                             return [
                                                 ...opening,
@@ -201,7 +212,47 @@ const Act = {
         );
         const acted = Array.filterMap(runs, (run) => Result.fromOption(run.acted, Function.constVoid));
         const state = Option.match(Array.last(acted), { onNone: () => live.state, onSome: Struct.get('state') });
-        yield* responding(state) && ran.some(({ outcome }) => Result.isSuccess(outcome)) ? Effect.ignore(InterfaceIndex.read(target)) : Effect.void;
+        const observed = Chunk.toReadonlyArray(yield* Ref.get(seen));
+        const closed = observed.flatMap(({ sequence, change }) => (change._tag === 'closed' ? [{ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }] : []));
+        const closedRefs = new Set(closed.map(Struct.get('ref')));
+        yield* Array.isReadonlyArrayNonEmpty(closed)
+            ? Server.Handle.use((handle) =>
+                  handle.update(
+                      InterfaceIndex.Last,
+                      Option.map((held) => closed.reduce(InterfaceIndex.close, held)),
+                  ),
+              )
+            : Effect.void;
+        const openedRefs = Array.dedupe(observed.flatMap(({ change }) => ((change._tag === 'opened' || change._tag === 'prompting') && !closedRefs.has(change.container) ? [change.container] : [])));
+        const succeeded = ran.filter(({ outcome }) => Result.isSuccess(outcome));
+        const last = yield* InterfaceIndex.lastOf(live.instance);
+        const touched = Option.flatMap(last, (held) =>
+            Option.all(
+                succeeded.map(({ step }) =>
+                    targetRef(step).pipe(
+                        Option.flatMap((ref) => InterfaceIndex.get(held, ref)),
+                        Option.map(({ containers }) => Array.lastNonEmpty(containers)),
+                        Option.filter(({ kind }) => kind !== 'menu' && kind !== 'menuBar' && kind !== 'statusItem'),
+                        Option.map(Struct.get('ref')),
+                    ),
+                ),
+            ),
+        );
+        const refreshTargets = Option.match(touched, {
+            onSome: (refs) => Option.some(Array.dedupe([...openedRefs, ...refs.filter((ref) => !closedRefs.has(ref))])),
+            onNone: () =>
+                Array.match(openedRefs, {
+                    onNonEmpty: Option.some,
+                    onEmpty: () =>
+                        Option.as(
+                            Option.liftPredicate(closedRefs.size, (count) => count > 0),
+                            Array.empty<number>(),
+                        ),
+                }),
+        });
+        yield* responding(state) && Array.isReadonlyArrayNonEmpty(succeeded)
+            ? Option.match(refreshTargets, { onNone: () => Effect.ignore(InterfaceIndex.read(target)), onSome: (refs) => Effect.forEach(refs, (ref) => Effect.ignore(InterfaceIndex.read(target, { _tag: 'container', ref })), { concurrency: 'unbounded', discard: true }) })
+            : Effect.void;
         yield* maps.use(live, ({ prove }) => prove(ran.flatMap(({ proving, operation, outcome }) => (Option.isSome(operation) ? [] : Option.toArray(proving).map((held) => ({ ...held, outcome }))))));
         yield* awaitRunning;
         const recorded = runs.flatMap(({ entries, recording }) =>
@@ -218,12 +269,12 @@ const Act = {
             ),
             ...Option.match(
                 Array.findLast(acted, ({ pasteboard, pasteboardChange }) => pasteboard !== undefined || pasteboardChange !== undefined),
-                { onNone: () => ({}), onSome: Struct.pick(['pasteboard', 'pasteboardChange']) },
+                { onNone: () => ({}), onSome: ({ pasteboard, pasteboardChange }) => ({ ...(pasteboard !== undefined && { pasteboard: Result.map(pasteboard, Struct.omit(['locator'])) }), ...(pasteboardChange !== undefined && { pasteboardChange }) }) },
             ),
             ...Array.match(written, { onEmpty: () => ({}), onNonEmpty: (urls) => ({ written: Result.map(Result.all(urls), Array.flatten) }) }),
             released: acted.flatMap(Struct.get('released')),
             ...Array.match(recorded, { onEmpty: () => ({}), onNonEmpty: (taken) => ({ frames: Result.map(Result.all(taken.map(Struct.get('frames'))), (all) => all.flat().map(Struct.omit(['png']))) }) }),
-            events: Chunk.toReadonlyArray(yield* Ref.get(seen)),
+            events: observed,
             ...(yield* Target.condition(
                 [live.instance],
                 ran.some(({ outcome }) => Result.isFailure(outcome) || Terminal[outcome.success.proof].unanswered),

@@ -1,8 +1,8 @@
 public import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
 internal import Applications
-internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
 internal import Encoding
@@ -176,7 +176,14 @@ struct ScopedQueryElement: Sendable {
     private static func isLiving(_ process: ProcessInstance) -> Bool { Result { () throws(Errno) in try process.presence() }[case: \.success] == .living }
 
     private static func owns(_ owner: ProcessInstance, in scope: ProcessInstance) -> Bool {
-        owner.pid == scope.pid ? owner == scope && isLiving(scope) : (try? ProcessResponsibility.responsible(for: owner.pid)) == scope.pid && isLiving(owner) && isLiving(scope)
+        switch owner.pid == scope.pid {
+        case true: owner == scope && isLiving(scope)
+        case false:
+            switch Result(catching: { () throws(Errno) in try ProcessResponsibility.responsible(for: owner.pid) }) {
+            case .success(scope.pid): isLiving(owner) && isLiving(scope)
+            default: false
+            }
+        }
     }
 
     private func validate(in scope: ProcessInstance) throws(WindowServerError) {
@@ -202,6 +209,23 @@ struct ScopedQueryElement: Sendable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 extension InterfaceQuery {
+    private struct ScanState: Sendable {
+        var pending: [(element: AXUIElement, depth: Int)]
+        var cursor: Int
+        var expanded: [AXUIElement: Int]
+        var matches: [(target: ScopedQueryElement, attributes: [Results.Attribute])]
+        var hits: Int
+        var visited: Int
+        var limits: OrderedSet<Results.Limit>
+    }
+
+    private struct NodeOutcome: Sendable {
+        let node: (handle: AXElementHandle, depth: Int)
+        let target: ScopedQueryElement?
+        let remaining: Int
+        let outcome: Result<(successors: (answer: AXError, elements: [AXElementHandle], truncated: Bool)?, projected: (attributes: [Results.Attribute]?, unavailable: Bool)?), WindowServerError>?
+    }
+
     fileprivate func find(
         under root: ScopedQueryElement, in scope: ProcessInstance, via workers: ProcessAXWorkerPool, budget: Int
     ) async throws(WindowServerError) -> (matches: [(target: ScopedQueryElement, attributes: [Results.Attribute])], visited: Int, limits: [Results.Limit]) {
@@ -218,88 +242,130 @@ extension InterfaceQuery {
             default: nil
             }
         let native = search?.answer == .success
-        var pending: [(element: AXUIElement, depth: Int)] = native ? (search?.elements ?? []).map { element in (element, 1) } : [(root.element, 0)]
-        var limits: OrderedSet<Results.Limit> =
+        let initialPending: [(element: AXUIElement, depth: Int)] = native ? (search?.elements ?? []).map { element in (element, 1) } : [(root.element, 0)]
+        let initialLimits: OrderedSet<Results.Limit> =
             switch search?.answer {
-            case .success where pending.count == budget: [.nodes]
+            case .success where initialPending.count == budget: [.nodes]
             case .success, .parameterizedAttributeUnsupported, .notImplemented, .noValue, nil: []
             case .some: [.unavailable]
             }
-        var expanded: [AXUIElement: Int] = [:]
-        var matches: [(target: ScopedQueryElement, attributes: [Results.Attribute])] = []
-        var cursor = 0
-        var hits = 0
-        var visited = 0
-        var failure: WindowServerError?
-        _ = await (0..<budget).async.first { scanned in
-            let next = order == .depthFirst ? pending.popLast() : pending.indices.contains(cursor) ? pending[cursor] : nil
-            cursor += order == .depthFirst ? 0 : 1
-            switch next {
-            case nil: return true
-            case .some where Task.isCancelled: return true
-            case let node?:
+        let settled = try await scan(
+            ScanState(pending: initialPending, cursor: 0, expanded: [:], matches: [], hits: 0, visited: 0, limits: initialLimits), under: root, in: scope, via: workers, budget: budget,
+            maximum: maximum, native: native, asked: asked, filters: filters)
+        return (settled.matches, settled.visited, Array(settled.limits))
+    }
+
+    private func scan(
+        _ current: ScanState, under root: ScopedQueryElement, in scope: ProcessInstance, via workers: ProcessAXWorkerPool, budget: Int, maximum: Int, native: Bool, asked: [NSAccessibility.Attribute],
+        filters: [NSAccessibility.Attribute]
+    ) async throws(WindowServerError) -> ScanState {
+        let available = order == .depthFirst ? current.pending.count : current.pending.count - current.cursor
+        let remainingBudget = budget - current.visited
+        switch (available, remainingBudget, current.hits - offset >= limit, Task.isCancelled) {
+        case (0, _, _, _), (_, _, _, true): return current
+        case (_, _, true, false):
+            var done = current
+            done.limits.append(.results)
+            return done
+        case (_, ...0, false, false):
+            var done = current
+            done.limits.append(.nodes)
+            return done
+        case (_, _, false, false):
+            var next = current
+            let waveSize: Int =
+                switch order {
+                case .depthFirst: 1
+                case .breadthFirst, .native: min(available, remainingBudget, max(8, (limit + offset - current.hits) * 2))
+                }
+            let batch: [(element: AXUIElement, depth: Int)] =
+                switch order {
+                case .depthFirst: next.pending.popLast().map { node in [node] } ?? []
+                case .breadthFirst, .native:
+                    {
+                        let slice = Array(next.pending[next.cursor..<(next.cursor + waveSize)])
+                        next.cursor += waveSize
+                        return slice
+                    }()
+                }
+            let queuedAfterBatch = order == .depthFirst ? next.pending.count : next.pending.count - next.cursor
+            let planned = batch.enumerated().map {
+                offsetInWave, node -> (node: (handle: AXElementHandle, depth: Int), target: ScopedQueryElement?, remaining: Int, childLimit: Int?, projecting: Bool) in
                 let target = node.depth == 0 ? root : ScopedQueryElement(node.element, in: scope)
-                switch target {
-                case nil:
-                    limits.append(.unavailable)
-                    return false
-                case .some where hits - offset >= limit:
-                    limits.append(.results)
-                    return true
-                case let target?:
-                    let remaining = maximum - node.depth
-                    let prior = expanded[node.element]
-                    let capacity = budget - scanned - 1
-                    let childLimit: Int? =
-                        switch (relation, remaining) {
-                        case (.root, _): nil
-                        case _ where native || remaining <= (prior ?? -1): nil
-                        case (_, 1...): order == .depthFirst ? capacity : max(0, capacity - (pending.count - cursor))
-                        case (.children, _) where node.depth > 0: nil
-                        default: 0
-                        }
-                    let projecting = prior == nil && (relation == .root || node.depth > 0)
-                    let read = await Result { () async throws(WindowServerError) in
-                        try await target.read(in: scope, via: workers) { element in
-                            (childLimit.map { count in element.elementPage(.children, limit: count) }, projecting ? projection(of: element, asking: asked, filtering: filters) : nil)
-                        }
+                let remaining = maximum - node.depth
+                let prior = next.expanded[node.element]
+                let capacity = max(0, remainingBudget - offsetInWave - 1)
+                let childLimit: Int? =
+                    switch (relation, remaining) {
+                    case (.root, _): nil
+                    case _ where native || remaining <= (prior ?? -1): nil
+                    case (_, 1...): order == .depthFirst ? capacity : max(0, capacity - queuedAfterBatch)
+                    case (.children, _) where node.depth > 0: nil
+                    default: 0
                     }
-                    switch read {
-                    case .failure(let rejected) where node.depth == 0:
-                        failure = rejected
-                        return true
-                    case .failure: limits.append(.unavailable)
-                    case .success((let successors, let projected)):
-                        visited += 1
-                        expanded[node.element] = max(remaining, prior ?? -1)
-                        switch successors {
-                        case let page?:
-                            let children = page.elements.filter { child in expanded[child].map { prior in prior < remaining - 1 } ?? true }.map { child in (child, node.depth + 1) }
-                            pending.append(contentsOf: order == .depthFirst ? Array(children.reversed()) : children)
-                            let excess = order == .depthFirst ? max(0, pending.count - capacity) : 0
-                            pending.removeFirst(excess)
-                            let cut: Results.Limit? = page.truncated || excess > 0 ? remaining == 0 ? .depth : .nodes : nil
-                            let unavailable: Results.Limit? = [.success, .noValue, .attributeUnsupported].contains(page.answer) ? nil : .unavailable
-                            limits.formUnion([cut, unavailable].compactMap(\.self))
-                        case nil: ()
+                let projecting = prior == nil && (relation == .root || node.depth > 0)
+                return ((AXElementHandle(node.element), node.depth), target, remaining, childLimit, projecting)
+            }
+            let outcomes: [NodeOutcome] = await planned.concurrentMap { item in
+                let outcome:
+                    Result<(successors: (answer: AXError, elements: [AXElementHandle], truncated: Bool)?, projected: (attributes: [Results.Attribute]?, unavailable: Bool)?), WindowServerError>? =
+                        switch item.target {
+                        case let target?:
+                            await Result { () async throws(WindowServerError) in
+                                try await target.read(in: scope, via: workers) { element in
+                                    let page = item.childLimit.map { count in element.elementPage(.children, limit: count) }
+                                    let successors = page.map { page in (answer: page.answer, elements: page.elements.map(AXElementHandle.init), truncated: page.truncated) }
+                                    let projected = item.projecting ? projection(of: element, asking: asked, filtering: filters) : nil
+                                    return (successors, projected)
+                                }
+                            }
+                        case nil: nil
                         }
-                        limits.formUnion(projected?.unavailable == true ? [.unavailable] : [])
-                        let match: (ScopedQueryElement, [Results.Attribute])? = projected?.attributes.flatMap { values in
-                            defer { hits += 1 }
-                            return hits >= offset ? (target, values) : nil
+                return NodeOutcome(node: item.node, target: item.target, remaining: item.remaining, outcome: outcome)
+            }
+            let folded = outcomes.reduce(into: (state: next, halted: false, failure: WindowServerError?.none)) { acc, entry in
+                switch (acc.halted, entry.target, entry.outcome) {
+                case (true, _, _): ()
+                case (false, nil, _): acc.state.limits.append(.unavailable)
+                case (false, _?, .failure(let rejected)?) where entry.node.depth == 0:
+                    acc.failure = rejected
+                    acc.halted = true
+                case (false, _?, .failure?), (false, _?, nil): acc.state.limits.append(.unavailable)
+                case (false, _?, .success) where acc.state.hits - offset >= limit:
+                    acc.state.limits.append(.results)
+                    acc.halted = true
+                case (false, let target?, .success((let successors, let projected))?):
+                    acc.state.visited += 1
+                    acc.state.expanded[entry.node.handle.element] = max(entry.remaining, acc.state.expanded[entry.node.handle.element] ?? -1)
+                    let capacity = max(0, budget - acc.state.visited)
+                    switch successors {
+                    case let page?:
+                        let children = page.elements.map(\.element).filter { child in acc.state.expanded[child].map { prior in prior < entry.remaining - 1 } ?? true }.map { child in
+                            (child, entry.node.depth + 1)
                         }
-                        switch match {
-                        case let accepted?: matches.append(accepted)
-                        case nil: ()
-                        }
+                        acc.state.pending.append(contentsOf: order == .depthFirst ? Array(children.reversed()) : children)
+                        let excess = order == .depthFirst ? max(0, acc.state.pending.count - capacity) : 0
+                        acc.state.pending.removeFirst(excess)
+                        let cut: Results.Limit? = page.truncated || excess > 0 ? entry.remaining == 0 ? .depth : .nodes : nil
+                        let unavailable: Results.Limit? = [.success, .noValue, .attributeUnsupported].contains(page.answer) ? nil : .unavailable
+                        acc.state.limits.formUnion([cut, unavailable].compactMap(\.self))
+                    case nil: ()
                     }
-                    return false
+                    acc.state.limits.formUnion(projected?.unavailable == true ? [.unavailable] : [])
+                    switch projected?.attributes {
+                    case let values?:
+                        let accepted = acc.state.hits >= offset
+                        acc.state.hits += 1
+                        acc.state.matches.append(contentsOf: accepted ? [(target, values)] : [])
+                    case nil: ()
+                    }
                 }
             }
-        }
-        return switch failure {
-        case let failure?: throw failure
-        case nil: (matches, visited, Array(limits))
+            return switch (folded.failure, folded.halted) {
+            case (let error?, _): throw error
+            case (nil, true): folded.state
+            case (nil, false): try await scan(folded.state, under: root, in: scope, via: workers, budget: budget, maximum: maximum, native: native, asked: asked, filters: filters)
+            }
         }
     }
 
@@ -343,20 +409,6 @@ extension InterfaceQuery {
                 return Results.Attribute(name: key.rawValue, observation: state)
             } : nil
         return (projected, batch.answer != .success || incomplete)
-    }
-}
-
-extension AXUIElement {
-    func elementPage(_ attribute: NSAccessibility.Attribute, limit: Int) -> (elements: [AXUIElement], answer: AXError, truncated: Bool) {
-        let counted = valueCount(attribute)
-        switch (counted.answer, min(limit, counted.count)) {
-        case (.success, 1...):
-            var values: CFArray?
-            let status = unsafe AXUIElementCopyAttributeValues(self, attribute.rawValue as CFString, 0, min(limit, counted.count), &values)
-            return (Self.listed(values), status, counted.count > limit)
-        case (.success, _): return ([], .success, counted.count > limit)
-        case (let refused, _): return ([], refused, false)
-        }
     }
 }
 
@@ -497,21 +549,28 @@ extension ApplicationSession {
         let windows = page.answer == .success ? page.elements : []
         let candidatesInScope = windows.prefix(while: { _ in !Task.isCancelled }).compactMap { ScopedQueryElement($0, in: scope) }
         let fallback = !page.truncated && uniqueSignature
-        let matches = await Array(
-            candidatesInScope.async.prefix(while: { @Sendable _ in !Task.isCancelled }).compactMap { @Sendable candidate -> (target: ScopedQueryElement, direct: Bool)? in
-                switch await Result(catching: { () async throws(WindowServerError) in
+        let probe: @Sendable (ScopedQueryElement) async -> (target: ScopedQueryElement, direct: Bool)? = { candidate in
+            switch Task.isCancelled {
+            case true: return nil
+            case false:
+                let result: Result<(target: ScopedQueryElement, direct: Bool)?, WindowServerError> = await Result { () async throws(WindowServerError) in
                     try await candidate.read(in: scope, via: workers) { element -> (target: ScopedQueryElement, direct: Bool)? in
                         switch element.drawingWindowID {
-                        case let direct? where direct == number: (candidate, true)
-                        case nil where fallback: element.frame == row.bounds && element.attributes([.title]).values[.title]?.text == row.title ? (candidate, false) : nil
-                        case .some, nil: nil
+                        case let direct? where direct == number: return (candidate, true)
+                        case nil where fallback:
+                            let values = element.attributes([.position, .size, .title]).values
+                            return values.frame == row.bounds && values[.title]?.text == row.title ? (candidate, false) : nil
+                        case .some, nil: return nil
                         }
                     }
-                }) {
+                }
+                return switch result {
                 case .success(let matched): matched
                 case .failure: nil
                 }
-            })
+            }
+        }
+        let matches: [(target: ScopedQueryElement, direct: Bool)] = await candidatesInScope.concurrentMap(probe).compactMap(\.self)
         try requireOpen()
         let direct = matches.filter(\.direct)
         let candidates = direct.isEmpty ? matches : direct

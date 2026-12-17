@@ -193,3 +193,37 @@ it.effect('fills incomplete collections with at most 200 rows and reports the ac
         );
     }),
 );
+
+it.effect('expands unread menu bar items and submenus along a label path without duplicating the opener title', () =>
+    Effect.gen(function* () {
+        const bar = container(1, 'menu-bar', { title: '', kind: 'menuBar', children: [control(10, 'file', { text: 'File', opensPopup: true }), control(11, 'format', { text: 'Format', opensPopup: true })] });
+        const fileMenu = container(20, 'file-menu', { title: 'File', kind: 'menu', children: [control(21, 'new', { text: 'New' })] });
+        const formatMenu = container(30, 'format-menu', { title: 'Format', kind: 'menu', children: [control(31, 'font', { text: 'Font', opens: 40 })] });
+        const fontMenu = container(40, 'font-menu', { title: 'Font', kind: 'menu', children: [control(41, 'bold', { text: 'Bold' })] });
+        const menus = new Map([
+            [10, tree(2, [fileMenu])],
+            [11, tree(3, [formatMenu])],
+            [31, tree(4, [fontMenu])],
+        ]);
+        const { run } = yield* fixture({
+            read: (scope) =>
+                Match.value(scope).pipe(
+                    Match.tag('menus', () => tree(1, [bar])),
+                    Match.tag('menu', ({ ref }) => menus.get(ref) ?? tree(1, [])),
+                    Match.orElse(() => tree(1, [])),
+                    Effect.succeed,
+                ),
+        });
+        const target = { row, live };
+        yield* run(InterfaceIndex.read(target));
+        const created = yield* run(InterfaceIndex.reach(target, 'File > New'));
+        assert.deepStrictEqual([created.value.live, locator(created.value.element), created.value.path], [true, 'new', Option.some('File > New')]);
+        const opener = yield* run(InterfaceIndex.reach(target, 'File'));
+        assert.deepStrictEqual([opener.value.live, opener.value.element._tag, locator(opener.value.element)], [true, 'control', 'file']);
+        const bold = yield* run(InterfaceIndex.reach(target, 'Format > Font > Bold'));
+        assert.deepStrictEqual([bold.value.live, locator(bold.value.element), bold.value.path], [true, 'bold', Option.some('Format > Font > Bold')]);
+        const recalled = index([], mapOf({ bar: entry('', { file: remembered('File') }), menu: entry('File', { new: remembered('New') }, [{ container: 'bar', control: 'file' }]) }));
+        const rememberedNew = yield* resolved(recalled, 'File > New');
+        assert.deepStrictEqual([locator(rememberedNew.element), rememberedNew.path], ['new', Option.some('File > New')]);
+    }),
+);

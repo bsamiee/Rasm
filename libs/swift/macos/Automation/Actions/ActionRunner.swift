@@ -222,12 +222,47 @@ extension ApplicationSession {
             let readsPasteboard = !observations.isDisjoint(with: [.pasteboard, .pasteboardText])
             let before = readsPasteboard ? NSPasteboard.general.changeCount : nil
             let pid = instance.process.pid
+            let previous: RunningApplication? = try observations.contains(.foreground) ? RunningApplication.front.flatMap { front in front.process.pid == pid ? nil : front } : nil
             let work = { () async throws(AutomationError) in
                 let run = { () async -> (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) in
-                    switch options {
-                    case let options?: await self.record(options, unrecorded: .run) { began async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock, stepping: began) }
-                    case nil: (await Result { () async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock) }, nil, nil)
+                    let executed: (Result<BatchReport, AutomationError>, Result<[Recording.KeyFrame], AutomationError>?, AutomationError?) =
+                        switch options {
+                        case let options?:
+                            await self.record(options, unrecorded: .run) { began async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock, stepping: began) }
+                        case nil: (await Result { () async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock) }, nil, nil)
+                        }
+                    let transientOpen = await self.hasTransientSurface
+                    let keptOpen: Bool = executed.0[case: \.success]?.outcomes.contains { outcome in outcome[case: \.success]?.openedContainer != nil } == true || transientOpen
+                    let restored: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
+                        await Result { () async throws(AutomationError) -> ActivationState? in
+                            switch keptOpen ? nil : previous {
+                            case let back?: try await self.restoreFront(to: back, clock: clock)
+                            case nil: nil
+                            }
+                        }
                     }
+                    let refreshed: Result<BatchReport, AutomationError> =
+                        switch (executed.0, restored[case: \.success].flatMap(\.self)) {
+                        case (.success(let report), let back?):
+                            .success(
+                                BatchReport(
+                                    outcomes: back == .restored(back: true)
+                                        ? report.outcomes.map { entry in
+                                            entry.map { outcome in
+                                                outcome.with { updated in
+                                                    updated.restored = updated.restored.flatMap { error in
+                                                        switch error.reason {
+                                                        case .frontKept: nil
+                                                        case .attempts(let failures): AutomationError.joined(failures.map { inner in inner.reason.is(\.frontKept) ? nil : inner })
+                                                        default: error
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        } : report.outcomes, state: await self.update(), diagnosis: report.diagnosis, released: report.released))
+                        default: executed.0
+                        }
+                    return (refreshed, executed.1, AutomationError.joined([executed.2, restored[case: \.failure]]))
                 }
                 return try await observations.contains(.foreground)
                     ? self.foregroundGrant.holding(excluding: { application in application.processIdentifier == pid }, run) : (value: Result<_, Never>.success(run()), released: AutomationError?.none)

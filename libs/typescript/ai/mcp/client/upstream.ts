@@ -1,8 +1,7 @@
 import type { Peer } from '@rasm/rpc/transport/peer';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Match, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schedule, Schema, Stream, Struct, Tuple } from 'effect';
+import { Array, Cause, Context, Data, Duration, Effect, Equal, FiberMap, Function, Match, MutableRef, Number, Option, Predicate, pipe, Queue, RcRef, Record, Ref, Result, Schema, Stream, Struct, Tuple } from 'effect';
 import { McpClient, McpClientError, McpProtocol, McpSchema, McpServer } from 'effect/ai';
-import { SecureRandom } from 'effect/crypto';
 import { type HttpClient, HttpStatus } from 'effect/http';
 import { Rpc, RpcClientError, type RpcGroup } from 'effect/rpc';
 import { PeerTools } from '#/protocol/peer-tools';
@@ -20,6 +19,7 @@ interface UpstreamEvent {
     readonly detail: Option.Option<Schema.Json>;
 }
 type Route<P> = (peers: Array.NonEmptyReadonlyArray<P>, given: Record.ReadonlyRecord<string, unknown>) => Effect.Effect<P, McpSchema.InvalidParams>;
+type ToolRoutes<P> = Record.ReadonlyRecord<string, { readonly tool: McpSchema.Tool; readonly sources: Array.NonEmptyReadonlyArray<Upstream<P>> }>;
 type Forward<P> = <B, E, R>(at: string, given: Record.ReadonlyRecord<string, unknown>, use: (source: Upstream<P>) => Effect.Effect<B, E, R>) => Effect.Effect<B, E | McpSchema.InternalError | McpSchema.InvalidParams, R>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -33,6 +33,7 @@ const URI_TEMPLATE_OPERATORS: Record.ReadonlyRecord<string, string> = { '+': '*'
 
 class Listing extends Schema.Opaque<Listing>()(Schema.Struct({ tools: Schema.Array(McpSchema.Tool), resources: Schema.Array(McpSchema.Resource), templates: Schema.Array(McpSchema.ResourceTemplate), prompts: Schema.Array(McpSchema.Prompt) })) {}
 const equivalentResultListings = Result.makeEquivalence(Schema.toEquivalence(Listing), Function.constTrue);
+const equivalentTools = Schema.toEquivalence(Schema.Record(Schema.String, McpSchema.Tool));
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
 const isMcpError = Schema.is(McpSchema.McpError);
 const isRpcError = Schema.is(RpcClientError.RpcClientError);
@@ -121,25 +122,31 @@ class Upstream<P = unknown> extends Data.Class<
         readonly annotations?: Context.Context<never>;
         readonly onCall?: Effect.Effect<void, never, McpSchema.McpRequestContext>;
         readonly refresh: Duration.Input;
-    }): Stream.Stream<readonly Upstream<Target>[], never, R | HttpClient.HttpClient | SecureRandom.SecureRandom | Server> => {
+    }): Stream.Stream<readonly Upstream<Target>[], never, R | HttpClient.HttpClient | Server> => {
         const { peer, key, label, filters = {}, prefix = '', annotations = Context.empty(), onCall, endpoint, presence = Stream.succeed(true), refresh } = options;
-        const connect = Effect.flatMap(Effect.all([endpoint, Server]), ([at, { implementation }]) =>
-            Effect.forEach(PROTOCOLS, (protocol) => Effect.flip(Effect.all({ client: McpClient.make(implementation), transport: McpClient.Transport, implementation: Effect.succeed(implementation) }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ ...at, protocol }))))).pipe(
-                Effect.flip,
-                Effect.mapError((failures) => McpClientError.McpClientError.make({ reason: McpClientError.TransportError.make({ description: `${key}: no MCP protocol answered, ${Array.map(failures, Struct.get('message')).join('; ')}`, cause: failures }) })),
+        const connect = Effect.flatMap(Effect.all([endpoint, Server, Ref.make(0)]), ([at, { implementation }, ids]) =>
+            Effect.firstSuccessOf(
+                Array.map(PROTOCOLS, (protocol) =>
+                    Effect.all({ client: McpClient.make(implementation), transport: McpClient.Transport, implementation: Effect.succeed(implementation), nextId: ids.pipe(Ref.updateAndGet(Number.increment), Effect.succeed) }).pipe(Effect.provideServiceEffect(McpClient.Transport, McpClient.http({ ...at, protocol }))),
+                ),
             ),
         );
         const liveStream = Effect.gen(function* () {
-            const [connection, stale, services] = yield* Effect.all([RcRef.make({ acquire: connect, idleTimeToLive: Duration.infinity }), Queue.dropping<void>(1), Effect.context<SecureRandom.SecureRandom>()]);
-            const run = <A>(use: (session: Parameters<typeof list>[0]) => Effect.Effect<A, McpClientError.McpClientError, SecureRandom.SecureRandom>) =>
+            const [connection, stale, services] = yield* Effect.all([RcRef.make({ acquire: connect, idleTimeToLive: Duration.infinity }), Queue.dropping<void>(1), Effect.context<never>()]);
+            const once = <A>(use: (session: Parameters<typeof list>[0]) => Effect.Effect<A, McpClientError.McpClientError>) =>
                 RcRef.get(connection).pipe(
                     Effect.flatMap((session) => Effect.tapError(use(session), ({ reason }) => connection.pipe(RcRef.invalidate, Effect.when(reason.pipe(isDisconnected, Effect.succeed))))),
                     Effect.scoped,
-                    Effect.retry({ times: 1, while: (error) => McpClientError.isMcpClientError(error) && isSessionExpired(error.reason) }),
+                );
+            const run = <A>(use: (session: Parameters<typeof list>[0]) => Effect.Effect<A, McpClientError.McpClientError>) =>
+                once(use).pipe(
+                    Effect.catchIf(
+                        (error) => McpClientError.isMcpClientError(error) && isSessionExpired(error.reason),
+                        () => once(use),
+                    ),
                     Effect.updateContext((requestContext: Context.Context<never>) => Context.merge(services, requestContext)),
                 );
-            return Stream.merge(Stream.fromQueue(stale), Stream.fromSchedule(Schedule.spaced(refresh))).pipe(
-                Stream.prepend([undefined]),
+            return Stream.merge(Stream.fromQueue(stale), Stream.tick(refresh)).pipe(
                 Stream.mapEffect(() => run(list).pipe(Effect.sandbox, Effect.result)),
                 Stream.changesWith(equivalentResultListings),
                 Stream.flatMap(
@@ -191,7 +198,7 @@ class Upstream<P = unknown> extends Data.Class<
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const list = ({ client, ...connection }: { readonly client: McpClient.McpClient; readonly transport: McpClient.Transport; readonly implementation: McpSchema.Implementation }) =>
+const list = ({ client, ...connection }: { readonly client: McpClient.McpClient; readonly transport: McpClient.Transport; readonly implementation: McpSchema.Implementation; readonly nextId: Effect.Effect<number> }) =>
     Effect.all({
         tools: client.listTools(),
         resources: client.listResources(),
@@ -240,7 +247,7 @@ const refuse =
             ),
             Match.orElse(() => McpSchema.InternalError.make({ message: fallback })),
         );
-const request = Effect.fnUntraced(function* <S extends Schema.Top>({ transport, implementation }: { readonly transport: McpClient.Transport; readonly implementation: McpSchema.Implementation }, rpc: { readonly _tag: string; readonly successSchema: S }, params: object) {
+const request = Effect.fnUntraced(function* <S extends Schema.Top>({ transport, implementation, nextId }: { readonly transport: McpClient.Transport; readonly implementation: McpSchema.Implementation; readonly nextId: Effect.Effect<number> }, rpc: { readonly _tag: string; readonly successSchema: S }, params: object) {
     const invalid = (cause: unknown) => McpClientError.McpClientError.make({ reason: McpClientError.ValidationError.make({ description: `Invalid MCP ${rpc._tag} payload or result`, cause }) });
     const rpcDef = yield* Effect.fromOption(Option.filter(Option.fromUndefinedOr(transport.protocol.clientRpcs.requests.get(rpc._tag)), Rpc.isRpc), () =>
         McpClientError.McpClientError.make({ reason: McpClientError.UnsupportedError.make({ description: `MCP ${transport.protocol.protocolVersion} declares no ${rpc._tag}` }) }),
@@ -248,9 +255,25 @@ const request = Effect.fnUntraced(function* <S extends Schema.Top>({ transport, 
     const codecs = transport.protocol.payloadCodecs(rpcDef);
     const meta = { 'io.modelcontextprotocol/protocolVersion': transport.protocol.protocolVersion, 'io.modelcontextprotocol/clientInfo': implementation, 'io.modelcontextprotocol/clientCapabilities': {} };
     const payload = yield* codecs.decode(Predicate.isTagged(transport.protocol.runtime, 'Stateless') ? { ...params, _meta: meta } : params).pipe(Effect.flatMap(codecs.encode), Effect.filterOrFail(Predicate.isReadonlyObject), Effect.mapError(invalid));
-    const response = yield* transport.request({ jsonrpc: '2.0', id: yield* SecureRandom.SecureRandom.use((random) => random.uuidV7()), method: rpc._tag, params: payload });
+    const response = yield* transport.request({ jsonrpc: '2.0', id: yield* nextId, method: rpc._tag, params: payload });
     return yield* 'error' in response ? McpClientError.McpClientError.make({ reason: McpClientError.ProtocolError.make({ code: response.error.code, data: response.error.data, description: response.error.message }) }) : Effect.mapError(Schema.decodeUnknownEffect(rpc.successSchema)(response.result), invalid);
 });
+const select = Effect.fnUntraced(function* <P>(route: Route<P>, at: string, rows: Array.NonEmptyReadonlyArray<Upstream<P>>, given: Record.ReadonlyRecord<string, unknown>) {
+    const peers = Array.map(rows, Struct.get('peer'));
+    const target = yield* Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(peers)) ? route(peers, given) : Effect.succeed(Array.headNonEmpty(peers));
+    return yield* Effect.fromOption(
+        Array.findFirst(rows, ({ peer }) => Equal.equals(peer, target)),
+        () => McpSchema.InvalidParams.make({ message: SearchError.of({ subject: `target serving ${at}`, candidates: Array.map(rows, Struct.get('label')) }).message }),
+    );
+});
+const partitionUpstream = <A, P>(sources: readonly Upstream<P>[], items: (source: Upstream<P>) => readonly A[], key: (item: A) => string, localKeys: ReadonlySet<string>) => {
+    const [byKey, conflicts] = pipe(
+        Array.flatMap(sources, (source) => Array.cartesian([source], items(source))),
+        Array.groupBy(([, item]) => key(item)),
+        Record.partition((rows, at) => (localKeys.has(at) ? Result.fail(rows) : Result.succeed(rows))),
+    );
+    return Array.match(Record.keys(conflicts), { onEmpty: () => Effect.void, onNonEmpty: (held) => Effect.logError('unregistered, held by this server').pipe(Effect.annotateLogs({ conflicts: held })) }).pipe(Effect.as(byKey));
+};
 const completionHandler =
     <P>(forward: Forward<P>, { at, given, ref, name }: { readonly at: string; readonly given: Record.ReadonlyRecord<string, unknown>; readonly ref: (typeof McpSchema.Complete.payloadSchema.Type)['ref']; readonly name: string }) =>
     (value: string, context: (typeof McpSchema.Complete.payloadSchema.Type)['context']) =>
@@ -262,23 +285,11 @@ const register = Effect.fnUntraced(function* <A, P>(
     const [entries, routes] = yield* Effect.all([Ref.make<Record.ReadonlyRecord<string, { readonly item: A; readonly annotations: Context.Context<never> }>>({}), Ref.make<Record.ReadonlyRecord<string, Array.NonEmptyReadonlyArray<Upstream<P>>>>({})]);
     const forward: Forward<P> = Effect.fnUntraced(function* (at, given, use) {
         const rows = yield* Effect.fromOption(Record.get(yield* Ref.get(routes), at), () => McpSchema.InternalError.make({ message: `${at}: no upstream serving, call again after its application launches` }));
-        const peers = Array.map(rows, Struct.get('peer'));
-        const target = yield* Array.isReadonlyArrayNonEmpty(Array.tailNonEmpty(peers)) ? route(peers, given) : Effect.succeed(Array.headNonEmpty(peers));
-        const source = yield* Effect.fromOption(
-            Array.findFirst(rows, ({ peer }) => Equal.equals(peer, target)),
-            () => McpSchema.InvalidParams.make({ message: SearchError.of({ subject: `target serving ${at}`, candidates: Array.map(rows, Struct.get('label')) }).message }),
-        );
-        return yield* use(source);
+        return yield* use(yield* select(route, at, rows, given));
     });
     return Effect.fnUntraced(function* (sources: readonly Upstream<P>[]) {
         const previous = yield* Ref.get(entries);
-        const localKeys = new Set(Array.filterMap(current(), ([at, annotations]) => (previous[at]?.annotations === annotations ? Result.failVoid : Result.succeed(at))));
-        const [byKey, conflicts] = pipe(
-            Array.flatMap(sources, (source) => Array.cartesian([source], items(source))),
-            Array.groupBy(([, item]) => key(item)),
-            Record.partition((rows, at) => (localKeys.has(at) ? Result.fail(rows) : Result.succeed(rows))),
-        );
-        yield* Array.match(Record.keys(conflicts), { onEmpty: () => Effect.void, onNonEmpty: (held) => Effect.logError('unregistered, held by this server').pipe(Effect.annotateLogs({ conflicts: held })) });
+        const byKey = yield* partitionUpstream(sources, items, key, new Set(Array.filterMap(current(), ([at, annotations]) => (previous[at]?.annotations === annotations ? Result.failVoid : Result.succeed(at)))));
         const fresh = Record.filterMap(byKey, ([[source, item]], at) =>
             Record.get(previous, at).pipe(Option.map(Struct.get('item')), Option.contains(item)) ? Result.failVoid : Result.succeed({ item, annotations: Context.merge(source.annotations, Context.make(Server.Visibility, routes.pipe(Ref.get, Effect.map(Record.has(at))))) }),
         );
@@ -288,19 +299,29 @@ const register = Effect.fnUntraced(function* <A, P>(
 });
 const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.NonEmptyReadonlyArray<Stream.Stream<readonly Upstream<Target>[], never, R>>, route: Route<Target>) {
     const [server, { notifyListChanged, events }] = yield* Effect.all([McpServer.McpServer, Server]);
+    const toolRoutes = MutableRef.make<ToolRoutes<Target>>({});
+    yield* server.addToolSource({
+        owns: (name) => toolRoutes.pipe(MutableRef.get, Record.has(name)),
+        list: Effect.suspend(() =>
+            toolRoutes.pipe(
+                MutableRef.get,
+                Record.values,
+                Effect.filter(({ sources: held }) => Effect.findFirst(held, ({ annotations }) => Context.get(annotations, Server.Visibility)).pipe(Effect.map(Option.isSome))),
+            ),
+        ).pipe(Effect.map(Array.map(Struct.get('tool'))), Server.orInternalError),
+        call: (name, given) =>
+            toolRoutes.pipe(
+                MutableRef.get,
+                Record.get(name),
+                Effect.fromOption,
+                Effect.flatMap(({ sources: held }) => Effect.filter(held, ({ annotations }) => Context.get(annotations, Server.Visibility)).pipe(Server.orInternalError)),
+                Effect.filterOrFail(Array.isArrayNonEmpty),
+                Effect.flatMap((visible) => select(route, name, visible, given)),
+                Effect.flatMap((source) => source.call(name, given)),
+                Effect.catchTag('InternalError', ({ message }) => Effect.succeed(McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: message })] }))),
+            ),
+    });
     const reconcilers = yield* Effect.all([
-        register<McpSchema.Tool, Target>(route, {
-            items: Struct.get('tools'),
-            key: Struct.get('name'),
-            current: () => Array.map(server.tools, ({ tool, annotations }) => Tuple.make(tool.name, annotations)),
-            add: (forward, tool, annotations) =>
-                server.addTool({
-                    tool,
-                    annotations,
-                    handle: (given: Record.ReadonlyRecord<string, unknown>) =>
-                        forward(tool.name, given, (source) => source.call(tool.name, given)).pipe(Effect.catchTag('InternalError', ({ message }) => Effect.succeed(McpSchema.CallToolResult.make({ isError: true, content: [McpSchema.TextContent.make({ text: message })] })))),
-                }),
-        }),
         register<McpSchema.Resource, Target>(route, {
             items: Struct.get('resources'),
             key: Struct.get('uri'),
@@ -343,6 +364,8 @@ const serveUpstreams = Effect.fnUntraced(function* <Target, R>(sources: Array.No
         Stream.runForEach(
             Effect.fnUntraced(
                 function* (current: readonly Upstream<Target>[]) {
+                    const nextTools: ToolRoutes<Target> = Record.map(yield* partitionUpstream(current, Struct.get('tools'), Struct.get('name'), new Set(Array.map(server.tools, ({ tool }) => tool.name))), (rows) => ({ tool: Array.headNonEmpty(rows)[1], sources: Array.map(rows, Tuple.get(0)) }));
+                    yield* equivalentTools(toolRoutes.pipe(MutableRef.getAndSet(nextTools), Record.map(Struct.get('tool'))), Record.map(nextTools, Struct.get('tool'))) ? Effect.void : server.notifications['notifications/tools/list_changed']({});
                     yield* Effect.forEach(reconcilers, Function.apply(current), { discard: true });
                     yield* notifyListChanged;
                     const now = Record.fromIterableWith(current, (source) => Tuple.make(source.key, source));

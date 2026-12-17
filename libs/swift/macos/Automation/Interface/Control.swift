@@ -264,7 +264,7 @@ public import WindowServer
             try fields.encode(locator, forKey: .locator)
             try fields.encode(kind, forKey: .kind)
             try fields.encodeIfPresent(group, forKey: .group)
-            try fields.encode(positional, forKey: .positional)
+            try fields.encodeIfPresent(positional ? true : nil, forKey: .positional)
             try ([presentation, interaction, menu, collection, text] as [any Encodable]).forEach { part in try part.encode(to: encoder) }
         }
     }
@@ -365,13 +365,13 @@ extension AccessibilityElement {
         .menuBarItem: .item, .menuItem: .item, .checkBox: .toggle, .radioButton: .toggle, .disclosureTriangle: .toggle, .textField: .text, .textArea: .text, .popUpButton: .choice, .comboBox: .choice,
         .radioGroup: .choice, .tabGroup: .choice, .table: .collection, .outline: .collection, .list: .collection, .browser: .collection, .grid: .collection, .row: .row, .slider: .number,
         .incrementor: .number, .valueIndicator: .number, .levelIndicator: .number, .progressIndicator: .number, .busyIndicator: .number, .relevanceIndicator: .number, .splitter: .number,
-        .colorWell: .color, .dateField: .date, .timeField: .date, .dateTimeAreaRole: .date, .menuButton: .action
+        .colorWell: .color, .dateField: .date, .timeField: .date, .dateTimeAreaRole: .date, .menuButton: .action, .link: .action
     ]
 
     private static let controlSubroles: [NSAccessibility.Subrole: Control.Kind] = [.switch: .toggle, .toggle: .toggle, .searchField: .text, .secureTextField: .text]
 
     private static let containerRoles: [NSAccessibility.Role: Container.Kind] = [
-        .menuBar: .menuBar, .menu: .menu, .sheet: .sheet, .popover: .popover, .drawer: .drawer, .toolbar: .toolbar, .webAreaRole: .web, .layoutArea: .panel
+        .window: .window, .menuBar: .menuBar, .menu: .menu, .sheet: .sheet, .popover: .popover, .drawer: .drawer, .toolbar: .toolbar, .webAreaRole: .web, .layoutArea: .panel
     ]
 
     private static let containerSubroles: [NSAccessibility.Subrole: Container.Kind] = [
@@ -384,7 +384,7 @@ extension AccessibilityElement {
         return switch (Self.controlRoles[role], subrole.flatMap { subrole in Self.controlSubroles[subrole] }) {
         case (.item, _) where role == .menuItem && label(recognized: recognized) == nil: nil
         case (.item, _): .item
-        case _ where subrole == .secureTextField: .text
+        case _ where subrole == .secureTextField || subrole == .searchField: .text
         case _ where measured && (role == .textField || role == .button): .measure
         case (_, .some(let kind)), (.some(let kind), .none): kind
         case (.none, .none) where value?.number != nil && (role == .group || role == .unknown): .number
@@ -399,17 +399,18 @@ extension AccessibilityElement {
     }
 
     func containerKind(root: Bool, in snapshot: AccessibilitySnapshot) -> Container.Kind? {
-        let stated = role.flatMap { role in Self.containerRoles[role] } ?? subrole.flatMap { subrole in Self.containerSubroles[subrole] }
+        let stated = subrole.flatMap { subrole in Self.containerSubroles[subrole] } ?? role.flatMap { role in Self.containerRoles[role] }
         let modal: Container.Kind? = flag(.modal) == true ? .prompt : nil
         let surface: Container.Kind? = root ? modal ?? stated ?? .window : nil
         return switch (role, stated, surface) {
         case (.some(.application), _, _): nil
         case (_, .menuBar, _?) where snapshot.bars[id] == .extrasMenuBar: .statusItem
-        case (_, .menuBar, _?), (_, .menu, _?), (_, .sheet, _), (_, .popover, _), (_, .drawer, _), (_, .toolbar, _), (_, .web, _), (_, .window, _), (_, .prompt, _), (_, .statusItem, _),
-            (_, .dialog, nil):
-            stated
         case (_, _, .prompt) where snapshot.regular: .dialog
-        case (_, .panel, nil) where role == .layoutArea && !children.isEmpty: .panel
+        case (_, _, .prompt): .prompt
+        case (_, .menuBar, _?), (_, .menu, _?), (_, .sheet, _), (_, .popover, _), (_, .drawer, _), (_, .toolbar, _), (_, .web, _), (_, .window, _), (_, .prompt, _), (_, .statusItem, _),
+            (_, .dialog, _):
+            stated
+        case (_, .panel, nil) where role == .window || (role == .layoutArea && !children.isEmpty): .panel
         case (_, _, let surface?): surface
         case (_, .menuBar, nil), (_, .menu, nil), (_, .panel, nil), (_, nil, nil): nil
         }
@@ -428,7 +429,15 @@ extension AccessibilityElement {
 
     var position: Int? { values[.ariaPosInSet]?.integer.map { place in place - 1 } }
 
-    func children(paging page: AccessibilitySnapshot.Page?) -> [ID] { page.flatMap { page in page.collection == id ? page.rows + columns : nil } ?? elementChildren }
+    func children(paging page: AccessibilitySnapshot.Page?) -> [ID] {
+        let visible: [ID]? =
+            switch role {
+            case .table?, .outline?: (values[.visibleRows]?.elements).flatMap { rows in rows.isEmpty ? nil : rows + columns }
+            case .list?: (values[.visibleChildren]?.elements).flatMap { items in !items.isEmpty && items.count < children.count ? items : nil }
+            default: nil
+            }
+        return page.flatMap { page in page.collection == id ? page.rows + columns : nil } ?? visible ?? elementChildren
+    }
 
     func members(in held: [ID: Self], paging page: AccessibilitySnapshot.Page?, within window: Range<Int>? = nil) -> [ID] {
         let members = children(paging: page).flatMap { child -> [ID] in
@@ -462,6 +471,17 @@ extension AccessibilityElement {
     var statesSelection: Bool { role == .radioButton || subrole == .segment || subrole == .tabButtonSubrole }
 
     func flag(_ attribute: NSAccessibility.Attribute) -> Bool? { values[attribute].flatMap { value in value.bool ?? value.integer.map { integer in integer != 0 } } }
+
+    func visibleValue(scrollable: Bool) -> AttributeValue? {
+        let clipped: String? =
+            role == .textArea
+            ? values[.value]?.text.flatMap { value in
+                values[.visibleCharacterRange]?.range.flatMap { range in
+                    (scrollable || range.location > 0) ? Range(NSRange(location: range.location, length: range.length), in: value).map { shown in String(value[shown]) } : nil
+                }
+            } : nil
+        return clipped.map(AttributeValue.text(value:)) ?? values[.value]
+    }
 
     // --- [DETAILS]
 
@@ -511,7 +531,9 @@ extension AccessibilityElement {
     private static let labelSources: [NSAccessibility.Attribute: Control.Label.Source] = [.value: .value, .roleDescription: .roleDescription]
 
     func label(recognized: RecognizedText?) -> Control.Label? {
-        labelled(.title) ?? labelled(.description) ?? labelled(.attributedDescription) ?? recognized.map { line in Control.Label(text: line.text, source: .recognized) }
+        let primary: Control.Label? = labelled(.title) ?? labelled(.description)
+        let secondary: Control.Label? = labelled(.attributedDescription) ?? labelled(.filename)
+        return primary ?? secondary ?? recognized.map { line in Control.Label(text: line.text, source: .recognized) }
     }
 
     func labelled(_ attribute: NSAccessibility.Attribute) -> Control.Label? {
@@ -526,7 +548,11 @@ extension AccessibilityElement {
 
     func cellLabel(in held: [ID: Self] = [:]) -> Control.Label? { label(recognized: nil) ?? caption(in: held) ?? labelled(.value) }
 
-    func rowLabel(over cells: [Self], in held: [ID: Self]) -> Control.Label? { label(recognized: nil) ?? cells.firstNonNil { cell in cell.cellLabel(in: held) } }
+    func rowLabel(over cells: [Self], in held: [ID: Self]) -> Control.Label? {
+        let direct: Control.Label? = label(recognized: nil) ?? caption(in: held) ?? cells.firstNonNil { cell in cell.cellLabel(in: held) }
+        let pathURL: URL? = values[.url]?.url ?? text(.url).flatMap(URL.init(string:))
+        return direct ?? pathURL.map(\.lastPathComponent).flatMap { name in name.isEmpty ? nil : Control.Label(text: name, source: nil) }
+    }
 
     func optionText(recognized: RecognizedText? = nil) -> String? { label(recognized: recognized)?.text ?? text(.value) }
 

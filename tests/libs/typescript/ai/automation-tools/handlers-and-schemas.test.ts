@@ -12,8 +12,9 @@ import { Action } from '@rasm/macos-automation/action';
 import { Event } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { Capture } from '@rasm/macos-automation/capture';
+import { AutomationError } from '@rasm/macos-automation/errors';
 import type { Element } from '@rasm/macos-automation/interface/element';
-import { DateTime, Deferred, Duration, Effect, Fiber, Match, Option, PubSub, Ref, Result, Schema, Struct, SubscriptionRef } from 'effect';
+import { DateTime, Deferred, Duration, Effect, Fiber, Match, Number, Option, PubSub, Ref, Result, Schema, Struct, SubscriptionRef } from 'effect';
 import { Fixtures } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -166,7 +167,8 @@ it.effect('interns a returned synthetic clipboard reference against the target p
         const { run } = yield* fixture({ client: { pasteboard: () => Effect.succeed(payload), intern: (given) => Ref.update(requests, (held) => [...held, given]).pipe(Effect.as([44])) } });
         yield* run(Target.set({ row, instance: live.instance }));
         const { value } = yield* run(Inspect.clipboard());
-        assert.deepStrictEqual(value.clipboard, { locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'ultramarine' }, detectedPatterns: [], ref: 44 });
+        assert.deepStrictEqual(value.clipboard, { types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'ultramarine' }, detectedPatterns: [], ref: 44 });
+        assert.strictEqual('locator' in value.clipboard, false);
         assert.deepStrictEqual(yield* Ref.get(requests), [{ instance: live.instance, locators: ['clipboard'] }]);
     }),
 );
@@ -324,5 +326,153 @@ it.effect('the later open of the same synthetic application preempts an older in
         assert.strictEqual('target' in recent.value ? recent.value.target : undefined, newer.instance);
         const current = yield* run(Effect.scoped(Target.current));
         assert.strictEqual(current.value.live.instance, newer.instance);
+    }),
+);
+
+it.effect('strips internal locator and positional fields across inspect, view, applications, and act pasteboard outputs', () =>
+    Effect.gen(function* () {
+        const pasteboard = Action.Pasteboard.make({ locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'cobalt' } });
+        const main = container(1, '["AXWindow","Canvas"]', { title: 'Canvas', window: window.number, children: [control(2, '["AXWindow","Canvas","AXButton"]', { text: 'Fill', positional: true, frame: window.frame })] });
+        const { run } = yield* fixture({
+            read: (scope) => Effect.succeed(scope._tag === 'menus' ? tree(0, []) : tree(1, [main])),
+            client: { capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }), act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'accepted' }))], state: live.state, pasteboard: Result.succeed(pasteboard), released: [] }) },
+        });
+        const opened = yield* run(Applications.run({ action: 'open', application: live.instance }));
+        assert.strictEqual('launched' in opened.value, false);
+        const inspected = yield* run(Inspect.run({}));
+        const searched = yield* run(Inspect.run({ find: 'Fill' }));
+        const viewed = yield* run(View.run({ of: 2, frames: 6 }));
+        assert.strictEqual('elements' in viewed.value, false);
+        const acted = yield* run(Act.run(yield* decodeAct({ steps: [{ at: 2 }], observe: ['pasteboardText'] })));
+        const encoded = yield* Effect.all([
+            Schema.encodeEffect(Schema.fromJsonString(Tools.applications.successSchema))(opened.value),
+            Schema.encodeEffect(Schema.fromJsonString(Tools.inspect.successSchema))(inspected.value),
+            Schema.encodeEffect(Schema.fromJsonString(Tools.inspect.successSchema))(searched.value),
+            Schema.encodeEffect(Schema.fromJsonString(Tools.view.successSchema))(viewed.value),
+            Schema.encodeEffect(Schema.fromJsonString(Tools.act.successSchema))(acted.value),
+        ]);
+        assert.deepStrictEqual(
+            encoded.map((serialized) => [serialized.includes('"locator"'), serialized.includes('"positional"')]),
+            encoded.map(() => [false, false]),
+        );
+    }),
+);
+
+it.effect('inspect with wait right after launch waits past a sequence bump with an identical tree and ignores started events', () =>
+    Effect.gen(function* () {
+        const canvas = container(1, 'main', { title: 'Canvas', children: [] });
+        const reads = yield* Ref.make(tree(0, [canvas]));
+        const started = yield* Deferred.make<void>();
+        const armed = yield* Ref.make(false);
+        const { run, events } = yield* fixture({
+            read: (scope) =>
+                scope._tag === 'application'
+                    ? Effect.gen(function* () {
+                          const read = yield* Ref.get(reads);
+                          yield* started.pipe(Deferred.succeed<void>(undefined), Effect.when(Ref.get(armed)));
+                          return read;
+                      })
+                    : Effect.succeed(tree(0, [])),
+        });
+        yield* run(Target.set({ row, instance: live.instance }));
+        yield* run(InterfaceIndex.read(target));
+        yield* Ref.set(reads, tree(2, [canvas]));
+        yield* Ref.set(armed, true);
+        const waiting = yield* Effect.forkChild(run(Inspect.run({ wait: Duration.seconds(20) })));
+        yield* Deferred.await(started);
+        yield* PubSub.publish(events, Event.InstanceEvent.make({ instance: live.instance, sequence: 2, at: DateTime.makeUnsafe(1000), change: { _tag: 'started', name: row.name, url: row.url } }));
+        yield* Ref.set(reads, tree(3, [container(1, 'main', { title: 'Canvas', children: [control(2, 'ready', { text: 'Ready' })] })]));
+        const changed = Event.InstanceEvent.make({ instance: live.instance, sequence: 3, at: DateTime.makeUnsafe(2000), change: { _tag: 'opened', container: 1, kind: 'window', title: 'Canvas', buttons: [], text: [] } });
+        yield* PubSub.publish(events, changed);
+        const { value } = yield* Fiber.join(waiting);
+        assert.strictEqual('tree' in value ? value.tree.sequence : undefined, 3);
+        assert.deepStrictEqual('event' in value ? value.event : undefined, changed);
+    }),
+);
+
+it.effect('inspect with wait keeps waiting through unanswered launch reads until a subsequent wake succeeds', () =>
+    Effect.gen(function* () {
+        const attempts = yield* Ref.make(0);
+        const entered = yield* Deferred.make<void>();
+        const { run, events } = yield* fixture({
+            read: (scope) =>
+                scope._tag === 'application'
+                    ? attempts.pipe(
+                          Ref.updateAndGet(Number.increment),
+                          Effect.tap(() => Deferred.succeed(entered, undefined)),
+                          Effect.flatMap((attempt) => (attempt < 3 ? Effect.fail(AutomationError.of({ _tag: 'Reported', code: 'unanswered' }, 'interface')) : Effect.succeed(tree(4, [container(1, 'main', { title: 'Canvas', children: [control(2, 'done', { text: 'Done' })] })])))),
+                      )
+                    : Effect.succeed(tree(0, [])),
+        });
+        yield* run(Target.set({ row, instance: live.instance }));
+        const waiting = yield* Effect.forkChild(run(Inspect.run({ wait: Duration.seconds(20) })));
+        yield* Deferred.await(entered);
+        yield* PubSub.publish(events, Event.InstanceEvent.make({ instance: live.instance, sequence: 1, at: DateTime.makeUnsafe(1000), change: { _tag: 'hidden', hidden: false } }));
+        const ready = Event.InstanceEvent.make({ instance: live.instance, sequence: 4, at: DateTime.makeUnsafe(2000), change: { _tag: 'opened', container: 1, kind: 'window', title: 'Canvas', buttons: [], text: [] } });
+        yield* PubSub.publish(events, ready);
+        const { value } = yield* Fiber.join(waiting);
+        assert.strictEqual('tree' in value ? value.tree.sequence : undefined, 4);
+        assert.deepStrictEqual('event' in value ? value.event : undefined, ready);
+    }),
+);
+
+it.effect('forwards unseen numeric refs directly to act and omits false replacedOnDisk on open', () =>
+    Effect.gen(function* () {
+        const sent = yield* Ref.make<readonly unknown[]>([]);
+        const { run } = yield* fixture({
+            read: () => Effect.succeed(tree(1, [container(1, 'main', { title: 'Notes', children: [] })])),
+            launch: () => Effect.succeed({ _tag: 'launched' as const, instance: live.instance, identifier: live.identifier, created: true, replacedOnDisk: false, state: Option.some(live.state), opened: Option.none(), failed: [] }),
+            client: { act: ({ steps }) => Ref.update(sent, (held) => [...held, steps]).pipe(Effect.as({ outcomes: steps.map(() => Result.succeed(Action.StepOutcome.make({ proof: 'value' }))), state: live.state, released: [] })) },
+        });
+        const opened = yield* run(Applications.run({ action: 'open', application: row.name }));
+        const encoded = yield* Schema.encodeEffect(Schema.fromJsonString(Tools.applications.successSchema))(opened.value);
+        assert.strictEqual(encoded.includes('replacedOnDisk'), false);
+        const acted = yield* run(Act.run(yield* decodeAct({ steps: [{ at: 59, to: 'Hello' }] })));
+        assert.strictEqual(acted.value.steps.length, 1);
+        assert.deepStrictEqual(yield* Ref.get(sent), [[{ _tag: 'press', at: 59, to: 'Hello' }]]);
+    }),
+);
+
+it.effect('scopes inspect in a known container and post-act refreshes without re-reading the full application', () =>
+    Effect.gen(function* () {
+        const scopes = yield* Ref.make<readonly (typeof Element.ReadScope.Type)[]>([]);
+        const main = container(1, 'main', { title: 'Inbox', children: [] });
+        const draft = container(2, 'draft', { title: 'New Message', children: [control(3, 'subject', { text: 'Subject', kind: 'text' })] });
+        const { run } = yield* fixture({
+            read: (scope) =>
+                Ref.update(scopes, (held) => [...held, scope]).pipe(
+                    Effect.as(
+                        Match.value(scope).pipe(
+                            Match.when({ _tag: 'container', ref: 2 }, () => tree(2, [draft])),
+                            Match.when({ _tag: 'application' }, () => tree(1, [main, draft])),
+                            Match.orElse(() => tree(1, [])),
+                        ),
+                    ),
+                ),
+            client: { act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'value' }))], state: live.state, released: [] }) },
+        });
+        yield* run(Target.set({ row, instance: live.instance }));
+        yield* run(InterfaceIndex.read(target));
+        yield* Ref.set(scopes, []);
+        yield* run(Inspect.run({ in: 2 }));
+        assert.deepStrictEqual(yield* Ref.get(scopes), [{ _tag: 'container', ref: 2 }]);
+        yield* Ref.set(scopes, []);
+        yield* run(Act.run(yield* decodeAct({ steps: [{ at: 3, to: 'Hello' }] })));
+        assert.deepStrictEqual(yield* Ref.get(scopes), [{ _tag: 'container', ref: 2 }]);
+    }),
+);
+
+it.effect('views a window number or cached container without triggering a full interface read', () =>
+    Effect.gen(function* () {
+        const reads = yield* Ref.make(0);
+        const main = container(1, 'main', { title: 'Canvas', window: window.number, children: [] });
+        const { run } = yield* fixture({ read: (scope) => Ref.update(reads, Number.increment).pipe(Effect.as(tree(1, scope._tag === 'application' ? [main] : []))), client: { capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }) } });
+        yield* run(Target.set({ row, instance: live.instance }));
+        yield* run(View.run({ of: window.number, frames: 6 }));
+        assert.strictEqual(yield* Ref.get(reads), 0);
+        yield* run(InterfaceIndex.read(target));
+        yield* Ref.set(reads, 0);
+        yield* run(View.run({ of: 1, frames: 6 }));
+        assert.strictEqual(yield* Ref.get(reads), 0);
     }),
 );

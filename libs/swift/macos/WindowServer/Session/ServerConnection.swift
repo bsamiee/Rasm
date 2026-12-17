@@ -1,5 +1,4 @@
 internal import AppKit
-internal import AsyncAlgorithms
 internal import CasePathsCore
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
@@ -74,9 +73,10 @@ public enum SpaceLayout: Equatable, Sendable {
 
 extension WindowServerEvent {
     fileprivate static func decoded(_ notification: WindowServerNotification, _ payload: RawSpan) -> Self? {
-        let window = payload.load(at: 0, as: CGWindowID.self)
-        let placed = payload.load(at: 0, as: (space: UInt64, window: CGWindowID).self)
-        let pid = payload.load(at: 12, as: pid_t.self)
+        let window = payload.loadUnaligned(fromByteOffset: 0, as: CGWindowID.self)
+        let space = payload.loadUnaligned(fromByteOffset: 0, as: UInt64.self)
+        let spaceWindow = payload.loadUnaligned(fromByteOffset: 8, as: CGWindowID.self)
+        let pid = payload.loadUnaligned(fromByteOffset: 12, as: pid_t.self)
         return switch notification {
         case .windowDestroyed: window.map(Self.windowDestroyed)
         case .windowMoved: window.map(Self.windowMoved)
@@ -86,8 +86,8 @@ extension WindowServerEvent {
         case .windowShown: window.map(Self.windowShown)
         case .windowHidden: window.map(Self.windowHidden)
         case .windowTitleChanged: window.map(Self.windowTitleChanged)
-        case .windowAddedToSpace: placed.map { placed in .windowAddedToSpace(spaceID: placed.space, windowID: placed.window) }
-        case .windowRemovedFromSpace: placed.map { placed in .windowRemovedFromSpace(spaceID: placed.space, windowID: placed.window) }
+        case .windowAddedToSpace: space.flatMap { space in spaceWindow.map { window in .windowAddedToSpace(spaceID: space, windowID: window) } }
+        case .windowRemovedFromSpace: space.flatMap { space in spaceWindow.map { window in .windowRemovedFromSpace(spaceID: space, windowID: window) } }
         case .missionControlStateChanged: nil
         case .activeSpaceChanged: .activeSpaceChanged
         case .frontmostApplicationChanged: pid.map(Self.frontmostApplicationChanged)
@@ -107,7 +107,7 @@ extension CGEventField {
 }
 
 extension CGEventType {
-    package static let appKitDefined = Self(rawValue: 10)
+    package static let appKitDefined = Self(rawValue: UInt32(NSEvent.EventType.appKitDefined.rawValue))
     package static let dockControl = Self(rawValue: 30)
 }
 
@@ -189,7 +189,7 @@ package struct ProcessSerial: Hashable, Sendable {
 
     func postFocusHandoff() throws(WindowServerError) { try WindowServerError.check(unsafe post(Self.eventRecord(kind: 0x0D, [(0x8A, [0x01])]))) }
 
-    func focusKeyWindow(_ windowID: CGWindowID, options: UInt32) throws(WindowServerError) {
+    package func focusKeyWindow(_ windowID: CGWindowID, options: UInt32 = 0x2) throws(WindowServerError) {
         let fields: [(offset: Int, bytes: [UInt8])] = [
             (0x20, unsafe withUnsafeBytes(of: CGPoint(x: 300_000, y: 300_000), Array.init)), (0x3A, [0x10]), (0x3C, unsafe withUnsafeBytes(of: windowID, Array.init))
         ]
@@ -200,11 +200,12 @@ package struct ProcessSerial: Hashable, Sendable {
 
     package func postWindowActivation(windowID: CGWindowID, receiver: pid_t, active: Bool) throws(WindowServerError) {
         let record =
-            switch (CGEventField.windowNumber, CGEventField.compoundSubtype, active ? CGEventType.appKitDefined : CGEventType.dockControl, CGEvent(source: nil)) {
+            switch (CGEventField.windowNumber, CGEventField.compoundSubtype, CGEventType.appKitDefined, CGEvent(source: nil)) {
             case (let window?, let subtype?, let type?, let event?): (window: window, subtype: subtype, type: type, event: event)
             case (nil, _, _, _), (_, nil, _, _), (_, _, nil, _), (_, _, _, nil): throw WindowServerError(.absent)
             }
-        let values: [(field: CGEventField, value: Int64)] = [(record.subtype, active ? 1 : 0), (.eventSourceUnixProcessID, Int64(receiver)), (record.window, Int64(windowID))]
+        let subtype = active ? NSEvent.EventSubtype.applicationActivated : .applicationDeactivated
+        let values: [(field: CGEventField, value: Int64)] = [(record.subtype, Int64(subtype.rawValue)), (.eventSourceUnixProcessID, Int64(receiver)), (record.window, Int64(windowID))]
         record.event.type = record.type
         values.forEach { entry in record.event.setIntegerValueField(entry.field, value: entry.value) }
         try WindowServerError.check(postEventRecord(record.event))
@@ -450,6 +451,20 @@ private final class ServerTransaction: Sendable {
     func snapshot() -> (operations: [WindowTransactionOperation], synchronous: Bool) { state.withLock { held in (held.operations, held.synchronous) } }
 }
 
+private struct WindowServerEvents: AsyncSequence, Sendable {
+    struct Iterator: AsyncIteratorProtocol {
+        var arrivals: AsyncStream<Result<WindowServerEvent, WindowServerError>>.Iterator
+
+        mutating func next() async throws(WindowServerError) -> WindowServerEvent? { try await next(isolation: #isolation) }
+
+        mutating func next(isolation actor: isolated (any Actor)?) async throws(WindowServerError) -> WindowServerEvent? { try (await arrivals.next(isolation: actor))?.get() }
+    }
+
+    let arrivals: AsyncStream<Result<WindowServerEvent, WindowServerError>>
+
+    func makeAsyncIterator() -> Iterator { Iterator(arrivals: arrivals.makeAsyncIterator()) }
+}
+
 public final class ServerConnection: Sendable {
     // --- [STATE]
 
@@ -459,7 +474,7 @@ public final class ServerConnection: Sendable {
         var observed: Set<CGWindowID> = []
         var submitted: Result<Set<CGWindowID>, WindowServerError> = .success([])
         var missionControl: Bool?
-        var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: AsyncThrowingStream<WindowServerEvent, any Error>.Continuation)] = [:]
+        var subscribers: [UUID: (stop: @Sendable () -> Void, continuation: AsyncStream<Result<WindowServerEvent, WindowServerError>>.Continuation)] = [:]
     }
 
     let transport: ServerTransport
@@ -557,9 +572,9 @@ public final class ServerConnection: Sendable {
     package func flushScheduledWindowNotifications() throws(WindowServerError) { _ = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> Set<CGWindowID> in try submit().get() } }
 
     public func notifications(for kinds: Set<WindowServerNotification>) throws(WindowServerError) -> some AsyncSequence<WindowServerEvent, WindowServerError> & Sendable {
-        let stream = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> AsyncThrowingStream<WindowServerEvent, any Error> in
+        let stream = try eventThread.runLoop.run { [self] () throws(WindowServerError) -> AsyncStream<Result<WindowServerEvent, WindowServerError>> in
             _ = try submit().get()
-            let (stream, continuation) = AsyncThrowingStream<WindowServerEvent, any Error>.makeStream()
+            let (stream, continuation) = AsyncStream<Result<WindowServerEvent, WindowServerError>>.makeStream()
             let id = UUID()
             let stop = try transport.subscribeNotifications(
                 kinds, eventConnection.id, { [weak self] in self?.deliver(to: continuation) { server in .missionControlChanged(active: server.exposeShieldVisible) } },
@@ -568,7 +583,7 @@ public final class ServerConnection: Sendable {
             continuation.onTermination = { [weak self] _ in self?.eventThread.runLoop.perform { [weak self] in self?.state.withLock { held in held.subscribers.removeValue(forKey: id) }?.stop() } }
             return stream
         }
-        return stream.mapError(WindowServerError.init)
+        return WindowServerEvents(arrivals: stream)
     }
 
     private func observe(_ change: (Set<CGWindowID>) -> Set<CGWindowID>) {
@@ -592,17 +607,23 @@ public final class ServerConnection: Sendable {
             held.submitted = outcome
             return failure.map { _ in held.subscribers.values.map(\.continuation) } ?? []
         }
-        stranded.forEach { continuation in continuation.finish(throwing: failure) }
+        stranded.forEach { continuation in
+            switch failure {
+            case let error?: continuation.yield(.failure(error))
+            case nil: ()
+            }
+            continuation.finish()
+        }
         return outcome
     }
 
-    private func deliver(to continuation: AsyncThrowingStream<WindowServerEvent, any Error>.Continuation, _ event: @escaping @Sendable (ServerConnection) -> WindowServerEvent) {
+    private func deliver(to continuation: AsyncStream<Result<WindowServerEvent, WindowServerError>>.Continuation, _ event: @escaping @Sendable (ServerConnection) -> WindowServerEvent) {
         eventThread.runLoop.perform { [weak owner = self] in
             switch owner {
             case let server?:
                 let decoded = event(server)
                 server.recordNotificationState(decoded)
-                _ = continuation.yield(decoded)
+                _ = continuation.yield(.success(decoded))
             case nil: ()
             }
         }
@@ -636,12 +657,4 @@ public final class ServerConnection: Sendable {
     package func authenticateEvent(_ event: CGEvent, pid: pid_t, version: UInt32) -> Bool { transport.authenticateEvent(event, pid, version) }
 
     package static func setEventWindowLocation(_ event: CGEvent, _ location: CGPoint) { _ = SLEventSetWindowLocation?(event, location) }
-}
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-extension RawSpan {
-    fileprivate func load<Value: BitwiseCopyable>(at offset: Int, as type: Value.Type) -> Value? {
-        unsafe byteCount >= offset + MemoryLayout<Value>.size ? unsafeLoadUnaligned(fromByteOffset: offset, as: type) : nil
-    }
 }

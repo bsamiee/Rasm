@@ -190,4 +190,31 @@ struct ScriptingDictionaryTests {
             try AppleEventValue.specifier(class: "gammaProp", form: .property, key: .type("gammaProp"), container: .specifier(class: "alpha", form: .index, key: .number(1), container: .null))
                 .descriptor(as: [], in: parsed).forKeyword(AEKeyword(keyAEKeyData))?.typeCodeValue.codeString, "Fgpr")
     }
+
+    @Test func skipsScriptCommandsWithUnsuppliedRequiredParametersInFavorOfTextListScriptCommands() throws {
+        let dual = Data(
+            """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <dictionary title="Dual">
+                <suite name="Misc" code="misc">
+                    <command name="do script" code="miscdosc">
+                        <direct-parameter type="text"/>
+                        <parameter name="from" code="from" type="text"/>
+                        <parameter name="dialogs" code="dlog" type="boolean" optional="yes"/>
+                    </command>
+                    <command name="do javascript" code="miscDjxM">
+                        <direct-parameter type="text"/>
+                        <parameter name="with arguments" code="jarg" optional="yes">
+                            <type type="text" list="yes"/>
+                        </parameter>
+                        <result type="text"/>
+                    </command>
+                </suite>
+            </dictionary>
+            """.utf8)
+        let parsed = try ScriptingDictionary(definition: dual)
+        expectNoDifference(try parsed.command(.script, taking: ["direct"]).get().name, "do javascript")
+        expectNoDifference(try parsed.command(.script, taking: []).get().name, "do javascript")
+        expectNoDifference(try parsed.command(.script, taking: ["direct", "from"]).get().name, "do script")
+    }
 }

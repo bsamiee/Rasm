@@ -4,7 +4,6 @@ internal import AsyncAlgorithms
 internal import Concurrency
 package import CoreGraphics
 package import Desktop
-internal import Dispatch
 internal import Encoding
 internal import Synchronization
 
@@ -20,21 +19,22 @@ package final class MenuBarClearanceMonitor: Sendable {
     }
 
     private let connection: ServerConnection
-    private let messagingTimeout: Duration
+    private let workers: ProcessAXWorkerPool
     private let settlingInterval: Duration
     private let maximumStatusWindowWidthFraction: Double
     private let latest = Mutex<[MenuBarClearance]?>(nil)
     private let samples = Broadcast<Result<[MenuBarClearance], WindowServerError>>()
-    private let sampling = DispatchQueue(label: "Accessibility.menuBar", qos: .utility)
 
     // --- [INITIALIZATION]
 
     package init(connection: ServerConnection, messagingTimeout: Duration = .milliseconds(250), settlingInterval: Duration = .milliseconds(50), maximumStatusWindowWidthFraction: Double = 0.5) {
         self.connection = connection
-        self.messagingTimeout = max(.milliseconds(1), messagingTimeout)
+        workers = ProcessAXWorkerPool(connectionID: connection.sharedConnectionID, policy: AXWorkerPolicy(messagingTimeout: max(.milliseconds(1), messagingTimeout)))
         self.settlingInterval = max(.zero, settlingInterval)
         self.maximumStatusWindowWidthFraction = min(1, max(0, maximumStatusWindowWidthFraction))
     }
+
+    deinit { workers.shutdown() }
 
     // --- [SAMPLING]
 
@@ -48,27 +48,19 @@ package final class MenuBarClearanceMonitor: Sendable {
                 }.sorted { first, second in first.id < second.id }, NSWorkspace.shared.menuBarOwningApplication?.processIdentifier
             )
         }
-        return await withCheckedContinuation { continuation in
-            sampling.async { [self] in
-                let occupied = occupancy(owner: owner)
-                let sampled = geometry.map { clearance(in: $0, occupied: occupied) }
-                publish { _ in sampled }
-                continuation.resume(returning: sampled)
-            }
-        }
+        let occupied = await occupancy(owner: owner)
+        let sampled = geometry.map { clearance(in: $0, occupied: occupied) }
+        publish { _ in sampled }
+        return sampled
     }
 
     @discardableResult package func refresh(displayID: CGDirectDisplayID, displayBounds: CGRect, menuBarHeight: CGFloat, frontmostPID: pid_t?) async -> MenuBarClearance {
         let notch = await MainActor.run { Display.workAreas().first { area in area.id == displayID }?.notchRect }
         let bar = displayBounds.divided(atDistance: min(max(0, displayBounds.height), max(0, menuBarHeight)), from: .minYEdge).slice
-        let geometry = Geometry(id: displayID, bar: bar, notch: notch)
-        return await withCheckedContinuation { continuation in
-            sampling.async { [self] in
-                let sampled = clearance(in: geometry, occupied: occupancy(owner: frontmostPID))
-                publish { current in (current.filter { area in area.displayID != displayID } + [sampled]).sorted { first, second in first.displayID < second.displayID } }
-                continuation.resume(returning: sampled)
-            }
-        }
+        let occupied = await occupancy(owner: frontmostPID)
+        let sampled = clearance(in: Geometry(id: displayID, bar: bar, notch: notch), occupied: occupied)
+        publish { current in (current.filter { area in area.displayID != displayID } + [sampled]).sorted { first, second in first.displayID < second.displayID } }
+        return sampled
     }
 
     private func publish(_ update: ([MenuBarClearance]) -> [MenuBarClearance]) {
@@ -81,21 +73,41 @@ package final class MenuBarClearanceMonitor: Sendable {
         }
     }
 
-    private func occupancy(owner: pid_t?) -> (menus: [CGRect], statusItems: [CGRect]) {
-        let timed = { [messagingTimeout] (element: AXUIElement) -> AXUIElement in
-            _ = AXUIElementSetMessagingTimeout(element, Float(messagingTimeout / .seconds(1)))
-            return element
+    private func occupancy(owner: pid_t?) async -> (menus: [CGRect], statusItems: [CGRect]) {
+        let readMenus: @Sendable () async -> [CGRect] = { [self] in
+            let handles: [AXElementHandle] =
+                switch owner.flatMap({ pid in Result { () throws(WindowServerError) in try workers.worker(for: pid) } }) {
+                case .success(let worker)?:
+                    await worker.perform(priority: .low) {
+                        let items = worker.application.rawAttribute(.menuBar).value.flatMap(AXUIElement.decode).map(worker.timed)?.elements(.children).elements ?? []
+                        return items.map(AXElementHandle.init)
+                    }.value ?? []
+                case .failure?, nil: []
+                }
+            return await frames(of: handles.map(\.element))
         }
-        let menuBar: AXUIElement? = owner.map(AXUIElementCreateApplication).map(timed).flatMap { (application: AXUIElement) -> AXUIElement? in
-            application.rawAttribute(.menuBar).value.flatMap(AXUIElement.decode).map(timed)
-        }
-        let menus: [CGRect] = (menuBar?.elements(.children).elements ?? []).compactMap { (item: AXUIElement) -> CGRect? in timed(item).frame }
-        let statusItems: [CGRect] = ServerConnection.statusItemHosts.flatMap { host, bars -> [AXUIElement] in
-            (timed(AXUIElementCreateApplication(host)).elements(.windows).elements ?? []).filter { window in window.drawingWindowID.map(bars.contains) == true }.flatMap { window in
-                timed(window).elements(.children).elements ?? []
+        let readStatusItems: @Sendable () async -> [CGRect] = { [self] in
+            let groups: [[AXElementHandle]] = await ServerConnection.statusItemHosts.concurrentMap { [workers] entry -> [AXElementHandle] in
+                let (host, bars) = (entry.key, entry.value)
+                return switch Result(catching: { () throws(WindowServerError) in try workers.worker(for: host) }) {
+                case .success(let worker):
+                    await worker.perform(priority: .low) {
+                        let windows = worker.application.elements(.windows).elements ?? []
+                        let matched = windows.filter { window in window.drawingWindowID.map(bars.contains) == true }
+                        return matched.flatMap { window in worker.timed(window).elements(.children).elements ?? [] }.map(AXElementHandle.init)
+                    }.value ?? []
+                case .failure: []
+                }
             }
-        }.compactMap { (item: AXUIElement) -> CGRect? in timed(item).frame }
-        return (menus, statusItems)
+            return await frames(of: groups.joined().map(\.element))
+        }
+        async let menus = readMenus()
+        async let statusItems = readStatusItems()
+        return await (menus, statusItems)
+    }
+
+    private func frames(of elements: [AXUIElement]) async -> [CGRect] {
+        await workers.readAttributes(of: elements, attributes: [.position, .size], priority: .low).compactMap { outcome in outcome.value?.values.frame }
     }
 
     private func clearance(in area: Geometry, occupied: (menus: [CGRect], statusItems: [CGRect])) -> MenuBarClearance {
@@ -106,7 +118,7 @@ package final class MenuBarClearanceMonitor: Sendable {
             displayID: area.id, menuBarHeight: bar.height, leftOccupiedMaxX: min(bar.maxX, left), rightOccupiedMinX: max(bar.minX, right), notch: area.notch.map { $0.minX..<$0.maxX })
     }
 
-    package func updates(clock: some Clock<Duration> = ContinuousClock()) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], any Error> & Sendable {
+    package func updates(clock: some Clock<Duration> = ContinuousClock()) throws(WindowServerError) -> some AsyncSequence<[MenuBarClearance], WindowServerError> & Sendable {
         let live = try samples.stream(bufferingPolicy: .bufferingNewest(1)) { () throws(WindowServerError) -> (@Sendable () -> Void)? in
             let displays = try WindowServerError.catching { try Display.changes() }
             let windows = try connection.notifications(for: [
@@ -129,6 +141,6 @@ package final class MenuBarClearanceMonitor: Sendable {
             return { task.cancel() }
         }
         let initial = [()].async.compactMap { _ in self.latest.withLock { $0 }.map(Result<[MenuBarClearance], WindowServerError>.success) }
-        return chain(initial, live).map { try $0.get() }.removeDuplicates()
+        return chain(initial, live).map { try $0.get() }.removeDuplicates().mapError(WindowServerError.init)
     }
 }

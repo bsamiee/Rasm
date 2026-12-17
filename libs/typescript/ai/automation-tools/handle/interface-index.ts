@@ -53,6 +53,8 @@ class InterfaceIndex extends Data.Class<{
 }> {
     static readonly Last = Last;
     static readonly Source = Source;
+    static readonly isMenuOpener = (node: Node): node is Extract<Node, { readonly live: true }> & { readonly element: Extract<Element, { readonly _tag: 'control' }> } =>
+        node.live && node.element._tag === 'control' && ((node.element.kind !== 'choice' && node.element.opens !== undefined) || (node.element.opensPopup === true && (Array.lastNonEmpty(node.containers).kind === 'menuBar' || Array.lastNonEmpty(node.containers).kind === 'menu')));
     static readonly get = (read: InterfaceIndex, ref: typeof Element.Ref.Type) => HashMap.get(walk(read).byRef, ref);
     static readonly locate = (read: InterfaceIndex, locator: string): readonly Node[] => Option.getOrElse(Record.get(walk(read).located, locator), () => Option.toArray(Record.get(remember(read).located, locator)));
     static readonly list = (read: InterfaceIndex) => walk(read).nodes;
@@ -119,7 +121,7 @@ class InterfaceIndex extends Data.Class<{
             Option.match({
                 onNone: () => seek(read, at, Option.none()).pipe(Result.orElse(() => seek(read, at, read.pipe(remember, Option.some)))),
                 onSome: ({ given, found, lost }) =>
-                    Option.some(walk(read).nodes.filter(({ path }) => Option.exists(path, (title) => Query.default.equivalence(title, given)))).pipe(
+                    Option.some(dedupeMenuContainers(walk(read).nodes.filter(({ path }) => Option.exists(path, (title) => Query.default.equivalence(title, given))))).pipe(
                         Option.filter(Predicate.isTupleOf(1)),
                         Option.orElse(() => (lost ? Option.some(remember(read).nodes.filter((node) => Option.contains(node.path, given) && Result.isSuccess(InterfaceIndex.open(read, node)))).pipe(Option.filter(Predicate.isTupleOf(1))) : Option.none())),
                         Option.match({ onNone: () => Result.succeed(found), onSome: ([only]) => Result.succeed(only) }),
@@ -144,11 +146,50 @@ class InterfaceIndex extends Data.Class<{
         yield* Server.Handle.use((handle) =>
             handle.update(
                 Last,
-                Option.map((held) => new InterfaceIndex({ ...held, filled: HashMap.setMany(held.filled, pages.filter(({ read }) => Result.isSuccess(read)).map(({ ref }) => [ref, held.tree.sequence] as const)) })),
+                Option.map(
+                    (held) =>
+                        new InterfaceIndex({
+                            ...held,
+                            filled: HashMap.setMany(
+                                held.filled,
+                                pages.filter(({ read }) => Result.isSuccess(read)).map(({ ref }) => [ref, held.tree.sequence] as const),
+                            ),
+                        }),
+                ),
             ),
         );
         return pages;
     });
+    static readonly expand = (target: Current, read: InterfaceIndex, at: string) =>
+        Effect.reduce(
+            Array.dropRight(String.split(at, '>').map(String.trim).filter(String.isNonEmpty), 1),
+            () => ({ index: read, above: Array.empty<string>() }),
+            ({ index, above }, segment) => {
+                const openers = walk(index)
+                    .nodes.filter(InterfaceIndex.isMenuOpener)
+                    .filter((node) => under(above)(node.above));
+                return pipe(
+                    [(name: string) => Query.default.equivalence(name, segment), Query.default.containsWords(segment)],
+                    Array.findFirst((test) =>
+                        Option.liftPredicate(
+                            openers.filter((each) => Option.exists(each.name, test)),
+                            Array.isReadonlyArrayNonEmpty,
+                        ),
+                    ),
+                    Option.filter(Predicate.isTupleOf(1)),
+                    Option.map(Array.headNonEmpty),
+                    Option.filter((opener) => !Option.exists(Option.fromUndefinedOr(opener.element.opens), (opened) => Option.exists(InterfaceIndex.get(index, opened), ({ element }) => element.ref === opened && element._tag === 'container'))),
+                    Option.match({
+                        onNone: () => Effect.succeed({ index, above: [...above, segment] }),
+                        onSome: (opener) =>
+                            scan(target, { _tag: 'menu', ref: opener.element.ref }).pipe(
+                                Effect.map(({ held }) => ({ index: held, above: [...above, segment] })),
+                                Effect.catchFilter(Filter.reason('AutomationError', 'NotOpen'), () => Effect.succeed({ index, above: [...above, segment] })),
+                            ),
+                    }),
+                );
+            },
+        ).pipe(Effect.map(Struct.get('index')));
     static readonly reach = Effect.fnUntraced(function* (target: Current, at: number | string) {
         const held = yield* InterfaceIndex.lastOf(target.live.instance);
         const again = Option.flatMap(held, (last) => Option.flatMap(Option.liftPredicate(at, Predicate.isNumber), (ref) => HashMap.get(last.unvisited, ref)).pipe(Option.map(({ node }) => ({ last, ref: Array.lastNonEmpty(node.containers).ref })))).pipe(
@@ -161,9 +202,18 @@ class InterfaceIndex extends Data.Class<{
                     ),
             }),
         );
-        const tried = yield* Option.flatMap(held, (last) => Result.getSuccess(InterfaceIndex.resolve(last, at)).pipe(Option.filter(({ live }) => live))).pipe(Option.match({ onSome: (found) => Effect.succeed(Result.succeed(found)), onNone: () => Effect.map(again, (now) => InterfaceIndex.resolve(now, at)) }));
-        const pages = yield* Result.isFailure(tried) && Predicate.isString(at) ? Effect.asSome(InterfaceIndex.fill(target)) : Effect.succeedNone;
-        return yield* Effect.fromResult(Option.exists(pages, Array.isReadonlyArrayNonEmpty) ? Option.match(yield* Server.Handle.use((handle) => handle.get(Last)), { onNone: () => tried, onSome: (now) => InterfaceIndex.resolve(now, at) }) : tried);
+        const initial = yield* Option.flatMap(held, (last) => Result.getSuccess(InterfaceIndex.resolve(last, at)).pipe(Option.filter(({ live }) => live))).pipe(
+            Option.match({ onSome: (found) => Effect.succeed({ index: Option.getOrUndefined(held), resolved: Result.succeed(found) }), onNone: () => Effect.map(again, (now) => ({ index: now, resolved: InterfaceIndex.resolve(now, at) })) }),
+        );
+        const expanded =
+            Predicate.isString(at) && initial.index !== undefined && (Result.isFailure(initial.resolved) || (!initial.resolved.success.live && menu(initial.resolved.success)))
+                ? yield* Effect.map(InterfaceIndex.expand(target, initial.index, at), (now) => {
+                      const next = InterfaceIndex.resolve(now, at);
+                      return Result.isSuccess(next) ? next : initial.resolved;
+                  })
+                : initial.resolved;
+        const pages = yield* Result.isFailure(expanded) && Predicate.isString(at) ? Effect.asSome(InterfaceIndex.fill(target)) : Effect.succeedNone;
+        return yield* Effect.fromResult(Option.exists(pages, Array.isReadonlyArrayNonEmpty) ? Option.match(yield* Server.Handle.use((handle) => handle.get(Last)), { onNone: () => expanded, onSome: (now) => InterfaceIndex.resolve(now, at) }) : expanded);
     });
 }
 
@@ -172,10 +222,30 @@ class InterfaceIndex extends Data.Class<{
 const isContainer = Element.isAnyOf(['container']);
 const label = flow(Option.fromUndefinedOr<string | undefined>, Option.map(flow(String.replaceAll(/\s+/gv, ' '), String.trim, String.replace(/ ?[:：]$/v, ''))), Option.filter(String.isNonEmpty));
 const trace = (above: readonly string[], name: Option.Option<string>) => ({ above, name, path: Option.map(Option.liftPredicate([...above, ...Option.toArray(name)], Array.isReadonlyArrayNonEmpty), Array.join(' > ')) }) as const;
+const sameLast = (trail: readonly string[], title: Option.Option<string>) => Option.exists(title, (text) => Option.exists(Array.last(trail), (previous) => Query.default.equivalence(previous, text)));
+const dedupeMenuContainers = (matched: readonly Node[]) => {
+    const openers = matched.filter(InterfaceIndex.isMenuOpener);
+    return Array.isReadonlyArrayEmpty(openers)
+        ? matched
+        : matched.filter(
+              (each) =>
+                  !each.live ||
+                  each.element._tag !== 'container' ||
+                  each.element.kind !== 'menu' ||
+                  !openers.some(
+                      (opener) =>
+                          opener.element.opens === each.element.ref ||
+                          (each.containers.length >= 2 && Option.exists(Array.get(each.containers, each.containers.length - 2), ({ ref }) => ref === Array.lastNonEmpty(opener.containers).ref) && Option.exists(opener.name, (opened) => Option.exists(each.name, (title) => Query.default.equivalence(opened, title)))),
+                  ),
+          );
+};
+const under = (segments: readonly string[]) => {
+    const tests = segments.map((segment) => Query.default.containsWords(segment));
+    return (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, held) => Option.filter(Array.head(left), (test) => test(held)).pipe(Option.match({ onNone: () => left, onSome: () => Array.drop(left, 1) })), tests));
+};
 const split = (at: string) => {
     const segments = String.split(at, '>').map(String.trim).filter(String.isNonEmpty);
-    const tests = Array.dropRight(segments, 1).map((segment) => Query.default.containsWords(segment));
-    return { last: Option.getOrElse(Array.last(segments), () => ''), descends: (above: readonly string[]) => Array.isReadonlyArrayEmpty(above.reduce((left, held) => Option.filter(Array.head(left), (test) => test(held)).pipe(Option.match({ onNone: () => left, onSome: () => Array.drop(left, 1) })), tests)) };
+    return { last: Option.getOrElse(Array.last(segments), () => ''), descends: under(Array.dropRight(segments, 1)) };
 };
 const flatten = (elements: readonly Element[], above: readonly string[], containers: readonly Container[]): readonly Extract<Node, { readonly live: true }>[] =>
     elements.flatMap((element) => {
@@ -222,13 +292,15 @@ const remember = Function.memoize((read: InterfaceIndex) => {
             const openers = Array.sortWith(container.openers, ({ stats }) => stats.first, DateTime.Order);
             const from = yield* Array.findFirst(openers, (opener) => !HashSet.has(seen, opener.container));
             const held = yield* Record.get(containers, from.container);
-            return [...lead(from.container, HashSet.add(seen, from.container)), ...held.container.title.pipe(Option.flatMap(label), Option.toArray), ...lineage(held.controls, Option.some(from.control), HashSet.empty())];
+            const prefix = lead(from.container, HashSet.add(seen, from.container));
+            const title = Option.flatMap(held.container.title, label);
+            return [...prefix, ...(sameLast(prefix, title) ? [] : Option.toArray(title)), ...lineage(held.controls, Option.some(from.control), HashSet.empty())];
         }).pipe(Option.getOrElse(Array.empty<string>));
     const listed = Array.sortWith(Record.toEntries(containers), ([, entry]) => entry.container.stats.first, DateTime.Order).flatMap(([locator, entry]): readonly Extract<Node, { readonly live: false }>[] => {
         const container = { ...entry.container, _tag: 'container' as const, locator };
         const led = lead(locator, HashSet.make(locator));
         const title = Option.flatMap(entry.container.title, label).pipe(Option.orElse(() => Option.as(Option.liftPredicate(led, Array.isReadonlyArrayEmpty), entry.container.kind)));
-        const traced = trace(led, title);
+        const traced = trace(sameLast(led, title) ? Array.dropRight(led, 1) : led, title);
         return [
             { ...traced, live: false, element: container, containers: [container], token: traced.path, value: Option.none() },
             ...Array.sortWith(Record.toEntries(Record.filter(entry.controls, (control) => Option.isNone(control.retired))), ([, control]) => control.stats.first, DateTime.Order).map(([at, control]) => {
@@ -300,7 +372,7 @@ const seek = (read: InterfaceIndex, at: number | string, recalled: Option.Option
                 ]),
                 Array.match({
                     onEmpty: () => Result.fail(miss(Query.default.index(pools.flat(), ({ name }) => Option.toArray(name)).rank(last), {})),
-                    onNonEmpty: (several) => Result.liftPredicate(several, Predicate.isTupleOf(1), (many) => miss(many, { reason: { _tag: 'Ambiguous' } })).pipe(Result.map(([only]) => only)),
+                    onNonEmpty: (several) => Result.liftPredicate(dedupeMenuContainers(several), Predicate.isTupleOf(1), (many) => miss(many, { reason: { _tag: 'Ambiguous' } })).pipe(Result.map(([only]) => only)),
                 }),
             );
         },
@@ -397,12 +469,10 @@ const scan = Effect.fnUntraced(function* ({ row, live }: Current, scope: typeof 
     return {
         stated,
         held: yield* handle.modify(Last, (state) => {
-            const merged = reconcile(Option.filter(state, (prior) => prior.instance === live.instance).pipe(Option.getOrElse(() => new InterfaceIndex({ instance: live.instance, tree: { sequence: 0, elements: [] }, map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty(), filled: HashMap.empty() }))), {
-                stated,
-                cause: scope,
-                map,
-                routes,
-            });
+            const merged = reconcile(
+                Option.filter(state, (prior) => prior.instance === live.instance).pipe(Option.getOrElse(() => new InterfaceIndex({ instance: live.instance, tree: { sequence: 0, elements: [] }, map, snapshots: HashMap.empty(), unvisited: HashMap.empty(), routes: HashMap.empty(), filled: HashMap.empty() }))),
+                { stated, cause: scope, map, routes },
+            );
             return [merged, Option.some(merged)] as const;
         }),
     };

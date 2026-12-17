@@ -5,7 +5,41 @@ import { Problem } from '@rasm/http/message/problem';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Query } from '@rasm/search/query';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
+import {
+    Array,
+    Boolean,
+    Cause,
+    Context,
+    Deferred,
+    Duration,
+    Effect,
+    Equal,
+    Exit,
+    Fiber,
+    FiberSet,
+    Formatter,
+    Function,
+    Layer,
+    Match,
+    Number,
+    Option,
+    Order,
+    RcMap,
+    Record,
+    Redacted,
+    Ref,
+    Result,
+    Schema,
+    SchemaGetter,
+    type Scope,
+    Stream,
+    Struct,
+    SubscriptionRef,
+    Tuple,
+    TxRef,
+    TxSubscriptionRef,
+    UndefinedOr,
+} from 'effect';
 import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { HttpRouter } from 'effect/http';
@@ -35,8 +69,12 @@ type ServerState = Effect.Success<ReturnType<typeof openServerState>>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const Default = <S extends Schema.Top & Schema.WithoutConstructorDefault>(schema: S, value: S['Encoded'] & S['~type.make.in']) =>
+    schema.pipe(Schema.toEncoded, Schema.optionalKey, Schema.decodeTo(schema, { decode: SchemaGetter.withDefault(Effect.succeed(value)), encode: SchemaGetter.transformOptional(Option.filter((held) => !Equal.equals(held, value))) }), Schema.withConstructorDefault(Effect.succeed(value)));
+const RunningEntry = Schema.Struct({ call: Schema.Natural, tool: Schema.String });
+const RunningList = Schema.Array(RunningEntry);
 class Notice extends Schema.Opaque<Notice>()(Schema.Struct({ sequence: Schema.Natural, event: Schema.Json, key: Schema.OptionFromOptionalKey(Schema.String) })) {}
-class HandleRecord extends Schema.Opaque<HandleRecord>()(Schema.Struct({ state: Schema.Record(Schema.String, Schema.Json), dropped: Schema.Natural, notices: Schema.Array(Notice), calls: Schema.Natural, running: Schema.Array(Schema.Struct({ call: Schema.Natural, tool: Schema.String })) })) {}
+class HandleRecord extends Schema.Opaque<HandleRecord>()(Schema.Struct({ state: Default(Schema.JsonObject, {}), dropped: Default(Schema.Natural, 0), notices: Default(Schema.Array(Notice), []), calls: Default(Schema.Natural, 0), running: Default(RunningList, []) })) {}
 const EMPTY_HANDLE: HandleState = { state: Context.empty(), pending: {}, dropped: 0, held: [], notices: [], blocks: [], calls: 0, inProgress: 0, running: [] };
 const STORED_FIELDS = [...Struct.keys(HandleRecord.fields), 'pending'] as const;
 const COPIED_FIELDS = Struct.keys(Struct.omit(HandleRecord.fields, ['state', 'running']));
@@ -53,8 +91,8 @@ const Leading = Schema.Struct({
     handle: Schema.optionalKey(Schema.String),
     dropped: Schema.optionalKey(Schema.Natural),
     notices: Schema.optionalKey(Notice.fields.event.pipe(Schema.Array)),
-    early: Schema.optionalKey(Schema.Struct({ ...HandleRecord.fields.running.value.fields, ended: Schema.optionalKey(Schema.Json) })),
-    pending: Schema.optionalKey(HandleRecord.fields.running),
+    early: Schema.optionalKey(Schema.Struct({ ...RunningEntry.fields, ended: Schema.optionalKey(Schema.Json) })),
+    pending: Schema.optionalKey(RunningList),
 });
 const LEADING_PROPERTIES = Record.map(Leading.fields, (field) => Schema.toJsonSchemaDocument(field, { onExcessProperty: 'error' }).schema);
 const isUuidV7 = Schema.is(Column.Uuid);
@@ -62,7 +100,7 @@ const isCodedError = Schema.is(Schema.Struct({ code: McpSchema.McpErrorBase.fiel
 const isErrorResult = Schema.is(Schema.Struct({ isError: Schema.Literal(true) }));
 const isInputRequired = Schema.is(McpSchema.InputRequired);
 const isInvalidParams = Schema.is(McpSchema.InvalidParams);
-const isJsonObject = Schema.is(Schema.Record(Schema.String, Schema.Json));
+const isJsonObject = Schema.is(Schema.JsonObject);
 const isToolJson = Schema.is(McpSchema.ToolJson);
 const decodeProgressToken = Schema.decodeUnknownOption(McpSchema.ProgressToken);
 
@@ -171,7 +209,18 @@ const recordCompletion =
                 Match.value(outcome).pipe(
                     Match.when(isInputRequired, () => ({ fields: { inputRequired: true }, blocks: [] })),
                     Match.orElse(({ content, isError, structuredContent }) => ({
-                        fields: { isError: isError === true, ...(isJsonObject(structuredContent) ? { result: structuredContent } : { text: Array.filterMap(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.failVoid)) }) },
+                        fields: {
+                            ...(isError === true && { isError: true }),
+                            ...(isJsonObject(structuredContent)
+                                ? { result: structuredContent }
+                                : Option.match(
+                                      Option.liftPredicate(
+                                          Array.filterMap(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.failVoid)),
+                                          Array.isReadonlyArrayNonEmpty,
+                                      ),
+                                      { onNone: () => ({}), onSome: (text) => ({ text }) },
+                                  )),
+                        },
                         blocks: content.filter((block) => block.type !== 'text'),
                     })),
                 ),
@@ -276,19 +325,27 @@ const openServerState = Effect.fnUntraced(function* ({
     );
     const key = yield* Effect.orDie(Jwk.importSecret(store.secret, 'dir'));
     yield* Layer.build(metricsMiddleware);
-    const retentionText = Duration.format(retention);
-    const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle a result gave, omit to start one; a handle idle for ${retentionText} restarts empty under the same id` })) });
+    const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle from a prior result; omit to start one (resets after ${Duration.format(retention)} idle)` })) });
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
-    return { implementation, limit, within, retentionText, server, scope, live, handles, nextSequence, random, crypto, key, draining: signal, persisted, visibilitySnapshot, handleArgument, handleProperties };
+    return { implementation, limit, within, server, scope, live, handles, nextSequence, random, crypto, key, draining: signal, persisted, visibilitySnapshot, handleArgument, handleProperties };
 });
-const visibilityServices = Effect.fnUntraced(function* (state: ServerState, subject: Readonly<Record<string, string>>, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) {
-    const check = annotations.pipe(
-        Context.get(Visibility),
-        Effect.tapCause((cause) => Effect.annotateLogs(Effect.logError('visibility check failed', cause), subject)),
-        orInternalError,
+const visibilityServices = (state: ServerState, subject: Readonly<Record<string, string>>, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) =>
+    annotations.pipe(
+        Context.getOrUndefined(Visibility),
+        UndefinedOr.match({
+            onUndefined: () => Effect.succeed(services),
+            onDefined: (visible) =>
+                Layer.buildWithScope(
+                    McpServer.visibility(() =>
+                        visible.pipe(
+                            Effect.tapCause((cause) => Effect.annotateLogs(Effect.logError('visibility check failed', cause), subject)),
+                            orInternalError,
+                        ),
+                    ).layer,
+                    state.scope,
+                ).pipe(Effect.map((middleware) => Context.merge(services, middleware))),
+        }),
     );
-    return Context.merge(services, yield* Layer.buildWithScope(McpServer.visibility(() => check).layer, state.scope));
-});
 const exposeTool = (state: ServerState) => (tool: McpSchema.Tool) =>
     McpSchema.Tool.make({
         ...tool,
@@ -355,9 +412,6 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
                 Effect.transposeOption,
                 Effect.asVoid,
             );
-        const tick = SubscriptionRef.updateAndGet(pace, Struct.evolve({ last: Number.increment, offset: Number.increment })).pipe(Effect.flatMap(({ last }) => notify({ progress: last })));
-        const keepAlive = Option.match(token, { onNone: () => Stream.empty, onSome: () => pace.pipe(SubscriptionRef.changes, Stream.debounce(Duration.minutes(1)), Stream.mapEffect(Function.constant(tick)), Stream.drain) });
-        const ended = Stream.runHead(Stream.mergeAll([Stream.map(ends, Option.some), Effect.sleep(state.within).pipe(Effect.as(Option.none<Schema.Json>()), Stream.fromEffect), keepAlive], { concurrency: 'unbounded' }));
         const awaitRunning = row.pipe(
             TxSubscriptionRef.get,
             Effect.map(({ running }) => Array.filter(running, (each) => each.call < call)),
@@ -384,7 +438,21 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
         const started: RunningCall = { call, tool, fiber, ends };
         const detach = endCall(state, { row, callEnd }, { detached: Option.some(started) });
         yield* Effect.addFinalizer((exit) => Effect.andThen(detach, fiber.pipe(Fiber.interrupt, Effect.when(Deferred.isDone(state.draining)))).pipe(Effect.when(exit.pipe(Exit.hasInterrupts, Effect.succeed)), Effect.asVoid));
-        const returned = yield* Fiber.await(fiber).pipe(Effect.as(Option.none<Option.Option<Schema.Json>>()), Effect.raceFirst(Effect.filterOrElse(ended, Option.isSome, () => Effect.never)), Effect.interruptible);
+        const wait = Fiber.await(fiber).pipe(Effect.as(Option.none<Option.Option<Schema.Json>>()), Effect.raceFirst(Stream.runHead(ends).pipe(Effect.flatMap(Option.match({ onNone: () => Effect.never, onSome: Effect.succeed })), Effect.timeoutOption(state.within), Effect.asSome)));
+        const returned = yield* Option.match(token, {
+            onNone: () => wait,
+            onSome: () =>
+                Effect.raceFirst(
+                    wait,
+                    pace.pipe(
+                        SubscriptionRef.changes,
+                        Stream.debounce(Duration.minutes(1)),
+                        Stream.mapEffect(() => SubscriptionRef.updateAndGet(pace, Struct.evolve({ last: Number.increment, offset: Number.increment })).pipe(Effect.flatMap(({ last }) => notify({ progress: last })))),
+                        Stream.runDrain,
+                        Effect.andThen(Effect.never),
+                    ),
+                ),
+        }).pipe(Effect.interruptible);
         yield* returned.pipe(Option.as(detach), Effect.transposeOption);
         const outcome = yield* Option.match(returned, {
             onNone: () => Fiber.join(fiber).pipe(Effect.tapError((error) => (Cause.isNoSuchElementError(error) ? wanted.pipe(Option.match({ onNone: () => RcMap.invalidate(state.handles, id), onSome: () => TxSubscriptionRef.update(row, (slot) => ({ ...slot, calls: Math.max(slot.calls - 1, 0) })) })) : Effect.void))),
@@ -422,10 +490,11 @@ const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementErro
                                               ([kept, failure]) => [textBlock(Formatter.formatJson(Array.match(failure, { onEmpty: () => leading, onNonEmpty: (lines) => ({ failure: lines.join('\n'), ...leading }) }))), ...kept, ...taken.blocks],
                                           ),
                                 }),
-                            onSome: (structured) =>
-                                Function.pipe({ ...leading, ...(!relayed && { handle: id }), ...structured }, (merged) =>
-                                    McpSchema.CallToolResult.make({ ...result, structuredContent: merged, content: [textBlock(Formatter.formatJson(merged)), ...result.content.filter((block) => block.type !== 'text' || block.text !== Formatter.formatJson(structured)), ...taken.blocks] }),
-                                ),
+                            onSome: (structured) => {
+                                const raw = Formatter.formatJson(structured);
+                                const merged = Record.isEmptyReadonlyRecord(leading) && relayed ? structured : { ...leading, ...(!relayed && { handle: id }), ...structured };
+                                return McpSchema.CallToolResult.make({ ...result, structuredContent: merged, content: [textBlock(merged === structured ? raw : Formatter.formatJson(merged)), ...result.content.filter((block) => block.type !== 'text' || block.text !== raw), ...taken.blocks] });
+                            },
                         });
                     }),
                 ),
@@ -445,12 +514,10 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
                 Effect.tx(
                     Effect.gen(function* () {
                         const [at, rows] = yield* Effect.all([state.nextSequence, TxSubscriptionRef.get(state.live)]);
+                        const step = (current: HandleState): HandleState => applyRoute({ limit: state.limit, sequence: at, routed: route(event, current.state) })(current);
                         yield* Effect.forEach(
                             Record.values(rows),
-                            TxSubscriptionRef.update((slot: HandleState): HandleState => {
-                                const step = applyRoute({ limit: state.limit, sequence: at, routed: route(event, slot.state) });
-                                return slot.inProgress > 0 ? { ...slot, held: [...slot.held, step] } : step(slot);
-                            }),
+                            TxSubscriptionRef.update((slot: HandleState): HandleState => (slot.inProgress > 0 ? { ...slot, held: [...slot.held, step] } : step(slot))),
                             { discard: true },
                         );
                     }),
@@ -516,7 +583,12 @@ const make = Effect.fnUntraced(function* (settings: Parameters<typeof openServer
         addTool: (options) =>
             visibilityServices(state, targets.tool(options.tool.name), options).pipe(
                 Effect.flatMap((services) =>
-                    state.server.addTool({ ...options, tool: exposeTool(state)(options.tool), handle: (payload: Record.ReadonlyRecord<string, unknown>) => runToolCall(state, { tool: options.tool.name, payload, relayed: false, invoke: (args) => Effect.catchTag(options.handle(args), 'InvalidParams', invalidParamsResult) }), services }),
+                    state.server.addTool({
+                        ...options,
+                        tool: exposeTool(state)(options.tool),
+                        handle: (payload: Record.ReadonlyRecord<string, unknown>) => runToolCall(state, { tool: options.tool.name, payload, relayed: false, invoke: (args) => Effect.catchTag(options.handle(args), 'InvalidParams', invalidParamsResult) }),
+                        services,
+                    }),
                 ),
                 Effect.when(admitTool(state)(options.tool)),
                 Effect.asVoid,

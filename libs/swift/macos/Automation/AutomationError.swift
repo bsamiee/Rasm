@@ -221,3 +221,12 @@ extension AutomationError {
 
     static func checkCancellation() throws(Self) { try catching(as: { (_: any Error) in .cancelled }, Task.checkCancellation) }
 }
+
+extension Result {
+    var error: Failure? {
+        switch self {
+        case .success: nil
+        case .failure(let error): error
+        }
+    }
+}

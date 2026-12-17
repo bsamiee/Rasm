@@ -1,8 +1,7 @@
-import { pathToFileURL } from 'node:url';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { Cli } from '@rasm/mcp/cli.node';
 import { Server } from '@rasm/mcp/server';
-import { Array, Context, Effect, Option, Schema, Struct, SubscriptionRef, UndefinedOr } from 'effect';
+import { Array, Context, Effect, Option, Path, Schema, Struct, SubscriptionRef, UndefinedOr } from 'effect';
 import type { Tool } from 'effect/ai';
 import { Target } from '#/target';
 import { Tools } from '#/tools';
@@ -17,9 +16,9 @@ const decodeRecord = Schema.decodeUnknownEffect(Schema.fromJsonString(Tools.LogR
 const Diagnostics = {
     Logs,
     run: Effect.fnUntraced(function* ({ application, ...query }: Tool.Parameters<typeof Tools.diagnostics>) {
-        const [server, { logs: logFolder }] = yield* Effect.all([AutomationClient, Cli]);
+        const [server, { logs: logFolder }, path] = yield* Effect.all([AutomationClient, Cli, Path.Path]);
         const read = yield* UndefinedOr.match(application, {
-            onUndefined: () => Effect.succeed({ folders: [{ url: pathToFileURL(logFolder), glob: '*.log' }] }),
+            onUndefined: () => Effect.map(path.toFileUrl(logFolder), (url) => ({ folders: [{ url, glob: '*.log' }] })),
             onDefined: Effect.fnUntraced(function* (given: string) {
                 const [row, handle, logs] = yield* Effect.all([Target.resolve(given), Server.Handle, Logs]);
                 const [rows, target, folders] = yield* Effect.all([SubscriptionRef.get(server.running), handle.get(Target), logs(row)]);

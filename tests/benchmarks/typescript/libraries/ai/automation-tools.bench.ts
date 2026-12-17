@@ -59,6 +59,7 @@ describe('@rasm/automation-tools', () => {
                 snapshots: HashMap.empty(),
                 unvisited: HashMap.empty(),
                 routes: HashMap.empty(),
+                filled: HashMap.empty(),
             };
             return [
                 BenchmarkCase.sync(bench, `InterfaceIndex.locate ${count} elements`, {

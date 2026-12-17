@@ -187,6 +187,7 @@ public actor SessionRegistry {
     private let launches = TurnQueue<String>()
     private let followers = Broadcast<ApplicationSession>()
     private let connection: Result<ServerConnection, AutomationError>
+    private let axWorkers: ProcessAXWorkerPool?
     private let tables: URL
     private let policy: SessionPolicy
     nonisolated let foregroundGrant: ForegroundGrant
@@ -197,7 +198,10 @@ public actor SessionRegistry {
 
     private init(
         connection: Result<ServerConnection, AutomationError>, tables: URL, foregroundGrant: ForegroundGrant, dictionaries: ScriptingDictionaries, policy: SessionPolicy, refused: [AutomationError]
-    ) { (self.connection, self.tables, self.foregroundGrant, self.dictionaries, self.policy, self.refused) = (connection, tables, foregroundGrant, dictionaries, policy, refused) }
+    ) {
+        (self.connection, self.tables, self.foregroundGrant, self.dictionaries, self.policy, self.refused) = (connection, tables, foregroundGrant, dictionaries, policy, refused)
+        axWorkers = connection[case: \.success].map { active in ProcessAXWorkerPool(connectionID: active.sharedConnectionID, policy: AXWorkerPolicy(messagingTimeout: policy.messagingTimeout)) }
+    }
 
     public static func withSessions<Value, Failure: Error>(policy: SessionPolicy = SessionPolicy(), _ body: (SessionRegistry) async throws(Failure) -> Value) async throws(Failure) -> Value {
         let tables = (policy.stateDirectory ?? AppIdentity.current.state).appending(component: "locators", directoryHint: .isDirectory)
@@ -211,12 +215,7 @@ public actor SessionRegistry {
                 }.forEach(FileManager.default.removeItem(at:))
             }
         }
-        let recovered: [AutomationError] = [stale, grant.recover()].compactMap { result in
-            switch result {
-            case .success: nil
-            case .failure(let error): error
-            }
-        }
+        let recovered: [AutomationError] = [stale, grant.recover()].compactMap(\.error)
         let logger = Logger(label: String(reflecting: SessionRegistry.self))
         missing.forEach { failure in logger.notice("missing permission", error: failure) }
         recovered.forEach { failure in logger.error("session state recovery failed", error: failure) }
@@ -271,6 +270,7 @@ public actor SessionRegistry {
         let sessions = held.take()
         pending.continuation.finish()
         followers.finish()
+        axWorkers?.shutdown()
         sessions?.values.forEach { entry in entry.stop.continuation.finish() }
     }
 
@@ -480,16 +480,15 @@ public actor SessionRegistry {
     }
 
     private nonisolated func instance(_ process: ProcessInstance, matching: () -> NSPredicate) throws(AutomationError) -> RunningApplication {
-        let found: RunningApplication? =
-            switch Result(catching: { () throws(ApplicationError) in try NSRunningApplication(processIdentifier: process.pid).map(RunningApplication.init(_:)) }) {
-            case .success(let found): found.flatMap { found in found.process == process ? found : nil }
-            case .failure(let error) where [.notRunning, .system(.noSuchProcess)].contains(error.reason): nil
+        let found: RunningApplication =
+            switch Result(catching: { () throws(ApplicationError) in try RunningApplication(process) }) {
+            case .success(let found): found
+            case .failure(let error) where [.notRunning, .system(.noSuchProcess)].contains(error.reason): throw AutomationError(.absent)
             case .failure(let error): throw AutomationError(error)
             }
-        return switch found {
-        case let found? where found.application.matches(matching()): found
-        case .some: throw AutomationError(.outsideClaim)
-        case nil: throw AutomationError(.absent)
+        return switch found.application.matches(matching()) {
+        case true: found
+        case false: throw AutomationError(.outsideClaim)
         }
     }
 
@@ -588,7 +587,9 @@ public actor SessionRegistry {
             Result { () throws(AutomationError) -> AXObserverSession in
                 let observer = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try AXObserverSession(pid: host) { _, _, _ in recount.yield() } }
                 let application = AXUIElementCreateApplication(host)
-                let refusal = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed].map { name in observer.addNotification(name, for: application) }.first { answer in answer != .success }
+                let refusal = [NSAccessibility.Notification.layoutChanged, .uiElementDestroyed].map { name in observer.addNotification(name, for: application) }.first { answer in
+                    ![.success, .notificationAlreadyRegistered].contains(answer)
+                }
                 return switch refusal {
                 case nil: observer
                 case let refused?: throw AutomationError(refused, process: host)
@@ -613,11 +614,15 @@ public actor SessionRegistry {
                 case let message?: message.state.map { state in Change.watched(instance: update.instance, state: TrackedState(state: state, language: update.language)) }
                 }
             })
-        return changes.reductions(into: Inventory()) { inventory, change in
+        return changes.reductions(into: Inventory()) { [axWorkers] inventory, change in
             switch change {
             case .recount:
                 let windows = listing()
-                inventory.counts = Result { () throws(AutomationError) in try InstanceState.Activity.statusItems() }
+                inventory.counts =
+                    switch axWorkers {
+                    case let workers?: await Result { () async throws(AutomationError) in try await InstanceState.Activity.statusItems(using: workers) }
+                    case nil: .success([:])
+                    }
                 inventory.list(windows, matching: matching)
             case .relist: inventory.list(listing(), matching: matching)
             case .refused(let failure): inventory.listed = .failure(failure)

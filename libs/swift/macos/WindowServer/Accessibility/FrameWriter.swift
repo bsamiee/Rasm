@@ -1,6 +1,5 @@
 internal import AppKit
 @unsafe @preconcurrency internal import ApplicationServices.HIServices
-internal import AsyncAlgorithms
 package import CasePaths
 internal import Concurrency
 package import CoreGraphics
@@ -184,22 +183,25 @@ package final class FrameWriter: Sendable {
 
     private func report(of requests: some Sequence<Pending>, workAreas: [DisplayFrame]?, held: @escaping @Sendable (Pending) -> Bool) async -> FrameWriteReport {
         let ordered = requests.sorted { lhs, rhs in (rhs.request.lane, lhs.request.windowID) < (lhs.request.lane, rhs.request.windowID) }
-        let own = await ordered.filter { pending in pending.request.pid == getpid() }.async.reduce(into: [CGWindowID: FrameWriteOutcome]()) { claimed, pending in
-            let settled = await MainActor.run {
-                settle([pending], held: held) { request throws(WindowServerError) -> CGRect? in
-                    try WindowServerError.catching { try Task.checkCancellation() }
-                    return try Self.localWindow(request.windowID).map { window throws(WindowServerError) -> CGRect in
-                        let coordinates = CGAffineTransform.quartzToAppKit
-                        window.setFrame(request.targetFrame.applying(coordinates), display: true, animate: false)
-                        return try settle(window.frame.applying(coordinates), against: request.targetFrame, placement: request.placement, verifying: policy.verifyReadBack) { frame in
-                            window.setFrameOrigin(frame.applying(coordinates).origin)
-                            return (window.frame.applying(coordinates), false)
+        let local = ordered.filter { pending in pending.request.pid == getpid() }
+        let own: [CGWindowID: FrameWriteOutcome] =
+            switch local.isEmpty {
+            case true: [:]
+            case false:
+                await MainActor.run {
+                    settle(local, held: held) { request throws(WindowServerError) -> CGRect? in
+                        try WindowServerError.catching { try Task.checkCancellation() }
+                        return try Self.localWindow(request.windowID).map { window throws(WindowServerError) -> CGRect in
+                            let coordinates = CGAffineTransform.quartzToAppKit
+                            window.setFrame(request.targetFrame.applying(coordinates), display: true, animate: false)
+                            return try settle(window.frame.applying(coordinates), against: request.targetFrame, placement: request.placement, verifying: policy.verifyReadBack) { frame in
+                                window.setFrameOrigin(frame.applying(coordinates).origin)
+                                return (window.frame.applying(coordinates), false)
+                            }
                         }
                     }
                 }
             }
-            claimed.merge(settled) { _, latest in latest }
-        }
         let claimed = own.merging(settle(ordered, held: held) { _ in nil }) { own, _ in own }
         let remote = ordered.filter { claimed[$0.request.windowID] == nil }
         let areas: [DisplayFrame] =
@@ -334,9 +336,11 @@ package final class FrameWriter: Sendable {
                 }
             try await WindowServerError.catching {
                 try Task.checkCancellation()
-                try await [handoff].async.compacted().forEach { settle in
+                switch handoff {
+                case let settle?:
                     try driver.postHandoff(serial)
                     try await clock.sleep(for: settle)
+                case nil: ()
                 }
                 try Task.checkCancellation()
             }

@@ -135,21 +135,21 @@ private actor SystemCursors {
         let typed: [(name: String, type: Int32)] = await MainActor.run {
             appKitCursors.compactMap { name, cursor in (cursor as AnyObject).coreCursorType.flatMap { type in Int32(exactly: type) }.map { type in (name, type) } }
         }
-        let appKit: [(SHA256.Digest, String)] = typed.compactMap { name, type in
-            connection.withQueryConnection { id in CursorImage.core(type).read(connectionID: id) }.map { image in (image.digest, name) }
+        let names: [SHA256.Digest: String] = connection.withQueryConnection { id in
+            let appKit: [(SHA256.Digest, String)] = typed.compactMap { name, type in CursorImage.core(type).read(connectionID: id).map { image in (image.digest, name) } }
+            let defined: [(SHA256.Digest, String)] = sequence(state: (cursor: Int32.zero, misses: 0)) { state -> (SHA256.Digest, String)?? in
+                let name: String? = unsafe (SLSCursorNameForSystemCursor?(state.cursor)).map { name in unsafe String(cString: name) }
+                let image = CursorImage.system(state.cursor).read(connectionID: id)
+                let named: (SHA256.Digest, String)? =
+                    switch (image, name) {
+                    case (let image?, let name?): (image.digest, name)
+                    case (nil, _), (_, nil): nil
+                    }
+                state = (state.cursor + 1, name == nil && image == nil ? state.misses + 1 : 0)
+                return state.misses < consecutiveUnknownLimit ? .some(named) : nil
+            }.compactMap(\.self)
+            return Dictionary(appKit + defined, uniquingKeysWith: { first, _ in first })
         }
-        let defined: [(SHA256.Digest, String)] = sequence(state: (cursor: Int32.zero, misses: 0)) { state -> (SHA256.Digest, String)?? in
-            let name: String? = unsafe (SLSCursorNameForSystemCursor?(state.cursor)).map { name in unsafe String(cString: name) }
-            let image = connection.withQueryConnection { id in CursorImage.system(state.cursor).read(connectionID: id) }
-            let named: (SHA256.Digest, String)? =
-                switch (image, name) {
-                case (let image?, let name?): (image.digest, name)
-                case (nil, _), (_, nil): nil
-                }
-            state = (state.cursor + 1, name == nil && image == nil ? state.misses + 1 : 0)
-            return state.misses < consecutiveUnknownLimit ? .some(named) : nil
-        }.compactMap(\.self)
-        let names = Dictionary(appKit + defined, uniquingKeysWith: { first, _ in first })
         return names.isEmpty ? nil : names
     }
 }

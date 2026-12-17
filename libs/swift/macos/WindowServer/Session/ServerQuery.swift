@@ -1,5 +1,4 @@
 internal import AppKit
-internal import AsyncAlgorithms
 internal import Concurrency
 @unsafe @preconcurrency internal import CoreFoundation
 public import CoreGraphics
@@ -325,7 +324,7 @@ extension ServerConnection {
     }
 
     @discardableResult public func switchSpace(
-        to target: NativeSpaceTarget, settlingWithin timeout: Duration, on displayUUID: UUID? = nil, pollInterval: Duration = .milliseconds(32), clock: some Clock<Duration> = ContinuousClock()
+        to target: NativeSpaceTarget, settlingWithin timeout: Duration, on displayUUID: UUID? = nil, clock: some Clock<Duration> = ContinuousClock()
     ) async throws(WindowServerError) -> NativeSpaceSwitch {
         try WindowServerError.catching { try Task.checkCancellation() }
         let resolved = try await destination(of: target, on: displayUUID)
@@ -334,16 +333,30 @@ extension ServerConnection {
         switch resolved.spaceID {
         case resolved.fromSpaceID: return resolved
         default:
-            let events = transport.spaceChanges()
+            let serverChanges = Result { () throws(WindowServerError) in try notifications(for: [.activeSpaceChanged]) }
+            let workspaceChanges = transport.spaceChanges()
             let submitted = transport.setCurrentSpace(sharedConnectionID, resolved.displayUUID, resolved.spaceID)
             try WindowServerError.check(submitted ? .success : .cannotComplete)
             let active: @Sendable () -> UInt64? = { [self] in managedDisplays().first { display in display.displayUUID == resolved.displayUUID }?.currentSpaceID }
             switch active() {
             case resolved.spaceID: return resolved
             case _ where timeout > .zero:
-                let interval = max(clock.minimumResolution, pollInterval)
                 _ = await Task.withTimeout(timeout, clock: clock) {
-                    await merge(events, AsyncTimerSequence(interval: interval, clock: clock).map { _ in () }).contains { _ in active() == resolved.spaceID }
+                    await withTaskGroup(of: Bool.self) { group in
+                        group.addTask { await workspaceChanges.contains { _ in active() == resolved.spaceID } }
+                        switch serverChanges {
+                        case .success(let stream):
+                            group.addTask {
+                                switch await Result(catching: { () async throws(any Error) in try await stream.contains { _ in active() == resolved.spaceID } }) {
+                                case .success(let matched): matched
+                                case .failure: false
+                                }
+                            }
+                        case .failure: ()
+                        }
+                        _ = await group.first(where: \.self)
+                        group.cancelAll()
+                    }
                 }
             default: ()
             }
@@ -367,16 +380,23 @@ extension SkyLightRegistry {
         let hasRequiredFields =
             SLSWindowIteratorAdvance != nil && SLSWindowIteratorGetWindowID != nil && SLSWindowIteratorGetPID != nil && SLSWindowIteratorGetBounds != nil && SLSWindowIteratorGetLevel != nil
             && SLSWindowIteratorGetAlpha != nil && (!fields.contains(.onscreen) || SLSWindowIteratorGetAttributes != nil)
-        let windows: SLSWindowIterator? = unsafe (SLSWindowQueryWindows?(connectionID, ids as CFArray, fields.contains(.spaces) ? 1 << 2 : 0)?.takeRetainedValue()).flatMap { result in
-            unsafe SLSWindowQueryResultCopyWindows?(result)?.takeRetainedValue()
-        }
-        return (hasRequiredFields ? windows : nil).map { windows in
-            sequence(state: windows) { iterator in SLSWindowIteratorAdvance?(iterator) == true ? iterator : nil }.compactMap { window in
-                (SLSWindowIteratorGetWindowID?(window)).flatMap { id -> WindowRecord? in
-                    let record = WindowRecord(window, id: id, reading: fields)
-                    return id != kCGNullWindowID && (!fields.contains(.onscreen) || record.isOrderedIn) ? record : nil
+        let query: ([CGWindowID]) -> [WindowRecord]? = { requested in
+            let iterator: SLSWindowIterator? = unsafe (SLSWindowQueryWindows?(connectionID, requested as CFArray, fields.contains(.spaces) ? 1 << 2 : 0)?.takeRetainedValue()).flatMap { result in
+                unsafe SLSWindowQueryResultCopyWindows?(result)?.takeRetainedValue()
+            }
+            return (hasRequiredFields ? iterator : nil).map { windows in
+                sequence(state: windows) { iterator in SLSWindowIteratorAdvance?(iterator) == true ? iterator : nil }.compactMap { window in
+                    (SLSWindowIteratorGetWindowID?(window)).flatMap { id -> WindowRecord? in
+                        let record = WindowRecord(window, id: id, reading: fields)
+                        return id != kCGNullWindowID && (!fields.contains(.onscreen) || record.isOrderedIn) ? record : nil
+                    }
                 }
             }
+        }
+        return query(ids).map { primary in
+            let seen = Set(primary.map(\.id))
+            let missing = ids.isEmpty ? (publicWindows([], reading: [.onscreen]) ?? []).map(\.id).filter { id in !seen.contains(id) } : []
+            return missing.isEmpty ? primary : primary + (query(missing) ?? [])
         } ?? publicWindows(ids, reading: fields)
     }
 

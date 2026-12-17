@@ -1,15 +1,14 @@
 import { subscribe, unsubscribe } from 'node:diagnostics_channel';
 import { createServer } from 'node:http';
-import { join, parse } from 'node:path';
 import process from 'node:process';
 import { layer } from '@effect/platform-node/NodeAddressResolver';
 import { layerAead, layerSecureRandom } from '@effect/platform-node/NodeCrypto';
-import { layerConfig } from '@effect/platform-node/NodeDns';
+import { layer as dnsLayer } from '@effect/platform-node/NodeDns';
 import { layerNodeHttpOptions } from '@effect/platform-node/NodeHttpClient';
 import { layerHttpServices, make } from '@effect/platform-node/NodeHttpServer';
 import { SearchError } from '@rasm/search/errors';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Record, Schema, Stream, String, Struct } from 'effect';
+import { Array, Cause, Config, ConfigProvider, Console, Context, Deferred, Duration, Effect, FileSystem, Function, Layer, Match, Option, Path, Record, Schema, Stream, String, Struct } from 'effect';
 import { McpClient, type McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { Argument, CliError, CliOutput, Command, Flag, GlobalFlag } from 'effect/cli';
 import { HttpBody, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse, HttpStatus, Mime } from 'effect/http';
@@ -21,7 +20,6 @@ import { Server } from '#/server';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Subscription = Schema.Struct({ method: Schema.Literal('subscriptions/listen') });
 const Called = Schema.Struct({ _tag: Schema.tag('Request'), id: Schema.Union([Schema.String, Schema.Finite]), isNotification: Schema.optionalKey(Schema.Never) });
 const isCalled = Schema.is(Called);
 const isTextResource = Schema.is(McpSchema.TextResourceContents);
@@ -50,7 +48,7 @@ const Settings = {
 };
 const CallArguments = {
     tool: Argument.String('tool').pipe(Argument.withDescription('Name listed under TOOLS')),
-    given: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))), Argument.withDefault({}), Argument.withDescription('Tool parameters as one JSON object')),
+    given: Argument.String('json').pipe(Argument.withSchema(Schema.fromJsonString(Schema.JsonObject)), Argument.withDefault({}), Argument.withDescription('Tool parameters as one JSON object')),
     handle: Flag.optional(Flag.String('handle').pipe(Flag.withDescription('Handle from an earlier result'))),
 };
 
@@ -86,15 +84,17 @@ class Cli extends Context.Service<Cli, { readonly cache: (owner: string, kind: s
             Flag.map(Option.orElse(Function.constant(address))),
             Flag.withDescription('host:port or [IPv6]:port, every address a host name resolves to, service manager address when absent'),
         );
-        const folders = Effect.flatMap(Effect.all([Settings.output, Settings.state]), ([output, state]) => {
+        const folders = Effect.flatMap(Effect.all([Settings.output, Settings.state, Path.Path]), ([output, state, path]) => {
             const dirs = UserDirectories.make();
             return Effect.all({
                 cache: Option.match(output, { onNone: () => dirs.cache(identifier), onSome: Effect.succeed }),
-                logs: Option.match(output, { onNone: () => NodeTelemetry.logDirectory(identifier), onSome: (root) => Effect.succeed(join(root, name, 'logs')) }),
+                logs: Option.match(output, { onNone: () => NodeTelemetry.logDirectory(identifier), onSome: (root) => Effect.succeed(path.join(root, name, 'logs')) }),
                 state: Option.match(state, { onNone: () => dirs.data(identifier), onSome: Effect.succeed }),
-            }).pipe(Effect.orDie, Effect.map(Struct.evolve({ cache: (root: string) => (owner: string, kind: string) => (Option.isSome(output) ? join(root, owner, kind) : join(root, kind)) })));
+            }).pipe(Effect.orDie, Effect.map(Struct.evolve({ cache: (root: string) => (owner: string, kind: string) => (Option.isSome(output) ? path.join(root, owner, kind) : path.join(root, kind)) })));
         });
-        const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel]), ([{ logs }, level]) => NodeTelemetry.layerFromConfig({ resource: { serviceName: identifier, serviceVersion: manifest.version }, target: 'file', file: join(logs, `${parse(process.execPath).name}.log`), ...Record.getSomes({ level }) }));
+        const telemetry = Effect.map(Effect.all([folders, GlobalFlag.LogLevel, Path.Path]), ([{ logs }, level, path]) =>
+            NodeTelemetry.layerFromConfig({ resource: { serviceName: identifier, serviceVersion: manifest.version }, target: 'file', file: path.join(logs, `${path.parse(process.execPath).name}.log`), ...Record.getSomes({ level }) }),
+        );
         const call = Command.make(
             'call',
             { ...CallArguments, address: listenFlag },
@@ -238,7 +238,7 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(
                         resolver.resolve(settings.address),
                         Array.map((resolved) => ({ host: NetAddress.formatHost(resolved), port: resolved.port })),
                     ),
-                ).pipe(Effect.provide(Layer.provide(layer, Layer.orDie(layerConfig({}))))),
+                ).pipe(Effect.provide(Layer.provide(layer, dnsLayer))),
         }),
     );
     const servers = Array.map(listening, (listen) => ({ listen, server: createServer() }));
@@ -248,11 +248,9 @@ const serveHttp = Effect.fnUntraced(function* <E, R>(
         Function.constant(Effect.sync(() => unsubscribe('http.server.response.finish', closeIdle))),
     );
     const handleRequest = Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
         const response = yield* yield* Deferred.await(handler);
-        return Match.value({ body: response.body, subscribed: yield* HttpServerRequest.schemaBodyJson(Subscription).pipe(Effect.isSuccess) }).pipe(
-            Match.when({ body: { _tag: 'Stream' }, subscribed: true }, ({ body }) => HttpServerResponse.setBody(response, HttpBody.stream(Stream.interruptWhen(body.stream, Deferred.await(draining)), body.contentType, body.contentLength))),
-            Match.orElse(() => response),
-        );
+        return response.body._tag === 'Stream' && request.headers['mcp-method'] === 'subscriptions/listen' ? HttpServerResponse.setBody(response, HttpBody.stream(Stream.interruptWhen(response.body.stream, Deferred.await(draining)), response.body.contentType, response.body.contentLength)) : response;
     });
     yield* Effect.forEach(
         servers,

@@ -64,7 +64,12 @@ extension Installation.AppIntent {
     static func declared(by application: Bundle) throws(ApplicationError) -> [Self] {
         let frameworks = [application.privateFrameworksURL, application.sharedFrameworksURL].compactMap(\.self)
         let extensions: [Bundle] = try [application.builtInPlugInsURL, application.bundleURL.appending(components: "Contents", "Extensions", directoryHint: .isDirectory)].compactMap(\.self).map {
-            (folder: URL) throws(ApplicationError) -> [URL] in try folder.entries(conformingTo: .applicationExtension)
+            (folder: URL) throws(ApplicationError) -> [URL] in
+            try ApplicationError.catching {
+                try (folder.ifPresent { try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentTypeKey]) } ?? []).filter {
+                    (entry: URL) throws(any Error) -> Bool in try entry.resourceValues(forKeys: [.contentTypeKey]).contentType?.conforms(to: .applicationExtension) == true
+                }.sorted { (first: URL, second: URL) -> Bool in first.lastPathComponent < second.lastPathComponent }
+            }
         }.joined().compactMap { (entry: URL) -> Bundle? in Bundle(url: entry) }
         let batches = sequence(state: (owners: OrderedSet([application] + extensions), next: 0)) { (state: inout (owners: OrderedSet<Bundle>, next: Int)) -> Result<[Self], ApplicationError>? in
             state.owners.elements.dropFirst(state.next).first.map { owner in

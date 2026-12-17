@@ -4,6 +4,7 @@ internal import AppKit
 internal import Applications
 internal import AsyncAlgorithms
 public import CasePaths
+internal import Concurrency
 public import CoreGraphics
 public import Encoding
 public import Foundation
@@ -258,20 +259,45 @@ extension InstanceState.Window {
 }
 
 extension InstanceState.Activity {
-    static func statusItems() throws(AutomationError) -> [pid_t: Int] {
-        try ServerConnection.statusItemHosts.map { host, bars throws(AutomationError) -> [pid_t: Int] in
-            switch Result(catching: { () throws(AutomationError) -> [pid_t: Int] in
-                let items: [AXUIElement] = try AXUIElementCreateApplication(host).elements(.windows).filter { window in window.drawingWindowID.map(bars.contains) == true }.map {
-                    window throws(AutomationError) -> [AXUIElement] in try window.elements(.children)
-                }.flatMap(\.self)
-                let owners: [pid_t?] = try items.map { item throws(AutomationError) -> pid_t? in try (item.elements(.children).first ?? item).process }
-                return Dictionary(grouping: owners.compactMap(\.self), by: \.self).mapValues(\.count)
-            }) {
+    static func statusItems(using workers: ProcessAXWorkerPool) async throws(AutomationError) -> [pid_t: Int] {
+        let perHost: [[pid_t: Int]] = try await ServerConnection.statusItemHosts.concurrentMap { entry async throws(AutomationError) -> [pid_t: Int] in
+            let (host, bars) = (entry.key, entry.value)
+            let read: @Sendable (AXError, [AXUIElement]?) throws(WindowServerError) -> [AXUIElement] = { answer, elements throws(WindowServerError) in
+                switch answer {
+                case .success: elements ?? []
+                case .noValue, .attributeUnsupported: []
+                default: throw WindowServerError(answer, process: host)
+                }
+            }
+            let counts = await Result { () async throws(AutomationError) -> [pid_t: Int] in
+                try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) -> [pid_t: Int] in
+                    let worker = try workers.worker(for: host)
+                    let windows: [AXElementHandle] = try await worker.access(AXUIElementCreateApplication(host)) { target throws(WindowServerError) in
+                        let listed: (answer: AXError, elements: [AXUIElement]?) = target.elements(.windows)
+                        return try read(listed.answer, listed.elements).filter { window in window.drawingWindowID.map(bars.contains) == true }.map(AXElementHandle.init)
+                    }.get()
+                    let items: [AXElementHandle] = try await windows.concurrentMap { window async throws(WindowServerError) -> [AXElementHandle] in
+                        try await worker.access(window.element) { target throws(WindowServerError) in
+                            let listed: (answer: AXError, elements: [AXUIElement]?) = target.elements(.children)
+                            return try read(listed.answer, listed.elements).map(AXElementHandle.init)
+                        }.get()
+                    }.flatMap(\.self)
+                    let owners: [pid_t?] = try await items.concurrentMap { item async throws(WindowServerError) -> pid_t? in
+                        try await worker.access(item.element) { target throws(WindowServerError) in
+                            let page = target.elementPage(.children, limit: 1)
+                            return (try read(page.answer, page.elements).first ?? target).process
+                        }.get()
+                    }
+                    return Dictionary(grouping: owners.compactMap(\.self), by: \.self).mapValues(\.count)
+                }
+            }
+            return switch counts {
             case .success(let counts): counts
             case .failure(let error) where error.reason.is(\.notOpen) || error.reason == .system(.noSuchProcess): [:]
             case .failure(let error): throw error
             }
-        }.reduce(into: [:]) { merged, counts in merged.merge(counts, uniquingKeysWith: max) }
+        }
+        return perHost.reduce(into: [:]) { merged, counts in merged.merge(counts, uniquingKeysWith: max) }
     }
 }
 

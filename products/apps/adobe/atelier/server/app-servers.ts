@@ -72,7 +72,7 @@ const AppServers = {
                                 Stream.changesWith(Result.makeEquivalence(Option.makeEquivalence(Array.makeEquivalence(Equivalence.Number)), Function.constTrue)),
                                 Stream.tap((read) => Result.match(read, { onSuccess: () => Effect.void, onFailure: (failure) => Effect.logWarning(`${row.name} listening ports unread, its MCP server kept as last seen`, failure) })),
                                 Stream.filterMap(Function.identity),
-                                Stream.map((open) => open.pipe(port, Option.isSome)),
+                                Stream.map(Function.flow(port, Option.isSome)),
                             ),
                             onCall: ToolCall.use(({ returnEarly }) => Target.blocking(row.name, Array.findFirst(Instance.runs(row))).pipe(Effect.provideService(AutomationClient, server), Effect.flatMap(returnEarly))),
                         });

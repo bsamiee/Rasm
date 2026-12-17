@@ -1,4 +1,3 @@
-import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { isSea } from 'node:sea';
 import { readDocuments } from '@rasm/aftereffects/scripting/declarations';
@@ -17,16 +16,21 @@ import { TypeScriptDeclarations } from '@rasm/object-model/typescript-declaratio
 import { PhotoshopDeclarations } from '@rasm/photoshop/scripting/declarations.node';
 import { PremiereDeclarations } from '@rasm/premierepro/scripting/declarations';
 import { UxpManifest } from '@rasm/uxp/manifest';
-import { Array, Cause, Context, Duration, Effect, Exit, Function, Option, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
+import { Array, Cause, Context, Duration, Effect, Exit, FileSystem, Function, Match, Option, Path, Record, Result, Schema, Scope, Stream, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const UXP_TYPES = ['@adobe/cc-ext-uxp-types/uxp'] as const;
 const CHECKED = {
-    photoshop: { product: UxpManifest.hosts.PS.product, ...PhotoshopDeclarations, types: UXP_TYPES, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function resolve(specifier: string): unknown;" },
-    premierepro: { product: UxpManifest.hosts.premierepro.product, ...PremiereDeclarations, types: UXP_TYPES, preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function resolve(specifier: string): unknown;" },
-    indesign: { product: UxpManifest.hosts.ID.product, ...InDesignDeclarations, types: [...UXP_TYPES, ...InDesignDeclarations.types], preamble: "declare function require(id: 'indesign'): typeof import('indesign');" },
+    photoshop: { product: UxpManifest.hosts.PS.product, ...PhotoshopDeclarations, types: UXP_TYPES, preamble: "declare function require(id: 'photoshop'): typeof import('photoshop');\ndeclare function require(id: 'uxp'): typeof import('uxp');\ndeclare function resolve(specifier: string): unknown;" },
+    premierepro: {
+        product: UxpManifest.hosts.premierepro.product,
+        ...PremiereDeclarations,
+        types: UXP_TYPES,
+        preamble: "declare function require(id: 'premierepro'): import('@adobe/premierepro').premierepro;\ndeclare function require(id: 'uxp'): typeof import('uxp');\ndeclare function resolve(specifier: string): unknown;",
+    },
+    indesign: { product: UxpManifest.hosts.ID.product, ...InDesignDeclarations, types: [...UXP_TYPES, ...InDesignDeclarations.types], preamble: "declare function require(id: 'indesign'): typeof import('indesign');\ndeclare function require(id: 'uxp'): typeof import('uxp');" },
 } as const;
 const AFTEREFFECTS = await readReference();
 const PRODUCTS = Record.fromIterableWith(Record.toEntries(CHECKED), ([host, { product }]) => [product, host] as const);
@@ -39,8 +43,35 @@ const Host = Schema.Literals([...Record.keys(CHECKED), 'illustrator', 'aftereffe
 
 class Declarations extends Context.Service<Declarations>()('@rasm/atelier/declarations', {
     make: Effect.gen(function* () {
-        const [{ entries }, server, { cache }, scope] = yield* Effect.all([ApplicationCatalog, Server, Cli, Effect.scope]);
-        const opened = yield* TypeScriptDeclarations.open(join(import.meta.dirname, 'node_modules'), Option.liftPredicate({ executable: join(dirname(process.execPath), 'tsc'), library: join(import.meta.dirname, 'typescript') }, isSea)).pipe(Scope.provide(scope), cacheSuccess);
+        const [{ entries }, server, { cache }, fs, path, scope] = yield* Effect.all([ApplicationCatalog, Server, Cli, FileSystem.FileSystem, Path.Path, Effect.scope]);
+        const opened = yield* Effect.gen(function* () {
+            const sea = isSea();
+            const root = sea ? yield* fs.makeTempDirectoryScoped({ prefix: 'atelier-declarations-' }) : import.meta.dirname;
+            const sources = [
+                { name: 'node_modules', from: path.join(import.meta.dirname, 'node_modules') },
+                { name: 'typescript', from: path.join(import.meta.dirname, 'typescript') },
+            ] as const;
+            const copyTree = (from: string, to: string): ReturnType<typeof fs.makeDirectory> =>
+                fs.makeDirectory(to, { recursive: true }).pipe(
+                    Effect.andThen(fs.readDirectoryEntries(from)),
+                    Effect.flatMap(
+                        Effect.forEach(
+                            ({ name, type }) => {
+                                const source = path.join(from, name);
+                                const target = path.join(to, name);
+                                return Match.value(type).pipe(
+                                    Match.when('Directory', () => copyTree(source, target)),
+                                    Match.whenOr('File', 'SymbolicLink', () => fs.readFile(source).pipe(Effect.flatMap((bytes) => fs.writeFile(target, bytes)))),
+                                    Match.orElse(() => Effect.void),
+                                );
+                            },
+                            { concurrency: 16, discard: true },
+                        ),
+                    ),
+                );
+            yield* sea ? Effect.forEach(sources, ({ name, from }) => copyTree(from, path.join(root, name)), { concurrency: 'unbounded', discard: true }) : Effect.void;
+            return yield* TypeScriptDeclarations.open(path.join(root, 'node_modules'), Option.liftPredicate({ executable: path.join(path.dirname(process.execPath), 'tsc'), library: path.join(root, 'typescript') }, isSea));
+        }).pipe(Scope.provide(scope), cacheSuccess);
         const compiled = yield* Effect.all(Record.map(CHECKED, (row) => cacheSuccess(opened.pipe(Effect.flatMap((reader) => reader.load(Struct.omit(row, ['product'])))))));
         const illustrator = yield* cacheSuccess(readInstalledOmv.pipe(Effect.flatMap((text) => readDeclarations(text, cache('ExtendScript', 'declarations')))));
         const mediaencoder = yield* cacheSuccess(

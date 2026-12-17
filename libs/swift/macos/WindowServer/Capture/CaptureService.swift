@@ -1,5 +1,5 @@
-internal import AsyncAlgorithms
 internal import CasePathsCore
+internal import Concurrency
 package import CoreGraphics
 @unsafe @preconcurrency package import CoreImage
 internal import CoreImage.CIFilterBuiltins
@@ -271,14 +271,8 @@ struct Shot: Sendable {
             switch (regions.first, regions.count) {
             case (let first?, 1): [(try await capture(first.filter, region: first.frame, density: fitted.scale, fallbackDisplays: fallbackDisplays), first.frame)]
             default:
-                try await WindowServerError.catching {
-                    try await withThrowingTaskGroup(of: (Int, (image: CGImage, frame: CGRect)).self) { group in
-                        regions.enumerated().forEach { index, region in
-                            group.addTask { @Sendable in (index, (try await capture(region.filter, region: region.frame, density: fitted.scale, fallbackDisplays: fallbackDisplays), region.frame)) }
-                        }
-                        let shots = try await Dictionary(uniqueKeysWithValues: group)
-                        return regions.indices.compactMap { index in shots[index] }
-                    }
+                try await regions.concurrentMap { region async throws(WindowServerError) -> (image: CGImage, frame: CGRect) in
+                    (try await capture(region.filter, region: region.frame, density: fitted.scale, fallbackDisplays: fallbackDisplays), region.frame)
                 }
             }
         return switch (shots.first, composite(shots, in: frame, scale: fitted.scale)) {

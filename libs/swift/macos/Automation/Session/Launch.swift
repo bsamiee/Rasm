@@ -26,7 +26,7 @@ internal import WindowServer
 extension SessionRegistry {
     public nonisolated func launch(
         _ installation: Installation, within deadline: Duration? = nil, opening documents: [URL] = [], with parameters: [String: AppleEventValue] = [:], arguments: [String] = [],
-        environment: [String: String] = [:], newInstance: Bool = false
+        environment: [String: String] = [:], newInstance: Bool = false, activate: Bool = false
     ) -> some AsyncSequence<LaunchEvent, Never> & Sendable {
         let (events, output) = AsyncStream<LaunchEvent>.makeStream()
         let files: AppleEventValue = .list(documents.map { document in document.isFileURL ? .file(document) : .text(document.absoluteString) })
@@ -55,15 +55,14 @@ extension SessionRegistry {
                 let before = Set(running.map(\.process))
                 let pids = Set(before.map(\.pid))
                 let creates: Bool = newInstance || running.isEmpty
-                let hold = try await self.foregroundGrant.holding(excluding: { application in installation.runs(application) && !(creates && pids.contains(application.processIdentifier)) }) {
-                    () async throws(AutomationError) -> ApplicationSession? in
+                let start = { () async throws(AutomationError) -> ApplicationSession? in
                     try AutomationError.checkCancellation()
                     let instance = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(ApplicationError) in
                         try await installation.open(documents: opening.map { _ in [] } ?? documents) { configuration in
-                            configuration.activates = false
+                            configuration.activates = activate
                             configuration.promptsUserIfNeeded = false
                             configuration.addsToRecentItems = false
-                            configuration.hides = creates
+                            configuration.hides = !activate && creates
                             configuration.createsNewApplicationInstance = newInstance
                             configuration.arguments = arguments
                             configuration.environment = environment
@@ -100,7 +99,7 @@ extension SessionRegistry {
                         }
                         step = (element.state ?? step.state, element.done)
                     }.first(where: \.done)?.state
-                    let requested: Bool? = await created ? session.reveal() : nil
+                    let requested: Bool? = await !activate && created ? session.reveal() : nil
                     let unhiding: AutomationError.Reason? = requested.map { (requested: Bool) -> AutomationError.Reason in requested ? .readBack(.bool(true)) : .refused }
                     let refusal: AutomationError.Reason? = await [unhiding].async.compacted().first { _ in await !instance.wait(for: \.isHidden, equals: false) }
                     switch (Task.isCancelled, refusal) {
@@ -108,13 +107,31 @@ extension SessionRegistry {
                     case (false, let reason?): emit(.failed(failure: AutomationError(reason)))
                     case (false, nil): ()
                     }
-                    return settled?.running.flatMap { (activity: InstanceState.Activity) -> ApplicationSession? in activity.prompting ? nil : session }
+                    let activateTarget: (() async -> Void)? =
+                        activate && settled?.running != nil
+                        ? {
+                            switch await Result(catching: { () async throws(AutomationError) in try await session.activate() }) {
+                            case .success: ()
+                            case .failure(let failure): emit(.failed(failure: failure))
+                            }
+                        } : nil
+                    await activateTarget?()
+                    let final: InstanceState? = await created || activate ? session.update() : settled
+                    switch final != settled ? final : nil {
+                    case let refreshed?: emit(.state(state: refreshed))
+                    case nil: ()
+                    }
+                    return final?.running.flatMap { (activity: InstanceState.Activity) -> ApplicationSession? in activity.prompting ? nil : session }
                 }
-                switch hold.released {
-                case let released?: emit(.failed(failure: released))
-                case nil: ()
+                let held =
+                    try await activate
+                    ? nil : self.foregroundGrant.holding(excluding: { application in installation.runs(application) && !(creates && pids.contains(application.processIdentifier)) }, start)
+                switch held {
+                case nil: return try await start()
+                case let hold?:
+                    _ = hold.released.map { released in emit(.failed(failure: released)) }
+                    return try hold.value.get()
                 }
-                return try hold.value.get()
             }
             return switch (launched, opening) {
             case (.failure(let failure), _): [.failed(failure: failure)]
@@ -145,19 +162,12 @@ extension SessionRegistry {
             }
         }
         let launching = Task {
-            switch (expires, expired) {
-            case (let end?, let failure?) where clock.now >= end: finish([.failed(failure: failure)])
-            case (let end?, let failure?):
-                let watchdog = Task {
-                    switch await Result(catching: { try await clock.sleep(until: end) }) {
-                    case .success: finish([.failed(failure: failure)])
-                    case .failure: ()
-                    }
+            let replies: [LaunchEvent] =
+                switch (expires, expired) {
+                case (let end?, let failure?): await Task.withDeadline(end, clock: clock, work) ?? [.failed(failure: failure)]
+                case (_, _): await work()
                 }
-                defer { watchdog.cancel() }
-                finish(await work())
-            case (_, _): finish(await work())
-            }
+            finish(replies)
         }
         output.onTermination = { _ in launching.cancel() }
         return events

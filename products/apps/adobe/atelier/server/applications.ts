@@ -9,7 +9,7 @@ import { readPhotoshopShortcuts } from '@rasm/photoshop/workspace/shortcuts.node
 import { findUxpLogs } from '@rasm/uxp/logs.node';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, FileSystem, Function, HashMap, Option, Predicate, Record } from 'effect';
+import { Array, Cache, Cause, Config, Context, Duration, Effect, Exit, FileSystem, Function, HashMap, Option, Predicate, Record, Struct } from 'effect';
 import { McpSchema } from 'effect/ai';
 import { Flag, GlobalFlag } from 'effect/cli';
 
@@ -17,6 +17,8 @@ import { Flag, GlobalFlag } from 'effect/cli';
 
 type Listed = Effect.Success<ApplicationCatalog['Service']['entries']>[number];
 type ToolSpecs = Parameters<typeof InterfaceDescription.applyTools>[1];
+
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const disjunction = new Intl.ListFormat('en', { type: 'disjunction' });
 
@@ -55,8 +57,11 @@ class Applications extends Context.Service<Applications>()('@rasm/atelier/applic
             logs: (row: Listed) => Effect.provideService(findUxpLogs(row), FileSystem.FileSystem, files),
             route: Effect.fnUntraced(function* <P extends { readonly application: UxpPeer['application'] }>(peers: Array.NonEmptyReadonlyArray<P>) {
                 const [handle, known] = yield* Effect.all([Server.Handle.current, catalog.byBundle]);
-                const targeted = yield* Effect.transposeOption(handle.pipe(Option.map((state) => state.get(Target))));
-                const selected = Option.flatMap(targeted, (state) => state.held);
+                const targeted = yield* handle.pipe(
+                    Option.map((state) => state.get(Target)),
+                    Effect.transposeOption,
+                );
+                const selected = Option.flatMap(targeted, Struct.get('held'));
                 const target = selected.pipe(
                     Option.flatMap(({ bundle }) => Record.get(known, bundle)),
                     Option.flatMap((row) => Array.findFirst(peers, UxpPeer.runsIn(row))),

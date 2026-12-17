@@ -42,7 +42,7 @@ One tool call:
 3. Tool sends a request to the Swift server through `libs/typescript/macos/automation/client.node.ts`
 4. `AutomationRequest` in `libs/swift/macos/Automation/Server/AutomationServer.swift` decodes and dispatches the request
 5. `Automation` reads or drives the application and replies
-6. Tool returns the reply as a typed structured result, with captures as image blocks
+6. Tool returns a typed structured result without internal locators or empty default fields, with captures as image blocks
 
 Swift also pushes a stream the Node server keeps current: installed applications, running instances, application events, interface observations, and login session. Node reads host memory, thermal, and system load pressure directly through `@rasm/darwin/host`.
 
@@ -77,7 +77,8 @@ Swift also pushes a stream the Node server keeps current: installed applications
 - `Automation/Session/SessionRegistry.swift` holds every session, watches crash and hang report folders, and builds pushed running-app state
 - `Automation/Actions/ActionStep.swift`, `ActionPlanner.swift`, and `ActionRunner.swift` decode, plan, run, and verify steps
 - `Automation/Input/InputRoute.swift` bounds allowed routes with `from` and `through`
-- `Automation/Interface/InterfaceTree.swift` reads Accessibility containers, controls, and options into interface tree records
+- `Automation/Interface/InterfaceTree.swift` builds interface tree records from batched concurrent Accessibility reads
+- `Automation/Session/MenuNavigation.swift` reaches menu items and leaves opened panels, popovers, and dialogs shown
 - `Automation/Session/InstanceEvent.swift` lists every event a session can send
 - `WindowServer/Session/ServerConnection.swift` streams window and responsiveness events used by the session registry
 
@@ -112,9 +113,9 @@ Key files in `libs/typescript/ai/mcp`:
 
 Key files in `libs/typescript/ai/automation-tools`:
 - `tools.ts` (`Tools`) defines each tool, and `handlers/` holds one handler file per tool, named for it
-- `target.ts` (`Target`) holds each handle's target and attached applications, and `Watches` holds one watch per attached running instance
+- `target.ts` (`Target`) holds target, attached applications, and departed instance IDs, and `Watches` holds one watch per attached instance
 - `handle/notices.ts` (`Notices`) turns application events into notices for each handle
-- `handle/interface-index.ts` (`InterfaceIndex`) holds each handle's last interface read, resolves references and label paths, and searches the map
+- `handle/interface-index.ts` (`InterfaceIndex`) holds each handle's last read, expands unread menu paths, resolves references, and searches the map
 - `toolkit.ts` (`AutomationTools`) bundles tools and product hooks (`script`, `render`, `logs`, `source`); `view` exposes an object only with `render`
 
 ## [05]-[PRODUCTS]
@@ -142,9 +143,9 @@ Claims decide which server drives an application:
 
 Handles keep each agent's state apart:
 - First call without a `handle` gets a new one, each successful result names it, and later calls pass it back
-- Handles hold the target, the attached applications, interface reads, and waiting notices
-- Server restarts keep the target, the attached applications, and waiting notices, and drop interface reads
-- Attached instances that exit while the server restarts report their exit once it is back
+- Handles hold target, attached applications, departed instance IDs, interface reads, and waiting notices
+- Server restarts keep target, attached applications, departed instance IDs, and waiting notices, and drop interface reads
+- Attached instances that exit during a server restart report their exit once it is back, and `applications open` accepts their IDs
 - Handles live while a tool call holds them and empty one idle hour after the last (`retention` setting), so a crashed session's state goes
 - Calls passing an emptied handle restart it under the same id, and the next result names `applications open`
 - Calls past `answer-within`, or whose app prompts, hangs, or exits, answer with `early` naming the call, its result following as a `finished` notice

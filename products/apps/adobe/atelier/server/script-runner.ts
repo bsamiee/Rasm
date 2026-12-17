@@ -15,7 +15,7 @@ import { SearchError } from '@rasm/search/errors';
 import { UxpManifest } from '@rasm/uxp/manifest';
 import { UxpPackage } from '@rasm/uxp/package.node';
 import { UxpPeer } from '@rasm/uxp/peer';
-import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Match, Option, Order, Path, pipe, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Cache, Context, Data, Duration, Effect, Exit, FileSystem, Match, Option, Order, Path, pipe, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { Base64 } from 'effect/encoding';
 import type { RpcGroup } from 'effect/rpc';
 import { Declarations } from '#/declarations';
@@ -62,7 +62,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
                     .filter(({ pluginId, status }) => pluginId.startsWith(`${identifier}.`) && status === 'enabled')
                     .some(({ hostMinVersion }) => hostMinVersion !== undefined && Option.exists(row.version, Order.isGreaterThanOrEqualTo(ProductRegistry.VersionOrder)(hostMinVersion)));
                 const uxp = Record.get(UXP, row.product);
-                const stated = yield* Option.isSome(uxp) || !plugged ? Effect.asSome(dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }))) : Effect.succeedNone;
+                const stated = yield* Option.isSome(uxp) || !plugged ? dictionaries.pipe(Cache.get({ href: row.url.href, version: Option.firstSomeOf([row.build, row.version]) }), Effect.asSome) : Effect.succeedNone;
                 const command = Option.flatMap(stated, ({ script }) => script);
                 const parameters = Option.toArray(command).flatMap(Struct.get('parameters'));
                 const commands = Option.toArray(stated).flatMap(({ command: entries }) => entries.map(Struct.get('name')));
@@ -96,7 +96,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
         const execute = Effect.fnUntraced(function* (given: Record.ReadonlyRecord<string, Schema.Json>) {
             const { reply, written, released } = yield* server.execute({ instance: live.instance, arguments: given });
             const completion = yield* Effect.mapError(decodeCompletion(reply), ObjectModelError.refused(`${row.name} script reply`));
-            return { ...(yield* Completion.decode(ResultJson, label)(completion)), written, ...(released !== undefined && { released }) };
+            return { ...(yield* Completion.decode(ResultJson, label)(completion)), ...((!Result.isSuccess(written) || Array.isReadonlyArrayNonEmpty(written.success)) && { written }), ...(released !== undefined && { released }) };
         });
         const evaluate = (peer: EvaluationPeer) => peer.client.evaluate({ code: `${lowered}\n//# sourceMappingURL=data:application/json;base64,${Base64.encode(map)}`, label });
         const exited = SubscriptionRef.changes(server.running).pipe(
@@ -104,7 +104,7 @@ const makeScriptRunner = Effect.fnUntraced(function* (links: { readonly peers: E
             Stream.runHead,
             Effect.andThen(ObjectModelError.unavailable(`linked plugin of ${row.name}`)()),
         );
-        const awaited = links.changes.pipe(Stream.flatMap(Stream.fromIterable), Stream.filter(serving), Stream.runHead, Effect.flatMap(Effect.fromOption(ObjectModelError.unavailable(`linked plugin of ${row.name}`))));
+        const awaited = links.changes.pipe(Stream.flattenIterable, Stream.filter(serving), Stream.runHead, Effect.flatMap(Effect.fromOption(ObjectModelError.unavailable(`linked plugin of ${row.name}`))));
         const sent: Effect.Effect<Effect.Success<ReturnType<typeof evaluate> | ReturnType<typeof execute>>, ObjectModelError | Error> = Route.$match(found, {
             Linked: ({ peer }) => evaluate(peer),
             Unlinked: ({ _tag }) => Stream.succeed({ application: row.name, route: _tag }).pipe(returnEarly, Effect.andThen(awaited), Effect.raceFirst(exited), Effect.flatMap(evaluate)),

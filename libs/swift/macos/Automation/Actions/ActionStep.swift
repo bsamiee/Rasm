@@ -428,14 +428,18 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         let plan: ExecutionPlan
         var tried: [StepOutcome.Attempt] = []
         var focusRef: Int?
+        var focusClick: [Input]?
+        var fallback: ExecutionPlan?
         var frame: CGRect?
         var restored: AutomationError?
 
         func reading(_ readBack: ReadBack, after earlier: [StepOutcome.Attempt]) -> Self? {
             switch plan {
             case .posting(let route, let inputs, _):
-                Self(window: window, plan: .posting(route: route, inputs: inputs, readBack: readBack), tried: earlier + tried, focusRef: focusRef, frame: frame, restored: restored)
-            case .proven, .answered: Self(window: window, plan: .answered(readBack), tried: earlier + tried, frame: frame, restored: restored)
+                Self(
+                    window: window, plan: .posting(route: route, inputs: inputs, readBack: readBack), tried: earlier + tried, focusRef: focusRef, focusClick: focusClick, fallback: fallback,
+                    frame: frame, restored: restored)
+            case .proven, .answered: Self(window: window, plan: .answered(readBack), tried: earlier + tried, fallback: fallback, frame: frame, restored: restored)
             case .opening: nil
             }
         }
@@ -456,14 +460,14 @@ public struct ActionStep: Decodable, Sendable, CustomStringConvertible {
         init(from decoder: any Decoder) throws(DecodingError) {
             (binding, reference) = try DecodingError.converting(at: decoder.codingPath) {
                 let value = try decoder.singleValueContainer()
-                return switch try value.decodeIfMatching(Int.self) {
-                case let binding?: (binding, nil)
-                case nil: try Self.held(value.decode(ElementReference.self))
+                switch try value.decodeIfMatching(Int.self) {
+                case let binding?: return (binding, nil)
+                case nil:
+                    let reference = try value.decode(ElementReference.self)
+                    return (reference.binding, reference)
                 }
             }
         }
-
-        private static func held(_ reference: ElementReference) -> (Int, ElementReference?) { (reference.binding, reference) }
 
         func scope(_ step: ActionStep) -> ActionStep { ActionStep(action: step.action, from: step.from, reference: reference) }
     }

@@ -167,6 +167,9 @@ struct ProtocolTests {
         expectNoDifference(try written([InputRoute.window(number: 41), .system]), #"[{"_tag":"window","number":41},{"_tag":"system"}]"#)
         expectNoDifference(try written([ApplicationSession.ActivationState.foreground, .background]), #"[{"_tag":"foreground"},{"_tag":"background"}]"#)
         expectNoDifference(try written([Pasteboard.Content.text(value: "copied"), .withheld]), #"[{"_tag":"text","value":"copied"},{"_tag":"withheld"}]"#)
+        expectNoDifference(Array(InputRoute.Kind.allowed(from: nil, through: nil)), [.accessibility, .process, .window, .focused])
+        expectNoDifference(Array(InputRoute.Kind.allowed(from: nil, through: .window)), [.accessibility, .process, .window])
+        expectNoDifference(Array(InputRoute.Kind.allowed(from: .system, through: nil)), [.system])
     }
 
     @Test func writesEachInstanceChangeWithLabelsBesideTag() throws {

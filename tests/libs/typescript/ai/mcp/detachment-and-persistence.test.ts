@@ -150,7 +150,7 @@ describe('detached calls', () => {
             assert.isUndefined(waiter.pollUnsafe());
             yield* Deferred.succeed(job.done, 'calculated answer');
             const waited = yield* Fiber.join(waiter);
-            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Finished)(Fixtures.lines(waited)[0]), Fixtures.lines(waited)[1]], [{ notices: [{ finished: { call: 2, tool: 'work', isError: false, text: ['calculated answer'] } }] }, 'ready']);
+            assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Finished)(Fixtures.lines(waited)[0]), Fixtures.lines(waited)[1]], [{ notices: [{ finished: { call: 2, tool: 'work', text: ['calculated answer'] } }] }, 'ready']);
             assert.deepStrictEqual(Fixtures.lines(yield* client.callTool({ name: 'test_value', arguments: { handle, value: 'later' } })), ['later']);
         }),
     );
@@ -264,6 +264,17 @@ describe('persistent handles', () => {
             assert.deepStrictEqual([yield* Schema.decodeUnknownEffect(Finished)(line), count], [{ notices: [{ finished: { call: 2, tool: 'work', interrupted: true } }] }, '23']);
             assert.deepStrictEqual(Fixtures.lines(yield* call('get_count', { handle })), ['23']);
         }, Effect.provide(layer)),
+    );
+
+    it.effect(
+        'omits freshly allocated default fields when encoding a HandleRecord and restores them on decode',
+        Effect.fnUntraced(function* () {
+            const codec = Schema.fromJsonString(Server.HandleStore.Record);
+            const idle = { state: {}, dropped: 0, notices: [], calls: 1, running: [] };
+            const encoded = yield* Schema.encodeEffect(codec)(idle);
+            assert.strictEqual(encoded, '{"calls":1}');
+            assert.deepStrictEqual(yield* Schema.decodeEffect(codec)(encoded), idle);
+        }),
     );
 
     it.live(

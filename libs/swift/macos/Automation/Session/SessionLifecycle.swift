@@ -78,15 +78,9 @@ extension ApplicationSession {
         }
     }
 
-    private func prepareObservation() {
-        observer = Result { () throws(WindowServerError) in try AXObserverSession(pid: instance.process.pid) { [weak self] element, name, fields in self?.noticed(element, name, fields) } }.mapError(
-            AutomationError.init)
-        language =
-            (applicationElement.rawAttribute(.preferredLanguage).value as? String).flatMap { spoken in
-                spoken.isEmpty ? nil : Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken))
-            } ?? language
+    private func prepareObservation() async {
         observations = [\NSRunningApplication.isActive, \.isHidden, \.isFinishedLaunching].map { property in instance.application.observe(property) { [updates] _, _ in updates.continuation.yield() } }
-        register()
+        await register()
         refresh()
         updates.continuation.yield()
     }
@@ -109,7 +103,7 @@ extension ApplicationSession {
             case .success: ()
             case .failure(let error): send(.failure(error))
             }
-        case nil: relinquish()
+        case nil: await relinquish()
         }
         observer?[case: \.success]?.invalidate()
         axWorkers.shutdown()
@@ -148,7 +142,9 @@ extension ApplicationSession {
             let changed: [(NoticeElement, (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant))] = (named.isEmpty ? [element] : named).map { changed in
                 (NoticeElement(retaining: changed), (names: [name], since: arrived))
             }
-            let announcement: String? = name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil
+            let announcement: String? = (name == .announcementRequested ? (fields[.announcement] as? NSAttributedString)?.string ?? (fields[.announcement] as? String) : nil).flatMap { text in
+                text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+            }
             pendingNotifications.withLock { pending in pending.merge(changed) { held, arrived in (names: held.names.subtracting(cleared).union(arrived.names), since: arrived.since) } }
             switch announcement {
             case let text?: announced.withLock { held in held.append((text, (fields[.priority] as? Int).flatMap(InstanceEvent.Change.Priority.level))) }
@@ -159,10 +155,13 @@ extension ApplicationSession {
         }
     }
 
-    private func note(_ notice: Result<SessionRegistry.Notice, AutomationError>) {
+    private func note(_ notice: Result<SessionRegistry.Notice, AutomationError>) async {
         switch notice.map(\.notification) {
         case .failure(let failure): send(.failure(failure))
-        case .success(.appUnresponsive), .success(.appResponsive): _ = update()
+        case .success(.appUnresponsive): _ = await update()
+        case .success(.appResponsive):
+            axWorkers.resetCircuit(for: instance.process.pid)
+            _ = await update()
         case .success(.created), .success(.destroyed), .success(.shown), .success(.hidden):
             reconciliation.windowsChanged = true
             windowUpdates.continuation.yield()
@@ -178,32 +177,39 @@ extension ApplicationSession {
 
     // --- [OBSERVATION]
 
-    func watch(_ next: ObservationMode) {
+    func watch(_ next: ObservationMode) async {
         mode = next
         switch (next, steps) {
         case (.active, _): updates.continuation.yield()
-        case (.passive, 0): relinquish()
+        case (.passive, 0): await relinquish()
         case (.passive, _): ()
         }
-        register()
+        await register()
     }
 
-    func register() {
+    func register() async {
         let ready = instance.isFinishedLaunching
         switch (registrationReady, ready) {
         case (false, true):
+            axWorkers.resetCircuit(for: instance.process.pid)
             rejected = rejected.filter { _, answer in answer == .cannotComplete }
             supported = nil
+            let spoken = await axWorkers.readAttributes(of: [applicationElement], attributes: [.preferredLanguage]).first?.value?.values[.preferredLanguage]?.text
+            language = spoken.flatMap { spoken in spoken.isEmpty ? nil : Locale.Language(identifier: Locale.canonicalLanguageIdentifier(from: spoken)) } ?? language
         case (_, _): ()
         }
         registrationReady = ready
+        switch observer {
+        case .success?: ()
+        case .failure?, nil:
+            observer = Result { () throws(WindowServerError) in try AXObserverSession(pid: instance.process.pid) { [weak self] element, name, fields in self?.noticed(element, name, fields) } }
+                .mapError(AutomationError.init)
+        }
         let session = observer?[case: \.success]
         let tracking: ObservationMode = steps > 0 ? .active : mode
-        let read: (answer: AXError, values: [NSAccessibility.Attribute: AttributeValue])? =
-            switch (tracking, supported, session) {
-            case (.active, nil, _?): applicationElement.attributes(Array(processedSessionNotifications.keys))
-            case (.active, _, _), (.passive, _, _): nil
-            }
+        let target = applicationElement
+        let read: AXAttributeBatch? =
+            tracking == .active && supported == nil && session != nil ? await axWorkers.readAttributes(of: [target], attributes: Array(processedSessionNotifications.keys)).first?.value : nil
         supported = read.flatMap { read in read.answer == .success ? Set(processedSessionNotifications.filter { attribute, _ in read.values[attribute]?.bool == true }.values) : nil } ?? supported
         let wanted: Set<NSAccessibility.Notification> =
             switch tracking {
@@ -212,7 +218,6 @@ extension ApplicationSession {
                     Set(processedSessionNotifications.values).subtracting(supported ?? []).union(processingFollowed.withLock { followed in followed } ? [] : [.mainThreadIdle]))
             case .passive: passiveSessionNotifications
             }
-        let target = applicationElement
         let pending = rejected.filter { _, answer in answer == .cannotComplete }.keys
         let unsupported = rejected.filter { _, answer in answer == .notificationUnsupported }.keys
         let adding = wanted.subtracting(answered).subtracting(unsupported)
@@ -222,8 +227,8 @@ extension ApplicationSession {
         case let observer?:
             let added = sessionNotifications.filter(adding.contains)
             let removed = sessionNotifications.filter { name in removing.contains(name) && (steps == 0 || name == .mainThreadIdle) }
-            let additions = added.map { name in (name, observer.addNotification(name, for: target)) }
-            let removals = removed.map { name in (name, observer.removeNotification(name, for: target)) }
+            let additions = await observer.addNotifications(added, for: target)
+            let removals = await observer.removeNotifications(removed, for: target)
             additions.forEach { notification, answer in
                 switch answer {
                 case .success, .notificationAlreadyRegistered:
@@ -235,7 +240,7 @@ extension ApplicationSession {
             answered.subtract(removed)
             removals.forEach { notification, answer in rejected[notification] = answer == .cannotComplete ? answer : nil }
             let routine: Set<AXError> = [.success, .cannotComplete, .notificationUnsupported, .notificationAlreadyRegistered, .notificationNotRegistered]
-            (additions + removals).filter { _, answer in !routine.contains(answer) }.forEach { _, answer in send(.failure(AutomationError(answer, process: instance.process))) }
+            (Array(additions) + Array(removals)).filter { _, answer in !routine.contains(answer) }.forEach { _, answer in send(.failure(AutomationError(answer, process: instance.process))) }
         }
     }
 
@@ -245,6 +250,7 @@ extension ApplicationSession {
         let process = instance.process.pid
         switch Result(catching: { () throws(AutomationError) in
             let listed = try InstanceState.Window.listed(in: connection, responsibleFor: process)
+            connection.addObservedWindows(listed.map(\.number))
             let ordered = exchange(&reconciliation.reordered, with: false)
             let blocking = state.running?.status.is(\.unresponsive) == true
             let before = windows(blocking: blocking).keyed(by: \.number)
@@ -269,9 +275,16 @@ extension ApplicationSession {
             }
             let touched = Dictionary(grouping: events, by: \.change).mapValues { group in Set(group.map(\.window.number)) }
             let destroyed = touched[.destroyed, default: []]
+            connection.removeObservedWindows(destroyed)
             let hidden = touched[.hidden, default: []]
             let appeared = touched[.created, default: []].union(touched[.shown, default: []])
             reconciliation.notifiedWindows.removeAll { number, _ in after[number] == nil }
+            switch appeared.first(where: { number in after[number]?.container == nil }) {
+            case .some:
+                reconciliation.windowsChanged = true
+                updates.continuation.yield()
+            case nil: ()
+            }
             events.filter { event in event.window.container == nil || ![.created, .destroyed, .moved, .resized].contains(event.change) }.forEach { event in
                 emit(.window(change: event.change, window: event.window))
             }
@@ -310,18 +323,22 @@ extension ApplicationSession {
 
     // --- [STATE]
 
-    func update() -> InstanceState {
+    func update() async -> InstanceState {
         let read: Result<InstanceState.Activity, AutomationError>? =
             closed
             ? nil
-            : Result { () throws(AutomationError) -> InstanceState.Activity in
+            : await Result { () async throws(AutomationError) -> InstanceState.Activity in
                 let queued = pendingNotifications.withLock { queued in exchange(&queued, with: [:]) }
                 let noticed = Dictionary(uniqueKeysWithValues: queued.map { entry in (entry.key.element, entry.value) })
                 arrangement = arrangement.removing(arrangement.arrangementWindows.filter { _, element in noticed[element]?.names.contains(.uiElementDestroyed) == true }.keys)
                 let marked = exchange(&reconciliation.deferredNotifications, with: [:]).merging(noticed) { deferred, arrived in
-                    (names: (arrived.names.isDisjoint(with: menuVisibilityNotifications) ? deferred.names : deferred.names.subtracting(menuVisibilityNotifications)).union(arrived.names), since: arrived.since)
+                    (
+                        names: (arrived.names.isDisjoint(with: menuVisibilityNotifications) ? deferred.names : deferred.names.subtracting(menuVisibilityNotifications)).union(arrived.names),
+                        since: arrived.since
+                    )
                 }
-                let now = (active: instance.isActive, hidden: instance.isHidden)
+                let front = try AutomationError.catching(as: AutomationError.Reason.init, ProcessSerial.frontProcess)
+                let now = (active: front.map { pid in pid == instance.process.pid } ?? instance.isActive, hidden: instance.isHidden)
                 let announcements: [InstanceEvent.Change] = announced.withLock { queued in exchange(&queued, with: []) }.map { text, priority in .announced(text: text, priority: priority) }
                 let toggled: [(changed: Bool, change: InstanceEvent.Change)] = [
                     (now.active != activation.active, .frontmost(active: now.active)), (now.hidden != activation.hidden, .hidden(hidden: now.hidden))
@@ -333,25 +350,30 @@ extension ApplicationSession {
                 }
                 revealing = revealing && !now.hidden && !now.active
                 activation = now
-                switch marked.values.first(where: { held in !held.names.isDisjoint(with: windowNamingNotifications.union(passiveSessionNotifications)) }) {
+                switch marked.values.first(where: { held in !held.names.isDisjoint(with: windowNamingNotifications.union(passiveSessionNotifications).union([.uiElementDestroyed])) }) {
                 case .some: windowUpdates.continuation.yield()
                 case nil: ()
                 }
                 let thread = try AutomationError.catching(as: AutomationError.Reason.system) { () throws(Errno) in try MainThread(of: instance.process) }
-                let pending = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try serial?.pendingEventAge() }
+                let currentSerial = serial ?? ProcessSerial.of(instance.process.pid)
+                let pending = try AutomationError.catching(as: AutomationError.Reason.init) { () throws(WindowServerError) in try currentSerial?.pendingEventAge() }
                 let asked = [reconciliation.unanswered, sampling?.began].compactMap(\.self).min().map { began in began.duration(to: .now) }
-                let held = [.stopped, .traced].contains(thread.state) || pending != nil
+                let paused = [.stopped, .traced].contains(thread.state)
+                switch paused {
+                case true: ()
+                case false: await register()
+                }
+                let held = paused || pending != nil
                 let (deferred, again): ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) =
-                    switch Result(catching: { () throws(AutomationError) -> ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) in
+                    switch await Result(catching: { () async throws(AutomationError) -> ([AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)], Bool) in
                         let left: [AXUIElement: (names: Set<NSAccessibility.Notification>, since: ContinuousClock.Instant)] =
                             switch held || (instance.activationPolicy == .prohibited && marked.isEmpty) ? nil : marked {
-                            case let active?: try reconcile(active)
+                            case let active?: try await reconcile(active)
                             case nil: [:]
                             }
-                        let trial: Result<Assistance, AutomationError>? = try
-                            (assistance == .undecided && !held && (mode == .active || steps > 0) ? applicationElement.settable(.manualAccessibility) : nil).map { accepts in
-                                accepts ? manuallyAccessible(true) : .success(.unmanaged)
-                            }
+                        let trial: Result<Assistance, AutomationError>? =
+                            assistance == .undecided && !held && (mode == .active || steps > 0)
+                            ? (try await isManuallyAccessibleSettable() ? await manuallyAccessible(true) : .success(.unmanaged)) : nil
                         assistance =
                             switch trial {
                             case .success(let decided): decided
@@ -370,10 +392,7 @@ extension ApplicationSession {
                     case .failure(let error): throw error
                     }
                 reconciliation.deferredNotifications = deferred
-                switch again {
-                case true: updates.continuation.yield()
-                case false: ()
-                }
+                (again ? { _ = self.updates.continuation.yield() } : nil)?()
                 let stalled = pending.map { age in asked.map { elapsed in elapsed < age } ?? true || state.running?.status.is(\.unresponsive) == true } ?? false
                 let usage: Result<ResourceUsage.Interval, Errno>? =
                     stalled
@@ -433,17 +452,33 @@ extension ApplicationSession {
 
     // --- [ASSISTANCE]
 
-    private func manuallyAccessible(_ enabled: Bool) -> Result<Assistance, AutomationError> {
-        switch applicationElement.writeAttribute(.manualAccessibility, value: enabled as CFBoolean) {
-        case .success, .attributeUnsupported, .notImplemented: .success(enabled ? .manual : .undecided)
-        case let answer: .failure(AutomationError(answer, process: instance.process))
+    private func isManuallyAccessibleSettable() async throws(AutomationError) -> Bool {
+        let worker = try worker(for: applicationElement)
+        let read = try await AutomationError.catching(as: AutomationError.Reason.init) { () async throws(WindowServerError) in
+            try await worker.access(applicationElement) { target in target.isSettable(.manualAccessibility) }.get()
+        }
+        return switch read.answer {
+        case .success: read.settable
+        case .noValue, .attributeUnsupported: false
+        case let refused: throw applicationElement.failure(refused)
         }
     }
 
-    private func relinquish() {
-        let released = (assistance == .manual ? manuallyAccessible(false) : nil).map { released in
-            released.flatMapError { failure in failure.reason == .system(.noSuchProcess) ? .success(.undecided) : .failure(failure) }
+    private func manuallyAccessible(_ enabled: Bool) async -> Result<Assistance, AutomationError> {
+        switch Result(catching: { () throws(AutomationError) in try worker(for: applicationElement) }) {
+        case .success(let worker):
+            switch await worker.access(applicationElement, { target in target.writeAttribute(.manualAccessibility, value: enabled as CFBoolean) }) {
+            case .success(.success), .success(.attributeUnsupported), .success(.notImplemented): .success(enabled ? .manual : .undecided)
+            case .success(let answer): .failure(AutomationError(answer, process: instance.process))
+            case .failed(let failure): .failure(AutomationError(failure))
+            case .unresponsive, .circuitOpen: .failure(AutomationError(.unanswered))
+            }
+        case .failure(let failure): .failure(failure)
         }
+    }
+
+    private func relinquish() async {
+        let released = assistance == .manual ? await manuallyAccessible(false).flatMapError { failure in failure.reason == .system(.noSuchProcess) ? .success(.undecided) : .failure(failure) } : nil
         assistance = released?[case: \.success] ?? assistance
         switch released {
         case .failure(let failure)?: send(.failure(failure))
@@ -451,9 +486,9 @@ extension ApplicationSession {
         }
     }
 
-    func shifted() -> Bool {
-        let read = applicationElement.attributes([.enhancedUserInterface, .manualAccessibility])
-        let assisted: Bool? = read.answer == .success ? read.values.values.contains { value in value.bool == true } : nil
+    func shifted() async -> Bool {
+        let read = await axWorkers.readAttributes(of: [applicationElement], attributes: [.enhancedUserInterface, .manualAccessibility]).first?.value
+        let assisted: Bool? = read.flatMap { read in read.answer == .success ? read.values.values.contains { value in value.bool == true } : nil }
         let changed: Bool = assisted.map { assisted in assisted != (assistance == .manual) } ?? false
         assistance = assisted == true ? .manual : assistance
         return changed
@@ -500,7 +535,6 @@ extension ApplicationSession {
         let excluding: @Sendable (NSRunningApplication) -> Bool = { application in application.processIdentifier == pid }
         let hold = try await foregroundGrant.holding(excluding: excluding) { () async throws(AutomationError) -> InstanceState in
             let stream = messages()
-            let declines = live.stream()
             quitSent = true
             defer { quitSent = false }
             return switch (mode, open.values.first(where: \.prompting)) {
@@ -513,21 +547,22 @@ extension ApplicationSession {
                         }.first { watch in
                             switch (watch.state, mode) {
                             case (.exited(let termination), _): !termination.reportPending
+                            case (.failed, .forcing): false
                             case (.failed, _): true
                             case (.running, .asking), (.running, .saving), (.running, .discarding): watch.prompted
                             case (.running, .forcing), (nil, _): false
                             }
                         }
                         return switch settled?.state {
-                        case .failed(let failure): throw failure
+                        case .failed(let failure) where mode != .forcing: throw failure
                         case let state?: state
                         case nil: await self.state
                         }
                     },
-                    until: { [instance] () async -> Result<InstanceState, AutomationError>? in
+                    until: { [instance, deadline = policy.messagingTimeout * 5] () async -> Result<InstanceState, AutomationError>? in
                         let deliver = { (eventClass: AEEventClass, eventID: AEEventID, parameters: sending [(AEKeyword, NSAppleEventDescriptor)]) async -> Result<Void, ApplicationError> in
                             let event = NSAppleEventDescriptor.event(class: eventClass, id: eventID, target: NSAppleEventDescriptor(processIdentifier: pid), parameters: parameters)
-                            do throws(ApplicationError) { return .success(try await NSAppleEventDescriptor.send(event, reading: { _ in })) } catch { return .failure(error) }
+                            do throws(ApplicationError) { return .success(try await NSAppleEventDescriptor.send(event, within: deadline, reading: { _ in })) } catch { return .failure(error) }
                         }
                         let kill = { (signal: Int32) -> AutomationError? in
                             switch Result(catching: { () throws(ProcessError) in try instance.process.signal(signal) }) {
@@ -561,11 +596,7 @@ extension ApplicationSession {
                             case .failure(let error) where mode == .asking && error.reason.is(\.notPermitted): instance.application.terminate() ? nil : AutomationError(.event(error))
                             case .failure(let error): AutomationError(.event(error))
                             }
-                        return switch (refusal, asked) {
-                        case (let refusal?, _): .failure(refusal)
-                        case (nil, .success): await declines.compactMap(\.state).first { state in state.running.map { activity in !activity.prompting } == true }.map(Result.success)
-                        case (nil, nil), (nil, .failure): nil
-                        }
+                        return refusal.map(Result.failure)
                     })
             }
         }

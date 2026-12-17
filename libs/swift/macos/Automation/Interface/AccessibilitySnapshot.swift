@@ -17,6 +17,7 @@ struct AccessibilitySnapshot: Sendable {
 
     // --- [CONSTANTS]
 
+    private static let hostRoles: Set<NSAccessibility.Role> = [.window, .sheet, .popover, .drawer, .menu]
     private static let levels = (popUps: Set([CGWindowLevelForKey(.modalPanelWindow), CGWindowLevelForKey(.popUpMenuWindow)]), menuBar: CGWindowLevelForKey(.mainMenuWindow))
 
     // --- [PROPERTIES]
@@ -38,10 +39,20 @@ struct AccessibilitySnapshot: Sendable {
     var coverage: (described: Set<CGWindowID>, hosts: [CGWindowID: AccessibilityElement.ID], drawn: [(window: InstanceState.Window, popUp: Bool)]) {
         let read = Set(elements.map(\.id))
         let cut = Set(truncated)
-        let described = Set(elements.filter { element in !cut.contains(element.id) && !element.children.isEmpty && element.children.allSatisfy(read.contains) }.compactMap(\.window))
+        let windowOf = { (element: AccessibilityElement) -> CGWindowID? in
+            element.window
+                ?? (element.role.map(Self.hostRoles.contains) == true
+                    ? element.frame.flatMap { frame in
+                        windows.first { row in
+                            row.onScreen && abs(row.frame.minX - frame.minX) <= 2 && abs(row.frame.minY - frame.minY) <= 2 && abs(row.frame.width - frame.width) <= 2
+                                && abs(row.frame.height - frame.height) <= 2
+                        }?.number
+                    } : nil)
+        }
+        let described = Set(elements.filter { element in !element.children.isEmpty && (cut.contains(element.id) || element.children.contains(where: read.contains)) }.compactMap(windowOf))
         let hosts: [CGWindowID: AccessibilityElement.ID] = Dictionary(
-            elements.filter { element in element.role == .window || element.role == .menu }.compactMap { element in
-                element.window.flatMap { number in described.contains(number) ? nil : (number, element.id) }
+            elements.filter { element in element.role.map(Self.hostRoles.contains) == true }.compactMap { element in
+                windowOf(element).flatMap { number in described.contains(number) ? nil : (number, element.id) }
             }
         ) { first, _ in first }
         let drawn: [(window: InstanceState.Window, popUp: Bool)] = windows.filter { row in row.onScreen && !described.contains(row.number) && (row.container == nil || hosts[row.number] != nil) }.map {

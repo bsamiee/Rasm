@@ -58,20 +58,17 @@ const ToolCall = Object.assign(CurrentToolCall, {
             Effect.updateService(McpServer.McpServer, (server) =>
                 McpServer.McpServer.of({
                     ...server,
-                    addTool: ({ services = Context.empty(), ...registration }) => {
+                    addTool: (registration) => {
                         const decode = Option.getOrUndefined(Record.get(decoders, registration.tool.name));
-                        const suffix = Option.getOrUndefined(Record.get<string, string | undefined>(descriptions, registration.tool.name));
-                        const tool = suffix === undefined ? registration.tool : McpSchema.Tool.make({ ...registration.tool, description: [...Array.fromNullishOr(registration.tool.description), suffix].join('\n') });
                         return server.addTool({
                             ...registration,
-                            services,
                             annotations: Context.merge(registration.annotations, annotations),
-                            tool,
+                            tool: Record.get<string, string | undefined>(descriptions, registration.tool.name).pipe(
+                                Option.flatMap(Option.fromUndefinedOr),
+                                Option.match({ onNone: () => registration.tool, onSome: (suffix) => McpSchema.Tool.make({ ...registration.tool, description: [...Array.fromNullishOr(registration.tool.description), suffix].join('\n') }) }),
+                            ),
                             handle: (payload: Record.ReadonlyRecord<string, Schema.Json>) =>
-                                registration.handle(payload).pipe(
-                                    Effect.catchTag('InvalidParams', (error) => (decode === undefined ? error : Effect.matchEffect(decode(payload, { errors: 'all', onExcessProperty: 'error' }), { onFailure: ({ issue }) => invalidParams(issue), onSuccess: () => error }))),
-                                    Effect.updateContext((request: Context.Context<McpSchema.McpRequestContext>) => Context.merge(services, request)),
-                                ),
+                                Effect.catchTag(registration.handle(payload), 'InvalidParams', (error) => (decode === undefined ? error : Effect.matchEffect(decode(payload, { errors: 'all', onExcessProperty: 'error' }), { onFailure: ({ issue }) => invalidParams(issue), onSuccess: () => error }))),
                         });
                     },
                 }),

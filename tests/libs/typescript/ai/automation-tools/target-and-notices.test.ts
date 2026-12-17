@@ -1,11 +1,12 @@
 import { assert, it } from '@effect/vitest';
 import { InterfaceIndex } from '@rasm/automation-tools/handle/interface-index';
+import { Applications } from '@rasm/automation-tools/handlers/applications';
 import { Target } from '@rasm/automation-tools/target';
 import { Event } from '@rasm/macos-automation/application/event';
 import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationError } from '@rasm/macos-automation/errors';
 import { Server } from '@rasm/mcp/server';
-import { DateTime, Effect, HashSet, Option, PubSub, Schema, Stream, SubscriptionRef } from 'effect';
+import { Array, DateTime, Deferred, Effect, Fiber, HashSet, Option, PubSub, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { Fixtures } from '#/fixtures';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -185,5 +186,78 @@ it.effect('reconciles a restored handle whose formerly targeted process is gone 
         assert.deepStrictEqual([value.held, value.named, value.opened], [Option.none(), Option.some(row.url.href), HashSet.empty()]);
         const decoded = yield* Schema.decodeUnknownEffect(Schema.Struct({ notices: Schema.Struct({ application: Schema.String, instance: Instance.fields.instance, change: Schema.TaggedStruct('gone', {}) }).pipe(Schema.Array, Schema.Array) }))(result.structuredContent);
         assert.deepStrictEqual(decoded.notices, [[{ application: 'Sketchbook', instance: gone, change: { _tag: 'gone' } }]]);
+    }),
+);
+
+it.effect('reopens an application when open is given the instance id of a process that quit before server restart', () =>
+    Effect.gen(function* () {
+        const gone = Instance.fields.instance.make('321@654');
+        const relaunched = Instance.Watched.make(Struct.assign(live, { instance: Instance.fields.instance.make('777@888') }));
+        const held = { bundle: row.url.href, instance: gone };
+        const restored = { handle: '019b76da-a800-7000-8000-000000000456', body: Server.HandleStore.Record.make({ state: { [Target.key]: { held, named: row.url.href, attached: [row.url.href], seen: [held], opened: [gone] } }, dropped: 0, notices: [], calls: 2, running: [] }) };
+        const publish = yield* Deferred.make<SubscriptionRef.SubscriptionRef<readonly Instance[]>>();
+        const { run, running, states } = yield* fixture({
+            restored,
+            catalog: { resolve: (query) => (query === row.url.href ? Effect.succeed(row) : Effect.die(new Error(`unexpected query: ${query}`))) },
+            client: { watch: () => Effect.succeed(relaunched) },
+            launch: Effect.fnUntraced(function* ({ url }, launching) {
+                assert.strictEqual(url.href, row.url.href);
+                yield* SubscriptionRef.set(yield* Deferred.await(publish), [relaunched]);
+                const began = { _tag: 'launched' as const, instance: relaunched.instance, identifier: relaunched.identifier, created: true };
+                yield* launching(began);
+                return { ...began, state: Option.some(relaunched.state), opened: Option.none(), failed: [] };
+            }),
+        });
+        yield* Deferred.succeed(publish, running);
+        yield* SubscriptionRef.set(running, []);
+        yield* states(Target).pipe(
+            Stream.filter((targets) => targets.some(({ held: target }) => Option.isNone(target))),
+            Stream.runHead,
+        );
+        const { value } = yield* run(Applications.run({ action: 'open', application: gone }));
+        assert.strictEqual('target' in value ? value.target : undefined, relaunched.instance);
+        assert.strictEqual('launched' in value ? value.launched.created : undefined, true);
+    }),
+);
+
+it.effect('preserves the newly opened target when running-process updates arrive while applications open is in progress', () =>
+    Effect.gen(function* () {
+        const other = Instance.Watched.make(Struct.assign(live, { instance: Instance.fields.instance.make('999@111'), identifier: 'test.other', name: 'Other', url: new URL('file:///Applications/Other.app') }));
+        const handles = yield* Deferred.make<{ readonly running: SubscriptionRef.SubscriptionRef<readonly Instance[]>; readonly states: Effect.Success<ReturnType<typeof fixture>>['states'] }>();
+        const { run, running, states } = yield* fixture({
+            launch: Effect.fnUntraced(function* (_, launching) {
+                const { running: active, states: watchStates } = yield* Deferred.await(handles);
+                const push = Effect.fnUntraced(function* (rows: readonly Instance[]) {
+                    const ready = yield* Deferred.make<void>();
+                    const queued = yield* Effect.forkChild(
+                        watchStates(Target).pipe(
+                            Stream.tap(() => Deferred.succeed(ready, undefined)),
+                            Stream.drop(1),
+                            Stream.take(1),
+                            Stream.runDrain,
+                        ),
+                    );
+                    yield* Deferred.await(ready);
+                    yield* SubscriptionRef.set(active, rows);
+                    yield* Fiber.join(queued);
+                });
+                yield* push([other]);
+                yield* push([other, live]);
+                const began = { _tag: 'launched' as const, instance: live.instance, identifier: live.identifier, created: true };
+                yield* launching(began);
+                return { ...began, state: Option.some(live.state), opened: Option.none(), failed: [] };
+            }),
+        });
+        yield* Deferred.succeed(handles, { running, states });
+        yield* SubscriptionRef.set(running, []);
+        const opened = yield* run(Applications.run({ action: 'open', application: 'Sketchbook' }));
+        assert.strictEqual('target' in opened.value ? opened.value.target : undefined, live.instance);
+        const after = yield* run(state);
+        assert.deepStrictEqual(after.value.held, Option.some({ bundle: row.url.href, instance: live.instance }));
+        assert.deepStrictEqual(Array.fromIterable(after.value.opened), [live.instance]);
+        assert.deepStrictEqual(Array.fromIterable(after.value.seen), [[live.instance, row.url.href]]);
+        assert.deepStrictEqual(Array.fromIterable(after.value.departed), []);
+        const current = yield* run(Effect.scoped(Target.current));
+        assert.strictEqual(current.value.live.instance, live.instance);
     }),
 );
