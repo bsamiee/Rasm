@@ -19,7 +19,7 @@ public closed partial record Part {
 
         internal Option<Reply> Traced(Gesture.Press press, HitTarget aim)
             => aim.Frame.Bind(frame => new Tracking<Seq<StrokePoint>>([],
-                [Tracking<Seq<StrokePoint>>.Observe<Seq<StrokePoint>>(identity, (phase, points) => Drawn(points, phase))], CursorShape.Crosshair) {
+                [Tracking<Seq<StrokePoint>>.Observe(identity, (phase, points) => Drawn(points, phase))], CursorShape.Crosshair) {
                 Step = (_, next) => next is Gesture.Press traced
                     ? Some(traced.Trail.Choose(point => frame.At(new SKPoint(point.At.X, point.At.Y)).Map(at => point with { At = at })))
                     : None,

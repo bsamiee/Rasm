@@ -416,6 +416,7 @@ public closed record Arrangement {
         public bool Compact { get; init; }
         public bool ScrollChosenIntoView { get; init; }
         public bool ExpandSelection { get; init; }
+        public Option<BoxSizing> Thumbnail { get; init; }
     }
 
     public sealed record Outline : Arrangement;
@@ -526,6 +527,7 @@ public sealed record Item<T>(string Name) where T : notnull {
     public Option<Icon> Icon { get; init; }
     public Option<ItemPicture> Picture { get; init; }
     public Option<string> Note { get; init; }
+    public Option<string> Reading { get; init; }
     public Option<Progress> Progress { get; init; }
     public Option<Field<T, bool>> On { get; init; }
     public Option<Field<T>> Value { get; init; }

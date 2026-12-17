@@ -39,7 +39,7 @@ public closed partial record Part {
 
         private Tracking<TextSelection> Spanning(LayoutNode.Text text) {
             TextSelection start = Selection.Value.IfNone(() => new TextSelection(text.Written.Content, 0, 0));
-            return new(start, [Tracking<TextSelection>.Observe<TextSelection>(identity, Selection.Write)], CursorShape.Text);
+            return new(start, [Tracking<TextSelection>.Observe(identity, Selection.Write)], CursorShape.Text);
         }
 
         private static TextSelection Ranged(LayoutNode.Text text, int clicks, int anchor, int at)

@@ -68,6 +68,8 @@ public readonly record struct UnitPoint(Fraction X, Fraction Y) {
     public static UnitPoint BottomTrailing { get; } = new(Fraction.MaxValue, Fraction.MaxValue);
 
     public Vector2 Vector => new((float)X, (float)Y);
+
+    public static UnitPoint Clamped(Vector2 point) => new(Fraction.Clamped(point.X), Fraction.Clamped(point.Y));
 }
 
 public readonly record struct UnitLine(UnitPoint From, UnitPoint To);

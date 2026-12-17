@@ -538,7 +538,7 @@ internal sealed record Making<T, TArgumentState>(Seq<Argument<TArgumentState>> T
 
     private Fin<T> Applied<TItem>(Seq<TItem> items, Func<TArgumentState, TItem, Fin<TArgumentState>> assign) {
         TArgumentState state = Start();
-        return Try.lift<TArgumentState>(() => items.FoldM(state, (args, item) => assign(args, item)).As()).Run().Match<Fin<T>>(
+        return Try.lift(() => items.FoldM(state, (args, item) => assign(args, item)).As()).Run().Match(
             Succ: Finish,
             Fail: error => {
                 state.Return();

@@ -5,6 +5,7 @@ using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using HarfBuzzSharp;
 using ICU4N.Text;
+using Rasm.UI.Editing.Values;
 using Singulink.Collections;
 using SkiaSharp;
 using SkiaSharp.HarfBuzz;
@@ -54,6 +55,12 @@ public sealed class Shaping : IDisposable {
         BreakIterator iterator = _scratch.Value.Breaks(culture);
         iterator.SetText(text);
         return toSeq(SuperEnumerable.Generate(iterator.First(), _ => iterator.Next()).TakeWhile(static next => next != BreakIterator.Done)).Strict();
+    }
+
+    public float Width(string text, string family, float size, SKFontStyleWeight weight, CultureInfo culture) {
+        TextStyle style = new() { FontFamily = family, FontSize = size, FontWeight = (int)weight };
+        return new Paragraph(new Passage(this, culture, style, [(text, style)], TextAlignment.Auto, None, None, Fraction.MaxValue)).Natural.Lines
+            .Map(static line => line.Width).Max(0f);
     }
 
     internal Language LanguageOf(CultureInfo culture) => _languages.GetOrAdd(culture, static key => new Lazy<Language>(() => new Language(key.IetfLanguageTag))).Value;

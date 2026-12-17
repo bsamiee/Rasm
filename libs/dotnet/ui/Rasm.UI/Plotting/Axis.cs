@@ -471,7 +471,7 @@ public closed record Axis : IInterpolated<Axis> {
             float[] positions = [.. knots.Map(static stop => stop.Value)];
             basis.Fractions(positions);
             return from valid in Fault.Unless(knots.Count >= 2 && knots.ForAll(static stop => stop.Share is >= 0f and <= 1f)
-                && TensorPrimitives.IsFiniteAll<float>(positions), UIReason.Range, stops)
+                && TensorPrimitives.IsFiniteAll(positions), UIReason.Range, stops)
                    from ordered in Fault.Unless(Enumerable.Range(1, knots.Count - 1).All(index =>
                        knots[index - 1].Share < knots[index].Share && positions[index - 1] < positions[index]), UIReason.Order, stops)
                    let inputs = System.Array.ConvertAll(positions, static value => (double)value)

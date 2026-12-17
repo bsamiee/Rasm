@@ -106,7 +106,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private readonly Messages _messages;
     private readonly TimeProvider _clock;
     private readonly long _epoch;
-    private readonly Option<SynchronizationContext> _context;
+    private readonly Option<(SynchronizationContext Context, int Thread)> _context;
     private readonly ITimer _timer;
     private readonly Conduit<SessionState, SessionState> _changes = Conduit.make(Buffer<SessionState>.Newest(1));
     private readonly Atom<Seq<ForkIO<Unit>>> _following = Atom(Seq<ForkIO<Unit>>());
@@ -114,7 +114,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     private Held _held;
 
     private InterfaceSession(IPaneHost host, IO<Snapshot<TState>> snapshot, StateSource<SessionLayout> layout, Interface<TState> declared,
-        TimeProvider clock, Option<SynchronizationContext> context, Held held) {
+        TimeProvider clock, Option<(SynchronizationContext Context, int Thread)> context, Held held) {
         (_host, _layout, _declared, _clock, _context, _held, _epoch) = (host, layout, declared, clock, context, held, clock.GetTimestamp());
         _refresh = snapshot.Bind(next => Stepped(current => {
             Snapshot<TState> shown = next with { Hovered = current.State.Hovered };
@@ -144,7 +144,8 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
            from theme in IO.lift(() => declared.Theme(Theme.Of(appearance)).Solved(appearance))
            from kept in layout.Read
            from context in IO.syncContext
-           let session = new InterfaceSession<TState>(host, store.Now, layout, declared, clock, context, new Held(
+           from thread in IO.lift(static () => Environment.CurrentManagedThreadId)
+           let session = new InterfaceSession<TState>(host, store.Now, layout, declared, clock, context.Map(held => (held, thread)), new Held(
                Mount.Over(stage, theme, appearance.Shaping),
                new SessionState(kept.Head.IfNone(() => new SessionLayout(declared.Start.IfNone(Key.Slot.Tools)))),
                snapshot))
@@ -588,7 +589,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
             .ThenBy(static job => job.Entry.Well.Frame.Top).ThenBy(static job => job.Entry.Well.Frame.Left)
             .Select(static job => job.Entry).DistinctBy(static job => job.Well.Key).Take(budget == int.MaxValue ? budget : budget + 1)).Strict();
         Seq<(Seq<Key> Path, Well Well, EnvIO Scope)> started = pending.Take(budget).Map(entry => (entry.Path, entry.Well,
-            _context.Match(Some: static context => EnvIO.New(token: CancellationToken.None, syncContext: context),
+            _context.Match(Some: static seat => EnvIO.New(token: CancellationToken.None, syncContext: seat.Context),
                 None: static () => EnvIO.New(token: CancellationToken.None)))).Strict();
         Seq<IO<Unit>> cancelled = toSeq(incoming.Wells.Values).Choose(static well => well.Running)
             .Filter(job => !active.Exists(other => ReferenceEquals(job.Scope, other.Scope)))
@@ -666,9 +667,9 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
     }
 
     private IO<Unit> Posted(IO<bool> step)
-        => IO.lift(() => _context.Filter(static context => !ReferenceEquals(context, SynchronizationContext.Current)).Match(
-            Some: context => {
-                using EnvIO environment = EnvIO.New(token: CancellationToken.None, syncContext: context);
+        => IO.lift(() => _context.Filter(static seat => !ReferenceEquals(seat.Context, SynchronizationContext.Current) && seat.Thread != Environment.CurrentManagedThreadId).Match(
+            Some: seat => {
+                using EnvIO environment = EnvIO.New(token: CancellationToken.None, syncContext: seat.Context);
                 return ignore(step.Map(static _ => unit).Post().RunSafe(environment));
             },
             None: () => ignore(step.RunSafe())));

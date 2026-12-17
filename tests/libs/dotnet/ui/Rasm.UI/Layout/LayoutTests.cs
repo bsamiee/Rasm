@@ -40,6 +40,20 @@ public sealed class LayoutTests(RasterFixture ui) {
     }
 
     [Fact]
+    public void APanelDockedAboveOrBelowLaysAcrossAndOneBesideLaysDown() {
+        SKRect bounds = SKRect.Create(1200f, 900f);
+        SKRect tall = SKRect.Create(900f, 40f, 300f, 700f);
+        SKRect wide = SKRect.Create(40f, 640f, 900f, 260f);
+        Stage Docked(UnitPoint edge, SKRect frame) => new(bounds, 2f) { Panel = Some((edge, frame)) };
+
+        Assert.Equal(Some(PhysicalAxis.Horizontal), Docked(UnitPoint.Bottom, tall).PanelAxis);
+        Assert.Equal(Some(PhysicalAxis.Horizontal), Docked(UnitPoint.Top, tall).PanelAxis);
+        Assert.Equal(Some(PhysicalAxis.Vertical), Docked(UnitPoint.Trailing, wide).PanelAxis);
+        Assert.Equal(Some(PhysicalAxis.Vertical), Docked(UnitPoint.Leading, wide).PanelAxis);
+        Assert.Equal(Option<PhysicalAxis>.None, new Stage(bounds, 2f).PanelAxis);
+    }
+
+    [Fact]
     public void DuplicateSiblingsReportTheAmbiguousAddress() {
         Key repeated = new Key.Named("note");
         View row = Cell(repeated, 40f, 20f);

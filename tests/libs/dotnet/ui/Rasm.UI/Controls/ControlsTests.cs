@@ -769,6 +769,48 @@ public sealed class ControlsTests(RasterFixture ui) {
         Assert.Equal(frame.Top, scrolled.Top);
     }
 
+    [Fact]
+    public void AThumbnailListMarksEachRowByItsOwnOutcomeAndByTheHoverOfAnotherView() {
+        Key failed = new Key.Named("failed");
+        Key omitted = new Key.Named("omitted");
+        Key linked = new Key.Named("linked");
+        CollectionView<Key> list = new(new Bound<Seq<Key>>(s_current, "Prints", Some(Seq(failed, omitted, linked)), static _ => unitIO), key => new Item<Key>(key.Identifier) {
+            Picture = Some<ItemPicture>(new ItemPicture.Drawn(new View.Layers())),
+            Progress = key == failed ? Some<Progress>(new Progress.Failed(Fault.Of(UIReason.Missing, key))) : None,
+            Omitted = key == omitted,
+        }, static key => key) {
+            Arrangement = new Arrangement.List { Thumbnail = Some(new BoxSizing(new Sizing.Fixed(new Metric.Points(60f)), new Sizing.Fixed(new Metric.Points(40f)))) },
+            Hover = Some(linked),
+        };
+        Seq<View> drawn = Flattened(list.Drawn(ui.Context), ui.Context);
+
+        Assert.Equal(toHashSet(Seq(StyleState.Refused)), Assert.Single(drawn, view => view.Key == Some(failed)).Style.States);
+        Assert.Equal(toHashSet(Seq(StyleState.Muted)), Assert.Single(drawn, view => view.Key == Some(omitted)).Style.States);
+        Assert.Equal(toHashSet(Seq(StyleState.Highlighted)), Assert.Single(drawn, view => view.Key == Some(linked)).Style.States);
+    }
+
+    [Fact]
+    public void AThumbnailRowDrawsItsShareAlongThePictureAndOffersOnlyItsPrimaryActionInline() {
+        Item<Key> face = new("Garden side") {
+            Picture = Some<ItemPicture>(new ItemPicture.Drawn(new View.Layers())),
+            Reading = Some("Due 03:11"),
+            Progress = Some<Progress>(new Progress.Running(Some((Done: 3L, Total: 4L)))),
+            Actions = [Row.Run<Key>("Retry last", static _ => unitIO) with { Emphasis = Emphasis.Primary }, Row.Run<Key>("Rename", static _ => unitIO)],
+        };
+        CollectionView<Key> list = new(new Bound<Seq<Key>>(s_current, "Night", Some(Seq(s_current)), static _ => unitIO), _ => face, static key => key) {
+            Arrangement = new Arrangement.List { Thumbnail = Some(new BoxSizing(new Sizing.Fixed(new Metric.Points(70f)), new Sizing.Fixed(new Metric.Points(48f)))) },
+        };
+        Seq<View> drawn = Flattened(list.Drawn(ui.Context), ui.Context);
+        View well = Assert.Single(drawn, static view => view.Style.Role == Some(StyleRole.Well));
+        Figure.Region share = Assert.Single(Flattened(well, ui.Context).OfType<View.Mark>().Select(static mark => mark.Figure).OfType<Figure.Region>());
+
+        Assert.Equal(Some((0f, 0.75f)), share.First.Map(static span => (span.From, span.To)));
+        Assert.Empty(drawn.OfType<ProgressIndicator>());
+        Assert.Contains("Due 03:11", Texts(drawn), StringComparer.Ordinal);
+        Assert.Contains("Retry last", Texts(drawn), StringComparer.Ordinal);
+        Assert.DoesNotContain("Rename", Texts(drawn), StringComparer.Ordinal);
+    }
+
     // --- [TRANSFERS]
 
     public static TheoryData<Transfer, UIReason> InvalidFileDrops

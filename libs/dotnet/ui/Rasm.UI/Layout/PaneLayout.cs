@@ -18,6 +18,9 @@ public sealed record Stage(SKRect Bounds, float Scale) {
     public bool Window { get; init; }
     public Activity Activity { get; init; } = Activity.Active;
 
+    public Option<PhysicalAxis> PanelAxis
+        => Panel.Map(static panel => panel.Edge == UnitPoint.Top || panel.Edge == UnitPoint.Bottom ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical);
+
     public Option<SKRect> Detached(Option<Key> region) => region.Bind(key => Regions.Find(held => held.Key == key)).Bind(static held => held.Window);
 }
 

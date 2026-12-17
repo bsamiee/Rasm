@@ -126,6 +126,20 @@ public sealed class InterfaceSessionTests : IAsyncLifetime {
             Assert.DoesNotContain(session.Mounted.Run().Panes, mounted => mounted.Pane == pane);
         });
 
+    // --- [PAGES]
+
+    [Fact]
+    public Task ASessionWithNoKeptLayoutOpensOnItsStartPageWhateverTheTabOrder()
+        => Application.Instance.InvokeAsync(() => {
+            (RasterPaneHost Host, Form Owner, Store<Inspector> Store) page = Assert.Single(_opened.ToSeq());
+            Tool<Inspector> review = new("Review", new Group<Inspector>(new Field<Inspector, double>(Property.Of(static (Inspector state) => state.Amount))));
+            StateSource<SessionLayout> unkept = new(IO.pure(Seq<SessionLayout>()), Source.empty<Unit>(), static _ => unitIO);
+            Interface<Inspector> declared = new(_tool, review) { Start = Some(review.Key), Theme = static theme => theme with { Motion = MotionLevel.None } };
+            using InterfaceSession<Inspector> session = declared.Open(page.Host, page.Store, unkept, _time).Run();
+
+            Assert.Equal(new Key.Named("Review"), session.Shown.Run().Layout.Tool);
+        });
+
     // --- [VISIBILITY]
 
     [Fact]

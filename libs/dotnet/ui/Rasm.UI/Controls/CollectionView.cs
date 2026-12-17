@@ -71,7 +71,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             Arrangement.Sheets sheets => Sheets(Rows(), context, sheets),
             Arrangement.Gallery gallery => Gallery(Rows(), context, gallery),
             Arrangement.Icons => Segmented(Rows(), static (row, _) => row.Item.Face.Icon.Map(static icon => (View)new Glyph(icon)).IfNone(() => new Text(row.Item.Face.Name))),
-            Arrangement.Line or Arrangement.Sentence => Segmented(Rows(), (row, held) => Faced(context, row.Item.Face, held).Stretched(PhysicalAxis.Horizontal)),
+            Arrangement.Line or Arrangement.Sentence => Segmented(Rows(), (row, held) => Faced(context, row.Item.Face, held, None).Stretched(PhysicalAxis.Horizontal)),
             Arrangement.Table => Tabulated(context),
             Arrangement.Tabs => Tabbed(context),
         };
@@ -83,10 +83,10 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     // --- [ROWS]
 
     private View Listed(Seq<OutlineRow<(T Item, Item<T> Face)>> rows, Context context, Arrangement.List list) {
-        Part.Choose choose = Chooser(rows) with { Reveal = list.ScrollChosenIntoView, Toggles = list.ExpandSelection };
+        Part.Choose choose = Chooser(rows) with { Reveal = list.ScrollChosenIntoView, Toggles = list.ExpandSelection, Highlighted = toHashSet(Hover.ToSeq()) };
         View scroll = choose.Drawn(member => new Scroll(PhysicalAxis.Vertical,
             new Flex(PhysicalAxis.Vertical, Sectioned(rows, section => new Flex(PhysicalAxis.Vertical, section.Map(row =>
-                member(Element(context, row, Held([row.Item.Item])), row.Key))) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal))
+                member(Element(context, row, Held([row.Item.Item]), list.Thumbnail), row.Key))) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal))
                 + Addition.ToSeq()) { Gap = Gap.Row }.Stretched(PhysicalAxis.Horizontal)) {
             KeepsEnd = Follows,
             BoxSizing = new BoxSizing(Sizing.Fill, list.Height),
@@ -113,7 +113,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 BoxSizing = list.BoxSizing,
             }).IfNone(list);
 
-    private Flex Element(Context context, OutlineRow<(T Item, Item<T> Face)> row, Snapshot<T> held)
+    private Flex Element(Context context, OutlineRow<(T Item, Item<T> Face)> row, Snapshot<T> held, Option<BoxSizing> thumbnail)
         => new(PhysicalAxis.Vertical,
             Seq<View>(new Flex(PhysicalAxis.Horizontal,
                 (Children.IsSome, row.Item.Face.Body.IsEmpty) switch {
@@ -121,46 +121,93 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     (false, false) => [Disclosure.Drawn(Opened(row.Key), Toggling(row.Key))],
                     (false, true) => [],
                 }
-                + Faced(context, row.Item.Face, held).Cons(
+                + Faced(context, row.Item.Face, held, thumbnail.Filter(_ => row.Item.Face.Picture.IsSome)).Cons(
                     (Children.IsSome ? row.Item.Face.Section.Map(static section => (View)new Text(section) { Role = TypeRole.Note }).ToSeq() : [])
                     + Children.Map(children => children(row.Item.Item).Count).Filter(static count => count > 0)
                         .Map(count => (View)new Text(count.ToString(context.Format.Culture)) { Style = new(StyleRole.Badge), VerticalAlignment = Fraction.Half }).ToSeq()
-                    + row.Item.Face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq()
-                    + (row.Item.Face.Presentation.IsSome ? [] : row.Item.Face.Value.Map(value => Form.Control(value, held)).ToSeq())
-                    + (Arrangement is Arrangement.List { ExpandSelection: true } || row.Item.Face.Presentation.IsSome ? [] : Actioned(row.Item.Face, held))
+                    + (row.Item.Face.Presentation.IsSome || (thumbnail.IsSome && row.Item.Face.Picture.IsSome) ? [] : Trailing(row.Item.Face, held))
                     + Removal(row).ToSeq())) {
                 Align = UnitPoint.Leading,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             })
             + (Opened(row.Key) ? Bodied(row.Item.Face, held, row.Key, Layout, Relaid, Pictures) : [])) {
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill, Sticks = row.Open.Map(static _ => PhysicalAxis.Vertical) },
+            Style = Look.None with { States = Marks(row.Item.Face) },
             Behavior = Behavior.None with { Menu = Acting(row.Item.Face.Actions, row.Item.Item) },
             Spoken = Accessible.Derived with { Role = Children.IsSome ? AccessRole.TreeItem : AccessRole.ListItem, Label = row.Item.Face.Name, Expanded = row.Open },
         };
 
-    private View Faced(Context context, Item<T> face, Snapshot<T> held) {
+    private Seq<View> Trailing(Item<T> face, Snapshot<T> held)
+        => face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq()
+            + face.Value.Map(value => Form.Control(value, held)).ToSeq()
+            + (Arrangement is Arrangement.List { ExpandSelection: true } ? [] : Actioned(face.Actions, held));
+
+    private View Faced(Context context, Item<T> face, Snapshot<T> held, Option<BoxSizing> thumbnail) {
         View caption = Captioned(held, face, new Text(Find.Marked(face.Name, context.Format.Culture)) { Role = TypeRole.Label, MaxLines = 1 });
         Option<View> picture = face.Picture.Map(picture => LivePicture.Pictured(picture, Pictures));
         Option<View> toggle = face.On.Map(on => Form.Control(on, held));
         return face.Presentation.Map(draw => draw((caption, picture, toggle, face.Value.Map(value => Form.Control(value, held)))))
-            .IfNone(() => new Flex(PhysicalAxis.Horizontal,
-            face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
-            + picture.ToSeq()
-            + Seq(caption)
-            + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 1 }).ToSeq()
-            + toggle.ToSeq()) {
-                Align = UnitPoint.Leading,
-            });
+            .IfNone(() => (from size in thumbnail
+                           from shown in picture
+                           select Proof(face, held, size, shown, caption, toggle))
+                .IfNone(() => new Flex(PhysicalAxis.Horizontal,
+                    face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
+                    + picture.ToSeq()
+                    + Seq(caption)
+                    + Noted(face.Note)
+                    + Read(face.Reading)
+                    + toggle.ToSeq()) {
+                    Align = UnitPoint.Leading,
+                }));
     }
+
+    private static Flex Proof(Item<T> face, Snapshot<T> held, BoxSizing size, View picture, View caption, Option<View> toggle)
+        => new(PhysicalAxis.Horizontal,
+            new Layers(picture.Grown().Cons(face.Progress.Bind(Edge).ToSeq())) {
+                Align = UnitPoint.BottomLeading,
+                BoxSizing = size,
+                Style = new(StyleRole.Well),
+            },
+            new Flex(PhysicalAxis.Horizontal, toggle.ToSeq().Add(new Flex(PhysicalAxis.Vertical,
+                Seq(
+                    new Flex(PhysicalAxis.Horizontal, caption.Stretched(PhysicalAxis.Horizontal).Cons(Read(face.Reading))) { Align = UnitPoint.Leading }
+                        .Stretched(PhysicalAxis.Horizontal),
+                    new Flex(PhysicalAxis.Horizontal, face.Value.Map(value => Form.Control(value, held)).ToSeq() + Noted(face.Note)) { Align = UnitPoint.Leading }
+                        .Stretched(PhysicalAxis.Horizontal))
+                + Actioned(face.Actions.Filter(static action => action.Emphasis == Emphasis.Primary), held)) { Gap = Gap.Inner }
+                .Stretched(PhysicalAxis.Horizontal))) { Align = UnitPoint.Start }.Stretched(PhysicalAxis.Horizontal)) {
+            Align = UnitPoint.Leading,
+        };
+
+    private static Option<View> Edge(Progress progress)
+        => progress switch {
+            Progress.Running running => running.Share.Map(static share => Reading.Track(share, None, [], PhysicalAxis.Horizontal)),
+            Progress.Failed => Some(Reading.Track(Fraction.MaxValue, None, [StyleState.Refused], PhysicalAxis.Horizontal)),
+            Progress.Waiting or Progress.Done => None,
+        };
+
+    private static Seq<View> Noted(Option<string> note)
+        => note.Map(static text => (View)new Text(text) { Role = TypeRole.Note, MaxLines = 1, Style = new(StyleRole.Caption) }).ToSeq();
+
+    private static Seq<View> Read(Option<string> reading)
+        => reading.Map(static text => (View)new Text(text) { Role = TypeRole.Value, MaxLines = 1, Style = new(StyleRole.Caption) }).ToSeq();
+
+    private static HashSet<StyleState> Marks(Item<T> face)
+        => (face.Omitted, face.Progress.Exists(static progress => progress is Progress.Failed)) switch {
+            (true, true) => [StyleState.Muted, StyleState.Refused],
+            (true, false) => [StyleState.Muted],
+            (false, true) => [StyleState.Refused],
+            (false, false) => [],
+        };
 
     internal static Seq<View> Bodied(Item<T> face, Snapshot<T> held, Key key, Option<SessionLayout> layout, Func<Func<SessionLayout, SessionLayout>, IO<Unit>> relaid,
         Func<ItemPicture.Live, Option<Fin<ImageSource>>> pictures)
         => face.Body.IsEmpty ? [] : [new Form<T>(held, face.Body) { Layout = layout.IfNone(() => new SessionLayout(key)), Relaid = relaid, Pictures = pictures }];
 
-    private static Seq<View> Actioned(Item<T> face, Snapshot<T> held)
-        => face.Actions.IsEmpty
+    private static Seq<View> Actioned(Seq<Command<T>> actions, Snapshot<T> held)
+        => actions.IsEmpty
             ? []
-            : [new View.Layers(new Strip<T>(face.Actions.Map(static action => (Row<T>)action), held) { Axis = PhysicalAxis.Horizontal }) { Style = new(StyleRole.Actions) }];
+            : [new View.Layers(new Strip<T>(actions.Map(static action => (Row<T>)action), held) { Axis = PhysicalAxis.Horizontal }) { Style = new(StyleRole.Actions) }];
 
     // --- [TILES]
 
@@ -317,12 +364,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 };
                 Look style = new(active && Weight.IsNone ? s_current : StyleRole.Card) {
                     Rules = new([(StyleRole.Card, shape)]),
-                    States = (row.Item.Face.Omitted, row.Item.Face.Progress.Exists(static progress => progress is Progress.Failed)) switch {
-                        (true, true) => [StyleState.Muted, StyleState.Refused],
-                        (true, false) => [StyleState.Muted],
-                        (false, true) => [StyleState.Refused],
-                        (false, false) => [],
-                    },
+                    States = Marks(row.Item.Face),
                 };
                 BoxSizing sizing = new(Sizing.Content, new Sizing.Fixed(new Metric.Points(height)));
                 return Carded(row, index, sizing, style, film.CaptionMin);
@@ -479,12 +521,13 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     shortcut.Map(static key => (View)new Text(key.Spelled) { Style = new(StyleRole.Badge), VerticalAlignment = Fraction.Half }).ToSeq()
                     + face.Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
                     + caption.ToSeq()
+                    + Read(face.Reading)
                     + face.Progress.Map(static progress => (View)new ProgressIndicator(progress) { Form = ControlForm.Gauge }).ToSeq()
                     + face.On.Map(on => Form.Control(on, held)).ToSeq()) { Align = UnitPoint.Leading })
                 + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note }).ToSeq()
                 + face.Value.Map(value => Form.Control(value, held)).ToSeq()
                 + body
-                + Actioned(face, held)) {
+                + Actioned(face.Actions, held)) {
                 Style = new(StyleRole.OverlayCaption),
                 Align = UnitPoint.Bottom,
             }.Grown()) {

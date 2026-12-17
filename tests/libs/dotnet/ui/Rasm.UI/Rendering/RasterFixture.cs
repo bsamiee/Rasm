@@ -33,7 +33,7 @@ public sealed class RasterFixture : IDisposable {
     public RasterFixture() {
         Host = new HostAppearance(
             new Palette(Css.White, new Unicolour("#111111"), new Unicolour("#005FCC")),
-            new TextFace { Family = "Helvetica" },
+            new TextFace { Family = SKTypeface.Default.FamilyName },
             13f,
             22f,
             Rounding.Standard.Share,
