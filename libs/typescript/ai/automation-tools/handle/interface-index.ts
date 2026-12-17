@@ -214,10 +214,7 @@ class InterfaceIndex extends Data.Class<{
             ),
         ).pipe(Option.match({ onSome: Effect.succeed, onNone: () => Effect.map(again, (now) => ({ index: now, resolved: InterfaceIndex.resolve(now, at) })) }));
         const path = Predicate.isString(at);
-        const expanded =
-            path && Result.match(initial.resolved, { onFailure: Function.constTrue, onSuccess: (node) => !node.live && menu(node) })
-                ? yield* Effect.map(InterfaceIndex.expand(target, initial.index, at), (now) => Result.orElse(InterfaceIndex.resolve(now, at), () => initial.resolved))
-                : initial.resolved;
+        const expanded = path && Result.match(initial.resolved, { onFailure: Function.constTrue, onSuccess: (node) => !node.live && menu(node) }) ? yield* Effect.map(InterfaceIndex.expand(target, initial.index, at), (now) => Result.orElse(InterfaceIndex.resolve(now, at), () => initial.resolved)) : initial.resolved;
         const pages = yield* path && Result.isFailure(expanded) ? Effect.asSome(InterfaceIndex.fill(target)) : Effect.succeedNone;
         return yield* Effect.fromResult(Option.exists(pages, Array.isReadonlyArrayNonEmpty) ? Option.match(yield* Server.Handle.use((handle) => handle.get(Last)), { onNone: () => expanded, onSome: (now) => InterfaceIndex.resolve(now, at) }) : expanded);
     });

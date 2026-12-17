@@ -40,15 +40,14 @@ const Inspect = {
         const searched = find !== undefined || kind !== undefined || unopened;
         const before = yield* InterfaceIndex.lastOf(live.instance);
         const quiet = Option.none<typeof Event.InstanceEvent.Type>();
-        const fresh = (read: InterfaceIndex) => Option.match(before, { onNone: () => read.tree.sequence > 0 || read.tree.elements.some((element) => element._tag === 'container' && !InterfaceIndex.Kinds.menus(element.kind)), onSome: ({ tree }) => read.tree.sequence > tree.sequence && !sameTree(read.tree, tree) });
         const attempt = (event: Option.Option<typeof Event.InstanceEvent.Type>) =>
             InterfaceIndex.read(target).pipe(
                 Effect.map((read) => Option.some({ read, event })),
                 Effect.catchIf(AutomationError.refuses('Unanswered'), () => Effect.succeedNone),
             );
-        const settle = Option.match(Option.fromUndefinedOr(wait), {
-            onNone: () => Effect.map(InterfaceIndex.read(target), (read) => ({ read, event: quiet })),
-            onSome: Effect.fnUntraced(function* (bound) {
+        const settle = UndefinedOr.match(wait, {
+            onUndefined: () => Effect.map(InterfaceIndex.read(target), (read) => ({ read, event: quiet })),
+            onDefined: Effect.fnUntraced(function* (bound) {
                 const wakes = yield* Queue.unbounded<Option.Option<typeof Event.InstanceEvent.Type>>();
                 yield* Stream.merge(
                     server.changes.pipe(
@@ -66,7 +65,9 @@ const Inspect = {
                     Effect.forkScoped({ startImmediately: true }),
                 );
                 const first = yield* attempt(quiet);
-                return yield* Option.filter(first, ({ read }) => fresh(read)).pipe(
+                return yield* Option.filter(first, ({ read }) =>
+                    Option.match(before, { onNone: () => read.tree.sequence > 0 || read.tree.elements.some((element) => element._tag === 'container' && !InterfaceIndex.Kinds.menus(element.kind)), onSome: ({ tree }) => read.tree.sequence > tree.sequence && !sameTree(read.tree, tree) }),
+                ).pipe(
                     Option.match({
                         onSome: Effect.succeed,
                         onNone: () =>

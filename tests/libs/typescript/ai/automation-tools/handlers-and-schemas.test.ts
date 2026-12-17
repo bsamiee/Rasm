@@ -352,7 +352,7 @@ it.effect('strips internal locator and positional fields across inspect, view, a
             encoded.map((serialized) => [serialized.includes('"locator"'), serialized.includes('"positional"')]),
             encoded.map(() => [false, false]),
         );
-        assert.deepStrictEqual([encoded[0]?.includes('"launched"'), encoded[3]?.includes('"elements"')], [false, false]);
+        assert.deepStrictEqual([encoded[0].includes('"launched"'), encoded[3].includes('"elements"')], [false, false]);
     }),
 );
 

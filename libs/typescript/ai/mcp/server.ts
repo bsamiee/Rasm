@@ -5,39 +5,7 @@ import { Problem } from '@rasm/http/message/problem';
 import { OriginPolicy } from '@rasm/http/policy/origin';
 import { Query } from '@rasm/search/query';
 import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import {
-    Array,
-    Boolean,
-    Cause,
-    Context,
-    Deferred,
-    Duration,
-    Effect,
-    Exit,
-    Fiber,
-    FiberSet,
-    Formatter,
-    Function,
-    Layer,
-    Match,
-    Number,
-    Option,
-    Order,
-    RcMap,
-    Record,
-    Redacted,
-    Ref,
-    Result,
-    Schema,
-    type Scope,
-    Stream,
-    Struct,
-    SubscriptionRef,
-    Tuple,
-    TxRef,
-    TxSubscriptionRef,
-    UndefinedOr,
-} from 'effect';
+import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
 import { HttpRouter } from 'effect/http';
@@ -213,11 +181,8 @@ const recordCompletion =
                 Match.value(outcome).pipe(
                     Match.when(isInputRequired, () => ({ fields: { inputRequired: true }, blocks: [] })),
                     Match.orElse(({ content, isError, structuredContent }) => {
-                        const [text, blocks] = Array.partition(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.fail(block)));
-                        return {
-                            fields: { ...(isError === true && { isError: true }), ...(isJsonObject(structuredContent) ? { result: structuredContent } : Record.getSomes({ text: Option.liftPredicate(text, Array.isReadonlyArrayNonEmpty) })) },
-                            blocks,
-                        };
+                        const [text, media] = Array.partition(content, (block) => (block.type === 'text' ? Result.succeed(block.text) : Result.fail(block)));
+                        return { fields: { ...(isError === true && { isError: true }), ...(isJsonObject(structuredContent) ? { result: structuredContent } : Record.getSomes({ text: Option.liftPredicate(text, Array.isReadonlyArrayNonEmpty) })) }, blocks: media };
                     }),
                 ),
             onFailure: (cause) => ({ fields: Cause.hasInterruptsOnly(cause) ? { interrupted: true } : { isError: true, text: Cause.prettyErrors(cause).map((error) => Formatter.format(error)) }, blocks: [] }),

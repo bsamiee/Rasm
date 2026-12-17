@@ -27,10 +27,9 @@ const track = Effect.fnUntraced(function* <A, R>({ schema, changes, uri, ...desc
     const notify = (at: string) => server.notifications['notifications/resources/updated']({ uri: at });
     const provide = <X, E>(effect: Effect.Effect<X, E, R>) => Effect.updateContext(effect, (request: Context.Context<never>) => Context.merge(services, request));
     const settle = (at: string, next: Option.Option<{ readonly read: Effect.Effect<A, Error>; readonly value: A }>) =>
-        Ref.modify(store, (entries) => [
-            HashMap.get(entries, at).pipe(Option.exists((held) => !Option.exists(next, ({ value }) => Equal.equals(held.value, value)))),
-            Option.match(next, { onNone: () => HashMap.remove(entries, at), onSome: (entry) => HashMap.set(entries, at, entry) }),
-        ]).pipe(Effect.flatMap((changed) => (changed ? notify(at) : Effect.void)));
+        Ref.modify(store, (entries) => [HashMap.get(entries, at).pipe(Option.exists((held) => !Option.exists(next, ({ value }) => Equal.equals(held.value, value)))), Option.match(next, { onNone: () => HashMap.remove(entries, at), onSome: (entry) => HashMap.set(entries, at, entry) })]).pipe(
+            Effect.flatMap((changed) => (changed ? notify(at) : Effect.void)),
+        );
     const record = <E extends Error>(at: string, read: Effect.Effect<A, E>) =>
         read.pipe(
             Effect.tap((value) => settle(at, Option.some({ read, value }))),

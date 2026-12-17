@@ -323,13 +323,7 @@ const Target = Object.assign(Key, {
     set: Effect.fnUntraced(function* ({ row, instance }: { readonly row: Listed; readonly instance: Instance['instance'] }) {
         const [server, handle] = yield* Effect.all([AutomationClient, Server.Handle]);
         const before = yield* handle.get(Key);
-        yield* retarget((target) => ({
-            held: Option.some({ bundle: row.url.href, instance }),
-            named: Option.some(row.url.href),
-            attached: HashSet.add(target.attached, row.url.href),
-            ...target.settle(HashMap.set(target.seen, instance, row.url.href)),
-            opened: HashSet.add(target.opened, instance),
-        }));
+        yield* retarget((target) => ({ held: Option.some({ bundle: row.url.href, instance }), named: Option.some(row.url.href), attached: HashSet.add(target.attached, row.url.href), ...target.settle(HashMap.set(target.seen, instance, row.url.href)), opened: HashSet.add(target.opened, instance) }));
         return yield* Effect.onError(server.watch({ instance, mode: 'active' }), () => retarget(() => Struct.pick(before, ['held', 'named', 'attached', 'seen', 'departed', 'opened'])));
     }),
     hold,

@@ -53,7 +53,12 @@ const Applications = {
                 });
                 const row = yield* Effect.flatMap(UndefinedOr.match(application, { onUndefined: () => preferred, onDefined: Effect.succeed }), Target.resolve);
                 yield* handle.set(Opens, { latest: call });
-                const current = handle.get(Opens).pipe(Effect.filterOrFail(({ latest }) => latest === call, () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name)));
+                const current = handle.get(Opens).pipe(
+                    Effect.filterOrFail(
+                        ({ latest }) => latest === call,
+                        () => AutomationToolsError.of({ _tag: 'TargetPreempted' }, row.name),
+                    ),
+                );
                 const claim = (instance: Instance['instance']) => Effect.andThen(current, Target.set({ row, instance }));
                 const starting = Struct.pick(given, ['arguments', 'environment', 'new', 'opening']);
                 const request = { url: row.url, documents, ...starting };
@@ -82,10 +87,7 @@ const Applications = {
                     instances: [live],
                     launched,
                     ...Option.match(front, { onNone: () => ({}), onSome: (activation) => ({ activation }) }),
-                    ...Result.match(read, {
-                        onFailure: (failure) => ({ unread: [failure] }),
-                        onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.flatMap((element) => (element._tag === 'container' && !InterfaceIndex.Kinds.menus(element.kind) ? [{ ...element, children: [] }] : [])) } }),
-                    }),
+                    ...Result.match(read, { onFailure: (failure) => ({ unread: [failure] }), onSuccess: ({ tree }) => ({ tree: { ...tree, elements: tree.elements.flatMap((element) => (element._tag === 'container' && !InterfaceIndex.Kinds.menus(element.kind) ? [{ ...element, children: [] }] : [])) } }) }),
                     ...(yield* Target.condition([live.instance])),
                 } satisfies Listed;
             }, Effect.scoped),
@@ -139,14 +141,7 @@ const Applications = {
                         const opening = Option.flatMap(dictionary, Result.getSuccess).pipe(Option.flatMap(Struct.get('open')));
                         const coverage = mapped.pipe(Result.getOrElse(Record.empty<string, InterfaceMap>), Record.map(Struct.get('coverage')));
                         const unread = [...row.unread, ...(Option.contains(row.scriptable, true) ? dictionary.pipe(Option.flatMap(Result.getFailure), Option.toArray) : []), ...mapped.pipe(Result.getFailure, Option.toArray)];
-                        return {
-                            ...aimed(target, instances),
-                            installation: row,
-                            ...Option.match(opening, { onNone: () => ({}), onSome: ({ parameters }) => ({ opening: parameters }) }),
-                            maps: coverage,
-                            instances: target.matching(instances)(row).matched,
-                            unread,
-                        } satisfies Listed;
+                        return { ...aimed(target, instances), installation: row, ...Option.match(opening, { onNone: () => ({}), onSome: ({ parameters }) => ({ opening: parameters }) }), maps: coverage, instances: target.matching(instances)(row).matched, unread } satisfies Listed;
                     }),
                     onUndefined: Effect.fnUntraced(function* () {
                         const [catalog, server, handle] = yield* Effect.all([ApplicationCatalog, AutomationClient, Server.Handle]);

@@ -44,8 +44,7 @@ const Unbatchable = { key: Schema.is(Element.KeyName.pick(['return', 'enter', 'e
 const isPointerOperation = Schema.is(InterfaceDescription.Operation.cases.pointer);
 const isValue = Schema.is(Element.Value);
 const isFrom = Schema.is(Action.Step.cases.press.fields.from.schema);
-const { guards: changed, isAnyOf: isChange } = Event.InstanceEvent.fields.change;
-const isOpening = isChange(['opened', 'prompting']);
+const isOpening = Event.InstanceEvent.fields.change.isAnyOf(['opened', 'prompting']);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -210,7 +209,7 @@ const Act = {
         const acted = Array.filterMap(runs, (run) => Result.fromOption(run.acted, Function.constVoid));
         const state = Option.match(Array.last(acted), { onNone: () => live.state, onSome: Struct.get('state') });
         const observed = Chunk.toReadonlyArray(yield* Ref.get(seen));
-        const closed = observed.flatMap(({ sequence, change }) => (changed.closed(change) ? [{ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }] : []));
+        const closed = observed.flatMap(({ sequence, change }) => (Event.InstanceEvent.fields.change.guards.closed(change) ? [{ sequence, ref: change.container, facts: Array.fromNullishOr(change.front).map((front) => `front: ${front}`) }] : []));
         const closedRefs = new Set(closed.map(Struct.get('ref')));
         yield* Array.isReadonlyArrayNonEmpty(closed)
             ? Server.Handle.use((handle) =>
@@ -235,10 +234,7 @@ const Act = {
                 ),
             ),
         );
-        const refreshTargets = Option.match(touched, {
-            onSome: (refs) => Option.some(Array.dedupe([...openedRefs, ...refs.filter((ref) => !closedRefs.has(ref))])),
-            onNone: () => (Array.isReadonlyArrayNonEmpty(openedRefs) || closedRefs.size > 0 ? Option.some(openedRefs) : Option.none()),
-        });
+        const refreshTargets = Option.match(touched, { onSome: (refs) => Option.some(Array.dedupe([...openedRefs, ...refs.filter((ref) => !closedRefs.has(ref))])), onNone: () => (Array.isReadonlyArrayNonEmpty(openedRefs) || closedRefs.size > 0 ? Option.some(openedRefs) : Option.none()) });
         yield* responding(state) && Array.isReadonlyArrayNonEmpty(succeeded)
             ? Option.match(refreshTargets, { onNone: () => Effect.ignore(InterfaceIndex.read(target)), onSome: (refs) => Effect.forEach(refs, (ref) => Effect.ignore(InterfaceIndex.read(target, { _tag: 'container', ref })), { concurrency: 'unbounded', discard: true }) })
             : Effect.void;
