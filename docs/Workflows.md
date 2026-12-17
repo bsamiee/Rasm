@@ -13,7 +13,7 @@ CI runs host suites on pull requests, pushes to `main`, and dispatches. Dispatch
 
 - Each job compares a push with the newest earlier commit where a push run of its workflow passed that exact job
 - Pull requests compare with their merge base, and a job with no earlier pass compares with the first commit
-- Every job starts on every run, and Nx selects its affected tasks from the targets and project metadata in key `tasks` of its matrix row
+- Every job starts on every run, and Nx selects affected tasks by each selection of targets and project metadata in its matrix row key `tasks`
 - Batches whose targets all set `parallelism: false` stream their output unprefixed, so host suite output reaches the log as it prints
 - Action `nx-run` runs every command it receives under the problem matchers of `.github/matchers/` and exits with the last failing code
 - Commands needing an earlier command's result run in a later step, which that failure skips

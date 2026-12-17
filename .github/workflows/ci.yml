@@ -55,7 +55,7 @@ jobs:
                       deps: playwright
                       caches: [pnpm, playwright, plugins]
                       nx_plugins: [chrome, typescript, vite, vitest, playwright, docker]
-                      tasks: { targets: [test, build, pack], require: { technologies: [playwright, webdriverio, webdriver] } }
+                      tasks: [{ targets: [test, build, pack], require: { technologies: [playwright, webdriverio, webdriver] } }]
                     - id: blender-linux
                       name: Blender · Linux
                       system: x86_64-linux
@@ -63,7 +63,7 @@ jobs:
                       deps: pnpm blender
                       caches: [pnpm, uv, plugins]
                       nx_plugins: [python, blender]
-                      tasks: { targets: [test-host], require: { host: [blender] } }
+                      tasks: [{ targets: [test-host], require: { host: [blender] } }]
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
         timeout-minutes: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].timeout }}
         environment: &cache-env
@@ -298,11 +298,14 @@ jobs:
             matrix:
                 include:
                     - id: rhino-windows
-                      name: Rhino · Windows
+                      name: Rhino and UI · Windows
                       system: x86_64-windows
                       caches: [pnpm, nuget, roslyn, plugins, build-tools]
                       nx_plugins: [dotnet]
-                      tasks: { targets: [test-host], configuration: headless, require: { host: [rhino] } }
+                      tasks:
+                          - { targets: [test-host], configuration: headless, require: { host: [rhino] } }
+                          - { targets: [test-host], require: { host: [wpf] } }
+                          - { targets: [test], require: { name: [Rasm.UI.Tests] } }
         runs-on: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].runner }}
         timeout-minutes: ${{ fromJSON(vars.CI_RUNNERS)[matrix.system].timeout }}
         environment: *cache-env
@@ -541,7 +544,7 @@ jobs:
             HOME: /home/ue4
             JOB_PLATFORM: linux
             NIX_REMOTE: daemon
-            NX_PLAN: '{"targets": ["test", "build"], "require": {"technologies": ["unreal"]}}'
+            NX_PLAN: '[{"targets": ["test", "build"], "require": {"technologies": ["unreal"]}}]'
             NX_PLUGINS: *unreal-plugins
             NX_SELF_HOSTED_REMOTE_CACHE_ACCESS_TOKEN: *nx-token
             UnrealBuildTool_UnrealBuildAccelerator__AllowDetour: 'false'

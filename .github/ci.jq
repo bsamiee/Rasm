@@ -75,21 +75,21 @@ def qualified($selection):
     and all($selection.reject // {} | to_entries[]; matches | not)
     and all($selection.require + (($ENV.ENGINE | values | {engines: [.]}) // {}) | to_entries[]; matches);
 
-def affected($selection):
-    $selection | ["affected", "--targets=\(.targets | join(","))", (.configuration | strings | "--configuration=\(.)"), "--explain=\($ENV.RUNNER_TEMP)/affected.json"] | @sh;
+def affected($selections):
+    ["affected", "--targets=\([$selections[].targets[]] | unique | join(","))", "--explain=\($ENV.RUNNER_TEMP)/affected.json"] | @sh;
 
-def affected_outputs($selection; $affected):
-    $selection as {$targets, $configuration}
-    | INDEX($affected[]; split(":")[:2] | join(":")) as $changed
-    | [.nodes[].data | select(.root != "." and qualified($selection)) | .name as $name | $targets[] as $target | .targets[$target] | values
+def affected_outputs($selections; $affected):
+    INDEX($affected[]; split(":")[:2] | join(":")) as $changed
+    | [$selections[] as $selection | $selection as {$targets, $configuration}
+        | .nodes[].data | select(.root != "." and qualified($selection)) | .name as $name | $targets[] as $target | .targets[$target] | values
         | select(($configuration == null or .configurations[$configuration]) and $changed["\($name):\($target)"])
-        | {$name, $target, alone: (.parallelism == false)}]
+        | {$name, $target, $configuration, alone: (.parallelism == false)}]
     | "runs<<RUNS",
-        (group_by(.name) | map({project: .[0].name, targets: map(.target) | unique, alone: all(.alone)}) | group_by(.targets) | to_entries[]
+        (group_by(.name) | map({project: .[0].name, targets: map(.target) | unique, configuration: .[0].configuration, alone: all(.alone)}) | group_by([.targets, .configuration]) | to_entries[]
         | .key as $n | .value
         | [
             ($ENV.NX_TRACE | select(length > 0) | "NX_PROFILE=\(.)-\($n).json"),
-            "NX_FORCE_REUSE_CACHED_GRAPH=true", "nx", "run-many", "--targets=\(.[0].targets | join(","))", "--projects=\(map(.project) | join(","))", ($configuration | strings | "--configuration=\(.)"),
+            "NX_FORCE_REUSE_CACHED_GRAPH=true", "nx", "run-many", "--targets=\(.[0].targets | join(","))", "--projects=\(map(.project) | join(","))", (.[0].configuration | strings | "--configuration=\(.)"),
             (select(all(.alone)) | "--output-style=stream-without-prefixes")
             ]
         | @sh),
@@ -260,9 +260,10 @@ def cache_section($steps; $sizes):
 
 def plan:
     $ENV.NX_PLAN | values | fromjson
-    | "Targets \(.targets | map("`\(.)`") | join(", "))\((.configuration | strings | " in configuration `\(.)`") // "")"
+    | map("Targets \(.targets | map("`\(.)`") | join(", "))\((.configuration | strings | " in configuration `\(.)`") // "")"
         + (.require // {} | to_entries | map(" of projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join(","))
-        + (.reject // {} | to_entries | map(", except projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join(""));
+        + (.reject // {} | to_entries | map(", except projects whose `\(.key)` include \(.value | map("`\(.)`") | either)") | join("")))
+    | join("; ");
 
 def reason:
     {
