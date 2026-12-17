@@ -354,6 +354,7 @@
           "NodaTime": "[3.3.7, )",
           "PolyType": "[2.0.0-rc.4, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UnitsNet": "[6.0.0-pre021, )"
         }
       },
@@ -460,6 +461,7 @@
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "UUIDNext": "[4.2.4, )",
+          "UltimateOrb.Private.IgnoresAccessChecksTo": "[1.0.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
           "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
@@ -591,6 +593,7 @@
           "Svg.Skia": "[5.2.5, )",
           "System.Numerics.Tensors": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "Topten.RichTextKit": "[0.7.178, )",
           "UnicodeInformation": "[2.7.1, )",
           "UnitsNet": "[6.0.0-pre021, )",
@@ -1371,6 +1374,12 @@
           "SkiaSharp.HarfBuzz": "4.153.1",
           "SkiaSharp.NativeAssets.Linux": "4.153.1"
         }
+      },
+      "UltimateOrb.Private.IgnoresAccessChecksTo": {
+        "type": "CentralTransitive",
+        "requested": "[1.0.1, )",
+        "resolved": "1.0.1",
+        "contentHash": "y/rddyiMp+nNE+vbdG2Lv6p1fP4taSDbZY61Sao3/QyXpoT/zCdZ6Lolu0f4TYrGBpf2BtkjHcnerbhfv7XXrA=="
       },
       "UnicodeInformation": {
         "type": "CentralTransitive",
