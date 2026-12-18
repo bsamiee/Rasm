@@ -222,7 +222,8 @@ extension ApplicationSession {
     }
 
     private nonisolated func popUps() -> [CGWindowID] {
-        InstanceState.Window.listed(in: connection, of: instance.process.pid) { row in row.onScreen && row.layer >= CGWindowLevelForKey(.popUpMenuWindow) }.map(\.number)
+        let level = CGWindowLevelForKey(.popUpMenuWindow)
+        return InstanceState.Window.listed(in: connection, of: instance.process.pid, reading: []) { row in row.onScreen && row.layer >= level }.map(\.number)
     }
 
     // --- [PERFORMING]
@@ -256,11 +257,15 @@ extension ApplicationSession {
                             await self.record(options, unrecorded: .run) { began async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock, stepping: began) }
                         case nil: (await Result { () async throws(AutomationError) in try await self.act(steps, policy: policy, clock: clock) }, nil, nil)
                         }
-                    let transientOpen = await self.hasTransientSurface
-                    let keptOpen: Bool = executed.0[case: \.success]?.outcomes.contains { outcome in outcome[case: \.success]?.openedContainer != nil } == true || transientOpen
+                    let opened = executed.0[case: \.success]?.outcomes.contains { outcome in outcome[case: \.success]?.openedContainer != nil } == true
+                    let returning: RunningApplication? =
+                        switch (previous, opened) {
+                        case (let app?, false): await self.hasTransientSurface ? nil : app
+                        case (nil, _), (_, true): nil
+                        }
                     let restored: Result<ActivationState?, AutomationError> = await withTaskCancellationShield {
                         await Result { () async throws(AutomationError) -> ActivationState? in
-                            switch keptOpen ? nil : previous {
+                            switch returning {
                             case let back?: try await self.restoreFront(to: back, clock: clock)
                             case nil: nil
                             }

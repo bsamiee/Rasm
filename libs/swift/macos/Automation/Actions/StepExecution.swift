@@ -393,7 +393,13 @@ extension ActionStep {
             let clock = environment.clock
             let receipt = Task { await Result { () async throws(AutomationError) -> Bool in try await session.delivered(proving, in: receipts, clock: clock) } }
             defer { receipt.cancel() }
-            let delivered = { @Sendable in await receipt.value[case: \.success] == true }
+            let delivered = { @Sendable in
+                await withTaskCancellationHandler {
+                    await receipt.value[case: \.success] == true
+                } onCancel: {
+                    receipt.cancel()
+                }
+            }
             func arrived() async -> Result<Bool, AutomationError> {
                 let arrival = await receipt.value
                 received(arrival[case: \.success] == true)
@@ -456,30 +462,38 @@ extension ActionStep {
                                 }
                             }, in: events, clock: clock, within: limit)
                     }
-                _ = await arrived()
                 let value: AttributeValue.Scalar? =
                     switch awaited {
                     case let awaited?: try awaited.get()
                     case nil: try await read()
                     }
+                let matches = value.states(after, masked: masked, emptyAllowsNewline: true)
+                switch matches {
+                case true: receipt.cancel()
+                case false: ()
+                }
+                _ = await arrived()
                 return switch value {
-                case _ where value.states(after, masked: masked, emptyAllowsNewline: true): StepOutcome(proof: .value)
+                case _ where matches: StepOutcome(proof: .value)
                 case before: StepOutcome(proof: .unanswered)
                 case let value: throw .init(.readBack(value))
                 }
             case .position(let before):
+                let position = { @Sendable () async throws(AutomationError) -> [Double] in
+                    try await step.scrolled(.reading, on: session, windowRecords: windowRecords, policy: environment.policy)?.position ?? before
+                }
                 let reached: [Double]? = try await settling(after: delivered) { limit async throws(AutomationError) in
                     try await Task.withTimeout(limit, clock: clock) { () async throws(AutomationError) -> [Double] in
                         let values = valued ?? session.notices(of: .valueChanged)
-                        let position = { @Sendable () async throws(AutomationError) -> [Double] in
-                            try await step.scrolled(.reading, on: session, windowRecords: windowRecords, policy: environment.policy)?.position ?? before
-                        }
                         let first = try await position()
                         return try await first == before ? values.map { _ in await Result(catching: position) }.first { moved in moved[case: \.success] != before }?.get() ?? before : first
                     }
                 }
                 _ = await arrived()
-                let after = reached ?? before
+                let after = switch reached {
+                case let reached?: reached
+                case nil: try await position()
+                }
                 return StepOutcome(proof: after != before && after.count == before.count ? .value : .unanswered)
             }
         }

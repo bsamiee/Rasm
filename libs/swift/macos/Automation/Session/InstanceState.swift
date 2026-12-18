@@ -201,8 +201,9 @@ extension InstanceState.Window {
         projected(connection.window(id: number, reading: [.spaces, .title]).map { record in [record] } ?? [], in: connection).first
     }
 
-    static func listed(in connection: ServerConnection, of owner: pid_t? = nil, where included: (Self) -> Bool = { _ in true }) -> [Self] {
-        projected(connection.windows(reading: [.spaces, .title]), in: connection).filter { row in (owner.map { owner in row.owner == owner } ?? true) && included(row) }
+    static func listed(in connection: ServerConnection, of owner: pid_t? = nil, reading fields: WindowRecord.Fields = [.title], where included: (Self) -> Bool = { _ in true }) -> [Self] {
+        let records = connection.windows(reading: fields.union(.spaces))
+        return projected(owner.map { owner in records.filter { record in record.ownerPID == owner } } ?? records, in: connection).filter(included)
     }
 
     static func listed(in connection: ServerConnection, responsibleFor owner: pid_t, where included: (Self) -> Bool = { _ in true }) throws(AutomationError) -> [Self] {
