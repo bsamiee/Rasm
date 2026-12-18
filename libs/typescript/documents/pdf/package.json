@@ -183,7 +183,7 @@
                     "{projectRoot}/conformance/page-validation"
                 ],
                 "metadata": {
-                    "description": "Builds the page validation engine to WebAssembly from a checkout of the pinned release private to the run, with the patch accepting a stream Length followed by one end-of-line marker, generates its bindings for the bundler target with the wasm-bindgen CLI at the version the checkout locks, compiles its TypeScript API, and moves the result into conformance/page-validation"
+                    "description": "Builds the patched Page validator and its TypeScript bindings from the pinned release"
                 }
             },
             "clean": {

@@ -6,7 +6,7 @@ trap 'printf "defect: %s exited %s (pipeline %s) at %s:%s\n" "${BASH_COMMAND}" "
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-readonly TAG=v0.14.0
+readonly TAG=v0.14.1
 readonly CRATE=crates/page_wasm
 readonly MODULE=conformance/page-validation
 
@@ -25,12 +25,13 @@ staging=${ mktemp -d "${cache}/dist.XXXXXXXX";}
     mkdir -p "${mirror}"
     mv --exchange --no-copy -T -- "${mirror_stage}" "${mirror}"
 }
-cp -a --reflink=auto "${mirror}/." "${work}/"
+git -C "${mirror}" archive "${TAG}" | tar -x -C "${work}"
 cd "${work}"
 git apply "${NX_WORKSPACE_ROOT:?}/.config/patches/git/page-validation.patch"
 yq -p toml -oy '.package[] | select(.name == "wasm-bindgen") | .version' Cargo.lock | read -r bindgen
 jq -er '.scripts["build:wasm"] | [capture("--target (?<v>\\S+)").v, capture("--out-dir (?<v>\\S+)").v, capture("--out-name (?<v>\\S+)").v] | @tsv' "${CRATE}/package.json" |
     IFS=$'\t' read -r target out name
+export PATH="${cache}/wasm-bindgen/bin:${PATH}"
 cargo install --locked --root "${cache}/wasm-bindgen" "wasm-bindgen-cli@${bindgen}"
 cargo build \
     --locked \
@@ -42,7 +43,7 @@ cargo build \
     -Zbuild-std=std,panic_abort |
     jq -r 'select(.reason == "compiler-artifact" and (.target.kind | index("cdylib"))) | .filenames[] | select(endswith(".wasm"))' |
     read -r module
-"${cache}/wasm-bindgen/bin/wasm-bindgen" --target "${target}" --out-dir "${CRATE}/${out}" --out-name "${name}" "${module}"
+wasm-bindgen --target "${target}" --out-dir "${CRATE}/${out}" --out-name "${name}" "${module}"
 "${root}/node_modules/.bin/tsc" --project "${CRATE}/tsconfig.json" --declarationMap false
 sd -F -- "../${out}/" ./ "${CRATE}/${out}"/*.js
 mv -T -- "${CRATE}/${out}" "${staging}/${out}"
