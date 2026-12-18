@@ -1,5 +1,8 @@
+internal import Algorithms
+public import Color
 public import CoreGraphics
 public import EffectsLayout
+internal import ImagingLayout
 internal import Interface
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -31,6 +34,87 @@ internal enum LightFunction: String, EffectFunction {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum LightingEffect: DrawnEffect {
+    public struct FlareAppearance: Equatable, Sendable {
+        public struct Stage: Equatable, Sendable {
+            public var gain: Float
+            public let spectrum: ColorGradient
+            fileprivate let samples: [SIMD4<Float>]
+
+            public init(gain: Float = 1, spectrum: ColorGradient, sampleCount: Int = 65) {
+                self.gain = gain
+                self.spectrum = spectrum
+                let last = spectrum.stops.count == 1 ? 0 : min(max(2, sampleCount), 4097) - 1
+                samples =
+                    spectrum.stops.isEmpty
+                    ? []
+                    : (0...last).map { index in
+                        let color = spectrum.color(at: Double(index) / Double(max(last, 1))) ?? .clear
+                        let opacity = Float(color.alpha)
+                        return SIMD4(SIMD3<Float>(color.linear(.sRGB)) * opacity, opacity)
+                    }
+            }
+
+            public static let hotspot = Self(gain: exp2(1.4), spectrum: linear([SIMD3(1, 0.96, 0.88), SIMD3(1, 0.72, 0.38)]))
+            public static let starburst = Self(gain: exp2(0.3), spectrum: linear([SIMD3(1, 0.94, 0.84), SIMD3(0.78, 0.88, 1)]))
+            public static let bar = Self(gain: exp2(-0.3), spectrum: linear([SIMD3(0.58, 0.86, 1), SIMD3(0.14, 0.42, 1)]))
+            public static let ring = Self(gain: exp2(-3.3), spectrum: linear([SIMD3(0.82, 0.90, 1)]))
+            public static let ghosts = Self(gain: exp2(-3.35), spectrum: linear([SIMD3(0.26, 0.82, 0.78), SIMD3(0.74, 0.32, 0.92), SIMD3(1, 0.58, 0.22)]))
+
+            private static func linear(_ colors: [SIMD3<Double>]) -> ColorGradient {
+                let last = Double(max(1, colors.count - 1))
+                return ColorGradient(
+                    stops: colors.enumerated().map { index, value in .init(color: PerceptualColor(gamut: .sRGB, linear: value), location: Double(index) / last) }, interpolation: .sRGBLinear)
+            }
+        }
+
+        public var hotspot: Stage
+        public var starburst: Stage
+        public var bar: Stage
+        public var ring: Stage
+        public var ghosts: Stage
+        public var hotspotSoftness: Float
+        public var starburstLength: Float
+        public var starburstDensity: Float
+        public var starburstSharpness: Float
+        public var shimmerRate: Float
+        public var barDirection: Angle
+        public var ringMagnification: Float
+        public var ghostSpan: SIMD2<Float>
+        public var ghostVariation: Float
+        public var fringe: Float
+        public var followsPointer: Bool
+
+        public init(
+            hotspot: Stage = .hotspot, starburst: Stage = .starburst, bar: Stage = .bar, ring: Stage = .ring, ghosts: Stage = .ghosts, hotspotSoftness: Float = 1.0 / 3, starburstLength: Float = 0.5,
+            starburstDensity: Float = 30, starburstSharpness: Float = 3, shimmerRate: Float = 0, barDirection: Angle = .degrees(90), ringMagnification: Float = 0,
+            ghostSpan: SIMD2<Float> = SIMD2(0.6, -1.4), ghostVariation: Float = 0.72, fringe: Float = 0.055, followsPointer: Bool = true
+        ) {
+            self.hotspot = hotspot
+            self.starburst = starburst
+            self.bar = bar
+            self.ring = ring
+            self.ghosts = ghosts
+            self.hotspotSoftness = hotspotSoftness
+            self.starburstLength = starburstLength
+            self.starburstDensity = starburstDensity
+            self.starburstSharpness = starburstSharpness
+            self.shimmerRate = shimmerRate
+            self.barDirection = barDirection
+            self.ringMagnification = ringMagnification
+            self.ghostSpan = ghostSpan
+            self.ghostVariation = ghostVariation
+            self.fringe = fringe
+            self.followsPointer = followsPointer
+        }
+
+        fileprivate var sampled: (spectra: FlareSpectra, colors: [SIMD4<Float>]) {
+            let ramps = [hotspot, starburst, bar, ring, ghosts].map(\.samples)
+            let sizes = ramps.map(\.count)
+            let records = zip(sizes.reductions(0, +), sizes).map { first, count in FlareRamp(first: UInt32(first), count: UInt32(count), offset: 0) }
+            return (FlareSpectra(hotspot: records[0], starburst: records[1], bar: records[2], ring: records[3], ghosts: records[4]), ramps.flatMap(\.self))
+        }
+    }
+
     public struct LayerStyles: Equatable, Sendable {
         public struct Glow: Equatable, Sendable {
             public var radius: CGFloat
@@ -178,7 +262,7 @@ public enum LightingEffect: DrawnEffect {
         lightOrigin: UnitPoint = UnitPoint(x: 0.3, y: 0.4), intensity: CGFloat = 1, streakScale: CGFloat = 0.486 * 16 / 9, primaryTint: Color? = nil, ghostTint: Color? = nil,
         ringWidth: CGFloat = 0.02 * 16 / 9, barFalloff: CGFloat = 2, ghostSpacing: CGFloat = 1.45, hotspotRadius: CGFloat = 0.03 * 16 / 9, barWidth: CGFloat = 0.004 * 16 / 9,
         ringRadius: CGFloat = 1 / 2.1, ghostRadius: CGFloat = 0.03 * 16 / 9, ghostSoftness: CGFloat = 0.55, ghosts: Int = 7, iris: Aperture = Aperture(blades: 6, rotation: .degrees(60), roundness: 0),
-        seed: UInt32 = 0)
+        seed: UInt32 = 0, appearance: FlareAppearance = FlareAppearance())
     case godRays(
         lightOrigin: UnitPoint = .center, density: CGFloat = 1, decay: CGFloat = 1, weight: CGFloat = 0.55, tint: Color? = .white, thresholdStops: CGFloat = CGFloat(log2(0.6)), falloff: CGFloat = 2,
         from: Coverage = .whole)
@@ -196,7 +280,8 @@ public enum LightingEffect: DrawnEffect {
     public var drivers: EffectDriver {
         switch self {
         case .ambientWash(_, _, let speed, _, _, _, let drift, _): speed * drift != 0 ? .clock : []
-        case .lensFlare: .hover
+        case .lensFlare(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, let appearance):
+            (appearance.followsPointer ? EffectDriver.hover : []).union(appearance.shimmerRate != 0 && appearance.starburst.gain > 0 ? .clock : [])
         case .bloom(_, _, _, _, _, _, _, let coverage), .halation(_, _, _, _, _, _, let coverage), .godRays(_, _, _, _, _, _, _, let coverage): coverage.drivers
         case .rimLight, .layerStylesSDF, .backlitIconTile, .radianceCascades, .indirectLighting: []
         }
@@ -208,9 +293,8 @@ public enum LightingEffect: DrawnEffect {
             case .bloom(_, _, _, _, let tint, _, _, _), .godRays(_, _, _, _, let tint, _, _, _): [tint]
             case .halation(_, _, _, _, _, let tint, _): [tint]
             case .rimLight(_, _, _, let tint): [tint]
-            case .lensFlare(_, _, _, let first, let second, _, _, _, _, _, _, _, _, _, _, _), .backlitIconTile(_, _, _, let first, let second, _, _, _),
-                .ambientWash(let first, let second, _, _, _, _, _, _):
-                [first, second]
+            case .lensFlare(_, _, _, let first, let second, _, _, _, _, _, _, _, _, _, _, _, _): [first, second]
+            case .backlitIconTile(_, _, _, let first, let second, _, _, _), .ambientWash(let first, let second, _, _, _, _, _, _): [first, second]
             case .layerStylesSDF(let styles): styles.authoredColors
             case .radianceCascades, .indirectLighting: []
             }
@@ -237,13 +321,20 @@ public enum LightingEffect: DrawnEffect {
             return EffectDraw(LightFunction.halation, record, colors: [context.resolveRGBA(tint)], image: coverage.picture?.image, reach: square(record.radius * max(shares.x, shares.y, shares.z)))
         case .lensFlare(
             let lightOrigin, let intensity, let streakScale, let primaryTint, let ghostTint, let ringWidth, let barFalloff, let ghostSpacing, let hotspot, let barWidth, let ringRadius,
-            let ghostRadius, let ghostSoftness, let ghosts, let iris, let seed):
-            let origin = context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: lightOrigin.x, y: lightOrigin.y)
+            let ghostRadius, let ghostSoftness, let ghosts, let iris, let seed, let appearance):
+            let origin = appearance.followsPointer && context.interaction.isActive ? context.interaction.normalizedLocation : CGPoint(x: lightOrigin.x, y: lightOrigin.y)
+            let coatings = appearance.sampled
+            let direction = appearance.barDirection.radians
             let record = LensFlareRecord(
-                iris: iris.record, origin: SIMD2(Float(origin.x), Float(origin.y)), intensity: Float(max(0, intensity)), hotspotRadius: Float(max(0, hotspot)), barLength: Float(max(0, streakScale)),
-                barWidth: Float(max(0, barWidth)), barFalloff: Float(max(0, barFalloff)), ringRadius: Float(max(0, ringRadius)), ringWidth: Float(max(0, ringWidth)),
-                ghostSpacing: Float(max(0.01, ghostSpacing)), ghostRadius: Float(max(0, ghostRadius)), ghostSoftness: Float(max(0, ghostSoftness)), ghosts: Int32(min(max(0, ghosts), 64)), seed: seed)
-            return EffectDraw(LightFunction.lensFlare, record, colors: [context.resolveRGBA(primaryTint ?? .white), ghostTint.map(context.resolveRGBA) ?? SIMD4(1, 1, 1, 1)])
+                iris: iris.record, origin: SIMD2(Float(origin.x), Float(origin.y)), bar_direction: SIMD2(Float(cos(direction)), Float(sin(direction))), ghost_span: appearance.ghostSpan,
+                spectra: coatings.spectra, intensity: Float(max(0, intensity)), hotspotRadius: Float(max(0, hotspot)), barLength: Float(max(0, streakScale)), barWidth: Float(max(0, barWidth)),
+                barFalloff: Float(max(0, barFalloff)), ringRadius: Float(max(0, ringRadius)), ringWidth: Float(max(0, ringWidth)), ghostSpacing: Float(max(0.01, ghostSpacing)),
+                ghostRadius: Float(max(0, ghostRadius)), ghostSoftness: Float(max(0, ghostSoftness)), ghosts: Int32(min(max(0, ghosts), 64)), seed: seed, hotspot_gain: max(0, appearance.hotspot.gain),
+                starburst_gain: max(0, appearance.starburst.gain), bar_gain: max(0, appearance.bar.gain), ring_gain: max(0, appearance.ring.gain), ghost_gain: max(0, appearance.ghosts.gain),
+                hotspot_softness: max(0, appearance.hotspotSoftness), starburst_length: max(0, appearance.starburstLength), starburst_density: max(0, appearance.starburstDensity),
+                starburst_sharpness: max(0, appearance.starburstSharpness), shimmer: Float(context.time) * appearance.shimmerRate, ring_magnification: appearance.ringMagnification,
+                ghost_variation: min(max(0, appearance.ghostVariation), 1), fringe: appearance.fringe)
+            return EffectDraw(LightFunction.lensFlare, record, payload: Data(elements: coatings.colors), colors: [context.resolveRGBA(primaryTint ?? .white), context.resolveRGBA(ghostTint ?? .white)])
         case .godRays(let origin, let density, let decay, let weight, let tint, let threshold, let falloff, let coverage):
             let record = Self.shafts(origin: origin, density: density, decay: decay, weight: weight, threshold: threshold, falloff: falloff, coverage: coverage, context: context, budget: budget)
             let span = CGFloat(record.density)

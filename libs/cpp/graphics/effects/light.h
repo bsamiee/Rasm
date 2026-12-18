@@ -7,6 +7,7 @@
 #include <stdint.h>
 #endif
 
+#include "../imaging/optics/flares.h"
 #include "../shading/aperture.h"
 #include "../shading/color.h"
 #include "coverage.h"
@@ -118,6 +119,9 @@ typedef struct shader_halation {
 typedef struct shader_lens_flare {
     metal_iris_parameters iris;
     simd_float2 origin;
+    simd_float2 bar_direction;
+    simd_float2 ghost_span;
+    Flare_spectra spectra;
     float intensity;
     float hotspot_radius;
     float bar_length;
@@ -130,6 +134,19 @@ typedef struct shader_lens_flare {
     float ghost_softness;
     int32_t ghosts;
     uint32_t seed;
+    float hotspot_gain;
+    float starburst_gain;
+    float bar_gain;
+    float ring_gain;
+    float ghost_gain;
+    float hotspot_softness;
+    float starburst_length;
+    float starburst_density;
+    float starburst_sharpness;
+    float shimmer;
+    float ring_magnification;
+    float ghost_variation;
+    float fringe;
 } shader_lens_flare;
 
 typedef struct shader_god_rays {
@@ -219,7 +236,7 @@ static_assert(sizeof(shader_glare) == 16U && alignof(shader_glare) == 8U);
 static_assert(sizeof(shader_light_source) == 64U && alignof(shader_light_source) == 16U);
 static_assert(sizeof(shader_bloom) == 96U && alignof(shader_bloom) == 16U);
 static_assert(sizeof(shader_halation) == 96U && alignof(shader_halation) == 16U);
-static_assert(sizeof(shader_lens_flare) == 80U && alignof(shader_lens_flare) == 8U);
+static_assert(sizeof(shader_lens_flare) == 208U && alignof(shader_lens_flare) == 8U);
 static_assert(sizeof(shader_god_rays) == 96U && alignof(shader_god_rays) == 16U);
 static_assert(sizeof(shader_rim_light) == 16U && alignof(shader_rim_light) == 8U);
 static_assert(sizeof(shader_layer_styles) == 56U && alignof(shader_layer_styles) == 8U);

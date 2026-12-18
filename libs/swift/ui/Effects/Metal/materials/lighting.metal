@@ -13,6 +13,7 @@
 #include "graphics/shading/fields.h"
 #include "graphics/shading/filter.h"
 #include "graphics/shading/primitives.h"
+#include "graphics/shading/sampling.h"
 #include "surface.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -78,6 +79,12 @@ struct Halation {
     }
 };
 
+struct Flare_colors {
+    const device float4* colors;
+
+    auto read(const uint2 index) const -> float4 { return colors[index.x]; }
+};
+
 struct Lens_flare {
     shader_lens_flare record;
 
@@ -93,47 +100,42 @@ struct Lens_flare {
             {as_type<int>(record.seed), 0U, metal_seed_stream_lens_flare},
             {as_type<int>(record.seed), 1U, metal_seed_stream_lens_flare},
             {{packed_float2(unit, 0.0F), packed_float2(0.0F, -unit), packed_float2(-0.5F * extent.x * unit, 0.5F * extent.y * unit)}},
-            {{0U, 1U, 0.0F}, {1U, 1U, 0.0F}, {2U, 1U, 0.0F}, {3U, 1U, 0.0F}, {4U, 1U, 0.0F}},
-            metal::exp2(1.4F),
+            record.spectra,
+            record.hotspot_gain,
             record.hotspot_radius,
-            metal::max(record.hotspot_radius * side / 3.0F, 1.0F),
-            metal::exp2(0.3F),
-            0.5F,
-            30.0F,
-            3.0F,
-            0.0F,
-            metal::exp2(-0.3F),
+            metal::max(record.hotspot_radius * side * record.hotspot_softness, 1.0F),
+            record.starburst_gain,
+            record.starburst_length,
+            record.starburst_density,
+            record.starburst_sharpness,
+            record.shimmer,
+            record.bar_gain,
             record.bar_length,
             record.bar_width * side,
-            packed_float2(0.0F, 1.0F),
-            metal::exp2(-3.3F),
+            packed_float2(record.bar_direction),
+            record.ring_gain,
             record.ring_radius,
             record.ring_width,
             metal::max(record.ring_width * side, 1.0F),
-            0.0F,
-            metal::exp2(-3.35F),
+            record.ring_magnification,
+            record.ghost_gain,
             record.ghost_radius * side,
-            0.6F,
-            -1.4F,
-            0.72F,
+            record.ghost_span.x,
+            record.ghost_span.y,
+            record.ghost_variation,
             record.ghost_softness,
             record.ghosts,
-            0.055F,
+            record.fringe,
             record.bar_falloff,
             record.ghost_spacing
         };
         const float4 primary = unpremultiply(at.linear(at.colors[0U]));
         const float4 ghost_tint = unpremultiply(at.linear(at.colors[1U]));
+        const Flare_colors colors{at.items<float4>()};
         const auto spectrum = [&](const Flare_ramp ramp, const float t) -> float4 {
-            const float share = metal::saturate(t);
-            const float3 coating = ramp.first == 0U   ? metal::mix(float3(1.0F, 0.96F, 0.88F), float3(1.0F, 0.72F, 0.38F), share)
-                                   : ramp.first == 1U ? metal::mix(float3(1.0F, 0.94F, 0.84F), float3(0.78F, 0.88F, 1.0F), share)
-                                   : ramp.first == 2U ? metal::mix(float3(0.58F, 0.86F, 1.0F), float3(0.14F, 0.42F, 1.0F), share)
-                                   : ramp.first == 3U ? float3(0.82F, 0.90F, 1.0F)
-                                   : share < 0.5F     ? metal::mix(float3(0.26F, 0.82F, 0.78F), float3(0.74F, 0.32F, 0.92F), 2.0F * share)
-                                                      : metal::mix(float3(0.74F, 0.32F, 0.92F), float3(1.0F, 0.58F, 0.22F), 2.0F * (share - 0.5F));
-            const float4 tint = ramp.first == 4U ? ghost_tint : primary;
-            return float4(coating * tint.rgb, tint.a);
+            const float4 tint = ramp.first == record.spectra.ghosts.first ? ghost_tint : primary;
+            const float4 light = ramp_sample(colors, ramp.first, ramp.count, ramp.offset, t);
+            return float4(light.rgb * tint.rgb, tint.a);
         };
         const float3 lit = flare_light(lens, float3(at.uv() * extent, side), spectrum).rgb * record.intensity;
         return at.shown(emitted(at.linear(at.color), lit));
