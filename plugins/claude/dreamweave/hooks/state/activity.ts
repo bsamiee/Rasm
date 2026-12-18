@@ -9,7 +9,7 @@ import { SecureRandom } from 'effect/crypto';
 type Label = (typeof LABELS)[number];
 type Line = readonly (string | { readonly text: string; readonly color: ThemeKey })[];
 type Mark = { readonly line: Line; readonly color: ThemeKey };
-type Outcome = Data.TaggedEnum<{ Captured: { readonly changes: Line }; Promoted: { readonly file: string }; Recalled: { readonly count: number }; Skipped: object }>;
+type Outcome = Data.TaggedEnum<{ Captured: { readonly changes: Line }; Recalled: { readonly count: number }; Skipped: object }>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,7 +20,6 @@ const LABELS = ['updating memory', 'dreaming'] as const;
 const Outcome = Data.taggedEnum<Outcome>();
 const markOf = Outcome.$match({
     Captured: ({ changes }): Mark => ({ line: ['memory ', ...changes], color: 'success' }),
-    Promoted: ({ file }): Mark => ({ line: [`rule promoted to ${file}`], color: 'merged' }),
     Recalled: ({ count }): Mark => ({ line: [`memory cued ${count}`], color: 'suggestion' }),
     Skipped: (): Mark => ({ line: ['memory unchanged'], color: 'inactive' }),
 });

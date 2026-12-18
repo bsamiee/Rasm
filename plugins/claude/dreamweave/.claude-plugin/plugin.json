@@ -1,11 +1,11 @@
 {
     "name": "dreamweave",
     "version": "0.2.3",
-    "description": "Claude Code auto-memory: silent capture, standing rules promoted into CLAUDE.md, consolidation, a MEMORY.md index generated with git history, and whole skill text after compaction",
+    "description": "Claude Code auto-memory: silent capture of traps and mistakes, consolidation, a MEMORY.md index generated with git history, and whole skill text after compaction",
     "author": { "name": "Bardia Samiee" },
     "engines": { "claude-code": ">=2.1.340" },
     "userConfig": {
-        "fork_enabled": { "type": "boolean", "title": "Auto-capture memories", "description": "Capture durable project memories and promote standing owner rules after turns via background fork", "default": true },
+        "fork_enabled": { "type": "boolean", "title": "Auto-capture memories", "description": "Capture traps and mistakes after turns via background fork", "default": true },
         "fork_model": { "type": "string", "title": "Capture writer model", "description": "Model used for Stage 2 structured memory writing ('session' inherits the active /model, or set any model alias or full ID)", "default": "session" },
         "fork_effort": { "type": "string", "title": "Judge fork effort", "description": "Effort for Stage 1 fork judge (session preserves prompt cache)", "options": ["session", "low", "medium", "high", "xhigh", "max"], "default": "session" },
         "fork_writer_effort": { "type": "string", "title": "Capture writer effort", "description": "Reasoning effort for Stage 2 memory writer", "options": ["session", "low", "medium", "high", "xhigh", "max"], "default": "medium" },

@@ -5,12 +5,12 @@ description: "Use when saving, editing, or consolidating Claude Code auto-memory
 
 # [DREAMWEAVE_MEMORY]
 
-Memory is background context a session weighs beside the prompt, never an instruction it must follow, so a standing owner rule goes to an instruction file and a memory holds what informs judgment. Memory writes run silently without asking the owner, and `scripts/index.py <memory-dir>` regenerates `MEMORY.md` from file descriptions without manual edits to `MEMORY.md`. Route work by scope before reading or editing files:
+Memory holds traps and mistakes a session would repeat without it. Memory writes run silently without asking the owner, and `scripts/index.py <memory-dir>` regenerates `MEMORY.md` from file descriptions without manual edits to `MEMORY.md`. Route work by scope before reading or editing files:
 - Creating 1 memory, creating N linked memories, or editing 1 memory -> follow `[01]` through `[07]` directly in this file
 - Auditing, merging, splitting, renaming, deleting, or consolidating the set -> Read `references/consolidate.md` first and again after compaction
 
 [REFERENCES]:
-- [01]-[CONSOLIDATE](references/consolidate.md): Auditing the memory set, merging, splitting, renaming, deleting, and promoting standing rules
+- [01]-[CONSOLIDATE](references/consolidate.md): Auditing the memory set, merging, splitting, renaming, and deleting
 
 [SCRIPTS]:
 - [01]-[INDEX](scripts/index.py): Validates memory files, regenerates `MEMORY.md`, commits changes, and reverts dream passes
@@ -31,34 +31,22 @@ Claude Code recalls auto-memory in index mode or selector mode, and every memory
 
 ## [02]-[ACCEPTANCE]
 
-Candidate facts pass 6 ordered gates, and the first failure decides disposition:
+A memory is kept only when it stops a future session from repeating a real failure:
+- Trap: a tool, compiler, package, or host behaved against its docs or against what an agent expected, seen in a run or read in its source, with the fix that worked
+- Mistake: an agent did something that broke work, with what broke and what to do instead
 
-| [INDEX] | [GATE]        | [CRITERION]                                                                   | [ON_FAIL]                       |
-| :-----: | :------------ | :---------------------------------------------------------------------------- | :------------------------------ |
-|  [01]   | Target-Repo   | Pertains to this workspace or repository                                      | Delete foreign-repo fact        |
-|  [02]   | Non-Derivable | Unavailable from 1 read of tracked files, loaded instructions, or lint config | Delete, keep traps defying docs |
-|  [03]   | Durable       | Useful across unrelated future tasks                                          | Task list, plan, or commit body |
-|  [04]   | Actionable    | States future action changed in 1 clause                                      | Delete                          |
-|  [05]   | Evidenced     | Grounded in durable owner words or a verified run or source trap              | Verify first, or delete         |
-|  [06]   | Home          | Belongs to no existing general or specific memory                             | Edit existing memory in place   |
+Everything else is deleted, and never saved:
+- Owner wishes, preferences, taste, product designs, plans, and decisions
+- Pointers to files, folders, runbooks, accounts, or people
+- Anything a tracked file, `CLAUDE.md`, `AGENTS.md`, a loaded skill, or a lint config already says
+- Status, progress, finished work, and what one run printed
+- Guesses nobody saw happen
+- Facts about another repository
 
-Gate rules and silent conflict resolution:
-- Clause splitting: statements with clauses taking different verdicts split into 1 line per clause before checking `[01]` through `[06]`
-- Foreign repos: paths, configs, symbols, and incidents from another repository fail `[01]`
-- Standing owner rules: a rule the owner states for all future work is promoted into an instruction file, never saved as a memory
-- Promotion: `memory_promote` adds the rule as 1 list item under the anchor line of a loaded instruction file and removes its memory; without the tool, 1 Edit adds that line
-- Promotion targets: `user_instruction` for a rule holding in every repository, `project_instruction` for a rule holding in this repository alone
-- Cross-repo traits: `user` traits without foreign-repo paths pass `[01]`
-- Derivable sources: tracked files, loaded `CLAUDE.md` and `AGENTS.md`, loaded skills, and lint configs fail `[02]`
-- Derivable exceptions: gitignored dependencies (`node_modules`, build caches) and runtime traps contradicting tracked docs pass `[02]`
-- Ephemeral rejection: status, progress, completed work, unapproved plans, single-run outputs, and rules drawn from 1 output fail `[03]`
-- Standing scope: task approval (`"LGTM"`, `"do X here"`) stays on that task and never ratifies a standing rule or a practice
-- Unverified claims: agent-invented architecture and unverified inference fail `[05]`
-- Expiry bounds: practices and decisions require `Allowed:` or `Holds until:` naming an observable code, tool, version, or date condition
-- Vacuous bounds: generic owner-change expiry wording fails `[05]`; an owner rule whose promotion was refused holds until it stands in its instruction file
-- Newer evidence: newer verified evidence replaces stale values in place without keeping obsolete text
-- Instruction precedence: loaded instruction files (`CLAUDE.md`, `AGENTS.md`, active skills) win contradictions until evidence updates them
-- Unresolved conflicts: mark both memories inline with `Conflict:` naming rival stem and evidence for consolidation without prompting the owner
+Before writing:
+- Search the memory folder and edit the memory that already covers the subject
+- Newer evidence replaces older text in place
+- Loaded instruction files win any contradiction with a memory
 
 ## [03]-[KINDS_AND_PROSE]
 
@@ -66,18 +54,14 @@ File kind follows what the knowledge is, and the lead line states what `descript
 
 | [INDEX] | [KIND]     | [TYPE]      | [LEAD_LINE]                 | [PARTS]                           |
 | :-----: | :--------- | :---------- | :-------------------------- | :-------------------------------- |
-|  [01]   | Practice   | `feedback`  | `<condition>: <imperative>` | Bounds, Why, How to apply, `Not:` |
-|  [02]   | Profile    | `user`      | Trait in scope owner gave   | Work it changes                   |
-|  [03]   | Decision   | `project`   | `<choice>` and its date     | Bounds, Why                       |
-|  [04]   | Fact sheet | `reference` | Answer most requests need   | Groups in work order              |
-|  [05]   | Pointer    | `reference` | Location and what it holds  | When to open it                   |
+|  [01]   | Mistake    | `feedback`  | `<condition>: <imperative>` | Bounds, Why, How to apply, `Not:` |
+|  [02]   | Trap       | `reference` | `<symptom>: <fix>`          | Bounds, cause, fix                |
 
 Frontmatter and metadata rules:
 - Required fields: `name` equal to file stem, single-line `description` up to 150 characters, and `metadata.type`, closing by line 30
-- Valid types: `metadata.type` holds `user`, `feedback`, `project`, or `reference`
+- Valid types: `metadata.type` holds `feedback` for a mistake and `reference` for a trap
 - Normalization: write `metadata.type` in place of top-level `type` and omit retired `triggers:` keys
 - Preserved keys: retain harness keys (`metadata.node_type`, `metadata.modified`, `metadata.originSessionId`) and unknown keys on every edit
-- Selector effect: `user` and `project` files restrict selector recall to matching scopes, while `feedback` practices match broader task requests
 
 Behavior-driving prose standards:
 - Standalone lead: opening line gives direct trigger-to-action (`<condition>: <imperative>`); a 1-line practice needing no detail is complete
@@ -141,8 +125,8 @@ Descriptions stay on 1 line of at most 150 characters with the situation inside 
 2. Situation: open with the verb, tool, or error text shared by all should-load prompts inside the first 90 characters
 3. Layer bound: generals name concern identifiers (never whole field); specifics name their subject and omit general identifiers
 4. Sibling bound: include the host, scope, or identifier absent from the nearest sibling's requests
-5. Practice form: format `feedback` and `user` lines as `<situation>: <imperative>; <concrete body answers>` for immediate action and body opens
-6. Concrete tail: close every kind with body answers in request words; ban opaque tails (`; signals`, `; the fix per case`, `; notes`) on all 5 kinds
+5. Practice form: format `feedback` lines as `<situation>: <imperative>; <concrete body answers>` for immediate action and body opens
+6. Concrete tail: close every kind with body answers in request words; ban opaque tails (`; signals`, `; the fix per case`, `; notes`) on every memory
 7. Strip noise: omit counts, history, keyword dumps, `"Owner runs <X>"` framing, and generic words (`work`, `status`, `notes`)
 
 Contrast examples showing concrete answers replacing opaque tails and owner framing:
@@ -158,7 +142,7 @@ Contrast examples showing concrete answers replacing opaque tails and owner fram
 Select the workflow matching the scope of changes:
 
 [CREATE_1]:
-1. Filter candidate facts through `[02]` acceptance gates, promoting a standing owner rule in place of saving it; stop when no fact passes
+1. Filter candidate facts through `[02]`; stop when no fact is a trap or a mistake
 2. Search `<memory-dir>` with `rg -il` for subject, tool, and error text, and list `<field>-*` stems; switch to `Edit 1` if an existing memory owns it
 3. Pick kind, `metadata.type`, and stem by `[03]` and `[04]`; write lead, bounds (`Allowed:` / `Holds until:`), body with marks, and inline links
 4. Draft `description` by `[05]`
@@ -176,7 +160,7 @@ Select the workflow matching the scope of changes:
 5. Switch to `Consolidate` when the file passes 4,096 bytes, serves disjoint request groups, or repeats facts shared with siblings lacking a general
 
 [CONSOLIDATE]:
-- Read `references/consolidate.md` for auditing, merging, splitting, renaming, deleting, and promoting standing rules across the memory set
+- Read `references/consolidate.md` for auditing, merging, splitting, renaming, and deleting across the memory set
 
 ## [07]-[INDEX]
 

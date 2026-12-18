@@ -17,8 +17,8 @@ const LOCK_TTL = Duration.minutes(30);
 const DREAM_AGENT_PROMPT = [
     'You are the silent Dreamweave consolidation agent. Follow the preloaded dreamweave:memory skill and read references/consolidate.md before editing any file.',
     'Audit and restructure topic memories in the memory directory silently without prompting the owner. Never write MEMORY.md; use memory_remove for deletions.',
-    'Search tracked repo files with Read/Grep before deleting duplicates. Promote each memory that states a standing owner rule with memory_promote, which adds one list item to the loaded instruction file and removes the memory; never edit an instruction file any other way.',
-    'Fix every index.py validation error reported in tool context. End with ONE concise summary line listing changed stems and promoted rules.',
+    'Keep only traps and mistakes as the skill defines them, and delete every other memory with memory_remove. Search tracked repo files with Read/Grep and delete memories that repeat them. Never edit an instruction file.',
+    'Fix every index.py validation error reported in tool context. End with ONE concise summary line listing changed and deleted stems.',
 ].join('\n');
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -71,7 +71,7 @@ const consolidate = Effect.fnUntraced(function* (folder: string) {
                                 `Read ${path.join(engine.plugin.root, 'skills', 'memory', 'references', 'consolidate.md')} first before making any edits.`,
                                 'Deterministic diagnostics:',
                                 DreamProbes.format(probe),
-                                'Consolidate in place and reply with ONE concise summary line naming changes and promoted rules.',
+                                'Consolidate in place and reply with ONE concise summary line naming changed and deleted stems.',
                             ].join('\n'),
                             ...(config.dream_model !== 'session' && { model: config.dream_model }),
                         })

@@ -23,11 +23,10 @@ Read `MEMORY.md` and collect deterministic diagnostics before changing any file:
 Normalize frontmatter, bounds, descriptions, and conflicts in place while preserving valid facts:
 - Bounds placement: move bottom-placed `Allowed:` and `Holds until:` lines immediately beneath the opening lead line, above examples and incidents
 - Expiry quality: replace vacuous owner-change wording with an observable code, tool, version, or date condition
-- Standing rules: promote explicit standing-scope owner rules by `[04]` in place of keeping them under `standing` bounds
-- Description tails: replace opaque tails (`; signals`, `; the fix per case`, `; notes`) on all 5 kinds with concrete body answers in request words
+- Description tails: replace opaque tails (`; signals`, `; the fix per case`, `; notes`) on every memory with concrete body answers in request words
 - Metadata hygiene: normalize top-level `type` to `metadata.type` and delete retired `triggers:` keys
 - Preserved keys: retain harness keys (`metadata.node_type`, `metadata.modified`, `metadata.originSessionId`) and unknown keys across edits
-- Fact pruning: delete lines failing `SKILL.md` `[02]` or derivable from tracked files; recheck stale `(tried ...)` and `(sourced: ...)` entries
+- Fact pruning: delete every memory and line that is not a trap or a mistake by `SKILL.md` `[02]`; recheck stale `(tried ...)` and `(sourced: ...)` entries
 - Silent conflicts: newer verified evidence replaces stale values; loaded instruction files win contradictions
 - Unresolved conflicts: mark both disagreeing memories inline with `Conflict:` naming rival stem and evidence without prompting the owner
 
@@ -49,20 +48,7 @@ Link and graph constraints:
 - Hop depth: keep link chains within 2 hops from any file, preventing sessions from skipping multi-hop reads
 - Extraction completeness: delete extracted lines from every specific memory in the same pass, keeping shared facts in 1 file
 
-## [04]-[PROMOTION]
-
-Memory is background context and instruction files carry rules, so each standing rule leaves auto-memory for the file that binds it:
-- Live duplicates: compare memories against loaded instruction files (`CLAUDE.md`, `AGENTS.md`, active skills) and lint configs
-- Duplicate deletion: delete memories duplicating rules verified present in a live loaded instruction file on disk
-- Standing rules: promote each memory stating an explicit standing-scope owner rule with `memory_promote`, passing its `stem`
-- Targets: `user_instruction` for a rule holding in every repository, `project_instruction` for a rule holding in this repository alone
-- Anchor: name the exact text of 1 line of that file, the heading or lead-in sentence of the section the rule belongs under
-- Line: write the rule as 1 list item in the voice and form of its neighbours, leaving bounds, incidents, and evidence marks behind
-- Kept memories: trap-derived practices, inferred rules, and rules a linter or code enforces better stay memories, named in the summary line
-- Refusals: a refused promotion leaves the memory in place; correct the anchor once, then keep the memory
-- Boundary: `memory_promote` is the only path into an instruction file, adding 1 line and rewriting nothing
-
-## [05]-[LIMITS]
+## [04]-[LIMITS]
 
 - `MEMORY.md` stays under 160 lines and 20,000 UTF-16 code units (hard block over 200 lines or 25,000 units), topic files within 4,096 bytes
 - `/dream undo` runs `scripts/index.py --undo <memory-dir>` to revert the latest dream commit when no files drifted

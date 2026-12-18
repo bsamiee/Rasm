@@ -5,7 +5,6 @@ import { Array, Effect, HashMap, Layer, Option, Predicate, Stream, Struct } from
 import { dreamPass } from '#/hooks/dream/pass';
 import { indexGuard } from '#/hooks/index-guard';
 import { memoryFork } from '#/hooks/memory-fork';
-import { promotion } from '#/hooks/promotion';
 import { promptRecall } from '#/hooks/prompt-recall';
 import { Activity } from '#/hooks/state/activity';
 import { Memories } from '#/hooks/state/memories';
@@ -24,7 +23,7 @@ function register(on: On, options?: PluginOptions) {
         {
             options,
             layer: Layer.mergeAll(Layer.effect(Memories, Memories.make).pipe(Layer.provideMerge(Layer.effect(Activity, Activity.make))), Layer.effect(Settings, Settings.make), Layer.effect(RecallIndex, RecallIndex.make)),
-            tools: { ...indexGuard.tools, ...promotion.tools },
+            tools: indexGuard.tools,
             commands: dreamPass.commands,
             render: {
                 state: Activity.pipe(Effect.map(Struct.get('stream')), Stream.unwrap),
