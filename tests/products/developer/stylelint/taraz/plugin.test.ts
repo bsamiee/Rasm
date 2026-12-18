@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import stylelint, { type Config } from 'stylelint';
+import stylelint from 'stylelint';
 import plugin from 'stylelint-taraz';
 import { describe, expect, it } from 'vitest';
 
@@ -9,11 +9,6 @@ const CUSTOM_PROPERTY = /--[a-z]+/v;
 const WORKSPACE_CONFIG = fileURLToPath(new URL('../../../../../.config/stylelint.config.ts', import.meta.url));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const rulesOf = async (code: string, config: Config) => {
-    const { results } = await stylelint.lint({ code, config });
-    return results.flatMap(({ warnings }) => warnings.map(({ rule }) => rule)).toSorted();
-};
 
 const inWorkspace = async (code: string, fix = false) => {
     const { code: output, results } = await stylelint.lint({ code, configFile: WORKSPACE_CONFIG, fix });
@@ -43,22 +38,22 @@ describe('stylelint plugin configuration', () => {
     });
 
     it.for([
-        { description: 'one report for each raw color', code: '@layer a { .card { --hex: #ffffff; --named: rebeccapurple; --oklch: oklch(50% 0.1 200deg); } }', rules: ['color-named', 'color-no-hex', 'taraz/no-raw-token-literals'] },
-        { description: 'one report for an invalid registration', code: '@property --gap { syntax: "<length> <percentage>"; inherits: false; initial-value: 0px; }', rules: ['syntax-string-no-invalid'] },
-        { description: 'colors in curly arguments, which native rules skip', code: '@function --pass(--arg) { result: var(--arg); } @layer a { .card { --fg: --pass({red}); --bg: --pass({#abc}); } }', rules: ['taraz/no-raw-token-literals', 'taraz/no-raw-token-literals'] },
-    ])('gives $description', async ({ code, rules }) => {
-        await expect(rulesOf(code, { extends: [plugin] })).resolves.toStrictEqual(rules);
+        { extended: [plugin], description: 'one report for each raw color', code: '@layer a { .card { --hex: #ffffff; --named: rebeccapurple; --oklch: oklch(50% 0.1 200deg); } }', rules: ['color-named', 'color-no-hex', 'taraz/no-raw-token-literals'] },
+        { extended: [plugin], description: 'one report for an invalid registration', code: '@property --gap { syntax: "<length> <percentage>"; inherits: false; initial-value: 0px; }', rules: ['syntax-string-no-invalid'] },
+        { extended: [plugin], description: 'reports for colors in curly arguments, which native rules skip', code: '@function --pass(--arg) { result: var(--arg); } @layer a { .card { --fg: --pass({red}); --bg: --pass({#abc}); } }', rules: ['taraz/no-raw-token-literals', 'taraz/no-raw-token-literals'] },
+        { extended: ['stylelint-config-standard', plugin], description: 'no report for valid custom functions', code: '@function --step(--n <number>, --pct <percentage>) returns <length> {\n    result: calc(var(--n) * 0.5rem);\n}\n\n@layer a {\n    .card {\n        padding: --step(2, 50%);\n    }\n}', rules: [] },
+        {
+            extended: ['stylelint-config-standard', plugin],
+            description: 'native reports for an invalid prelude and value',
+            code: '@function --tint(--base <color> --pct <percentage>) returns <color> {\n    result: var(--base);\n}\n\n@layer a {\n    .card {\n        width: bogus-value;\n    }\n}',
+            rules: ['at-rule-prelude-no-invalid', 'declaration-property-value-no-unknown'],
+        },
+    ])('gives $description', async ({ extended, code, rules }) => {
+        const { results } = await stylelint.lint({ code, config: { extends: extended } });
+
+        expect(results.flatMap(({ warnings }) => warnings.map(({ rule }) => rule)).toSorted()).toStrictEqual(rules);
     });
 
-    it.for([
-        { description: 'valid custom functions', code: '@function --step(--n <number>, --pct <percentage>) returns <length> {\n    result: calc(var(--n) * 0.5rem);\n}\n\n@layer a {\n    .card {\n        padding: --step(2, 50%);\n    }\n}', rules: [] },
-        { description: 'an invalid prelude and value', code: '@function --tint(--base <color> --pct <percentage>) returns <color> {\n    result: var(--base);\n}\n\n@layer a {\n    .card {\n        width: bogus-value;\n    }\n}', rules: ['at-rule-prelude-no-invalid', 'declaration-property-value-no-unknown'] },
-    ])('extends the syntax of native rules to $description', async ({ code, rules }) => {
-        await expect(rulesOf(code, { extends: ['stylelint-config-standard', plugin] })).resolves.toStrictEqual(rules);
-    });
-});
-
-describe('workspace Stylelint configuration', () => {
     it('counts style() queries as reads of a custom property', async () => {
         const { results } = await stylelint.lint({
             code: `@layer tokens { :root { --mode: compact; --tone: dark; --used: 2; --compact: 1; --ignored: 3; --unused: 1rem; } }
@@ -71,8 +66,16 @@ describe('workspace Stylelint configuration', () => {
 
         expect(results[0]?.warnings.map(({ rule, text }) => `${rule} ${String(CUSTOM_PROPERTY.exec(text)?.[0])}`).toSorted()).toStrictEqual(['--compact', '--ignored', '--unused'].map((name) => `projectwallace/no-unused-custom-properties ${name}`));
     });
+});
 
+describe('workspace Stylelint configuration', () => {
     it.for([
+        ['a shared container name', '@layer a { .card { container: card / inline-size; } .panel { display: grid; container: card / inline-size; }\n\n@container card (inline-size > 20rem) { .title { display: block; } } }'],
+        ['a name scoped to each anchor owner', '@layer a { .card { anchor-scope: --m; } .first { anchor-name: --m; } .second { position: relative; anchor-name: --m; } .tip { position: absolute; inset-block-start: anchor(end); position-anchor: --m; } }'],
+        ['conditional keyframes with a shared name', '@layer a { @keyframes reveal { 0% { opacity: 0; } 100% { opacity: 1; } }\n\n@media (prefers-reduced-motion: reduce) { @keyframes reveal { 0% { opacity: 1; } 100% { opacity: 1; } } } .panel { animation: reveal 300ms; } }'],
+        ['a registration without optional descriptors', "@property --progress { initial-value: 0; syntax: '<number>'; }\n\n@layer a { .progress { opacity: var(--progress); } }"],
+        ['a vendor-like substring in content', "@layer a { .warning::before { content: 'Build -release-candidate-4'; } }"],
+        ['selectors of falling specificity over independent properties', '@layer a { .theme .title { display: block; } .title { opacity: 1; } }'],
         ['a shorthand registration', '@property --progress <number>: 0;\n\n@layer a { .progress { opacity: var(--progress); } }'],
         ['an alpha adjustment on a color token', '@layer tokens { :root { --accent: oklch(60% 0.02 200deg); } }\n\n@layer a { .panel { background-color: alpha(from var(--accent) / 0.5); } }'],
         ['a dotted layer declared with nested blocks', '@layer widgets.parts;\n\n@layer widgets { @layer parts { .panel { display: block; } } }'],
@@ -98,6 +101,7 @@ describe('workspace Stylelint configuration', () => {
     });
 
     it.for([
+        ['a viewport unit that ignores browser bars', '@layer a { .sheet { min-block-size: 100vb; } }', 'defensive-css/require-dynamic-viewport-height'],
         ['an unused shorthand registration', '@property --unused <number>: 0;', 'projectwallace/no-unused-custom-properties'],
         ['one unused name in a registration list', "@property --used, --unused { initial-value: 0; syntax: '<number>'; }\n\n@layer a { .progress { opacity: var(--used); } }", 'projectwallace/no-unused-custom-properties'],
     ] as const)('reports %s', async ([, code, rule]) => {

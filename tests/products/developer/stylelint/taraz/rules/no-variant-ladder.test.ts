@@ -42,28 +42,38 @@ testRule('no-variant-ladder', {
     reject: {
         'linear progression evaluated from CSS math functions': {
             code: '«.item:nth-child(1) { inline-size: min(2em, 3em); }» .item:nth-child(2) { inline-size: calc(2 * 2em); } .item:nth-child(3) { inline-size: 6em; }',
-            messages: /sibling-index\(\)/v,
+            messages: /3 indexed rules assigning "inline-size" on "\.item:nth-child\(\*\)".*sibling-index\(\)/v,
             fixed: '.item:nth-child(1), .item:nth-child(2), .item:nth-child(3) { inline-size: calc(2em * sibling-index()); }',
         },
         'exact decimal arithmetic for linear opacity progression': {
             code: '«.item:nth-child(1) { opacity: 0.1; }» .item:nth-child(2) { opacity: 0.2; } .item:nth-child(3) { opacity: 0.3; }',
-            messages: /sibling-index\(\)/v,
+            messages: /3 indexed rules assigning "opacity" on "\.item:nth-child\(\*\)".*sibling-index\(\)/v,
             fixed: '.item:nth-child(1), .item:nth-child(2), .item:nth-child(3) { opacity: calc(0.1 * sibling-index()); }',
         },
         'reverse :nth-last-child progression using sibling-count()': {
             code: '«.item:nth-last-child(1) { order: 2; }» .item:nth-last-child(2) { order: 4; } .item:nth-last-child(3) { order: 6; }',
-            messages: /sibling-count\(\)/v,
+            messages: /3 indexed rules assigning "order" on "\.item:nth-last-child\(\*\)".*sibling-count\(\)/v,
             fixed: '.item:nth-last-child(1), .item:nth-last-child(2), .item:nth-last-child(3) { order: calc(2 * (sibling-count() - sibling-index() + 1)); }',
         },
         'linear transition-delay progression with nonzero offset': {
             code: '«.item:nth-child(1) { transition-delay: 0ms; }» .item:nth-child(2) { transition-delay: 50ms; } .item:nth-child(3) { transition-delay: 100ms; }',
-            messages: /sibling-index\(\)/v,
+            messages: /3 indexed rules assigning "transition-delay" on "\.item:nth-child\(\*\)".*sibling-index\(\)/v,
             fixed: '.item:nth-child(1), .item:nth-child(2), .item:nth-child(3) { transition-delay: calc(0.05s * sibling-index() - 0.05s); }',
         },
-        'sparse linear progression retaining matched indices': { code: '«.item:nth-child(1) { order: 2; }» .item:nth-child(3) { order: 6; } .item:nth-child(7) { order: 14; }', messages: /sibling-index\(\)/v, fixed: '.item:nth-child(1), .item:nth-child(3), .item:nth-child(7) { order: calc(2 * sibling-index()); }' },
-        'nonlinear progression on pseudo-element selectors without autofixing': { code: '«.item:nth-child(1)::before { opacity: 0.2; }» .item:nth-child(2)::before { opacity: 0.5; } .item:nth-child(3)::before { opacity: 0.9; }', messages: /custom property/v },
-        'indexed parent selectors targeting descendants without autofixing': { code: '«.item:nth-child(1) .label { order: 1; }» .item:nth-child(2) .label { order: 2; } .item:nth-child(3) .label { order: 3; }', messages: /custom property/v },
+        'sparse linear progression retaining matched indices': {
+            code: '«.item:nth-child(1) { order: 2; }» .item:nth-child(3) { order: 6; } .item:nth-child(7) { order: 14; }',
+            messages: /3 indexed rules assigning "order" on "\.item:nth-child\(\*\)".*sibling-index\(\)/v,
+            fixed: '.item:nth-child(1), .item:nth-child(3), .item:nth-child(7) { order: calc(2 * sibling-index()); }',
+        },
+        'nonlinear progression on pseudo-element selectors without autofixing': {
+            code: '«.item:nth-child(1)::before { opacity: 0.2; }» .item:nth-child(2)::before { opacity: 0.5; } .item:nth-child(3)::before { opacity: 0.9; }',
+            messages: /3 indexed rules assigning "opacity" on "\.item:nth-child\(\*\)::before".*custom property/v,
+        },
+        'indexed parent selectors targeting descendants without autofixing': { code: '«.item:nth-child(1) .label { order: 1; }» .item:nth-child(2) .label { order: 2; } .item:nth-child(3) .label { order: 3; }', messages: /3 indexed rules assigning "order" on "\.item:nth-child\(\*\) \.label".*custom property/v },
     },
 });
 
-testRule('no-variant-ladder', { setting: [true, { includeNthOfType: true }], reject: { ':nth-of-type ladder when includeNthOfType is enabled': { code: '«li:nth-of-type(1) { z-index: 1; }» li:nth-of-type(2) { z-index: 2; } li:nth-of-type(3) { z-index: 3; }', messages: /"li:nth-of-type\(\*\)"/v } } });
+testRule('no-variant-ladder', {
+    setting: [true, { includeNthOfType: true }],
+    reject: { ':nth-of-type ladder when includeNthOfType is enabled': { code: '«li:nth-of-type(1) { z-index: 1; }» li:nth-of-type(2) { z-index: 2; } li:nth-of-type(3) { z-index: 3; }', messages: /3 indexed rules assigning "z-index" on "li:nth-of-type\(\*\)"/v } },
+});

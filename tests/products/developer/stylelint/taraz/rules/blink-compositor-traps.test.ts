@@ -36,8 +36,11 @@ testRule('blink-compositor-traps', {
 });
 
 testRule('blink-compositor-traps', {
-    setting: [true, { nestedBackdropFilter: false, unboundedFieldSizing: false, startingStyleDiscrete: false, scrollStateWithoutContainer: false }],
-    accept: { 'all traps disabled by options': '.panel { opacity: 0.5; .chip { backdrop-filter: blur(4px); } } input { field-sizing: content; } .d { transition: display 200ms; @starting-style { opacity: 0; } } @container scroll-state(stuck: top) { .b { opacity: 1; } }' },
+    setting: [true, { nestedBackdropFilter: false, shadowRootAtProperty: false, unboundedFieldSizing: false, startingStyleDiscrete: false, scrollStateWithoutContainer: false }],
+    accept: {
+        'all traps disabled by options':
+            '.panel { opacity: 0.5; .chip { backdrop-filter: blur(4px); } } input { field-sizing: content; } .d { transition: display 200ms; @starting-style { opacity: 0; } } @container scroll-state(stuck: top) { .b { opacity: 1; } } :host { display: block; } @property --tone { syntax: "<color>"; inherits: false; initial-value: black; }',
+    },
 });
 
 testRule('blink-compositor-traps', { setting: [true, { allowSharedSheets: [String.raw`/shared\.css$/`] }], file: '/repo/shared.css', accept: { 'shadow @property in sheet matched by allowSharedSheets': ':host { display: block; } @property --tone { syntax: "<color>"; inherits: false; initial-value: black; }' } });

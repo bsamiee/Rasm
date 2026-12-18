@@ -20,7 +20,7 @@ testRule('no-logical-physical-translate', {
         'explicit inherit keeping inherited directional sign': ':root:dir(rtl) { --dir: -1; } .tip { --dir: inherit; inset-inline-start: 50%; translate: calc(var(--dir) * -50%) 0; }',
     },
     reject: {
-        'responsive :dir(rtl) override leaving the base media range unguarded': { code: '.tip { inset-inline-start: 50%; translate: «-50%» 0; } @media (width < 700px) { .tip:dir(rtl) { translate: 50% 0; } }' },
+        'responsive :dir(rtl) override leaving the base media range unguarded': { code: '.tip { inset-inline-start: 50%; translate: «-50%» 0; } @media (width < 700px) { .tip:dir(rtl) { translate: 50% 0; } }', messages: /Rule "\.tip" pairs .* translation "-50%"/v },
         'directional property set only on an unrelated selector': { code: '.other:dir(rtl) { --dir: -1; } .tip { inset-inline-start: 50%; translate: «calc(var(--dir, 1) * -50%)» 0; }' },
         'local numeric value shadowing inherited directional sign': { code: ':root:dir(rtl) { --dir: -1; } .tip { --dir: 1; inset-inline-start: 50%; translate: «calc(var(--dir) * -50%)» 0; }' },
         'local calc() value shadowing inherited directional sign': { code: ':root:dir(rtl) { --dir: -1; } .tip { --dir: calc(2 - 1); inset-inline-start: 50%; translate: «calc(var(--dir) * -50%)» 0; }' },

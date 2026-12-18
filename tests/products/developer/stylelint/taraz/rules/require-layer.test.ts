@@ -11,9 +11,9 @@ testRule('require-layer', {
         'top-level @property registration outside @layer': '@property --scale { syntax: "<number>"; inherits: false; initial-value: 1; }',
     },
     reject: {
-        'unlayered top-level rule': { code: '«:host { display: block; }»', messages: /named @layer/v },
-        'rule inside an anonymous @layer': { code: '@layer { «.card { display: block; }» }', messages: /named @layer/v },
-        'rule inside top-level @media outside @layer': { code: '@media (width >= 40rem) { «.card { display: block; }» }', messages: /named @layer/v },
+        'unlayered top-level rule': { code: '«:host { display: block; }»', messages: /rule ":host" to be nested inside a named @layer/v },
+        'rule inside an anonymous @layer': { code: '@layer { «.card { display: block; }» }', messages: /rule "\.card" to be nested inside a named @layer/v },
+        'rule inside top-level @media outside @layer': { code: '@media (width >= 40rem) { «.card { display: block; }» }', messages: /rule "\.card" to be nested inside a named @layer/v },
     },
 });
 

@@ -13,6 +13,7 @@ testRule('no-duplicate-rule-bodies', {
         'vendor pseudo-elements that invalidate a shared selector list': 'input::-webkit-slider-thumb { margin-inline: 0; } input::-moz-range-thumb { margin-inline: 0; }',
         'selectors differing in :has() support': '.card { opacity: 1; } .banner:has(img) { opacity: 1; }',
         'selectors differing in :not() argument list support': '.card:not(.compact) { opacity: 1; } .banner:not(.wide, .compact) { opacity: 1; }',
+        'selectors differing in a :not() pseudo-class and argument list': '.card:not(:checked) { opacity: 1; } .banner:not(.wide, .compact) { opacity: 1; }',
         'invalid property hack alongside standard property': '.card { *color: currentcolor; } .banner { color: currentcolor; }',
         'prefix rule followed by direct revert-rule': '.card { color: currentcolor; } .banner { color: currentcolor; color: revert-rule; }',
         'prefix rule followed by escaped revert-rule in fallback': String.raw`.card { color: currentcolor; } .banner { color: currentcolor; all: var(--rollback, revert\2d rule); }`,

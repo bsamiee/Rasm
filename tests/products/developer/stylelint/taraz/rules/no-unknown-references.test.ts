@@ -85,6 +85,7 @@ testRule('no-unknown-references', {
         'omitted required argument rejected even when body has a var() fallback': { code: '@function --step(--n <number>) { result: var(--n, 2); } .a { z-index: «--step()»; }', messages: /"--step\(\)" expects 1 argument\(s\), received 0/v },
         'too many arguments for function with optional parameter': { code: '@function --pad(--a <length>, --b <length>: 0px) { result: var(--a); } .a { padding: «--pad(1px, 2px, 3px)»; }', messages: /"--pad\(\)" expects 1\.\.2 argument\(s\), received 3/v },
         'earlier default parameter does not satisfy a later required parameter': { code: '@function --f(--first: 0, --required) { result: var(--required); } .a { padding: «--f(1)»; }', messages: /"--f\(\)" expects 2 argument\(s\), received 1/v },
+        'argument count no overload takes': { code: '@function --step(--n) { result: var(--n); } @media (width > 0px) { @function --step(--n, --m) { result: var(--n); } } .a { z-index: «--step()»; }', messages: /"--step\(\)" expects 1 or 2 argument\(s\), received 0/v },
         'malformed argument mixing tokens with a curly block': { code: '@function --step(--n) { result: var(--n); } .a { padding: «--step(1px { 2px })»; }', messages: /"--step\(\)" has malformed arguments/v },
     },
 });
@@ -100,6 +101,7 @@ testRule('no-unknown-references', {
     },
     reject: {
         'parameter default mismatching its declared type': { code: '@function --paint(«--ink <color>: 1px») returns <length> { result: var(--ink); } .a { padding: --paint(red); }', messages: /Default for "--ink" in "--paint\(\)" does not match "<color>"/v },
+        'argument matching no conditional overload': { code: '@function --adapt(--arg <length>) { result: var(--arg); } @media (width > 0px) { @function --adapt(--arg <color>) { result: var(--arg); } } .a { transition-duration: «--adapt(2s)»; }', messages: /"--adapt\(\)" match none of its declared signatures/v },
         'extra tokens after an otherwise valid typed argument': {
             code: `@function --paint(--ink <color>) returns <color> { result: var(--ink); }
 .a { color: --paint(«red blue»); }`,
@@ -109,30 +111,22 @@ testRule('no-unknown-references', {
     },
 });
 
-describe('taraz/no-unknown-references referenceFiles', () => {
+describe('taraz/no-unknown-references beside reference files', () => {
     it('checks a signature once when its own sheet is listed as a reference file', async () => {
-        using scratch = mkdtempDisposableSync(join(tmpdir(), 'stylelint-ref-'));
+        using scratch = mkdtempDisposableSync(join(tmpdir(), 'stylelint-own-reference-'));
         const sheet = join(scratch.path, 'function.css');
         writeFileSync(sheet, '@function --step(--length <length>) { result: var(--length); } .a { width: --step(red); }', 'utf-8');
+        const { results } = await stylelint.lint({ files: [sheet], config: { plugins: [...plugin.plugins], referenceFiles: [sheet], rules: { 'taraz/no-unknown-references': true } } });
 
-        const result = await stylelint.lint({ files: [sheet], config: { plugins: [...plugin.plugins], referenceFiles: [sheet], rules: { 'taraz/no-unknown-references': true } } });
-
-        const warnings = result.results.flatMap(({ warnings: entries }) => entries);
-
-        expect(warnings.map(({ rule }) => rule)).toStrictEqual(['taraz/no-unknown-references']);
-        expect(warnings[0]?.text).toMatch(/Argument "--length" in "--step\(\)" does not match "<length>"/v);
+        expect(results.flatMap(({ warnings }) => warnings.map(({ text }) => text))).toStrictEqual([expect.stringContaining('Argument "--length" in "--step()" does not match "<length>"')]);
     });
 
     it('detects custom media cycles across reference files without assuming cascade order', async () => {
-        using scratch = mkdtempDisposableSync(join(tmpdir(), 'stylelint-ref-cycle-'));
+        using scratch = mkdtempDisposableSync(join(tmpdir(), 'stylelint-media-cycle-'));
         const reference = join(scratch.path, 'media.css');
         writeFileSync(reference, '@custom-media --b (--a); @custom-media --c (--d); @custom-media --d (--c);', 'utf-8');
+        const { results } = await stylelint.lint({ code: '@custom-media --a (--b); @custom-media --c true;', config: { plugins: [...plugin.plugins], referenceFiles: [reference], rules: { 'taraz/no-unknown-references': true } } });
 
-        const result = await stylelint.lint({ code: '@custom-media --a (--b); @custom-media --c true;', config: { plugins: [...plugin.plugins], referenceFiles: [reference], rules: { 'taraz/no-unknown-references': true } } });
-
-        const warnings = result.results.flatMap(({ warnings: entries }) => entries);
-
-        expect(warnings.map(({ rule }) => rule)).toStrictEqual(['taraz/no-unknown-references']);
-        expect(warnings[0]?.text).toMatch(/"--a".*circular/v);
+        expect(results.flatMap(({ warnings }) => warnings.map(({ text }) => text))).toStrictEqual([expect.stringMatching(/"--a".*circular/v)]);
     });
 });

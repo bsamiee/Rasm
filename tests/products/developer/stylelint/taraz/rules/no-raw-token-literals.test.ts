@@ -5,7 +5,7 @@ import { testRule } from '#/test-rule';
 testRule('no-raw-token-literals', {
     setting: [true, { types: ['string'] }],
     accept: { 'var() reference without a string fallback': '@layer components { .label { --title: var(--title-token); } }' },
-    reject: { 'quoted string fallback inside var()': { code: '@layer components { .label { --title: var(--title-token, «"Unavailable"»); } }' } },
+    reject: { 'quoted string fallback inside var()': { code: '@layer components { .label { --title: var(--title-token, «"Unavailable"»); } }', messages: /""Unavailable"" in custom property "--title"/v } },
 });
 
 testRule('no-raw-token-literals', {
@@ -20,7 +20,7 @@ testRule('no-raw-token-literals', {
         '@property initial-value registration': '@property --accent { syntax: "<color>"; inherits: false; initial-value: oklch(50% 0.1 200deg); }',
     },
     reject: {
-        'raw oklch outside @layer tokens': { code: '@layer components { .card { --accent: «oklch(67.75% 0.1815 288.2deg)»; } }' },
+        'raw oklch outside @layer tokens': { code: '@layer components { .card { --accent: «oklch(67.75% 0.1815 288.2deg)»; } }', messages: /"oklch\(67\.75% 0\.1815 288\.2deg\)" in custom property "--accent"/v },
         'nested @layer tokens inside a non-token layer': { code: '@layer components { @layer tokens { .card { --accent: «oklch(50% 0.1 200deg)»; } } }' },
         'raw cubic-bezier outside @layer tokens': { code: '@layer components { .card { --ease: «cubic-bezier(0.2, 0, 0, 1)»; } }' },
         'raw hex inside color-mix()': { code: '@layer components { .card { --tint: color-mix(in oklab, «#ffffff» 50%, transparent); } }' },
@@ -42,6 +42,6 @@ testRule('no-raw-token-literals', {
     accept: { 'hex delegated to color-no-hex': '@layer components { .card { --tint: #ffffff; } }', 'named color delegated to color-named': '@layer components { .card { --tint: rebeccapurple; } }', 'environment name matching a color keyword': '.card { --tint: env(red, var(--accent)); }' },
 });
 
-testRule('no-raw-token-literals', { reject: { 'hex and named colors when native color rules are off': { code: '.card{--fg:«#abc»;--bg:«red»;}' } } });
+testRule('no-raw-token-literals', { reject: { 'hex and named colors when native color rules are off': { code: '.card{--fg:«#abc»;--bg:«red»;}', messages: [/"#abc" in custom property "--fg"/v, /"red" in custom property "--bg"/v] } } });
 
 testRule('no-raw-token-literals', { rules: { 'color-no-hex': true, 'color-named': 'never' }, reject: { 'escaped named color missed by native color-named': { code: String.raw`.card{--fg:«r\65 d»;--bg:#abc;}` } } });
