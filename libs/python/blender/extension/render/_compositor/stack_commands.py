@@ -15,7 +15,7 @@ from rasm.records import accumulated, Fault, joined, Outcome, Reason, typed
 
 from ...commands.operators import Answer, Call, Done, Empty, Unchanged
 from ...data._ids.images import loaded, Tag
-from ...data._ids.ownership import Mark, retained, tracked
+from ...data._ids.ownership import Mark, released, retained, tracked
 from ...data._lifecycle.identity import Key
 from ...data._lifecycle.reports import Refusal
 from ...data._rna.descriptors import converted_value, written
@@ -84,14 +84,17 @@ def duplicate_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[A
 
 
 def remove_stack(stacking: LayerStackService, call: Call[Empty]) -> Outcome[Answer]:
-    """Remove stack and its effect entry."""
+    """Remove the stack's scene effect and release its group when no other user holds it."""
 
-    def remove(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Done:
-        bpy.data.node_groups.remove(tree, do_unlink=True)
-        scene.compositor_effects.remove(entry)
-        return Done()
+    def remove(scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, tree: bpy.types.NodeTree) -> Outcome[Done]:
+        return (
+            catch(scene.compositor_effects.remove, exception=RuntimeError)(entry)
+            .map_error(partial(Fault.of, Refusal.REFUSED, tree.name))
+            .bind(lambda _: released((tree,) if tree.users == int(tree.use_fake_user) else ()))
+            .map(lambda _: Done())
+        )
 
-    return rooted(bpy.types.Scene, call.context).bind(lambda scene: stacking.head(scene).map(lambda held: remove(scene, *held)))
+    return rooted(bpy.types.Scene, call.context).bind(lambda scene: stacking.head(scene).bind(lambda held: remove(scene, *held)))
 
 
 def switch_stack(stacking: LayerStackService, call: Call[Switched]) -> Outcome[Answer]:

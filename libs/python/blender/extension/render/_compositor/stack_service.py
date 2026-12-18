@@ -21,7 +21,7 @@ from ...data._ids.ownership import retained
 from ...data._ids.store import IdName
 from ...data._lifecycle.identity import Identity, Key
 from ...data._rna.descriptors import Value, written
-from ...data._rna.paths import rooted, subclass
+from ...data._rna.paths import root_in, rooted, subclass
 from ...data._rna.snapshots import assigned, Snapshot
 from ...nodes import functions
 from ...nodes._addressing import owned
@@ -478,7 +478,7 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
     # --- [STACKS]
 
     def switched(self, scene: bpy.types.Scene, tree: bpy.types.NodeTree, context: bpy.types.Context) -> Outcome[None]:
-        """Places a scene-owned stack in the head entry, copying foreign trees with their native contents."""
+        """Places a scene-owned stack in the head entry and keeps the screen's selection within its layers."""
         with ExitStack() as rollback:
 
             def copied() -> Outcome[bpy.types.CompositorNodeTree]:
@@ -489,6 +489,10 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                     entry, prior = held
                     return written(entry, ("node_group",), group).map(lambda _: rollback.callback(setattr, entry, "node_group", prior)).bind(lambda _: relocated(scene, entry, 0)).map(lambda _: None)
 
+                def selected(view: StackView) -> Outcome[None]:
+                    last = max(0, len(self.layer_rows.struct(group).layers) - 1)
+                    return written(view, ("active",), last).map(lambda _: None) if view.active > last else Ok(None)
+
                 return (
                     self
                     .head(scene)
@@ -496,15 +500,18 @@ class LayerStackService(msgspec.Struct, frozen=True, kw_only=True):
                     .map(replaced)
                     .default_with(lambda: added_entry(rollback, scene, group, name=Some(TITLE), at=Some(0)).map(lambda _: None))
                     .bind(lambda _: self.reconciled(scene, group, context))
-                    .map(lambda _: None)
+                    .bind(lambda _: root_in(bpy.types.Screen, context).map(self.view.struct).map(selected).default_value(Ok(None)))
                 )
 
             return retained((Ok(tree) if OWNERSHIP.marked(self.identity, tree).bind(lambda mark: mark.of) == Some(scene) else copied()).bind(placed), rollback)
 
     def made(self, scene: bpy.types.Scene, context: bpy.types.Context) -> Outcome[bpy.types.CompositorNodeTree]:
         """Creates an empty stack and places it in the head entry."""
-        return OWNERSHIP.made(self.identity, partial(new_group, bpy.types.CompositorNodeTree, TITLE), of=Some(scene)).bind(
-            lambda group: self.store.write(group, {}).bind(lambda _: self.switched(scene, group, context)).map(lambda _: group)
+        return OWNERSHIP.made(
+            self.identity,
+            partial(new_group, bpy.types.CompositorNodeTree, TITLE),
+            filled=lambda group: self.store.write(group, {}).bind(lambda _: self.switched(scene, group, context)).map(lambda _: group),
+            of=Some(scene),
         )
 
 

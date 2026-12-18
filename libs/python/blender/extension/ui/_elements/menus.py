@@ -93,8 +93,8 @@ class Menu(msgspec.Struct, frozen=True, kw_only=True):
             case Dropdown(entries=rows, order=order, search=search):
                 submenus: tuple[Menu, ...] = ()
                 drawing = partial(_ordered, identity, rows, order)
-            case Submenus(entries=entries) if len(dict.fromkeys(group for group, _ in entries)) < 2:
-                return msgspec.structs.replace(self, body=Dropdown(entries=tuple(row for _, row in entries), search=True)).acquisitions(identity)
+            case Submenus(entries=entries, search=search) if len(dict.fromkeys(group for group, _ in entries)) < 2:
+                return msgspec.structs.replace(self, body=Dropdown(entries=tuple(row for _, row in entries), search=search)).acquisitions(identity)
             case Submenus(entries=entries, search=search):
                 submenus = tuple(
                     Menu(
