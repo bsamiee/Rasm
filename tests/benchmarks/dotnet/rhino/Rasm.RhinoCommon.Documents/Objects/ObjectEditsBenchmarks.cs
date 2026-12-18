@@ -23,14 +23,18 @@ public class ObjectEditsBenchmarks {
     private int _layerA;
     private int _layerB;
     private Seq<Guid> _ids;
-    private ImmutableArray<Point3d> _baseStarts;
+    private Seq<(Guid Id, Line Baseline)> _edited;
+    private Option<(Guid Id, Line Baseline)> _untouched;
     private IO<Committed<Seq<Guid>>>? _forward;
     private IO<Committed<Seq<Guid>>>? _backward;
     private Committed<Seq<Guid>>? _last;
     private bool _toBackward;
 
-    [Params(512, 2_048, 8_192)]
+    [Params(1_000, 4_000, 16_000, 64_000)]
     public int Objects { get; init; }
+
+    [Params(10, 1_000)]
+    public int Edits { get; init; }
 
     [ParamsAllValues]
     public ObjectCommitKind Kind { get; init; }
@@ -40,19 +44,25 @@ public class ObjectEditsBenchmarks {
         RhinoDoc document = RhinoBenchHost.OpenHeadlessDocument();
         _document = document;
         try {
-            (_layerA, _layerB, _ids, _baseStarts) = RhinoBenchHost.OnMainThread(() => {
+            (_layerA, _layerB, _edited, _untouched) = RhinoBenchHost.OnMainThread(() => {
+                document.UndoRecordingEnabled = false;
                 int first = document.Layers.Add("BatchA", Color.SteelBlue);
                 int second = document.Layers.Add("BatchB", Color.DarkOrange);
+                DigestValidator.Require(nameof(Commit), first >= 0 && second >= 0);
                 using ObjectAttributes attributes = new() { LayerIndex = first };
-                ImmutableArray<(Guid Id, Point3d Start)> placed = new DeterministicLcg(381u).Generate(Objects, (rng, index) => {
+                ImmutableArray<(Guid Id, Line Baseline)> placed = new DeterministicLcg(381u).Generate(Objects, (rng, index) => {
                     (Point3d start, DeterministicLcg next) = rng.NextPoint(50d);
-                    Guid id = document.Objects.AddLine(start, start + new Vector3d(2d + index % 5, 1d, 0d), attributes);
+                    Line line = new(start, start + new Vector3d(2d + index % 5, 1d, 0d));
+                    Guid id = document.Objects.AddLine(line, attributes);
                     DigestValidator.Require(nameof(Commit), id != Guid.Empty);
-                    return ((id, start), next);
+                    return ((id, line), next);
                 }).Items;
-                ImmutableArray<Point3d> starts = [.. placed.Select(static row => row.Start)];
-                return (first, second, toSeq(placed.Select(static row => row.Id)).Strict(), starts);
+                document.UndoRecordingEnabled = true;
+                int stride = Objects / Edits;
+                return (first, second, toSeq(Enumerable.Range(0, Edits).Select(index => placed[index * stride])).Strict(),
+                    stride > 1 ? Some(placed[1]) : None);
             });
+            _ids = _edited.Map(static row => row.Id).Strict();
             ObjectTarget target = new ObjectTarget.Ids(_ids);
             Transform shiftForward = Transform.Translation(Vector3d.YAxis);
             Transform shiftBackward = Transform.Translation(-Vector3d.YAxis);
@@ -94,16 +104,19 @@ public class ObjectEditsBenchmarks {
     public void Cleanup() {
         RhinoDoc document = DigestValidator.Required(_document);
         Committed<Seq<Guid>> committed = DigestValidator.Required(_last);
-        (Vector3d shift, int layer) = _toBackward ? (Vector3d.YAxis, _layerB) : (Vector3d.Zero, _layerA);
-        DigestValidator.Require(nameof(Commit), committed.Recording is Recording.Own && committed.Value.Count == Objects && committed.Value == _ids
-            && RhinoBenchHost.OnMainThread(() => Kind switch {
-                ObjectCommitKind.TransformCurves => _ids.Index().All(row =>
-                    document.Objects.FindId(row.Item) is CurveObject curve
-                    && curve.CurveGeometry.PointAtStart.DistanceTo(_baseStarts[row.Index] + shift) <= 1e-9d),
-                ObjectCommitKind.AssignLayers => _ids.All(id =>
-                    document.Objects.FindId(id) is { } found && found.Attributes.LayerIndex == layer),
-            }));
+        Vector3d shift = _toBackward && Kind is ObjectCommitKind.TransformCurves ? Vector3d.YAxis : Vector3d.Zero;
+        int layer = _toBackward && Kind is ObjectCommitKind.AssignLayers ? _layerB : _layerA;
+        DigestValidator.Require(nameof(Commit), committed.Recording is Recording.Own && committed.Value == _ids
+            && RhinoBenchHost.OnMainThread(() => _edited.ForAll(row => Matches(row, shift, layer))
+                && _untouched.ForAll(row => Matches(row, Vector3d.Zero, _layerA))));
         _ = RhinoBenchHost.Run(UndoRecords.Purge(document, new UndoPurge.Records { PurgeDeletedObjects = true }));
+
+        bool Matches((Guid Id, Line Baseline) row, Vector3d offset, int expectedLayer)
+            => document.Objects.FindId(row.Id) is CurveObject curve
+            && curve.Attributes.LayerIndex == expectedLayer
+            && curve.CurveGeometry is { } geometry
+            && geometry.PointAtStart.DistanceTo(row.Baseline.From + offset) <= 1e-9d
+            && geometry.PointAtEnd.DistanceTo(row.Baseline.To + offset) <= 1e-9d;
     }
 
     [GlobalCleanup]
