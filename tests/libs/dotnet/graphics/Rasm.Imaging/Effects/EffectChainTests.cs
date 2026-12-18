@@ -526,12 +526,15 @@ public sealed class EffectChainTests(Fixtures fixtures) {
             ImagingReason.Missing);
 
     [Fact]
-    public void AStoredColorReopensAsTheSameLightWhicheverSpaceItWasPickedIn() {
+    public void ABloomReopensWithItsOriginalThresholdAndLight() {
         Unicolour picked = new(new Configuration(RgbConfiguration.DisplayP3), ColourSpace.Rgb, 1d, 0d, 0d);
-        string saved = JsonSerializer.Serialize(EffectChain.Validated([EffectSamples.Entry(LightLeak.Default with { Color = picked })]).ThrowIfFail(), EffectCatalog.Standard.Info);
+        Bloom bloom = Bloom.Default with { Threshold = Some(0.75f), Tint = picked };
+        string saved = JsonSerializer.Serialize(EffectChain.Validated([EffectSamples.Entry(bloom)]).ThrowIfFail(), EffectCatalog.Standard.Info);
         EffectChain reopened = Assert.IsType<EffectChain>(JsonSerializer.Deserialize(saved, EffectCatalog.Standard.Info));
 
-        Assert.Equal(picked.Xyz.Triplet.ToArray(), Assert.IsType<Effect<LightLeak>>(Assert.Single(reopened.Effects)).State.Color.Xyz.Triplet.ToArray(),
+        Bloom actual = Assert.IsType<Effect<Bloom>>(Assert.Single(reopened.Effects)).State;
+        Assert.Equal(bloom.Threshold, actual.Threshold);
+        Assert.Equal(picked.Xyz.Triplet.ToArray(), actual.Tint.Xyz.Triplet.ToArray(),
             static (expected, actual) => double.Abs(expected - actual) < 1e-9d);
     }
 }

@@ -175,7 +175,7 @@ public static class DictionaryCodec {
     private static void Cased(JsonTypeInfo info) {
         Seq<Type> cases = info is { Kind: JsonTypeInfoKind.Object, Type.IsAbstract: true, PolymorphismOptions: null }
             ? toSeq(info.Type.GetNestedTypes(BindingFlags.Public | BindingFlags.NonPublic))
-                .Filter(nested => nested.IsSealed && nested.GetGenericArguments().Length == info.Type.GenericTypeArguments.Length)
+                .Filter(nested => nested is { IsClass: true, IsSealed: true } && nested.GetGenericArguments().Length == info.Type.GenericTypeArguments.Length)
                 .Map(nested => nested.IsGenericTypeDefinition ? nested.MakeGenericType(info.Type.GenericTypeArguments) : nested)
                 .Filter(nested => nested.IsAssignableTo(info.Type))
                 .Strict()
