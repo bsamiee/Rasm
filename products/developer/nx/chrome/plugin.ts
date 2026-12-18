@@ -29,9 +29,10 @@ const plugin = Plugin({
         const { workspaceRoot, options, isProject, readJson, readProjectName, targetName } = context;
         const mediaSuites = yield* context.glob([options.mediaGlob]).pipe(
             Effect.map(([files = []]) =>
-                Array.dedupe(files.flatMap((file) => Option.toArray(Array.findFirst(NxWorkspace.ancestorsOrSelf(posix.dirname(file)), isProject)))).flatMap((root) =>
-                    Option.toArray(readJson(posix.join(root, 'package.json'), PackageSummary)).map((summary) => ({ root, projectName: readProjectName(root), names: NxWorkspace.Dependencies.names(summary) })),
-                ),
+                Array.dedupe(files.flatMap((file) => Option.toArray(Array.findFirst(NxWorkspace.ancestorsOrSelf(posix.dirname(file)), isProject)))).map((root) => {
+                    const file = posix.join(root, 'package.json');
+                    return { root, file, names: Option.match(readJson(file, PackageSummary), { onNone: Array.empty<string>, onSome: NxWorkspace.Dependencies.names }) };
+                }),
             ),
             Effect.cached,
         );
@@ -42,10 +43,14 @@ const plugin = Plugin({
                         ? Effect.gen(function* () {
                               const root = posix.dirname(file);
                               const listing = posix.join(root, Listing.file);
-                              yield* NxWorkspace.decodeOptionalFile(Listing.Json, listing, { root: workspaceRoot, ...Listing.decoding });
-                              const packageName = readJson(posix.join(root, 'package.json'), PackageSummary).pipe(Option.flatMapNullishOr(Struct.get('name')));
-                              const matched = (yield* mediaSuites).filter(({ root: at, names }) => at !== root && Option.exists(packageName, (name) => names.includes(name)));
-                              const dependents = Array.sort(matched.map(Struct.get('projectName')), Order.String);
+                              const packageFile = posix.join(root, 'package.json');
+                              const packageName = readJson(packageFile, PackageSummary).pipe(Option.flatMapNullishOr(Struct.get('name')));
+                              const suites = Option.isSome(packageName) ? yield* mediaSuites : [];
+                              const matched = suites.filter(({ root: at, names }) => at !== root && Option.exists(packageName, (name) => names.includes(name)));
+                              const dependents = Array.sort(
+                                  matched.map(({ root: at }) => readProjectName(at)),
+                                  Order.String,
+                              );
                               const folderName = basename(join(workspaceRoot, root));
                               const build = targetName('build');
                               const pack = targetName('pack');
@@ -92,7 +97,7 @@ const plugin = Plugin({
                                           ],
                                       },
                                   },
-                                  sources: Array.dedupe([escapeGlob(file), escapeGlob(listing), ...Option.toArray(packageName).map(() => escapeGlob(posix.join(root, 'package.json'))), ...matched.map(({ root: at }) => escapeGlob(posix.join(at, 'package.json')))]),
+                                  sources: [file, packageFile, ...suites.map(Struct.get('file')), ...matched.map(({ root: at }) => posix.join(at, 'project.json'))].map(escapeGlob),
                                   listings: Option.isSome(packageName) ? [options.mediaGlob] : [],
                               };
                           })
