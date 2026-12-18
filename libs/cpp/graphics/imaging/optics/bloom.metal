@@ -26,11 +26,13 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
     metal::texture2d<float, metal::access::sample> finer [[texture(1)]],
     constant Bloom_downsample& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const float2 center = 2.0F * float2(position) + 1.0F;
+    const float2 scale = float2(texture_extent(finer)) / float2(texture_extent(output));
+    const float2 center = (float2(position) + 0.5F) * scale;
     const auto tap = [&](const float2 at, const float weight) __attribute__((always_inline)) { return metal::float2x4(float4(finer.sample(linear_clamp, at).rgb, 1.0F) * weight, float4(weight)); };
     const auto karis = [](const float4 color) { return 1.0F / (1.0F + metal::max(0.0F, metal::max3(color.r, color.g, color.b))); };
     const auto unit = [](const float4) { return 1.0F; };
-    const float3 glow = parameters.weighted != 0U ? blur_karis(tap, center, float2(1.0F), karis).rgb : blur_karis(tap, center, float2(1.0F), unit).rgb;
+    const float2 spacing = scale * 0.5F;
+    const float3 glow = parameters.weighted != 0U ? blur_karis(tap, center, spacing, karis).rgb : blur_karis(tap, center, spacing, unit).rgb;
     output.write(float4(glow, 0.0F), position);
 }
 
@@ -39,9 +41,10 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
     metal::texture2d<float, metal::access::sample> coarse [[texture(2)]],
     constant Bloom_merge& parameters [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]]) {
-    const float2 center = 0.5F * (float2(position) + 0.5F);
+    const float2 scale = float2(texture_extent(coarse)) / float2(texture_extent(output));
+    const float2 center = (float2(position) + 0.5F) * scale;
     const auto tap = [&](const float2 at, const float weight) __attribute__((always_inline)) { return metal::float2x4(float4(coarse.sample(linear_clamp, at).rgb, 1.0F) * weight, float4(weight)); };
-    const float3 glow = blur_kawase<true>(tap, center, float2(0.5F)).rgb;
+    const float3 glow = blur_kawase<true>(tap, center, scale).rgb;
     output.write(float4(metal::mix(fine.read(position).rgb, float3(parameters.tint) * glow, parameters.weight), 0.0F), position);
 }
 

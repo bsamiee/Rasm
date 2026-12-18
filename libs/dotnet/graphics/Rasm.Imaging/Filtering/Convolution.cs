@@ -35,6 +35,8 @@ public closed record ImageFilter {
     public sealed record NormalScores : ImageFilter;
     public sealed record Bloom(int Levels, float Core = 1f, float Falloff = 0f) : ImageFilter {
         public Vector3 Tint { get; init; } = Vector3.One;
+        public float OutermostWeight { get; init; } = 1f;
+        public int OutlierSuppressionLevels { get; init; } = 1;
     }
     public sealed record Ghosts(PixelPass Wide, int Count, float First, float Last, float Modulation, float Shift) : ImageFilter;
     public sealed record BokehGather(

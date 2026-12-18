@@ -339,13 +339,21 @@ public sealed record Bloom([property: Range(0d, double.PositiveInfinity)] float 
 
     public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : From.Needs;
 
-    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
-        => context.Spread(input, From, Strength, Threshold.Map(float.Exp2).IfNone(0f), Knee, (bright, size) =>
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
+        PixelExtent extent = context.Extent;
+        double support = double.Clamp(Size.Pixels(extent), 1d, int.Max(extent.Width, extent.Height));
+        double octaves = double.Max(0d, double.Log2(support) - 1d);
+        return Fault.Unless(Strength is >= 0f and <= 1f, ImagingReason.Range, Strength).Bind(_ =>
+            context.Spread(input, From, Strength * (float)double.Min(1d, octaves), Threshold.Map(float.Exp2).IfNone(0f), Knee, (bright, size) =>
             from valid in Fault.Unless(Falloff is >= 0f and <= 8f && Core is >= 0f and < float.PositiveInfinity && DirtGain is >= 0f and < float.PositiveInfinity,
                 ImagingReason.Range, (Falloff, Core, DirtGain))
-            let levels = int.Max(0, double.ILogB(double.Max(1d, Size.Pixels(size))) - 1)
-            let glow = new PixelPass.Filtered(bright, new ImageFilter.Bloom(levels, Core, Falloff) { Tint = context.Working.Linear(Tint).AsVector3() })
-            select Dirt.Fold<PixelPass>(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(size), DirtGain)));
+            let levels = (int)double.Ceiling(octaves)
+            let glow = new PixelPass.Filtered(bright, new ImageFilter.Bloom(levels, Core, Falloff) {
+                Tint = context.Working.Linear(Tint).AsVector3(),
+                OutermostWeight = levels is 1 ? 1f : (float)(1d + octaves - levels),
+            })
+            select Dirt.Fold<PixelPass>(glow, (light, dirt) => Glare.Dirt(light, dirt.Soil(size), DirtGain))));
+    }
 }
 
 public sealed record VeilingGlare(

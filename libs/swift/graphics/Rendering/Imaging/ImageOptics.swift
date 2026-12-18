@@ -122,11 +122,13 @@ public struct ImageLocalTone: Sendable {
 
 public enum ImageOptics: Sendable {
     public static func bloom(
-        _ source: any MTLTexture, into target: any MTLTexture, levels: Int, core: Float = 1, falloff: Float = 0.25, tint: SIMD3<Float> = SIMD3(repeating: 1),
-        outlierSuppressionLevels: Int = 1
+        _ source: any MTLTexture, into target: any MTLTexture, levels: Int, core: Float = 1, falloff: Float = 0.25, tint: SIMD3<Float> = SIMD3(repeating: 1), outlierSuppressionLevels: Int = 1,
+        outermostWeight: Float = 1
     ) throws(RenderingError) -> [Pass] {
         try ImageGPU.match([source], target)
-        try RenderingError.require(levels >= 0 && core.isFinite && core >= 0 && (0...8).contains(falloff) && outlierSuppressionLevels >= 0 && (0..<3).allSatisfy { tint[$0].isFinite }, .parameters)
+        try RenderingError.require(
+            levels >= 0 && core.isFinite && core >= 0 && (0...8).contains(falloff) && outlierSuppressionLevels >= 0 && (0...1).contains(outermostWeight) && (0..<3).allSatisfy { tint[$0].isFinite },
+            .parameters)
         let extents = sequence(first: (source.width, source.height)) { size in size == (1, 1) ? nil : ((size.0 + 1) / 2, (size.1 + 1) / 2) }.dropFirst().prefix(levels)
         let pyramid = [source] + (try extents.map { size throws(RenderingError) in try ImageGPU.surface(target, width: size.0, height: size.1, format: .rgba16Float) })
         let downsample = zip(pyramid, pyramid.dropFirst()).enumerated().map { index, level in
@@ -137,10 +139,11 @@ public enum ImageOptics: Sendable {
         default:
             let mergeTargets = [target] + (try pyramid.dropFirst().dropLast().map { image throws(RenderingError) in try ImageGPU.surface(image, format: .rgba16Float) }) + pyramid.suffix(1)
             let decay = exp2f(-falloff)
-            let halos = sequence(first: decay) { decay * (1 + $0) }
+            let halos = sequence(first: decay * (levels == pyramid.count - 1 ? outermostWeight : 1)) { decay * (1 + $0) }
             let merge = zip(pyramid.indices.dropLast().reversed(), halos).map { index, halo in
                 let color = index == 0 ? tint : SIMD3(repeating: 1)
-                let settings = BloomMergeParameters(weight: halo / (halo + (index == 0 ? core : 1)), tint: .init(x: color.x, y: color.y, z: color.z))
+                let weight = halo == 0 ? 0 : halo / (halo + (index == 0 ? core : 1))
+                let settings = BloomMergeParameters(weight: weight, tint: .init(x: color.x, y: color.y, z: color.z))
                 return ImageGPU.kernel("bloom_merge", into: mergeTargets[index], reading: [pyramid[index], mergeTargets[index + 1]], buffers: [.value(settings)])
             }
             return downsample + merge

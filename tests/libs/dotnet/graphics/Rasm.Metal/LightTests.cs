@@ -1,3 +1,4 @@
+using System.Drawing;
 using System.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
@@ -104,14 +105,19 @@ public sealed class LightTests {
     }
 
     [Fact]
-    public void GrainPreservesMeanLightAndHasMoreRelativeVariationInShadowsThanHighlights() {
+    public void GrainPreservesMeanLightAndKeepsTheSameEmulsionInADetail() {
         PixelExtent extent = PixelExtent.Validated(512, 256).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, p =>
             new Vector4(new Vector3(p.X < extent.Width / 2 ? 0.0625f : 1f), 1f));
         Effect grain = EffectSamples.Entry(FilmGrain.Default);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
-        EffectGraph graph = EffectChain.Validated([grain]).ThrowIfFail().Graph(TextureSamples.Pass(source, extent), context, EffectFiles.Create()).Run();
-        PixelFrame frame = PassEncoder.Rendered(graph.Root, extent).Run();
+        EffectChain chain = EffectChain.Validated([grain]).ThrowIfFail();
+        PixelFrame Render(PixelPass input, EffectContext view) {
+            EffectGraph graph = chain.Graph(input, view, EffectFiles.Create()).Run();
+            return PassEncoder.Rendered(graph.Root, view.Extent).Run();
+        }
+
+        PixelFrame frame = Render(TextureSamples.Pass(source, extent), context);
         Vector4[] image = [.. frame.View.Span];
         double[] residuals = [.. image.Zip(source, static (sample, reference) => (double)sample.Y / reference.Y - 1d)];
         double[] shadows = [.. residuals.Where(static (_, i) => i % 512 < 256)];
@@ -122,6 +128,14 @@ public sealed class LightTests {
         double highlightPower = highlights.Average(static error => error * error);
         Assert.True(highlightPower > 0d);
         Assert.True(shadows.Average(static error => error * error) > highlightPower);
+
+        Point origin = new(247, 27);
+        PixelExtent detail = PixelExtent.Validated(23, 17).ThrowIfFail();
+        int At(int x, int y) => (y + origin.Y) * extent.Width + x + origin.X;
+        PixelPass cropped = TextureSamples.Pass(PixelSamples.Create(detail.Width, detail.Height, pixel => source[At(pixel.X, pixel.Y)]), detail);
+        PixelFrame patch = Render(cropped, context with { Extent = detail, Window = Some((extent, origin)) });
+        Vector4[] expected = PixelSamples.Create(detail.Width, detail.Height, pixel => image[At(pixel.X, pixel.Y)]);
+        Expect.Close(expected, patch.View.Span, 1e-6f);
     }
 
     [Theory]
@@ -143,23 +157,29 @@ public sealed class LightTests {
         Assert.True(horizon.Max() > horizon.Min());
     }
 
-    [Fact]
-    public void BloomCanSpillOutOfItsSourceButCannotCrossItsDestinationMask() {
-        PixelExtent extent = PixelExtent.Validated(64, 32).ThrowIfFail();
-        PixelPass lamp = TextureSamples.Pass(PixelSamples.Create(64, 32, static p =>
-            p is { X: 31, Y: 16 } ? new Vector4(8f, 4f, 2f, 1f) : Vector4.UnitW), extent);
-        PixelPass matte = TextureSamples.Pass(PixelSamples.Create(64, 32, static p => p.X < 32 ? Vector4.One : Vector4.UnitW), extent);
+    [Theory]
+    [InlineData(64, 32)]
+    [InlineData(65, 33)]
+    public void BloomVariesWithinAnOctaveAndCannotCrossItsDestinationMask(int width, int height) {
+        PixelExtent extent = PixelExtent.Validated(width, height).ThrowIfFail();
+        int split = width / 2;
+        PixelPass lamp = TextureSamples.Pass(PixelSamples.Create(width, height, p =>
+            p.X == split - 1 && p.Y == height / 2 ? new Vector4(8f, 4f, 2f, 1f) : Vector4.UnitW), extent);
+        PixelPass matte = TextureSamples.Pass(PixelSamples.Create(width, height, p => p.X < split ? Vector4.One : Vector4.UnitW), extent);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb) { Subject = Some(matte) };
         Coverage left = new CoverageSource.Subject();
-        Effect spill = EffectSamples.Entry(Bloom.Default with { Strength = 1f, From = left });
+        Effect Spill(double radius) => EffectSamples.Entry(Bloom.Default with { Strength = 1f, From = left, Size = ShortSideLength.Of(radius, extent).ThrowIfFail() });
         Vector4[] BehindMask(Effect effect) {
             EffectGraph graph = EffectChain.Validated([effect]).ThrowIfFail().Graph(lamp, context, EffectFiles.Create()).Run();
             PixelFrame picture = PassEncoder.Rendered(graph.Root, extent).Run();
-            return [.. picture.View.Span.Slice(0, 32, extent.Height, 32)];
+            return [.. picture.View.Span.Slice(0, split, height, width - split)];
         }
 
-        Assert.Contains(BehindMask(spill), static pixel => pixel.X > 0f);
-        Assert.All(BehindMask(spill with { Where = left }), static pixel => Assert.Equal(Vector4.UnitW, pixel));
+        Vector4[] narrow = BehindMask(Spill(10d));
+        Vector4[] wide = BehindMask(Spill(14d));
+        Assert.Contains(narrow, static pixel => pixel.X > 0f);
+        Assert.Contains(wide.Zip(narrow), static pair => float.Abs(pair.First.X - pair.Second.X) > 0.001f);
+        Assert.All(BehindMask(Spill(14d) with { Where = left }), static pixel => Assert.Equal(Vector4.UnitW, pixel));
     }
 
     [Fact]

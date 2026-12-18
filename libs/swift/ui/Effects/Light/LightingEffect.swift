@@ -395,7 +395,9 @@ public enum LightingEffect: DrawnEffect {
         case .bloom(let threshold, let intensity, let radius, let knee, let tint, let falloff, let core, let coverage):
             let support = Double(radius) * Double(min(source.width, source.height)) * budget.sampleScale
             let extent = Double(max(source.width, source.height))
-            let levels = support.isFinite ? max(0, max(1, min(support, extent)).exponent - 1) : 0
+            let octaves = support.isFinite ? max(0, log2(min(max(1, support), extent)) - 1) : 0
+            let levels = Int(ceil(octaves))
+            let outermostWeight = levels == 1 ? 1 : Float(1 + octaves - Double(levels))
             let selected = Self.source(threshold.map { Float(exp2($0)) } ?? 0, knee: Float(knee), coverage: coverage, context: context)
             let color = EffectContext.convertLinearDisplayP3(context.resolveColor(tint, fallback: \.primaryInk), to: .extendedLinearSRGB)
             try RenderingError.require(coverage.picture == nil || mask != nil, .requiredInput)
@@ -403,10 +405,13 @@ public enum LightingEffect: DrawnEffect {
             case (...0, _, _), (_, ...0, _), (_, _, ...0): try EffectDraw.unchanged.encode(source: source, destination: destination, context: context, into: &graph)
             default:
                 try spread(
-                    source: source, mask: mask, selection: selected, destination: destination, intensity: Float(intensity), core: 1, occlusion: 0, tint: SIMD4(1, 1, 1, color.w), context: context,
-                    session: session, into: &graph
+                    source: source, mask: mask, selection: selected, destination: destination, intensity: Float(Double(intensity) * min(1, octaves)), core: 1, occlusion: 0,
+                    tint: SIMD4(1, 1, 1, color.w), context: context, session: session, into: &graph
                 ) { input, output, graph throws(RenderingError) in
-                    try graph.encode(ImageOptics.bloom(input, into: output, levels: levels, core: Float(max(0, core)), falloff: Float(min(max(0, falloff), 8)), tint: SIMD3(color.x, color.y, color.z)))
+                    try graph.encode(
+                        ImageOptics.bloom(
+                            input, into: output, levels: levels, core: Float(max(0, core)), falloff: Float(min(max(0, falloff), 8)), tint: SIMD3(color.x, color.y, color.z),
+                            outermostWeight: outermostWeight))
                     return (output, nil, nil)
                 }
             }

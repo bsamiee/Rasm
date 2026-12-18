@@ -238,24 +238,31 @@ internal static class Filtering {
     // --- [GLARE]
 
     private static IO<Unit> Bloom(Target target, ImageFilter.Bloom bloom)
-        => bloom.Levels < 1
-            ? target.Scope.Copy(target.Source, target.Destination, target.Extent)
-            : (from pyramid in toSeq(Range(0, bloom.Levels)).FoldM(
+        => from valid in IO.lift(Fault.Unless(bloom.Levels >= 0 && bloom.Core is >= 0f and < float.PositiveInfinity && bloom.Falloff is >= 0f and <= 8f
+               && bloom.OutermostWeight is >= 0f and <= 1f && bloom.OutlierSuppressionLevels >= 0
+               && float.IsFinite(bloom.Tint.X) && float.IsFinite(bloom.Tint.Y) && float.IsFinite(bloom.Tint.Z),
+               ImagingReason.Range, bloom))
+           let limit = (int)double.Ceiling(double.Log2(int.Max(target.Extent.Width, target.Extent.Height)))
+           let count = int.Min(limit, bloom.Levels)
+           from encoded in count is 0 ? target.Scope.Copy(target.Source, target.Destination, target.Extent)
+               : (from pyramid in toSeq(Range(0, count)).FoldM(
                    Seq((target.Extent, Image: target.Source)),
                    (levels, level) =>
                        from half in IO.lift(PixelExtent.Validated((levels[^1].Extent.Width + 1) / 2, (levels[^1].Extent.Height + 1) / 2))
                        from coarse in target.Scope.Scratch(half)
-                       from reduced in target.Scope.Dispatch(new Bloom_downsample { weighted = (level is 0).Flag }, coarse, [levels[^1].Image])
+                       from reduced in target.Scope.Dispatch(new Bloom_downsample { weighted = (level < bloom.OutlierSuppressionLevels).Flag }, coarse, [levels[^1].Image])
                        select levels.Add((half, coarse)))
-               let decay = float.Exp2(-bloom.Falloff)
-               from merged in toSeq(Range(0, bloom.Levels)).Rev().FoldM((pyramid[^1].Image, Halo: 0f), (coarse, level) =>
-                   from finer in level is 0 ? IO.pure(target.Destination) : target.Scope.Scratch(pyramid[level].Extent).Map<MPSImage>(static image => image)
-                   let halo = decay * (1f + coarse.Halo)
-                   from combined in target.Scope.Dispatch(new Bloom_merge {
-                       weight = halo / (halo + (level is 0 ? bloom.Core : 1f)), tint = level is 0 ? bloom.Tint : Vector3.One,
-                   }, finer, [pyramid[level].Image, coarse.Image])
-                   select (Image: finer, Halo: halo))
-               select unit).Bracket();
+                  let decay = float.Exp2(-bloom.Falloff)
+                  from merged in toSeq(Range(0, count)).Rev().FoldM((pyramid[^1].Image, Halo: 0f), (coarse, level) =>
+                      from finer in level is 0 ? IO.pure(target.Destination) : target.Scope.Scratch(pyramid[level].Extent).Map<MPSImage>(static image => image)
+                      let share = level == bloom.Levels - 1 ? bloom.OutermostWeight : 1f
+                      let halo = decay * (share + coarse.Halo)
+                      from combined in target.Scope.Dispatch(new Bloom_merge {
+                          weight = halo is 0f ? 0f : halo / (halo + (level is 0 ? bloom.Core : 1f)), tint = level is 0 ? bloom.Tint : Vector3.One,
+                      }, finer, [pyramid[level].Image, coarse.Image])
+                      select (Image: finer, Halo: halo))
+                  select unit).Bracket()
+           select encoded;
 
     // --- [BOKEH]
 
