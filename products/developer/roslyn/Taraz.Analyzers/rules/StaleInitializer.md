@@ -2,7 +2,7 @@
 
 Derived record member stored at construction, compute it from the members.
 
-The fix requires a plain getter and a calculation safe to repeat. A setter, an accessor attribute or a call that could run on every read leaves the repair to the author.
+Fixes require a plain getter and a calculation safe to repeat. Setters, accessor attributes, or calls that can run on every read leave the repair to the author.
 
 ## [01]-[REPORTS]
 

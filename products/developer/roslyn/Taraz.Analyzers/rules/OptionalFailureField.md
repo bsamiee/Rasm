@@ -2,7 +2,7 @@
 
 Stored flag repeats the failure outcome.
 
-A field initializer can test the same constructor input that another readonly member stores. Both members must be fixed at construction. A snapshot of mutable state can carry independent information.
+Field initializers can test a constructor input another readonly member stores, provided both members are fixed at construction. Snapshots of mutable state can hold independent information.
 
 ## [01]-[REPORTS]
 

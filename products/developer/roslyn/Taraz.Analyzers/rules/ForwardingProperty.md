@@ -2,7 +2,7 @@
 
 Forwarding property, read member at its uses.
 
-A linked or otherwise pinned property keeps its declaration even when its getter forwards a public member.
+Linked or otherwise pinned properties keep their declaration even when their getter forwards a public member.
 
 ## [01]-[REPORTS]
 

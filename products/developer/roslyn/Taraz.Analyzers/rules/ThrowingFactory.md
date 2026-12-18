@@ -2,7 +2,7 @@
 
 Throwing factory on caller data, return `Fin` through `Validate`.
 
-The rule recognizes runtime throw helpers, nonreturning methods and parsing contracts. A logging method on an exception type can return normally.
+Analysis recognizes runtime throw helpers, nonreturning methods, and parsing contracts. Logging methods on exception types can return normally.
 
 ## [01]-[REPORTS]
 

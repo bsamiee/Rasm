@@ -26,13 +26,15 @@ internal readonly record struct Shape(OperationKind Kind, int Children, ITypeSym
             IVariableDeclaratorOperation { Symbol: var held } => Bound(held, held.Type, held.RefKind),
             IInvocationOperation call when call.ConstrainedToType is null && !Same(call.TargetMethod, excluded) => With(call.TargetMethod, call.IsVirtual),
             IArgumentOperation { Parameter: { } parameter, InConversion.IsIdentity: true, OutConversion.IsIdentity: true } argument
-                => With(parameter.Type, (parameter.Ordinal, parameter.RefKind, argument.ArgumentKind, argument.Syntax is ArgumentSyntax supplied ? supplied.RefKindKeyword.RawKind : 0)),
+                => With(
+                    parameter.Type,
+                    (parameter.Ordinal, parameter.RefKind, argument.ArgumentKind, argument.Syntax is ArgumentSyntax supplied ? supplied.RefKindKeyword.RawKind : 0)),
             IMethodReferenceOperation { ConstrainedToType: null } reference => With(reference.Method, reference.IsVirtual),
             IMemberReferenceOperation { ConstrainedToType: null } reference => With(reference.Member),
             IObjectCreationOperation { Constructor: { } constructor } => With(constructor),
             IWithOperation copy => With(copy.CloneMethod),
             IInstanceReferenceOperation instance => With(detail: (instance.ReferenceKind, instance.Syntax is BaseExpressionSyntax)),
-            IBinaryOperation binary when binary.ConstrainedToType is null => With(binary.OperatorMethod, (binary.OperatorKind, binary.IsChecked, binary.IsLifted, binary.IsCompareText)),
+            IBinaryOperation { ConstrainedToType: null } binary => With(binary.OperatorMethod, (binary.OperatorKind, binary.IsChecked, binary.IsLifted, binary.IsCompareText)),
             IUnaryOperation unary when unary.ConstrainedToType is null => With(unary.OperatorMethod, (unary.OperatorKind, unary.IsChecked, unary.IsLifted)),
             IConversionOperation { ConstrainedToType: null, Operand: not IAnonymousFunctionOperation } conversion
                 => With(conversion.OperatorMethod, (conversion.IsChecked, conversion.IsTryCast, Conversion(conversion.Conversion))),
@@ -41,8 +43,11 @@ internal readonly record struct Shape(OperationKind Kind, int Children, ITypeSym
             ISimpleAssignmentOperation assignment => With(detail: assignment.IsRef),
             IAnonymousFunctionOperation { Symbol.IsAsync: false } => With(),
             ICompoundAssignmentOperation { ConstrainedToType: null } assignment when !assignment.InConversion.IsUserDefined && !assignment.OutConversion.IsUserDefined
-                => With(assignment.OperatorMethod, (assignment.OperatorKind, assignment.IsChecked, assignment.IsLifted, Conversion(assignment.InConversion), Conversion(assignment.OutConversion))),
-            IIncrementOrDecrementOperation { ConstrainedToType: null } step => With(step.OperatorMethod, (step.IsChecked, step.IsLifted, step.IsPostfix && step.Parent is not IExpressionStatementOperation)),
+                => With(
+                    assignment.OperatorMethod,
+                    (assignment.OperatorKind, assignment.IsChecked, assignment.IsLifted, Conversion(assignment.InConversion), Conversion(assignment.OutConversion))),
+            IIncrementOrDecrementOperation { ConstrainedToType: null } step
+                => With(step.OperatorMethod, (step.IsChecked, step.IsLifted, step.IsPostfix && step.Parent is not IExpressionStatementOperation)),
             IWhileLoopOperation loop => With(detail: (loop.LoopKind, loop.ConditionIsTop, loop.ConditionIsUntil)),
             IForLoopOperation loop => With(detail: (loop.LoopKind, loop.Before.Length, loop.Condition is not null, loop.AtLoopBottom.Length)),
             IForEachLoopOperation loop => With(detail: (loop.LoopKind, loop.IsAsynchronous)),

@@ -2,7 +2,7 @@
 
 Property that creates a disposable on each read, so make it a method or keep one instance.
 
-A return inside a local function or lambda belongs to that function. Only a return from the getter can transfer a newly constructed resource to its reader.
+Returns inside local functions and lambdas belong to them. Only getter returns can transfer a newly constructed resource to its reader.
 
 ## [01]-[REPORTS]
 

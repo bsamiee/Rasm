@@ -1,6 +1,6 @@
 # [TRZ2033]
 
-A document receives an attribute or geometry edit when the object commits or its table receives the edited value for that object. User string setters and removers write through immediately. A value detached with `EnsurePrivateCopy` can be edited independently.
+Documents receive attribute or geometry edits when the object commits or its table receives its edited value. User string setters and removers write through immediately. Values detached with `EnsurePrivateCopy` can be edited independently.
 
 ## [01]-[REPORTS]
 

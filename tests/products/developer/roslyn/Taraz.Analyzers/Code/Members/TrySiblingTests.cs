@@ -194,10 +194,14 @@ public sealed class TrySiblingTests : CSharpAnalyzerVerifier<TrySiblingRule> {
                 internal static int FixedNumber => int.Parse("123");
             }
             """,
-            Diagnostic("TRZ3110").WithLocation(0).WithArguments("""BinaryPrimitives.ReadUInt32BigEndian("é"u8)""", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
-            Diagnostic("TRZ3110").WithLocation(1).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
-            Diagnostic("TRZ3110").WithLocation(2).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
-            Diagnostic("TRZ3110").WithLocation(3).WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
+            Diagnostic("TRZ3110").WithLocation(0)
+                .WithArguments("""BinaryPrimitives.ReadUInt32BigEndian("é"u8)""", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
+            Diagnostic("TRZ3110").WithLocation(1)
+                .WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
+            Diagnostic("TRZ3110").WithLocation(2)
+                .WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
+            Diagnostic("TRZ3110").WithLocation(3)
+                .WithArguments("BinaryPrimitives.ReadUInt32BigEndian(source)", nameof(System.Buffers.Binary.BinaryPrimitives.TryReadUInt32BigEndian)),
             Diagnostic("TRZ3110").WithLocation(4).WithArguments("int.Parse(text)", nameof(int.TryParse)),
             Diagnostic("TRZ3110").WithLocation(5).WithArguments("int.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: text)", nameof(int.TryParse)));
 

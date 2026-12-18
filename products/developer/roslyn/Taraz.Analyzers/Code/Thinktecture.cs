@@ -21,7 +21,8 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
         bool Switching(INamedTypeSymbol owner) => !generated.Switches(owner).IsEmpty;
         INamedTypeSymbol? Owned(ITypeSymbol type)
             => type switch {
-                INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => Owned(element.Type)).OfType<INamedTypeSymbol>().ToImmutableArray() is [var sole] ? sole : null,
+                INamedTypeSymbol { IsTupleType: true } tuple
+                    => tuple.TupleElements.Select(element => Owned(element.Type)).OfType<INamedTypeSymbol>().ToImmutableArray() is [var sole] ? sole : null,
                 INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } nullable => Owned(nullable.TypeArguments[0]),
                 INamedTypeSymbol named when Native(named) || Switching(named) => named,
                 _ => null,
@@ -48,7 +49,8 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
             => Stripped(subject) switch {
                 IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.KeyMember(owner, member) && Switching(owner)
                     => (owner, static test => test is IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue is { HasValue: true, Value: not null })),
-                _ when Subject(subject) is (var owner, _) => (owner, test => Case(owner, (test as IPatternOperation)?.NarrowedType ?? (test as IMemberReferenceOperation)?.Member, token)),
+                _ when Subject(subject) is (var owner, _)
+                    => (owner, test => Case(owner, (test as IPatternOperation)?.NarrowedType ?? (test as IMemberReferenceOperation)?.Member, token)),
                 _ => null,
             };
         (IOperation Test, IOperation Value, INamedTypeSymbol Owner, ITypeSymbol Case)? Choice(IOperation operation, CancellationToken token)
@@ -81,7 +83,8 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
                     && Chain(Fallback(operation), Fallback).Select(next => Choice(next, analysis.CancellationToken))
                         .TakeWhile(next => next is (_, var other, var target, _) && Same(target, owner) && Reads(other, value))
                         .Any(next => next is (_, _, _, var named) && !Same(named, held)))
-                    analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_closedCatchAll, test.Syntax.GetLocation(), Conditional, owner.Name, Native(owner) ? Expressed(value) : Called));
+                    analysis.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.s_closedCatchAll, test.Syntax.GetLocation(), Conditional, owner.Name, Native(owner) ? Expressed(value) : Called));
             }),
         ];
     }
@@ -138,7 +141,8 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
         SemanticModel model = switched.SemanticModel!;
         ImmutableArray<IPatternOperation> patterns = [.. switched.Arms.Where(held => held != arm && held.Guard is null).Select(static held => held.Pattern)];
         ImmutableArray<ITypeSymbol> cases = Cases(owner, token);
-        ImmutableArray<ITypeSymbol> unnamed = [.. Unnamed(cases, [.. patterns.SelectMany(Listed)], ImmutableHashSet.Create<ITypeSymbol>(SymbolEqualityComparer.Default, owner), token)];
+        ImmutableArray<ITypeSymbol> unnamed = [.. Unnamed(cases, [.. patterns.SelectMany(Listed)],
+            ImmutableHashSet.Create<ITypeSymbol>(SymbolEqualityComparer.Default, owner), token)];
         bool absent = switched.Value.Type is { IsReferenceType: true } && !patterns.Any(CoversNull)
             && model.GetTypeInfo(switched.Value.Syntax, token).Nullability.FlowState is not NullableFlowState.NotNull;
         Location site = arm.Syntax.GetLocation();
@@ -172,7 +176,8 @@ public sealed class ClosedCatchAllRule() : RuleSource(Descriptors.s_closedCatchA
     private static IOperation? Test(IOperation operation)
         => operation switch {
             IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd, OperatorMethod: null, LeftOperand: var first } => Test(Stripped(first)),
-            IIsPatternOperation { Pattern: IDeclarationPatternOperation or ITypePatternOperation or IRecursivePatternOperation } or IIsTypeOperation { IsNegated: false } => operation,
+            IIsPatternOperation { Pattern: IDeclarationPatternOperation or ITypePatternOperation or IRecursivePatternOperation } or IIsTypeOperation { IsNegated: false }
+                => operation,
             _ => null,
         };
 
@@ -207,10 +212,12 @@ public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFac
                 (IThrowOperation, true) => ("throw", Hooked, Assign),
                 (IInvocationOperation { TargetMethod: var method }, true) when raisers.Raises(method) || Throwing(method) => (Label(method), Hooked, Assign),
                 (IConversionOperation { OperatorMethod: { Name: WellKnownMemberNames.ExplicitConversionName, ContainingType: var owner } method }, true)
-                    when SymbolEqualityComparer.Default.Equals(method.ReturnType, owner) && generated.Emitted(method) && (generated.ValueObject(owner) is not null || generated.SmartEnum(owner))
+                    when SymbolEqualityComparer.Default.Equals(method.ReturnType, owner) && generated.Emitted(method)
+                        && (generated.ValueObject(owner) is not null || generated.SmartEnum(owner))
                     => ($"({owner.Name})", Hooked, Assign),
                 (_, true) => null,
-                _ when Member(Enclosing(container)) is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true } or IMethodSymbol { MethodKind: MethodKind.StaticConstructor }
+                _ when Member(Enclosing(container)) is IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true }
+                    or IMethodSymbol { MethodKind: MethodKind.StaticConstructor }
                     => null,
                 (IInvocationOperation { TargetMethod: var method } call, _) when Throwing(method)
                     && call.Arguments.SelectMany(static argument => argument.Value.DescendantsAndSelf()).Select(Variable)
@@ -228,7 +235,8 @@ public sealed class ThrowingFactoryRule() : RuleSource(Descriptors.s_throwingFac
     }
 
     private static string Passed(IMethodReferenceOperation group)
-        => (Consumer(group) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation call } && Receiver(call) is { } receiver
+        => (Consumer(group) is IDelegateCreationOperation creation && Consumer(creation) is IArgumentOperation { Parent: IInvocationOperation call }
+            && Receiver(call) is { } receiver
             ? receiver.Syntax
             : group.Syntax).ToString();
 
@@ -273,7 +281,8 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
                         && operations.Any(held => Bounded(held, input))
                         && new[] { double.NegativeInfinity, double.PositiveInfinity }.Any(infinity => block.OperationBlocks
                             .Any(body => new Probe(error, input, infinity, infinities).Accepts(body, switches, block.CancellationToken)))))
-                        block.ReportDiagnostic(Diagnostic.Create(Descriptors.s_oneSidedBound, bounded.Locations.FirstOrDefault(), bounded.Name, bounded.Type.ToDisplayString(s_shown)));
+                        block.ReportDiagnostic(Diagnostic.Create(
+                            Descriptors.s_oneSidedBound, bounded.Locations.FirstOrDefault(), bounded.Name, bounded.Type.ToDisplayString(s_shown)));
                 }
             }),
         ];
@@ -295,7 +304,10 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
 
     private static bool Bounded(IOperation operation, IParameterSymbol input)
         => operation switch {
-            IBinaryOperation { OperatorKind: BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual } binary
+            IBinaryOperation {
+                OperatorKind: BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual
+                or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual
+            } binary
                 => Refers(binary.LeftOperand, input) || Refers(binary.RightOperand, input),
             IIsPatternOperation test when Refers(test.Value, input) => test.Pattern.DescendantsAndSelf().Any(static pattern => pattern is IRelationalPatternOperation),
             ISwitchExpressionOperation test when Refers(test.Value, input)
@@ -366,7 +378,8 @@ public sealed class OneSidedBoundRule() : RuleSource(Descriptors.s_oneSidedBound
         private IEnumerable<bool?> Assigned(IOperation operation)
             => Stripped(operation) switch {
                 IConditionalOperation branch => Choices(Condition(branch.Condition), branch.WhenTrue, branch.WhenFalse).OfType<IOperation>().SelectMany(Assigned),
-                ISwitchExpressionOperation dispatched => Dispatched(dispatched, Number(dispatched.Value)), { ConstantValue: { HasValue: true, Value: null } } or IDefaultValueOperation => [true],
+                ISwitchExpressionOperation dispatched => Dispatched(dispatched, Number(dispatched.Value)),
+                IDefaultValueOperation or { ConstantValue: { HasValue: true, Value: null } } => [true],
                 IObjectCreationOperation => [false],
                 IThrowOperation => [],
                 _ => [null],
@@ -411,7 +424,8 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
             && (type.SpecialType, Marked(owner, generated.KeyComparer)?.AttributeClass) switch {
                 (SpecialType.System_String, null) => comparison is StringComparison.OrdinalIgnoreCase,
                 (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, generated.OrdinalAccessor) => comparison is StringComparison.Ordinal,
-                (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, generated.OrdinalIgnoreCaseAccessor) => comparison is StringComparison.OrdinalIgnoreCase,
+                (SpecialType.System_String, { TypeArguments: [var comparer, _] }) when Same(comparer, generated.OrdinalIgnoreCaseAccessor)
+                    => comparison is StringComparison.OrdinalIgnoreCase,
                 (_, null) => type.TypeKind is TypeKind.Enum || type.SpecialType is SpecialType.System_Boolean or SpecialType.System_Char
                     or SpecialType.System_Byte or SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_UInt16
                     or SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Int64 or SpecialType.System_UInt64,
@@ -461,7 +475,8 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
                         : Keyed(right, left, item, listing.Property.ContainingType, comparison) ? left
                         : null) is { } key)
                     analysis.ReportDiagnostic(Descriptors.s_enumScan.With(
-                        call.Syntax.GetLocation(), call.SemanticModel!, Lookup(call, listing, key), analysis.CancellationToken, call.TargetMethod.Name, listing.Property.ContainingType.Name));
+                        call.Syntax.GetLocation(), call.SemanticModel!, Lookup(call, listing, key), analysis.CancellationToken,
+                        call.TargetMethod.Name, listing.Property.ContainingType.Name));
             }),
         ];
     }
@@ -481,7 +496,8 @@ public sealed class EnumScanRule() : RuleSource(Descriptors.s_enumScan) {
 
         internal ImmutableArray<IMethodSymbol> Present { get; } = [.. Searched(host, nameof(Enumerable.Any)), .. package.Methods("Exists")];
 
-        internal ImmutableArray<IMethodSymbol> Optional { get; } = [.. Searched(host, nameof(Enumerable.FirstOrDefault), nameof(Enumerable.SingleOrDefault)), .. package.Methods("Find")];
+        internal ImmutableArray<IMethodSymbol> Optional { get; } = [.. Searched(host, nameof(Enumerable.FirstOrDefault), nameof(Enumerable.SingleOrDefault)),
+            .. package.Methods("Find")];
 
         internal ImmutableArray<IMethodSymbol> Filters { get; } = Members(host.Type(typeof(Enumerable)), nameof(Enumerable.Where));
 
@@ -516,10 +532,12 @@ public sealed class SpanKeyLookupRule() : RuleSource(Descriptors.s_spanKeyLookup
             new Rule.Call([.. generated.Gets, .. generated.TryGets, .. generated.Validates], (operation, analysis) => {
                 if (operation is IInvocationOperation {
                         Syntax: InvocationExpressionSyntax syntax, SemanticModel: { } model,
-                        TargetMethod: { IsStatic: true, IsGenericMethod: false, ContainingType: var owner, Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] } method,
+                        TargetMethod: { IsStatic: true, IsGenericMethod: false, ContainingType: var owner,
+                            Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] } method,
                     } call
                     && Argument(call, 0) is IInvocationOperation {
-                        Instance: { Syntax: ExpressionSyntax span, Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } }, TargetMethod: var materialize,
+                        Instance: { Syntax: ExpressionSyntax span, Type: INamedTypeSymbol { TypeArguments: [{ SpecialType: SpecialType.System_Char }] } },
+                        TargetMethod: var materialize,
                     } copy
                     && Among(materialize, spans.Texts) && generated.SmartEnum(owner) && generated.Emitted(method) && spans.Shared(owner)
                     && model.GetSpeculativeSymbolInfo(syntax.SpanStart, syntax.ReplaceNode(copy.Syntax, span), SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol {

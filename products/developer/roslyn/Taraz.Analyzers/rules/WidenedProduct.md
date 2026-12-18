@@ -2,7 +2,7 @@
 
 Integer result widened after it overflowed, widen an operand.
 
-A 32-bit shift uses the low five bits of the count. Shifting a byte promoted to int by 32 places leaves the original value intact.
+32-bit shifts use the count's low five bits. Shifting a byte promoted to `int` by 32 places leaves the original value intact.
 
 ## [01]-[REPORTS]
 

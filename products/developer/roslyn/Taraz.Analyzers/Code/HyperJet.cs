@@ -37,7 +37,8 @@ public sealed class DerivativeElementRule() : RuleSource(Descriptors.s_derivativ
                     && Consumer(indexed) is not (IAddressOfOperation or IArgumentOperation { Parameter.RefKind: not RefKind.None })
                     && !Quoted(indexed, host))
                     analysis.ReportDiagnostic(Descriptors.s_derivativeElement.With(
-                        indexed.Syntax.GetLocation(), model, [Edits.Replace(indexed.Syntax, $"{held}.{extract.Direct}({indexed.Indices:,})")], analysis.CancellationToken, extract.Direct.Name));
+                        indexed.Syntax.GetLocation(), model, [Edits.Replace(indexed.Syntax, $"{held}.{extract.Direct}({indexed.Indices:,})")],
+                        analysis.CancellationToken, extract.Direct.Name));
             }),
         ];
     }

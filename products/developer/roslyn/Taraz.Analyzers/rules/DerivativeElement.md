@@ -2,7 +2,7 @@
 
 Derivative array copied for one coefficient, read it with `G` or `H`.
 
-The array rank and the number of supplied indices must both match the direct reader. The fix keeps each index in source order.
+Array rank and supplied index count must match the direct reader. Fixes keep each index in source order.
 
 ## [01]-[REPORTS]
 

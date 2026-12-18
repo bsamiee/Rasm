@@ -1,6 +1,6 @@
 # [TRZ2310]
 
-A solve can run again after every upstream change. A Rhino document edit reached during the solve can therefore run repeatedly, even when the solver dispatches it to the UI thread. Publish geometry on the component outputs and write it during an explicit bake.
+Solves can rerun after every upstream change. Rhino document edits a solve reaches can run repeatedly, even when the solver dispatches them to the UI thread. Publish geometry on component outputs and write it during an explicit bake.
 
 ## [01]-[REPORTS]
 

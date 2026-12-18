@@ -43,7 +43,8 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
                 (Positive(left).ToValidation(), Positive(right).ToValidation()).Apply(static (first, second) => first + second).As().{|TRZ1004:ToFin()|};
             internal static Fin<Seq<int>> All(Seq<int> values) => values.Traverse(static value => Positive(value).ToValidation()).As().{|TRZ1004:ToFin()|};
             internal static Fin<int> Nested(Seq<int> values, int last) =>
-                (values.Traverse(static value => Positive(value).ToValidation()).As(), Positive(last).ToValidation()).Apply(static (all, one) => all.Count + one).As().{|TRZ1004:ToFin()|};
+                (values.Traverse(static value => Positive(value).ToValidation()).As(), Positive(last).ToValidation()).Apply(static (all, one) => all.Count + one).As()
+                    .{|TRZ1004:ToFin()|};
             internal static Fin<Seq<int>> Queried(Seq<int> values) =>
                 values.Traverse(value =>
                     (from first in Positive(value)
@@ -96,8 +97,10 @@ public sealed class ValidationRoundTripTests : CSharpCodeFixVerifier<ValidationR
             private static string Describe(Fin<int> value, [System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))] string text = "") => text;
 
             internal static Fin<int> Positive(int value) => value > 0 ? value : Error.New("negative");
-            internal static Validation<Error, int> Kept(int left, int right) => (Positive(left).ToValidation(), Positive(right).ToValidation()).Apply(static (first, second) => first + second).As();
-            internal static Fin<int> Mixed(Validation<Error, int> held, int right) => (held, Positive(right).ToValidation()).Apply(static (first, second) => first + second).As().ToFin();
+            internal static Validation<Error, int> Kept(int left, int right)
+                => (Positive(left).ToValidation(), Positive(right).ToValidation()).Apply(static (first, second) => first + second).As();
+            internal static Fin<int> Mixed(Validation<Error, int> held, int right)
+                => (held, Positive(right).ToValidation()).Apply(static (first, second) => first + second).As().ToFin();
         }
 
         internal static class CustomConversions {

@@ -184,7 +184,8 @@ public sealed class UncommittedChangeRule() : RuleSource(Descriptors.s_uncommitt
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
         ImmutableArray<ISymbol> immediate = host.Members(
             "O:Rhino.Geometry.GeometryBase.SetUserString", "O:Rhino.Geometry.GeometryBase.DeleteUserString", "O:Rhino.Geometry.GeometryBase.DeleteAllUserStrings",
-            "O:Rhino.DocObjects.ObjectAttributes.SetUserString", "O:Rhino.DocObjects.ObjectAttributes.DeleteUserString", "O:Rhino.DocObjects.ObjectAttributes.DeleteAllUserStrings");
+            "O:Rhino.DocObjects.ObjectAttributes.SetUserString", "O:Rhino.DocObjects.ObjectAttributes.DeleteUserString",
+            "O:Rhino.DocObjects.ObjectAttributes.DeleteAllUserStrings");
         ImmutableArray<ITypeSymbol> holders = [.. sdk.ObjectStates.Select(Typed).OfType<ITypeSymbol>()];
         INamedTypeSymbol? table = sdk.Objects.Select(Typed).OfType<INamedTypeSymbol>().FirstOrDefault();
         INamedTypeSymbol? reference = host.Type("T:Rhino.DocObjects.ObjRef");
@@ -206,7 +207,8 @@ public sealed class UncommittedChangeRule() : RuleSource(Descriptors.s_uncommitt
 
             Flow flow = host.Flow(found, analysis.GetControlFlowGraph(), analysis.CancellationToken);
             (IOperation? changed, ISymbol? state, IOperation? payload) = Among(member, sdk.ObjectStates) ? (edited, member, assigned)
-                : flow.Origins(edited) is [IPropertyReferenceOperation { Property: var stateProperty, Instance: { } objectOwner } stateRead] && Among(stateProperty, sdk.ObjectStates)
+                : flow.Origins(edited) is [IPropertyReferenceOperation { Property: var stateProperty, Instance: { } objectOwner } stateRead]
+                    && Among(stateProperty, sdk.ObjectStates)
                     ? (objectOwner, stateProperty, stateRead) : default;
             if (changed is null || state is null
                 || (!Among(member, sdk.ObjectStates) && payload is not null && privateCopy is not null
@@ -214,10 +216,11 @@ public sealed class UncommittedChangeRule() : RuleSource(Descriptors.s_uncommitt
                         && Overridden(method).Any(held => Same(held, privateCopy))
                         && flow.Origins(receiver) is [var copy] && copy.Syntax == payload.Syntax).FromEntry)
                 || flow.Origins(changed, static held => held switch {
-                IArrayElementReferenceOperation array => array.ArrayReference,
-                IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => loop.Collection,
-                _ => null,
-            }) is not { IsEmpty: false } origins || !origins.All(origin => Target(origin) is { } giver && (Among(giver, sdk.ObjectGivers) || Same(giver.ContainingType, table)))) return;
+                    IArrayElementReferenceOperation array => array.ArrayReference,
+                    IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => loop.Collection,
+                    _ => null,
+                }) is not { IsEmpty: false } origins
+                || !origins.All(origin => Target(origin) is { } giver && (Among(giver, sdk.ObjectGivers) || Same(giver.ContainingType, table)))) return;
 
             ImmutableArray<object> identity = Documents.Identity(flow, changed);
             ImmutableArray<object> value = payload is null ? [] : Documents.Identity(flow, payload);
@@ -253,7 +256,8 @@ public sealed class UncommittedChangeRule() : RuleSource(Descriptors.s_uncommitt
 
         return sdk.ObjectStates.IsEmpty || sdk.Commits.IsEmpty ? [] : [
             new Rule.Call(effects, Find),
-            new Rule.Operation([OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.CoalesceAssignment, OperationKind.Increment, OperationKind.Decrement], Find),
+            new Rule.Operation(
+                [OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.CoalesceAssignment, OperationKind.Increment, OperationKind.Decrement], Find),
         ];
     }
 }
@@ -279,9 +283,13 @@ public sealed class UnremovedHandlerRule() : RuleSource(Descriptors.s_unremovedH
 
                 static ISymbol? Handler(IOperation origin)
                     => origin switch {
-                        IMethodReferenceOperation { Method.IsStatic: false, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } method
+                        IMethodReferenceOperation {
+                            Method.IsStatic: false, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
+                        } method
                             => method.Method,
-                        IFieldReferenceOperation { Field.IsStatic: false, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } field
+                        IFieldReferenceOperation {
+                            Field.IsStatic: false, Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
+                        } field
                             => field.Field,
                         IAnonymousFunctionOperation { Symbol.IsStatic: false } lambda
                             when lambda.Body.Descendants().Any(static held => held is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance })
@@ -334,7 +342,8 @@ public sealed class HeadlessEventRule() : RuleSource(Descriptors.s_headlessEvent
         RhinoSdk sdk = host.Table(static held => new RhinoSdk(held));
         ImmutableArray<ISymbol> watched = [
             .. from direct in sdk.Document?.GetMembers().OfType<IEventSymbol>() ?? []
-               where direct.IsStatic && sdk.Watchers.OfType<IEventSymbol>().Any(watcher => string.Equals(watcher.Name, direct.Name, StringComparison.Ordinal) && Same(watcher.Type, direct.Type))
+               where direct.IsStatic
+                   && sdk.Watchers.OfType<IEventSymbol>().Any(watcher => string.Equals(watcher.Name, direct.Name, StringComparison.Ordinal) && Same(watcher.Type, direct.Type))
                select direct,
         ];
         ImmutableArray<ISymbol> eventDocuments = host.Members(
@@ -353,7 +362,8 @@ public sealed class HeadlessEventRule() : RuleSource(Descriptors.s_headlessEvent
                 ImmutableArray<IOperation> Sources(IOperation operand)
                     => flow.Origins(operand, held => held switch {
                         IPropertyReferenceOperation { Property: var property, Instance: var across } when Among(property, sdk.Serials) => across,
-                        IConditionalAccessInstanceOperation receiver => Ancestor<IConditionalAccessOperation>(receiver, access => access.Operation.Syntax == receiver.Syntax)?.Operation,
+                        IConditionalAccessInstanceOperation receiver
+                            => Ancestor<IConditionalAccessOperation>(receiver, access => access.Operation.Syntax == receiver.Syntax)?.Operation,
                         _ => null,
                     });
                 bool EventDocument(ImmutableArray<IOperation> sources, IMethodSymbol callback)
@@ -374,16 +384,19 @@ public sealed class HeadlessEventRule() : RuleSource(Descriptors.s_headlessEvent
                 });
                 static bool Descend(IOperation operation) => operation is not (IAnonymousFunctionOperation or ILocalFunctionOperation);
                 static bool Work(IOperation? arm)
-                    => arm?.DescendantsAndSelf(Descend).Any(static operation => operation is IInvocationOperation or IAssignmentOperation or IIncrementOrDecrementOperation) is true;
+                    => arm?.DescendantsAndSelf(Descend)
+                        .Any(static operation => operation is IInvocationOperation or IAssignmentOperation or IIncrementOrDecrementOperation) is true;
                 ISymbol? missed = (
                     from callback in callbacks
                     from choice in callback.Body.Descendants(Descend).OfType<IConditionalOperation>()
                     let check = Stripped(choice.Condition)
                     let equality = check is not (IBinaryOperation { OperatorKind: BinaryOperatorKind.NotEquals } or IUnaryOperation { OperatorKind: UnaryOperatorKind.Not })
                     where Work(equality ? choice.WhenTrue : choice.WhenFalse)
-                        || (!equality && choice.WhenFalse is null && choice.WhenTrue is IReturnOperation or IBlockOperation { Operations: [IReturnOperation] } && choice.Parent is IBlockOperation parent
+                        || (!equality && choice.WhenFalse is null && choice.WhenTrue is IReturnOperation or IBlockOperation { Operations: [IReturnOperation] }
+                            && choice.Parent is IBlockOperation parent
                             && parent.Operations.Skip(parent.Operations.IndexOf(choice) + 1).Any(Work))
-                        let operands = Documents.Compared(check is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null } negated ? negated.Operand : check, sdk.ReferenceComparison)
+                        let operands = Documents.Compared(check is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not, OperatorMethod: null } negated
+                            ? negated.Operand : check, sdk.ReferenceComparison)
                     where operands is not null let pair = operands.GetValueOrDefault()
                     let one = Sources(pair.Left)
                     let other = Sources(pair.Right)

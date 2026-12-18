@@ -2,7 +2,7 @@
 
 Degrees converted to radians by a written factor, call `DegreesToRadians`.
 
-The conversion also applies to `Half` arithmetic with `Half.Pi` and a denominator of 180.
+Conversions cover `Half` arithmetic with `Half.Pi` and a denominator of 180.
 
 ## [01]-[REPORTS]
 

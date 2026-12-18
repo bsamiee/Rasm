@@ -2,7 +2,7 @@
 
 Imperative statement, write the expression form.
 
-An ordinary method can delegate a host call or a buffer write to a method in another file. The analysis follows fixed dispatch across the compilation and tracks which parameter receives the write.
+Ordinary methods can delegate a host call or buffer write to a method in another file. Analysis follows fixed dispatch across the compilation and tracks which parameter receives each write.
 
 ## [01]-[REPORTS]
 

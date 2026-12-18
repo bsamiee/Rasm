@@ -59,7 +59,8 @@ public sealed class ArrowPlacementRule() : RuleSource(Descriptors.s_arrowPlaceme
                 arrow.GetLocation(), analysis.SemanticModel,
                 [
                     .. gaps.Concat(!gaps.IsEmpty && joined is false && body == head.LineNumber && unit is not null ? Continuations(unit) : [])
-                        .Where(gap => !string.Equals(text.ToString(TextSpan.FromBounds(gap.Token.GetPreviousToken().Span.End, gap.Token.SpanStart)), gap.Whitespace, StringComparison.Ordinal))
+                        .Where(gap => !string.Equals(
+                            text.ToString(TextSpan.FromBounds(gap.Token.GetPreviousToken().Span.End, gap.Token.SpanStart)), gap.Whitespace, StringComparison.Ordinal))
                         .Select(static gap => Edits.Space(gap.Token, gap.Whitespace)),
                 ],
                 analysis.CancellationToken, Label(Member(declared))));
@@ -76,7 +77,8 @@ public sealed class TrailingCommaRule() : RuleSource(Descriptors.s_trailingComma
             new Rule.Syntax(
                 [
                     SyntaxKind.ObjectInitializerExpression, SyntaxKind.CollectionInitializerExpression, SyntaxKind.ArrayInitializerExpression, SyntaxKind.WithInitializerExpression,
-                    SyntaxKind.CollectionExpression, SyntaxKind.AnonymousObjectCreationExpression, SyntaxKind.SwitchExpression, SyntaxKind.PropertyPatternClause, SyntaxKind.EnumDeclaration,
+                    SyntaxKind.CollectionExpression, SyntaxKind.AnonymousObjectCreationExpression, SyntaxKind.SwitchExpression,
+                    SyntaxKind.PropertyPatternClause, SyntaxKind.EnumDeclaration,
                 ],
                 Listed),
         ];

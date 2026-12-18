@@ -2,7 +2,7 @@
 
 `Try.lift` over a release run on the spot drops the release failure, so acquire through `use` and release where its scope ends.
 
-The delegate must name the release method or perform the release as its only operation. A nested or conditional release does not describe the whole action.
+Delegates must name the release method or perform release as their only operation. Nested or conditional releases do not describe the whole action.
 
 ## [01]-[REPORTS]
 

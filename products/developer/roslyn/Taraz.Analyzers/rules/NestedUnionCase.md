@@ -2,7 +2,7 @@
 
 Suppresses `CA1034` on cases nested inside their union or closed hierarchy.
 
-A nested case can implement a closed interface or inherit a closed base class. Merely nesting another type does not make it a case.
+Nested cases can implement a closed interface or inherit a closed base class. Nesting alone makes no type a case.
 
 ## [01]-[SUPPRESSES]
 

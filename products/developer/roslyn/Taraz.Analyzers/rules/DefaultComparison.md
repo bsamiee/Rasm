@@ -2,7 +2,7 @@
 
 Type parameter `default` read as absence, return `Option`.
 
-A call through `IEqualityComparer` or `IComparer` can still use `default(T)` as a sentinel. The rule follows the supplied value back to its origins.
+Calls through `IEqualityComparer` or `IComparer` can use `default(T)` as a sentinel. Analysis follows each supplied value back to its origins.
 
 ## [01]-[REPORTS]
 

@@ -2,7 +2,7 @@
 
 AppKit state built in a static initializer, build it on the main thread.
 
-A constant, a `nameof` operand and the body of a deferred delegate do not initialize AppKit. The runtime member must come from the assembly that defines `NSApplication`.
+Constants, `nameof` operands, and deferred delegate bodies do not initialize AppKit. Runtime members must come from the assembly defining `NSApplication`.
 
 ## [01]-[REPORTS]
 

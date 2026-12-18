@@ -2,7 +2,7 @@
 
 `IO.lift` thunk, `IO.pure` value, or `Pure` value in a continuation lifts what the continuation already evaluates, so write `Map`, query `let`, or the lifted result itself.
 
-A getter, an overloaded operator or a checked calculation can change state or throw. Moving it out of the thunk would change when that happens.
+Getters, overloaded operators, and checked calculations can change state or throw. Moving one out of the thunk changes when it happens.
 
 ## [01]-[REPORTS]
 

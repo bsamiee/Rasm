@@ -31,7 +31,8 @@ public sealed class CatchAllArmRule() : RuleSource(Descriptors.s_coveredCatchAll
                   ? !(Stripped(arm.Value) is IThrowOperation && Decoded(switched.Value, host, analysis))
                   : (Sourced(subject) || unnamed.Length is 1) && !Projects(arm.Value, switched.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol)
               select unnamed.IsEmpty
-                  ? Descriptors.s_coveredCatchAll.With(arm.Syntax.GetLocation(), model, [Edits.Remove(arm.Syntax, analysis.CancellationToken)], analysis.CancellationToken, subject.Name)
+                  ? Descriptors.s_coveredCatchAll.With(
+                      arm.Syntax.GetLocation(), model, [Edits.Remove(arm.Syntax, analysis.CancellationToken)], analysis.CancellationToken, subject.Name)
                   : Diagnostic.Create(Descriptors.s_fallbackCatchAll, arm.Syntax.GetLocation(), subject.Name, Listed(subject, unnamed))
             : [];
 

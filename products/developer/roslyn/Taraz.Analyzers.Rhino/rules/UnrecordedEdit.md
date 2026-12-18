@@ -1,6 +1,6 @@
 # [TRZ2042]
 
-A viewport control callback runs outside a Rhino command. Call `RunCommand` to perform the edit in `OnRunCommand`, or open an undo record for the document being changed. The record must hold the edit on each path that reaches it.
+Viewport control callbacks run outside Rhino commands. Call `RunCommand` to edit in `OnRunCommand`, or open an undo record for the changed document. Records must hold the edit on every path reaching it.
 
 ## [01]-[REPORTS]
 

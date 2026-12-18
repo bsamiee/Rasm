@@ -2,7 +2,7 @@
 
 Atom write under a lock on a gate no other code takes gains nothing, so drop the lock and keep the atom update.
 
-A local gate created outside a callback can synchronize repeated executions of that callback, even when it has only one syntactic use.
+Local gates created outside a callback can synchronize repeated callback executions, even with one syntactic use.
 
 ## [01]-[REPORTS]
 

@@ -2,7 +2,7 @@
 
 Clamp to a type's bounds before a cast, call `CreateSaturating`.
 
-The source must represent both destination bounds. Only a clamp to the complete destination range expresses a saturating conversion.
+Sources must represent both destination bounds. Only clamps to the whole destination range express a saturating conversion.
 
 ## [01]-[REPORTS]
 

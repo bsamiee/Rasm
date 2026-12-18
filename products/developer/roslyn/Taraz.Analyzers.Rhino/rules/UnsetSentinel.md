@@ -1,6 +1,6 @@
 # [TRZ2021]
 
-An unset number is finite. Validate an unset-capable result before doing arithmetic on it. Exact comparisons and transport through an SDK boundary can deliberately use the sentinel.
+Unset numbers are finite. Validate unset-capable results before arithmetic. Exact comparisons and transport through an SDK boundary can use the sentinel deliberately.
 
 ## [01]-[REPORTS]
 

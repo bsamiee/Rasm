@@ -2,9 +2,9 @@
 
 Value computed for `>>` to drop, delete the computation.
 
-The left side can lose a pure calculation when `>>` keeps the right value. A `Unit` on the right can select a different overload that keeps the left value.
+Left sides can lose a pure calculation when `>>` keeps the right value. `Unit` right operands can select an overload keeping the left value.
 
-The bound right shift must belong to LanguageExt. A getter, an indexer, division or a user operator can have an effect or throw, even when the result goes unused.
+Bound right shifts must belong to LanguageExt. Getters, indexers, division, and user operators can have an effect or throw, even with an unused result.
 
 ## [01]-[REPORTS]
 

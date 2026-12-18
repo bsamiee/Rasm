@@ -603,7 +603,8 @@ public sealed class RejectedDeclarationRule() : RuleSource(Descriptors.s_rejecte
 
                 if (conversion) {
                     Flow flow = host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-                    ImmutableArray<IOperation> origins = flow.Origins(value, held => held is IPropertyReferenceOperation read && Among(read.Property, methods) ? read.Instance : null);
+                    ImmutableArray<IOperation> origins = flow.Origins(value,
+                        held => held is IPropertyReferenceOperation read && Among(read.Property, methods) ? read.Instance : null);
                     register(origins);
                     if (origins.Select(origin => Refusal(origin, flow)).OfType<string>().FirstOrDefault() is { } why)
                         Report(analysis, call, value, why, "never adds it as a conversion");

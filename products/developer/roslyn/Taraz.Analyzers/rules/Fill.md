@@ -2,7 +2,7 @@
 
 Loop storing one value in each element, call `Fill`.
 
-A loop starting at Length minus one and ending at zero covers the same elements. The assigned value must stay independent of the index.
+Loops starting at `Length` minus one and ending at zero cover the same elements. Assigned values must stay independent of the index.
 
 ## [01]-[REPORTS]
 

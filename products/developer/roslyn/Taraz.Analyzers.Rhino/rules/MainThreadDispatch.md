@@ -2,7 +2,7 @@
 
 Call UI-only Rhino operations on the main thread. In Rhino 9, including Rhino.Inside, `RhinoApp.InvokeRequired` is false on the main thread and true on a worker. `!RhinoApp.IsOnMainThread` identifies the same worker branch.
 
-The rule reports a direct call on that branch, including starting a view recording, opening a document window or pumping the Rhino message loop. The thread that creates a callback does not establish the thread that will run it.
+Findings cover direct calls on the worker branch, including starting a view recording, opening a document window, or pumping Rhino's message loop. Threads creating a callback do not establish which thread runs it.
 
 ## [01]-[REPORTS]
 

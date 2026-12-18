@@ -2,7 +2,7 @@
 
 Parity test wrong for negative odd numbers, compare with zero.
 
-The rule evaluates the test for all three possible remainders. A named constant of two or minus two works as a divisor. A property named Count alone gives no guarantee of a nonnegative value.
+Analysis evaluates the test for every possible remainder. Named constants of 2 or -2 work as divisors. Properties named `Count` alone guarantee no nonnegative value.
 
 ## [01]-[REPORTS]
 

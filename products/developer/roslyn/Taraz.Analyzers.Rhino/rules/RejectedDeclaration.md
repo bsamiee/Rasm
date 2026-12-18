@@ -2,7 +2,7 @@
 
 Grasshopper 2 refuses incompatible conversion signatures, generic methods, and conversions with `Merit.Zilch`. A non-generic method on a generic type can register through a delegate bound to the constructed type. The input and output must still differ after binding. Plug-in discovery cannot construct an open conversion repository, and a method obtained from the open type definition still has unbound parameters.
 
-The diagnostic also reports a constant malformed composite format, a setting with a missing name or file or a type the reader cannot deserialize, registration arguments the host refuses, and assignment that overwrites the sandbox subscription list.
+Findings cover constant malformed composite formats, settings missing a name or file or holding a type the reader cannot deserialize, registration arguments the host refuses, and assignments overwriting the sandbox subscription list.
 
 Settings register during construction. Assistant implementations can register directly through their interfaces. A custom format supplied at runtime remains valid when it conforms to the composite-format contract.
 

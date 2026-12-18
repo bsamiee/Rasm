@@ -529,13 +529,19 @@ internal sealed class Runtime(Host host) {
         => expression.DescendantsAndSelf().All(static operation => operation.ConstantValue.HasValue || operation switch {
             ILocalReferenceOperation { Local.RefKind: RefKind.None } or IParameterReferenceOperation { Parameter.RefKind: RefKind.None }
                 or IDefaultValueOperation or IParenthesizedOperation or ITupleOperation or IConditionalOperation or ICoalesceOperation => true,
-            IConversionOperation { OperatorMethod: null, IsChecked: false, Conversion: { IsIdentity: true } or { IsImplicit: true },
-                Operand.Type.TypeKind: not TypeKind.Dynamic } => true,
+            IConversionOperation {
+                OperatorMethod: null, IsChecked: false, Conversion: { IsIdentity: true } or { IsImplicit: true },
+                Operand.Type.TypeKind: not TypeKind.Dynamic
+            } => true,
             IUnaryOperation { OperatorMethod: null, IsChecked: false, Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not SpecialType.System_Decimal } } => true,
-            IBinaryOperation { OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null,
-                LeftOperand.Type.SpecialType: SpecialType.System_String, RightOperand.Type.SpecialType: SpecialType.System_String } => true,
-            IBinaryOperation { OperatorMethod: null, IsChecked: false, OperatorKind: not (BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder),
-                Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not (SpecialType.System_Decimal or SpecialType.System_String) } } => true,
+            IBinaryOperation {
+                OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null,
+                LeftOperand.Type.SpecialType: SpecialType.System_String, RightOperand.Type.SpecialType: SpecialType.System_String
+            } => true,
+            IBinaryOperation {
+                OperatorMethod: null, IsChecked: false, OperatorKind: not (BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder),
+                Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not (SpecialType.System_Decimal or SpecialType.System_String) }
+            } => true,
             _ => false,
         });
 

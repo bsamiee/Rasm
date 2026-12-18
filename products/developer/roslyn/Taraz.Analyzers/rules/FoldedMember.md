@@ -2,11 +2,11 @@
 
 Member with one reader in its assembly, fold it into the reader.
 
-A `const` or `static readonly` field initialized by a literal or a computation of literals keeps its name, and a method group folds as a lambda.
+`const` and `static readonly` fields initialized by a literal or a computation of literals keep their name, and method groups fold as lambdas.
 
-A user conversion can execute code. The rule distinguishes it from a built-in conversion and reads the elements of a constant membership test once.
+User conversions can execute code. Analysis distinguishes them from built-in conversions and reads each element of a constant membership test once.
 
-A member stays when its fold would put a lambda or a query inside the lambda of an overloaded generic call, query clauses included, as the compiler binds that lambda once per candidate overload and enclosing binding, then refuses the result (CS9236). The rule reads the bound call and its overloads in scope, never a list of names.
+Members stay when their fold puts a lambda or query, query clauses included, inside a lambda argument of an overloaded generic call, as compilers bind an outer lambda once per candidate overload and enclosing binding, then refuse the result (CS9236). Analysis reads the bound call and its overloads in scope, never a name list.
 
 ## [01]-[REPORTS]
 

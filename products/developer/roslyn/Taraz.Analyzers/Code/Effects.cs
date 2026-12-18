@@ -67,7 +67,8 @@ public sealed class LiftedContinuationRule() : RuleSource(Descriptors.s_liftedCo
             => (Produced(step), Runtime.Total(body), step.Syntax.Parent, Mapped(body, outer, bind), step.Syntax) switch {
                 (ITypeParameterSymbol, true, FromClauseSyntax { Type: null, Parent: QueryBodySyntax } clause, _, _)
                     when !Among(bind.TargetMethod, binds) && SymbolEqualityComparer.Default.Equals(body.Type, step.TargetMethod.TypeArguments[0])
-                    => (FormattableString.Invariant($"let {clause.Identifier.Text} = {syntax}"), step.Syntax.GetLocation(), [Edits.Replace(clause, $"let {clause.Identifier} = {syntax}")]),
+                    => (FormattableString.Invariant($"let {clause.Identifier.Text} = {syntax}"), step.Syntax.GetLocation(),
+                        [Edits.Replace(clause, $"let {clause.Identifier} = {syntax}")]),
                 (ITypeParameterSymbol, true, _, { Inferred: true } mapping, _)
                     when body is IParameterReferenceOperation reference && Same(reference.Parameter, outer.Symbol.Parameters.FirstOrDefault())
                     => (mapping.Access.Expression.ToString(), Named(bind), [Edits.Replace(bind.Syntax, $"{mapping.Access.Expression}")]),
@@ -106,7 +107,8 @@ public sealed class CatchPredicateRule() : RuleSource(Descriptors.s_catchPredica
         IMethodSymbol? recovery = package.Handlers.OfType<IMethodSymbol>().FirstOrDefault(method
             => method is { Arity: 2, Parameters: [{ Type: var tested }, { Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: var handled } }] }
             && Testing(tested) && Same(handled, package.Kind));
-        ImmutableArray<IMethodSymbol> caught = [.. package.Catches.OfType<IMethodSymbol>().Where(static method => method.Parameters.Any(static parameter => Testing(parameter.Type)))];
+        ImmutableArray<IMethodSymbol> caught = [.. package.Catches.OfType<IMethodSymbol>()
+            .Where(static method => method.Parameters.Any(static parameter => Testing(parameter.Type)))];
         ImmutableArray<IMethodSymbol> suspended = [
             .. Members(package.IOModule, "pure"),
             .. Members(package.IOModule, "lift", "liftAsync", "liftVAsync")
@@ -213,7 +215,8 @@ public sealed class FinInEffectRule() : RuleSource(Descriptors.s_finInEffect) {
         bool Doubled(ITypeSymbol? type) => package.Effect(type) && type is INamedTypeSymbol { TypeArguments: [.., var value] } && Result(value);
         static (ITypeSymbol? Type, Location? At) Declared(ISymbol symbol)
             => symbol switch {
-                IMethodSymbol { MethodKind: MethodKind.Ordinary, IsOverride: false, PartialDefinitionPart: null } method when !Contracted(method) => (method.ReturnType, method.Locations.FirstOrDefault()),
+                IMethodSymbol { MethodKind: MethodKind.Ordinary, IsOverride: false, PartialDefinitionPart: null } method when !Contracted(method)
+                    => (method.ReturnType, method.Locations.FirstOrDefault()),
                 IPropertySymbol { IsOverride: false } property when !Contracted(property) => (property.Type, property.Locations.FirstOrDefault()),
                 IFieldSymbol { IsImplicitlyDeclared: false } field => (field.Type, field.Locations.FirstOrDefault()),
                 IParameterSymbol { ContainingSymbol: IMethodSymbol { IsOverride: false, PartialDefinitionPart: null } owner } parameter when !Contracted(owner)

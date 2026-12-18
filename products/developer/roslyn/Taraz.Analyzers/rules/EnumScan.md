@@ -2,7 +2,7 @@
 
 Smart enum items scanned for a key, call the generated lookup.
 
-The predicate can read the key once per item. Replacing a changing getter or an indexer with one lookup would change the number of reads.
+Predicates can read the key once per item, and replacing a changing getter or indexer with one lookup changes the read count.
 
 ## [01]-[REPORTS]
 

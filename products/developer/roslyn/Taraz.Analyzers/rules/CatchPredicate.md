@@ -2,7 +2,7 @@
 
 `Catch` with a predicate over an evaluated failure skips the predicate, so recover through `| @catch(predicate, handler)`.
 
-The rewrite retains the evaluation order of named arguments and uses the parameter names on the selected recovery method. Quoted calls remain intact.
+Rewrites keep named argument evaluation order and use parameter names of the selected recovery method. Quoted calls remain intact.
 
 ## [01]-[REPORTS]
 

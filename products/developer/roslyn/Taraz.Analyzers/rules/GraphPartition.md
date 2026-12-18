@@ -2,7 +2,7 @@
 
 Graph built solely for its connected components.
 
-The graph must receive its vertices and edges in the block that computes the partition. Work inside another function belongs to a separate execution.
+Graphs must receive their vertices and edges in the block computing the partition. Work inside another function belongs to a separate execution.
 
 ## [01]-[REPORTS]
 

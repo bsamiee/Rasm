@@ -17,14 +17,18 @@ public sealed class UncheckedKeyReadRule() : RuleSource(Descriptors.s_uncheckedK
         ImmutableArray<ISymbol> contains = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Contains)}");
         ImmutableDictionary<ISymbol, (IMethodSymbol Attempt, ImmutableArray<ISymbol> Tests, IPropertySymbol? Keys)> contracts = (
             from owner in new[] { settings, archive }.OfType<INamedTypeSymbol>()
-            let methods = owner.GetMembers().OfType<IMethodSymbol>().Where(static method => method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public }).ToLookup(static method => method.Name, StringComparer.Ordinal)
+            let methods = owner.GetMembers().OfType<IMethodSymbol>().Where(static method => method is { IsStatic: false, DeclaredAccessibility: Accessibility.Public })
+                .ToLookup(static method => method.Name, StringComparer.Ordinal)
             let values = owner.GetMembers("Keys").OfType<IPropertySymbol>().SingleOrDefault()
             let children = owner.GetMembers("ChildKeys").OfType<IPropertySymbol>().SingleOrDefault()
             let childTest = methods["TryGetChild"].SingleOrDefault()
             let tests = methods["ContainsKey"].Cast<ISymbol>().Concat(from attempt in methods.SelectMany(static named => named)
-                where attempt is { ReturnType.SpecialType: SpecialType.System_Boolean, Parameters: [{ Type.SpecialType: SpecialType.System_String }, { RefKind: RefKind.Out }] }
-                    && attempt.Name.StartsWith("TryGet", StringComparison.Ordinal) && !Same(attempt, childTest)
-                select attempt).ToImmutableArray()
+                                                                      where attempt is {
+                                                                          ReturnType.SpecialType: SpecialType.System_Boolean,
+                                                                          Parameters: [{ Type.SpecialType: SpecialType.System_String }, { RefKind: RefKind.Out }],
+                                                                      }
+                                                                          && attempt.Name.StartsWith("TryGet", StringComparison.Ordinal) && !Same(attempt, childTest)
+                                                                      select attempt).ToImmutableArray()
             from getter in methods.SelectMany(static row => row)
             let read = Member(getter)
             let implicitKey = Same(read, implicitEnum)
@@ -44,7 +48,8 @@ public sealed class UncheckedKeyReadRule() : RuleSource(Descriptors.s_uncheckedK
         ).ToImmutableDictionary(static row => row.Read, static row => row.Contract, SymbolEqualityComparer.Default);
 
         return [new Rule.Call([.. contracts.Keys], (found, analysis) => {
-            if (Target(found) is not { } member || !contracts.TryGetValue(Declaration(member), out (IMethodSymbol Attempt, ImmutableArray<ISymbol> Tests, IPropertySymbol? Keys) contract)
+            if (Target(found) is not { } member
+                || !contracts.TryGetValue(Declaration(member), out (IMethodSymbol Attempt, ImmutableArray<ISymbol> Tests, IPropertySymbol? Keys) contract)
                 || Quoted(found, host) || Handled(found, missing))
                 return;
 
@@ -68,7 +73,8 @@ public sealed class UncheckedKeyReadRule() : RuleSource(Descriptors.s_uncheckedK
                 => source is [var first] && flow.Origins(argument) is [var second] && (SameValue(first, second) || first.Syntax == second.Syntax
                     || (first.ConstantValue is { HasValue: true, Value: var constant } && second.ConstantValue is { HasValue: true, Value: var other } && Equals(constant, other)));
             bool SameKey(IOperation argument)
-                => read.Inferred is { } inferred ? flow.Origins(argument) is [{ ConstantValue: { HasValue: true, Value: string stated } }] && string.Equals(inferred, stated, StringComparison.Ordinal)
+                => read.Inferred is { } inferred
+                    ? flow.Origins(argument) is [{ ConstantValue: { HasValue: true, Value: string stated } }] && string.Equals(inferred, stated, StringComparison.Ordinal)
                     : SameOrigins(keys, argument);
             bool Listed(IOperation source)
                 => flow.Origins(source) is [IPropertyReferenceOperation { Instance: { } owner } property]

@@ -2,7 +2,7 @@
 
 Switch with one arm that always matches, inline or declare the value.
 
-A caller that captures its argument as text observes the entire switch, including the name introduced by its arm.
+Callers capturing their argument as text observe the whole switch with each name its arm introduces.
 
 ## [01]-[REPORTS]
 

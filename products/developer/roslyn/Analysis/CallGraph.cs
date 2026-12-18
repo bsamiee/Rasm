@@ -134,7 +134,11 @@ internal sealed class CallGraph(Host host) {
                 .. Handed(creation.Arguments.SelectMany(Passed), made, analysis),
             ],
             IPropertyReferenceOperation { Property: var property, Instance: var receiver } reference => [
-                new(Declaration(property), [.. Accessors(reference).Where(accessor => Sourced(accessor) && (receiver?.Syntax is BaseExpressionSyntax || FixedDispatch(accessor))).Select(Node)], Taker: null, site),
+                new(
+                    Declaration(property),
+                    [.. Accessors(reference).Where(accessor => Sourced(accessor) && (receiver?.Syntax is BaseExpressionSyntax || FixedDispatch(accessor))).Select(Node)],
+                    Taker: null,
+                    site),
             ],
             IEventReferenceOperation { Event: var raised, Parent: var parent } => [
                 new(Declaration(raised), parent is IEventAssignmentOperation assignment && (assignment.Adds ? raised.AddMethod : raised.RemoveMethod) is { } accessor

@@ -2,7 +2,7 @@
 
 Diagnostic suppressed in source, fix the cause.
 
-The attribute constructor identifies suppressions even through an alias. The second parameter supplies the check ID regardless of argument order.
+Attribute constructors identify suppressions even through an alias. Check IDs come from the second parameter regardless of argument order.
 
 ## [01]-[REPORTS]
 

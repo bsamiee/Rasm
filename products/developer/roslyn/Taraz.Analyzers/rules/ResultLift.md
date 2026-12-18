@@ -2,7 +2,7 @@
 
 Explicit result lift, write the value.
 
-An incomplete candidate or a missing speculative binding leaves the explicit lift in place. The conversion and surrounding overloads must survive removal together.
+Incomplete candidates or missing speculative bindings leave the explicit lift in place. Conversions and surrounding overloads must survive removal together.
 
 ## [01]-[REPORTS]
 

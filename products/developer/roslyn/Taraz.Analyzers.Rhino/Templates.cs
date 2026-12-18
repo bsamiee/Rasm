@@ -41,7 +41,8 @@ public sealed class ArchivePartRule() : RuleSource(Descriptors.s_archivePart) {
                 (Members: host.Members("P:Rhino.FileIO.File3dm.Notes"), Readers: text),
                 (Members: host.Members("P:Rhino.FileIO.File3dm.ArchiveVersion"), Readers: host.Members("M:Rhino.FileIO.File3dm.ReadArchiveVersion(System.String)")),
                 (Members: host.Members("P:Rhino.FileIO.File3dm.EarthAnchorPoint"), Readers: host.Members("M:Rhino.FileIO.File3dm.ReadEarthAnchorPoint(System.String)")),
-                (Members: host.Members("P:Rhino.FileIO.File3dm.Settings", "P:Rhino.FileIO.File3dm.StartSectionComments"), Readers: host.Members("M:Rhino.FileIO.File3dm.ReadSettings(System.String)")),
+                (Members: host.Members("P:Rhino.FileIO.File3dm.Settings", "P:Rhino.FileIO.File3dm.StartSectionComments"),
+                    Readers: host.Members("M:Rhino.FileIO.File3dm.ReadSettings(System.String)")),
                 (Members: host.Members("P:Rhino.FileIO.File3dm.ApplicationName", "P:Rhino.FileIO.File3dm.ApplicationUrl", "P:Rhino.FileIO.File3dm.ApplicationDetails"),
                     Readers: host.Members("O:Rhino.FileIO.File3dm.ReadApplicationData")),
                 (Members: host.Members("P:Rhino.FileIO.File3dm.CreatedBy", "P:Rhino.FileIO.File3dm.LastEditedBy", "P:Rhino.FileIO.File3dm.Created",
@@ -79,7 +80,8 @@ public sealed class MeshesShadedRule() : RuleSource(Descriptors.s_meshesShaded) 
     internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         ImmutableArray<ISymbol> single = host.Members("M:Rhino.Display.DisplayPipeline.DrawMeshShaded(Rhino.Geometry.Mesh,Rhino.Display.GrasshopperDisplayMaterial)");
         ISymbol? batch = host.Members(
-            "M:Rhino.Display.DisplayPipeline.DrawMeshesShaded(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh},Rhino.Display.GrasshopperDisplayMaterial)").FirstOrDefault();
+            "M:Rhino.Display.DisplayPipeline.DrawMeshesShaded(System.Collections.Generic.IEnumerable{Rhino.Geometry.Mesh},Rhino.Display.GrasshopperDisplayMaterial)")
+            .FirstOrDefault();
         ImmutableArray<ISymbol> repeats = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Repeat)}");
 
         return batch is null || single.IsEmpty ? [] : [
@@ -128,7 +130,9 @@ public sealed class VectorAngleRule() : RuleSource(Descriptors.s_vectorAngle) {
                     || Ancestor<IBlockOperation>(formula, static _ => true) is not { } body) return;
                 bool returned = body.Operations switch {
                     [_, _, IReturnOperation { ReturnedValue: var value }] => value == formula,
-                    [_, _, IVariableDeclarationGroupOperation { Declarations: [{ Declarators: [{ Symbol: { RefKind: RefKind.None } local, Initializer: null }], Initializer: null }] },
+                    [_, _, IVariableDeclarationGroupOperation {
+                            Declarations: [{ Declarators: [{ Symbol: { RefKind: RefKind.None } local, Initializer: null }], Initializer: null }],
+                        },
                         IExpressionStatementOperation { Operation: ISimpleAssignmentOperation { IsRef: false, Target: var stored, Value: var value } },
                         IReturnOperation { ReturnedValue: { } result }]
                         => value == formula && Same(Variable(Stripped(stored)), local) && Same(Variable(Stripped(result)), local),

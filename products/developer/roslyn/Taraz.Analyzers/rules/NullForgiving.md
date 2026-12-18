@@ -2,7 +2,7 @@
 
 Null-forgiving operator on a nullable result, state the absence.
 
-An output contract can require a nonnullable value. Its exception applies to the right side of the assignment, where the method supplies that value.
+Output contracts can require a nonnullable value. Contract exemptions cover assignment right sides where a method supplies the required value.
 
 ## [01]-[REPORTS]
 

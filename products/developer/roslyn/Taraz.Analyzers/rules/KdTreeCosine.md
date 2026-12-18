@@ -2,7 +2,7 @@
 
 Cosine distance invalidates k-d tree pruning.
 
-A local selects cosine distance when every reaching definition resolves to the cosine member. A branch that can choose another metric remains open.
+Locals select cosine distance when every reaching definition resolves to the cosine member. Branches that can choose another metric remain open.
 
 ## [01]-[REPORTS]
 

@@ -2,7 +2,7 @@
 
 Copy or view of a held collection that drifts from it, so derive it from the collection at each use.
 
-The rule looks for retained reads in all parts of the type. For a memory constructor it follows the array argument by parameter position even when the call orders arguments by name.
+Analysis finds retained reads in every part of a type, and follows a memory constructor's array argument by parameter position even when the call orders arguments by name.
 
 ## [01]-[REPORTS]
 

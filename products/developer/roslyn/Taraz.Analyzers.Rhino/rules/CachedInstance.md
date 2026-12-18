@@ -1,6 +1,6 @@
 # [TRZ2201]
 
-Disposing a cached instance invalidates the same resource for other callers. Release a resource you own. If a variable can hold a shared resource or an owned one, separate the two lifetimes.
+Disposing a cached instance invalidates the same resource for other callers. Release resources you own. When a variable can hold a shared or owned resource, separate their lifetimes.
 
 ## [01]-[REPORTS]
 

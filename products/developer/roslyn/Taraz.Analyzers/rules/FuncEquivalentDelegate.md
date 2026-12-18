@@ -2,7 +2,7 @@
 
 Delegate restates a `Func` or `Action`, use the generic delegate.
 
-The referenced runtime must supply the corresponding delegate arity and support each argument type. An optional parameter changes what callers may omit.
+Referenced runtimes must supply the corresponding delegate arity and support each argument type. Optional parameters change what callers can omit.
 
 ## [01]-[REPORTS]
 

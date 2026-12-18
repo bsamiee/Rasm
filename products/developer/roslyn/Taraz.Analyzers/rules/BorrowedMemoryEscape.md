@@ -2,7 +2,7 @@
 
 Borrowed memory escapes its owner.
 
-The return must trace back to at least one owner, and every possible owner must reach a resource released by this scope. An unresolved origin supplies no evidence.
+Returns must trace to at least one owner, and every possible owner must reach a resource the scope releases. Unresolved origins supply no evidence.
 
 ## [01]-[REPORTS]
 

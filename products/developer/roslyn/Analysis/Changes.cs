@@ -24,6 +24,7 @@ internal readonly record struct Edit(Location Target, string Text, ImmutableArra
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class Changes {
+
     // --- [DIAGNOSTICS]
 
     internal static ImmutableDictionary<string, string?> Stored(ImmutableArray<Edit> edits)
@@ -161,18 +162,22 @@ internal static class Changes {
         TextLineCollection lines = text.Lines;
         int Run(int from, int step, bool blank)
             => Enumerable.Range(1, lines.Count).Select(count => from + count * step)
-                .TakeWhile(at => at >= 0 && at < lines.Count && (step > 0 || lines[at].Start >= first.FullSpan.Start) && string.IsNullOrWhiteSpace(lines[at].ToString()) == blank).Count();
+                .TakeWhile(at => at >= 0 && at < lines.Count && (step > 0 || lines[at].Start >= first.FullSpan.Start) && string.IsNullOrWhiteSpace(lines[at].ToString()) == blank)
+                .Count();
         int line = lines.IndexOf(first.SpanStart);
         int top = line - Run(line, -1, blank: false);
         int start = top == line ? first.SpanStart : lines[top].Start;
-        int end = last.TrailingTrivia.Where(static trivia => trivia.Kind() is not (SyntaxKind.WhitespaceTrivia or SyntaxKind.EndOfLineTrivia)).Select(static trivia => trivia.Span.End).DefaultIfEmpty(last.Span.End).Last();
+        int end = last.TrailingTrivia.Where(static trivia => trivia.Kind() is not (SyntaxKind.WhitespaceTrivia or SyntaxKind.EndOfLineTrivia))
+            .Select(static trivia => trivia.Span.End).DefaultIfEmpty(last.Span.End).Last();
         int bottom = lines.IndexOf(end);
         string before = text.ToString(TextSpan.FromBounds(lines[top].Start, start));
         string after = text.ToString(TextSpan.FromBounds(end, lines[bottom].End));
         (int above, int below) = (Run(top, -1, blank: true), Run(bottom, 1, blank: true));
         return (string.IsNullOrWhiteSpace(before), string.IsNullOrWhiteSpace(after)) switch {
             (true, true) => TextSpan.FromBounds(
-                lines[below > 0 || last.GetNextToken().Kind() is SyntaxKind.CloseBraceToken or SyntaxKind.CloseBracketToken or SyntaxKind.CloseParenToken or SyntaxKind.None ? top - above : top].Start,
+                lines[below > 0 || last.GetNextToken().Kind() is SyntaxKind.CloseBraceToken or SyntaxKind.CloseBracketToken or SyntaxKind.CloseParenToken or SyntaxKind.None
+                    ? top - above
+                    : top].Start,
                 lines[above is 0 && first.GetPreviousToken().IsKind(SyntaxKind.OpenBraceToken) ? bottom + below : bottom].EndIncludingLineBreak),
             (false, true) => TextSpan.FromBounds(lines[top].Start + before.TrimEnd().Length, end),
             _ => TextSpan.FromBounds(start, lines[bottom].End - after.TrimStart().Length),

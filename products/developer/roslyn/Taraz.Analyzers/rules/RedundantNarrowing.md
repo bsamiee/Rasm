@@ -2,7 +2,7 @@
 
 Redundant `As` or downcast operator, delete the narrowing.
 
-An expression tree or a caller capturing source text can observe a narrowing even when its result type stays the same.
+Expression trees and callers capturing source text can observe a narrowing even when its result type stays unchanged.
 
 ## [01]-[REPORTS]
 

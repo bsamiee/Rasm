@@ -2,7 +2,7 @@
 
 `Seq` accumulator copied per step, call `Add` or `Cons`.
 
-The rewrite applies to an executable accumulation. A caller that captures the original collection expression keeps its text.
+Rewrites apply to executable accumulations. Callers capturing the original collection expression keep its text.
 
 ## [01]-[REPORTS]
 

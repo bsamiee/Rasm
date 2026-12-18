@@ -33,7 +33,8 @@ public abstract class RuleCodeFix : CodeFixProvider {
 
     private static CodeAction? Applied(Solution solution, IEnumerable<Diagnostic> findings) {
         ImmutableArray<(Diagnostic Finding, ImmutableArray<Edit> Edits)> ready = [
-            .. from finding in findings.OrderBy(static finding => finding.Location.SourceTree?.FilePath, StringComparer.Ordinal).ThenBy(static finding => finding.Location.SourceSpan)
+            .. from finding in findings.OrderBy(static finding => finding.Location.SourceTree?.FilePath, StringComparer.Ordinal)
+                   .ThenBy(static finding => finding.Location.SourceSpan)
                let edits = Changes.Read(finding)
                where !edits.IsEmpty && finding.AdditionalLocations.All(location => solution.GetDocumentId(location.SourceTree) is not null)
                select (finding, edits),
@@ -59,7 +60,8 @@ public abstract class RuleCodeFix : CodeFixProvider {
                 context.CancellationToken).GetDocument(document.Id)),
             [FixAllScope.ContainingMember, FixAllScope.ContainingType]);
 
-        public override IEnumerable<FixAllScope> GetSupportedFixAllScopes() => [FixAllScope.Document, FixAllScope.Project, FixAllScope.Solution, FixAllScope.ContainingMember, FixAllScope.ContainingType];
+        public override IEnumerable<FixAllScope> GetSupportedFixAllScopes()
+            => [FixAllScope.Document, FixAllScope.Project, FixAllScope.Solution, FixAllScope.ContainingMember, FixAllScope.ContainingType];
 
         public override async Task<CodeAction?> GetFixAsync(FixAllContext fixAllContext) {
             if (fixAllContext.Scope is FixAllScope.ContainingMember or FixAllScope.ContainingType)
@@ -68,7 +70,9 @@ public abstract class RuleCodeFix : CodeFixProvider {
             IEnumerable<Task<ImmutableArray<Diagnostic>>> reads = fixAllContext switch {
                 { Scope: FixAllScope.Document, Document: { } document } => [fixAllContext.GetDocumentDiagnosticsAsync(document)],
                 { Scope: FixAllScope.Project } => [fixAllContext.GetAllDiagnosticsAsync(fixAllContext.Project)],
-                { Scope: FixAllScope.Solution } => fixAllContext.Solution.Projects.Where(project => string.Equals(project.Language, fixAllContext.Project.Language, StringComparison.Ordinal)).Select(fixAllContext.GetAllDiagnosticsAsync),
+                { Scope: FixAllScope.Solution } => fixAllContext.Solution.Projects
+                    .Where(project => string.Equals(project.Language, fixAllContext.Project.Language, StringComparison.Ordinal))
+                    .Select(fixAllContext.GetAllDiagnosticsAsync),
                 _ => [],
             };
             ImmutableArray<Diagnostic>[] found = await Task.WhenAll(reads).ConfigureAwait(false);

@@ -88,7 +88,7 @@ public sealed class HostModeRule() : RuleSource(Descriptors.s_mainThreadDispatch
             bool Probe(IOperation held) => Among(Target(held), sdk.InvokeRequired) || Among(Target(held), sdk.IsOnMainThread);
             return flow.Guarded(call, (condition, outcome) => body.Syntax.Span.Contains(condition.Syntax.Span)
                     && Among(Target(Stripped(condition)), outcome ? sdk.InvokeRequired : sdk.IsOnMainThread))
-                && flow.Before(call, held => held is IAwaitOperation || Probe(held)) is ({ IsEmpty: false } nearest, false)
+                && flow.Before(call, held => held is IAwaitOperation || Probe(held)) is ( { IsEmpty: false } nearest, false)
                 && nearest.All(Probe);
         }
 
@@ -234,8 +234,10 @@ public sealed class LoadedPlugInIdRule() : RuleSource(Descriptors.s_loadedPlugIn
                         where output.Parameter?.RefKind is RefKind.Out
                         from read in HostFlow.Copies(flow, output)
                         where Variable(read) is not null && Returned(read) && flow.Origins(read) is [var origin] && origin.Syntax == output.Syntax
-                            && flow.Guarded(read, (condition, outcome) => Compared(flow, condition, load, Success, outcome ? BinaryOperatorKind.Equals : BinaryOperatorKind.NotEquals))
-                            && !flow.Guarded(read, (condition, outcome) => Compared(flow, condition, output, Empty, outcome ? BinaryOperatorKind.NotEquals : BinaryOperatorKind.Equals))
+                            && flow.Guarded(read,
+                                (condition, outcome) => Compared(flow, condition, load, Success, outcome ? BinaryOperatorKind.Equals : BinaryOperatorKind.NotEquals))
+                            && !flow.Guarded(read,
+                                (condition, outcome) => Compared(flow, condition, output, Empty, outcome ? BinaryOperatorKind.NotEquals : BinaryOperatorKind.Equals))
                         select Diagnostic.Create(Descriptors.s_loadedPlugInId, read.Syntax.GetLocation(), read.Syntax))
                         analysis.ReportDiagnostic(finding);
             }),
@@ -245,7 +247,8 @@ public sealed class LoadedPlugInIdRule() : RuleSource(Descriptors.s_loadedPlugIn
     private static bool Matches(IPatternOperation pattern, Func<IOperation, bool> expected, BinaryOperatorKind relation)
         => pattern switch {
             IConstantPatternOperation constant => relation is BinaryOperatorKind.Equals && expected(constant.Value),
-            INegatedPatternOperation negated => Matches(negated.Pattern, expected, relation is BinaryOperatorKind.Equals ? BinaryOperatorKind.NotEquals : BinaryOperatorKind.Equals),
+            INegatedPatternOperation negated
+                => Matches(negated.Pattern, expected, relation is BinaryOperatorKind.Equals ? BinaryOperatorKind.NotEquals : BinaryOperatorKind.Equals),
             IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either when relation is BinaryOperatorKind.Equals
                 => Matches(either.LeftPattern, expected, relation) && Matches(either.RightPattern, expected, relation),
             _ => false,

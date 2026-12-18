@@ -2,7 +2,7 @@
 
 Pass an immediately consumed projection to the matching window overload.
 
-The projection must use the matching window overload. `WindowLeft` and `WindowRight` can yield a single element, so only index zero is safe throughout those projections.
+Projections must use the matching window overload. Index zero alone is safe across `WindowLeft` and `WindowRight` projections, as either can yield a single element.
 
 ## [01]-[REPORTS]
 

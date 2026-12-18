@@ -32,7 +32,8 @@ internal static class Descriptors {
         "TRZ1003", Categories.LanguageExt,
         "Type test on `Error`, call `IsType` or `Filter`",
         "`{0}` misses errors inside `ManyErrors`, call `{1}.IsType<{2}>()` or bind fields through `{1}.Filter<{2}>().Head is {2} <name>`",
-        "A runtime type test can overlook a failure inside ManyErrors. Use IsType for classification or Filter to read the matching cases. A compile-time name or a known leaf needs no search.");
+        "A runtime type test can overlook a failure inside ManyErrors. Use IsType for classification or Filter to read the matching cases. " +
+            "A compile-time name or a known leaf needs no search.");
 
     internal static readonly DiagnosticDescriptor s_validationRoundTrip = Rule(
         "TRZ1004", Categories.LanguageExt,
@@ -66,7 +67,8 @@ internal static class Descriptors {
         "TRZ1009", Categories.LanguageExt,
         "Read the nullable value of an `Option` directly",
         "`{0}` turns an `Option` to a nullable by hand, write `{1}`",
-        "An Option with a null fallback can use ToNullable for a value type or ValueUnsafe for a reference type. Lifting the default of a nonnullable value type preserves the value.",
+        "An Option with a null fallback can use ToNullable for a value type or ValueUnsafe for a reference type. " +
+            "Lifting the default of a nonnullable value type preserves the value.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_liftedContinuation = Rule(
@@ -99,19 +101,24 @@ internal static class Descriptors {
     internal static readonly DiagnosticDescriptor s_errorMessageMatch = Rule(
         "TRZ1017", Categories.LanguageExt,
         "Failure classified by message text, classify by type or code",
-        "Message text of `{0}` decides a branch, classify it through `IsType<E>()`, `HasException<E>()`, or an `is` pattern, `HasCode(ErrorCodes.<code>)` for a LanguageExt failure",
-        "Message text changes with localization and formatting. Select a failure by type or code even when its message reaches a comparison through a transformation, interpolation or local.");
+        "Message text of `{0}` decides a branch, classify it through `IsType<E>()`, `HasException<E>()`, or an `is` pattern, " +
+            "`HasCode(ErrorCodes.<code>)` for a LanguageExt failure",
+        "Message text changes with localization and formatting. " +
+            "Select a failure by type or code even when its message reaches a comparison through a transformation, interpolation or local.");
 
     internal static readonly DiagnosticDescriptor s_errorMessageTemplate = Rule(
         "TRZ1018", Categories.LanguageExt,
         "Error message holds an unfilled placeholder, interpolate the value",
-        "Error message `{0}` holds a `{{Name}}` placeholder nothing fills, write an interpolated string `$\"...\"`, inside `string.Create(CultureInfo.InvariantCulture, $\"...\")` where a number formats",
+        "Error message `{0}` holds a `{{Name}}` placeholder nothing fills, " +
+            "write an interpolated string `$\"...\"`, inside `string.Create(CultureInfo.InvariantCulture, $\"...\")` where a number formats",
         "LanguageExt stores an error message verbatim. Interpolate named values in the message argument. Other constructor arguments and escaped braces can be literal.");
 
     internal static readonly DiagnosticDescriptor s_finInEffect = Rule(
         "TRZ1019", Categories.LanguageExt,
         "Result value inside an effect, fail through the effect",
-        "`{0}` holds failure in a result value beside the effect failure channel, return `IO<A>` or `Eff<RT, A>`, lift `Fin` or `Either` through `IO.lift` and `Validation` or `Try` through `ToFin`, and leave `FinT<IO>` `Apply` and `Traverse`, which run effects concurrently and join errors, through `.Run().As().Bind(IO.lift)`",
+        "`{0}` holds failure in a result value beside the effect failure channel, return `IO<A>` or `Eff<RT, A>`, " +
+            "lift `Fin` or `Either` through `IO.lift` and `Validation` or `Try` through `ToFin`, and leave `FinT<IO>` `Apply` and `Traverse`, " +
+            "which run effects concurrently and join errors, through `.Run().As().Bind(IO.lift)`",
         "IO and Eff already carry failure. A result inside either effect creates another failure channel. An Option can still represent a successful search with no match.");
 
     internal static readonly DiagnosticDescriptor s_optionalFailureField = Rule(
@@ -130,7 +137,8 @@ internal static class Descriptors {
         "TRZ1023", Categories.LanguageExt,
         "Fallible value unwrapped where its failure can be returned, bind it",
         "`{0}` throws a failure its function can return as `{1}`, return `{2}` or bind it through `from <x> in {2}` or `Bind`",
-        "Unwrapping a fallible carrier or throwing inside its failure handler bypasses the available result channel. Preserve the failure unless the branch already establishes success.");
+        "Unwrapping a fallible carrier or throwing inside its failure handler bypasses the available result channel. " +
+            "Preserve the failure unless the branch already establishes success.");
 
     internal static readonly DiagnosticDescriptor s_triedDispose = Rule(
         "TRZ1024", Categories.LanguageExt,
@@ -142,7 +150,8 @@ internal static class Descriptors {
         "TRZ1029", Categories.LanguageExt,
         "Value computed for `>>` to drop, delete the computation",
         "`{0}` computes a value with no effect that `>>` drops for its right operand, write `{1}`",
-        "A LanguageExt right shift that keeps the right value can drop a pure left lift or projection. Preserve work that could throw, invoke user code or produce the retained value.",
+        "A LanguageExt right shift that keeps the right value can drop a pure left lift or projection. " +
+            "Preserve work that could throw, invoke user code or produce the retained value.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_indexedIter = Rule(
@@ -177,7 +186,8 @@ internal static class Descriptors {
         "TRZ1104", Categories.Thinktecture,
         "Throwing factory on caller data, return `Fin` through `Validate`",
         "`{0}` throws on {1}, {2}",
-        "A validating factory can reject caller input. Return the validation error through the generated contract, including failures from parsing, runtime guards and key conversion.");
+        "A validating factory can reject caller input. " +
+            "Return the validation error through the generated contract, including failures from parsing, runtime guards and key conversion.");
 
     internal static readonly DiagnosticDescriptor s_oneSidedBound = Rule(
         "TRZ1107", Categories.Thinktecture,
@@ -284,13 +294,15 @@ internal static class Descriptors {
         "TRZ3016", Categories.CSharp,
         "Type parameter `default` read as absence, return `Option`",
         "`{0}` reads `default` of a type parameter as absence, return absence from its producer as `Option<A>` and match `None`",
-        "A comparer or equality test against default(T) can confuse a valid value with absence. Trace the default through locals and account for reference and numeric constraints.");
+        "A comparer or equality test against default(T) can confuse a valid value with absence. " +
+            "Trace the default through locals and account for reference and numeric constraints.");
 
     internal static readonly DiagnosticDescriptor s_funcEquivalentDelegate = Rule(
         "TRZ3017", Categories.CSharp,
         "Delegate restates a `Func` or `Action`, use the generic delegate",
         "Delegate `{0}` restates a `Func` or `Action` signature, use the matching `Func` or `Action`",
-        "Use the runtime delegate when it can express the entire signature. Attributes, event contracts, constraints, optional parameters and unsupported type arguments require a declaration.");
+        "Use the runtime delegate when it can express the entire signature. " +
+            "Attributes, event contracts, constraints, optional parameters and unsupported type arguments require a declaration.");
 
     internal static readonly DiagnosticDescriptor s_mutableState = Rule(
         "TRZ3018", Categories.CSharp,
@@ -302,26 +314,30 @@ internal static class Descriptors {
         "TRZ3020", Categories.CSharp,
         "Enum converted to another enum by member name, map by strategy",
         "`{0}` converts to `{1}` by member name, delete the same-named copy, or map through `[MapEnum(EnumMappingStrategy.ByName)]` where both enums stay",
-        "A switch, parse or selection that maps names unchanged between known enum types duplicates their vocabulary. A numeric format or an unknown destination has different semantics.");
+        "A switch, parse or selection that maps names unchanged between known enum types duplicates their vocabulary. " +
+            "A numeric format or an unknown destination has different semantics.");
 
     internal static readonly DiagnosticDescriptor s_selfNestingState = Rule(
         "TRZ3021", Categories.CSharp,
         "Fixed-point state wraps itself each pass, join into a finite set",
-        "`{0}` wraps its previous value each pass and never equals it in the fixed-point test, join each pass into a value from a finite set (set union, bounded shape, operand roots)",
+        "`{0}` wraps its previous value each pass and never equals it in the fixed-point test, " +
+            "join each pass into a value from a finite set (set union, bounded shape, operand roots)",
         "Wrapping the prior state inside the next state can prevent equality from terminating the loop. Only the loop's own operations establish that feedback.");
 
     internal static readonly DiagnosticDescriptor s_forwardingMethod = Rule(
         "TRZ3023", Categories.CSharp,
         "Forwarding method, call the target directly",
         "`{0}` forwards its arguments unchanged to `{1}`, call `{1}` directly",
-        "When every call can bind directly to the same implementation, a nonpublic static relay adds an unnecessary call. Recursive chains and pinned declarations keep their entry points.",
+        "When every call can bind directly to the same implementation, a nonpublic static relay adds an unnecessary call. " +
+            "Recursive chains and pinned declarations keep their entry points.",
         [WellKnownDiagnosticTags.CompilationEnd]);
 
     internal static readonly DiagnosticDescriptor s_borrowedMemoryEscape = Rule(
         "TRZ3024", Categories.CSharp,
         "Borrowed memory escapes its owner",
         "`{0}` borrows memory from an owner disposed before its member returns, use it inside that lifetime or return an owned copy",
-        "A view of a buffer remains tied to its owner across slicing, conversion and indexing. Returning that view from a scope that releases every possible owner leaves the caller with invalid storage.");
+        "A view of a buffer remains tied to its owner across slicing, conversion and indexing. " +
+            "Returning that view from a scope that releases every possible owner leaves the caller with invalid storage.");
 
     internal static readonly DiagnosticDescriptor s_advancedBufferView = Rule(
         "TRZ3025", Categories.CSharp,
@@ -360,7 +376,8 @@ internal static class Descriptors {
         "TRZ3030", Categories.CSharp,
         "Sliding windows allocated for immediate projections",
         "Pass the projection to the matching window overload and reuse the buffer",
-        "The matching SuperLinq span selector can project an immediately consumed window without allocating a list. Partial windows require an index valid even for a single element.",
+        "The matching SuperLinq span selector can project an immediately consumed window without allocating a list. " +
+            "Partial windows require an index valid even for a single element.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_clockProjection = Rule(
@@ -374,7 +391,8 @@ internal static class Descriptors {
         "TRZ3032", Categories.CSharp,
         "Numeric predicate restated over a contiguous buffer",
         "Call `TensorPrimitives.{0}` over the numeric span{1}",
-        "Use the TensorPrimitives counterpart of a generic math predicate on contiguous storage. Preserve the original result for empty input and any required numeric conversion.");
+        "Use the TensorPrimitives counterpart of a generic math predicate on contiguous storage. " +
+            "Preserve the original result for empty input and any required numeric conversion.");
 
     internal static readonly DiagnosticDescriptor s_quantityProjection = Rule(
         "TRZ3033", Categories.CSharp,
@@ -426,7 +444,8 @@ internal static class Descriptors {
         "TRZ3041", Categories.CSharp,
         "`UnsafeAccessor` names a member its target does not have",
         "`{0}` names {1} `{2}`, and `{3}` in `{4}` has none with that shape, so its first call throws",
-        "The accessor must match a member in the implementation assembly by kind, name, generic arity, parameters and return passing mode. Reference assemblies can omit private members.");
+        "The accessor must match a member in the implementation assembly by kind, name, generic arity, parameters and return passing mode. " +
+            "Reference assemblies can omit private members.");
 
     internal static readonly DiagnosticDescriptor s_bypassedFactory = Rule(
         "TRZ3042", Categories.CSharp,
@@ -463,7 +482,8 @@ internal static class Descriptors {
         "TRZ3047", Categories.CSharp,
         "Fourth nesting level, rebuild the nested steps as one chain",
         "`{0}` opens a fourth nesting level, rebuild nested decisions, loops, or callbacks as one switch expression, query expression, or pipeline over their inputs",
-        "Branching callbacks, loops and decisions add nesting levels. A continuation of the same decision does not add a level. The finding identifies the first line of the nested construct.");
+        "Branching callbacks, loops and decisions add nesting levels. A continuation of the same decision does not add a level. " +
+            "The finding identifies the first line of the nested construct.");
 
     internal static readonly DiagnosticDescriptor s_droppedStructEdit = Rule(
         "TRZ3048", Categories.CSharp,
@@ -564,21 +584,24 @@ internal static class Descriptors {
         "TRZ3121", Categories.CSharp,
         "Query binds a value only to return it, call `Bind` or `SelectMany`",
         "`{0}` binds `{1}` only to return it, write `{2}.{3}({4} => {5})`",
-        "A two-source query that selects its second variable unchanged can use a single Bind or SelectMany when the replacement preserves the bound result and the caller does not capture the query.",
+        "A two-source query that selects its second variable unchanged can use a single Bind or SelectMany " +
+            "when the replacement preserves the bound result and the caller does not capture the query.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_foldedSum = Rule(
         "TRZ3122", Categories.CSharp,
         "Fold restates a sum, call `Sum`",
         "`{0}` restates a sum, write `{1}.Sum({2} => {3})`",
-        "Seeded `Fold` and `Aggregate` restate `Sum` when its overload preserves the result type, zero seed, and accumulation. Checked integers, doubles, and decimals qualify when the selector keeps its original arithmetic.",
+        "Seeded `Fold` and `Aggregate` restate `Sum` when its overload preserves the result type, zero seed, and accumulation. " +
+            "Checked integers, doubles, and decimals qualify when the selector keeps its original arithmetic.",
         [Fixed]);
 
     internal static readonly DiagnosticDescriptor s_retriedEffect = Rule(
         "TRZ3123", Categories.CSharp,
         "Effect or resource built where a retry or race discards it, build it once",
         "`{0}` can discard a result of `{1}` and repeat its effects, keep the callback pure or initialize its resource once under a lock or `Lazy<T>`",
-        "A transition can retry after a conflict, and several callers can race to create a value. Keep effects and resource acquisition out of work that can run again or be abandoned.",
+        "A transition can retry after a conflict, and several callers can race to create a value. " +
+            "Keep effects and resource acquisition out of work that can run again or be abandoned.",
         [WellKnownDiagnosticTags.CompilationEnd]);
 
     internal static readonly DiagnosticDescriptor s_degreesToRadians = Rule(

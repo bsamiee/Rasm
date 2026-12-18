@@ -49,9 +49,12 @@ public sealed class RegistrationTests {
         ];
 
         Assert.Equal(
-            new[] { typeof(Host).Assembly, typeof(rhino::Taraz.Analyzers.Host).Assembly }.Select(static family => family.GetManifestResourceNames().Count(static name => name.EndsWith(".cs", StringComparison.Ordinal)) + 1),
+            new[] { typeof(Host).Assembly, typeof(rhino::Taraz.Analyzers.Host).Assembly }
+                .Select(static family => family.GetManifestResourceNames().Count(static name => name.EndsWith(".cs", StringComparison.Ordinal)) + 1),
             templates.Select(static compiled => compiled.SyntaxTrees.Count()));
-        Assert.DoesNotContain(templates.SelectMany(static compiled => compiled.GetDiagnostics(TestContext.Current.CancellationToken)), static found => found.Severity is DiagnosticSeverity.Error);
+        Assert.DoesNotContain(
+            templates.SelectMany(static compiled => compiled.GetDiagnostics(TestContext.Current.CancellationToken)),
+            static found => found.Severity is DiagnosticSeverity.Error);
     }
 
     [Fact]
@@ -88,5 +91,6 @@ public sealed class RegistrationTests {
             options: new(OutputKind.DynamicallyLinkedLibrary));
 
     private static string Stated(string key)
-        => Assert.IsType<string>(typeof(RegistrationTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>().Single(data => string.Equals(data.Key, key, StringComparison.Ordinal)).Value);
+        => Assert.IsType<string>(typeof(RegistrationTests).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
+            .Single(data => string.Equals(data.Key, key, StringComparison.Ordinal)).Value);
 }

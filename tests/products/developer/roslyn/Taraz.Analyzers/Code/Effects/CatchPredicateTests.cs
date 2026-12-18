@@ -19,9 +19,11 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateRu
             internal static IO<int> Lifted(Fin<int> result) => {|TRZ1013:IO.lift(result).Catch(static _ => false, static _ => IO.pure(0))|};
             internal static IO<int> Either(Either<Error, int> result) => {|TRZ1013:IO.lift(result).Catch(static _ => false, static _ => IO.pure(0))|};
             internal static IO<int> Mapped(Fin<int> result) => {|TRZ1013:IO.lift(result).Map(static value => value + 1).Catch(static _ => false, static _ => IO.pure(0))|};
-            internal static IO<int> Branch(bool failed, Error failure) => {|TRZ1013:(failed ? IO.fail<int>(failure) : IO.pure(1)).Catch(static _ => false, static _ => IO.pure(0))|};
+            internal static IO<int> Branch(bool failed, Error failure) => {|TRZ1013:(failed ? IO.fail<int>(failure) : IO.pure(1))
+                .Catch(static _ => false, static _ => IO.pure(0))|};
             internal static IO<int> MethodGroup(IO<int> supplied, Func<Error, bool> predicate, Func<Error, K<IO, int>> recovery) => {|TRZ1013:supplied.Catch(predicate, recovery)|};
-            internal static IO<int> Nested(Error failure) => {|TRZ1013:IO.fail<int>(failure).Catch(static _ => false, static error => {|TRZ1013:IO.fail<int>(error).Catch(static _ => false, static _ => IO.pure(0))|})|};
+            internal static IO<int> Nested(Error failure)
+                => {|TRZ1013:IO.fail<int>(failure).Catch(static _ => false, static error => {|TRZ1013:IO.fail<int>(error).Catch(static _ => false, static _ => IO.pure(0))|})|};
         }
         """,
         """
@@ -38,7 +40,8 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateRu
             internal static IO<int> Mapped(Fin<int> result) => IO.lift(result).Map(static value => value + 1) | @catch(static _ => false, static _ => IO.pure(0));
             internal static IO<int> Branch(bool failed, Error failure) => (failed ? IO.fail<int>(failure) : IO.pure(1)) | @catch(static _ => false, static _ => IO.pure(0));
             internal static IO<int> MethodGroup(IO<int> supplied, Func<Error, bool> predicate, Func<Error, K<IO, int>> recovery) => supplied | @catch(predicate, recovery);
-            internal static IO<int> Nested(Error failure) => IO.fail<int>(failure) | @catch(static _ => false, static error => IO.fail<int>(error) | @catch(static _ => false, static _ => IO.pure(0)));
+            internal static IO<int> Nested(Error failure)
+                => IO.fail<int>(failure) | @catch(static _ => false, static error => IO.fail<int>(error) | @catch(static _ => false, static _ => IO.pure(0)));
         }
         """);
 
@@ -110,7 +113,8 @@ public sealed class CatchPredicateTests : CSharpCodeFixVerifier<CatchPredicateRu
                 IO<int> supplied = failure;
                 return supplied.Catch(static _ => false, static _ => IO.pure(0));
             }
-            internal static IO<int> Recovered(Error failure) => IO.fail<int>(failure).Catch(static _ => true, static _ => IO.pure(0)).Catch(static _ => false, static _ => IO.pure(1));
+            internal static IO<int> Recovered(Error failure)
+                => IO.fail<int>(failure).Catch(static _ => true, static _ => IO.pure(0)).Catch(static _ => false, static _ => IO.pure(1));
         }
         """);
 

@@ -2,9 +2,9 @@
 
 Type test on `Error`, call `IsType` or `Filter`.
 
-The name of a member in a `nameof` expression describes the program. It tells the caller nothing about the type of a runtime failure.
+Member names in a `nameof` expression describe the program and tell callers nothing about a runtime failure's type.
 
-A `GetType()` whose result only becomes text (`ToString`, `Name`, `FullName`, interpolation, or concatenation) tests nothing, so it stays. A pattern that pins `Count` to 1 beside a typed `Head` asks for exactly one error, so it stays too. The rule decides both from the bound `Object.ToString`, `MemberInfo.Name`, `Type.FullName`, `Error.Count`, and `Error.Head` members.
+`GetType()` calls with a result that only becomes text (`ToString`, `Name`, `FullName`, interpolation, or concatenation) test nothing and stay. Patterns pinning `Count` to 1 beside a typed `Head` ask for exactly one error and stay. Analysis decides both from bound `Object.ToString`, `MemberInfo.Name`, `Type.FullName`, `Error.Count`, and `Error.Head` members.
 
 ## [01]-[REPORTS]
 

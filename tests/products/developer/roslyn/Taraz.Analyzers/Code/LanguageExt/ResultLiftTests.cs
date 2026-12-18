@@ -15,7 +15,8 @@ public sealed class ResultLiftTests : CSharpCodeFixVerifier<ResultLiftRule> {
         internal static class CallbackReturn {
             internal static R Switch<R>(int value, Func<int, R> positive, Func<int, R> negative) => value > 0 ? positive(value) : negative(value);
             internal static Fin<int> Switched(int value) => Switch(value, static held => Fin.Succ(held), static _ => {|TRZ1001:Fin.Fail<int>(Error.New("negative"))|});
-            internal static Fin<int> Matched(Option<int> value) => value.Match(Some: static held => Fin.Succ(held), None: static () => {|TRZ1001:Fin.Fail<int>(Error.New("none"))|});
+            internal static Fin<int> Matched(Option<int> value) => value.Match(Some: static held => Fin.Succ(held), None: static () => {|TRZ1001:Fin.Fail<int>(
+                Error.New("none"))|});
         }
         """,
         """

@@ -91,7 +91,8 @@ public sealed class MemberPathMappingRule() : RuleSource(Descriptors.s_memberPat
                     && SymbolEqualityComparer.IncludeNullability.Equals(Stripped(returned).Type, method.ReturnType)
                     && Projection(returned, steps, source) is { IsDefaultOrEmpty: false } path
                     && path.All(member => Marked(member, mappers.Ignore) is null) && mappers.Maps(method, path[0]))
-                    block.ReportDiagnostic(Diagnostic.Create(Descriptors.s_memberPathMapping, returned.Syntax.GetLocation(), string.Join(separator: ".", path.Select(static member => member.Name))));
+                    block.ReportDiagnostic(Diagnostic.Create(
+                        Descriptors.s_memberPathMapping, returned.Syntax.GetLocation(), string.Join(separator: ".", path.Select(static member => member.Name))));
             }),
         ];
     }
@@ -136,9 +137,13 @@ public sealed class WrappedMappingResultRule() : RuleSource(Descriptors.s_wrappe
             => Declaration(call.TargetMethod) is IMethodSymbol { ReturnType.NullableAnnotation: NullableAnnotation.Annotated }
             && Receiver(call) is { } receiver && Stripped(receiver) is IParameterReferenceOperation { Parameter.Type: var held } && Optional(held);
         bool Exhausted(IOperation thrown)
-            => thrown is IThrowOperation { Exception: { } exception, Parent: ISwitchExpressionArmOperation { Pattern: IDiscardPatternOperation, Guard: null, Parent: ISwitchExpressionOperation switched } }
+            => thrown is IThrowOperation {
+                Exception: { } exception,
+                Parent: ISwitchExpressionArmOperation { Pattern: IDiscardPatternOperation, Guard: null, Parent: ISwitchExpressionOperation switched }
+            }
             && Stripped(exception) is IObjectCreationOperation { Type: { } created } && Same(created, unreachable)
-            && switched.Arms.All(static arm => arm is { Guard: null, Pattern: IDiscardPatternOperation or ITypePatternOperation or IDeclarationPatternOperation or IConstantPatternOperation });
+            && switched.Arms.All(static arm
+                => arm is { Guard: null, Pattern: IDiscardPatternOperation or ITypePatternOperation or IDeclarationPatternOperation or IConstantPatternOperation });
         SyntaxNode? Unwrapped(IOperation operation)
             => operation switch {
                 IInvocationOperation { TargetMethod: var called } call

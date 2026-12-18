@@ -92,7 +92,8 @@ public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePoint
                 && Marked(method, accessor) is { ConstructorArguments: [{ Value: { } value }] } mark && kinds.TryGetValue(value, out (SymbolKind Kind, bool Static) shape)
                 && (Marked(carrier, typed) is { ConstructorArguments: [{ Value: string stated }] }
                     ? Qualified(stated) is (var metadata, var reference, _)
-                        ? host.Compilation.GetTypesByMetadataName(metadata).FirstOrDefault(type => AssemblyIdentityComparer.Default.ReferenceMatchesDefinition(reference, type.ContainingAssembly.Identity))
+                        ? host.Compilation.GetTypesByMetadataName(metadata)
+                            .FirstOrDefault(type => AssemblyIdentityComparer.Default.ReferenceMatchesDefinition(reference, type.ContainingAssembly.Identity))
                         : null
                     : carrier.Type as INamedTypeSymbol) is { } receiver && !Sourced(receiver)
                 && (Named(mark, nameOption) ?? method.Name) is var name
@@ -106,7 +107,8 @@ public sealed class PrivatePointerRule() : RuleSource(Descriptors.s_privatePoint
                             _ => false,
                         }) is { } target
                     ? target switch {
-                        IFieldSymbol => (name, Replacement(target, id), static call => !Written(call) && Consumer(call) is IBinaryOperation or IUnaryOperation or IConversionOperation),
+                        IFieldSymbol
+                            => (name, Replacement(target, id), static call => !Written(call) && Consumer(call) is IBinaryOperation or IUnaryOperation or IConversionOperation),
                         IMethodSymbol { RefKind: RefKind.None, Parameters: var inputs } when !target.IsStatic
                             && pointers[name].Where(row => Derives(receiver, row.Receiver) && (row.When is null
                                 ? inputs.IsEmpty

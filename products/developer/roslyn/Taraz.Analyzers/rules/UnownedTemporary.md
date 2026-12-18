@@ -2,7 +2,7 @@
 
 Disposable created inside a lambda for one read, so hold it under `using` or `use`.
 
-The rule follows both `IDisposable` and `IAsyncDisposable`. An explicit release consumes the resource, while reading a scalar leaves the caller responsible for disposal.
+Analysis follows `IDisposable` and `IAsyncDisposable`. Explicit releases consume a resource, and scalar reads leave disposal to the caller.
 
 ## [01]-[REPORTS]
 

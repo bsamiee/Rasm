@@ -108,7 +108,8 @@ internal sealed class Host(Compilation compilation, AnalyzerOptions options, Imm
     internal bool Reports(DiagnosticDescriptor rule, CancellationToken token) {
         SyntaxTreeOptionsProvider? trees = Compilation.Options.SyntaxTreeOptionsProvider;
         bool Shown(ReportDiagnostic value) => value is ReportDiagnostic.Default ? rule.IsEnabledByDefault : value is not ReportDiagnostic.Suppress;
-        return _reports.GetOrAdd(rule.Id, id => Shown(Compilation.Options.SpecificDiagnosticOptions.TryGetValue(id, out ReportDiagnostic named) && named is not ReportDiagnostic.Default
+        return _reports.GetOrAdd(rule.Id, id => Shown(
+                Compilation.Options.SpecificDiagnosticOptions.TryGetValue(id, out ReportDiagnostic named) && named is not ReportDiagnostic.Default
                 ? named
                 : trees is not null && trees.TryGetGlobalDiagnosticValue(id, token, out ReportDiagnostic shared) ? shared : ReportDiagnostic.Default)
             || (trees is not null && Compilation.SyntaxTrees.Any(tree => trees.TryGetDiagnosticValue(tree, id, token, out ReportDiagnostic local) && Shown(local))));

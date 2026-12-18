@@ -116,7 +116,8 @@ public sealed class RuleHost : DiagnosticAnalyzer {
         context.ConfigureGeneratedCodeAnalysis(Sources.Any(static source => source.ReadsGeneratedCode) ? GeneratedCodeAnalysisFlags.Analyze : GeneratedCodeAnalysisFlags.None);
         context.RegisterCompilationStartAction(start => {
             Host host = new(start.Compilation, start.Options, SupportedDiagnostics);
-            foreach (IGrouping<bool, RuleSource> sources in Sources.Where(source => source.Reported(host, start.CancellationToken)).GroupBy(static source => source.ReadsGeneratedCode))
+            foreach (IGrouping<bool, RuleSource> sources in Sources.Where(source => source.Reported(host, start.CancellationToken))
+                .GroupBy(static source => source.ReadsGeneratedCode))
                 Register(start, sources.Key, [.. sources.SelectMany(source => source.Rules(host, start.CancellationToken))]);
         });
     }

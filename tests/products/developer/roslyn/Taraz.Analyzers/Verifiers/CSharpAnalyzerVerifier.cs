@@ -61,7 +61,8 @@ public class CSharpAnalyzerTest<TRule> : CSharpCodeFixTest<EmptyDiagnosticAnalyz
 public abstract class RuleVerifier<TRule, TTest>
     where TRule : AnalyzerReference, new()
     where TTest : CSharpAnalyzerTest<TRule>, new() {
-    private static readonly ImmutableArray<DiagnosticDescriptor> s_rules = [.. new TRule().GetAnalyzersForAllLanguages().SelectMany(static analyzer => analyzer.SupportedDiagnostics)];
+    private static readonly ImmutableArray<DiagnosticDescriptor> s_rules =
+        [.. new TRule().GetAnalyzersForAllLanguages().SelectMany(static analyzer => analyzer.SupportedDiagnostics)];
 
     protected static DiagnosticResult Diagnostic() => Expected(s_rules.Single());
 

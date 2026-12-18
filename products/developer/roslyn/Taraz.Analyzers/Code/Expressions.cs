@@ -45,8 +45,7 @@ file static class Closures {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralParity) {
-    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token)
-    {
+    internal override IEnumerable<Rule> Rules(Host host, CancellationToken token) {
         ImmutableArray<IPropertySymbol> measures = [
             .. new[] { typeof(Array), typeof(string), typeof(Span<>), typeof(ReadOnlySpan<>), typeof(Memory<>), typeof(ReadOnlyMemory<>),
                     typeof(ICollection<>), typeof(IReadOnlyCollection<>), typeof(System.Collections.ICollection) }
@@ -65,7 +64,8 @@ public sealed class IntegralParityRule() : RuleSource(Descriptors.s_integralPari
                 && Small(divisor) is 2 or -2
                 && Stripped(dividend) is { Type.SpecialType: not (SpecialType.System_Byte or SpecialType.System_UInt16 or SpecialType.System_Char or SpecialType.System_UInt32) }
                     && !(Stripped(dividend) is IPropertyReferenceOperation property && Fulfilled(property.Property).Any(member => Among(member, measures)))
-                && Chain<IOperation>(arithmetic, static held => held.Parent is IConversionOperation { IsImplicit: true, OperatorMethod: null } ? held.Parent : null).Last().Parent is
+                && Chain<IOperation>(arithmetic, static held => held.Parent is IConversionOperation { IsImplicit: true, OperatorMethod: null } ? held.Parent : null)
+                    .Last().Parent is
                     { Syntax: ExpressionSyntax { ContainsDirectives: false } tested } test
                 && Test(test, arithmetic, value: 1) is { } odd && Test(test, arithmetic, value: 0) is { } even && even != odd
                 && Test(test, arithmetic, value: -1) is { } negative && negative != odd
@@ -134,7 +134,8 @@ public sealed class TypeParameterTestRule() : RuleSource(Descriptors.s_typeParam
                         _ => default,
                     } is { Other: { } compared, Typed: { } concrete }
                     && !External(Member(analysis.ContainingSymbol))
-                    && host.Flow(compared, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(compared).Select(Origin).Distinct(SymbolEqualityComparer.Default).ToImmutableArray()
+                    && host.Flow(compared, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(compared)
+                        .Select(Origin).Distinct(SymbolEqualityComparer.Default).ToImmutableArray()
                         is [ITypeParameterSymbol parameter])
                     analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_typeParameterTest, binary.Syntax.GetLocation(), binary.Syntax, parameter.Name, concrete.Name));
             }),
@@ -162,13 +163,15 @@ public sealed class QueryBindRule() : RuleSource(Descriptors.s_queryBind) {
             if (node is QueryExpressionSyntax {
                     ContainsDirectives: false,
                     FromClause: { Type: null } first,
-                    Body: { Clauses: [FromClauseSyntax { Type: null } second], Continuation: null, SelectOrGroup: SelectClauseSyntax { Expression: IdentifierNameSyntax selected } },
+                    Body: { Clauses: [FromClauseSyntax { Type: null } second], Continuation: null,
+                        SelectOrGroup: SelectClauseSyntax { Expression: IdentifierNameSyntax selected } },
                 }
                 && analysis.SemanticModel is var model
                 && model.GetSymbolInfo(selected, analysis.CancellationToken).Symbol is IRangeVariableSymbol returned
                 && model.GetDeclaredSymbol(first, analysis.CancellationToken) is var range
                 && Same(returned, model.GetDeclaredSymbol(second, analysis.CancellationToken))
-                && model.GetOperation(node, analysis.CancellationToken) is ITranslatedQueryOperation { Operation: IInvocationOperation { TargetMethod: var query, Type: { } result } } translated
+                && model.GetOperation(node, analysis.CancellationToken)
+                    is ITranslatedQueryOperation { Operation: IInvocationOperation { TargetMethod: var query, Type: { } result } } translated
                 && !Quoted(translated, host)
                 && (Same(query.ContainingAssembly, effects) ? "Bind" : Same(query.ContainingType, sequence) ? nameof(Enumerable.SelectMany) : null) is { } name
                 && SyntaxFactory.InvocationExpression(
@@ -294,7 +297,8 @@ public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProdu
             => (Stripped(formed.LeftOperand), Stripped(formed.RightOperand), Bits(formed.Type)) is var (left, right, held)
             && (formed.OperatorKind, Bits(left.Type)) switch {
                 (BinaryOperatorKind.Multiply, _) => left.ConstantValue.HasValue ? Product(right, left, held) : Product(left, right, held),
-                (BinaryOperatorKind.LeftShift, var bits) => right.ConstantValue is { HasValue: true, Value: int amount } ? bits + (amount & (held <= 32 ? 31 : 63)) > held : bits > 0,
+                (BinaryOperatorKind.LeftShift, var bits)
+                    => right.ConstantValue is { HasValue: true, Value: int amount } ? bits + (amount & (held <= 32 ? 31 : 63)) > held : bits > 0,
                 _ => false,
             };
         return [new Rule.Operation([OperationKind.Conversion], (found, analysis) => {
@@ -303,13 +307,15 @@ public sealed class WidenedProductRule() : RuleSource(Descriptors.s_widenedProdu
                     Operand: IBinaryOperation { OperatorMethod: null, IsLifted: false, ConstantValue.HasValue: false, Type: { } narrow } formed,
                 } widened
                 && Bits(narrow) is > 0 and var held && Bits(target) > held + 1 && Overflows(formed) && !Quoted(widened, host))
-                analysis.ReportDiagnostic(widened.Syntax is CastExpressionSyntax { Type: var written, Expression: ParenthesizedExpressionSyntax { Expression: BinaryExpressionSyntax product } }
+                analysis.ReportDiagnostic(widened.Syntax
+                    is CastExpressionSyntax { Type: var written, Expression: ParenthesizedExpressionSyntax { Expression: BinaryExpressionSyntax product } }
                     && product == formed.Syntax
                         ? Descriptors.s_widenedProduct.With(
                             formed.Syntax.GetLocation(), model,
                             [Edits.Replace(widened.Syntax, $"({written}){product.Left} {product.OperatorToken} {product.Right}")],
                             analysis.CancellationToken, formed.Syntax, narrow.ToDisplayString(s_shown), target.ToDisplayString(s_shown))
-                        : Diagnostic.Create(Descriptors.s_widenedProduct, formed.Syntax.GetLocation(), formed.Syntax, narrow.ToDisplayString(s_shown), target.ToDisplayString(s_shown)));
+                        : Diagnostic.Create(
+                            Descriptors.s_widenedProduct, formed.Syntax.GetLocation(), formed.Syntax, narrow.ToDisplayString(s_shown), target.ToDisplayString(s_shown)));
         })];
     }
 }
@@ -322,10 +328,12 @@ public sealed class NamedValueRule() : RuleSource(Descriptors.s_namedValue) {
                     Syntax: SwitchExpressionSyntax { GoverningExpression: var governing, Arms: [{ Expression: var written }] } choice,
                 } && !Quoted(found, host))
                 analysis.ReportDiagnostic(arm switch {
-                    { Pattern: IDiscardPatternOperation } when subject is ILocalReferenceOperation or IParameterReferenceOperation or IInstanceReferenceOperation or ILiteralOperation
+                    { Pattern: IDiscardPatternOperation }
+                        when subject is ILocalReferenceOperation or IParameterReferenceOperation or IInstanceReferenceOperation or ILiteralOperation
                         => Descriptors.s_namedValue.With(
                             choice.GetLocation(), model, [Edits.Replace(choice, $"{written}")], analysis.CancellationToken, governing, "write the arm"),
-                    { Pattern: IDeclarationPatternOperation { MatchesNull: true }, Locals: [var named] } when References(arm, named).ToImmutableArray() is [var read] && FirstRead(read, arm)
+                    { Pattern: IDeclarationPatternOperation { MatchesNull: true }, Locals: [var named] }
+                        when References(arm, named).ToImmutableArray() is [var read] && FirstRead(read, arm)
                         => Descriptors.s_namedValue.With(
                             choice.GetLocation(), model,
                             [Edits.Replace(choice, $"{written}"), Edits.Replace(read.Syntax, $"{governing}")],

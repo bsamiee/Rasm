@@ -55,7 +55,10 @@ public sealed class ForeignNullSuppressor() : RuleSuppressor(Descriptors.s_forei
             is { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression, Operand.RawKind: (int)SyntaxKind.NullLiteralExpression } forgiven
         && forgiven.Ancestors().OfType<AnonymousFunctionExpressionSyntax>().FirstOrDefault() is { } handler
         && context.GetSemanticModel(handler.SyntaxTree).GetTypeInfo(handler, context.CancellationToken).ConvertedType
-            is INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod.ReturnType: { IsReferenceType: true, NullableAnnotation: NullableAnnotation.NotAnnotated } } declared
+            is INamedTypeSymbol {
+                TypeKind: TypeKind.Delegate,
+                DelegateInvokeMethod.ReturnType: { IsReferenceType: true, NullableAnnotation: NullableAnnotation.NotAnnotated }
+            } declared
         && !SymbolEqualityComparer.Default.Equals(declared.ContainingAssembly, context.Compilation.Assembly);
 }
 

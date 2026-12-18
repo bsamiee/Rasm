@@ -68,7 +68,8 @@ public sealed class DuplicateBodyRule() : RuleSource(Descriptors.s_duplicateBody
     private static Body? Read(IMethodSymbol method, ImmutableArray<IOperation> blocks, IMethodSymbol? current)
         => Candidate(method)
         && method.GetAttributes().IsEmpty && method.GetReturnTypeAttributes().IsEmpty
-        && method.Parameters.All(static parameter => parameter is { RefKind: RefKind.None, ScopedKind: ScopedKind.None, IsParams: false, IsOptional: false } && parameter.GetAttributes().IsEmpty)
+        && method.Parameters.All(static parameter
+            => parameter is { RefKind: RefKind.None, ScopedKind: ScopedKind.None, IsParams: false, IsOptional: false } && parameter.GetAttributes().IsEmpty)
         && blocks is [var held] && (held is IMethodBodyOperation body ? body.BlockBody ?? body.ExpressionBody : held as IBlockOperation) is { } root
         && root.DescendantsAndSelf().ToImmutableArray() is var operations
         && operations.Where(static step => step is IBinaryOperation or IUnaryOperation or IInvocationOperation or IObjectCreationOperation or IConditionalOperation

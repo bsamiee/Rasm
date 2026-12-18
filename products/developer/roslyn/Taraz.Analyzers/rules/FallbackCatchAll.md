@@ -2,7 +2,7 @@
 
 Catch-all arm or fallback branch hides enum members, name each member.
 
-Two names for the same underlying value leave one case to handle. A caller that captures the written condition keeps the original branch.
+Names sharing one underlying value leave one case to handle. Callers capturing a written condition keep the original branch.
 
 ## [01]-[REPORTS]
 

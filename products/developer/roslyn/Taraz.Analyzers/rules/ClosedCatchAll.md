@@ -2,7 +2,7 @@
 
 Catch-all arm or conditional dispatch over a closed type, union, or smart enum, name every case.
 
-An unguarded null arm already covers null. A partial or empty case list cannot justify removing the fallback. Recursive case discovery stops when it revisits a type.
+Unguarded null arms cover null. Partial or empty case lists cannot justify removing the fallback. Recursive case discovery stops on a revisited type.
 
 ## [01]-[REPORTS]
 

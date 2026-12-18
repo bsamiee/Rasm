@@ -134,7 +134,8 @@ public sealed class FuncEquivalentDelegateRule() : RuleSource(Descriptors.s_func
             && type.TypeParameters.All(static parameter => !parameter.HasReferenceTypeConstraint && !parameter.HasValueTypeConstraint
                 && !parameter.HasUnmanagedTypeConstraint && !parameter.HasNotNullConstraint && !parameter.HasConstructorConstraint && parameter.ConstraintTypes.IsEmpty)
             && invoke.GetReturnTypeAttributes().IsEmpty
-            && invoke.Parameters.All(static parameter => parameter is { RefKind: RefKind.None, IsParams: false, IsOptional: false, HasExplicitDefaultValue: false, ScopedKind: ScopedKind.None }
+            && invoke.Parameters.All(static parameter
+                => parameter is { RefKind: RefKind.None, IsParams: false, IsOptional: false, HasExplicitDefaultValue: false, ScopedKind: ScopedKind.None }
                 && parameter.GetAttributes().IsEmpty)
             && !(invoke is { ReturnsVoid: true, Parameters: [var sender, var payload] } && Same(sender.Type, _root) && _arguments is not null && Derives(payload.Type, _arguments))
             && _system.GetTypeMembers(invoke.ReturnsVoid ? nameof(Action) : nameof(Func<>), invoke.Parameters.Length + (invoke.ReturnsVoid ? 0 : 1)) is [var generic]
@@ -160,7 +161,8 @@ public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNam
 
     private static void Report((IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? mapped, OperationAnalysisContext analysis) {
         if (mapped is ( { } site, { } source, { } target) && !Same(source, target))
-            analysis.ReportDiagnostic(Diagnostic.Create(Descriptors.s_sameNameEnumMapping, site.Syntax.GetLocation(), source.ToDisplayString(s_shown), target.ToDisplayString(s_shown)));
+            analysis.ReportDiagnostic(Diagnostic.Create(
+                Descriptors.s_sameNameEnumMapping, site.Syntax.GetLocation(), source.ToDisplayString(s_shown), target.ToDisplayString(s_shown)));
     }
 
     private sealed class Names(Host host) {
@@ -229,7 +231,8 @@ public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNam
         // --- [NAMES]
 
         private ITypeSymbol? Named(IOperation value, OperationAnalysisContext analysis)
-            => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value, Moved).Select(Member).Distinct<ITypeSymbol?>(SymbolEqualityComparer.Default).ToImmutableArray() is [{ } type]
+            => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).Origins(value, Moved)
+                .Select(Member).Distinct<ITypeSymbol?>(SymbolEqualityComparer.Default).ToImmutableArray() is [{ } type]
                 ? type
                 : null;
 
@@ -243,7 +246,8 @@ public sealed class SameNameEnumMappingRule() : RuleSource(Descriptors.s_sameNam
                 IInvocationOperation { Instance: { } receiver } call when Among(call.TargetMethod, _printed) && Shown(call) => Enumerated(receiver),
                 IInvocationOperation { Arguments: [var only] } call when Among(call.TargetMethod, _converted) => Enumerated(only.Value),
                 IInvocationOperation { Arguments.Length: 2 } call when Among(call.TargetMethod, _formats)
-                    && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0) is { Value.ConstantValue: { HasValue: true, Value: "{0}" or "{0:G}" or "{0:g}" or "{0:F}" or "{0:f}" } }
+                    && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)
+                        is { Value.ConstantValue: { HasValue: true, Value: "{0}" or "{0:G}" or "{0:g}" or "{0:F}" or "{0:f}" } }
                     && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { } shown => Enumerated(shown.Value),
                 IInterpolatedStringOperation {
                     Parts: [IInterpolationOperation { Expression: var shown, FormatString: null or { ConstantValue: { HasValue: true, Value: "G" or "g" or "F" or "f" } } }],

@@ -1,8 +1,8 @@
 # [TRZ2043]
 
-A release running on the UI thread can deadlock by waiting for work it just posted to that thread. Calling `ConfigureAwait(false)` changes where a continuation runs. It cannot make queued UI work complete during a synchronous wait.
+Releases running on the UI thread can deadlock by waiting for work they posted there. `ConfigureAwait(false)` changes where a continuation runs, and cannot complete queued UI work during a synchronous wait.
 
-A finalizer that invokes the UI thread synchronously can stall other finalizers. This also applies when the UI thread is itself waiting for finalization.
+Finalizers invoking the UI thread synchronously can stall other finalizers, including while UI thread waits for finalization.
 
 ## [01]-[REPORTS]
 
@@ -19,4 +19,4 @@ public async ValueTask DisposeAsync()
     => await Application.Instance.InvokeAsync(static () => { });
 ```
 
-An already completed task or a bounded wait does not establish an indefinite wait. A release callback supplied to `use`, `Finally` or a configured release member has the same lifetime concern as a disposal method.
+Completed tasks and bounded waits establish no indefinite wait. Release callbacks supplied to `use`, `Finally`, or a configured release member share a disposal method's lifetime concern.

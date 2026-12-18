@@ -1,6 +1,6 @@
 # [TRZ2026]
 
-The path overload of `PlugIn.LoadPlugIn` initializes its output to `Guid.Empty`. A successful load status alone does not establish a populated ID. Validate the returned ID or recover it through `PlugIn.IdFromPath`.
+Path overload of `PlugIn.LoadPlugIn` initializes its output to `Guid.Empty`. Successful load status alone does not establish a populated ID. Validate the returned ID or recover it through `PlugIn.IdFromPath`.
 
 ## [01]-[REPORTS]
 

@@ -15,12 +15,15 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.Rank",
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.L2Norm",
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.ConditionNumber");
-        ImmutableArray<INamedTypeSymbol> queries = [.. new[] { host.Type(typeof(Enumerable)), host.Table(static held => new LanguageExtTypes(held)).Fin }.OfType<INamedTypeSymbol>()];
+        ImmutableArray<INamedTypeSymbol> queries = [.. new[] { host.Type(typeof(Enumerable)), host.Table(static held => new LanguageExtTypes(held)).Fin }
+            .OfType<INamedTypeSymbol>()];
         bool UsesSpectrum(IOperation value)
-            => Chain(value, static held => held.Parent is IConversionOperation { Conversion.IsIdentity: true, OperatorMethod: null } or IParenthesizedOperation ? held.Parent : null)
+            => Chain(value,
+                    static held => held.Parent is IConversionOperation { Conversion.IsIdentity: true, OperatorMethod: null } or IParenthesizedOperation ? held.Parent : null)
                     .Last() is var provided
                 && provided.Parent switch {
-                    IPropertyReferenceOperation property => property.Instance == provided && Overridden(property.Property).Any(member => Among(member, spectrum)) && !Quoted(value, host),
+                    IPropertyReferenceOperation property
+                        => property.Instance == provided && Overridden(property.Property).Any(member => Among(member, spectrum)) && !Quoted(value, host),
                     IConditionalAccessOperation { Operation: var input, WhenNotNull: IPropertyReferenceOperation property }
                         => input == provided && Overridden(property.Property).Any(member => Among(member, spectrum)) && !Quoted(value, host),
                     _ => false,
@@ -49,7 +52,8 @@ public sealed class SvdVectorsRule() : RuleSource(Descriptors.s_svdVectors) {
                     && Shipped(call.TargetMethod, package)
                     && !Quoted(call, host)
                     && (UsesSpectrum(call)
-                        || (call.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } } && LocalOnly(call, local))
+                        || (call.Parent is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: { RefKind: RefKind.None } local } }
+                            && LocalOnly(call, local))
                         || QueryOnly(call, model, analysis.CancellationToken)))
                     analysis.ReportDiagnostic(Descriptors.s_svdVectors.With(
                         Named(call), model, supplied.ArgumentKind is ArgumentKind.Explicit ? [Edits.Replace(vectors.Syntax, $"false")] : [], analysis.CancellationToken));

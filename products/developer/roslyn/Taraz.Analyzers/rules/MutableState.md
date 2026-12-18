@@ -2,7 +2,7 @@
 
 State that changes after construction, so write `init`, `readonly`, or `static readonly`.
 
-The analysis distinguishes mutable collection interfaces from immutable list, set, dictionary, stack and queue contracts by symbol. The namespace alone cannot establish mutability.
+Analysis distinguishes mutable collection interfaces from immutable list, set, dictionary, stack, and queue contracts by symbol. Namespaces alone cannot establish mutability.
 
 ## [01]-[REPORTS]
 

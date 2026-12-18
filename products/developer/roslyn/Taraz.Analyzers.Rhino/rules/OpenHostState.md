@@ -21,7 +21,7 @@ static void Edit(RhinoDoc doc, RhinoDoc other) {
 }
 ```
 
-A draw can throw before the pop. A different document cannot close the record even if the same serial occurs there.
+Draws can throw before the pop. Other documents cannot close the record, even under an identical serial.
 
 ## [02]-[KEEPS]
 
@@ -39,4 +39,4 @@ static void Fade(DrawObjectEventArgs draw)
     => draw.Display.DisplayPipelineAttributes.SetDitherTransparencyEffect(0.5f);
 ```
 
-A conduit can push on its event pipeline in `PreDrawObjects` and pop in `PostDrawObjects`. For LanguageExt effects, register the release at acquisition with `use` and enclose the work in a bracket. A later step in a `>>` sequence may never run.
+Conduits can push on their event pipeline in `PreDrawObjects` and pop in `PostDrawObjects`. In LanguageExt effects, register release at acquisition with `use` and enclose work in a bracket. Later steps of a `>>` sequence can never run.

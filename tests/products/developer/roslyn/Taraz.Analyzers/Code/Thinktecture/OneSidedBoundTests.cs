@@ -37,7 +37,9 @@ public sealed class OneSidedBoundTests : CSharpAnalyzerVerifier<OneSidedBoundRul
             internal int Count { get; }
 
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double relative, ref double absolute, ref double angle, ref int count) =>
-                validationError = relative is > 0d and < 1d && double.IsFinite(absolute) && absolute > 0d && angle > 0d && angle <= 3.2 && count > 0 ? null : new ValidationError("outside");
+                validationError = relative is > 0d and < 1d && double.IsFinite(absolute) && absolute > 0d && angle > 0d && angle <= 3.2 && count > 0
+                    ? null
+                    : new ValidationError("outside");
 
             internal static bool Elsewhere(double free) => free > 0d;
         }

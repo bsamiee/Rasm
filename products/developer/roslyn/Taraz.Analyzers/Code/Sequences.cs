@@ -18,7 +18,8 @@ public sealed class WindowProjectionRule() : RuleSource(Descriptors.s_windowProj
             .. from window in windows
                where Shipped(window, super) && window is { Arity: 1, Parameters: [_, { Type.SpecialType: SpecialType.System_Int32 }] }
                from projected in windows
-               where string.Equals(projected.Name, window.Name, StringComparison.Ordinal) && projected is { Arity: 2, Parameters: [_, { Type.SpecialType: SpecialType.System_Int32 }, { Type.TypeKind: TypeKind.Delegate }] }
+               where string.Equals(projected.Name, window.Name, StringComparison.Ordinal)
+                   && projected is { Arity: 2, Parameters: [_, { Type.SpecialType: SpecialType.System_Int32 }, { Type.TypeKind: TypeKind.Delegate }] }
                select (window, projected),
         ];
         IPropertySymbol? item = host.Type(typeof(IList<>))?.GetMembers().OfType<IPropertySymbol>().SingleOrDefault(static property => property.IsIndexer);
@@ -43,7 +44,10 @@ public sealed class WindowProjectionRule() : RuleSource(Descriptors.s_windowProj
             => operation switch {
                 IParameterReferenceOperation reference => !Same(reference.Parameter, window)
                     || (reference.Parent is IPropertyReferenceOperation property && property.Instance == reference && Same(property.Property, item)),
-                IPropertyReferenceOperation { Instance: IParameterReferenceOperation reference, Arguments: [{ Value.ConstantValue: { HasValue: true, Value: int index } }] } property
+                IPropertyReferenceOperation {
+                    Instance: IParameterReferenceOperation reference,
+                    Arguments: [{ Value.ConstantValue: { HasValue: true, Value: int index } }]
+                } property
                     => Same(reference.Parameter, window) && Same(property.Property, item) && index >= 0 && index < size,
                 IBinaryOperation binary => binary.OperatorMethod is null,
                 IUnaryOperation unary => unary.OperatorMethod is null,
@@ -63,19 +67,21 @@ public sealed class WindowProjectionRule() : RuleSource(Descriptors.s_windowProj
             };
 
         return projections.Select(pair => new Rule.Call([pair.Window], (found, analysis) => {
-                if (found is IInvocationOperation { SemanticModel: { } model } call
-                    && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { Value.ConstantValue: { HasValue: true, Value: int size and > 0 } } width
-                    && Argument(call, ordinal: 0) is { } source && Stable(source)
-                    && Consumer(call) is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation projected }
-                    && Among(projected.TargetMethod, select)
-                    && projected.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { } selector
-                    && Lambda(selector.Value) is { Symbol.Parameters: [var window], Body.Operations: [IReturnOperation { ReturnedValue: { } value }] }
-                    && (Among(pair.Window, complete) ? size : 1) is var guaranteed
-                    && value.DescendantsAndSelf().All(operation => Projected(operation, window, guaranteed))
-                    && Consumed(projected)
-                    && !Quoted(call, host))
-                    analysis.ReportDiagnostic(Descriptors.s_windowProjection.With(
-                        Named(call), model, [Edits.Replace(projected.Syntax, $"{source}.{pair.Projection}({(width, pair.Projection.Parameters[1])}, {(selector, pair.Projection.Parameters[2])})")], analysis.CancellationToken));
-            }));
+            if (found is IInvocationOperation { SemanticModel: { } model } call
+                && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { Value.ConstantValue: { HasValue: true, Value: int size and > 0 } } width
+                && Argument(call, ordinal: 0) is { } source && Stable(source)
+                && Consumer(call) is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation projected }
+                && Among(projected.TargetMethod, select)
+                && projected.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 1) is { } selector
+                && Lambda(selector.Value) is { Symbol.Parameters: [var window], Body.Operations: [IReturnOperation { ReturnedValue: { } value }] }
+                && (Among(pair.Window, complete) ? size : 1) is var guaranteed
+                && value.DescendantsAndSelf().All(operation => Projected(operation, window, guaranteed))
+                && Consumed(projected)
+                && !Quoted(call, host))
+                analysis.ReportDiagnostic(Descriptors.s_windowProjection.With(
+                    Named(call), model,
+                    [Edits.Replace(projected.Syntax, $"{source}.{pair.Projection}({(width, pair.Projection.Parameters[1])}, {(selector, pair.Projection.Parameters[2])})")],
+                    analysis.CancellationToken));
+        }));
     }
 }

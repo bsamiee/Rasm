@@ -2,7 +2,7 @@
 
 Suppresses `CA1000` on generated static members and validation error factories.
 
-A handwritten static method on a generic Thinktecture type still receives `CA1000` unless it implements the validation error factory contract.
+Handwritten static methods on generic Thinktecture types receive `CA1000` unless they implement the validation error factory contract.
 
 ## [01]-[SUPPRESSES]
 

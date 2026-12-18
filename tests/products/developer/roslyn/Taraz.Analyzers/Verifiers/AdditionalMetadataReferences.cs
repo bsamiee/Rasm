@@ -33,7 +33,9 @@ public static class AdditionalMetadataReferences {
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];
 
     private static ReferenceAssemblies Pack(string stated)
-        => stated.Split('|') is [var package, var version, var framework] ? new(framework, new PackageIdentity(package, version), Path.Combine("ref", framework)) : throw new InvalidDataException(stated);
+        => stated.Split('|') is [var package, var version, var framework]
+            ? new(framework, new PackageIdentity(package, version), Path.Combine("ref", framework))
+            : throw new InvalidDataException(stated);
 
     public static ImmutableArray<MetadataReference> Without(Assembly assembly)
         => Packages.Remove(Packages.Single(reference => string.Equals(Path.GetFileName(reference.Display), assembly.ManifestModule.Name, StringComparison.Ordinal)));

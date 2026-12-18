@@ -2,11 +2,11 @@
 
 Private member with one reader, fold it into the reader.
 
-A `const` or `static readonly` field initialized by a literal or a computation of literals keeps its name, as the name states what its literal does not. A fold writes the reader's receiver for `this`, the read's type arguments for its type parameters, and a lambda for a method group.
+`const` and `static readonly` fields initialized by a literal or a computation of literals keep their name, as names state what literals do not. Folds write reader receivers for `this`, read type arguments for type parameters, and lambdas for method groups.
 
-A user-defined conversion can run code even when its input is a constant. The fix keeps the evaluation restrictions for that operation.
+User-defined conversions can run code even on constant input. Fixes keep the conversion's evaluation restrictions.
 
-A member stays when its fold would put a lambda or a query inside the lambda of an overloaded generic call, as the compiler binds that lambda once per candidate overload and enclosing binding, then refuses the result (CS9236). A method group read there becomes a lambda, so it stays too. The rule reads the bound call and its overloads in scope, so `MapM`, `Traverse`, `Bind`, `Map`, `SelectMany`, and every query clause qualify without a list of names.
+Members stay when their fold puts a lambda or query inside a lambda argument of an overloaded generic call, as compilers bind an outer lambda once per candidate overload and enclosing binding, then refuse the result (CS9236). Method groups read there become lambdas and stay. Analysis of bound calls and their overloads in scope covers `MapM`, `Traverse`, `Bind`, `Map`, `SelectMany`, and every query clause without a name list.
 
 ## [01]-[REPORTS]
 

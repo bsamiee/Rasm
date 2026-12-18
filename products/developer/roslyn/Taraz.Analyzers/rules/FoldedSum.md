@@ -2,7 +2,7 @@
 
 Fold restates a sum, call `Sum`.
 
-A checked integer sum can add the item to the running total on either side. The selector must still be independent of that total.
+Checked integer sums can add the item to the running total on either side. Selectors must stay independent of the total.
 
 ## [01]-[REPORTS]
 

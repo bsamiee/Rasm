@@ -2,7 +2,7 @@
 
 `Swap` writing a value computed from an earlier read of the same atom overwrites concurrent changes, so read inside the transition.
 
-A `nameof` expression in the update carries text and cannot supply an earlier cell value.
+`nameof` expressions in an update hold text and cannot supply an earlier cell value.
 
 ## [01]-[REPORTS]
 
