@@ -6,6 +6,11 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+typedef struct metal_noise_window {
+    packed_float2 start;
+    float short_side;
+} metal_noise_window;
+
 typedef struct Photon_noise_parameters {
     metal_scatter_parameters hot;
     float size;
@@ -18,12 +23,12 @@ typedef struct Photon_noise_parameters {
     packed_float4 defect_weights;
     float defect_crosstalk;
     float defect_softness;
+    metal_noise_window window;
 } Photon_noise_parameters;
 
 typedef struct Grain_parameters {
     metal_table_texture draws;
     packed_float4 mix;
-    float canvas_short_side;
     packed_float3 luminance;
     float shadows;
     float midtones;
@@ -32,14 +37,20 @@ typedef struct Grain_parameters {
     float onset;
     packed_float3 sizes;
     metal_seed_parameters seed;
-    packed_float2 canvas_start;
+    metal_noise_window window;
 } Grain_parameters;
 
-static_assert(sizeof(Photon_noise_parameters) == 200U && alignof(Photon_noise_parameters) == 8U);
+static_assert(sizeof(metal_noise_window) == 12U && alignof(metal_noise_window) == 4U);
+static_assert(sizeof(Photon_noise_parameters) == 216U && alignof(Photon_noise_parameters) == 8U);
 static_assert(sizeof(Grain_parameters) == 96U && alignof(Grain_parameters) == 8U);
 #ifdef __METAL_VERSION__
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto noise_window(const metal_noise_window window, const uint2 extent) -> metal_noise_window {
+    return window.short_side > 0.0F ? window
+                                   : metal_noise_window{packed_float2(-0.5F * float2(extent)), float(metal::min(extent.x, extent.y))};
+}
 
 static inline auto emulsion(const float2 point, const float radius, const uint field) -> float4 {
     const float2 p = point / metal::max(2.0F * radius, 1.0F);
@@ -62,12 +73,11 @@ static inline auto film_grain(const float4 color, const uint2 position, const ui
     const float3 zones = float3(1.0F - passed.x, passed.x - passed.y, passed.y);
     const float weight = metal::dot(zones, float3(parameters.shadows, parameters.midtones, parameters.highlights));
     const bool scanned = !metal::is_null_texture(parameters.draws);
-    const bool windowed = parameters.canvas_short_side > 0.0F;
-    const float short_side = windowed ? parameters.canvas_short_side : float(metal::min(extent.x, extent.y));
-    const float3 sizes = float3(parameters.sizes) * short_side;
+    const metal_noise_window window = noise_window(parameters.window, extent);
+    const float3 sizes = float3(parameters.sizes) * window.short_side;
     const auto drawn = [&] {
         const uint field = seeded(parameters.seed);
-        const float2 point = windowed ? float2(position) + 0.5F + float2(parameters.canvas_start) : pixel_offset(position, float2(extent));
+        const float2 point = float2(position) + 0.5F + float2(window.start);
         const float4 common = emulsion(point, sizes.y, field);
         constexpr float2 turn_red{0.93969262F, 0.34202014F};
         constexpr float2 turn_blue{0.93969262F, -0.34202014F};

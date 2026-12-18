@@ -100,7 +100,7 @@ public sealed record SensorNoise(
               let sample = Clock.At(context)
               from hot in context.Scattered(input, HotPixels with { Seed = Seed ^ HotPixels.Seed }, NoiseSequence.SensorNoise, sample.Time)
               from pass in GrainNoise.Photon(input, Shot, Read, Chroma, context.Exposure - double.Log2((double)Iso / Default.Iso), context.Working,
-                  HashSeed.Of(NoiseSequence.SensorNoise, Seed, sample.Period), Size, Row, hot, HotResponse)
+                  HashSeed.Of(NoiseSequence.SensorNoise, Seed, sample.Period), Size, Row, hot, HotResponse, context.Window)
               select Some<EffectResult>(pass);
 }
 

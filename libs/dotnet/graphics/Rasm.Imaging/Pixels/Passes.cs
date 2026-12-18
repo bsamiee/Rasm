@@ -158,6 +158,7 @@ public closed record PositionalOperation {
     public sealed record WorldPosition(Camera Camera, Matrix4x4 Axes) : PositionalOperation;
     public sealed record PhotonNoise(float Shot, float Read, Vector4 Mix, Gamut Working, HashSeed Seed, float Size, float Row, PointScatter Hot) : PositionalOperation {
         public Option<HotPixelResponse> Response { get; init; }
+        public Option<(PixelExtent Extent, Point Origin)> Window { get; init; }
     }
     public sealed record Grain(
         Option<PixelPass> Draws, Vector3 Sizes, HashSeed Seed, Vector4 Mix, Gamut Working,

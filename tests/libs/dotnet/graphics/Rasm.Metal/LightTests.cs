@@ -105,19 +105,19 @@ public sealed class LightTests {
     }
 
     [Fact]
-    public void GrainPreservesMeanLightAndKeepsTheSameEmulsionInADetail() {
+    public void GrainPreservesMeanLightAndNoiseStaysAnchoredInADetail() {
         PixelExtent extent = PixelExtent.Validated(512, 256).ThrowIfFail();
         Vector4[] source = PixelSamples.Create(extent.Width, extent.Height, p =>
             new Vector4(new Vector3(p.X < extent.Width / 2 ? 0.0625f : 1f), 1f));
         Effect grain = EffectSamples.Entry(FilmGrain.Default);
         EffectContext context = new(extent, Gamut.StandardRgb, DisplayDevice.Srgb);
-        EffectChain chain = EffectChain.Validated([grain]).ThrowIfFail();
-        PixelFrame Render(PixelPass input, EffectContext view) {
+        static PixelFrame Render(EffectChain chain, PixelPass input, EffectContext view) {
             EffectGraph graph = chain.Graph(input, view, EffectFiles.Create()).Run();
             return PassEncoder.Rendered(graph.Root, view.Extent).Run();
         }
 
-        PixelFrame frame = Render(TextureSamples.Pass(source, extent), context);
+        PixelPass full = TextureSamples.Pass(source, extent);
+        PixelFrame frame = Render(EffectChain.Validated([grain]).ThrowIfFail(), full, context);
         Vector4[] image = [.. frame.View.Span];
         double[] residuals = [.. image.Zip(source, static (sample, reference) => (double)sample.Y / reference.Y - 1d)];
         double[] shadows = [.. residuals.Where(static (_, i) => i % 512 < 256)];
@@ -133,8 +133,11 @@ public sealed class LightTests {
         PixelExtent detail = PixelExtent.Validated(23, 17).ThrowIfFail();
         int At(int x, int y) => (y + origin.Y) * extent.Width + x + origin.X;
         PixelPass cropped = TextureSamples.Pass(PixelSamples.Create(detail.Width, detail.Height, pixel => source[At(pixel.X, pixel.Y)]), detail);
-        PixelFrame patch = Render(cropped, context with { Extent = detail, Window = Some((extent, origin)) });
-        Vector4[] expected = PixelSamples.Create(detail.Width, detail.Height, pixel => image[At(pixel.X, pixel.Y)]);
+        Effect sensor = EffectSamples.Entry(SensorNoise.Default with { Row = 0.01f });
+        EffectChain chain = EffectChain.Validated([grain, sensor]).ThrowIfFail();
+        Vector4[] sheet = [.. Render(chain, full, context).View.Span];
+        PixelFrame patch = Render(chain, cropped, context with { Extent = detail, Window = Some((extent, origin)) });
+        Vector4[] expected = PixelSamples.Create(detail.Width, detail.Height, pixel => sheet[At(pixel.X, pixel.Y)]);
         Expect.Close(expected, patch.View.Span, 1e-6f);
     }
 

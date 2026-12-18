@@ -8,8 +8,9 @@
     const float4 straight = unpremultiply_translucent(color);
     const float4 levels = float4(straight.rgb, metal::dot(float3(parameters.luminance), straight.rgb));
     const uint field = seeded(parameters.seed);
-    const float pixel = 1.0F / float(metal::min(extent.x, extent.y));
-    const float2 offset = pixel_offset(position, float2(extent));
+    const metal_noise_window window = noise_window(parameters.window, extent);
+    const float pixel = 1.0F / window.short_side;
+    const float2 offset = float2(position) + 0.5F + float2(window.start);
     const float4 draws = float4(parameters.mix) * emulsion(offset, parameters.size / pixel, field);
     const float4 noise = draws * metal::fast::sqrt(parameters.shot * metal::max(levels, 0.0F) + parameters.read);
     const int row = int(metal::floor(offset.y * pixel / metal::max(parameters.size, pixel)));
@@ -29,7 +30,10 @@
         return held + sensel * weight;
     };
     const auto hot_reach = [](const float size, const float, const Scatter_lattice) { return size; };
-    const float3 hot = parameters.hot.density.value > 0.0F ? scatter_fold(parameters.hot, offset * pixel, hot_reach, pixel, varied_across(float2(extent)), float3(0.0F), hot_site) : float3(0.0F);
+    const auto read = [&](const metal_varying_parameters number, const float2 site) __attribute__((always_inline)) {
+        return varied(number, (site * window.short_side - float2(window.start)) / float2(extent));
+    };
+    const float3 hot = parameters.hot.density.value > 0.0F ? scatter_fold(parameters.hot, offset * pixel, hot_reach, pixel, read, float3(0.0F), hot_site) : float3(0.0F);
     const float3 change = noise.xyz + (noise.w + band) + hot;
     return metal::all(change == 0.0F) ? color : premultiply_translucent(float4(straight.rgb + change, straight.a));
 }

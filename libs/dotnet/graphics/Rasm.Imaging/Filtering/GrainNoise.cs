@@ -46,7 +46,8 @@ public static class GrainNoise {
                new PositionalOperation.Grain(draws, sizes, seed, deviation * mix, working, weights, slopes, onset) { Window = window });
 
     public static Fin<PixelPass> Photon(PixelPass input, float shot, float read, float chroma, double exposure,
-        Gamut working, HashSeed seed, float size, float row, PointScatter hot, Option<HotPixelResponse> response = default)
+        Gamut working, HashSeed seed, float size, float row, PointScatter hot, Option<HotPixelResponse> response = default,
+        Option<(PixelExtent Extent, Point Origin)> window = default)
         => from mix in Mix(chroma)
            let gain = double.Exp2(-exposure)
            let photons = (float)(shot * gain * shot / Metering.MiddleGray)
@@ -55,7 +56,8 @@ public static class GrainNoise {
                shot >= 0f && read >= 0f && double.IsFinite(exposure) && float.IsFinite(photons) && float.IsFinite(noise), ImagingReason.Range, (shot, read, exposure))
            from sensor in Fault.Unless(size is >= 0f and < float.PositiveInfinity && row >= 0f && float.IsFinite((float)(row * gain)), ImagingReason.Range, (size, row))
            select (photons, noise, row, hot.Density.Value) is (0f, 0f, 0f, 0f) ? input
-               : new PixelPass.Positional(input, new PositionalOperation.PhotonNoise(photons, noise, mix, working, seed, size, (float)(row * gain), hot) { Response = response });
+               : new PixelPass.Positional(input,
+                   new PositionalOperation.PhotonNoise(photons, noise, mix, working, seed, size, (float)(row * gain), hot) { Response = response, Window = window });
 
     private static Fin<Vector4> Mix(float chroma)
         => Fault.Unless(chroma is >= 0f and <= 1f, ImagingReason.Range, chroma).Map(_ => new Vector4(new Vector3(float.Sqrt(chroma)), float.Sqrt(1f - chroma)));
