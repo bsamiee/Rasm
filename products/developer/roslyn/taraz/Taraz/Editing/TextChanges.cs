@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -9,23 +10,27 @@ namespace Taraz;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct Edit(Location Target, string Text, ImmutableArray<Location> Operands) {
+internal closed record Edit(Location Target) {
     internal const char Operand = '\uFFFC';
 
     internal const char Type = '\uFFFB';
 
-    internal ImmutableArray<ISymbol> Members { get; init; } = [];
+    internal sealed record Removal(Location Target) : Edit(Target);
 
-    internal ImmutableArray<ITypeSymbol> Types { get; init; } = [];
+    internal sealed record Replacement(Location Target, string Text, ImmutableArray<Location> Operands) : Edit(Target) {
+        internal ImmutableArray<ISymbol> Members { get; init; } = [];
 
-    internal ImmutableArray<ISymbol> Rebound { get; init; } = [];
+        internal ImmutableArray<ITypeSymbol> Types { get; init; } = [];
 
-    public bool Equals(Edit other)
-        => Target == other.Target && string.Equals(Text, other.Text, StringComparison.Ordinal) && Operands.SequenceEqual(other.Operands)
-        && Members.SequenceEqual(other.Members, SymbolEqualityComparer.Default) && Types.SequenceEqual<ITypeSymbol>(other.Types, SymbolEqualityComparer.Default)
-        && Rebound.SequenceEqual(other.Rebound, SymbolEqualityComparer.Default);
+        internal ImmutableArray<ISymbol> Rebound { get; init; } = [];
 
-    public override int GetHashCode() => (Target, Text, Operands.Length).GetHashCode();
+        public bool Equals([NotNullWhen(true)] Replacement? other)
+            => other is not null && base.Equals(other) && string.Equals(Text, other.Text, StringComparison.Ordinal) && Operands.SequenceEqual(other.Operands)
+            && Members.SequenceEqual(other.Members, SymbolEqualityComparer.Default) && Types.SequenceEqual<ITypeSymbol>(other.Types, SymbolEqualityComparer.Default)
+            && Rebound.SequenceEqual(other.Rebound, SymbolEqualityComparer.Default);
+
+        public override int GetHashCode() => (base.GetHashCode(), StringComparer.Ordinal.GetHashCode(Text), Operands.Length).GetHashCode();
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -35,41 +40,70 @@ internal static class TextChanges {
     // --- [DIAGNOSTICS]
 
     internal static ImmutableDictionary<string, string?> ToProperties(ImmutableArray<Edit> edits)
-        => edits.Select(static (edit, index) => new KeyValuePair<string, string?>(Key(index), edit.Text)).ToImmutableDictionary(StringComparer.Ordinal);
+        => edits.Select(static (edit, index) => new KeyValuePair<string, string?>(
+            Key(index),
+            edit switch {
+                Edit.Removal => null,
+                Edit.Replacement replacement => replacement.Text,
+            })).ToImmutableDictionary(StringComparer.Ordinal);
 
-    internal static ImmutableArray<Location> ToLocations(ImmutableArray<Edit> edits) => [.. edits.SelectMany(static edit => edit.Operands.Prepend(edit.Target))];
+    internal static ImmutableArray<Location> ToLocations(ImmutableArray<Edit> edits)
+        => [
+            .. edits.SelectMany<Edit, Location>(static edit => edit switch {
+                Edit.Removal removal => [removal.Target],
+                Edit.Replacement replacement => replacement.Operands.Prepend(replacement.Target),
+            }),
+        ];
 
     private static string Key(int index) => nameof(Edit) + index.ToString(CultureInfo.InvariantCulture);
 
     internal static ImmutableArray<Edit> Read(Diagnostic diagnostic) {
         IReadOnlyList<Location> locations = diagnostic.AdditionalLocations;
-        ImmutableArray<(string Text, int Width)> texts = [
-            .. Enumerable.Range(0, diagnostic.Properties.Count).Select(index => diagnostic.Properties.TryGetValue(Key(index), out string? text) ? text : null)
-                .TakeWhile(static text => text is not null).OfType<string>().Select(static text => (text, 1 + text.Count(static mark => mark is Edit.Operand))),
+        ImmutableArray<(string? Text, int Width)> entries = [
+            .. Enumerable.Range(0, diagnostic.Properties.Count)
+                .Select(index => diagnostic.Properties.TryGetValue(Key(index), out string? text) ? (Found: true, Text: text) : default)
+                .TakeWhile(static row => row.Found)
+                .Select(static row => (row.Text, row.Text is null ? 1 : 1 + row.Text.Count(static mark => mark is Edit.Operand))),
         ];
-        return locations.Count == texts.Sum(static edit => edit.Width) && locations.All(static location => location.IsInSource)
-            ? [
-                .. texts.Select((edit, index) => (edit.Text, edit.Width, Start: texts.Take(index).Sum(static previous => previous.Width)))
-                    .Select(edit => new Edit(locations[edit.Start], edit.Text, [.. locations.Skip(edit.Start + 1).Take(edit.Width - 1)])),
-            ]
-            : [];
+        return locations.Count != entries.Sum(static entry => entry.Width) || !locations.All(static location => location.IsInSource)
+            ? []
+            : [
+                .. entries.Aggregate((Start: 0, Edits: ImmutableList<Edit>.Empty), (state, entry) => (
+                    state.Start + entry.Width,
+                    state.Edits.Add(entry.Text is null
+                        ? new Edit.Removal(locations[state.Start])
+                        : new Edit.Replacement(locations[state.Start], entry.Text, [.. locations.Skip(state.Start + 1).Take(entry.Width - 1)])))).Edits,
+            ];
     }
 
     // --- [COMPOSITION]
 
     internal static ImmutableArray<Edit> Merge(IEnumerable<ImmutableArray<Edit>> groups, CancellationToken token)
-        => CombineRemovals(groups.Aggregate(ImmutableArray<Edit>.Empty, (accepted, group) => token.IsCancellationRequested ? throw new OperationCanceledException(token)
+        => CombineRemovals(groups.Aggregate(ImmutableList<Edit>.Empty, (accepted, group) => token.IsCancellationRequested ? throw new OperationCanceledException(token)
             : group.Any(edit => accepted.Any(other => Conflict(edit, group, other, accepted, token))) ? accepted
             : accepted.AddRange(group)), token);
 
-    internal static ImmutableArray<TextChange> ToTextChanges(SyntaxTree tree, ImmutableArray<Edit> edits, CancellationToken token) {
+    internal static ImmutableArray<TextChange> ToTextChanges(SyntaxTree tree, ImmutableArray<Edit> edits, CancellationToken token)
+        => ToTextChanges(edits, [tree], token).Single().Changes;
+
+    internal static IEnumerable<(SyntaxTree Tree, ImmutableArray<TextChange> Changes)> ToTextChanges(ImmutableArray<Edit> edits, CancellationToken token)
+        => ToTextChanges(edits, trees: null, token);
+
+    private static IEnumerable<(SyntaxTree Tree, ImmutableArray<TextChange> Changes)> ToTextChanges(
+        ImmutableArray<Edit> edits, IEnumerable<SyntaxTree>? trees, CancellationToken token) {
         ILookup<SyntaxTree, Edit> byTree = edits.ToLookup(static edit => edit.Target.SourceTree!);
         Dictionary<Location, string> rendered = [];
         HashSet<Location> active = [];
-        string Render(Edit edit) {
+        string Render(Edit edit)
+            => edit switch {
+                Edit.Removal => "",
+                Edit.Replacement { Operands.IsEmpty: true } replacement => replacement.Text,
+                Edit.Replacement replacement => RenderReplacement(replacement),
+            };
+
+        string RenderReplacement(Edit.Replacement edit) {
             token.ThrowIfCancellationRequested();
             if (rendered.TryGetValue(edit.Target, out string? text)) return text;
-            if (edit.Operands.IsEmpty) return edit.Text;
 
             active.Add(edit.Target);
             string[] literals = edit.Text.Split(Edit.Operand);
@@ -92,7 +126,7 @@ internal static class TextChanges {
                orderby span.Start, span.Length
                select new TextChange(new TextSpan(span.Start - offset, span.Length), Render(edit));
 
-        return [.. Outermost([.. byTree[tree]], 0)];
+        return (trees ?? byTree.Select(static group => group.Key)).Select(tree => (Tree: tree, Changes: Outermost([.. byTree[tree]], 0).ToImmutableArray()));
     }
 
     // --- [OVERLAPS]
@@ -105,25 +139,24 @@ internal static class TextChanges {
     internal static bool Overlap(Location left, Location right)
         => left == right || Contains(left, right) || Contains(right, left) || (left.SourceTree == right.SourceTree && left.SourceSpan.OverlapsWith(right.SourceSpan));
 
-    private static bool Conflict(Edit edit, ImmutableArray<Edit> group, Edit other, ImmutableArray<Edit> accepted, CancellationToken token)
-        => Overlap(edit.Target, other.Target) && !(IsRemoval(edit) && IsRemoval(other))
+    private static bool Conflict(Edit edit, ImmutableArray<Edit> group, Edit other, ImmutableList<Edit> accepted, CancellationToken token)
+        => Overlap(edit.Target, other.Target) && !(edit is Edit.Removal && other is Edit.Removal)
             && (edit.Target == other.Target || (!(Contains(edit.Target, other.Target) && IsInsideOperand(other, group, token))
             && !(Contains(other.Target, edit.Target) && IsInsideOperand(edit, accepted, token))));
 
-    private static bool IsRemoval(Edit edit) => edit is { Text: "", Operands.IsEmpty: true, Target.SourceTree: not null };
-
-    private static ImmutableArray<Edit> CombineRemovals(ImmutableArray<Edit> edits, CancellationToken token)
+    private static ImmutableArray<Edit> CombineRemovals(ImmutableList<Edit> edits, CancellationToken token)
         => [
-            .. edits.Where(static edit => !IsRemoval(edit)),
-            .. edits.Where(IsRemoval).GroupBy(static edit => edit.Target.SourceTree!).SelectMany(tree => CombineAdjacent(tree, token)),
+            .. edits.OfType<Edit.Replacement>(),
+            .. edits.OfType<Edit.Removal>().GroupBy(static edit => edit.Target.SourceTree!).SelectMany(tree => CombineAdjacent(tree, token)),
         ];
 
-    private static IEnumerable<Edit> CombineAdjacent(IGrouping<SyntaxTree, Edit> tree, CancellationToken token)
+    private static IEnumerable<Edit.Removal> CombineAdjacent(IGrouping<SyntaxTree, Edit.Removal> tree, CancellationToken token)
         => tree.Select(static edit => edit.Target.SourceSpan).OrderBy(static span => span)
-            .Aggregate(ImmutableArray<(TextSpan First, TextSpan Run)>.Empty, static (runs, span) => runs is [.., var last] && span.Start <= last.Run.End
-                ? runs.SetItem(runs.Length - 1, (last.First, TextSpan.FromBounds(last.Run.Start, Math.Max(last.Run.End, span.End))))
-                : runs.Add((span, span)))
-            .Select(row => new Edit(Location.Create(tree.Key, row.First == row.Run ? row.Run : RemovalSpan(tree.Key, row.Run, token)), "", []));
+            .Aggregate(ImmutableStack<(TextSpan First, TextSpan Run)>.Empty, static (runs, span)
+                => !runs.IsEmpty && runs.Peek() is var last && span.Start <= last.Run.End
+                    ? runs.Pop().Push((last.First, TextSpan.FromBounds(last.Run.Start, Math.Max(last.Run.End, span.End))))
+                    : runs.Push((span, span)))
+            .Select(row => new Edit.Removal(Location.Create(tree.Key, row.First == row.Run ? row.Run : RemovalSpan(tree.Key, row.Run, token))));
 
     // --- [REMOVALS]
 
@@ -167,9 +200,9 @@ internal static class TextChanges {
     }
 
     private static bool IsInsideOperand(Edit inner, IEnumerable<Edit> group, CancellationToken token)
-        => group.Any(outer => outer.Target != inner.Target && outer.Operands.Any(operand => Contains(operand, inner.Target)
-            && (operand != inner.Target || IsPrimaryExpression(string.Concat(inner.Text.Split(Edit.Operand).Zip(
-                inner.Operands.Select(location => location.SourceTree!.GetText(token).ToString(location.SourceSpan)).Append(""), static (literal, copy) => literal + copy))))));
+        => group.OfType<Edit.Replacement>().Any(outer => outer.Target != inner.Target && outer.Operands.Any(operand => Contains(operand, inner.Target)
+            && (operand != inner.Target || (inner is Edit.Replacement replacement && IsPrimaryExpression(string.Concat(replacement.Text.Split(Edit.Operand).Zip(
+                replacement.Operands.Select(location => location.SourceTree!.GetText(token).ToString(location.SourceSpan)).Append(""), static (literal, copy) => literal + copy)))))));
 
     private static bool IsPrimaryExpression(string text)
         => SyntaxFactory.ParseExpression(text + ".x") is MemberAccessExpressionSyntax { Expression.Span: var span } && span == new TextSpan(0, text.Length);

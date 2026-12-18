@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -12,6 +13,8 @@ namespace Taraz.CSharp.LanguageExt;
 public sealed class LiftedContinuationRule() : CompilationStartAnalyzer(Descriptors.LiftedContinuation) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        if (package.Prelude is null) return [];
+
         ImmutableArray<IMethodSymbol> lifts = GetMethods(package.IOModule, "lift");
         ImmutableArray<IMethodSymbol> pures = [.. GetMethods(package.IOModule, "pure"), .. GetMethods(package.Prelude, "Pure")];
         ImmutableArray<IMethodSymbol> binds = GetMethods(package.IO, "Bind");
@@ -40,14 +43,14 @@ public sealed class LiftedContinuationRule() : CompilationStartAnalyzer(Descript
 
         static (string Text, Location Location, ImmutableArray<Edit> Edits)? LetClause(IInvocationOperation step, IOperation value, ExpressionSyntax syntax)
             => step.Syntax.Parent is FromClauseSyntax { Type: null, Parent: QueryBodySyntax } clause
-            && SymbolEqualityComparer.Default.Equals(value.Type, step.TargetMethod.TypeArguments.FirstOrDefault())
+            && SymbolEqualityComparer.IncludeNullability.Equals(value.Type, step.TargetMethod.TypeArguments.FirstOrDefault())
                 ? (FormattableString.Invariant($"let {clause.Identifier.Text} = {syntax}"), step.Syntax.GetLocation(), [Edits.Replace(clause, $"let {clause.Identifier} = {syntax}")])
                 : null;
         static (string Text, Location Location, ImmutableArray<Edit> Edits)? MappedBind(
             IInvocationOperation step, IOperation value, ExpressionSyntax syntax, IAnonymousFunctionOperation function, IInvocationOperation bind, IMethodSymbol map, SemanticModel model)
             => bind is { TargetMethod.TypeArguments: [var result], Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax { Expression: var source } } }
             && function.Syntax is LambdaExpressionSyntax { AsyncKeyword.RawKind: 0, ExpressionBody: not null } lambda and not ParenthesizedLambdaExpressionSyntax { ReturnType: not null }
-                ? (SymbolEqualityComparer.Default.Equals(value.Type, result), IsSame(Variable(value), function.Symbol.Parameters.FirstOrDefault())) switch {
+                ? (SymbolEqualityComparer.IncludeNullability.Equals(value.Type, result), IsSame(Variable(value), function.Symbol.Parameters.FirstOrDefault())) switch {
                     (true, true) => (source.ToString(), NameLocation(bind), [Edits.Replace(bind.Syntax, $"{source}")]),
                     (true, false) => (FormattableString.Invariant($"{map.Name}({lambda.WithExpressionBody(syntax)})"), NameLocation(bind),
                         [Edits.Replace(bind.Syntax, $"{source}.{map}({lambda})"), Edits.Replace(step.Syntax, $"{syntax}")]),
@@ -84,8 +87,12 @@ public sealed class LiftedContinuationRule() : CompilationStartAnalyzer(Descript
 public sealed class FinInEffectRule() : CompilationStartAnalyzer(Descriptors.FinInEffect) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
-        ImmutableArray<INamedTypeSymbol> results = [.. new[] { package.Fin, package.Validation, package.Try }.OfType<INamedTypeSymbol>()];
-        bool IsFailureResult(ITypeSymbol? type) => type is INamedTypeSymbol named && (IsOneOf(named, results) || (IsSame(named, package.Either) && IsSame(named.TypeArguments[0], package.Error)));
+        if (package.Prelude is null) return [];
+
+        bool IsFailureResult(ITypeSymbol? type)
+            => type is INamedTypeSymbol named
+            && (IsSame(named, package.Fin) || IsSame(named, package.Try)
+                || ((IsSame(named, package.Either) || IsSame(named, package.Validation)) && IsSame(named.TypeArguments[0], package.Error)));
         bool HasNestedResult(ITypeSymbol? type) => package.IsEffect(type) && type is INamedTypeSymbol { TypeArguments: [.., var value] } && IsFailureResult(value);
         static (ITypeSymbol Type, Location? Location)? DeclaredType(ISymbol symbol)
             => symbol switch {
@@ -99,22 +106,25 @@ public sealed class FinInEffectRule() : CompilationStartAnalyzer(Descriptors.Fin
             };
         bool IsReadByPackage(IVariableDeclaratorOperation local)
             => local.Initializer is { Value: var initial }
-            && Iterate(SkipConversions(initial), value => package.NarrowedOperand(value) is { } operand ? SkipConversions(operand) : null).Last()
-                is IInvocationOperation { TargetMethod: { OriginalDefinition.ReturnType: INamedTypeSymbol { TypeArguments: [.., var result] } } method }
-            && IsFailureResult(result) && InAssemblyOf(method, package.Prelude)
+            && TargetSymbol(Iterate(SkipConversions(initial), value => package.NarrowedOperand(value) is { } operand ? SkipConversions(operand) : null).Last())
+                is { OriginalDefinition: var member }
+            && MemberType(member) is INamedTypeSymbol { TypeArguments: [.., var result] } && IsFailureResult(result) && InAssemblyOf(member, package.Prelude)
             && References(local, local.Symbol).ToImmutableArray() is { IsEmpty: false } reads
             && reads.All(read => ExplicitParent(read) is { } parent && InAssemblyOf(TargetSymbol(parent is IArgumentOperation { Parent: { } call } ? call : parent), package.Prelude));
-        IEnumerable<Diagnostic> Find(ITypeSymbol? type, Location? location)
-            => location is not null && type is not null && HasNestedResult(type) ? [Diagnostic.Create(Descriptors.FinInEffect, location, type.ToDisplayString(s_displayFormat))] : [];
-        return results.IsEmpty ? [] : [
+        static IEnumerable<Diagnostic> Report(ITypeSymbol type, Location? location)
+            => location is null ? [] : [Diagnostic.Create(Descriptors.FinInEffect, location, type.ToDisplayString(s_displayFormat))];
+        return [
             new AnalyzerAction.Symbol([SymbolKind.Method, SymbolKind.Property, SymbolKind.Field, SymbolKind.Parameter], (symbol, _) =>
-                DeclaredType(symbol) is (var type, var location) ? Find(type, location) : []),
+                DeclaredType(symbol) is (var type, var location) && HasNestedResult(type) ? Report(type, location) : []),
             new AnalyzerAction.Operation([OperationKind.VariableDeclarator], (operation, _) =>
-                operation is IVariableDeclaratorOperation { Symbol.Type: var type } local && !IsReadByPackage(local) ? Find(type, operation.Syntax.GetLocation()) : []),
+                operation is IVariableDeclaratorOperation { Symbol.Type: var type } local && HasNestedResult(type) && !IsReadByPackage(local)
+                    ? Report(type, operation.Syntax.GetLocation())
+                    : []),
             new AnalyzerAction.Operation([OperationKind.Invocation], (operation, _) =>
-                operation is IInvocationOperation call && call.Arguments.Any(argument => IsFailureResult(argument.Value.Type))
+                operation is IInvocationOperation { Type: { } type } call && HasNestedResult(type)
+                && call.Arguments.Any(argument => IsFailureResult(argument.Value.Type))
                 && ExplicitParent(call) is not (IReturnOperation or IVariableInitializerOperation)
-                    ? Find(call.Type, operation.Syntax.GetLocation())
+                    ? Report(type, operation.Syntax.GetLocation())
                     : []),
         ];
     }
@@ -124,20 +134,27 @@ public sealed class FinInEffectRule() : CompilationStartAnalyzer(Descriptors.Fin
 public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descriptors.ThrownFailureInLift) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        if (package.Prelude is null) return [];
+
+        INamedTypeSymbol? fallible = host.Type("T:LanguageExt.Traits.Fallible`2");
+        if (fallible is null) return [];
+
+        ImmutableArray<ISymbol> successCases = host.Members("T:LanguageExt.Fin`1.Succ", "T:LanguageExt.Either`2.Right", "T:LanguageExt.Validation`2.Success");
+        ImmutableArray<ISymbol> failureCases = host.Members("T:LanguageExt.Fin`1.Fail", "T:LanguageExt.Either`2.Left", "T:LanguageExt.Validation`2.Fail");
+        ConcurrentDictionary<INamedTypeSymbol, bool> fallibles = new(SymbolEqualityComparer.Default);
         bool HasFailureChannel(INamedTypeSymbol carrier)
-            => carrier.AllInterfaces.Prepend(carrier).Any(type
-                => IsSame(type, package.Kind) && type.TypeArguments is [var trait, ..] && trait.AllInterfaces.Any(contract => IsSame(contract, package.Fallible)));
-        bool ThrowsFailure(IInvocationOperation call, ITypeSymbol element)
+            => fallibles.GetOrAdd(carrier.OriginalDefinition, definition => definition.AllInterfaces.Prepend(definition).Any(type
+                => IsSame(type, package.Kind) && type.TypeArguments is [var trait, ..] && trait.AllInterfaces.Any(contract => IsSame(contract, fallible))));
+        bool ThrowsFailure(IInvocationOperation call)
             => package.IsUnwrap(call.TargetMethod)
                 ? OriginalDeclaration(call.TargetMethod) is IMethodSymbol { ReturnType.NullableAnnotation: not NullableAnnotation.Annotated }
-                : SymbolEqualityComparer.Default.Equals(call.Type, element)
-                    && (IsOneOf(call.TargetMethod, package.Matches) || IsSame(call.TargetMethod.ContainingAssembly, package.Prelude?.ContainingAssembly))
+                : InAssemblyOf(call.TargetMethod, package.Prelude)
                     && call.Arguments.Any(static argument => Lambda(argument.Value) is { } handler && SingleOperation(handler.Body) is IThrowOperation);
 
         // --- [TARGETS]
 
         static bool AcceptsCarrier(IInvocationOperation call, INamedTypeSymbol carrier)
-            => FirstAncestor<IAnonymousFunctionOperation>(call, static _ => true) is { } function && SingleOperation(function.Body) == call
+            => FirstAncestor<IAnonymousFunctionOperation>(call, static _ => true) is { } function
             && LanguageExtSymbols.DelegateArgument(function) is { Parent: IInvocationOperation { TargetMethod: var method }, Parameter.Ordinal: var ordinal }
             && method.ContainingType.GetMembers(method.Name).OfType<IMethodSymbol>().Any(overload => overload.Parameters.Length == method.Parameters.Length
                 && overload.Parameters[ordinal].Type is INamedTypeSymbol { DelegateInvokeMethod: { Parameters: var inputs, ReturnType: var output } }
@@ -154,28 +171,28 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
 
         // --- [GUARDS]
 
-        bool ProvesSuccess(IPatternOperation pattern, bool outcome)
-            => pattern switch {
-                INegatedPatternOperation { Pattern: var negated } => ProvesSuccess(negated, !outcome),
-                ITypePatternOperation { MatchedType: var type } => IsOneOf(type, outcome ? package.SuccessCases : package.FailureCases),
-                IDeclarationPatternOperation { MatchedType: var type } => IsOneOf(type, outcome ? package.SuccessCases : package.FailureCases),
-                IRecursivePatternOperation { MatchedType: var type } => outcome && IsOneOf(type, package.SuccessCases),
-                _ => false,
-            };
         bool IsGuarded(IInvocationOperation call, IOperation receiver, DataFlow flow)
             => Variable(SkipConversions(receiver)) is { } variable && !References(call, variable).Any(IsWrite)
             && flow.Guarded(call, (condition, outcome) => SkipConversions(condition) switch {
                 IPropertyReferenceOperation { Instance: { } tested, Property: var test }
                     => IsSame(Variable(SkipConversions(tested)), variable) && IsOneOf(test, outcome ? package.SuccessTests : package.FailureTests),
                 IIsTypeOperation { ValueOperand: var tested, TypeOperand: var type, IsNegated: var negated }
-                    => IsSame(Variable(SkipConversions(tested)), variable) && IsOneOf(type, outcome != negated ? package.SuccessCases : package.FailureCases),
-                IIsPatternOperation { Value: var tested, Pattern: var pattern } => IsSame(Variable(SkipConversions(tested)), variable) && ProvesSuccess(pattern, outcome),
+                    => IsSame(Variable(SkipConversions(tested)), variable) && IsOneOf(type, outcome != negated ? successCases : failureCases),
+                ITypePatternOperation { MatchedType: var type } pattern when MatchedValue(pattern) is { } tested
+                    => IsSame(Variable(SkipConversions(tested)), variable) && IsOneOf(type, outcome ? successCases : failureCases),
+                IDeclarationPatternOperation { MatchedType: var type } pattern when MatchedValue(pattern) is { } tested
+                    => IsSame(Variable(SkipConversions(tested)), variable) && IsOneOf(type, outcome ? successCases : failureCases),
+                IRecursivePatternOperation { MatchedType: var type, PropertySubpatterns: var properties, DeconstructionSubpatterns: var positions } pattern
+                    when MatchedValue(pattern) is { } tested
+                    => IsSame(Variable(SkipConversions(tested)), variable)
+                    && (outcome ? IsOneOf(type, successCases) : properties.IsEmpty && positions.IsEmpty && IsOneOf(type, failureCases)),
                 _ => false,
             });
-        return package.Fallible is null ? [] : [
+        return [
             new AnalyzerAction.Operation([OperationKind.Invocation], (operation, analysis) =>
                 operation is IInvocationOperation call && Receiver(call) is { Type: INamedTypeSymbol { TypeArguments: [.., var element] } carrier } receiver
-                && ThrowsFailure(call, element) && HasFailureChannel(carrier) && ResultType(call, carrier, analysis.CancellationToken) is { } result
+                && SymbolEqualityComparer.Default.Equals(call.Type, element) && HasFailureChannel(carrier) && ThrowsFailure(call)
+                && ResultType(call, carrier, analysis.CancellationToken) is { } result
                 && !IsGuarded(call, receiver, host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken))
                     ? [Diagnostic.Create(Descriptors.ThrownFailureInLift, call.Syntax.GetLocation(), call.Syntax, result.ToDisplayString(s_displayFormat), receiver.Syntax)]
                     : []),
@@ -187,11 +204,14 @@ public sealed class ThrownFailureInLiftRule() : CompilationStartAnalyzer(Descrip
 public sealed class TriedDisposeRule() : CompilationStartAnalyzer(Descriptors.TriedDispose) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        if (package.Try is null) return [];
+
         RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
+        ImmutableArray<ISymbol> tryLifts = host.Members("O:LanguageExt.Try.lift");
         return [
             new AnalyzerAction.MemberReference(package.TryRuns, (operation, analysis) =>
                 operation is IInvocationOperation run && Receiver(run) is { } receiver && SkipConversions(receiver) is IInvocationOperation { Arguments: [{ Value: var callback }] } lift
-                && IsOneOf(lift.TargetMethod, package.TryLifts) && runtime.DisposedValue(callback) is { } resource
+                && IsOneOf(lift.TargetMethod, tryLifts) && runtime.DisposedValue(callback) is { } resource
                 && host.Flow(run, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(resource) is { IsEmpty: false } origins
                 && origins.All(static origin => origin is IObjectCreationOperation)
                     ? [Diagnostic.Create(Descriptors.TriedDispose, run.Syntax.GetLocation(), run.Syntax, resource.Syntax)]
@@ -204,25 +224,34 @@ public sealed class TriedDisposeRule() : CompilationStartAnalyzer(Descriptors.Tr
 public sealed class DroppedReleaseRule() : CompilationStartAnalyzer(Descriptors.DroppedRelease) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        if (package.Prelude is null) return [];
+
+        ISymbol? bracketFail = host.Members("M:LanguageExt.IO`1.BracketFail").FirstOrDefault();
+        if (bracketFail is null) return [];
+
         RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
+        ISymbol? envIOToken = host.Members("F:LanguageExt.EnvIO.Token").FirstOrDefault();
         bool IsPlainCreation(IOperation acquisition)
             => package.AcquiredValue(acquisition) is IObjectCreationOperation { Initializer: null, Arguments: var arguments }
             && arguments.All(argument => runtime.IsPlainData(argument.Value.Type));
         bool SharesEnvironment(IOperation work)
             => work.DescendantsAndSelf().Any(operation => IsSame(operation.Type, package.EnvIO)
-                && (ExplicitParent(operation) is not IFieldReferenceOperation { Field: var field } || !IsSame(field, package.EnvIOToken)));
+                && (ExplicitParent(operation) is not IFieldReferenceOperation { Field: var field } || !IsSame(field, envIOToken)));
         bool ReadsPlainData(IOperation read)
             => ExplicitParent(read) switch {
                 IMethodReferenceOperation { Method.ReturnType: var result } => runtime.IsPlainData(result),
-                (IInvocationOperation or IPropertyReferenceOperation) and { Type: var result } member => !IsWrite(member) && runtime.IsPlainData(result),
+                IInvocationOperation { Type: var result, Arguments: var arguments } call
+                    => runtime.IsPlainData(result) && arguments.All(argument => runtime.IsPlainData(argument.Value.Type)),
+                IPropertyReferenceOperation { Type: var result } property => !IsWrite(property) && runtime.IsPlainData(result),
                 _ => false,
             };
-        return package.BracketFail is null ? [] : [
+        return [
             new AnalyzerAction.MemberReference(package.Acquisitions, (operation, analysis) =>
-                operation is IInvocationOperation { Arguments: [{ Value: var acquisition }], TargetMethod.TypeArguments: [.., var resource] } call && IsPlainCreation(acquisition)
-                && package.EnclosingScope(call) is { Instance: { } work } scope && IsSame(scope.TargetMethod, package.BracketFail) && !SharesEnvironment(work)
-                && work.DescendantsAndSelf().Where(read => package.AcquiringCall(read, analysis.CancellationToken) == call).ToImmutableArray() is { IsEmpty: false } reads
+                operation is IInvocationOperation { TargetMethod.TypeArguments: [.., var resource] } call && Argument(call, 0) is { } acquisition && IsPlainCreation(acquisition)
+                && package.EnclosingScope(call) is { Instance: { } work } scope && IsSame(scope.TargetMethod, bracketFail) && !SharesEnvironment(work)
+                && work.DescendantsAndSelf().Where(read => package.AcquiringCall(read, analysis.CancellationToken) == call).ToImmutableArray() is var reads
                 && reads.All(ReadsPlainData)
+                && (!reads.IsEmpty || (work.Type is INamedTypeSymbol { TypeArguments: [.., var output] } && (runtime.IsPlainData(output) || IsSame(output, package.Unit))))
                     ? [
                         Diagnostic.Create(
                             Descriptors.DroppedRelease, call.Syntax.GetLocation(), [NameLocation(scope)], call.Syntax, resource.ToDisplayString(s_displayFormat)),
@@ -236,21 +265,23 @@ public sealed class DroppedReleaseRule() : CompilationStartAnalyzer(Descriptors.
 public sealed class StagedReleaseRule() : CompilationStartAnalyzer(Descriptors.StagedRelease) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        if (package.Acquisitions.IsEmpty) return [];
+
         RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
         bool IsNestedEffect(ITypeSymbol? type) => package.IsEffect(type) && type is INamedTypeSymbol { TypeArguments: [.., var inner] } && package.IsEffect(inner);
         IOperation? CreationSource(IOperation resource, CancellationToken token)
             => package.BoundSource(resource, token) is { } source && package.AcquiredValue(source) is IObjectCreationOperation { Type: var type } && runtime.IsDisposable(type) ? source : null;
-        bool IsDeferred(IOperation acquisition, IOperation source, CancellationToken token)
+        bool IsDeferred(IOperation acquisition, IOperation source)
             => Iterate(acquisition.Parent, static operation => operation.Parent).TakeWhile(ancestor => !ancestor.Syntax.Span.Contains(source.Syntax.Span))
                 .OfType<IAnonymousFunctionOperation>()
                 .Any(function => package.IsEffect(function.Symbol.ReturnType) && LanguageExtSymbols.DelegateArgument(function) is {
                     Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: ITypeParameterSymbol },
                     Parent: IInvocationOperation { TargetMethod: var method } map,
-                } && InAssemblyOf(method, package.Prelude) && IsNestedEffect(EnclosingReturnType(map, token)));
+                } && InAssemblyOf(method, package.Prelude) && IsNestedEffect(map.Type));
         return [
             new AnalyzerAction.MemberReference(package.Acquisitions, (operation, analysis) =>
                 operation is IInvocationOperation call && Argument(call, 0) is { } acquisition && package.AcquiredValue(acquisition) is { } resource
-                && CreationSource(resource, analysis.CancellationToken) is { } source && IsDeferred(call, source, analysis.CancellationToken)
+                && CreationSource(resource, analysis.CancellationToken) is { } source && IsDeferred(call, source)
                     ? [Diagnostic.Create(Descriptors.StagedRelease, call.Syntax.GetLocation(), [source.Syntax.GetLocation()], call.Syntax, resource.Syntax)]
                     : []),
         ];
@@ -261,15 +292,18 @@ public sealed class StagedReleaseRule() : CompilationStartAnalyzer(Descriptors.S
 public sealed class SynchronousReleaseRule() : CompilationStartAnalyzer(Descriptors.SynchronousRelease) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        if (package.Bracket is null) return [];
+
         RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
         ITypeSymbol? ReleasedType(IInvocationOperation call)
-            => call is { Arguments.Length: 1, TargetMethod.TypeArguments: [.., var resource] } ? resource
+            => call is { Arguments.Length: 1, TargetMethod.TypeArguments: [.., var resource] }
+                ? runtime.HasAsyncDispose(resource) ? resource : null
                 : Argument(call, 1)?.Descendants().OfType<IInvocationOperation>()
                     .Where(release => release is { Instance: not null, TargetMethod.ReturnsVoid: false } && runtime.IsDispose(release.TargetMethod))
                     .Select(static release => SkipConversions(release.Instance!).Type).FirstOrDefault(runtime.HasAsyncDispose);
-        return package.Bracket is null ? [] : [
+        return [
             new AnalyzerAction.MemberReference(package.Acquisitions, (operation, _) =>
-                operation is IInvocationOperation call && ReleasedType(call) is { } type && runtime.HasAsyncDispose(type)
+                operation is IInvocationOperation call && ReleasedType(call) is { } type
                 && package.EnclosingScope(call) is { } scope && IsSame(scope.TargetMethod, package.Bracket)
                     ? [
                         Diagnostic.Create(
@@ -284,6 +318,8 @@ public sealed class SynchronousReleaseRule() : CompilationStartAnalyzer(Descript
 public sealed class LeaseIdentityRule() : CompilationStartAnalyzer(Descriptors.LeaseIdentity) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        if (package.Prelude is null) return [];
+
         ImmutableArray<ISymbol> registrations = [.. package.Acquisitions, .. host.Members("O:LanguageExt.Resources.Acquire", "O:LanguageExt.Resources.AcquireAsync")];
         ImmutableArray<INamedTypeSymbol> contentEqualities = [.. host.Members(MemberRole.ContentEquality).OfType<INamedTypeSymbol>()];
         ITypeSymbol? EqualityType(ITypeSymbol? key)
@@ -311,16 +347,17 @@ public sealed class UnjoinedRaceRule() : CompilationStartAnalyzer(Descriptors.Un
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
         RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
+        INamedTypeSymbol? fork = package.Prelude is null ? null : host.Type("T:LanguageExt.ForkIO`1");
         INamedTypeSymbol? tokenSource = host.Type(typeof(CancellationTokenSource));
         INamedTypeSymbol? tokenType = host.Type(typeof(CancellationToken));
         ImmutableArray<ISymbol> taskRaces = host.Members($"O:{typeof(Task).FullName}.{nameof(Task.WhenAny)}");
-        ImmutableArray<ISymbol> effectRaces = host.Members("O:LanguageExt.Prelude.awaitAny").RemoveAll(method => !TakesEffects(method));
+        ImmutableArray<ISymbol> effectRaces = package.Prelude is null ? [] : host.Members("O:LanguageExt.Prelude.awaitAny").RemoveAll(method => !TakesEffects(method));
         bool TakesEffects(ISymbol method)
             => method is IMethodSymbol { Parameters: [{ Type: var type }, ..] } && type switch {
                 IArrayTypeSymbol { ElementType: var element } => element,
                 INamedTypeSymbol { TypeArguments: [var element] } => element,
                 _ => null,
-            } is INamedTypeSymbol { TypeArguments: [.., var result] } branch && !IsSame(branch, package.Fork) && !IsSame(result, package.Fork);
+            } is INamedTypeSymbol { TypeArguments: [.., var result] } branch && !IsSame(branch, fork) && !IsSame(result, fork);
         bool CopiesValue(IOperation read, IOperation race)
             => ContainingBody(read) == ContainingBody(race) && ExplicitParent(read) is IPropertyReferenceOperation { Type: var type } && (runtime.IsPlainData(type) || IsSame(type, tokenType));
 
@@ -328,7 +365,7 @@ public sealed class UnjoinedRaceRule() : CompilationStartAnalyzer(Descriptors.Un
 
         IOperation? AcquiredRead(IInvocationOperation race, CancellationToken token)
             => package.EnclosingScope(race) is { } scope && IsSame(scope.TargetMethod, package.Bracket)
-                ? race.Arguments.SelectMany(static argument => argument.Descendants()).FirstOrDefault(read => !IsSame(read.Type, package.Fork) && !CopiesValue(read, race)
+                ? race.Arguments.SelectMany(static argument => argument.Descendants()).FirstOrDefault(read => !IsSame(read.Type, fork) && !CopiesValue(read, race)
                     && package.AcquiringCall(read, token) is { } call && package.EnclosingScope(call) == scope)
                 : null;
 
@@ -348,9 +385,12 @@ public sealed class UnjoinedRaceRule() : CompilationStartAnalyzer(Descriptors.Un
                     && FirstAncestor<ILoopOperation>(race, loop => !loop.Syntax.Span.Contains(declaration.Syntax.Span)) is null ? SkipConversions(value)
                 : null;
         static bool IsCallReceiver(IOperation read) => ExplicitParent(Iterate(read, static operation => ExplicitParent(operation) as IPropertyReferenceOperation).Last()) is IInvocationOperation;
+        static bool IsUsingLocal(ILocalSymbol local, IInvocationOperation race)
+            => local.IsUsing || FirstAncestor<IUsingOperation>(race, scope => SkipConversions(scope.Resources) is ILocalReferenceOperation resource && IsSame(resource.Local, local)) is not null;
         IOperation? DisposedRead(IInvocationOperation race)
             => Branches(race).Select(branch => StartedTask(branch, race)).OfType<IOperation>().SelectMany(static task => task.DescendantsAndSelf())
-                .FirstOrDefault(read => read is ILocalReferenceOperation { Local: { IsUsing: true, Type: var type } } && !IsSame(type, tokenSource) && !CopiesValue(read, race)
+                .FirstOrDefault(read => read is ILocalReferenceOperation { Local: { Type: var type } local } && IsUsingLocal(local, race)
+                    && !IsSame(type, tokenSource) && !CopiesValue(read, race)
                     && !(ContainingBody(read) == ContainingBody(race) && IsCallReceiver(read)));
         return [
             new AnalyzerAction.MemberReference([.. taskRaces, .. effectRaces], (operation, analysis) =>
@@ -365,21 +405,27 @@ public sealed class UnjoinedRaceRule() : CompilationStartAnalyzer(Descriptors.Un
 public sealed class EarlyRunRule() : CompilationStartAnalyzer(Descriptors.EarlyRun) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        if (package.Runs.IsEmpty) return [];
+
         INamedTypeSymbol? tokenType = host.Type(typeof(CancellationToken));
         ISymbol? noToken = tokenType?.GetMembers(nameof(CancellationToken.None)).SingleOrDefault();
-        bool CanCancel(IOperation origin)
-            => !IsNullConstant(origin) && !IsSame(TargetSymbol(origin), noToken) && origin switch {
-                IDefaultValueOperation or IObjectCreationOperation { Arguments.IsEmpty: true } => false,
-                IInvocationOperation factory when IsOneOf(factory.TargetMethod, package.EnvIOFactories)
-                    => factory.Arguments.Any(argument => argument.ArgumentKind is not ArgumentKind.DefaultValue && CanCancel(SkipConversions(argument.Value))),
-                _ => true,
-            };
+        ImmutableArray<INamedTypeSymbol> envSources = [
+            .. new[] { host.Type("T:LanguageExt.Resources"), tokenType, host.Type(typeof(CancellationTokenSource)) }.OfType<INamedTypeSymbol>(),
+        ];
+        bool IsLiveValue(IOperation origin)
+            => !IsNullConstant(origin) && !IsSame(TargetSymbol(origin), noToken)
+            && origin is not (IDefaultValueOperation or IObjectCreationOperation { Arguments.IsEmpty: true });
+        bool SuppliesEnvironment(IOperation origin, DataFlow flow)
+            => IsLiveValue(origin) && (origin is not IInvocationOperation factory || !IsOneOf(factory.TargetMethod, package.EnvIOFactories)
+                || factory.Arguments.Any(argument => argument.ArgumentKind is not ArgumentKind.DefaultValue
+                    && IsOneOf(argument.Parameter?.Type, envSources) && flow.ReachingDefinitions(argument.Value).Any(IsLiveValue)));
         bool PassesCancellation(IArgumentOperation argument, DataFlow flow)
             => argument is { ArgumentKind: not ArgumentKind.DefaultValue, Parameter.Type: var type, Value: var value }
-            && (IsSame(type, package.EnvIO) || IsSame(type, tokenType)) && flow.ReachingDefinitions(value).Any(CanCancel);
+            && (IsSame(type, package.EnvIO) || IsSame(type, tokenType)) && flow.ReachingDefinitions(value).Any(origin => SuppliesEnvironment(origin, flow));
         IInvocationOperation? EnclosingStep(IOperation run)
             => CallGraph.EnclosingFunction(run) is IAnonymousFunctionOperation function && LanguageExtSymbols.DelegateArgument(function) is { Parent: IInvocationOperation step }
-                ? package.IsEffect(step.TargetMethod.ContainingType) || package.IsEffect(Receiver(step)?.Type) ? step
+                ? package.IsEffect(step.TargetMethod.ContainingType) || package.IsEffect(Receiver(step)?.Type)
+                    || (InAssemblyOf(step.TargetMethod, package.Prelude) && package.IsEffect(step.Type)) ? step
                     : package.IsResult(Receiver(step)?.Type) ? EnclosingStep(step)
                     : null
                 : null;
@@ -397,18 +443,22 @@ public sealed class EarlyRunRule() : CompilationStartAnalyzer(Descriptors.EarlyR
 public sealed class DiscardedValueRule() : CompilationStartAnalyzer(Descriptors.DiscardedValue) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        if (package.Prelude is null) return [];
+
         ImmutableArray<IMethodSymbol> maps = package.Methods("Map");
-        ImmutableArray<ISymbol> sequences = package.Sequences.RemoveAll(method => !DropsFirstValue(method));
-        bool DropsFirstValue(ISymbol method)
-            => method is IMethodSymbol {
+        bool DropsFirstValue(IMethodSymbol method)
+            => method is {
+                MethodKind: MethodKind.UserDefinedOperator,
                 OriginalDefinition.Parameters: [{ Type: INamedTypeSymbol first }, { Type: INamedTypeSymbol { TypeArguments: [_, ITypeParameterSymbol] } second }],
             }
             && IsSame(method.ContainingAssembly, package.Kind?.ContainingAssembly) && IsSame(first, package.Kind) && IsSame(second, package.Kind);
+        ImmutableArray<ISymbol> sequences = [.. package.Methods(WellKnownMemberNames.RightShiftOperatorName).Where(DropsFirstValue)];
         ITypeSymbol? ValueType(ITypeSymbol? type)
             => type is INamedTypeSymbol named ? named.AllInterfaces.Prepend(named).FirstOrDefault(contract => IsSame(contract, package.Kind))?.TypeArguments[1] : null;
         (IOperation Value, SyntaxNode Target, IOperation Replacement)? DiscardedValue(IBinaryOperation sequence)
             => SkipConversions(sequence.LeftOperand) switch {
                 IInvocationOperation { Arguments: [{ Value: var value }] } call when IsOneOf(call.TargetMethod, package.Pures) && RuntimeSymbols.IsTotal(value)
+                    && SymbolEqualityComparer.Default.Equals(SkipConversions(sequence.RightOperand).Type, sequence.Type)
                     && (!IsOneOf(call.TargetMethod, package.Somes) || value.Type?.IsValueType is true || value.ConstantValue is { HasValue: true, Value: not null })
                     => (call, sequence.Syntax, sequence.RightOperand),
                 IInvocationOperation call when IsOneOf(call.TargetMethod, maps) && Receiver(call) is { } source

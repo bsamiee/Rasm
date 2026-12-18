@@ -13,45 +13,43 @@ internal static class TemplateRows {
     private static readonly CSharpParseOptions s_options = new(LanguageVersion.Preview);
 
     private static readonly ImmutableArray<SyntaxTree> s_trees = [
-        CSharpSyntaxTree.ParseText(
-            """
-            global using System; global using System.Collections.Generic; global using System.Collections.Immutable; global using System.IO;
-            global using System.Linq; global using System.Threading; global using System.Threading.Tasks;
-            """,
-            s_options, cancellationToken: CancellationToken.None),
-        .. typeof(TemplateRows).Assembly.GetManifestResourceNames().Where(static name => name.EndsWith(".cs", StringComparison.Ordinal))
+        CSharpSyntaxTree.ParseText("global using System;", s_options, cancellationToken: CancellationToken.None),
+        .. typeof(TemplateRows).Assembly.GetManifestResourceNames()
+            .Where(static name => name.EndsWith(".cs", StringComparison.Ordinal))
+            .OrderBy(static name => name, StringComparer.Ordinal)
             .Select(static name => CSharpSyntaxTree.ParseText(Read(name), s_options, name, cancellationToken: CancellationToken.None)),
     ];
 
     internal static Compilation Compile(CompilationStart host, CancellationToken token) {
         Compilation rows = host.Compilation.RemoveAllSyntaxTrees().AddSyntaxTrees(s_trees);
-        return rows.RemoveSyntaxTrees(rows.SyntaxTrees.Skip(1).Where(tree => {
-            SemanticModel model = rows.GetSemanticModel(tree);
-            return tree.GetCompilationUnitRoot(token).Usings.Any(directive =>
-                directive.Name is not { } name || model.GetSymbolInfo(name, token).Symbol is null or IErrorTypeSymbol);
-        }));
+        return rows.RemoveSyntaxTrees(rows.SyntaxTrees.Skip(1).Where(tree => tree.GetCompilationUnitRoot(token).Usings is { Count: > 0 } usings
+            && rows.GetSemanticModel(tree) is var model
+            && usings.Any(directive => directive.Name is not { } name || model.GetSymbolInfo(name, token).Symbol is null or IErrorTypeSymbol)));
     }
 
     internal static IEnumerable<BoundTemplate> Bind(CompilationStart host, CancellationToken token) {
         Compilation compilation = Compile(host, token);
-        return from tree in compilation.SyntaxTrees
+        INamedTypeSymbol? ruleAttribute = compilation.Assembly.GetTypeByMetadataName("Taraz.Templates.RuleAttribute");
+        return from tree in compilation.SyntaxTrees.Skip(1)
+               let methods = tree.GetRoot(token).DescendantNodes().OfType<MethodDeclarationSyntax>().ToImmutableArray()
+               where !methods.IsEmpty
                let model = compilation.GetSemanticModel(tree)
-               from method in tree.GetRoot(token).DescendantNodes().OfType<MethodDeclarationSyntax>()
+               from method in methods
                let owner = model.GetDeclaredSymbol(method, token)
                where owner is not null
                from attribute in owner.GetAttributes()
-               where attribute.AttributeClass is { } type && IsInSource(type)
-               from argument in attribute.ConstructorArguments
-               let rule = argument.Value is string id ? host.Descriptor(id) : null
+               where IsSame(attribute.AttributeClass, ruleAttribute)
+               let rule = attribute.ConstructorArguments is [{ Value: string id }] ? host.Descriptor(id) : null
                where rule is not null
                from element in (method.ExpressionBody?.Expression as CollectionExpressionSyntax)?.Elements.OfType<ExpressionElementSyntax>() ?? []
-               let lambdas = (element.Expression as BaseObjectCreationExpressionSyntax)?.ArgumentList?.Arguments
-                   .Select(item => model.GetOperation(item.Expression, token) as IAnonymousFunctionOperation).ToImmutableArray() ?? []
-               let replacement = lambdas.FirstOrDefault()
+               let arguments = element.Expression is BaseObjectCreationExpressionSyntax { ArgumentList.Arguments: { Count: > 1 } list } ? list : default
+               where arguments.Count > 1
+               let replacement = model.GetOperation(arguments[0].Expression, token) as IAnonymousFunctionOperation
                where replacement is not null && BoundTemplate.IsResolved(replacement)
-               from pattern in lambdas.Skip(1).OfType<IAnonymousFunctionOperation>()
-               where BoundTemplate.IsResolved(pattern)
-               let template = new BoundTemplate(rule, owner, pattern, replacement)
+               from item in arguments.Skip(1)
+               let pattern = model.GetOperation(item.Expression, token) as IAnonymousFunctionOperation
+               where pattern is not null && BoundTemplate.IsResolved(pattern)
+               let template = new BoundTemplate(rule, owner, pattern, replacement, token)
                where template.IsComplete
                select template;
     }

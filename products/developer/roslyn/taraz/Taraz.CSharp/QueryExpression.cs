@@ -21,11 +21,16 @@ internal sealed record SelectorCall(ExpressionSyntax Source, SyntaxToken Paramet
                     SyntaxFactory.SimpleLambdaExpression(SyntaxFactory.Parameter(Parameter.WithoutTrivia()), Body.WithoutTrivia()))))),
             SpeculativeBindingOption.BindAsExpression).Symbol as IMethodSymbol;
 
-    internal Edit Replace(SemanticModel model, SyntaxNode target, IMethodSymbol method, ISymbol? parameter)
-        => model.AnalyzeDataFlow(Body) is { Succeeded: true } flow && flow.DataFlowsIn.All(symbol => SymbolEqualityComparer.Default.Equals(symbol, parameter))
-            && flow.UsedLocalFunctions.All(static function => function.IsStatic)
+    internal Edit Replace(SemanticModel model, SyntaxNode target, IMethodSymbol method, ISymbol? parameter) {
+        bool IsInBody(ISymbol symbol)
+            => SymbolEqualityComparer.Default.Equals(symbol, parameter)
+            || symbol.Locations.Any(location => location.SourceTree == Body.SyntaxTree && Body.Span.Contains(location.SourceSpan));
+        return model.AnalyzeDataFlow(Body) is { Succeeded: true } flow
+            && flow.DataFlowsIn.Concat(flow.WrittenInside).Concat(flow.CapturedInside).All(IsInBody)
+            && flow.UsedLocalFunctions.All(function => function.IsStatic || IsInBody(function))
                 ? Edits.Replace(target, $"{Source}.{method}(static {Parameter} => {Body})")
                 : Edits.Replace(target, $"{Source}.{method}({Parameter} => {Body})");
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

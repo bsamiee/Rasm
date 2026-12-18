@@ -12,13 +12,14 @@ namespace Taraz;
 public abstract class TextChangeCodeFixProvider : CodeFixProvider {
     private static readonly FixAllProvider s_fixAllProvider = new FindingFixAllProvider();
 
-    private protected TextChangeCodeFixProvider(Type descriptors)
-        => FixableDiagnosticIds = [
-            .. descriptors.GetFields(BindingFlags.Static | BindingFlags.Public).Select(static field => field.GetValue(null)).OfType<DiagnosticDescriptor>()
-                .Where(static rule => rule.CustomTags.Contains(Descriptors.Fixable, StringComparer.Ordinal)).Select(static rule => rule.Id),
-        ];
+    private static readonly ImmutableArray<string> s_fixableDiagnosticIds = [
+        .. typeof(Descriptors).GetFields(BindingFlags.Static | BindingFlags.Public).Select(static field => field.GetValue(null)).OfType<DiagnosticDescriptor>()
+            .Where(static rule => rule.CustomTags.Contains(Descriptors.Fixable, StringComparer.Ordinal)).Select(static rule => rule.Id),
+    ];
 
-    public sealed override ImmutableArray<string> FixableDiagnosticIds { get; }
+    private protected TextChangeCodeFixProvider() { }
+
+    public sealed override ImmutableArray<string> FixableDiagnosticIds => s_fixableDiagnosticIds;
 
     public sealed override FixAllProvider GetFixAllProvider() => s_fixAllProvider;
 
@@ -42,17 +43,16 @@ public abstract class TextChangeCodeFixProvider : CodeFixProvider {
             : [];
     }
 
-    private static Solution ApplyEdits(Solution solution, IEnumerable<ImmutableArray<Edit>> groups, CancellationToken token) {
-        ImmutableArray<Edit> edits = TextChanges.Merge(groups, token);
-        return edits.Select(static edit => edit.Target.SourceTree!).Distinct().Aggregate(solution, (edited, tree) =>
-            edited.WithDocumentText(solution.GetDocumentId(tree)!, tree.GetText(token).WithChanges(TextChanges.ToTextChanges(tree, edits, token))));
-    }
+    private static Solution ApplyEdits(Solution solution, IEnumerable<ImmutableArray<Edit>> groups, CancellationToken token)
+        => TextChanges.ToTextChanges(TextChanges.Merge(groups, token), token).Aggregate(solution, (edited, change)
+            => edited.WithDocumentText(solution.GetDocumentId(change.Tree)!, change.Tree.GetText(token).WithChanges(change.Changes)));
 
     private sealed class FindingFixAllProvider : FixAllProvider {
         private static readonly FixAllProvider s_documentProvider = Create(
             static (context, document, findings) => Task.FromResult(ApplyEdits(
                 document.Project.Solution,
                 findings.Where(finding => IsSelected(context, finding) && finding.AdditionalLocations.All(location => location.SourceTree == finding.Location.SourceTree))
+                    .OrderBy(static finding => finding.Location.SourceSpan)
                     .Select(TextChanges.Read),
                 context.CancellationToken).GetDocument(document.Id)),
             [FixAllScope.ContainingMember, FixAllScope.ContainingType]);

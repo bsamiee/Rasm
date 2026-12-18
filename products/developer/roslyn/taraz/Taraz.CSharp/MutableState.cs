@@ -14,9 +14,10 @@ namespace Taraz.CSharp;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.CapturedWrite, Descriptors.ParallelWrite) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        Callbacks callbacks = host.Table(static start => new Callbacks(start));
+        Callbacks callbacks = host.Table(static start => new Callbacks(start, start.Table(static inner => new LanguageExtSymbols(inner))));
         return [
-            new AnalyzerAction.Operation([OperationKind.Invocation], callbacks.CapturedWrites),
+            new AnalyzerAction.MemberReference([.. callbacks.Combinators], callbacks.CombinatorWrites),
+            .. callbacks.HasGeneratedSwitches ? new AnalyzerAction[] { new AnalyzerAction.Operation([OperationKind.Invocation], callbacks.SwitchWrites) } : [],
             new AnalyzerAction.Syntax([SyntaxKind.QueryExpression], callbacks.RangeVariableWrites),
             new AnalyzerAction.MemberReference(callbacks.ParallelLoops, callbacks.ParallelWrites),
         ];
@@ -53,7 +54,7 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
     // --- [TABLES]
 
-    private sealed class Callbacks(CompilationStart host) {
+    private sealed class Callbacks(CompilationStart host, LanguageExtSymbols package) {
         private static readonly ImmutableArray<string> s_combinatorNames = [
             "Iter", "IfSome", "IfSucc", "IfFail", "IfNone", "Do", "ForEach", "Traverse", "TraverseM", "Map", "Select", "Bind", "SelectMany", "Filter", "Where", "Choose", "Fold",
             "Match",
@@ -61,27 +62,16 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         private readonly Mutations _mutations = host.Table(static start => new Mutations(start));
 
-        private readonly LanguageExtSymbols _package = host.Table(static start => new LanguageExtSymbols(start));
-
         private readonly ThinktectureSymbols _generated = host.Table(static start => new ThinktectureSymbols(start));
 
         private readonly ImmutableArray<ISymbol> _counters = host.Members(
             $"O:{typeof(Interlocked).FullName}.{nameof(Interlocked.Increment)}", $"O:{typeof(Interlocked).FullName}.{nameof(Interlocked.Decrement)}");
 
-        private readonly ImmutableArray<IMethodSymbol> _recoveries
-            = host.Table(static start => new LanguageExtSymbols(start)).Methods("Catch", "catch", "MapFail", "IfFail", "Finally");
+        private readonly ImmutableArray<IMethodSymbol> _recoveries = package.Methods("Catch", "catch", "MapFail", "IfFail", "Finally");
 
         private readonly ImmutableArray<ISymbol> _cleanups = host.Members(MemberRole.Cleanup);
 
-        private readonly ImmutableHashSet<ISymbol> _combinators = [
-            with(SymbolEqualityComparer.Default),
-            .. host.Table(static start => new LanguageExtSymbols(start)).Methods(s_combinatorNames)
-                .Concat(host.Members(
-                    $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}", $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.SelectMany)}",
-                    $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Where)}", $"O:{typeof(List<>).FullName}.{nameof(List<>.ForEach)}",
-                    $"O:{typeof(Array).FullName}.{nameof(Array.ForEach)}").OfType<IMethodSymbol>())
-                .Where(Mutations.TakesDelegate).Select(OriginalDeclaration),
-        ];
+        private readonly INamedTypeSymbol? _parallelOptions = host.Type(typeof(ParallelOptions));
 
         private readonly ImmutableArray<ISymbol> _degrees = host.Members($"P:{typeof(ParallelOptions).FullName}.{nameof(ParallelOptions.MaxDegreeOfParallelism)}");
 
@@ -110,6 +100,22 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         private readonly INamedTypeSymbol? _threadStatic = host.Type(typeof(ThreadStaticAttribute));
 
+        internal ImmutableHashSet<ISymbol> Combinators { get; } = [
+            with(SymbolEqualityComparer.Default),
+            .. package.Methods(s_combinatorNames)
+                .Concat(host.Members(
+                    $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Select)}", $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.SelectMany)}",
+                    $"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Where)}", $"O:{typeof(List<>).FullName}.{nameof(List<>.ForEach)}",
+                    $"O:{typeof(Array).FullName}.{nameof(Array.ForEach)}").OfType<IMethodSymbol>())
+                .Where(Mutations.TakesDelegate).Select(OriginalDeclaration),
+        ];
+
+        internal bool HasGeneratedSwitches { get; } = host.Type("T:Thinktecture.SmartEnumAttribute") is not null
+            || host.Type("T:Thinktecture.SmartEnumAttribute`1") is not null
+            || host.Type("T:Thinktecture.RegularUnionAttribute") is not null
+            || host.Type("T:Thinktecture.UnionAttribute") is not null
+            || host.Type("T:Thinktecture.UnionAttributeBase") is not null;
+
         internal ImmutableArray<ISymbol> ParallelLoops { get; } = [
             .. host.Members(
                 $"O:{typeof(Parallel).FullName}.{nameof(Parallel.For)}", $"O:{typeof(Parallel).FullName}.{nameof(Parallel.ForEach)}", $"O:{typeof(Parallel).FullName}.ForEachAsync"),
@@ -120,17 +126,23 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         // --- [REPORTS]
 
-        internal IEnumerable<Diagnostic> CapturedWrites(IOperation operation, OperationAnalysisContext analysis)
-            => operation is IInvocationOperation { TargetMethod: var method } call
-                && IsCombinator(method)
-                    ? FirstWrites(
-                        from callback in Bodies(call, analysis)
-                        from write in Writes(callback)
-                        where IsReadAfter(write, callback, call, analysis) && !IsReadInRecovery(write, call, analysis.CancellationToken)
-                            && !IsReturnedSeparately(write.Variable, callback, call, analysis) && !IsStateOfType(write.Variable, analysis)
-                        select (write.Write, write.Variable))
-                        .Select(static row => Diagnostic.Create(Descriptors.CapturedWrite, row.Write.Syntax.GetLocation(), row.Variable.Name))
+        internal IEnumerable<Diagnostic> CombinatorWrites(IOperation operation, OperationAnalysisContext analysis)
+            => operation is IInvocationOperation call ? CapturedWrites(call, analysis) : [];
+
+        internal IEnumerable<Diagnostic> SwitchWrites(IOperation operation, OperationAnalysisContext analysis)
+            => operation is IInvocationOperation { TargetMethod: { Name: "Switch" or "SwitchPartially" } method } call
+                && IsOneOf(method, _generated.Switches(method.ContainingType))
+                    ? CapturedWrites(call, analysis)
                     : [];
+
+        private IEnumerable<Diagnostic> CapturedWrites(IInvocationOperation call, OperationAnalysisContext analysis)
+            => FirstWrites(
+                from callback in Bodies(call, analysis)
+                from write in Writes(callback)
+                where IsReadAfter(write, callback, call, analysis) && !IsReadInRecovery(write, call, analysis.CancellationToken)
+                    && !IsReturnedSeparately(write.Variable, callback, call, analysis) && !IsStateOfType(write.Variable, analysis)
+                select (write.Write, write.Variable))
+                .Select(static row => Diagnostic.Create(Descriptors.CapturedWrite, row.Write.Syntax.GetLocation(), row.Variable.Name));
 
         internal IEnumerable<Diagnostic> RangeVariableWrites(SyntaxNode query, SyntaxNodeAnalysisContext analysis)
             => from call in query.DescendantNodes(node => node == query || node is not QueryExpressionSyntax).OfType<InvocationExpressionSyntax>()
@@ -148,9 +160,11 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                select Diagnostic.Create(Descriptors.CapturedWrite, call.Syntax.GetLocation(), variable.Name);
 
         internal IEnumerable<Diagnostic> ParallelWrites(IOperation operation, OperationAnalysisContext analysis)
-            => operation is IInvocationOperation call && !call.Descendants().Any(part
-                => part is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var degree }, Value.ConstantValue: { HasValue: true, Value: 1 } }
-                    && IsOneOf(degree, _degrees))
+            => operation is IInvocationOperation call
+                && !call.Arguments.Any(argument => IsSame(argument.Parameter?.Type, _parallelOptions)
+                    && (IsSingleDegree(argument.Value)
+                        || (host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(argument.Value) is { IsEmpty: false } origins
+                            && origins.All(IsSingleDegree))))
                     ? FirstWrites(
                         from callback in Bodies(call, analysis)
                         where !callback.Descendants().OfType<IInvocationOperation>()
@@ -166,6 +180,10 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         // --- [PARALLEL]
 
+        private bool IsSingleDegree(IOperation options)
+            => options.Descendants().Any(part => part is ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var degree }, Value.ConstantValue: { HasValue: true, Value: 1 } }
+                && IsOneOf(degree, _degrees));
+
         private ISymbol? UnsynchronizedWrite(IOperation operation, OperationAnalysisContext analysis)
             => operation switch {
                 IIncrementOrDecrementOperation { Target: var target } => SharedVariable(target),
@@ -175,8 +193,11 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                 IInvocationOperation { TargetMethod: var method } call when _mutations.IsMutator(method) && Receiver(call) is { } receiver
                     && BaseTypesAndSelf(SkipConversions(receiver).Type).Any(type => IsOneOf(type, _unsynchronized)) => SharedVariable(receiver),
                 IInvocationOperation { Instance: { } generator } when IsSame(SkipConversions(generator).Type, _random)
-                    && host.Flow(generator, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(generator) is { IsEmpty: false } origins
-                    && origins.All(static origin => origin is IObjectCreationOperation) => SharedVariable(generator),
+                    && ((SkipConversions(generator) is IFieldReferenceOperation { Field: { IsReadOnly: true, DeclaringSyntaxReferences: [var declaration] } }
+                            && declaration.GetSyntax(analysis.CancellationToken) is VariableDeclaratorSyntax { Initializer.Value: var initial }
+                            && host.Operation(initial, analysis.CancellationToken) is { } initValue && SkipConversions(initValue) is IObjectCreationOperation)
+                        || (host.Flow(generator, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(generator) is { IsEmpty: false } origins
+                            && origins.All(static origin => origin is IObjectCreationOperation))) => SharedVariable(generator),
                 IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } receiver }
                     when IsWrite(operation) && BaseTypesAndSelf(SkipConversions(receiver).Type).Any(type => IsOneOf(type, _keyed)) => SharedVariable(receiver),
                 _ => null,
@@ -193,17 +214,16 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         // --- [CALLBACKS]
 
-        private bool IsCombinator(IMethodSymbol method) => _combinators.Contains(OriginalDeclaration(method)) || IsOneOf(method, _generated.Switches(method.ContainingType));
-
         private bool HasNoValue(ITypeSymbol type)
-            => type.SpecialType is SpecialType.System_Void || IsSame(type, _package.Unit) || IsOneOf(type, _tasks)
-            || (type is INamedTypeSymbol { TypeArguments: [.., var result] } && IsSame(result, _package.Unit));
+            => type.SpecialType is SpecialType.System_Void || IsSame(type, package.Unit) || IsOneOf(type, _tasks)
+            || (type is INamedTypeSymbol { TypeArguments: [.., var result] } && IsSame(result, package.Unit));
 
         private SyntaxNode? ResultlessWork(IOperation call)
             => Iterate(call.Parent, static ancestor => ancestor.Parent).OfType<IArgumentOperation>().FirstOrDefault(argument
                 => argument is { Parameter.Type: var work, Parent: IInvocationOperation { TargetMethod: var consumer } }
-                && (work.TypeKind is TypeKind.Delegate || _package.IsEffect(work)) && HasNoValue(consumer.ReturnType)
-                && !IsCombinator(consumer) && !InAssemblyOf(consumer, _package.Option))?.Syntax;
+                && (work.TypeKind is TypeKind.Delegate || package.IsEffect(work)) && HasNoValue(consumer.ReturnType)
+                && !Combinators.Contains(OriginalDeclaration(consumer)) && !IsOneOf(consumer, _generated.Switches(consumer.ContainingType))
+                && !InAssemblyOf(consumer, package.Option))?.Syntax;
 
         private IEnumerable<IOperation> Bodies(IInvocationOperation call, OperationAnalysisContext analysis)
             => from argument in call.Arguments
@@ -276,13 +296,13 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
 
         // --- [STATE]
 
-        private bool IsAtom(ITypeSymbol? type) => IsOneOf(type?.OriginalDefinition, _package.Atoms);
+        private bool IsAtom(ITypeSymbol? type) => IsOneOf(type?.OriginalDefinition, package.Atoms);
 
         private bool IsInRecovery(IOperation read)
             => Iterate(read.Parent, static ancestor => ancestor.Parent).OfType<IArgumentOperation>().Any(argument => argument.Parent is IInvocationOperation call
                 && argument.Value != Receiver(call)
                 && (IsOneOf(call.TargetMethod, _recoveries)
-                    || (IsOneOf(call.TargetMethod, _package.Uses) && argument.Parameter?.Ordinal is 1)
+                    || (IsOneOf(call.TargetMethod, package.Uses) && argument.Parameter?.Ordinal is 1)
                     || (IsOneOf(call.TargetMethod, _cleanups) && call.Arguments is [.., var last] && last == argument)));
 
         private bool IsReadInRecovery((IOperation Write, ISymbol Variable, IOperation? Receiver) write, IInvocationOperation call, CancellationToken token)
@@ -290,7 +310,13 @@ public sealed class CapturedWriteRule() : CompilationStartAnalyzer(Descriptors.C
                     && IsReadInRecovery(Root(call), write.Variable))
                 || (write.Variable is IParameterSymbol { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Ordinary, ContainingType: var owner } method } parameter
                     && IsAtom(parameter.Type)
-                    && (from caller in Declarations<InvocationExpressionSyntax>(owner, token).Select(node => host.Operation(node, token)).OfType<IInvocationOperation>()
+                    && (from invocation in Declarations<InvocationExpressionSyntax>(owner, token)
+                        where (invocation.Expression switch {
+                            SimpleNameSyntax name => name.Identifier.ValueText,
+                            MemberAccessExpressionSyntax { Name: var name } => name.Identifier.ValueText,
+                            _ => null,
+                        }) is { } called && string.Equals(called, method.Name, StringComparison.Ordinal)
+                        from caller in new[] { host.Operation(invocation, token) }.OfType<IInvocationOperation>()
                         where IsSame(caller.TargetMethod, method)
                         from argument in caller.Arguments
                         where IsSame(argument.Parameter, parameter) && Storage(SkipConversions(argument.Value)) is { } variable && IsReadInRecovery(Root(caller), variable)
@@ -364,14 +390,13 @@ public sealed class MutableStateRule() : CompilationStartAnalyzer(Descriptors.Mu
             IPropertySymbol {
                 IsStatic: false, IsOverride: false, IsImplicitlyDeclared: false,
                 ExplicitInterfaceImplementations.IsEmpty: true, SetMethod: { IsInitOnly: false } setter, ContainingType: var type,
-            } property when HoldsState(type) && !IsHostSetter(setter, type)
+            } property when HoldsState(type)
+                && !(type.TypeKind is TypeKind.Class && (setter.DeclaredAccessibility, type) is (Accessibility.Private, _)
+                    or (Accessibility.Internal, { BaseType.SpecialType: not SpecialType.System_Object } or { Interfaces.IsEmpty: false }))
                 => (type.Name, "instance", IsExternallyVisible(property) && collections.IsMutable(property.Type) ? ImmutableCollection : InitOnly),
             IFieldSymbol { IsStatic: false, IsReadOnly: false, IsConst: false, IsImplicitlyDeclared: false, ContainingType: var type } field
-                when HoldsState(type) && !IsExternallyVisible(field)
-                && (field.IsRequired
-                    ? field.DeclaringSyntaxReferences.All(declaration
-                        => declaration.GetSyntax(token) is VariableDeclaratorSyntax { Parent: VariableDeclarationSyntax { Variables.Count: 1 } })
-                    : type.IsRecord || field.DeclaredAccessibility is not Accessibility.Private) => (type.Name, "instance", InitOnly),
+                when HoldsState(type) && !IsExternallyVisible(field) && (field.IsRequired || type.IsRecord || field.DeclaredAccessibility is not Accessibility.Private)
+                => (type.Name, "instance", InitOnly),
             INamedTypeSymbol { IsRecord: true, IsValueType: true, IsReadOnly: false } record
                 when record.InstanceConstructors.Any(constructor => !constructor.Parameters.IsEmpty
                     && constructor.DeclaringSyntaxReferences.Any(declaration => declaration.GetSyntax(token) is RecordDeclarationSyntax))
@@ -380,10 +405,6 @@ public sealed class MutableStateRule() : CompilationStartAnalyzer(Descriptors.Mu
         };
 
     private static bool HoldsState(INamedTypeSymbol type) => type is { TypeKind: TypeKind.Class or TypeKind.Struct, IsRefLikeType: false };
-
-    private static bool IsHostSetter(IMethodSymbol setter, INamedTypeSymbol type)
-        => type.TypeKind is TypeKind.Class && (setter.DeclaredAccessibility, type) is (Accessibility.Private, _)
-            or (Accessibility.Internal, { BaseType.SpecialType: not SpecialType.System_Object } or { Interfaces.IsEmpty: false });
 
     // --- [TABLES]
 
@@ -398,6 +419,7 @@ public sealed class MutableStateRule() : CompilationStartAnalyzer(Descriptors.Mu
         private readonly ImmutableArray<INamedTypeSymbol> _immutable = [
             .. new[] { typeof(IImmutableList<>), typeof(IImmutableSet<>), typeof(IImmutableQueue<>), typeof(IImmutableStack<>), typeof(IImmutableDictionary<,>) }
                 .Select(host.Type).OfType<INamedTypeSymbol>(),
+            .. host.Members("T:System.Collections.Frozen.FrozenSet`1", "T:System.Collections.Frozen.FrozenDictionary`2").OfType<INamedTypeSymbol>(),
         ];
 
         internal bool IsMutable(ITypeSymbol type)
@@ -416,8 +438,8 @@ public sealed class EventReplacementRule() : CompilationStartAnalyzer(Descriptor
                     Target: IEventReferenceOperation { Event: var raised, Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } target,
                     Value: var value,
                 }
-                && SkipConversions(value) is IDelegateCreationOperation { Target: var handler }
-                && !(handler is IAnonymousFunctionOperation { Body: var body } && body.Descendants().All(static step => step.IsImplicit))
+                && SkipConversions(value) is var assigned && !IsNullConstant(assigned) && assigned is not IDefaultValueOperation
+                && !(assigned is IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Body: var body } } && body.Descendants().All(static step => step.IsImplicit))
                 && analysis.ContainingSymbol is not IMethodSymbol { MethodKind: MethodKind.Constructor or MethodKind.StaticConstructor }
                 && !Root(operation).Descendants().Any(other => other != target && other is IEventReferenceOperation { Event: var read } && IsSame(read, raised))
                     ? [Diagnostic.Create(Descriptors.EventReplacement, operation.Syntax.GetLocation(), raised.Name)]

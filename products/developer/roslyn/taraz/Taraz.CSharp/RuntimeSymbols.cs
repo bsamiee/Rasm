@@ -38,10 +38,10 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
                 IMethodSymbol { MethodKind: MethodKind.Conversion, Parameters: [{ Type: var source }] } => IsSame(source, member.ContainingType),
                 _ => false,
             }),
-            .. host.Members("O:LanguageExt.Prelude.valueIO", "O:LanguageExt.AtomSeqExtensions.HeadOrInvalid", "O:LanguageExt.AtomSeqExtensions.LastOrInvalid"),
+            .. package.Prelude is null ? [] : host.Members("O:LanguageExt.Prelude.valueIO", "O:LanguageExt.AtomSeqExtensions.HeadOrInvalid", "O:LanguageExt.AtomSeqExtensions.LastOrInvalid"),
         ];
     private readonly ImmutableHashSet<ISymbol> _suspensions = [with(SymbolEqualityComparer.Default), .. package.Lifts, .. package.Transactions];
-    private readonly ImmutableHashSet<ISymbol> _mutators = [
+    private ImmutableHashSet<ISymbol> Mutators => field ??= [
         with(SymbolEqualityComparer.Default),
         .. host.Members(s_runtimeCollections).OfType<INamedTypeSymbol>().Concat(s_collections.Select(host.Type).OfType<INamedTypeSymbol>()).Concat(package.Atoms)
             .SelectMany(static owner => owner.GetMembers()).Where(static member => member switch {
@@ -90,13 +90,13 @@ internal sealed class Mutations(CompilationStart host, LanguageExtSymbols packag
                || (IsSame(method.ReturnType, package.Unit) && method.Name is not "Strict"
                    && !method.Parameters.Any(static parameter => parameter.Type is INamedTypeSymbol { DelegateInvokeMethod.ReturnsVoid: true })))
            select method,
-        .. host.Members(
+        .. package.Prelude is null ? [] : host.Members(
             "O:LanguageExt.Prelude.swap", "O:LanguageExt.Prelude.swapIO", "O:LanguageExt.Prelude.commute", "O:LanguageExt.Prelude.commuteIO", "O:LanguageExt.Prelude.writeIO"),
     ];
 
     internal bool IsMutator(ISymbol member)
         => _isMutator.GetOrAdd(OriginalDeclaration(member), declaration => OverriddenOrImplementedMembers(declaration).Select(OriginalDeclaration)
-            .Any(contract => CellWrites.Contains(contract) || _mutators.Contains(contract)));
+            .Any(contract => CellWrites.Contains(contract) || Mutators.Contains(contract)));
 
     internal bool IsInsertion(IMethodSymbol method) => _insertions.Contains(OriginalDeclaration(method));
 
@@ -150,7 +150,13 @@ internal sealed class RuntimeSymbols(CompilationStart host) {
     private readonly INamedTypeSymbol? _asyncStateMachine = host.Type("T:System.Runtime.CompilerServices.AsyncStateMachineAttribute");
     private readonly ConcurrentDictionary<ITypeSymbol, bool> _isDisposable = new(SymbolEqualityComparer.Default);
 
-    internal ImmutableArray<ISymbol> WideIntegers { get; } = host.Members("T:System.Int128", "T:System.UInt128");
+    internal INamedTypeSymbol? Half { get; } = host.Type("T:System.Half");
+
+    internal INamedTypeSymbol? Int128 { get; } = host.Type("T:System.Int128");
+
+    internal INamedTypeSymbol? UInt128 { get; } = host.Type("T:System.UInt128");
+
+    internal ImmutableArray<ISymbol> WideIntegers => field.IsDefault ? field = [.. new[] { Int128, UInt128 }.OfType<ISymbol>()] : field;
 
     internal INamedTypeSymbol? Accessor { get; } = host.Type("T:System.Runtime.CompilerServices.UnsafeAccessorAttribute");
 
@@ -168,7 +174,7 @@ internal sealed class RuntimeSymbols(CompilationStart host) {
     internal static bool IsTotal(IOperation expression)
         => expression.DescendantsAndSelf().All(static operation => operation.ConstantValue.HasValue || operation switch {
             ILocalReferenceOperation { Local.RefKind: RefKind.None } or IParameterReferenceOperation { Parameter.RefKind: RefKind.None }
-                or IDefaultValueOperation or IParenthesizedOperation or ITupleOperation or IConditionalOperation or ICoalesceOperation => true,
+                or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or IParenthesizedOperation or ITupleOperation or IConditionalOperation or ICoalesceOperation => true,
             IConversionOperation {
                 OperatorMethod: null, IsChecked: false, Conversion: { IsIdentity: true } or { IsImplicit: true },
                 Operand.Type.TypeKind: not TypeKind.Dynamic,

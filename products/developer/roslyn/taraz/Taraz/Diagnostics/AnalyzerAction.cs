@@ -19,8 +19,6 @@ internal closed record AnalyzerAction {
 
     internal sealed record OperationBlock(Func<OperationBlockAnalysisContext, IEnumerable<Diagnostic>> Find) : AnalyzerAction;
 
-    internal sealed record SyntaxTree(Func<SyntaxTreeAnalysisContext, IEnumerable<Diagnostic>> Find) : AnalyzerAction;
-
     internal sealed record NamedType(Func<INamedTypeSymbol, ScopeAnalyzer<SymbolAnalysisContext>?> Open) : AnalyzerAction;
 
     internal sealed record CompilationEnd(Func<ScopeAnalyzer<CompilationAnalysisContext>> Open) : AnalyzerAction;

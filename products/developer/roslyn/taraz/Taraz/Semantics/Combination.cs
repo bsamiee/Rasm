@@ -17,12 +17,15 @@ internal sealed record Combination(BinaryOperatorKind Operator, double Constant,
 
         ILookup<bool, (IOperation Operand, bool Inverse, double? Number)> termsByConstancy = terms
             .Select(static term => (term.Operand, term.Inverse, Number: ConstantNumber(term.Operand))).ToLookup(static term => term.Number is not null);
-        double constant = termsByConstancy[true].Aggregate(combining is BinaryOperatorKind.Multiply ? 1d : 0d, (total, term) => (combining, term.Inverse) switch {
-            (BinaryOperatorKind.Multiply, true) => total / term.Number.GetValueOrDefault(),
-            (BinaryOperatorKind.Multiply, false) => total * term.Number.GetValueOrDefault(),
-            (_, true) => total - term.Number.GetValueOrDefault(),
-            (_, false) => total + term.Number.GetValueOrDefault(),
-        });
+        (double value, double denominator) = termsByConstancy[true].Aggregate(
+            (Value: combining is BinaryOperatorKind.Multiply ? 1d : 0d, Denominator: 1d),
+            (total, term) => (combining, term.Inverse) switch {
+                (BinaryOperatorKind.Multiply, true) => (total.Value, total.Denominator * term.Number.GetValueOrDefault()),
+                (BinaryOperatorKind.Multiply, false) => (total.Value * term.Number.GetValueOrDefault(), total.Denominator),
+                (_, true) => (total.Value - term.Number.GetValueOrDefault(), total.Denominator),
+                (_, false) => (total.Value + term.Number.GetValueOrDefault(), total.Denominator),
+            });
+        double constant = value / denominator;
         return new(combining, operation.Type?.SpecialType is SpecialType.System_Single ? (float)constant : constant,
             [.. termsByConstancy[false].Select(static term => (term.Operand, term.Inverse))]);
     }

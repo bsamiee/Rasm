@@ -4,7 +4,7 @@ Read the active Rhino document and access Eto controls on the UI thread. A compo
 
 Components with a threading mode their source cannot show go unreported, as do documents the code opens headlessly.
 
-List a UI dispatch property as `<documentation id>;UiDispatch` in a `MemberRoles.<name>.txt` additional file. When a property dispatches an `IO.lift`, `IO.liftAsync`, or `IO.liftVAsync` effect, its callback runs on the UI thread. The caller still evaluates arguments such as `IO.pure(label.Text)` before dispatch.
+List a UI dispatch property as `<documentation id>;UiDispatch` in an additional file named `MemberRoles.txt` or `MemberRoles.<name>.txt`. When a property dispatches an `IO.lift`, `IO.liftAsync`, or `IO.liftVAsync` effect, its callback runs on the UI thread. The caller still evaluates arguments such as `IO.pure(label.Text)` before dispatch.
 
 ## [01]-[REPORTS]
 

@@ -19,7 +19,11 @@ public sealed class BypassedFactoryRule() : CompilationStartAnalyzer(Descriptors
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
         ImmutableArray<INamedTypeSymbol> outcomes = [.. new[] { package.Fin, package.Validation, package.Either, package.Option }.OfType<INamedTypeSymbol>()];
-        return outcomes.IsEmpty ? [] : [
+        if (outcomes.IsEmpty) return [];
+
+        ThrowingFactoryRule.Raisers raisers = host.Table(static start => new ThrowingFactoryRule.Raisers(start));
+        ConcurrentDictionary<IMethodSymbol, bool> canThrow = new(SymbolEqualityComparer.Default);
+        return [
             new AnalyzerAction.Operation([OperationKind.ObjectCreation], (operation, analysis)
                 => operation is IObjectCreationOperation { Constructor: { } constructor, Arguments: { IsEmpty: false } arguments }
                     && analysis.ContainingSymbol is IMethodSymbol { IsStatic: true, MethodKind: MethodKind.Ordinary,
@@ -29,15 +33,15 @@ public sealed class BypassedFactoryRule() : CompilationStartAnalyzer(Descriptors
                     && constructor.DeclaredAccessibility >= factory.DeclaredAccessibility && constructor.DeclaredAccessibility is not Accessibility.Private
                     && factory.Parameters.Length == arguments.Length && factory.Parameters.Any(parameter => References(operation, parameter).Skip(1).Any())
                     && factory.Parameters.All(parameter => arguments.Any(argument => IsSame(Variable(SkipConversions(argument.Value)), parameter)))
-                    && !CanThrow(constructor, host, analysis.CancellationToken)
+                    && !canThrow.GetOrAdd(constructor.OriginalDefinition, definition => CanThrow(definition, raisers, host, analysis.CancellationToken))
                         ? [Diagnostic.Create(Descriptors.BypassedFactory, operation.Syntax.GetLocation(), DisplayName(factory), constructor.ContainingType.Name)]
                         : []),
         ];
     }
 
-    private static bool CanThrow(IMethodSymbol constructor, CompilationStart host, CancellationToken token)
-        => host.Table(static start => new ThrowingFactoryRule.Raisers(start)) is var raisers && TraverseBreadthFirst<IMethodSymbol>(
-                [constructor.OriginalDefinition],
+    private static bool CanThrow(IMethodSymbol constructor, ThrowingFactoryRule.Raisers raisers, CompilationStart host, CancellationToken token)
+        => TraverseBreadthFirst<IMethodSymbol>(
+                [constructor],
                 method => BodyOperations(method, host, token).SelectMany(static operation => TargetSymbol(operation) switch {
                     IMethodSymbol target => [target],
                     IPropertySymbol property => new[] { property.GetMethod, property.SetMethod }.OfType<IMethodSymbol>(),
@@ -68,6 +72,7 @@ public sealed class BypassedFactoryRule() : CompilationStartAnalyzer(Descriptors
 public sealed class EmptySequenceRule() : CompilationStartAnalyzer(Descriptors.EmptySequence) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
+        INamedTypeSymbol? seq = host.Table(static start => new LanguageExtSymbols(start)).Seq;
         ImmutableArray<ISymbol> elements = Operators(host, nameof(Enumerable.First), nameof(Enumerable.Last), nameof(Enumerable.Single));
         ImmutableArray<ISymbol> extremes = Operators(host, nameof(Enumerable.Min), nameof(Enumerable.Max), "MinBy", "MaxBy");
         ImmutableArray<ISymbol> filters = [
@@ -80,10 +85,12 @@ public sealed class EmptySequenceRule() : CompilationStartAnalyzer(Descriptors.E
         ImmutableArray<ISymbol> additions = Operators(
             host, nameof(Enumerable.Append), nameof(Enumerable.Prepend), nameof(Enumerable.Concat), nameof(Enumerable.Union), "UnionBy", nameof(Enumerable.DefaultIfEmpty));
         ImmutableArray<ISymbol> lifts = host.Members("O:LanguageExt.Prelude.Optional");
+        bool PreservesEmptiness(IMethodSymbol method)
+            => (IsSame(method.ContainingType, enumerable) && !IsOneOf(method, filters) && !IsOneOf(method, additions))
+            || (IsSame(method.ContainingType, seq) && method.Name is "Map" or "Select" or "Strict" or "AsEnumerable" or "AsIterable" or "OrderBy" or "OrderByDescending" or "Rev");
         bool IsFiltered(IInvocationOperation call, DataFlow flow)
             => (IsOneOf(call.TargetMethod, elements) && call.Arguments.Any(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate))
-                || (Receiver(call) is { } source && flow.ReachingDefinitions(source, value => value is IInvocationOperation step
-                    && IsSame(step.TargetMethod.ContainingType, enumerable) && !IsOneOf(step.TargetMethod, filters) && !IsOneOf(step.TargetMethod, additions) ? Receiver(step) : null)
+                || (Receiver(call) is { } source && flow.ReachingDefinitions(source, value => value is IInvocationOperation step && PreservesEmptiness(step.TargetMethod) ? Receiver(step) : null)
                 is { IsEmpty: false } origins && origins.All(origin => IsOneOf(TargetSymbol(origin), filters)));
         bool IsNullTested(IOperation value)
             => ExplicitParent(value) switch {
@@ -143,7 +150,6 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
         private readonly INamedTypeSymbol? _binaryPrimitives = host.Type("T:System.Buffers.Binary.BinaryPrimitives");
         private readonly INamedTypeSymbol? _enum = host.Type(typeof(Enum));
         private readonly INamedTypeSymbol? _parsable = host.Type("T:System.IParsable`1");
-        private readonly INamedTypeSymbol? _half = host.Type("T:System.Half");
         private readonly RuntimeSymbols _runtime = host.Table(static start => new RuntimeSymbols(start));
         private readonly Mutations _mutations = host.Table(static start => new Mutations(start));
         private readonly ImmutableArray<INamedTypeSymbol> _persistentMaps = host.Table(static start => new LanguageExtSymbols(start)).Maps;
@@ -199,7 +205,9 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                 .OfType<IBlockOperation>().Select(body => TestedTryMethod(body, declaration)).OfType<IMethodSymbol>().FirstOrDefault());
 
         private IMethodSymbol? RefusedSibling(IOperation operation, IMethodSymbol method, OperationAnalysisContext analysis)
-            => _siblings.GetOrAdd(method, TrySibling) is { } sibling
+            => (operation is IPropertyReferenceOperation { Instance: not null, Arguments: [_] }
+                    || (operation is IInvocationOperation && (IsSame(method.ContainingType, _binaryPrimitives) || IsParse(method) || IsOneOf(method.ContainingType, _persistentMaps))))
+                && _siblings.GetOrAdd(method, TrySibling) is { } sibling
                 && CanRefuse(operation, method, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) ? sibling : null;
 
         private bool TakesCallerInput(IInvocationOperation call, IMethodSymbol method, OperationAnalysisContext analysis)
@@ -219,8 +227,9 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
             };
 
         private bool IsParse(IMethodSymbol method)
-            => method.Name is nameof(int.Parse)
-            && (IsSame(method.ContainingType, _enum) || method.ContainingType.AllInterfaces.Any(contract => IsSame(contract, _parsable)));
+            => method.Name is nameof(int.Parse) or nameof(DateTime.ParseExact)
+            && (method.ContainingType.SpecialType is SpecialType.System_Char || IsSame(method.ContainingType, _enum)
+                || method.ContainingType.AllInterfaces.Any(contract => IsSame(contract, _parsable)));
 
         private bool CanRefuse(IOperation operation, IMethodSymbol method, DataFlow flow)
             => operation switch {
@@ -242,7 +251,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                 SpecialType.System_Int16 or SpecialType.System_UInt16 or SpecialType.System_Char => sizeof(short),
                 SpecialType.System_Int32 or SpecialType.System_UInt32 or SpecialType.System_Single => sizeof(int),
                 SpecialType.System_Int64 or SpecialType.System_UInt64 or SpecialType.System_Double => sizeof(long),
-                _ when IsSame(type, _half) => sizeof(short),
+                _ when IsSame(type, _runtime.Half) => sizeof(short),
                 _ when IsOneOf(type, _runtime.WideIntegers) => 2 * sizeof(long),
                 _ => 0,
             };

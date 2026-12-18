@@ -12,19 +12,20 @@ namespace Taraz.CSharp;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descriptors.IntermediateValue) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [Spectra(host), Derivatives(host), Partitions(host), Sequences(host), Rasters(host), Quantities(host), Windows(host)];
+        => new AnalyzerAction?[] { Spectra(host), Derivatives(host), Partitions(host), Sequences(host), Rasters(host), Quantities(host), Windows(host) }.OfType<AnalyzerAction>();
 
-    private static AnalyzerAction.MemberReference PartialReads(CompilationStart host, ImmutableArray<ISymbol> members,
+    private static AnalyzerAction.MemberReference? PartialReads(CompilationStart host, ImmutableArray<ISymbol> members,
         Func<IOperation, OperationAnalysisContext, (Location Site, string Member, string Remedy, ImmutableArray<Edit> Edits)?> read)
-        => new(members, (operation, analysis)
+        => members.IsEmpty ? null : new(members, (operation, analysis)
             => operation.SemanticModel is { } model && !IsCapturedAsSyntax(operation, host) && read(operation, analysis) is (var site, var member, var remedy, var edits)
                 ? [Descriptors.IntermediateValue.With(site, model, edits, analysis.CancellationToken, member, remedy)]
                 : []);
 
     // --- [NUMERICS]
 
-    private static AnalyzerAction.MemberReference Spectra(CompilationStart host) {
-        INamedTypeSymbol? package = host.Type("T:MathNet.Numerics.LinearAlgebra.Matrix`1");
+    private static AnalyzerAction.MemberReference? Spectra(CompilationStart host) {
+        if (host.Type("T:MathNet.Numerics.LinearAlgebra.Matrix`1") is not { } package) return null;
+
         ImmutableArray<ISymbol> spectrum = host.Members(
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.S",
             "P:MathNet.Numerics.LinearAlgebra.Factorization.Svd`1.Rank",
@@ -42,10 +43,11 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
                     : null);
     }
 
-    private static AnalyzerAction.MemberReference Derivatives(CompilationStart host) {
-        INamedTypeSymbol? package = host.Type("T:HyperJet.DDScalar");
+    private static AnalyzerAction.MemberReference? Derivatives(CompilationStart host) {
+        if (host.Type("T:HyperJet.DDScalar") is not { } package) return null;
+
         ImmutableDictionary<ISymbol, (int Size, IMethodSymbol Direct)> extracts = (
-            from type in package?.ContainingNamespace.GetTypeMembers() ?? []
+            from type in package.ContainingNamespace.GetTypeMembers()
             where InAssemblyOf(type, package) && type.IsValueType && type.TypeParameters.Length is 1
             from size in type.GetMembers("Size").OfType<IFieldSymbol>().Where(static field => field.IsConst).Select(static field => field.ConstantValue).OfType<int>()
             where size > 0
@@ -73,7 +75,9 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
                     : null);
     }
 
-    private static AnalyzerAction.MemberReference Partitions(CompilationStart host) {
+    private static AnalyzerAction.MemberReference? Partitions(CompilationStart host) {
+        if (host.Type("T:QuikGraph.Collections.ForestDisjointSet`1") is null) return null;
+
         INamedTypeSymbol? graph = host.Type("T:QuikGraph.UndirectedGraph`2");
         INamedTypeSymbol? edge = host.Type("T:QuikGraph.SUndirectedEdge`1");
         ImmutableArray<ISymbol> vertices = host.Members("O:QuikGraph.UndirectedGraph`2.AddVertex", "O:QuikGraph.UndirectedGraph`2.AddVertexRange");
@@ -86,14 +90,14 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
 
         return PartialReads(
             host,
-            host.Type("T:QuikGraph.Collections.ForestDisjointSet`1") is null ? [] : host.Members("O:QuikGraph.Algorithms.AlgorithmExtensions.ConnectedComponents"),
+            host.Members("O:QuikGraph.Algorithms.AlgorithmExtensions.ConnectedComponents"),
             (operation, analysis) => operation is IInvocationOperation call && Receiver(call) is { } receiver
                 && SkipConversions(receiver) is ILocalReferenceOperation { Local: { Type: INamedTypeSymbol { TypeArguments: [_, var edgeType] } graphType } local } read
                 && IsSame(graphType, graph) && IsSame(edgeType, edge)
                 && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(read)
                     is [IObjectCreationOperation { Arguments.IsEmpty: true, Initializer: null, Type: var createdType } creation]
                 && SymbolEqualityComparer.Default.Equals(createdType, graphType)
-                && FirstAncestor<IBlockOperation>(creation, static _ => true)?.Syntax == FirstAncestor<IBlockOperation>(call, static _ => true)?.Syntax
+                && FirstAncestor<IBlockOperation>(creation)?.Syntax == FirstAncestor<IBlockOperation>(call)?.Syntax
                 && References(call, local).Where(use => use != read).Select(use => AddMethod(use, call)).ToImmutableArray() is [{ } first, ..] additions
                 && IsOneOf(first, vertices) && additions.Any(method => IsOneOf(method, edges)) && !additions.Contains(null)
                     ? (read.Syntax.GetLocation(), local.Name, "union the pairs with `ForestDisjointSet<T>`", [])
@@ -102,12 +106,14 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
 
     // --- [BUFFERS]
 
-    private static AnalyzerAction.MemberReference Sequences(CompilationStart host) {
+    private static AnalyzerAction.MemberReference? Sequences(CompilationStart host) {
+        if (host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetBuffer") is not { IsEmpty: false } buffers
+            || host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetReadOnlySequence").OfType<IMethodSymbol>().FirstOrDefault() is not { } sequence)
+            return null;
+
         INamedTypeSymbol? index = host.Type("T:System.Index");
         RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
-        ImmutableArray<ISymbol> buffers = host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetBuffer");
         ImmutableArray<ISymbol> lengths = host.Members("P:Microsoft.IO.RecyclableMemoryStream.Length");
-        IMethodSymbol? sequence = host.Members("M:Microsoft.IO.RecyclableMemoryStream.GetReadOnlySequence").OfType<IMethodSymbol>().FirstOrDefault();
         IMethodSymbol? toArray = host.Members("O:System.Buffers.BuffersExtensions.ToArray").OfType<IMethodSymbol>().FirstOrDefault();
         ImmutableArray<ISymbol> hashes = host.Members(
             "O:System.IO.Hashing.XxHash32.HashToUInt32", "O:System.IO.Hashing.XxHash64.HashToUInt64", "O:System.IO.Hashing.XxHash3.HashToUInt64",
@@ -144,7 +150,7 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
             && ((read == buffer && end.Syntax.Span.Contains(length.Syntax.Span)) || IsUnchanged(stream, slice, [buffer, length], flow));
 
         return PartialReads(host, buffers, (operation, analysis)
-            => operation is IInvocationOperation { Instance: { } instance } buffer && sequence is not null && ReadOnlyVariable(instance) is { } stream
+            => operation is IInvocationOperation { Instance: { } instance } buffer && ReadOnlyVariable(instance) is { } stream
                 && Usages(buffer) is [var first, ..] reads && Slice(first) is (var slice, _, { } end)
                 && host.Flow(buffer, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                 && reads.All(read => IsWhole(buffer, stream, read, flow))
@@ -167,12 +173,15 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
             _ => null,
         };
 
-    private static AnalyzerAction.MemberReference Rasters(CompilationStart host) {
+    private static AnalyzerAction.MemberReference? Rasters(CompilationStart host) {
+        if (host.Members(MemberRole.ImageEncoder) is not { IsEmpty: false } encoders
+            || host.Members(MemberRole.ImageDecoder) is not { IsEmpty: false } rawDecoders)
+            return null;
+
         INamedTypeSymbol? stream = host.Type(typeof(Stream));
         ImmutableArray<ISymbol> formats = host.Members(MemberRole.PngFormat);
-        ImmutableArray<ISymbol> encoders = host.Members(MemberRole.ImageEncoder);
         ImmutableArray<ISymbol> decoders = [
-            .. host.Members(MemberRole.ImageDecoder).Where(member => member is not IMethodSymbol { MethodKind: MethodKind.Constructor } constructor
+            .. rawDecoders.Where(member => member is not IMethodSymbol { MethodKind: MethodKind.Constructor } constructor
                 || constructor.Parameters.Any(parameter => IsSame(parameter.Type, stream) || parameter.Type is IArrayTypeSymbol { ElementType.SpecialType: SpecialType.System_Byte })),
         ];
         ImmutableArray<ISymbol> copies = host.Members(
@@ -208,7 +217,7 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
                 }
                 where encoder.Arguments.Any(option => formats.Any(format => IsFormat(option, format)))
                 select encoder).FirstOrDefault();
-        return PartialReads(host, encoders.IsEmpty ? [] : decoders, (operation, analysis)
+        return PartialReads(host, decoders, (operation, analysis)
             => operation is not IMethodReferenceOperation && TargetSymbol(operation) is IMethodSymbol decoder
                 && Encoder(operation, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } encoder
                     ? (operation.Syntax.GetLocation(), DisplayName(encoder.TargetMethod), $"copy the pixels between the rasters in place of `{DisplayName(decoder)}`", [])
@@ -217,15 +226,16 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
 
     // --- [QUANTITIES]
 
-    private static AnalyzerAction.MemberReference Quantities(CompilationStart host) {
-        IPropertySymbol? value = host.Members("P:UnitsNet.IQuantity.Value").OfType<IPropertySymbol>().FirstOrDefault();
+    private static AnalyzerAction.MemberReference? Quantities(CompilationStart host) {
+        if (host.Members("P:UnitsNet.IQuantity.Value").OfType<IPropertySymbol>().FirstOrDefault() is not { } value) return null;
+
         ImmutableDictionary<ISymbol, IMethodSymbol> projections = (
             from pair in new[] {
                 (Owner: host.Type("T:UnitsNet.QuantityExtensions"), Convert: "ToUnit", Read: "As"),
                 (Owner: host.Type("T:UnitsNet.UnitConverter"), Convert: "ConvertToUnit", Read: "ConvertValue"),
             }.Concat(
-                from type in value?.ContainingNamespace.GetTypeMembers() ?? []
-                where type is { IsReadOnly: true, IsValueType: true } && InAssemblyOf(type, value?.ContainingType)
+                from type in value.ContainingNamespace.GetTypeMembers()
+                where type is { IsReadOnly: true, IsValueType: true } && InAssemblyOf(type, value.ContainingType)
                 select (Owner: (INamedTypeSymbol?)type, Convert: "ToUnit", Read: "As"))
             from convert in GetMethods(pair.Owner, pair.Convert)
             where convert.ReturnType is ITypeParameterSymbol { Ordinal: 0, DeclaringMethod: not null } || IsSame(convert.ReturnType, pair.Owner)
@@ -236,7 +246,7 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
             select (Convert: (ISymbol)convert, Read: read))
             .ToImmutableDictionary(static row => row.Convert, static row => row.Read, SymbolEqualityComparer.Default);
         bool IsScalar(IPropertyReferenceOperation? part)
-            => part is { Property: { ContainingType: { IsReadOnly: true, IsValueType: true } quantity } property } && value is not null
+            => part is { Property: { ContainingType: { IsReadOnly: true, IsValueType: true } quantity } property }
             && InAssemblyOf(quantity, value.ContainingType) && string.Equals(property.Name, value.Name, StringComparison.Ordinal);
         bool Accepts(IMethodSymbol method, ImmutableArray<IArgumentOperation> arguments, int offset)
             => !method.IsStatic && method.Parameters.Length == arguments.Length
@@ -259,11 +269,9 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
 
     // --- [SEQUENCES]
 
-    private static AnalyzerAction.MemberReference Windows(CompilationStart host) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
-        INamedTypeSymbol? superEnumerable = host.Type("T:SuperLinq.SuperEnumerable");
-        INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
-        INamedTypeSymbol? immutable = host.Type(typeof(ImmutableArray<>));
+    private static AnalyzerAction.MemberReference? Windows(CompilationStart host) {
+        if (host.Type("T:SuperLinq.SuperEnumerable") is not { } superEnumerable) return null;
+
         ImmutableArray<IMethodSymbol> fullWindows = GetMethods(superEnumerable, "Window");
         ImmutableArray<IMethodSymbol> windows = [.. fullWindows, .. GetMethods(superEnumerable, "WindowLeft", "WindowRight")];
         ImmutableArray<(IMethodSymbol Window, IMethodSymbol Projection)> projections = [
@@ -274,6 +282,11 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
                    && projected is { Arity: 2, Parameters: [_, { Type.SpecialType: SpecialType.System_Int32 }, { Type.TypeKind: TypeKind.Delegate }] }
                select (window, projected),
         ];
+        if (projections.IsEmpty) return null;
+
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
+        INamedTypeSymbol? immutable = host.Type(typeof(ImmutableArray<>));
         IPropertySymbol? item = host.Type(typeof(IList<>))?.GetMembers().OfType<IPropertySymbol>().SingleOrDefault(static property => property.IsIndexer);
         ImmutableArray<IMethodSymbol> views = [.. GetMethods(package.Seq, "AsIterable", "AsEnumerable"), .. GetMethods(enumerable, nameof(Enumerable.AsEnumerable))];
         ImmutableArray<IMethodSymbol> copies = [

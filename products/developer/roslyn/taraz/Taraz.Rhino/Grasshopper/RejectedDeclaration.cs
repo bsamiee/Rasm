@@ -49,6 +49,7 @@ file sealed class Conversions(CompilationStart host, GrasshopperSymbols sdk) : R
                     && MethodOrigins(value, flow).Select(origin => origin switch {
                         IInvocationOperation { Instance: { } owner } lookup when IsOneOf(lookup.TargetMethod, _lookups) && flow.ReachingDefinitions(owner).Any(sdk.IsOpenType)
                             => "receives a method on an open generic type",
+                        IMethodReferenceOperation { Method: var method } when FindAttribute(method, sdk.Merit) is null => "has no `Merit` attribute",
                         IMethodReferenceOperation { Method: var method } when SignatureFault(method.OriginalDefinition) is null => SignatureFault(method),
                         _ => null,
                     }).FirstOrDefault(static fault => fault is not null) is { } fault => (value, fault, "never adds it as a conversion"),
@@ -118,13 +119,18 @@ file sealed class Conversions(CompilationStart host, GrasshopperSymbols sdk) : R
 public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descriptors.RejectedDeclaration) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         GrasshopperSymbols sdk = host.Table(static host => new GrasshopperSymbols(host));
+        if (sdk.Merit is null && sdk.Setting is null && sdk.Parameter is null && sdk.DocumentObject is null && host.Type("T:Grasshopper2.Framework.Plugin") is null)
+            return [];
+
         Conversions conversions = new(host, sdk);
         IFieldSymbol? noBake = host.Members("F:Grasshopper2.Bake.BakeDataState.None").OfType<IFieldSymbol>().SingleOrDefault();
         return [
-            new AnalyzerAction.CompilationEnd(() => conversions),
-            new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, _) => symbol is IMethodSymbol method && conversions.SignatureFault(method) is { } fault
-                ? [Conversions.Rejected(method, fault, "never adds it as a conversion")]
-                : []),
+            .. sdk.Merit is null ? [] : new AnalyzerAction[] {
+                new AnalyzerAction.CompilationEnd(() => conversions),
+                new AnalyzerAction.Symbol([SymbolKind.Method], (symbol, _) => symbol is IMethodSymbol method && conversions.SignatureFault(method) is { } fault
+                    ? [Conversions.Rejected(method, fault, "never adds it as a conversion")]
+                    : []),
+            },
             Types(host, sdk),
             Rule(sdk.Registrations, conversions.RegistrationFault),
             Rule(sdk.Registrations, static (operation, _) => operation is IInvocationOperation call && IsResultDiscarded(call)
@@ -140,7 +146,10 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
             Rule(host.Members("O:Grasshopper2.Bake.BakeContext.FindBakedObjects"), (operation, _) => operation is IInvocationOperation call
                 && Argument(call, 1) is { } states && SkipConversions(states) is IBinaryOperation { OperatorKind: BinaryOperatorKind.Or, ConstantValue.Value: int mask } flags
                 && noBake is { ConstantValue: int empty } && mask != empty
-                && (IsSame(TargetSymbol(SkipConversions(flags.LeftOperand)), noBake) || IsSame(TargetSymbol(SkipConversions(flags.RightOperand)), noBake))
+                && TraverseBreadthFirst<IOperation>(
+                        [flags],
+                        static part => SkipConversions(part) is IBinaryOperation { OperatorKind: BinaryOperatorKind.Or, LeftOperand: var left, RightOperand: var right } ? [left, right] : [])
+                    .Any(part => IsSame(TargetSymbol(SkipConversions(part)), noBake))
                     ? (states, "combines `BakeDataState.None` with another state", "excludes objects without a bake key")
                     : null),
             Rule(sdk.CustomErrors, static (operation, _) => operation is IInvocationOperation call && Argument(call, 2) is { ConstantValue: { HasValue: true, Value: var text } } format
@@ -185,8 +194,8 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
                    (First: "Format", Second: "Parse", Support: "ZupportsRoundTripping", IsStorage: false, Consequence: "treats the type as having no text form"),
                    (First: "Write", Second: "Read", Support: "ZupportsReadWrite", IsStorage: true, Consequence: "treats the type as unable to be stored"),
                }
-               from first in host.Members($"O:Grasshopper2.Types.Assistant.TypeAssistant`1.{row.First}").Take(1)
-               from second in host.Members($"O:Grasshopper2.Types.Assistant.TypeAssistant`1.{row.Second}").Take(1)
+               from first in host.Members($"O:Grasshopper2.Types.Assistant.TypeAssistant`1.{row.First}").OfType<IMethodSymbol>().Where(static method => method.IsVirtual).Take(1)
+               from second in host.Members($"O:Grasshopper2.Types.Assistant.TypeAssistant`1.{row.Second}").OfType<IMethodSymbol>().Where(static method => method.IsVirtual).Take(1)
                from support in host.Members($"P:Grasshopper2.Types.Assistant.ITypeAssistant.{row.Support}")
                select (first, second, support, row.IsStorage, row.Consequence),
         ];
@@ -244,7 +253,7 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
         ImmutableArray<ISymbol> removals = host.Members(
             "O:Grasshopper2.Components.ComponentParameters.RemoveInput", "O:Grasshopper2.Components.ComponentParameters.RemoveOutput");
         return Rule(sdk.ParameterAdders, (operation, analysis) => AddedParameter(operation) switch {
-            { } parameter when IsNullConstant(SkipConversions(parameter)) => (parameter, "receives a null parameter", "cannot add it"),
+            { } parameter when IsNullConstant(SkipConversions(parameter)) => (parameter, "receives a null parameter", "throws `ArgumentNullException`"),
             { } parameter when host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                 && flow.ReachingDefinitions(parameter) is [not (IPropertyReferenceOperation or IInvocationOperation)]
                 && flow.Before(operation, earlier => earlier.Syntax != operation.Syntax && (IsOneOf(TargetSymbol(earlier), removals)
@@ -300,26 +309,43 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
         ImmutableArray<ISymbol> redo = host.Members("M:Grasshopper2.Undo.History.Redo(Grasshopper2.Undo.Node)");
         ImmutableArray<ISymbol> firstUndo = host.Members("P:Grasshopper2.Undo.History.FirstUndo");
         ImmutableArray<ISymbol> firstRedo = host.Members("P:Grasshopper2.Undo.History.FirstRedo");
+        ImmutableArray<ISymbol> histories = host.Members("P:Grasshopper2.Doc.Document.Undo");
         return Rule([.. undo, .. redo], (operation, analysis) => operation is IInvocationOperation { Instance: { } history } call
-            && Argument(call, 0) is IPropertyReferenceOperation { Property: var cursor, Instance: { } owner } node
-            && IsOneOf(cursor, IsOneOf(call.TargetMethod, undo) ? firstRedo : firstUndo)
-            && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).SameOrigin(history, owner, static _ => false)
-                ? (node, $"targets the opposite cursor `{cursor.Name}`", "cannot move the undo history in that direction")
+            && Argument(call, 0) is { } argument
+            && (IsOneOf(call.TargetMethod, undo) ? firstRedo : firstUndo) is var opposite
+            && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+            && flow.ReachingDefinitions(argument) is { IsEmpty: false } origins
+            && origins.All(origin => origin is IPropertyReferenceOperation { Property: var cursor, Instance: { } owner }
+                && IsOneOf(cursor, opposite) && flow.SameOrigin(history, owner, property => IsOneOf(property, histories)))
+            && origins[0] is IPropertyReferenceOperation { Property: var target }
+                ? (argument, $"targets the opposite cursor `{target.Name}`", "cannot move the undo history in that direction")
                 : null);
     }
 
     private static AnalyzerAction.MemberReference Requirements(CompilationStart host) {
         ImmutableArray<ISymbol> restorable = host.Members("P:Grasshopper2.Framework.PluginRequirements.Restorable");
-        return Rule(host.Members("P:Grasshopper2.Framework.PluginRequirement.Core"), (operation, analysis)
-            => operation is IPropertyReferenceOperation { Instance: { } requirement }
-                && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(requirement) is { IsEmpty: false } origins
+        ImmutableArray<ISymbol> sequenceOwners = host.Members($"T:{typeof(Enumerable).FullName}", $"T:{typeof(Array).FullName}");
+        return Rule(host.Members("P:Grasshopper2.Framework.PluginRequirement.Core"), (operation, analysis) => {
+            if (operation is not IPropertyReferenceOperation { Instance: { } requirement }) return null;
+            DataFlow flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            bool FromRestorable(IOperation items)
+                => flow.ReachingDefinitions(items) is { IsEmpty: false } sources && sources.All(source => IsOneOf(TargetSymbol(source), restorable));
+
+            return flow.ReachingDefinitions(requirement) is { IsEmpty: false } origins
                 && origins.All(origin => origin switch {
-                    IArrayElementReferenceOperation { ArrayReference: var items } => IsOneOf(TargetSymbol(SkipConversions(items)), restorable),
-                    IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var items } } => IsOneOf(TargetSymbol(SkipConversions(items)), restorable),
+                    IArrayElementReferenceOperation { ArrayReference: var items } => FromRestorable(items),
+                    IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var items } } => FromRestorable(items),
+                    IParameterReferenceOperation { Parameter: { Ordinal: 0, ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.AnonymousFunction } } parameter }
+                        when FirstAncestor<IAnonymousFunctionOperation>(origin, function => IsSame(function.Symbol, parameter.ContainingSymbol)) is {
+                            Symbol.Parameters: [_] or [_, { Type.SpecialType: SpecialType.System_Int32 }],
+                        } lambda
+                            && ExplicitParent(lambda) is IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation call } }
+                            && IsOneOf(call.TargetMethod.ContainingType, sequenceOwners) && Receiver(call) is { } items => FromRestorable(items),
                     _ => false,
                 })
-                    ? (operation, "checks a requirement from `Restorable`", "has already excluded missing core plug-ins, inspect `Missing` for those")
-                    : null);
+                ? (operation, "checks a requirement from `Restorable`", "has already excluded missing core plug-ins, inspect `Missing` for those")
+                : null;
+        });
     }
 
     private static AnalyzerAction.MemberReference Validation(CompilationStart host) {
@@ -370,7 +396,7 @@ public sealed class RejectedDeclarationRule() : CompilationStartAnalyzer(Descrip
     }
 
     private static AnalyzerAction.MemberReference Loading(CompilationStart host) {
-        ImmutableArray<ISymbol> headlessTests = host.Members("P:Rhino.RhinoApp.IsRunningHeadless", "P:Rhino.RhinoApp.IsRunningUnattended");
+        ImmutableArray<ISymbol> headlessTests = host.Members("P:Rhino.RhinoApp.IsRunningHeadless", "P:Rhino.RhinoApp.IsRunningBatchMode", "P:Rhino.RhinoApp.IsRunningUnattended");
         IParameterSymbol? resolvePlugins = host.Members("M:Grasshopper2.Doc.DocumentIO.#ctor(Grasshopper2.Doc.Document,System.Boolean,System.Boolean,System.Boolean,System.Boolean)")
             .OfType<IMethodSymbol>().SelectMany(static constructor => constructor.Parameters).SingleOrDefault(static parameter => parameter.Name is "resolvePlugins");
         return Rule(

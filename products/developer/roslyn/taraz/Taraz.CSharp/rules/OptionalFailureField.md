@@ -8,8 +8,8 @@ Field initializers can test a constructor input another readonly member stores, 
 
 ```csharp
 internal sealed class Outcome(Option<Error> failure) {
-    private readonly Option<Error> failure = failure;
-    private readonly bool failed = failure.IsSome;
+    private readonly Option<Error> _failure = failure;
+    private readonly bool _failed = failure.IsSome;
 }
 ```
 
@@ -17,6 +17,6 @@ internal sealed class Outcome(Option<Error> failure) {
 
 ```csharp
 internal sealed class Outcome(Option<Error> failure) {
-    private readonly Option<Error> failure = failure;
+    private readonly Option<Error> _failure = failure;
 }
 ```

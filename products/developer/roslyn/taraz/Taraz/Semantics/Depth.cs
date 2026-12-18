@@ -1,7 +1,5 @@
-using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
-using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz;
 
@@ -10,45 +8,44 @@ namespace Taraz;
 internal static class Depth {
     internal const int Limit = 3;
 
-    internal static int Of(SyntaxNode member) => Levels(member).Select(static scope => scope.Level).DefaultIfEmpty().Max();
+    internal static int Of(SyntaxNode member) => Measure(member).Max;
 
-    private static IEnumerable<(SyntaxNode Node, int Level)> Levels(SyntaxNode member) {
-        ImmutableArray<(SyntaxNode Node, ImmutableArray<SyntaxNode> Enclosing)> scopes = [
-            .. member.DescendantNodesAndSelf().Where(static node => IsFunction(node) || IsBranch(node)).Select(static node => (node, EnclosingScopes(node).ToImmutableArray())),
-        ];
-        ImmutableHashSet<SyntaxNode> branchingFunctions = [
-            .. scopes.Where(static scope => !IsFunction(scope.Node)).SelectMany(static scope => scope.Enclosing.Take(1)).Where(IsFunction),
-        ];
-        bool IsLevel(SyntaxNode node) => !IsFunction(node) || branchingFunctions.Contains(node);
-        return scopes.Where(scope => IsLevel(scope.Node)).Select(scope => (scope.Node, 1 + scope.Enclosing.Count(IsLevel)));
-    }
-
-    private static IEnumerable<SyntaxNode> EnclosingScopes(SyntaxNode scope)
-        => Iterate(scope, static node => node.Parent)
-            .Where(node => node.Parent is { } parent && (IsFunction(parent) || IsBranch(parent)) && !IsCondition(parent, node, scope.Span)).Select(static node => node.Parent!);
-
-    private static bool IsFunction(SyntaxNode node) => node is AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax;
-
-    private static bool IsBranch(SyntaxNode node)
+    private static (int Max, bool HasBranch) Measure(SyntaxNode node)
         => node switch {
-            IfStatementSyntax => node.Parent is not ElseClauseSyntax,
-            ConditionalExpressionSyntax => node.AncestorsAndSelf().TakeWhile(ancestor => ancestor == node || ancestor is ParenthesizedExpressionSyntax).Last() is var expression
-                && !(expression.Parent is ConditionalExpressionSyntax outer && outer.WhenFalse == expression),
-            SwitchStatementSyntax choice => choice.Sections.Count > 1,
-            SwitchExpressionSyntax choice => choice.Arms.Count > 1,
-            _ => node is ForStatementSyntax or CommonForEachStatementSyntax or WhileStatementSyntax or DoStatementSyntax,
+            AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax => Combine(node.ChildNodes()) switch {
+                var (max, hasBranch) => (hasBranch ? max + 1 : max, false),
+            },
+            IfStatementSyntax choice when choice.Parent is not ElseClauseSyntax => Branch(
+                Measure(choice.Condition).Max,
+                choice.Else is { } otherwise ? Math.Max(Measure(choice.Statement).Max, Measure(otherwise).Max) : Measure(choice.Statement).Max),
+            ConditionalExpressionSyntax choice when !IsChainedConditional(choice) => Branch(
+                Measure(choice.Condition).Max,
+                Math.Max(Measure(choice.WhenTrue).Max, Measure(choice.WhenFalse).Max)),
+            SwitchStatementSyntax { Sections.Count: > 1 } choice => Branch(
+                Math.Max(Measure(choice.Expression).Max, Combine(choice.Sections.SelectMany(static section => section.Labels)).Max),
+                Combine(choice.Sections.SelectMany(static section => section.Statements)).Max),
+            SwitchExpressionSyntax { Arms.Count: > 1 } choice => Branch(
+                Math.Max(Measure(choice.GoverningExpression).Max, Combine(choice.Arms.Select(static arm => arm.WhenClause).OfType<SyntaxNode>()).Max),
+                Combine(choice.Arms.Select(static arm => arm.Expression)).Max),
+            ForStatementSyntax loop => Branch(
+                Math.Max(
+                    Math.Max(loop.Declaration is { } declaration ? Measure(declaration).Max : 0, loop.Condition is { } condition ? Measure(condition).Max : 0),
+                    Combine(loop.Initializers).Max),
+                Math.Max(Combine(loop.Incrementors).Max, Measure(loop.Statement).Max)),
+            CommonForEachStatementSyntax loop => Branch(Measure(loop.Expression).Max, Measure(loop.Statement).Max),
+            WhileStatementSyntax loop => Branch(Measure(loop.Condition).Max, Measure(loop.Statement).Max),
+            DoStatementSyntax loop => Branch(Measure(loop.Condition).Max, Measure(loop.Statement).Max),
+            _ => Combine(node.ChildNodes()),
         };
 
-    private static bool IsCondition(SyntaxNode scope, SyntaxNode child, TextSpan nested)
-        => scope switch {
-            IfStatementSyntax choice => child == choice.Condition,
-            ConditionalExpressionSyntax choice => child == choice.Condition,
-            SwitchStatementSyntax => child is not SwitchSectionSyntax section || section.Labels.Any(label => label.Span.Contains(nested)),
-            SwitchExpressionSyntax => child is not SwitchExpressionArmSyntax arm || arm.WhenClause?.Span.Contains(nested) is true,
-            ForStatementSyntax loop => child == loop.Condition,
-            CommonForEachStatementSyntax loop => child == loop.Expression,
-            WhileStatementSyntax loop => child == loop.Condition,
-            DoStatementSyntax loop => child == loop.Condition,
-            _ => false,
-        };
+    private static (int Max, bool HasBranch) Branch(int conditionMax, int bodyMax) => (Math.Max(conditionMax, bodyMax + 1), true);
+
+    private static (int Max, bool HasBranch) Combine(IEnumerable<SyntaxNode> nodes)
+        => nodes.Aggregate((Max: 0, HasBranch: false), static (total, node) => Measure(node) switch {
+            var (max, hasBranch) => (Math.Max(total.Max, max), total.HasBranch || hasBranch),
+        });
+
+    private static bool IsChainedConditional(ConditionalExpressionSyntax node)
+        => Iterate<SyntaxNode>(node, static current => current.Parent is ParenthesizedExpressionSyntax parent ? parent : null).Last() is var expression
+        && expression.Parent is ConditionalExpressionSyntax outer && outer.WhenFalse == expression;
 }

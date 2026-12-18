@@ -136,14 +136,6 @@ internal static partial class Descriptors {
         "`{0}` releases `{1}` through `Try`, acquire it through `use` and close its scope with `Bracket()`",
         "A Try that performs only disposal wraps resource cleanup in a separate computation. Give the owning scope responsibility for releasing a resource its member creates.");
 
-    public static readonly DiagnosticDescriptor DiscardedValue = Create(
-        "TRZ1029", nameof(CSharp.LanguageExt),
-        "Value computed for `>>` to drop, delete the computation",
-        "`{0}` computes a value with no effect that `>>` drops for its right operand, write `{1}`",
-        "A LanguageExt right shift that keeps the right value can drop a pure left lift or projection. " +
-            "Preserve work that could throw, invoke user code or produce the retained value.",
-        [Fixable]);
-
     public static readonly DiagnosticDescriptor IndexedIter = Create(
         "TRZ1026", nameof(CSharp.LanguageExt),
         "Indexed `Iter` over a foldable passes index 0, iterate its `Iterable`",
@@ -164,6 +156,21 @@ internal static partial class Descriptors {
         "`{0}` runs an effect inside `{1}` under a new environment, so cancellation and resources of its caller never reach it, bind it through `from <x> in <effect>` or `Bind`",
         "An inner Run without an environment starts another execution scope. Bind the computation or pass the environment of the enclosing effect.");
 
+    public static readonly DiagnosticDescriptor DiscardedValue = Create(
+        "TRZ1029", nameof(CSharp.LanguageExt),
+        "Value computed for `>>` to drop, delete the computation",
+        "`{0}` computes a value with no effect that `>>` drops for its right operand, write `{1}`",
+        "A LanguageExt right shift that keeps the right value can drop a pure left lift or projection. " +
+            "Preserve work that could throw, invoke user code or produce the retained value.",
+        [Fixable]);
+
+    public static readonly DiagnosticDescriptor RecoveredCancellation = Create(
+        "TRZ1030", nameof(CSharp.LanguageExt),
+        "Recovery from expected errors replaces a cancellation, exclude `Errors.Cancelled`",
+        "`{0}` accepts `Errors.Cancelled`, so a canceled effect continues with the recovered value, add `!{1}.Is(Errors.Cancelled)`",
+        "Errors.Cancelled is an Expected error, so a test for expected errors accepts it and its handler turns cancellation into success. " +
+            "Exclude it, or return the error from the handler.");
+
     public static readonly DiagnosticDescriptor DroppedRelease = Create(
         "TRZ1031", nameof(CSharp.LanguageExt),
         "Resource leaked by `BracketFail`, close its scope with `Bracket`",
@@ -181,7 +188,7 @@ internal static partial class Descriptors {
         "Release registered under a value that equals other values",
         "`{0}` registers its release under a `{1}`, and equal values share one registration, so a second release never runs, acquire `new object()` as its key",
         "Resources keys each release by the acquired value's Equals and GetHashCode and ignores a key it already holds. Unit and other structs without fields equal every value " +
-            "of their type. Types with a `ContentEquality` row in MemberRoles*.txt, and types deriving from them, compare by content, so equal values share one release, " +
+            "of their type. Types with a `ContentEquality` row in MemberRoles.txt or MemberRoles.<name>.txt, and types deriving from them, compare by content, so equal values share one release, " +
             "and a type whose hash disagrees with its equality corrupts the table.");
 
     public static readonly DiagnosticDescriptor UnjoinedRace = Create(
@@ -208,13 +215,6 @@ internal static partial class Descriptors {
         "Cancellation can interrupt the run before it returns a failure",
         "`{0}` uses the token being cancelled, so it can throw before returning `Errors.Cancelled`, observe cancellation outside that scope",
         "RunSafe and RunSafeAsync execute the error handler in the supplied environment. Cancelling its token can interrupt the handler itself.");
-
-    public static readonly DiagnosticDescriptor RecoveredCancellation = Create(
-        "TRZ1030", nameof(CSharp.LanguageExt),
-        "Recovery from expected errors replaces a cancellation, exclude `Errors.Cancelled`",
-        "`{0}` accepts `Errors.Cancelled`, so a canceled effect continues with the recovered value, add `!{1}.Is(Errors.Cancelled)`",
-        "Errors.Cancelled is an Expected error, so a test for expected errors accepts it and its handler turns cancellation into success. " +
-            "Exclude it, or return the error from the handler.");
 
     // --- [THINKTECTURE]
 
@@ -425,7 +425,8 @@ internal static partial class Descriptors {
         "TRZ3040", nameof(CSharp),
         "Dropped outcome beside an `out` value read afterward, branch on the outcome",
         "`{0}` returns its outcome beside an `out` value, and code reads that value with no test of the outcome, branch on what `{0}` returns",
-        "Branch on the result before reading an output that can be invalid on failure. A method with a `FilledOutput` row in MemberRoles*.txt promises to populate it on every path.");
+        "Branch on the result before reading an output that can be invalid on failure. " +
+            "A method with a `FilledOutput` row in MemberRoles.txt or MemberRoles.<name>.txt promises to populate it on every path.");
 
     public static readonly DiagnosticDescriptor MissingAccessorTarget = Create(
         "TRZ3041", nameof(CSharp),
@@ -473,24 +474,19 @@ internal static partial class Descriptors {
         "A method called on a temporary, readonly receiver or foreach copy runs on a copy, and an edit it makes disappears with that copy. " +
             "Retain writable storage when the method edits the receiver.");
 
-    public static readonly DiagnosticDescriptor UntestedResult = Create(
-        "TRZ3052", nameof(CSharp),
-        "Failure result used without a test, test it first",
-        "`{0}` can return {2}, and `{1}` uses its result with no test, test that result first",
-        "Index searches return a negative index when nothing matches. Some bindings of native members declare a result that is never null where the native member returns null. " +
-            "Test the result before the dereference, subscript or argument that refuses it.");
-
-    public static readonly DiagnosticDescriptor AllocatedTypeCast = Create(
-        "TRZ3057", nameof(CSharp),
-        "Cast to a type the call never creates",
-        "`{0}` always creates a `{1}`, so the result is never a `{2}`, create the `{2}` with its constructor or from its native handle",
-        "The requested native class does not select the managed type. A cast to a derived type throws, and a type test is always false.");
-
     public static readonly DiagnosticDescriptor RefusedArgument = Create(
         "TRZ3051", nameof(CSharp),
         "Member refuses the supplied argument",
         "`{0}` takes `{1}` for `{2}`, where it {3}",
-        "Each Arguments file names a member, its parameter, the refused values and the reason. A report needs every value reaching the parameter to match.");
+        "Each Arguments.txt or Arguments.<name>.txt file names a member, its parameter, the refused values and the reason. A report needs every value reaching the parameter to match.");
+
+    public static readonly DiagnosticDescriptor UntestedResult = Create(
+        "TRZ3052", nameof(CSharp),
+        "Failure result used without a test, test it first",
+        "`{0}` can return {2}, and `{1}` uses its result with no test, test that result first",
+        "Index searches return a negative index when nothing matches, and CultureInfo.LCID returns 4096 for an unassigned culture. " +
+            "SkiaSharp factories and some native AppKit or Metal bindings return null with no nullable annotation. " +
+            "Test the result before the dereference, subscript or argument that refuses it.");
 
     public static readonly DiagnosticDescriptor UnremovedHandler = Create(
         "TRZ3053", nameof(CSharp),
@@ -511,6 +507,12 @@ internal static partial class Descriptors {
         "Finalizer disposes a managed member, test the `disposing` parameter first",
         "`{0}` releases `{1}` on the finalizer thread when `{2}` is false, test `{2}` first",
         "A finalizer calls Dispose(bool) with false from its own thread, after any member with a finalizer can already have finished. Members derived from CriticalFinalizerObject finish later.");
+
+    public static readonly DiagnosticDescriptor AllocatedTypeCast = Create(
+        "TRZ3057", nameof(CSharp),
+        "Cast to a type the call never creates",
+        "`{0}` always creates a `{1}`, so the result is never a `{2}`, create the `{2}` with its constructor or from its native handle",
+        "The requested native class does not select the managed type. A cast to a derived type throws, and a type test is always false.");
 
     public static readonly DiagnosticDescriptor TypeNameText = Create(
         "TRZ3101", nameof(CSharp),
@@ -717,7 +719,8 @@ internal static partial class Descriptors {
         "TRZ3143", nameof(CSharp),
         "Release of an instance its owner shares",
         "`{0}` holds the shared instance from `{1}`, leave its release to its owner",
-        "Members with a `SharedInstance` row in MemberRoles*.txt hand every caller the same instance, so one reader's `using`, `use` or `Dispose` ends it for all others. " +
+        "Members with a `SharedInstance` row in MemberRoles.txt or MemberRoles.<name>.txt hand every caller the same instance, " +
+            "so one reader's `using`, `use` or `Dispose` ends it for all others. " +
             "Remove a release automatically only when every reaching resource is shared and the edit preserves acquisition.",
         [Fixable]);
 
@@ -728,6 +731,21 @@ internal static partial class Descriptors {
         "Starting a thread in a single-threaded apartment gives it a hidden COM window. SetThreadDesktop cannot move a thread that owns a window to a different desktop.");
 
     // --- [SUPPRESSIONS]
+
+    public static readonly SuppressionDescriptor ForeignNull = new(
+        "TRZS0191",
+        "MA0191",
+        "A delegate, base or interface member another assembly declares annotates its result or `out` parameter as never null, and `!` is the one form that returns null there.");
+
+    public static readonly SuppressionDescriptor GeneratedStatic = new(
+        "TRZS1000",
+        "CA1000",
+        "Thinktecture emits static members on generic types and calls the static validation error factory. Unrelated handwritten members retain the design diagnostic.");
+
+    public static readonly SuppressionDescriptor StaticContract = new(
+        "TRZS1033",
+        "CA1033",
+        "A static abstract method, property or event implemented explicitly is reached through the constrained type parameter.");
 
     public static readonly SuppressionDescriptor NestedUnionCase = new(
         "TRZS1034",
@@ -743,21 +761,6 @@ internal static partial class Descriptors {
         "TRZS2508",
         "CA1508",
         "The called member returns null for input it rejects, and dataflow analysis assumes its result is never null.");
-
-    public static readonly SuppressionDescriptor ForeignNull = new(
-        "TRZS0191",
-        "MA0191",
-        "A delegate, base or interface member another assembly declares annotates its result or `out` parameter as never null, and `!` is the one form that returns null there.");
-
-    public static readonly SuppressionDescriptor StaticContract = new(
-        "TRZS1033",
-        "CA1033",
-        "A static abstract method, property or event implemented explicitly is reached through the constrained type parameter.");
-
-    public static readonly SuppressionDescriptor GeneratedStatic = new(
-        "TRZS1000",
-        "CA1000",
-        "Thinktecture emits static members on generic types and calls the static validation error factory. Unrelated handwritten members retain the design diagnostic.");
 
     // --- [TEXTS]
 
@@ -776,4 +779,4 @@ public sealed class TemplateRule() : TemplateAnalyzer(
     Descriptors.SaturatingConversion);
 
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(CSharpCodeFix))]
-public sealed class CSharpCodeFix() : TextChangeCodeFixProvider(typeof(Descriptors));
+public sealed class CSharpCodeFix() : TextChangeCodeFixProvider();

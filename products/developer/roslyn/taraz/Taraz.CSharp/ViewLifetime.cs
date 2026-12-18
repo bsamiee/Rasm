@@ -9,12 +9,12 @@ namespace Taraz.CSharp;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class Views {
+file static class Views {
     internal static readonly ImmutableArray<string> s_types = [typeof(Memory<>).FullName, typeof(ReadOnlyMemory<>).FullName, typeof(Span<>).FullName, typeof(ReadOnlySpan<>).FullName];
 
     internal static IOperation? Source(IOperation operation, ImmutableArray<ISymbol> views)
         => operation switch {
-            IInvocationOperation { Instance: { } instance, TargetMethod: var method } when IsOneOf(method, views) => instance,
+            IInvocationOperation call when IsOneOf(call.TargetMethod, views) && Receiver(call) is { } receiver => receiver,
             IImplicitIndexerReferenceOperation { IndexerSymbol: var slice, Instance: var instance } when IsOneOf(slice, views) => instance,
             IPropertyReferenceOperation { Instance: { } instance, Property: var property } when IsOneOf(property, views) => instance,
             IConversionOperation { OperatorMethod: { } method, Operand: var operand } when IsOneOf(method, views) => operand,
@@ -36,7 +36,8 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
                 => flow.Reads(operation).Any(read => !scope.Span.Contains(read.Syntax.Span) && ExplicitParent(read) is not (IIsPatternOperation or IBinaryOperation)),
             ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } target }
                 => HasBackingField(target.Member)
-                && !Root(operation).Descendants().Any(other => other.Syntax != target.Syntax && IsSame(ReferencedSymbol(other), target.Member) && IsWrite(other)),
+                && !Root(operation).Descendants().Any(other => other.Syntax != target.Syntax && scope.Span.Contains(other.Syntax.Span)
+                    && IsSame(ReferencedSymbol(other), target.Member) && IsWrite(other) && flow.Reaches(operation, other, static _ => false)),
             _ => false,
         };
 
@@ -95,7 +96,7 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
                     && origins.All(origin => IsReleased(origin, released)
                         || (Owner(origin) is { } owner && (CopiesVariable(owner, resources, flow)
                             || (flow.ReachingDefinitions(owner) is { IsEmpty: false } sources && sources.All(source => IsReleased(source, released)))))
-                        || DeferredFunctions(origin).Any(function => function.Descendants().Any(read => Variable(read) is { } variable
+                        || DeferredFunctions(origin, flow).Any(function => function.Descendants().Any(read => Variable(read) is { } variable
                             && resources.Any(resource => IsSame(resource.Variable, variable))))));
 
         private static bool IsReleased(IOperation origin, ImmutableArray<IOperation> released)
@@ -146,18 +147,21 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
             };
 
         private bool IsOwnerView(ISymbol member, ITypeSymbol view, ITypeSymbol owner)
-            => OverriddenOrImplementedMembers(member).Any(contract => IsOneOf(contract, _ownerMembers))
+            => (member is IPropertySymbol { Name: nameof(IMemoryOwner<>.Memory) } or IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+                && OverriddenOrImplementedMembers(member).Any(contract => IsOneOf(contract, _ownerMembers)))
             || (!IsInSource(member) && (IsOneOf(view, _ownerViews)
                 || (IsOneOf(view, _views) && (IsOneOf(owner, _owners) || owner.AllInterfaces.Any(contract => IsOneOf(contract, _owners))))));
 
-        private IEnumerable<IAnonymousFunctionOperation> DeferredFunctions(IOperation origin)
-            => origin switch {
-                IAnonymousFunctionOperation function => [function],
-                IDelegateCreationOperation { Target: var target } => DeferredFunctions(target),
+        private IEnumerable<IOperation> DeferredFunctions(IOperation origin, DataFlow flow)
+            => TraverseBreadthFirst([SkipConversions(origin)], value => SkipConversions(value) switch {
+                IDelegateCreationOperation { Target: var target } => [target],
                 IInvocationOperation { TargetMethod: var method, Arguments: var arguments } when IsOneOf(method, _deferredCalls)
-                    => arguments.SelectMany(argument => DeferredFunctions(SkipConversions(argument.Value))),
+                    => arguments.Select(static argument => SkipConversions(argument.Value)),
+                ILocalReferenceOperation local => flow.ReachingDefinitions(local).Select(SkipConversions),
+                IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction } local }
+                    => Root(origin).Descendants().OfType<ILocalFunctionOperation>().Where(function => IsSame(function.Symbol, local)),
                 _ => [],
-            };
+            }).Where(static node => node is IAnonymousFunctionOperation or ILocalFunctionOperation);
     }
 }
 
@@ -171,15 +175,21 @@ public sealed class AdvancedBufferViewRule() : CompilationStartAnalyzer(Descript
         ImmutableArray<ISymbol> acquisitions = host.Members($"O:{writer}.{nameof(IBufferWriter<>.GetSpan)}", $"O:{writer}.{nameof(IBufferWriter<>.GetMemory)}");
         ImmutableArray<ISymbol> writableViews = host.Members($"T:{span}", $"T:{memory}");
         ImmutableArray<ISymbol> slices = host.Members(
-            $"O:{span}.{nameof(Span<>.Slice)}", $"O:{memory}.{nameof(Memory<>.Slice)}", $"P:{memory}.{nameof(Memory<>.Span)}", $"P:{span}.Item(System.Int32)");
+            $"O:{span}.{nameof(Span<>.Slice)}", $"O:{memory}.{nameof(Memory<>.Slice)}", $"P:{memory}.{nameof(Memory<>.Span)}", $"P:{span}.Item(System.Int32)",
+            "O:System.Runtime.InteropServices.MemoryMarshal.Cast", "O:System.Runtime.InteropServices.MemoryMarshal.AsBytes");
         bool AdvancesWriter(IInvocationOperation call, IOperation receiver, IOperation body, DataFlow flow)
-            => call.Instance is { } instance && OverriddenOrImplementedMembers(call.TargetMethod).Any(member => IsOneOf(member, advances))
+            => call.Instance is { } instance
+            && (call.TargetMethod.Name is nameof(IBufferWriter<>.Advance) || !call.TargetMethod.ExplicitInterfaceImplementations.IsEmpty)
+            && OverriddenOrImplementedMembers(call.TargetMethod).Any(member => IsOneOf(member, advances))
             && (IsSameWriter(receiver, instance, body)
                 || (receiver.Type?.IsReferenceType is true && instance.Type?.IsReferenceType is true
-                    && flow.ReachingDefinitions(receiver) is [var acquired] && flow.ReachingDefinitions(instance) is [var advanced] && IsSameWriter(acquired, advanced, body)));
+                    && flow.ReachingDefinitions(receiver) is [var acquired] && flow.ReachingDefinitions(instance) is [var advanced]
+                    && (acquired.Syntax == advanced.Syntax || IsSameWriter(acquired, advanced, body))));
         bool IsAdvanced(IOperation view, IOperation use, DataFlow flow)
             => flow.ReachingDefinitions(view, value => Views.Source(value, slices)) is [IInvocationOperation { Instance: { } receiver } acquisition, ..] origins
-            && origins.All(origin => origin.Syntax == acquisition.Syntax) && OverriddenOrImplementedMembers(acquisition.TargetMethod).Any(member => IsOneOf(member, acquisitions))
+            && origins.All(origin => origin.Syntax == acquisition.Syntax)
+            && (acquisition.TargetMethod.Name is nameof(IBufferWriter<>.GetSpan) or nameof(IBufferWriter<>.GetMemory) || !acquisition.TargetMethod.ExplicitInterfaceImplementations.IsEmpty)
+            && OverriddenOrImplementedMembers(acquisition.TargetMethod).Any(member => IsOneOf(member, acquisitions))
             && Root(use) is var body
             && flow.Before(use, step => step is IInvocationOperation call && (call.Syntax == acquisition.Syntax || AdvancesWriter(call, receiver, body, flow)))
                 .Nearest.Any(step => step.Syntax != acquisition.Syntax && flow.Reaches(step, use, next => next.Syntax == acquisition.Syntax));
@@ -245,8 +255,12 @@ public sealed class CachedCompilationRule() : CompilationStartAnalyzer(Descripto
         ImmutableArray<ISymbol> compilationTypes = host.Members(
             "T:Microsoft.CodeAnalysis.Compilation", "T:Microsoft.CodeAnalysis.SemanticModel", "T:Microsoft.CodeAnalysis.ISymbol", "T:Microsoft.CodeAnalysis.IOperation",
             "T:Microsoft.CodeAnalysis.AttributeData", "T:Microsoft.CodeAnalysis.TypedConstant", "T:Microsoft.CodeAnalysis.SyntaxTree", "T:Microsoft.CodeAnalysis.SyntaxNode",
-            "T:Microsoft.CodeAnalysis.SyntaxToken", "T:Microsoft.CodeAnalysis.SyntaxReference", "T:Microsoft.CodeAnalysis.Location", "T:Microsoft.CodeAnalysis.Diagnostic",
+            "T:Microsoft.CodeAnalysis.SyntaxToken", "T:Microsoft.CodeAnalysis.SyntaxTrivia", "T:Microsoft.CodeAnalysis.SyntaxNodeOrToken", "T:Microsoft.CodeAnalysis.SyntaxTokenList",
+            "T:Microsoft.CodeAnalysis.SyntaxTriviaList", "T:Microsoft.CodeAnalysis.ChildSyntaxList", "T:Microsoft.CodeAnalysis.SyntaxReference", "T:Microsoft.CodeAnalysis.Location",
+            "T:Microsoft.CodeAnalysis.Diagnostic", "T:Microsoft.CodeAnalysis.SymbolInfo", "T:Microsoft.CodeAnalysis.TypeInfo", "T:Microsoft.CodeAnalysis.FlowAnalysis.ControlFlowGraph",
             "T:Microsoft.CodeAnalysis.GeneratorSyntaxContext", "T:Microsoft.CodeAnalysis.GeneratorAttributeSyntaxContext");
+        if (compilationTypes.IsEmpty) return [];
+
         const string Providers = "O:Microsoft.CodeAnalysis.IncrementalValueProviderExtensions";
         const string Syntax = "O:Microsoft.CodeAnalysis.SyntaxValueProvider";
         return [
@@ -268,9 +282,10 @@ public sealed class CachedCompilationRule() : CompilationStartAnalyzer(Descripto
             INamedTypeSymbol { TypeKind: not TypeKind.Delegate } type => [
                 .. type.TypeKind is TypeKind.Class or TypeKind.Struct || type.AllInterfaces.Any(static contract => contract.SpecialType is SpecialType.System_Collections_IEnumerable)
                     ? type.TypeArguments : [],
+                .. BaseTypesAndSelf(type).Skip(1).OfType<INamedTypeSymbol>().SelectMany(static ancestor => ancestor.TypeArguments),
                 .. BaseTypesAndSelf(type.OriginalDefinition).SelectMany(static owner => owner.GetMembers()).OfType<IFieldSymbol>()
                     .Where(static field => !field.IsStatic).Select(static field => field.Type),
-                .. type.IsClosed ? type.GetClosedDerivedTypeInfo(token).ClosedDerivedTypes.CastArray<ITypeSymbol>() : [],
+                .. type.IsClosed ? type.GetClosedDerivedTypeInfo(token).ClosedDerivedTypes : type.GetTypeMembers().Where(nested => InheritsFrom(nested.BaseType, type)),
             ],
             _ => [],
         };

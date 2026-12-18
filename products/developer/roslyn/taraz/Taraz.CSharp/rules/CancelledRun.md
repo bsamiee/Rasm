@@ -10,7 +10,7 @@ When a test cancels a source or checks that it was cancelled, keep the observati
 using CancellationTokenSource stop = new();
 using EnvIO scope = EnvIO.New(token: stop.Token);
 IO<int> read = IO.lift(() => { stop.Cancel(); return 1; });
-Assert.True((await read.RunSafeAsync(scope)).RequireFailure().Is(Errors.Cancelled));
+Assert.True((await read.RunSafeAsync(scope)).Match(Succ: static _ => Errors.None, Fail: static error => error).Is(Errors.Cancelled));
 ```
 
 ## [02]-[KEEPS]
@@ -19,5 +19,5 @@ Assert.True((await read.RunSafeAsync(scope)).RequireFailure().Is(Errors.Cancelle
 using CancellationTokenSource stop = new();
 IO<int> read = IO.lift(() => { stop.Cancel(); return 1; });
 Fin<int> result = await IO.liftVAsync(() => read.RunAsync(stop.Token)).RunSafeAsync();
-Assert.True(result.RequireFailure().Is(Errors.Cancelled));
+Assert.True(result.Match(Succ: static _ => Errors.None, Fail: static error => error).Is(Errors.Cancelled));
 ```

@@ -11,10 +11,30 @@ namespace Taraz.CSharp;
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TensorPredicateRule() : CompilationStartAnalyzer(Descriptors.TensorPredicate) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
-        INamedTypeSymbol? tensor = host.Type("T:System.Numerics.Tensors.TensorPrimitives") is { } type && !IsInSource(type) ? type : null;
-        INamedTypeSymbol? number = host.Type("T:System.Numerics.INumberBase`1");
+        if (host.Type("T:System.Numerics.Tensors.TensorPrimitives") is not { } tensor || IsInSource(tensor)) return [];
+
         INamedTypeSymbol? readOnlySpan = host.Type(typeof(ReadOnlySpan<>));
+        ImmutableArray<INamedTypeSymbol> contracts = [
+            .. host.Members("T:System.Numerics.INumberBase`1", "T:System.Numerics.IBinaryNumber`1").OfType<INamedTypeSymbol>(),
+        ];
+
+        bool IsTensorTest(IMethodSymbol method)
+            => method.TypeParameters is [var element] && method.ReturnType.SpecialType is SpecialType.System_Boolean
+            && method.Parameters is [{ Type: INamedTypeSymbol { TypeArguments: [var input] } span }]
+            && IsSame(span, readOnlySpan) && IsSame(input, element);
+
+        ImmutableDictionary<ISymbol, (IMethodSymbol? All, IMethodSymbol? Any)> predicates = (
+            from contract in contracts
+            from method in contract.GetMembers().OfType<IMethodSymbol>()
+            where method.IsStatic && method.ReturnType.SpecialType is SpecialType.System_Boolean && method.Parameters.Length is 1
+            let allTest = GetMethods(tensor, method.Name + nameof(Enumerable.All)).FirstOrDefault(IsTensorTest)
+            let anyTest = GetMethods(tensor, method.Name + nameof(Enumerable.Any)).FirstOrDefault(IsTensorTest)
+            where allTest is not null || anyTest is not null
+            select (Method: (ISymbol)method, Tests: (All: allTest, Any: anyTest)))
+            .ToImmutableDictionary(static row => row.Method, static row => row.Tests, SymbolEqualityComparer.Default);
+        if (predicates.IsEmpty) return [];
+
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
         INamedTypeSymbol? immutable = host.Type(typeof(ImmutableArray<>));
         INamedTypeSymbol? immutableQueries = host.Type(typeof(ImmutableArrayExtensions));
@@ -34,23 +54,9 @@ public sealed class TensorPredicateRule() : CompilationStartAnalyzer(Descriptors
                 && method.Parameters.All(parameter => IsSame(parameter.Type, element))),
         ];
 
-        bool IsTensorTest(IMethodSymbol method)
-            => method.TypeParameters is [var element] && method.ReturnType.SpecialType is SpecialType.System_Boolean
-            && method.Parameters is [{ Type: INamedTypeSymbol { TypeArguments: [var input] } span }]
-            && IsSame(span, readOnlySpan) && IsSame(input, element);
-
-        ImmutableDictionary<ISymbol, (IMethodSymbol? All, IMethodSymbol? Any)> predicates = (
-            from method in (number?.GetMembers() ?? []).OfType<IMethodSymbol>()
-            where method.IsStatic && method.ReturnType.SpecialType is SpecialType.System_Boolean && method.Parameters.Length is 1
-            let allTest = GetMethods(tensor, method.Name + nameof(Enumerable.All)).FirstOrDefault(IsTensorTest)
-            let anyTest = GetMethods(tensor, method.Name + nameof(Enumerable.Any)).FirstOrDefault(IsTensorTest)
-            where allTest is not null || anyTest is not null
-            select (Method: (ISymbol)method, Tests: (All: allTest, Any: anyTest)))
-            .ToImmutableDictionary(static row => row.Method, static row => row.Tests, SymbolEqualityComparer.Default);
-
         bool IsContiguous(IOperation source)
-            => MemberType(ReferencedSymbol(source)) is IArrayTypeSymbol { IsSZArray: true, NullableAnnotation: NullableAnnotation.NotAnnotated }
-            || IsSame(MemberType(ReferencedSymbol(source)), immutable);
+            => MemberType(ReferencedSymbol(source)) is { } type
+            && (type is IArrayTypeSymbol { IsSZArray: true, NullableAnnotation: NullableAnnotation.NotAnnotated } || IsSame(type, immutable));
 
         bool? AcceptsEmpty(IOperation receiver, bool isAll)
             => SkipConversions(receiver) switch {
@@ -68,7 +74,7 @@ public sealed class TensorPredicateRule() : CompilationStartAnalyzer(Descriptors
             };
 
         return [
-            new AnalyzerAction.MemberReference(predicates.IsEmpty ? [] : [.. all, .. any], (operation, analysis)
+            new AnalyzerAction.MemberReference([.. all, .. any], (operation, analysis)
                 => operation is IInvocationOperation call && Receiver(call) is { } receiver
                     && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.TypeKind is TypeKind.Delegate) is { Value: var callback }
                     && Predicate(callback) is { } predicate && !IsInSource(predicate)

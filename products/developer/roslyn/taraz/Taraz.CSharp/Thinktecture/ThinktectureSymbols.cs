@@ -22,6 +22,21 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
     private readonly ISymbol? _keyKind = host.Members("P:Thinktecture.SmartEnumAttribute`1.KeyMemberKind").FirstOrDefault();
     private readonly ImmutableArray<ISymbol> _privateAccess = host.Members("F:Thinktecture.AccessModifier.Private");
     private readonly ImmutableArray<ISymbol> _fieldKind = host.Members("F:Thinktecture.MemberKind.Field");
+    private readonly ImmutableArray<(INamedTypeSymbol Accessor, StringComparison Comparison)> _stringAccessors = [
+        .. from row in new (string Id, StringComparison Comparison)[] {
+               ("T:Thinktecture.ComparerAccessors.StringOrdinal", StringComparison.Ordinal),
+               ("T:Thinktecture.ComparerAccessors.StringOrdinalIgnoreCase", StringComparison.OrdinalIgnoreCase),
+               ("T:Thinktecture.ComparerAccessors.CurrentCulture", StringComparison.CurrentCulture),
+               ("T:Thinktecture.ComparerAccessors.CurrentCultureIgnoreCase", StringComparison.CurrentCultureIgnoreCase),
+               ("T:Thinktecture.ComparerAccessors.InvariantCulture", StringComparison.InvariantCulture),
+               ("T:Thinktecture.ComparerAccessors.InvariantCultureIgnoreCase", StringComparison.InvariantCultureIgnoreCase),
+               ("T:Thinktecture.ComparerAccessors.Default`1", StringComparison.Ordinal),
+           }
+           let accessor = host.Type(row.Id)
+           where accessor is not null
+           select (accessor, row.Comparison),
+    ];
+    private readonly ConcurrentDictionary<ITypeSymbol, AttributeData?> _attributes = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<INamedTypeSymbol, ImmutableArray<ISymbol>> _cases = new(SymbolEqualityComparer.Default);
     private readonly ConcurrentDictionary<INamedTypeSymbol, ImmutableArray<IMethodSymbol>> _switches = new(SymbolEqualityComparer.Default);
 
@@ -35,9 +50,7 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
 
     internal INamedTypeSymbol? Accessors { get; } = host.Type("T:Thinktecture.ComparerAccessors");
 
-    internal INamedTypeSymbol? OrdinalAccessor { get; } = host.Type("T:Thinktecture.ComparerAccessors.StringOrdinal");
-
-    internal INamedTypeSymbol? OrdinalIgnoreCaseAccessor { get; } = host.Type("T:Thinktecture.ComparerAccessors.StringOrdinalIgnoreCase");
+    internal INamedTypeSymbol? DefaultAccessor { get; } = host.Type("T:Thinktecture.ComparerAccessors.Default`1");
 
     internal ImmutableArray<ISymbol> Items { get; } = host.Members("P:Thinktecture.ISmartEnum`3.Items");
 
@@ -51,17 +64,24 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
 
     // --- [TYPES]
 
-    internal AttributeData? ValueObject(ITypeSymbol type) => FindGenerator(type, ValueObjectAttribute);
+    internal AttributeData? ValueObject(ITypeSymbol type)
+        => PrimaryAttribute(type) is { } attribute && InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) ? attribute : null;
 
-    internal AttributeData? Closed(ITypeSymbol type) => FindGenerator(type, _keyedEnum, _keylessEnum, _regularUnion, _union, AdHoc);
+    internal AttributeData? Closed(ITypeSymbol type)
+        => PrimaryAttribute(type) is { } attribute && !InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) ? attribute : null;
 
-    internal bool IsSmartEnum(ITypeSymbol type) => FindGenerator(type, _keyedEnum, _keylessEnum) is not null;
+    internal bool IsSmartEnum(ITypeSymbol type)
+        => PrimaryAttribute(type) is { } attribute && (InheritsFrom(attribute.AttributeClass, _keyedEnum) || InheritsFrom(attribute.AttributeClass, _keylessEnum));
 
-    internal bool IsRegularUnion(ITypeSymbol type) => FindGenerator(type, _regularUnion, _union) is not null;
+    internal bool IsRegularUnion(ITypeSymbol type)
+        => PrimaryAttribute(type) is { } attribute && (InheritsFrom(attribute.AttributeClass, _regularUnion) || InheritsFrom(attribute.AttributeClass, _union));
+
+    internal StringComparison? StringComparisonFor(ITypeSymbol accessor)
+        => _stringAccessors.FirstOrDefault(row => IsSame(accessor, row.Accessor)) is { Accessor: not null, Comparison: var comparison } ? comparison : null;
 
     internal ImmutableArray<ISymbol> Cases(INamedTypeSymbol owner)
         => _cases.GetOrAdd(owner, type =>
-            FindGenerator(type, AdHoc) is not null
+            PrimaryAttribute(type) is { } attribute && InheritsFrom(attribute.AttributeClass, AdHoc)
                 ? [.. type.GetMembers().OfType<IPropertySymbol>()
                     .Where(property => !property.IsStatic && property.Name.StartsWith("As", StringComparison.Ordinal) && IsGenerated(property)).Select(static property => property.Type)]
             : IsSmartEnum(type) ? [.. type.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && IsSame(item.Type, type))]
@@ -73,8 +93,11 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
             .. GetMethods(type, "Switch", "SwitchPartially").Where(method => !method.IsStatic && IsGenerated(method)),
         ]);
 
-    private static AttributeData? FindGenerator(ITypeSymbol type, params ImmutableArray<INamedTypeSymbol?> generators)
-        => type.GetAttributes().FirstOrDefault(attribute => generators.Any(generator => generator is not null && InheritsFrom(attribute.AttributeClass, generator)));
+    private AttributeData? PrimaryAttribute(ITypeSymbol type)
+        => _attributes.GetOrAdd(type.OriginalDefinition, definition => definition.GetAttributes().FirstOrDefault(attribute =>
+            InheritsFrom(attribute.AttributeClass, ValueObjectAttribute) || InheritsFrom(attribute.AttributeClass, _keyedEnum)
+            || InheritsFrom(attribute.AttributeClass, _keylessEnum) || InheritsFrom(attribute.AttributeClass, _regularUnion)
+            || InheritsFrom(attribute.AttributeClass, _union) || InheritsFrom(attribute.AttributeClass, AdHoc)));
 
     // --- [MEMBERS]
 
@@ -89,16 +112,22 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
 
     internal bool IsFactoryMethod(IMethodSymbol method)
         => method is { IsStatic: true, ContainingType: { } owner } && ValueObject(owner) is { } attribute && IsGenerated(method)
-        && string.Equals(method.Name, attribute.Option(_factoryName).Value as string ?? "Create", StringComparison.Ordinal);
+        && OptionName(attribute, _factoryName, "Create") is var name
+        && (string.Equals(method.Name, name, StringComparison.Ordinal) || string.Equals(method.Name, name + "Core", StringComparison.Ordinal));
 
     internal bool IsUnionValue(IPropertySymbol property)
-        => FindGenerator(property.ContainingType, AdHoc) is { } attribute && IsGenerated(property)
-        && string.Equals(property.Name, attribute.Option(_unionValueName).Value as string ?? "Value", StringComparison.Ordinal);
+        => PrimaryAttribute(property.ContainingType) is { } attribute && InheritsFrom(attribute.AttributeClass, AdHoc) && IsGenerated(property)
+        && string.Equals(property.Name, OptionName(attribute, _unionValueName, "Value"), StringComparison.Ordinal);
 
     internal bool IsKeyMember(ITypeSymbol owner, ISymbol member)
-        => member is IPropertySymbol or IFieldSymbol && FindGenerator(owner, _keyedEnum) is { } attribute
-        && string.Equals(member.Name, attribute.Option(_keyName).Value as string
-            ?? (HasOption(attribute, _keyAccess, _privateAccess) && HasOption(attribute, _keyKind, _fieldKind) ? "_key" : "Key"), StringComparison.Ordinal);
+        => member is IPropertySymbol or IFieldSymbol && PrimaryAttribute(owner) is { } attribute && InheritsFrom(attribute.AttributeClass, _keyedEnum)
+        && string.Equals(
+            member.Name,
+            OptionName(attribute, _keyName, HasOption(attribute, _keyAccess, _privateAccess) && HasOption(attribute, _keyKind, _fieldKind) ? "_key" : "Key"),
+            StringComparison.Ordinal);
+
+    private static string OptionName(AttributeData attribute, ISymbol? option, string fallback)
+        => attribute.Option(option).Value is string value && !string.IsNullOrWhiteSpace(value) ? value.Trim() : fallback;
 
     private static bool HasOption(AttributeData attribute, ISymbol? option, ImmutableArray<ISymbol> items)
         => items is [IFieldSymbol { ConstantValue: { } value }] && value.Equals(attribute.Option(option).Value);

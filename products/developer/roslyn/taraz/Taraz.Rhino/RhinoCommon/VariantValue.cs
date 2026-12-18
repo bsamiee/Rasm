@@ -19,16 +19,45 @@ public sealed class VariantCastRule() : CompilationStartAnalyzer(Descriptors.Var
                 "O:Rhino.Render.RenderContent.GetParameter", "O:Rhino.FileIO.File3dmRenderContent.GetParameter",
                 "O:Rhino.Render.PostEffects.PostEffectData.GetParameter", "O:Rhino.DocObjects.RhinoObject.GetCustomRenderMeshParameter"),
         ];
+        return readers.IsEmpty && requirementReaders.IsEmpty
+            ? []
+            : BuildActions(host, host.Table(static start => new RhinoCommonSymbols(start)), slotReaders, requirementReaders, readers);
+    }
 
+    private static IEnumerable<AnalyzerAction> BuildActions(
+        CompilationStart host, RhinoCommonSymbols sdk, ImmutableArray<ISymbol> slotReaders, ImmutableArray<ISymbol> requirementReaders, ImmutableArray<ISymbol> readers) {
         bool IsVariant(IOperation origin)
             => origin is IInvocationOperation { TargetMethod: var reader, Instance: var content } && (IsOneOf(reader, readers)
                 || (IsOneOf(reader, requirementReaders) && !RhinoCommonSymbols.HasOverride(content?.Type, slotReaders)));
 
-        return readers.IsEmpty && requirementReaders.IsEmpty ? [] : [
+        IOperation? TestedValue(IOperation condition)
+            => SkipConversions(condition) switch {
+                IIsTypeOperation test when sdk.ExcludesVariant(test.TypeOperand) => test.ValueOperand,
+                IIsPatternOperation test when sdk.ExcludesVariant(test.Pattern.NarrowedType) => test.Value,
+                IPatternOperation test when sdk.ExcludesVariant(test.NarrowedType) => MatchedValue(test),
+                _ => null,
+            };
+
+        bool DropsVariant(IPatternOperation pattern)
+            => pattern.DescendantsAndSelf().OfType<IPatternOperation>().All(part => sdk.ExcludesVariant(part.NarrowedType) || !AssignedVariables(part).Any());
+
+        bool IsOnlyTypeTested(IOperation read)
+            => ExplicitParent(read) switch {
+                IVariableInitializerOperation or IBinaryOperation => true,
+                ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation or IDiscardOperation } => true,
+                IConversionOperation cast => sdk.ExcludesVariant(cast.Type),
+                IIsTypeOperation test => sdk.ExcludesVariant(test.TypeOperand),
+                IIsPatternOperation test => DropsVariant(test.Pattern),
+                ISwitchExpressionOperation choice => choice.Arms.All(arm => DropsVariant(arm.Pattern)),
+                ISwitchOperation choice => choice.Cases.SelectMany(static section => section.Clauses).OfType<IPatternCaseClauseOperation>().All(clause => DropsVariant(clause.Pattern)),
+                _ => false,
+            };
+
+        return [
             new AnalyzerAction.Operation([
                 OperationKind.Conversion, OperationKind.IsType, OperationKind.DeclarationPattern, OperationKind.TypePattern, OperationKind.RecursivePattern,
                 OperationKind.ConstantPattern, OperationKind.RelationalPattern,
-            ], (operation, analysis) => TypeTest(operation) is ({ } value, { } target, var throws) && ExcludesVariant(target)
+            ], (operation, analysis) => TypeTest(operation) is ({ } value, { } target, var throws) && sdk.ExcludesVariant(target)
                 && (value is IPatternOperation pattern ? pattern.InputType : value.Type) is { SpecialType: SpecialType.System_Object } or { TypeKind: TypeKind.Interface }
                 && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                 && flow.ReachingDefinitions(value) is [IInvocationOperation call, ..] origins && origins.All(IsVariant)
@@ -48,30 +77,4 @@ public sealed class VariantCastRule() : CompilationStartAnalyzer(Descriptors.Var
             IPatternOperation test => (test, test.NarrowedType, false),
             _ => default,
         };
-
-    private static IOperation? TestedValue(IOperation condition)
-        => SkipConversions(condition) switch {
-            IIsTypeOperation test when ExcludesVariant(test.TypeOperand) => test.ValueOperand,
-            IIsPatternOperation test when ExcludesVariant(test.Pattern.NarrowedType) => test.Value,
-            _ => null,
-        };
-
-    private static bool ExcludesVariant(ITypeSymbol? target)
-        => target is { IsValueType: true }
-            or { TypeKind: TypeKind.Class or TypeKind.Array or TypeKind.Delegate, SpecialType: not SpecialType.System_Object };
-
-    private static bool IsOnlyTypeTested(IOperation read)
-        => ExplicitParent(read) switch {
-            IVariableInitializerOperation or IBinaryOperation => true,
-            ISimpleAssignmentOperation { Target: ILocalReferenceOperation or IParameterReferenceOperation or IDiscardOperation } => true,
-            IConversionOperation cast => ExcludesVariant(cast.Type),
-            IIsTypeOperation test => ExcludesVariant(test.TypeOperand),
-            IIsPatternOperation test => DropsVariant(test.Pattern),
-            ISwitchExpressionOperation choice => choice.Arms.All(static arm => DropsVariant(arm.Pattern)),
-            ISwitchOperation choice => choice.Cases.SelectMany(static section => section.Clauses).OfType<IPatternCaseClauseOperation>().All(static clause => DropsVariant(clause.Pattern)),
-            _ => false,
-        };
-
-    private static bool DropsVariant(IPatternOperation pattern)
-        => pattern.DescendantsAndSelf().OfType<IPatternOperation>().All(static part => ExcludesVariant(part.NarrowedType) || !AssignedVariables(part).Any());
 }

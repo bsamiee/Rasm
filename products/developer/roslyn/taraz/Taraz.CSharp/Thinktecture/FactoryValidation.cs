@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using System.Globalization;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -15,10 +14,17 @@ namespace Taraz.CSharp.Thinktecture;
 public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors.ThrowingFactory) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         ThinktectureSymbols generated = host.Table(static start => new ThinktectureSymbols(start));
+        if (generated.ValueObjectAttribute is null) return [];
+
         Raisers raisers = host.Table(static start => new Raisers(start));
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        ImmutableArray<ISymbol> sequenceConstructors = host.Members(
+            "O:LanguageExt.Prelude.Seq", "O:LanguageExt.Prelude.List",
+            "O:System.Collections.Immutable.ImmutableArray.Create", "O:System.Collections.Immutable.ImmutableList.Create",
+            "O:System.Linq.Enumerable.Range", "O:System.Linq.Enumerable.Repeat", "O:System.Linq.Enumerable.Empty",
+            "O:System.Array.Empty");
         string Remedy(INamedTypeSymbol owner) => package.Fin is null ? "return the error `Validate` gives" : $"return `Fin<{owner.Name}>` through `Validate`";
-        return generated.ValueObjectAttribute is null ? [] : [
+        return [
             new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.MethodReference, OperationKind.Throw, OperationKind.Conversion], (operation, analysis)
                 => (generated.ValidationHook(analysis.ContainingSymbol), raisers.Factory(operation)) switch {
                     (not null, _) when raisers.Raises(operation) is { } call => [
@@ -27,7 +33,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
                     ],
                     (null, (var call, var owner, var arguments)) when AssociatedMember(EnclosingMember(analysis.ContainingSymbol))
                             is not (IFieldSymbol { IsStatic: true } or IPropertySymbol { IsStatic: true } or IMethodSymbol { MethodKind: MethodKind.StaticConstructor })
-                        && RuntimeValue(operation, arguments, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)) is { } value => [
+                        && RuntimeValue(operation, arguments, host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken), sequenceConstructors) is { } value => [
                         Diagnostic.Create(Descriptors.ThrowingFactory, operation.Syntax.GetLocation(), call, $"runtime value `{value}`", Remedy(owner)),
                     ],
                     _ => [],
@@ -37,17 +43,23 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
 
     // --- [VALUES]
 
-    private static SyntaxNode? RuntimeValue(IOperation operation, IEnumerable<IOperation> arguments, DataFlow flow)
-        => operation is IMethodReferenceOperation
-            ? HasConstantReceiver(operation) ? null : (CallbackReceiver(operation) ?? operation).Syntax
-            : TraverseBreadthFirst(arguments, value => flow.ReachingDefinitions(value).SelectMany(origin => origin == value ? Sources(value) : [origin]))
+    private static SyntaxNode? RuntimeValue(IOperation operation, IEnumerable<IOperation> arguments, DataFlow flow, ImmutableArray<ISymbol> sequenceConstructors)
+        => operation switch {
+            IMethodReferenceOperation when HasConstantInputs(operation, flow, sequenceConstructors) => null,
+            IMethodReferenceOperation when LanguageExtSymbols.DelegateArgument(operation) is { Parent: IInvocationOperation call } argument
+                && Receiver(call) is { } receiver && receiver != argument.Value => receiver.Syntax,
+            IMethodReferenceOperation => operation.Syntax,
+            _ => TraverseBreadthFirst(arguments, value => flow.ReachingDefinitions(value).SelectMany(origin => origin == value ? Sources(value) : [origin]))
                 .OfType<IParameterReferenceOperation>().FirstOrDefault(read => flow.ReachingDefinitions(read).Contains(read)
                     && (FirstAncestor<IAnonymousFunctionOperation>(read, function => IsSame(function.Symbol, read.Parameter.ContainingSymbol)) is not { } callback
-                        || !HasConstantReceiver(callback)))?.Syntax;
+                        || !HasConstantInputs(callback, flow, sequenceConstructors)))?.Syntax,
+        };
 
     private static IEnumerable<IOperation> Sources(IOperation origin)
         => origin switch {
             IAnonymousFunctionOperation or { ConstantValue.HasValue: true } => [],
+            IConditionalOperation { WhenTrue: var whenTrue, WhenFalse: var whenFalse } => new[] { whenTrue, whenFalse }.OfType<IOperation>(),
+            ISwitchExpressionOperation switched => switched.Arms.Select(static arm => arm.Value),
             IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out, Parent: { } call } => call.ChildOperations.Where(operand => operand != origin),
             IForEachLoopOperation loop => [loop.Collection],
             IVariableDeclaratorOperation { Parent: IForEachLoopOperation loop } => [loop.Collection],
@@ -58,12 +70,25 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
             _ => origin.ChildOperations,
         };
 
-    private static bool HasConstantReceiver(IOperation callback)
-        => CallbackReceiver(callback) is { } receiver && receiver.DescendantsAndSelf().All(static operand => operand.ConstantValue.HasValue || operand.ChildOperations.Any());
+    private static bool HasConstantInputs(IOperation callback, DataFlow flow, ImmutableArray<ISymbol> sequenceConstructors)
+        => LanguageExtSymbols.DelegateArgument(callback) is { Parent: IInvocationOperation call } argument
+        && call.Arguments.Where(other => other != argument).Select(static other => other.Value).Prepend(call.Instance).OfType<IOperation>().ToImmutableArray()
+            is { IsEmpty: false } inputs
+        && inputs.All(input => flow.ReachingDefinitions(input).All(origin => IsConstantSequence(origin, sequenceConstructors)));
 
-    private static IOperation? CallbackReceiver(IOperation callback)
-        => LanguageExtSymbols.DelegateArgument(callback) is { Parent: IInvocationOperation call } argument && Receiver(call) is { } receiver && receiver != argument.Value
-            ? receiver : null;
+    private static bool IsConstantSequence(IOperation operation, ImmutableArray<ISymbol> sequenceConstructors)
+        => SkipConversions(operation) switch {
+            { ConstantValue.HasValue: true } => true,
+            ICollectionExpressionOperation collection => collection.Elements.All(element => IsConstantSequence(element, sequenceConstructors)),
+            IArrayCreationOperation { Initializer: { } initializer } => initializer.ElementValues.All(element => IsConstantSequence(element, sequenceConstructors)),
+            IArrayCreationOperation { Initializer: null, DimensionSizes: [{ ConstantValue.Value: 0 }] } => true,
+            IArrayInitializerOperation initializer => initializer.ElementValues.All(element => IsConstantSequence(element, sequenceConstructors)),
+            ISpreadOperation spread => IsConstantSequence(spread.Operand, sequenceConstructors),
+            ITupleOperation tuple => tuple.Elements.All(element => IsConstantSequence(element, sequenceConstructors)),
+            IInvocationOperation call when IsOneOf(call.TargetMethod, sequenceConstructors)
+                => call.Arguments.All(argument => IsConstantSequence(argument.Value, sequenceConstructors)),
+            _ => false,
+        };
 
     // --- [TABLES]
 
@@ -78,7 +103,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
             "O:System.ArgumentOutOfRangeException.ThrowIfNotEqual", "O:System.ArgumentOutOfRangeException.ThrowIfGreaterThan",
             "O:System.ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual", "O:System.ArgumentOutOfRangeException.ThrowIfLessThan",
             "O:System.ArgumentOutOfRangeException.ThrowIfLessThanOrEqual", "O:System.ObjectDisposedException.ThrowIf",
-            "O:System.Char.Parse", "O:System.DateTime.ParseExact", "O:System.DateTimeOffset.ParseExact", "O:System.DateOnly.ParseExact",
+            "O:System.Char.Parse", "O:System.Enum.Parse", "O:System.DateTime.ParseExact", "O:System.DateTimeOffset.ParseExact", "O:System.DateOnly.ParseExact",
             "O:System.TimeOnly.ParseExact", "O:System.TimeSpan.ParseExact", "O:System.Guid.ParseExact");
         private readonly ImmutableArray<ISymbol> _parseContracts = host.Members(
             "M:System.IParsable`1.Parse(System.String,System.IFormatProvider)", "M:System.ISpanParsable`1.Parse(System.ReadOnlySpan{System.Char},System.IFormatProvider)");
@@ -119,7 +144,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
 
         private bool IsValidated(INamedTypeSymbol owner)
             => _validations.GetOrAdd(owner.OriginalDefinition, type => IsInSource(type)
-                ? GetMethods(type, ThinktectureSymbols.ValidationHookName).Any(hook => _generated.ValidationHook(hook.PartialImplementationPart ?? hook) is not null)
+                ? GetMethods(type, ThinktectureSymbols.ValidationHookName).Any(hook => hook.PartialImplementationPart is { } implementation && _generated.ValidationHook(implementation) is not null)
                 : FindAttribute(type.ContainingAssembly, _referenceAssembly) is not null
                     || (type.GetDocumentationCommentId() is { } id && DocumentationCommentId.GetSymbolsForDeclarationId(id, host.AllMetadata).OfType<INamedTypeSymbol>()
                         .Any(imported => imported.ContainingAssembly.Identity.Equals(type.ContainingAssembly.Identity)
@@ -129,30 +154,59 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.OneSidedBound) {
+    private static readonly ImmutableArray<double> s_infinities = [double.NegativeInfinity, double.PositiveInfinity];
+
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         ThinktectureSymbols generated = host.Table(static start => new ThinktectureSymbols(start));
+        if (generated.ValueObjectAttribute is null) return [];
+
         FloatingPoint floating = host.Table(static start => new FloatingPoint(start));
-        return generated.ValueObjectAttribute is null ? [] : [
-            new AnalyzerAction.OperationBlock(block => generated.ValidationHook(block.OwningSymbol) is not { Parameters: [var error, .. var inputs] } ? [] :
-                from input in inputs
-                where input.Type.AllInterfaces.Any(contract => IsSame(contract, floating.Contract))
-                let references = block.OperationBlocks.SelectMany(body => References(body, input)).ToImmutableArray()
-                where references.Any(IsCompared) && !references.Any(IsWrite)
-                let flags = block.OperationBlocks.SelectMany(static body => body.DescendantsAndSelf()).Where(static read => read.Type?.SpecialType is SpecialType.System_Boolean)
-                    .GroupBy(Variable, SymbolEqualityComparer.Default).Where(static reads => reads.Key is not null && reads.Skip(1).Any() && !reads.Any(IsWrite))
-                    .Select(static reads => reads.Key).ToImmutableArray()
-                where new[] { double.NegativeInfinity, double.PositiveInfinity }.Any(infinity => block.OperationBlocks
-                    .Any(body => new Evaluation(error, input, infinity, floating).Accepts(body, flags, block.CancellationToken)))
-                select Diagnostic.Create(Descriptors.OneSidedBound, input.Locations.FirstOrDefault(), input.Name, input.Type.ToDisplayString(s_displayFormat))),
-        ];
+        return floating.Contract is null
+            ? []
+            : [
+                new AnalyzerAction.OperationBlock(block => {
+                    if (generated.ValidationHook(block.OwningSymbol) is not { Parameters: [var error, .. var inputs] }) return [];
+
+                    ImmutableArray<IOperation> operations = [.. block.OperationBlocks.SelectMany(static body => body.DescendantsAndSelf())];
+                    ImmutableHashSet<ISymbol> mutated = [with(SymbolEqualityComparer.Default), .. operations.Where(IsWrite).Select(Variable).OfType<ISymbol>()];
+                    ImmutableArray<ISymbol> flags = [
+                        .. operations.Where(static read => read.Type?.SpecialType is SpecialType.System_Boolean)
+                            .GroupBy(Variable, SymbolEqualityComparer.Default)
+                            .Where(reads => reads.Key is { } variable && reads.Skip(1).Any() && !mutated.Contains(variable))
+                            .Select(static reads => reads.Key!),
+                    ];
+                    return from input in inputs
+                           where (IsSame(input.Type, floating.Contract) || input.Type.AllInterfaces.Any(contract => IsSame(contract, floating.Contract)))
+                               && !mutated.Contains(input)
+                               && operations.Any(read => IsSame(Variable(read), input) && IsCompared(read))
+                               && s_infinities.Any(infinity => block.OperationBlocks
+                                   .Any(body => new Evaluation(error, input, infinity, floating, mutated).Accepts(body, flags, block.CancellationToken)))
+                           select Diagnostic.Create(Descriptors.OneSidedBound, input.Locations.FirstOrDefault(), input.Name, input.Type.ToDisplayString(s_displayFormat));
+                }),
+            ];
     }
 
     private static bool IsCompared(IOperation read)
         => ExplicitParent(read) switch {
             null => false,
+            ITupleOperation tuple when tuple.Elements.Select(SkipConversions).TakeWhile(element => element != read).Count() is var index && index < tuple.Elements.Length
+                => ExplicitParent(tuple) switch {
+                    IIsPatternOperation { Pattern: var pattern } => HasRelationalAt(pattern, index),
+                    ISwitchExpressionOperation { Arms: var arms } => arms.Any(arm => HasRelationalAt(arm.Pattern, index)),
+                    _ => false,
+                },
             IIsPatternOperation { Pattern: var pattern } => pattern.DescendantsAndSelf().Any(Numeric.IsRelational),
             ISwitchExpressionOperation { Arms: var arms } => arms.Any(static arm => arm.Pattern.DescendantsAndSelf().Any(Numeric.IsRelational)),
             var comparison => Numeric.IsRelational(comparison),
+        };
+
+    private static bool HasRelationalAt(IPatternOperation pattern, int index)
+        => pattern switch {
+            IRecursivePatternOperation { DeconstructionSubpatterns: var parts } when index < parts.Length
+                => parts[index].DescendantsAndSelf().Any(Numeric.IsRelational),
+            IBinaryPatternOperation binary => HasRelationalAt(binary.LeftPattern, index) || HasRelationalAt(binary.RightPattern, index),
+            INegatedPatternOperation negated => HasRelationalAt(negated.Pattern, index),
+            _ => false,
         };
 
     // --- [TABLES]
@@ -160,10 +214,13 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
     private sealed class FloatingPoint(CompilationStart host) {
         internal INamedTypeSymbol? Contract { get; } = host.Type("T:System.Numerics.IFloatingPointIeee754`1");
 
+        internal ImmutableArray<ISymbol> AbsMethods { get; } = host.Members("M:System.Numerics.INumberBase`1.Abs(`0)", "O:System.Math.Abs", "O:System.MathF.Abs");
+
         internal ImmutableArray<(ISymbol Method, Func<double, bool> Test)> Tests { get; } = [
             .. from row in new (string Id, Func<double, bool> Test)[] {
                    ("M:System.Numerics.INumberBase`1.IsFinite(`0)", static value => !double.IsInfinity(value) && !double.IsNaN(value)),
                    ("M:System.Numerics.INumberBase`1.IsNormal(`0)", static value => !double.IsInfinity(value) && !double.IsNaN(value) && value is not 0d),
+                   ("M:System.Numerics.INumberBase`1.IsSubnormal(`0)", static value => ((BitConverter.DoubleToInt64Bits(value) >> 52) & 0x7FFL) is 0L && value is not 0d),
                    ("M:System.Numerics.INumberBase`1.IsNaN(`0)", double.IsNaN),
                    ("M:System.Numerics.INumberBase`1.IsInfinity(`0)", double.IsInfinity),
                    ("M:System.Numerics.INumberBase`1.IsPositiveInfinity(`0)", double.IsPositiveInfinity),
@@ -176,45 +233,56 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
 
     // --- [MODELS]
 
-    private sealed record Evaluation(IParameterSymbol Error, IParameterSymbol Input, double Infinity, FloatingPoint Floating) {
+    private sealed record Evaluation(IParameterSymbol Error, IParameterSymbol Input, double Infinity, FloatingPoint Floating, ImmutableHashSet<ISymbol> Mutated) {
         private ImmutableDictionary<ISymbol, bool> Flags { get; init; } = ImmutableDictionary.Create<ISymbol, bool>(SymbolEqualityComparer.Default);
         private ImmutableDictionary<ISymbol, double> Numbers { get; init; } = ImmutableDictionary.Create<ISymbol, double>(SymbolEqualityComparer.Default).Add(Input, Infinity);
 
         internal bool Accepts(IOperation body, ImmutableArray<ISymbol> flags, CancellationToken token) {
             token.ThrowIfCancellationRequested();
-            return Paths(body, (Accepted: true, Returned: false)).Any(static path => path.Accepted is true)
+            return Paths(body, (Accepted: true, Returned: false)).Any(static path => path.Accepted)
                 && (flags is not [var flag, .. var rest] || (this with { Flags = Flags.Add(flag, value: true) }).Accepts(body, rest, token)
                     || (this with { Flags = Flags.Add(flag, value: false) }).Accepts(body, rest, token));
         }
 
         // --- [PATHS]
 
-        private IEnumerable<(bool? Accepted, bool Returned)> Paths(IOperation? operation, (bool? Accepted, bool Returned) path)
+        private IEnumerable<(bool Accepted, bool Returned)> Paths(IOperation? operation, (bool Accepted, bool Returned) path)
             => (operation, path.Returned) switch {
                 (null or IAnonymousFunctionOperation or ILocalFunctionOperation, _) or (_, true) => [path],
                 (IMethodBodyBaseOperation { BlockBody: { } body }, _) => Paths(body, path),
                 (IMethodBodyBaseOperation { ExpressionBody: { } body }, _) => Paths(body, path),
-                (IBlockOperation body, _) => body.Operations.Aggregate(ImmutableArray.Create(path), (paths, step) => [.. paths.SelectMany(prior => Paths(step, prior)).Distinct()]),
+                (IBlockOperation body, _) => body.Operations.Aggregate(
+                    (State: this, States: ImmutableArray.Create(path)),
+                    static (current, step) => step is IVariableDeclarationGroupOperation declarations && !declarations.DescendantsAndSelf().Any(current.State.AffectsControl)
+                        ? (current.State with {
+                            Flags = current.State.Flags.SetItems(
+                                from declaration in declarations.Declarations
+                                from declarator in declaration.Declarators
+                                where declarator.Symbol.Type.SpecialType is SpecialType.System_Boolean && !current.State.Mutated.Contains(declarator.Symbol)
+                                let evaluated = declarator.Initializer is { Value: var initial } ? current.State.Condition(initial) : null
+                                where evaluated is not null
+                                select new KeyValuePair<ISymbol, bool>(declarator.Symbol, evaluated.Value)),
+                        }, current.States)
+                        : (current.State, [.. current.States.SelectMany(prior => current.State.Paths(step, prior)).Distinct()])).States,
                 (IExpressionStatementOperation statement, _) => Paths(statement.Operation, path),
                 (IConditionalOperation { Type: null } branch, _) => Branches(branch).SelectMany(step => Paths(step, path)),
                 (ISimpleAssignmentOperation { Target: var target, Value: var value }, _) when IsError(target) => Acceptances(value).Select(static accepted => (accepted, false)),
                 (IReturnOperation, _) => [(path.Accepted, true)],
                 (IThrowOperation, _) => [],
-                (not null, _) when operation.DescendantsAndSelf().Any(step => step is IReturnOperation or IThrowOperation || (IsError(step) && IsWrite(step))) => [(null, false)],
+                (not null, _) when operation.DescendantsAndSelf().Any(AffectsControl) => [(false, false)],
                 _ => [path],
             };
 
-        private IEnumerable<bool?> Acceptances(IOperation error)
+        private IEnumerable<bool> Acceptances(IOperation error)
             => SkipConversions(error) switch {
                 IConditionalOperation branch => Branches(branch).OfType<IOperation>().SelectMany(Acceptances),
-                ISwitchExpressionOperation { Value: var subject, Arms: var arms } => arms.Aggregate((Results: Enumerable.Empty<bool?>(), IsOpen: true), (reached, arm) =>
+                ISwitchExpressionOperation { Value: var subject, Arms: var arms } => arms.Aggregate((Results: Enumerable.Empty<bool>(), IsOpen: true), (reached, arm) =>
                     reached.IsOpen && (Matches(subject, arm.Pattern) & (arm.Guard is null ? true : Condition(arm.Guard))) is var match && match is not false
                         ? (reached.Results.Concat(Acceptances(arm.Value)), match is null)
                         : reached).Results,
                 IDefaultValueOperation or { ConstantValue: { HasValue: true, Value: null } } => [true],
-                IObjectCreationOperation => [false],
                 IThrowOperation => [],
-                _ => [null],
+                _ => [false],
             };
 
         private IEnumerable<IOperation?> Branches(IConditionalOperation branch)
@@ -223,6 +291,8 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
                 false => [branch.WhenFalse],
                 null => [branch.WhenTrue, branch.WhenFalse],
             };
+
+        private bool AffectsControl(IOperation step) => step is IReturnOperation or IThrowOperation || (IsError(step) && IsWrite(step));
 
         private bool IsError(IOperation operation) => IsSame(Variable(SkipConversions(operation)), Error);
 
@@ -245,13 +315,33 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
             };
 
         private bool? Matches(IOperation subject, IPatternOperation pattern)
-            => subject.Type?.SpecialType is SpecialType.System_Boolean
-                ? Numeric.Pattern(pattern, ToNumber(Condition(subject)), static constant => ToNumber(constant.ConstantValue.Value as bool?))
-                : Numeric.Pattern(pattern, Number(subject), Numeric.Constant);
+            => (SkipConversions(subject), pattern) switch {
+                (ITupleOperation { Elements: var elements }, IRecursivePatternOperation { DeconstructionSubpatterns: var parts, PropertySubpatterns.IsEmpty: true })
+                    when elements.Length == parts.Length
+                    => elements.Zip(parts, Matches).Aggregate((bool?)true, static (all, part) => all & part),
+                (_, IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both) => Matches(subject, both.LeftPattern) & Matches(subject, both.RightPattern),
+                (_, IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either) => Matches(subject, either.LeftPattern) | Matches(subject, either.RightPattern),
+                (_, INegatedPatternOperation negated) => !Matches(subject, negated.Pattern),
+                ( { Type.SpecialType: SpecialType.System_Boolean }, _)
+                    => Numeric.Pattern(pattern, ToNumber(Condition(subject)), static constant => ToNumber(constant.ConstantValue.Value as bool?)),
+                _ => Numeric.Pattern(pattern, Number(subject), Numeric.Constant),
+            };
 
-        private static double? ToNumber(bool? truth) => truth is { } value ? Convert.ToDouble(value, CultureInfo.InvariantCulture) : null;
+        private static double? ToNumber(bool? truth)
+            => truth switch {
+                true => 1d,
+                false => 0d,
+                null => null,
+            };
 
-        private double? Number(IOperation operation) => Variable(SkipConversions(operation)) is { } variable && Numbers.TryGetValue(variable, out double number) ? number : Numeric.Constant(operation);
+        private double? Number(IOperation operation)
+            => SkipConversions(operation) switch {
+                var read when Variable(read) is { } variable && Numbers.TryGetValue(variable, out double number) => number,
+                IUnaryOperation { OperatorKind: UnaryOperatorKind.Minus, OperatorMethod: null, Operand: var operand } => -Number(operand),
+                IInvocationOperation { Arguments: [{ Value: var argument }], TargetMethod: var method }
+                    when OverridesOrImplements(method, contract => IsOneOf(contract, Floating.AbsMethods)) && Number(argument) is { } magnitude => Math.Abs(magnitude),
+                var other => Numeric.Constant(other),
+            };
 
         // --- [CONJUNCTIONS]
 

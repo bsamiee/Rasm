@@ -40,14 +40,16 @@ internal abstract class RegistrationAnalyzer(OperationKind memberKind) : ScopeAn
 
     protected sealed override IEnumerable<RegistrationFact> Facts(IOperation operation, OperationAnalysisContext analysis)
         => operation switch {
-            IInvocationOperation { TargetMethod: var method } call => [
-                .. Registrations(call, analysis),
-                .. from row in Iterate(method.ContainingType, static type => type.ContainingType)
-                       .SelectMany(static type => type.TypeParameters.Zip(type.TypeArguments, static (parameter, argument) => (Parameter: parameter, Argument: argument)))
-                       .Concat(method.TypeParameters.Zip(method.TypeArguments, static (parameter, argument) => (Parameter: parameter, Argument: argument)))
-                   where row.Argument is INamedTypeSymbol { IsGenericType: true } && IsInSource(row.Argument)
-                   select new RegistrationFact.Value(row.Parameter, row.Argument),
-            ],
+            IInvocationOperation { TargetMethod: var method } call => memberKind is OperationKind.TypeOf && (method.IsGenericMethod || method.ContainingType.IsGenericType)
+                ? [
+                    .. Registrations(call, analysis),
+                    .. from row in Iterate(method.ContainingType, static type => type.ContainingType)
+                           .SelectMany(static type => type.TypeParameters.Zip(type.TypeArguments, static (parameter, argument) => (Parameter: parameter, Argument: argument)))
+                           .Concat(method.TypeParameters.Zip(method.TypeArguments, static (parameter, argument) => (Parameter: parameter, Argument: argument)))
+                       where row.Argument is INamedTypeSymbol { IsGenericType: true } && IsInSource(row.Argument)
+                       select new RegistrationFact.Value(row.Parameter, row.Argument),
+                ]
+                : Registrations(call, analysis),
             _ when ReferencedMember(operation) is
                     (INamedTypeSymbol { IsGenericType: true, IsUnboundGenericType: false } or IMethodSymbol { ContainingType.IsGenericType: true }) and var member
                 && Destination(operation, analysis.ContainingSymbol) is { } source => [new RegistrationFact.Value(source, member)],
@@ -70,17 +72,20 @@ internal abstract class RegistrationAnalyzer(OperationKind memberKind) : ScopeAn
         };
 
     private static ISymbol? Destination(IOperation value, ISymbol container)
-        => Iterate(value.Parent, static ancestor => ancestor.Parent).TakeWhile(static ancestor => ancestor is not IBlockOperation).Select(ancestor => ancestor switch {
-            IReturnOperation => CallGraph.EnclosingFunction(ancestor) switch {
-                IAnonymousFunctionOperation function => function.Symbol,
-                ILocalFunctionOperation function => function.Symbol,
-                _ => AssociatedMember(container),
-            },
-            IArgumentOperation { Parameter: { } parameter } when IsInSource(parameter) => parameter,
-            IFieldInitializerOperation { InitializedFields: [var field, ..] } => field,
-            IPropertyInitializerOperation { InitializedProperties: [var property, ..] } => property,
-            IVariableDeclaratorOperation declarator => declarator.Symbol,
-            ISimpleAssignmentOperation { Target: var target } => TargetSymbol(target) ?? Variable(target),
-            _ => null,
-        }).FirstOrDefault(static symbol => symbol is not null);
+        => (from ancestor in Iterate(value.Parent, static ancestor => ancestor.Parent).TakeWhile(static ancestor => ancestor is not IBlockOperation)
+            let target = ancestor switch {
+                IReturnOperation => CallGraph.EnclosingFunction(ancestor) switch {
+                    IAnonymousFunctionOperation function => function.Symbol,
+                    ILocalFunctionOperation function => function.Symbol,
+                    _ => AssociatedMember(container),
+                },
+                IArgumentOperation { Parameter: { } parameter } when IsInSource(parameter) => parameter,
+                IFieldInitializerOperation { InitializedFields: [var field, ..] } => field,
+                IPropertyInitializerOperation { InitializedProperties: [var property, ..] } => property,
+                IVariableDeclaratorOperation declarator => declarator.Symbol,
+                ISimpleAssignmentOperation { Target: var assigned } => TargetSymbol(assigned) ?? Variable(assigned),
+                _ => null,
+            }
+            where target is not null
+            select target).FirstOrDefault();
 }

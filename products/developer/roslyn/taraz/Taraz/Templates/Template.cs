@@ -1,8 +1,13 @@
+#nullable enable
 namespace Taraz.Templates;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly record struct Template(Delegate Replacement, params Delegate[] Patterns);
+internal readonly struct Template(Delegate replacement, params Delegate[] patterns) {
+    public Delegate Replacement { get; } = replacement;
+
+    public Delegate[] Patterns { get; } = patterns;
+}
 
 [AttributeUsage(AttributeTargets.Method)]
 internal sealed class RuleAttribute(string id) : Attribute {

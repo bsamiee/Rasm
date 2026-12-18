@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -92,6 +93,7 @@ public sealed class DroppedStructEditRule() : CompilationStartAnalyzer(Descripto
         => instance switch {
             IPropertyReferenceOperation { Property.ReturnsByRef: false } => true,
             IInvocationOperation { TargetMethod.ReturnsByRef: false } => true,
+            IObjectCreationOperation or IDefaultValueOperation => true,
             IConversionOperation { Operand.Type.IsReferenceType: true } => true,
             IFieldReferenceOperation { Field: { IsReadOnly: true } field, Instance: var owner }
                 => !(IsSame(writer?.ContainingType, field.ContainingType) && (field.IsStatic
@@ -108,13 +110,15 @@ public sealed class DroppedStructEditRule() : CompilationStartAnalyzer(Descripto
     private sealed class ReceiverEdits(CompilationStart host) {
         private readonly ImmutableArray<ISymbol> _declaredEdits = host.Members(MemberRole.ReceiverEdit);
         private readonly INamedTypeSymbol? _span = host.Type(typeof(Span<>));
+        private readonly ConcurrentDictionary<IMethodSymbol, bool> _isEdit = new(SymbolEqualityComparer.Default);
 
         internal bool IsEdit(IMethodSymbol method, CancellationToken token)
-            => !HasPointer(method.ContainingType) && TraverseBreadthFirst<IMethodSymbol>([method], caller => Receivers(caller, token).Select(static receiver
+            => _isEdit.GetOrAdd(method, candidate => !HasPointer(candidate.ContainingType)
+                && TraverseBreadthFirst<IMethodSymbol>([candidate], caller => Receivers(caller, token).Select(static receiver
                     => receiver is { Type.IsValueType: true, Parent: IInvocationOperation { TargetMethod: { IsReadOnly: false } target, Instance: var instance } } && instance == receiver
                         ? target.OriginalDefinition : null).OfType<IMethodSymbol>(), SymbolEqualityComparer.Default)
                 .Any(target => IsOneOf(target, _declaredEdits) || IsEditBySignature(target)
-                    || Receivers(target, token).Any(static receiver => IsWrite(receiver) && receiver is not IPropertyReferenceOperation { Property.SetMethod.IsReadOnly: true }));
+                    || Receivers(target, token).Any(static receiver => IsWrite(receiver) && receiver is not IPropertyReferenceOperation { Property.SetMethod.IsReadOnly: true })));
 
         private bool IsEditBySignature(IMethodSymbol method)
             => method is {
@@ -153,9 +157,9 @@ public sealed class UntestedResultRule() : UntestedResultAnalyzer(Descriptors.Un
                     "P:AppKit.NSScreen.MainScreen", "O:AppKit.NSColor.UsingColorSpace",
                     "P:Metal.IMTLCommandBuffer.BlitCommandEncoder", "P:Metal.IMTLCommandBuffer.ComputeCommandEncoder", "O:Metal.IMTLCommandBuffer.CreateRenderCommandEncoder",
                     "O:Metal.IMTLCommandBuffer.CreateComputeCommandEncoder", "O:Metal.IMTLCommandBuffer.CreateBlitCommandEncoder",
-                    "O:Metal.IMTLCommandBuffer.CreateResourceStateCommandEncoder", "M:Metal.IMTLCommandBuffer.CreateAccelerationStructureCommandEncoder",
+                    "O:Metal.IMTLCommandBuffer.CreateResourceStateCommandEncoder", "O:Metal.IMTLCommandBuffer.CreateAccelerationStructureCommandEncoder",
                     "M:Metal.IMTLDevice.CreateFence",
-                    "O:SkiaSharp.SKSurface.Create", "M:SkiaSharp.SKSurface.Snapshot(SkiaSharp.SKRectI)", "O:SkiaSharp.SKImage.FromPixelCopy", "O:SkiaSharp.SKTypeface.OpenStream"),
+                    "O:SkiaSharp.SKSurface.Create", "O:SkiaSharp.SKSurface.Snapshot", "O:SkiaSharp.SKImage.FromPixelCopy", "O:SkiaSharp.SKTypeface.OpenStream"),
                 [null], host.Members("O:SkiaSharp.HarfBuzz.BlobExtensions.ToHarfBuzzBlob")),
             new(
                 host.Members(
@@ -193,7 +197,8 @@ public sealed class AllocatedTypeCastRule() : CompilationStartAnalyzer(Descripto
             IConversionOperation { OperatorMethod: null, Type: { } target } => [target],
             IIsTypeOperation { TypeOperand: var target } => [target],
             IIsPatternOperation { Pattern: var pattern } => MatchedTypes(pattern),
-            ISwitchExpressionOperation { Value: var subject, Arms: var arms } when SkipConversions(subject) == value => arms.SelectMany(static arm => MatchedTypes(arm.Pattern)),
+            { } choice when SwitchArms(choice) is (var subject, var arms) && SkipConversions(subject) == value
+                => arms.Select(static arm => arm.Test).OfType<IPatternOperation>().SelectMany(MatchedTypes),
             _ => [],
         }).OfType<ITypeSymbol>();
 

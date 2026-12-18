@@ -6,6 +6,8 @@
 
     <PropertyGroup Label="Package Files">
         <IsPackable>true</IsPackable>
+        <DevelopmentDependency>true</DevelopmentDependency>
+        <IncludeBuildOutput>false</IncludeBuildOutput>
     </PropertyGroup>
 
     <PropertyGroup Label="Templates">

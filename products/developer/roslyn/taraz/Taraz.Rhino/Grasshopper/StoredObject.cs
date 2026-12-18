@@ -84,6 +84,8 @@ public sealed class CollapsedTreeRule() : CompilationStartAnalyzer(Descriptors.C
             "P:Grasshopper2.Parameters.IParameter.PersistentDataWeak", "P:Grasshopper2.Parameters.AbstractParameter.PersistentDataWeak",
             "P:Grasshopper2.Parameters.Parameter.PersistentDataWeak", "P:Grasshopper2.Parameters.Parameter`1.PersistentDataWeak",
             "P:Grasshopper2.Parameters.IParameter`1.PersistentData", "P:Grasshopper2.Parameters.Parameter`1.PersistentData");
+        if (persistentData.IsEmpty) return [];
+
         ImmutableArray<ISymbol> singlePathTrees = host.Members(
             "M:Grasshopper2.Data.Garden.TreeFromPears``1(System.Collections.Generic.IEnumerable{Grasshopper2.Data.Pear{``0}})",
             "M:Grasshopper2.Data.Garden.TreeFromList``1(System.Collections.Generic.IEnumerable{``0}," +

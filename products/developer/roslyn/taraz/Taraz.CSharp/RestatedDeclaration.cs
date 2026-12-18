@@ -139,6 +139,7 @@ public sealed class ValueFactoryOverloadRule() : CompilationStartAnalyzer(Descri
         => left.NullableAnnotation == right.NullableAnnotation && (left, right) switch {
             (ITypeParameterSymbol first, ITypeParameterSymbol second) => IsSameSlot(first, second),
             (IArrayTypeSymbol first, IArrayTypeSymbol second) => first.Rank == second.Rank && IsSameInSlots(first.ElementType, second.ElementType),
+            (IPointerTypeSymbol first, IPointerTypeSymbol second) => IsSameInSlots(first.PointedAtType, second.PointedAtType),
             (INamedTypeSymbol first, INamedTypeSymbol second) when IsSame(first, second)
                 => (first.ContainingType is null || (second.ContainingType is { } owner && IsSameInSlots(first.ContainingType, owner)))
                 && first.TypeArguments.Zip(second.TypeArguments, IsSameInSlots).All(static same => same),
@@ -174,6 +175,8 @@ public sealed class FuncEquivalentDelegateRule() : CompilationStartAnalyzer(Desc
 
         protected override IEnumerable<Diagnostic> Find(ImmutableArray<ITypeSymbol> facts, CompilationAnalysisContext end) {
             ImmutableArray<INamedTypeSymbol> types = [.. CallGraph.Types(end.Compilation.Assembly.GlobalNamespace)];
+            if (types.All(static type => type.TypeKind is not TypeKind.Delegate)) return [];
+
             ImmutableHashSet<ISymbol> marshaled = [
                 with(DeclarationComparer.s_shared),
                 .. TraverseBreadthFirst<ITypeSymbol>(
@@ -187,7 +190,9 @@ public sealed class FuncEquivalentDelegateRule() : CompilationStartAnalyzer(Desc
                         IArrayTypeSymbol array => [array.ElementType],
                         IPointerTypeSymbol pointer => [pointer.PointedAtType],
                         INamedTypeSymbol { DelegateInvokeMethod: { } invoke } => SignatureTypes(invoke),
-                        INamedTypeSymbol when IsInSource(part) => part.GetMembers().OfType<IFieldSymbol>().Where(static field => !field.IsStatic).Select(static field => field.Type),
+                        INamedTypeSymbol when IsInSource(part)
+                            => BaseTypesAndSelf(part).Where(IsInSource).SelectMany(static type => type.GetMembers().OfType<IFieldSymbol>())
+                                .Where(static field => !field.IsStatic).Select(static field => field.Type),
                         _ => [],
                     },
                     SymbolEqualityComparer.Default),
@@ -273,7 +278,7 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
         // --- [MAPPINGS]
 
         internal (IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? SwitchMapping(ISwitchExpressionOperation choice, OperationAnalysisContext analysis)
-            => choice.Arms.Where(static arm => !(arm is { Guard: null, Pattern: IDiscardPatternOperation, Value: var fallback } && SkipConversions(fallback) is IThrowOperation))
+            => choice.Arms.Where(static arm => !(MatchesEverything(arm.Pattern, arm.Guard) && SkipConversions(arm.Value) is IThrowOperation))
                 .ToImmutableArray() switch {
                     { Length: < 2 } => null,
                     var arms when arms.Select(SameNamePair).ToImmutableArray() is [(var source, var target), ..] pairs
@@ -288,7 +293,8 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
 
         internal (IOperation Site, ITypeSymbol Source, ITypeSymbol Target)? ParseMapping(IOperation operation, OperationAnalysisContext analysis)
             => operation is IInvocationOperation parse && EnumArgument(parse) is { TypeKind: TypeKind.Enum } target
-            && parse.Arguments.Select(argument => NamedEnum(argument.Value, analysis)).OfType<ITypeSymbol>().FirstOrDefault() is { } source
+            && parse.Arguments.Where(static argument => argument.Parameter is { RefKind: RefKind.None, Type: { SpecialType: SpecialType.System_String } or { IsRefLikeType: true } })
+                .Select(argument => NamedEnum(argument.Value, analysis)).OfType<ITypeSymbol>().FirstOrDefault() is { } source
                 ? (parse, source, target)
                 : null;
 
@@ -318,12 +324,14 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
         // --- [NAMES]
 
         private ITypeSymbol? NamedEnum(IOperation value, OperationAnalysisContext analysis)
-            => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken)
-                .ReachingDefinitions(value, definition => SkipConversions(definition) is IInvocationOperation call && IsOneOf(call.TargetMethod, _transforms) && HasNoArguments(call)
-                    ? Receiver(call) : null)
-                .Select(EnumOfName).Distinct<ITypeSymbol?>(SymbolEqualityComparer.Default).ToImmutableArray() is [{ } type]
-                ? type
-                : null;
+            => EnumOfName(value) is { } direct ? direct
+                : SkipConversions(value) is ILiteralOperation ? null
+                : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+                    .ReachingDefinitions(value, definition => SkipConversions(definition) is IInvocationOperation call && IsOneOf(call.TargetMethod, _transforms) && HasNoArguments(call)
+                        ? Receiver(call) : null)
+                    .Select(EnumOfName).Distinct<ITypeSymbol?>(SymbolEqualityComparer.Default).ToImmutableArray() is [{ } type]
+                    ? type
+                    : null;
 
         private ITypeSymbol? EnumOfName(IOperation value)
             => SkipConversions(value) switch {
@@ -331,9 +339,11 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
                 IInvocationOperation call when IsOneOf(call.TargetMethod, _getNames) => EnumArgument(call),
                 IInvocationOperation { Instance: { } receiver, Arguments: [] or [{ Value.ConstantValue: { HasValue: true, Value: "G" or "g" or "F" or "f" } }] } call
                     when IsOneOf(call.TargetMethod, _toStrings) => EnumType(receiver),
-                IInvocationOperation { Arguments: [{ Value: var argument }] } call when IsOneOf(call.TargetMethod, _conversions) => EnumType(argument),
-                IInvocationOperation { Arguments.Length: 2 } call when IsOneOf(call.TargetMethod, _formats)
-                    && Argument(call, 0)?.ConstantValue is { HasValue: true, Value: "{0}" or "{0:G}" or "{0:g}" or "{0:F}" or "{0:f}" } && Argument(call, 1) is { } argument
+                IInvocationOperation { Arguments.Length: 1 or 2 } call when IsOneOf(call.TargetMethod, _conversions) && Argument(call, 0) is { } argument => EnumType(argument),
+                IInvocationOperation { Arguments.Length: 2 or 3 } call when IsOneOf(call.TargetMethod, _formats)
+                    && (call.Arguments.Length is 2 ? (Argument(call, 0), Argument(call, 1))
+                        : call.TargetMethod.Parameters is [{ Type.SpecialType: not SpecialType.System_String }, ..] ? (Argument(call, 1), Argument(call, 2)) : default)
+                        is ( { ConstantValue: { HasValue: true, Value: "{0}" or "{0:G}" or "{0:g}" or "{0:F}" or "{0:f}" } }, { } argument)
                     => EnumType(argument),
                 IInterpolatedStringOperation {
                     Parts: [IInterpolationOperation { Expression: var expression, FormatString: null or { ConstantValue: { HasValue: true, Value: "G" or "g" or "F" or "f" } } }],
@@ -385,7 +395,8 @@ public sealed class ShadowedNameRule() : CompilationStartAnalyzer(Descriptors.Sh
         => model.GetSymbolInfo(name, token).Symbol is { } target && !IsInSource(target)
         && (qualifier is null ? target : model.GetSymbolInfo(qualifier, token).Symbol) is INamespaceOrTypeSymbol owner
         && (qualifier is null || (target is not INamespaceSymbol
-            && (owner is INamespaceSymbol || model.GetImportScopes(use.SpanStart, token).Any(scope => scope.Imports.Any(import => IsSame(import.NamespaceOrType, owner))))))
+            && (model.GetImportScopes(use.SpanStart, token).Any(scope => scope.Imports.Any(import => IsSame(import.NamespaceOrType, owner)))
+                || (owner is INamespaceSymbol && ContainingSymbols(model.GetEnclosingSymbol(use.SpanStart, token)).Any(container => IsSame(container, owner))))))
         && Iterate(qualifier, static part => Split(part).Qualifier).LastOrDefault() switch {
             AliasQualifiedNameSyntax { Alias.Identifier.RawKind: not (int)SyntaxKind.GlobalKeyword } => false,
             IdentifierNameSyntax root => model.GetAliasInfo(root, token) is null,
@@ -400,9 +411,10 @@ public sealed class ShadowedNameRule() : CompilationStartAnalyzer(Descriptors.Sh
             : null;
 
     private static bool HasExternalName(ISymbol symbol)
-        => symbol is IParameterSymbol { ContainingSymbol: IMethodSymbol method } parameter
-            ? OverriddenOrImplementedMembers(method).OfType<IMethodSymbol>().Any(contract => !IsInSource(contract)
-                && contract.Parameters.ElementAtOrDefault(parameter.Ordinal) is { } original && string.Equals(original.Name, parameter.Name, StringComparison.Ordinal))
+        => symbol is IParameterSymbol { ContainingSymbol: { } owner } parameter
+            ? OverriddenOrImplementedMembers(owner).Any(contract => !IsInSource(contract)
+                && (contract switch { IMethodSymbol method => method.Parameters, IPropertySymbol property => property.Parameters, _ => [] })
+                    .ElementAtOrDefault(parameter.Ordinal) is { } original && string.Equals(original.Name, parameter.Name, StringComparison.Ordinal))
             : OverriddenOrImplementedMembers(symbol).Any(static contract => !IsInSource(contract));
 }
 
@@ -418,6 +430,7 @@ public sealed class AliasDeclarationRule() : CompilationStartAnalyzer(Descriptor
         bool SeparatesSameNames(INamedTypeSymbol target, UsingDirectiveSyntax directive, CancellationToken cancellation)
             => (from tree in directive.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword) ? host.Compilation.SyntaxTrees : [directive.SyntaxTree]
                 from name in tree.GetRoot(cancellation).DescendantNodes(static node => node is not UsingDirectiveSyntax).OfType<SimpleNameSyntax>()
+                where name.Parent is not (NameColonSyntax or NameEqualsSyntax)
                 let text = name.Identifier.ValueText
                 where aliases.Contains(text) || string.Equals(text, target.Name, StringComparison.Ordinal) || string.Equals($"{text}Attribute", target.Name, StringComparison.Ordinal)
                 select ReferencedType(host.Model(tree).GetSymbolInfo(name, cancellation).Symbol)).OfType<INamedTypeSymbol>().ToImmutableArray() is var types

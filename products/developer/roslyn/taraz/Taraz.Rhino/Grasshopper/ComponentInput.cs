@@ -49,9 +49,12 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
 
     private ParameterLayout Read(IParameterSymbol adder, IMethodBodyOperation body, ImmutableArray<ISymbol> callers, CancellationToken token) {
         DataFlow flow = host.Flow(body, ControlFlowGraph.Create(body, token), token);
+        ITypeSymbol? regularAdder = sdk.RegularAdders.OfType<IPropertySymbol>().FirstOrDefault(property => IsSame(property.ContainingType, adder.Type))?.Type;
+        bool IsAdderType(ITypeSymbol? type) => IsSame(type, adder.Type) || (regularAdder is not null && IsSame(type, regularAdder));
+
         ImmutableArray<(IOperation Operation, ImmutableArray<IOperation> Adders)> steps = [
             .. from value in body.Descendants()
-               where IsSame(value.Type, adder.Type)
+               where IsAdderType(value.Type)
                let user = ExplicitParent(value)
                where user is not (IVariableInitializerOperation or IPropertyReferenceOperation)
                group value by (user is IArgumentOperation { Parent: { } call } ? call : user) ?? value into step
@@ -60,7 +63,7 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
         ];
         ImmutableArray<(IInvocationOperation Call, ImmutableArray<IOperation> Parameters)> additions = [
             .. from call in steps.Select(static step => step.Operation).OfType<IInvocationOperation>()
-               where IsSame(call.TargetMethod.ContainingType, adder.Type) && call.TargetMethod is { MethodKind: MethodKind.Ordinary, IsStatic: false }
+               where IsAdderType(call.TargetMethod.ContainingType) && call.TargetMethod is { MethodKind: MethodKind.Ordinary, IsStatic: false }
                select (call, call.Arguments.Where(argument => IsSame(argument.Parameter?.Type, sdk.Parameter)).SelectMany(argument => Origins(argument.Value)).ToImmutableArray()),
         ];
         ImmutableArray<(ImmutableHashSet<SyntaxNode> Parameters, IOperation Variability)> assignments = [
@@ -74,27 +77,31 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
                }
                select (parameters.Select(static parameter => parameter.Syntax).ToImmutableHashSet(), assignment.Value),
         ];
+        ImmutableHashSet<SyntaxNode> added = [
+            .. additions.Select(static addition => addition.Call.Syntax),
+            .. additions.SelectMany(static addition => addition.Parameters).Select(static parameter => parameter.Syntax),
+        ];
+        if (steps.Any(static step => IsInside<IAnonymousFunctionOperation>(step.Operation) || IsInside<ILocalFunctionOperation>(step.Operation))
+            || body.Descendants().Any(part => IsOneOf(TargetSymbol(part), _accessOverrides))
+            || assignments.Any(assignment => assignment.Parameters.IsEmpty || !assignment.Parameters.IsSubsetOf(added)))
+            return ParameterLayout.s_unknown;
+
         ImmutableDictionary<SyntaxNode, (ImmutableArray<ISymbol> Accesses, ITypeSymbol? Item)> slots = additions.ToImmutableDictionary(
             static addition => addition.Call.Syntax, addition => (Accesses(addition.Call, addition.Parameters), Item(addition.Call)));
-        ImmutableHashSet<SyntaxNode> added = [.. slots.Keys, .. additions.SelectMany(static addition => addition.Parameters).Select(static parameter => parameter.Syntax)];
         ImmutableHashSet<IOperation> operations = [.. steps.Select(static step => step.Operation)];
         ImmutableDictionary<IOperation, ParameterSegment> segments = steps.Aggregate(
             ImmutableDictionary<IOperation, ParameterSegment>.Empty,
             (earlier, step) => earlier.Add(step.Operation, new(Position(step.Operation, earlier), Layout(step.Operation, step.Adders))));
 
-        return steps.Any(static step => IsInside<IAnonymousFunctionOperation>(step.Operation) || IsInside<ILocalFunctionOperation>(step.Operation))
-            || body.Descendants().Any(part => IsOneOf(TargetSymbol(part), _accessOverrides))
-            || assignments.Any(assignment => assignment.Parameters.IsEmpty || !assignment.Parameters.IsSubsetOf(added))
-                ? ParameterLayout.s_unknown
-                : new([
-                    .. from index in Enumerable.Range(0, segments.Values.Select(static segment => segment.End).DefaultIfEmpty(0).Max())
-                       let candidates = segments.Values.Any(segment => segment.MayShift(index)) ? [] : segments.Values
-                           .Where(segment => segment.Position.Start <= index && index < segment.End).Select(segment => segment.Layout.Slots[index - segment.Position.Start]).ToImmutableArray()
-                       select candidates is [var first, ..]
-                           ? (candidates.All(slot => slot.Accesses.SequenceEqual(first.Accesses, SymbolEqualityComparer.Default)) ? first.Accesses : [],
-                               candidates.All(slot => SymbolEqualityComparer.Default.Equals(slot.Item, first.Item)) ? first.Item : null)
-                           : ([], null),
-                ], Position(body, segments).IsExact);
+        return new([
+            .. from index in Enumerable.Range(0, segments.Values.Select(static segment => segment.End).DefaultIfEmpty(0).Max())
+               let candidates = segments.Values.Any(segment => segment.MayShift(index)) ? [] : segments.Values
+                   .Where(segment => segment.Position.Start <= index && index < segment.End).Select(segment => segment.Layout.Slots[index - segment.Position.Start]).ToImmutableArray()
+               select candidates is [var first, ..]
+                   ? (candidates.All(slot => slot.Accesses.SequenceEqual(first.Accesses, SymbolEqualityComparer.Default)) ? first.Accesses : [],
+                       candidates.All(slot => SymbolEqualityComparer.Default.Equals(slot.Item, first.Item)) ? first.Item : null)
+                   : ([], null),
+        ], Position(body, segments).IsExact);
 
         ImmutableArray<IOperation> Origins(IOperation value)
             => flow.ReachingDefinitions(value, step => step is IInvocationOperation { Instance: { } parameter, TargetMethod: var method } && IsOneOf(method, _fluentSetters) ? parameter : null);
@@ -119,10 +126,12 @@ file sealed class ParameterLayouts(CompilationStart host, GrasshopperSymbols sdk
 
         ParameterLayout Layout(IOperation operation, ImmutableArray<IOperation> adders)
             => operation switch {
-                _ when !adders.All(value => flow.ReachingDefinitions(value) is { IsEmpty: false } origins && origins.All(origin => IsSame(Variable(origin), adder))) => ParameterLayout.s_unknown,
+                _ when !adders.All(value => flow.ReachingDefinitions(
+                        value, step => step is IPropertyReferenceOperation { Instance: { } owner, Property: var property } && IsOneOf(property, sdk.RegularAdders) ? owner : null)
+                    is { IsEmpty: false } origins && origins.All(origin => IsSame(Variable(origin), adder))) => ParameterLayout.s_unknown,
                 IInvocationOperation call when slots.TryGetValue(call.Syntax, out (ImmutableArray<ISymbol> Accesses, ITypeSymbol? Item) slot) => new([slot], IsComplete: true),
                 IInvocationOperation { IsVirtual: false, Arguments: var arguments }
-                    when arguments.RemoveAll(argument => !IsSame(argument.Value.Type, adder.Type)) is [{ Parameter.OriginalDefinition: { } forwarded }] => Compute(forwarded, callers, token),
+                    when arguments.RemoveAll(argument => !IsAdderType(argument.Value.Type)) is [{ Parameter.OriginalDefinition: { } forwarded }] => Compute(forwarded, callers, token),
                 _ => ParameterLayout.s_unknown,
             };
 
@@ -144,36 +153,54 @@ public sealed class MutatedInputRule() : CompilationStartAnalyzer(Descriptors.Mu
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         GrasshopperSymbols grasshopper = host.Table(static host => new GrasshopperSymbols(host));
         RhinoCommonSymbols rhino = host.Table(static host => new RhinoCommonSymbols(host));
+        if (grasshopper.DataAccess is null || rhino.Geometry is not { } geometry) return [];
+
         ImmutableArray<ISymbol> reads = [.. grasshopper.Reads.SelectMany(static row => row.Members), .. host.Members("O:Grasshopper2.Components.IDataAccess.GetItem")];
         ImmutableArray<ISymbol> morphs = host.Members("O:Grasshopper2.Types.Shapes.Deform.ToMorph");
         INamedTypeSymbol? morph = host.Type("T:Rhino.Geometry.SpaceMorph");
-        ImmutableArray<ISymbol> copyingLists = host.Members("T:Rhino.Geometry.Collections.BrepCurveList", "T:Rhino.Geometry.Collections.BrepSurfaceList",
-            "T:Rhino.Geometry.Collections.BrepEdgeList", "T:Rhino.Geometry.Collections.BrepTrimList");
+        ImmutableArray<ISymbol> copyingLists = host.Members("T:Rhino.Geometry.Collections.BrepCurveList", "T:Rhino.Geometry.Collections.BrepSurfaceList");
+        ImmutableArray<ISymbol> directBrepLists = host.Members("T:Rhino.Geometry.Collections.BrepEdgeList", "T:Rhino.Geometry.Collections.BrepTrimList");
         ImmutableArray<ISymbol> elements = host.Members("P:Rhino.Geometry.Collections.BrepFaceList.Item(System.Int32)",
             "P:Rhino.Geometry.Collections.BrepLoopList.Item(System.Int32)", "P:Rhino.Geometry.Collections.BrepVertexList.Item(System.Int32)");
-        ImmutableArray<ISymbol> views = host.Members([
-            "O:Grasshopper2.Data.IPear.Item", "O:Grasshopper2.Data.Pear`1.Item", "P:Grasshopper2.Data.ITwig.Item(System.Int32)", "P:Grasshopper2.Data.Twig`1.Item(System.Int32)",
-            "P:Grasshopper2.Data.Twig`1.Items", "P:Grasshopper2.Data.Twig`1.NonNullItems", "P:Grasshopper2.Data.Twig`1.Pears", "P:Grasshopper2.Data.Twig`1.NonNullPears",
-            .. from tree in ImmutableArray.Create("ITree", "Tree`1")
-               from view in ImmutableArray.Create("Twigs", "Items", "Pears", "AllTwigs", "AllItems", "NonNullItems", "AllPears", "NonNullPears")
-               select $"P:Grasshopper2.Data.{tree}.{view}",
-            "O:Grasshopper2.Data.ITwig.ItemAt", "O:Grasshopper2.Data.ITwig.ToPearArray", "O:Grasshopper2.Data.Twig`1.ItemAt",
-            "O:Grasshopper2.Data.Twig`1.ToItemArray", "O:Grasshopper2.Data.Twig`1.ToPearArray",
-        ]);
+        ImmutableArray<ISymbol> directBrepElements = host.Members(
+            "P:Rhino.Geometry.Collections.BrepEdgeList.Item(System.Int32)", "P:Rhino.Geometry.Collections.BrepTrimList.Item(System.Int32)");
+        ImmutableArray<ISymbol> directBrepMethods = host.Members(
+            "O:Rhino.Geometry.BrepTrim.SetTolerances", "O:Rhino.Geometry.BrepTrim.SetTrimCurve", "O:Rhino.Geometry.BrepEdge.SetEdgeCurve");
+        ImmutableArray<ISymbol> directBrepEdits = [.. directBrepMethods, .. host.Members("P:Rhino.Geometry.BrepTrim.TrimType", "P:Rhino.Geometry.BrepTrim.IsoStatus")];
+        ImmutableArray<ISymbol> views = [
+            .. host.Members([
+                "O:Grasshopper2.Data.IPear.Item", "O:Grasshopper2.Data.Pear`1.Item", "P:Grasshopper2.Data.ITwig.Item(System.Int32)", "P:Grasshopper2.Data.Twig`1.Item(System.Int32)",
+                .. from twig in ImmutableArray.Create("ITwig", "Twig`1")
+                   from view in ImmutableArray.Create("Items", "NonNullItems", "Pears", "NonNullPears")
+                   select $"P:Grasshopper2.Data.{twig}.{view}",
+                .. from tree in ImmutableArray.Create("ITree", "Tree`1")
+                   from view in ImmutableArray.Create("Twigs", "Items", "Pears", "AllTwigs", "AllItems", "NonNullItems", "AllPears", "NonNullPears")
+                   select $"P:Grasshopper2.Data.{tree}.{view}",
+                "O:Grasshopper2.Data.ITwig.ItemAt", "O:Grasshopper2.Data.ITwig.ToPearArray", "O:Grasshopper2.Data.Twig`1.ItemAt",
+                "O:Grasshopper2.Data.Twig`1.ToItemArray", "O:Grasshopper2.Data.Twig`1.ToPearArray",
+            ]),
+            .. from accessor in host.Members(
+                   "T:Grasshopper2.Data.ITwigAccessor", "T:Grasshopper2.Data.ITwigAccessor`1",
+                   "T:Grasshopper2.Data.IItemAccessor", "T:Grasshopper2.Data.IItemAccessor`1",
+                   "T:Grasshopper2.Data.IPearAccessor", "T:Grasshopper2.Data.IPearAccessor`1").OfType<INamedTypeSymbol>()
+               from indexer in accessor.GetMembers(WellKnownMemberNames.Indexer)
+               select indexer,
+        ];
 
-        return grasshopper.DataAccess is not null && rhino.Geometry is { } geometry ? [
-            new AnalyzerAction.MemberReference([.. rhino.GeometryEdits, .. rhino.ComponentEdits], (operation, analysis)
+        return [
+            new AnalyzerAction.MemberReference([.. rhino.GeometryEdits, .. rhino.ComponentEdits, .. directBrepMethods], (operation, analysis)
                 => operation is IInvocationOperation { Instance: { } receiver } ? Mutation(operation, receiver, analysis) : []),
             new AnalyzerAction.Operation([OperationKind.PropertyReference], (operation, analysis)
                 => operation is IPropertyReferenceOperation { Instance: { } receiver, Property: var property } && InAssemblyOf(property, geometry) && IsWrite(operation)
                     && (InheritsFrom(receiver.Type, geometry) || IsOneOf(property.ContainingType, rhino.Components) || (morph is not null && InheritsFrom(receiver.Type, morph)))
                         ? Mutation(operation, receiver, analysis)
                         : []),
-        ] : [];
+        ];
 
         IEnumerable<Diagnostic> Mutation(IOperation operation, IOperation receiver, OperationAnalysisContext analysis) {
             DataFlow flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
-            return flow.ReachingDefinitions(receiver, step => Container(step, flow)).Select(origin => origin switch {
+            bool editsBrepDirect = IsOneOf(TargetSymbol(operation), directBrepEdits);
+            return flow.ReachingDefinitions(receiver, step => Container(step, flow, editsBrepDirect)).Select(origin => origin switch {
                 IArgumentOperation { Parameter.RefKind: RefKind.Out, Parent: IInvocationOperation { TargetMethod: var read } } when HasContract(read, reads) => read,
                 IInvocationOperation { TargetMethod: var conversion } when IsOneOf(conversion, morphs) => conversion,
                 _ => null,
@@ -183,14 +210,16 @@ public sealed class MutatedInputRule() : CompilationStartAnalyzer(Descriptors.Mu
             }, source.Name));
         }
 
-        IOperation? Container(IOperation value, DataFlow flow)
+        IOperation? Container(IOperation value, DataFlow flow, bool editsBrepDirect)
             => value switch {
-                IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var items } } when !IsOneOf(SkipConversions(items).Type, copyingLists) => items,
+                IVariableDeclaratorOperation { Parent: IForEachLoopOperation { Collection: var items } }
+                    when !IsOneOf(SkipConversions(items).Type, copyingLists) && (editsBrepDirect || !IsOneOf(SkipConversions(items).Type, directBrepLists)) => items,
                 IArrayElementReferenceOperation { ArrayReference: var items } when flow.Before(value, step => step is ISimpleAssignmentOperation { Target: var target }
                     && target != value && OperationShape.Equivalent(target, value)) is var (assignments, isFromEntry)
                     => isFromEntry ? items : assignments is [ISimpleAssignmentOperation { Value: var element }] ? element : null,
                 IPropertyReferenceOperation { Instance: { } items, Property: var property }
-                    when IsOneOf(property.Type, rhino.Components) || IsOneOf(property, elements) || HasContract(property, views) => items,
+                    when IsOneOf(property.Type, rhino.Components) || IsOneOf(property, elements)
+                        || (editsBrepDirect && IsOneOf(property, directBrepElements)) || HasContract(property, views) => items,
                 IInvocationOperation { Instance: { } items, TargetMethod: var method } when HasContract(method, views) => items,
                 _ => null,
             };
@@ -203,6 +232,8 @@ public sealed class MutatedInputRule() : CompilationStartAnalyzer(Descriptors.Mu
 public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptors.MismatchedAccess, Descriptors.MismatchedItem) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         GrasshopperSymbols sdk = host.Table(static host => new GrasshopperSymbols(host));
+        if (sdk.DataAccess is null || (sdk.Reads.IsEmpty && sdk.Writes.IsEmpty)) return [];
+
         ParameterLayouts layouts = new(host, sdk);
         ImmutableArray<ISymbol> accessTests = host.Members("O:Grasshopper2.Components.IDataAccess.AccessIn", "O:Grasshopper2.Components.IDataAccess.AccessOut");
         return [
@@ -240,13 +271,18 @@ public sealed class MismatchedAccessRule() : CompilationStartAnalyzer(Descriptor
 
         bool CanRead(ITypeSymbol item, ITypeSymbol type)
             => !IsClosed(item) || !IsClosed(type) || (item.IsValueType, type.IsValueType) switch {
-                (true, true) => SymbolEqualityComparer.Default.Equals(
-                        item, type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var value] } ? value : type)
+                (true, true) => SymbolEqualityComparer.Default.Equals(UnwrapNullable(item), UnwrapNullable(type))
                     || (item.SpecialType is SpecialType.System_Int32 && type.TypeKind is TypeKind.Enum),
+                (true, false) => UnwrapNullable(item) is var value
+                    && (type.SpecialType is SpecialType.System_Object or SpecialType.System_ValueType
+                        || (value.TypeKind is TypeKind.Enum && type.SpecialType is SpecialType.System_Enum)
+                        || value.AllInterfaces.Any(contract => SymbolEqualityComparer.Default.Equals(contract, type))),
                 (false, true) => item is { TypeKind: TypeKind.Interface } or { SpecialType: SpecialType.System_Object or SpecialType.System_ValueType or SpecialType.System_Enum },
                 (false, false) => host.Compilation.ClassifyCommonConversion(item, type) is not { IsIdentity: false, IsReference: false },
-                _ => true,
             };
+
+        static ITypeSymbol UnwrapNullable(ITypeSymbol type)
+            => type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var value] } ? value : type;
 
         static bool IsClosed(ITypeSymbol type)
             => type switch {

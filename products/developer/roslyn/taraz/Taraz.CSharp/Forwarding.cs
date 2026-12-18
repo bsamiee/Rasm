@@ -1,9 +1,11 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.CSharp.LanguageExt;
 
@@ -16,7 +18,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
     internal override GeneratedCodeAnalysisFlags GeneratedCodeAnalysis => GeneratedCodeAnalysisFlags.Analyze;
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        MemberFolding folding = host.Table(start => new MemberFolding(start, start.Compilation.GetEntryPoint(token)));
+        MemberFolding folding = new(host, host.Compilation.GetEntryPoint(token));
         return [
             new AnalyzerAction.NamedType(type
                 => type.GetMembers().Where(member => member.DeclaredAccessibility is Accessibility.Private && folding.IsFoldable(member)).ToImmutableArray() is { IsEmpty: false } members
@@ -45,8 +47,8 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         internal ImmutableArray<MemberRead> OnlyRead(ISymbol member) => _reads[member].Take(2).ToImmutableArray() is [{ } read] ? [read] : [];
 
         internal bool IsCyclic(ISymbol member)
-            => TraverseBreadthFirst([member], reader => OnlyRead(reader).Select(static read => read.Reader), DeclarationComparer.s_shared)
-                .Any(reader => OnlyRead(reader).Any(read => IsSame(read.Reader, member)));
+            => TraverseBreadthFirst(OnlyRead(member).Select(static read => read.Reader), reader => OnlyRead(reader).Select(static read => read.Reader), DeclarationComparer.s_shared)
+                .Any(reader => IsSame(reader, member));
     }
 
     private abstract class MemberReferences<TEnd> : ScopeAnalyzer<(ISymbol Member, MemberRead? Read), TEnd> {
@@ -91,7 +93,8 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
             MemberUses uses = new(facts);
             ImmutableArray<ISymbol> members = [
                 .. CallGraph.Types(end.Compilation.Assembly.GlobalNamespace).SelectMany(static type => type.GetMembers())
-                    .Where(member => !member.DeclaringSyntaxReferences.Any(declaration => folding.IsLinked(declaration.SyntaxTree))
+                    .Where(member => member is { IsImplicitlyDeclared: false } and (IFieldSymbol or IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary })
+                        && !member.DeclaringSyntaxReferences.Any(declaration => folding.IsLinked(declaration.SyntaxTree))
                         && uses[member].All(read => read is not null && !folding.IsLinked(read.Site.SyntaxTree))),
             ];
 
@@ -147,34 +150,34 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
 
     // --- [EVALUATION]
 
-    private static bool IsInert(IOperation value)
-        => !value.DescendantsAndSelf().Any(static operation => operation is IInvocationOperation or IObjectCreationOperation or ITypeParameterObjectCreationOperation
-            or IAnonymousObjectCreationOperation
-            or IArrayCreationOperation or ICollectionExpressionOperation or IAssignmentOperation or IIncrementOrDecrementOperation or IAwaitOperation or IAnonymousFunctionOperation
-            or IDelegateCreationOperation or IThrowOperation or IDynamicInvocationOperation or IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation
-            or IArrayElementReferenceOperation or IPropertyReferenceOperation or IEventReferenceOperation or IFieldReferenceOperation { ConstantValue.HasValue: false }
-            or IConversionOperation { OperatorMethod: not null } or IConversionOperation { IsImplicit: false, IsTryCast: false }
-            or IUnaryOperation { OperatorMethod: not null } or IUnaryOperation { IsChecked: true }
-            or IBinaryOperation { OperatorMethod: not null } or IBinaryOperation { IsChecked: true }
-            or IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder });
-
-    private static bool IsDeferred(SyntaxNode node, SyntaxNode root)
-        => node.AncestorsAndSelf().TakeWhile(ancestor => ancestor != root).Any(static child => child.Parent switch {
-            ConditionalExpressionSyntax conditional => conditional.Condition != child,
-            BinaryExpressionSyntax binary => binary.Right == child
-                && binary.Kind() is SyntaxKind.LogicalAndExpression or SyntaxKind.LogicalOrExpression or SyntaxKind.CoalesceExpression,
-            ConditionalAccessExpressionSyntax access => access.WhenNotNull == child,
-            IfStatementSyntax branch => branch.Condition != child,
-            CommonForEachStatementSyntax loop => loop.Expression != child,
-            SwitchExpressionArmSyntax or AnonymousFunctionExpressionSyntax or QueryExpressionSyntax or ForStatementSyntax or WhileStatementSyntax or DoStatementSyntax
-                or SwitchSectionSyntax or CatchClauseSyntax or LocalFunctionStatementSyntax => true,
+    private static bool IsInert(IOperation operation)
+        => operation.ConstantValue.HasValue || operation switch {
+            ILocalReferenceOperation { Local.RefKind: RefKind.None } or IParameterReferenceOperation { Parameter.RefKind: RefKind.None }
+                or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or INameOfOperation or IInstanceReferenceOperation => true,
+            IParenthesizedOperation parenthesized => IsInert(parenthesized.Operand),
+            IConversionOperation { OperatorMethod: null, IsChecked: false, IsTryCast: var isTryCast, Conversion: { IsImplicit: var isImplicit, IsUnion: false } } conversion
+                when isImplicit || isTryCast => IsInert(conversion.Operand),
+            IUnaryOperation { OperatorMethod: null, IsChecked: false, Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not SpecialType.System_Decimal } } unary
+                => IsInert(unary.Operand),
+            IBinaryOperation {
+                OperatorMethod: null, IsChecked: false, OperatorKind: not (BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder),
+                Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not (SpecialType.System_Decimal or SpecialType.System_String) },
+            } binary => IsInert(binary.LeftOperand) && IsInert(binary.RightOperand),
+            ICoalesceOperation { ValueConversion.IsIdentity: true } or ITupleOperation or IConditionalOperation => operation.ChildOperations.All(IsInert),
+            IIsNullOperation check => IsInert(check.Operand),
+            IIsTypeOperation check => IsInert(check.ValueOperand),
             _ => false,
-        });
+        };
+
+    private static bool IsDeferred(IOperation operation, IOperation root)
+        => Iterate(operation, static child => child.Parent).TakeWhile(ancestor => ancestor != root)
+            .Any(static ancestor => IsConditionallyEvaluated(ancestor)
+                || ancestor.Parent is IWhileLoopOperation { ConditionIsTop: false } or IAnonymousFunctionOperation or ILocalFunctionOperation or ITranslatedQueryOperation);
 
     private static bool IsMutated(IOperation variable)
         => Iterate(variable, static part => part.Type is { IsReferenceType: false } && part.Parent is IFieldReferenceOperation { Instance: var receiver } field
                 && receiver == part ? field : null)
-            .Any(static part => IsWrite(part) || (part.Type is { IsReferenceType: false } && part.Parent switch {
+            .Any(static part => IsWrite(part) || part.Syntax.Parent is RefExpressionSyntax || (part.Type is { IsReferenceType: false } && part.Parent switch {
                 IInvocationOperation { Instance: var receiver, TargetMethod.IsReadOnly: false } => receiver == part,
                 IPropertyReferenceOperation { Instance: var receiver } property => receiver == part && (IsWrite(property) || property.Property.GetMethod is { IsReadOnly: false }),
                 _ => false,
@@ -184,7 +187,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         => !reads.Any(IsMutated) && (argument.ConstantValue.HasValue
             || (argument.Syntax is IdentifierNameSyntax && Variable(argument) is { } variable and not IParameterSymbol { RefKind: not RefKind.None }
                 && !References(argument, variable).Any(IsMutated))
-            || (reads is [var read] && !IsDeferred(read.Syntax, value.Syntax) && IsInert(argument) && IsInert(value)));
+            || (reads is [var read] && !IsDeferred(read, value) && IsInert(argument) && IsInert(value)));
 
     private static bool IsAddressTaken(IOperation variable)
         => Iterate(variable, static part => part.Parent is IFieldReferenceOperation { Instance: var receiver } field && receiver == part ? field : null).Last().Parent is IAddressOfOperation;
@@ -340,7 +343,9 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
             "M:System.Linq.Enumerable.Contains``1(System.Collections.Generic.IEnumerable{``0},``0)",
             "M:System.MemoryExtensions.Contains``1(System.Span{``0},``0)", "M:System.MemoryExtensions.Contains``1(System.ReadOnlySpan{``0},``0)");
 
-        private readonly INamedTypeSymbol? _callerExpression = host.Type(typeof(CallerArgumentExpressionAttribute));
+        private readonly ConcurrentDictionary<SyntaxTree, bool> _linked = new();
+
+        private readonly ConcurrentDictionary<ISymbol, ImmutableArray<(ExpressionSyntax Body, IOperation Value)>> _values = new(DeclarationComparer.s_shared);
 
         private readonly ImmutableArray<INamedTypeSymbol> _callerInformation = [
             .. new[] { typeof(CallerMemberNameAttribute), typeof(CallerLineNumberAttribute), typeof(CallerFilePathAttribute) }.Select(host.Type).OfType<INamedTypeSymbol>(),
@@ -349,7 +354,8 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         // --- [ELIGIBILITY]
 
         internal bool IsLinked(SyntaxTree tree)
-            => host.Options.AnalyzerConfigOptionsProvider.GetOptions(tree).TryGetValue("build_metadata.Compile.Link", out string? link) && !string.IsNullOrEmpty(link);
+            => _linked.GetOrAdd(tree, source
+                => host.Options.AnalyzerConfigOptionsProvider.GetOptions(source).TryGetValue("build_metadata.Compile.Link", out string? link) && !string.IsNullOrEmpty(link));
 
         internal bool IsAssemblyLocal(ISymbol symbol)
             => ContainingSymbols(symbol).TakeWhile(static container => container is not INamespaceSymbol).Any(container => container.DeclaredAccessibility is Accessibility.Private
@@ -377,12 +383,13 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         // --- [VALUES]
 
         internal ImmutableArray<(ExpressionSyntax Body, IOperation Value)> ReturnedValue(ISymbol member, CancellationToken token)
-            => member.DeclaringSyntaxReferences is [var declaration] && ReturnedExpression(declaration.GetSyntax(token)) is { } body && host.Operation(body, token) is { } operation
-                ? [
-                    (body, Iterate(operation, value => value.Parent is { Syntax: var syntax } parent && syntax == body
-                        && parent is not (IReturnOperation or IBlockOperation or IExpressionStatementOperation or ISymbolInitializerOperation) ? parent : null).Last()),
-                ]
-                : [];
+            => _values.GetOrAdd(member, symbol => symbol.DeclaringSyntaxReferences is [var declaration] && ReturnedExpression(declaration.GetSyntax(token)) is { } body
+                && host.Operation(body, token) is { } operation
+                    ? [
+                        (body, Iterate(operation, value => value.Parent is { Syntax: var syntax } parent && syntax == body
+                            && parent is not (IReturnOperation or IBlockOperation or IExpressionStatementOperation or ISymbolInitializerOperation) ? parent : null).Last()),
+                    ]
+                    : []);
 
         private static ExpressionSyntax? ReturnedExpression(SyntaxNode? declaration)
             => declaration switch {
@@ -402,7 +409,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
         internal bool IsForwarding(IPropertySymbol property, IOperation value, CancellationToken token) {
             bool IsStable(IOperation receiver)
                 => Iterate(receiver, static operation => operation switch {
-                    IConditionalAccessInstanceOperation access => FirstAncestor<IConditionalAccessOperation>(access, outer => outer.Operation.Syntax == access.Syntax)?.Operation,
+                    IConditionalAccessInstanceOperation access => ConditionalReceiver(access),
                     IMemberReferenceOperation { Instance: { } instance and not IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } } => instance,
                     _ => null,
                 }).Last() switch {
@@ -451,10 +458,11 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
             && read.FindOperation(host, token) is [{ SemanticModel: { } model } operation]
             && (member is IFieldSymbol { IsConst: false } && (SkipConversions(value).Type is IArrayTypeSymbol || IsOneOf(SkipConversions(value).Type, _sets))
                     && SetElements(value) is { IsEmpty: false } elements && elements.All(static element => element.ConstantValue.HasValue)
+                    && elements.Select(static element => element.ConstantValue.Value).ToImmutableHashSet().Count == elements.Length
                 ? MembershipEdits(operation, value, elements)
                 : InlineEdits(member, body, value, operation, token)) is { IsEmpty: false } edits
             && member.DeclaringSyntaxReferences[0].GetSyntax(token) is var declaration
-                ? rule.Fitted(
+                ? rule.TryWith(
                     member.Locations[0], model,
                     [
                         .. edits,
@@ -470,8 +478,8 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                 IMemberReferenceOperation reference => (reference.Instance, ImmutableArray<IArgumentOperation>.Empty),
                 _ => (null, []),
             }) is var (instance, arguments)
-            && (instance is null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }
-                || (read is not IMethodReferenceOperation && instance.Syntax is IdentifierNameSyntax && Variable(instance) is not null))
+            && instance is null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance } is var sameReceiver && (sameReceiver
+                || (read is not IMethodReferenceOperation && instance is { Syntax: IdentifierNameSyntax } && Variable(instance) is not null))
             && !IsWrite(read) && ExplicitParent(read) is not (IArgumentOperation { Parameter.RefKind: not RefKind.None } or IAddressOfOperation)
             && !IsCapturedAsSyntax(read, host) && !value.DescendantsAndSelf().Any(operation => operation is INameOfOperation
                 || (operation is IArgumentOperation { ArgumentKind: ArgumentKind.DefaultValue, Parameter: { } parameter }
@@ -481,7 +489,7 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
                 => operation is IBinaryOperation or IUnaryOperation or IConversionOperation or ICompoundAssignmentOperation or IIncrementOrDecrementOperation))
             && (!IsUnsafe(body) || IsUnsafe(read.Syntax))
             && (member is not IFieldSymbol { IsConst: false } || value.ConstantValue.HasValue || IsInert(value)
-                || (!IsInside<IAnonymousFunctionOperation>(read) && FirstAncestor<ISymbolInitializerOperation>(read, static _ => true) switch {
+                || (!IsInside<IAnonymousFunctionOperation>(read) && FirstAncestor<ISymbolInitializerOperation>(read) switch {
                     IFieldInitializerOperation { InitializedFields: var fields } => fields.All(static field => field.IsStatic),
                     IPropertyInitializerOperation { InitializedProperties: var properties } => properties.All(static property => property.IsStatic),
                     _ => false,
@@ -490,33 +498,22 @@ public sealed class SingleReaderRule() : CompilationStartAnalyzer(Descriptors.Si
             && read.Syntax.FirstAncestorOrSelf<MemberDeclarationSyntax>() is { } reader
             && !DeclaredNames(body).Intersect(
                 DeclaredNames(reader).Append("value").Concat(arguments.SelectMany(static argument => ReferencedNames(argument.Syntax))), StringComparer.Ordinal).Any()
-            && !ChangesOverload(read, value) && KeepsArguments(value, arguments)
+            && !ChangesOverload(read, value) && KeepsArguments(value, arguments, sameReceiver)
                 ? Edits.Fold(
                     member is IMethodSymbol { IsAsync: true } && ExplicitParent(read) is IAwaitOperation { Syntax: var wait } ? wait : read.Syntax, read, body, host.Model(body.SyntaxTree), token)
                 : [];
 
-        private bool KeepsArguments(IOperation value, ImmutableArray<IArgumentOperation> arguments)
+        private bool KeepsArguments(IOperation value, ImmutableArray<IArgumentOperation> arguments, bool sameReceiver)
             => value.DescendantsAndSelf().OfType<IParameterReferenceOperation>()
                 .ToLookup(static read => read.Parameter.OriginalDefinition, static IOperation (read) => read, SymbolEqualityComparer.Default) is var reads
-            && (arguments.All(static argument => argument.Value.Syntax is IdentifierNameSyntax name
-                    && string.Equals(name.Identifier.ValueText, argument.Parameter?.Name, StringComparison.Ordinal))
-                || !CapturesParameterText(value))
+            && ((sameReceiver && arguments.All(static argument => argument.Value.Syntax is IdentifierNameSyntax name
+                    && string.Equals(name.Identifier.ValueText, argument.Parameter?.Name, StringComparison.Ordinal)))
+                || !value.DescendantsAndSelf().Any(operation => operation is IInstanceReferenceOperation { IsImplicit: true }
+                        or IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: not (MethodKind.AnonymousFunction or MethodKind.LocalFunction) } }
+                    && IsCapturedAsSyntax(operation, host)))
             && arguments.All(argument => argument is { ArgumentKind: ArgumentKind.Explicit, Parameter.OriginalDefinition: { } parameter, Value: var supplied }
                 && supplied is not IConversionOperation { IsImplicit: true }
                 && KeepsValue([.. reads[parameter]], value, supplied) && (!reads[parameter].Any(IsAddressTaken) || IsUncapturedVariable(supplied)));
-
-        private bool CapturesParameterText(IOperation value)
-            => (from call in value.DescendantsAndSelf().OfType<IInvocationOperation>()
-                from captured in call.Arguments
-                where captured.ArgumentKind is ArgumentKind.DefaultValue
-                from attribute in captured.Parameter?.GetAttributes() ?? []
-                where IsSame(attribute.AttributeClass, _callerExpression) && attribute.ConstructorArguments.Length is 1
-                from argument in call.Arguments
-                where string.Equals(argument.Parameter?.Name, attribute.ConstructorArguments[0].Value as string, StringComparison.Ordinal)
-                from operation in argument.Value.DescendantsAndSelf()
-                where operation is IInstanceReferenceOperation { IsImplicit: true }
-                    or IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { MethodKind: not (MethodKind.AnonymousFunction or MethodKind.LocalFunction) } }
-                select operation).Any();
 
         private bool IsOverflowChecked(SyntaxNode node)
             => node.Ancestors().FirstOrDefault(static ancestor => ancestor is CheckedExpressionSyntax or CheckedStatementSyntax) switch {

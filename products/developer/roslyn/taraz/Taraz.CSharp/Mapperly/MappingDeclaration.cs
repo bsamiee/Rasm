@@ -14,23 +14,31 @@ namespace Taraz.CSharp.Mapperly;
 public sealed class MemberPathMappingRule() : CompilationStartAnalyzer(Descriptors.MemberPathMapping) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         MapperlySymbols mappers = host.Table(static start => new MapperlySymbols(start));
-        return mappers.MapperAttribute is null ? [] : [
-            new AnalyzerAction.OperationBlock(block =>
-                block.OwningSymbol is IMethodSymbol { PartialDefinitionPart: null, Parameters: [var source] } method && mappers.IsMemberProjection(method)
-                && block.OperationBlocks.SelectMany(static root => root.DescendantsAndSelf()).OfType<IBlockOperation>().FirstOrDefault() is { } body
+        return mappers.MapperAttribute is null ? [] : [new AnalyzerAction.NamedType(owner => mappers.FindMapper(owner) is null ? null : new Projections(owner, mappers))];
+    }
+
+    private sealed class Projections(INamedTypeSymbol owner, MapperlySymbols mappers) : ScopeAnalyzer<Diagnostic, SymbolAnalysisContext> {
+        internal override bool ReadsBlocks => true;
+
+        protected override IEnumerable<Diagnostic> Facts(OperationBlockAnalysisContext block)
+            => block.OwningSymbol is IMethodSymbol { PartialDefinitionPart: null, Parameters: [var source] } method && IsSame(method.ContainingType, owner)
+                && mappers.IsMemberProjection(method)
+                && block.OperationBlocks.OfType<IMethodBodyOperation>().Select(static methodBody => methodBody.BlockBody ?? methodBody.ExpressionBody)
+                    .Concat(block.OperationBlocks.OfType<IBlockOperation>()).OfType<IBlockOperation>().FirstOrDefault() is { } body
                 && body.Operations.Where(static step => step is not IReturnOperation { IsImplicit: true, ReturnedValue: null }).ToImmutableArray()
-                    is [.. var steps, IReturnOperation { ReturnedValue: { } returned }]
+                    is [.. var steps, IReturnOperation { ReturnedValue: { SemanticModel: { } model } returned }]
                 && SymbolEqualityComparer.IncludeNullability.Equals(SkipConversions(returned).Type, method.ReturnType)
                 && MemberPath(returned, steps, source) is { IsDefaultOrEmpty: false } path && path.All(member => FindAttribute(member, mappers.Ignore) is null)
                 && mappers.Uses(method).ToImmutableArray() is var uses && uses.All(use => FindAttribute(use.Mapping, mappers.IncludeConfiguration) is null
                     && !MapperlySymbols.IsIgnored(use.Mapping, mappers.IgnoreSource, path[0].Name, StringComparer.Ordinal))
                     ? [
                         Descriptors.MemberPathMapping.With(
-                            returned.Syntax.GetLocation(), returned.SemanticModel!, MapMemberPath(source, uses, path, block.CancellationToken), block.CancellationToken,
+                            returned.Syntax.GetLocation(), model, MapMemberPath(source, uses, path, block.CancellationToken), block.CancellationToken,
                             string.Join(separator: ".", path.Select(static member => member.Name))),
                     ]
-                    : []),
-        ];
+                    : [];
+
+        protected override IEnumerable<Diagnostic> Find(ImmutableArray<Diagnostic> facts, SymbolAnalysisContext end) => facts;
     }
 
     private static ImmutableArray<ISymbol> MemberPath(IOperation value, ImmutableArray<IOperation> steps, IParameterSymbol source)
@@ -54,13 +62,15 @@ public sealed class MemberPathMappingRule() : CompilationStartAnalyzer(Descripto
             .. uses.Select(use => use.Attribute.ApplicationSyntaxReference?.GetSyntax(token)).OfType<AttributeSyntax>()
                 .Where(static attribute => attribute is { Name: IdentifierNameSyntax, ArgumentList.Arguments: [{ NameEquals: null }, { NameEquals: not null }] }),
         ];
+        if (attributes.Length != uses.Length) return [];
+
         IEnumerable<IdentifierNameSyntax> otherNames =
             from part in projection.ContainingType.DeclaringSyntaxReferences
             where !uses.Any(use => use.Mapping.PartialImplementationPart?.DeclaringSyntaxReferences.Any(generated => generated.SyntaxTree == part.SyntaxTree) is true)
             from name in part.GetSyntax(token).DescendantNodes(descendIntoTrivia: true).OfType<IdentifierNameSyntax>()
             where string.Equals(name.Identifier.ValueText, projection.Name, StringComparison.Ordinal) && !attributes.Any(attribute => attribute.Contains(name))
             select name;
-        return attributes.Length != uses.Length ? [] : [
+        return [
             .. attributes.Select(attribute => path.Length is 1
                 ? Edits.Replace(attribute, $"MapProperty(nameof({source.Type}.{path:.}), {attribute.ArgumentList!.Arguments[0].Expression})")
                 : Edits.Replace(attribute, $"MapProperty(nameof(@{source.Type}.{path:.}), {attribute.ArgumentList!.Arguments[0].Expression})")),
@@ -74,60 +84,66 @@ public sealed class MemberPathMappingRule() : CompilationStartAnalyzer(Descripto
 public sealed class WrappedMappingResultRule() : CompilationStartAnalyzer(Descriptors.WrappedMappingResult) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         MapperlySymbols mappers = host.Table(static start => new MapperlySymbols(start));
+        if (mappers.MapperAttribute is null) return [];
+
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
         INamedTypeSymbol? unreachable = host.Type("T:System.Diagnostics.UnreachableException");
-        ImmutableArray<IMethodSymbol> runs = [
-            .. package.Methods("Run", "RunAsync", "RunSafe", "RunSafeAsync", "RunUnsafe", "RunUnsafeAsync")
-                .Where(method => package.IsEffect(method.ContainingType) || (method.IsStatic && method.Parameters is [var input, ..] && package.IsEffect(input.Type))),
-        ];
         string remedy = package.Kind is null
             ? "validate the source before the mapping"
             : "map success types and call that mapping inside `Map`, `Bind`, or a traversal at the boundary";
-        bool IsOption(ITypeSymbol type) => IsSame(type, package.Option);
-        bool IsWrapper(ITypeSymbol type)
-            => package.IsKind(type) && !type.AllInterfaces.Any(static contract => contract.OriginalDefinition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T);
-        bool IsUnwrapping(IInvocationOperation call)
-            => ((OriginalDeclaration(call.TargetMethod) is IMethodSymbol method && package.IsUnwrap(method)) || IsOneOf(call.TargetMethod, runs)
-                || OverriddenMembersAndSelf(call.TargetMethod).Any(member => IsOneOf(member, package.ErrorThrows)))
-            && !(OriginalDeclaration(call.TargetMethod) is IMethodSymbol { ReturnType.NullableAnnotation: NullableAnnotation.Annotated }
-                && Receiver(call) is { } receiver && SkipConversions(receiver) is IParameterReferenceOperation { Parameter.Type: var type } && IsOption(type));
-        bool IsUnreachableArm(IThrowOperation thrown)
-            => thrown is {
-                Exception: { } exception,
-                Parent: ISwitchExpressionArmOperation { Pattern: IDiscardPatternOperation, Guard: null, Parent: ISwitchExpressionOperation { Arms: var arms } },
-            }
-            && SkipConversions(exception) is IObjectCreationOperation { Type: var type } && IsSame(type, unreachable)
-            && arms.All(static arm
-                => arm is { Guard: null, Pattern: IDiscardPatternOperation or ITypePatternOperation or IDeclarationPatternOperation or IConstantPatternOperation });
-        string? Failure(IOperation operation)
-            => operation switch {
-                IInvocationOperation call when IsUnwrapping(call) => $"unwraps a result through `{call.TargetMethod.Name}`",
-                IThrowOperation { Exception: null } => "rethrows an exception",
-                IThrowOperation { Exception: { } exception } thrown when !IsUnreachableArm(thrown) => $"throws `{SkipConversions(exception).Type?.Name}`",
-                IConversionOperation { IsImplicit: false, OperatorMethod.Parameters: [{ Type: var source }] } conversion when IsWrapper(source)
-                    => $"unwraps a result through `{conversion.Syntax}`",
-                _ => null,
-            };
-        return mappers.MapperAttribute is null ? [] : [
-            new AnalyzerAction.Symbol([SymbolKind.NamedType], (symbol, analysis) =>
-                from method in mappers.FindMapper(symbol) is null ? [] : ((INamedTypeSymbol)symbol).GetMembers().OfType<IMethodSymbol>()
+        return [new AnalyzerAction.NamedType(owner => mappers.FindMapper(owner) is null ? null : new WrappedMappings(owner, mappers, package, unreachable, remedy))];
+    }
+
+    private sealed class WrappedMappings(
+        INamedTypeSymbol owner, MapperlySymbols mappers, LanguageExtSymbols package, INamedTypeSymbol? unreachable, string remedy) : ScopeAnalyzer<Diagnostic, SymbolAnalysisContext> {
+        internal override ImmutableArray<OperationKind> Kinds => [OperationKind.Invocation, OperationKind.Throw, OperationKind.Conversion];
+
+        protected override IEnumerable<Diagnostic> Facts(IOperation operation, OperationAnalysisContext analysis)
+            => analysis.ContainingSymbol is IMethodSymbol method && IsSame(method.ContainingType, owner) && mappers.IsMapping(method)
+                && (operation switch {
+                    IInvocationOperation call
+                        when ((OriginalDeclaration(call.TargetMethod) is IMethodSymbol declared && package.IsUnwrap(declared))
+                            || IsOneOf(call.TargetMethod, package.Runs) || IsOneOf(call.TargetMethod, package.TryRuns)
+                            || OverriddenMembersAndSelf(call.TargetMethod).Any(member => IsOneOf(member, package.ErrorThrows)))
+                        && !(OriginalDeclaration(call.TargetMethod) is IMethodSymbol { ReturnType: var lowered }
+                            && (lowered.NullableAnnotation is NullableAnnotation.Annotated || lowered.OriginalDefinition.SpecialType is SpecialType.System_Nullable_T)
+                            && Receiver(call) is { } receiver && SkipConversions(receiver) is IParameterReferenceOperation { Parameter.Type: var parameterType }
+                            && IsOption(parameterType))
+                        => $"unwraps a result through `{call.TargetMethod.Name}`",
+                    IThrowOperation { Exception: null } => "rethrows an exception",
+                    IThrowOperation { Exception: { } exception } thrown
+                        when !(thrown.Parent is ISwitchExpressionArmOperation { Pattern: IDiscardPatternOperation, Guard: null, Parent: ISwitchExpressionOperation { Arms: var arms } }
+                            && SkipConversions(exception) is IObjectCreationOperation { Type: var type } && IsSame(type, unreachable)
+                            && arms.All(static arm
+                                => arm is { Guard: null, Pattern: IDiscardPatternOperation or ITypePatternOperation or IDeclarationPatternOperation or IConstantPatternOperation }))
+                        => $"throws `{SkipConversions(exception).Type?.Name}`",
+                    IConversionOperation { IsImplicit: false, OperatorMethod.Parameters: [{ Type: var source }] } conversion when IsWrapper(source)
+                        => $"unwraps a result through `{conversion.Syntax}`",
+                    _ => null,
+                }) is { } finding
+                    ? [Diagnostic.Create(Descriptors.WrappedMappingResult, operation.Syntax.GetLocation(), finding, remedy)]
+                    : [];
+
+        protected override IEnumerable<Diagnostic> Find(ImmutableArray<Diagnostic> facts, SymbolAnalysisContext end)
+            => package.Kind is null ? facts : facts.Concat(
+                from method in owner.GetMembers().OfType<IMethodSymbol>()
                 where mappers.IsMapping(method)
                 from declared in method.Parameters.Where(parameter => !IsOption(parameter.Type))
                     .Concat<ISymbol>(method.IsPartialDefinition || !IsOption(method.ReturnType) ? [method] : [])
-                from type in new[] { MemberType(declared) }.OfType<ITypeSymbol>()
-                where IsWrapper(type)
+                let type = MemberType(declared)
+                where type is not null && IsWrapper(type)
                 let name = type.ToDisplayString(s_displayFormat)
                 from declaration in declared.DeclaringSyntaxReferences
-                from finding in declaration.GetSyntax(analysis.CancellationToken) switch {
+                from finding in declaration.GetSyntax(end.CancellationToken) switch {
                     MethodDeclarationSyntax { ReturnType: var output } => [(Type: output, Text: $"returns `{name}`")],
                     ParameterSyntax { Type: { } input } => [(Type: input, Text: $"takes `{name}`")],
                     _ => Enumerable.Empty<(TypeSyntax Type, string Text)>(),
                 }
-                select Diagnostic.Create(Descriptors.WrappedMappingResult, finding.Type.GetLocation(), finding.Text, remedy)),
-            new AnalyzerAction.Operation([OperationKind.Invocation, OperationKind.Throw, OperationKind.Conversion], (operation, analysis)
-                => analysis.ContainingSymbol is IMethodSymbol method && mappers.IsMapping(method) && Failure(operation) is { } finding
-                    ? [Diagnostic.Create(Descriptors.WrappedMappingResult, operation.Syntax.GetLocation(), finding, remedy)]
-                    : []),
-        ];
+                select Diagnostic.Create(Descriptors.WrappedMappingResult, finding.Type.GetLocation(), finding.Text, remedy));
+
+        private bool IsOption(ITypeSymbol type) => IsSame(type, package.Option);
+
+        private bool IsWrapper(ITypeSymbol type)
+            => package.IsKind(type) && !type.AllInterfaces.Any(static contract => contract.OriginalDefinition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T);
     }
 }

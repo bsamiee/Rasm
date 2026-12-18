@@ -49,20 +49,32 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
         => members.Distinct(SymbolEqualityComparer.Default).SelectMany(member => _implementations.GetOrAdd(member, ImplementationsOf));
 
     private ImmutableArray<(INamedTypeSymbol Type, IMethodSymbol Method)> ImplementationsOf(ISymbol member)
-        => [
-            .. from type in _types.Value
-               from method in member.ContainingType?.TypeKind is TypeKind.Interface
-                   ? type.AllInterfaces.Where(contract => IsSame(contract, member.ContainingType)).SelectMany(contract => contract.GetMembers(member.Name))
-                       .Where(declared => IsSame(declared, member)).Select(type.FindImplementationForInterfaceMember).OfType<IMethodSymbol>()
-                   : BaseTypesAndSelf(type).TakeWhile(ancestor => !IsSame(ancestor, member.ContainingType)).SelectMany(ancestor => ancestor.GetMembers(member.Name)).OfType<IMethodSymbol>()
-                       .Where(declared => OverriddenMembersAndSelf(declared).Any(overridden => IsSame(overridden, member))).Take(1)
-               select (type, method),
-        ];
+        => member.ContainingType is not { } owner
+            ? []
+            : owner.TypeKind is TypeKind.Interface
+                ? [
+                    .. from type in _types.Value
+                       from contract in type.AllInterfaces
+                       where IsSame(contract, owner)
+                       from declared in contract.GetMembers(member.Name)
+                       where IsSame(declared, member)
+                       let implemented = type.FindImplementationForInterfaceMember(declared) as IMethodSymbol
+                       where implemented is not null
+                       select (type, implemented),
+                ]
+                : [
+                    .. from type in _types.Value
+                       where InheritsFrom(type, owner)
+                       from method in BaseTypesAndSelf(type).TakeWhile(ancestor => !IsSame(ancestor, owner)).SelectMany(ancestor => ancestor.GetMembers(member.Name)).OfType<IMethodSymbol>()
+                           .Where(declared => OverriddenMembersAndSelf(declared).Any(overridden => IsSame(overridden, member))).Take(1)
+                       select (type, method),
+                ];
 
     // --- [NODES]
 
     internal static IEnumerable<INamedTypeSymbol> Types(INamespaceOrTypeSymbol container)
-        => container.GetMembers().OfType<INamespaceOrTypeSymbol>().SelectMany(static member => member is INamedTypeSymbol type ? Types(type).Prepend(type) : Types(member));
+        => container.GetTypeMembers().SelectMany(static type => Types(type).Prepend(type))
+            .Concat(container is INamespaceSymbol scope ? scope.GetNamespaceMembers().SelectMany(Types) : []);
 
     internal static ISymbol Node(ISymbol symbol)
         => OriginalDeclaration(symbol) switch {
@@ -80,20 +92,29 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
 
     internal static IOperation? EnclosingFunction(IOperation operation) => FirstAncestor<IOperation>(operation, static ancestor => ancestor is IAnonymousFunctionOperation or ILocalFunctionOperation);
 
-    private static ImmutableArray<ISymbol> Bodies(IMethodSymbol method) => IsInSource(method) && IsNonVirtual(method) ? [Node(method)] : [];
+    private static ImmutableArray<ISymbol> Bodies(IMethodSymbol method, bool isDirect = false) => IsInSource(method) && (isDirect || IsNonVirtual(method)) ? [Node(method)] : [];
 
     // --- [EDGES]
 
-    internal static IEnumerable<Edge> Edges(CompilationStart host, IOperation operation, OperationAnalysisContext analysis)
-        => s_kinds.Contains(operation.Kind) && !IsInside<INameOfOperation>(operation) ? [
-            .. from call in Calls(host, operation, analysis)
-               select new Edge(Caller(operation, analysis), OriginalDeclaration(call.Member), call.Bodies, Taker: null, operation.Syntax.GetLocation()),
-            .. from callback in Callbacks(operation)
-               where callback.Value.Type?.TypeKind is TypeKind.Delegate
+    internal static IEnumerable<Edge> Edges(CompilationStart host, IOperation operation, OperationAnalysisContext analysis) {
+        if (!s_kinds.Contains(operation.Kind) || (operation is not IEventAssignmentOperation { Adds: true } && TargetSymbol(operation) is null) || IsInside<INameOfOperation>(operation))
+            return [];
+
+        ImmutableArray<(ISymbol Member, ImmutableArray<ISymbol> Bodies)> calls = [.. Calls(host, operation, analysis)];
+        ImmutableArray<(IOperation Value, ISymbol Taker)> callbacks = [.. Callbacks(operation).Where(static callback => callback.Value.Type?.TypeKind is TypeKind.Delegate)];
+        if (calls.IsEmpty && callbacks.IsEmpty) return [];
+
+        ISymbol caller = Caller(operation, analysis);
+        Location site = operation.Syntax.GetLocation();
+        ISymbol? consumer = callbacks.IsEmpty ? null : ExplicitParent(operation) is { } parent ? TargetSymbol(parent) : null;
+        return [
+            .. from call in calls
+               select new Edge(caller, OriginalDeclaration(call.Member), call.Bodies, Taker: null, site),
+            .. from callback in callbacks
                from method in Targets(host, callback.Value, analysis)
-               select new Edge(Caller(operation, analysis), OriginalDeclaration(method), Bodies(method), OriginalDeclaration(callback.Taker), callback.Value.Syntax.GetLocation(),
-                   ExplicitParent(operation) is { } consumer ? TargetSymbol(consumer) : null),
-        ] : [];
+               select new Edge(caller, OriginalDeclaration(method), Bodies(method), OriginalDeclaration(callback.Taker), callback.Value.Syntax.GetLocation(), consumer),
+        ];
+    }
 
     internal static IEnumerable<IMethodSymbol> Targets(CompilationStart host, IOperation value, OperationAnalysisContext analysis)
         => SkipConversions(value) switch {
@@ -128,19 +149,23 @@ internal sealed class CallGraph(CompilationStart host, IEnumerable<CallGraph.Edg
         => operation switch {
             IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke, Instance: { } invoked }
                 => from method in Targets(host, invoked, analysis) select ((ISymbol)method, Bodies(method)),
-            IInvocationOperation { IsVirtual: false, TargetMethod: var method } when IsInSource(method) => [(method, [Node(method)])],
-            IPropertyReferenceOperation { Property: var property, Instance: var receiver } reference => [
-                (property, [.. Accessors(reference).Where(accessor => IsInSource(accessor) && (receiver?.Syntax is BaseExpressionSyntax || IsNonVirtual(accessor))).Select(Node)]),
-            ],
-            IEventReferenceOperation { Event: var raised, Parent: IEventAssignmentOperation { Adds: var adds } }
-                => [(raised, (adds ? raised.AddMethod : raised.RemoveMethod) is { } accessor ? Bodies(accessor) : [])],
+            IInvocationOperation { IsVirtual: var isVirtual, TargetMethod: var method } => [(method, Bodies(method, !isVirtual))],
+            IPropertyReferenceOperation { Property: var property, Instance: var receiver } reference
+                => [(property, [.. Accessors(reference).SelectMany(accessor => Bodies(accessor, receiver?.Syntax is BaseExpressionSyntax))])],
+            IEventReferenceOperation { Event: var raised, Instance: var receiver, Parent: IEventAssignmentOperation { Adds: var adds } }
+                => [(raised, (adds ? raised.AddMethod : raised.RemoveMethod) is { } accessor ? Bodies(accessor, receiver?.Syntax is BaseExpressionSyntax) : [])],
             IEventReferenceOperation { Event: var raised } => [(raised, [])],
             _ when TargetSymbol(operation) is IMethodSymbol method => [(method, Bodies(method))],
             _ => [],
         };
 
     private static IEnumerable<IMethodSymbol> Accessors(IPropertyReferenceOperation reference)
-        => new[] { IsWriteOnly(reference) ? null : reference.Property.GetMethod, IsWrite(reference) ? reference.Property.SetMethod : null }.OfType<IMethodSymbol>();
+        => (IsWriteOnly(reference) ? null : reference.Property.GetMethod, IsWrite(reference) ? reference.Property.SetMethod : null) switch {
+            ( { } get, { } set) => [get, set],
+            ( { } get, null) => [get],
+            (null, { } set) => [set],
+            _ => [],
+        };
 
     private static IEnumerable<(IOperation Value, ISymbol Taker)> Callbacks(IOperation operation)
         => operation switch {

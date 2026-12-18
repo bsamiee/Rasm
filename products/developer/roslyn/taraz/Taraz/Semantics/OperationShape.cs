@@ -34,7 +34,7 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
             IWithOperation copy => Shape(copy.CloneMethod),
             IInstanceReferenceOperation instance => Shape(detail: (instance.ReferenceKind, instance.Syntax is BaseExpressionSyntax)),
             IBinaryOperation { ConstrainedToType: null } binary => Shape(binary.OperatorMethod, (binary.OperatorKind, binary.IsChecked, binary.IsLifted, binary.IsCompareText)),
-            IUnaryOperation unary when unary.ConstrainedToType is null => Shape(unary.OperatorMethod, (unary.OperatorKind, unary.IsChecked, unary.IsLifted)),
+            IUnaryOperation { ConstrainedToType: null } unary => Shape(unary.OperatorMethod, (unary.OperatorKind, unary.IsChecked, unary.IsLifted)),
             IConversionOperation { ConstrainedToType: null, Operand: not IAnonymousFunctionOperation } conversion
                 => Shape(conversion.OperatorMethod, (conversion.IsChecked, conversion.IsTryCast, Conversion(conversion.Conversion))),
             ICoalesceOperation coalesce when coalesce.ValueConversion.IsIdentity => Shape(),
@@ -55,9 +55,11 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
             IIsTypeOperation type => Shape(type.TypeOperand, type.IsNegated),
             IDeclarationPatternOperation { DeclaredSymbol: ILocalSymbol local } pattern => Shape(pattern.MatchedType, (ordinals?.Invoke(local), pattern.MatchesNull)),
             IRecursivePatternOperation pattern
-                => Shape(pattern.DeconstructSymbol, (pattern.MatchedType, pattern.DeclaredSymbol is { } symbol ? ordinals?.Invoke(symbol) : -1, pattern.PropertySubpatterns.Length)),
+                => Shape(
+                    pattern.DeconstructSymbol,
+                    (new NullabilitySymbol(pattern.MatchedType), pattern.DeclaredSymbol is { } symbol ? ordinals?.Invoke(symbol) : -1, pattern.PropertySubpatterns.Length)),
             IListPatternOperation pattern
-                => Shape(pattern.LengthSymbol, (pattern.IndexerSymbol, pattern.DeclaredSymbol is { } symbol ? ordinals?.Invoke(symbol) : -1)),
+                => Shape(pattern.LengthSymbol, (new NullabilitySymbol(pattern.IndexerSymbol), pattern.DeclaredSymbol is { } symbol ? ordinals?.Invoke(symbol) : -1)),
             ISlicePatternOperation pattern => Shape(pattern.SliceSymbol),
             IRelationalPatternOperation pattern => Shape(detail: pattern.OperatorKind),
             IBinaryPatternOperation pattern => Shape(detail: pattern.OperatorKind),
@@ -88,9 +90,15 @@ internal readonly record struct OperationShape(OperationKind Kind, int Children,
 
     internal static object? Literal(object? value)
         => value switch {
-            double number => BitConverter.DoubleToInt64Bits(number),
-            float number => BitConverter.DoubleToInt64Bits(number),
+            double number => (SpecialType.System_Double, BitConverter.DoubleToInt64Bits(number)),
+            float number => (SpecialType.System_Single, BitConverter.DoubleToInt64Bits(number)),
             decimal number => decimal.GetBits(number) is [var a, var b, var c, var flags] ? (a, b, c, flags) : null,
             _ => value,
         };
+
+    private readonly record struct NullabilitySymbol(ISymbol? Symbol) {
+        public bool Equals(NullabilitySymbol other) => SymbolEqualityComparer.IncludeNullability.Equals(Symbol, other.Symbol);
+
+        public override int GetHashCode() => SymbolEqualityComparer.IncludeNullability.GetHashCode(Symbol);
+    }
 }

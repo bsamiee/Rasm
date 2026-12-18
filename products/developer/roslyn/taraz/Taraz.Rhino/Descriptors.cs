@@ -74,8 +74,7 @@ internal static partial class Descriptors {
         "TRZ2024", nameof(Rhino.RhinoCommon),
         "Dispatch UI work from the worker branch",
         "`{0}` runs on a worker path, dispatch this call to the Rhino UI thread",
-        "`RhinoApp.InvokeRequired` is true on a worker and false on the UI thread, including under Rhino.Inside. `!RhinoApp.IsOnMainThread` also " +
-        "identifies a worker. A call that needs the UI thread must run inside the dispatched action. A guard outside a callback does not determine its thread.");
+        "Use `RhinoApp.IsOnMainThread` to identify the main thread. A call that needs the UI thread must run inside the dispatched action. A guard outside a callback does not determine its thread.");
 
     public static readonly DiagnosticDescriptor UnattendedDialog = Create(
         "TRZ2025", nameof(Rhino.RhinoCommon),
@@ -397,4 +396,4 @@ internal static partial class Descriptors {
 public sealed class RhinoTemplateRule() : TemplateAnalyzer(Descriptors.DefinitionInUse, Descriptors.VectorAngle, Descriptors.CurveDirection);
 
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(RhinoCodeFix))]
-public sealed class RhinoCodeFix() : TextChangeCodeFixProvider(typeof(Descriptors));
+public sealed class RhinoCodeFix() : TextChangeCodeFixProvider();

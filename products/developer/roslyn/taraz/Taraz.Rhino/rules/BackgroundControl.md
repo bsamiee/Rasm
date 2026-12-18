@@ -25,7 +25,7 @@ internal static Task Shown(Label label) => Task.Run(() => Application.Instance.I
 
 ```csharp
 internal static Task ShowIfOnUiThread(Label label) => Task.Run(() => {
-    if (!RhinoApp.InvokeRequired) label.Text = "done";
+    if (RhinoApp.IsOnMainThread) label.Text = "done";
 });
 ```
 

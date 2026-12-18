@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -12,6 +13,8 @@ namespace Taraz.CSharp;
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors.RefusedArgument) {
+    private static readonly ConcurrentDictionary<string, Regex> s_patterns = new(StringComparer.Ordinal);
+
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         ILookup<ISymbol, (int Slot, string Name, string[][] Refused, string Effect)> contracts = (
             from row in host.Rows("Arguments")
@@ -41,9 +44,11 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
                    Descriptors.RefusedArgument, report.Key.Site.GetLocation(),
                    report.Key.Member is ITypeSymbol ? report.Key.Member.Name : DisplayName(report.Key.Member), report.Key.Site, report.Key.Name, report.Key.Effect);
 
-        return [
+        return members.IsEmpty ? [] : [
             new AnalyzerAction.MemberReference([.. members.Where(static member => member is not ITypeSymbol)], Find),
-            new AnalyzerAction.Operation(members.Any(static member => member is ITypeSymbol) ? [OperationKind.Conversion] : [], Find),
+            .. members.Any(static member => member is ITypeSymbol)
+                ? [new AnalyzerAction.Operation([OperationKind.Conversion], Find)]
+                : ImmutableArray<AnalyzerAction>.Empty,
         ];
     }
 
@@ -111,7 +116,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
                 _ => false,
             },
             ["matches", var pattern] => candidate.Value.ConstantValue is { HasValue: true, Value: string text }
-                ? Regex.IsMatch(text, pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))
+                ? s_patterns.GetOrAdd(pattern, static expression => new(expression, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1))).IsMatch(text)
                 : null,
             ["from", var source] => Holds(source, candidate with { Value = ConversionSource(candidate.Value) }, host),
             ["on", var owner] => candidate.Value switch {
@@ -134,6 +139,7 @@ public sealed class RefusedArgumentRule() : CompilationStartAnalyzer(Descriptors
             ["with", var rest] => rest.Split([' '], 2) is [var name, var other] && Input(name, candidate.Call) is { } input ? HoldsForEvery(other, input, candidate, host) : null,
             ["=null"] => candidate.Value.ConstantValue is { HasValue: true, Value: var constant } ? constant is null : null,
             ["=true"] => candidate.Value.ConstantValue is { HasValue: true, Value: var constant } ? constant is true : null,
+            ["=false"] => candidate.Value.ConstantValue is { HasValue: true, Value: var constant } ? constant is false : null,
             [[('<' or '>' or '=') and var sign, .. var bound]]
                 => (sign, bound.StartsWith("=", StringComparison.Ordinal), Numeric.Constant(candidate.Value), Bound(bound.TrimStart('='), candidate)) switch {
                     ('=', _, { } left, { } right) => left.Equals(right),

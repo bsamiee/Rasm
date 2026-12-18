@@ -29,15 +29,18 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
         ImmutableArray<ISymbol> variables = [.. AssignedVariables(write)];
         return [
             .. from variable in variables
-                let reads = flow._graph.Source.Reads[variable].ToImmutableHashSet()
-                from run in flow.Forward(write, along, operation => AssignedVariables(operation).Contains(variable, SymbolEqualityComparer.Default))
-                from read in run.Operations
-                where reads.Contains(read)
-                select (read, (Step?)run.Step),
-            .. from variable in variables
-                from read in flow._graph.Source.Reads[variable]
-                where Containing(read)._graph != flow._graph && FindDefinitions(read, variable).Writes.Contains(write)
-                select (read, (Step?)null),
+               let reads = flow._graph.Source.Reads[variable].ToImmutableHashSet()
+               where !reads.IsEmpty
+               from run in flow.Forward(write, along, operation => AssignedVariables(operation).Contains(variable, SymbolEqualityComparer.Default))
+               from read in run.Operations
+               where reads.Contains(read)
+               select (read, (Step?)run.Step),
+            .. flow._graph.Source.HasNestedFunctions
+                ? from variable in variables
+                  from read in flow._graph.Source.Reads[variable]
+                  where Containing(read)._graph != flow._graph && FindDefinitions(read, variable).Writes.Contains(write)
+                  select (read, (Step?)null)
+                : [],
         ];
     }
 
@@ -58,8 +61,10 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     internal bool Guarded(IOperation use, Func<IOperation, bool, bool> proves, Func<IOperation, bool>? ensures = null) {
         bool IsUnproven(IOperation site) => Containing(site).ReachesUnproven(site, proves) && (ensures is null || Before(site, ensures) is not ( { IsEmpty: false }, false));
 
-        return !TraverseBreadthFirst([use], site => Containing(site)._graph.CallSites is { Count: > 0 } sites && IsUnproven(site) ? sites : [])
-            .Any(site => Containing(site)._graph.CallSites.Count is 0 && IsUnproven(site));
+        return Containing(use)._graph.CallSites.Count is 0
+            ? !IsUnproven(use)
+            : !TraverseBreadthFirst([use], site => Containing(site)._graph.CallSites is { Count: > 0 } sites && IsUnproven(site) ? sites : [])
+                .Any(site => Containing(site)._graph.CallSites.Count is 0 && IsUnproven(site));
     }
 
     internal bool Escapes(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
@@ -68,7 +73,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     internal bool Sets(ISimpleAssignmentOperation assignment, IOperation creation)
         => assignment.Target is IPropertyReferenceOperation { Instance: var instance }
         && (instance is IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ImplicitReceiver }
-            ? FirstAncestor<IObjectCreationOperation>(assignment, static _ => true)?.Syntax == creation.Syntax
+            ? FirstAncestor<IObjectCreationOperation>(assignment)?.Syntax == creation.Syntax
             : instance is not null && ReachingDefinitions(instance).Any(origin => origin.Syntax == creation.Syntax));
 
     internal bool Exits(IOperation site, Func<IOperation, bool> closes, Func<IOperation, bool>? nests = null, Func<IOperation, bool, bool>? rejected = null)
@@ -130,7 +135,6 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             IConversionOperation { OperatorMethod: null, Operand: var operand } => Continue(operand),
             IDelegateCreationOperation { Target: var target } => Continue(target),
             IFlowCaptureOperation capture => Continue(_graph.Source.Original(capture.Value)),
-            IParenthesizedOperation parentheses => Continue(parentheses.Operand),
             ITranslatedQueryOperation { Operation: var query } => Continue(query),
             ISimpleAssignmentOperation { Value: var assigned } => Continue(assigned),
             IVariableDeclaratorOperation { Initializer.Value: var initial } => Continue(initial),
@@ -153,9 +157,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                 => Continue([.. arms.Where(static arm => arm.Guard?.ConstantValue is not { HasValue: true, Value: false }).Select(static arm => arm.Value)]),
             IPatternOperation pattern when MatchedValue(pattern) is { } matched => Continue(matched),
             IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.PatternInput } when SkipConversions(value) is var matched && matched != value => Continue(matched),
-            IConditionalAccessInstanceOperation
-                when FirstAncestor<IConditionalAccessOperation>(value, access => access.WhenNotNull.DescendantsAndSelf().Contains(value)) is { Operation: var receiver }
-                => Continue(receiver),
+            IConditionalAccessInstanceOperation instance when ConditionalReceiver(instance) is { } receiver => Continue(receiver),
             IFlowCaptureReferenceOperation => Continue([.. Definitions(value).OfType<IFlowCaptureOperation>().Select(capture => _graph.Source.Original(capture.Value))]),
             IArgumentOperation { Parameter.RefKind: RefKind.Ref, Value: var argument } => Continue(argument).Concat(Stop()),
             _ when Variable(value) is { } variable && FindDefinitions(value, variable) is ( { IsEmpty: false } writes, var fromEntry)
@@ -193,7 +195,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
         OperationRun RunFrom(Step step, int index, int depth = 0) {
             token.ThrowIfCancellationRequested();
             ImmutableArray<IOperation> passed = [.. step.Operations.Skip(index).TakeWhile(operation => !stops(operation) && nests?.Invoke(operation) is not true)];
-            IOperation? stop = step.Operations.ElementAtOrDefault(index + passed.Length);
+            IOperation? stop = index + passed.Length < step.Operations.Length ? step.Operations[index + passed.Length] : null;
             bool nested = stop is not null && nests?.Invoke(stop) is true;
             return new(step, index, passed.Length, depth, nested,
                 (nested && Raises(stop!)) || passed.Any(operation => Raises(operation) && stop?.Syntax.Span.Contains(operation.Syntax.Span) is not true));
@@ -320,10 +322,21 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                         => (value, outcome),
                     _ => null,
                 },
-            IIsPatternOperation { Value: var tested, Pattern: var pattern }
-                when (pattern is INegatedPatternOperation negated ? negated.Pattern : pattern)
-                    is IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: 0u or 0 } }
-                => (tested, outcome == (pattern is INegatedPatternOperation)),
+            IIsPatternOperation { Value: var tested, Pattern: var pattern } when NonzeroPattern(pattern, outcome) is { } isNonzero => (tested, isNonzero),
+            IPatternOperation pattern when MatchedValue(pattern) is { } tested && NonzeroPattern(pattern, outcome) is { } isNonzero => (tested, isNonzero),
+            _ => null,
+        };
+
+    private static bool? NonzeroPattern(IPatternOperation pattern, bool outcome)
+        => pattern switch {
+            INegatedPatternOperation { Pattern: var negated } => NonzeroPattern(negated, !outcome),
+            IConstantPatternOperation { Value.ConstantValue: { HasValue: true, Value: 0u or 0 } }
+                or IRelationalPatternOperation { OperatorKind: BinaryOperatorKind.LessThanOrEqual, Value.ConstantValue: { HasValue: true, Value: 0u or 0 } }
+                or IRelationalPatternOperation { OperatorKind: BinaryOperatorKind.LessThan, Value.ConstantValue: { HasValue: true, Value: 1u or 1 } }
+                => !outcome,
+            IRelationalPatternOperation { OperatorKind: BinaryOperatorKind.GreaterThan, Value.ConstantValue: { HasValue: true, Value: 0u or 0 } }
+                or IRelationalPatternOperation { OperatorKind: BinaryOperatorKind.GreaterThanOrEqual, Value.ConstantValue: { HasValue: true, Value: 1u or 1 } }
+                => outcome,
             _ => null,
         };
 
@@ -346,7 +359,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
         internal Graph Root => Outer?.Root ?? this;
 
-        internal SourceOperations Source => Outer?.Source ?? (field ??= new(graph.OriginalOperation));
+        internal SourceOperations Source => Outer?.Source ?? (field ??= new([.. graph.OriginalOperation.DescendantsAndSelf()]));
 
         internal Layout Layout => field ??= CreateLayout();
 
@@ -367,7 +380,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             => field ??= _function switch {
                 ILocalFunctionOperation { Symbol: var symbol } => [.. Source.Calls[symbol]],
                 IAnonymousFunctionOperation lambda when ExplicitParent(lambda) is IDelegateCreationOperation creation && ExplicitParent(creation) is { } use
-                    && AssignedVariables((use as IVariableInitializerOperation)?.Parent ?? use).ToImmutableArray() is [ILocalSymbol local] && Source.Writes[local].Take(2).Count() is 1
+                    && AssignedVariables((use as IVariableInitializerOperation)?.Parent ?? use).ToImmutableArray() is [ILocalSymbol local] && !Source.Writes[local].Skip(1).Any()
                     => [
                         .. Source.Reads[local].Select(static read
                             => ExplicitParent(read) is IInvocationOperation { TargetMethod.MethodKind: MethodKind.DelegateInvoke } invocation ? invocation : read),
@@ -376,12 +389,14 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
                 null => [],
             };
 
-        internal ImmutableArray<Edge> Successors(Step step) => _successors.GetOrAdd(step, FindSuccessors);
+        internal ImmutableArray<Edge> Successors(Step step) => _successors.TryGetValue(step, out ImmutableArray<Edge> edges) ? edges : _successors.GetOrAdd(step, FindSuccessors);
 
         internal Graph NestedGraph(IOperation operation, CancellationToken token)
             => operation switch {
+                IAnonymousFunctionOperation { Symbol: var symbol } when _nested.TryGetValue(symbol, out Graph? nested) => nested,
                 IAnonymousFunctionOperation { Symbol: var symbol } when Layout.Lambdas[symbol].FirstOrDefault() is { } lambda
                     => _nested.GetOrAdd(symbol, _ => new(graph.GetAnonymousFunctionControlFlowGraph(lambda, token), this, operation)),
+                ILocalFunctionOperation { Symbol: var symbol } when _nested.TryGetValue(symbol, out Graph? nested) => nested,
                 ILocalFunctionOperation { Symbol: var symbol } when graph.LocalFunctions.Contains(symbol, SymbolEqualityComparer.Default)
                     => _nested.GetOrAdd(symbol, function => new(graph.GetLocalFunctionControlFlowGraph(function, token), this, operation)),
                 _ => this,
@@ -473,12 +488,10 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
         }
     }
 
-    internal sealed class SourceOperations(IOperation root) {
-        private readonly ImmutableArray<IOperation> _operations = [.. root.DescendantsAndSelf()];
+    internal sealed class SourceOperations(ImmutableArray<IOperation> operations) {
+        private readonly ImmutableArray<IOperation> _operations = operations;
 
-        private bool? _hasNestedFunctions;
-
-        internal bool HasNestedFunctions => _hasNestedFunctions ??= _operations.Any(static operation => operation is IAnonymousFunctionOperation or ILocalFunctionOperation);
+        internal bool HasNestedFunctions { get; } = operations.Any(static operation => operation is IAnonymousFunctionOperation or ILocalFunctionOperation);
 
         internal ILookup<ISymbol, IOperation> Writes
             => field ??= _operations.SelectMany(static operation => AssignedVariables(operation).Select(variable => (Variable: variable, Write: operation)))
@@ -516,7 +529,7 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
     internal sealed class ReachingWrites {
         private readonly Graph _graph;
 
-        private readonly ILookup<object, (IOperation? Write, BigInteger Bit)> _writes;
+        private readonly ILookup<object, (IOperation? Write, BigInteger Bit)>? _writes;
 
         private readonly ImmutableArray<ImmutableArray<Transfer>> _transfers;
 
@@ -526,14 +539,20 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
         internal ReachingWrites(Graph graph, Func<IOperation, IEnumerable<object>> keys, CancellationToken token) {
             token.ThrowIfCancellationRequested();
+            _graph = graph;
             ImmutableArray<(object Key, IOperation? Write, int Block, int Index)> writes = [
                 .. graph.Layout.Operations.SelectMany((block, ordinal) => block.SelectMany((operation, index) => keys(operation).Select(key => (key, operation, ordinal, index)))),
             ];
+            if (writes.IsEmpty) {
+                _transfers = [];
+                _entryBits = [];
+                return;
+            }
+
             ImmutableArray<(object Key, IOperation? Write, int Block, int Index, BigInteger Bit)> rows = [
                 .. writes.Select(static row => row.Key).Distinct().Select(static key => (Key: key, Write: (IOperation?)null, Block: -1, Index: -1)).Concat(writes)
                     .Select(static (row, ordinal) => (row.Key, row.Write, row.Block, row.Index, BigInteger.One << (ordinal + 1))),
             ];
-            _graph = graph;
             _writes = rows.ToLookup(static row => row.Key, static row => (row.Write, row.Bit));
             ImmutableDictionary<object, BigInteger> masks = _writes.ToImmutableDictionary(static group => group.Key,
                 static group => group.Aggregate(BigInteger.Zero, static (mask, row) => mask | row.Bit));
@@ -555,14 +574,18 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
             _entryBits = Iterate(
                     new Propagation(
                         ImmutableDictionary<Step, BigInteger>.Empty.Add(graph.Entry, rows.Where(static row => row.Write is null).Aggregate(BigInteger.One, static (bits, row) => bits | row.Bit)),
+                        [graph.Entry],
                         [graph.Entry]),
                     state => state.Next((step, edge) => edge.IsException ? exceptions[step.Block] : _transfers[step.Block][^1], token))
                 .Last().EntryBits;
         }
 
-        internal (ImmutableArray<IOperation> Writes, bool FromEntry) At(IOperation site, object key) => _results.GetOrAdd((site, key), Find);
+        internal (ImmutableArray<IOperation> Writes, bool FromEntry) At(IOperation site, object key)
+            => _results.TryGetValue((site, key), out (ImmutableArray<IOperation> Writes, bool FromEntry) result) ? result : _results.GetOrAdd((site, key), Find);
 
         private (ImmutableArray<IOperation> Writes, bool FromEntry) Find((IOperation Site, object Key) query) {
+            if (_writes is null) return ([], _graph.PointsOf(query.Site).Any(static point => point.Steps.Any()));
+
             BigInteger reaching = (
                 from point in _graph.PointsOf(query.Site)
                 from step in point.Steps
@@ -575,15 +598,21 @@ internal sealed class DataFlow(DataFlow.Graph graph, CancellationToken token) {
 
         private sealed record Prefix(int Length, Transfer Transfer);
 
-        private sealed record Propagation(ImmutableDictionary<Step, BigInteger> EntryBits, ImmutableQueue<Step> Pending) {
+        private sealed record Propagation(ImmutableDictionary<Step, BigInteger> EntryBits, ImmutableQueue<Step> Pending, ImmutableHashSet<Step> Queued) {
             internal Propagation? Next(Func<Step, Edge, Transfer> transfer, CancellationToken token)
                 => Pending.IsEmpty ? null : token.IsCancellationRequested ? throw new OperationCanceledException(token) : Visit(Pending.Peek(), transfer);
 
             private Propagation Visit(Step step, Func<Step, Edge, Transfer> transfer)
-                => step.Successors.Aggregate(this with { Pending = Pending.Dequeue() }, (current, edge) => current.Reach(edge.To, transfer(step, edge).Apply(current.EntryBits[step])));
+                => step.Successors.Aggregate(this with { Pending = Pending.Dequeue(), Queued = Queued.Remove(step) },
+                    (current, edge) => current.Reach(edge.To, transfer(step, edge).Apply(current.EntryBits[step])));
 
             private Propagation Reach(Step target, BigInteger bits)
-                => (bits & ~EntryBits.GetValueOrDefault(target)).IsZero ? this : new(EntryBits.SetItem(target, EntryBits.GetValueOrDefault(target) | bits), Pending.Enqueue(target));
+                => (bits & ~EntryBits.GetValueOrDefault(target)).IsZero
+                    ? this
+                    : new(
+                        EntryBits.SetItem(target, EntryBits.GetValueOrDefault(target) | bits),
+                        Queued.Contains(target) ? Pending : Pending.Enqueue(target),
+                        Queued.Add(target));
         }
     }
 

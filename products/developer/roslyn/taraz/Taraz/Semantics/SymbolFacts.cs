@@ -16,7 +16,7 @@ internal static class SymbolFacts {
     // --- [SYMBOLS]
 
     internal static ImmutableArray<IMethodSymbol> GetMethods(INamedTypeSymbol? owner, params ImmutableArray<string> names)
-        => [.. names.SelectMany(name => owner?.GetMembers(name) ?? []).OfType<IMethodSymbol>()];
+        => owner is null ? [] : [.. names.SelectMany(name => owner.GetMembers(name)).OfType<IMethodSymbol>()];
 
     internal static bool IsSame(ISymbol? symbol, ISymbol? other) => symbol is not null && other is not null && DeclarationComparer.s_shared.Equals(symbol, other);
 
@@ -43,7 +43,7 @@ internal static class SymbolFacts {
     internal static ISymbol EnclosingMember(ISymbol symbol)
         => ContainingSymbols(symbol).First(static container => container is not IMethodSymbol { MethodKind: MethodKind.AnonymousFunction or MethodKind.LocalFunction });
 
-    internal static bool InheritsFrom(ITypeSymbol? type, INamedTypeSymbol? root) => BaseTypesAndSelf(type).Any(ancestor => IsSame(ancestor, root));
+    internal static bool InheritsFrom(ITypeSymbol? type, INamedTypeSymbol? root) => root is not null && BaseTypesAndSelf(type).Any(ancestor => IsSame(ancestor, root));
 
     internal static AttributeData? FindAttribute(ISymbol symbol, INamedTypeSymbol? attribute)
         => attribute is null ? null : symbol.GetAttributes().FirstOrDefault(data => IsSame(data.AttributeClass, attribute));
@@ -57,11 +57,10 @@ internal static class SymbolFacts {
         => host.Type(typeof(InternalsVisibleToAttribute)) is { } friend
         && host.Compilation.Assembly.GetAttributes().Any(attribute => IsSame(attribute.AttributeClass, friend));
 
-    internal static bool IsNonVirtual(IMethodSymbol method) => method.IsSealed || method.ContainingType.IsSealed || method is { IsVirtual: false, IsOverride: false, IsAbstract: false };
+    internal static bool IsNonVirtual(IMethodSymbol method) => method.IsSealed || method.ContainingType?.IsSealed is true || method is { IsVirtual: false, IsOverride: false, IsAbstract: false };
 
     internal static bool IsExternallyVisible(ISymbol symbol)
-        => symbol is IPropertySymbol { ExplicitInterfaceImplementations.IsEmpty: false } or IEventSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
-            or IMethodSymbol { ExplicitInterfaceImplementations.IsEmpty: false }
+        => !ExplicitImplementations(symbol).IsEmpty
         || ContainingSymbols(symbol).TakeWhile(static container => container is not INamespaceSymbol)
             .All(static declaration => declaration.DeclaredAccessibility is Accessibility.Public or Accessibility.Protected or Accessibility.ProtectedOrInternal || declaration is IParameterSymbol);
 
@@ -79,13 +78,27 @@ internal static class SymbolFacts {
     internal static bool IsOrImplements(IMethodSymbol method, ISymbol member)
         => IsSame(method, member) || (member.ContainingType?.TypeKind is TypeKind.Interface && ImplementedInterfaceMembers(method).Any(contract => IsSame(contract, member)));
 
-    internal static IEnumerable<ISymbol> ImplementedInterfaceMembers(ISymbol member)
-        => member.ContainingType is { AllInterfaces.IsEmpty: false } owner && member.Kind is SymbolKind.Method or SymbolKind.Property or SymbolKind.Event
-            ? from face in owner.AllInterfaces
-              from contract in member.DeclaredAccessibility is Accessibility.Public ? face.GetMembers(member.Name) : face.GetMembers()
-              where contract.Kind == member.Kind && IsSame(owner.FindImplementationForInterfaceMember(contract), member)
-              select contract
-            : [];
+    internal static IEnumerable<ISymbol> ImplementedInterfaceMembers(ISymbol member) {
+        if (member.ContainingType is not { AllInterfaces.IsEmpty: false } owner || member.Kind is not (SymbolKind.Method or SymbolKind.Property or SymbolKind.Event)) return [];
+
+        ImmutableArray<ISymbol> explicitMembers = ExplicitImplementations(member);
+        if (member.DeclaredAccessibility is not Accessibility.Public) return explicitMembers;
+
+        IEnumerable<ISymbol> implicitMembers =
+            from face in owner.AllInterfaces
+            from contract in face.GetMembers(member.Name)
+            where contract.Kind == member.Kind && IsSame(owner.FindImplementationForInterfaceMember(contract), member)
+            select contract;
+        return explicitMembers.IsEmpty ? implicitMembers : explicitMembers.Concat(implicitMembers).Distinct(SymbolEqualityComparer.Default);
+    }
+
+    private static ImmutableArray<ISymbol> ExplicitImplementations(ISymbol member)
+        => member switch {
+            IMethodSymbol method => method.ExplicitInterfaceImplementations.CastArray<ISymbol>(),
+            IPropertySymbol property => property.ExplicitInterfaceImplementations.CastArray<ISymbol>(),
+            IEventSymbol notification => notification.ExplicitInterfaceImplementations.CastArray<ISymbol>(),
+            _ => [],
+        };
 
     internal static bool ImplementsInterfaceMember(ISymbol member) => ImplementedInterfaceMembers(member).Any();
 
@@ -104,7 +117,8 @@ internal static class SymbolFacts {
             _ => null,
         };
 
-    internal static bool HasBackingField(ISymbol member) => member is IFieldSymbol || member.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(field => IsSame(field.AssociatedSymbol, member));
+    internal static bool HasBackingField(ISymbol member)
+        => member is IFieldSymbol || (member.ContainingType is { } owner && owner.GetMembers().OfType<IFieldSymbol>().Any(field => IsSame(field.AssociatedSymbol, member)));
 
     internal static ISymbol AssociatedMember(ISymbol symbol) => symbol is IMethodSymbol { AssociatedSymbol: { } associated } ? associated : symbol;
 
@@ -117,7 +131,11 @@ internal static class SymbolFacts {
         });
 
     internal static string DisplayName(ISymbol member)
-        => member is IMethodSymbol { MethodKind: MethodKind.Constructor } ? $"new {member.ContainingType.Name}" : $"{member.ContainingType.Name}.{member.Name}";
+        => member switch {
+            IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: { } type } => $"new {type.Name}",
+            { ContainingType: { } type } => $"{type.Name}.{member.Name}",
+            _ => member.Name,
+        };
 
     internal static ISymbol OriginalDeclaration(ISymbol value)
         => value switch {
@@ -133,7 +151,8 @@ internal static class SymbolFacts {
 internal sealed class DeclarationComparer : IEqualityComparer<ISymbol> {
     internal static readonly DeclarationComparer s_shared = new();
 
-    public bool Equals(ISymbol? x, ISymbol? y) => x is null ? y is null : y is not null && SymbolEqualityComparer.Default.Equals(OriginalDeclaration(x), OriginalDeclaration(y));
+    public bool Equals(ISymbol? x, ISymbol? y)
+        => ReferenceEquals(x, y) || (x is not null && y is not null && SymbolEqualityComparer.Default.Equals(OriginalDeclaration(x), OriginalDeclaration(y)));
 
-    public int GetHashCode(ISymbol obj) => SymbolEqualityComparer.Default.GetHashCode(OriginalDeclaration(obj));
+    public int GetHashCode(ISymbol obj) => obj is null ? 0 : SymbolEqualityComparer.Default.GetHashCode(OriginalDeclaration(obj));
 }

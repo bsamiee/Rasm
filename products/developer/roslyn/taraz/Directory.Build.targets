@@ -8,8 +8,6 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Package Files">
-        <DevelopmentDependency>true</DevelopmentDependency>
-        <IncludeBuildOutput>false</IncludeBuildOutput>
         <TargetsForTfmSpecificContentInPackage>$(TargetsForTfmSpecificContentInPackage);PackAnalyzers</TargetsForTfmSpecificContentInPackage>
     </PropertyGroup>
 
@@ -21,8 +19,7 @@
 
     <ItemGroup Label="Analyzer Authoring">
         <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.Common" /> <!-- Each package's code fix provider compiles into its analyzer assembly -->
-        <Compile Include="$(MSBuildThisFileDirectory)Taraz/Diagnostics/*.cs;$(MSBuildThisFileDirectory)Taraz/FlowAnalysis/*.cs;$(MSBuildThisFileDirectory)Taraz/Semantics/*.cs;$(MSBuildThisFileDirectory)Taraz/Editing/*.cs" />
-        <Compile Include="$(MSBuildThisFileDirectory)Taraz/Templates/TemplateAnalyzer.cs;$(MSBuildThisFileDirectory)Taraz/Templates/TemplateRows.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)Taraz/**/*.cs" Exclude="$(MSBuildThisFileDirectory)Taraz/Templates/Template.cs" />
         <Using Include="Taraz.OperationFacts;Taraz.SymbolFacts" Static="true" />
     </ItemGroup>
 
@@ -32,22 +29,17 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="PackAnalyzerDependencyGroup" BeforeTargets="PackAnalyzers">
-        <WriteLinesToFile File="$(IntermediateOutputPath)_._" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ItemGroup>
-            <TfmSpecificPackageFile Include="$(IntermediateOutputPath)_._" PackagePath="lib/$(TargetFramework)/" />
-            <FileWrites Include="$(IntermediateOutputPath)_._" />
-        </ItemGroup>
-    </Target>
-
     <Target Name="PackAnalyzers">
+        <WriteLinesToFile File="$(IntermediateOutputPath)_._" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <PropertyGroup>
             <_RoslynVersion>@(PackageVersion->WithMetadataValue('Identity', 'Microsoft.CodeAnalysis.CSharp')->'%(Version)')</_RoslynVersion>
             <_RoslynVersion>$(_RoslynVersion.Split('-')[0])</_RoslynVersion>
             <_RoslynVersion>$([System.Version]::Parse('$(_RoslynVersion)').ToString(2))</_RoslynVersion>
         </PropertyGroup>
         <ItemGroup>
-            <TfmSpecificPackageFile Include="$(TargetPath)" PackagePath="analyzers/dotnet/roslyn$(_RoslynVersion)/cs" /> <!-- Hosts older than the referenced compiler skip the folder -->
+            <TfmSpecificPackageFile Include="$(IntermediateOutputPath)_._" PackagePath="lib/$(TargetFramework)/" />
+            <TfmSpecificPackageFile Include="$(TargetPath)" PackagePath="analyzers/dotnet/roslyn$(_RoslynVersion)/cs/" /> <!-- Hosts older than the referenced compiler skip the folder -->
+            <FileWrites Include="$(IntermediateOutputPath)_._" />
         </ItemGroup>
     </Target>
 </Project>

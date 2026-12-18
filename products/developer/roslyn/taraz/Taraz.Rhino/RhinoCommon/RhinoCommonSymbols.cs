@@ -47,29 +47,6 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         ("TextEntity", ["Transform"]),
     ];
 
-    private static readonly ImmutableArray<string> s_compactions = [
-        "O:Rhino.Geometry.Brep.Compact", "O:Rhino.Geometry.Brep.Join", "O:Rhino.Geometry.Brep.JoinEdges", "O:Rhino.Geometry.Brep.MergeCoplanarFaces",
-        "O:Rhino.Geometry.Brep.MergeCylindricalFaces", "O:Rhino.Geometry.Brep.PrepareForBooleans", "O:Rhino.Geometry.Collections.BrepFaceList.RemoveAt",
-        "M:Rhino.Geometry.Collections.BrepFaceList.SplitKinkyFaces(System.Double,System.Boolean)", "O:Rhino.Geometry.Collections.BrepEdgeList.RemoveNakedMicroEdges",
-    ];
-
-    private static readonly ImmutableArray<(string Index, ImmutableArray<string> Edits)> s_renumberingEdits = [
-        ("P:Rhino.Geometry.BrepFace.FaceIndex", [.. s_compactions, "O:Rhino.Geometry.Brep.CullUnusedFaces"]),
-        ("P:Rhino.Geometry.BrepEdge.EdgeIndex", [.. s_compactions, "O:Rhino.Geometry.Brep.CullUnusedEdges"]),
-        ("P:Rhino.Geometry.BrepVertex.VertexIndex", [.. s_compactions, "O:Rhino.Geometry.Brep.CullUnusedVertices"]),
-        ("P:Rhino.Geometry.BrepTrim.TrimIndex", [.. s_compactions, "O:Rhino.Geometry.Brep.CullUnusedTrims"]),
-        ("P:Rhino.Geometry.BrepLoop.LoopIndex", [.. s_compactions, "O:Rhino.Geometry.Brep.CullUnusedLoops"]),
-        ("O:Rhino.Geometry.Collections.MeshVertexList.Add", [
-            "O:Rhino.Geometry.Mesh.Compact", "O:Rhino.Geometry.Collections.MeshVertexList.CombineIdentical", "O:Rhino.Geometry.Collections.MeshVertexList.CullUnused",
-            "O:Rhino.Geometry.Collections.MeshVertexList.Remove",
-        ]),
-        ("O:Rhino.Geometry.Collections.MeshFaceList.AddFace", [
-            "O:Rhino.Geometry.Collections.MeshFaceList.CullDegenerateFaces", "O:Rhino.Geometry.Collections.MeshFaceList.DeleteFaces",
-            "O:Rhino.Geometry.Collections.MeshFaceList.RemoveAt",
-        ]),
-        ("M:Rhino.DocObjects.Tables.NamedViewTable.FindByName(System.String)", ["O:Rhino.DocObjects.Tables.NamedViewTable.Delete"]),
-    ];
-
     private static readonly ImmutableArray<(string Owner, ImmutableArray<string> Edits)> s_componentEdits = [
         ("BrepCurveList", ["Add"]),
         ("BrepEdgeList", ["Add", "MergeAllEdges", "MergeEdge", "RemoveNakedMicroEdges", "SplitEdgeAtParameters", "SplitKinkyEdge"]),
@@ -110,6 +87,28 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         ("SubDVertexList", ["Add", "SetVertexTags"]),
     ];
 
+    private static readonly ImmutableArray<(string Command, ImmutableArray<string> Members)> s_scriptedCommands = [
+        ("Export", ["O:Rhino.RhinoDoc.ExportSelected", "O:Rhino.RhinoDoc.Export"]),
+        ("Import", ["O:Rhino.RhinoDoc.Import"]),
+        ("Save", ["O:Rhino.RhinoDoc.Save"]),
+        ("SaveAs", ["O:Rhino.RhinoDoc.SaveAs"]),
+        ("Purge", ["O:Rhino.RhinoDoc.Purge"]),
+        ("Undo", ["O:Rhino.RhinoDoc.Undo"]),
+        ("Redo", ["O:Rhino.RhinoDoc.Redo"]),
+        ("SelNone", ["O:Rhino.DocObjects.Tables.ObjectTable.UnselectAll"]),
+        ("Zoom Extents", ["O:Rhino.Display.RhinoViewport.ZoomExtents"]),
+        ("Zoom Selected", ["O:Rhino.Display.RhinoViewport.ZoomExtentsSelected"]),
+    ];
+
+    private static readonly ImmutableArray<string> s_objectEdits = [
+        "AddRhinoObject", "Add", "AddPoint", "AddPoints", "AddPointCloud", "AddOrderedPointCloud", "AddClippingPlane", "AddRadialDimension", "AddRectangle",
+        "AddBox", "AddLine", "AddPolyline", "AddArc", "AddCircle", "AddEllipse", "AddSphere", "AddCurve", "AddTextDot", "AddText", "AddLeader",
+        "AddLinearDimension", "AddAngularDimension", "AddOrdinateDimension", "AddCentermark", "AddSubD", "AddSurface", "AddExtrusion", "AddClippingPlaneSurface",
+        "AddMesh", "AddBrep", "AddExplodedInstancePieces", "AddInstanceObject", "AddHatch", "AddMorphControl", "AddPictureFrame", "Delete", "DeleteGrip",
+        "DeleteGrips", "Duplicate", "GripUpdate", "ModifyAttributes", "ModifyRenderMaterial", "ModifyTextureMapping", "Replace", "ReplaceInstanceObject",
+        "Transform", "TransformWithHistory", "Undelete", "Purge", "Hide", "Show", "Lock", "Unlock",
+    ];
+
     private static readonly ImmutableArray<(string Table, ImmutableArray<string> Edits)> s_tableEdits = [
         ("BitmapTable", ["AddBitmap", "Delete", "DeleteBitmap"]),
         ("DimStyleTable", ["Add", "Delete", "Modify", "PurgeUnused", "SetCurrent", "SetCurrentDimensionStyleIndex"]),
@@ -138,41 +137,59 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         ("SectionStyleTable", ["Add", "AddReferenceSectionStyle", "Delete", "Modify"]),
         ("StringTable", ["Delete", "SetString"]),
     ];
-    private readonly INamespaceSymbol? _interface = host.Type("T:Rhino.UI.Dialogs") is { ContainingNamespace: var container } ? host.Compilation.GetCompilationNamespace(container) : null;
+
+    private static readonly ImmutableArray<string> s_nativeStates = [
+        "SdkVersion", "SdkServiceRelease", "ExeVersion", "ExeServiceRelease", "BuildDate", "VersionControlRevision", "SerialNumber", "LicenseUserName",
+        "LicenseUserOrganization", "InstallationTypeString", "Name", "NodeType", "InstallationType", "SchemeName", "CheckNewObject", "Rhino2Id", "Rhino3Id",
+        "Rhino4Id", "Rhino5Id", "Rhino6Id", "Rhino7Id", "CurrentRhinoId", "IsParentDesktop", "IsRunningAutomated", "IsRunningHeadless", "IsRunningBatchMode",
+        "IsRunningUnattended", "IsSafeModeEnabled", "IsSkinned", "CommandWindowCaptureEnabled", "SendWriteToConsole", "InCommand", "CommandPrompt",
+        "CommandHistoryWindowText", "LicenseExpires", "IsEvaluation", "IsPreRelease", "IsLicenseValidated", "IsCloudZooNode", "IsInternetAccessAllowed",
+        "IsRhinoMCPAllowed", "IsRhinoAIToolsAllowed", "IsOnMainThread", "CanSave", "UpdatesAndStatisticsStatus", "ValidationGracePeriodDaysLeft",
+        "DaysUntilExpiration", "IsClosing", "IsExiting", "InvokeRequired",
+    ];
+
+    private INamespaceSymbol? InterfaceNamespace => field ??= host.Type("T:Rhino.UI.Dialogs") is { ContainingNamespace: var container } ? host.Compilation.GetCompilationNamespace(container) : null;
+
+    private INamedTypeSymbol? Variant => field ??= host.Type("T:Rhino.Render.Variant");
+
+    private INamedTypeSymbol? Disposable => field ??= host.Type(typeof(IDisposable));
+
+    private INamedTypeSymbol? Convertible => field ??= host.Type(typeof(IConvertible));
 
     // --- [TYPES]
 
-    internal INamedTypeSymbol? Document { get; } = host.Type("T:Rhino.RhinoDoc");
+    internal INamedTypeSymbol? Document => field ??= host.Type("T:Rhino.RhinoDoc");
 
-    internal INamedTypeSymbol? App { get; } = host.Type("T:Rhino.RhinoApp");
+    internal INamedTypeSymbol? App => field ??= host.Type("T:Rhino.RhinoApp");
 
-    internal INamedTypeSymbol? PlugIn { get; } = host.Type("T:Rhino.PlugIns.PlugIn");
+    internal INamedTypeSymbol? PlugIn => field ??= host.Type("T:Rhino.PlugIns.PlugIn");
 
-    internal INamedTypeSymbol? Command { get; } = host.Type("T:Rhino.Commands.Command");
+    internal INamedTypeSymbol? CommandStyle => field ??= host.Type("T:Rhino.Commands.CommandStyleAttribute");
 
-    internal INamedTypeSymbol? CommandStyle { get; } = host.Type("T:Rhino.Commands.CommandStyleAttribute");
+    internal INamedTypeSymbol? RhinoObject => field ??= host.Type("T:Rhino.DocObjects.RhinoObject");
 
-    internal INamedTypeSymbol? RhinoObject { get; } = host.Type("T:Rhino.DocObjects.RhinoObject");
+    internal INamedTypeSymbol? Geometry => field ??= host.Type("T:Rhino.Geometry.GeometryBase");
 
-    internal INamedTypeSymbol? Geometry { get; } = host.Type("T:Rhino.Geometry.GeometryBase");
+    internal INamedTypeSymbol? Conduit => field ??= host.Type("T:Rhino.Display.DisplayConduit");
 
-    internal INamedTypeSymbol? Conduit { get; } = host.Type("T:Rhino.Display.DisplayConduit");
-
-    internal INamedTypeSymbol? Control { get; } = host.Type("T:Eto.Forms.Control");
+    internal INamedTypeSymbol? Control => field ??= host.Type("T:Eto.Forms.Control");
 
     // --- [DOCUMENTS]
 
-    internal ImmutableArray<ISymbol> ActiveDocument { get; } = host.Members("P:Rhino.RhinoDoc.ActiveDoc");
+    internal ImmutableArray<ISymbol> ActiveDocument => field.IsDefault ? field = host.Members("P:Rhino.RhinoDoc.ActiveDoc") : field;
 
-    internal ImmutableArray<ISymbol> Equalities { get; } = host.Members(
-        "M:System.Object.ReferenceEquals(System.Object,System.Object)", "M:System.Object.Equals(System.Object,System.Object)",
-        "M:System.Object.Equals(System.Object)", "M:System.IEquatable`1.Equals(`0)");
+    internal ImmutableArray<ISymbol> Equalities
+        => field.IsDefault
+            ? field = host.Members(
+                "M:System.Object.ReferenceEquals(System.Object,System.Object)", "M:System.Object.Equals(System.Object,System.Object)",
+                "M:System.Object.Equals(System.Object)", "M:System.IEquatable`1.Equals(`0)")
+            : field;
 
-    internal ImmutableArray<ISymbol> MainWindow { get; } = host.Members("P:Rhino.UI.RhinoEtoApp.MainWindow");
+    internal ImmutableArray<ISymbol> MainWindow => field.IsDefault ? field = host.Members("P:Rhino.UI.RhinoEtoApp.MainWindow") : field;
 
-    internal ImmutableArray<ISymbol> DocumentWindow { get; } = host.Members("O:Rhino.UI.RhinoEtoApp.MainWindowForDocument");
+    internal ImmutableArray<ISymbol> DocumentWindow => field.IsDefault ? field = host.Members("O:Rhino.UI.RhinoEtoApp.MainWindowForDocument") : field;
 
-    internal ImmutableArray<ISymbol> Serials { get; } = host.Members("P:Rhino.RhinoDoc.RuntimeSerialNumber");
+    internal ImmutableArray<ISymbol> Serials => field.IsDefault ? field = host.Members("P:Rhino.RhinoDoc.RuntimeSerialNumber") : field;
 
     internal ImmutableArray<ISymbol> DocumentlessOverloads
         => field.IsDefault
@@ -192,333 +209,259 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             ]
             : field;
 
-    internal ImmutableArray<ISymbol> Headless { get; } = host.Members("O:Rhino.RhinoDoc.CreateHeadless", "O:Rhino.RhinoDoc.OpenHeadless");
+    internal ImmutableArray<ISymbol> Headless => field.IsDefault ? field = host.Members("O:Rhino.RhinoDoc.CreateHeadless", "O:Rhino.RhinoDoc.OpenHeadless") : field;
 
-    internal ImmutableArray<ISymbol> Objects { get; } = host.Members("P:Rhino.RhinoDoc.Objects");
+    internal ImmutableArray<ISymbol> Objects => field.IsDefault ? field = host.Members("P:Rhino.RhinoDoc.Objects") : field;
 
-    internal ImmutableArray<ISymbol> RuntimeData { get; } = host.Members("P:Rhino.RhinoDoc.RuntimeData");
+    internal ImmutableArray<ISymbol> RuntimeData => field.IsDefault ? field = host.Members("P:Rhino.RhinoDoc.RuntimeData") : field;
 
-    internal ImmutableArray<ISymbol> ObjectStates { get; } = host.Members("P:Rhino.DocObjects.RhinoObject.Attributes", "P:Rhino.DocObjects.RhinoObject.Geometry");
+    internal ImmutableArray<ISymbol> ObjectStates => field.IsDefault ? field = host.Members("P:Rhino.DocObjects.RhinoObject.Attributes", "P:Rhino.DocObjects.RhinoObject.Geometry") : field;
 
-    internal ImmutableArray<ISymbol> ObjectLookups { get; } = host.Members(
-        "M:Rhino.DocObjects.ObjRef.Object", "M:Rhino.DocObjects.RhinoObject.FromRuntimeSerialNumber(System.UInt32)");
-
-    internal ImmutableArray<ISymbol> ObjectIds { get; } = host.Members("P:Rhino.DocObjects.RhinoObject.Id");
-
-    internal ImmutableArray<ISymbol> AttributeEdits { get; } = host.Members([
-        .. from edit in new[] {
-               "Transform", "SetCustomSectionStyle", "RemoveCustomSectionStyle", "SetCustomLinetype", "RemoveCustomLinetype", "SetDisplayModeOverride",
-               "RemoveDisplayModeOverride", "AddHideInDetailOverride", "RemoveHideInDetailOverride", "SetActiveInViewportOverrides", "AddActiveInViewportOverride",
-               "RemoveActiveInViewportOverride", "SetObjectFrame", "ClearRenderingAttributes", "AddToGroup", "RemoveFromGroup", "RemoveFromAllGroups", "SetUserString",
-               "DeleteUserString", "DeleteAllUserStrings",
-           }
-           select $"O:Rhino.DocObjects.ObjectAttributes.{edit}",
-    ]);
-
-    internal ImmutableArray<ISymbol> Commits { get; } = host.Members(
-        "O:Rhino.DocObjects.RhinoObject.CommitChanges", "O:Rhino.DocObjects.Tables.ObjectTable.ModifyAttributes", "O:Rhino.DocObjects.Tables.ObjectTable.Replace");
-
-    internal ImmutableArray<ISymbol> ObjectFinds { get; } = host.Members(
-        "M:Rhino.DocObjects.Tables.ObjectTable.FindId(System.Guid)", "M:Rhino.DocObjects.Tables.ObjectTable.Find(System.Guid)");
-
-    internal ILookup<ISymbol, ISymbol> TextureStores { get; } = (
-        from texture in host.Members("T:Rhino.DocObjects.Texture")
-        from owner in host.Members(
-            "T:Rhino.DocObjects.Material", "T:Rhino.DocObjects.PhysicallyBasedMaterial", "T:Rhino.Display.DisplayMaterial", "T:Rhino.Display.DisplayAttributeMaterial")
-            .OfType<INamedTypeSymbol>()
-        from read in owner.GetMembers().OfType<IMethodSymbol>()
-        where read.Name.StartsWith("Get", StringComparison.Ordinal) && IsSame(read.ReturnType is IArrayTypeSymbol { ElementType: var element } ? element : read.ReturnType, texture)
-        from write in owner.GetMembers($"Set{read.Name[3..].TrimEnd('s')}").OfType<IMethodSymbol>()
-        where write.Parameters is [{ Type: var stored }, ..] && IsSame(stored, texture)
-        select (Read: (ISymbol)read, Write: write)).ToLookup(static pair => pair.Read, static ISymbol (pair) => pair.Write, SymbolEqualityComparer.Default);
+    internal ImmutableArray<ISymbol> Commits
+        => field.IsDefault
+            ? field = host.Members("O:Rhino.DocObjects.RhinoObject.CommitChanges", "O:Rhino.DocObjects.Tables.ObjectTable.ModifyAttributes", "O:Rhino.DocObjects.Tables.ObjectTable.Replace")
+            : field;
 
     // --- [COMMANDS]
 
-    internal ImmutableArray<ISymbol> RunCommand { get; } = host.Members("M:Rhino.Commands.Command.RunCommand(Rhino.RhinoDoc,Rhino.Commands.RunMode)");
+    internal ImmutableArray<ISymbol> RunCommand => field.IsDefault ? field = host.Members("M:Rhino.Commands.Command.RunCommand(Rhino.RhinoDoc,Rhino.Commands.RunMode)") : field;
 
-    internal IFieldSymbol? ScriptRunner { get; } = host.Members("F:Rhino.Commands.Style.ScriptRunner").OfType<IFieldSymbol>().FirstOrDefault();
+    internal IFieldSymbol? ScriptRunner => field ??= host.Members("F:Rhino.Commands.Style.ScriptRunner").OfType<IFieldSymbol>().FirstOrDefault();
 
-    internal ImmutableArray<ISymbol> Scripts { get; } = host.Members("O:Rhino.RhinoApp.RunScript");
+    internal ImmutableArray<ISymbol> Scripts => field.IsDefault ? field = host.Members("O:Rhino.RhinoApp.RunScript") : field;
 
-    internal ImmutableArray<ISymbol> MenuScripts { get; } = host.Members("O:Rhino.RhinoApp.RunMenuScript");
+    internal ImmutableArray<ISymbol> MenuScripts => field.IsDefault ? field = host.Members("O:Rhino.RhinoApp.RunMenuScript") : field;
 
-    internal ImmutableDictionary<string, ImmutableArray<ISymbol>> ScriptedCommands { get; } = new[] {
-        (Command: "Export", Members: host.Members("O:Rhino.RhinoDoc.ExportSelected", "O:Rhino.RhinoDoc.Export")),
-        (Command: "Import", Members: host.Members("O:Rhino.RhinoDoc.Import")),
-        (Command: "Save", Members: host.Members("O:Rhino.RhinoDoc.Save")),
-        (Command: "SaveAs", Members: host.Members("O:Rhino.RhinoDoc.SaveAs")),
-        (Command: "Purge", Members: host.Members("O:Rhino.RhinoDoc.Purge")),
-        (Command: "Undo", Members: host.Members("O:Rhino.RhinoDoc.Undo")),
-        (Command: "Redo", Members: host.Members("O:Rhino.RhinoDoc.Redo")),
-        (Command: "SelNone", Members: host.Members("O:Rhino.DocObjects.Tables.ObjectTable.UnselectAll")),
-        (Command: "Zoom Extents", Members: host.Members("O:Rhino.Display.RhinoViewport.ZoomExtents")),
-        (Command: "Zoom Selected", Members: host.Members("O:Rhino.Display.RhinoViewport.ZoomExtentsSelected")),
-    }.ToImmutableDictionary(static row => row.Command, static row => row.Members, StringComparer.OrdinalIgnoreCase);
+    internal ImmutableDictionary<string, ImmutableArray<ISymbol>> ScriptedCommands
+        => field ??= s_scriptedCommands.ToImmutableDictionary(static row => row.Command, row => host.Members(row.Members), StringComparer.OrdinalIgnoreCase);
 
-    internal ImmutableArray<ISymbol> Deletions { get; } = host.Members("E:Rhino.RhinoDoc.DeleteRhinoObject");
+    internal ImmutableArray<ISymbol> Deletions => field.IsDefault ? field = host.Members("E:Rhino.RhinoDoc.DeleteRhinoObject") : field;
 
-    internal ImmutableArray<ISymbol> Inputs { get; } = host.Members(
-        "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDown", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseUp", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseMove",
-        "O:Rhino.UI.UserInterfaceObjectBase.OnMouseClick", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDoubleClick", "O:Rhino.UI.RotationGripUserInterfaceObject.OnRotationDrag",
-        "O:Rhino.UI.GripUserInterfaceObject.OnDrag", "O:Rhino.UI.UserInterfaceSlider.OnValueChanged", "O:Rhino.UI.UserInterfaceCheckBox.OnCheckedChanged",
-        "O:Rhino.UI.UserInterfaceRadioButton.OnCheckedChanged", "O:Rhino.UI.UserInterfaceDropDown.OnSelectedIndexChanged", "O:Rhino.UI.UserInterfaceTextBox.OnTextChanged",
-        "O:Rhino.UI.UserInterfaceTextBox.OnTextCommitted");
+    internal ImmutableArray<ISymbol> Inputs
+        => field.IsDefault
+            ? field = host.Members(
+                "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDown", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseUp", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseMove",
+                "O:Rhino.UI.UserInterfaceObjectBase.OnMouseClick", "O:Rhino.UI.UserInterfaceObjectBase.OnMouseDoubleClick", "O:Rhino.UI.RotationGripUserInterfaceObject.OnRotationDrag",
+                "O:Rhino.UI.GripUserInterfaceObject.OnDrag", "O:Rhino.UI.UserInterfaceSlider.OnValueChanged", "O:Rhino.UI.UserInterfaceCheckBox.OnCheckedChanged",
+                "O:Rhino.UI.UserInterfaceRadioButton.OnCheckedChanged", "O:Rhino.UI.UserInterfaceDropDown.OnSelectedIndexChanged", "O:Rhino.UI.UserInterfaceTextBox.OnTextChanged",
+                "O:Rhino.UI.UserInterfaceTextBox.OnTextCommitted")
+            : field;
 
-    internal ImmutableArray<ISymbol> InputEvents { get; } = host.Members(
-        "E:Rhino.UI.UserInterfaceButton.Click", "E:Rhino.UI.UserInterfaceSlider.ValueChanged", "E:Rhino.UI.UserInterfaceCheckBox.CheckedChanged",
-        "E:Rhino.UI.UserInterfaceRadioButton.CheckedChanged", "E:Rhino.UI.UserInterfaceDropDown.SelectedIndexChanged", "E:Rhino.UI.UserInterfaceTextBox.TextChanged",
-        "E:Rhino.UI.UserInterfaceTextBox.TextCommitted");
+    internal ImmutableArray<ISymbol> InputEvents
+        => field.IsDefault
+            ? field = host.Members(
+                "E:Rhino.UI.UserInterfaceButton.Click", "E:Rhino.UI.UserInterfaceSlider.ValueChanged", "E:Rhino.UI.UserInterfaceCheckBox.CheckedChanged",
+                "E:Rhino.UI.UserInterfaceRadioButton.CheckedChanged", "E:Rhino.UI.UserInterfaceDropDown.SelectedIndexChanged", "E:Rhino.UI.UserInterfaceTextBox.TextChanged",
+                "E:Rhino.UI.UserInterfaceTextBox.TextCommitted")
+            : field;
 
-    internal ImmutableArray<ISymbol> RecordedInputs { get; } = host.Members("O:Rhino.UI.UserInterfaceObjectBase.OnRunCommand");
+    internal ImmutableArray<ISymbol> RecordedInputs => field.IsDefault ? field = host.Members("O:Rhino.UI.UserInterfaceObjectBase.OnRunCommand") : field;
 
-    internal ImmutableArray<ISymbol> UndoRecords { get; } = host.Members("O:Rhino.RhinoDoc.BeginUndoRecord");
+    internal ImmutableArray<ISymbol> UndoRecords => field.IsDefault ? field = host.Members("O:Rhino.RhinoDoc.BeginUndoRecord") : field;
 
-    internal ImmutableArray<ISymbol> ObjectEdits { get; } = host.Members([
-        .. from edit in new[] {
-               "AddRhinoObject", "Add", "AddPoint", "AddPoints", "AddPointCloud", "AddOrderedPointCloud", "AddClippingPlane", "AddRadialDimension", "AddRectangle",
-               "AddBox", "AddLine", "AddPolyline", "AddArc", "AddCircle", "AddEllipse", "AddSphere", "AddCurve", "AddTextDot", "AddText", "AddLeader",
-               "AddLinearDimension", "AddAngularDimension", "AddOrdinateDimension", "AddCentermark", "AddSubD", "AddSurface", "AddExtrusion", "AddClippingPlaneSurface",
-               "AddMesh", "AddBrep", "AddExplodedInstancePieces", "AddInstanceObject", "AddHatch", "AddMorphControl", "AddPictureFrame", "Delete", "DeleteGrip",
-               "DeleteGrips", "Duplicate", "GripUpdate", "ModifyAttributes", "ModifyRenderMaterial", "ModifyTextureMapping", "Replace", "ReplaceInstanceObject",
-               "Transform", "TransformWithHistory", "Undelete", "Purge", "Hide", "Show", "Lock", "Unlock",
-           }
-           select $"O:Rhino.DocObjects.Tables.ObjectTable.{edit}",
-    ]);
+    internal ImmutableArray<ISymbol> ObjectEdits
+        => field.IsDefault ? field = host.Members([.. s_objectEdits.Select(static edit => $"O:Rhino.DocObjects.Tables.ObjectTable.{edit}")]) : field;
 
-    internal ImmutableArray<ISymbol> TableEdits { get; } = [
-        .. from row in s_tableEdits
-           from name in row.Edits
-           from edit in host.Members($"O:Rhino.DocObjects.Tables.{row.Table}.{name}")
-           select edit,
-    ];
+    internal ImmutableArray<ISymbol> TableEdits
+        => field.IsDefault
+            ? field = [
+                .. from row in s_tableEdits
+                   from name in row.Edits
+                   from edit in host.Members($"O:Rhino.DocObjects.Tables.{row.Table}.{name}")
+                   select edit,
+            ]
+            : field;
 
     // --- [THREADS]
 
-    internal ImmutableArray<ISymbol> BlockingDispatchers { get; } = host.Members("O:Rhino.RhinoApp.InvokeAndWait", "O:Eto.Forms.Application.Invoke");
+    internal ImmutableArray<ISymbol> BlockingDispatchers => field.IsDefault ? field = host.Members("O:Rhino.RhinoApp.InvokeAndWait", "O:Eto.Forms.Application.Invoke") : field;
 
-    internal ImmutableArray<ISymbol> AwaitableDispatchers { get; } = host.Members("O:Eto.Forms.Application.InvokeAsync");
+    internal ImmutableArray<ISymbol> AwaitableDispatchers => field.IsDefault ? field = host.Members("O:Eto.Forms.Application.InvokeAsync") : field;
 
     internal ImmutableArray<ISymbol> AsynchronousDispatchers => field.IsDefault ? field = [.. AwaitableDispatchers, .. host.Members("O:Eto.Forms.Application.AsyncInvoke")] : field;
 
     internal ImmutableArray<ISymbol> Dispatchers => field.IsDefault ? field = [.. BlockingDispatchers, .. AsynchronousDispatchers, .. host.Members("O:Rhino.RhinoApp.InvokeOnUiThread")] : field;
 
-    internal ImmutableArray<ISymbol> Waits { get; } = host.Members(
-        "O:System.Threading.Tasks.Task.Wait", "P:System.Threading.Tasks.Task`1.Result", "O:System.Runtime.CompilerServices.TaskAwaiter.GetResult",
-        "O:System.Runtime.CompilerServices.TaskAwaiter`1.GetResult", "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable.ConfiguredTaskAwaiter.GetResult",
-        "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1.ConfiguredTaskAwaiter.GetResult");
+    internal ImmutableArray<ISymbol> Waits
+        => field.IsDefault
+            ? field = host.Members(
+                "O:System.Threading.Tasks.Task.Wait", "P:System.Threading.Tasks.Task`1.Result", "O:System.Runtime.CompilerServices.TaskAwaiter.GetResult",
+                "O:System.Runtime.CompilerServices.TaskAwaiter`1.GetResult", "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable.ConfiguredTaskAwaiter.GetResult",
+                "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1.ConfiguredTaskAwaiter.GetResult")
+            : field;
 
-    internal ImmutableArray<ISymbol> Awaiters { get; } = host.Members(
-        "O:System.Threading.Tasks.Task.GetAwaiter", "O:System.Threading.Tasks.Task`1.GetAwaiter",
-        "O:System.Threading.Tasks.Task.ConfigureAwait", "O:System.Threading.Tasks.Task`1.ConfigureAwait",
-        "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable.GetAwaiter", "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1.GetAwaiter");
+    internal ImmutableArray<ISymbol> Awaiters
+        => field.IsDefault
+            ? field = host.Members(
+                "O:System.Threading.Tasks.Task.GetAwaiter", "O:System.Threading.Tasks.Task`1.GetAwaiter",
+                "O:System.Threading.Tasks.Task.ConfigureAwait", "O:System.Threading.Tasks.Task`1.ConfigureAwait",
+                "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable.GetAwaiter", "O:System.Runtime.CompilerServices.ConfiguredTaskAwaitable`1.GetAwaiter")
+            : field;
 
-    internal ImmutableArray<ISymbol> Disposals { get; } = host.Members("M:System.IDisposable.Dispose", "M:System.IAsyncDisposable.DisposeAsync");
+    internal ImmutableArray<ISymbol> Disposals => field.IsDefault ? field = host.Members("M:System.IDisposable.Dispose", "M:System.IAsyncDisposable.DisposeAsync") : field;
 
-    internal ImmutableArray<ISymbol> Backgrounds { get; } = [
-        .. host.Members(
-            $"O:{typeof(Task).FullName}.{nameof(Task.Run)}",
-            $"O:{typeof(TaskFactory).FullName}.{nameof(TaskFactory.StartNew)}",
-            $"O:{typeof(TaskFactory<>).FullName}.{nameof(TaskFactory<>.StartNew)}",
-            $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.QueueUserWorkItem)}",
-            $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.UnsafeQueueUserWorkItem)}",
-            $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.RegisterWaitForSingleObject)}",
-            $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.UnsafeRegisterWaitForSingleObject)}"),
-        .. host.Type(typeof(Thread))?.InstanceConstructors ?? [],
-    ];
+    internal ImmutableArray<ISymbol> Backgrounds
+        => field.IsDefault
+            ? field = [
+                .. host.Members(
+                    $"O:{typeof(Task).FullName}.{nameof(Task.Run)}",
+                    $"O:{typeof(TaskFactory).FullName}.{nameof(TaskFactory.StartNew)}",
+                    $"O:{typeof(TaskFactory<>).FullName}.{nameof(TaskFactory<>.StartNew)}",
+                    $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.QueueUserWorkItem)}",
+                    $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.UnsafeQueueUserWorkItem)}",
+                    $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.RegisterWaitForSingleObject)}",
+                    $"O:{typeof(ThreadPool).FullName}.{nameof(ThreadPool.UnsafeRegisterWaitForSingleObject)}"),
+                .. host.Type(typeof(Thread))?.InstanceConstructors ?? [],
+            ]
+            : field;
 
-    internal ImmutableArray<ISymbol> Concurrency { get; } = host.Members(
-        $"O:{typeof(Parallel).FullName}.{nameof(Parallel.For)}", $"O:{typeof(Parallel).FullName}.{nameof(Parallel.ForEach)}",
-        $"O:{typeof(Parallel).FullName}.{nameof(Parallel.Invoke)}", "O:System.Threading.Tasks.Parallel.ForAsync", "O:System.Threading.Tasks.Parallel.ForEachAsync",
-        $"O:{typeof(Timer).FullName}.#ctor", "O:System.TimeProvider.CreateTimer");
+    internal ImmutableArray<ISymbol> Concurrency
+        => field.IsDefault
+            ? field = host.Members(
+                $"O:{typeof(Parallel).FullName}.{nameof(Parallel.For)}", $"O:{typeof(Parallel).FullName}.{nameof(Parallel.ForEach)}",
+                $"O:{typeof(Parallel).FullName}.{nameof(Parallel.Invoke)}", "O:System.Threading.Tasks.Parallel.ForAsync", "O:System.Threading.Tasks.Parallel.ForEachAsync",
+                $"O:{typeof(Timer).FullName}.#ctor", "O:System.TimeProvider.CreateTimer")
+            : field;
 
-    internal ImmutableArray<ISymbol> ThreadBound { get; } = host.Members(
-        "M:Rhino.Runtime.InProcess.RhinoCore.Run", "M:Rhino.Runtime.InProcess.RhinoCore.RaiseIdle", "M:Rhino.Runtime.InProcess.RhinoCore.DoIdle",
-        "M:Rhino.Runtime.InProcess.RhinoCore.DoEvents", "O:Rhino.Runtime.InProcess.RhinoCore.InvokeInHostContext", "M:Rhino.Runtime.Skin.OpenNewDocument(System.String)",
-        "M:Eto.Forms.Application.RunIteration",
-        "O:Rhino.Display.ViewRecorder.Start", "O:Rhino.Display.ViewRecorder.StartScreenRegion", "O:Rhino.Runtime.Notifications.Notification.ExecuteAssemblyProtectedCode",
-        "O:Rhino.Runtime.Notifications.Notification.ShowModal",
-        "O:Rhino.Runtime.Notifications.Notification.HideModal", "O:Rhino.Runtime.Notifications.Notification.RemoveMetadata",
-        "O:Rhino.Geometry.ClippingDrawingInputs.AddFromDocument", "O:Grasshopper2.Doc.FileUtility.PickNewSaveBackupFolder",
-        "P:Grasshopper2.Components.Standard.ConstraintEquations.Network", "P:Grasshopper2.Components.Standard.ConstraintGeometry.Sketch");
+    internal ImmutableArray<ISymbol> ThreadBound
+        => field.IsDefault
+            ? field = host.Members(
+                "M:Rhino.Runtime.InProcess.RhinoCore.Run", "M:Rhino.Runtime.InProcess.RhinoCore.RaiseIdle", "M:Rhino.Runtime.InProcess.RhinoCore.DoIdle",
+                "M:Rhino.Runtime.InProcess.RhinoCore.DoEvents", "O:Rhino.Runtime.InProcess.RhinoCore.InvokeInHostContext", "M:Rhino.Runtime.Skin.OpenNewDocument(System.String)",
+                "M:Eto.Forms.Application.RunIteration",
+                "O:Rhino.Display.ViewRecorder.Start", "O:Rhino.Display.ViewRecorder.StartScreenRegion", "O:Rhino.Runtime.Notifications.Notification.ExecuteAssemblyProtectedCode",
+                "O:Rhino.Runtime.Notifications.Notification.ShowModal",
+                "O:Rhino.Runtime.Notifications.Notification.HideModal", "O:Rhino.Runtime.Notifications.Notification.RemoveMetadata",
+                "O:Rhino.Geometry.ClippingDrawingInputs.AddFromDocument", "O:Grasshopper2.Doc.FileUtility.PickNewSaveBackupFolder",
+                "P:Grasshopper2.Components.Standard.ConstraintEquations.Network", "P:Grasshopper2.Components.Standard.ConstraintGeometry.Sketch")
+            : field;
 
-    internal ImmutableArray<ISymbol> Watchers { get; } = [.. host.Type("T:Rhino.EventWatcher")?.GetMembers().OfType<IEventSymbol>() ?? []];
+    internal ImmutableArray<ISymbol> Watchers => field.IsDefault ? field = [.. host.Type("T:Rhino.EventWatcher")?.GetMembers().OfType<IEventSymbol>() ?? []] : field;
 
-    internal ImmutableArray<ISymbol> RunningInRhino { get; } = host.Members("P:Rhino.Runtime.HostUtils.RunningInRhino");
+    internal ImmutableArray<ISymbol> RunningInRhino => field.IsDefault ? field = host.Members("P:Rhino.Runtime.HostUtils.RunningInRhino") : field;
 
-    internal ImmutableArray<ISymbol> NativeStates { get; } = host.Members([
-        .. from state in new[] {
-               "SdkVersion", "SdkServiceRelease", "ExeVersion", "ExeServiceRelease", "BuildDate", "VersionControlRevision", "SerialNumber", "LicenseUserName",
-               "LicenseUserOrganization", "InstallationTypeString", "Name", "NodeType", "InstallationType", "SchemeName", "CheckNewObject", "Rhino2Id", "Rhino3Id",
-               "Rhino4Id", "Rhino5Id", "Rhino6Id", "Rhino7Id", "CurrentRhinoId", "IsParentDesktop", "IsRunningAutomated", "IsRunningHeadless", "IsRunningBatchMode",
-               "IsRunningUnattended", "IsSafeModeEnabled", "IsSkinned", "CommandWindowCaptureEnabled", "SendWriteToConsole", "InCommand", "CommandPrompt",
-               "CommandHistoryWindowText", "LicenseExpires", "IsEvaluation", "IsPreRelease", "IsLicenseValidated", "IsCloudZooNode", "IsInternetAccessAllowed",
-               "IsRhinoMCPAllowed", "IsRhinoAIToolsAllowed", "IsOnMainThread", "CanSave", "UpdatesAndStatisticsStatus", "ValidationGracePeriodDaysLeft",
-               "DaysUntilExpiration", "IsClosing", "IsExiting", "InvokeRequired",
-           }
-           select $"P:Rhino.RhinoApp.{state}",
-    ]);
+    internal ImmutableArray<ISymbol> NativeStates => field.IsDefault ? field = host.Members([.. s_nativeStates.Select(static state => $"P:Rhino.RhinoApp.{state}")]) : field;
 
-    internal ImmutableArray<ISymbol> InvokeRequired { get; } = host.Members("P:Rhino.RhinoApp.InvokeRequired");
+    internal ImmutableArray<ISymbol> InvokeRequired => field.IsDefault ? field = host.Members("P:Rhino.RhinoApp.InvokeRequired") : field;
 
-    internal ImmutableArray<ISymbol> IsOnMainThread { get; } = host.Members("P:Rhino.RhinoApp.IsOnMainThread");
+    internal ImmutableArray<ISymbol> IsOnMainThread => field.IsDefault ? field = host.Members("P:Rhino.RhinoApp.IsOnMainThread") : field;
 
-    internal ImmutableArray<ISymbol> PartlyUnattended { get; } = host.Members("P:Rhino.RhinoApp.IsRunningHeadless", "P:Rhino.RhinoApp.IsRunningBatchMode");
+    internal ImmutableArray<ISymbol> PartlyUnattended => field.IsDefault ? field = host.Members("P:Rhino.RhinoApp.IsRunningHeadless", "P:Rhino.RhinoApp.IsRunningBatchMode") : field;
 
-    internal ImmutableArray<ISymbol> Unattended { get; } = host.Members("P:Rhino.RhinoApp.IsRunningUnattended");
+    internal ImmutableArray<ISymbol> Unattended => field.IsDefault ? field = host.Members("P:Rhino.RhinoApp.IsRunningUnattended") : field;
 
-    internal ImmutableArray<ISymbol> Modals { get; } = [
-        .. host.Members(
-            "O:Eto.Forms.Dialog.ShowModal", "O:Eto.Forms.Dialog.ShowModalAsync", "O:Eto.Forms.Dialog`1.ShowModal", "O:Eto.Forms.Dialog`1.ShowModalAsync",
-            "O:Eto.Forms.CommonDialog.ShowDialog", "O:Eto.Forms.MessageBox.Show",
-            "O:Grasshopper2.UI.ErrorFeedback.Error.ShowModal", "O:Rhino.Runtime.Notifications.Notification.ShowModal"),
-        .. host.Type("T:Rhino.UI.Dialogs")?.GetMembers().Where(static member =>
-            member is IMethodSymbol { MethodKind: MethodKind.Ordinary } && member.Name.StartsWith("Show", StringComparison.Ordinal)) ?? [],
-    ];
+    internal ImmutableArray<ISymbol> Modals
+        => field.IsDefault
+            ? field = [
+                .. host.Members(
+                    "O:Eto.Forms.Dialog.ShowModal", "O:Eto.Forms.Dialog.ShowModalAsync", "O:Eto.Forms.Dialog`1.ShowModal", "O:Eto.Forms.Dialog`1.ShowModalAsync",
+                    "O:Eto.Forms.CommonDialog.ShowDialog", "O:Eto.Forms.MessageBox.Show",
+                    "O:Grasshopper2.UI.ErrorFeedback.Error.ShowModal", "O:Rhino.Runtime.Notifications.Notification.ShowModal"),
+                .. host.Type("T:Rhino.UI.Dialogs")?.GetMembers().Where(static member =>
+                    member is IMethodSymbol { MethodKind: MethodKind.Ordinary } && member.Name.StartsWith("Show", StringComparison.Ordinal)) ?? [],
+            ]
+            : field;
 
     // --- [HOSTS]
 
-    internal ImmutableArray<ISymbol> MacTests { get; } = host.Members(
-        "M:System.OperatingSystem.IsMacOS", "P:Rhino.Runtime.HostUtils.RunningOnOSX", "P:Eto.Platform.IsMac", "P:Eto.OperatingSystemPlatform.IsMac");
+    internal ImmutableArray<ISymbol> MacTests
+        => field.IsDefault
+            ? field = host.Members("M:System.OperatingSystem.IsMacOS", "P:Rhino.Runtime.HostUtils.RunningOnOSX", "P:Eto.Platform.IsMac", "P:Eto.OperatingSystemPlatform.IsMac")
+            : field;
 
-    internal ImmutableArray<ISymbol> OtherTests { get; } = [
-        .. host.Type(typeof(OperatingSystem))?.GetMembers()
-            .Where(static member => member is IMethodSymbol { IsStatic: true, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters: var versions }
-                && versions.All(static version => version.Type.SpecialType is SpecialType.System_Int32))
-            .Except(host.Members("M:System.OperatingSystem.IsMacOS", "O:System.OperatingSystem.IsMacOSVersionAtLeast"), SymbolEqualityComparer.Default) ?? [],
-        .. host.Members(
-            "P:Rhino.Runtime.HostUtils.RunningOnWindows", "P:Rhino.Runtime.HostUtils.RunningOnLinux", "P:Rhino.Runtime.HostUtils.RunningOniOS",
-            "P:Eto.Platform.IsWpf", "P:Eto.Platform.IsWinForms", "P:Eto.OperatingSystemPlatform.IsWindows", "P:Eto.OperatingSystemPlatform.IsLinux"),
-    ];
+    internal ImmutableArray<ISymbol> OtherTests
+        => field.IsDefault
+            ? field = [
+                .. host.Type(typeof(OperatingSystem))?.GetMembers()
+                    .Where(static member => member is IMethodSymbol { IsStatic: true, ReturnType.SpecialType: SpecialType.System_Boolean, Parameters: var versions }
+                        && versions.All(static version => version.Type.SpecialType is SpecialType.System_Int32))
+                    .Except(host.Members("M:System.OperatingSystem.IsMacOS", "O:System.OperatingSystem.IsMacOSVersionAtLeast"), SymbolEqualityComparer.Default) ?? [],
+                .. host.Members(
+                    "P:Rhino.Runtime.HostUtils.RunningOnWindows", "P:Rhino.Runtime.HostUtils.RunningOnLinux", "P:Rhino.Runtime.HostUtils.RunningOniOS",
+                    "P:Eto.Platform.IsWpf", "P:Eto.Platform.IsWinForms", "P:Eto.OperatingSystemPlatform.IsWindows", "P:Eto.OperatingSystemPlatform.IsLinux"),
+            ]
+            : field;
 
-    internal INamedTypeSymbol? SupportedPlatform { get; } = host.Type("T:System.Runtime.Versioning.SupportedOSPlatformAttribute");
+    internal INamedTypeSymbol? SupportedPlatform => field ??= host.Type("T:System.Runtime.Versioning.SupportedOSPlatformAttribute");
 
-    internal INamedTypeSymbol? UnsupportedPlatform { get; } = host.Type("T:System.Runtime.Versioning.UnsupportedOSPlatformAttribute");
+    internal INamedTypeSymbol? UnsupportedPlatform => field ??= host.Type("T:System.Runtime.Versioning.UnsupportedOSPlatformAttribute");
 
-    internal ImmutableArray<ISymbol> AspectRestores { get; } = host.Members("O:Rhino.DocObjects.Tables.NamedViewTable.RestoreWithAspectRatio");
+    internal ImmutableArray<ISymbol> AspectRestores => field.IsDefault ? field = host.Members("O:Rhino.DocObjects.Tables.NamedViewTable.RestoreWithAspectRatio") : field;
 
-    internal ImmutableArray<ISymbol> FloatingViews { get; } = host.Members("P:Rhino.Display.RhinoView.Floating");
+    internal ImmutableArray<ISymbol> FloatingViews => field.IsDefault ? field = host.Members("P:Rhino.Display.RhinoView.Floating") : field;
 
-    internal ImmutableArray<ISymbol> DocumentOpens { get; } = host.Members(
-        "M:Rhino.RhinoDoc.Open(System.String,System.Boolean@)", "M:Rhino.RhinoDoc.OpenInteractive(System.String,System.Boolean@)");
+    internal ImmutableArray<ISymbol> DocumentOpens
+        => field.IsDefault ? field = host.Members("M:Rhino.RhinoDoc.Open(System.String,System.Boolean@)", "M:Rhino.RhinoDoc.OpenInteractive(System.String,System.Boolean@)") : field;
 
-    internal ImmutableArray<ISymbol> CommandLines { get; } = host.Members("O:System.Environment.GetCommandLineArgs");
+    internal ImmutableArray<ISymbol> CommandLines => field.IsDefault ? field = host.Members("O:System.Environment.GetCommandLineArgs") : field;
 
-    internal ImmutableArray<ISymbol> PlugInLoads { get; } = host.Members("M:Rhino.PlugIns.PlugIn.LoadPlugIn(System.String,System.Guid@)");
+    internal ImmutableArray<ISymbol> PlugInLoads => field.IsDefault ? field = host.Members("M:Rhino.PlugIns.PlugIn.LoadPlugIn(System.String,System.Guid@)") : field;
 
-    internal ImmutableArray<ISymbol> PlugInSuccesses { get; } = host.Members(
-        "F:Rhino.PlugIns.LoadPlugInResult.Success", "F:Rhino.PlugIns.LoadPlugInResult.SuccessAlreadyLoaded");
+    internal ImmutableArray<ISymbol> PlugInSuccesses
+        => field.IsDefault ? field = host.Members("F:Rhino.PlugIns.LoadPlugInResult.Success", "F:Rhino.PlugIns.LoadPlugInResult.SuccessAlreadyLoaded") : field;
 
     // --- [DISPLAY]
 
-    internal ImmutableArray<ISymbol> ModeOverrides { get; } = host.Members("O:Rhino.DocObjects.ObjectAttributes.SetDisplayModeOverride");
+    internal ImmutableArray<ISymbol> DrawPipeline => field.IsDefault ? field = host.Members("P:Rhino.Display.DrawEventArgs.Display") : field;
 
-    internal ImmutableArray<ISymbol> CameraLocations { get; } = host.Members(
-        "O:Rhino.Display.RhinoViewport.SetCameraLocation", "O:Rhino.Display.RhinoViewport.SetCameraLocations", "O:Rhino.DocObjects.ViewportInfo.SetCameraLocation");
+    internal ImmutableArray<ISymbol> BeforeDraw => field.IsDefault ? field = host.Members("O:Rhino.Display.DisplayConduit.PreDrawObjects") : field;
 
-    internal ImmutableArray<ISymbol> TwoPointProjections { get; } = host.Members(
-        "O:Rhino.Display.RhinoViewport.ChangeToTwoPointPerspectiveProjection", "O:Rhino.DocObjects.ViewportInfo.ChangeToTwoPointPerspectiveProjection");
+    internal ImmutableArray<ISymbol> AfterDraw => field.IsDefault ? field = host.Members("O:Rhino.Display.DisplayConduit.PostDrawObjects") : field;
 
-    internal ImmutableArray<ISymbol> MainViewport { get; } = host.Members("P:Rhino.Display.RhinoView.MainViewport");
+    internal ImmutableDictionary<ISymbol, ISymbol> ClosingMembers
+        => field ??= (
+            from open in host.Members(
+                "O:Rhino.Display.DisplayPipeline.PushModelTransform", "O:Rhino.Display.DisplayPipeline.PushDepthTesting", "O:Rhino.Display.DisplayPipeline.PushDepthWriting",
+                "O:Rhino.Display.DisplayPipeline.PushClipTesting", "O:Rhino.Display.DisplayPipeline.PushCullFaceMode", "O:Rhino.Display.DisplayPipeline.Push2dProjection",
+                "O:Rhino.Runtime.ViewCaptureWriter.PushClipPath", "O:Rhino.FileIO.TextLog.PushIndent", "O:Rhino.Render.RenderContent.BeginChange",
+                "O:Rhino.Render.RenderContent.BeginCreateDynamicFields",
+                "O:Rhino.Render.PostEffects.PostEffect.BeginChange", "O:Rhino.Render.RenderMaterialTable.BeginChange", "O:Rhino.Render.RenderEnvironmentTable.BeginChange",
+                "O:Rhino.Render.RenderTextureTable.BeginChange", "O:Rhino.RhinoDoc.BeginUndoRecord", "O:Rhino.FileIO.BinaryArchiveWriter.BeginWrite3dmChunk",
+                "O:Rhino.FileIO.BinaryArchiveReader.BeginRead3dmChunk", "P:Rhino.DocObjects.Tables.ViewTable.RedrawEnabled", "P:Rhino.RhinoDoc.UndoRecordingEnabled",
+                "O:Rhino.Display.RhinoView.BeginDynamicViewChange", "P:Grasshopper2.Doc.SolutionServer.EnableSolutions")
+            let name = open.Name switch {
+                "Push2dProjection" => "PopProjection",
+                ['P', 'u', 's', 'h', .. var suffix] => $"Pop{suffix}",
+                ['B', 'e', 'g', 'i', 'n', .. var suffix] => $"End{suffix}",
+                _ => open.Name,
+            }
+            from close in open.ContainingType.GetMembers(name)
+            where close.Kind == open.Kind
+            select (Open: open, Close: close)).ToImmutableDictionary(static pair => pair.Open, static pair => pair.Close, SymbolEqualityComparer.Default);
 
-    internal ImmutableArray<ISymbol> DrawPipeline { get; } = host.Members("P:Rhino.Display.DrawEventArgs.Display");
+    internal ImmutableArray<ISymbol> Streams
+        => field.IsDefault ? field = host.Members("T:Rhino.FileIO.TextLog", "T:Rhino.FileIO.BinaryArchiveWriter", "T:Rhino.FileIO.BinaryArchiveReader") : field;
 
-    internal ImmutableArray<ISymbol> BeforeDraw { get; } = host.Members("O:Rhino.Display.DisplayConduit.PreDrawObjects");
+    internal IMethodSymbol? EndEncoding => field ??= host.Members("M:Metal.IMTLCommandEncoder.EndEncoding").OfType<IMethodSymbol>().FirstOrDefault();
 
-    internal ImmutableArray<ISymbol> AfterDraw { get; } = host.Members("O:Rhino.Display.DisplayConduit.PostDrawObjects");
-
-    internal ImmutableDictionary<ISymbol, ISymbol> ClosingMembers { get; } = (
-        from open in host.Members(
-            "O:Rhino.Display.DisplayPipeline.PushModelTransform", "O:Rhino.Display.DisplayPipeline.PushDepthTesting", "O:Rhino.Display.DisplayPipeline.PushDepthWriting",
-            "O:Rhino.Display.DisplayPipeline.PushClipTesting", "O:Rhino.Display.DisplayPipeline.PushCullFaceMode", "O:Rhino.Display.DisplayPipeline.Push2dProjection",
-            "O:Rhino.Runtime.ViewCaptureWriter.PushClipPath", "O:Rhino.FileIO.TextLog.PushIndent", "O:Rhino.Render.RenderContent.BeginChange",
-            "O:Rhino.Render.RenderContent.BeginCreateDynamicFields",
-            "O:Rhino.Render.PostEffects.PostEffect.BeginChange", "O:Rhino.Render.RenderMaterialTable.BeginChange", "O:Rhino.Render.RenderEnvironmentTable.BeginChange",
-            "O:Rhino.Render.RenderTextureTable.BeginChange", "O:Rhino.RhinoDoc.BeginUndoRecord", "O:Rhino.FileIO.BinaryArchiveWriter.BeginWrite3dmChunk",
-            "O:Rhino.FileIO.BinaryArchiveReader.BeginRead3dmChunk", "P:Rhino.DocObjects.Tables.ViewTable.RedrawEnabled", "P:Rhino.RhinoDoc.UndoRecordingEnabled",
-            "O:Rhino.Display.RhinoView.BeginDynamicViewChange", "P:Grasshopper2.Doc.SolutionServer.EnableSolutions")
-        let name = open.Name switch {
-            "Push2dProjection" => "PopProjection",
-            ['P', 'u', 's', 'h', .. var suffix] => $"Pop{suffix}",
-            ['B', 'e', 'g', 'i', 'n', .. var suffix] => $"End{suffix}",
-            _ => open.Name,
-        }
-        from close in open.ContainingType.GetMembers(name)
-        where close.Kind == open.Kind
-        select (Open: open, Close: close)).ToImmutableDictionary(static pair => pair.Open, static pair => pair.Close, SymbolEqualityComparer.Default);
-
-    internal ImmutableArray<ISymbol> Streams { get; } = host.Members("T:Rhino.FileIO.TextLog", "T:Rhino.FileIO.BinaryArchiveWriter", "T:Rhino.FileIO.BinaryArchiveReader");
-
-    internal IMethodSymbol? EndEncoding { get; } = host.Members("M:Metal.IMTLCommandEncoder.EndEncoding").OfType<IMethodSymbol>().FirstOrDefault();
-
-    internal ImmutableArray<ISymbol> Encoders { get; } = [
-        .. from encoder in host.Members("T:Metal.IMTLCommandEncoder")
-           from owner in host.Members("T:Metal.IMTLCommandBuffer", "T:Metal.IMTLParallelRenderCommandEncoder", "T:Metal.MTLCommandBuffer_Extensions").OfType<INamedTypeSymbol>()
-           from member in owner.GetMembers()
-           where member is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary } && MemberType(member)?.AllInterfaces.Any(contract => IsSame(contract, encoder)) is true
-           select member,
-    ];
+    internal ImmutableArray<ISymbol> Encoders
+        => field.IsDefault
+            ? field = [
+                .. from encoder in host.Members("T:Metal.IMTLCommandEncoder")
+                   from owner in host.Members("T:Metal.IMTLCommandBuffer", "T:Metal.IMTLParallelRenderCommandEncoder", "T:Metal.MTLCommandBuffer_Extensions").OfType<INamedTypeSymbol>()
+                   from member in owner.GetMembers()
+                   where member is IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Ordinary } && MemberType(member)?.AllInterfaces.Any(contract => IsSame(contract, encoder)) is true
+                   select member,
+            ]
+            : field;
 
     // --- [GEOMETRY]
 
-    internal ILookup<ISymbol, ISymbol> RenumberingEdits { get; } = (
-        from row in s_renumberingEdits
-        from index in host.Members(row.Index)
-        from edit in host.Members(row.Edits)
-        select (Index: index, Edit: edit)).ToLookup(static pair => pair.Index, static pair => pair.Edit, SymbolEqualityComparer.Default);
+    internal ImmutableArray<ISymbol> FailedCollapses => field.IsDefault ? field = host.Members("O:Rhino.Geometry.Mesh.CollapseFacesByEdgeLength") : field;
 
-    internal ImmutableArray<ISymbol> OptionalCompactions { get; } = host.Members(
-        "O:Rhino.Geometry.Brep.Join", "O:Rhino.Geometry.Brep.JoinEdges", "M:Rhino.Geometry.Collections.BrepFaceList.SplitKinkyFaces(System.Double,System.Boolean)",
-        "M:Rhino.Geometry.Collections.BrepEdgeList.RemoveNakedMicroEdges(System.Double,System.Boolean)");
+    internal ImmutableArray<ISymbol> Sweeps
+        => field.IsDefault
+            ? field = host.Members(
+                "O:Rhino.Geometry.SweepOneRail.PerformSweep", "O:Rhino.Geometry.SweepOneRail.PerformSweepRefit", "O:Rhino.Geometry.SweepOneRail.PerformSweepRebuild",
+                "O:Rhino.Geometry.SweepTwoRail.PerformSweep", "O:Rhino.Geometry.SweepTwoRail.PerformSweepRefit", "O:Rhino.Geometry.SweepTwoRail.PerformSweepRebuild")
+            : field;
 
-    internal ImmutableArray<ISymbol> Removals { get; } = host.Members(
-        "M:Rhino.DocObjects.Tables.NamedViewTable.Delete(System.Int32)", "O:Rhino.Geometry.Collections.BrepFaceList.RemoveAt",
-        "O:Rhino.Geometry.Collections.MeshFaceList.RemoveAt", "M:Rhino.Geometry.Collections.MeshVertexList.Remove(System.Int32,System.Boolean)");
-
-    internal ImmutableArray<ISymbol> FailedCollapses { get; } = host.Members("O:Rhino.Geometry.Mesh.CollapseFacesByEdgeLength");
-
-    internal ImmutableArray<ISymbol> UnsetValues { get; } = [
-        .. host.Members("F:Rhino.RhinoMath.UnsetValue", "F:Rhino.RhinoMath.UnsetSingle", "F:Rhino.RhinoMath.UnsetIntIndex"),
-        .. host.Type("T:Rhino.Geometry.Point3d")?.ContainingNamespace.GetTypeMembers().Where(static type => type.TypeKind is TypeKind.Struct)
-            .SelectMany(static type => type.GetMembers("Unset").Where(member => member.IsStatic && IsSame(type, MemberType(member)))) ?? [],
-    ];
-
-    internal ImmutableArray<ISymbol> UnsetResults { get; } = host.Members(
-        "P:Rhino.Geometry.Interval.Min", "P:Rhino.Geometry.Interval.Max", "O:Rhino.Geometry.Interval.ParameterAt", "M:Rhino.Geometry.Interval.NormalizedParameterAt(System.Double)",
-        "M:Rhino.Geometry.Vector3d.VectorAngle(Rhino.Geometry.Vector3d,Rhino.Geometry.Vector3d)",
-        "M:Rhino.Geometry.Vector3d.VectorAngle(Rhino.Geometry.Vector3d,Rhino.Geometry.Vector3d,Rhino.Geometry.Plane)",
-        "M:Rhino.Geometry.Arc.ClosestParameter(Rhino.Geometry.Point3d)", "P:Rhino.Geometry.Box.Area", "P:Rhino.Geometry.Box.Volume");
-
-    internal ImmutableArray<ISymbol> ValidityProperties { get; } = host.Members("P:Rhino.Geometry.Interval.IsValid", "P:Rhino.Geometry.Box.IsValid", "P:Rhino.Geometry.Point3d.IsValid");
-
-    internal ImmutableArray<ISymbol> UnsetPoints { get; } = host.Members(
-        "M:Rhino.Geometry.Brep.ClosestPoint(Rhino.Geometry.Point3d)", "M:Rhino.Geometry.Mesh.ClosestPoint(Rhino.Geometry.Point3d)",
-        "M:Rhino.Geometry.SubD.ClosestPoint(Rhino.Geometry.Point3d)", "M:Rhino.Geometry.Curve.PointAtLength(System.Double)",
-        "M:Rhino.Geometry.Curve.PointAtNormalizedLength(System.Double)");
-
-    internal ImmutableArray<ISymbol> PointDistances { get; } = host.Members(
-        "M:Rhino.Geometry.Point3d.DistanceTo(Rhino.Geometry.Point3d)", "M:Rhino.Geometry.Point3d.DistanceToSquared(Rhino.Geometry.Point3d)");
-
-    internal ImmutableArray<ISymbol> ReductionObservers { get; } = host.Members(
-        "P:Rhino.Geometry.ReduceMeshParameters.CancelToken", "P:Rhino.Geometry.ReduceMeshParameters.ProgressReporter");
-
-    internal ImmutableArray<ISymbol> Sweeps { get; } = host.Members(
-        "O:Rhino.Geometry.SweepOneRail.PerformSweep", "O:Rhino.Geometry.SweepOneRail.PerformSweepRefit", "O:Rhino.Geometry.SweepOneRail.PerformSweepRebuild",
-        "O:Rhino.Geometry.SweepTwoRail.PerformSweep", "O:Rhino.Geometry.SweepTwoRail.PerformSweepRefit", "O:Rhino.Geometry.SweepTwoRail.PerformSweepRebuild");
-
-    internal ImmutableArray<ISymbol> SweepTolerances { get; } = host.Members(
-        "P:Rhino.Geometry.SweepOneRail.SweepTolerance", "P:Rhino.Geometry.SweepOneRail.AngleToleranceRadians",
-        "P:Rhino.Geometry.SweepTwoRail.SweepTolerance", "P:Rhino.Geometry.SweepTwoRail.AngleToleranceRadians");
-
-    internal ImmutableArray<ISymbol> LegacySweeper { get; } = host.Members("P:Rhino.Geometry.SweepTwoRail.UseLegacySweeper");
-
-    internal ImmutableArray<ISymbol> RailSweeps => field.IsDefault ? field = [.. Sweeps.Where(sweep => LegacySweeper.Any(legacy => IsSame(legacy.ContainingType, sweep.ContainingType)))] : field;
-
-    internal ImmutableArray<(ImmutableArray<ISymbol> Outputs, ImmutableArray<ISymbol> Requests)> MeshReports { get; } = [
-        (host.Members("P:Rhino.Geometry.MeshSplitOptions.OpenCutEnds"), host.Members("P:Rhino.Geometry.MeshSplitOptions.RequestOpenCutEnds")),
-        (host.Members("P:Rhino.Geometry.MeshBooleanOptions.UnmergedResultPairs",
-            "P:Rhino.Geometry.MeshBooleanOptions.OpenResults", "P:Rhino.Geometry.MeshBooleanOptions.FailedInputPairs"),
-            host.Members("P:Rhino.Geometry.MeshBooleanOptions.RequestReport")),
-    ];
+    internal ImmutableArray<ISymbol> SweepTolerances
+        => field.IsDefault
+            ? field = host.Members(
+                "P:Rhino.Geometry.SweepOneRail.SweepTolerance", "P:Rhino.Geometry.SweepOneRail.AngleToleranceRadians",
+                "P:Rhino.Geometry.SweepTwoRail.SweepTolerance", "P:Rhino.Geometry.SweepTwoRail.AngleToleranceRadians")
+            : field;
 
     internal ImmutableArray<ISymbol> GeometryEdits
         => field.IsDefault
@@ -533,20 +476,26 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             ]
             : field;
 
-    internal ImmutableArray<ISymbol> Components { get; } = host.Members([.. s_componentEdits.Select(static row => $"T:Rhino.Geometry.Collections.{row.Owner}")]);
+    internal ImmutableArray<ISymbol> Components
+        => field.IsDefault ? field = host.Members([.. s_componentEdits.Select(static row => $"T:Rhino.Geometry.Collections.{row.Owner}")]) : field;
 
-    internal ImmutableArray<ISymbol> ComponentEdits { get; } = host.Members([
-        .. from row in s_componentEdits
-           from edit in row.Edits
-           select $"O:Rhino.Geometry.Collections.{row.Owner}.{edit}",
-    ]);
+    internal ImmutableArray<ISymbol> ComponentEdits
+        => field.IsDefault
+            ? field = host.Members([
+                .. from row in s_componentEdits
+                   from edit in row.Edits
+                   select $"O:Rhino.Geometry.Collections.{row.Owner}.{edit}",
+            ])
+            : field;
 
     internal ImmutableHashSet<ISymbol> NullResults => field ??= [with(SymbolEqualityComparer.Default), .. host.Members([.. host.Rows(nameof(NullResults)).Select(static row => row[0])])];
 
-    internal ImmutableArray<ISymbol> EmptyResults { get; } = host.Members("O:Rhino.Geometry.Curve.JoinCurves");
+    internal ImmutableArray<ISymbol> EmptyResults => field.IsDefault ? field = host.Members("O:Rhino.Geometry.Curve.JoinCurves") : field;
 
-    internal ImmutableArray<ISymbol> MissingIndexes { get; } = host.Members(
-        "O:Grasshopper2.Geometry.SpatialTree.SpatialTree`1.NearestItem", "O:Grasshopper2.Geometry.SpatialTree.SpatialTree`1.FurthestItem");
+    internal ImmutableArray<ISymbol> MissingIndexes
+        => field.IsDefault
+            ? field = host.Members("O:Grasshopper2.Geometry.SpatialTree.SpatialTree`1.NearestItem", "O:Grasshopper2.Geometry.SpatialTree.SpatialTree`1.FurthestItem")
+            : field;
 
     // --- [OPERATIONS]
 
@@ -555,7 +504,7 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
     internal bool IsThreadBound(ISymbol member) => IsControlMember(member) || IsOneOf(member, ThreadBound);
 
     internal bool IsInterfaceType(ITypeSymbol? type)
-        => type?.ContainingNamespace is { } container && ContainingSymbols(host.Compilation.GetCompilationNamespace(container)).Any(ancestor => IsSame(ancestor, _interface));
+        => type?.ContainingNamespace is { } container && ContainingSymbols(host.Compilation.GetCompilationNamespace(container)).Any(ancestor => IsSame(ancestor, InterfaceNamespace));
 
     internal bool IsBackground(ISymbol member) => IsOneOf(member, Backgrounds) || IsOneOf(member, Concurrency);
 
@@ -564,6 +513,21 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
     internal bool IsObjectEdit(ISymbol member) => IsOneOf(member, ObjectEdits) || IsOneOf(member, Commits);
 
     internal bool IsDocumentEdit(ISymbol member) => IsObjectEdit(member) || IsOneOf(member, TableEdits) || IsScript(member);
+
+    internal bool ExcludesVariant(ITypeSymbol? type)
+        => type is ITypeParameterSymbol parameter
+            ? TraverseBreadthFirst<ITypeSymbol>([parameter], static item => item is ITypeParameterSymbol generic ? generic.ConstraintTypes : [], SymbolEqualityComparer.Default)
+                .Any(ExcludesConcreteVariant)
+            : ExcludesConcreteVariant(type);
+
+    private bool ExcludesConcreteVariant(ITypeSymbol? type)
+        => type switch {
+            null => false,
+            { IsValueType: true } => true,
+            { TypeKind: TypeKind.Class or TypeKind.Array or TypeKind.Delegate, SpecialType: not SpecialType.System_Object } => !IsSame(type, Variant),
+            { TypeKind: TypeKind.Interface } => !IsSame(type, Disposable) && !IsSame(type, Convertible),
+            _ => false,
+        };
 
     internal static IOperation? SourceCollection(IOperation element)
         => element switch {
@@ -583,34 +547,45 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
         => FirstAncestor<ITryOperation>(operation, attempt => !attempt.Catches.IsEmpty && attempt.Body.Syntax.Span.Contains(operation.Syntax.Span)) is not null;
 
     internal static bool HasOverride(ITypeSymbol? type, ImmutableArray<ISymbol> members)
-        => BaseTypesAndSelf(type).SelectMany(static ancestor => ancestor.GetMembers())
-            .Any(member => member.IsOverride && OverriddenMembersAndSelf(member).Any(overridden => IsOneOf(overridden, members)));
+        => members.Any(baseMember => BaseTypesAndSelf(type).SelectMany(ancestor => ancestor.GetMembers(baseMember.Name))
+            .Any(member => member.IsOverride && OverriddenMembersAndSelf(member).Any(overridden => IsSame(overridden, baseMember))));
 }
 
 internal sealed class EffectSdk(CompilationStart host) {
-    internal ImmutableArray<ISymbol> EffectLifts { get; } = host.Members("O:LanguageExt.IO.lift", "O:LanguageExt.IO.pure");
+    private INamedTypeSymbol? Lower => field ??= host.Type("T:LanguageExt.Lower");
 
-    internal ImmutableArray<ISymbol> Sequences { get; } = [
-        .. from lower in new[] { host.Type("T:LanguageExt.Lower") }
-           from method in host.Members("O:LanguageExt.IOExtensions.op_RightShift").OfType<IMethodSymbol>()
-           where method.Parameters is [_, { Type: var next }] && !IsSame(next, lower)
-           select method,
-    ];
+    internal ImmutableArray<ISymbol> EffectLifts => field.IsDefault ? field = host.Members("O:LanguageExt.IO.lift", "O:LanguageExt.IO.pure") : field;
 
-    internal ImmutableArray<ISymbol> Binds { get; } = host.Members(
-        "O:LanguageExt.IO`1.Bind", "O:LanguageExt.IO`1.SelectMany", "O:LanguageExt.IOExtensions.SelectMany", "O:LanguageExt.MonadExtensions.Bind",
-        "O:LanguageExt.MonadExtensions.SelectMany");
+    internal ImmutableArray<ISymbol> Sequences
+        => field.IsDefault
+            ? field = [
+                .. from method in host.Members("O:LanguageExt.IOExtensions.op_RightShift").OfType<IMethodSymbol>()
+                   where method.Parameters is [_, { Type: var next }] && !IsSame(next, Lower)
+                   select method,
+            ]
+            : field;
 
-    internal ImmutableArray<ISymbol> UninterruptibleScopes { get; } = host.Members("O:LanguageExt.Prelude.uninterruptible", "O:LanguageExt.IO`1.Uninterruptible");
+    internal ImmutableArray<ISymbol> Binds
+        => field.IsDefault
+            ? field = host.Members(
+                "O:LanguageExt.IO`1.Bind", "O:LanguageExt.IO`1.SelectMany", "O:LanguageExt.IOExtensions.SelectMany", "O:LanguageExt.MonadExtensions.Bind",
+                "O:LanguageExt.MonadExtensions.SelectMany")
+            : field;
 
-    internal INamedTypeSymbol? Unit { get; } = host.Type("T:LanguageExt.Unit");
+    internal ImmutableArray<ISymbol> UninterruptibleScopes
+        => field.IsDefault ? field = host.Members("O:LanguageExt.Prelude.uninterruptible", "O:LanguageExt.IO`1.Uninterruptible") : field;
 
-    internal ImmutableArray<ISymbol> Uses { get; } = host.Members("O:LanguageExt.Prelude.use");
+    internal INamedTypeSymbol? Unit => field ??= host.Type("T:LanguageExt.Unit");
 
-    private ImmutableArray<ISymbol> Finalizers { get; } = [
-        .. host.Members("O:LanguageExt.Traits.Final`1.Finally", "O:LanguageExt.Traits.FinalExtensions.Finally"),
-        .. host.Members(MemberRole.Cleanup),
-    ];
+    internal ImmutableArray<ISymbol> Uses => field.IsDefault ? field = host.Members("O:LanguageExt.Prelude.use") : field;
+
+    private ImmutableArray<ISymbol> Finalizers
+        => field.IsDefault
+            ? field = [
+                .. host.Members("O:LanguageExt.Traits.Final`1.Finally", "O:LanguageExt.Traits.FinalExtensions.Finally"),
+                .. host.Members(MemberRole.Cleanup),
+            ]
+            : field;
 
     internal bool IsReleaseArgument(IInvocationOperation call, IParameterSymbol parameter)
         => (IsOneOf(call.TargetMethod, Uses) && parameter.Ordinal is 1)

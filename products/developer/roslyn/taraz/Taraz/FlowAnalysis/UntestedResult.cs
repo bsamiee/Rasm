@@ -105,8 +105,7 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
             _ when isAssumed(operation) => new(assumed),
             ISimpleAssignmentOperation { Value: var written } => Value(written),
             IInstanceReferenceOperation when SkipConversions(operation) is var matched && matched != operation => Value(matched),
-            IConditionalAccessInstanceOperation
-                => Value(FirstAncestor<IConditionalAccessOperation>(operation, access => access.WhenNotNull.DescendantsAndSelf().Contains(operation))?.Operation),
+            IConditionalAccessInstanceOperation instance => Value(ConditionalReceiver(instance)),
             IFieldReferenceOperation { Field: var field } => IsOneOf(field, tests.Defaults) ? new(Default(field.Type)) : default,
             IPropertyReferenceOperation { Instance: { } owner, Property: var property }
                 => Value(owner) switch {
@@ -184,7 +183,7 @@ internal sealed class AssumedValue(DataFlow flow, TestSymbols tests, object? ass
             _ when Value(tested) is { HasValue: true, Value: null } => false,
             IRecursivePatternOperation { PropertySubpatterns: var properties, DeconstructionSubpatterns: var positions } recursive
                 => properties.Aggregate(
-                    Value(tested).HasValue && positions.IsEmpty && SymbolEqualityComparer.Default.Equals(recursive.MatchedType, recursive.InputType) ? true : (bool?)null,
+                    Value(tested).HasValue && positions.IsEmpty && CoversInputType(recursive.MatchedType, recursive) ? true : (bool?)null,
                     (all, property) => all & Matches(property.Pattern, property.Member)),
             IListPatternOperation { Patterns: var elements } when Value(tested) is { HasValue: true, Value: Array }
                 => elements.IsEmpty ? true : elements.Any(static element => element is not ISlicePatternOperation) ? false : null,
@@ -240,9 +239,9 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
         };
 
     private static bool IsAnnotated(IOperation operation, ISymbol member, ResultFamily family)
-        => family.Values.Contains(null) && (Annotation(member) is NullableAnnotation.Annotated
+        => family.Values.Contains(null) && Annotation(member) is var annotation && (annotation is NullableAnnotation.Annotated
             ? operation.SemanticModel?.GetNullableContext(operation.Syntax.SpanStart).WarningsEnabled() is true
-            : Annotation(member) is NullableAnnotation.NotAnnotated
+            : annotation is NullableAnnotation.NotAnnotated
                 && !OverriddenOrImplementedMembers(member).Any(contract => Annotation(contract) is NullableAnnotation.NotAnnotated && IsOneOf(contract, family.Members)));
 
     // --- [USES]
@@ -283,17 +282,21 @@ public abstract class UntestedResultAnalyzer(DiagnosticDescriptor rule) : Compil
     }
 
     private static bool IsUntested(IOperation operation, IOperation read, object? value, TestSymbols tests, DataFlow flow) {
+        ImmutableArray<IOperation> readDefinitions = flow.Definitions(read);
+        bool singleOrigin = flow.ReachingDefinitions(read) is [var result] && result.Syntax == operation.Syntax;
+        ImmutableArray<IOperation> operands = Operands(operation);
         bool IsResult(IOperation tested)
-            => (IsSameValue(SkipConversions(tested), read) && flow.Definitions(SkipConversions(tested)).SequenceEqual(flow.Definitions(read)))
-            || (flow.ReachingDefinitions(tested) is [var source] && source.Syntax == operation.Syntax && flow.ReachingDefinitions(read) is [var result] && result.Syntax == operation.Syntax)
-            || (operation is IPropertyReferenceOperation && (flow.SameOrigin(tested, operation, static _ => true) || OperationShape.Equivalent(SkipConversions(tested), operation)));
+            => SkipConversions(tested) is var stripped
+            && ((IsSameValue(stripped, read) && flow.Definitions(stripped).SequenceEqual(readDefinitions))
+                || (singleOrigin && flow.ReachingDefinitions(tested) is [var source] && source.Syntax == operation.Syntax)
+                || (operation is IPropertyReferenceOperation && (flow.SameOrigin(tested, operation, static _ => true) || OperationShape.Equivalent(stripped, operation))));
         bool TestsSameArguments(IOperation condition)
-            => Operands(operation) is [var collection, var key, ..] && condition.DescendantsAndSelf().Any(test => test.Syntax != operation.Syntax
+            => operands is [var collection, var key, ..] && condition.DescendantsAndSelf().Any(test => test.Syntax != operation.Syntax
                 && Operands(test) is [var first, var second, ..] && OperationShape.Equivalent(first, collection) && OperationShape.Equivalent(second, key));
 
-        AssumedValue result = new(flow, tests, value, IsResult);
-        if (flow.Guarded(read, (condition, outcome) => result.Refutes(condition, outcome) || TestsSameArguments(condition), result.Stops)) return false;
-        if (Variable(read) is not { } variable || flow.Definitions(read) is not { Length: > 1 } writes) return true;
+        AssumedValue assumed = new(flow, tests, value, IsResult);
+        if (flow.Guarded(read, (condition, outcome) => assumed.Refutes(condition, outcome) || TestsSameArguments(condition), assumed.Stops)) return false;
+        if (Variable(read) is not { } variable || readDefinitions is not { Length: > 1 } writes) return true;
 
         AssumedValue stored = new(flow, tests, value, tested => IsSame(Variable(SkipConversions(tested)), variable) || IsResult(tested));
         return writes.Any(write => flow.ReachingDefinitions(write).Any(origin => origin.Syntax == operation.Syntax)

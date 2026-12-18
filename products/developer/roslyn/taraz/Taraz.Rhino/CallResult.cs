@@ -13,56 +13,64 @@ namespace Taraz.Rhino;
 public sealed class UntestedResultRule() : UntestedResultAnalyzer(Descriptors.UntestedResult) {
     internal override IEnumerable<ResultFamily> Families(CompilationStart host) {
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
-        return [
-            new([.. sdk.NullResults.Where(static member => Annotation(member) is not NullableAnnotation.NotAnnotated)], [null], []),
-            new(sdk.EmptyResults, [Array.Empty<object>()], []),
-            new(sdk.MissingIndexes, [-1d], []),
-            new(sdk.FailedCollapses, [-1d, -2d], []),
-        ];
+        return sdk.Document is null && sdk.Control is null && host.Type("T:Grasshopper2.Components.Component") is null && host.Type("T:GrasshopperIO.IReader") is null
+            ? []
+            : [
+                new([.. sdk.NullResults.Where(static member => Annotation(member) is not NullableAnnotation.NotAnnotated)], [null], []),
+                new(sdk.EmptyResults, [Array.Empty<object>()], []),
+                new(sdk.MissingIndexes, [-1d], []),
+                new(sdk.FailedCollapses, [-1d, -2d], []),
+            ];
     }
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class DroppedTreeEditRule() : CompilationStartAnalyzer(Descriptors.DroppedTreeEdit) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [
-            new AnalyzerAction.MemberReference(host.Table(static start => new GrasshopperSymbols(start)).TreeEdits, (operation, analysis)
-                => operation is IInvocationOperation edit && IsResultDiscarded(edit) && !edit.Arguments.Any(argument => argument.Parameter?.RefKind is RefKind.Out
-                    && argument.Value is not (IDiscardOperation or IDeclarationExpressionOperation { Expression: IDiscardOperation })
-                    && (!AssignedVariables(argument).Any() || host.Flow(edit, analysis.GetControlFlowGraph(), analysis.CancellationToken).Reads(argument).Any()))
-                    ? [Diagnostic.Create(Descriptors.DroppedTreeEdit, NameLocation(edit), edit.TargetMethod.Name, edit.TargetMethod.ReturnType.ToDisplayString(s_displayFormat))]
-                    : []),
-        ];
+        => host.Table(static start => new GrasshopperSymbols(start)).TreeEdits is { IsEmpty: false } edits
+            ? [
+                new AnalyzerAction.MemberReference(edits, (operation, analysis)
+                    => operation is IInvocationOperation edit && IsResultDiscarded(edit) && !edit.Arguments.Any(argument => argument.Parameter?.RefKind is RefKind.Out
+                        && argument.Value is not (IDiscardOperation or IDeclarationExpressionOperation { Expression: IDiscardOperation })
+                        && (!AssignedVariables(argument).Any() || host.Flow(edit, analysis.GetControlFlowGraph(), analysis.CancellationToken).Reads(argument).Any()))
+                        ? [Diagnostic.Create(Descriptors.DroppedTreeEdit, NameLocation(edit), edit.TargetMethod.Name, edit.TargetMethod.ReturnType.ToDisplayString(s_displayFormat))]
+                        : []),
+            ]
+            : [];
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnitScalingResultRule() : CompilationStartAnalyzer(Descriptors.UnitScalingResult) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [
-            new AnalyzerAction.MemberReference(host.Table(static start => new GrasshopperSymbols(start)).UnitScales, (operation, analysis)
-                => operation is IInvocationOperation call && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.RefKind is RefKind.Out) is { } output
-                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && flow.Copies(output).Any(read => Variable(read) is not null
-                        && flow.ReachingDefinitions(read) is { IsEmpty: false } factors && factors.All(origin => origin.Syntax == output.Syntax) && IsFactor(read)
-                        && flow.Guarded(read, (condition, outcome) => outcome && flow.ReachingDefinitions(condition) is { IsEmpty: false } tests
-                            && tests.All(origin => origin.Syntax == call.Syntax)))
-                    ? [Diagnostic.Create(Descriptors.UnitScalingResult, NameLocation(call), call.TargetMethod.Name)]
-                    : []),
-        ];
+        => host.Table(static start => new GrasshopperSymbols(start)).UnitScales is { IsEmpty: false } scales
+            ? [
+                new AnalyzerAction.MemberReference(scales, (operation, analysis)
+                    => operation is IInvocationOperation call && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.RefKind is RefKind.Out) is { } output
+                        && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                        && flow.Copies(output).Any(read => Variable(read) is not null
+                            && flow.ReachingDefinitions(read) is { IsEmpty: false } factors && factors.All(origin => origin.Syntax == output.Syntax) && IsFactor(read)
+                            && flow.Guarded(read, (condition, outcome) => outcome && flow.ReachingDefinitions(condition) is { IsEmpty: false } tests
+                                && tests.All(origin => origin.Syntax == call.Syntax)))
+                        ? [Diagnostic.Create(Descriptors.UnitScalingResult, NameLocation(call), call.TargetMethod.Name)]
+                        : []),
+            ]
+            : [];
 
     private static bool IsFactor(IOperation read)
-        => ExplicitParent(read) is IBinaryOperation { OperatorKind: BinaryOperatorKind.Multiply, OperatorMethod: null }
-        || (ExplicitParent(read) is ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Multiply, OperatorMethod: null, Value: var value } && SkipConversions(value) == read);
+        => ExplicitParent(read) is IBinaryOperation { OperatorKind: BinaryOperatorKind.Multiply }
+        || (ExplicitParent(read) is ICompoundAssignmentOperation { OperatorKind: BinaryOperatorKind.Multiply, Value: var value } && SkipConversions(value) == read);
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class LoadedPlugInIdRule() : CompilationStartAnalyzer(Descriptors.LoadedPlugInId) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
-        INamedTypeSymbol? result = host.Type("T:LanguageExt.Fin`1");
+        if (sdk.PlugInLoads.IsEmpty || sdk.PlugInSuccesses.IsEmpty) return [];
+
         INamedTypeSymbol? guid = host.Type(typeof(Guid));
-        ImmutableArray<ISymbol> emptyIds = guid?.GetMembers(nameof(Guid.Empty)) ?? [];
-        ImmutableArray<ISymbol> equalities = guid?.GetMembers(nameof(Guid.Equals)) ?? [];
+        ImmutableArray<ISymbol> emptyIds = host.Members($"F:{typeof(Guid).FullName}.{nameof(Guid.Empty)}");
+        ImmutableArray<ISymbol> equalities = host.Members(
+            "M:System.Object.Equals(System.Object,System.Object)", "M:System.Object.Equals(System.Object)", "M:System.IEquatable`1.Equals(`0)");
 
         bool IsSuccess(IOperation value) => IsOneOf(TargetSymbol(SkipConversions(value)), sdk.PlugInSuccesses);
 
@@ -70,9 +78,9 @@ public sealed class LoadedPlugInIdRule() : CompilationStartAnalyzer(Descriptors.
             => SkipConversions(value) is var id && IsSame(id.Type, guid)
             && (id is IDefaultValueOperation or IObjectCreationOperation { Arguments.IsEmpty: true } || IsOneOf(TargetSymbol(id), emptyIds));
 
-        bool IsReturned(IOperation read)
-            => ExplicitParent(Iterate(read, value => ExplicitParent(value) switch {
-                IConversionOperation { IsImplicit: true, OperatorMethod.ContainingType: { } declaring } conversion when IsSame(declaring, result) => conversion,
+        static bool IsReturned(IOperation read)
+            => ExplicitParent(Iterate(read, static value => ExplicitParent(value) switch {
+                IConversionOperation { IsImplicit: true } conversion => conversion,
                 IConditionalOperation { Type: not null } choice when SkipConversions(choice.Condition) != value => choice,
                 ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation expression } arm when SkipConversions(arm.Value) == value => expression,
                 _ => null,
@@ -82,10 +90,10 @@ public sealed class LoadedPlugInIdRule() : CompilationStartAnalyzer(Descriptors.
             bool IsSource(IOperation value) => flow.ReachingDefinitions(value) is [var origin] && origin.Syntax == source.Syntax;
             return DataFlow.Compared(condition, equalities) is (var left, var right, var comparesEqual)
                 ? comparesEqual == equal && ((isExpected(left) && IsSource(right)) || (isExpected(right) && IsSource(left)))
-                : SkipConversions(condition) is IIsPatternOperation { Value: var tested, Pattern: var pattern } && IsSource(tested) && Matches(pattern, isExpected, equal);
+                : SkipConversions(condition) is IConstantPatternOperation constant && equal && MatchedValue(constant) is { } tested && IsSource(tested) && isExpected(constant.Value);
         }
 
-        return sdk.PlugInSuccesses.IsEmpty ? [] : [
+        return [
             new AnalyzerAction.MemberReference(sdk.PlugInLoads, (operation, analysis)
                 => operation is IInvocationOperation load && host.Flow(load, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     ? from output in load.Arguments
@@ -98,20 +106,17 @@ public sealed class LoadedPlugInIdRule() : CompilationStartAnalyzer(Descriptors.
                     : []),
         ];
     }
-
-    private static bool Matches(IPatternOperation pattern, Func<IOperation, bool> isExpected, bool equal)
-        => pattern switch {
-            IConstantPatternOperation constant => equal && isExpected(constant.Value),
-            INegatedPatternOperation negated => Matches(negated.Pattern, isExpected, !equal),
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either when equal
-                => Matches(either.LeftPattern, isExpected, equal) && Matches(either.RightPattern, isExpected, equal),
-            _ => false,
-        };
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ActiveCountBoundRule() : CompilationStartAnalyzer(Descriptors.ActiveCountBound) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        ImmutableArray<ISymbol> counts = host.Members(
+            "P:Rhino.DocObjects.Tables.InstanceDefinitionTable.ActiveCount", "P:Rhino.DocObjects.Tables.LayerTable.ActiveCount",
+            "P:Rhino.DocObjects.Tables.LinetypeTable.ActiveCount", "P:Rhino.DocObjects.Tables.MarkupTable.ActiveCount",
+            "P:Rhino.DocObjects.Tables.PageViewGroupTable.ActiveCount", "P:Rhino.DocObjects.Tables.SectionStyleTable.ActiveCount");
+        if (counts.IsEmpty) return [];
+
         ImmutableArray<ISymbol> ranges = host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Range)}");
 
         static IOperation? Condition(ILoopOperation loop)
@@ -129,7 +134,7 @@ public sealed class ActiveCountBoundRule() : CompilationStartAnalyzer(Descriptor
                     => from loop in Iterate(test.Parent, static child => child.Parent).OfType<ILoopOperation>()
                            .Where(loop => Condition(loop)?.DescendantsAndSelf().Contains(test) is true).Take(1)
                        select (Variable(SkipConversions(index)), loop.Body),
-                IArgumentOperation { Parent: IInvocationOperation range } when IsOneOf(range.TargetMethod, ranges) => ExplicitParent(range) switch {
+                IArgumentOperation { Parameter.Ordinal: 1, Parent: IInvocationOperation range } when IsOneOf(range.TargetMethod, ranges) => ExplicitParent(range) switch {
                     IForEachLoopOperation { LoopControlVariable: IVariableDeclaratorOperation { Symbol: var index }, Body: var body } => [(index, body)],
                     IArgumentOperation { Parent: IInvocationOperation query }
                         => from argument in query.Arguments
@@ -142,21 +147,17 @@ public sealed class ActiveCountBoundRule() : CompilationStartAnalyzer(Descriptor
             };
 
         return [
-            new AnalyzerAction.MemberReference(
-                host.Members(
-                    "P:Rhino.DocObjects.Tables.InstanceDefinitionTable.ActiveCount", "P:Rhino.DocObjects.Tables.LayerTable.ActiveCount",
-                    "P:Rhino.DocObjects.Tables.LinetypeTable.ActiveCount", "P:Rhino.DocObjects.Tables.MarkupTable.ActiveCount",
-                    "P:Rhino.DocObjects.Tables.PageViewGroupTable.ActiveCount", "P:Rhino.DocObjects.Tables.SectionStyleTable.ActiveCount"),
-                (count, analysis) => count is IPropertyReferenceOperation { Instance: { } table, Property: var property }
+            new AnalyzerAction.MemberReference(counts, (count, analysis)
+                => count is IPropertyReferenceOperation { Instance: { } table, Property: var property }
                     && host.Flow(count, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                        ? (from bound in flow.Copies(count)
-                           from iteration in Iterations(bound)
-                           from read in iteration.Body.DescendantsAndSelf().OfType<IPropertyReferenceOperation>()
-                           where read is { Property.IsIndexer: true, Arguments: [{ Value: var position }], Instance: { } indexed }
-                               && IsSame(Variable(SkipConversions(position)), iteration.Index)
-                               && (flow.SameOrigin(indexed, table, static _ => true) || OperationShape.Equivalent(SkipConversions(indexed), SkipConversions(table)))
-                           select Diagnostic.Create(Descriptors.ActiveCountBound, count.Syntax.GetLocation(), DisplayName(property), read.Syntax)).Take(1)
-                        : []),
+                    ? (from bound in flow.Copies(count)
+                       from iteration in Iterations(bound)
+                       from read in iteration.Body.DescendantsAndSelf().OfType<IPropertyReferenceOperation>()
+                       where read is { Property.IsIndexer: true, Arguments: [{ Value: var position }], Instance: { } indexed }
+                           && IsSame(Variable(SkipConversions(position)), iteration.Index)
+                           && (flow.SameOrigin(indexed, table, static _ => true) || OperationShape.Equivalent(SkipConversions(indexed), SkipConversions(table)))
+                       select Diagnostic.Create(Descriptors.ActiveCountBound, count.Syntax.GetLocation(), DisplayName(property), read.Syntax)).Take(1)
+                    : []),
         ];
     }
 }
@@ -165,19 +166,28 @@ public sealed class ActiveCountBoundRule() : CompilationStartAnalyzer(Descriptor
 public sealed class UnpassedOptionsRule() : CompilationStartAnalyzer(Descriptors.UnpassedOptions) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? dictionary = host.Type("T:Rhino.Collections.ArchivableDictionary");
+        INamedTypeSymbol? archive = host.Type("T:Rhino.FileIO.File3dm");
+        if (dictionary is null || archive is null) return [];
 
-        bool IsOptionsType(ITypeSymbol type)
-            => InAssemblyOf(type, dictionary) && type.GetMembers().OfType<IMethodSymbol>().Any(method
-                => method is { MethodKind: MethodKind.Ordinary, IsStatic: false, Parameters.IsEmpty: true } && IsSame(method.ReturnType, dictionary));
-
-        return dictionary is null ? [] : [
-            new AnalyzerAction.Operation([OperationKind.VariableDeclarator], (declaration, _)
-                => declaration is IVariableDeclaratorOperation { Symbol: var options, Initializer.Value: var value }
-                    && SkipConversions(value) is IObjectCreationOperation { Type: { } type } && IsOptionsType(type)
-                    && References(declaration, options).ToImmutableArray() is { IsEmpty: false } uses
-                    && uses.All(static use => use.Parent is IMemberReferenceOperation member && member.Instance == use && IsWrite(member))
-                    ? [Diagnostic.Create(Descriptors.UnpassedOptions, declaration.Syntax.GetLocation(), options.Name)]
-                    : []),
+        ImmutableArray<ISymbol> constructors = [
+            .. from type in archive.ContainingNamespace.GetTypeMembers()
+               where type.GetMembers("ToDictionary").OfType<IMethodSymbol>().Any(method
+                   => method is { MethodKind: MethodKind.Ordinary, IsStatic: false, Parameters.IsEmpty: true } && IsSame(method.ReturnType, dictionary))
+               from constructor in type.InstanceConstructors
+               select constructor,
         ];
+        return constructors.IsEmpty
+            ? []
+            : [
+                new AnalyzerAction.MemberReference(constructors, (operation, _)
+                    => operation is IObjectCreationOperation creation
+                        && ExplicitParent(creation) is IVariableInitializerOperation { Parent: IVariableDeclaratorOperation { Symbol: var options } declaration }
+                        && References(declaration, options).ToImmutableArray() is var uses
+                        && (uses.IsEmpty
+                            ? creation.Initializer is { Initializers.IsEmpty: false }
+                            : uses.All(static use => use.Parent is IMemberReferenceOperation member && member.Instance == use && IsWrite(member)))
+                        ? [Diagnostic.Create(Descriptors.UnpassedOptions, declaration.Syntax.GetLocation(), options.Name)]
+                        : []),
+            ];
     }
 }

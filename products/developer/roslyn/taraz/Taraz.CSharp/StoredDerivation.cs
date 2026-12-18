@@ -11,7 +11,7 @@ namespace Taraz.CSharp;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class MemberValues {
+file static class MemberValues {
     internal static IOperation? Value(ISymbol member, CompilationStart host, CancellationToken token)
         => (member is IPropertySymbol { GetMethod: var getter } ? getter : member as IMethodSymbol) is { IsAsync: false, DeclaringSyntaxReferences: [var declaration] }
         && Ownership.Block(host.Operation(declaration.GetSyntax(token), token)) is { } body ? SingleOperation(body) : null;
@@ -105,7 +105,7 @@ public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptor
         private static IEnumerable<MemberFact> Stores(ISymbol member, IOperation value, IOperation operation, ISymbol container)
             => member is { IsStatic: false, ContainingType.IsRecord: true, OriginalDefinition: var definition } && !IsInside<IAnonymousFunctionOperation>(operation)
                 ? container switch {
-                    IMethodSymbol { AssociatedSymbol: IPropertySymbol { OriginalDefinition: var state } } => [new MemberFact.Recomputed(definition, state)],
+                    IMethodSymbol { MethodKind: MethodKind.PropertySet, AssociatedSymbol: IPropertySymbol { OriginalDefinition: var state } } => [new MemberFact.Recomputed(definition, state)],
                     IMethodSymbol { MethodKind: MethodKind.Constructor, Parameters: [{ Type: var source }], ContainingType: var record } when IsSame(source, record) && IsReset(value)
                         => [new MemberFact.Recomputed(definition, State: null)],
                     IFieldSymbol or IPropertySymbol or IMethodSymbol { MethodKind: MethodKind.Constructor } => Inputs(value).Select(input => new MemberFact.Stored(
@@ -159,11 +159,18 @@ public sealed class UnassignedMemberReadRule() : CompilationStartAnalyzer(Descri
                 => analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: { TypeKind: TypeKind.Class } type }
                     && OwnMember(read) is { } member && !IsWriteOnly(read) && !IsInside<INameOfOperation>(read) && !IsInside<ILoopOperation>(read)
                     && ContainingBody(read) is IConstructorBodyOperation body
-                    && !IsSame(body.Initializer?.DescendantsAndSelf().OfType<IInvocationOperation>().FirstOrDefault()?.TargetMethod.ContainingType, type)
+                    && ((body.Initializer is IExpressionStatementOperation { Operation: var initializer } ? initializer : body.Initializer)
+                        is not IInvocationOperation { TargetMethod: { MethodKind: MethodKind.Constructor, ContainingType: var chained } } || !IsSame(chained, type))
                     && DereferencedMembers(member, host, analysis.CancellationToken)
-                        .FirstOrDefault(state => IsUninitialized(state, type, analysis.CancellationToken) && !body.Descendants().Any(write
-                            => IsSame(ReferencedSymbol(write), state) && IsWrite(write) && write.Syntax.SpanStart < read.Syntax.SpanStart
-                                && write.Parent?.Syntax.Span.Contains(read.Syntax.Span) is not true)) is { } unassigned
+                        .Where(state => IsUninitialized(state, type, analysis.CancellationToken)).Distinct(SymbolEqualityComparer.Default).ToImmutableArray() is { IsEmpty: false } candidates
+                    && host.Flow(read, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && candidates.FirstOrDefault(state => flow.Before(read, write => write switch {
+                        IAssignmentOperation { Target: var target } => (target is ITupleOperation
+                            ? target.Descendants().Where(static part => part is not ITupleOperation && part.Parent is ITupleOperation)
+                            : [target]).Any(part => IsSame(OwnMember(part), state)),
+                        IArgumentOperation { Parameter.RefKind: RefKind.Out or RefKind.Ref, Value: var target } => IsSame(OwnMember(target), state),
+                        _ => false,
+                    }).FromEntry) is { } unassigned
                         ? [Diagnostic.Create(Descriptors.UnassignedMemberRead, read.Syntax.GetLocation(), member.Name, unassigned.Name)]
                         : []),
         ];
@@ -189,17 +196,17 @@ public sealed class UnassignedMemberReadRule() : CompilationStartAnalyzer(Descri
 
     private static IEnumerable<ISymbol> DereferencedMembers(ISymbol member, CompilationStart host, CancellationToken token)
         => TraverseBreadthFirst([member], caller => EvaluatedOperations(caller, host, token).Select(OwnMember).OfType<ISymbol>(), SymbolEqualityComparer.Default)
-            .SelectMany(caller => EvaluatedOperations(caller, host, token)).Where(static read => read.Parent switch {
-                IInvocationOperation { Instance: var instance } => instance == read,
-                IMemberReferenceOperation { Instance: var instance } => instance == read,
-                IArrayElementReferenceOperation { ArrayReference: var array } => array == read,
+            .SelectMany(caller => EvaluatedOperations(caller, host, token)).Where(static read => ExplicitParent(read) switch {
+                IInvocationOperation { Instance: { } instance } => SkipConversions(instance) == read,
+                IMemberReferenceOperation { Instance: { } instance } => SkipConversions(instance) == read,
+                IArrayElementReferenceOperation { ArrayReference: var array } => SkipConversions(array) == read,
                 _ => false,
             }).Select(OwnMember).OfType<ISymbol>();
 
     private static IEnumerable<IOperation> EvaluatedOperations(ISymbol member, CompilationStart host, CancellationToken token)
         => member is IFieldSymbol ? [] : MemberValues.Value(member, host, token) is { } value
-            ? value.DescendantsAndSelf().Where(operation => !IsInside<INameOfOperation>(operation)
-                && !Iterate(operation, static part => part.Parent).TakeWhile(part => part != value).Any(static part => IsConditionallyEvaluated(part) || part is IAnonymousFunctionOperation))
+            ? TraverseBreadthFirst([value], static node => node.ChildOperations.Where(static child
+                => !IsConditionallyEvaluated(child) && child is not (INameOfOperation or IAnonymousFunctionOperation or ILocalFunctionOperation)))
             : [];
 }
 
@@ -263,7 +270,7 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
         };
 
     private static ISymbol? Projection(IOperation read)
-        => (ExplicitParent(read) is IArgumentOperation { Parent: var call } ? call : ExplicitParent(read)) switch {
+        => ExplicitParent(read) switch { IArgumentOperation { Parent: var call } => call, var parent => parent } switch {
             IInvocationOperation { TargetMethod: var method } when OverriddenMembersAndSelf(method).Last().ContainingType.SpecialType is not SpecialType.System_Object => method.OriginalDefinition,
             IPropertyReferenceOperation { Property.OriginalDefinition: var property } => property,
             IArrayElementReferenceOperation { ArrayReference.Type: var array } => array,
@@ -418,8 +425,8 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
                 : isView ? [] : ProjectedSources(collection, type);
 
         private static IEnumerable<Source> ProjectedSources(IOperation value, INamedTypeSymbol type)
-            => from read in value.DescendantsAndSelf()
-               where ContainingBody(read) == ContainingBody(value) && read.Type is { IsReferenceType: true, SpecialType: not SpecialType.System_String }
+            => from read in value.DescendantsAndSelf(static node => node is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+               where read.Type is { IsReferenceType: true, SpecialType: not SpecialType.System_String }
                from state in new[] { StateOf(read, type) }.OfType<ISymbol>()
                from projection in new[] { Projection(read) }.OfType<ISymbol>()
                select new Source(state, projection, IsView: false);

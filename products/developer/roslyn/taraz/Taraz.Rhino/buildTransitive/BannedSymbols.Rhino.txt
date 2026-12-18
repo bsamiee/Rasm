@@ -27,7 +27,7 @@ M:Rhino.Geometry.Brep.CreateContourCurves(Rhino.Geometry.Brep,Rhino.Geometry.Pla
 M:Rhino.Geometry.Curve.CreateCatenaryCurveFromLength(Rhino.Geometry.Point3d,Rhino.Geometry.Point3d,Rhino.Geometry.Vector3d,System.Double,System.Boolean,System.Int32,Rhino.Geometry.Point3d@,System.Double@,System.Double@,System.Double@);Can choose a negative parameter and invert the sag at 9.4. Solve for the positive scale and call `CreateCatenaryCurveFromParameter`
 M:Rhino.Geometry.Curve.DivideAsContour(Rhino.Geometry.Point3d,Rhino.Geometry.Point3d,System.Double);Reads the active document's tolerance, intersect each section plane through `Intersection.CurvePlane` with a tolerance
 P:Rhino.FileIO.FileWriteOptions.SuppressAllInput;Stores a value no writer reads, set `SuppressDialogBoxes`
-M:Rhino.FileIO.FileXaml.Write(System.String,Rhino.RhinoDoc,Rhino.FileIO.FileFbxWriteOptions);Takes FBX options in place of XAML options, call `RhinoDoc.WriteFile` with the path and `FileXamlWriteOptions.ToDictionary()`
+M:Rhino.FileIO.FileXaml.Write(System.String,Rhino.RhinoDoc,Rhino.FileIO.FileFbxWriteOptions);Takes FBX options in place of XAML options, call `RhinoDoc.Export` with the path and `FileXamlWriteOptions.ToDictionary()`
 M:Grasshopper2.Undo.Record.Undo(Grasshopper2.Doc.Document);Throws outside the undo state and bypasses the history, call `document.Undo.Undo(node)`
 M:Grasshopper2.Undo.Record.Redo(Grasshopper2.Doc.Document);Throws outside the redo state and bypasses the history, call `document.Undo.Redo(node)`
 M:Rhino.RhinoApp.InvokeAndWait(System.Action);Shares one completion flag between callers, so a concurrent call can wait forever. Post through `InvokeOnUiThread` and await a `TaskCompletionSource`

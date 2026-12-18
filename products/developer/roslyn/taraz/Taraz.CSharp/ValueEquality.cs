@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
-using System.Collections.ObjectModel;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -28,7 +27,7 @@ internal sealed class ComparerContracts(CompilationStart host) {
     internal INamedTypeSymbol? OmittedContract(IMethodSymbol method, IEnumerable<IArgumentOperation> arguments)
         => arguments.FirstOrDefault(argument => IsOneOf(argument.Parameter?.Type, _contracts)) switch {
             { Value: var comparer, Parameter.OriginalDefinition.Type: INamedTypeSymbol contract } => IsNullConstant(SkipConversions(comparer)) ? contract : null,
-            _ => _overloadContracts.GetOrAdd(method.OriginalDefinition, definition => (
+            _ => _overloadContracts.GetOrAdd(method.ReducedFrom?.OriginalDefinition ?? method.OriginalDefinition, definition => (
                 from overload in GetMethods(definition.ContainingType, definition.Name)
                 where overload.Arity == definition.Arity && overload.IsStatic == definition.IsStatic && overload.Parameters.Length == definition.Parameters.Length + 1
                 let types = (overload.Arity is 0 ? overload : overload.Construct([.. definition.TypeParameters])).Parameters.Select(static parameter => parameter.Type).ToImmutableArray()
@@ -41,7 +40,8 @@ internal sealed class ComparerContracts(CompilationStart host) {
     internal static ITypeSymbol? KeyType(IMethodSymbol method, INamedTypeSymbol contract)
         => contract.TypeArguments[0] switch {
             ITypeParameterSymbol { DeclaringMethod: not null, Ordinal: var ordinal } => method.TypeArguments[ordinal],
-            ITypeParameterSymbol { DeclaringType: var owner, Ordinal: var ordinal } => IsSame(owner, method.ContainingType) ? method.ContainingType.TypeArguments[ordinal] : null,
+            ITypeParameterSymbol { DeclaringType: var owner, Ordinal: var ordinal }
+                => ContainingSymbols(method.ContainingType).OfType<INamedTypeSymbol>().FirstOrDefault(type => IsSame(type, owner))?.TypeArguments[ordinal],
             var type => type,
         };
 }
@@ -53,17 +53,9 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [new AnalyzerAction.CompilationEnd(() => new ComparedTypes(host))];
 
     private sealed class ComparedTypes(CompilationStart host) : ScopeAnalyzer<(ITypeSymbol Type, (Location Location, string Name)? Output), CompilationAnalysisContext> {
-        private static readonly ImmutableArray<Type> s_collections = [
-            typeof(ImmutableArray<>), typeof(ImmutableList<>), typeof(ImmutableHashSet<>), typeof(ImmutableSortedSet<>), typeof(ImmutableQueue<>), typeof(ImmutableStack<>),
-            typeof(ImmutableDictionary<,>), typeof(ImmutableSortedDictionary<,>), typeof(ReadOnlyCollection<>), typeof(ReadOnlyDictionary<,>),
-            typeof(List<>), typeof(Dictionary<,>), typeof(HashSet<>), typeof(SortedSet<>), typeof(SortedDictionary<,>), typeof(SortedList<,>), typeof(Queue<>), typeof(Stack<>),
-        ];
-
         private readonly ComparerContracts _comparers = host.Table(static start => new ComparerContracts(start));
 
-        private readonly ImmutableArray<ISymbol> _collections = [
-            .. s_collections.Select(host.Type).OfType<ISymbol>(), .. host.Members("T:System.Collections.Frozen.FrozenSet`1", "T:System.Collections.Frozen.FrozenDictionary`2"),
-        ];
+        private readonly INamedTypeSymbol? _immutableArray = host.Type(typeof(ImmutableArray<>));
 
         private readonly ImmutableArray<ISymbol> _equals = [
             .. GetMethods(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(Equals)),
@@ -112,15 +104,16 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, OperatorMethod: not null } binary
                     => NonNullTypes(binary.LeftOperand, binary.RightOperand),
                 ITupleBinaryOperation tuples => NonNullTypes(tuples.LeftOperand, tuples.RightOperand),
-                IInvocationOperation { TargetMethod: var method } call when OverriddenOrImplementedMembers(method).Any(member => IsOneOf(member, _equals))
+                IInvocationOperation { TargetMethod: var method } call
+                    when (method.Name is nameof(Equals) || !method.ExplicitInterfaceImplementations.IsEmpty) && OverriddenOrImplementedMembers(method).Any(member => IsOneOf(member, _equals))
                     => NonNullTypes([.. call.Arguments.Select(static argument => argument.Value), .. call.Instance is { } instance ? [instance] : ImmutableArray<IOperation>.Empty]),
                 IInvocationOperation { Instance: IPropertyReferenceOperation { Property: var property }, Arguments: var arguments } when IsOneOf(property, _defaultComparers)
                     => NonNullTypes([.. arguments.Select(static argument => argument.Value)]),
                 IInvocationOperation { Instance.Type: INamedTypeSymbol { TypeArguments: [var key, ..] } collection } when IsOneOf(collection, _hashedCollections) => [key],
                 IInvocationOperation call => [KeyType(call.TargetMethod, call.Arguments)],
                 IObjectCreationOperation { Constructor: { } constructor } creation => [KeyType(constructor, creation.Arguments)],
-                ICollectionExpressionOperation { ConstructMethod: { MethodKind: MethodKind.Constructor } constructor } collection
-                    => [KeyType(constructor, [.. collection.ConstructArguments.OfType<IArgumentOperation>()])],
+                ICollectionExpressionOperation { ConstructMethod: { } construct } collection
+                    => [KeyType(construct, [.. collection.ConstructArguments.OfType<IArgumentOperation>()])],
                 _ => [],
             };
 
@@ -151,20 +144,35 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
                 _ when IsComparedByReference(member.Type) => [],
                 INamedTypeSymbol { IsTupleType: true } tuple => tuple.TupleElements.Select(element => (member.Symbol, element.Type)),
                 INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var underlying] } => [(member.Symbol, underlying)],
-                INamedTypeSymbol { IsRecord: true, OriginalDefinition: var record } when IsInSource(record) => [
-                    .. BaseTypesAndSelf(record).Select(static type => type.OriginalDefinition).TakeWhile(HasSynthesizedEquals).SelectMany(static type => type.GetMembers())
+                INamedTypeSymbol { IsRecord: true, OriginalDefinition: var definition } record when IsInSource(definition) => [
+                    .. BaseTypesAndSelf(definition).Select(static type => type.OriginalDefinition).TakeWhile(HasSynthesizedEquals).SelectMany(static type => type.GetMembers())
                         .OfType<IFieldSymbol>().Where(static field => !field.IsStatic).Select(static field => (field.AssociatedSymbol ?? field, field.Type)),
-                    .. (record.IsClosed ? record.GetClosedDerivedTypeInfo(token).ClosedDerivedTypes : record.GetTypeMembers().Where(nested => InheritsFrom(nested.BaseType, record)))
+                    .. from ancestor in BaseTypesAndSelf(record).TakeWhile(static type => HasSynthesizedEquals(type.OriginalDefinition)).OfType<INamedTypeSymbol>()
+                       where !ancestor.TypeArguments.IsEmpty
+                       let fields = ancestor.OriginalDefinition.GetMembers().OfType<IFieldSymbol>().Where(static field => !field.IsStatic).ToImmutableArray()
+                       from pair in ancestor.OriginalDefinition.TypeParameters.Zip(ancestor.TypeArguments, static (parameter, argument) => (Parameter: parameter, Argument: argument))
+                       where fields.Any(field => ContainsTypeParameter(field.Type, pair.Parameter))
+                       select (member.Symbol, pair.Argument),
+                    .. (definition.IsClosed ? definition.GetClosedDerivedTypeInfo(token).ClosedDerivedTypes : definition.GetTypeMembers().Where(nested => InheritsFrom(nested.BaseType, definition)))
                         .Select(derived => (member.Symbol, (ITypeSymbol)derived)),
                 ],
                 INamedTypeSymbol container when IsSame(container, _option)
                     || (container.AllInterfaces.Any(static face => face.OriginalDefinition.SpecialType is SpecialType.System_Collections_Generic_IEnumerable_T)
                         && container.AllInterfaces.Any(face => IsSame(face, _equatable) && SymbolEqualityComparer.Default.Equals(face.TypeArguments[0], container)))
-                    => container.TypeArguments.Where(static argument => argument.IsRecord).Select(argument => (member.Symbol, argument)),
+                    => container.TypeArguments.Select(argument => (member.Symbol, argument)),
                 _ => [],
             }).Where(member => IsComparedByReference(member.Type));
 
-        private bool IsComparedByReference(ITypeSymbol type) => type is IArrayTypeSymbol || IsOneOf(type, _collections);
+        private bool IsComparedByReference(ITypeSymbol type)
+            => type is IArrayTypeSymbol
+            || IsSame(type, _immutableArray)
+            || (type is INamedTypeSymbol { TypeKind: TypeKind.Class } named
+                && ContainingSymbols(named.ContainingNamespace).Any(static space
+                    => space is INamespaceSymbol { Name: "Collections", ContainingNamespace: { Name: "System", ContainingNamespace.IsGlobalNamespace: true } })
+                && named.AllInterfaces.Any(static contract => contract.SpecialType is SpecialType.System_Collections_IEnumerable)
+                && !BaseTypesAndSelf(named).TakeWhile(static ancestor => ancestor.SpecialType is not SpecialType.System_Object)
+                    .Any(static owner => owner.GetMembers(nameof(Equals)).OfType<IMethodSymbol>()
+                        .Any(static method => method is { IsOverride: true, Parameters: [{ Type.SpecialType: SpecialType.System_Object }] })));
 
         private static bool HasSynthesizedEquals(ITypeSymbol type)
             => type.IsRecord && type.GetMembers(nameof(Equals)).OfType<IMethodSymbol>().Any(method
@@ -180,18 +188,20 @@ public sealed class DroppedComparerRule() : CompilationStartAnalyzer(Descriptors
         INamedTypeSymbol? symbolType = host.Type("T:Microsoft.CodeAnalysis.ISymbol");
         static (IMethodSymbol Method, IEnumerable<IArgumentOperation> Arguments, IOperation Source)? CollectionBuild(IOperation operation)
             => operation switch {
-                IObjectCreationOperation { Constructor: { } constructor, Arguments: [{ Value: var source }, ..] arguments } => (constructor, arguments, source),
+                IObjectCreationOperation { Constructor: { } constructor, Arguments: var arguments }
+                    when arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0) is { Value: var source } => (constructor, arguments, source),
                 IInvocationOperation { TargetMethod: var method, Arguments: var arguments } call when Receiver(call) is { } source => (method, arguments, source),
-                ICollectionExpressionOperation { ConstructMethod: { MethodKind: MethodKind.Constructor } constructor, Elements: [ISpreadOperation { Operand: var source }] } collection
-                    => (constructor, collection.ConstructArguments.OfType<IArgumentOperation>(), source),
+                ICollectionExpressionOperation { ConstructMethod: { } construct } collection
+                    when collection.Elements.OfType<ISpreadOperation>().ToImmutableArray() is [{ Operand: var source }]
+                    => (construct, collection.ConstructArguments.OfType<IArgumentOperation>(), source),
                 _ => null,
             };
         static INamedTypeSymbol? ComparerPropertyType(ITypeSymbol? collection, INamedTypeSymbol contract, ITypeSymbol key)
             => BaseTypesAndSelf(collection).SelectMany(static type => type.GetMembers()).OfType<IPropertySymbol>().Select(static property => property.Type).OfType<INamedTypeSymbol>()
                 .FirstOrDefault(type => IsSame(type, contract) && SymbolEqualityComparer.Default.Equals(type.TypeArguments[0], key));
         bool HasComparerRule(ITypeSymbol key, IOperation operation)
-            => (key.SpecialType is SpecialType.System_String && operation is not ICollectionExpressionOperation)
-            || IsSame(key, symbolType) || key.AllInterfaces.Any(face => IsSame(face, symbolType));
+            => operation is not ICollectionExpressionOperation
+            && (key.SpecialType is SpecialType.System_String || IsSame(key, symbolType) || key.AllInterfaces.Any(face => IsSame(face, symbolType)));
         bool KeepsKey(IArgumentOperation selector)
             => Lambda(selector.Value) is { Symbol.Parameters: [var entry], Body: var body } && SingleOperation(body) is { } result
             && IsSame(Variable(SkipConversions(result is IPropertyReferenceOperation { Property: var property, Instance: { } pair } && IsOneOf(property, pairKeys) ? pair : result)), entry);

@@ -25,7 +25,26 @@ file sealed class StateSymbols(CompilationStart host, RhinoCommonSymbols sdk) {
 
     internal ImmutableArray<ISymbol> ObjectDocuments { get; } = host.Members("P:Rhino.DocObjects.RhinoObject.Document");
 
+    internal ImmutableArray<ISymbol> ObjectLookups { get; } = host.Members(
+        "M:Rhino.DocObjects.ObjRef.Object", "M:Rhino.DocObjects.RhinoObject.FromRuntimeSerialNumber(System.UInt32)");
+
+    internal ImmutableArray<ISymbol> ObjectIds { get; } = host.Members("P:Rhino.DocObjects.RhinoObject.Id");
+
+    internal ImmutableArray<ISymbol> ObjectFinds { get; } = host.Members(
+        "M:Rhino.DocObjects.Tables.ObjectTable.FindId(System.Guid)", "M:Rhino.DocObjects.Tables.ObjectTable.Find(System.Guid)");
+
     internal ImmutableArray<ISymbol> PrivateCopies { get; } = host.Members("M:Rhino.Runtime.CommonObject.EnsurePrivateCopy");
+
+    internal ImmutableDictionary<ISymbol, ISymbol> TextureStores { get; } = (
+        from texture in host.Members("T:Rhino.DocObjects.Texture")
+        from owner in host.Members(
+            "T:Rhino.DocObjects.Material", "T:Rhino.DocObjects.PhysicallyBasedMaterial", "T:Rhino.Display.DisplayMaterial", "T:Rhino.Display.DisplayAttributeMaterial")
+            .OfType<INamedTypeSymbol>()
+        from read in owner.GetMembers().OfType<IMethodSymbol>()
+        where read.Name.StartsWith("Get", StringComparison.Ordinal) && IsSame(read.ReturnType is IArrayTypeSymbol { ElementType: var element } ? element : read.ReturnType, texture)
+        from write in owner.GetMembers($"Set{read.Name[3..].TrimEnd('s')}").OfType<IMethodSymbol>()
+            .Where(candidate => candidate.Parameters is [{ Type: var stored }, ..] && IsSame(stored, texture)).Take(1)
+        select (Read: (ISymbol)read, Write: (ISymbol)write)).ToImmutableDictionary(static pair => pair.Read, static pair => pair.Write, SymbolEqualityComparer.Default);
 
     // --- [VALUES]
 
@@ -39,8 +58,8 @@ file sealed class StateSymbols(CompilationStart host, RhinoCommonSymbols sdk) {
     // --- [COMMITS]
 
     internal bool Commits(IMethodSymbol method, CancellationToken token) {
-        return _commits.GetOrAdd(method, entry => TraverseBreadthFirst<IMethodSymbol>([entry], body => Called(body).Where(IsInSource), DeclarationComparer.s_shared)
-            .Any(body => body is { IsAbstract: true } or { IsVirtual: true } || Called(body).Any(call => IsOneOf(call, sdk.Commits))));
+        return _commits.GetOrAdd(method, entry => TraverseBreadthFirst<IMethodSymbol>([entry], body => IsInSource(body) ? Called(body) : [], DeclarationComparer.s_shared)
+            .Any(body => (IsInSource(body) && !IsNonVirtual(body)) || OverriddenMembersAndSelf(body).Any(commit => IsOneOf(commit, sdk.Commits))));
 
         IEnumerable<IMethodSymbol> Called(IMethodSymbol body)
             => (body.PartialImplementationPart ?? body).DeclaringSyntaxReferences
@@ -62,21 +81,29 @@ file sealed class StateEdit(
     private readonly ImmutableArray<object> _value = value is null ? [] : flow.Identity(value);
 
     internal bool IsLost
-        => !_origins.IsEmpty && _origins.All(origin => TargetSymbol(origin) is { } lookup && (IsOneOf(lookup, sdk.ObjectLookups) || IsOneOf(lookup.ContainingType, symbols.ObjectTables)))
+        => !_origins.IsEmpty
+        && _origins.All(origin => TargetSymbol(origin) is { } lookup
+            && (IsOneOf(lookup, symbols.ObjectLookups) || IsOneOf(lookup, sdk.Objects) || IsOneOf(lookup.ContainingType, symbols.ObjectTables)))
         && !_object.IsEmpty && flow.Escapes(edit, Settles) && !StateSymbols.IsSettledOutside(edit, Settles);
 
     // --- [IDENTITY]
 
+    private IOperation? OriginDocument(IOperation origin)
+        => origin is IPropertyReferenceOperation { Property: var direct, Instance: { } directSource } && IsOneOf(direct, sdk.Objects)
+            ? directSource
+            : CallGraph.Instance(origin) is { } table
+                && flow.ReachingDefinitions(table) is [IPropertyReferenceOperation { Property: var objects, Instance: { } source }]
+                && IsOneOf(objects, sdk.Objects) ? source : null;
+
     private bool IsObjectDocument(IOperation document)
         => (flow.ReachingDefinitions(document) is [IPropertyReferenceOperation { Property: var property, Instance: { } owner }]
             && IsOneOf(property, symbols.ObjectDocuments) && IsObject(owner))
-        || (flow.Identity(document) is { IsEmpty: false } identity && _origins.All(origin => CallGraph.Instance(origin) is { } table
-            && flow.ReachingDefinitions(table) is [IPropertyReferenceOperation { Property: var objects, Instance: { } source }]
-            && IsOneOf(objects, sdk.Objects) && DataFlow.SameIdentity(flow.Identity(source), identity)));
+        || (flow.Identity(document) is { IsEmpty: false } identity
+            && _origins.All(origin => OriginDocument(origin) is { } source && DataFlow.SameIdentity(flow.Identity(source), identity)));
 
     private bool IsObject(IOperation candidate)
         => flow.ReachingDefinitions(candidate) is [var origin] && origin switch {
-            IPropertyReferenceOperation { Property: var id, Instance: { } owner } when IsOneOf(id, sdk.ObjectIds) => IsObject(owner),
+            IPropertyReferenceOperation { Property: var id, Instance: { } owner } when IsOneOf(id, symbols.ObjectIds) => IsObject(owner),
             IObjectCreationOperation { Type: var type, Arguments: var arguments } when IsSame(type, symbols.Reference) => RefersToObject(arguments),
             _ => DataFlow.SameIdentity(flow.Identity(origin), _object) || IsSearchedId(origin),
         };
@@ -90,7 +117,7 @@ file sealed class StateEdit(
 
     private bool IsSearchedId(IOperation id)
         => IsSame(id.Type, symbols.Id) && flow.Identity(id) is { IsEmpty: false } identity
-        && _origins.All(origin => origin is IInvocationOperation find && IsOneOf(find.TargetMethod, sdk.ObjectFinds)
+        && _origins.All(origin => origin is IInvocationOperation find && IsOneOf(find.TargetMethod, symbols.ObjectFinds)
             && Argument(find, 0) is { } searched && DataFlow.SameIdentity(flow.Identity(searched), identity));
 
     private bool IsObjectOrValue(IOperation operation) => IsObject(operation) || DataFlow.SameIdentity(flow.Identity(operation), _value);
@@ -106,7 +133,7 @@ file sealed class StateEdit(
     private bool Settles(IOperation operation)
         => operation switch {
             IAnonymousFunctionOperation function => function.Body.Descendants().Any(Settles),
-            IInvocationOperation { TargetMethod: var method, Instance: { } receiver } call when IsOneOf(method, sdk.Commits)
+            IInvocationOperation { TargetMethod: var method, Instance: { } receiver } call when OverriddenMembersAndSelf(method).Any(commit => IsOneOf(commit, sdk.Commits))
                 => method.Parameters.IsEmpty ? IsObject(receiver)
                     : flow.ReachingDefinitions(receiver) is [IPropertyReferenceOperation { Property: var objects, Instance: { } document }] && IsOneOf(objects, sdk.Objects)
                         && IsObjectDocument(document) && Argument(call, 0) is { } id && IsObject(id)
@@ -123,25 +150,27 @@ file sealed class StateEdit(
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descriptors.UncommittedChange) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
+    private static readonly ImmutableArray<string> s_attributeEdits = [
+        "Transform", "SetCustomSectionStyle", "RemoveCustomSectionStyle", "SetCustomLinetype", "RemoveCustomLinetype", "SetDisplayModeOverride",
+        "RemoveDisplayModeOverride", "AddHideInDetailOverride", "RemoveHideInDetailOverride", "SetActiveInViewportOverrides", "AddActiveInViewportOverride",
+        "RemoveActiveInViewportOverride", "SetObjectFrame", "ClearRenderingAttributes", "AddToGroup", "RemoveFromGroup", "RemoveFromAllGroups",
+    ];
+
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
+        => host.Table(static start => new RhinoCommonSymbols(start)) is { ObjectStates.IsEmpty: false, Commits.IsEmpty: false } sdk
+            ? BuildActions(host, sdk)
+            : [];
+
+    private static IEnumerable<AnalyzerAction> BuildActions(CompilationStart host, RhinoCommonSymbols sdk) {
         StateSymbols symbols = new(host, sdk);
         ImmutableArray<ISymbol> immediateEdits = host.Members(
-            "O:Rhino.Geometry.GeometryBase.SetUserString", "O:Rhino.Geometry.GeometryBase.DeleteUserString", "O:Rhino.Geometry.GeometryBase.DeleteAllUserStrings",
-            "O:Rhino.DocObjects.ObjectAttributes.SetUserString", "O:Rhino.DocObjects.ObjectAttributes.DeleteUserString",
-            "O:Rhino.DocObjects.ObjectAttributes.DeleteAllUserStrings");
-
-        static (IOperation? Owner, ISymbol? Member, IOperation? Value) Target(IOperation edit)
-            => edit switch {
-                IInvocationOperation call => (call.Instance, call.TargetMethod, null),
-                IAssignmentOperation { Target: IMemberReferenceOperation target } assignment => (target.Instance, target.Member, assignment.Value),
-                IIncrementOrDecrementOperation { Target: IMemberReferenceOperation target } => (target.Instance, target.Member, null),
-                _ => (null, null, null),
-            };
+            "O:Rhino.Geometry.GeometryBase.SetUserString", "O:Rhino.Geometry.GeometryBase.DeleteUserString", "O:Rhino.Geometry.GeometryBase.DeleteAllUserStrings");
 
         (IOperation Changed, ISymbol Commit)? LostTexture(IOperation edit, IOperation texture, DataFlow flow) {
             ImmutableArray<IOperation> origins = flow.ReachingDefinitions(texture, RhinoCommonSymbols.SourceCollection);
-            ImmutableArray<ISymbol> stores = [.. origins.Select(TargetSymbol).OfType<ISymbol>().SelectMany(read => sdk.TextureStores[OriginalDeclaration(read)].Take(1))];
+            ImmutableArray<ISymbol> stores = [
+                .. origins.Select(origin => TargetSymbol(origin) is { } read && symbols.TextureStores.TryGetValue(OriginalDeclaration(read), out ISymbol? store) ? store : null).OfType<ISymbol>(),
+            ];
             bool IsCopy(IOperation value)
                 => (Variable(value) is not null || value is IArrayElementReferenceOperation)
                 && flow.ReachingDefinitions(value, RhinoCommonSymbols.SourceCollection).Any(origin => origins.Any(source => source.Syntax == origin.Syntax));
@@ -151,9 +180,9 @@ public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descripto
 
         (IOperation Changed, ISymbol Commit)? LostState(IOperation edit, IOperation owner, ISymbol member, IOperation? assigned, DataFlow flow, CancellationToken cancellation) {
             bool IsPrivateCopy(IOperation state)
-                => !flow.Before(edit, step => step is IInvocationOperation { TargetMethod: var method, Instance: { } receiver }
+                => flow.Before(edit, step => step is IInvocationOperation { TargetMethod: var method, Instance: { } receiver }
                     && OverriddenMembersAndSelf(method).Any(overridden => IsOneOf(overridden, symbols.PrivateCopies))
-                    && flow.ReachingDefinitions(receiver) is [var copy] && copy.Syntax == state.Syntax).FromEntry;
+                    && flow.ReachingDefinitions(receiver) is [var copy] && copy.Syntax == state.Syntax) is ( { IsEmpty: false }, false);
             return (IsOneOf(member, sdk.ObjectStates) ? (owner, member, assigned)
                     : flow.ReachingDefinitions(owner, symbols.Shape) is [IPropertyReferenceOperation { Property: var state, Instance: { } stateOwner } read]
                         && IsOneOf(state, sdk.ObjectStates) && !IsPrivateCopy(read)
@@ -169,13 +198,22 @@ public sealed class UncommittedChangeRule() : CompilationStartAnalyzer(Descripto
                 ? [Diagnostic.Create(Descriptors.UncommittedChange, edit.Syntax.GetLocation(), DisplayName(member), changed.Syntax, DisplayName(commit))]
                 : [];
 
-        return sdk.ObjectStates.IsEmpty || sdk.Commits.IsEmpty ? [] : [
+        return [
             new AnalyzerAction.MemberReference([
-                .. sdk.GeometryEdits.Concat(sdk.AttributeEdits).Where(member => !OverriddenMembersAndSelf(member).Any(overridden => IsOneOf(overridden, immediateEdits))),
+                .. sdk.GeometryEdits.Where(member => !OverriddenMembersAndSelf(member).Any(overridden => IsOneOf(overridden, immediateEdits))),
+                .. host.Members([.. s_attributeEdits.Select(static edit => $"O:Rhino.DocObjects.ObjectAttributes.{edit}")]),
                 .. host.Members("O:Rhino.DocObjects.Texture.SetAlphaBlendValues", "O:Rhino.DocObjects.Texture.SetRGBBlendValues"),
             ], LostChanges),
             new AnalyzerAction.Operation(
                 [OperationKind.SimpleAssignment, OperationKind.CompoundAssignment, OperationKind.CoalesceAssignment, OperationKind.Increment, OperationKind.Decrement], LostChanges),
         ];
     }
+
+    private static (IOperation? Owner, ISymbol? Member, IOperation? Value) Target(IOperation edit)
+        => edit switch {
+            IInvocationOperation call => (call.Instance, call.TargetMethod, null),
+            IAssignmentOperation { Target: IMemberReferenceOperation target } assignment => (target.Instance, target.Member, assignment.Value),
+            IIncrementOrDecrementOperation { Target: IMemberReferenceOperation target } => (target.Instance, target.Member, null),
+            _ => (null, null, null),
+        };
 }

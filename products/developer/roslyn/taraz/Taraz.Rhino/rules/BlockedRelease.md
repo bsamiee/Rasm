@@ -9,7 +9,7 @@ Finalizers invoking the UI thread synchronously can stall other finalizers, incl
 ```csharp
 public void Dispose() => Application.Instance.InvokeAsync(static () => { }).Wait();
 
-~Held() => RhinoApp.InvokeAndWait(static () => { });
+~Held() => Application.Instance.Invoke(static () => { });
 ```
 
 ## [02]-[KEEPS]
@@ -19,9 +19,9 @@ public async ValueTask DisposeAsync()
     => await Application.Instance.InvokeAsync(static () => { });
 
 protected override void Dispose(bool disposing) {
-    if (disposing) RhinoApp.InvokeAndWait(static () => { });
+    if (disposing) Application.Instance.Invoke(static () => { });
     base.Dispose(disposing);
 }
 ```
 
-Completed tasks and bounded waits establish no indefinite wait. Release callbacks supplied to `use`, `Finally`, or a configured release member share a disposal method's lifetime concern.
+Completed tasks and bounded waits establish no indefinite wait. Release callbacks supplied to `use`, `Finally`, or a method with a `Cleanup` row in `MemberRoles.txt` or `MemberRoles.<name>.txt` share a disposal method's lifetime concern.
