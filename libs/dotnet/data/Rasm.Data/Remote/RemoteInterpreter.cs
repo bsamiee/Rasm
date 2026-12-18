@@ -263,13 +263,22 @@ internal sealed class RemoteInterpreter(IO<Instant> now, Connection connection, 
                 .Map(IO.pure));
 
     private IO<Stream> Piped(string key, HttpResponseMessage response, PipeReader body, BlobRead read, BlobMeta meta)
-        => from expected in read is BlobRead.Verified
+        => from size in IO.lift(Fault.Unless(meta.ByteCount >= 0, DataReason.Unreadable, (Key: key, meta.ByteCount)))
+           from transferred in IO.lift(Fin<long> () => read switch {
+               BlobRead.Range { Offset: var offset } when offset >= meta.ByteCount => Fault.Of(DataReason.Unreadable, (Key: key, Offset: offset, meta.ByteCount)),
+               BlobRead.Range { Offset: var offset, Length: var length } => length.Fold(meta.ByteCount - offset, static (available, requested) => long.Min(available, requested)),
+               BlobRead.Full or BlobRead.Verified => meta.ByteCount,
+           })
+           from expected in read is BlobRead.Verified
                ? IO.lift(meta.Digest.ToFin(Fault.Of(DataReason.Unreadable, key)).Map(Some))
                : IO.pure(Option<ContentDigest>.None)
            from pipe in IO.lift(static () => new Pipe(new PipeOptions(useSynchronizationContext: false)))
            from pump in Frame.Completed(pipe.Writer, Frame.Received<Frame.Chunk>(body, connection.Refused)
-                   .ReduceIO(unit, (_, chunk) => IO.liftVAsync(env => pipe.Writer.WriteAsync(chunk.Bytes, env.Token))
-                       .Map(static flushed => flushed.IsCompleted ? Reduced.Done(unit) : Reduced.Unit)))
+                   .ReduceIO(transferred, (remaining, chunk) =>
+                       from fits in IO.lift(Fault.Unless(chunk.Bytes.Length <= remaining, DataReason.Corrupt, (Key: key, Remaining: remaining, chunk.Bytes.Length)))
+                       from flushed in IO.liftVAsync(env => pipe.Writer.WriteAsync(chunk.Bytes, env.Token))
+                       select flushed.IsCompleted ? Reduced.Done(0L) : Reduced.Continue(remaining - chunk.Bytes.Length))
+                   .Bind(remaining => IO.lift(Fault.Unless(remaining is 0L, DataReason.Corrupt, (Key: key, MissingBytes: remaining)))))
                .IfFail(unit)
                .Ensuring(IO.liftVAsync(() => body.CompleteAsync().ToUnit()).Ensuring(IO.lift(response.Dispose)))
                .Fork()

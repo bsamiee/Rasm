@@ -2,6 +2,7 @@ using System.Buffers;
 using System.IO.Pipelines;
 using System.Net;
 using System.Security.Cryptography;
+using System.Text;
 using Rasm.Data.Files;
 using Rasm.Data.Remote;
 using Rasm.Data.Tests.Contracts;
@@ -46,11 +47,14 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
         _ = Expect.FailedReason(files.Check(Blob.Presign("item", PresignMethod.Get, NodaTime.Duration.FromMinutes(1))), DataReason.Unsupported);
     }
 
-    [Fact(Timeout = 15000)]
-    public async Task EvenAnEmptyFileRequiresTheEndOfStreamFrameAfterAcknowledgement() {
+    [Theory(Timeout = 15000)]
+    [InlineData("", "", false)]
+    [InlineData("image", "ima", true)]
+    [InlineData("image", "images", true)]
+    public async Task ADownloadRequiresTheDeclaredByteCountAndAnEndOfStreamFrame(string stored, string sent, bool closed) {
         CancellationToken token = TestContext.Current.CancellationToken;
         DirectoryInfo root = await fixtures.TakeAsync(Fixtures.Folder);
-        await File.WriteAllBytesAsync(Path.Join(root.FullName, "empty"), [], token);
+        await File.WriteAllBytesAsync(Path.Join(root.FullName, "image"), Encoding.UTF8.GetBytes(stored), token);
         FolderAddress folder = new(FolderPath.From(root.FullName).ThrowIfFail());
         Store target = await fixtures.OwnAsync(folder.Open(Now));
         RemoteAddress endpoint = await Wire.ListenAsync(fixtures, async context => {
@@ -61,13 +65,15 @@ public sealed class RemoteTests(Fixtures fixtures) : BlobTests {
             response.Reader.AdvanceTo(acknowledgement.Buffer.End);
             await response.Reader.CompleteAsync();
             await context.Response.Body.WriteAsync(frame, context.RequestAborted);
+            _ = await (Frame.WriteChunks(Encoding.UTF8.GetBytes(sent), context.Response.BodyWriter)
+                >> when(closed, new Frame.Closed([]).Written(context.Response.BodyWriter)).As()).RunAsync(context.RequestAborted);
             _ = await serving;
             await response.Writer.CompleteAsync();
         }, RemoteCatalog.Empty);
 
         await using Store client = await endpoint.Open(Now).RunAsync(token);
-        _ = await Expect.FailReasonAsync(client.Run(Blob.Read("empty", static (_, stream) =>
-            IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)))), DataReason.Unavailable);
+        _ = await Expect.FailReasonAsync(client.Run(Blob.Read("image", static (_, stream) =>
+            IO.liftVAsync(env => SHA256.HashDataAsync(stream, env.Token)))), closed ? DataReason.Corrupt : DataReason.Unavailable);
     }
 
     [Fact(Timeout = 15000)]
