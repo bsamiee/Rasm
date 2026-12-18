@@ -425,8 +425,9 @@ const Plugin = Object.assign(
         };
         const pluginName = spec.name ?? (spec.module === undefined ? '' : NxWorkspace.readPackageManifest(spec.module).name);
         const versionActions = spec.versionActions === true ? `${pluginName}/version-actions` : spec.versionActions;
-        const workspaceState = new Map<string, { edges: readonly RawProjectGraphDependency[]; loadedDigest?: string }>();
-        const stateKey = (root: string, options: (Encoded & TargetNames) | undefined) => hashObject([root, options ?? {}]);
+        const loadedDigests = new Map<string, string>();
+        const inferredEdges = new Map<string, readonly RawProjectGraphDependency[]>();
+        const dependencyKey = (root: string, options: (Encoded & TargetNames) | undefined) => hashObject([root, options ?? {}]);
         const { dependencies } = spec;
 
         const createDependencies: CreateDependencies<Encoded & TargetNames> | undefined =
@@ -436,7 +437,7 @@ const Plugin = Object.assign(
                       if (isPluginDisabled(pluginName)) return Promise.resolve(Array.empty<RawProjectGraphDependency>());
                       const names = createProjectRootMappingsFromProjectConfigurations(context.projects);
                       const findNode = (at: string) => Option.orElse(Option.fromUndefinedOr(names.get(at)), () => Option.liftPredicate(at, (id) => id in context.projects || id in (context.externalNodes ?? {})));
-                      const mapped = (workspaceState.get(stateKey(context.workspaceRoot, raw))?.edges ?? []).flatMap((e) =>
+                      const mapped = (inferredEdges.get(dependencyKey(context.workspaceRoot, raw)) ?? []).flatMap((e) =>
                           Option.all({ source: findNode(e.source), target: findNode(e.target) }).pipe(
                               Option.map(({ source, target }): RawProjectGraphDependency =>
                                   e.type === DependencyType.static && e.sourceFile !== undefined && context.fileMap.projectFileMap[source]?.some(({ file }) => file === e.sourceFile) !== true ? { source, target, type: DependencyType.implicit } : { ...e, source, target },
@@ -454,8 +455,6 @@ const Plugin = Object.assign(
 
         const runNodes = Effect.fnUntraced(function* (files: Array.NonEmptyReadonlyArray<string>, raw: (Encoded & TargetNames) | undefined, context: CreateNodesContext) {
             const { workspaceRoot } = context;
-            const state = workspaceState.getOrInsertComputed(stateKey(workspaceRoot, raw), () => ({ edges: [] }));
-            state.edges = [];
             const cachePrefix = NxWorkspace.dataDirectory(workspaceRoot, NxWorkspace.slug(pluginName));
             const envGen = getDaemonClientEnvGeneration();
             const cachePath = `${cachePrefix}.hash`;
@@ -492,8 +491,7 @@ const Plugin = Object.assign(
                     );
                 },
             });
-            state.loadedDigest ??= digest;
-            const current = digest === state.loadedDigest;
+            const current = digest === loadedDigests.getOrInsertComputed(workspaceRoot, () => digest);
             const scope = `${hashObject({ root: NxWorkspace.relativize(dirname(cachePath), workspaceRoot), options: raw ?? {} })}/`;
             const keyFor = (file: string) => scope + normalizePath(file);
             const candidates = current ? files.flatMap((file) => Array.fromNullishOr(cache.get(keyFor(file))).filter(({ code }) => code === digest).map((entry) => ({ file, entry }))) : [];
@@ -657,7 +655,7 @@ const Plugin = Object.assign(
             const evaluatedByFile = new Map(evaluated.map(({ file, entry }) => [file, entry] as const));
             const ordered = files.flatMap((file) => Array.fromNullishOr(hits.get(file) ?? evaluatedByFile.get(file)).map((entry) => [file, entry] as const));
             ordered.flatMap(([, entry]) => entry.warnings).forEach((warning) => emitPluginWorkerLog('warn', warning));
-            state.edges = ordered.flatMap(([, entry]) => entry.edges);
+            inferredEdges.set(dependencyKey(workspaceRoot, raw), ordered.flatMap(([, entry]) => entry.edges));
             const freshEntries = evaluated.filter(({ cacheable }) => current && cacheable);
             const freshStamps = yield* computeStamps(workspaceRoot, freshEntries.map(Struct.get('entry')));
             freshEntries.forEach(({ file, entry }, i) => {
@@ -681,6 +679,7 @@ const Plugin = Object.assign(
         const createNodes: CreateNodes<Encoded & TargetNames> = [
             spec.glob,
             (files, raw, context) => {
+                inferredEdges.delete(dependencyKey(context.workspaceRoot, raw));
                 if (isPluginDisabled(pluginName) || !Array.isReadonlyArrayNonEmpty(files)) return Promise.resolve(Array.empty<readonly [string, CreateNodesResult]>());
                 const graph = graphs.getOrInsertComputed(context.nxJsonConfiguration, () => new Map()).getOrInsertComputed(context.workspaceRoot, createGraphMemory);
                 return activeGraph.run(graph, () => Effect.runPromise(runNodes(files, raw, context)));
