@@ -232,6 +232,7 @@ Facts the files cannot show:
 - `.globalconfig` keeps that exact name, which gives it global level 100 over package configs (`Rasm.RhinoCommon.globalconfig`)
 - Debug and Release .NET load one optimized native library with its dSYM, and `xcode-asan` is the only other native preset
 - `tests/benchmarks/dotnet` sets `DebugType` `portable` in place of embedded PDBs
+- A workspace building several projects under `-check` sets `build_check.BC0201` and `BC0202` to `none` until MSBuild makes `PropertiesUsageCheck` safe across concurrent projects
 
 ## [05]-[TARGETS]
 
@@ -253,9 +254,9 @@ Facts the files cannot show:
 
 Graph evaluation:
 - `MsbuildAnalyzer` evaluates every project in one process, registering the MSBuild of the SDK on `PATH`
-- Inside the workspace the plugins publish `MsbuildAnalyzer` into Nx workspace data once per source digest, and a package runs its packaged DLL
+- A checkout holding the analyzer project publishes it once per SDK and source digest under `msbuild/dist/editable/`, behind a file lock every process shares, with build servers off, and a package runs its packaged DLL
 - `RunAnalyzers=false` drops the source-built `Taraz.Analyzers` references from that build, so a broken analyzer leaves the graph intact
-- `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets the analyzer time limit in seconds
+- `NX_DOTNET_PROJECT_GRAPH_TIMEOUT` sets the time limit in seconds of each analyzer step: the lock wait, the publish, and the evaluation
 - Edits to an ancestor `*.props`, `*.targets`, `global.json`, or `NuGet.config` of a project rebuild its graph node
 
 Inference rules:

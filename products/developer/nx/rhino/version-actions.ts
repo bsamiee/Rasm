@@ -13,8 +13,8 @@ const YakVersions = Schema.Array(Schema.Struct({ version: Schema.String, distrib
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const RhinoVersionActions: versionActions['Class'] = versionActions({ options: ManifestOptions, manifests: (_, { manifests }) => manifests, decode: MSBuild.decodeVersion })({
-    readVersion: MSBuild.readVersion,
+const RhinoVersionActions: versionActions['Class'] = versionActions({ options: ManifestOptions, manifests: (_, { manifests }) => manifests, decode: MSBuild.version.decode })({
+    readVersion: MSBuild.version.read,
     readRegistry: ({ actions, options: { name, source } }, { file }) => {
         const archive = Option.liftPredicate(file, Predicate.isString).pipe(Option.filter(String.isNonEmpty));
         const url = `${(source ?? 'https://yak.rhino3d.com').replace(/(?<!\/)\/+$/v, '')}/versions/${encodeURIComponent(name ?? actions.projectGraphNode.name)}`;
@@ -35,7 +35,7 @@ const RhinoVersionActions: versionActions['Class'] = versionActions({ options: M
             ),
         );
     },
-    writeVersion: MSBuild.writeVersion,
+    writeVersion: MSBuild.version.write,
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

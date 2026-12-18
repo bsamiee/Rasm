@@ -355,7 +355,7 @@ jobs:
                   key: roslyn-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-${{ hashFiles('Directory.Packages.props', 'libs/typescript/developer/nx/msbuild/**') }}
                   path: &roslyn-state |-
                       .cache/.build/roslyn
-                      .cache/.build/nx/workspace-data/dotnet-analyzer.stamp
+                      libs/typescript/developer/nx/msbuild/dist/editable
                       .artifacts/dotnet/bin/MsbuildAnalyzer
                   restore-keys: roslyn-v1-${{ matrix.system }}-${{ hashFiles('global.json', 'Directory.Build.props') }}-
             - id: plugins

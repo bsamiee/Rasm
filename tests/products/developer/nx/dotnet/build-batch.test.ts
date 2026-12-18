@@ -10,12 +10,24 @@ import { test } from '#/analyzer';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const DEBUG = ['build', '--configuration', 'Debug'] as const;
+const BUILD_CHECK = {
+    '.editorconfig': [
+        'root = true',
+        '[*]',
+        ...readFileSync(join(import.meta.dirname, '../../../../..', '.editorconfig'), 'utf-8')
+            .split('\n')
+            .filter((row) => /^build_check\.\w+\.severity\s*=\s*none\b/v.test(row)),
+    ].join('\n'),
+};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const project = (references: readonly string[]) => `<Project Sdk="Microsoft.NET.Sdk">\n  <PropertyGroup>\n    <TargetFramework>net10.0</TargetFramework>\n  </PropertyGroup>\n  <ItemGroup>\n${references.map((reference) => `    <ProjectReference Include="${reference}" />\n`).join('')}  </ItemGroup>\n</Project>\n`;
 
-const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>) => Record.mapEntries(dependencies, (implicitDependencies, name) => [`${name}/project.json`, Formatter.formatJson({ name, implicitDependencies, targets: { build: { executor: '@rasm/nx-dotnet:build', dependsOn: ['^build'] } } })]);
+const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>) => ({
+    ...BUILD_CHECK,
+    ...Record.mapEntries(dependencies, (implicitDependencies, name) => [`${name}/project.json`, Formatter.formatJson({ name, implicitDependencies, targets: { build: { executor: '@rasm/nx-dotnet:build', dependsOn: ['^build'] } } })]),
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

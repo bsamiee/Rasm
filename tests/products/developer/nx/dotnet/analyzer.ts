@@ -26,6 +26,7 @@ const test = it
                 projectType: 'library',
                 language: 'C#',
                 platform: 'AnyCPU',
+                targetExt: '.dll',
                 frameworks: [],
                 test: false,
                 testHost: null,

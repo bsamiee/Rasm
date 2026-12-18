@@ -14,8 +14,8 @@ const decodeSearch = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ s
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const DotnetVersionActions: versionActions['Class'] = versionActions({ options: ManifestOptions, manifests: (_, { manifests }) => manifests, decode: MSBuild.decodeVersion })({
-    readVersion: MSBuild.readVersion,
+const DotnetVersionActions: versionActions['Class'] = versionActions({ options: ManifestOptions, manifests: (_, { manifests }) => manifests, decode: MSBuild.version.decode })({
+    readVersion: MSBuild.version.read,
     readRegistry: ({ actions, tree }) => {
         const search = ['dotnet', 'package', 'search', actions.projectGraphNode.name, '--exact-match', '--prerelease', '--format', 'json'] as const;
         return run(search, { cwd: tree.root }).pipe(
@@ -28,7 +28,7 @@ const DotnetVersionActions: versionActions['Class'] = versionActions({ options: 
             ),
         );
     },
-    writeVersion: MSBuild.writeVersion,
+    writeVersion: MSBuild.version.write,
     updateVersion: Effect.fnUntraced(function* ({ tree, options: { releases } }, newVersion) {
         const version = yield* Effect.fromResult(SemVer.parse(newVersion));
         const moved = yield* Effect.forEach(

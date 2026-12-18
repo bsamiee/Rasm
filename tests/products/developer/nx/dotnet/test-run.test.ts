@@ -17,7 +17,7 @@ const PROJECT = `tests/application/${PROJECT_FILE}`;
 const RELEASE_TEST = { project: APPLICATION, target: 'test', configuration: 'release' } as const;
 const RESULTS = `tests/application/TestResults/${PROJECT_FILE}`;
 const FIXTURE = {
-    'Directory.Build.props': '<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup></Project>',
+    'Directory.Build.props': `<Project><PropertyGroup><ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally></PropertyGroup>${readFileSync(join(ROOT, 'Directory.Build.props'), 'utf-8').match(/<PropertyGroup Label="(?:Rhino SDK|Runtime Lines)">[\s\S]*?<\/PropertyGroup>/gv)?.join('') ?? ''}</Project>`,
     'Directory.Build.targets': '<Project />',
     ...Record.fromEntries(['global.json', 'Directory.Packages.props', 'tests/Directory.Build.props', 'tests/Directory.Build.targets'].map((file) => [file, readFileSync(join(ROOT, file), 'utf-8')])),
     [PROJECT]: '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFrameworks>net11.0;net10.0</TargetFrameworks></PropertyGroup><ItemGroup><GlobalPackageReference Remove="@(GlobalPackageReference)" /></ItemGroup></Project>',

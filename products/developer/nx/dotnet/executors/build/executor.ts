@@ -6,10 +6,6 @@ import { run } from '@rasm/process/child/run';
 import { Array, Config, Effect, Equal, FileSystem, Function, Option, Record, Result, Schema, Stream, String, Struct } from 'effect';
 import { Xml } from 'effect/encoding';
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-const decodeOutcomes = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ projects: Schema.Record(Schema.String, Schema.Struct({ success: Schema.Boolean, terminalOutput: Schema.String, startTime: Schema.Finite, endTime: Schema.Finite })), batchErrors: Schema.String })));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const build = executor.batch(
@@ -36,7 +32,8 @@ const build = executor.batch(
             Effect.flatMap(({ enableCheck, enableBinlog, maxCpuCount }) => {
                 const wantsBinlog = (group: (typeof batches)[number]) => Option.getOrElse(enableBinlog, () => group.length > 1 || Array.headNonEmpty(group).options.__unparsed__.length > 0);
                 const cpuSwitch = Option.match(maxCpuCount, { onNone: () => '-m', onSome: (count) => `-m:${count}` });
-                return (batches.some(wantsBinlog) ? Effect.asSome(MSBuild(root)) : Effect.succeed(Option.none<string>())).pipe(
+                return MSBuild.results(root).pipe(
+                    Effect.when(Effect.succeed(batches.some(wantsBinlog))),
                     Effect.map((analyzer) =>
                         Stream.fromIterable(batches).pipe(
                             Stream.mapEffect(
@@ -89,11 +86,10 @@ const build = executor.batch(
                                         }),
                                     );
                                     const output = Result.merge(built);
-                                    return yield* Option.match(withBinlog ? analyzer : Option.none<string>(), {
+                                    return yield* Option.match(withBinlog ? analyzer : Option.none(), {
                                         onNone: () => Effect.succeed(Array.map(group, ({ id }) => ({ task: id, result: { success: Result.isSuccess(built), terminalOutput: output } }))),
-                                        onSome: Effect.fnUntraced(function* (analyzerPath) {
-                                            const { stdout } = yield* run(['dotnet', analyzerPath, 'results', root, log], { cwd: root, env: { DOTNET_EnableDiagnostics: '0' } });
-                                            const outcomes = yield* decodeOutcomes(stdout);
+                                        onSome: Effect.fnUntraced(function* (read) {
+                                            const outcomes = yield* read(log);
                                             const failed = outcomes.batchErrors || (Result.isFailure(built) && projects.every((project) => outcomes.projects[project]?.success === true) ? output : '');
                                             const results = Array.zipWith(
                                                 group,

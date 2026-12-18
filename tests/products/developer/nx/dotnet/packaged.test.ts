@@ -31,6 +31,6 @@ describe('packaged analyzer', () => {
 
         const graph = await workspace.write({ 'Workspace.slnx': '<Solution />\n', 'apps/App/App.csproj': '<Project Sdk="Microsoft.NET.Sdk" />\n', ...report({ 'apps/App/App.csproj': {} }) }).graph(plugin);
 
-        expect([graph.nodes, existsSync(join(analyzer.folder, 'launches.log')) && readFileSync(join(analyzer.folder, 'launches.log'), 'utf-8'), logged.mock.calls.filter((call) => call.join(' ').endsWith('MsbuildAnalyzer.dll absent')).length]).toStrictEqual([{}, false, 1]);
+        expect([graph.nodes, existsSync(join(analyzer.folder, 'launches.log')) && readFileSync(join(analyzer.folder, 'launches.log'), 'utf-8'), logged.mock.calls.filter((call) => call.join(' ').endsWith('MsbuildAnalyzer.dll)')).length]).toStrictEqual([{}, false, 1]);
     });
 });

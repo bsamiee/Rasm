@@ -40,7 +40,7 @@ describe('analysis cache', () => {
 
         const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin);
 
-        await expect(graph).rejects.toSatisfy(refused(/no MSBuild project: dotnet absent/v));
+        await expect(graph).rejects.toSatisfy(refused(/MSBuild: missing \(dotnet\)/v));
     });
 
     test('honors missed files by evaluating only the modified project instead of unrelated cached projects', async ({ workspace, scratch }) => {
@@ -136,7 +136,7 @@ describe('analyzer process', () => {
 
         const graph = await workspace.write({ 'package.json': Formatter.formatJson({ name: '@fixture/root', workspaces: ['tools/*'] }), 'tools/web/package.json': Formatter.formatJson({ name: '@fixture/web' }), 'apps/App/App.csproj': LIBRARY, 'libs/Core/Core.csproj': LIBRARY }).graph(plugin);
 
-        expect([Record.keys(graph.nodes).toSorted(), logged.mock.calls.filter((call) => call.join(' ').includes('no MSBuild project: dotnet absent')).length]).toStrictEqual([['@fixture/web'], 1]);
+        expect([Record.keys(graph.nodes).toSorted(), logged.mock.calls.filter((call) => call.join(' ').includes('MSBuild: missing (dotnet)')).length]).toStrictEqual([['@fixture/web'], 1]);
     });
 
     test('refuses an analyzer running past NX_DOTNET_PROJECT_GRAPH_TIMEOUT seconds, naming the variable and no file, as one analysis reads them all', async ({ workspace, scratch }) => {
@@ -145,13 +145,13 @@ describe('analyzer process', () => {
 
         const graph = workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin);
 
-        await expect(graph).rejects.toSatisfy(refused(/timed out after 1s, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds$/v));
+        await expect(graph).rejects.toSatisfy(refused(/timed out after 1s, NX_DOTNET_PROJECT_GRAPH_TIMEOUT sets the limit in seconds\)$/v));
         await expect(graph).rejects.toHaveProperty(['cause', 'errors', 0, 'errors', 0, 0], null);
     });
 
     test('refuses a report it cannot decode, naming the analyzer', async ({ workspace, scratch }) => {
-        Workspace.replacePath(scratch('dotnet-garbled-'), { dotnet: '[ "$1" = publish ] && /bin/mkdir -p "$4" && exec /usr/bin/touch "$4/MsbuildAnalyzer.dll"\necho Unhandled exception. System.IO.FileNotFoundException' });
+        Workspace.replacePath(scratch('dotnet-garbled-'), { dotnet: '[ "$1" = --version ] && exec /bin/echo 10.0.100\n[ "$1" = publish ] && /bin/mkdir -p "$4" && exec /usr/bin/touch "$4/MsbuildAnalyzer.dll"\necho Unhandled exception. System.IO.FileNotFoundException' });
 
-        await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin)).rejects.toSatisfy(refused(/MsbuildAnalyzer\.dll report unreadable: /v));
+        await expect(workspace.write({ 'apps/App/App.csproj': LIBRARY }).graph(plugin)).rejects.toSatisfy(refused(/MsbuildAnalyzer\.dll: undecodable/v));
     });
 });
