@@ -436,7 +436,7 @@ extension ApplicationSession {
             case (_?, _?, nil, nil, _): try await interface(scope).located[ref].flatMap { id in handleStore.handles[id] }
             case (_?, nil, nil, _, false): throw stale(ref)
             case (_?, nil, nil, _, true):
-                switch await reach([ref], by: nil, keeping: false, validating: false, clock: SuspendingClock()).reached {
+                switch await reach([ref], by: nil, keeping: false, validating: false, foreground: nil, clock: SuspendingClock()).reached {
                 case .failure(let failure) where !failure.reason.is(\.notOpen): throw failure
                 case .success, .failure: handleStore.element(ref)
                 }

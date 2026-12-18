@@ -24,11 +24,12 @@ struct Standing: Sendable {
 
     func covered(in after: Self, by target: pid_t) -> [CGWindowID] {
         let stood: [CGWindowID: Int] = Dictionary(stack.indexed().map { rank, window in (window.number, rank) }) { first, _ in first }
+        let reach = stack.firstIndex { window in window.owner == target } ?? stack.endIndex
         let risen = after.stack.indexed().filter { _, window in window.owner == target }
         return after.stack.indexed().compactMap { rank, window in
             stood[window.number].flatMap { before in
-                window.owner != target && risen.contains { above, riser in above < rank && riser.frame.intersects(window.frame) && stood[riser.number].map { was in was > before } != false }
-                    ? window.number : nil
+                let over = risen.contains { above, riser in above < rank && riser.frame.intersects(window.frame) && (stood[riser.number] ?? reach) > before }
+                return window.owner != target && over ? window.number : nil
             }
         }
     }
