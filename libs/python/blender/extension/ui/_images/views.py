@@ -277,8 +277,8 @@ def framed(region: bpy.types.Region) -> Rect:
         Frame rectangle in region pixels.
     """
     view = region.view2d
-    left, bottom = view.region_to_view(0.0, 0.0)
-    right, top = view.region_to_view(float(region.width), float(region.height))
+    left, bottom = map(float, numpy.asarray(view.region_to_view(0.0, 0.0)))
+    right, top = map(float, numpy.asarray(view.region_to_view(float(region.width), float(region.height))))
     width, height = region.width / (right - left), region.height / (top - bottom)
     return Rect(x=-left * width, y=-bottom * height, width=width, height=height)
 

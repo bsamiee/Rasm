@@ -201,7 +201,7 @@ class Canvas(msgspec.Struct, frozen=True, kw_only=True):
         corners = ((rect.x, rect.y), (rect.x + rect.width, rect.y + rect.height))
         match view:
             case Some(held):
-                (left, bottom), (right, top) = (held.view_to_region(*corner, clip=False) for corner in corners)
+                (left, bottom), (right, top) = (map(int, numpy.asarray(held.view_to_region(*corner, clip=False))) for corner in corners)
             case _:
                 (left, bottom), (right, top) = ((round(x), round(y)) for x, y in corners)
         held_x, held_y, held_width, held_height = found = gpu.state.scissor_get()
