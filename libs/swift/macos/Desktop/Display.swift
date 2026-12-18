@@ -214,12 +214,12 @@ public struct MenuBarClearance: Hashable, Sendable {
 extension DisplayFrame {
     fileprivate init(display id: CGDirectDisplayID, bounds: CGRect, scale: Double, usableBounds: CGRect? = nil, bezelRadii: BezelRadii? = nil) {
         let millimeters = CGDisplayScreenSize(id)
+        let diagonal = millimeters.isPositiveFinite ? Measurement(value: Double(hypot(millimeters.width, millimeters.height)), unit: UnitLength.millimeters).converted(to: .inches).value : 0
         let identifier = unsafe CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue()
         let uuid = identifier.flatMap { identifier in CFUUIDCreateString(nil, identifier).flatMap { spelling in UUID(uuidString: spelling as String) } }
         self.init(
-            id: ID(rawValue: id), bounds: bounds, uuid: uuid, usableBounds: usableBounds, diagonalInches: millimeters.isPositiveFinite ? hypot(millimeters.width, millimeters.height) / 25.4 : 0,
-            bezelRadii: bezelRadii, scale: scale, isMain: CGDisplayIsMain(id) != 0, isBuiltIn: CGDisplayIsBuiltin(id) != 0, isAsleep: CGDisplayIsAsleep(id) != 0, isOnline: CGDisplayIsOnline(id) != 0,
-            rotation: CGDisplayRotation(id))
+            id: ID(rawValue: id), bounds: bounds, uuid: uuid, usableBounds: usableBounds, diagonalInches: diagonal, bezelRadii: bezelRadii, scale: scale, isMain: CGDisplayIsMain(id) != 0,
+            isBuiltIn: CGDisplayIsBuiltin(id) != 0, isAsleep: CGDisplayIsAsleep(id) != 0, isOnline: CGDisplayIsOnline(id) != 0, rotation: CGDisplayRotation(id))
     }
 }
 
