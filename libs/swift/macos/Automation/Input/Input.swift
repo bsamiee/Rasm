@@ -160,14 +160,14 @@ extension Input {
         let paced = max(least, reach)
         let span = max(hold, refresh * paced)
         let button = contact.button
-        let length = span + (button == nil ? .zero : refresh)
+        let length = max(span, spacing * max(strokes.count - 1, 0)) + (button == nil ? .zero : refresh)
         let step = span / max(paced, 1)
         let every = schedule.every ?? max(length, cadence)
         let deltas: [Duration] = (1..<schedule.count).map { _ in max(every + schedule.jitter * Double.random(in: -1...1, using: &generator), length) }
         let starts: [Duration] = deltas.reductions(Duration.zero, +)
         let clickStates: [Int64] = deltas.reductions(first) { (state: Int64, delta: Duration) -> Int64 in delta < interval ? state + 1 : 1 }
         let presses: [(start: Duration, clickState: Int64, edges: Set<ActionStep.Edge>)] =
-            switch (starts.last ?? .zero) + max(length, spacing * (strokes.count - 1)) {
+            switch (starts.last ?? .zero) + length {
             case ...timing.replyLimit:
                 starts.indices.map { (index: Int) -> (start: Duration, clickState: Int64, edges: Set<ActionStep.Edge>) in
                     let entered: Set<ActionStep.Edge> = index > 0 ? [.down] : []
