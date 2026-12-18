@@ -341,7 +341,7 @@ public enum OpticsEffect: DrawnEffect {
                 case .authored(let velocity): SIMD2(Float(velocity.dx), Float(velocity.dy)) * Float(shortSide)
                 case .drag: SIMD2(Float(context.interaction.velocity.dx), Float(context.interaction.velocity.dy))
                 }
-            let record = MotionBlurRecord(velocity: velocity * scale, shutter: Float(min(max(shutter, 0), 2)), taper: Float(min(max(0, taper), 1)))
+            let record = MotionBlurRecord(velocity: velocity * scale, shutter: Float(min(max(shutter, 0), 2)), taper: Float(min(max(0, taper), 1)), taps: Float(max(1, budget.maxBlurTaps)))
             let travel = record.velocity * (record.shutter * 0.5)
             return EffectDraw(OpticsFunction.motion, record, reach: CGSize(width: CGFloat(abs(travel.x)), height: CGFloat(abs(travel.y))))
         case .anisotropicKuwahara(let radius, _, let sharpness, let eccentricity):
@@ -397,7 +397,7 @@ public enum OpticsEffect: DrawnEffect {
             return EffectDraw(OpticsFunction.diffraction, record, payload: Data(elements: samples + axes), reach: Self.square(Float(reach)))
         case .chromaticFringe(let separation, let angle, let mode, let order):
             let axis = SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians)))
-            let record = ChromaticFringeRecord(axis: mode == .radial ? .zero : axis, separation: Float(separation) * scale, order: Float(max(0, order)))
+            let record = ChromaticFringeRecord(axis: mode == .radial ? .zero : axis, separation: Float(separation) * scale, order: Float(max(0, order)), taps: Float(max(1, budget.maxBlurTaps)))
             let reach = abs(record.separation) * (mode == .radial ? SIMD2(repeating: 1) : SIMD2(abs(axis.x), abs(axis.y)))
             return EffectDraw(OpticsFunction.fringe, record, reach: CGSize(width: CGFloat(reach.x), height: CGFloat(reach.y)))
         }

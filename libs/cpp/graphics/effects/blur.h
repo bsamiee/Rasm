@@ -47,6 +47,7 @@ typedef struct shader_field_blur {
 typedef struct shader_backdrop_blur {
     float radius;
     float saturation;
+    float brightness;
     float falloff;
     float taps;
 } shader_backdrop_blur;
@@ -57,10 +58,12 @@ typedef struct shader_directional_blur {
     float angle;
     float taper;
     shader_smear smear;
+    float taps;
 } shader_directional_blur;
 
 typedef struct shader_spectral_blur {
     simd_float2 axis;
+    float taps;
 } shader_spectral_blur;
 
 // --- [OPTICS]
@@ -79,6 +82,7 @@ typedef struct shader_motion_blur {
     simd_float2 velocity;
     float shutter;
     float taper;
+    float taps;
 } shader_motion_blur;
 
 typedef struct shader_kuwahara {
@@ -102,6 +106,7 @@ typedef struct shader_chromatic_fringe {
     simd_float2 axis;
     float separation;
     float order;
+    float taps;
 } shader_chromatic_fringe;
 
 // --- [SURFACES]
@@ -141,15 +146,15 @@ typedef struct shader_surface_blur {
 static_assert(sizeof(shader_gaussian_blur) == 24U && alignof(shader_gaussian_blur) == 8U);
 static_assert(sizeof(shader_kawase_blur) == 16U && alignof(shader_kawase_blur) == 4U);
 static_assert(sizeof(shader_field_blur) == 80U && alignof(shader_field_blur) == 16U);
-static_assert(sizeof(shader_backdrop_blur) == 16U && alignof(shader_backdrop_blur) == 4U);
-static_assert(sizeof(shader_directional_blur) == 24U && alignof(shader_directional_blur) == 8U);
-static_assert(sizeof(shader_spectral_blur) == 8U && alignof(shader_spectral_blur) == 8U);
+static_assert(sizeof(shader_backdrop_blur) == 20U && alignof(shader_backdrop_blur) == 4U);
+static_assert(sizeof(shader_directional_blur) == 32U && alignof(shader_directional_blur) == 8U);
+static_assert(sizeof(shader_spectral_blur) == 16U && alignof(shader_spectral_blur) == 8U);
 static_assert(sizeof(shader_bokeh_blur) == 112U && alignof(shader_bokeh_blur) == 16U);
-static_assert(sizeof(shader_motion_blur) == 16U && alignof(shader_motion_blur) == 8U);
+static_assert(sizeof(shader_motion_blur) == 24U && alignof(shader_motion_blur) == 8U);
 static_assert(sizeof(shader_kuwahara) == 80U && alignof(shader_kuwahara) == 16U);
 static_assert(sizeof(shader_bilateral) == 8U && alignof(shader_bilateral) == 4U);
 static_assert(sizeof(shader_diffraction) == 12U && alignof(shader_diffraction) == 4U);
-static_assert(sizeof(shader_chromatic_fringe) == 16U && alignof(shader_chromatic_fringe) == 8U);
+static_assert(sizeof(shader_chromatic_fringe) == 24U && alignof(shader_chromatic_fringe) == 8U);
 static_assert(sizeof(shader_blur_stage) == 8U && alignof(shader_blur_stage) == 4U);
 static_assert(sizeof(shader_blur_import) == 16U && alignof(shader_blur_import) == 8U);
 static_assert(sizeof(shader_blur_raster) == 32U && alignof(shader_blur_raster) == 16U);

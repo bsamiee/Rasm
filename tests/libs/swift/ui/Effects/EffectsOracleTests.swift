@@ -143,7 +143,7 @@ struct EffectsOracleTests {
         #expect(twentyOK)
     }
 
-    @Test(.metal4, arguments: [(EffectBudget.full, false, SIMD4<UInt8>(repeating: 255)), (.full, true, SIMD4(0, 0, 0, 255)), (.minimal, false, SIMD4(0, 255, 0, 255))])
+    @Test(.metal4, arguments: [(EffectBudget.full, false, SIMD4<UInt8>(128, 128, 128, 255)), (.full, true, SIMD4(0, 0, 0, 255)), (.minimal, false, SIMD4(0, 255, 0, 255))])
     func imageChainAppliesOnlyPermittedEffects(_ budget: EffectBudget, _ reduceTransparency: Bool, _ expected: SIMD4<UInt8>) async throws {
         let device = try MetalDevice.current
         let ring = try FrameRing(device: device, depth: .double)
@@ -152,6 +152,7 @@ struct EffectsOracleTests {
         let chain = ImageEffectChain {
             ColorGradeEffect.blend(color: .black, opacity: 1)
             GlassEffect.clearGlass(cornerRadii: .zero, tint: .white, tintOpacity: 1, rimOpacity: 0, frost: 0, specularStrength: 0)
+            BlurEffect.backdrop(radius: 0, saturation: 1, brightness: 0.5)
         }
         let context = EffectContext(reduceTransparency: reduceTransparency)
         let ticket = try await ring.submit { graph throws(RenderingError) in

@@ -93,9 +93,9 @@ struct Backdrop_blur {
 
     auto operator()(const Layer_site at) const -> half4 {
         const float4 tint = unpremultiply(display_decoded_premultiplied(float4(at.site.colors[0]), at.site.encoding));
-        const auto filtered = [&] { return blur_spiral(linear_taps(at, shader_blur_edge_transparent), Blur_footprint{at.site.position, record.radius, record.taps, record.falloff, 1.2F}); };
+        const auto filtered = [&] { return blur_spiral(linear_taps(at, shader_blur_edge_normalize), Blur_footprint{at.site.position, record.radius, record.taps, record.falloff, 1.0F}); };
         const float4 sampled = record.radius >= 0.25F ? filtered() : display_decoded_premultiplied(float4(at.center()), at.site.encoding);
-        return dithered_sdr(at, displayed(at, blur_tint(sampled, record.saturation, tint)));
+        return dithered_sdr(at, displayed(at, blur_tint(sampled, record, tint)));
     }
 };
 
@@ -104,7 +104,7 @@ struct Directional_blur {
 
     auto operator()(const Layer_site at) const -> half4 {
         return record.radius >= 0.25F
-                   ? displayed(at, blur_streak(linear_taps(at, shader_blur_edge_clamp), at.site.position, blur_direction(record, at.site.position, at.site.bounds), at.site.pixel, record.taper))
+                   ? displayed(at, blur_streak(linear_taps(at, shader_blur_edge_clamp), at.site.position, blur_direction(record, at.site.position, at.site.bounds), at.site.pixel, record.taper, record.taps))
                    : at.center();
     }
 };
@@ -114,7 +114,7 @@ struct Spectral_blur {
 
     auto operator()(const Layer_site at) const -> half4 {
         const auto sample = linear_taps(at, shader_blur_edge_clamp);
-        return metal::length_squared(record.axis) >= 0.01F ? displayed(at, blur_spectral([sample](const float2 point) { return sample(point, 1.0F)[0]; }, at.site.position, record.axis, at.site.pixel))
+        return metal::length_squared(record.axis) >= 0.01F ? displayed(at, blur_spectral([sample](const float2 point) { return sample(point, 1.0F)[0]; }, at.site.position, record.axis, at.site.pixel, record.taps))
                                                            : at.center();
     }
 };
@@ -156,7 +156,7 @@ struct Motion_blur {
 
     auto operator()(const Layer_site at) const -> half4 {
         const float2 travel = record.velocity * (record.shutter * 0.5F);
-        const auto exposed = [&] { return displayed(at, blur_streak(linear_taps(at, shader_blur_edge_clamp), at.site.position, travel, at.site.pixel, record.taper)); };
+        const auto exposed = [&] { return displayed(at, blur_streak(linear_taps(at, shader_blur_edge_clamp), at.site.position, travel, at.site.pixel, record.taper, record.taps)); };
         return metal::length_squared(travel) >= 0.0625F ? exposed() : at.center();
     }
 };
@@ -254,7 +254,7 @@ struct Chromatic_fringe {
         const float2 axis = metal::any(record.axis != 0.0F) ? record.axis : radius > 0.0F ? radial * (metal::fast::powr(radius * M_SQRT1_2_F, record.order) / radius) : float2(0.0F);
         const float2 shift = record.separation * axis;
         const auto sample = linear_taps(at, shader_blur_edge_clamp);
-        return metal::length_squared(shift) >= 0.01F ? displayed(at, blur_spectral([sample](const float2 point) { return sample(point, 1.0F)[0]; }, at.site.position, shift, at.site.pixel))
+        return metal::length_squared(shift) >= 0.01F ? displayed(at, blur_spectral([sample](const float2 point) { return sample(point, 1.0F)[0]; }, at.site.position, shift, at.site.pixel, record.taps))
                                                      : at.center();
     }
 };

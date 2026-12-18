@@ -231,12 +231,13 @@ extension BlurEffect {
             return SurfaceBlurRecipe(
                 passes: reach < 0.25 ? .copy : .single(stage, support: reach * 0.5),
                 scalars: [reach, radius.least, coverage.shape.x, coverage.shape.y, coverage.shape.z, coverage.shape.w, coverage.radius, coverage.feather])
-        case .backdrop(let radius, let saturation, let tint, let opacity, let falloff):
-            let record = Self.backdrop(radius: radius, saturation: saturation, falloff: falloff, budget: budget)
+        case .backdrop(let radius, let saturation, let tint, let opacity, let falloff, let brightness):
+            let record = Self.backdrop(radius: radius, saturation: saturation, falloff: falloff, brightness: brightness, budget: budget)
             let color = EffectContext.convertLinearDisplayP3(context.resolveColor(tint, fallback: \.surface, opacity: min(max(0, opacity), 1)), to: .extendedLinearSRGB)
-            let neutral = record.radius < 0.25 && record.saturation == 1 && color.w == 0
+            let neutral = record.radius < 0.25 && record.saturation == 1 && record.brightness == 1 && color.w == 0
             return SurfaceBlurRecipe(
-                passes: neutral ? .copy : .single(.init(.backdrop, record), support: record.radius * record.falloff), scalars: [record.radius, record.saturation, record.falloff], tint: color)
+                passes: neutral ? .copy : .single(.init(.backdrop, record), support: record.radius * record.falloff), scalars: [record.radius, record.saturation, record.falloff, record.brightness],
+                tint: color)
         case .directional(let mode, let strength, let angle, let center, let taper):
             let record = Self.directional(mode: mode, strength: strength, angle: angle, center: center, taper: taper, budget: budget)
             return SurfaceBlurRecipe(

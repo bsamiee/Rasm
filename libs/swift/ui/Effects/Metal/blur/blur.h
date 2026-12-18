@@ -70,8 +70,8 @@ template <typename Tap>
 }
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto blur_streak(const Tap tap, const float2 position, const float2 axis, const float pixel, const float taper) -> float4 {
-    const float count = metal::ceil(metal::length(axis) / metal::max(pixel, 1e-4F));
+[[gnu::always_inline]] static inline auto blur_streak(const Tap tap, const float2 position, const float2 axis, const float pixel, const float taper, const float taps) -> float4 {
+    const float count = metal::clamp(metal::ceil(metal::length(axis) / metal::max(pixel, FLT_MIN)), 1.0F, taps);
     const auto exposure = [&](const auto& self, const float index, const metal::float2x4 sum) -> float4 {
         const float time = (2.0F * index + 1.0F) / count - 1.0F;
         return index < count ? self(self, index + 1.0F, sum + tap(position + time * axis, 1.0F - taper * metal::abs(time))) : blur_average(sum);
@@ -96,23 +96,24 @@ static inline auto blur_direction(const shader_directional_blur blur, const floa
 }
 
 template <typename Tap>
-[[gnu::always_inline]] static inline auto blur_spectral(const Tap tap, const float2 position, const float2 axis, const float pixel = 1.0F) -> float4 {
+[[gnu::always_inline]] static inline auto blur_spectral(const Tap tap, const float2 position, const float2 axis, const float pixel, const float taps) -> float4 {
     const float3 integral = 0.5F * (optical_cie_d65_weights[0] + optical_cie_d65_weights[4]) + optical_cie_d65_weights[1] + optical_cie_d65_weights[2] + optical_cie_d65_weights[3];
-    const float steps = metal::max(1.0F, metal::ceil(metal::length(axis) / (2.0F * metal::max(pixel, FLT_MIN))));
+    const float bands = float(sizeof(optical_cie_d65_weights) / sizeof(optical_cie_d65_weights[0]) - 1U);
+    const float steps = metal::clamp(metal::ceil(metal::length(axis) / (0.5F * bands * metal::max(pixel, FLT_MIN))), 1.0F, metal::max(1.0F, metal::floor(taps / bands)));
     const float inverse = 1.0F / steps;
-    const float4 normalization(inverse / integral, 0.25F * inverse);
+    const float4 normalization(inverse / integral, inverse / bands);
     const auto integrated = [&](const auto& self, const float index, const float4 sum) __attribute__((always_inline)) -> float4 {
         const float lambda = (index + 0.5F) * inverse;
         const uint band = metal::min(uint(lambda), 3U);
         const float3 weight = metal::mix(optical_cie_d65_weights[band], optical_cie_d65_weights[band + 1U], lambda - float(band));
-        const float4 next = metal::fma(tap(position + axis * (0.5F * lambda - 1.0F)), float4(weight, 1.0F) * normalization, sum);
-        return index + 1.0F < 4.0F * steps ? self(self, index + 1.0F, next) : next;
+        const float4 next = metal::fma(tap(position + axis * (2.0F * lambda / bands - 1.0F)), float4(weight, 1.0F) * normalization, sum);
+        return index + 1.0F < bands * steps ? self(self, index + 1.0F, next) : next;
     };
     const float4 color = integrated(integrated, 0.0F, float4(0.0F));
     return float4(color.rgb, metal::saturate(color.a));
 }
 
-static inline auto blur_tint(const float4 color, const float saturation, const float4 tint) -> float4 {
-    const float3 saturated = metal::mix(float3(rec709_luma(color.rgb)), color.rgb, saturation);
+static inline auto blur_tint(const float4 color, const shader_backdrop_blur backdrop, const float4 tint) -> float4 {
+    const float3 saturated = backdrop.brightness * metal::mix(float3(rec709_luma(color.rgb)), color.rgb, backdrop.saturation);
     return float4(metal::mix(saturated, tint.rgb * color.a, tint.a), color.a);
 }

@@ -40,7 +40,7 @@ public enum BlurEffect: DrawnEffect {
     case dualKawase(radius: CGFloat = 12, applyKarisFilter: Bool = true, passes: Int = 2, edge: BlurEdge = .normalize)
     case gaussian(radius: CGFloat = 8, sigma: CGFloat? = nil, axis: GaussianAxis = .both, edge: BlurEdge = .normalize)
     case progressive(radius: Varying, edge: BlurEdge = .normalize)
-    case backdrop(radius: CGFloat = 20, saturation: CGFloat = 1.4, tint: Color? = nil, tintOpacity: CGFloat = 0, falloff: CGFloat = 0.55)
+    case backdrop(radius: CGFloat = 20, saturation: CGFloat = 1.4, tint: Color? = nil, tintOpacity: CGFloat = 0, falloff: CGFloat = 0.55, brightness: CGFloat = 1)
     case directional(mode: Smear = .zoom, strength: CGFloat = 18, angle: Angle = .zero, center: UnitPoint = .center, taper: CGFloat = 0)
     case spectralRainbow(spread: CGFloat = 10, angle: Angle = .zero)
 
@@ -60,7 +60,7 @@ public enum BlurEffect: DrawnEffect {
 
     public var authoredColors: Set<Color> {
         switch self {
-        case .backdrop(_, _, let tint, _, _): Set([tint].compactMap(\.self))
+        case .backdrop(_, _, let tint, _, _, _): Set([tint].compactMap(\.self))
         case .dualKawase, .gaussian, .progressive, .directional, .spectralRainbow: []
         }
     }
@@ -87,8 +87,8 @@ public enum BlurEffect: DrawnEffect {
         case .progressive(let radius, let edge):
             let record = FieldBlurRecord(radius: radius.record(at: context.time, scale: budget.sampleScale), taps: taps, edge: edge)
             return EffectDraw(BlurFunction.field, record, image: radius.follows?.picture?.image, reach: Self.square(abs(record.radius.value)))
-        case .backdrop(let radius, let saturation, let tint, let opacity, let falloff):
-            let record = Self.backdrop(radius: context.reduceTransparency ? 0 : radius, saturation: saturation, falloff: falloff, budget: budget)
+        case .backdrop(let radius, let saturation, let tint, let opacity, let falloff, let brightness):
+            let record = Self.backdrop(radius: context.reduceTransparency ? 0 : radius, saturation: saturation, falloff: falloff, brightness: brightness, budget: budget)
             return EffectDraw(BlurFunction.backdrop, record, colors: [context.resolveColor(tint, fallback: \.surface, opacity: min(max(opacity, 0), 1))], reach: Self.square(record.radius))
         case .directional(let mode, let strength, let angle, let center, let taper):
             let record = Self.directional(mode: mode, strength: strength, angle: angle, center: center, taper: taper, budget: budget)
@@ -101,7 +101,10 @@ public enum BlurEffect: DrawnEffect {
 
     // --- [RECORDS]
 
-    internal static func reach(_ radius: CGFloat, _ budget: EffectBudget) -> Float { Float(max(0, radius) * budget.sampleScale) }
+    internal static func reach(_ radius: CGFloat, _ budget: EffectBudget) -> Float {
+        let points = Float(radius * budget.sampleScale)
+        return points.isFinite ? max(0, points) : 0
+    }
 
     internal static func gaussianRecord(radius: CGFloat, sigma: CGFloat?, axis: GaussianAxis, edge: BlurEdge, budget: EffectBudget) -> GaussianBlurRecord {
         GaussianBlurRecord(
@@ -109,16 +112,21 @@ public enum BlurEffect: DrawnEffect {
             edge: edge)
     }
 
-    internal static func backdrop(radius: CGFloat, saturation: CGFloat, falloff: CGFloat, budget: EffectBudget) -> BackdropBlurRecord {
-        BackdropBlurRecord(radius: reach(radius, budget), saturation: Float(min(max(0, saturation), 2)), falloff: Float(min(max(falloff, 0.1), 1)), taps: Float(max(1, budget.maxBlurTaps) + 2))
+    internal static func backdrop(radius: CGFloat, saturation: CGFloat, falloff: CGFloat, brightness: CGFloat, budget: EffectBudget) -> BackdropBlurRecord {
+        let gain = Float(brightness)
+        return BackdropBlurRecord(
+            radius: reach(radius, budget), saturation: Float(min(max(0, saturation), 2)), brightness: gain.isFinite ? max(0, gain) : 1, falloff: Float(min(max(falloff, 0.1), 1)),
+            taps: Float(max(1, budget.maxBlurTaps)))
     }
 
     internal static func directional(mode: Smear, strength: CGFloat, angle: Angle, center: UnitPoint, taper: CGFloat, budget: EffectBudget) -> DirectionalBlurRecord {
-        DirectionalBlurRecord(center: SIMD2(Float(center.x), Float(center.y)), radius: reach(strength, budget), angle: Float(angle.radians), taper: Float(min(max(0, taper), 1)), smear: mode)
+        DirectionalBlurRecord(
+            center: SIMD2(Float(center.x), Float(center.y)), radius: reach(strength, budget), angle: Float(angle.radians), taper: Float(min(max(0, taper), 1)), smear: mode,
+            taps: Float(max(1, budget.maxBlurTaps)))
     }
 
     internal static func spectral(spread: CGFloat, angle: Angle, budget: EffectBudget) -> SpectralBlurRecord {
-        SpectralBlurRecord(axis: reach(spread, budget) * SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))))
+        SpectralBlurRecord(axis: reach(spread, budget) * SIMD2(Float(cos(angle.radians)), Float(sin(angle.radians))), taps: Float(max(1, budget.maxBlurTaps)))
     }
 
     internal static func kawasePassCount(_ passes: Int, budget: EffectBudget) -> Int { min(max(1, passes), max(1, budget.maxBlurTaps / 2)) }

@@ -169,7 +169,7 @@ struct Backdrop {
     auto reach(const Blur_surface) const -> float { return record.radius; }
 
     auto filtered(const Blur_surface surface, const float radius) const -> float4 {
-        return blur_tint(surface.srgb(radius >= 0.25F ? surface.smoothed(radius * record.falloff, shader_blur_edge_normalize) : surface.original()), record.saturation, surface.frame.tint);
+        return blur_tint(surface.srgb(radius >= 0.25F ? surface.smoothed(radius * record.falloff, shader_blur_edge_normalize) : surface.original()), record, surface.frame.tint);
     }
 };
 
@@ -182,7 +182,7 @@ struct Directional {
 
     auto filtered(const Blur_surface surface, const float) const -> float4 {
         const float2 position = surface.position();
-        return blur_streak(surface.taps(shader_blur_edge_clamp), position, blur_direction(record, position, surface.bounds()), surface.frame.pixel_length, record.taper);
+        return blur_streak(surface.taps(shader_blur_edge_clamp), position, blur_direction(record, position, surface.bounds()), surface.frame.pixel_length, record.taper, record.taps);
     }
 };
 
@@ -195,7 +195,7 @@ struct Spectral {
 
     auto filtered(const Blur_surface surface, const float) const -> float4 {
         const auto sample = surface.taps(shader_blur_edge_clamp);
-        return blur_spectral([&](const float2 point) __attribute__((always_inline)) { return surface.srgb(sample(point, 1.0F)[0]); }, surface.position(), record.axis, surface.frame.pixel_length);
+        return blur_spectral([&](const float2 point) __attribute__((always_inline)) { return surface.srgb(sample(point, 1.0F)[0]); }, surface.position(), record.axis, surface.frame.pixel_length, record.taps);
     }
 };
 
