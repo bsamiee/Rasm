@@ -8,15 +8,14 @@ Project `@rasm/bench-commands` measures published commands and agent hooks as wh
 tests/benchmarks/shell/commands/
 ├── package.json   # measured toolchains in metadata.technologies
 ├── cli.ts         # runBenchmarks over its suites, exported modes
-├── suites.ts      # rows: argv, setup, prepare, input, runs, verify
+├── suites.ts      # rows: argv, prepare, input, runs, verify
 └── inputs/        # recorded protocol and hook messages
 ```
 
 - `@rasm/bench/runner` runs suites against the gate, and `@rasm/bench/subprocess` measures rows in a scratch folder under a fixed environment
-- Rows take `<command>/<operation>`, with `/<axis>=<value>` for a parameter (`orchestrate-guard/pre-invocation/runner=uv`)
+- Rows take `<command>/<operation>` (`orchestrate-guard/pre-invocation`), with `/<axis>=<value>` for a parameter
 - Rows check output in `verify` before timing, against a manifest version, a JSON-RPC response, or a state file
 - Suite builds its commands before measuring (`cargo build --profile dist`)
-- Commands started through `uv run` take a second row on their interpreter, as macOS counters cover the launcher alone
 - Codegen, signing, and release steps take no row, as network and compilers own their time
 
 ## [02]-[RUNS]

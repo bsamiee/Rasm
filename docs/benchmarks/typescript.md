@@ -32,7 +32,7 @@ tests/benchmarks/typescript/
     tsconfig.json
     <package>.bench.ts        benchmarks of one package (vector.bench.ts for @rasm/vector)
     <package>-<module>.bench.ts  one module of a package spanning regimes (pdf-content.bench.ts)
-    <concept>.ts              fixture generator or corpus shared by the category's files (corpus.ts)
+    <concept>.ts              fixture generator or corpus shared by the category's files (passage.ts)
     <concept>.worker.ts       worker entry a cold-start benchmark spawns
     fixtures/                 pinned inputs, README.md naming source, license, and SHA-256
   typecheck/                  @rasm/bench-typecheck, compiler counts for concrete library programs
@@ -63,8 +63,8 @@ Series identities come from names, and renaming any level starts a new series:
 - Decoded names join the module path relative to the project, the test's full name, the group, and the bench name
 - `describe` takes the package specifier (`'@rasm/vector'`)
 - `it` names one operation family (`'SVG parse and analytic path measure'`)
-- Workload names take `<receiver>.<member> <unit>` with the Rasm member, never the dependency it calls (`'region.union disks'`)
-- `Workload.measure` appends each input's size to the name (`region.union disks 1000`)
+- Workload names take `<receiver>.<member> <unit>` with the Rasm member, never the dependency it calls (`'Region.unionAll disks'`)
+- `Workload.measure` appends each input's size to the name (`Region.unionAll disks 1000`)
 
 Code members take one spelling across projects:
 
@@ -84,7 +84,7 @@ Code members take one spelling across projects:
 Benchmarks measure public Rasm operations over inputs shaped like production data:
 - Each `work` calls a Rasm export, and a case timing a dependency alone has no row, as the dependency owns that cost
 - Catalog aliases resolving a dependency name to a Rasm build (`harfbuzzjs` to `@rasm/harfbuzz`) make its cases Rasm operations
-- Fixtures come from pinned corpora under `fixtures/` (stylesheets, Material Symbols, packaged fonts, ICC profiles) or domain-shaped generators
+- Fixtures come from pinned `fixtures/` corpora (stylesheets, ICC profiles), catalog packages (Material Symbols, fonts), or domain-shaped generators
 - Corpora read from the live tree (`git ls-files`) change with every commit, so a refresh copies them into `fixtures/` and starts a new series
 - Benchmark config sets `seed: 'bench'`. Generators split the `random` fixture per input with `random.fork(<label>)`
 - Each family runs at least 2 sizes a decade apart, and states its growth in `cost` (`identity` for linear, `(n) => n * Math.log2(n)`)
