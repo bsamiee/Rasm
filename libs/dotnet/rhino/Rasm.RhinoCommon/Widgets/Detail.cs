@@ -29,23 +29,64 @@ public closed record DetailMark {
 
     public sealed record Label(Point2d Center, Readout Text, ColorBinding Ink, double Size) : DetailMark {
         public double Angle { get; init; }
+        public TextFace Face { get; init; } = TextFace.Empty;
     }
 
     public sealed record Dimension(Point2d From, Point2d To, double Offset, ColorBinding Ink, ColorBinding Accent) : DetailMark {
         public Option<(Readout Text, double Size)> Caption { get; init; }
         public double Width { get; init; } = 1.3d;
+        public Option<(double On, double Off)> Dash { get; init; }
+        public (double Gap, double Overrun, double Weight, Option<ColorBinding> Ink) Witness { get; init; } = (0d, 4d, 0.65d, None);
+        public (double Length, double Weight, Option<ColorBinding> Ink) Start { get; init; } = (10d, 1d, None);
+        public (double Length, double Weight, Option<ColorBinding> Ink) End { get; init; } = (10d, 1.5d, None);
+        public TextFace CaptionFace { get; init; } = TextFace.Empty;
+        public Option<double> CaptionGap { get; init; }
+        public Option<double> CaptionAngle { get; init; }
+        public Option<ColorBinding> CaptionInk { get; init; }
 
         internal Seq<DetailMark> Lines {
             get {
                 Vector2d span = To - From;
                 Vector2d normal = new Vector2d(-span.Y, span.X) / span.Length;
                 (Point2d start, Point2d end) = (From + normal * Offset, To + normal * Offset);
-                return (Offset is 0d ? Seq<Point2d>() : [From, To]).Map(at => (DetailMark)new Path([at, at + normal * (Offset + double.CopySign(4d, Offset))], Ink, 0.65d * Width))
-                    + Seq<DetailMark>(new Path([start, end], Ink, Width), new Path([start - normal * 5d, start + normal * 5d], Ink, Width),
-                        new Path([end - normal * 5d, end + normal * 5d], Accent, 1.5d * Width))
-                    + Caption.Map(caption => (DetailMark)new Label(start + span / 2d + normal * double.CopySign(caption.Size, Offset), caption.Text, Ink, caption.Size) {
-                        Angle = double.Atan2(span.Y, span.X),
+                double side = double.CopySign(1d, Offset);
+                return Seq<DetailMark>(new Path([start, end], Ink, Width) { Dash = Dash })
+                    + (Offset is not 0d && Witness.Weight > 0d && double.Abs(Offset) + Witness.Overrun > Witness.Gap ? Seq(From, To) : [])
+                        .Map(at => (DetailMark)new Path([at + normal * (side * Witness.Gap), at + normal * (Offset + side * Witness.Overrun)],
+                            Witness.Ink.IfNone(Ink), Witness.Weight * Width))
+                    + Seq((At: start, Mark: Start, Color: Ink), (At: end, Mark: End, Color: Accent))
+                        .Filter(static terminal => terminal.Mark.Length > 0d && terminal.Mark.Weight > 0d)
+                        .Map(terminal => (DetailMark)new Path([terminal.At - normal * (terminal.Mark.Length / 2d), terminal.At + normal * (terminal.Mark.Length / 2d)],
+                            terminal.Mark.Ink.IfNone(terminal.Color), terminal.Mark.Weight * Width))
+                    + Caption.Map(caption => (DetailMark)new Label(start + span / 2d + normal * (side * CaptionGap.IfNone(caption.Size)), caption.Text,
+                        CaptionInk.IfNone(Ink), caption.Size) {
+                        Angle = CaptionAngle.IfNone(() => double.Atan2(span.Y, span.X)),
+                        Face = CaptionFace,
                     }).ToSeq();
+            }
+        }
+    }
+
+    public sealed record Graduated(Point2d From, Point2d To, Graduation Division, double Span, Func<int, (double Length, double Width, ColorBinding Ink)> Appearance) : DetailMark {
+        public double MinimumSpacing { get; init; } = 1d;
+
+        internal Seq<DetailMark> Ticks(double radius) {
+            Vector2d along = To - From;
+            double length = along.Length;
+            double divisions = Span / Division.Step;
+            return (length, divisions) switch {
+                ( > 0d and < double.PositiveInfinity, > 1d and < int.MaxValue) when Division.Step > 0d && MinimumSpacing is > 0d and < double.PositiveInfinity
+                    => Spaced(),
+                _ => [],
+            };
+
+            Seq<DetailMark> Spaced() {
+                double stride = double.Clamp(double.Ceiling(divisions * MinimumSpacing / double.Min(length, 2d * radius)), 1d, divisions);
+                Vector2d normal = new Vector2d(-along.Y, along.X) / length;
+                return toSeq(Range(1, (int)double.Ceiling(divisions / stride) - 1))
+                    .Map(index => (At: From + along * (index * stride / divisions), Mark: Appearance((int)(index * stride))))
+                    .Filter(static tick => double.IsFinite(tick.Mark.Length) && tick.Mark.Length is not 0d && tick.Mark.Width is > 0d and < double.PositiveInfinity)
+                    .Map(tick => (DetailMark)new Path([tick.At, tick.At + normal * tick.Mark.Length], tick.Mark.Ink, tick.Mark.Width));
             }
         }
     }
@@ -60,6 +101,7 @@ public closed record DetailMark {
         => this switch {
             Dimension { From: var from, To: var to } when (to - from).IsTiny() => [],
             Dimension dimension => dimension.Lines,
+            Graduated scale => scale.Ticks(radius),
             Grid { Step: > 0d and < double.PositiveInfinity } grid => grid.Ruled(radius),
             Grid => [],
             Path or Dot or Label => [this],
@@ -267,14 +309,14 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
                                           Lengths = [(StyleLength.Stroke, diameter)],
                                       })),
                 DetailMark.Label label => Color(label.Ink).Map(ink => Seq(Lettered(label, ink, paper))),
-                DetailMark.Dimension or DetailMark.Grid => Seq<Pinned>(),
+                DetailMark.Dimension or DetailMark.Graduated or DetailMark.Grid => Seq<Pinned>(),
             };
 
         private Pinned Lettered(DetailMark.Label mark, Unicolour ink, Unicolour paper) {
             string text = Written(mark.Text);
             SolvedType type = Theme.Typed(TypeRole.Note);
-            TextFace face = TextFace.Tabular.Combine(type.Face).Combine(Face);
-            float size = Face.Size.IfNone((float)mark.Size);
+            TextFace face = TextFace.Tabular.Combine(type.Face).Combine(Face).Combine(mark.Face);
+            float size = face.Size.IfNone((float)mark.Size);
             float stem = Theme.Stem;
             double width = Theme.Host.Shaping.Width(text, face with { Size = size, LetterSpacing = face.LetterSpacing.IfNone(0f) + type.Tracking * size },
                 size, Theme.Host.Format.Culture) / 2d + stem;
@@ -292,9 +334,9 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
                 MaxLines = 1,
                 Style = Styled(s_lettered, ViewStyle.Unpainted with {
                     Text = new ColorValue.Fixed(ink),
-                    Face = Face with {
+                    Face = Face.Combine(mark.Face) with {
                         Size = size,
-                        Halo = Face.Halo | Some(new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), stem, 0f)),
+                        Halo = face.Halo | Some(new Halo(new ColorValue.Fixed(new Unicolour(paper.Configuration, ColourSpace.Rgb, paper.Rgb.Tuple, 0.75d)), stem, 0f)),
                     },
                 }) with { Transform = SKMatrix.CreateRotation((float)(along.X < 0d ? double.Pi - mark.Angle : -mark.Angle)).PostConcat(SKMatrix.CreateScale(scale, scale)) },
             }) { Align = UnitPoint.Center };
