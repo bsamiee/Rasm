@@ -90,6 +90,7 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
 
     private Fin<Size> Extent(ViewportRef row)
         => Media.IsNone && row.View is RhinoPageView page && row.Viewport.ViewportType is ViewportType.PageViewMainViewport && row.Viewport.ParentView is not null
+            && !LengthUnit.IsNone(page.Document.PageUnits)
             ? Paper(page)
             : Media.IfNone(() => row.Viewport.Size) switch {
                 { Width: > 0, Height: > 0 } size when Density is > 0d and < double.PositiveInfinity => size,
@@ -97,8 +98,7 @@ public sealed record CaptureRequest(double Density, params Seq<Step<ViewCaptureS
             };
 
     private Fin<Size> Paper(RhinoPageView page) {
-        LengthUnit unit = page.Document.PageUnits;
-        double inches = LengthUnit.Scale(unit.Equals(LengthUnit.None) ? LengthUnit.Millimeters : unit, in LengthUnit.Inches);
+        double inches = LengthUnit.Scale(page.Document.PageUnits, in LengthUnit.Inches);
         return Pixels(page.PageWidth * inches, page.PageHeight * inches, Density, MidpointRounding.AwayFromZero);
     }
 

@@ -44,7 +44,7 @@ public static class Details {
         => source switch {
             DetailSource.Page { View: var page } => IO.lift(() => (Layers: Live(page.Document), Details: Conversions.Rows(page.GetDetailViews())))
                 .Bind(found => found.Details.MapM(detail => IO.lift(Conversions.Required(detail.DetailGeometry, subject: detail.Id))
-                    .Bind(geometry => Reading(detail.Id, geometry, detail.Attributes, Some(detail.IsActive), found.Layers)))),
+                    .Bind(geometry => Reading(detail.Id, geometry, detail.Attributes, Some(detail.IsActive), found.Layers, page.Document.PageUnits)))),
             DetailSource.Archived { Model: var model, Layout: var page } => IO.lift(() => (
                     Layers: Conversions.Rows(model.AllLayers).Filter(static layer => !layer.IsDeleted).Strict(),
                     Details: Conversions.Rows(model.Objects).Choose(row => row switch {
@@ -52,12 +52,13 @@ public static class Details {
                             Some((row.Id, Geometry: geometry, Attributes: attributes)),
                         _ => None,
                     }).Strict()))
-                .Bind(found => found.Details.MapM(detail => Reading(detail.Id, detail.Geometry, detail.Attributes, None, found.Layers))),
+                .Bind(found => found.Details.MapM(detail => Reading(detail.Id, detail.Geometry, detail.Attributes, None, found.Layers, model.Settings.PageUnits))),
         };
 
-    private static IO<DetailReading> Reading(Guid id, DetailView geometry, ObjectAttributes attributes, Option<bool> active, Seq<Layer> layers)
+    private static IO<DetailReading> Reading(Guid id, DetailView geometry, ObjectAttributes attributes, Option<bool> active, Seq<Layer> layers, LengthUnit page)
         => from state in IO.lift(State(geometry, attributes, active))
            from boundary in use(Calls.Of(() => geometry.Boundary))
+           from scaled in Calls.Accepted(() => boundary.Transform(Transform.Scale(Point3d.Origin, LengthUnit.Scale(in LengthUnit.Millimeters, in page))))
            let projection = geometry.Viewport
            let hidden = Hidden(layers, projection.Id)
            from viewport in use(() => new ViewportInfo(projection))
@@ -80,17 +81,17 @@ public static class Details {
     public static IO<Guid> Add(RhinoPageView page, string title, NurbsCurve boundary, DefinedViewportProjection projection)
         => (from frame in IO.lift(() => {
             BoundingBox box = boundary.GetBoundingBox(accurate: true);
-            double scale = LengthUnit.Scale(in LengthUnit.Millimeters, page.Document.PageUnits);
-            return Fault.Unless(boundary.IsClosed && box is { Min.Z: 0d, Max.Z: 0d }, RhinoReason.Invalid, boundary)
-                .Map(_ => new BoundingBox(box.Min * scale, box.Max * scale));
+            return Fault.Unless(boundary.IsClosed && box is { Min.Z: 0d, Max.Z: 0d }, RhinoReason.Invalid, boundary).Map(_ => box);
         })
+            from stored in use(() => new NurbsCurve(boundary))
+            from scaled in Calls.Accepted(() => stored.Transform(Transform.Scale(Point3d.Origin, LengthUnit.Scale(page.Document.PageUnits, in LengthUnit.Millimeters))))
             from detail in Added(page, title, frame, projection)
             from shaped in (from geometry in Calls.Of(() => detail.DetailGeometry)
-                            from assigned in IO.lift(() => ignore(geometry.Boundary = boundary))
+                            from assigned in IO.lift(() => ignore(geometry.Boundary = stored))
                             from committed in Calls.Accepted(detail.CommitChanges)
                             select committed)
                 | @catch(error => Calls.Accepted(() => page.Document.Objects.Delete(detail, quiet: true)).MapFail(failed => Error.Many(error, failed)) >> IO.fail<Unit>(error))
-            select detail.Id).OnMainThread;
+            select detail.Id).Bracket().OnMainThread;
 
     private static IO<DetailViewObject> Added(RhinoPageView page, string title, BoundingBox frame, DefinedViewportProjection projection)
         => IO.lift(Fault.Unless(frame.IsValid && frame.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, frame))

@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
@@ -204,9 +205,11 @@ public static class PromptOptions {
                             .Bind(value => Committed(color, state, value, doc, changed))))))),
             (_, _, _, StateShape.Sequence or StateShape.Mapping or StateShape.Maybe or StateShape.Record) => None,
             (_, _, Domain<TValue>.Measured { Scale: var scale }, _) => Some(Row(property, current, (getter, doc, name) =>
-                DocumentUnits.Read(doc).Bind(units => Numbered(getter, name, scale, current, units.Length,
-                    number => IO.lift(() => domain.Decoded(current, number))
-                        .Bind(value => Committed(property, state, value, doc, changed)))))),
+                from space in IO.lift(() => Viewports.SpaceIn((Optional(getter.View()) || Optional(doc.Views.ActiveView)).Map(static view => view.ActiveViewport)))
+                from units in DocumentUnits.Read(doc, space)
+                from option in Numbered(getter, name, scale, current, units.Length, number => IO.lift(() => domain.Decoded(current, number))
+                    .Bind(value => Committed(property, state, value, doc, changed, space)))
+                select option)),
             (_, _, Domain<TValue>.Text or Domain<TValue>.File, _) => Some(Row(property, current, (getter, doc, name) =>
                 Plain(getter, name, property.In(new Snapshot<TState>(Seq(state), static (_, _) => unitIO) { Format = RhinoQuantities.Of(doc) }).Text,
                     hidden: false,
@@ -235,12 +238,15 @@ public static class PromptOptions {
             from varied in IO.lift(() => getter.SetOptionVaries(option.Index, current.IsNone))
             select option;
 
-    private static IO<T> Committed<TState, TValue, T>(Property<TState, TValue> property, TState state, TValue value, RhinoDoc doc, Func<Commit<TState>, IO<T>> changed)
+    private static IO<T> Committed<TState, TValue, T>(
+        Property<TState, TValue> property, TState state, TValue value, RhinoDoc doc, Func<Commit<TState>, IO<T>> changed, Option<Space> space = default)
         where TState : notnull where TValue : notnull
-        => IO.lift(() => property.Written(state, value)
-                .BindFail(error => property.Domain(state).Admitted(value, RhinoQuantities.Of(doc)).Match<Fin<TState>>(Succ: _ => error, Fail: static refusal => refusal)))
-            .Bind(next => changed(new Commit<TState>(property.Said(next, RhinoQuantities.Of(doc)),
-                target => EqualityComparer<TState>.Default.Equals(target, state) ? next : property.Written(target, value))));
+        => from format in IO.lift(() => RhinoQuantities.Of(doc, space))
+           from next in IO.lift(() => property.Written(state, value)
+               .BindFail(error => property.Domain(state).Admitted(value, format).Match<Fin<TState>>(Succ: _ => error, Fail: static refusal => refusal)))
+           from committed in changed(new Commit<TState>(property.Said(next, format),
+               target => EqualityComparer<TState>.Default.Equals(target, state) ? next : property.Written(target, value)))
+           select committed;
 
     // --- [HOLDERS]
 

@@ -85,7 +85,7 @@ public sealed partial record PortSet {
         (typeof(Solving), new([], static at => at)),
         (typeof(Conditions), new([], static at => at.Conditions.Map(static object? (held) => held)) { Pins = s_tolerances }),
         (typeof(Tolerances), new([], static at => at.Tolerance.Map(static object? (held) => held)) { Pins = s_tolerances }),
-        (typeof(LengthUnit), new([], static at => at.Length) { Pins = [UnitSystemPin.Id] }),
+        (typeof(LengthUnit), new([], static at => at.Length.Map(static object? (held) => held)) { Pins = [UnitSystemPin.Id] }),
         (typeof(Language), new([], static at => at.Language) { Pins = [LinguisticCulturePin.Id] }),
         (typeof(CultureInfo), new([], static at => at.Language.Info()) { Pins = [LinguisticCulturePin.Id] }),
         (typeof(CancellationToken), new([], static at => at.Token)),

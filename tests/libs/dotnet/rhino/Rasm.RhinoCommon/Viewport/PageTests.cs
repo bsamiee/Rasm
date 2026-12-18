@@ -31,15 +31,20 @@ public sealed class PageTests(Fixtures fixtures) {
         Assert.Equal(original, await RhinoHost.RunAsync(bounds));
     }
 
-    [Fact]
-    public async Task AnActiveEllipticalDetailKeepsItsBoundaryAndAppearsOnceBesideTheSheet() {
+    [Theory]
+    [InlineData(UnitSystem.Millimeters)]
+    [InlineData(UnitSystem.Feet)]
+    public async Task AnActiveEllipticalDetailKeepsItsBoundaryAndAppearsOnceBesideTheSheet(UnitSystem system) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
+        LengthUnit length = LengthUnit.FromKnownUnitSystem(system);
+        double millimeters = LengthUnit.Scale(in length, in LengthUnit.Millimeters);
         await RhinoHost.RunAsync((
-            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d, 210d, setActive: true)), static held => held.Close())
-            from top in IO.lift(() => page.AddDetailView("Top", new Point2d(15, 15), new Point2d(120, 180), DefinedViewportProjection.Top))
-            let center = new Point3d(200d, 95d, 0d)
-            let horizontal = 60d
-            let vertical = 75d
+            from adjusted in Calls.Accepted(() => doc.AdjustLengthUnits(false, length, scale: false))
+            from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d / millimeters, 210d / millimeters, setActive: true)), static held => held.Close())
+            from top in IO.lift(() => page.AddDetailView("Top", new Point2d(15, 15) / millimeters, new Point2d(120, 180) / millimeters, DefinedViewportProjection.Top))
+            let center = new Point3d(200d, 95d, 0d) / millimeters
+            let horizontal = 60d / millimeters
+            let vertical = 75d / millimeters
             from outline in use(() => Assert.IsType<NurbsCurve>(new Ellipse(new Plane(center, Vector3d.XAxis, Vector3d.YAxis), horizontal, vertical).ToNurbsCurve()))
             from detail in Details.Add(page, "Side", outline, DefinedViewportProjection.Right)
             let side = Assert.IsType<DetailViewObject>(doc.Objects.FindId(detail))
@@ -52,8 +57,8 @@ public sealed class PageTests(Fixtures fixtures) {
                 using NurbsCurve stored = Assert.IsType<NurbsCurve>(side.DetailGeometry.Boundary);
                 Assert.True(stored.TryGetEllipse(out _, RhinoMath.SqrtEpsilon));
                 BoundingBox bounds = stored.GetBoundingBox(accurate: true);
-                RhinoHost.PointsClose(center - new Vector3d(horizontal, vertical, 0d), bounds.Min, RhinoMath.SqrtEpsilon);
-                RhinoHost.PointsClose(center + new Vector3d(horizontal, vertical, 0d), bounds.Max, RhinoMath.SqrtEpsilon);
+                RhinoHost.PointsClose(center - new Vector3d(horizontal, vertical, 0d), bounds.Min / millimeters, RhinoMath.SqrtEpsilon);
+                RhinoHost.PointsClose(center + new Vector3d(horizontal, vertical, 0d), bounds.Max / millimeters, RhinoMath.SqrtEpsilon);
             })
             from all in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.Page, Details: true))
             from pages in Viewports.Resolve(doc, new ViewportSet.Every(ViewTypeFilter.Page, Details: false))

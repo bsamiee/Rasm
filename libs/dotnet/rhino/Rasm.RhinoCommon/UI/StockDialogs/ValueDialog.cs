@@ -6,7 +6,9 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Pickers;
+using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
@@ -86,7 +88,7 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind)
                         [.. list.Names], [.. list.Names.Zip(held).Filter(static pair => pair.Second).Map(static pair => pair.First)])))
                         .Map(picked => list.Names.Map(toHashSet(picked).Contains))
                 select list.Made(picks),
-            ValueKind<T>.Number { Scale: var scale } => Numbered(scale),
+            ValueKind<T>.Number { Scale: var scale } => Numbered(scale, owner),
             ValueKind<T>.Fields { Properties: var fields } => Properties(fields),
             ValueKind<T>.State state => IO.lift(() => Initial.ToFin(Fault.Of(RhinoReason.Missing, typeof(T))))
                 .Bind(initial => StockDialog.Suppressing(state.Suppression, initial, box => Stated(state, initial, owner, box))),
@@ -105,11 +107,18 @@ public sealed record ValueDialog<T>(LocalizeStringPair Title, ValueKind<T> Kind)
                     .Map(static row => row.Value);
         });
 
-    private IO<T> Numbered(Scale scale)
-        => StockDialog.Answered(() => {
-            double start = Initial.Bind(static value => Domain.Number(value)).IfNone(() => double.Clamp(0d, scale.Low, scale.High));
-            return Dialogs.ShowNumberBox(Title.Local, Said, ref start, scale.Low, scale.High) ? Some(start) : None;
-        }).Bind(accepted => IO.lift(() => Domain.Numbered(Initial, accepted).IfNone(() => Fault.Of(RhinoReason.Mismatched, typeof(T)))));
+    private IO<T> Numbered(Scale scale, Option<RhinoDoc> owner)
+        => from length in IO.lift(() => owner.Map(static doc => Viewports.Units(doc, Optional(doc.Views.ActiveView).Map(static view => view.ActiveViewport))).IfNone(LengthUnit.Meters))
+           from accepted in StockDialog.Answered(() => {
+               Notation notation = scale.Notation;
+               double start = notation.Shown(Initial.Bind(Domain.Number).IfNone(() => double.Clamp(0d, scale.Low, scale.High)), length);
+               string caption = notation.Symbol(length).Fold(Said, static (message, label) => string.Concat(message, " (", label, ")"));
+               return Dialogs.ShowNumberBox(Title.Local, caption, ref start, notation.Shown(scale.Low, length), notation.Shown(scale.High, length))
+                   ? Some(notation.Based(start, length))
+                   : None;
+           })
+           from value in IO.lift(() => Domain.Numbered(Initial, accepted).IfNone(() => Fault.Of(RhinoReason.Mismatched, typeof(T))))
+           select value;
 
     private IO<T> Ranged(ValueKind<T>.Range range, Option<RhinoDoc> owner)
         => from doc in IO.lift(() => owner.ToFin(Fault.Of(RhinoReason.Missing, typeof(RhinoDoc))))

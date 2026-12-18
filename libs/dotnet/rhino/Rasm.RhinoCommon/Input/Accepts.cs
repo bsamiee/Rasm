@@ -67,8 +67,8 @@ public static class AcceptedValue {
                     });
                 }),
                 (getter, doc) => IO.lift(() => {
-                    LengthUnit length = Viewports.Units(doc, (Optional(getter.View()) || Optional(doc.Views.ActiveView)).Map(static view => view.ActiveViewport));
-                    return domain.Entered(@default, scale.Notation.Based(getter.Number(), length), doc);
+                    Space space = Viewports.SpaceIn((Optional(getter.View()) || Optional(doc.Views.ActiveView)).Map(static view => view.ActiveViewport));
+                    return space.Read(doc).Bind(units => domain.Entered(@default, scale.Notation.Based(getter.Number(), units.Length), RhinoQuantities.Of(doc, space)));
                 }).Bind(then)),
             (Domain<string> rule, Func<string, IO<T>> text, Option<string> seed) => Accepted(
                 rule, GetResult.String, seed, static getter => getter.AcceptString(enable: true), static (getter, value) => getter.SetDefaultString(value),
@@ -108,35 +108,10 @@ internal static class NumericInput {
                 ? None
                 : Domain.Numbered(current, based)).IfNone(() => Fault.Of(RhinoReason.Mismatched, (typeof(T), based)));
 
-        internal Fin<T> Entered(Option<T> current, double based, RhinoDoc doc) => domain.Decoded(current, based).Bind(value => domain.Admitted(value, RhinoQuantities.Of(doc)));
+        internal Fin<T> Entered(Option<T> current, double based, QuantityFormat format) => domain.Decoded(current, based).Bind(value => domain.Admitted(value, format));
     }
 
     extension(Notation notation) {
-        public double Shown(double based, LengthUnit length)
-            => notation switch {
-                Notation.Spatial { Power: var power } => based * double.Pow(PerMeter(length), power),
-                Notation.Angle { Unit: var unit } => Info(unit).ConversionFromBase.Evaluate(based).ToDouble(),
-                Notation.Physical { Unit: var unit } => Info(unit).ConversionFromBase.Evaluate(based).ToDouble(),
-                Notation.Number or Notation.Time => based,
-            };
-
-        public double Based(double shown, LengthUnit length)
-            => notation switch {
-                Notation.Spatial { Power: var power } => shown / double.Pow(PerMeter(length), power),
-                Notation.Angle { Unit: var unit } => Info(unit).ConversionToBase.Evaluate(shown).ToDouble(),
-                Notation.Physical { Unit: var unit } => Info(unit).ConversionToBase.Evaluate(shown).ToDouble(),
-                Notation.Number or Notation.Time => shown,
-            };
-
-        public Option<string> Symbol(LengthUnit length)
-            => notation switch {
-                Notation.Spatial { Power: 1 } => Some(length.Symbol),
-                Notation.Angle { Unit: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),
-                Notation.Physical { Unit: var unit } => Some(UnitsNet.UnitsNetSetup.Default.UnitAbbreviations.GetDefaultAbbreviation(Info(unit), LocalText.Culture)),
-                Notation.Number { Suffix: var suffix } => Conversions.Present(suffix),
-                Notation.Spatial or Notation.Time => None,
-            };
-
         public rhino_number_format Format
             => notation switch {
                 Notation.Spatial { Power: 1 } => rhino_number_format.distance,
@@ -145,8 +120,4 @@ internal static class NumericInput {
                 Notation.Spatial or Notation.Angle or Notation.Physical or Notation.Number or Notation.Time => rhino_number_format.general,
             };
     }
-
-    private static double PerMeter(LengthUnit length) => Quantities.As(UnitsNet.Length.FromMeters(1), length);
-
-    private static UnitsNet.UnitInfo Info(UnitsNet.UnitKey unit) => UnitsNet.UnitsNetSetup.Default.Quantities.GetUnitInfo(unit);
 }

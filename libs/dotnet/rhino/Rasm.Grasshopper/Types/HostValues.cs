@@ -90,8 +90,8 @@ internal static class HostValues {
 
     private static Wire<TQuantity> Quantity<TQuantity>(int power, Func<UnitsNet.QuantityValue, TQuantity> made, Func<TQuantity, UnitsNet.QuantityValue> based) where TQuantity : notnull
         => new Wire<double> { Pins = [Grasshopper2.Parameters.Standard.UnitSystemPin.Id] }.Map<TQuantity>(
-            (at, number) => made(Quantities.Exact(number * double.Pow(LengthUnit.Scale(at.Length, in LengthUnit.Meters), power))),
-            (at, quantity) => (based(quantity) * double.Pow(LengthUnit.Scale(in LengthUnit.Meters, at.Length), power)).ToDouble());
+            (at, number) => at.Length.Map(unit => made(Quantities.Exact(number * double.Pow(LengthUnit.Scale(in unit, in LengthUnit.Meters), power)))),
+            (at, quantity) => at.Length.Map(unit => (based(quantity) * double.Pow(LengthUnit.Scale(in LengthUnit.Meters, in unit), power)).ToDouble()));
 
     private static Fin<Field> Capable(Field field, FieldType required) => Fault.Unless(field.Type.HasFlag(required), RhinoReason.Mismatched, (field.Type, required)).Map(_ => field);
 

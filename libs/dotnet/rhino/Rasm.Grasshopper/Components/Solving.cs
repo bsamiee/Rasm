@@ -119,10 +119,21 @@ public sealed class Solving : IProgress<double> {
                     ? angle.Radians
                     : Document.Map(static document => document.ModelAngleToleranceRadians).IfNone(angle.Radians)));
 
-    internal LengthUnit Length
-        => Access.GetUnitSystem(out Grasshopper2.Parameters.Standard.UnitSystem units)
-            ? LengthUnit.FromKnownUnitSystem(units.System)
-            : Document.Map(static document => document.ModelUnits).IfNone(() => LengthUnit.FromKnownUnitSystem(units.System));
+    internal Fin<LengthUnit> Length {
+        get {
+            bool pinned = Access.GetUnitSystem(out Grasshopper2.Parameters.Standard.UnitSystem units);
+            Fin<LengthUnit> stated = (pinned, units.System) switch {
+                (false, _) => Document.Map(static document => document.ModelUnits).IfNone(() => LengthUnit.FromKnownUnitSystem(units.System)),
+                (true, Rhino.UnitSystem.CustomUnits) => Document.Map(static document => document.ModelUnits)
+                    .Filter(static length => LengthUnit.IsCustom(in length)).ToFin(Fault.Of(RhinoReason.Missing, units)),
+                (true, _) => LengthUnit.FromKnownUnitSystem(units.System),
+            };
+            return stated.Bind(length => units.Factor is 1d
+                ? length
+                : Try.lift(() => LengthUnit.FromCustomUnitSystem(units.ToString(), units.Factor * LengthUnit.Scale(in length, in LengthUnit.Meters)))
+                    .Run().MapFail(error => Fault.Of(RhinoReason.OutOfRange, units, inner: error)));
+        }
+    }
 
     internal Language Language => Access.GetLanguage(out Language language) ? language : Language.Invariant;
 
