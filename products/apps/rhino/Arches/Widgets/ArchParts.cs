@@ -64,7 +64,7 @@ internal static class ArchParts {
         Handle crown = (Handles.Along(rise, ray, factor) with { Appearance = new HandlePaint.Paint(GuideDrawing.Mint) }).Gripped(grip => grip with {
             Rank = 0,
             Style = grip.Style with { PickboxRadius = 12d },
-            Click = Some(state.Press("Family", ArchMenu.Toggle)),
+            Click = Some(ArchMenu.Toggle(state)),
             Scroll = state.Value.Type.Lobes.IsSome ? Some<Bound>(state.Of(ArchGuides.Lobes)) : Some<Bound>(state.Of(ArchGuides.Type)),
         });
         return Construction.Across(state, rise, crown);

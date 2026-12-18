@@ -28,7 +28,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from units in Scopes.Changed(() => doc.ModelUnitSystem, value => doc.ModelUnitSystem = value, UnitSystem.Millimeters)
             from view in Calls.Of(() => doc.Views.ActiveView)
             from framed in Calls.Accepted(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-span, -span, -span, span, span, span)))
-            let source = StateSource.Held(ArchMenu.Toggle(new ArchState(arch, [], RhinoMath.UnitScale(doc.ModelUnitSystem, UnitSystem.Meters))).ThrowIfFail())
+            let source = StateSource.Held(new ArchState(arch, [], RhinoMath.UnitScale(doc.ModelUnitSystem, UnitSystem.Meters)) { Relatives = Some(arch.Shape.Type.Family) })
             from menu in atomIO(Widget.Empty)
             from shown in new WidgetDefinition<ArchState>(state => menu.Swap(_ => ArchParts.Definition.Of(state)))
                 .Show(new WidgetSource<ArchState>.State(source, new WidgetHost.Overlay { Document = Some(doc) }))

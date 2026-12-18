@@ -26,6 +26,8 @@ internal static class ArchMenu {
 
     private static Fin<ArchState> Close(ArchState state) => state with { Relatives = None, MenuRow = 0 };
 
+    public static StateEdit Toggle(WidgetState<ArchState> state) => state.Value.Relatives.IsSome ? state.Press("Close", Close) : state.Press("Family", Open);
+
     private static readonly Property<ArchState, int> s_scroll = Property.Of(static (ArchState state) => state.MenuRow);
 
     public static Seq<Command<ArchState>> Keys { get; } = [
@@ -61,7 +63,7 @@ internal static class ArchMenu {
         bool open = current.Relatives.IsSome;
         WidgetPart mark = Handles.Plate(top, position, new Vector2d(34d, 20d)) with {
             Rank = 0,
-            Input = new PartInput.Press(state.Press(open ? "Close" : "Family", open ? Close : Open)),
+            Input = new PartInput.Press(Toggle(state)),
             Style = new WidgetStyle {
                 Reveal = WidgetReveal.Always, PickboxRadius = 1d, Width = Some<Scalar>(0d), Corners = Corners.Round(9f).ThrowIfFail(),
                 Fill = WidgetStyleSheet.Tint(new ColorBinding.Inherit(new ThemeKey.Ground(), []), open ? 0.72d : 0d),

@@ -84,7 +84,7 @@ public sealed class NoticeTests {
         public ConcurrentQueue<(HttpMethod Method, string? Target, MediaTypeHeaderValue? ContentType, HttpRequestHeaders Headers, byte[] Body)> Requests { get; } = new();
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) {
-            HttpContent content = Assert.IsAssignableFrom<HttpContent>(request.Content);
+            HttpContent content = Assert.IsType<HttpContent>(request.Content, exactMatch: false);
             byte[] body = await content.ReadAsByteArrayAsync(cancellationToken);
             Requests.Enqueue((request.Method, request.RequestUri?.PathAndQuery, content.Headers.ContentType, request.Headers, body));
             return new HttpResponseMessage(HttpStatusCode.OK);
