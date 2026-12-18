@@ -69,6 +69,8 @@ auto shifted(ON_2dPoint at, double angle, ON_2dVector shift) -> ON_2dPoint;
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor;
 
+auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Look& look, std::optional<viewport::Displays&> drawings) -> void;
+
 auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<viewport::Displays&> drawings) -> void;
 
 auto blit(viewport::Displays& state, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void;

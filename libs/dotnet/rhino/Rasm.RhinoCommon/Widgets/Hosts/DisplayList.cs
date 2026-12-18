@@ -646,7 +646,9 @@ internal sealed unsafe class DisplayList {
                         degree = path.Degree,
                         start_arrow = path.Start,
                         end_arrow = path.End,
-                        flags = (path.Interpolated ? rhino_path_flags.interpolated : rhino_path_flags.none) | (path.Closed ? rhino_path_flags.closed : rhino_path_flags.none),
+                        flags = (path.Interpolated ? rhino_path_flags.interpolated : rhino_path_flags.none)
+                            | (path.Closed ? rhino_path_flags.closed : rhino_path_flags.none)
+                            | (path.ScreenRectangle ? rhino_path_flags.screen_rectangle : rhino_path_flags.none),
                     },
                 },
             }],

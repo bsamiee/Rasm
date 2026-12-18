@@ -519,7 +519,12 @@ auto draw(Scene& state, const Reader& reader, std::uint32_t primitive, std::uint
             });
         },
         [](const rhino_place&) static { __builtin_verbose_trap("scene", "points draw in batches"); },
-        [&](const values::One_of<rhino_sector, rhino_path, rhino_ruler, rhino_shape> auto&) { draw_cache(state, reader, primitive, look, view, pipeline); }
+        [&](const rhino_path& path) {
+            ON_BoundingBox box = built.bounds;
+            const bool panel = magic_enum::enum_flags_test(path.flags, rhino_path_flags_screen_rectangle) && box.Transform(view.device * pipeline.ModelTransform()) && box.IsValid();
+            panel ? draw_panel(pipeline, rectangle_of(box), look, *state.viewport) : draw_cache(state, reader, primitive, look, view, pipeline);
+        },
+        [&](const values::One_of<rhino_sector, rhino_ruler, rhino_shape> auto&) { draw_cache(state, reader, primitive, look, view, pipeline); }
     });
 }
 

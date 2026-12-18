@@ -601,7 +601,7 @@ public static class Handles {
 
     public static WidgetPart Plate(ScalarPoint at, Vector2d middle, Vector2d size)
         => new(new Primitive.Path(Seq((-0.5d, -0.5d), (0.5d, -0.5d), (0.5d, 0.5d), (-0.5d, 0.5d))
-            .Map(corner => (ScalarPoint)new Point3d(middle.X + corner.Item1 * size.X, middle.Y + corner.Item2 * size.Y, 0d))) { Closed = true }) {
+            .Map(corner => (ScalarPoint)new Point3d(middle.X + corner.Item1 * size.X, middle.Y + corner.Item2 * size.Y, 0d))) { Closed = true, ScreenRectangle = true }) {
             Role = WidgetRole.Readout, Frame = new PartFrame.Facing(at), Style = new WidgetStyle { Width = Some<Scalar>(0d), Reveal = WidgetReveal.Always },
         };
 

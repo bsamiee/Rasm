@@ -46,12 +46,6 @@ struct Layer {
     bool shown;
 };
 
-struct Plate {
-    double spread;
-    ON_Color face;
-    bool shown;
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto ends_line(wchar_t point) -> bool { return point == L'\0' || ON_FontGlyph::IsEndOfLineCodePoint(static_cast<ON__UINT32>(point)); }
@@ -88,10 +82,6 @@ auto draw_rounded_rectangle(CRhinoDisplayPipeline& pipeline, const ON_4fRect& re
             layer.breadth,
             layer.face);
     });
-}
-
-auto draw_plates(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Look& look, std::span<const Plate> plates) -> void {
-    std::ranges::for_each(plates | std::views::filter(&Plate::shown), [&](const Plate& plate) { draw_rounded_rectangle(pipeline, box, plate.spread, look, plate.face); });
 }
 
 }
@@ -251,8 +241,7 @@ auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& r
             }) | std::views::transform(field) | std::ranges::to<std::vector>()};
 }
 
-auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<viewport::Displays&> drawings) -> void {
-    const ON_4fRect box = rectangle_of(anchor.box);
+auto draw_panel(CRhinoDisplayPipeline& pipeline, const ON_4fRect& box, const Look& look, std::optional<viewport::Displays&> drawings) -> void {
     const rhino_shadow& shadow = look.row.get().shadow;
     const auto cast = [&](viewport::Displays& held) {
         const double blur = shadow.blur * look.dpi;
@@ -270,16 +259,21 @@ auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor
         return result ? std::nullopt : std::optional{result.error()};
     })
                                                  : std::nullopt;
-    std::ranges::for_each(refusal, [](values::Rhino_error reason) static { os_log_error(OS_LOG_DEFAULT, "label shadow draw refused: %u", static_cast<unsigned int>(reason)); });
-    const std::array plates{Plate{.spread = 0.0, .face = with_opacity(look.fill, look.opacity), .shown = true}, Plate{.spread = look.inner, .face = ON_Color::UnsetColor, .shown = focused}};
-    draw_plates(pipeline, box, look, plates);
+    std::ranges::for_each(refusal, [](values::Rhino_error reason) static { os_log_error(OS_LOG_DEFAULT, "viewport shadow draw refused: %u", static_cast<unsigned int>(reason)); });
+    draw_rounded_rectangle(pipeline, box, 0.0, look, with_opacity(look.fill, look.opacity));
+}
+
+auto label(CRhinoDisplayPipeline& pipeline, const Run& run, const Anchor& anchor, const Look& look, bool focused, std::optional<viewport::Displays&> drawings) -> void {
+    const ON_4fRect box = rectangle_of(anchor.box);
+    draw_panel(pipeline, box, look, drawings);
+    focused ? draw_rounded_rectangle(pipeline, box, look.inner, look, ON_Color::UnsetColor) : skip();
     write(pipeline, run, anchor, look);
 }
 
 auto blit(viewport::Displays& state, const rhino_image& image, CRhinoDisplayPipeline& pipeline, const ON_4fRect& rectangle, const Look& look) -> void {
     const ON_4iRect pixels = pixels_of(rectangle);
     const auto rendered = viewport::draw(state, pipeline, image.image, rhino_region{.x = pixels.left, .y = pixels.top, .width = pixels.Width(), .height = pixels.Height()});
-    draw_plates(pipeline, rectangle, look, std::array{Plate{.spread = look.inner, .face = ON_Color::UnsetColor, .shown = !rendered}});
+    rendered ? skip() : draw_rounded_rectangle(pipeline, rectangle, look.inner, look, ON_Color::UnsetColor);
 }
 
 }

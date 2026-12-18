@@ -11,6 +11,7 @@ using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Interfaces;
+using Rasm.UI.Media;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Commands;
@@ -294,6 +295,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             Primitive.Geometry => unit,
             Primitive.Object { Id: var id } => Modeled(pipeline, moved, display => Optional(_document.Objects.FindId(id)).Iter(display.DrawObject)),
             Primitive.Shape shape => Modeled(pipeline, moved * shape.Unit, display => Shaped(display, shape.Form, shape.Sweep, stroke, width)),
+            Primitive.Path { ScreenRectangle: true } plate => Plated(pipeline, moved, plate, style, scope),
             Primitive.Path path => Modeled(pipeline, moved, display => Pathed(display, path, path.Through.Map(place => place.Value(scope)).Strict(), stroke, width)),
             Primitive.Sector sector => Modeled(pipeline, moved, display => fun(() => display.DrawArc(sector.Swept(scope), stroke, width))()),
             Primitive.Samples { Values: var values, Across: var across, Along: var along } => Modeled(pipeline, moved,
@@ -303,6 +305,19 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         };
 
     private static Unit Modeled(DisplayPipeline pipeline, Transform model, Func<DisplayPipeline, Fin<Unit>> draw) => DrawState.Within([new DrawState.Model(model)], draw)(pipeline).ThrowIfFail();
+
+    private Unit Plated(DisplayPipeline pipeline, Transform moved, Primitive.Path plate, WidgetStyle style, ScalarScope scope) {
+        Transform placed = pipeline.ModelTransform * moved;
+        Seq<Point2d> through = plate.Through.Map(point => pipeline.Viewport.WorldToClient(placed * point.Value(scope))).Strict();
+        Point2d low = new(through.Min(static point => point.X), through.Min(static point => point.Y));
+        Point2d high = new(through.Max(static point => point.X), through.Max(static point => point.Y));
+        Corners corners = style.Corners.IfNone(default(Corners));
+        float dpi = pipeline.DpiScale;
+        float width = (float)(style.Width.Map(value => value.Value(scope)).IfNone(0d) * style.WidthFactor.IfNone(1d) * dpi);
+        return fun(() => pipeline.DrawRoundedRectangle(new PointF((float)(low.X + high.X) / 2f, (float)(low.Y + high.Y) / 2f), (float)(high.X - low.X), (float)(high.Y - low.Y),
+            corners.TopLeft * dpi, corners.TopRight * dpi, corners.BottomRight * dpi, corners.BottomLeft * dpi, Colored(style.Stroke, scope).IfNone(Color.Transparent), width,
+            Colored(style.Fill, scope).IfNone(Color.Transparent)))();
+    }
 
     private static Unit Dotted(DisplayPipeline pipeline, Point3d at, WidgetStyle style, Color stroke, ScalarScope scope)
         => fun(() => pipeline.DrawPoint(at, style.Point.IfNone(PointStyle.RoundControlPoint),

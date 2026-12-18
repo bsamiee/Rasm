@@ -124,6 +124,7 @@ public closed record Primitive {
         public int Degree { get; init; } = 1;
         public bool Interpolated { get; init; }
         public bool Closed { get; init; }
+        internal bool ScreenRectangle { get; init; }
         public DimensionStyle.ArrowType Start { get; init; }
         public DimensionStyle.ArrowType End { get; init; }
         public Option<Gradient> Fill { get; init; }

@@ -181,9 +181,10 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             SqlAccess.Direct, static (db, _) => PostgresInterpreter.Position(db), scope: scope));
 
     public static Operation<Unit> WaitForLsn(NpgsqlLogSequenceNumber lsn, NodaTime.Duration timeout)
-        => Operation.For<PostgresInterpreter, Unit>(Replay.Once, (postgres, scope) => Fault
+        => Operation.For<PostgresInterpreter, Unit>(Replay.Idempotent, (postgres, scope) => Fault
             .Unless(timeout >= NodaTime.Duration.FromMilliseconds(1), DataReason.Invalid, (Lsn: lsn, Timeout: timeout))
-            .Bind(_ => postgres.WaitForReplay(lsn, timeout, scope)));
+            .Bind(_ => postgres.Session(
+                SqlAccess.Read, (db, _) => when(postgres.Sources.Replicated, PostgresInterpreter.Reached(db, lsn, timeout, TargetSessionAttributes.Standby)).As(), scope: scope)));
 
     // --- [TABLES]
 

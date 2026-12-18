@@ -243,7 +243,12 @@ typedef enum __attribute__((flag_enum)) rhino_shape_flags : uint32_t {
     rhino_shape_flags_normal_backward = 1U << 2U
 } rhino_shape_flags;
 
-typedef enum __attribute__((flag_enum)) rhino_path_flags : uint32_t { rhino_path_flags_none = 0U, rhino_path_flags_interpolated = 1U << 0U, rhino_path_flags_closed = 1U << 1U } rhino_path_flags;
+typedef enum __attribute__((flag_enum)) rhino_path_flags : uint32_t {
+    rhino_path_flags_none = 0U,
+    rhino_path_flags_interpolated = 1U << 0U,
+    rhino_path_flags_closed = 1U << 1U,
+    rhino_path_flags_screen_rectangle = 1U << 2U
+} rhino_path_flags;
 
 // --- [POOLS]
 
