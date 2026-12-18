@@ -47,14 +47,20 @@ public sealed record TextSelection(string Text, int Anchor, int Focus) {
 
     public Option<int> Caret => Range is var (start, end) && start == end ? Some(start) : None;
 
-    public TextSelection Inserted(string text) => Replaced(text, text.Length, None);
+    public TextSelection Inserted(string text) => Inserted(text, None);
 
-    public TextSelection Composed(string marked, int caret) => Replaced(marked, int.Clamp(caret, 0, marked.Length), marked.Length is 0 ? None : Some(marked.Length));
+    internal TextSelection Inserted(string text, Option<(int Start, int End)> replaced)
+        => Replaced(new TextSelection(text, text.Length, text.Length), replaced, marking: false);
 
-    private TextSelection Replaced(string text, int caret, Option<int> marked) {
-        (int start, int end) = Marked.Map(range => Within(range.Start, range.End)).IfNone(Range);
-        return new TextSelection(string.Concat(Text.AsSpan(..start), text, Text.AsSpan(end..)), start + caret, start + caret) {
-            Marked = marked.Map(length => (start, start + length)),
+    public TextSelection Composed(string marked, int caret) => Composed(new TextSelection(marked, caret, caret), None);
+
+    internal TextSelection Composed(TextSelection marked, Option<(int Start, int End)> replaced) => Replaced(marked, replaced, marking: true);
+
+    private TextSelection Replaced(TextSelection inserted, Option<(int Start, int End)> replaced, bool marking) {
+        (int start, int end) = (replaced || Marked).Map(range => Within(range.Start, range.End)).IfNone(Range);
+        return new TextSelection(string.Concat(Text.AsSpan(..start), inserted.Text, Text.AsSpan(end..)),
+            start + int.Clamp(inserted.Anchor, 0, inserted.Text.Length), start + int.Clamp(inserted.Focus, 0, inserted.Text.Length)) {
+            Marked = marking && inserted.Text.Length > 0 ? Some((start, start + inserted.Text.Length)) : None,
         };
     }
 }

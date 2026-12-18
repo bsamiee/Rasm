@@ -5,6 +5,7 @@ using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
 using Rasm.UI.Input;
+using Rasm.UI.Typography;
 
 namespace Rasm.UI.Eto.Input;
 
@@ -72,11 +73,12 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
             select (nuint)item.Item).IfNone((nuint)NSRange.NotFound);
 
     private Option<(int Start, int End)> Within(NSRange range)
-        => from held in Session
-           let length = held.Selection.Text.Length
-           where range.Location >= 0 && range.Location <= length && range.Length >= 0
-           let start = (int)range.Location
-           select (start, start + (int)nint.Min(range.Length, length - start));
+        => Session.Bind(held => Within(range, held.Selection.Text.Length));
+
+    private static Option<(int Start, int End)> Within(NSRange range, int length)
+        => range.Location >= 0 && range.Location <= length && range.Length >= 0
+            ? Some(((int)range.Location, (int)(range.Location + nint.Min(range.Length, length - range.Location))))
+            : None;
 
     private static NSRange Ranged((int Start, int End) range) => new(range.Start, range.End - range.Start);
 
@@ -90,7 +92,9 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     }
 
     public void SetMarkedText(NSObject text, NSRange selectedRange, NSRange replacementRange)
-        => ignore(Written(text).Map(written => Sent(new InputEvent.Composed(written, (int)nint.Clamp(selectedRange.Location, 0, written.Length)))));
+        => ignore(from written in Written(text)
+                  let selected = Within(selectedRange, written.Length).IfNone((written.Length, written.Length))
+                  select Sent(new InputEvent.Composed(new TextSelection(written, selected.Start, selected.End)) { Replaced = Within(replacementRange) }));
 
     public void UnmarkText() {
         _settled = true;

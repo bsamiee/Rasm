@@ -59,7 +59,11 @@ public closed record InputEvent {
 
     public sealed record Released(KeyName Key) : InputEvent;
 
-    public sealed record Composed(string Marked, int Caret) : InputEvent;
+    public sealed record Composed(TextSelection Marked) : InputEvent {
+        public Composed(string marked, int caret) : this(new TextSelection(marked, caret, caret)) { }
+
+        public Option<(int Start, int End)> Replaced { get; init; }
+    }
 
     public sealed record Inserted(string Text) : InputEvent {
         public Option<(int Start, int End)> Replaced { get; init; }

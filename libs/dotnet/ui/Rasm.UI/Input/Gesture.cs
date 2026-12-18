@@ -5,6 +5,7 @@ using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
 using Rasm.UI.Plotting;
+using Rasm.UI.Typography;
 using SkiaSharp;
 
 namespace Rasm.UI.Input;
@@ -70,7 +71,7 @@ internal closed record Gesture {
 
     internal sealed record Typed(string Text, Option<(int Start, int End)> Replaced) : Gesture;
 
-    internal sealed record Composing(string Marked, int Caret) : Gesture;
+    internal sealed record Composing(TextSelection Marked, Option<(int Start, int End)> Replaced) : Gesture;
 }
 
 internal sealed record Reply(Seq<IO<Unit>> Effects, Option<Track> Track);

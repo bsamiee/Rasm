@@ -77,7 +77,7 @@ public closed partial record Part {
         internal Option<Reply> Edited(Gesture gesture, HitTarget aim)
             => gesture switch {
                 Gesture.Typed typed => Some(Inserted(aim, typed.Text, typed.Replaced)),
-                Gesture.Composing composing => Some(Session(aim, Current.Composed(composing.Marked, composing.Caret), [])),
+                Gesture.Composing composing => Some(Session(aim, Current.Composed(composing.Marked, composing.Replaced), [])),
                 Gesture.Perform perform => perform.Act.SwitchPartially(
                     (Enter: this, Aim: aim),
                     @default: static (_, _) => Option<Reply>.None,
@@ -100,7 +100,7 @@ public closed partial record Part {
 
         private Reply Inserted(HitTarget aim, string text, Option<(int Start, int End)> replaced = default) {
             TextSelection current = Current;
-            TextSelection next = replaced.Map(range => new TextSelection(current.Text, range.Start, range.End)).IfNone(current).Inserted(text);
+            TextSelection next = current.Inserted(text, replaced);
             return Rules.Length.Exists(most => next.Text.Length > most)
                 ? Session(aim, current, [])
                 : Session(aim, next, [Text.Write(EditPhase.Preview, next.Text)]);

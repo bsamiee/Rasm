@@ -39,7 +39,7 @@ public sealed partial record Mount {
             InputEvent.Rotate rotate => Latch.Received(this, pane, rotate.Phase, rotate.At, new Gesture.Rotate(rotate.At, rotate.Radians) { Modifiers = rotate.Modifiers }, now),
             InputEvent.Pressed pressed => Keyed(pane, pressed, now),
             InputEvent.Released released => Unpressed(released),
-            InputEvent.Composed composed => Typed(new Gesture.Composing(composed.Marked, composed.Caret) { Modifiers = composed.Modifiers }),
+            InputEvent.Composed composed => Typed(new Gesture.Composing(composed.Marked, composed.Replaced) { Modifiers = composed.Modifiers }),
             InputEvent.Inserted inserted => (Keys.Entering.IsSome ? Option<Mount>.None : Numbered(inserted.Text, inserted.Modifiers, now))
                 .IfNone(() => Typed(new Gesture.Typed(inserted.Text, inserted.Replaced) { Modifiers = inserted.Modifiers })),
             InputEvent.Unfocused => (this with { Keys = Keys with { Focus = None, Entering = None, Pending = None } }).Unheld(Laid.Map).Cancel(),
