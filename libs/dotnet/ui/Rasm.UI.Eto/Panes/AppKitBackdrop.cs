@@ -21,17 +21,10 @@ internal sealed class AppKitBackdrop : IDisposable {
 
     private AppKitBackdrop(Seq<(NSView View, BackdropShape Shape)> views) {
         _views = views;
-        Embedded = views switch {
-            [(NSGlassEffectView glass, var shape)] => (glass, shape.Frame),
-            _ => None,
-        };
-        Below = Embedded.IsSome ? [] : views.Map(static held => held.View);
         Spacing = views.Map(static held => held.Shape.Spacing).Max(0f);
     }
 
-    internal Option<(NSGlassEffectView Glass, SKRect Frame)> Embedded { get; }
-
-    internal Seq<NSView> Below { get; }
+    internal Seq<NSView> Below => _views.Map(static held => held.View);
 
     internal float Spacing { get; }
 
@@ -51,7 +44,7 @@ internal sealed class AppKitBackdrop : IDisposable {
     }
 
     internal Unit Laid(NSView pane, float opacity)
-        => Embedded.IsSome ? unit : _views.Iter(held => Optional(held.View.Superview).Iter(seat => {
+        => _views.Iter(held => Optional(held.View.Superview).Iter(seat => {
             SKRect frame = held.Shape.Frame;
             held.View.Frame = seat.ConvertRectFromView(new CGRect(frame.Left, frame.Top, frame.Width, frame.Height), pane);
             held.View.AlphaValue = opacity;
@@ -106,11 +99,9 @@ internal sealed class AppKitBackdrop : IDisposable {
 
     // --- [RELEASE]
 
-    public void Dispose() {
-        Embedded.Iter(static held => held.Glass.ContentView = null);
-        _views.Iter(static held => {
+    public void Dispose()
+        => _views.Iter(static held => {
             held.View.RemoveFromSuperview();
             held.View.Dispose();
         });
-    }
 }

@@ -70,9 +70,7 @@ internal sealed class AppKitPaneView : NSView {
 
     internal bool Shifted { get; private set; }
 
-    internal NSView Root => _backdrop.Bind(static held => held.Embedded).Map(static NSView (held) => held.Glass).IfNone(this);
-
-    internal Seq<NSView> Layers => _backdrop.ToSeq().Bind(static held => held.Below).Add(Root);
+    internal Seq<NSView> Layers => _backdrop.ToSeq().Bind(static held => held.Below).Add(this);
 
     internal float Spacing => _backdrop.Map(static held => held.Spacing).IfNone(0f);
 
@@ -85,9 +83,7 @@ internal sealed class AppKitPaneView : NSView {
         }
     }
 
-    private SKRect Reach
-        => _backdrop.Bind(static held => held.Embedded).Map(static held => held.Frame)
-            .IfNone(() => _painting.Map(static painting => painting.Bounds).IfNone(SKRect.Create(_frame.Size)));
+    private SKRect Reach => _painting.Map(static painting => painting.Bounds).IfNone(SKRect.Create(_frame.Size));
 
     public override bool IsFlipped => true;
 
@@ -111,10 +107,8 @@ internal sealed class AppKitPaneView : NSView {
 
     internal Unit Laid(CGRect seat, float scale) {
         SKRect reach = Reach;
-        NSView root = Root;
-        root.Frame = seat;
-        root.AlphaValue = _opacity;
-        Frame = ReferenceEquals(root, this) ? seat : root.Bounds;
+        Frame = seat;
+        AlphaValue = _opacity;
         Bounds = new CGRect(reach.Left, reach.Top, reach.Width, reach.Height);
         _mask.Frame = new CGRect(_clip.Left - _frame.Left, _clip.Top - _frame.Top, _clip.Width, _clip.Height);
         _metal.Mask = _mask;
@@ -139,7 +133,6 @@ internal sealed class AppKitPaneView : NSView {
     internal Unit Backed(Seq<BackdropShape> shapes, Seq<NSView> sources) {
         _backdrop.Iter(static held => held.Dispose());
         _backdrop = AppKitBackdrop.Made(shapes, sources);
-        _backdrop.Bind(static held => held.Embedded).Iter(held => held.Glass.ContentView = this);
         return unit;
     }
 
