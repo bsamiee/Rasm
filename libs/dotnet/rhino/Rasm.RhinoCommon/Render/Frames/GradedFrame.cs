@@ -347,7 +347,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                static (entries, value) => entries.Add(nameof(StackRun.PreviousCamera), value)))
            let planes = pixels.Guides.Map(static guide => new ExrLayer<PixelFrame>(Named(guide.Role.Channel), guide.Frame, ExrChannels.Rgba))
            let file = new Imaging.Files.ImageFile.Exr(new ExrLayer<PixelFrame>(Named(s_rgba), pixels.Light, ExrChannels.Rgba).Cons(planes),
-               OutputDepth.Float32, ExrCompression.Zip, Multipart: false)
+               OutputDepth.Float32, ExrCompression.Zip, Multipart: !planes.IsEmpty)
            from written in FilePublication.Write(layers, stream => file.Write(metadata, stream))
            select unit;
 
