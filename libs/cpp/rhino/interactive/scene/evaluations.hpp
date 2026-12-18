@@ -117,7 +117,7 @@ struct Marks_key {
     Majors_key majors;
     std::optional<ON_2dPoint> pointer;
     ON_Xform device;
-    ON_4iRect port{};
+    ON_4iRect port;
 
     auto operator==(const Marks_key&) const -> bool = default;
 };
@@ -329,6 +329,7 @@ struct Values_key {
 struct Refresh_key {
     Values_key values;
     Projection view;
+    ON_4iRect port{};
 };
 
 struct Label_key {
