@@ -302,7 +302,7 @@ public sealed record Form<TState>(Snapshot<TState> State, params Seq<Group<TStat
         private CollectionView<T> Offered<T>(Offer<TState, T> offer, TState head, Arrangement layout) where T : notnull {
             Key key = offer.Key.IfNone(Editing.Key.Slot.Handle);
             string name = offer.Name.IfNone(key.Identifier);
-            Property<TState> member = Property.Of<TState, TState>(static state => state) with { Key = key, Name = name };
+            Property<TState, Unit> member = new(key, name, static _ => None);
             Seq<T> values = offer.Offered(head).Strict();
             HashMap<T, Key> keys = toHashMap(values.Map((item, index) => (item, new Key.Ordinal((uint)index).Under(key))));
             HashMap<Key, T> items = toHashMap(values.Map(item => (keys[item], item)));

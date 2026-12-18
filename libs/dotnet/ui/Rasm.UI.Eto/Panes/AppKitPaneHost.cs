@@ -52,6 +52,7 @@ public sealed class AppKitPaneHost : IPaneHost {
     private HashMap<Key, (AppKitPaneView View, PanePlane Plane, int Order, Option<Key> Region)> _panes;
     private HashMap<(PaintDevice Device, bool Extended), Painter> _painters;
     private HashMap<Key, (NSPanel Panel, AppKitHostView View)> _floated;
+    private HashMap<Key, NSView> _views;
     private Seq<Overlay> _overlays;
     private Option<NSWindow> _origin;
     private Option<NSResponder> _rested;
@@ -129,8 +130,8 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public IO<Unit> Cover(Option<NSWindow> origin, HashMap<Key, NSView> views)
         => IO.lift(() => {
-            _origin = origin;
-            return Regrouped(views);
+            (_origin, _views) = (origin, views);
+            return Regrouped();
         });
 
     public IO<Unit> Backdrops(Func<Key, SKRect, GraphiteDevice, Option<(SKImage Image, SKRect Frame)>> underlay)
@@ -141,14 +142,13 @@ public sealed class AppKitPaneHost : IPaneHost {
         });
 
     internal Unit Staged()
-        => _overlays.Exists(static held => held.Views.Exists((_, view) => !held.Window.Equals(view.Window))) switch {
-            true => Regrouped(toHashMap(_overlays.Bind(static held => toSeq(held.Views.AsIterable())))),
-            false => Placed(),
-        };
+        => _views.Exists((key, view) => Optional(view.Window) != _overlays.Find(held => held.Views.ContainsKey(key)).Map(static held => held.Window))
+            ? Regrouped()
+            : Placed();
 
-    private Unit Regrouped(HashMap<Key, NSView> views) {
+    private Unit Regrouped() {
         Seq<Overlay> prior = _overlays;
-        _overlays = toSeq(views.AsIterable().Choose(static view => Optional(view.Value.Window)
+        _overlays = toSeq(_views.AsIterable().Choose(static view => Optional(view.Value.Window)
             .Map(window => (Window: window, view.Key, View: view.Value))).GroupBy(static held => held.Window))
             .Map(group => {
                 HashMap<Key, NSView> members = toHashMap(group.Select(static held => (held.Key, held.View)));
@@ -566,7 +566,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 held.View.Dispose();
                 held.Panel.Dispose();
             });
-            (_panes, _floated, _overlays, _origin) = ([], [], [], None);
+            (_panes, _floated, _views, _overlays, _origin) = ([], [], [], [], None);
             _painters.Iter(static (_, painter) => painter.Dispose());
             _painters = [];
             Transfer.Dispose();

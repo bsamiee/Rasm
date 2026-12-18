@@ -87,8 +87,7 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
     private sealed record Running(Snapshot<TState> State, Option<Property<TState>> Member) : CommandReader<TState, Fin<Option<IO<Unit>>>> {
         public override Fin<Option<IO<Unit>>> Read(Update<TState> change)
             => State.Targets.Traverse(change.Ready).As().Map(_ => Some(State.Edited(
-                Member.IfNone(() => change.Name.Fold(change.Key.Fold(Property.Of<TState, TState>(static held => held), static (property, key) => property with { Key = key }),
-                    static (property, name) => property with { Name = name })),
+                Member.IfNone(() => new Property<TState, Unit>(change.Key.IfNone(Editing.Key.Slot.Handle), change.Name.IfNone(nameof(Update<TState>)), static _ => None)),
                 new Edit<TState>(EditPhase.Commit, change.Apply))));
 
         public override Fin<Option<IO<Unit>>> Read(Operation<TState> effect) => State.Targets.Traverse(effect.Effect).As().Map(static runs => Some(runs.MapM(identity).Map(static _ => unit)));
@@ -101,7 +100,7 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
 
     // --- [STATE]
 
-    private static readonly Property<TState> s_previewed = Property.Of<TState, TState>(static state => state) with { Key = new Key.Named(nameof(Preview)) };
+    private static readonly Property<TState> s_previewed = new Property<TState, Unit>(new Key.Named(nameof(Preview)), nameof(Preview), static _ => None);
 
     public Option<Bound<string>> Query { get; init; }
     public Seq<Key> Recent { get; init; }

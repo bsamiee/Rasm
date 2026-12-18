@@ -189,6 +189,8 @@ public abstract record EffectKind(Guid Id, EffectStage Stage, EffectFamily Famil
 
     public string Name => StateShape.Worded(Preset.IfNone(() => StateType.Name));
 
+    public sealed override string ToString() => Name;
+
     public abstract Effect First { get; }
 
     public virtual Seq<Effect> Around(Effect effect, int count)
