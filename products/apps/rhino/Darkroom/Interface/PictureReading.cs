@@ -111,6 +111,12 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                     changed.Bind(_ => arrived.Post(unit)).Map(static _ => Reduced.Continue(unit))))).As()
                 select exposure).Scoped(Some(cache.Lifetime));
 
+        IO<DocumentMark> watchScene =
+            from opened in Scopes.Acquired(DocumentEvents.Since(doc))
+            from watched in opened.Stamped.PerTurn().Within(_ => arrived.Post(unit))
+            from styled in ViewportComparison.Watch(doc, view)
+            select opened;
+
         IO<PictureReading> read =
             from shown in view.Read.Map(static views => views.Head.IfNone(static () => new DarkroomView()))
             from stack in stacks.Read.Map(static read => read.Head.IfNone(EffectChain.Empty))
@@ -142,12 +148,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             from revision in revisions.ValueIO
             from picture in selected.Traverse(exposure => exposure.Read(revision, stack, shown.Held<PictureTool.Stops>().Map(_ => shown.Scope))).As()
             from sceneMark in shown.ViewportComparison.Match(
-                Some: _ => atomicIO(() => scene.Value.Map(static owned => owned.Value)).Bind(found => found.Map(IO.pure).IfNone(() =>
-                    Scopes.Replace(scene,
-                        from opened in Scopes.Acquired(DocumentEvents.Since(doc))
-                        from watched in opened.Stamped.PerTurn().Within(_ => arrived.Post(unit))
-                        from styled in ViewportComparison.Watch(doc, view)
-                        select opened).Scoped(Some(cache.Lifetime))).Map(Some)),
+                Some: _ => atomicIO(() => scene.Value.Map(static owned => owned.Value)).Bind(found =>
+                    found.Map(IO.pure).IfNone(() => Scopes.Replace(scene, watchScene).Scoped(Some(cache.Lifetime))).Map(Some)),
                 None: () => Scopes.Clear(scene).Map(static _ => Option<DocumentMark>.None))
             from stamp in sceneMark.Traverse(static mark => mark.Stamp).As()
             from tolerances in Tolerances.Read(doc)

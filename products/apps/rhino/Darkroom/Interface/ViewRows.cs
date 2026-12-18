@@ -16,7 +16,6 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
-using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
@@ -394,11 +393,6 @@ internal static class ViewRows {
             accepted);
     }
 
-    private static IO<Unit> ChooseViewportStyle(DarkroomState room)
-        => ViewportComparison.Read(room.Document).Bind(comparison =>
-            Chosen(room, "Views.ViewportStyle", comparison.Current, comparison.Current.Cons(comparison.Styles),
-                static choice => new Item<ViewportStyleChoice>(choice.Name), choice => comparison.Apply(room, choice)));
-
     internal static IO<Unit> Stand(DarkroomState room, QueuedRender entry)
         => IO.lift(() => ignore(Session.StartAsync(
             (from stored in KeptFrames.Metadata<CameraView>(entry.Id, 0, KeptSize.Picture, nameof(CameraView))
@@ -556,12 +550,15 @@ internal static class ViewRows {
         View time = Timeline(room, form.State, spans, linked, estimate, start, end);
         bool wide = layout.Axis == PhysicalAxis.Horizontal;
         View camera = new Plan(room) { Linked = linked, BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) } };
+        IO<Unit> chooseStyle = ViewportComparison.Read(room.Document).Bind(comparison =>
+            Chosen(room, "Views.ViewportStyle", comparison.Current, comparison.Current.Cons(comparison.Styles),
+                static choice => new Item<ViewportStyleChoice>(choice.Name), choice => comparison.Apply(room, choice)));
         View overview = new View.Flex(PhysicalAxis.Vertical, Rule,
             camera,
             time.Stretched(PhysicalAxis.Horizontal),
             Button(DarkroomWords.Write(LocalText.Culture, "Views.CompareStyles"), Some(ViewportComparison.Open(room))).Stretched(PhysicalAxis.Horizontal),
             new View.Flex(PhysicalAxis.Horizontal, [
-                Button(DarkroomWords.Write(LocalText.Culture, "Views.ViewportStyle"), Some(ChooseViewportStyle(room))).Stretched(PhysicalAxis.Horizontal),
+                Button(DarkroomWords.Write(LocalText.Culture, "Views.ViewportStyle"), Some(chooseStyle)).Stretched(PhysicalAxis.Horizontal),
                 .. Conversions.Present(room.View.ShowViewport && room.Picture.Frame.IsSome,
                     Button(DarkroomWords.Write(LocalText.Culture, "Views.ShowPicture"), Some(DarkroomState.Write(room.Document,
                         static view => view with { ShowViewport = false }))).Stretched(PhysicalAxis.Horizontal)).ToSeq(),

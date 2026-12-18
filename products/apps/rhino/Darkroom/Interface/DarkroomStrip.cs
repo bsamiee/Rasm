@@ -195,12 +195,12 @@ internal static class DarkroomStrip {
 
     private static View.Flex Surfaced<T>(StripLayout layout, Snapshot<DarkroomState> snapshot, CollectionView<T> collection,
         Seq<Command<DarkroomState>> left, Seq<Command<DarkroomState>> right, bool captions = false) where T : notnull {
-        float edge = StripLayout.End - StripLayout.Inset;
+        const float Edge = StripLayout.End - StripLayout.Inset;
         bool named = captions && layout.Available >= layout.Chosen + 4f * layout.Rest;
-        float width = named ? layout.Height * 1.45f : edge;
+        float width = named ? layout.Height * 1.45f : Edge;
         return new View.Flex(PhysicalAxis.Horizontal, left.IsEmpty
             ? Seq<View>(layout.Framed(collection, 0f))
-            : Seq<View>(End(left, edge, labels: false), layout.Framed(collection, edge + width + 2f * StripLayout.Inset), End(right, width, named))) {
+            : Seq<View>(End(left, Edge, labels: false), layout.Framed(collection, Edge + width + 2f * StripLayout.Inset), End(right, width, named))) {
             Style = new(s_surface) { Rules = s_film },
         };
 
@@ -243,7 +243,7 @@ internal static class DarkroomStrip {
         };
 
     private static Command<DarkroomState> Styles { get; } =
-        Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Strip.Styles"), ViewportComparison.Open) with {
+        Row.Run<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Strip.Styles"), static room => ViewportComparison.Open(room)) with {
             Icon = DarkroomPanes.IconFor("Picture"),
             Help = DarkroomWords.Write(LocalText.Culture, "Views.CompareStyles"),
         };
@@ -722,7 +722,7 @@ internal static class DarkroomStrip {
             float widened = share > rest ? share : 1f - share;
             float narrowed = bands.Count > 1 ? (1f - widened) / (bands.Count - 1f) : rest;
             Seq<float> widths = bands.Map(band => (filling, hover) switch {
-                ({ IsSome: true } chosen, _) => chosen == Some(band.Index) ? 1f : 0f,
+                ( { IsSome: true } chosen, _) => chosen == Some(band.Index) ? 1f : 0f,
                 (_, { IsSome: true } hot) => hot == Some(band.Index) ? float.Max(rest, widened) : narrowed,
                 _ => rest,
             });

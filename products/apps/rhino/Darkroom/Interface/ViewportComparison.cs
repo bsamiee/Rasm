@@ -2,7 +2,6 @@ using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Display.Styles;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.UI.Editing;

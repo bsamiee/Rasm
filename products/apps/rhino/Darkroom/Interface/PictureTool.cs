@@ -115,8 +115,10 @@ internal sealed record TestStrip(StripSource Source, int StepZoom = 0,
     internal int PageOf(DarkroomState room) => ComparisonPage.Clamped(Page, PageCount(room));
 
     internal TestStrip AtLook(DarkroomState room, Option<Guid> look)
-        => this with { Page = look.Bind(id => room.Looks.Stacks.Map((saved, index) => (saved.Id, Index: index))
-            .Find(item => item.Id == id).Map(static item => item.Index / ComparisonPage.Length)).IfNone(0) };
+        => this with {
+            Page = look.Bind(id => room.Looks.Stacks.Map((saved, index) => (saved.Id, Index: index))
+            .Find(item => item.Id == id).Map(static item => item.Index / ComparisonPage.Length)).IfNone(0)
+        };
 
     public Fin<TestStrip> Zoom(Scale scale, int shift) {
         TestStrip next = this with { StepZoom = StepZoom + shift };
