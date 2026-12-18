@@ -44,7 +44,7 @@ public static class GumballFrames {
     internal static rhino_gumball_frame Lowered(GumballFrame frame) => new() { plane = frame.Plane, scale_grip_distance = frame.ScaleGripDistance, scale_mode = frame.ScaleMode };
 
     private static Fin<GumballFrame> Read(GumballSource.Objects objects)
-        => (objects.Plane.IsNone && objects.Ids.Count == 1
+        => (objects.Plane.IsNone && objects.Ids.Count is 1
                 ? Optional(objects.Document.Objects.FindId(objects.Ids[0])).Bind(static held => held.AlignedGumballFrame)
                 : None)
             .Match<Fin<GumballFrame>>(Some: static aligned => aligned, None: () => ReadNative(objects));
