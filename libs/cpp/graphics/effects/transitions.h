@@ -85,20 +85,23 @@ typedef struct shader_displace_crossfade {
     uint32_t seed;
 } shader_displace_crossfade;
 
+typedef struct shader_transition_shutter {
+    simd_float2 interval;
+    float taper;
+    uint32_t taps;
+    uint32_t seed;
+} shader_transition_shutter;
+
 typedef struct shader_cross_zoom {
     simd_float2 center;
     float scale;
-    float blur;
-    uint32_t taps;
-    uint32_t seed;
+    shader_transition_shutter shutter;
 } shader_cross_zoom;
 
 typedef struct shader_whip_pan {
     float distance;
     float angle;
-    float blur;
-    uint32_t taps;
-    uint32_t seed;
+    shader_transition_shutter shutter;
 } shader_whip_pan;
 
 typedef struct shader_page_curl {
@@ -235,8 +238,9 @@ static_assert(sizeof(shader_linear_crossfade) == 4U && alignof(shader_linear_cro
 static_assert(sizeof(shader_map_wipe) == 128U && alignof(shader_map_wipe) == 16U);
 static_assert(sizeof(shader_container_morph) == 80U && alignof(shader_container_morph) == 16U);
 static_assert(sizeof(shader_displace_crossfade) == 24U && alignof(shader_displace_crossfade) == 4U);
-static_assert(sizeof(shader_cross_zoom) == 24U && alignof(shader_cross_zoom) == 8U);
-static_assert(sizeof(shader_whip_pan) == 20U && alignof(shader_whip_pan) == 4U);
+static_assert(sizeof(shader_transition_shutter) == 24U && alignof(shader_transition_shutter) == 8U);
+static_assert(sizeof(shader_cross_zoom) == 40U && alignof(shader_cross_zoom) == 8U);
+static_assert(sizeof(shader_whip_pan) == 32U && alignof(shader_whip_pan) == 8U);
 static_assert(sizeof(shader_page_curl) == 48U && alignof(shader_page_curl) == 16U);
 static_assert(sizeof(shader_tile_flip) == 128U && alignof(shader_tile_flip) == 16U);
 static_assert(sizeof(shader_panel_fold) == 16U && alignof(shader_panel_fold) == 4U);

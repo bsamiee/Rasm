@@ -141,12 +141,31 @@ public enum ImageTransition: Equatable, Sendable {
         }
     }
 
+    public struct Shutter: Equatable, Sendable {
+        public let interval: ClosedRange<Float>
+        public let taper: Float
+
+        /// Shutter opening and closing as fractions of the blur travel, relative to the current frame.
+        /// Taper ranges from a uniform exposure at zero to a triangular exposure at one.
+        public init(interval: ClosedRange<Float> = -0.5...0.5, taper: Float = 0) {
+            self.interval = (interval.upperBound - interval.lowerBound).isFinite ? interval : 0...0
+            self.taper = taper.isFinite ? min(max(0, taper), 1) : 0
+        }
+
+        fileprivate func along(_ travel: Double, taps: UInt32, seed: UInt32) -> TransitionShutter {
+            let start = Float(Double(interval.lowerBound) * travel)
+            let end = Float(Double(interval.upperBound) * travel)
+            let phase = (end - start).isFinite ? SIMD2(start, end) : .zero
+            return TransitionShutter(interval: phase, taper: taper, taps: taps, seed: seed)
+        }
+    }
+
     case linearCrossfade(highlightWeight: CGFloat = 0)
     case mapWipe(Map, softness: CGFloat = 0.04, edge: Edge? = nil, inverted: Bool = false)
     case containerMorph(from: CGRect, to: CGRect, fromRadius: CGFloat = 12, toRadius: CGFloat = 20, overlap: CGFloat = 0.65, shadow: Color = .clear, shadowFeather: CGFloat = 8)
     case displaceCrossfade(Displacement = .noise(), strength: CGFloat = 24, angle: Angle = .zero)
-    case crossZoom(center: UnitPoint = .center, strength: CGFloat = 0.65, blur: CGFloat = 1, taps: Int = 14, seed: UInt32 = 1)
-    case whipPan(angle: Angle = .zero, distance: CGFloat = 100, blur: CGFloat = 0.28, taps: Int = 16, seed: UInt32 = 1)
+    case crossZoom(center: UnitPoint = .center, strength: CGFloat = 0.65, blur: CGFloat = 1, taps: Int = 14, seed: UInt32 = 1, shutter: Shutter = .init())
+    case whipPan(angle: Angle = .zero, distance: CGFloat = 100, blur: CGFloat = 0.28, taps: Int = 16, seed: UInt32 = 1, shutter: Shutter = .init())
     case pageCurl(corner: Corner = .bottomTrailing, radius: CGFloat = 28, back: Color = .white.opacity(0.7), shadow: CGFloat = 0.35, shade: CGFloat = 0.56)
     case tileFlip(
         columns: Int = 8, rows: Int? = nil, axis: Angle = .zero, delay: Map = .direction(.degrees(35)), delayAmount: CGFloat = 0.35, perspective: CGFloat = 0.35, ground: Color = .clear,
@@ -330,23 +349,29 @@ public enum ImageTransition: Equatable, Sendable {
                     displacement: sampled ? .sampled : kind, reach: Float(shift), angle: Float(angle.radians), frequency: Float(frequency), blurRadius: Float(blur), seed: seed)
                 return Resolved(record, reach: SIMD2(repeating: Double(shift) * sqrt(2) * p) + SIMD2(repeating: Double(blur)) * (extent / min(extent.x, extent.y)), grid: grid)
             }()
-        case .crossZoom(let center, let strength, let blur, let count, let seed):
+        case .crossZoom(let center, let strength, let blur, let count, let seed, let shutter):
             {
                 let center = center.normalized
-                let magnitude = Double(max(0, strength))
                 let envelope = sin(.pi * p)
-                let zoom = 1 / (1 + magnitude * envelope)
-                let spread = max(0, Double(blur)) * envelope
-                let reach = (1 - zoom) * (1 + 0.5 * spread) * extent * SIMD2(Double(max(center.x, 1 - center.x)), Double(max(center.y, 1 - center.y)))
-                return Resolved(CrossZoom(center: center, scale: Float(zoom), blur: Float((1 - zoom) * spread), taps: taps(count), seed: seed), reach: reach)
+                let zoom = 1 / (1 + Double(positive(strength)) * envelope)
+                let exposure = shutter.along((1 - zoom) * Double(positive(blur)) * envelope, taps: taps(count), seed: seed)
+                let start = Float(zoom) - 1 + exposure.interval.x
+                let end = Float(zoom) - 1 + exposure.interval.y
+                let reach = Double(max(abs(start), abs(end))) * extent * SIMD2(Double(max(center.x, 1 - center.x)), Double(max(center.y, 1 - center.y)))
+                return Resolved(CrossZoom(center: center, scale: Float(zoom), shutter: exposure), reach: SIMD2(min(extent.x, reach.x), min(extent.y, reach.y)))
             }()
-        case .whipPan(let angle, let distance, let blur, let count, let seed):
+        case .whipPan(let angle, let distance, let blur, let count, let seed, let shutter):
             {
                 let velocity = 6 * p * (1 - p)
-                let distance = abs(Double(distance))
-                let blur = max(0, Double(blur))
-                let reach = distance * (p + velocity * blur / 2) * SIMD2(abs(cos(angle.radians)), abs(sin(angle.radians)))
-                return Resolved(WhipPan(distance: Float(distance), angle: Float(angle.radians), blur: Float(blur * velocity), taps: taps(count), seed: seed), reach: reach)
+                let distance = positive(abs(distance))
+                let radians = Float(angle.radians)
+                let rotation = radians.isFinite ? radians : 0
+                let exposure = shutter.along(Double(positive(blur)) * velocity, taps: taps(count), seed: seed)
+                let start = p + Double(exposure.interval.x)
+                let end = p + Double(exposure.interval.y)
+                let span = Double(distance) * max(abs(start), abs(end))
+                let reach = SIMD2(min(extent.x, span * abs(cos(Double(rotation)))), min(extent.y, span * abs(sin(Double(rotation)))))
+                return Resolved(WhipPan(distance: distance, angle: rotation, shutter: exposure), reach: reach)
             }()
         case .pageCurl(let corner, let radius, let back, let shadow, let shade):
             {
