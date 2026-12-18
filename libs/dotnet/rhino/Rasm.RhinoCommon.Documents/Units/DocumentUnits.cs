@@ -77,7 +77,7 @@ public sealed partial class DocumentUnits {
     public string Format(double length, bool appendUnit = true, Option<int> precision = default) {
         string text = Localization.FormatNumber(length, Length, Display, precision.IfNone(Precision), appendUnitSystemName: false);
         return appendUnit && Display is not DistanceDisplayMode.FeetInches && !LengthUnit.IsNone(Length)
-            ? string.Concat(text, " ", Length.DisplaySymbol)
+            ? $"{text} {Length.DisplaySymbol}"
             : text;
     }
 

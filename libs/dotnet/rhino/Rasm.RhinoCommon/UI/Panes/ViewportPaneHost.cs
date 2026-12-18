@@ -103,7 +103,7 @@ internal sealed class ViewportPaneHost(PaneHost docked, Option<RhinoDoc> doc, Op
 
     public IO<Unit> Listen(Func<HostSignal, IO<bool>> answer)
         => from kept in IO.lift(() => ignore(_answer = answer))
-           from registered in docked.Hosted.Listen(Rewritten)
+           from registered in docked.Hosted.Listen(signal => IO.lift(() => Session.Run(Rewritten(signal))))
            from pointed in Follow.Scoped(Some(_scope))
            from followed in RhinoAppearance.Changed.Within(_ => Appearance.Bind(appeared => Sent(new HostSignal.Appeared(appeared))).Map(unit)).Scoped(Some(_scope))
            from typed in when(OperatingSystem.IsWindows() && area.IsSome, HeldKeys.Pressed.Within(Pressed).Scoped(Some(_scope))).As()

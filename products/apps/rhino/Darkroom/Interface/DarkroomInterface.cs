@@ -273,7 +273,7 @@ public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPane
         Presentation = Interface.Panel.Presentation with { Name = nameof(Darkroom), Caption = nameof(Darkroom) },
     };
 
-    internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Toggle(run.Document, PanelState.Collapsed)));
+    internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Show(run.Document, expand: true).Map(unit)));
 
     internal static IO<Option<TAnswer>> Asked<TAnswer>(RhinoDoc doc, Question<TAnswer> question) where TAnswer : notnull => Interface.Show(doc).Bind(shown => shown.Session.Ask(question));
 }

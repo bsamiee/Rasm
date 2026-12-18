@@ -91,7 +91,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
         IO<Exposure> Open(Guid id, int moment, Option<DateTime> written,
             Func<DocumentMark, IO<Option<GradedFrame>>> frame, IO<Option<GradedFrame>> previous, Option<RenderSession> session = default, bool final = false)
             => Scopes.Replace(slot,
-                from mark in Scopes.Acquired(DocumentEvents.Since(doc))
+                from mark in DocumentEvents.Since(doc)
                 from current in Scopes.Acquired(frame(mark))
                 from prior in Scopes.Acquired(previous)
                 from revision in changed
