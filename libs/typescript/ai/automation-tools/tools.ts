@@ -11,7 +11,7 @@ import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
 import { omitDefault } from '@rasm/macos-automation/omit-default';
 import { Server } from '@rasm/mcp/server';
-import { Array, Context, Effect, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
+import { Array, Context, Effect, Match, Predicate, Record, Schema, SchemaGetter, SchemaTransformation, String, Struct } from 'effect';
 import { Tool } from 'effect/ai';
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -107,15 +107,14 @@ const Label = Schema.Union([Schema.String, Element.cases.control.fields.label.sc
 const ShownValue = Schema.Union([Element.Value, Element.AttributeValue]).pipe(
     Schema.decodeTo(
         Element.AttributeValue,
-        SchemaTransformation.transform({
-            decode: (given): typeof Element.AttributeValue.Type =>
-                Predicate.isBoolean(given)
-                    ? { _tag: 'bool', value: given }
-                    : Predicate.isNumber(given)
-                      ? { _tag: isInt(given) ? 'integer' : 'real', value: given }
-                      : Predicate.isString(given)
-                        ? { _tag: 'text', value: given }
-                        : given,
+        SchemaTransformation.transform<typeof Element.AttributeValue.Type, typeof Element.Value.Type | typeof Element.AttributeValue.Type>({
+            decode: Match.type<typeof Element.Value.Type | typeof Element.AttributeValue.Type>().pipe(
+                Match.withReturnType<typeof Element.AttributeValue.Type>(),
+                Match.when(Predicate.isBoolean, (value) => ({ _tag: 'bool', value })),
+                Match.when(Predicate.isNumber, (value) => (isInt(value) ? { _tag: 'integer', value } : { _tag: 'real', value })),
+                Match.when(Predicate.isString, (value) => ({ _tag: 'text', value })),
+                Match.orElse((value: typeof Element.AttributeValue.Type) => value),
+            ),
             encode: (value) => (value._tag === 'bool' || value._tag === 'integer' || value._tag === 'real' || value._tag === 'text' ? value.value : value),
         }),
     ),

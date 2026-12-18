@@ -3,7 +3,7 @@ import { Instance } from '@rasm/macos-automation/application/instance';
 import { AutomationClient } from '@rasm/macos-automation/client.node';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { Server } from '@rasm/mcp/server';
-import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Option, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, Context, DateTime, Effect, HashMap, HashSet, Layer, Match, Option, Record, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { InterfaceIndex } from '#/handle/interface-index';
 import { Target } from '#/target';
 
@@ -80,7 +80,12 @@ const Notices = {
                     ? Event.InstanceEvent.fields.change.matchOrElse(
                           change,
                           {
-                              opened: ({ container, kind }) => DIALOG(kind) ? Option.some(notify({ key: `${instance}/${container}` })) : WINDOWED(kind) && !stated(container, sequence) ? Option.some(notify()) : Option.none(),
+                              opened: ({ container, kind }) =>
+                                  Match.value(kind).pipe(
+                                      Match.when(DIALOG, () => notify({ key: `${instance}/${container}` })),
+                                      Match.when((kind) => WINDOWED(kind) && !stated(container, sequence), () => notify()),
+                                      Match.option,
+                                  ),
                               closed: (closing) => {
                                   const drives = ({ holds }: Target) =>
                                       holds.some((each) =>
