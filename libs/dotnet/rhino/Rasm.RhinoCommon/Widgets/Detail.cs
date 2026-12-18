@@ -11,6 +11,7 @@ using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
 using Rhino.Display;
+using Rhino.Geometry.Intersect;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -127,17 +128,73 @@ public sealed class DetailProjection {
         return new Point2d(delta.X, -delta.Y);
     }
 
-    public static Option<DetailProjection> Fit(RhinoViewport viewport, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom, Point3d calibration) {
-        double dpi = viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
-        Transform screen = viewport.GetTransform(Rhino.DocObjects.CoordinateSystem.World, Rhino.DocObjects.CoordinateSystem.Screen);
-        Point2d center = new(screen * focus);
-        Seq<Point2d> points = subject.Map(point => new Point2d(screen * point)).Strict();
-        return center.IsValid && !points.IsEmpty && points.ForAll(static point => point.IsValid) && radius is > 0d and < double.PositiveInfinity
-            && zoom.T0 > 0d && zoom.T1 >= zoom.T0 && double.IsFinite(zoom.T1)
-            && ((viewport.GetWorldToScreenScale(calibration, out double pixels) && pixels > 0d)
-                || (viewport.GetWorldToScreenScale(focus, out pixels) && pixels > 0d))
-            ? Some(new DetailProjection(screen, focus, center, dpi, double.Clamp(radius * dpi / points.Max(point => point.DistanceTo(center)), zoom.T0, zoom.T1), pixels))
+    public static Option<DetailProjection> At(RhinoViewport viewport, Point3d focus, double zoom, Option<Point3d> calibration = default)
+        => zoom is > 0d and < double.PositiveInfinity
+            ? Screen(viewport, focus, calibration).Map(held => new DetailProjection(held.Matrix, focus, held.Center, held.Dpi, zoom, held.Pixels))
             : None;
+
+    public static Option<DetailProjection> Fit(RhinoViewport viewport, Point3d focus, Seq<Point3d> subject, double radius, Interval zoom,
+        Option<Point3d> calibration = default, Option<Curve> clip = default)
+        => zoom is { T0: > 0d, T1: < double.PositiveInfinity } && zoom.T0 <= zoom.T1
+            ? Screen(viewport, focus, calibration).Bind(held =>
+                subject.ForAll(point => InFront(viewport, point))
+                    ? Fitted(subject.Map(point => new Point2d(held.Matrix * point)).Map(point => new Vector2d(point.X - held.Center.X, held.Center.Y - point.Y)),
+                        radius * held.Dpi, clip).Map(scale => new DetailProjection(held.Matrix, focus, held.Center, held.Dpi, double.Clamp(scale, zoom.T0, zoom.T1),
+                        held.Pixels))
+                    : None)
+            : None;
+
+    public static Option<(Func<Point2d, Point2d> Project, double Scale)> Fit(Seq<Point2d> subject, double radius, Option<Point2d> focus = default, Option<Curve> clip = default) {
+        Seq<Point2d> points = subject.Strict();
+        return !points.IsEmpty && points.ForAll(static point => point.IsValid) && focus.ForAll(static point => point.IsValid) ? Placed() : None;
+
+        Option<(Func<Point2d, Point2d> Project, double Scale)> Placed() {
+            Point2d center = focus.IfNone(() => new(
+                double.Lerp(points.Min(static point => point.X), points.Max(static point => point.X), 0.5d),
+                double.Lerp(points.Min(static point => point.Y), points.Max(static point => point.Y), 0.5d)));
+            return Fitted(points.Map(point => point - center), radius, clip).Filter(double.IsFinite)
+                .Map<(Func<Point2d, Point2d> Project, double Scale)>(scale => (point => new((point - center) * scale), scale));
+        }
+    }
+
+    private static Option<(Transform Matrix, Point2d Center, double Dpi, double Pixels)> Screen(RhinoViewport viewport, Point3d focus, Option<Point3d> calibration) {
+        double dpi = viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d;
+        Transform matrix = viewport.GetTransform(Rhino.DocObjects.CoordinateSystem.World, Rhino.DocObjects.CoordinateSystem.Screen);
+        Point2d center = new(matrix * focus);
+        return viewport is { IsValidCamera: true, IsValidFrustum: true } && matrix is { IsIdentity: false, IsValid: true } && center.IsValid
+            && dpi is > 0d and < double.PositiveInfinity && InFront(viewport, focus)
+            ? (calibration.Bind(point => Scale(viewport, point)) || Scale(viewport, focus)).Map(pixels => (matrix, center, dpi, pixels))
+            : None;
+    }
+
+    private static Option<double> Scale(RhinoViewport viewport, Point3d point)
+        => InFront(viewport, point) && viewport.GetWorldToScreenScale(point, out double pixels) && pixels is > 0d and < double.PositiveInfinity
+            ? Some(pixels)
+            : None;
+
+    private static bool InFront(RhinoViewport viewport, Point3d point)
+        => point.IsValid && (!viewport.IsPerspectiveProjection || (point - viewport.CameraLocation) * viewport.CameraDirection > 0d);
+
+    internal static bool ValidClip(Curve clip)
+        => clip is { IsValid: true, IsClosed: true } && clip.IsInPlane(Plane.WorldXY)
+            && clip.GetBoundingBox(accurate: true) is { Min: { X: >= 0d, Y: >= 0d }, Max: { X: <= 1d, Y: <= 1d } };
+
+    private static Option<double> Fitted(Seq<Vector2d> subject, double radius, Option<Curve> clip) {
+        Seq<Vector2d> points = subject.Strict();
+        Point3d center = new(UnitPoint.Center.Vector.X, UnitPoint.Center.Vector.Y, 0d);
+        return !points.IsEmpty && points.ForAll(static point => point.IsValid) && radius is > 0d and < double.PositiveInfinity
+            && clip.ForAll(curve => ValidClip(curve) && curve.Contains(center, Plane.WorldXY, Rhino.RhinoMath.ZeroTolerance) is PointContainment.Inside)
+            ? Some(points.Filter(static point => point.Length > 0d)
+                .Map(point => clip.Map(curve => 2d * radius * BoundaryDistance(curve, center, point)).IfNone(radius) / point.Length)
+                .Min(double.PositiveInfinity)).Filter(static scale => scale > 0d)
+            : None;
+    }
+
+    private static double BoundaryDistance(Curve curve, Point3d center, Vector2d point) {
+        Vector3d ray = new Vector3d(point.X, -point.Y, 0d) / point.Length;
+        using CurveIntersections? crossings = Intersection.CurveLine(curve, new Line(center, ray), Rhino.RhinoMath.ZeroTolerance, Rhino.RhinoMath.ZeroTolerance);
+        return crossings is null ? 0d : crossings.SelectMany(static crossing => crossing.IsOverlap ? Seq(crossing.PointA, crossing.PointA2) : [crossing.PointA])
+            .Select(at => (at - center) * ray).Where(static distance => distance > 0d).DefaultIfEmpty(0d).Min();
     }
 }
 
@@ -152,7 +209,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
 
     public Seq<Point2d> KeepClear { get; init; }
 
-    public Option<SKPath> Clip { get; init; }
+    public Option<Curve> Clip { get; init; }
     public Option<Primitive.Inset.Model> Model { get; init; }
 
     // --- [DRAWING]
@@ -161,6 +218,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
         => from view in Optional(viewport.ParentView).ToFin(Fault.Of(RhinoReason.Missing, viewport.Id))
            let dpi = view.DisplayPipeline.DpiScale
            from valid in Fault.Unless(Radius is > 0d and < double.PositiveInfinity && CaptionGap is >= 0d and < double.PositiveInfinity
+               && (Clip || Model.Bind(static model => model.Clip)).ForAll(DetailProjection.ValidClip)
                && (!Sites.IsEmpty || PreferredDirection.Exists(static direction => direction.IsValid && direction.Length > 0d)),
                RhinoReason.OutOfRange, (Radius, CaptionGap, Sites.Count))
            let format = RhinoQuantities.Of(view.Document, Viewports.SpaceIn(viewport), coordinates: true)
@@ -176,7 +234,7 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
            from ground in read(RhinoTheme.ViewportBackground)
            let sheet = new Sheet(Radius, theme, Face, binding => RhinoTheme.Resolved(binding, read, ground, 0d), written)
            from drawn in sheet.Drawn(Paper, Marks.Bind(mark => mark.Drafted(Radius)), Model.IsNone)
-           from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, new SKSize((float)(2d * Radius), (float)(2d * Radius)), Some((float)dpi), Clip).RunSafe()
+           from pixels in ModelStyles.Picture(theme, theme.Host.Shaping, drawn, new SKSize((float)(2d * Radius), (float)(2d * Radius)), Some((float)dpi)).RunSafe()
            select (new Widget(Framed(pixels, site, viewport, dpi)) + caption.At(site)).In(viewport);
 
     private WidgetPart Framed(Display.Conduits.DisplayImage.Pixels pixels, Vector2d shift, RhinoViewport viewport, double dpi) {
@@ -185,11 +243,11 @@ public sealed record Detail(Point3d Source, double Radius, Readout Title, params
             Some: model => {
                 Vector2d delta = viewport.WorldToClient(Source) - viewport.WorldToClient(model.Center.Value(ScalarScope.Still));
                 Vector2d offset = shift + new Vector2d(delta.X / dpi, -delta.Y / dpi);
-                return new WidgetPart(model with { Places = [new LabelPlace(offset)], Annotations = Some(pixels) }) { Style = glass };
+                return new WidgetPart(model with { Places = [new LabelPlace(offset)], Annotations = Some(pixels), Clip = Clip || model.Clip }) { Style = glass };
             },
-            None: () => Clip.IsSome
-                ? new WidgetPart(new Primitive.Image(pixels, new Point3d(shift.X, shift.Y, 0d), 2d * Radius, 2d * Radius)) { Style = glass, Frame = new PartFrame.Facing(Source) }
-                : new WidgetPart(new Primitive.Inset.Pixels(Source, 1d, Radius, pixels, UnitPoint.Center) { Places = [new LabelPlace(shift)] }) { Style = glass });
+            None: () => new WidgetPart(new Primitive.Inset.Pixels(Source, 1d, Radius, pixels, UnitPoint.Center) {
+                Places = [new LabelPlace(shift)], Clip = Clip,
+            }) { Style = glass });
     }
 
     private sealed record Caption(double HalfWidth, double Depth, Func<Vector2d, Widget> At);
