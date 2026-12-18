@@ -22,5 +22,5 @@ const globals = ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', '
 globals.forEach((name) => {
     Reflect.deleteProperty(globalThis, name);
 });
-const script = Effect.runSync(shell.read(source, { dialect }).pipe(Effect.provideService(FileSystem.FileSystem, FileSystem.makeNoop({}))));
+const script = Effect.runSync(shell.read(source, { dialect }));
 stdout.write(Formatter.formatJson({ reached: [...reached], left: globals.filter((name) => name in globalThis), syntax: script.tree.syntax }));

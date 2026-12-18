@@ -56,7 +56,7 @@ class Usage extends Schema.Class<Usage, { readonly brand: unique symbol }>('@ras
 
     flag(spelling: string): Option.Option<Flag> {
         const { spellings } = index(this);
-        const abbreviates = Option.contains(this.abbreviates, true) && spelling.startsWith('--');
+        const abbreviates = Option.contains(this.abbreviates, true) && spelling.startsWith('--') && spelling.length > 2;
         return Trie.get(spellings, spelling).pipe(Option.orElse(() => (abbreviates ? pipe(Trie.valuesWithPrefix(spellings, spelling), Array.dedupe, Option.liftPredicate(Predicate.isTupleOf(1)), Option.map(Array.headNonEmpty)) : Option.none())));
     }
 

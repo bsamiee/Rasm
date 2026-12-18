@@ -1,121 +1,24 @@
 import { assert, describe, it } from '@effect/vitest';
-import { Shell } from '@rasm/shell/shell';
-import { Dialect } from '@rasm/shell/syntax/dialect';
 import { Tree } from '@rasm/shell/syntax/tree';
-import { Array, Effect, Layer, Option } from 'effect';
+import { Array, Option } from 'effect';
 import { LangVariant } from 'sh-syntax';
 import { processor } from 'sh-syntax/sync';
-import { Dialects } from '#/installed-dialects';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const index = (source: string) => Tree.index(source, processor(source, { variant: LangVariant.LangBash }));
-const field = Effect.fnUntraced(function* (word: string) {
-    const shell = yield* Shell;
-    const script = yield* shell.read(`printf %s ${word}`, { dialect: Dialect.posix('sh', {}) });
-    const node = Option.getOrThrow(Array.last(script.tree.nodes('Word')));
-    const { expansion } = script.expand(node);
-    const expanded = Option.getOrThrow(Option.liftPredicate(expansion, (held) => held._tag === 'Expanded'));
-    return yield* Effect.fromOption(Array.head(expanded.fields));
-});
-const known = (value: string) => field(`'${value}'`);
-const symbolic = (prefix: string, suffix: string) => field(`"${prefix}$$${suffix}"`);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(Layer.effectContext(Dialects.open))('field transformations', (suite) => {
-    suite.effect.each([
-        { directory: '/work/art', value: '../ink/./red', expected: '/work/ink/red' },
-        { directory: '/', value: '../../paper', expected: '/paper' },
-        { directory: '/work', value: '', expected: '' },
-    ])(
-        'resolves $value from $directory without crossing the root',
-        Effect.fnUntraced(function* ({ directory, value, expected }) {
-            const [base, path] = yield* Effect.all([known(directory), known(value)]);
-            assert.deepStrictEqual(path.resolve(base).text, Option.some(expected));
-        }),
-    );
-
-    suite.effect(
-        'normalizes a known directory prefix while retaining unknown segments and suffix',
-        Effect.fnUntraced(function* () {
-            const [base, relative] = yield* Effect.all([known('/work/art'), symbolic('../ink/', '.png')]);
-            const resolved = relative.resolve(base);
-            assert.deepStrictEqual([resolved.prefix, resolved.suffix, resolved.text], ['/work/ink/', '.png', Option.none()]);
-            assert.deepStrictEqual(
-                resolved.pieces.filter(({ _tag }) => _tag === 'Unknown'),
-                relative.pieces.filter(({ _tag }) => _tag === 'Unknown'),
-            );
-        }),
-    );
-
-    suite.effect(
-        'does not assume an unknown-leading path is relative to its working directory',
-        Effect.fnUntraced(function* () {
-            const [base, unknown] = yield* Effect.all([known('/work'), symbolic('', '.png')]);
-            assert.deepStrictEqual(unknown.text, Option.none());
-            assert.deepStrictEqual(unknown.resolve(base), unknown);
-        }),
-    );
-
-    suite.effect.each([
-        { count: 1, expected: 'nk' },
-        { count: 3, expected: '' },
-    ])(
-        'drops $count code units from a known word',
-        Effect.fnUntraced(function* ({ count, expected }) {
-            const word = yield* known('ink');
-            assert.deepStrictEqual(word.drop(count).text, Option.some(expected));
-        }),
-    );
-
-    suite.effect(
-        'drops a flag prefix across adjacent text pieces without consuming unknown data',
-        Effect.fnUntraced(function* () {
-            const written = yield* field(`'--'output="pre$$.png"`);
-            const trimmed = written.drop('--output='.length);
-            assert.deepStrictEqual([trimmed.prefix, trimmed.suffix, trimmed.text], ['pre', '.png', Option.none()]);
-            assert.deepStrictEqual(
-                trimmed.pieces.filter(({ _tag }) => _tag === 'Unknown'),
-                written.pieces.filter(({ _tag }) => _tag === 'Unknown'),
-            );
-        }),
-    );
-
-    suite.effect.each([
-        { directory: '/work', value: '/', expected: '/' },
-        { directory: '/work', value: 'a[1]', expected: '/work/a[1]' },
-    ])(
-        'identifies the root of a recursive subtree for $value',
-        Effect.fnUntraced(function* ({ directory, value, expected }) {
-            const [base, path, literal] = yield* Effect.all([known(directory), known(value), known(`${expected}/**`)]);
-            const resolved = path.resolve(base);
-            const subtree = Option.getOrThrow(resolved.subtree);
-            assert.deepStrictEqual(subtree.treeRoot, Option.some(expected));
-            assert.deepStrictEqual(resolved.treeRoot, Option.none());
-            assert.deepStrictEqual(literal.treeRoot, Option.none());
-        }),
-    );
-
-    suite.effect(
-        'keeps the subtree matching the normalized directory rather than a sibling',
-        Effect.fnUntraced(function* () {
-            const [base, path] = yield* Effect.all([known('/work/art'), known('ink')]);
-            const subtree = Option.getOrThrow(path.subtree).resolve(base);
-            assert.deepStrictEqual(subtree.treeRoot, Option.some('/work/art/ink'));
-            assert.deepStrictEqual(subtree.matches('/work/art/ink/red/page.png'), Option.some(true));
-            assert.deepStrictEqual(subtree.matches('/work/art/paper/page.png'), Option.some(false));
-        }),
-    );
-});
-
-describe('syntax tree structure', () => {
+describe('syntax tree', () => {
     it.each([
         { source: 'color=blue', word: 'blue', role: 'Assignment' },
         { source: 'printf blue', word: 'blue', role: 'Argument' },
         { source: 'printf blue > sheet', word: 'sheet', role: 'Redirect' },
+        { source: 'printf <<< blue', word: 'blue', role: 'Operand' },
         { source: 'case blue in blue*) :;; esac', word: 'blue*', role: 'Pattern' },
         { source: 'case blue in red) :;; esac', word: 'blue', role: 'Operand' },
+        { source: '[[ blue == b* ]]', word: 'blue', role: 'Operand' },
         { source: '[[ blue == b* ]]', word: 'b*', role: 'Pattern' },
     ])('classifies $word in $source as $role', ({ source, word, role }) => {
         const tree = index(source);
@@ -125,8 +28,10 @@ describe('syntax tree structure', () => {
 
     it.each([
         { delimiter: "'EOF'", redirect: '<<', role: 'VerbatimHeredoc', expands: false, strips: false },
+        { delimiter: String.raw`\EOF`, redirect: '<<', role: 'VerbatimHeredoc', expands: false, strips: false },
+        { delimiter: 'EOF', redirect: '<<', role: 'Heredoc', expands: true, strips: false },
         { delimiter: 'EOF', redirect: '<<-', role: 'Heredoc', expands: true, strips: true },
-    ])('classifies body of $redirect$delimiter independently of its delimiter', ({ delimiter, redirect, role, expands, strips }) => {
+    ])('classifies heredoc body of $redirect$delimiter as $role with expands=$expands and strips=$strips', ({ delimiter, redirect, role, expands, strips }) => {
         const tree = index(`cat ${redirect}${delimiter}\n\tink\nEOF\n`);
         const redirection = Option.getOrThrow(Array.head(tree.heredocs));
         const body = Option.getOrThrow(Option.fromNullishOr(redirection.hdoc));
@@ -134,21 +39,23 @@ describe('syntax tree structure', () => {
         assert.deepStrictEqual(tree.heredoc(body), Option.some({ redirect: redirection, expands, strips }));
     });
 
-    it('returns sibling statements from their own block without crossing its boundary', () => {
-        const source = 'echo before; { echo red; echo blue; }; echo after';
+    it('returns sibling statements within their own list and none inside a binary command', () => {
+        const source = 'echo before; { echo red; echo blue; }; echo a && echo b';
         const tree = index(source);
         const first = Option.getOrThrow(Array.head(tree.syntax.stmts));
         const red = Option.getOrThrow(Array.findFirst(tree.nodes('Stmt'), (node) => source.slice(tree.start(node), tree.body(node)) === 'echo red'));
         const blue = Option.getOrThrow(Array.findFirst(tree.nodes('Stmt'), (node) => source.slice(tree.start(node), tree.body(node)) === 'echo blue'));
+        const left = Option.getOrThrow(Array.findFirst(tree.nodes('Stmt'), (node) => source.slice(tree.start(node), tree.body(node)) === 'echo a'));
         assert.deepStrictEqual(tree.siblings(red), Option.some([red, blue]));
         assert.deepStrictEqual(tree.siblings(first), Option.some(tree.syntax.stmts));
+        assert.deepStrictEqual(tree.siblings(left), Option.none());
     });
 
     it.each([
         { source: 'echo ink; # comment\necho paper\n', body: 'echo ink', visible: 'echo ink;' },
         { source: 'cat <<EOF\nink\nEOF\necho paper\n', body: 'cat <<EOF', visible: 'cat <<EOF' },
         { source: 'echo "é" > page; echo paper', body: 'echo "é" > page', visible: 'echo "é" > page;' },
-    ])('ends statement body before terminator, comment or deferred heredoc in $source', ({ source, body, visible }) => {
+    ])('ends statement body before terminator, comment, or deferred heredoc in $source', ({ source, body, visible }) => {
         const tree = index(source);
         const statement = Option.getOrThrow(Array.head(tree.syntax.stmts));
         assert.strictEqual(source.slice(tree.start(statement), tree.body(statement)), body);

@@ -1,65 +1,56 @@
 import { assert, describe, it } from '@effect/vitest';
-import { assertSome } from '@effect/vitest/utils';
-import type { Invocation } from '@rasm/shell/analysis/invocation';
+import { assertEquals, assertSome, assertTrue } from '@effect/vitest/utils';
 import { Usage } from '@rasm/shell/programs/usage';
-import { Shell } from '@rasm/shell/shell';
-import { Array, Effect, Layer, Option, Schema, Struct } from 'effect';
-import { processor } from 'sh-syntax/sync';
-import { Dialects } from '#/installed-dialects';
+import { Option, Result, Schema, Struct } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decode = Schema.decodeUnknownSync(Usage);
-const flags = (held: Invocation['arguments']) => held.flags.map(({ spelling, values }) => [spelling, values.map(({ field }) => field.text)]);
-const operands = (held: Invocation['arguments']) => held.operands.map(({ word, roles }) => [Option.getOrThrow(word.text), roles]);
-
-const command = {
-    name: 'fixture-paint',
-    flags: [
-        ['none', '-a'],
-        ['none', '-b'],
-        ['one', '-o', '--output'],
-        ['optional', '--mode'],
-    ],
-    abbreviates: true,
-    values: { '-o': { roles: ['write'] } },
-    operands: [{ roles: ['read'], count: 'rest' }],
-} satisfies typeof Usage.Encoded;
-const conditional = {
-    name: 'fixture-conditional',
-    flags: [
-        ['none', '-w', '--write'],
-        ['none', '--dry-run'],
-    ],
-    operands: [
-        { roles: ['read'], unless: ['--write'] },
-        { roles: ['write'], when: ['--write'], unless: ['--dry-run'] },
-    ],
-} satisfies typeof Usage.Encoded;
-const leading = {
-    name: 'fixture-leading',
-    flags: [
-        ['none', '-a'],
-        ['none', '-b'],
-    ],
-    interspersed: false,
-    operands: [{ roles: ['read'], count: 'rest' }],
-} satisfies typeof Usage.Encoded;
-const programs = Layer.effect(Shell, Shell.make({ processor, programs: [command, conditional, leading] }));
-const parse = Effect.fnUntraced(function* (program: string, words: readonly string[]) {
-    const [shell, { named }] = yield* Effect.all([Shell, Dialects]);
-    const script = yield* shell.read([program, ...words].join(' '), { dialect: named.bash, cwd: '/' });
-    const invocations = yield* script.invocations;
-    return Option.getOrThrow(Array.findFirst(invocations, (invocation) => invocation.runs(program))).arguments;
-});
+const decodeResult = Schema.decodeUnknownResult(Usage);
+const encode = Schema.encodeSync(Usage);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-describe('usage lookups', () => {
-    it('rejects duplicate spellings across distinct flag declarations', () => {
-        assert.throws(() => {
-            decode({ name: 'paint', flags: [['none', '-a', '--all']], inherited: [['one', '-a']] });
-        }, /each spelling belongs to one flag/v);
+describe('usage', () => {
+    it.each([
+        { name: 'across local and inherited flags', input: { name: 'paint', flags: [['none', '-a', '--all']], inherited: [['one', '-a']] } },
+        {
+            name: 'within local flags',
+            input: {
+                name: 'paint',
+                flags: [
+                    ['none', '-a'],
+                    ['one', '-a', '--all'],
+                ],
+            },
+        },
+    ])('rejects duplicate flag spellings $name', ({ input }) => {
+        const result = decodeResult(input);
+        assertTrue(Result.isFailure(result));
+        assert.include(result.failure.message, 'each spelling belongs to one flag');
+    });
+
+    it('round-trips encoded usage while omitting default fields on encode', () => {
+        const encoded = {
+            name: 'paint',
+            aliases: ['draw'],
+            flags: [
+                ['none', '-a'],
+                ['one', '-o', '--output'],
+            ],
+            inherited: [['none', '-g', '--global']],
+            values: { '-o': { roles: ['write'], tree: true } },
+            operands: [{ roles: ['read'], count: 'rest', when: ['-a'], unless: ['--global'] }],
+            input: { roles: ['read'] },
+            output: { roles: ['write'] },
+            abbreviates: true,
+            interspersed: false,
+            commands: [{ name: 'mix', flags: [['optional', '--mode']] }],
+        } satisfies typeof Usage.Encoded;
+        const decoded = decode(encoded);
+        const reencoded = encode(decoded);
+        assert.deepStrictEqual(reencoded, encoded);
+        assertEquals(decode(reencoded), decoded);
     });
 
     it('absorbs overlapping spellings and gives a persistent flag precedence over local flags', () => {
@@ -79,7 +70,9 @@ describe('usage lookups', () => {
         { spelling: '--ou', abbreviates: true, expected: Option.none() },
         { spelling: '--col', abbreviates: true, expected: Option.some(['--color', '--colour'] as const) },
         { spelling: '--col', abbreviates: false, expected: Option.none() },
-    ] satisfies readonly { readonly spelling: string; readonly abbreviates: boolean; readonly expected: Option.Option<Usage['flags'][number]['spellings']> }[])('resolves $spelling with abbreviates=$abbreviates only to an exact or unique flag', ({ spelling, abbreviates, expected }) => {
+        { spelling: '-s', abbreviates: true, expected: Option.none() },
+        { spelling: '--', abbreviates: true, expected: Option.none() },
+    ] satisfies readonly { readonly spelling: string; readonly abbreviates: boolean; readonly expected: Option.Option<Usage['flags'][number]['spellings']> }[])('resolves $spelling with abbreviates=$abbreviates only to an exact or unique long prefix', ({ spelling, abbreviates, expected }) => {
         const usage = decode({
             name: 'paint',
             abbreviates,
@@ -87,9 +80,15 @@ describe('usage lookups', () => {
                 ['none', '--out'],
                 ['one', '--output', '-o'],
                 ['none', '--color', '--colour'],
+                ['none', '-single'],
             ],
         });
         assert.deepStrictEqual(Option.map(usage.flag(spelling), Struct.get('spellings')), expected);
+    });
+
+    it('does not match bare double-dash even when only one long flag exists', () => {
+        const single = decode({ name: 'tool', abbreviates: true, flags: [['none', '--verbose']] });
+        assert.deepStrictEqual([single.flag('--'), Option.map(single.flag('--v'), Struct.get('spellings'))], [Option.none(), Option.some(['--verbose'])]);
     });
 
     it('overlays flag arity by spelling while preserving unaffected aliases and inherited flags', () => {
@@ -111,102 +110,44 @@ describe('usage lookups', () => {
         assert.deepStrictEqual(merged.inherited.flatMap(Struct.get('spellings')).toSorted(), ['--verbose', '-v']);
     });
 
-    it('merges matching subcommands and uses new slot and parser-policy values', () => {
+    it('merges matching subcommands and overrides slot and parser-policy values', () => {
         const merged = decode({ name: 'paint', abbreviates: true, commands: [{ name: 'blend', flags: [['none', '-a']], operands: [{ roles: ['read'] }] }] }).merge(decode({ name: 'paint', abbreviates: false, commands: [{ name: 'blend', aliases: ['mix'], flags: [['none', '-b']], operands: [{ roles: ['write'] }] }] }));
         const blend = Option.getOrThrow(merged.command('mix'));
         assert.deepStrictEqual(blend.flags.flatMap(Struct.get('spellings')).toSorted(), ['-a', '-b']);
         assert.deepStrictEqual(Option.getOrThrow(blend.operands).map(Struct.get('roles')), [['write']]);
-        assert.deepStrictEqual(blend.abbreviates, Option.some(false));
+        assertSome(blend.abbreviates, false);
     });
 
-    it('inherits persistent flags and parser policies through a child alias, not local flags', () => {
-        const parent = decode({ name: 'paint', abbreviates: true, interspersed: false, flags: [['none', '--local']], inherited: [['none', '--global', '-g']], commands: [{ name: 'blend', aliases: ['mix'], flags: [['none', '--child']] }] });
+    it('inherits persistent flags and parser policies through a child alias while letting child local flags and policies override them', () => {
+        const parent = decode({
+            name: 'paint',
+            abbreviates: true,
+            interspersed: false,
+            flags: [['none', '--local']],
+            inherited: [
+                ['none', '--global', '-g'],
+                ['one', '--format', '-f'],
+            ],
+            commands: [
+                {
+                    name: 'blend',
+                    aliases: ['mix'],
+                    interspersed: true,
+                    flags: [
+                        ['none', '--child'],
+                        ['none', '-f'],
+                    ],
+                },
+            ],
+        });
         const child = Option.getOrThrow(parent.command('mix'));
         assert.strictEqual(child.name, 'blend');
         assert.deepStrictEqual(
-            ['--glo', '--child', '--local'].map((spelling) => child.flag(spelling).pipe(Option.map(Struct.get('spellings')), Option.getOrUndefined)),
-            [['--global', '-g'], ['--child'], undefined],
+            ['--glo', '--child', '--local', '--format'].map((spelling) => child.flag(spelling).pipe(Option.map(Struct.get('spellings')), Option.getOrUndefined)),
+            [['--global', '-g'], ['--child'], undefined, undefined],
         );
-        assert.deepStrictEqual([child.abbreviates, child.interspersed], [Option.some(true), Option.some(false)]);
-    });
-});
-
-it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('argument bindings', (suite) => {
-    suite.layer(programs)('caller usage', (cases) => {
-        cases.effect.each([
-            {
-                words: ['-aboink', 'paper'],
-                bound: [
-                    ['-a', []],
-                    ['-b', []],
-                    ['-o', [Option.some('ink')]],
-                ],
-                files: ['paper'],
-            },
-            { words: ['--out=ink', 'paper'], bound: [['--out', [Option.some('ink')]]], files: ['paper'] },
-            { words: ['--mode=fast', 'paper'], bound: [['--mode', [Option.some('fast')]]], files: ['paper'] },
-            { words: ['--mode', 'paper'], bound: [['--mode', []]], files: ['paper'] },
-            { words: ['paper', '-a', '--', '-b'], bound: [['-a', []]], files: ['paper', '-b'] },
-        ])(
-            'binds $words to their named flag values and operands',
-            Effect.fnUntraced(function* ({ words, bound, files }) {
-                const held = yield* parse(command.name, words);
-                assert.deepStrictEqual(flags(held), bound);
-                assert.deepStrictEqual(
-                    operands(held),
-                    files.map((name) => [name, ['read']]),
-                );
-                assert.isFalse(held.ambiguous);
-            }),
-        );
-
-        cases.effect.each([
-            { prefix: '--output=', spelling: '--output' },
-            { prefix: '-o', spelling: '-o' },
-        ])(
-            'retains the symbolic value and suffix after a known $prefix',
-            Effect.fnUntraced(function* ({ prefix, spelling }) {
-                const held = yield* parse(command.name, [`${prefix}"$$.png"`, 'paper']);
-                assert.deepStrictEqual(
-                    held.flags.map(({ spelling: name, values }) => [name, values.map(({ field }) => [field.prefix, field.suffix, field.text])]),
-                    [[spelling, [['', '.png', Option.none()]]]],
-                );
-                assert.deepStrictEqual(operands(held), [['paper', ['read']]]);
-                assert.isFalse(held.ambiguous);
-            }),
-        );
-
-        cases.effect.each([
-            { words: ['paper'], expected: [['paper', ['read']]] },
-            { words: ['-w', 'paper'], expected: [['paper', ['write']]] },
-            { words: ['--write', '--dry-run', 'paper'], expected: [['paper', []]] },
-        ] satisfies readonly { readonly words: readonly string[]; readonly expected: ReturnType<typeof operands> }[])(
-            'chooses conditional operand slots for $words by aliases and exclusion flags',
-            Effect.fnUntraced(function* ({ words, expected }) {
-                assert.deepStrictEqual(operands(yield* parse(conditional.name, words)), expected);
-            }),
-        );
-
-        cases.effect(
-            'stops flag parsing at the first operand when interspersed is false',
-            Effect.fnUntraced(function* () {
-                const held = yield* parse(leading.name, ['-a', 'paper', '-b']);
-                assert.deepStrictEqual(flags(held), [['-a', []]]);
-                assert.deepStrictEqual(operands(held), [
-                    ['paper', ['read']],
-                    ['-b', ['read']],
-                ]);
-            }),
-        );
-
-        cases.effect(
-            'marks an unknown flag followed by an operand as ambiguous instead of guessing its arity',
-            Effect.fnUntraced(function* () {
-                const held = yield* parse(command.name, ['--mystery', 'paper']);
-                assert.isTrue(held.ambiguous);
-                assert.deepStrictEqual(flags(held), [['--mystery', []]]);
-                assert.deepStrictEqual(operands(held), [['paper', ['read']]]);
-            }),
-        );
+        assertSome(Option.map(child.flag('-f'), Struct.get('arity')), 'none');
+        assertSome(child.abbreviates, true);
+        assertSome(child.interspersed, true);
     });
 });

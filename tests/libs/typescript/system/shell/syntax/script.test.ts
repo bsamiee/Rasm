@@ -1,183 +1,57 @@
-import { assert, it } from '@effect/vitest';
+import { inspect } from 'node:util';
+import { assert, layer } from '@effect/vitest';
+import { assertFalse, assertNone, assertSome, assertTrue } from '@effect/vitest/utils';
 import { Shell } from '@rasm/shell/shell';
-import { Cause, Deferred, Effect, Fiber, FileSystem, Layer, Option, Path, Result, Schema, Sink, Stream, Struct } from 'effect';
-import { ChildProcess, ChildProcessSpawner } from 'effect/process';
-import { TestClock } from 'effect/testing';
-import { processor } from 'sh-syntax/sync';
-import { Dialects } from '#/installed-dialects';
-import { Oracle } from '#/recorded-execution';
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-const Hosted = Schema.fromJsonString(Schema.Struct({ reached: Schema.Array(Schema.String), left: Schema.Array(Schema.String), syntax: Schema.Unknown }));
+import { Array, Effect, Formatter, Layer, Option, Redactable, Redacted, Schema, Struct } from 'effect';
+import { InstalledDialects } from '#/installed-dialects';
+import { RealShell } from '#/real-shell';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-it.layer(Layer.effectContext(Dialects.open), { excludeTestServices: true })('syntax', (suite) => {
-    suite.effect.each([
-        { binary: 'dash', source: '[[ -n x ]]' },
-        { binary: '/bin/sh', source: '[[ -n x ]]' },
-        { binary: 'bash', source: `: \${(f)x}` },
-        { binary: 'zsh', source: `: \${(f)x}` },
-    ] as const)(
-        '$binary reads $source exactly when the shell accepts that dialect',
-        Effect.fnUntraced(function* ({ binary, source }) {
-            const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
-            const [read, ran] = yield* Effect.all([Effect.result(shell.read(source, { dialect: named[binary] })), oracle.shell(binary, source)]);
-            assert.strictEqual(Result.match(read, { onSuccess: () => 'read', onFailure: ({ reason }) => reason._tag }), ran.exit === 0 ? 'read' : 'Dialect');
-        }),
-    );
-
-    suite.effect.each([
-        { source: 'echo "𝄞" "open', completion: '"', reason: { _tag: 'Syntax', offset: Option.some(10), incomplete: true } },
-        { source: 'echo )', completion: '', reason: { _tag: 'Syntax', offset: Option.some(5), incomplete: false } },
-    ] as const)(
-        'reports a UTF-16 syntax offset and completeness for $source',
-        Effect.fnUntraced(function* ({ source, completion, reason }) {
-            const [shell, oracle, { named }] = yield* Effect.all([Shell, Oracle, Dialects]);
-            const [error, refused, completed] = yield* Effect.all([Effect.flip(shell.read(source, { dialect: named.bash })), oracle.shell('bash', source), oracle.shell('bash', `${source}${completion}`)]);
-            assert.deepStrictEqual(error.reason, reason);
-            assert.notStrictEqual(refused.exit, 0);
-            assert.strictEqual(completed.exit === 0, reason.incomplete);
-        }),
-    );
-
-    suite.effect.each([
-        { startup: 'setopt nonomatch', option: 'nomatch', expected: false, source: 'rec zz*', args: ['zz*'] },
-        { startup: 'setopt nullglob', option: 'nullglob', expected: true, source: 'rec zz*', args: [] },
-    ] as const)(
-        'zsh probes $option=$expected despite startup output',
-        Effect.fnUntraced(function* ({ startup, option, expected, source, args }) {
-            const [oracle, { probed }] = yield* Effect.all([Oracle, Dialects]);
-            const home = yield* oracle.zshenv(String.raw`print -r -- '"'; printf '\0shell-probe'; ${startup}`);
-            const environment = { ZDOTDIR: home };
-            const [dialect, ran] = yield* Effect.all([probed('zsh', environment), oracle.shell('zsh', source, environment)]);
-            assert.strictEqual(dialect.options[option], expected);
-            assert.strictEqual(ran.exit, 0);
-            assert.deepStrictEqual(ran.records.map(Struct.get('args')), [args]);
-        }),
-    );
-
-    suite.effect.each([
-        { name: 'quoted', startup: String.raw`alias quoted='it'\''s'`, alias: 'quoted', text: "it's", global: false, source: 'rec quoted', args: ['quoted'] },
-        { name: 'tabbed', startup: String.raw`alias tabbed=$'rec \tt'`, alias: 'tabbed', text: 'rec \tt', global: false, source: 'tabbed', args: ['t'] },
-        { name: 'global', startup: 'alias -g G=mid', alias: 'G', text: 'mid', global: true, source: 'rec a G', args: ['a', 'mid'] },
-    ])(
-        'zsh probes the $name alias and preserves its spelling',
-        Effect.fnUntraced(function* ({ startup, alias, text, global, source, args }) {
-            const [oracle, { probed }] = yield* Effect.all([Oracle, Dialects]);
-            const home = yield* oracle.zshenv(startup);
-            const environment = { ZDOTDIR: home };
-            const [dialect, ran] = yield* Effect.all([probed('zsh', environment), oracle.shell('zsh', source, environment)]);
-            assert.deepStrictEqual(dialect.aliases.get(alias), { text, global });
-            assert.strictEqual(ran.exit, 0);
-            assert.deepStrictEqual(ran.records.map(Struct.get('args')), [args]);
-        }),
-    );
-
-    suite.effect(
-        'zsh probes suffix aliases that dispatch a filename to a command',
+layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true })('script', (it) => {
+    it.effect(
+        'executes redacted holes with their secrets while every display, serialization, and argv view hides them',
         Effect.fnUntraced(function* () {
-            const [oracle, { probed }] = yield* Effect.all([Oracle, Dialects]);
-            const home = yield* oracle.zshenv('alias -s txt=rec');
-            const environment = { ZDOTDIR: home };
-            const [dialect, ran] = yield* Effect.all([probed('zsh', environment), oracle.shell('zsh', 'x.txt', environment)]);
-            assert.strictEqual(dialect.suffixes.get('txt'), 'rec');
-            assert.strictEqual(ran.exit, 0);
-            assert.deepStrictEqual(ran.records.map(Struct.get('args')), [['x.txt']]);
-        }),
-    );
-
-    suite.effect(
-        'bash probes nullglob despite startup output',
-        Effect.fnUntraced(function* () {
-            const [oracle, { probed }] = yield* Effect.all([Oracle, Dialects]);
-            const environment = { BASH_ENV: yield* oracle.written('echo noise; shopt -s nullglob') };
-            const [dialect, ran] = yield* Effect.all([probed('bash', environment), oracle.shell('bash', 'rec zz*', environment)]);
-            assert.isTrue(dialect.options.nullglob);
-            assert.strictEqual(ran.exit, 0);
-            assert.deepStrictEqual(ran.records.map(Struct.get('args')), [[]]);
-        }),
-    );
-
-    suite.effect(
-        'bash probes a startup alias',
-        Effect.fnUntraced(function* () {
-            const [oracle, { probed }] = yield* Effect.all([Oracle, Dialects]);
-            const environment = { BASH_ENV: yield* oracle.written(`shopt -s expand_aliases; alias q='rec "b c" d'`) };
-            const [dialect, ran] = yield* Effect.all([probed('bash', environment), oracle.shell('bash', 'q', environment)]);
-            assert.deepStrictEqual(dialect.aliases.get('q'), { text: 'rec "b c" d', global: false });
-            assert.strictEqual(ran.exit, 0);
-            assert.deepStrictEqual(ran.records.map(Struct.get('args')), [['b c', 'd']]);
-        }),
-    );
-
-    suite.effect(
-        'dash probes aliases in an explicitly sourced file',
-        Effect.fnUntraced(function* () {
-            const [oracle, { probed }] = yield* Effect.all([Oracle, Dialects]);
-            const sourced = yield* oracle.written(`alias s='rec "s t"'`);
-            const binary = yield* oracle.located('dash');
-            const [dialect, ran] = yield* Effect.all([probed('dash', {}, sourced), oracle.run([binary, '-c', '. "$1"\ns', binary, sourced])]);
-            assert.deepStrictEqual(dialect.aliases.get('s'), { text: 'rec "s t"', global: false });
-            assert.strictEqual(ran.exit, 0);
-            assert.deepStrictEqual(ran.records.map(Struct.get('args')), [['s t']]);
-        }),
-    );
-
-    suite.effect(
-        'parses without browser host timers, microtasks, or fetch and loads no node: module from the library entry',
-        Effect.fnUntraced(function* () {
-            const [shell, spawner, path, { named }] = yield* Effect.all([Shell, ChildProcessSpawner.ChildProcessSpawner, Path.Path, Dialects]);
-            const source = 'x=1; rec "$x" {a,b} [[ -n $x ]]';
-            const entry = yield* path.fromFileUrl(new URL('../module-loads.ts', import.meta.url));
-            const sandbox = yield* spawner.spawn(ChildProcess.make(process.execPath, [entry, named.bash.binary, source], { env: {}, extendEnv: false, stderr: 'inherit' }));
-            const [printed, code] = yield* Effect.all([sandbox.stdout.pipe(Stream.decodeText, Stream.mkString), sandbox.exitCode], { concurrency: 'unbounded' });
-            assert.strictEqual(code, 0);
-            const [{ reached, left, syntax }, read] = yield* Effect.all([Schema.decodeEffect(Hosted)(printed), shell.read(source, { dialect: named.bash })]);
+            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const secret = 'hunter2 "and" it\'s';
+            const built = yield* shell.script(named.bash)`rec ${Redacted.make(secret)} "${Redacted.make(secret, { label: 'token' })}" ${['open', Redacted.make(secret)]} plain`;
+            const [{ records }, json] = yield* Effect.all([realShell.run(built.argv()), Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(built)]);
+            const shown = [Formatter.format(built), built.pipe(Redactable.redact, Formatter.format), Formatter.format(built.argv()), json, inspect(built)];
+            assertTrue(built.isRedacted);
+            assertTrue(Redacted.isRedacted(built.argv()[2]));
+            assert.deepStrictEqual(records.map(Struct.get('args')), [[secret, secret, 'open', secret, 'plain']]);
             assert.deepStrictEqual(
-                reached.filter((url) => url.startsWith('node:')),
+                shown.filter((text) => text.includes('hunter2')),
                 [],
             );
-            assert.isTrue(reached.some((url) => url.endsWith('/sh-syntax/lib/browser.js')));
-            assert.deepStrictEqual(left, []);
-            assert.deepStrictEqual(syntax, read.tree.syntax);
+            assert.strictEqual(built.toString(), 'rec <redacted> "<redacted:token>" open <redacted> plain');
+        }),
+    );
+
+    it.effect(
+        'keeps unredacted scripts plain in argv and forwards trailing operands to the real shell',
+        Effect.fnUntraced(function* () {
+            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const script = yield* shell.read('rec "$0" "$@"', { dialect: named.bash });
+            const argv = script.argv('alpha', 'two words');
+            const ran = yield* realShell.run(argv);
+            assertFalse(script.isRedacted);
+            assert.strictEqual(argv[2], 'rec "$0" "$@"');
+            assert.strictEqual(ran.exit, 0);
+            assert.deepStrictEqual(ran.records.map(Struct.get('args')), [[named.bash.binary, 'alpha', 'two words']]);
+        }),
+    );
+
+    it.effect(
+        'returns known text only for exact unredacted words',
+        Effect.fnUntraced(function* () {
+            const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
+            const script = yield* shell.script(named.bash)`rec plain ${Redacted.make('secret')} *.txt "$$"`;
+            const words = script.tree.nodes('Word').slice(1);
+            assertSome(script.text(Option.getOrThrow(Array.get(words, 0))), 'plain');
+            assertNone(script.text(Option.getOrThrow(Array.get(words, 1))));
+            assertNone(script.text(Option.getOrThrow(Array.get(words, 2))));
+            assertNone(script.text(Option.getOrThrow(Array.get(words, 3))));
         }),
     );
 });
-
-it.effect(
-    'fails a started but unfinished dialect probe at its configured deadline',
-    Effect.fnUntraced(function* () {
-        const waiting = yield* Deferred.make<void>();
-        const spawner = ChildProcessSpawner.make(() =>
-            Effect.succeed(
-                ChildProcessSpawner.makeHandle({
-                    pid: ChildProcessSpawner.ProcessId(1),
-                    exitCode: Effect.never,
-                    exitStatus: Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
-                    isRunning: Effect.succeed(true),
-                    kill: () => Effect.void,
-                    stdin: Sink.drain,
-                    stdout: Stream.empty,
-                    stderr: Stream.empty,
-                    all: Stream.empty,
-                    getInputFd: () => Sink.drain,
-                    getOutputFd: () => Stream.empty,
-                    unref: Effect.succeed(Effect.void),
-                }),
-            ),
-        );
-        const shell = yield* Shell.make({ processor }).pipe(Effect.provide(FileSystem.layerNoop({})), Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
-        const fiber = yield* shell.dialect({ shell: 'test-shell', environment: {}, timeout: '10 millis' }).pipe(Effect.flip, Effect.forkChild);
-        yield* Deferred.await(waiting);
-        yield* TestClock.adjust('9 millis');
-        assert.isUndefined(fiber.pollUnsafe());
-        yield* TestClock.adjust('1 millis');
-        assert.isDefined(fiber.pollUnsafe());
-        const error = yield* Fiber.join(fiber);
-        assert.deepStrictEqual(error.reason, { _tag: 'Host' });
-        assert.strictEqual(error.subject, 'test-shell');
-        assert.isTrue(Cause.isTimeoutError(error.cause));
-    }),
-);

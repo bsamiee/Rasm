@@ -60,7 +60,13 @@ class Field extends Data.Class<{ readonly pieces: readonly Piece[]; readonly mat
     }
 
     get subtree(): Option.Option<Field> {
-        return Option.map(this.text, (text) => new Field({ pieces: [...this.pieces, Piece.Wild({ text: '/**' })], matching: Option.some(Matching.Paths({ glob: Option.some(Glob.make(`${Glob.escape(text)}/**`, { dot: true })), unmatched: 'Kept' })) }));
+        return this.text.pipe(
+            Option.filter(String.isNonEmpty),
+            Option.map((text) => {
+                const base = text.replace(/(?<!\/)\/+$/v, '');
+                return new Field({ pieces: base === '' ? [Piece.Wild({ text: '/**' })] : [Piece.Text({ text: base }), Piece.Wild({ text: '/**' })], matching: Option.some(Matching.Paths({ glob: Option.some(Glob.make(`${Glob.escape(base)}/**`, { dot: true })), unmatched: 'Kept' })) });
+            }),
+        );
     }
 
     static #edge(pieces: readonly Piece[], cut: (parts: Array.NonEmptyReadonlyArray<string>) => string): readonly string[] {
