@@ -35,6 +35,9 @@ public sealed class AppKitBackdropTests {
             NSView seat = Assert.IsType<NSView>(TestHost.Overlay(window).ContentView, exactMatch: false);
             NSGlassEffectView glass = Assert.IsType<NSGlassEffectView>(Assert.Single(seat.Subviews));
             NSView content = Assert.IsType<NSView>(glass.ContentView, exactMatch: false);
+            host.Apply([new PaneChange.Backed(pane, [shape with { Corners = Corners.Round(8f).ThrowIfFail() }])]).Run();
+            Assert.Same(glass, Assert.Single(seat.Subviews));
+            Assert.Equal(8d, (double)glass.CornerRadius);
             host.Apply([new PaneChange.Backed(pane, [shape with { Backdrop = new Backdrop.Solid() }])]).Run();
 
             Assert.Same(content, Assert.Single(seat.Subviews));

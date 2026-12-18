@@ -54,7 +54,7 @@ internal sealed class AppKitPaneView : NSView {
     private SKRect _frame;
     private SKRect _clip;
     private float _opacity = 1f;
-    private bool _samplesBackdrop;
+    private Option<SKRect> _sampling;
     private bool _eraser;
     private bool _deep;
     private int _references = 1;
@@ -85,7 +85,7 @@ internal sealed class AppKitPaneView : NSView {
         }
     }
 
-    private SKRect Reach => (_backdrop.Map(static held => held.Frame) || _painting.Map(static painting => painting.Bounds)).IfNone(SKRect.Create(_frame.Size));
+    private SKRect Reach => _painting.Filter(_ => _backdrop.IsNone).Map(static painting => painting.Bounds).IfNone(() => SKRect.Create(_frame.Size));
 
     public override bool IsFlipped => true;
 
@@ -135,13 +135,14 @@ internal sealed class AppKitPaneView : NSView {
     }
 
     internal Unit Backed(Seq<BackdropShape> shapes) {
-        _backdrop.Iter(static held => held.Dispose());
-        _backdrop = AppKitBackdrop.Made(shapes, _frame.Size, this);
-        _samplesBackdrop = _backdrop.IsNone && shapes.Exists(static shape => shape.Backdrop is Backdrop.Blur or Backdrop.Glass);
+        _backdrop = AppKitBackdrop.Reconciled(_backdrop, shapes, _frame.Size, this);
+        Seq<SKRect> areas = _backdrop.IsSome ? []
+            : shapes.Filter(static shape => shape.Backdrop is Backdrop.Blur or Backdrop.Glass).Map(static shape => shape.Frame).Strict();
+        _sampling = areas.Head.Map(first => areas.Tail.Fold(first, SKRect.Union));
         return unit;
     }
 
-    internal void RedrawBackdrop() => Stale |= _samplesBackdrop;
+    internal void RedrawBackdrop() => Stale |= _sampling.IsSome;
 
     internal Unit Touched(Seq<TouchShape> shapes) => ignore(_touches = shapes);
 
@@ -160,7 +161,7 @@ internal sealed class AppKitPaneView : NSView {
     internal Unit Spoke(AccessibilityTree tree, Seq<AccessibilityNotice> notices) {
         Seq<AccessibilityNode> nodes = tree.Flattened.Strict();
         HashMap<Key, AppKitAccessibility> kept = toHashMap(nodes.Map(node =>
-            (node.Key, _elements.Find(node.Key).IfNone(() => new AppKitAccessibility(act => Sent(new InputEvent.Perform(act, new Target.Element(node.Key))))))));
+            (node.Key, _elements.Find(node.Key).IfNone(() => new AppKitAccessibility(this, act => Sent(new InputEvent.Perform(act, new Target.Element(node.Key))))))));
         Func<AccessibilityNode, NSObject> element = node => _placed.Controls.Find(node.Key).Map(static NSObject (slot) => slot.Control.View).IfNone(() => kept[node.Key]);
         HashMap<Key, AccessibilityNode> parents = tree.Parents;
         HashMap<Key, AccessibilityNode> keyed = toHashMap(nodes.Map(static node => (node.Key, node)));
@@ -170,8 +171,7 @@ internal sealed class AppKitPaneView : NSView {
         _elements.Filter((key, _) => !kept.ContainsKey(key)).Iter(static (_, gone) => gone.Dispose());
         (_tree, _elements, _spoken) = (tree, kept, tree.Roots.Map(element));
         nodes.Iter(node => {
-            (NSObject parent, SKPoint origin) = parents.Find(node.Key).Map(held => (element(held), held.Frame.Location)).IfNone((this, SKPoint.Empty));
-            kept[node.Key].Voiced(node, parent, origin, node.Children.Map(element), node.Spoken.LabelledBy.Bind(keyed.Find).Map(element),
+            kept[node.Key].Voiced(node, parents.Find(node.Key).Map(element).IfNone(this), node.Children.Map(element), node.Spoken.LabelledBy.Bind(keyed.Find).Map(element),
                 titled.Find(node.Key).IfNone([]).Map(element), entering, tree.Format);
         });
         return notices.Iter(notice => ignore(AppKitAccessibility.Posted(notice, this, key => kept.Find(key).Map(static NSObject (held) => held))));
@@ -212,8 +212,12 @@ internal sealed class AppKitPaneView : NSView {
             Action<SKCanvas> paint = canvas => {
                 canvas.Scale(scale);
                 canvas.Translate(-(float)origin.X, -(float)origin.Y);
-                Option<(SKImage Image, SKRect Frame)> backdrop = (_samplesBackdrop ? underlay(_frame) : None)
-                    .Map(held => (held.Image, SKRect.Create(held.Frame.Location - _frame.Location, held.Frame.Size)));
+                Option<(SKImage Image, SKRect Frame)> backdrop =
+                    from area in _sampling
+                    let visible = SKRect.Intersect(SKRect.Create(area.Location + _frame.Location, area.Size), _clip)
+                    where visible is { Width: > 0f, Height: > 0f }
+                    from held in underlay(visible)
+                    select (held.Image, SKRect.Create(held.Frame.Location - _frame.Location, held.Frame.Size));
                 using SKImage? image = backdrop.Map(static held => held.Image).ValueUnsafe();
                 painter(painting.Extended).Draw(canvas, painting, [], backdrop).Run();
             };

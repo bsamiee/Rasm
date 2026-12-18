@@ -232,7 +232,8 @@ public sealed class AppKitPaneHost : IPaneHost {
             .ToLookup(held => Seated(held.Key, held.Value.Plane, held.Value.Region), static held => held.Value.View);
         return Seats.Iter(seat => {
             Seq<AppKitPaneView> seated = toSeq(panes[seat]);
-            seat.Content.Subviews = [.. seated.Map(static pane => pane.Root)];
+            Seq<NSView> roots = seated.Map(static pane => pane.Root).Strict();
+            _ = when(!seat.Content.Subviews.SequenceEqual(roots), IO.lift(() => ignore(seat.Content.Subviews = [.. roots]))).As().Run();
             seat.Spaced(seated.Map(static pane => pane.Spacing).Max(0f));
         });
     }
