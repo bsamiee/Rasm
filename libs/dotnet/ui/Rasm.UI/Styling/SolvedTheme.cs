@@ -21,11 +21,14 @@ public sealed record SolvedTheme {
 
     // --- [SOLVED]
 
-    internal SolvedTheme(Theme theme, HostAppearance host, (double Strong, double Soft, double Mark) floors, Unicolour ground, HashMap<Ink, Unicolour> inks, Unicolour accent,
-        (double Resting, double Hover, double Press) fills, HashMap<TypeRole, SolvedType> types, float stem) {
-        (Theme, Host, Floors, Ground, Inks, Accent, Types, Stem) = (theme, host, floors, ground, inks, accent, types, stem);
-        Fills = [(StyleState.Rest, fills.Resting), (StyleState.Hovered, fills.Hover),
-            (StyleState.Pressed, fills.Press), (StyleState.Dragged, fills.Press), (StyleState.Disabled, 0d)];
+    internal SolvedTheme(Theme theme, HostAppearance host, (double Strong, double Soft, double Mark) floors, HashMap<TypeRole, SolvedType> types, float stem) {
+        (Theme, Host, Floors, Types, Stem) = (theme, host, floors, types, stem);
+        Surface = SurfaceOver(theme.Palette.Ground, theme.Palette.Ink);
+        Surfaces = toHashMap(toSeq(Tier.Items).Bind(tier => {
+            TierStyle style = Tiered(tier);
+            return style.Surface.ToSeq().Map(color => ((Tier: tier, Light: false), SurfaceOver(color, theme.Palette.Ink)))
+                + style.LightSurface.ToSeq().Map(color => ((Tier: tier, Light: true), SurfaceOver(color, host.Palette.Ink)));
+        }));
         Control = theme.Metrics.Control;
         Motion = theme.Motion.Lower(host.Choices.Contains(DisplayChoice.LessMotion) switch {
             true => MotionLevel.Less,
@@ -35,11 +38,19 @@ public sealed record SolvedTheme {
         Sheet = StyleSheet.Base
             .Combine(new StyleSheet(toHashMap(toSeq(Tier.Items).Map(held => (held.Role, new ViewStyle { Lengths = [(StyleLength.Inset, Tiered(held).Inset)] })))))
             .Combine(theme.Rules);
+        double luminance = Surface.Ground.RelativeLuminance;
+        Unicolour accent = PaneColors.Raised(theme.Palette.Accent, (luminance, luminance), floors.Mark, theme.Palette.Gamut).Shade;
         Seq<Unicolour> hues = s_categorical.Map(colour => new Unicolour(theme.Palette.Gamut, ColourSpace.Oklch, colour.Rgb.Byte255 switch {
             { R: var red, G: var green, B: var blue } when red == green && green == blue => (accent.Oklch.L, 0d, 0d),
             _ => (accent.Oklch.L, accent.Oklch.C, colour.Oklch.H),
         }).MapToRgbGamut()).Strict();
         Ordered = Arranged(hues.Take(1), hues.Skip(1));
+
+        (Unicolour, HashMap<Ink, Unicolour>, HashMap<StyleState, double>) SurfaceOver(Unicolour color, Unicolour ink) {
+            Unicolour mapped = color.ConvertToConfiguration(theme.Palette.Gamut).MapToRgbGamut().WithAlpha(1d);
+            HashMap<Ink, Unicolour> levels = theme.InksOver(ink, mapped, floors);
+            return (mapped, levels, theme.FillsOver(levels[Ink.Strong], mapped));
+        }
     }
 
     public Theme Theme { get; }
@@ -52,10 +63,8 @@ public sealed record SolvedTheme {
     internal StyleSheet Sheet { get; }
 
     private (double Strong, double Soft, double Mark) Floors { get; }
-    private Unicolour Ground { get; }
-    private HashMap<Ink, Unicolour> Inks { get; }
-    private Unicolour Accent { get; }
-    private HashMap<StyleState, double> Fills { get; }
+    private (Unicolour Ground, HashMap<Ink, Unicolour> Inks, HashMap<StyleState, double> Fills) Surface { get; }
+    private HashMap<(Tier Tier, bool Light), (Unicolour Ground, HashMap<Ink, Unicolour> Inks, HashMap<StyleState, double> Fills)> Surfaces { get; }
     private HashMap<TypeRole, SolvedType> Types { get; }
     private Seq<Unicolour> Ordered { get; }
 
@@ -87,15 +96,14 @@ public sealed record SolvedTheme {
         bool panel = tier == Tier.Panel;
         bool light = !panel && !Host.Palette.Dark && style.LightSurface.IsSome && beneath.Exists(pair => pair.Darkest >= style.LightThreshold);
         Configuration gamut = Theme.Palette.Gamut;
-        Unicolour ground = panel ? Ground : (light ? style.LightSurface : style.Surface)
-            .Map(color => color.ConvertToConfiguration(gamut).MapToRgbGamut()).IfNone(Ground);
+        (Unicolour ground, HashMap<Ink, Unicolour> inks, HashMap<StyleState, double> fills) = Surfaces.Find((tier, light)).IfNone(Surface);
         double surface = ground.RelativeLuminance;
         (double darkest, double lightest) = beneath.Match(
             Some: static pair => (double.Clamp(pair.Darkest, 0d, 1d), double.Clamp(pair.Lightest, 0d, 1d)),
             None: () => (surface, surface));
         double least = (float)style.Least;
         double most = (float)style.Most;
-        double ink = light ? 0d : Inks[Ink.Strong].RelativeLuminance;
+        double ink = inks[Ink.Strong].RelativeLuminance;
         double opacity = (panel, style.Backdrop, beneath.IsSome, light ? style.LightOpacity.ToNullable() : null) switch {
             (_, Backdrop.Solid, _, _) or (true, Backdrop.Blur or Backdrop.Glass, _, _) => 1d,
             (false, Backdrop.Blur or Backdrop.Glass, false, _) => most,
@@ -106,16 +114,14 @@ public sealed record SolvedTheme {
         };
         (double Darkest, double Lightest) grounds = Composite(opacity);
         double accentFloor = style.AccentFloor.IfNone(Floors.Mark);
-        double reference = style.MarkSurface.IfNone(() => Dark ? Ground : Inks[Ink.Strong]).RelativeLuminance;
-        Unicolour lightInk = light ? Host.Palette.Ink.ConvertToConfiguration(gamut).MapToRgbGamut() : Inks[Ink.Strong];
+        double reference = style.MarkSurface.IfNone(() => ground.RelativeLuminance < ink ? ground : inks[Ink.Strong]).RelativeLuminance;
         return new PaneColors(ground, Fraction.Clamped((float)opacity),
-            Inks.Map((level, shade) => level == Ink.Faint
-                ? light ? lightInk.WithAlpha(shade.Alpha.A) : shade
-                : PaneColors.Raised(light ? lightInk : shade, grounds,
+            inks.Map((level, shade) => level == Ink.Faint ? shade
+                : PaneColors.Raised(shade, grounds,
                     level.Map(strong: Floors.Strong, soft: Floors.Soft, mark: Floors.Mark, faint: 1d), gamut).Shade),
-            PaneColors.Raised(Accent, grounds, accentFloor, gamut).Shade,
+            PaneColors.Raised(Theme.Palette.Accent, grounds, accentFloor, gamut).Shade,
             PaneColors.Raised(Theme.Palette.Accent, (reference, reference), style.MarkFloor.IfNone(Floors.Strong), gamut).Shade,
-            Fills, gamut, grounds, accentFloor);
+            fills, gamut, grounds, accentFloor);
 
         (double, double) Composite(double alpha) => (double.Lerp(darkest, surface, alpha), double.Lerp(lightest, surface, alpha));
         double Margin(double alpha) => PaneColors.Contrast(ink, Composite(alpha)) - Floors.Soft;
@@ -166,6 +172,7 @@ public sealed record PaneColors {
     private HashMap<Ink, Unicolour> Inks { get; }
     public Unicolour Accent { get; }
     public Unicolour Mark { get; }
+    internal bool Dark => Inks[Ink.Strong].RelativeLuminance > (Grounds.Darkest + Grounds.Lightest) / 2d;
     private HashMap<StyleState, double> Fills { get; }
     private Configuration Gamut { get; }
 

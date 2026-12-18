@@ -54,8 +54,6 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
     public Fin<SolvedTheme> Solved(HostAppearance host) {
         (double Strong, double Soft, double Mark) floors = host.Choices.Contains(DisplayChoice.MoreContrast) ? Palette.MoreContrast : Palette.Contrast;
         (float Size, double Scale, float Control, double Steps, float Share) tokens = (TypeScale.Size, TypeScale.Ratio, Metrics.Control, Metrics.Ratio, Rounding.Share);
-        Unicolour ground = Palette.Ground.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut();
-        Unicolour ink = Palette.Ink.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut();
         HashMap<TypeRole, SolvedType> types = toHashMap(toSeq(TypeRole.Items).Map(role => (role, TypeScale.Solved(TypeScale.Styled(role)))));
         return (
             Fault.Unless(Tiers.Values.All(static tier => (float)tier.Least <= (float)tier.Most && tier.LightThreshold is >= 0d and <= 1d
@@ -69,19 +67,16 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
                     >= 0d and < double.PositiveInfinity, >= 0d and < double.PositiveInfinity)
                 && Metrics.Stated.Values.All(static points => points is >= 0f and < float.PositiveInfinity), UIReason.Range, Metrics),
             types[TypeRole.Label].Stem(host.Shaping))
-            .Apply((_, _, _, _, stem) => {
-                double luminance = ground.RelativeLuminance;
-                Unicolour accent = PaneColors.Raised(Palette.Accent, (luminance, luminance), floors.Mark, Palette.Gamut).Shade;
-                HashMap<Ink, Unicolour> inks = InksOver(ink, ground, floors);
-                return new SolvedTheme(this, host, floors, ground, inks, accent, types, stem);
-            }).As();
+            .Apply((_, _, _, _, stem) => new SolvedTheme(this, host, floors, types, stem)).As();
     }
 
     internal HashMap<Ink, Unicolour> InksOver(Unicolour ink, Unicolour ground, (double Strong, double Soft, double Mark) floors) {
         double luminance = ground.RelativeLuminance;
-        return [(Ink.Strong, Floored(floors.Strong)), (Ink.Soft, Floored(floors.Soft)), (Ink.Mark, Floored(floors.Mark)), (Ink.Faint, ink.WithAlpha((float)Palette.Faint))];
+        Unicolour pigment = ink.ConvertToConfiguration(Palette.Gamut).MapToRgbGamut().WithAlpha(1d);
+        return [(Ink.Strong, Floored(floors.Strong)), (Ink.Soft, Floored(floors.Soft)), (Ink.Mark, Floored(floors.Mark)),
+            (Ink.Faint, pigment.WithAlpha((float)Palette.Faint))];
 
-        Unicolour Floored(double floor) => PaneColors.Raised(ink, (luminance, luminance), floor, Palette.Gamut) switch {
+        Unicolour Floored(double floor) => PaneColors.Raised(pigment, (luminance, luminance), floor, Palette.Gamut) switch {
             (var shade, var reached) when reached > floor => PaneColors.Passing(share => Mixed(shade, ground, share).Contrast(ground) - floor, 1d, 0d)
                 .Map(share => Mixed(shade, ground, share)).IfNone(shade),
             (var shade, _) => shade,
@@ -98,7 +93,8 @@ public sealed record Theme(Palette Palette, Metrics Metrics, TypeScale TypeScale
         double Filled(int steps)
             => steps <= 0 || Palette.Distinction <= 0d
                 ? 0d
-                : PaneColors.Passing(alpha => ink.WithAlpha(alpha).ContrastSurface(ground) - steps * Palette.Distinction, 0d, 1d).IfNone(1d);
+                : PaneColors.Passing(alpha => ink.WithAlpha(alpha).Blend(ground, BlendMode.Normal).Difference(ground, DeltaE.Ok) - steps * Palette.Distinction, 0d, 1d)
+                    .IfNone(1d);
     }
 }
 

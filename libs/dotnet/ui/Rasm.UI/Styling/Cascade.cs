@@ -34,7 +34,7 @@ internal sealed record RoleStyle {
                 lessTransparency: StyleState.LessTransparency,
                 lessMotion: StyleState.LessMotion,
                 withoutColor: StyleState.WithoutColor)))
-            .Union(theme.Dark ? HashSet(StyleState.Dark) : HashSet<StyleState>())
+            .Union(colors.Dark ? HashSet(StyleState.Dark) : HashSet<StyleState>())
             .Union(Motion == MotionLevel.Full ? HashSet<StyleState>() : HashSet(StyleState.LessMotion));
         ViewStyle row = Monoid.combine(role.Lineage.Rev().Choose(sheet.Styles.Find));
         bool under = enclosing.Exists(static held => held.Faded);
