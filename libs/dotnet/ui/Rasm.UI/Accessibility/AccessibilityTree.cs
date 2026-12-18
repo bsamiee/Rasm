@@ -211,7 +211,7 @@ file sealed record Projection(HitMap Hits, PaneTree Tree, HashSet<Seq<Key>> Open
                            (Accessible.Derived with { Label = role.NamedByContents ? None : caption.Bind(static held => held.Text) })
                                .Combine(accessible)
                                .Combine(Accessible.Derived with {
-                                   Label = role.NamedByContents
+                                   Label = role.NamedByContents && !(role == AccessRole.Text && accessible.Value.IsSome)
                                        ? Accessible.Joined(layout.Preorder.Choose(static node => node.TextNode.Map(static text => text.Written.Content))) : None,
                                })
                                .Combine(inherited) with { LabelledBy = caption.Map(static held => held.Key) },
