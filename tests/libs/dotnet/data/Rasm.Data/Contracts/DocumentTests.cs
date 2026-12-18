@@ -31,7 +31,7 @@ public abstract class ListingTests(Func<string, Operation<Unit>> insert, Func<st
     public async Task AZeroPageSizeCannotBecomeAnUnboundedRead() {
         StoreAddress address = await AddressAsync();
         await using Store store = await address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
-        _ = Expect.FailedReason(store.Check(list(new Page(Limit: 0))), DataReason.Invalid);
+        _ = await Expect.FailReasonAsync(store.Run(list(new Page(Limit: 0))), DataReason.Invalid);
     }
 }
 

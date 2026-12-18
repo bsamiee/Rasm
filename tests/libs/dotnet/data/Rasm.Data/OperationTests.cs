@@ -10,7 +10,7 @@ using Xunit;
 
 namespace Rasm.Data.Tests;
 
-public sealed class OperationTests {
+public sealed class OperationTests(Fixtures fixtures) {
     private static readonly IO<Instant> s_now = IO.pure(Instant.FromUnixTimeSeconds(1));
 
     private sealed record Lot(int Number);
@@ -71,25 +71,36 @@ public sealed class OperationTests {
     [Fact(Timeout = 15000)]
     public async Task AnEditReloadsAllCommittedRowsAndAnOlderWatchReadCannotRevertThem() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        await using Store store = await new MemoryAddress(8).Open(s_now).RunAsync(token);
-        Seq<(string Key, int Value)> initial = [("a", 0), ("b", 0)];
-        Seq<(string Key, int Value)> committed = [("a", 1), ("b", 1)];
-        ChangeNotice notice = new("rows", "a", ChangeKind.Upserted, None, Instant.FromUnixTimeSeconds(1));
-        TaskCompletionSource started = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        TaskCompletionSource<Seq<(string Key, int Value)>> stale = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        FolderAddress address = new(FolderPath.From(folder.FullName).ThrowIfFail());
+        await using Store store = await address.Open(s_now).RunAsync(token);
+        const string Collection = "rows";
+        StoreCodec<int> codec = new StoreCodec<int>.MsgPack();
+        Operation<Seq<Stored<Unit>>> list = Document.List(Collection);
+        _ = await store.Run(Seq("a", "b").Traverse(key => Document.Put(Collection, key, 0, codec, schemaVersion: 1)).As()).RunAsync(token);
+        ChangeNotice notice = new(Collection, "a", ChangeKind.Upserted, None, Instant.FromUnixTimeSeconds(1));
+        TaskCompletionSource captured = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<Unit> resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Operation<Seq<(string Key, int Value)>> read = Operation.For<StoreInterpreter, Seq<(string Key, int Value)>>(Replay.Idempotent, (_, _) => IO.pure(
-            IO.lift(() => started.TrySetResult()).Bind(first => first ? IO.liftAsync(env => stale.Task.WaitAsync(env.Token)) : IO.pure(committed))));
-        await using LiveView<(string Key, int Value)> view = new(store, read, static row => row.Key, static _ => Operation.Pure(unit).As(), initial);
+        Operation<Seq<Stored<Unit>>> read = Operation.For<StoreInterpreter, Seq<Stored<Unit>>>(Replay.Idempotent, (_, _) => IO.pure(
+            from rows in store.Run(list)
+            from first in IO.lift(captured.TrySetResult)
+            from resumed in first ? IO.liftAsync(env => resume.Task.WaitAsync(env.Token)) : unitIO
+            select rows));
+        await using LiveView<Stored<Unit>> view = new(store, read, static row => row.Key,
+            row => Document.Put(Collection, row.Key, 1, codec, schemaVersion: row.SchemaVersion).Map(static _ => unit),
+            await store.Run(list).RunAsync(token));
         Source<ChangeNotice> end = new(SourceT.liftIO<IO, Unit>(IO.lift(drained.SetResult)).Bind(static _ => SourceT.empty<IO, ChangeNotice>()));
         _ = await view.Watching(Source.pure(notice).Combine(end)).RunAsync(token);
-        await started.Task.WaitAsync(token);
+        await captured.Task.WaitAsync(token);
 
-        await view.Apply(static row => (row.Key, row.Value + 1), "a").RunAsync(token);
-        Assert.Equal(committed, await view.Read.RunAsync(token));
-        stale.SetResult(initial);
+        _ = await store.Run(Document.Put(Collection, "b", 2, codec, schemaVersion: 3)).RunAsync(token);
+        await view.Apply(static row => row with { SchemaVersion = 2 }, "a").RunAsync(token);
+        Seq<Stored<Unit>> refreshed = await view.Read.RunAsync(token);
+        resume.SetResult(unit);
         await drained.Task.WaitAsync(token);
-        Assert.Equal(committed, await view.Read.RunAsync(token));
+        Assert.Equal(Seq(("a", Some(2)), ("b", Some(3))), refreshed.Map(static row => (row.Key, row.SchemaVersion)));
+        Assert.Equal(refreshed, await view.Read.RunAsync(token));
     }
 
     [Fact]

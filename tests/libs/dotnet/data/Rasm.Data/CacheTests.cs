@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization.Metadata;
 using CsCheck;
+using Microsoft.Extensions.Time.Testing;
 using NodaTime;
 using Rasm.Data.Server.TieredCache;
 using Rasm.Testing;
@@ -62,7 +63,7 @@ public abstract class CacheTests {
     [MemberData(nameof(InvalidPolicies), DisableDiscoveryEnumeration = true)]
     public async Task InvalidTimingIsRejectedBeforeAnyFillCanStart(CacheEntryPolicy policy) {
         await using Store store = await Address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
-        _ = Expect.FailedReason(store.Check(Cache.GetOrAdd("count", "k", static () => IO.pure(1), Json, policy)), DataReason.Invalid);
+        _ = await Expect.FailReasonAsync(store.Run(Cache.GetOrAdd("count", "k", static () => IO.pure(1), Json, policy)), DataReason.Invalid);
     }
 }
 
@@ -74,10 +75,12 @@ public sealed class MemoryCacheTests : CacheTests {
     protected override StoreAddress Address => new MemoryAddress(32);
 
     [Fact(Timeout = 15000)]
-    public async Task CancellingTheFirstWaiterCannotCancelOrDuplicateTheSharedFill() {
+    public async Task CancellingTheFirstWaiterAtExpiryLeavesOneSharedFillWithAFreshLifetime() {
         CancellationToken token = TestContext.Current.CancellationToken;
         using CancellationTokenSource first = CancellationTokenSource.CreateLinkedTokenSource(token);
-        await using Store store = await Address.Open(Now).RunAsync(token);
+        FakeTimeProvider clock = new();
+        NodaTime.Duration lifetime = NodaTime.Duration.FromSeconds(1);
+        await using Store store = await new MemoryAddress(32, DefaultExpiry: lifetime).Open(IO.lift(clock.GetCurrentInstant)).RunAsync(token);
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource<int> release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Operation<int> load = Cache.GetOrAdd("mesh", 1, () => IO.liftAsync(env => {
@@ -86,6 +89,7 @@ public sealed class MemoryCacheTests : CacheTests {
         }));
         Task<int> cancelled = store.Run(load).RunAsync(first.Token).AsTask();
         await entered.Task.WaitAsync(token);
+        clock.Advance(lifetime.ToTimeSpan());
         Task<int> survivor = store.Run(load).RunAsync(token).AsTask();
         await first.CancelAsync();
         try {
@@ -95,6 +99,10 @@ public sealed class MemoryCacheTests : CacheTests {
         }
 
         Assert.Equal(7, await survivor);
+        Operation<int> next = Cache.GetOrAdd("mesh", 1, static () => IO.pure(8));
+        Assert.Equal(7, await store.Run(next).RunAsync(token));
+        clock.Advance(lifetime.ToTimeSpan());
+        Assert.Equal(8, await store.Run(next).RunAsync(token));
     }
 
     [Fact]
@@ -171,7 +179,7 @@ public sealed class MemoryCacheTests : CacheTests {
     public async Task LocalRegionsRefuseValidTimingOptionsTheyCannotHonor(CacheEntryPolicy policy) {
         CancellationToken token = TestContext.Current.CancellationToken;
         await using Store store = await Address.Open(Now).RunAsync(token);
-        _ = Expect.FailedReason(store.Check(Cache.GetOrAdd("tiles", 1, static () => IO.pure(1), policy)), DataReason.Unsupported);
+        _ = await Expect.FailReasonAsync(store.Run(Cache.GetOrAdd("tiles", 1, static () => IO.pure(1), policy)), DataReason.Unsupported);
     }
 
     [Fact]

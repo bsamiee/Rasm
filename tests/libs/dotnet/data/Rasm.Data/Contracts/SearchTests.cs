@@ -48,6 +48,9 @@ public abstract class SearchTests(string tokenizer) {
         Assert.True(hits[0].Score > hits[1].Score);
         System.Range span = Assert.Single(Assert.Single(hits[0].Highlights, static field => string.Equals(field.Field, nameof(Sheet.Title), StringComparison.Ordinal)).Spans);
         Assert.Equal("Red Oak", hits[0].Value.Title[span]);
+        const string Original = "📐 cafe\u0301 \U00010428";
+        SearchQuery unicode = SearchQuery.Parse("\"café \U00010400\"").ThrowIfFail();
+        Assert.Equal("cafe\u0301 \U00010428", Original[Assert.Single(unicode.Highlight(Original))]);
     }
 
     [Fact]

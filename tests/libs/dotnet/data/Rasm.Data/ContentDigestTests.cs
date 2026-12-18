@@ -37,14 +37,16 @@ public sealed class ContentDigestTests {
         }), DataReason.Corrupt);
     }
 
-    [Fact]
-    public async Task AReadAtTheBoundaryVerifiesTheDigestWithoutTouchingTheNextRecord() {
-        await using LeaseStream source = new();
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    public async Task AReadAtTheBoundaryVerifiesTheDigestWithoutTouchingTheNextRecord(int limit) {
+        await using MemoryStream source = new("badnext"u8.ToArray());
         ContentDigest expected = ContentDigest.From(DigestKind.Sha256, SHA256.HashData("nonempty"u8)).ThrowIfFail();
-        await using DigestStream stream = new(source, DigestKind.Sha256, Some(0L), expected);
+        await using DigestStream stream = new(source, DigestKind.Sha256, Some<long>(limit), expected);
         _ = await Expect.FailReasonAsync(IO.liftAsync(async env =>
-            await stream.ReadAsync(new byte[1], env.Token).ConfigureAwait(false)), DataReason.Corrupt);
-        Assert.Equal(0, source.Reads);
+            await stream.ReadAsync(new byte[int.Max(1, limit)], env.Token).ConfigureAwait(false)), DataReason.Corrupt);
+        Assert.Equal(limit, source.Position);
     }
 
     [Theory]
@@ -111,16 +113,8 @@ public sealed class ContentDigestTests {
 
     private sealed class LeaseStream : MemoryStream {
         private int _releases;
-        private int _reads;
 
         public int Releases => Volatile.Read(ref _releases);
-
-        public int Reads => Volatile.Read(ref _reads);
-
-        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default) {
-            _ = Interlocked.Increment(ref _reads);
-            return base.ReadAsync(buffer, cancellationToken);
-        }
 
         protected override void Dispose(bool disposing) {
             _ = Interlocked.Increment(ref _releases);
