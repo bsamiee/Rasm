@@ -46,18 +46,24 @@ public static class PictureHandles {
         public Widget Contour(PixelExtent extent, DistanceField.Placed boundary, WidgetStyle? style = null) {
             double x = sheet.Width / extent.Width;
             double y = sheet.Height / extent.Height;
-            Plane plane = sheet.Plane with { Origin = sheet.Plane.PointAt(sheet.X.T0 + x * boundary.Center.X, sheet.Y.T1 - y * boundary.Center.Y) };
-            Transform mapped = Transform.PlaneToPlane(Plane.WorldXY, plane) * Transform.Scale(Plane.WorldXY, x, y, 1d)
+            Rhino.Geometry.Plane plane = sheet.Plane with { Origin = sheet.Plane.PointAt(sheet.X.T0 + x * boundary.Center.X, sheet.Y.T1 - y * boundary.Center.Y) };
+            Transform mapped = Transform.PlaneToPlane(Rhino.Geometry.Plane.WorldXY, plane) * Transform.Scale(Rhino.Geometry.Plane.WorldXY, x, y, 1d)
                 * Transform.Rotation(-(double)boundary.Rotation.Radians, Vector3d.ZAxis, Point3d.Origin);
-            return (boundary.Field switch {
-                DistanceField.Ellipse { Half: var half, Exponent: 2f } => Optional<Curve>(new Ellipse(Plane.WorldXY, half.X, half.Y).ToNurbsCurve()),
+            Curve? Outline() => boundary.Field switch {
+                DistanceField.Ellipse { Half: { X: > 0f, Y: > 0f } half, Exponent: 2f } => new Ellipse(Rhino.Geometry.Plane.WorldXY, half.X, half.Y).ToNurbsCurve(),
                 DistanceField.Box { Half: { X: > 0f, Y: > 0f } } box => BoxCurve(box),
-                _ => None,
-            }).Map(curve => {
-                bool placed = curve.Transform(mapped);
-                _ = Conversions.Present(!placed, curve).Iter(static rejected => rejected.Dispose());
-                return placed ? (Widget)new WidgetPart(new Primitive.Geometry(curve)) { Role = WidgetRole.Line, Style = style ?? WidgetStyle.Empty } : Widget.Empty;
-            }).IfNone(Widget.Empty);
+                DistanceField.Ellipse or DistanceField.Box or DistanceField.Empty or DistanceField.Polygon or DistanceField.Ring or DistanceField.Cross
+                    or DistanceField.Heart or DistanceField.Triangle or DistanceField.Capsule or DistanceField.Placed or DistanceField.Inverted
+                    or DistanceField.Union or DistanceField.Difference or DistanceField.Intersection or DistanceField.Morph => null,
+            };
+
+            Seq<GeometryBase> Placed() => Optional(Outline()).Bind(shape => {
+                bool placed = shape.IsClosed && shape.IsValid && shape.Transform(mapped);
+                _ = Conversions.Present(!placed, shape).Iter(static rejected => rejected.Dispose());
+                return Conversions.Present<GeometryBase>(placed, shape);
+            }).ToSeq();
+
+            return new WidgetPart(new Primitive.Built((sheet, extent, boundary), _ => IO.lift(Placed))) { Role = WidgetRole.Line, Style = style ?? WidgetStyle.Empty };
         }
 
         public Widget Each(Seq<Bound> values)
@@ -84,26 +90,24 @@ public static class PictureHandles {
             => ScalarPoint.On(sheet.Plane, sheet.X.T0 + bound.Number(across) * sheet.X.Length, sheet.Y.T1 - bound.Number(down) * sheet.Y.Length);
     }
 
-    private static Option<Curve> BoxCurve(DistanceField.Box box) {
+    private static Curve BoxCurve(DistanceField.Box box) {
         Vector2 half = box.Half;
         double radius = box.Roundness * float.Min(half.X, half.Y);
         return radius is 0d
-            ? Optional<Curve>(new Rectangle3d(Plane.WorldXY, new Interval(-half.X, half.X), new Interval(-half.Y, half.Y)).ToNurbsCurve())
+            ? new Rectangle3d(Rhino.Geometry.Plane.WorldXY, new Interval(-half.X, half.X), new Interval(-half.Y, half.Y)).ToNurbsCurve()
             : RoundedBox(half - new Vector2((float)radius), radius);
     }
 
-    private static Option<Curve> RoundedBox(Vector2 inside, double radius) {
-        double turn = double.Pi / 2d;
+    private static PolyCurve RoundedBox(Vector2 inside, double radius) {
+        const double Turn = double.Pi / 2d;
         Seq<Arc> quarters = Seq((1, 1), (-1, 1), (-1, -1), (1, -1)).Map((corner, at) =>
-            new Arc(new Circle(new Point3d(corner.Item1 * inside.X, corner.Item2 * inside.Y, 0d), radius), new Interval(at * turn, (at + 1) * turn)));
+            new Arc(new Circle(new Point3d(corner.Item1 * inside.X, corner.Item2 * inside.Y, 0d), radius), new Interval(at * Turn, (at + 1) * Turn)));
         PolyCurve outline = new();
         quarters.Zip(quarters.Tail.Add(quarters[0])).Iter(pair => {
             _ = outline.Append(pair.First);
             Line side = new(pair.First.EndPoint, pair.Second.StartPoint);
             _ = Conversions.Present(side.Length > Rhino.RhinoMath.ZeroTolerance, side).Iter(line => _ = outline.Append(line));
         });
-        bool closed = outline.IsClosed;
-        _ = Conversions.Present(!closed, outline).Iter(static rejected => rejected.Dispose());
-        return Conversions.Present<Curve>(closed, outline);
+        return outline;
     }
 }
