@@ -1,13 +1,16 @@
 using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino.Eto;
+using Taraz.CSharp;
 using Xunit;
 
-namespace Taraz.Tests.Rhino.Eto;
+namespace Taraz.Tests.CSharp.ResourceRelease;
 
-public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, RhinoCodeFix, CSharpCodeFixTest<CachedInstanceRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class SharedInstanceReleaseTests
+    : CodeFixVerifier<SharedInstanceReleaseRule, CSharpCodeFix, CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix>, DefaultVerifier> {
+    private static readonly (string Path, string Content) s_rhinoRoles = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "MemberRoles.Rhino.txt");
+
     [Fact]
     public Task OnlyTheChannelOpenedByTheCallerMayBeClosed()
-        => VerifyCodeFixAsync("""
+        => VerifyFixAsync("""
         using Rhino.Render;
         using Rhino.Render.PostEffects;
 
@@ -19,7 +22,6 @@ public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, Rh
             }
         }
         """,
-        [Diagnostic().WithLocation(0).WithArguments("effect.CPU()", "PostEffectChannel.CPU")],
         """
         using Rhino.Render;
         using Rhino.Render.PostEffects;
@@ -31,11 +33,12 @@ public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, Rh
                 return source.PixelSize() == target.PixelSize();
             }
         }
-        """);
+        """,
+        Diagnostic().WithLocation(0).WithArguments("effect.CPU()", "PostEffectChannel.CPU"));
 
     [Fact]
     public Task RemovingASharedReleasePreservesTheLifetimeOfTheReplacementFont()
-        => VerifyCodeFixAsync("""
+        => VerifyFixAsync("""
         using Eto.Drawing;
 
         internal static class Labels {
@@ -44,7 +47,7 @@ public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, Rh
                 Font original = font;
                 font = new Font(original.Family, original.Size);
                 float size = font.Size;
-                {|TRZ2201:original|}.Dispose();
+                {|TRZ3143:original|}.Dispose();
                 font.Dispose();
                 return size;
             }
@@ -77,7 +80,7 @@ public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, Rh
     [Theory]
     [MemberData(nameof(SharedResources))]
     public Task DroppingUsingPreservesAcquisitionAndTheSurroundingOwnedLifetime(string factory)
-        => VerifyCodeFixAsync($$"""
+        => VerifyFixAsync($$"""
         using Eto.Drawing;
         using Eto.Forms;
         using Grasshopper2.Eto.Drawing;
@@ -86,7 +89,7 @@ public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, Rh
         internal static class Labels {
             internal static bool Same() {
                 using var owned = StandardFonts.Serif();
-                using var shared = {|TRZ2201:{{factory}}|};
+                using var shared = {|TRZ3143:{{factory}}|};
                 return ReferenceEquals(shared, owned);
             }
         }
@@ -132,16 +135,16 @@ public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, Rh
             using Eto.Drawing;
 
             internal static class Disposed {
-                internal static void Called() => ({|TRZ2201:(IDisposable)SystemFonts.Label()|}).Dispose();
+                internal static void Called() => ({|TRZ3143:(IDisposable)SystemFonts.Label()|}).Dispose();
 
                 internal static Action Grouped(Font other, bool shared) {
                     Font font = shared ? SystemFonts.Bold() : other;
-                    return {|TRZ2201:font|}.Dispose;
+                    return {|TRZ3143:font|}.Dispose;
                 }
 
                 internal static float Scoped() {
-                    using ({|TRZ2201:Brushes.Black|})
-                    using (Pen pen = {|TRZ2201:Pens.Black|}) return pen.Thickness;
+                    using ({|TRZ3143:Brushes.Black|})
+                    using (Pen pen = {|TRZ3143:Pens.Black|}) return pen.Thickness;
                 }
             }
             """);
@@ -154,17 +157,28 @@ public sealed class CachedInstanceTests : CodeFixVerifier<CachedInstanceRule, Rh
             using static LanguageExt.Prelude;
 
             internal static class Disposed {
-                internal static IO<Font> Used() => use({|TRZ2201:() => SystemFonts.User()|});
-                internal static IO<Font> Lifted() => use({|TRZ2201:IO.lift(() => SystemFonts.User())|});
-                internal static IO<SolidBrush> Pure() => use({|TRZ2201:IO.pure(Brushes.Black)|});
+                internal static IO<Font> Used() => use({|TRZ3143:() => SystemFonts.User()|});
+                internal static IO<Font> Lifted() => use({|TRZ3143:IO.lift(() => SystemFonts.User())|});
+                internal static IO<SolidBrush> Pure() => use({|TRZ3143:IO.pure(Brushes.Black)|});
                 internal static IO<float> Measured() => IO.lift(() => SystemFonts.Label()).Map(static font => font.Size);
                 internal static IO<Font> Kept() => use(() => SystemFonts.Label(), static _ => unitIO);
             }
             """);
 
-    private static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected) {
-        CSharpCodeFixTest<CachedInstanceRule, RhinoCodeFix> test = new() {
+    private static Task VerifyFixAsync(string source, string fixedSource, params DiagnosticResult[] expected) {
+        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() {
             TestCode = source,
+            FixedCode = fixedSource,
+            TestState = { AdditionalFiles = { s_rhinoRoles } },
+        };
+        test.ExpectedDiagnostics.AddRange(expected);
+        return test.RunAsync(TestContext.Current.CancellationToken);
+    }
+
+    private static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected) {
+        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() {
+            TestCode = source,
+            TestState = { AdditionalFiles = { s_rhinoRoles } },
             FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
         };
         test.ExpectedDiagnostics.AddRange(expected);

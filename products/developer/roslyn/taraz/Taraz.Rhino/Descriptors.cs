@@ -262,12 +262,10 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor CachedInstance = Create(
         "TRZ2201", nameof(Rhino.Eto),
-        "Leave shared drawing resources alive and unchanged",
-        "`{0}` holds the shared instance from `{1}`, leave its release and style to its owner",
-        "Eto caches fonts, brushes, pens, cursors and icons. The two-argument Grasshopper Sans and Mono factories also share fonts. The render pipeline " +
-        "owns the CPU channel of a post effect. Resolution-independent text needs an owned font because setting the style changes every use of a cached one. " +
-        "Remove a release automatically only when every reaching resource is shared and the edit preserves acquisition.",
-        [Fixable]);
+        "Restyle only fonts you own",
+        "`{0}` holds the shared font from `{1}`, create an owned font before changing its style",
+        "SystemFonts and Fonts cache each font and share it with the rest of Rhino, so a style set on one changes every control that draws with it. " +
+        "Resolution-independent text needs a font Grasshopper or the caller constructs.");
 
     public static readonly DiagnosticDescriptor BackgroundControl = Create(
         "TRZ2202", nameof(Rhino.Eto),

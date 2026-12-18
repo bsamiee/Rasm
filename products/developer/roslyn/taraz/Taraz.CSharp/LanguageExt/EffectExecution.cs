@@ -285,16 +285,21 @@ public sealed class LeaseIdentityRule() : CompilationStartAnalyzer(Descriptors.L
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
         ImmutableArray<ISymbol> registrations = [.. package.Acquisitions, .. host.Members("O:LanguageExt.Resources.Acquire", "O:LanguageExt.Resources.AcquireAsync")];
-        static ITypeSymbol? KeyType(IInvocationOperation registration)
-            => registration.TargetMethod.TypeArguments is [.., { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None } type]
-                && !type.GetMembers().Any(static member => member is IFieldSymbol { IsStatic: false }) ? type : null;
-        bool IsOnlyRegistration(IInvocationOperation registration, ITypeSymbol key)
+        ImmutableArray<INamedTypeSymbol> contentEqualities = [.. host.Members(MemberRole.ContentEquality).OfType<INamedTypeSymbol>()];
+        ITypeSymbol? EqualityType(ITypeSymbol? key)
+            => key switch {
+                { TypeKind: TypeKind.Struct, SpecialType: SpecialType.None } when !key.GetMembers().Any(static member => member is IFieldSymbol { IsStatic: false }) => key,
+                _ => contentEqualities.FirstOrDefault(root => InheritsFrom(key, root)),
+            };
+        bool IsShared(IInvocationOperation registration, ITypeSymbol equality)
             => IsOneOf(registration.TargetMethod, package.Acquisitions) && package.EnclosingScope(registration) is { } scope
-            && !scope.Descendants().OfType<IInvocationOperation>().Any(other => other != registration && IsOneOf(other.TargetMethod, registrations)
-                && SymbolEqualityComparer.Default.Equals(KeyType(other), key) && package.EnclosingScope(other) == scope);
+                ? scope.Descendants().OfType<IInvocationOperation>().Any(other => other != registration && IsOneOf(other.TargetMethod, registrations)
+                    && SymbolEqualityComparer.Default.Equals(EqualityType(other.TargetMethod.TypeArguments.LastOrDefault()), equality) && package.EnclosingScope(other) == scope)
+                : equality.TypeKind is TypeKind.Struct;
         return [
             new AnalyzerAction.MemberReference(registrations, (operation, _) =>
-                operation is IInvocationOperation registration && KeyType(registration) is { } key && !IsOnlyRegistration(registration, key)
+                operation is IInvocationOperation { TargetMethod.TypeArguments: [.., var key] } registration && EqualityType(key) is { } equality
+                && IsShared(registration, equality)
                     ? [Diagnostic.Create(Descriptors.LeaseIdentity, registration.Syntax.GetLocation(), registration.Syntax, key.ToDisplayString(s_displayFormat))]
                     : []),
         ];

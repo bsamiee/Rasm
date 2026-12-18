@@ -178,9 +178,11 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor LeaseIdentity = Create(
         "TRZ1033", nameof(CSharp.LanguageExt),
-        "Release registered under a value equal to every other of its type",
+        "Release registered under a value that equals other values",
         "`{0}` registers its release under a `{1}`, and equal values share one registration, so a second release never runs, acquire `new object()` as its key",
-        "Resources keys each release by the acquired value and ignores a key it already holds. Unit and other structs without fields are always equal, so one release per scope survives.");
+        "Resources keys each release by the acquired value's Equals and GetHashCode and ignores a key it already holds. Unit and other structs without fields equal every value " +
+            "of their type. Types with a `ContentEquality` row in MemberRoles*.txt, and types deriving from them, compare by content, so equal values share one release, " +
+            "and a type whose hash disagrees with its equality corrupts the table.");
 
     public static readonly DiagnosticDescriptor UnjoinedRace = Create(
         "TRZ1034", nameof(CSharp.LanguageExt),
@@ -743,6 +745,14 @@ internal static partial class Descriptors {
         "`{0}` is changed by callbacks `{1}` runs at the same time, return each result or keep state per worker",
         "Increments, sums, and edits of a framework collection or a `Random` lose updates or break its state when several threads run them. " +
             "A lock, `Interlocked`, a concurrent collection, and one array slot per index keep the result correct.");
+
+    public static readonly DiagnosticDescriptor SharedInstanceRelease = Create(
+        "TRZ3143", nameof(CSharp),
+        "Release of an instance its owner shares",
+        "`{0}` holds the shared instance from `{1}`, leave its release to its owner",
+        "Members with a `SharedInstance` row in MemberRoles*.txt hand every caller the same instance, so one reader's `using`, `use` or `Dispose` ends it for all others. " +
+            "Remove a release automatically only when every reaching resource is shared and the edit preserves acquisition.",
+        [Fixable]);
 
     // --- [SUPPRESSIONS]
 

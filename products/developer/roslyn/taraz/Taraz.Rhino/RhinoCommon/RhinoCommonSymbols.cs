@@ -375,24 +375,6 @@ internal sealed class RhinoCommonSymbols(CompilationStart host) {
             member is IMethodSymbol { MethodKind: MethodKind.Ordinary } && member.Name.StartsWith("Show", StringComparison.Ordinal)) ?? [],
     ];
 
-    internal ImmutableArray<ISymbol> SharedInstances { get; } = [
-        .. from owner in host.Members(
-               "T:Eto.Drawing.SystemFonts", "T:Eto.Drawing.Fonts", "T:Eto.Drawing.Brushes", "T:Eto.Drawing.Pens", "T:Eto.Drawing.SystemIcons", "T:Eto.Forms.Cursors")
-               .OfType<INamedTypeSymbol>()
-           from member in owner.GetMembers()
-           where (member switch {
-               IMethodSymbol { MethodKind: MethodKind.Ordinary } method => method.ReturnType,
-               IPropertySymbol property => property.Type,
-               _ => null,
-           })?.AllInterfaces.Any(static contract => contract.SpecialType is SpecialType.System_IDisposable) is true
-           select member,
-        .. host.Members(
-            "M:Rhino.Render.PostEffects.PostEffectChannel.CPU",
-            "M:Grasshopper2.Eto.Drawing.StandardFonts.Sans(Grasshopper2.Eto.Drawing.FontSize,Eto.Drawing.FontStyle)",
-            "M:Grasshopper2.Eto.Drawing.StandardFonts.Mono(Grasshopper2.Eto.Drawing.FontSize,Eto.Drawing.FontStyle)",
-            "P:Grasshopper2.Extensions.BrushExtensionMethods.ChequerTexture"),
-    ];
-
     // --- [HOSTS]
 
     internal ImmutableArray<ISymbol> MacTests { get; } = host.Members(

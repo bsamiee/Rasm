@@ -40,6 +40,16 @@ O:Rhino.Input.Custom.GetTruncatedCone.Get;OwnedOutput
 O:Rhino.Input.Custom.GetTruncatedCone.GetMesh;OwnedOutput
 O:Rhino.DocObjects.RhinoObject.EnableCustomGrips;ConditionalOwner
 T:Eto.Forms.Window;OptionalDisposal
+T:Eto.Drawing.SystemFonts;SharedInstance
+T:Eto.Drawing.Fonts;SharedInstance
+T:Eto.Drawing.Brushes;SharedInstance
+T:Eto.Drawing.Pens;SharedInstance
+T:Eto.Drawing.SystemIcons;SharedInstance
+T:Eto.Forms.Cursors;SharedInstance
+M:Rhino.Render.PostEffects.PostEffectChannel.CPU;SharedInstance
+M:Grasshopper2.Eto.Drawing.StandardFonts.Sans(Grasshopper2.Eto.Drawing.FontSize,Eto.Drawing.FontStyle);SharedInstance
+M:Grasshopper2.Eto.Drawing.StandardFonts.Mono(Grasshopper2.Eto.Drawing.FontSize,Eto.Drawing.FontStyle);SharedInstance
+P:Grasshopper2.Extensions.BrushExtensionMethods.ChequerTexture;SharedInstance
 O:Grasshopper2.Parallel.ParallelBudget.For;ParallelLoop
 O:Rhino.Geometry.Mesh.CreateFromIsosurface;ParallelLoop
 O:Rhino.Geometry.MeshFace.Repair;ReceiverEdit

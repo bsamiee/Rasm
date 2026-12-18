@@ -504,6 +504,89 @@ public sealed class UnownedTemporaryRule() : CompilationStartAnalyzer(Descriptor
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
+public sealed class SharedInstanceReleaseRule() : CompilationStartAnalyzer(Descriptors.SharedInstanceRelease) {
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
+        RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
+        ImmutableArray<ISymbol> shared = [
+            .. from row in host.Members(MemberRole.SharedInstance)
+               from member in row is INamedTypeSymbol owner ? owner.GetMembers().Where(member => runtime.IsDisposable(member switch {
+                   IMethodSymbol { MethodKind: MethodKind.Ordinary } method => method.ReturnType,
+                   IPropertySymbol property => property.Type,
+                   _ => null,
+               })) : [row]
+               select member,
+        ];
+        return shared.IsEmpty ? [] : [
+            new AnalyzerAction.MemberReference([.. runtime.DisposeMethods], (operation, analysis) => Releases(operation, operation switch {
+                IInvocationOperation { Instance: { } receiver } => [receiver],
+                IMethodReferenceOperation { Instance: { } receiver } => [receiver],
+                _ => [],
+            }, isWrapped: false, analysis)),
+            new AnalyzerAction.MemberReference(
+                [.. package.Acquisitions.Concat(host.Members("O:LanguageExt.Prelude.useMaybe")).Where(static acquisition => acquisition is IMethodSymbol { Parameters.Length: 1 })],
+                (operation, analysis) => operation is IInvocationOperation call ? Releases(call, call.Arguments.Select(static argument => argument.Value), isWrapped: true, analysis) : []),
+            new AnalyzerAction.Operation([OperationKind.Using, OperationKind.UsingDeclaration], (operation, analysis) => Releases(operation, operation switch {
+                IUsingOperation { Resources: IVariableDeclarationGroupOperation group } => InitialValues(group),
+                IUsingOperation { Resources: var resource } => [resource],
+                IUsingDeclarationOperation { DeclarationGroup: var group } => InitialValues(group),
+                _ => [],
+            }, isWrapped: false, analysis)),
+        ];
+
+        bool IsShared(ISymbol? member) => IsOneOf(member, shared);
+
+        IEnumerable<Diagnostic> Releases(IOperation release, IEnumerable<IOperation> resources, bool isWrapped, OperationAnalysisContext analysis)
+            => release.SemanticModel is not { } model ? [] :
+               from resource in resources
+               let flow = host.Flow(resource, analysis.GetControlFlowGraph(), analysis.CancellationToken)
+               let origins = TraverseBreadthFirst(
+                       flow.ReachingDefinitions(resource).Select(value => (Value: value, IsWrapped: isWrapped)),
+                       row => Sources(row.Value, row.IsWrapped).SelectMany(source => flow.ReachingDefinitions(source)).Select(static value => (Value: value, IsWrapped: true)))
+                   .Where(static row => !Sources(row.Value, row.IsWrapped).Any())
+                   .Select(static row => TargetSymbol(row.Value)).ToImmutableArray()
+               from owner in origins.OfType<ISymbol>().Where(IsShared).Take(1)
+               let edits = release switch {
+                   _ when !origins.All(IsShared) => ImmutableArray<Edit>.Empty,
+                   IUsingDeclarationOperation { Syntax: LocalDeclarationStatementSyntax { AwaitKeyword.RawKind: 0, Declaration: { Variables.Count: 1 } declaration } statement }
+                       when statement.UsingKeyword.TrailingTrivia.All(static trivia => trivia.IsKind(SyntaxKind.WhitespaceTrivia))
+                       => [Edits.Replace(statement, $"{declaration}{statement.SemicolonToken}")],
+                   IInvocationOperation when SkipConversions(resource) is ILocalReferenceOperation or IParameterReferenceOperation
+                       && resource is not IConversionOperation { IsImplicit: false }
+                       && ExplicitParent(release) is IExpressionStatementOperation { Parent: IBlockOperation, Syntax: ExpressionStatementSyntax statement }
+                       => [Edits.Remove(statement, analysis.CancellationToken)],
+                   _ => [],
+               }
+               select Descriptors.SharedInstanceRelease.With(resource.Syntax.GetLocation(), model, edits, analysis.CancellationToken, resource.Syntax, DisplayName(owner));
+    }
+
+    private static IEnumerable<IOperation> InitialValues(IVariableDeclarationGroupOperation declarations)
+        => from declaration in declarations.Declarations
+           from declarator in declaration.Declarators
+           let initializer = declarator.Initializer ?? declaration.Initializer
+           where initializer is not null
+           select initializer.Value;
+
+    private static IEnumerable<IOperation> Sources(IOperation origin, bool isWrapped)
+        => origin switch {
+            IInvocationOperation { TargetMethod.OriginalDefinition: { ReturnType: var returnType, ContainingType: var containingType } method } call
+                => from parameter in method.TypeParameters.Concat(containingType.TypeParameters)
+                   where !parameter.HasConstructorConstraint && parameter.ConstraintTypes.All(static type => type.SpecialType is SpecialType.System_IDisposable)
+                       && (SymbolEqualityComparer.Default.Equals(returnType, parameter) || (isWrapped && ContainsTypeParameter(returnType, parameter)))
+                   let inputs = call.Arguments.Where(argument => argument.Parameter is { OriginalDefinition.Type: var type }
+                           && ContainsTypeParameter((type as INamedTypeSymbol)?.DelegateInvokeMethod?.ReturnType ?? type, parameter))
+                       .Select(static argument => argument.Value)
+                       .Concat(call.Instance is { } receiver && parameter.TypeParameterKind is TypeParameterKind.Type ? [receiver] : []).ToImmutableArray()
+                   where inputs.Length is 1
+                   select inputs[0],
+            IAwaitOperation { Operation: var awaited } => [awaited],
+            IAnonymousFunctionOperation { Body: var body } => body.Descendants(static part => part is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+                .OfType<IReturnOperation>().Select(static exit => exit.ReturnedValue).OfType<IOperation>(),
+            _ => [],
+        };
+}
+
+[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class FinalizerDisposeRule() : CompilationStartAnalyzer(Descriptors.FinalizerDispose) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         Finalizers finalizers = host.Table(static start => new Finalizers(start));

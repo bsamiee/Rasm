@@ -109,3 +109,4 @@ TRZ3139 | CSharp | Error | UnassignedMemberRead
 TRZ3140 | CSharp | Error | RecursiveToString
 TRZ3141 | CSharp | Error | EventReplacement
 TRZ3142 | CSharp | Error | ParallelWrite
+TRZ3143 | CSharp | Error | SharedInstanceRelease

@@ -12,6 +12,8 @@ internal enum MemberRole {
     OwnedOutput,
     ConditionalOwner,
     OptionalDisposal,
+    SharedInstance,
+    ContentEquality,
     FilledOutput,
     Cleanup,
     UiDispatch,
