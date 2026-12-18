@@ -4,7 +4,6 @@ using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Styling;
 using SkiaSharp;
-using SuperLinq;
 
 namespace Rasm.UI.Rendering;
 
@@ -71,49 +70,52 @@ internal static class Backdrops {
 
     // --- [BACKDROPS]
 
-    internal static Unit Drawn(SKCanvas canvas, PaintPass pass, Option<SKImage> image, SKRect frame, float scale)
-        => toSeq(SuperEnumerable.TraverseDepthFirst((Node: pass.Painting.Root, Origin: SKPoint.Empty), held =>
-                held.Node.Children.Map(child => (Node: child, Origin: held.Origin + held.Node.Frame.Location + pass.Painting.Shifts.Find(child.Path).IfNone(SKPoint.Empty)))))
-            .Filter(held => pass.Painting.Backed.Contains(held.Node.Path))
-            .Choose(static held => held.Node.Style.Backdrop.Map(backdrop => (held.Node, Backdrop: backdrop, At: held.Origin + held.Node.Frame.Location)))
-            .Iter(held => Backdropped(canvas, pass, held.Node, held.Backdrop, held.At, SKRect.Create(frame.Location - held.At, frame.Size), image, scale));
+    internal static Unit Drawn(SKCanvas canvas, PaintPass pass, LayoutNode node, PaintContext context, SKRect frame)
+        => (from source in pass.Backdrop
+            where pass.Painting.Backed.Contains(node.Path)
+            from backdrop in node.Style.Backdrop
+            from shape in pass.Outlined(node, frame, 0f)
+            select (source, backdrop, shape)).Iter(held => {
+                using SKShader? image = held.source.Image.Bind(source => Mapped(source, held.source.Frame, held.source.Device, context.Device)).ValueUnsafe();
+                FillContext fill = new(pass, node, context, frame, 0);
+                _ = (held.backdrop, image) switch {
+                    (Backdrop.Blur blur, { } sampled) => Sampled(canvas, held.shape, sampled, Filter.Chained(
+                        Seq((Function: FilterFunction.Blur, Amount: node.Cascade.Theme.Points(blur.Radius)), (Function: FilterFunction.Saturate, Amount: (float)blur.Saturation))
+                            .Choose(static step => Filter.Css.Validated(step.Function, step.Amount).Map(static Filter (css) => css).ToOption()) + blur.Filters,
+                        fill.Target, frame)),
+                    (Backdrop.Glass glass, { } sampled) => Glazed(canvas, fill, held.shape, sampled, glass, context.Scale),
+                    (Backdrop.Solid or Backdrop.Blur or Backdrop.Glass, _)
+                        => fun(() => held.shape.Draw(canvas, pass.Cache.Solid(node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None)))(),
+                };
+            });
 
-    private static Unit Backdropped(SKCanvas canvas, PaintPass pass, LayoutNode node, Backdrop backdrop, SKPoint at, SKRect under, Option<SKImage> behind, float scale) {
-        using SKAutoCanvasRestore placed = new(canvas);
-        canvas.Translate(at);
-        FillContext held = new(pass, node, new PaintContext(canvas.TotalMatrix), SKRect.Create(node.Frame.Size), 0);
-        return pass.Outlined(node, held.Frame, 0f).IfSome(shape => (backdrop, behind.ValueUnsafe()) switch {
-            (Backdrop.Blur blur, { } image) => Sampled(canvas, shape, image, under, Filter.Chained(
-                Seq((Function: FilterFunction.Blur, Amount: node.Cascade.Theme.Points(blur.Radius)), (Function: FilterFunction.Saturate, Amount: (float)blur.Saturation))
-                    .Choose(static step => Filter.Css.Validated(step.Function, step.Amount).Map(static Filter (css) => css).ToOption()) + blur.Filters,
-                held.Target, held.Frame)),
-            (Backdrop.Glass glass, { } image) => Glazed(canvas, held, shape, image, under, glass, scale),
-            (Backdrop.Solid or Backdrop.Blur or Backdrop.Glass, _)
-                => fun(() => shape.Draw(canvas, pass.Cache.Solid(node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None)))(),
-        });
-    }
+    private static Option<SKShader> Mapped(SKImage image, SKRect frame, SKMatrix pane, SKMatrix node)
+        => node.TryInvert(out SKMatrix inverse)
+            ? Optional(image.ToShader(SKShaderTileMode.Clamp, SKShaderTileMode.Clamp, s_linear, inverse.PreConcat(pane)
+                .PreConcat(SKMatrix.CreateTranslation(frame.Left, frame.Top)).PreConcat(SKMatrix.CreateScale(frame.Width / image.Width, frame.Height / image.Height))))
+            : None;
 
-    private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKImage behind, SKRect under, Backdrop.Glass glass, float scale) {
+    private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKShader behind, Backdrop.Glass glass, float scale) {
         Option<Material.Image> slope = held.Pass.Cache.Slopes.GetOrAdd((shape, scale), () => Sloped(held, shape, scale));
-        Sampled(canvas, shape, behind, under,
+        Sampled(canvas, shape, behind,
             Filter.Chained(glass.Filters + (from refraction in glass.Refraction from map in slope select (Filter)new Filter.Displace(map, refraction)).ToSeq(),
                 held.Target, held.Frame));
         return (from map in slope
                 from band in held.Pass.Outlined(held.Layout, held.Frame, 1f / scale)
                 from lit in map.Shader(held.Target)
-                select (Band: band, Lit: lit)).Iter(rim => Rimmed(canvas, shape, rim.Band, behind, under, glass.Style, held.Layout.Cascade.Theme.Dark, rim.Lit));
+                select (Band: band, Lit: lit)).Iter(rim => Rimmed(canvas, shape, rim.Band, behind, glass.Style, held.Layout.Cascade.Theme.Dark, rim.Lit));
     }
 
-    private static Unit Sampled(SKCanvas canvas, Outline shape, SKImage behind, SKRect under, Option<SKImageFilter> filter) {
+    private static Unit Sampled(SKCanvas canvas, Outline shape, SKShader behind, Option<SKImageFilter> filter) {
         using SKImageFilter? owned = filter.ValueUnsafe();
-        using SKPaint sampled = new() { ImageFilter = owned };
+        using SKPaint sampled = new() { Shader = behind, ImageFilter = owned };
         using SKAutoCanvasRestore clipped = new(canvas);
         shape.Clip(canvas, SKClipOperation.Intersect);
-        canvas.DrawImage(behind, under, s_linear, sampled);
+        canvas.DrawPaint(sampled);
         return unit;
     }
 
-    private static Unit Rimmed(SKCanvas canvas, Outline shape, Outline band, SKImage behind, SKRect under, GlassStyle style, bool dark, SKShader slope) {
+    private static Unit Rimmed(SKCanvas canvas, Outline shape, Outline band, SKShader behind, GlassStyle style, bool dark, SKShader slope) {
         (Vector2 side, Vector2 end) = style.Switch(
             dark,
             regular: static shaded => shaded ? (new Vector2(0.3867f, 0.4890f), new Vector2(0.5761f, 0.7615f)) : (new Vector2(0.8266f, 1.2402f), new Vector2(0.8822f, 1.1543f)),
@@ -124,11 +126,12 @@ internal static class Backdrops {
         using SKShader rim = s_rim.Effect.ToShader(plain, children);
         using SKRuntimeEffectUniforms curves = new(s_lightness.Effect) { ["side"] = (SKPoint)side, ["end"] = (SKPoint)end };
         using SKBlender lightness = s_lightness.Effect.ToBlender(curves);
+        using SKPaint source = new() { Shader = behind };
         using SKPaint rimmed = new() { IsAntialias = true, Shader = rim, Blender = lightness };
         using SKAutoCanvasRestore clipped = new(canvas);
         band.Clip(canvas, SKClipOperation.Intersect);
         shape.Clip(canvas, SKClipOperation.Difference);
-        canvas.DrawImage(behind, under, s_linear);
+        canvas.DrawPaint(source);
         band.Draw(canvas, rimmed);
         return unit;
     }

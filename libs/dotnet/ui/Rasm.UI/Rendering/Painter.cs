@@ -134,7 +134,7 @@ internal sealed record PaintContext(SKMatrix Device) {
 
 internal sealed record PaintPass(PaintCache Cache, Painting Painting) {
     internal float Clock => (float)Painting.Now.TotalSeconds;
-    internal bool Capturing { get; init; }
+    internal Option<(Option<SKImage> Image, SKRect Frame, SKMatrix Device)> Backdrop { get; init; }
 
     internal PaintContext Context(SKMatrix device) => new(device) { Series = Cache.Series };
 
@@ -190,7 +190,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
 
     internal static Fin<Unit> Painted(SKCanvas canvas, PaintCache cache, Painting painting, Option<(Option<SKImage> Image, SKRect Frame)> backdrop = default)
         => cache.Retain(painting, canvas.TotalMatrix.MapRadius(1f))
-            .Map(_ => Drawn(canvas, new PaintPass(cache, painting) { Capturing = backdrop.IsSome }, backdrop));
+            .Map(_ => Drawn(canvas, new PaintPass(cache, painting) { Backdrop = backdrop.Map(held => (held.Image, held.Frame, canvas.TotalMatrix)) }));
 
     private Fin<Unit> Damaged(SKCanvas canvas, Painting painting, Seq<SKRect> damage, Option<(Option<SKImage> Image, SKRect Frame)> backdrop) {
         using SKAutoCanvasRestore restore = new(canvas);
@@ -200,10 +200,9 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         return Painted(canvas, _cache, painting, backdrop);
     }
 
-    private static Unit Drawn(SKCanvas canvas, PaintPass pass, Option<(Option<SKImage> Image, SKRect Frame)> backdrop) {
+    private static Unit Drawn(SKCanvas canvas, PaintPass pass) {
         pass.Cache.Framed(pass);
         Grounded(canvas, pass, pass.Painting.Root);
-        backdrop.Iter(held => Backdrops.Drawn(canvas, pass, held.Image, held.Frame, canvas.TotalMatrix.MapRadius(1f)));
         DrawNode(canvas, pass, pass.Painting.Root, pass.Context(canvas.TotalMatrix), SKPoint.Empty);
         pass.Painting.Overlays.Values.ToSeq().Iter(held => Overlaid(canvas, pass, held.Plot, held.Overlay));
         pass.Painting.Leaving.Iter(left => Placed(canvas, left.Place, left.Place.Clip, () => {
@@ -264,6 +263,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
             .Bind(fill => pass.Cache.Filters.GetOrAdd(fill.Key(0f, style.Inputs), () => Filter.Chained(style.Filters, fill.Target, layout.LocalSubtreeBounds)));
         pass.Cache.Opacity(alpha, filter).Iter(paint => canvas.SaveLayer(new SKCanvasSaveLayerRec { Paint = paint, Flags = pass.Cache.Layer(style.Cascaded.Blend) }));
         layout.View.Behavior.Link.Iter(link => canvas.DrawUrlAnnotation(local, link.AbsoluteUri).Dispose());
+        _ = Backdrops.Drawn(canvas, pass, layout, context, local);
         bool filled = layout.HasBackground && pass.Outlined(layout, local, 0f).Exists(shape => Background(canvas, pass, layout, context, local, shape));
         layout.View.Style.Role.Filter(_ => !filled).Bind(_ => pass.Cache.Cast(Shadows(style))).Iter(cast => canvas.SaveLayer(new SKCanvasSaveLayerRec {
             Paint = cast,
@@ -277,7 +277,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
                     Figure.Path or Figure.Region or Figure.Curve or Figure.Graph or Figure.Grid or Figure.Points or Figure.Bars or Figure.Box or Figure.Field => None,
                 }).Map(label => Marks.Label(canvas, pass, text, context, label, color))
                     || text.Inking.Stroked.Map(width => Outlined(canvas, pass, text, color, width)))
-                    .IfNone(fun(() => Typesetting.Paint(canvas, text.Typeset, text.Inking, text.Origin, pass.Cache.Raster, color, pass.Cache.Blobs))))
+                    .IfNone(() => Typesetting.Paint(canvas, text.Typeset, text.Inking, text.Origin, pass.Cache.Raster, color, pass.Cache.Blobs)))
                     .IfNone(unit)),
             LayoutNode.Box => layout.View switch {
                 View.Native => fun(() => canvas.DrawRect(local, s_clearPaint))(),
@@ -345,7 +345,7 @@ public sealed class Painter(PaintDevice device, SKImageInfo target, SKSurfacePro
         RoleStyle style = layout.Style;
         Seq<Action<SKCanvas>> fills = style.Fills.Map((fill, index) => Fills.Fill(new FillContext(pass, layout, context, frame, index), fill, shape)).Somes().Strict();
         Elevated(canvas, pass, layout, frame, fills.IsEmpty ? [] : Shadows(style),
-            !pass.Capturing && pass.Painting.Backed.Contains(layout.Path) ? [surface => shape.Draw(surface, s_clearPaint), .. fills] : fills);
+            pass.Backdrop.IsNone && pass.Painting.Backed.Contains(layout.Path) ? [surface => shape.Draw(surface, s_clearPaint), .. fills] : fills);
         style.Strokes.Head.Bind(_ => pass.Outlined(layout, frame, -style.HalfStroke))
             .Map(rim => (Rim: rim, Bounding: layout.View.Behavior.Part.IsSome
                 && style.Solid.Bind(value => context.Color(value,
