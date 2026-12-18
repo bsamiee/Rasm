@@ -120,8 +120,7 @@ internal static class DarkroomStrip {
     private static readonly StyleRole s_margin = new();
     private static readonly StyleRole s_surface = new();
     private static readonly StyleRole s_end = new();
-    private static readonly ColorValue.Fixed s_black = new(new Unicolour("#000000"));
-    private static readonly ColorValue.Fixed s_white = new(new Unicolour("#FFFFFF"));
+    private static readonly Unicolour s_selected = new("#FFCE8C");
     private static readonly ViewStyle s_lit = ViewStyle.Unpainted with {
         Opacity = Fraction.MaxValue,
         Text = new ColorValue.Ink(Ink.Strong),
@@ -138,7 +137,7 @@ internal static class DarkroomStrip {
             (s_end, new ViewStyle { Lengths = [(StyleLength.Gap, new Metric.Points(StripLayout.EndGap))] }),
             (StyleRole.Button, ViewStyle.Unpainted with {
                 Lengths = [(StyleLength.Inset, new Metric.Points(0f)), (StyleLength.Extent, new Metric.Points(16f))],
-                Opacity = Fraction.Create(0.86f),
+                Text = DarkroomPanes.StripInk,
                 Transition = DarkroomInterface.Move,
                 States = [(StyleState.Chosen, s_lit), (StyleState.Primary, s_lit), (StyleState.Hovered, s_lit)],
             }),
@@ -149,7 +148,7 @@ internal static class DarkroomStrip {
                 States = [
                     (StyleState.Chosen, new ViewStyle {
                         Within = [(StyleRole.OverlayCaption, new ViewStyle {
-                            Strokes = Seq(new Stroke(s_white with { Alpha = Fraction.Create(0.86f) })),
+                            Strokes = Seq(new Stroke(DarkroomPanes.White with { Alpha = Fraction.Create(0.86f) })),
                             Lengths = [(StyleLength.Stroke, new Metric.Points(1f)), (StyleLength.Radius, new Metric.Points(2f))],
                         })],
                     }),
@@ -161,11 +160,11 @@ internal static class DarkroomStrip {
                 ],
             }),
             (StyleRole.OverlayCaption, new ViewStyle {
-                Text = s_white,
+                Text = DarkroomPanes.White,
                 Lengths = [(StyleLength.Inset, new Metric.Points(5f))],
                 Fills = Seq<Material>(new Material.Gradient(new ColorRamp.Smooth([
-                    new Stop(s_black with { Alpha = Fraction.MinValue }, Fraction.Create(0.4f)),
-                    new Stop(s_black with { Alpha = Fraction.Create(0.62f) }, Fraction.MaxValue),
+                    new Stop(DarkroomPanes.Black with { Alpha = Fraction.MinValue }, Fraction.Create(0.4f)),
+                    new Stop(DarkroomPanes.Black with { Alpha = Fraction.Create(0.62f) }, Fraction.MaxValue),
                 ]), new GradientShape.Linear(90f))),
             }),
     ]);
@@ -640,14 +639,14 @@ internal static class DarkroomStrip {
                                                     measured.Map(static step => step.Scale))).IfNone((DarkroomWords.Write(culture, "Strip.Steps"), None, None)),
         };
         return [
-            Caption(title, hovered.Map(static band => band.Label) || hint),
+            DarkroomPanes.Said(title, hovered.Map(static band => band.Label) || bands.Find(static band => band.Current).Map(static band => band.Label) || hint),
             .. Pages(culture, page, strip.PageCount(room), next => DarkroomState.Write(room.Document, view =>
                 view.Held<PictureTool.Strip>().Exists(active => active.Bands == strip)
                     ? view with { Tool = Some<PictureTool>(new PictureTool.Strip(strip with { Page = next })) }
                     : view)),
             .. limits.ToSeq().Bind(scale => Seq(-1, 1).Map(shift => Row.Change(DarkroomWords.Write(culture, shift < 0 ? "Strip.Finer" : "Strip.Wider"),
                 (DarkroomState state) => strip.Zoom(scale, shift).Map(next => state.Tooled(Some<PictureTool>(new PictureTool.Strip(next))))))),
-            Row.Change(DarkroomWords.Write(culture, "Strip.Leave"), static (DarkroomState state) => state.Tooled(None)),
+            Row.Change(DarkroomWords.Write(culture, "Strip.Cancel"), static (DarkroomState state) => state.Tooled(None)),
         ];
     }
 
@@ -659,24 +658,19 @@ internal static class DarkroomStrip {
         Option<string> pointed = hover.Filter(_ => visible)
             .Bind(key => choices.Map((choice, index) => (choice.Name, Key: BandKey(scope, index))).Find(item => item.Key == key).Map(static item => item.Name));
         return [
-            Caption(DarkroomWords.Write(culture, "Views.StyleCompareTitle"), pointed || Some(DarkroomWords.Write(culture,
-                visible ? "Views.StyleCompareHint" : "Views.StyleCompareMoved"))),
+            DarkroomPanes.Said(DarkroomWords.Write(culture, "Views.StyleCompareTitle"),
+                visible ? pointed.IfNone(styles.Current.Name) : DarkroomWords.Write(culture, "Views.StyleCompareMoved")),
             .. Pages(culture, styles.Page, styles.PageCount, page => DarkroomState.Write(room.Document, view =>
                 view.ViewportComparison == Some(styles) ? view with { ViewportComparison = Some(styles with { Page = page }) } : view)),
             Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.Cancel"), state => styles.Cancel(state.Document)),
         ];
     }
 
-    private static Display<DarkroomState> Caption(string title, Option<string> hint)
-        => Row.Show<DarkroomState>(nameof(Caption), _ => new View.Flex(PhysicalAxis.Horizontal, [new View.Text(title) { Role = TypeRole.Label },
-            .. hint.Map<View>(static label => new View.Text(label) { Role = TypeRole.Note }).ToSeq(),
-        ]));
-
     private static Seq<Row<DarkroomState>> Pages(CultureInfo culture, int page, int pages, Func<int, IO<Unit>> visit)
         => pages <= 1 ? [] : [
             Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.PreviousPage"), _ => visit(page - 1)) with { Shown = _ => page > 0 },
             Row.Show<DarkroomState>(nameof(Pages), _ => new View.Text(DarkroomWords.Write(culture, "Strip.Page", ("page", page + 1), ("pages", pages))) {
-                Role = TypeRole.Note,
+                Role = TypeRole.Value, Style = new(StyleRole.Caption), VerticalAlignment = Fraction.Half,
             }),
             Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Strip.NextPage"), _ => visit(page + 1)) with { Shown = _ => page + 1 < pages },
         ];
@@ -768,7 +762,7 @@ internal static class DarkroomStrip {
         Scalar tick = (gap * point).Min(area.Width / 4d);
         Scalar baseline = ((2d * theme.Control + 2d * theme.Points(Gap.Float)) * point).Min(area.Height / 3d);
         Scalar fade = (3d * baseline).Min(area.Height);
-        ColorBinding.Set black = new(s_black.Color);
+        ColorBinding.Set black = new(DarkroomPanes.Black.Color);
         WidgetPart shade = new(new Primitive.Path(At(0d, 0d), At(area.Width, 0d), At(area.Width, fade), At(0d, fade)) {
             Closed = true,
             Fill = new Gradient(At(0d, fade), At(0d, 0d), GradientType.Linear, [
@@ -779,7 +773,7 @@ internal static class DarkroomStrip {
         }) {
             Role = WidgetRole.Content, Style = new WidgetStyle { Fill = Some<WidgetPaint>(black) },
         };
-        WidgetPaint ink = s_white.Color;
+        WidgetPaint ink = DarkroomPanes.White.Color;
         WidgetStyle mark = new() {
             Stroke = Some(ink), OccludedOpacity = 1d, HaloWidth = 0d, Opacity = Some<Scalar>(0.72d),
         };
@@ -793,7 +787,7 @@ internal static class DarkroomStrip {
         };
         double minimum = room.Session.Bind(static session => session.Stage.Regions.Head)
             .Map(region => (double)region.Frame.Width * narrowed).IfNone(0d);
-        WidgetPaint selected = theme.Over(Tier.Strip, None).Mark;
+        WidgetPaint selected = s_selected;
         return new Widget([anchor, shade, rule, ticks,
             .. seams.Map(seam => new WidgetPart(new Primitive.Path(At(seam.At, area.Height), At(seam.At, baseline))) {
                 Role = WidgetRole.Trace, Style = mark with { Opacity = Some<Scalar>(seam.Lit ? 0.95d : 0.4d) },
@@ -808,10 +802,10 @@ internal static class DarkroomStrip {
         WidgetPart Label((Slice Band, float Left, float Right) span) {
             (Slice band, float left, float right) = span;
             bool emphasized = hover == Some(band.Index) || band.Current;
-            double size = theme.Typed(emphasized ? TypeRole.Label : TypeRole.Note).Size;
+            double size = theme.Typed(emphasized ? TypeRole.Heading : TypeRole.Body).Size;
             WidgetStyle lettering = new() {
-                FontSize = Some<Scalar>(size), Weight = emphasized ? Rhino.DocObjects.Font.FontWeight.Semibold : Rhino.DocObjects.Font.FontWeight.Normal,
-                Ink = Some(emphasized ? selected : ink),
+                FontSize = Some<Scalar>(size), Weight = emphasized ? Rhino.DocObjects.Font.FontWeight.Medium : Rhino.DocObjects.Font.FontWeight.Normal,
+                Ink = Some(band.Current ? selected : ink),
             };
             double advance = room.Width(band.Label, size, lettering);
             bool upright = spans.Count > 8 || advance + 2d * gap > minimum;
@@ -819,7 +813,7 @@ internal static class DarkroomStrip {
             return new WidgetPart(new Primitive.Label(band.Label, At(area.Width * (left + right) / 2d, baseline + (2d * gap + up / 2d) * point)) {
                 Along = Some(upright ? plane.YAxis : plane.XAxis),
             }) {
-                Role = WidgetRole.Label, Style = lettering,
+                Role = WidgetRole.Content, Style = lettering,
                 Shown = Some((area.Width * (right - left) > (across + 2d * gap) * point)
                     * (area.Height > baseline + (up + 4d * gap) * point)),
             };

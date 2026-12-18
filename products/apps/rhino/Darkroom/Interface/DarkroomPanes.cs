@@ -40,10 +40,14 @@ internal static class DarkroomPanes {
     private static readonly StyleRole s_veil = new();
     private static readonly StyleRole s_focusLine = new();
     private static readonly StyleRole s_focusHalo = new();
+    internal static ColorValue.Fixed Black { get; } = new(new Unicolour("#000000"));
+    internal static ColorValue.Fixed White { get; } = new(new Unicolour("#FFFFFF"));
+    internal static ColorValue.Contrasting StripInk { get; } = new(new ColorValue.Ground(), [White, Black]);
+
     private static readonly Look s_focus = new(StyleRole.Flex) {
         Rules = new([
-            (s_focusHalo, Traced(3f, new ColorValue.Fixed(new Unicolour("#000000")) { Alpha = Fraction.Create(0.51f) })),
-            (s_focusLine, Traced(1.1f, new ColorValue.Fixed(new Unicolour("#FFFFFF")))),
+            (s_focusHalo, Traced(3f, Black with { Alpha = Fraction.Create(0.51f) })),
+            (s_focusLine, Traced(1.1f, White)),
         ]),
     };
     private static readonly Look s_backdrop = new(s_veil) {
@@ -65,9 +69,9 @@ internal static class DarkroomPanes {
         Fills = Seq<Material>(new Material.Solid(s_ink)),
         Text = new ColorValue.Contrasting(s_ink, [new ColorValue.Ground(), s_ink]),
     };
-    private static readonly ViewStyle s_action = Frost with {
-        Fills = Seq<Material>(new Material.Solid(new ColorValue.Ground { Alpha = Fraction.Create(0.68f) })),
-        Lengths = [(StyleLength.Radius, Gap.Cell), (StyleLength.Extent, new Metric.Controls(1f)), (StyleLength.Inset, Gap.Inner)],
+    private static readonly ViewStyle s_action = ViewStyle.Unpainted with {
+        Text = StripInk,
+        Lengths = [(StyleLength.Radius, Gap.Cell), (StyleLength.Extent, new Metric.Controls(1f)), (StyleLength.Inset, Gap.Inset)],
     };
     private static readonly StyleSheet s_buttons = new([
         (s_tile, ViewStyle.Unpainted with {
@@ -82,10 +86,11 @@ internal static class DarkroomPanes {
             ],
         }),
         (s_restore, new ViewStyle { Opacity = Fraction.Create(0.4f) }),
-        (s_words, ViewStyle.Unpainted with {
-            Lengths = [(StyleLength.Gap, Gap.Cell)],
+        (s_words, Frost with {
+            Lengths = [(StyleLength.Gap, Gap.Cell), (StyleLength.Inset, Gap.Inner), (StyleLength.Radius, Gap.Inset)],
             Within = [
                 (s_caption, s_action),
+                (StyleRole.Caption, ViewStyle.Unpainted with { Text = StripInk with { Alpha = Fraction.Create(0.76f) } }),
                 (StyleRole.Button, s_action with {
                     States = [(StyleState.Primary, s_active), (StyleState.Chosen, s_active), (StyleState.Hovered, s_pointed)],
                 }),
@@ -175,7 +180,7 @@ internal static class DarkroomPanes {
             Content = static (state, session, _, _) => [
                 Row.Show<DarkroomState>(nameof(Words), room => new View.Flex(PhysicalAxis.Horizontal,
                     Pill(room, state, session).Filter(row => row.Shown(room)).Map(row => row is Display<DarkroomState>
-                        ? Form.Button(row, state) with { Style = new(s_caption) }
+                        ? new View.Layers(Form.Button(row, state)) { Align = UnitPoint.Center, Style = new(s_caption) }
                         : Form.Button(row, state))) {
                     Align = UnitPoint.Center,
                     Wraps = true,
@@ -184,6 +189,7 @@ internal static class DarkroomPanes {
                 }),
             ],
         }) {
+        Style = new(StyleRole.Flex),
         Tier = Tier.Strip,
         Shown = static (room, session) => session.Panel != PanelState.Closed && !session.Hidden
             && session.Tool != DarkroomInterface.Files && room.HasWordsPill(session),
@@ -320,10 +326,10 @@ internal static class DarkroomPanes {
     private static View Rail(DarkroomState room, CultureInfo culture, SessionView session, SolvedTheme theme) {
         Option<IO<Unit>> toggle = session.Hidden || room.Picture.Frame.IsSome ? Some(ToggleBare(room.Document)) : None;
         View bare = Button("Bare", DarkroomWords.Write(culture, session.Hidden ? "Rail.ShowControls" : "Rail.Bare"), toggle, []);
-        View Tool<TTool>(string icon, string label, TTool tool) where TTool : PictureTool
+        View Tool<TTool>(string icon, string label, TTool tool, bool docked = false) where TTool : PictureTool
             => Button(icon, DarkroomWords.Write(culture, label),
-                room.Picture.Frame.Filter(_ => tool is not PictureTool.Layers || !room.Walking)
-                    .Map(_ => DarkroomPanel.Interface.Show(room.Document, expand: tool is PictureTool.Layers).Bind(shown =>
+                room.Picture.Frame.Filter(_ => !docked || !room.Walking)
+                    .Map(_ => DarkroomPanel.Interface.Show(room.Document, expand: docked).Bind(shown =>
                         DarkroomState.Write(room.Document, view => OpenTool(room with { View = view }, tool))
                         >> shown.Session.Show(static state => state with { Layout = state.Layout with { Tool = DarkroomInterface.Picture } }))),
                 room.View.Held<TTool>().IsSome ? [StyleState.Chosen] : []);
@@ -331,7 +337,7 @@ internal static class DarkroomPanes {
             Tool("Light", "Rail.Light", new PictureTool.Light()),
             Tool("Compare", "Rail.Compare", new PictureTool.Compare(new FrameKey.Line(s_divider), new CompareSide.Plain())),
             Tool("Levels", "Rail.Stops", new PictureTool.Stops()),
-            Tool("Layers", "Rail.Layers", new PictureTool.Layers()),
+            Tool("Layers", "Rail.Layers", new PictureTool.Layers(), docked: true),
             Tool("Frame", "Rail.Frame", new PictureTool.Frame(new FrameRatio.Whole())),
         ];
         float separation = 2f * theme.Points(Gap.Inner) + 4f;
@@ -559,9 +565,11 @@ internal static class DarkroomPanes {
         ];
     }
 
-    private static Display<DarkroomState> Said(string caption, Option<string> detail = default)
-        => Row.Show<DarkroomState>(caption, _ => new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Text(caption) { Role = TypeRole.Body })
-            + detail.Map<View>(static text => new View.Text(text) { Role = TypeRole.Note }).ToSeq()) { Gap = Gap.Inner });
+    internal static Display<DarkroomState> Said(string caption, Option<string> detail = default)
+        => Row.Show<DarkroomState>(caption, _ => new View.Flex(PhysicalAxis.Horizontal, Seq<View>(new View.Text(caption) { Role = TypeRole.Body, MaxLines = 1 })
+            + detail.Map<View>(static text => new View.Text(text) { Role = TypeRole.Body, Style = new(StyleRole.Caption), MaxLines = 1 }).ToSeq()) {
+            Align = UnitPoint.Center, Gap = Gap.Inset,
+        });
 
     private static Update<DarkroomState> Done(CultureInfo culture) => Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Pill.Done"), static room => room.Tooled(None));
 }
