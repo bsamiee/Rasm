@@ -15,20 +15,18 @@ public sealed class CommandTests(Fixtures fixtures) {
         Error declined = Fault.Of(RhinoReason.Declined, doc.RuntimeSerialNumber);
         Atom<int> calls = Atom(0);
         IO<Unit> command =
-            from stack in IO.lift(Command.GetCommandStack)
-            from result in ActiveCommands.RunProxyCommand(doc,
+            IO.lift(Command.GetCommandStack).Bind(stack => ActiveCommands.RunProxyCommand(doc,
                 IO.lift(() => {
                     Assert.True(Command.InCommand());
                     Assert.NotEmpty(stack);
                     Assert.Equal(stack, Command.GetCommandStack());
                     Assert.Equal(1, calls.Swap(static count => count + 1));
-                }) >> IO.fail<Unit>(declined))
-            select result;
+                }) >> IO.fail<Unit>(declined)));
 
         Fin<Unit> completed = await RhinoHost.RunSafeAsync(RhinoHost.Native(ActiveCommands.RunProxyCommand(doc, command)));
 
         Assert.Equal(declined, completed.RequireFailure());
-        Assert.Equal(1, calls.Value);
+        completed.IfFail(_ => Assert.Equal(1, calls.Value));
         Assert.False(await RhinoHost.RunAsync(IO.lift(Command.InCommand).OnMainThread));
     }
 }

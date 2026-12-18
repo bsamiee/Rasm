@@ -14,12 +14,12 @@ public sealed class RealtimeTests {
             Size size = new(3, 2);
             using RenderWindow window = Assert.IsType<RenderWindow>(RenderWindow.Create(size));
             Instant start = Instant.FromUnixTimeSeconds(0);
-            RealtimeSession session = new(new RealtimeTarget(size, true, window), start, 3, Some(4));
+            RealtimeSession session = new(new RealtimeTarget(size, ForCapture: true, window), start, 3, Some(4));
             RealtimeSession running = session
-                .With(new RealtimeControl.Pause(true), Instant.FromUnixTimeSeconds(2))
-                .With(new RealtimeControl.Pause(true), Instant.FromUnixTimeSeconds(5))
-                .With(new RealtimeControl.Pause(false), Instant.FromUnixTimeSeconds(11))
-                .With(new RealtimeControl.Pause(false), Instant.FromUnixTimeSeconds(15));
+                .With(new RealtimeControl.Pause(Paused: true), Instant.FromUnixTimeSeconds(2))
+                .With(new RealtimeControl.Pause(Paused: true), Instant.FromUnixTimeSeconds(5))
+                .With(new RealtimeControl.Pause(Paused: false), Instant.FromUnixTimeSeconds(11))
+                .With(new RealtimeControl.Pause(Paused: false), Instant.FromUnixTimeSeconds(15));
 
             Assert.Equal(NodaTime.Duration.FromSeconds(6), Instant.FromUnixTimeSeconds(15) - running.Started);
             Assert.True(running.PausedAt.IsNone);
@@ -34,8 +34,8 @@ public sealed class RealtimeTests {
             using RenderWindow window = Assert.IsType<RenderWindow>(RenderWindow.Create(size));
             Instant at = Instant.FromUnixTimeSeconds(0);
             RealtimeSession empty = new(new RealtimeTarget(size, capture, window), at, 5, Some(4));
-            RealtimeSession locked = (empty with { Frame = Some(1u) }).With(new RealtimeControl.Lock(true), at);
-            RealtimeSession finished = locked.With(new RealtimeControl.Lock(false), at);
+            RealtimeSession locked = (empty with { Frame = Some(1u) }).With(new RealtimeControl.Lock(Locked: true), at);
+            RealtimeSession finished = locked.With(new RealtimeControl.Lock(Locked: false), at);
 
             Assert.False(empty.Completed);
             Assert.False(locked.Completed);

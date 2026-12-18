@@ -2,7 +2,6 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Editing;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
 using Rhino.Display;
@@ -28,7 +27,7 @@ public sealed class LightingTests(Fixtures fixtures) {
                 port.DisplayMode = mode;
                 Assert.True(port.ZoomBoundingBox(bounds));
             })
-            let conduit = new Conduit(
+            let conduit = new ViewConduit(
                 new ConduitChannel.Bounds(_ => Some(bounds)),
                 new ConduitChannel.Drawn(FrameStage.AfterObjects, args => {
                     args.Display.DrawMeshShaded(first, material);

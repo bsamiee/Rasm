@@ -38,7 +38,7 @@ public sealed class AppearanceTests {
     public Task ClosingAnOlderTabSizeOverrideLeavesTheNewerTabsAndToolbarImagesAlone()
         => RhinoHost.RunAsync(RhinoHost.Bound(
             from original in IO.lift(static () => (Tabs: Toolbar.TabSize, Images: Toolbar.BitmapSize))
-            let sizes = new[] { 16, 24, 32 }.Where(size => size != original.Tabs.Height).ToArray()
+            let sizes = Seq(16, 24, 32).Filter(size => size != original.Tabs.Height)
             from first in Scopes.Owned(Appearance.TabIconSize.Held(sizes[0]))
             from second in Scopes.Owned(Appearance.TabIconSize.Held(sizes[1]))
             from closed in first.Release

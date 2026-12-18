@@ -85,7 +85,7 @@ public sealed class RenderSunPathAndFramingTests {
         => RhinoHost.RunAsync(IO.lift(() => {
             using SafeFrame frame = new() { Enabled = enabled, ActionFrameOn = !enabled || title, TitleFrameOn = !enabled || !title };
             RenderRegion guide = title ? new RenderRegion.Title() : new RenderRegion.Action();
-            Expect.FailedReason(guide.Of(new Size(800, 400), frame), RhinoReason.Missing);
+            Expect.FailedReason(guide.Of(new System.Drawing.Size(800, 400), frame), RhinoReason.Missing);
         }).OnMainThread);
 
     [Fact]
@@ -97,13 +97,13 @@ public sealed class RenderSunPathAndFramingTests {
                     ActionFrameLinked = false, ActionFrameXScale = 0.5d, ActionFrameYScale = 0.25d,
                     TitleFrameLinked = false, TitleFrameXScale = 0.75d, TitleFrameYScale = 0.125d,
                 };
-                Size size = new(16 * width, 16 * height);
+                System.Drawing.Size size = new(16 * width, 16 * height);
                 frame.ActionFrameLinked = linked;
                 frame.TitleFrameLinked = linked;
                 Rectangle action = new RenderRegion.Action().Of(size, frame).ThrowIfFail();
                 Rectangle title = new RenderRegion.Title().Of(size, frame).ThrowIfFail();
 
-                Assert.All(new[] { action, title }, area => {
+                Assert.All([action, title], area => {
                     Assert.Equal(size.Width, area.Left + area.Right);
                     Assert.Equal(size.Height, area.Top + area.Bottom);
                 });
@@ -121,6 +121,6 @@ public sealed class RenderSunPathAndFramingTests {
         => RhinoHost.RunAsync(IO.lift(() => {
             using SafeFrame frame = new();
             RenderRegion region = new RenderRegion.Pixels(new Rectangle(x, y, 4, 4));
-            Expect.FailedReason(region.Of(new Size(800, 400), frame), RhinoReason.OutOfRange);
+            Expect.FailedReason(region.Of(new System.Drawing.Size(800, 400), frame), RhinoReason.OutOfRange);
         }).OnMainThread);
 }

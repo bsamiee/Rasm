@@ -58,17 +58,11 @@ public sealed class MetalTests(Fixtures fixtures) {
         Atom<Option<Rectangle>> samples = Atom(Option<Rectangle>.None);
         EventHandler<DrawEventArgs> draw = (_, raised) => {
             Option<Rectangle> drawn = Conversions.Present(raised.RhinoDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber && raised.Display.FrameSize == pixels, raised).Map(args => {
-                args.Display.PushDepthTesting(enable: false);
-                args.Display.PushDepthWriting(enable: false);
-                try {
+                DrawState.Around([new DrawState.Testing(Enabled: false), new DrawState.Writing(Enabled: false)],
                     DrawState.Around([new DrawState.Testing(Enabled: true), new DrawState.Writing(Enabled: true)], pipeline => {
                         pipeline.DrawMeshFalseColors(near);
                         pipeline.DrawMeshFalseColors(far);
-                    })(args.Display);
-                } finally {
-                    args.Display.PopDepthWriting();
-                    args.Display.PopDepthTesting();
-                }
+                    }))(args.Display);
 
                 using RhinoViewport viewport = args.Viewport;
                 return Samples(viewport);

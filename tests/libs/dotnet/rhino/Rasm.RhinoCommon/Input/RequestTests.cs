@@ -1,5 +1,4 @@
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Input.Gumballs;
 using Rhino.DocObjects;
@@ -27,7 +26,7 @@ public sealed class RequestTests {
 
     [Fact]
     public async Task AWholeObjectDragRefusesAnOtherwiseValidStepBeforeOpeningTheNativeTool()
-        => await Expect.FailReasonAsync(RhinoHost.Headless(doc => Prompt.Of(nameof(GumballMove),
+        => await Expect.FailReasonAsync(RhinoHost.Headless(static doc => Prompt.Of(nameof(GumballMove),
             new GumballRequest(new() { Plane = Plane.WorldXY }, []) {
                 Snap = new GumballSnap { Step = Some(UnitsNet.Length.FromMillimeters(1)) },
                 Whole = true,
@@ -35,10 +34,7 @@ public sealed class RequestTests {
 
     [Fact]
     public async Task ACurveCannotEnterTheMeshOrSubdivisionEdgeSlider() {
-        Fault<RhinoReason> failure = await Expect.FailReasonAsync(RhinoHost.Headless(doc => (
-            from curve in use(static () => new LineCurve(Point3d.Origin, new Point3d(1, 0, 0)))
-            from answer in Prompt.Of(nameof(EdgeSlide), new EdgeSlideRequest<LineCurve>(curve, [])).Ask(doc)
-            select answer).Bracket()), RhinoReason.Mismatched);
+        Fault<RhinoReason> failure = await Expect.FailReasonAsync(RhinoHost.Headless(doc => use(static () => new LineCurve(Point3d.Origin, new Point3d(1, 0, 0))).Bind(curve => Prompt.Of(nameof(EdgeSlide), new EdgeSlideRequest<LineCurve>(curve, [])).Ask(doc)).Bracket()), RhinoReason.Mismatched);
         Assert.Equal(ObjectType.Curve, failure.Subject);
     }
 }

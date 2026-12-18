@@ -1,4 +1,3 @@
-using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -18,7 +17,7 @@ public sealed class FrameNoticeTests(Fixtures fixtures) {
     [InlineData(double.PositiveInfinity)]
     public async Task AnInvalidFrameRateRefusesTheDrawingBeforeTheBodyCanRun(double rate) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        ViewportDrawing drawing = new() { FrameRate = Some((rate, true)) };
+        ViewportDrawing drawing = new() { FrameRate = Some(rate) };
         await Expect.FailReasonAsync(drawing.During(doc, new ViewportTarget.Active(), IO.fail<Unit>(Errors.Cancelled)).OnMainThread,
             RhinoReason.OutOfRange);
     }
@@ -39,6 +38,6 @@ public sealed class FrameNoticeTests(Fixtures fixtures) {
                 Assert.NotEqual(initial, view.ScreenRectangle);
                 Assert.Equal(view.ScreenRectangle, Assert.Single(frames));
             }).OnMainThread
-            select unit));
+            select unit)).WaitAsync(TestContext.Current.CancellationToken);
     }
 }

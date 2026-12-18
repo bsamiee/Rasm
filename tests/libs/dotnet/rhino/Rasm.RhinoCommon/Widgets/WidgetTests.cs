@@ -20,7 +20,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
     [Fact]
     public async Task DeletingTheNativeWidgetDuringItsEditReleasesItWithoutRecreatingIt() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<Unit> released = new(TaskCreationOptions.RunContinuationsAsynchronously);
         await RhinoHost.RunAsync(RhinoHost.Native(
             from changes in atomIO(Seq<Point3d>())
             let source = new StateSource<Point3d>(IO.pure(Seq(Point3d.Origin)), Source.empty<Unit>(), commit => IO.lift(() => {
@@ -33,14 +33,14 @@ public sealed class WidgetTests(Fixtures fixtures) {
                 .Show(new WidgetSource<Point3d>.State(source, new WidgetHost.DocumentObject(doc, new ObjectName("Test widget", "Test widgets"))) {
                     Responses = new ObjectResponses<Point3d> {
                         Transformed = Some<Func<Point3d, Transform, Fin<Point3d>>>(static (point, transform) => transform * point),
-                        Removed = Some<Func<Guid, IO<Unit>>>(_ => IO.lift(() => ignore(released.TrySetResult()))),
+                        Removed = Some<Func<Guid, IO<Unit>>>(_ => IO.lift(() => ignore(released.TrySetResult(unit)))),
                     },
                 })
             from edited in IO.lift(() => {
                 Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
                 _ = doc.Objects.Transform(id, Transform.Translation(3, 0, 0), deleteOriginal: true);
             })
-            from retired in IO.liftAsync(environment => RhinoProcess.WaitForAsync(released.Task, nameof(ObjectResponses<Point3d>.Removed), TimeSpan.FromSeconds(10), environment.Token).ToUnit())
+            from retired in IO.liftAsync(environment => RhinoProcess.WaitForAsync(released, nameof(ObjectResponses<>.Removed), TimeSpan.FromSeconds(10), environment.Token))
             from verified in IO.lift(() => {
                 Assert.Equal(new Point3d(3, 0, 0), Assert.Single(changes.Value));
                 Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject));
@@ -60,9 +60,9 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from view in IO.lift(() => Optional(doc.Views.ActiveView).ToFin(Fault.Of(RhinoReason.Missing, nameof(doc.Views.ActiveView))))
             from framed in IO.lift(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-10d, -10d, -10d, 10d, 10d, 10d)))
             from shown in new WidgetDefinition<Unit>(_ => new Widget(new WidgetPart(new Primitive.Path(new Point3d(-10d, 0d, 0d), new Point3d(10d, 0d, 0d))) {
-                    Role = WidgetRole.Line,
-                    Style = new WidgetStyle { Stroke = Some<WidgetPaint>(marker), Width = Some<Scalar>(12d), Halo = None },
-                }) { Output = output })
+                Role = WidgetRole.Line,
+                Style = new WidgetStyle { Stroke = Some<WidgetPaint>(marker), Width = Some<Scalar>(12d), Halo = None },
+            }) { Output = output })
                 .Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
             from redrawn in IO.lift(view.Redraw)
             from settings in use(() => new ViewCaptureSettings(view, view.ActiveViewport.Size, 72d))

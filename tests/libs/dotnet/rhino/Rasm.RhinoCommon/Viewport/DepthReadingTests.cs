@@ -1,5 +1,4 @@
 using System.Drawing;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Depth;
@@ -45,15 +44,14 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
             let target = new ViewportTarget.Serial(view.RuntimeSerialNumber)
             from projection in use(() => new ViewportInfo(port) { ScreenPort = new Rectangle(System.Drawing.Point.Empty, size) })
             let points = Seq(front, back)
-            let pixels = points.Map(point => port.WorldToClient(point)).Map(at => new System.Drawing.Point(
-                (int)Math.Round(at.X * size.Width / port.Size.Width), (int)Math.Round(at.Y * size.Height / port.Size.Height))).Strict()
+            let pixels = points.Map(port.WorldToClient).Map(at => new System.Drawing.Point(
+                (int)Math.Round(at.X * size.Width / port.Size.Width, MidpointRounding.ToEven), (int)Math.Round(at.Y * size.Height / port.Size.Height, MidpointRounding.ToEven))).Strict()
             let crop = Rectangle.FromLTRB(pixels[1].X - 2, pixels[0].Y - 2, pixels[0].X + 3, pixels[1].Y + 3)
             let input = source switch {
                 Source.Captured => (DepthSource)new DepthSource.Captured(target, []),
                 Source.Drawn => new DepthSource.Drawn(target),
                 Source.Cropped => new DepthSource.Drawn(target, Some(size), Some(crop)),
                 Source.Computed => new DepthSource.Computed(projection, [new DepthObject(73, block), new DepthObject(19, slab)], size) { Workers = Some(2) },
-                _ => throw new ArgumentOutOfRangeException(nameof(source)),
             }
             from samples in DepthReading.Read(doc, input, reading =>
                 from hits in reading.Samples(pixels)
@@ -71,8 +69,8 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
                 Assert.All(samples, (hit, index) => {
                     Assert.Equal(points[index].Z, hit.World.Z, doc.ModelAbsoluteTolerance);
                     Point2d screen = port.WorldToClient(hit.World);
-                    Assert.Equal((double)hit.Pixel.X, screen.X * size.Width / port.Size.Width, 1d);
-                    Assert.Equal((double)hit.Pixel.Y, screen.Y * size.Height / port.Size.Height, 1d);
+                    Assert.Equal(hit.Pixel.X, screen.X * size.Width / port.Size.Width, 1d);
+                    Assert.Equal(hit.Pixel.Y, screen.Y * size.Height / port.Size.Height, 1d);
                 });
             }).OnMainThread
             select unit));
@@ -96,7 +94,7 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
                 from samples in reading.Samples(pixels)
                 from gray in use(reading.Grayscale)
                 from shaded in IO.lift(() => {
-                    Assert.Equal(Seq(true, true, false), samples.Map(static row => row.World.IsValid));
+                    Assert.Equal(Seq(a: true, b: true, c: false), samples.Map(static row => row.World.IsValid));
                     Assert.Equal(Seq(Color.White.ToArgb(), Color.Black.ToArgb(), Color.Black.ToArgb()),
                         pixels.Map(pixel => gray.GetPixel(pixel.X, pixel.Y).ToArgb()));
                 })
@@ -109,9 +107,9 @@ public sealed class DepthReadingTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Rectangle crop = new(22, 41, 80, 37);
         System.Drawing.Point outside = new(crop.Right, crop.Top);
-        Fault<RhinoReason> refusal = await Expect.FailReasonAsync(RhinoHost.Native(
+        Fault<Documents.RhinoReason> refusal = await Expect.FailReasonAsync(RhinoHost.Native(
             DepthReading.Read(doc, new DepthSource.Drawn(new ViewportTarget.Active(), Some(new Size(300, 200)), Some(crop)),
-                reading => reading.Samples([crop.Location, outside, System.Drawing.Point.Empty]))), RhinoReason.OutOfRange);
+                reading => reading.Samples([crop.Location, outside, System.Drawing.Point.Empty]))), Documents.RhinoReason.OutOfRange);
 
         Assert.Equal(Some(1), refusal.Index);
         Assert.Equal(outside, refusal.Subject);

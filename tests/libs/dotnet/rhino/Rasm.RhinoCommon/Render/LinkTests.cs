@@ -21,7 +21,7 @@ public sealed class LinkTests(Fixtures fixtures) {
             from linked in IO.lift(() => {
                 Save(root);
                 using LineCurve line = new(Point3d.Origin, new Point3d(1, 0, 0));
-                int index = doc.InstanceDefinitions.Add(nameof(LinkTests), string.Empty, Point3d.Origin, [line]);
+                int index = doc.InstanceDefinitions.Add(nameof(LinkTests), "", Point3d.Origin, [line]);
                 using FileReference path = FileReference.CreateFromFullPath(root);
                 Assert.True(doc.InstanceDefinitions.ModifySourceArchive(index, path, InstanceDefinitionUpdateType.LinkedAndEmbedded,
                     InstanceDefinitionLayerStyle.None, quiet: true));
@@ -51,7 +51,7 @@ public sealed class LinkTests(Fixtures fixtures) {
     private static void Save(string path, params Seq<string> references) {
         using File3dm model = new();
         _ = model.Objects.AddPoint(Point3d.Origin);
-        references.Iter(file => model.AllInstanceDefinitions.AddLinked(file, Path.GetFileNameWithoutExtension(file), string.Empty));
+        references.Iter(file => model.AllInstanceDefinitions.AddLinked(file, Path.GetFileNameWithoutExtension(file), ""));
         Assert.True(model.Write(path, new File3dmWriteOptions()));
     }
 }

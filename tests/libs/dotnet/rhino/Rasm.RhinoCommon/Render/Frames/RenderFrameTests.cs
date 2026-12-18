@@ -1,7 +1,7 @@
 #if !WINDOWS
+using System.Drawing;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
@@ -16,7 +16,7 @@ public sealed class RenderFrameTests(Fixtures fixtures) {
     [Fact]
     public async Task ADeferredReadCannotReachAnOwnedWindowAfterItsScopeCloses() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        var read = await RhinoHost.RunAsync(RhinoHost.Native(
+        IO<Size> read = await RhinoHost.RunAsync(RhinoHost.Native(
             from camera in new CameraSource.Port(new ViewportTarget.Active()).Read(doc)
             from frame in RenderFrame.Create(doc, camera)
             let pending = frame.Size

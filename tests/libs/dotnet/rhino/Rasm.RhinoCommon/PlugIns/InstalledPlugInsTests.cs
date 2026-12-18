@@ -4,7 +4,6 @@ using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
-using Rhino;
 using Rhino.PlugIns;
 using Xunit;
 
@@ -14,13 +13,13 @@ public sealed class InstalledPlugInsTests {
 #if !WINDOWS
     [Fact]
     public async Task TheMacSchemeListIncludesTheActiveSchemeOrReportsEnumerationUnavailable() {
-        string current = await RhinoHost.RunAsync(IO.lift(static () => RhinoApp.SchemeName).OnMainThread);
+        string current = await RhinoHost.RunAsync(IO.lift(static () => Rhino.RhinoApp.SchemeName).OnMainThread);
         Fin<Seq<Scheme>> installed = await RhinoHost.RunSafeAsync(Scheme.Installed.OnMainThread);
         Scheme active = string.IsNullOrWhiteSpace(current) ? Scheme.Default : Scheme.Create(current);
 
         Assert.True(
             installed.Match(
-                Succ: rows => rows.Contains(active),
+                Succ: rows => rows.Exists(scheme => scheme == active),
                 Fail: error => error.Single<Fault<RhinoReason>>().Reason == Some(RhinoReason.Unavailable)),
             installed.ToString());
     }
@@ -54,8 +53,8 @@ public sealed class InstalledPlugInsTests {
     [Fact]
     public Task LoadedAndUnloadedFiltersPartitionTheHostCatalogWithoutDroppingOrDuplicatingAPlugIn()
         => RhinoHost.RunAsync((
-            from installed in IO.lift(static () => PlugIn.GetInstalledPlugIns(false).Keys
-                .Select(PlugIn.GetPlugInInfo).Where(static row => row is not null && row.PlugInType != PlugInType.None)
+            from installed in IO.lift(static () => PlugIn.GetInstalledPlugIns(localizedPlugInName: false).Keys
+                .Select(PlugIn.GetPlugInInfo).Where(static row => row is not null && row.PlugInType is not PlugInType.None)
                 .Select(static row => (row.Id, row.IsLoaded)).ToArray())
             from loaded in InstalledPlugIns.Find(new PlugInFilter { Unloaded = false })
             from dormant in InstalledPlugIns.Find(new PlugInFilter { Loaded = false })

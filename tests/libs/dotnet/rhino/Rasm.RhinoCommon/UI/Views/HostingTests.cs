@@ -59,7 +59,7 @@ public sealed class HostingTests {
             uint serial = doc.RuntimeSerialNumber;
             using (CountPanel panel = new(doc)) {
                 panel.PanelShown(serial, ShowPanelReason.Show);
-                Control content = Assert.IsAssignableFrom<Control>(panel.Content);
+                Control content = Assert.IsType<Control>(panel.Content, exactMatch: false);
                 panel.PanelShown(serial, ShowPanelReason.Show);
                 _ = counts.Changes.Swap(static value => value + 1);
                 Assert.Equal(1, counts.Deliveries.Value);
@@ -75,6 +75,7 @@ public sealed class HostingTests {
                 _ = counts.Changes.Swap(static value => value + 1);
                 Assert.Equal(2, counts.Deliveries.Value);
             }
+
             _ = counts.Changes.Swap(static value => value + 1);
             Assert.Equal(2, counts.Deliveries.Value);
         }))));
@@ -107,8 +108,8 @@ public sealed class HostingTests {
                 List<OptionsDialogPage> pages = [];
                 PlugInBody.DocumentPropertiesDialogPages(doc, pages);
                 OptionsDialogPage page = Assert.Single(pages);
-                using IDisposable lifetime = Assert.IsAssignableFrom<IDisposable>(page);
-                Assert.True(page.OnActivate(true));
+                using IDisposable lifetime = Assert.IsType<IDisposable>(page, exactMatch: false);
+                Assert.True(page.OnActivate(active: true));
                 page.OnDefaults();
                 Assert.Equal(23, value.Value);
                 page.OnCancel();
@@ -116,8 +117,8 @@ public sealed class HostingTests {
                 Assert.True(page.OnApply());
                 Assert.Equal(41, value.Value);
 
-                Assert.True(page.OnActivate(false));
-                Assert.True(page.OnActivate(true));
+                Assert.True(page.OnActivate(active: false));
+                Assert.True(page.OnActivate(active: true));
                 page.OnDefaults();
                 Assert.Equal(41, value.Value);
                 Assert.True(page.OnApply());

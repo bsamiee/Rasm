@@ -1,6 +1,5 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Events;
-using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Engines;
 using Rhino;
 using Rhino.Display;
@@ -13,10 +12,23 @@ namespace Rasm.RhinoCommon.Tests.Render;
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
 public sealed class SceneFeedTests(Fixtures fixtures) {
+    private const RenderSettings.EnvironmentUsage Usage = RenderSettings.EnvironmentUsage.Background;
+
+    private static HostEvent<(SceneEnvironment Environment, Color Color)> Colors(SceneFeed feed, HostEvent<int> changes)
+        => new(nameof(RenderSettings.EnvironmentUsage.Background), publish => changes.Within(_ =>
+            from batch in feed.Take
+            from received in batch.Environments.Find(Usage).Bind(identity).Traverse(changed =>
+                feed.Content(changed.Id).Map(content => {
+                    RenderEnvironment held = Assert.Single(content.Environment.ToSeq());
+                    using SimulatedEnvironment current = held.SimulateEnvironment(isForDataOnly: false);
+                    publish((changed, current.BackgroundColor));
+                    return unit;
+                })).As()
+            select unit));
+
     [Fact(Timeout = 30_000)]
     public async Task EditingTheAssignedEnvironmentPublishesItsNewColorWithoutReassigningIt() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
-        RenderSettings.EnvironmentUsage usage = RenderSettings.EnvironmentUsage.Background;
         await RhinoHost.RunAsync(RhinoHost.Native(
             from sky in use(static () => new SimulatedEnvironment { BackgroundColor = Color.DarkRed })
             from environment in use(() => RenderEnvironment.NewBasicEnvironment(sky, doc))
@@ -24,27 +36,18 @@ public sealed class SceneFeedTests(Fixtures fixtures) {
             from settings in use(() => doc.RenderSettings)
             from assigned in IO.lift(() => {
                 settings.BackgroundStyle = BackgroundStyle.Environment;
-                settings.SetRenderEnvironmentOverride(usage, true);
-                settings.SetRenderEnvironmentId(usage, environment.Id);
+                settings.SetRenderEnvironmentOverride(Usage, @on: true);
+                settings.SetRenderEnvironmentId(Usage, environment.Id);
                 doc.RenderSettings = settings;
             })
             from view in use(() => new ViewInfo(doc.Views.ActiveView.ActiveViewport))
             from updates in atomIO(0)
+            let changes = HostEvent.Of(updates)
             from feed in SceneFeed.Of(new FeedSource.Document(doc, view), FeedPolicy.Viewport, Some(updates.SwapIO(static count => count + 1).Map(unit)))
             from created in feed.World
             from initial in feed.Take
-            let original = Assert.Single(initial.Environments[usage].ToSeq())
-            let colors = new HostEvent<(SceneEnvironment Environment, Color Color)>(nameof(RenderSettings.EnvironmentUsage.Background), publish => HostEvent.Of(updates).Within(_ =>
-                from batch in feed.Take
-                from received in batch.Environments.Find(usage).Bind(identity).Traverse(changed =>
-                    from content in feed.Content(changed.Id)
-                    from read in IO.lift(() => {
-                        RenderEnvironment held = Assert.Single(content.Environment.ToSeq());
-                        using SimulatedEnvironment current = held.SimulateEnvironment(isForDataOnly: false);
-                        publish((changed, current.BackgroundColor));
-                    })
-                    select unit).As()
-                select unit))
+            let original = Assert.Single(initial.Environments[Usage].ToSeq())
+            let colors = Colors(feed, changes)
             from visible in RhinoHost.Observed(colors, IO.lift(() => {
                 Assert.Equal(environment.Id, original.Id);
                 Field color = Assert.Single(environment.Fields.Cast<Field>(), static field => field.ValueAsObject() is Color4f { R: > 0, G: 0, B: 0 });
@@ -60,6 +63,6 @@ public sealed class SceneFeedTests(Fixtures fixtures) {
                 Assert.NotEqual(original.RenderHash, visible.Environment.RenderHash);
                 Assert.True(visible.Color.G > visible.Color.R && visible.Color.G > visible.Color.B, visible.Color.ToString());
             })
-            select unit));
+            select unit)).WaitAsync(TestContext.Current.CancellationToken);
     }
 }
