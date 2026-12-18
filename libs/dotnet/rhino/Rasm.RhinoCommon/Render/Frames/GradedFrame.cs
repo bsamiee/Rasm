@@ -168,8 +168,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
     private static (float Least, float Most) RangeOf(PixelFrame frame, Option<double> far)
         => Enumerable.Range(0, frame.Size.Width * frame.Size.Height)
             .Aggregate((Least: float.PositiveInfinity, Most: float.NegativeInfinity), (range, pixel) => {
-                float sample = frame.View.Span[pixel / frame.Size.Width, pixel % frame.Size.Width].X;
-                return float.IsFinite(sample) && far.ForAll(clip => sample > 0f && sample <= clip)
+                float raw = frame.View.Span[pixel / frame.Size.Width, pixel % frame.Size.Width].X;
+                float sample = far.IsSome ? float.Abs(raw) : raw;
+                return float.IsFinite(sample) && far.ForAll(clip => IsDepth(sample) && sample <= clip)
                     ? (float.Min(range.Least, sample), float.Max(range.Most, sample))
                     : range;
             });
@@ -374,7 +375,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     public Option<FrameSample> At(UnitPoint point)
         => Volatile.Read(ref _disposed) is 0
-            ? Some(Sample(Texel(_light.Value, point), point, Identified(point, Candidates(GuideRole.ObjectId, point), Candidates(GuideRole.MaterialId, point))))
+            ? Some(Sample(_light.Value, point))
             : None;
 
     private Seq<Guid> Candidates(GuideRole role, UnitPoint point)
@@ -412,19 +413,27 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
                         .Map(static paint => paint.Id).Find(id => materials.IsEmpty || materials.Exists(candidate => candidate == id))))))
             .OnMainThread;
 
-    private FrameSample Sample(Vector4 light, UnitPoint point, (Option<Guid> Object, Option<Guid> Material) owner)
-        => new(
-            new Unicolour(_run.Working.Configuration, ColourSpace.RgbLinear, light.X, light.Y, light.Z, light.W),
-            Vector3.Dot(_run.Working.Luminance, light.AsVector3()) switch {
+    private FrameSample Sample(PixelFrame frame, UnitPoint point) {
+        Vector4 light = Texel(frame, point);
+        Vector3 color = light.W > 0f && frame.Content is PixelContent.Colors { Alpha: var alpha } && alpha == AlphaConvention.Associated
+            ? light.AsVector3() / light.W : light.AsVector3();
+        (Option<Guid> @object, Option<Guid> material) = Identified(point, Candidates(GuideRole.ObjectId, point), Candidates(GuideRole.MaterialId, point));
+        return new FrameSample(
+            new Unicolour(_run.Working.Configuration, ColourSpace.RgbLinear, color.X, color.Y, color.Z, light.W),
+            Vector3.Dot(_run.Working.Luminance, color) switch {
                 > 0f and var luminance => float.Log2(luminance / Metering.MiddleGray),
                 _ => float.NegativeInfinity,
             },
-            Guided(GuideRole.Depth, point).Bind(texel => texel.X switch {
-                > 0f and < float.PositiveInfinity and var distance => Some(UnitsNet.Length.FromMeters(distance * LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters))),
-                _ => None,
-            }),
-            owner.Object,
-            owner.Material);
+            DepthAt(point), @object, material);
+    }
+
+    private Option<UnitsNet.Length> DepthAt(UnitPoint point)
+        => from texel in Guided(GuideRole.Depth, point)
+           let distance = float.Abs(texel.X)
+           where IsDepth(distance)
+           select UnitsNet.Length.FromMeters(distance * LengthUnit.Scale(Camera.Unit, in LengthUnit.Meters));
+
+    private static bool IsDepth(float distance) => distance is > 0f and <= 1e20f;
 
     // --- [ENCODING]
 

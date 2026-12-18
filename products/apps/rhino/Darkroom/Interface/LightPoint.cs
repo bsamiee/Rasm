@@ -1,5 +1,6 @@
 using System.Numerics;
 using Darkroom.Looks;
+using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
@@ -18,16 +19,18 @@ using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
-using Rhino.UI;
+using UnitsNet;
 using Wacton.Unicolour;
 
 namespace Darkroom.Interface;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
 internal static class LightPoint {
     private const double ShortRadius = 30d;
     private const double LongRadius = 117d;
+    private const double ArrowLength = 72d;
+    private const double ArrowWidth = 2.4d;
+    private const double GripRadius = 4.6d;
+    private const double GripStroke = 1.9d;
     private static readonly ColorBinding s_ground = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 24d / 255d));
     private static readonly ColorBinding s_casing = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0d, 0d, 0d, 0.4d));
     private static readonly ColorBinding s_white = new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d));
@@ -40,8 +43,6 @@ internal static class LightPoint {
         Effect<Fog> { State: Fog.Depth depth } fog => fog with { State = depth with { Density = depth.Density with { Value = 0f } } },
         var fog => Fault.Of(DarkroomReason.Missing, fog.Kind.Name).Throw<Effect>(),
     };
-
-    // --- [PROPERTIES]
 
     public static Property<DarkroomState, float> Light { get; } =
         Base<SceneExposure, float>(Effect.Setting(static (SceneExposure state) => state.Stops)) with { Name = nameof(Light) };
@@ -95,28 +96,26 @@ internal static class LightPoint {
         };
     }
 
-    // --- [VIEWPORT]
-
     public static Widget Of(WidgetState<DarkroomState> room, GradedFrame frame, UnitPoint at) {
         Rectangle3d sheet = frame.Camera.Sheet;
         Rhino.Geometry.Plane plane = sheet.Plane with { Origin = sheet.PointAt(at.Vector.X, 1d - at.Vector.Y) };
         DarkroomState state = room.Value;
-        Option<FrameSample> sample = state.Picture.Sample(at);
+        Option<FrameSample> sample = frame.At(at);
+        QuantityFormat format = RhinoQuantities.Of(room.Document);
         Bound<UnitPoint> spot = room.Of(static state => state.View.Spot);
         Handle center = sheet.Point(spot).Gripped(static part => part with {
+            Primitives = [new Primitive.Grip(ScalarPoint.Origin)],
             Readout = None,
-            Style = part.Style with { PickboxRadius = 11d },
+            Style = GripStyle(s_white, 4.2d) with { PickboxRadius = 11d },
         });
         Scalar pixels = new Scalar.PointAt(center.Grip);
-        Handle light = Arrow(room, Light, plane, plane.YAxis, pixels, 72d, 46d, ExposureMarks(state, sample), s_ground, s_white, PicturePart.Stops)
-            with {
-            Follows = sample.Map(read => (Readout)DarkroomWords.Write(LocalText.Culture, "Light.NowReads",
-                ("stops", RhinoQuantities.Of(room.Document).Write(PicturePart.Stops, read.Stops + Light.Read(state).IfNone(0f))))).IfNone(new Readout()),
-        };
-        Handle warmth = Arrow(room, Kelvin, plane, plane.XAxis, pixels, 72d, 46d / 900d, BalanceMarks(sample, state),
+        Handle light = Arrow(room, Light, plane, plane.YAxis, pixels, ArrowLength, 46d, ExposureMarks(state, sample), s_ground, s_white, PicturePart.Stops);
+        Readout exposure = sample.Filter(_ => room.Holds(Light))
+            .Map(read => (Readout)DarkroomWords.Write(format.Culture, "Light.NowReads", ("stops", Stops(state, format, read)))).IfNone(new Readout());
+        Handle warmth = Arrow(room, Kelvin, plane, plane.XAxis, pixels, ArrowLength, 46d / 900d, BalanceMarks(sample, state),
             new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 0.56d, 0.8d, 1d)),
             new ColorBinding.Set(new Unicolour(ColourSpace.Rgb, 1d, 0.8d, 0.38d)));
-        Handle haze = Arrow(room, Haze, plane, HazeDirection(frame.Camera, plane.Origin, sample.Bind(static read => read.Distance)), pixels, 62d, 190d,
+        Handle haze = Arrow(room, Haze, plane, HazeDirection(frame.Camera, plane.Origin, sample.Bind(static read => read.Distance)), pixels, ArrowLength - 10d, 190d,
             HazeMarks(sample, state), s_clear, s_mist);
         Bound<Fraction> mix = room.Of(Glow);
         Handle glow = Handles.Radius(mix, plane, ShortRadius, LongRadius, dashedBelow: Some<Scalar>(0.005d));
@@ -130,20 +129,25 @@ internal static class LightPoint {
                 }),
             }
             : part));
-        Seq<(Widget Widget, Scalar Hover, Scalar Pressed)> hands = Seq(light, warmth, haze, ring).Map(static hand => (
+        Seq<(Widget Widget, Scalar Hover, Scalar Pressed)> hands = Seq(light with { Follows = exposure }, warmth, haze, ring).Map(static hand => (
             hand, Active(hand, WidgetStyleState.Hover), Active(hand, WidgetStyleState.Pressed))).Strict();
         Scalar hovered = hands.Fold((Scalar)0d, static (seen, hand) => seen.Max(hand.Hover));
         Scalar pressed = hands.Fold((Scalar)0d, static (seen, hand) => seen.Max(hand.Pressed));
-        Widget instruments = Monoid.combine(hands.Map(hand => hand.Widget.Styled(new WidgetStyle {
-            Opacity = Some((pressed - hand.Pressed).Choose(0.35d, (hovered - hand.Hover).Choose(0.45d, 1d))),
-        }))).Styled(new WidgetStyleSheet(HashMap(
+        Widget instruments = Monoid.combine(hands.Map(hand => Faded(hand.Widget,
+            1d - 0.65d * (pressed - hand.Pressed) - 0.55d * (1d - pressed) * (hovered - hand.Hover)))).Styled(new WidgetStyleSheet(HashMap(
             ((WidgetRole.Rail, Option<uint>.None), new WidgetStyle {
                 Width = Some<Scalar>(3.4d), Halo = Some<WidgetPaint>(s_casing), HaloWidth = 2.4d, Transition = s_motion,
                 States = HashMap((WidgetStyleState.Pressed, new WidgetStyle { Width = Some<Scalar>(5d) })),
             }))));
-        return (Widget)center + instruments + Pick(room, sheet)
-            + sample.Map(read => Reading(state, plane, read, mix).Styled(new WidgetStyle { Opacity = Some((1d - hovered) * (1d - pressed)) })).IfNone(Widget.Empty);
+        return Pick(room, sheet) + instruments + (Widget)center
+            + sample.Map(read => Reading(room, format, plane, read, mix, (1d - hovered) * (1d - pressed))).IfNone(Widget.Empty);
     }
+
+    private static Widget Faded(Widget widget, Scalar opacity) => widget with {
+        Parts = widget.Parts.Map(part => part with {
+            Style = part.Style with { Opacity = Some(part.Style.Opacity.IfNone(1d) * opacity) },
+        }).Strict(),
+    };
 
     private static Scalar Active(Widget hand, WidgetStyleState state) => hand.Parts.Filter(static part => part.Input is PartInput.Hold).Fold((Scalar)0d, (seen, part) => seen.Max(part.In(state)));
 
@@ -158,29 +162,28 @@ internal static class LightPoint {
         WidgetState<DarkroomState> room, Property<DarkroomState, T> property, Rhino.Geometry.Plane plane, Vector3d along, Scalar pixels,
         double length, double pace, Seq<Landmark> marks, ColorBinding low, ColorBinding high, Option<Notation> notation = default) where T : notnull {
         Scale scale = property.Domain(room.Value) is Domain<T>.Measured measured ? measured.Scale : Scale.Free;
-        Scale linear = scale with { Curve = new ScaleCurve.Linear(), Landmarks = marks, Notation = notation.IfNone(scale.Notation) };
+        Interval normal = scale.Usual.Map(static usual => new Interval(usual.Low, usual.High)).IfNone(() => new Interval(scale.Low.At, scale.High.At));
+        Scale linear = scale with {
+            Curve = new ScaleCurve.Linear(),
+            Notation = notation.IfNone(scale.Notation),
+            Landmarks = toSeq(marks.Filter(mark => normal.IncludesParameter(mark.At)).DistinctBy(static mark => mark.At)).Strict(),
+        };
         Bound<T> bound = room.Of(property with { Domain = _ => new Domain<T>.Measured(linear) });
         Scalar At(double number) => (length + (number - bound.Initial()) * pace) * pixels;
         Rhino.Geometry.Plane axis = new(plane.Origin, along);
-        Handle hand = Handles.Of(new Drag(new Rasm.RhinoCommon.Widgets.Motion.Translate(bound, axis, Axes.Z) {
+        Handle hand = Handles.Of(new Drag(new Motion.Translate(bound, axis, Axes.Z) {
             Spans = [(At(linear.Low.At), At(linear.High.At))],
         }) {
             Guide = new Guide { Constraint = Some<GuideConstraint>(new GuideConstraint.OnLine(new Line(plane.Origin, along))) },
         });
         WidgetPart tip = hand.Grip with {
-            Primitives = [new Primitive.Grip(ScalarPoint.Origin) { Radius = 4.6f, Stroke = 1.9f }],
+            Primitives = [new Primitive.Grip(ScalarPoint.Origin)],
             Readout = Some(Entry(bound, linear.Notation)),
-            Style = hand.Grip.Style.Combine(new WidgetStyle {
-                Stroke = Some<WidgetPaint>(high), Fill = Some<WidgetPaint>(s_ground), Halo = Some<WidgetPaint>(s_casing), HaloWidth = 1d,
-                PickboxRadius = 9d, Transition = s_motion,
-                States = HashMap((WidgetStyleState.Pressed, new WidgetStyle {
-                    Fill = Some<WidgetPaint>(new WidgetPaint.Ramp(
-                        marks.Fold((Scalar)0d, (caught, mark) => caught.Max(bound.Number().Is(mark.At))),
-                        [new GradientStop(0d, high), new GradientStop(1d, s_caught)])),
-                })),
-            }),
+            Style = GripStyle(high, GripRadius, Some<WidgetPaint>(new WidgetPaint.Ramp(
+                linear.Landmarks.Fold((Scalar)0d, (caught, mark) => caught.Max(bound.Number().Is(mark.At))),
+                [new GradientStop(0d, high), new GradientStop(1d, s_caught)]))),
         };
-        ScalarPoint start = ScalarPoint.On(axis, 0d, 0d, 9d * pixels);
+        ScalarPoint start = ScalarPoint.On(axis, 0d, 0d, 2d * GripRadius * pixels);
         ScalarPoint end = ScalarPoint.Of(tip);
         Seq<GradientStop> colors = [new GradientStop(0d, low), new GradientStop(1d, high)];
         return hand with {
@@ -190,57 +193,75 @@ internal static class LightPoint {
                 Group = tip,
                 Shown = Some((1d - tip.In(WidgetStyleState.Hover)) * (1d - tip.In(WidgetStyleState.Pressed))),
                 Role = WidgetRole.Line,
-                Style = new WidgetStyle { Width = Some<Scalar>(2.4d), Halo = Some<WidgetPaint>(s_casing), HaloWidth = 2d },
+                Style = new WidgetStyle { Width = Some<Scalar>(ArrowWidth), Halo = Some<WidgetPaint>(s_casing), HaloWidth = GripStroke },
             }],
         };
     }
 
-    private static Readout Entry(Bound bound, Notation notation) => new(new ReadoutRun.Field(bound, notation), new ReadoutRun.Text($"  {bound.Name}"));
+    private static WidgetStyle GripStyle(ColorBinding rim, double radius, Option<WidgetPaint> held = default)
+        => new() {
+            Stroke = Some<WidgetPaint>(rim), Fill = Some<WidgetPaint>(s_ground), Halo = Some<WidgetPaint>(s_casing), HaloWidth = 1d,
+            Width = Some<Scalar>(GripStroke), Extent = Some<Scalar>(2d * radius), PickboxRadius = 2d * radius,
+            Transition = s_motion,
+            States = HashMap(
+                (WidgetStyleState.Hover, new WidgetStyle { Extent = Some<Scalar>(2.5d * radius) }),
+                (WidgetStyleState.Pressed, new WidgetStyle { Extent = Some<Scalar>(2.8d * radius), Fill = held || Some<WidgetPaint>(rim) })),
+        };
 
-    private static Widget Reading(DarkroomState room, Rhino.Geometry.Plane plane, FrameSample sample, Bound<Fraction> mix) {
-        QuantityFormat format = RhinoQuantities.Of(room.Document);
-        string stops = format.Write(PicturePart.Stops, sample.Stops + Light.Read(room).IfNone(0f));
-        string surface = DarkroomWords.FormatList(
-            sample.Object.Map(room.OwnerName).ToSeq()
-            + sample.Material.Map(room.OwnerName).ToSeq()
-            + sample.Distance.Map(distance => format.Write(Scale.Length.Notation, distance.Meters.ToDouble())).ToSeq(), format.Culture);
-        string text = string.Join(System.Environment.NewLine, Seq(stops) + Some(surface).Filter(static held => held.Length > 0).ToSeq()
-            + (room.Run.Running ? Some(DarkroomWords.Write(format.Culture, "Light.PassOld", ("view", room.Now.Label))) : None).ToSeq());
-        Scalar height = -ShortRadius - (LongRadius - ShortRadius) * mix.Number() - 12d;
-        PartFrame.Sized frame = new(plane);
-        return new Widget(
-            new WidgetPart(new Primitive.Label(text, new ScalarPoint(0d, height, 0d))) {
-                Frame = frame, Role = WidgetRole.Readout, Style = new WidgetStyle { Reveal = WidgetReveal.Always },
+    private static Readout Entry(Bound bound, Notation notation)
+        => new(new ReadoutRun.Field(bound, notation) { Weight = Font.FontWeight.Semibold }, new ReadoutRun.Text($"  {bound.Name}"));
+
+    private static string Stops(DarkroomState room, QuantityFormat format, FrameSample sample)
+        => format.Write(PicturePart.Stops, sample.Stops + room.Stack.Base<SceneExposure>().Match(
+            Some: static effect => effect is Effect<SceneExposure> { Runs: true } exposure
+                ? double.Log2(double.Lerp(1d, double.Exp2(exposure.State.Stops), exposure.Mix))
+                : 0d,
+            None: static () => 0d));
+
+    private static Widget Reading(WidgetState<DarkroomState> widget, QuantityFormat format, Rhino.Geometry.Plane plane,
+        FrameSample sample, Bound<Fraction> mix, Scalar opacity) {
+        DarkroomState room = widget.Value;
+        Seq<string> details = sample.Object.Bind(id => DarkroomWords.OwnerName(room.Document, id)).ToSeq()
+            + sample.Material.Bind(id => DarkroomWords.OwnerName(room.Document, id)).ToSeq()
+            + sample.Distance.Map(distance => widget.Units.Format(distance)).ToSeq();
+        Readout reading = new(new ReadoutRun.Text("■  ") { Accent = 1d, Size = Some<Scalar>(11d) },
+            new ReadoutRun.Text(Stops(room, format, sample)) { Weight = Font.FontWeight.Semibold });
+        Readout surface = details.IsEmpty ? new() : new(new ReadoutRun.Text($"\n{string.Join($"{format.Culture.TextInfo.ListSeparator} ", details)}"));
+        Readout prior = room.Run.Running ? $"\n{DarkroomWords.Write(format.Culture, "Light.PassOld", ("view", room.Now.Label))}" : new Readout();
+        Scalar radius = ShortRadius + (LongRadius - ShortRadius) * mix.Number();
+        Unicolour color = sample.Color.ConvertToConfiguration(Gamut.StandardRgb.Configuration);
+        return new WidgetPart(new Primitive.Label(reading + surface + prior, new ScalarPoint(0d, -radius - 12d, 0d)) {
+            Places = [new LabelPlace(Vector2d.Zero) { Vertical = TextVerticalAlignment.Top }, .. LabelPlace.Beside],
+        }) {
+            Frame = new PartFrame.Sized(plane), Role = WidgetRole.Readout, Shown = Some(opacity > 0d),
+            Style = new WidgetStyle {
+                Reveal = WidgetReveal.Always, Opacity = Some(opacity), Width = Some<Scalar>(0d),
+                Stroke = Some<WidgetPaint>(new Unicolour(color.Configuration, ColourSpace.Rgb, color.Rgb.Tuple, 1d)),
             },
-            new WidgetPart(new Primitive.Grip(new ScalarPoint(-35d, height, 0d)) { Marker = GripUserInterfaceObjectShape.Square, Radius = 5f }) {
-                Frame = frame, Role = WidgetRole.Axis, Style = new WidgetStyle { Fill = Some<WidgetPaint>(sample.Color) },
-            });
+        };
     }
 
-    // --- [LANDMARKS]
-
     private static Seq<Landmark> ExposureMarks(DarkroomState room, Option<FrameSample> sample)
-        => [Mark(0d, "Light.AsRendered"),
-            .. sample.Filter(static read => read.Stops is > -3.9f and < 3.9f).Map(static read => Mark(-read.Stops, "Light.MiddleGray")).ToSeq(),
-            .. Some(3.4d - room.Picture.Highlight995Stops).Filter(static stops => stops is > -3.9d and < 3.9d).Map(static stops => Mark(stops, "Light.NoBurn")).ToSeq()];
+        => [Mark(SceneExposure.Default.Stops, "Light.AsRendered"),
+            .. sample.Filter(static read => float.IsFinite(read.Stops)).Map(static read => Mark(-read.Stops, "Light.MiddleGray")).ToSeq(),
+            Mark(3.4d - room.Picture.Highlight995Stops, "Light.NoBurn")];
 
     private static Seq<Landmark> BalanceMarks(Option<FrameSample> sample, DarkroomState room)
         => [Mark(WhiteBalance.Default.White.Cct, "Light.AsRendered"), Mark(3200d, "Light.Tungsten"),
             .. sample.Bind(read => WhiteBalance.Neutral(new Vector3((float)read.Color.RgbLinear.R, (float)read.Color.RgbLinear.G, (float)read.Color.RgbLinear.B),
                     room.Picture.Working).ToOption())
-                .Filter(static balance => balance.White.Cct is > 2600d and < 10400d).Map(static balance => Mark(balance.White.Cct, "Light.Neutral")).ToSeq()];
+                .Map(static balance => Mark(balance.White.Cct, "Light.Neutral")).ToSeq()];
 
     private static Seq<Landmark> HazeMarks(Option<FrameSample> sample, DarkroomState room)
         => (from read in sample
             from distance in read.Distance
             from fog in (DepthFog(room.Stack) || Some(s_haze)).Bind(static effect => effect is Effect<Fog> { State: Fog.Depth depth } ? Some(depth) : None)
-            where distance > fog.Start + UnitsNet.Length.FromMeters(2d)
             from half in fog.HalfGone(distance).ToOption()
             select Mark(half.Density.Value, "Light.HalfGone")).ToSeq();
 
     private static Landmark Mark(double at, string key) => new(at, DarkroomWords.Write(LocalText.Culture, key));
 
-    private static Vector3d HazeDirection(CameraView camera, Point3d origin, Option<UnitsNet.Length> distance) {
+    private static Vector3d HazeDirection(CameraView camera, Point3d origin, Option<Length> distance) {
         Vector3d forward = -camera.Pose.Frame.ZAxis;
         Vector3d flat = new(forward.X, forward.Y, 0d);
         Rhino.Geometry.Plane plane = camera.Pose.Frame;
@@ -254,6 +275,8 @@ internal static class LightPoint {
                 let movement = screen * next - screen * seen
                 let projected = plane.XAxis * movement.X - plane.YAxis * movement.Y
                 where !projected.IsTiny(RhinoMath.ZeroTolerance)
-                select projected / projected.Length).IfNone(() => plane.XAxis * -0.82d - plane.YAxis * 0.57d);
+                let direction = projected / projected.Length
+                where double.Abs(direction * plane.XAxis) >= 0.25d
+                select direction).IfNone(() => -plane.XAxis * double.Cos(double.Pi / 5d) - plane.YAxis * double.Sin(double.Pi / 5d));
     }
 }
