@@ -9,7 +9,7 @@ use lopdf::{Dictionary, Object, StringFormat, decode_text_string, dictionary, te
 use rasm_drawing::pages::{self, Page, Scale, Viewport};
 use uom::si::f64::Length;
 use uom::si::length::{Units, point_computer};
-use uom::si::ratio::ratio;
+use uom::si::ratio;
 use uom::str::ParseQuantityError;
 use validated::Validated;
 
@@ -63,7 +63,7 @@ pub fn measures(document: &Document, index: usize) -> Result<Vec<Measure>, PdfEr
                         match (vertical, stated) {
                             (None, _) => horizontal,
                             (Some((factor, _)), Some(conversion)) => factor * conversion,
-                            (Some((factor, scale)), None) => factor * (scale / unit).get::<ratio>(),
+                            (Some((factor, scale)), None) => factor * (scale / unit).get::<ratio::ratio>(),
                         },
                         unit,
                     )
@@ -108,7 +108,7 @@ where I: IntoIterator<Item: Borrow<Page>> {
     iter::zip(sheets, pages).try_for_each(|(id, page)| {
         let Page { size, unit: length, viewports, .. } = page.borrow();
         let user = Affine::FLIP_Y.then_translate(Vec2::new(0.0, size.height)).then_scale(length.get::<point_computer>());
-        let scale = (**length / measured).get::<ratio>();
+        let scale = (**length / measured).get::<ratio::ratio>();
         let entries = viewports
             .iter()
             .map(|viewport| {
