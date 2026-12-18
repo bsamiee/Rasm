@@ -153,7 +153,7 @@ public sealed unsafe record RenderSession {
 
     public IO<CameraView> Camera
         => SourceCamera.Match(
-            Some: camera => Frame.Size.Bind(size => IO.lift(camera.Pixels == size ? Fin.Succ(camera) : camera.Sized(size))),
+            Some: camera => Frame.Size.Bind(size => IO.lift(camera.Pixels == size ? camera : camera.Sized(size))),
             None: () => NativeCamera).OnMainThread;
 
     private IO<CameraView> NativeCamera
