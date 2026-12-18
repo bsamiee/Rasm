@@ -72,13 +72,13 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<Vector2> Bounds
         => room.Picture.Frame.Map(static frame => frame.Camera) || room.Picture.LiveCamera;
 
     internal static object KeyOf(DarkroomState room)
-        => (room.Document.RuntimeSerialNumber, room.Picture.Changes, Current(room), room.Queue.Entries);
+        => (room.Document.RuntimeSerialNumber, room.Picture.Changes, room.Picture.Revision, Current(room), room.Queue.Entries, room.Run.Kept);
 
     public static IO<KeyPlanSnapshot> Read(DarkroomState room) {
         Atom<Option<(object Key, KeyPlanSnapshot Plan)>> cache = Cache(room.Document);
         object key = KeyOf(room);
         return cache.ValueIO.Bind(prior => prior.Filter(held => Equals(held.Key, key)).Map(static held => IO.pure(held.Plan))
-            .IfNone(() => Capture(room.Document, room.Queue.Entries, Current(room))
+            .IfNone(() => Capture(room)
                 .Bind(plan => cache.SwapIO(_ => Some<(object, KeyPlanSnapshot)>((key, plan))).Map(_ => plan))));
     }
 
@@ -87,29 +87,38 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<Vector2> Bounds
 
     private static Atom<Option<(object Key, KeyPlanSnapshot Plan)>> Cache(RhinoDoc doc) => s_plans.GetValue(doc, static _ => Atom(Option<(object Key, KeyPlanSnapshot Plan)>.None));
 
-    private static IO<KeyPlanSnapshot> Capture(RhinoDoc doc, Seq<QueuedRender> views, Option<CameraView> current)
-        => from cameras in views.Map(static entry => entry.View).Distinct().MapM(view => (new CameraSource.Rendered(Some(view)).Read(doc).Map(Some)
-                   | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraView>.None)))
-               .Map(found => found.Map(camera => (view, camera)))).Map(static rows => toHashMap(rows.Somes()))
-           let stations = views.Choose(entry => cameras.Find(entry.View).Map(camera =>
-               (Entry: Some(entry.Id), Camera: entry.Size is RenderSize.Fixed { Pixels: var pixels } && pixels != camera.Pixels
-                   ? camera.Sized(pixels).IfFail(camera)
-                   : camera)))
-           let located = stations.IsEmpty ? current.Map(static camera => (Entry: Option<Guid>.None, Camera: camera)).ToSeq() : stations
-           from model in IO.lift(() => doc.Objects.BoundingBoxVisible).OnMainThread
-           let box = BoundingBox.Union(model, new BoundingBox(located.Bind(static station => Seq(station.Camera.Pose.Frame.Origin, station.Camera.Pose.Target))))
-           from plan in box.IsValid ? Fitted(doc, box).Map(Some) : IO.pure(Option<CameraView>.None)
-           from drawn in plan.Traverse(camera => (FrameOverlay.Draw(doc, camera, DisplayModeDescription.WireframeId,
-                       OverlayFeatures.Edges | OverlayFeatures.Curves | OverlayFeatures.Isocurves, new OverlayFormat.Coverage()).Map(static raster => {
-                           byte[] flat = GC.AllocateUninitializedArray<byte>(checked(raster.Width * raster.Height));
-                           raster.CopyTo(flat.AsMemory());
-                           return Some(flat);
-                       })
-                   | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
-                       static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<byte[]>.None)))
-               .Map(lines => Placed(camera, model, located, lines)))
-               .As()
-           select drawn.IfNone(static () => new KeyPlanSnapshot(None, [], []));
+    private static IO<KeyPlanSnapshot> Capture(DarkroomState room) {
+        RhinoDoc doc = room.Document;
+        Seq<QueuedRender> views = room.Queue.Entries;
+        return from saved in room.Run.Kept.MapM(static entry => (KeptFrames.Metadata<CameraView>(entry, 0, KeptSize.Picture, nameof(CameraView))
+                       | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
+                           static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<CameraView>.None)))
+                   .Map(camera => camera.Map(view => (Entry: entry, View: view))))
+               .Map(static rows => toHashMap(rows.Somes()))
+               from cameras in views.Filter(entry => !saved.ContainsKey(entry.Id)).Map(static entry => entry.View).Distinct()
+                   .MapM(view => (new CameraSource.Rendered(Some(view)).Read(doc).Map(Some)
+                       | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraView>.None)))
+                   .Map(found => found.Map(camera => (view, camera)))).Map(static rows => toHashMap(rows.Somes()))
+               let stations = views.Choose(entry => (saved.Find(entry.Id) || cameras.Find(entry.View).Map(camera =>
+                   entry.Size is RenderSize.Fixed { Pixels: var pixels } && pixels != camera.Pixels
+                       ? camera.Sized(pixels).IfFail(camera)
+                       : camera)).Map(camera => (Entry: Some(entry.Id), Camera: camera)))
+               let located = stations.IsEmpty ? Current(room).Map(static camera => (Entry: Option<Guid>.None, Camera: camera)).ToSeq() : stations
+               from model in IO.lift(() => doc.Objects.BoundingBoxVisible).OnMainThread
+               let box = BoundingBox.Union(model, new BoundingBox(located.Bind(static station => Seq(station.Camera.Pose.Frame.Origin, station.Camera.Pose.Target))))
+               from plan in box.IsValid ? Fitted(doc, box).Map(Some) : IO.pure(Option<CameraView>.None)
+               from drawn in plan.Traverse(camera => (FrameOverlay.Draw(doc, camera, DisplayModeDescription.WireframeId,
+                           OverlayFeatures.Edges | OverlayFeatures.Curves | OverlayFeatures.Isocurves, new OverlayFormat.Coverage()).Map(static raster => {
+                               byte[] flat = GC.AllocateUninitializedArray<byte>(checked(raster.Width * raster.Height));
+                               raster.CopyTo(flat.AsMemory());
+                               return Some(flat);
+                           })
+                       | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled),
+                           static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<byte[]>.None)))
+                   .Map(lines => Placed(camera, model, located, lines)))
+                   .As()
+               select drawn.IfNone(static () => new KeyPlanSnapshot(None, [], []));
+    }
 
     private static IO<CameraView> Fitted(RhinoDoc doc, BoundingBox model)
         => (from view in use(static () => Rhino.DocObjects.ViewportInfo.DefaultTop)
@@ -554,8 +563,8 @@ internal static class ViewRows {
         Option<Instant> end = spans.IsEmpty ? None : spans.Traverse(static span => span.Time).As()
             .Map(times => times.Fold(start, static (at, time) => at + time));
         int count = chosen.Count;
-        string estimate = count is 0 ? DarkroomWords.Write(LocalText.Culture, "Views.AllOff")
-            : end.Map(at => Span(at - start)).IfNone(() => DarkroomWords.Write(LocalText.Culture, "Night.NoTime"));
+        Option<string> estimate = Conversions.Present(count is 0, DarkroomWords.Write(LocalText.Culture, "Views.AllOff"))
+            || end.Map(at => Span(at - start));
         Option<QueuedRender> At(Key key) => entries.Find(entry => DarkroomInterface.KeyOf(entry.Id) == key);
         Option<QueuedRender> indicated = form.State.Hovered.Bind(At) || room.Chosen || entries.Head;
         Option<Guid> linked = indicated.Map(static entry => entry.Id);
@@ -564,12 +573,12 @@ internal static class ViewRows {
         View camera = new View.Flex(PhysicalAxis.Vertical,
             new Plan(room) { Linked = linked },
             new View.Text(DarkroomPanes.CameraName(room, indicated)) { Role = TypeRole.Note, MaxLines = 1 }) {
-            Gap = Gap.Row,
-            BoxSizing = new BoxSizing(new Sizing.Fixed(new Metric.Controls(3f)), Sizing.Content),
+            Gap = Gap.Inner,
+            BoxSizing = new BoxSizing(Plan.Width, Sizing.Content),
         };
         View overview = new View.Flex(PhysicalAxis.Vertical, Rule,
             new View.Fitted(
-                new View.Flex(PhysicalAxis.Horizontal, camera, time) { Gap = Gap.Inner, Align = UnitPoint.Top },
+                new View.Flex(PhysicalAxis.Horizontal, camera, time) { Gap = Gap.Group, Align = UnitPoint.Leading }.Stretched(PhysicalAxis.Horizontal),
                 new View.Flex(PhysicalAxis.Vertical, camera, time) { Gap = Gap.Inner }),
             new View.Flex(PhysicalAxis.Horizontal, [
                 Button(DarkroomWords.Write(LocalText.Culture, "Views.ViewportStyle"), Some(ChooseViewportStyle(room))).Stretched(PhysicalAxis.Horizontal),
@@ -587,12 +596,17 @@ internal static class ViewRows {
             Seq<Remedy> remedies = toSeq(blocked.Where(static issue => issue.Remedy.IsSome).DistinctBy(static issue => issue.Asset))
                 .Choose(static finding => finding.Remedy).Strict();
             Item<QueuedRender> face = Entry(room, entry);
+            string name = DarkroomPanes.CameraName(room, Some(entry));
             return face with {
-                On = blocked.IsEmpty ? Some(Row.Of(static (QueuedRender held) => held.Active) with { Control = ControlForm.Check, Name = entry.Label }) : None,
+                Name = name,
+                On = blocked.IsEmpty ? Some(Row.Of(static (QueuedRender held) => held.Active) with { Control = ControlForm.Check, Name = name }) : None,
                 Value = blocked.IsEmpty ? Some<Field<QueuedRender>>(sizes) : None,
                 Omitted = !entry.Active || !blocked.IsEmpty,
-                Reading = Some(blocked.IsEmpty ? entry.Active ? run.Time(entry).Map(Span).IfNone(() => DarkroomWords.Write(LocalText.Culture, "Views.NoTime"))
-                    : DarkroomWords.Write(LocalText.Culture, "Views.Off") : DarkroomWords.Write(LocalText.Culture, "Views.LeftOut")),
+                Reading = (blocked.IsEmpty, entry.Active) switch {
+                    (true, true) => run.Time(entry).Map(Span),
+                    (true, false) => Some(DarkroomWords.Write(LocalText.Culture, "Views.Off")),
+                    (false, _) => Some(DarkroomWords.Write(LocalText.Culture, "Views.LeftOut")),
+                },
                 Note = blocked.IsEmpty ? entry.Series.Map(series => DarkroomWords.Write(LocalText.Culture, "AddView.Frames", ("count", series.Count)))
                     : blocked.Count > 1 ? Some(DarkroomWords.Write(LocalText.Culture, "Check.MissingFiles", ("count", blocked.Count)))
                     : blocked.Head.Map(issue => Finding(room, issue).Name),
@@ -761,14 +775,16 @@ internal static class ViewRows {
 
     private static Item<RenderFinding> Finding(DarkroomState room, RenderFinding finding) {
         Seq<Guid> affected = finding.Asset.Bind(room.Run.Affected.Find).IfNone([]);
-        Seq<string> names = room.Queue.Entries.Filter(entry => affected.Exists(id => id == entry.Id)).Map(static entry => entry.Label);
+        Seq<string> names = room.Queue.Entries.Filter(entry => affected.Exists(id => id == entry.Id))
+            .Map(entry => DarkroomPanes.CameraName(room, Some(entry)));
         bool block = (finding.Reason.AsIterable() + finding.Reason.Inner.ToSeq().AsIterable())
             .Exists(static error => !error.FoldM(static leaf => guard<Seq>(leaf is Fault<RhinoReason> fault
                 && (fault.Reason == Some(RhinoReason.Unreadable) || fault.Reason == Some(RhinoReason.Mismatched)))).As().IsEmpty);
-        return new Item<RenderFinding>(finding.Asset.Map(path =>
-            DarkroomWords.Write(LocalText.Culture, block ? "Check.MovedBlock" : "Check.MissingTexture", ("file", Path.GetFileName(path)))).IfNone(finding.Reason.Message)) {
-            Note = Some(names.IsEmpty ? finding.Owner.IfNone(finding.Reason.Message)
-                : DarkroomWords.Write(LocalText.Culture, "Check.InViews", ("owner", finding.Owner
+        string title = finding.Asset.Map(path =>
+            DarkroomWords.Write(LocalText.Culture, block ? "Check.MovedBlock" : "Check.MissingTexture", ("file", Path.GetFileName(path)))).IfNone(finding.Reason.Message);
+        return new Item<RenderFinding>(title) {
+            Note = names.IsEmpty ? finding.Owner.Filter(owner => !string.Equals(owner, title, StringComparison.Ordinal))
+                : Some(DarkroomWords.Write(LocalText.Culture, "Check.InViews", ("owner", finding.Owner
                     .IfNone(finding.Reason.Message)), ("views", DarkroomWords.FormatList(names, LocalText.Culture)))),
             Actions = finding.Remedy.Map(remedy => (Command<RenderFinding>)Row.Run<RenderFinding>(
                 finding.Asset.IsSome ? DarkroomWords.Write(LocalText.Culture, block ? "Check.Locate" : "Check.FindIt") : remedy.Caption, _ => remedy.Run)).ToSeq()
@@ -800,11 +816,13 @@ internal static class ViewRows {
         Renamed = None,
     };
 
-    internal static View.Layers Bar(DarkroomState room, QueuedRender entry, Sizing width, Fraction share, Option<Guid> chosen) {
+    internal static View.Flex Bar(DarkroomState room, QueuedRender entry, Sizing width, Fraction share, Option<Guid> chosen) {
         bool selected = chosen == Some(entry.Id);
         bool failed = (room.Run.Running || room.Run.Paused || room.MorningWall) && room.Run.Skipped(entry.Id).IsSome;
         ColorValue color = failed ? s_failure : DarkroomInterface.Inked(selected ? Fraction.MaxValue : Fraction.Create(0.55f));
-        return new(new View.Layers {
+        string name = DarkroomPanes.CameraName(room, Some(entry));
+        string time = room.Run.Time(entry).Map(Span).IfNone(static () => DarkroomWords.Write(LocalText.Culture, "Views.NoTime"));
+        return new(PhysicalAxis.Horizontal, new View.Layers {
             Style = new(StyleRole.Accent) { Rules = new([(StyleRole.Accent, new ViewStyle { Fills = Seq<Material>(new Material.Solid(color)) })]) },
             BoxSizing = new BoxSizing(new Sizing.Share(share), Sizing.Fill),
         }) {
@@ -812,9 +830,9 @@ internal static class ViewRows {
             BoxSizing = new BoxSizing(width, Sizing.Fill),
             Behavior = Behavior.None with {
                 Part = new Part.Press(_ => Stand(room, entry)),
-                Help = Some<View>(Note(string.Join(" · ", Some(entry.Label).ToSeq() + room.Run.Time(entry).Map(Span).ToSeq()))),
+                Help = Note($"{name} · {time}"),
             },
-            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = entry.Label },
+            Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = name, Help = time },
             Style = new(StyleRole.Well) {
                 Rules = new([(StyleRole.Well, new ViewStyle {
                 Fills = Seq<Material>(new Material.Solid(DarkroomInterface.Inked(Fraction.Create(0.12f)))),
@@ -825,7 +843,7 @@ internal static class ViewRows {
     }
 
     private static View Timeline(DarkroomState room, Snapshot<DarkroomState> state,
-        Seq<(QueuedRender Entry, Option<NodaTime.Duration> Time, float Share)> spans, Option<Guid> chosen, string estimate, Instant start, Option<Instant> end) {
+        Seq<(QueuedRender Entry, Option<NodaTime.Duration> Time, float Share)> spans, Option<Guid> chosen, Option<string> estimate, Instant start, Option<Instant> end) {
         bool timed = spans.ForAll(static span => span.Time.IsSome);
         Seq<View> bars = spans.Map<View>(span => {
             float weight = timed ? span.Time.Map(static time => (float)time.TotalSeconds).IfNone(0f) : span.Entry.Frames;
@@ -834,14 +852,17 @@ internal static class ViewRows {
         });
         string caption = DarkroomWords.Write(LocalText.Culture, room.Run.Running || room.Run.Paused ? "Run.Queue" : "Views.RenderTime");
         return new View.Flex(PhysicalAxis.Vertical,
-            Line(caption, Note(estimate), TypeRole.Heading, 30f),
+            new View.Flex(PhysicalAxis.Horizontal, [
+                new View.Text(caption) { Role = TypeRole.Label, MaxLines = 1 }.Stretched(PhysicalAxis.Horizontal),
+                .. estimate.Map<View>(Note).ToSeq(),
+            ]) { Align = UnitPoint.Leading },
             new View.Flex(PhysicalAxis.Horizontal, bars) {
-                Style = Spacing(2f), BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(12f)),
+                Style = Spacing(2f), BoxSizing = new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Controls(0.25f))),
             },
             new View.Flex(PhysicalAxis.Horizontal, [Note(Clock(start)).Stretched(PhysicalAxis.Horizontal),
                 Note(end.Map(Clock).IfNone(static () => DarkroomWords.Write(LocalText.Culture, "Night.NoEstimate")))]) {
-                BoxSizing = new BoxSizing(Sizing.Fill, DarkroomInterface.Fixed(24f)), Align = UnitPoint.Center,
-            }) { Style = Spacing(0f) }.Stretched(PhysicalAxis.Horizontal);
+                Align = UnitPoint.Leading,
+            }) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
     }
 
     private static View SessionPage(DarkroomState room, (PhysicalAxis Axis, float Height) layout, Form<DarkroomState> form) {
@@ -949,7 +970,7 @@ internal static class ViewRows {
                 }))))) : list;
         View heading = Heading(title, summary, new View.Text(figure) { Role = morning ? TypeRole.Title : TypeRole.Figure });
         return Stage(layout, heading, [
-            new View.Flex(PhysicalAxis.Vertical, Rule, Timeline(room, form.State, spans, run.Rendering, estimate, start, end)) {
+            new View.Flex(PhysicalAxis.Vertical, Rule, Timeline(room, form.State, spans, run.Rendering, Some(estimate), start, end)) {
                 BoxSizing = new BoxSizing(layout.Axis == PhysicalAxis.Horizontal ? DarkroomInterface.Fixed(210f) : Sizing.Fill, Sizing.Content),
             },
             prints, .. morning ? Seq<View>() : Seq(Schedule(room)),
@@ -1031,6 +1052,7 @@ internal static class ViewRows {
 
     internal sealed record Plan(DarkroomState Room) : View.Component {
         internal Option<Guid> Linked { get; init; } = Room.View.Entry;
+        internal static Sizing Width { get; } = new Sizing.Fixed(new Metric.Controls(2.5f));
 
         private static readonly PlotPlane s_plane = new PlotPlane.Cartesian(
             new Axis.Linear(AxisRange.Validated(0f, KeyPlanSnapshot.Points.Width).ThrowIfFail()),
@@ -1044,7 +1066,7 @@ internal static class ViewRows {
                 Presentation = Some<Func<Content<ImageSource>, View>>(content => content.Drawn(image =>
                     KeyPlanSnapshot.Held(Room).Map(snapshot => Drawn(image, snapshot, context.Theme)).IfNone(() => new Image(image).Grown()))),
                 BoxSizing = BoxSizing == BoxSizing.Content
-                    ? new BoxSizing(new Sizing.Fixed(new Metric.Controls(3f)), Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) }
+                    ? new BoxSizing(Width, Sizing.Content) { Aspect = Some(KeyPlanSnapshot.Aspect) }
                     : new BoxSizing(Sizing.Fill, Sizing.Fill) { Aspect = BoxSizing.Aspect },
             };
 
@@ -1057,7 +1079,7 @@ internal static class ViewRows {
                 (Camera: camera, Entry: camera.Entry.Bind(entries.Find), Linked: Chosen(camera), Ink: InkFor(camera))).Strict();
             return new Layers(new Image(image).Grown(), new Plotted(s_plane,
                 Conversions.Present(snapshot.Lines.IsNone && !snapshot.Bounds.IsEmpty,
-                    Outlined(snapshot.Bounds, new ColorValue.Ink(Ink.Soft) { Alpha = Fraction.Half }, closed: true)).ToSeq()
+                    Outlined(snapshot.Bounds, new ColorValue.Ink(Ink.Soft) { Alpha = Fraction.Create(0.25f) }, closed: true)).ToSeq()
                 + cameras.Filter(static camera => camera.Linked).Bind(camera => Aim(camera.Camera, camera.Ink))
                 + cameras.Map(camera => Station(camera.Camera, camera.Entry, camera.Ink, camera.Linked, interactive, theme))) {
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Fill),
@@ -1109,7 +1131,7 @@ internal static class ViewRows {
                 BoxSizing = new BoxSizing(DarkroomInterface.Fixed(diameter), DarkroomInterface.Fixed(diameter)),
                 Style = new(s_station) { Rules = new([(s_station, dot)]) },
             };
-            return new(camera.Position, entry.Filter(_ => interactive).Map<View>(queued => {
+            View Inspectable() {
                 string caption = DarkroomPanes.CameraName(Room, entry);
                 QuantityFormat format = RhinoQuantities.Of(Room.Document);
                 LengthUnit unit = camera.Camera.Unit;
@@ -1125,19 +1147,20 @@ internal static class ViewRows {
                         ("lens", format.Write(new Notation.Physical(UnitsNet.UnitKey.ForUnit(UnitsNet.Units.LengthUnit.Millimeter)), focal.Meters.ToDouble())))).ToSeq(),
                     DarkroomWords.Write(format.Culture, "Views.CameraTarget", ("distance", distance)),
                 ];
-                return new Layers(marker) {
+                return new Flex(PhysicalAxis.Vertical, marker) {
                     BoxSizing = new BoxSizing(DarkroomInterface.Fixed(target), DarkroomInterface.Fixed(target)),
-                    Key = DarkroomInterface.KeyOf(queued.Id),
+                    Key = entry.Map(queued => DarkroomInterface.KeyOf(queued.Id)),
                     Align = UnitPoint.Center,
                     Behavior = Behavior.None with {
-                        Part = new Part.Press(_ => Stand(Room, queued)),
+                        Part = entry.Map<Part>(queued => new Part.Press(_ => Stand(Room, queued))),
                         Help = new Flex(PhysicalAxis.Vertical, [
-                        new Text(caption) { Role = TypeRole.Label }, .. details.Map<View>(Note),
-                    ])
+                            new Text(caption) { Role = TypeRole.Label }, .. details.Map<View>(Note),
+                        ]) { Gap = Gap.Inner },
                     },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = caption, Help = string.Join(". ", details) },
+                    Spoken = Accessible.Derived with { Role = entry.IsSome ? AccessRole.Button : AccessRole.Image, Label = caption, Help = string.Join(". ", details) },
                 };
-            }).IfNone(marker)) { Align = UnitPoint.Center };
+            }
+            return new(camera.Position, interactive ? Inspectable() : marker) { Align = UnitPoint.Center };
         }
 
         private static Fin<ImageSource> Painted(SKSizeI size, KeyPlanSnapshot snapshot, SolvedTheme theme) {
