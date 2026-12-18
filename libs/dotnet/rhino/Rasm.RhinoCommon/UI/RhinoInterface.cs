@@ -119,6 +119,6 @@ internal sealed class DockedPane(RhinoDoc doc, Option<HostPanel> panel, Preferen
     internal IO<Unit> Apply(PanelState next)
         => from prior in presence.ValueIO
            from placed in when(prior != next, presence.SwapIO(_ => next).Bind(_ => panel.Traverse(host =>
-               next == PanelState.Docked ? host.Open(doc) : host.Close(doc)).As().Map(unit))).As()
+               next == PanelState.Docked ? host.Show(doc) : host.Close(doc)).As().Map(unit))).As()
            select unit;
 }

@@ -81,7 +81,7 @@ public sealed record HostPanel(Guid Id) {
 
     // --- [CHANGES]
 
-    public unsafe IO<Unit> Open(RhinoDoc doc, bool makeSelectedPanel = true)
+    public IO<Unit> Show(RhinoDoc doc, bool makeSelectedPanel = true)
         => IO.lift(() => !doc.IsHeadless && RhinoDoc.ActiveDoc?.RuntimeSerialNumber == doc.RuntimeSerialNumber)
             .Bind(active => Native.Available && !doc.IsHeadless
                 ? IO.lift(() => HostNative.rhino_panel_open(doc.RuntimeSerialNumber, Id, makeSelectedPanel).ToFin(Id, unit))
