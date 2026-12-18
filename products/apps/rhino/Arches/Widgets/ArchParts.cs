@@ -222,19 +222,17 @@ internal static class ArchParts {
 
     private static readonly WidgetStyle s_lit = new() { Opacity = Some<Scalar>(0.45) };
 
-    private static Seq<(int Index, Handle Handle)> Joints(Bound<int> count, Bound<double> joint, Arch arch, RingSection section) {
-        if (count.Domain is not Domain<int>.Measured { Scale: var scale } || !(scale.Low.At < scale.High.At))
-            return [];
-
-        return ArchGuides.JointGuides(arch, section, scale)
+    private static Seq<(int Index, Handle Handle)> Joints(Bound<int> count, Bound<double> joint, Arch arch, RingSection section)
+        => count.Domain is Domain<int>.Measured { Scale: var scale } && scale.Low.At < scale.High.At
+            ? ArchGuides.JointGuides(arch, section, scale)
             .Map(row => (row.Index, BedGrip(count, row.Rail, row.Bed, 7, section.Ring.Crown * arch.Length)
                 .Gripped(grip => grip with {
                     HoverInstance = new Key.Ordinal((uint)row.Index),
                     Shown = Some(grip.Shown.IfNone(1d) * Fits(grip, arch, section.Length / section.Ring.Count, 10d)),
                     Readout = Some(new Readout(new ReadoutRun.Field(count, Scale.Count.Notation), new ReadoutRun.Text(" stones   "),
                         new ReadoutRun.Field(joint, Scale.Length.Notation) { Accelerator = Some('J') }, new ReadoutRun.Text(" joint"))),
-                }))).Strict();
-    }
+                }))).Strict()
+            : [];
 
     // --- [STONES]
 

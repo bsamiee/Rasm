@@ -301,7 +301,10 @@ internal static class Construction {
             new Point3d(side * 7d, -2.7d, 0d), new Point3d(side * 11d, 0d, 0d), new Point3d(side * 7d, 2.7d, 0d)))) {
             Frame = new PartFrame.Sized(plane with { Origin = grip.Frame is PartFrame.Sized sized ? sized.Plane.Origin : Point3d.Origin }),
             Style = s_pull with {
-                Stroke = Some<WidgetPaint>(ink), Width = Some<Scalar>(1.3d), HaloWidth = 0.9d, Opacity = Some((1d - distance / (bar ? 100d : 120d)).Max(0.53d)),
+                Stroke = Some<WidgetPaint>(ink),
+                Width = Some<Scalar>(1.3d),
+                HaloWidth = 0.9d,
+                Opacity = Some((1d - distance / (bar ? 100d : 120d)).Max(0.53d)),
             },
             Shown = Some((1d - grip.In(WidgetStyleState.Pressed)) * (bar ? distance < 40d : 1d)),
         };

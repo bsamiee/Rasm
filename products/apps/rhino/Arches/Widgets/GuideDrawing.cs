@@ -45,7 +45,7 @@ internal static class GuideDrawing {
     private static WidgetPart Trace(Primitive primitive, WidgetStyle style) => new(primitive) { Role = WidgetRole.Trace, Style = style };
 
     public static HashMap<Complex, ColorBinding> CompassPaints(Seq<CircularArc> arcs)
-        => toHashMap(toSeq(arcs.Map(static arc => arc.Center).Distinct()).Map((center, index) => (center, s_compass[index % s_compass.Count])));
+        => toHashMap(toSeq(arcs.Map(static arc => arc.Center).Distinct()).Map(static (center, index) => (center, s_compass[index % s_compass.Count])));
 
     private static WidgetPart Label(Readout readout, ScalarPoint at, Seq<LabelPlace> places, Option<WidgetPaint> ink = default)
         => new(new Primitive.Label(readout, at) { Places = places, Priority = 40, Most = 40d }) {
@@ -315,7 +315,7 @@ internal static class GuideDrawing {
             string station = index == joints.Count - 1 ? "Right bearing" : index is 0 ? "Left bearing" : string.Create(CultureInfo.CurrentCulture, $"Joint {index}");
             Readout magnitude = Readout.Of($"{station}  {Readout.Of(Complex.Abs(joint.Force) / standing.Weight, Scale.Percent.Notation)} of weight");
             Readout offset = (joint.Normal, double.Abs(joint.Eccentricity)) switch {
-                (<= 0d, _) => "No compression",
+                ( <= 0d, _) => "No compression",
                 (_, var eccentricity) when eccentricity > (double)ThrustBand.Ring => "Thrust outside bed",
                 (_, <= Leeway) => "Centered in bed",
                 (_, var eccentricity) => Readout.Of($"{Readout.Of(eccentricity / 2d, Scale.Percent.Notation)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}"),
@@ -364,7 +364,11 @@ internal static class GuideDrawing {
             } + rays + new WidgetPart(new Primitive.Path(pole)) {
                 Frame = frame, Role = WidgetRole.Modified,
                 Style = s_ink with {
-                    Point = PointStyle.RoundDot, Stroke = Some<WidgetPaint>(s_forcePole), Fill = Some<WidgetPaint>(s_forcePole), Extent = Some<Scalar>(4.8d), OccludedOpacity = 1d,
+                    Point = PointStyle.RoundDot,
+                    Stroke = Some<WidgetPaint>(s_forcePole),
+                    Fill = Some<WidgetPaint>(s_forcePole),
+                    Extent = Some<Scalar>(4.8d),
+                    OccludedOpacity = 1d,
                 },
             }).While(shown);
         return (diagram, shown * (distance < reach.Max(height / 2d) + plot.HoverRadius / 2d));

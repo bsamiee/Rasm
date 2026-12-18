@@ -160,7 +160,7 @@ internal static class ArchMenu {
             .Map(crown => {
                 string name = $"{Item.Named(unit, crown).Name} crown";
                 return Edit(name, name, Some(Kept(name, held => ArchGuides.Crown.Written(held, crown))),
-                    ArchGuides.Crown.Written(current, crown).Map(next => Preview(current.Arch, next.Arch)).IfFail(Widget.Empty));
+                    ArchGuides.Crown.Written(current, crown).Map(next => Preview(current.Arch, next.Arch, GuideDrawing.Caught)).IfFail(Widget.Empty));
             });
 
         StripTile Stepped(int step, string sign) {
@@ -169,7 +169,7 @@ internal static class ArchMenu {
             return refusal.Match(
                 Some: error => Edit(sign, error.Message, None, Widget.Empty),
                 None: () => Edit(sign, named, Some(Kept(named, held => ArchGuides.Lobes.Written(held, held.Lobes + step))),
-                    ArchGuides.Lobes.Written(current, to).Map(next => Preview(current.Arch, next.Arch)).IfFail(Widget.Empty)) with {
+                    ArchGuides.Lobes.Written(current, to).Map(next => Preview(current.Arch, next.Arch, GuideDrawing.Caught)).IfFail(Widget.Empty)) with {
                     Help = new Readout(new ReadoutRun.Value(to, new Notation.Number(0)), new ReadoutRun.Text(" lobes")),
                 });
         }
