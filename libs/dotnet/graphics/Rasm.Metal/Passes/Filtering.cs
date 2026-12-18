@@ -99,8 +99,9 @@ internal static class Filtering {
                    from estimate in target.Scope.Image(residual.Estimate)
                    from before in reference.Colored
                    from after in estimate.Colored
-                   from fitted in IO.lift(Fault.Unless(before == after, MetalReason.Mismatch, (before, after)))
-                   from restored in target.Scope.Dispatch(residual.Estimate is PixelPass.Denoised ? "denoise_residual" : "apply_residual",
+                   let denoised = residual.Estimate is PixelPass.Denoised
+                   from fitted in IO.lift(Fault.Unless(!denoised || before == after, MetalReason.Mismatch, (before, after)))
+                   from restored in target.Scope.Dispatch(denoised ? "denoise_residual" : "apply_residual",
                        target.Destination, [target.Source, reference, estimate])
                    select restored,
                ImageFilter.Ghosts ghosts => target.Scope.Image(ghosts.Wide).Bind(wide => target.Scope.Dispatch(
