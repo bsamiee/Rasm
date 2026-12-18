@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.UI.Editing.Quantities;
 using Rasm.UI.Editing.Values;
+using Rhino.Display;
 using Rhino.DocObjects;
 using SuperLinq;
 using Wacton.Unicolour;
@@ -241,23 +242,30 @@ internal static class GuideDrawing {
 
     public static Widget ThrustPush(Standing standing, Arch arch) {
         Seq<JointThrust> joints = standing.Line.Joints;
-        Arch end = arch.Stood[^1];
-        Rhino.Geometry.Plane face = end.Facing;
-        Point3d springing = end.At(joints[^1].At);
-        Complex reaction = -standing.Line.Polygon.End.Force;
-        Vector3d direction = reaction.Real * face.XAxis + reaction.Imaginary * face.YAxis;
-        Rhino.Geometry.Plane bearing = new(springing, direction, Vector3d.CrossProduct(face.ZAxis, direction));
-        ScalarPoint tip = new(double.Clamp(72d * Complex.Abs(reaction) / standing.Weight, 20d, 68d), 0d, 0d);
+        Seq<Arch> bays = arch.Stood;
         Readout thrust = Readout.Of($"Push {Readout.Of(standing.Push, Scale.Percent.Notation)} of weight");
-        Widget push = new WidgetPart(new Primitive.Path(ScalarPoint.Origin, tip) { End = DimensionStyle.ArrowType.SolidTriangle }) {
-            Frame = new PartFrame.Sized(bearing), Role = WidgetRole.Line,
-            Style = s_ink with { Width = Some<Scalar>(1.4d), Stroke = Some<WidgetPaint>(standing.Stands ? Ink : Fault), Extent = Some<Scalar>(6d) },
-        } + (Label(thrust, ScalarPoint.Origin, [
-            new LabelPlace(new Vector2d(13d, 8d)) { Horizontal = TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Bottom },
-            .. LabelPlace.Beside,
-        ]) with { Frame = new PartFrame.Facing(springing) });
-        return push + (arch.Row.Bays > 1 || joints.Count < 4 || standing.Push is <= 0d or > 0.95d ? Widget.Empty : Polygon(standing, arch));
+        Widget reactions = Monoid.combine(Seq((Bay: bays[0], Joint: joints[0], Side: -1d), (Bay: bays[^1], Joint: joints[^1], Side: 1d)).Map(row => {
+            Rhino.Geometry.Plane face = row.Bay.Facing;
+            Point3d springing = row.Bay.At(row.Joint.At);
+            Complex force = row.Side * row.Joint.Force;
+            Vector3d direction = force.Real * face.XAxis + force.Imaginary * face.YAxis;
+            Rhino.Geometry.Plane bearing = new(springing, direction, Vector3d.CrossProduct(face.ZAxis, direction));
+            ScalarPoint tip = new(double.Clamp(72d * Complex.Abs(force) / standing.Weight, 20d, 68d), 0d, 0d);
+            return new WidgetPart(new Primitive.Path(ScalarPoint.Origin, tip) { End = DimensionStyle.ArrowType.SolidTriangle }) {
+                Frame = new PartFrame.Sized(bearing), Role = WidgetRole.Line,
+                Style = s_ink with { Width = Some<Scalar>(1.5d), Stroke = Some<WidgetPaint>(ForcePaint(row.Joint)), Extent = Some<Scalar>(6d) },
+            } + (Label(thrust, ScalarPoint.Origin, [
+                new LabelPlace(new Vector2d(13d * row.Side, 8d)) {
+                    Horizontal = row.Side < 0d ? TextHorizontalAlignment.Right : TextHorizontalAlignment.Left, Vertical = TextVerticalAlignment.Bottom,
+                },
+                .. LabelPlace.Beside,
+            ]) with { Frame = new PartFrame.Facing(springing) });
+        }));
+        return reactions + (arch.Row.Bays > 1 || joints.Count < 4 || standing.Push <= 0d ? Widget.Empty : Polygon(standing, arch));
     }
+
+    private static ColorBinding ForcePaint(JointThrust joint)
+        => Strained(joint.Normal <= 0d ? double.PositiveInfinity : double.Abs(joint.Eccentricity)).Paint.With(new ColorModifier.Legible(new ThemeKey.Ground(), 3d));
 
     private static Widget Polygon(Standing standing, Arch arch) {
         Seq<JointThrust> joints = standing.Line.Joints;
@@ -268,69 +276,69 @@ internal static class GuideDrawing {
         WidgetPart right = WidgetPart.Anchored(face.PointAt(arch.Length / 2d, 0d));
         ScalarPoint start = ScalarPoint.OnScreen(foot);
         ScalarPoint apex = ScalarPoint.OnScreen(crown);
-        Scalar rise = start.Y - apex.Y;
-        Scalar height = (rise * 0.35d).Min(120d);
-        Scalar width = height * (2d * standing.Push);
+        Scalar height = ((start.Y - apex.Y).Max(apex.Y - start.Y) * 0.43d).Min(132d);
+        Scalar width = height * standing.Push;
         Scalar room = ScalarPoint.OnScreen(left).Distance(ScalarPoint.OnScreen(right));
         ScalarPoint middle = start.Toward(apex, 0.43d);
         ScalarPoint topLeft = ScalarPoint.AtViewport(UnitPoint.Start);
         ScalarPoint bottomRight = ScalarPoint.AtViewport(UnitPoint.BottomTrailing);
-        Scalar reach = (width / 2d).Max(52d);
+        Scalar reach = (width / 2d).Max(76d);
         Scalar shown = (height >= 46d) * (room >= 2d * width + 40d)
             * (middle.X - reach >= topLeft.X + 12d) * (middle.X + reach <= bottomRight.X - 12d)
             * (middle.Y - height / 2d >= topLeft.Y + 30d) * (middle.Y + height / 2d + 34d <= bottomRight.Y - 12d);
         Scalar x = middle.X - start.X;
         Scalar y = start.Y - middle.Y;
         PartFrame frame = new PartFrame.Facing(face.Origin);
-        ColorBinding blue = new ColorBinding.Pair(Rgb(26, 72, 151), Rgb(148, 197, 255));
-        ColorBinding support = standing.Stands ? blue : Fault;
         ColorBinding quiet = Ink.With(new ColorModifier.Mix(new ColorBinding.Inherit(new ThemeKey.Ground(), []), 0.22d));
-        ScalarPoint pole = new(x - width / 2d, y + height / 2d, 0d);
-        ScalarPoint Edge(Scalar down) => new(x + width / 2d, y + height / 2d - down, 0d);
-        Seq<WidgetPart> anchors = joints.Map(joint => WidgetPart.Anchored(arch.At(joint.At))).Strict();
-        (WidgetPart Target, Readout Caption) Linked(int index) {
-            JointThrust joint = joints[index];
-            return (anchors[index], joint.Normal <= 0d ? (Readout)"No compression at joint"
-                : double.Abs(joint.Eccentricity) > 1d ? "Thrust outside joint"
-                : Readout.Of($"{Readout.Of(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}"));
-        }
-
-        int half = joints.Count / 2;
-        Seq<PlotPoint> points = toSeq(Range(0, half + 1)).Map(index => {
-            int bed = half - index;
-            Scalar ordinate = index is 0 ? 0d : height * (2d * double.Abs(joints[bed].Force.Imaginary) / standing.Weight);
-            return new PlotPoint(Edge(ordinate), index is 0 && int.IsEvenInteger(joints.Count)
-                ? [] : toSeq(Seq(bed, joints.Count - bed - 1).Distinct()).Map(Linked).Strict());
+        double bottom = joints[^1].Force.Imaginary;
+        double total = joints[0].Force.Imaginary - bottom;
+        Scalar Ordinate(double vertical) => y - height / 2d + height * ((vertical - bottom) / total);
+        ScalarPoint pole = new(x - width / 2d, Ordinate(0d), 0d);
+        ScalarPoint Edge(double vertical) => new(x + width / 2d, Ordinate(vertical), 0d);
+        Seq<ColorBinding> paints = joints.Map(ForcePaint).Strict();
+        Seq<WidgetPart> anchors = joints.Zip(paints, (joint, paint) => WidgetPart.Anchored(arch.At(joint.At)) with {
+            Style = s_ink with { Stroke = Some<WidgetPaint>(paint), Fill = WidgetStyleSheet.Tint(paint, 0d) },
+        }).Strict();
+        Seq<PlotPoint> points = joints.Map((joint, index) => {
+            Readout magnitude = Readout.Of($"{Readout.Of(Complex.Abs(joint.Force) / standing.Weight, Scale.Percent.Notation)} of weight");
+            Readout offset = joint.Normal <= 0d ? "No compression"
+                : double.Abs(joint.Eccentricity) > (double)ThrustBand.Ring ? "Thrust outside bed"
+                : Readout.Of($"{Readout.Of(double.Abs(joint.Eccentricity) / 2d, Scale.Percent.Notation)} toward {(joint.Eccentricity < 0d ? "intrados" : "extrados")}");
+            return new PlotPoint(Edge(joint.Force.Imaginary), (anchors[index], magnitude + "\n" + offset));
         }).Strict();
         ViewportPlot plot = new(frame, points) {
             HoverRadius = 42d,
             Marker = Some<Func<WidgetPart, Scalar, WidgetPart>>((anchor, lit) => new(new Primitive.Path(ScalarPoint.Of(anchor))) {
                 Role = WidgetRole.Modified,
-                Style = s_ink with { Stroke = Some<WidgetPaint>(blue), Fill = WidgetStyleSheet.Tint(blue, 0d), Extent = Some<Scalar>(8.4d), Width = Some(1.1d + 0.5d * lit) },
+                Style = anchor.Style with { Extent = Some(8d + 3d * lit), Width = Some<Scalar>(1.5d) },
             }),
-            Caption = Some<(Readout, Func<Readout, WidgetPart>)>(("Half-ring forces", caption =>
+            Caption = Some<(Readout, Func<Readout, WidgetPart>)>(("Joint forces", caption =>
                 new(new Primitive.Label(caption, new ScalarPoint(x, y - height / 2d - 16d, 0d)) { Places = LabelPlace.Near, Priority = 40, Most = 40d }) {
-                    Role = WidgetRole.Content, Style = new WidgetStyle { FontSize = Some<Scalar>(11.5d), Weight = Font.FontWeight.Medium },
+                    Role = WidgetRole.Content, Style = new WidgetStyle { FontSize = Some<Scalar>(11.5d), Weight = Font.FontWeight.Normal },
                 })),
         };
         Widget rays = plot.Draw((point, index, lit) => {
-            ColorBinding color = index == half ? support : index is 0 ? blue : quiet;
-            WidgetPaint paint = new WidgetPaint.Ramp(lit, [new GradientStop(0d, color), new GradientStop(1d, blue)]);
+            ColorBinding paint = paints[index];
+            bool bearing = index is 0 || index == points.Count - 1;
+            Scalar opacity = lit.Max(bearing ? 0.95d : 0.62d);
             return [
                 new(new Primitive.Path(pole, point.At)) {
-                    Style = s_ink with { Stroke = Some(paint), Width = Some(1d + lit), Opacity = Some(lit.Max(index == half || index is 0 ? 0.88d : 0.48d)) },
+                    Style = s_ink with { Stroke = Some<WidgetPaint>(paint), Width = Some((bearing ? 1.45d : 0.85d) + lit), Opacity = Some(opacity) },
                 },
-                new(new Primitive.Path(point.At + new Vector3d(-3d, 0d, 0d), point.At + new Vector3d(3d, 0d, 0d))) {
-                    Style = s_ink with { Stroke = Some(paint), Width = Some<Scalar>(1d), Opacity = Some(0.58d + 0.42d * lit) },
+                new(new Primitive.Path(point.At)) {
+                    Role = WidgetRole.Modified,
+                    Style = s_ink with {
+                        Point = bearing ? PointStyle.VariableDot : PointStyle.RoundDot, Stroke = Some<WidgetPaint>(paint), Fill = Some<WidgetPaint>(paint),
+                        Extent = Some((bearing ? 4.8d : 2.8d) + 3d * lit), Opacity = Some(opacity),
+                    },
                 },
             ];
         });
-        return new Widget(Seq(foot, crown, left, right) + anchors) + (rays
-            + new WidgetPart(new Primitive.Path(Edge(0d), Edge(height))) {
+        return new Widget(Seq(foot, crown, left, right) + anchors)
+            + (new WidgetPart(new Primitive.Path(points[0].At, points[^1].At)) {
                 Frame = frame, Style = s_ink with { Stroke = Some<WidgetPaint>(quiet), Width = Some<Scalar>(1.15d), Opacity = Some<Scalar>(0.64d) },
-            } + new WidgetPart(new Primitive.Path(pole)) {
-                Frame = frame, Role = WidgetRole.Modified,
-                Style = s_ink with { Stroke = Some<WidgetPaint>(blue), Fill = Some<WidgetPaint>(blue), Width = Some<Scalar>(1.1d), Extent = Some<Scalar>(4.8d) },
+            } + rays + new WidgetPart(new Primitive.Path(pole)) {
+                Frame = frame, Role = WidgetRole.Modified, Style = s_ink with { Point = PointStyle.RoundDot, Fill = Some<WidgetPaint>(Ink), Extent = Some<Scalar>(4.8d) },
             }).While(shown);
     }
 
