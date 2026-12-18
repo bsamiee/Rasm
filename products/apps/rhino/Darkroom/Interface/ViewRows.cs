@@ -83,7 +83,10 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
         => from cameras in views.Map(static entry => entry.View).Distinct().MapM(view => (new CameraSource.Rendered(Some(view)).Read(doc).Map(Some)
                    | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<CameraView>.None)))
                .Map(found => found.Map(camera => (view, camera)))).Map(static rows => toHashMap(rows.Somes()))
-           let stations = views.Choose(entry => cameras.Find(entry.View).Map(camera => (Entry: Some(entry.Id), Camera: Framed(entry, camera))))
+           let stations = views.Choose(entry => cameras.Find(entry.View).Map(camera =>
+               (Entry: Some(entry.Id), Camera: entry.Size is RenderSize.Fixed { Pixels: var pixels } && pixels != camera.Pixels
+                   ? camera.Sized(pixels).IfFail(camera)
+                   : camera)))
            let located = (stations.IsEmpty ? current.Map(static camera => (Entry: Option<Guid>.None, Camera: camera)).ToSeq() : stations)
                .Map(static station => (station.Entry, station.Camera, Coverage: CoverageOf(station.Camera))).Strict()
            from box in IO.lift(() => BoundingBox.Union(doc.Objects.BoundingBoxVisible,
@@ -101,11 +104,6 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
                .Map(lines => new KeyPlanSnapshot(lines, located.Map(row => Placed(camera, row.Entry, row.Camera, row.Coverage)).Strict())))
                .As()
            select drawn.IfNone(static () => new KeyPlanSnapshot(None, []));
-
-    private static CameraView Framed(QueuedRender entry, CameraView camera)
-        => entry.Size is RenderSize.Fixed { Pixels: var pixels } && pixels != camera.Pixels
-            ? camera.Sized(pixels).IfFail(camera)
-            : camera;
 
     private static IO<CameraView> Fitted(RhinoDoc doc, BoundingBox model)
         => (from view in use(static () => Rhino.DocObjects.ViewportInfo.DefaultTop)
@@ -138,7 +136,7 @@ internal sealed record KeyPlanSnapshot(Option<byte[]> Lines, Seq<KeyPlanCamera> 
         static Vector2 OnPlan(Point2d point) => new((float)point.X, (float)point.Y);
         Point2d[] coverage = [.. footprint.Map(At)];
         using PolylineCurve? hull = PolylineCurve.CreateConvexHull2d(coverage, out int[] indices);
-        Seq<Vector2> outline = hull is null ? [] : toSeq(indices.SkipLast(1)).Map(index => OnPlan(coverage[index])).Strict();
+        Seq<Vector2> outline = hull is null ? [] : toSeq(indices).Init.Map(index => OnPlan(coverage[index])).Strict();
         return new(entry, OnPlan(At(camera.Pose.Frame.Origin)), OnPlan(At(camera.Sheet.Center)), outline);
     }
 }
@@ -348,7 +346,7 @@ internal static class ViewRows {
     private static IO<Point3d> PickedCameraPoint(RhinoDoc doc, string prompt, Option<Point3d> start = default)
         => Prompt.Of(DarkroomWords.Write(LocalText.Culture, prompt), new PointRequest {
             Base = start,
-            Guide = new Guide { Elevator = ElevatorMode.FromPlane },
+            Guide = new() { Elevator = ElevatorMode.FromPlane },
         }, pick => Viewports.With(doc, pick.View.Map(static view => view.Viewport).IfNone(static () => new ViewportTarget.Active()), row =>
             IO.lift(() => Fault.Unless(Viewports.SpaceIn(row.Viewport) == Space.Model && pick.Point.IsValid
                    && start.ForAll(origin => origin.DistanceTo(pick.Point) > doc.ModelAbsoluteTolerance), RhinoReason.Invalid, pick.Point)
@@ -1019,7 +1017,7 @@ internal static class ViewRows {
             HashMap<Guid, QueuedRender> entries = toHashMap(Room.Queue.Entries.Map(static entry => (entry.Id, entry)));
             bool interactive = Behavior.Part.IsNone;
             bool compact = !interactive || snapshot.Cameras.Count > CompactAfter;
-            var cameras = toSeq(snapshot.Cameras.OrderBy(Chosen)).Map(camera =>
+            Seq<(KeyPlanCamera Camera, Option<QueuedRender> Entry, bool Linked, ColorValue Ink)> cameras = toSeq(snapshot.Cameras.OrderBy(Chosen)).Map(camera =>
                 (Camera: camera, Entry: camera.Entry.Bind(entries.Find), Linked: Chosen(camera), Ink: InkFor(camera))).Strict();
             return new Layers(new Image(image).Grown(), new Plotted(s_plane,
                 cameras.Filter(camera => !compact || camera.Linked).Bind(camera => Lines(camera.Camera, camera.Linked, camera.Ink))
