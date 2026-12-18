@@ -281,7 +281,7 @@ internal static partial class QueueRun {
                                 from stack in EffectList.State<DarkroomEffect, EffectChain>(doc)
                                 from looks in LookLibrary.Of(doc).Read
                                 from run in DarkroomEffect.Definition.Run(Some(doc), entry.Stack(looks.Head.IfNone(LookLibrary.Empty), stack))
-                                from camera in new CameraSource.Rendered(Some(entry.View)).Read(doc)
+                                from camera in session.Camera
                                 from graded in use(GradedFrame.Open(run, session, camera))
                                 from saved in KeptFrames.Keep(entry.Id, 0, graded, settings.KeptSide, Some(stamp))
                                 select saved))

@@ -126,7 +126,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                     .Match(Some: found => Open(found.Id, 0, None, mark =>
                             from stamp in mark.Stamp
                             from run in DarkroomEffect.Definition.Run(Some(doc), stack)
-                            from camera in new CameraSource.Rendered().Read(doc)
+                            from camera in found.Camera
                             from opened in GradedFrame.Open(run, found, camera, Some(stamp))
                             select Some(opened), IO.pure(Option<GradedFrame>.None), Some(found)).Map(static value => Some(value)),
                         None: () => IO.pure(held.Filter(static prior => prior.Written.IsNone))))

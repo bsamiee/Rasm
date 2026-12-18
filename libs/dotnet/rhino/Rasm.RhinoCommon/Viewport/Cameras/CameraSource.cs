@@ -55,7 +55,7 @@ public closed record CameraSource {
         return Viewed(camera, camera.ScreenPort.Size, unit, Some(FocalBlur.Of(view)));
     }
 
-    private static Fin<CameraView> Viewed(ViewportInfo camera, Size pixels, LengthUnit unit, Option<FocalBlur> blur)
+    internal static Fin<CameraView> Viewed(ViewportInfo camera, Size pixels, LengthUnit unit, Option<FocalBlur> blur)
         => from pose in CameraPose.Of(camera)
            from window in FrustumWindow.Read(camera)
            select new CameraView(pose, window, pixels, unit) { Blur = blur };

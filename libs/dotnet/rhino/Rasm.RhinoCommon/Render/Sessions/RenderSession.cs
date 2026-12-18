@@ -4,8 +4,11 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Viewport.Cameras;
 using Rhino;
+using Rhino.DocObjects;
 using Rhino.Render;
+using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Render.Sessions;
 
@@ -145,6 +148,18 @@ public sealed unsafe record RenderSession {
     public Option<RhinoDoc> Document => Optional(RhinoDoc.FromRuntimeSerialNumber(_document));
 
     public EventFamily<RenderWindowEvent> Events => RenderWindowEvent.Of(Id, _document);
+
+    public IO<CameraView> Camera
+        => (from document in IO.lift(() => Document.ToFin(Fault.Of(RhinoReason.Missing, _document)))
+            from viewport in use(static () => new ViewportInfo())
+            from view in IO.lift(() => Native.Value<rhino_render_view>(Id, read => {
+                read->viewport = (void*)Interop.NativeNonConstPointer(viewport);
+                return HostNative.rhino_render_window_view_read(Id, read);
+            }, viewport))
+            from size in Frame.Size
+            from camera in IO.lift(CameraSource.Viewed(viewport, size, document.ModelUnits,
+                Some(new FocalBlur((ViewInfoFocalBlurModes)view.blur, view.blur_distance, view.blur_aperture, view.blur_jitter, view.blur_samples))))
+            select camera).Bracket().OnMainThread;
 
     public IO<RenderSessionState> State
         => Row(new() { id = Id }).Map(static row => new RenderSessionState(

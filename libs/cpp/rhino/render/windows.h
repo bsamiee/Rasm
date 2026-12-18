@@ -93,7 +93,7 @@ typedef enum rhino_render_session_order : uint32_t { rhino_render_session_order_
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct rhino_render_view {
-    const void* viewport;
+    void* viewport;
     double blur_distance;
     double blur_aperture;
     double blur_jitter;
@@ -170,6 +170,8 @@ typedef struct rhino_render_session {
 [[gnu::nothrow]] void rhino_render_window_destroy(rhino_uuid session);
 
 // --- [WINDOWS]
+
+[[gnu::nothrow]] rhino_status rhino_render_window_view_read(rhino_uuid session, rhino_render_view* view);
 
 [[gnu::nothrow]] rhino_status rhino_render_window_channel_add(rhino_uuid session, rhino_uuid channel, uint32_t pixel_size);
 

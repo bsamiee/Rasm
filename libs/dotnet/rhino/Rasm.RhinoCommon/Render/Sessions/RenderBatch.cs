@@ -219,7 +219,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
     private IO<(long Rendered, long Committed, Seq<FilePath> Files)> Saved(
         RhinoDoc doc, RenderTake take, Option<FolderPath> folder, RenderMoment moment, Option<CameraView> previous, RenderSession session, TakeJournal current)
         => from rendered in IO.lift(Clock.GetTimestamp)
-           from camera in new CameraSource.Rendered(take.Job.View).Read(doc)
+           from camera in session.Camera
            from files in take.Files(new TakeFrame(doc, moment, session, camera) { PreviousCamera = previous || moment.Camera.Map(_ => camera) })
            from paths in (from output in take.Output
                           from path in folder

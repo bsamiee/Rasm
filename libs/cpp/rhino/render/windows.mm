@@ -398,6 +398,30 @@ extern "C" void rhino_render_window_destroy(rhino_uuid session) noexcept {
     values::contain([&] { values::on_main_thread() ? dispose() : values::post(dispose); });
 }
 
+extern "C" rhino_status rhino_render_window_view_read(rhino_uuid session, rhino_render_view* view) noexcept {
+    return values::boundary(
+        [session](rhino_render_view& target) {
+            return window_of(session).and_then([&](const IRhRdkRenderWindow& window) {
+                const auto source = window.View();
+                return values::build_from(
+                    [&](ON_Viewport& viewport, rhino_focal_blur blur) {
+                        viewport = source.m_vp;
+                        target = rhino_render_view{
+                            .viewport = &viewport,
+                            .blur_distance = source.FocalBlurDistance(),
+                            .blur_aperture = source.FocalBlurAperture(),
+                            .blur_jitter = source.FocalBlurJitter(),
+                            .blur_samples = source.FocalBlurSampleCount(),
+                            .blur = blur
+                        };
+                    },
+                    values::present(static_cast<ON_Viewport*>(target.viewport), values::Rhino_error::invalid),
+                    values::present(focal_blurs.encode(source.FocalBlurMode()), values::Rhino_error::unsupported));
+            });
+        },
+        values::borrowed(view));
+}
+
 extern "C" rhino_status rhino_render_window_channel_add(rhino_uuid session, rhino_uuid channel, uint32_t pixel_size) noexcept {
     return values::boundary([=] {
         const auto id = std::bit_cast<ON_UUID>(channel);
