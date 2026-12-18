@@ -137,7 +137,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
 
         private IO<Unit> Trim(Func<(uint View, object Id), bool> removed)
             => from cleared in (toSeq(_running.Value.Keys) + toSeq(_shown.Value.Keys)).Distinct().Filter(removed)
-                   .MapM(key => Scopes.Clear(_running, key) >> Scopes.Clear(_shown, key))
+                   .MapM(key => _running.Exchange(held => held.Remove(key)).Bind(prior => Retire(prior.Find(key))) >> Scopes.Clear(_shown, key))
                from eased in _clips.SwapIO(held => held.Filter((key, _) => !removed(key)))
                let alive = toHashSet(toSeq(_shown.Value.Keys).Map(static key => key.View))
                from pruned in _sampled.SwapIO(held => held.Filter((key, _) => alive.Contains(key.View)))
@@ -262,7 +262,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         private IO<Attempt> Began((uint View, object Id) key, CameraPicture picture, Attempt attempt, RhinoView view, bool complete)
             => (from current in Scopes.Owned(IO.pure(attempt))
                 from prior in _running.Exchange(held => held.AddOrUpdate(key, current))
-                from released in prior.Find(key).Traverse(static held => held.Release).As()
+                from released in Retire(prior.Find(key))
                 let redraw = picture.Projection is PictureProjection.Matched or PictureProjection.Screen
                     ? IO.lift(view.RedrawOverlays) : IO.lift(view.Redraw)
                 let refresh = IO.lift(() => Current(key, current)).Bind(active => when(active, redraw).As())
@@ -275,6 +275,9 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                     >> when(!complete && (result.IsSucc || preview), MainLoop.Post(refresh)).As())
                 from loaded in complete ? work : Scopes.Forked(work).Scoped(Some(current.Scope)).Map(unit)
                 select attempt).Scoped(Some(scope));
+
+        private static IO<Unit> Retire(Option<Owned<Attempt>> prior)
+            => IO.lift(() => prior.Iter(static held => ignore(Session.StartAsync(held.Release, nameof(CameraPicture)))));
 
         private bool Current((uint View, object Id) key, Owned<Attempt> attempt)
             => _running.Value.Find(key).Exists(held => ReferenceEquals(held, attempt));
