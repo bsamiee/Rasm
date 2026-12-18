@@ -11,13 +11,12 @@ using RhinoInside;
 namespace Rasm.RhinoCommon.Host;
 
 internal sealed partial class ScratchProfile : IDisposable {
-    private readonly RhinoLease _lease;
-    private readonly TemporaryFolder _home;
+    private readonly TemporaryFolder _home = new();
+    private readonly RhinoLease? _lease;
 
     internal ScratchProfile(string hostKind) {
-        _lease = new(RhinoPlatform.Option("RhinoApplication"), hostKind);
         try {
-            _home = TemporaryFolder.Replacing(Path.Combine(Path.GetTempPath(), $"{AppDomain.CurrentDomain.FriendlyName}.rhino"));
+            _lease = new(RhinoPlatform.Option("RhinoApplication"), hostKind);
             RhinoLease.SeedProfile(_home.Root.CreateSubdirectory(Path.Combine("Library", "Application Support")), RhinoPlatform.SdkBuild.Major);
             string preferences = Path.Combine(_home.Root.CreateSubdirectory(Path.Combine("Library", "Preferences")).FullName, AppDomain.CurrentDomain.FriendlyName);
             Seq("HOME", "CFFIXED_USER_HOME").Iter(variable => {
@@ -26,10 +25,10 @@ internal sealed partial class ScratchProfile : IDisposable {
                     : unit;
                 Environment.SetEnvironmentVariable(variable, Home);
             });
-            Environment.CurrentDirectory = Home;
             _ = Install(preferences, Alerts(Home)) ? unit : throw new InvalidOperationException($"Could not install the Rhino {hostKind} host hooks.");
+            Environment.CurrentDirectory = Home;
         } catch {
-            _lease.Dispose();
+            Dispose();
             throw;
         }
     }
@@ -39,8 +38,11 @@ internal sealed partial class ScratchProfile : IDisposable {
     internal static string Alerts(string home) => Path.Combine(home, "alerts.log");
 
     public void Dispose() {
-        _home.Dispose();
-        _lease.Dispose();
+        try {
+            _home.Dispose();
+        } finally {
+            _lease?.Dispose();
+        }
     }
 
     [LibraryImport("libc", EntryPoint = "setenv", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
