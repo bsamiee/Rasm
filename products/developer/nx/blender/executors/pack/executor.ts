@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Glob, Iterable, Option, Path, Predicate, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Glob, Iterable, Option, Path, Predicate, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { Manifest } from '#/manifest';
@@ -60,11 +60,12 @@ const pack = executor(
     Schema.Struct({
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder where completed archives replace earlier versions of the extension' }),
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
+        hostDistributions: Schema.optionalKey(Schema.NonEmptyString.pipe(Schema.Array).annotate({ description: 'Python distributions supplied by the supported Blender hosts and omitted from the archive' })),
         wheelStore: Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory of this extension caching downloaded third-party wheels by SHA-256, a pack of every platform removing wheels it no longer selects' }),
         platform: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory' })),
         builderIdentity: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Graph-stamped SHA-256 digest of blender_ext.py for cache keying' })),
     }).annotate({ description: 'Builds Blender extension archives from blender_manifest.toml via blender_ext.py, vendoring local workspace wheels and resolving per-platform registry wheels through uv' }),
-    function* ({ outputPath, workspace, wheelStore, platform, __unparsed__ }, { files, project, projectGraph, root }) {
+    function* ({ outputPath, workspace, hostDistributions = [], wheelStore, platform, __unparsed__ }, { files, project, projectGraph, root }) {
         const [fs, path] = yield* Effect.all([FileSystem.FileSystem, Path.Path]);
         const owner = path.join(root, workspace ?? project.data.root);
         const output = path.resolve(root, outputPath, platform ?? '.');
@@ -94,12 +95,14 @@ const pack = executor(
                 const pylock = ['export', '--locked', '--format', 'pylock.toml', '--project', '.', '--no-emit-project'];
                 const selection = ['--no-default-groups', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name])];
                 const whole = yield* uv([...pylock, ...selection]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(decodeLocked));
-                const pinned = new Set((lock?.manifest?.constraints ?? []).map(Struct.get('name')));
-                const omitted = Array.dedupe(whole.packages.map(Struct.get('name')).filter((name) => pinned.has(name)));
-                const registryPackages = whole.packages.filter(({ name, directory }) => directory === undefined && !pinned.has(name));
+                const supplied = new Set(hostDistributions.map(distributionName));
+                const [provided, registryPackages] = Array.partition(
+                    whole.packages.filter(({ directory }) => directory === undefined),
+                    (entry) => (supplied.has(entry.name) ? Result.succeed(entry.name) : Result.fail(entry)),
+                );
                 const [work, vendor] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
                 const registry = path.join(work, 'pylock.toml');
-                yield* registryPackages.length > 0 ? uv([...pylock, ...selection, '--no-emit-local', '--output-file', registry, ...omitted.flatMap((name) => ['--no-emit-package', name])]) : Effect.void;
+                yield* registryPackages.length > 0 ? uv([...pylock, ...selection, '--no-emit-local', '--output-file', registry, ...Array.dedupe(provided).flatMap((name) => ['--no-emit-package', name])]) : Effect.void;
                 const index = Map.groupBy(
                     registryPackages.flatMap(({ wheels = [] }) => wheels.map(({ url, hashes: { sha256 } }) => ({ url, sha256, file: decodeURIComponent(path.basename(new URL(url).pathname)) }))),
                     ({ file }) => {

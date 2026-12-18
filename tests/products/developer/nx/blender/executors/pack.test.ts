@@ -57,7 +57,7 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
         .install(PLUGIN)
         .write({
             '.gitignore': IGNORED,
-            'environment/pyproject.toml': `[tool.uv]\nconstraint-dependencies = ["numpy-core==2.0.0"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'darwin' and platform_machine == 'arm64'"]\n\n[[tool.uv.index]]\nurl = "${url}"\ndefault = true\n\n[tool.uv.workspace]\nmembers = ["../apps/*"]\n`,
+            'environment/pyproject.toml': `[tool.uv]\nconstraint-dependencies = ["numpy-core==2.0.0", "shapes>=1,<2"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'darwin' and platform_machine == 'arm64'"]\n\n[[tool.uv.index]]\nurl = "${url}"\ndefault = true\n\n[tool.uv.workspace]\nmembers = ["../apps/*"]\n`,
             'apps/marker/blender_manifest.toml': MANIFEST,
             'apps/marker/__init__.py': '',
             'apps/marker/pyproject.toml': pyproject('marker-tools', ['shapes', 'numpy-core']),
@@ -74,7 +74,7 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
             .filter(({ file }) => file !== BUNDLED)
             .map(({ sha256 }) => `${sha256}.whl`)
             .toSorted(),
-        run: (held: Parameters<typeof workspace.context>[0] = task, overrides?: object) => workspace.execute(pack, held, overrides),
+        run: (held: Parameters<typeof workspace.context>[0] = task, overrides?: object) => workspace.execute(pack, held, { hostDistributions: ['numpy-core'], ...overrides }),
     };
 });
 
