@@ -68,7 +68,7 @@ internal static class DarkroomInterface {
         Panel = Some(Panel),
         Panes = [
             DarkroomPanes.Layers, DarkroomPanes.Wall, DarkroomPanes.Tiles, DarkroomPanes.Title,
-            DarkroomPanes.Words, DarkroomPanes.Corner, DarkroomPanes.Loupe, DarkroomStrip.Pane,
+            DarkroomPanes.Words, DarkroomPanes.Corner, DarkroomPanes.Loupe, DarkroomStrip.Pane, DarkroomPanes.Focus,
         ],
         Switcher = new Arrangement.Tabs(),
         SearchArrangement = Some<Arrangement>(Gallery),

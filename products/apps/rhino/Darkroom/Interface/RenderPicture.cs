@@ -220,6 +220,16 @@ internal static class RenderPicture {
            from image in Backed(cache.GetOrRender(key, () => scale == EffectScale.Fine ? Native(frame, chain, crop, extent) : Proxy(frame, chain, Some(crop), extent)))
            select image;
 
+    internal static IO<Rasm.UI.Media.ImageSource> Proof(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Effect effect, SKSizeI size)
+        => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
+           from place in effect.On && effect.Kind.Scale == EffectScale.Broad
+               ? Differenced(cache, room.Picture, frame,
+                   new PictureKind.Film(room.Stack, effect.Id, DarkroomWords.FilmGain(hovered: false), LightTheme: false), frame.Extent.Fitted(s_proxy),
+                   (_, reach) => IO.pure(reach.Peak > 0f ? reach.Place : room.View.Spot))
+               : IO.pure(room.View.Spot)
+           from picture in Patch(cache, room, stack, effect.Kind.Scale, place, size)
+           select picture;
+
     public static IO<Rasm.UI.Media.ImageSource> GalleryTile(PictureCache cache, DarkroomState room, EffectKind kind, SKSizeI size)
         => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))

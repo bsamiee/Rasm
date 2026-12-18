@@ -21,16 +21,18 @@ namespace Rasm.UI.Mounting;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum]
+[SmartEnum<string>(SkipIComparable = true)]
+[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
 public sealed partial class PanelState {
-    public static readonly PanelState Docked = new();
-    public static readonly PanelState Undocked = new();
-    public static readonly PanelState Collapsed = new();
-    public static readonly PanelState Closed = new();
+    public static readonly PanelState Docked = new(nameof(Docked));
+    public static readonly PanelState Undocked = new(nameof(Undocked));
+    public static readonly PanelState Collapsed = new(nameof(Collapsed));
+    public static readonly PanelState Closed = new(nameof(Closed));
 }
 
 public sealed record SessionView(Stage Stage, PanelState Panel, Key Tool, bool Hidden) {
     public Option<Spot> Spot { get; init; }
+    public Option<(Key Key, SKRect Frame)> Hover { get; init; }
 }
 
 public sealed record SessionLayout(Key Tool) {
@@ -67,7 +69,13 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
         internal Seq<(Task Asked, PaneContent Pane, IO<Unit> Dismissed)> Questions { get; init; }
         internal Option<(string Query, Seq<Row<TState>> Rows)> Search { get; init; }
         internal Option<UnitPoint> DockEdge { get; init; }
-        internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden) { Spot = State.Spot };
+        internal SessionView View => new(Mount.Stage, State.Layout.Panel, State.Layout.Tool, State.Hidden) {
+            Spot = State.Spot,
+            Hover = from key in State.Hovered
+                    from path in Mount.Pointers.Hover.Head
+                    from frame in Mount.Laid.Map.Staged(path)
+                    select (key, frame),
+        };
         internal HashMap<KeyName, (KeyModifiers Modifiers, IO<Unit> Released)> Holding { get; init; }
         internal Option<(Shortcut.Pressed Next, Binding Binding, NodaTime.Duration Due)> Pending { get; init; }
         internal HashMap<Seq<Key>, Well> Wells { get; init; }

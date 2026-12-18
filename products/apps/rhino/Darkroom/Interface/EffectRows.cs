@@ -136,31 +136,27 @@ internal static class EffectRows {
                     group.Under<DarkroomState>(state => state.Stack.Find(effect.Id), static (state, held) =>
                         state.Stack.Applied(new EffectEdit.Replace(held)).Map(stack => state with { Stack = stack }))),
             };
-            return wide ? Docked(effect, fields) : new View.Flex(PhysicalAxis.Vertical, [
-                .. effect.Kind.Strength.Map<View>(main => {
-                    string test = DarkroomWords.Write(LocalText.Culture, "Picture.Test");
-                    EffectScale scale = effect.Kind.Scale;
-                    UnitPoint spot = Spot(room, effect);
-                    Fin<EffectChain> stack = EffectChain.Validated(room.Stack.Effects.TakeWhile(held => held.Id != effect.Id).Add(effect));
-                    return new View.Flex(PhysicalAxis.Horizontal,
-                        new LivePicture(new ItemPicture.Live((room.Picture.SourceId, room.Picture.Revision, stack, scale, spot), size =>
-                            RenderPicture.Patch(PictureCache.Of(room.Document), room, stack, scale, spot, size))) {
-                            Key = new Key.Named(nameof(Detail)).Under(DarkroomInterface.KeyOf(effect.Id)),
-                            BoxSizing = new BoxSizing(DarkroomInterface.Fixed(PatchSize.Width), DarkroomInterface.Fixed(PatchSize.Height)),
-                            Style = new(None) { Opacity = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f) },
-                        },
-                        new View.Flex(PhysicalAxis.Vertical, new View.Text(test),
-                            new View.Text(detail) { Role = TypeRole.Note }) { Gap = Gap.Inner }) {
-                        Behavior = Behavior.None with { Part = new Part.Press(_ => Test(room, effect, main.Key)) },
+            Seq<View> proof = effect.Kind.Strength.Map<View>(main => {
+                string test = DarkroomWords.Write(culture, "Picture.Test");
+                Fin<EffectChain> stack = EffectChain.Validated(room.Stack.Effects.TakeWhile(held => held.Id != effect.Id).Add(effect));
+                Behavior opens = Behavior.None with { Part = new Part.Press(_ => Test(room, effect, main.Key)) };
+                return new View.Flex(PhysicalAxis.Horizontal,
+                    new LivePicture(new ItemPicture.Live((room.Picture.SourceId, room.Picture.Revision, room.Stack, effect.Id, room.View.Spot), size =>
+                        RenderPicture.Proof(PictureCache.Of(room.Document), room, stack, effect, size))) {
+                        Key = ProofKey(effect),
+                        Behavior = opens,
                         Spoken = Accessible.Derived with { Role = AccessRole.Button, Label = test },
-                        Align = UnitPoint.Leading, Gap = Gap.Group,
-                    };
-                }).ToSeq(),
-                fields,
-            ]) { Gap = Gap.Inner };
+                        BoxSizing = new BoxSizing(DarkroomInterface.Fixed(PatchSize.Width), DarkroomInterface.Fixed(PatchSize.Height)),
+                        Style = new(None) { Opacity = effect.On ? Fraction.MaxValue : Fraction.Create(0.55f) },
+                    },
+                    new View.Flex(PhysicalAxis.Vertical, new View.Text(test), new View.Text(detail) { Role = TypeRole.Note }) {
+                        Gap = Gap.Inner, Behavior = opens,
+                    }) { Align = UnitPoint.Leading, Gap = Gap.Group };
+            }).ToSeq();
+            return wide ? Docked(effect, fields, proof) : new View.Flex(PhysicalAxis.Vertical, proof.Add(fields)) { Gap = Gap.Inner };
         }
 
-        View Docked(Effect effect, Form<DarkroomState> fields) {
+        View Docked(Effect effect, Form<DarkroomState> fields, Seq<View> proof) {
             string shut = DarkroomWords.Write(culture, "Picture.Shut");
             View close = Form.Button(Row.Run<DarkroomState>(shut,
                 state => DarkroomState.Write(state.Document, view => view with { Open = view.Open.Filter(id => id != effect.Id) })) with {
@@ -171,8 +167,8 @@ internal static class EffectRows {
             int split = fields.Groups.TakeWhile(group => !group.Rows.Exists(row => row.Key == Some(s_mix.Key))).Count;
             Seq<View> columns = Seq(fields.Groups.Take(split), fields.Groups.Skip(split)).Filter(static groups => !groups.IsEmpty)
                 .Map<View>(groups => fields with { Groups = groups, BoxSizing = new BoxSizing(Sizing.Fill with { Limits = s_setting }, Sizing.Content) });
-            return ViewRows.Section(effect.Kind.Name, [new View.Scroll(PhysicalAxis.Horizontal,
-                new View.Flex(PhysicalAxis.Horizontal, columns) { Style = ViewRows.Spacing(16f) }.Stretched(PhysicalAxis.Horizontal)).Stretched(PhysicalAxis.Horizontal)], close);
+            return ViewRows.Section(effect.Kind.Name, proof.Add(new View.Scroll(PhysicalAxis.Horizontal,
+                new View.Flex(PhysicalAxis.Horizontal, columns) { Style = ViewRows.Spacing(16f) }.Stretched(PhysicalAxis.Horizontal)).Stretched(PhysicalAxis.Horizontal)), close);
         }
 
         Arrangement.List rows = new() {
@@ -446,6 +442,8 @@ internal static class EffectRows {
     private static Seq<Effect> Visible(EffectChain stack) => stack.Effects.Filter(effect => !stack.IsBase(effect)).Rev();
 
     private static Key EffectNameKey(Effect effect) => new Key.Named(nameof(EffectKind.Name)).Under(DarkroomInterface.KeyOf(effect.Id));
+
+    internal static Key ProofKey(Effect effect) => new Key.Named(nameof(RenderPicture.Proof)).Under(DarkroomInterface.KeyOf(effect.Id));
 
     internal static Option<Effect> Pointed(DarkroomState room, Option<Key> hover)
         => hover.Bind(key => room.Stack.Effects.Find(effect => key == EffectNameKey(effect)));

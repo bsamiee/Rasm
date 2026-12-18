@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using Darkroom.Queue;
+using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
@@ -16,6 +17,7 @@ using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Mounting;
 using Rasm.UI.Parts;
+using Rasm.UI.Plotting;
 using Rasm.UI.Styling;
 using Rhino;
 using Rhino.Display;
@@ -34,6 +36,14 @@ internal static class DarkroomPanes {
     private static readonly StyleRole s_restore = new(s_tile);
     private static readonly StyleRole s_words = new();
     private static readonly StyleRole s_veil = new();
+    private static readonly StyleRole s_focusLine = new();
+    private static readonly StyleRole s_focusHalo = new();
+    private static readonly Look s_focus = new(StyleRole.Flex) {
+        Rules = new([
+            (s_focusHalo, Traced(3f, new ColorValue.Fixed(new Unicolour("#000000")) { Alpha = Fraction.Create(0.51f) })),
+            (s_focusLine, Traced(1.1f, new ColorValue.Fixed(new Unicolour("#FFFFFF")))),
+        ]),
+    };
     private static readonly Look s_backdrop = new(s_veil) {
         Rules = new([(s_veil, new ViewStyle {
             Backdrop = new Backdrop.Blur(new Metric.Points(40f)) { Saturation = 1.3d },
@@ -109,6 +119,64 @@ internal static class DarkroomPanes {
         Shown = static (room, session) => session.Panel != PanelState.Closed && !session.Hidden
             && (room.CanPreview || room.View.Plain || room.StoppedBanner || (room.Run.Running && room.Now.Frames > 1)),
     };
+
+    public static Pane<DarkroomState> Focus { get; } = new(nameof(Focus), new Place.Floating(UnitPoint.Center) { Overlaps = true },
+        new Group<DarkroomState> {
+            Content = static (_, session, theme, _) => [
+                new Display<DarkroomState>((room, _) => Focused(room, session, theme)),
+            ],
+        }) {
+        Width = Sizing.Fill,
+        Height = Sizing.Fill,
+        Style = new(StyleRole.Flex),
+        Shown = static (room, session) => session.Panel == PanelState.Docked && session.Tool == DarkroomInterface.Picture
+            && !session.Hidden && room.CanPreview && Proof(room, session).IsSome,
+    };
+
+    private static Option<(Effect Effect, SKRect Frame)> Proof(DarkroomState room, SessionView session)
+        => from control in session.Hover
+           from effect in room.Stack.Effects.Find(effect => effect.On && EffectRows.ProofKey(effect) == control.Key)
+           select (effect, control.Frame);
+
+    private static Option<View> Focused(DarkroomState room, SessionView session, SolvedTheme theme)
+        => from proof in Proof(room, session)
+           from panel in session.Stage.Panel
+           from region in session.Stage.Regions.Head.Filter(static region => region.Window.IsNone)
+           from spot in proof.Effect.Kind.Scale == EffectScale.Fine ? Some(room.View.Spot)
+               : room.Picture.Reaches.Find(proof.Effect.Id).Filter(static reach => reach.Peak > 0f).Map(static reach => reach.Place)
+           from point in room.Picture.Projected(region.Key, spot)
+           let target = new Vector2(region.Frame.Left + (float)point.X * region.Frame.Width, region.Frame.Top + (float)point.Y * region.Frame.Height)
+           let bounds = SKRect.Inflate(session.Stage.Bounds, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
+           where bounds.Width > 0f && bounds.Height > 0f && bounds.Contains(target.X, target.Y)
+           select Lead(bounds, panel.Edge, proof.Frame, target, theme.Control / 2f);
+
+    private static Vector2 Facing(UnitPoint edge, SKRect frame)
+        => edge == UnitPoint.Top ? new Vector2(frame.MidX, frame.Bottom)
+            : edge == UnitPoint.Bottom ? new Vector2(frame.MidX, frame.Top)
+            : edge == UnitPoint.Leading ? new Vector2(frame.Right, frame.MidY)
+            : new Vector2(frame.Left, frame.MidY);
+
+    private static View Lead(SKRect bounds, UnitPoint side, SKRect preview, Vector2 target, float radius) {
+        Vector2 start = Facing(side, preview);
+        Vector2 delta = target - start;
+        float reach = delta.Length();
+        Vector2 end = reach > radius ? target - delta * (radius / reach) : start;
+        Vector2 Unit(Vector2 point) => new((point.X - bounds.Left) / bounds.Width, (bounds.Bottom - point.Y) / bounds.Height);
+        Vector2 run = side == UnitPoint.Top || side == UnitPoint.Bottom ? new(0f, end.Y - start.Y) : new(end.X - start.X, 0f);
+        Figure.Path path = new(Seq(start, start + 0.36f * run, end - 0.36f * run, end).Map(Unit)) { Interpolation = Interpolation.Natural };
+        PlotPlane.Cartesian plane = PlotPlane.Cartesian.Unit;
+        Pinned StrokeOf(StyleRole role) => new(plane.Center, new View.Mark(path) { Style = new(role) });
+        Pinned Ring(StyleRole role) => new(Unit(target), new View.Layers {
+            Style = new(role),
+            BoxSizing = new BoxSizing(DarkroomInterface.Fixed(2f * radius), DarkroomInterface.Fixed(2f * radius)),
+        }) { Align = UnitPoint.Center };
+        return new View.Plotted(plane, StrokeOf(s_focusHalo), Ring(s_focusHalo), StrokeOf(s_focusLine), Ring(s_focusLine)) {
+            Style = s_focus,
+        }.Grown();
+    }
+
+    private static ViewStyle Traced(float width, ColorValue ink)
+        => ViewStyle.Unpainted with { Shape = new Shape.Capsule(), Lengths = [(StyleLength.Stroke, new Metric.Points(width))], Strokes = Seq(new Stroke(ink)) };
 
     public static Pane<DarkroomState> Words { get; } = new(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
         new Group<DarkroomState> {
