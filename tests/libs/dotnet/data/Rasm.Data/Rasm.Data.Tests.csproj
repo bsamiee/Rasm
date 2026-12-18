@@ -31,7 +31,7 @@
     <ItemGroup Label="Data Storage">
         <PackageReference Include="AWSSDK.Core" />
         <PackageReference Include="AWSSDK.S3" />
-        <PackageReference Include="linq2db" PrivateAssets="analyzers" />
+        <PackageReference Include="linq2db" />
         <PackageReference Include="Npgsql" />
     </ItemGroup>
 

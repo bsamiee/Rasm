@@ -5,12 +5,6 @@
         <Description>Rasm.RhinoCommon commands, settings, units, and viewport models without a running Rhino</Description>
     </PropertyGroup>
 
-    <PropertyGroup Label="Rhino Runtime Assets">
-        <RhinoRuntimeAssetsOnly>true</RhinoRuntimeAssetsOnly>
-    </PropertyGroup>
-
-    <Import Project="../../../../support/dotnet/RhinoHost/RhinoHost.props" />
-
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Functional Programming">

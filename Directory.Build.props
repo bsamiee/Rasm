@@ -24,9 +24,15 @@
         <DeterministicSourcePaths>true</DeterministicSourcePaths> <!-- Every build maps the repository root to /_/, so one cached output serves every machine -->
     </PropertyGroup>
 
+    <PropertyGroup Label="Runtime Lines">
+        <DotNetRuntimeVersion>11.0.1</DotNetRuntimeVersion>
+        <DotNetRuntimeLine>[10.0.16, 11)</DotNetRuntimeLine>
+        <DotNetRuntimeLineMinimum>$(DotNetRuntimeLine.TrimStart(`[`).Split(`,`)[0])</DotNetRuntimeLineMinimum> <!-- Runtime Line rows state a minimum, as a range would pass its upper bound to newer frameworks consuming the library -->
+    </PropertyGroup>
+
     <PropertyGroup Label="Target Framework">
         <RepoTargetFramework>net10.0</RepoTargetFramework> <!-- Runtime Rhino loads, which every library and plug-in targets -->
-        <ToolTargetFramework>net11.0</ToolTargetFramework> <!-- Newest released runtime, which server libraries and tools target, as the released and daily SDKs both run it -->
+        <ToolTargetFramework>net$([System.Version]::Parse($(DotNetRuntimeVersion.Split(`-`)[0])).ToString(2))</ToolTargetFramework> <!-- Newest released runtime, whose packages the catalog pins, which server libraries and tools target, as the released and daily SDKs both run it -->
         <TargetFramework>$(RepoTargetFramework)</TargetFramework>
         <LangVersion>preview</LangVersion>
     </PropertyGroup>
@@ -91,10 +97,9 @@
         <RhinoSdkMajor>$(RhinoSdkBuild.Split(`.`)[0])</RhinoSdkMajor>
     </PropertyGroup>
 
-    <PropertyGroup Label="Runtime Lines">
-        <DotNetRuntimeVersion>11.0.1</DotNetRuntimeVersion>
-        <DotNetRuntimeLine>[10.0.16, 11)</DotNetRuntimeLine>
-        <DotNetRuntimeLineMinimum>$(DotNetRuntimeLine.TrimStart(`[`).Split(`,`)[0])</DotNetRuntimeLineMinimum> <!-- Runtime Line rows state a minimum, as a range would pass its upper bound to newer frameworks consuming the library -->
+    <PropertyGroup Label="Runtime Identifiers">
+        <MacOSRuntimeIdentifier>osx-arm64</MacOSRuntimeIdentifier> <!-- Apple silicon, the one macOS runtime native presets build and Rhino for Mac runs -->
+        <WindowsRuntimeIdentifiers>win-arm64;win-x64</WindowsRuntimeIdentifiers>
     </PropertyGroup>
 
     <PropertyGroup Label="Native Paths">

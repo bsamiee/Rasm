@@ -19,9 +19,9 @@
     <PropertyGroup Label="Rhino Platform" Condition="'$(RhinoRuntimeAssetsOnly)' != 'true' and '$(TargetFramework)' != ''">
         <_RhinoPlatform>$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)'))</_RhinoPlatform>
         <_IsHostTargetFramework>$([MSBuild]::IsOSPlatform($([MSBuild]::ValueOrDefault('$(_RhinoPlatform)', 'OSX'))))</_IsHostTargetFramework>
-        <RuntimeIdentifiers Condition="'$(_RhinoPlatform)' == ''">$(_MacOSRuntimeIdentifier)</RuntimeIdentifiers>
-        <RuntimeIdentifiers Condition="'$(_RhinoPlatform)' == 'windows'">$(_WindowsRuntimeIdentifiers)</RuntimeIdentifiers>
-        <RuntimeIdentifier Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == ''">$(_MacOSRuntimeIdentifier)</RuntimeIdentifier>
+        <RuntimeIdentifiers Condition="'$(_RhinoPlatform)' == ''">$(MacOSRuntimeIdentifier)</RuntimeIdentifiers>
+        <RuntimeIdentifiers Condition="'$(_RhinoPlatform)' == 'windows'">$(WindowsRuntimeIdentifiers)</RuntimeIdentifiers>
+        <RuntimeIdentifier Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoPlatform)' == ''">$(MacOSRuntimeIdentifier)</RuntimeIdentifier>
         <RuntimeIdentifier Condition="'$(_IsHostTargetFramework)' == 'false'" />
         <CopyLocalLockFileAssemblies Condition="'$(_IsHostTargetFramework)' == 'false'">false</CopyLocalLockFileAssemblies>
     </PropertyGroup>
@@ -113,8 +113,7 @@
     <ItemGroup Label="Rhino for Mac" Condition="'$(RhinoRuntimeAssetsOnly)' == 'true' and '$(_RhinoResources)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))">
         <_RhinoMetadataName Include="RhinoCommon;Rhino.UI;Eto;System.Windows.Forms;System.Windows.Forms.Primitives" />
         <_RhinoMetadataCandidate Include="@(_RhinoMetadataName->'$(_RhinoResources)%(Identity).dll')" />
-        <_RhinoRuntimeAssembly Include="@(_RhinoMetadataCandidate)"
-                               Condition="'@(_RhinoMetadataCandidate->Exists()->Count())' == '@(_RhinoMetadataCandidate->Count())'" />
+        <_RhinoRuntimeAssembly Include="@(_RhinoMetadataCandidate)" Condition="'@(_RhinoMetadataCandidate->Exists()->Count())' == '@(_RhinoMetadataCandidate->Count())'" />
         <Reference Include="@(_RhinoRuntimeAssembly)" Private="true" />
     </ItemGroup>
 
@@ -125,8 +124,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino Fingerprint">
-        <_RhinoCacheFile Include="$(_RhinoApplicationPath)/Contents/Info.plist"
-                         Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoApplicationPath)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))" />
+        <_RhinoCacheFile Include="$(_RhinoApplicationPath)/Contents/Info.plist" Condition="'$(_IsHostTargetFramework)' == 'true' and '$(_RhinoApplicationPath)' != '' and $([MSBuild]::IsOSPlatform(`OSX`))" />
         <_RhinoCacheFile Include="$(_RhinoResources)RhinoCommon.dll" Condition="'$(_RhinoSystem)' != ''" />
         <_RhinoCacheFile Include="$(_RhinoResources)" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'" />
         <_RhinoCacheFile Include="$(_RhinoRuntimeConfiguration);@(_RhinoMetadataCandidate);@(_RhinoMonoMetadata)" />

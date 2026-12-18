@@ -9,7 +9,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Compiler">
-        <PackageReference Include="PolySharp" PrivateAssets="all" />
+        <PackageReference Include="PolySharp" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">

@@ -16,7 +16,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">
-        <PackageReference Include="linq2db" PrivateAssets="analyzers" />
+        <PackageReference Include="linq2db" />
         <PackageReference Include="Microsoft.Data.Sqlite.Core" />
     </ItemGroup>
 

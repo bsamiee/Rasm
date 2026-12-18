@@ -18,7 +18,7 @@
 
     <ItemGroup Label="Compiler">
         <PackageReference Include="Krafs.Publicizer" ExcludeAssets="contentFiles" PrivateAssets="all" /> <!-- Its attribute source fails the workspace style rules, so the compiled attribute of UltimateOrb stands in -->
-        <PackageReference Include="PolySharp" PrivateAssets="all" />
+        <PackageReference Include="PolySharp" />
         <PackageReference Include="UltimateOrb.Private.IgnoresAccessChecksTo" PrivateAssets="compile" /> <!-- The attribute on this assembly loads its type at run time, and consumers compile against none of it -->
     </ItemGroup>
 

@@ -126,17 +126,13 @@
     </Target>
 
     <Target Name="ValidateRhinoHostOutput" BeforeTargets="CoreCompile" Condition="'$(RhinoOutputKind)' != ''">
-        <Error Condition="'$(RhinoOutputKind)' != 'PlugIn' and '$(RhinoOutputKind)' != 'Skin' and '$(RhinoOutputKind)' != 'None'"
-               Text="$(MSBuildProjectName) declares unsupported RhinoOutputKind '$(RhinoOutputKind)'. Supported values are PlugIn, Skin, and None." />
-        <Error Condition="'$(_IsRhinoSkinOutput)' == 'true' and !$([MSBuild]::IsOSPlatform('Windows')) and '$(_RhinoShellExt)' == '.rhs' and '$(RhinoSkinPlatformContract)' != 'true'"
-               Text="$(MSBuildProjectName) cannot advertise a discoverable .rhs skin shell on non-Windows without an explicit RhinoSkinPlatformContract from the host extension." />
-        <Error Condition="'$(_IsRhinoSkinOutput)' == 'true' and '$(TargetExt)' == '.rhp'"
-               Text="$(MSBuildProjectName) declares RhinoOutputKind=Skin with TargetExt='.rhp'. Skins are not plug-in outputs; remove TargetExt=.rhp so Yak and Rhino plug-in packaging do not claim the skin." />
+        <Error Condition="'$(RhinoOutputKind)' != 'PlugIn' and '$(RhinoOutputKind)' != 'Skin' and '$(RhinoOutputKind)' != 'None'" Text="$(MSBuildProjectName) declares unsupported RhinoOutputKind '$(RhinoOutputKind)'. Supported values are PlugIn, Skin, and None." />
+        <Error Condition="'$(_IsRhinoSkinOutput)' == 'true' and !$([MSBuild]::IsOSPlatform('Windows')) and '$(_RhinoShellExt)' == '.rhs' and '$(RhinoSkinPlatformContract)' != 'true'" Text="$(MSBuildProjectName) cannot advertise a discoverable .rhs skin shell on non-Windows without an explicit RhinoSkinPlatformContract from the host extension." />
+        <Error Condition="'$(_IsRhinoSkinOutput)' == 'true' and '$(TargetExt)' == '.rhp'" Text="$(MSBuildProjectName) declares RhinoOutputKind=Skin with TargetExt='.rhp'. Skins are not plug-in outputs; remove TargetExt=.rhp so Yak and Rhino plug-in packaging do not claim the skin." />
     </Target>
 
     <Target Name="ValidatePlugInId" BeforeTargets="CoreCompile" Condition="'$(_IsRhinoPlugInOutput)' == 'true'">
-        <Error Condition="'$(PlugInId)' == '' or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(PlugInId)', '^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$'))"
-               Text="$(MSBuildProjectName) must declare a valid GUID in PlugInId (received '$(PlugInId)')." />
+        <Error Condition="'$(PlugInId)' == '' or !$([System.Text.RegularExpressions.Regex]::IsMatch('$(PlugInId)', '^[0-9A-Fa-f]{8}-([0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}$'))" Text="$(MSBuildProjectName) must declare a valid GUID in PlugInId (received '$(PlugInId)')." />
     </Target>
 
     <Target Name="PreparePlugInBodyDirectory" BeforeTargets="GenerateBuildDependencyFile" Condition="'$(_IsRhinoShellOutput)' == 'true'">
@@ -169,17 +165,17 @@
         <ItemGroup Condition="'$(_PlugInDeriveRids)' == 'true' and '$(_PlugInSupportsMacOS)' == 'true'">
             <_PlugInMacOSRid Include="$(_PlugInHostRid)" Condition="'$(_PlugInHostRid)' != '' and $(_PlugInHostRid.StartsWith('osx-'))" />
             <_PlugInMacOSRid Include="%(NativeAsset.RuntimeIdentifier)" Condition="'@(NativeAsset)' != '' and '%(NativeAsset.RuntimeIdentifier)' != '' and $([System.String]::Copy('%(NativeAsset.RuntimeIdentifier)').StartsWith('osx-'))" />
-            <_PlugInMacOSRid Include="$(_MacOSRuntimeIdentifier)" Condition="'$(_MacOSRuntimeIdentifier)' != ''" />
+            <_PlugInMacOSRid Include="$(MacOSRuntimeIdentifier)" Condition="'$(MacOSRuntimeIdentifier)' != ''" />
             <_PlugInMacOSRid Include="$(RhinoMacOSRuntimeIdentifiers)" Condition="'$(RhinoMacOSRuntimeIdentifiers)' != ''" />
             <_PlugInMacOSRid Include="osx-arm64" Condition="'@(_PlugInMacOSRid)' == ''" />
             <_PlugInTargetRid Include="@(_PlugInMacOSRid)" />
         </ItemGroup>
         <ItemGroup Condition="'$(_PlugInDeriveRids)' == 'true' and '$(_PlugInSupportsWindows)' == 'true'">
             <_PlugInWindowsRid Include="$(RhinoWindowsRuntimeIdentifiers)" Condition="'$(RhinoWindowsRuntimeIdentifiers)' != ''" />
-            <_PlugInWindowsRid Include="$(_WindowsRuntimeIdentifiers)" Condition="'@(_PlugInWindowsRid)' == '' and '$(_WindowsRuntimeIdentifiers)' != ''" />
+            <_PlugInWindowsRid Include="$(WindowsRuntimeIdentifiers)" Condition="'@(_PlugInWindowsRid)' == '' and '$(WindowsRuntimeIdentifiers)' != ''" />
             <_PlugInWindowsRid Include="%(NativeAsset.RuntimeIdentifier)" Condition="'@(NativeAsset)' != '' and '%(NativeAsset.RuntimeIdentifier)' != '' and $([System.String]::Copy('%(NativeAsset.RuntimeIdentifier)').StartsWith('win-'))" />
             <_PlugInWindowsRid Include="$(_PlugInHostRid)" Condition="'$(_PlugInHostRid)' != '' and $(_PlugInHostRid.StartsWith('win-'))" />
-            <_PlugInWindowsRid Include="win-x64;win-arm64" Condition="'$(RhinoWindowsRuntimeIdentifiers)' == '' and '$(_WindowsRuntimeIdentifiers)' == ''" />
+            <_PlugInWindowsRid Include="win-x64;win-arm64" Condition="'$(RhinoWindowsRuntimeIdentifiers)' == '' and '$(WindowsRuntimeIdentifiers)' == ''" />
             <_PlugInTargetRid Include="@(_PlugInWindowsRid)" />
         </ItemGroup>
         <ItemGroup Condition="'@(_PlugInTargetRid)' == '' and '$(_PlugInHostRid)' != ''">
@@ -222,10 +218,7 @@
                 <_Culture>$([System.Text.RegularExpressions.Regex]::Replace('%(DestinationSubDirectory)', '[\\/]+$', ''))</_Culture>
             </_PlugInRefSatellite>
         </ItemGroup>
-        <JoinItems Left="@(_PlugInRefSatellite)" LeftKey="_Culture" LeftMetadata="*"
-                   Right="$(SatelliteResourceLanguages)" RightKey="" RightMetadata=""
-                   ItemSpecToUse="Left"
-                   Condition="'$(SatelliteResourceLanguages)' != ''">
+        <JoinItems Left="@(_PlugInRefSatellite)" LeftKey="_Culture" LeftMetadata="*" Right="$(SatelliteResourceLanguages)" RightKey="" RightMetadata="" ItemSpecToUse="Left" Condition="'$(SatelliteResourceLanguages)' != ''">
             <Output TaskParameter="JoinResult" ItemName="_PlugInSelectedRefSatellite" />
         </JoinItems>
         <ItemGroup>
@@ -264,10 +257,7 @@
     </Target>
 
     <Target Name="LayoutPlugInOutput" AfterTargets="CopyFilesToOutputDirectory" Condition="'$(_IsRhinoShellOutput)' == 'true' and '@(IntermediateSatelliteAssembliesWithTargetPath)' != ''">
-        <JoinItems Left="@(IntermediateSatelliteAssembliesWithTargetPath)" LeftKey="Culture" LeftMetadata="*"
-                   Right="$(SatelliteResourceLanguages)" RightKey="" RightMetadata=""
-                   ItemSpecToUse="Left"
-                   Condition="'$(SatelliteResourceLanguages)' != ''">
+        <JoinItems Left="@(IntermediateSatelliteAssembliesWithTargetPath)" LeftKey="Culture" LeftMetadata="*" Right="$(SatelliteResourceLanguages)" RightKey="" RightMetadata="" ItemSpecToUse="Left" Condition="'$(SatelliteResourceLanguages)' != ''">
             <Output TaskParameter="JoinResult" ItemName="_PlugInSelectedOwnSatellite" />
         </JoinItems>
         <ItemGroup>
@@ -290,10 +280,7 @@
                 <_Culture>$([System.IO.Path]::GetDirectoryName($([System.String]::Copy('%(RelativePath)').Replace('\', '/'))))</_Culture>
             </_PlugInOwnSatellitePublish>
         </ItemGroup>
-        <JoinItems Left="@(_PlugInOwnSatellitePublish)" LeftKey="_Culture" LeftMetadata="*"
-                   Right="$(SatelliteResourceLanguages)" RightKey="" RightMetadata=""
-                   ItemSpecToUse="Left"
-                   Condition="'@(_PlugInOwnSatellitePublish)' != '' and '$(SatelliteResourceLanguages)' != ''">
+        <JoinItems Left="@(_PlugInOwnSatellitePublish)" LeftKey="_Culture" LeftMetadata="*" Right="$(SatelliteResourceLanguages)" RightKey="" RightMetadata="" ItemSpecToUse="Left" Condition="'@(_PlugInOwnSatellitePublish)' != '' and '$(SatelliteResourceLanguages)' != ''">
             <Output TaskParameter="JoinResult" ItemName="_PlugInSelectedOwnSatellitePublish" />
         </JoinItems>
         <ItemGroup Condition="'@(_PlugInOwnSatellitePublish)' != ''">

@@ -22,8 +22,8 @@
 
     <ItemGroup Label="Testing">
         <PackageReference Include="CsCheck" />
-        <Compile Include="$(RepositoryRoot)tests/support/dotnet/Rasm.Benchmarking/DeterministicLcg.cs" Link="Host/DeterministicLcg.cs" />
-        <Compile Include="$(RepositoryRoot)tests/support/dotnet/RhinoHost/DeterministicFixtures.cs" Link="Host/DeterministicFixtures.cs" />
+        <Compile Include="../../../../support/dotnet/Rasm.Benchmarking/DeterministicLcg.cs" Link="Host/DeterministicLcg.cs" />
+        <Compile Include="../../../../support/dotnet/RhinoHost/DeterministicFixtures.cs" Link="Host/DeterministicFixtures.cs" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

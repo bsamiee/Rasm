@@ -30,7 +30,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Serialization">
-        <PackageReference Include="Nerdbank.MessagePack" PrivateAssets="analyzers" />
+        <PackageReference Include="Nerdbank.MessagePack" />
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">
@@ -38,7 +38,7 @@
         <PackageReference Include="DistributedLock.Redis" />
         <PackageReference Include="JasperFx" />
         <PackageReference Include="JasperFx.Events" />
-        <PackageReference Include="linq2db" PrivateAssets="analyzers" />
+        <PackageReference Include="linq2db" />
         <PackageReference Include="Marten" />
         <PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" />
         <PackageReference Include="Npgsql" />

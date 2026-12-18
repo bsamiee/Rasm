@@ -18,7 +18,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Compiler">
-        <PackageReference Include="PolySharp" PrivateAssets="all" />
+        <PackageReference Include="PolySharp" />
     </ItemGroup>
 
     <ItemGroup Label="Functional Programming">
@@ -55,12 +55,12 @@
     </ItemGroup>
 
     <ItemGroup Label="Serialization">
-        <PackageReference Include="Nerdbank.MessagePack" PrivateAssets="analyzers" />
+        <PackageReference Include="Nerdbank.MessagePack" />
         <PackageReference Include="System.Formats.Cbor" />
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">
-        <PackageReference Include="linq2db" PrivateAssets="analyzers" />
+        <PackageReference Include="linq2db" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

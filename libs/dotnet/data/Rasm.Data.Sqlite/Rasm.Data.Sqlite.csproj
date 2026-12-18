@@ -26,7 +26,7 @@
 
     <ItemGroup Label="Data Storage">
         <PackageReference Include="HiraokaHyperTools.sqlite-vec" ExcludeAssets="contentFiles;build" /> <!-- Its content file compiles a Vector class into each consumer, and its build targets refuse platform targets other than x64 and x86 -->
-        <PackageReference Include="linq2db" PrivateAssets="analyzers" />
+        <PackageReference Include="linq2db" />
         <PackageReference Include="Microsoft.Data.Sqlite.Core" />
         <PackageReference Include="SQLite" />
         <PackageReference Include="SQLitePCLRaw.core" />

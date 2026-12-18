@@ -23,7 +23,7 @@
     <ItemGroup Label="Data Storage">
         <PackageReference Include="ClickHouse.Driver" />
         <PackageReference Include="JasperFx.Events" />
-        <PackageReference Include="linq2db" PrivateAssets="analyzers" />
+        <PackageReference Include="linq2db" />
         <PackageReference Include="Marten" />
         <PackageReference Include="Npgsql" />
         <PackageReference Include="StackExchange.Redis" />

@@ -17,7 +17,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Compiler">
-        <PackageReference Include="PolySharp" PrivateAssets="all" />
+        <PackageReference Include="PolySharp" />
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK"> <!-- Rhino loads its signed Eto and NuGet's Eto is unsigned, so compiling against NuGet's leaves a Rhino project two Eto assemblies -->
