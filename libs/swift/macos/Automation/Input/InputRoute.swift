@@ -103,14 +103,21 @@ extension InputRoute {
         func discard(_ control: Input.Control) { terminals.withLock { held in held.removeAll { terminal in terminal.control == control } } }
 
         func post() -> (last: Int64?, errors: [AutomationError]) {
-            let sent = terminals.withLock { held in exchange(&held, with: []) }.map { terminal -> (id: Int64, failure: AutomationError?) in
-                let outcome = CGEvent(withDataAllocator: nil, data: terminal.data as CFData).map { event in deliver(event, terminal.id) } ?? .failure(AutomationError(.refused))
-                switch outcome {
+            let pending: [Terminal] = terminals.withLock { held in exchange(&held, with: []) }
+            let sent: [(id: Int64?, failure: AutomationError?)] = pending.map { terminal in
+                let outcome: Result<Void, AutomationError> =
+                    switch CGEvent(withDataAllocator: nil, data: terminal.data as CFData) {
+                    case let event?: deliver(event, terminal.id)
+                    case nil: .failure(.init(.refused))
+                    }
+                return switch outcome {
                 case .success: (terminal.id, nil)
-                case .failure(let failure): (terminal.id, failure)
+                case .failure(let failure): (nil, failure)
                 }
             }
-            return (sent.last { terminal in terminal.failure == nil }?.id, sent.compactMap(\.failure))
+            let last = sent.last { $0.id != nil }?.id
+            let failures = sent.compactMap(\.failure)
+            return (last, failures)
         }
     }
 
