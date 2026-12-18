@@ -6,7 +6,7 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { SearchError } from '@rasm/search/errors';
 import { Array, Effect, Function, Option, type Record, Result, Schema, SchemaTransformation, Struct } from 'effect';
 import { type RpcGroup, RpcSerialization } from 'effect/rpc';
-import protocol from './protocol.json' with { type: 'json' };
+import protocol from '#/protocol.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 

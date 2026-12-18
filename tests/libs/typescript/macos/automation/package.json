@@ -3,6 +3,9 @@
     "private": true,
     "description": "@rasm/macos-automation suites for installed-application lookup, interface descriptions, SQLite interface maps, and Swift wire protocol",
     "type": "module",
+    "imports": {
+        "#/*.json": "./*.json"
+    },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
         "@effect/sql-sqlite-node": "catalog:",
